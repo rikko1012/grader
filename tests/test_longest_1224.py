@@ -92,3 +92,45 @@ def test_only_a_chance_made_with_prices_is_marked(monkeypatch, ca, books):
     rec = ws.record_of("nba", doc, m, dict(q, ca=dict(ca, po=.60, pu=.40, pp=0.0, f="f1", v="x")) if ca else dict(q), {})[0]
     assert rec["scout"]["validation"].pop("books", None) == books and "books" not in plain["scout"]["validation"]
     assert rec["scout"]["p_side"] == plain["scout"]["p_side"] and json.dumps(rec["market_chance"]) == json.dumps(plain["market_chance"])
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2), (1, 0, 2), (2, 1, 0), (2, 0, 1)])
+def test_the_count_belongs_to_the_chance_beside_it(order):
+    """Each app's row leaves its own price out: at one line one chance holds 2 prices and another 3. A row without a chance of its own shows one
+    of them with that chance's count, never the largest count seen."""
+    def app(n, name, over, books):
+        r = published(books, "Grader grade. Stakes remain 0.", p_side=1 - over, p_over=over, p_under=1 - over)
+        r["offer"].update(platform=name, platform_label=name.title(), offer_id=f"o{n}")
+        return r
+    held = {.48: 2, .46: 3}
+    rows = [app(1, "novig", .48, 2), app(2, "prizepicks", .46, 3), row(3, app="underdog", line=24.5)]
+    s = read(g.board_body("nba", body(*(rows[i] for i in order))))["o3"]["scout"]
+    n = held[round(s["p_over"], 2)]
+    assert s["validation"]["detail"].startswith(f"Our model and {n} book prices on this prop, weighed together."), (s["p_over"], s["validation"]["detail"])
+
+
+def test_the_words_have_their_own_switch(monkeypatch):
+    rows = lambda: body(published(3, "Grader grade. Stakes remain 0."), row(2, app="prizepicks", line=24.5))
+    now = read(g.board_body("nba", rows()))
+    monkeypatch.setenv("SCOUT_PRICES_SAID", "0")
+    g.reset()
+    old = read(g.board_body("nba", rows()))
+    for k in ("o1", "o2"):
+        assert old[k]["scout"]["validation"]["detail"].startswith("Our model's chance at this line.")
+        assert {a: b for a, b in old[k]["scout"].items() if a != "validation"} == {a: b for a, b in now[k]["scout"].items() if a != "validation"}
+    f = lambda: g._basis("model+books", {"books": 2, "book": True}, row(1), "over", .55, None)
+    assert f() == "Our model and 2 book prices at this line, averaged."
+    monkeypatch.delenv("SCOUT_PRICES_SAID")
+    assert f() == "Our model and 2 book prices on this prop, weighed together."
+
+
+@pytest.mark.parametrize("sport", ["cfb", "nfl"])
+@pytest.mark.parametrize("stat", LONG)
+def test_a_one_sided_longest_play_keeps_its_projection(monkeypatch, sport, stat):
+    """Its chance comes from what the line pays: read back with the wide table the projection fell far under the player's usual game."""
+    r = lambda: row(1, sport=sport, stat=stat, line=36.5, under=None, history=hist(10, 10, 49.9))
+    now = one(r(), sport)
+    monkeypatch.setenv("SCOUT_LONGEST", "0")
+    g.reset()
+    old = one(r(), sport)
+    assert now["ap"] == "share" and now["p_over"] < .5 and now == old and 30 < now["projection"] < 36.5

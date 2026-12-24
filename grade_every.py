@@ -37,7 +37,8 @@ the stake belong to a prop's standard line (standard_line.py). Any other line of
 ("Graded at 6.5 \u00b7 C"). In every sport a letter also counts what its side pays: Underdog's 0.62x Under is no "A+". Off:
 SCOUT_STD_LINE=0, SCOUT_LETTER_PAYS=0.
 
-LP-1 (Dec 24 2026): football's longest reception, rush and completion are read as yards, at their typical game. Off: SCOUT_LONGEST=0."""
+LP-1 (Dec 24 2026): football's longest reception, rush and completion are read as yards, at their typical game. Off: SCOUT_LONGEST=0.
+A graded row names the book prices its chance was made with. Off: SCOUT_PRICES_SAID=0."""
 import collections
 import itertools
 import json
@@ -498,9 +499,13 @@ class Read:
         mc = rec.get("market_chance")
         if isinstance(mc, dict) and _num(mc.get("p_over")) and _num(mc.get("p_under")) and mc["p_over"] + mc["p_under"] > 0:
             n = mc.get("sources") if type(mc.get("sources")) is int else 1
-            had, own = self.books.get(line, (0, 0, 0)), max(self.books.get(line, (0, 0, 0))[2], _weighed_in(sc.get("validation")))
+            had, own, held = self.books.get(line, (0, 0, None)), _own(sc), _weighed_in(sc.get("validation"))
             x = (_logit(mc["p_over"] / (mc["p_over"] + mc["p_under"])), n) if n >= had[1] else had[:2]
-            self.books[line] = x + (own,)                    # own: the prices already weighed into the published chance here
+            holds = had[2]                                   # {a published chance here: the prices in it}: each app's row leaves its own price
+            if held and own is not None:                     # out, so one line has several chances, each with its own count
+                holds = holds or {}
+                holds.setdefault(_logit(own), held)
+            self.books[line] = x + (holds,)
         op = _own_price(rec)
         if op:
             self.own.setdefault(line, []).append((_logit(op[0]), op[1]))
@@ -537,6 +542,10 @@ class Read:
             return None
         x, at = self._moved({k: v[0] for k, v in self.model.items()}, line)
         return x, self.model[at][1], at
+
+    def holds(self, line, x):
+        """How many book prices the published chance (its logit) at this line was made with, 0 where it is our model alone."""
+        return ((self.books[line][2] if line in self.books else None) or {}).get(x, 0)
 
     def bare(self):
         return not (self.books or self.own or self.model or self.form)
@@ -607,7 +616,7 @@ def chance(rec, read):
     alone = width(sport) or alone                            # ap-3: a held chance is the same model, so the same width
     both = line in read.both or len(one) == 2                # another app offers both sides of this very line: read it as that one
     if model and model[1] and (model[2] == line or not price):
-        return soft(rec, _sig(model[0]), both, read), "model", {"weighed": read.books.get(model[2], (0, 0, 0))[2]}
+        return soft(rec, _sig(model[0]), both, read), "model", {"weighed": read.holds(line, model[0])}
     if price:
         lo = wb * price[0] + (wm * model[0] if model else .05 * z(form[0] * (_longest(stat) or 1.)) if form else 0.)
         po, mid = _crowded(sport, rec, _sig(lo)), read.centre()
@@ -673,6 +682,8 @@ def shown(read, how, line, po, sport, stat, label):
             return mid
     if how == "usual":
         return None
+    if how in ("share", "payout") and _longest(stat):        # a chance read from what the line pays holds no spread of these plays: turned
+        stat = ""                                            # into yards with their wide table it would sit far under the player's usual game
     return max(0., typical(_centre(po, line, sport, stat, label), line, sport, stat, label))
 
 
@@ -687,8 +698,9 @@ def _fits(rec, sc):
 
 
 def _weighed_in(v):
-    """How many book prices the sport's own chance already holds (workspace_sports: NBA), 0 where it is our model alone."""
-    n = v.get("books") if isinstance(v, dict) else None
+    """How many book prices the sport's own chance already holds (workspace_sports: NBA), 0 where it is our model alone. Off:
+    SCOUT_PRICES_SAID=0, and every sentence about book prices is the old one."""
+    n = v.get("books") if isinstance(v, dict) and _on("SCOUT_PRICES_SAID") else None
     return n if type(n) is int and n > 0 else 0
 
 
@@ -702,6 +714,8 @@ def _basis(how, x, rec, side, p, one):
     n = x.get("n") or 0
     if how == "model+books":
         text = _together(x["books"], "book price" if x.get("book") else "two-way price")      # an app's own payouts are not a book's price
+        if not _on("SCOUT_PRICES_SAID"):
+            text = f"Our model and {x['books']} book price{'s' if x['books'] != 1 else ''} at this line, averaged."
     elif how == "model":
         text = _together(x.get("weighed"))
     elif how == "books":
