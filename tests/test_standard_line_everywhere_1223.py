@@ -28,6 +28,7 @@ import workspace_market_edge as me
 from tests.test_grade_every_1223 import NOW, on  # noqa: F401
 from tests.test_standard_line_1223 import at, defaults, own  # noqa: F401
 from tests.test_posts_lc1 import add, db, row as post_row  # noqa: F401
+from tests.test_workspace_all_sports import env  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 OFF = ("SCOUT_STD_LINE", "SCOUT_LETTER_PAYS")
@@ -136,6 +137,10 @@ def test_a_one_sided_line_reads_beside_the_other_apps_standard_line():
     assert wa.shown_letters([only]) == {} and wa.shown_letters([only], [std])[id(only)]["std"]["line"] == 30.5
     assert wa.shown_letters([only], [dict(only)]) == {}                # its own copy beside it says nothing new
     assert lc.cs2_board({"rows": [only]}, [std, only])["rows"][0]["grade"] == "LEAN"
+    asked = []
+    other = lambda: asked.append(1) or [std]  # noqa: E731
+    assert wa.shown_letters([raw(9, 30.5)], other) == {} and not asked  # the other app is read only where it can matter
+    assert wa.shown_letters([only], other)[id(only)]["std"]["line"] == 30.5 and asked == [1]
 
 
 def test_the_old_slip_studio_reads_one_shared_copy(monkeypatch):
@@ -236,6 +241,29 @@ def test_the_classic_lol_board(monkeypatch):
     assert workspace_lol.shown_board(same) is same and workspace_lol.shown_board(None) is None
     off(monkeypatch)
     assert workspace_lol.shown_board(body) is body
+
+
+def test_the_classic_lol_page_on_the_board_the_server_makes(env):  # noqa: F811
+    """/api/lol/board over HTTP on rows of a real board: a graded line's copy as a demon three higher has no letter there."""
+    import copy
+
+    import server
+    fx = env
+    server._LOL_MEMBER.update(mtime=None, body=None)
+    rows = json.loads(server.lol_member_board())["rows"]
+    k = next(i for i, r in enumerate(fx.lol.rows) if r["platform"] == "prizepicks" and any(
+        x["player"] == r["player"] and x["line"] == r["line"] and x["platform"] == "prizepicks" and x["grade"] in lc.LETTERS for x in rows))
+    demon = copy.deepcopy(fx.lol.rows[k])
+    demon.update(market_key=demon["market_key"].replace("|standard|", "|demon|"), odds_type="demon", line=demon["line"] + 3)
+    demon["forecast"].update(line=demon["line"])
+    fx.lol.rows.append(demon)
+    fx.lol.write()
+    server._LOL_MEMBER.update(mtime=None, body=None)
+    raw_, body = json.loads(server.lol_member_board()), json.loads(workspace_lol.shown_board(server.lol_member_board()))
+    pick = lambda d: [x for x in d["rows"] if x["player"] == demon["player"] and x["line"] == demon["line"] and x["line_type"] == "Demon"]  # noqa: E731
+    assert len(pick(raw_)) == len(pick(body)) == 1 and pick(body)[0]["grade"] is None and pick(body)[0]["units"] is None
+    assert len(raw_["rows"]) == len(body["rows"]) and [x["p_over"] for x in raw_["rows"]] == [x["p_over"] for x in body["rows"]]
+    assert workspace_lol.shown_board(b"not json") == b"not json"
 
 
 # ----------------------------------------------------------------------------------------------- the card's other books, the sheet

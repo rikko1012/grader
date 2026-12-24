@@ -982,7 +982,7 @@ def match_compare(team_slug, opp_slug, team, opponent, start, scope="12", book="
     # one platform's graded lines (2026-10-10: PrizePicks like Underdog); the table shows each player's STANDARD line -
     # PrizePicks goblin / demon markets stay on the board, never mixed into this table. A promo line is a standard Over /
     # Under line graded as standard (2026-10-13 audit: it was left out here and re-added from the feed as 'grading...')
-    rows = [r for r in letter_containment.cs2_rows(board_payload(book)["rows"], beside=_beside())          # lc-1: held letters read Lean, 0U
+    rows = [r for r in letter_containment.cs2_rows(board_payload(book)["rows"], beside=_beside)          # lc-1: held letters read Lean, 0U
             if (r.get("line_type") or r.get("odds_type") or "standard") in ("standard", "promo")]
     same = [r for r in rows if (r.get("scope") or "12") == scope and same_match(r, match_slug, st)
             and ({comparison._team_same(r.get("team_name") or r.get("team"), team), comparison._team_same(r.get("team_name") or r.get("team"), opponent)} & {True})]
@@ -1620,7 +1620,7 @@ def content_book_page():
         try:
             b = board_payload(bk)["rows"]
             rows += b
-            d = posts.drafts(b, bk, picklog.DB, min_grade="B-", lines=_beside())
+            d = posts.drafts(b, bk, picklog.DB, min_grade="B-", lines=_beside)
             drafts += d["drafts"]
             skipped += len(d["skipped"])
         except Exception:
@@ -3954,9 +3954,9 @@ def studio_board(book, max_age=5.0):
     with _GB_LOCKS[book]:
         hit = _GB.get(book)
         if not (hit and hit[1] is doc):
-            return letter_containment.cs2_board(doc, _beside())
+            return letter_containment.cs2_board(doc, _beside)
         if len(hit) < 4:
-            hit = _GB[book] = hit[:3] + (letter_containment.cs2_board(doc, _beside()),)
+            hit = _GB[book] = hit[:3] + (letter_containment.cs2_board(doc, _beside),)
         return hit[3]
 
 
@@ -6576,7 +6576,7 @@ class Handler(BaseHTTPRequestHandler):
                 # lc-1 (letter_containment): a held market shows Lean, 0U and the banner - display only, BOARD untouched
                 bkey_ = ("board", bk_, units_all.key())            # ua-1 changes the stakes in this body
                 st_, body_ = shared(bkey_, lambda: (200, json.dumps(letter_containment.cs2_board(
-                    with_ud_links(board_payload(bk_)) if PP_OPEN_LINK and bk_ == "underdog" else board_payload(bk_), _beside()),
+                    with_ud_links(board_payload(bk_)) if PP_OPEN_LINK and bk_ == "underdog" else board_payload(bk_), _beside),
                     default=str).encode()), ttl=BOARD_TTL)
                 return self.send_shared(bkey_, st_, body_)
             if u.path == "/admin":
@@ -6872,7 +6872,7 @@ class Handler(BaseHTTPRequestHandler):
                 # publication drafts built ONLY from saved board forecasts of lines offered now (posts.py, owner 2026-10-16)
                 import posts
                 bk_ = "prizepicks" if q.get("book") == "prizepicks" else "underdog"
-                out = posts.drafts(board_payload(bk_)["rows"], bk_, picklog.DB, min_grade=q.get("min") or "B-", lines=_beside())
+                out = posts.drafts(board_payload(bk_)["rows"], bk_, picklog.DB, min_grade=q.get("min") or "B-", lines=_beside)
                 try:                                            # the grader's own record at real offered lines (P1)
                     import learning
                     pr_ = ((learning.dashboard().get("scorecard") or {}).get("product") or {})

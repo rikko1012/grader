@@ -630,7 +630,7 @@ def record_of(x):
 
 def shown_letters(rows, beside=()):
     """std-1: {id(row): the scout block members read} for the CS2 board rows (in their own shape; beside: the other app's rows, which
-    help to name a prop's standard line and are not answered for) whose letter is not the one on the row: none on another line than the prop's standard one, a lower one where its side pays less than a standard pick. Only props
+    help to name a prop's standard line and are not answered for; a function is only asked where a graded line has one side) whose letter is not the one on the row: none on another line than the prop's standard one, a lower one where its side pays less than a standard pick. Only props
     where that can happen are read again. The rows, their saved forecasts and the pick log keep the model's letter."""
     if not grade_every.enabled() or not grade_every.reread("cs2"):
         return {}
@@ -639,6 +639,8 @@ def shown_letters(rows, beside=()):
     for x in rows or ():
         by.setdefault(key(x), []).append(x)
     more = {}
+    if callable(beside):
+        beside = beside() if any(x.get("grade") in lc.LETTERS and not (_offered(x, "over") and _offered(x, "under")) for xs in by.values() for x in xs) else ()
     for x in beside or ():
         if (_book(x), x.get("id")) not in mine and key(x) in by:
             more.setdefault(key(x), []).append(x)
