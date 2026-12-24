@@ -67,7 +67,7 @@ export function mount(C) {
   /* my-sports-1223 (SCOUT_MY_SPORTS, features.my_sports): the sports a member follows, in their order. H.my = {v: ids, at: when it was
      saved}; at 0 = never answered. This device's copy is read first, so the first row drawn is already theirs (and the page head opens
      their first sport, server.MY_SPORTS_HEAD); the account copy is prefs.researchHub.sports and the newer of the two wins. With nothing
-     chosen every row, picker and request is as before. web/v3/my-sports.js draws the sheet and the one question. */
+     chosen every row, picker and request is as before. my-sports.js draws the sheet and the one question. */
   const MY_LS='scout-my-sports';
   const cleanMy=v=>v&&typeof v==='object'&&Array.isArray(v.v)&&Number.isFinite(v.at)&&v.at>0?{v:[...new Set(v.v.filter(s=>typeof s==='string'&&/^[a-z0-9]{2,12}$/.test(s)))].slice(0,24),at:v.at}:null;
   const MY_ON=()=>R.me.features?.my_sports===true&&V3UI();
