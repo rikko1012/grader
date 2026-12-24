@@ -14,15 +14,20 @@ The side, the chance and the letter for each prop.
   <header><button type="button" class="back" data-act="leave" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.500 5-7 7 7 7"/></svg></button></header>
   <div class="wire" aria-hidden="true"><svg><path/></svg><img src="__ICON__" alt="" width="64" height="64"></div>
   <div class="hello">
-    <h2 id="in-title" tabindex="-1"><span class="new">Sign in</span><span class="known">Welcome back</span><span class="nomem">No membership on this account</span><span class="due">Your last payment did not go through</span></h2>
+    <h2 id="in-title" tabindex="-1"><span class="new">Sign in</span><span class="known">Welcome back</span><span class="nomem">No membership on this account</span><span class="due">Your last payment did not go through</span><span class="aend">Your Apple subscription has ended</span><span class="adue">Apple could not take your last payment</span></h2>
     <p class="any">Use the email you paid with on Whop.</p>
     <p class="nomem">Paid with another email? Sign in with that one. Just paid with this one? Your board opens here by itself within a minute.</p>
     <p class="due">Update your card on Whop. Your board opens here by itself once the payment is through.</p>
+    <p class="aend">Subscribe again and your board opens here right away.</p>
+    <p class="adue">Check your payment method with Apple. Your board opens here by itself once the payment is through.</p>
   </div>
   <div id="note" role="alert"></div>
   <div class="go">
     <a class="cta due" href="https://whop.com/@me/settings/memberships">Update your card on Whop</a>
-    <a class="cta" id="whop" href="/auth/login?next=%2F%23%2Fboard"><span class="any">Continue with Whop</span><span class="nomem">Use another Whop account</span></a>
+    <button type="button" class="cta aend" data-act="offers">See the plans</button>
+    <button type="button" class="cta adue" data-act="manage">Open my Apple subscription</button>
+    <a class="cta" id="whop" href="/auth/login?next=%2F%23%2Fboard"><span class="any">Continue with Whop</span><span class="nomem">Use another Whop account</span><span class="ap">Sign in with Whop</span></a>
+    <button type="button" class="have rest" data-act="restore">Subscribed through Apple? <b>Restore purchases</b></button>
     <button type="button" class="alt nomem" data-act="offers">See the plans</button>
     <button type="button" class="have any" data-act="start">New to Prop Grader? <b>Start here</b></button>
     <nav class="links" aria-label="Help"><a href="/contact">Help with signing in</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav>

@@ -204,7 +204,7 @@ html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports legend{float:left;paddi
 html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports{display:flex!important;flex-wrap:wrap;justify-content:flex-start;gap:8px}
 html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports legend{width:150px;margin-right:8px;align-self:center}
 html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports label{position:relative;flex:none;width:auto;display:inline-flex;margin:0;padding:0;border:0;background:none}
-html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports input{position:absolute;inset:-2px 0;width:100%;height:calc(100% + 4px);margin:0;opacity:0;cursor:pointer}   /* 44 px to tap, the box is drawn 40 px */
 html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports label span{display:inline-flex;align-items:center;min-height:34px;padding:0 14px;border-radius:999px;color:var(--sc-muted);
   box-shadow:inset 0 0 0 1px var(--sc-hair);font:500 14px/1 var(--sc-font)}
 html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports label:has(input:checked) span{color:var(--sc-text);font-weight:600;background:var(--sc-s2);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-text) 30%,transparent)}

@@ -223,6 +223,7 @@ def test_a_generated_pick_of_a_newer_sport_can_be_shared(fx, monkeypatch):
     rec, now = dict(records(fx)[("vargo", "underdog")]), time.time()
     row = lambda sport, **s: dict(rec, sport=sport, slip_ok=False, scout=dict(rec["scout"], ga="ga-1", units=1.0, hold=None, **s))
     monkeypatch.setattr(cs.grade_every, "enabled", lambda: True)
+    monkeypatch.setattr(cs.grade_every, "mark", lambda sport: 1)                           # the board's grades are made
     monkeypatch.setattr(cs.grade_every, "member_row", lambda sport, r: r)
     for sport in ("nhl", "cfb", "cbb", "valorant"):
         assert cs._why_not(row(sport), "over", now) is None, sport

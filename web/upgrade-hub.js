@@ -3905,7 +3905,7 @@ export function mount(C) {
   function paintGenCounts(){
     H.genOpen={};
     if(!U9A())return;
-    const plat=$('hub-generation-book')?.value,pl=C.PLATFORMS[plat]?.label||'';
+    const plat=$('hub-generation-book')?.value,pl=C.PLATFORMS[plat]?.label||'',long=[],box=$('hub-generation-sports');
     document.querySelectorAll('#hub-generation-sports label').forEach(lab=>{
       const x=lab.querySelector('input');if(!x)return;const b=R.boards[x.value];let n=lab.querySelector('.h-gen-n');
       if(!b||!b.at||b.error||!b.recs){if(n)n.remove();return;}
@@ -3918,8 +3918,11 @@ export function mount(C) {
       const brief=genAll()&&!!R.me.features?.new_sports?.[x.value];
       const t=brief?`${c.toLocaleString()} open`:`${c.toLocaleString()} open on ${pl}`+(inv!==c?` · ${inv.toLocaleString()} on the board`:'');
       if(n.textContent!==t)n.textContent=t;n.dataset.zero=String(c===0);
+      if(genAll()&&!brief)long.push([lab,n,`${c.toLocaleString()} open`,`${c.toLocaleString()} open on ${pl}`]);
       n.title=inv!==c?`${c.toLocaleString()} ${c===1?'line':'lines'} this request can use now; ${inv.toLocaleString()} open pick'em ${inv===1?'line':'lines'} on the ${SPORTS[x.value]||x.value} board for research.`:brief?`${c.toLocaleString()} open on ${pl}`:'';
     });
+    /* a box wider than the phone's row (320 px) says it short as well; the whole count stays in its title */
+    if(box?.clientWidth)long.filter(([lab])=>lab.offsetWidth>box.clientWidth).forEach(([,n,t,whole])=>{n.textContent=t;n.title=n.title||whole;});
   }
   /* the batch's own market filter, by the labels its legs and the loaded boards carry */
   function statsText(b){
@@ -4005,9 +4008,13 @@ export function mount(C) {
   const genRec=l=>{const r=R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id));return r&&Number(r.offer.line)===Number(l.line)?r:null;};
   /* ui-1209: what the board row says about a generated leg - its letter (or Lean wording), its stake and its bump from the opening line.
      The board's own values; nothing when the leg is withheld now, when Grader's side on the board is not the leg's side, or no row is loaded */
+  /* the board row whose grade and stake a made pick prints, or null */
+  function readRow(l,withheld){
+    if(!U9A()||withheld)return null;
+    const r=genRec(l);return !r||!r.scout||r.scout.side!==l.side||r.extra||r.scout.hold||offFact(r)?null:r;   /* the board's own stake guards (v3 stakeOf): no read on reference, held or not-offered rows */
+  }
   function legRead1209(l,withheld){
-    if(!U9A()||withheld)return '';
-    const r=genRec(l);if(!r||!r.scout||r.scout.side!==l.side||r.extra||r.scout.hold||offFact(r))return '';   /* the board's own stake guards (v3 stakeOf): no read on reference, held or not-offered rows */
+    const r=readRow(l,withheld);if(!r)return '';
     const s=r.scout, lean=s.letter_held||!s.grade||/^lean$/i.test(String(s.grade).trim()), word=lean?`Lean ${sideWord(l.side)}`:s.grade;
     const chip=`<span class="sc-grade sc-grade--sm${lean?' sc-grade--lean':''}"${!lean&&/^C/.test(s.grade)?' data-tier="c"':''}>${esc(word)}</span>`;
     const stake=num(s.units)?`<small class="h-gen-stake">Stake ${esc(s.units)}U</small>`:'';
@@ -4057,9 +4064,11 @@ export function mount(C) {
     const statusHtml=`<div class="h-batch-status" data-state="${st.state}" role="status"><p>${H.genFailed?'<b>The latest Generate did not finish.</b> These are your earlier slips. ':''}${esc(batchWhy(st,b))}${old?` Chances, payouts and expected returns below are the values at generation (${genAt}), not current values.`:''}${b.unreadable?` ${b.unreadable} earlier ${b.unreadable===1?'slip':'slips'} could not be read.`:''}</p>${old?fresh:''}</div>`;
     box.innerHTML=(fold?statusHtml+`<details class="h-batch-old"${H.batchOldOpen?' open':''}><summary><b>Earlier batch</b> · ${slips.length} ${slips.length===1?'slip':'slips'} · generated ${genAt} · every game has started</summary>`:'')+`<header class="h-batch-head"><div><span class="h-eyebrow">GENERATED LINEUPS</span><h2>${slips.length} separate ${slips.length===1?'slip':'slips'}</h2><p><span class="h-batch-state" data-state="${st.state}">${BATCH_STATE[st.state]}</span> · generated ${genAt} · ${H.batchSaved?'Saved to your account':'Not yet saved across devices'}${b.options?.mode?' · '+esc(bmTitle(b.options)):''}${b.options?.noRepeatPlayers?' · No repeat players':b.options?.noRepeatProps?' · No repeat props':''}${{no_goblins:' · No goblins',one_goblin:' · At most 1 goblin',standard:' · No goblins or demons'}[b.options?.lines]||''}${b.options?.awpHs==='out'&&(b.options?.sports||[]).includes('cs2')?' · No AWPer headshots':''}${statsText(b)}</p></div>${!H.batchSaved?'<button data-hub="save-batch">Retry save</button>':''}</header>`
       +(fold?'':statusHtml)
-      +(slips.some(s=>s.decision?.kind==='research')?'<p class="h-history-note">Research drafts \u00b7 0U. Check the final payout in your app. No stake is recommended.</p>':'')
+      /* one sentence that agrees with the picks under it: they print the board's stakes, or none of them has one. After a reload the boards
+         may not be read yet: then the picks print no stake and the sentence claims none */
+      +(slips.some(s=>s.decision?.kind==='research')?`<p class="h-history-note">${slips.some(s=>s.legs.some(l=>readRow(l,legWh(l))?.scout.units>0))?'Each stake is for that pick, not for the whole slip. Check the final payout in your app.':slips.some(s=>s.legs.some(l=>!R.boards[l.sport]?.at))?'Check the final payout in your app.':'Research drafts \u00b7 0U. Check the final payout in your app. No stake is recommended.'}</p>`:'')
       +exposureHtml(b)+eligibilityHtml(b,b.options||{},slips.length<(b.options?.count||0))
-      +`<p class="h-batch-note">${b.options?.source==='ev'?'Built from positive-EV book-priced legs using the selected entry rules. The chance beside each leg remains Grader’s published chance, not the book estimate. Every slip is rechecked when opened.':['corr','game'].includes(b.options?.mode)?'Each pick shows the model estimate. Same-game picks that move together do not make any single pick likelier, so these slips show no all-hit chance. Slips that share a game or a player can lose together.':'Each pick shows the model estimate. Ranking also uses settled results where available. The all-hit estimate assumes different matches are independent and counts a push as no win. Slips that share a player can lose together.'}</p>${b.pool?.markets?.length?`<details class="h-batch-note"><summary>Available markets used for ranking</summary><p>${b.pool.markets.map(m=>`${esc(SPORTS[m.sport]||m.sport)} · ${esc(m.label)}: ${esc(m.legs)} eligible props`).join(" · ")}</p><p>We compare combinations that fit your rules. Several picks can come from the same market.</p></details>`:""}<div class="h-batch-grid">${slips.map((s,i)=>{
+      +`<p class="h-batch-note">${b.options?.source==='ev'?'Built from positive-EV book-priced legs using the selected entry rules. The chance beside each leg remains Grader’s published chance, not the book estimate. Every slip is rechecked when opened.':['corr','game'].includes(b.options?.mode)?'Each pick shows the model estimate. Same-game picks that move together do not make any single pick likelier, so these slips show no all-hit chance. Slips that share a game or a player can lose together.':'Each pick shows the model estimate. Ranking also uses settled results where available. The all-hit estimate assumes different matches are independent and counts a push as no win.'+(slips.some(s=>num(s.all_hit)&&s.legs.some(l=>l.gen?.research&&/^No settled record/.test(l.gen.record||'')))?' A pick with no settled record yet counts closer to 50% in it.':'')+' Slips that share a player can lose together.'}</p>${b.pool?.markets?.length?`<details class="h-batch-note"><summary>Available markets used for ranking</summary><p>${b.pool.markets.map(m=>`${esc(SPORTS[m.sport]||m.sport)} · ${esc(m.label)}: ${esc(m.legs)} eligible props`).join(" · ")}</p><p>We compare combinations that fit your rules. Several picks can come from the same market.</p></details>`:""}<div class="h-batch-grid">${slips.map((s,i)=>{
       const ss=st.slips[i]||{state:st.state}, closed=ss.state==='historical'||ss.state==='partly_started', recheck=!closed&&ss.state!=='current';
       /* combined-1204 review: a leg held since generation prints no chance, and the slip's all-hit chance / expected return
          (which multiply that chance in) are not shown */
@@ -5408,7 +5417,7 @@ export function mount(C) {
   }
   const NAV=[['board','Board'],['studio','Slips'],...(EV_ON?[['ev','EV']]:[]),...(ARB_ON?[['arb','Arbitrage']]:[]),...(BOOKS_ON?[['books','Sportsbooks']]:[]),['picks','My picks'],['record','Public Record'],['tools','Tools']];
   const pickStatus=[['all','All outcomes'],['pending','Pending'],['hit','Won'],['miss','Lost'],['push','Pushed'],['void','Void']];
-  document.body.insertAdjacentHTML('beforeend',`<section id="u-hub" class="scout-hub" aria-label="All sports research" hidden>
+  document.body.insertAdjacentHTML('beforeend',`<section id="u-hub" class="scout-hub"${R.me.features?.apple_member===true?' data-billing="apple"':''} aria-label="All sports research" hidden>
     <aside class="h-sidebar"><a class="h-brand" href="/"><span>1T</span><b>PROP <em>GRADER</em></b></a><nav aria-label="Research hub">${NAV.map(([id,label])=>`<button data-hub="section" data-id="${id}">${label}${id==='tools'?' <span id="hub-alert-count" aria-label="New filter matches"></span>':''}</button>`).join('')}</nav><div class="h-sidebar-foot"><button data-hub="close">Classic board ↗</button></div></aside>
     <div class="h-center" id="hub-center"><header class="h-top"><div><span class="h-eyebrow">PROP GRADER / RESEARCH</span><h1 id="hub-title">Player props</h1></div><div class="h-top-actions"></div></header>
       <section id="hub-board-section">
