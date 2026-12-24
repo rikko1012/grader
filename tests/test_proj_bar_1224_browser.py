@@ -55,6 +55,18 @@ def test_the_projection_stands_in_a_column_of_its_own(engines, env, monkeypatch,
         c.close()
 
 
+def test_on_the_smallest_phone_the_games_keep_the_room(engines, env, monkeypatch):  # noqa: F811
+    c, p = open_fixture(engines("chromium"), env, monkeypatch, {"width": 320, "height": 700}, "dark", "nba")
+    try:
+        for n in (5, 10):
+            press(p, n)
+            f = p.evaluate(CHART)
+            assert f["own"] is None and f["games"] == n and p.locator("#hub-detail .v3p-c2__plot.has-proj").count() == 0, f
+        assert not p.errors
+    finally:
+        c.close()
+
+
 @BOTH
 def test_a_moved_test_line_takes_it_away_and_back(engines, env, monkeypatch, which):  # noqa: F811
     c, p = open_fixture(engines(which), env, monkeypatch, {"width": 402, "height": 778}, "light", "nba")

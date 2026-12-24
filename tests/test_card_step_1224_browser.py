@@ -65,7 +65,7 @@ def test_a_flick_goes_to_the_next_player_and_back_leads_to_the_board(app, which)
         p.wait_for_timeout(250)
         assert p.evaluate(NOW)["id"] == stay, name
     p.evaluate("document.querySelector('#hub-detail').scrollTop = 0")
-    p.evaluate("() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('#hub-detail .h-card-head h3')); getSelection().removeAllRanges(); getSelection().addRange(r); }")
+    p.evaluate("() => { const n = document.querySelector('#hub-detail .h-card-head h3'), r = document.createRange(); n.style.cssText += ';user-select:text;-webkit-user-select:text'; r.selectNodeContents(n); getSelection().removeAllRanges(); getSelection().addRange(r); }")
     flick(p, -160)
     p.wait_for_timeout(250)
     assert p.evaluate(NOW)["id"] == stay                       # he is selecting text

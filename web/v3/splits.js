@@ -744,6 +744,10 @@
       Math.ceil([...el.textContent].reduce((w, ch) => w + (ch === '.' ? 3.5 : digit), padding))));
     const axis = width('.v3p-c2__axis span', 24, 7);
     /* Grader's own bar stands between the newest game and the line's label, in a column of its own: no game, never counted as one */
+    if (plot.clientWidth && plot.clientWidth < 260) {   /* a phone under 360px: the games need all of the room, and the number is said above */
+      plot.querySelector('.v3p-c2__proj')?.remove();
+      plot.classList.remove('has-proj');
+    }
     const proj = width('.v3p-c2__proj b', 0, 3, 6.7);
     const line = width('.v3p-c2__line em', 0, proj ? 32 : 36);
     /* "slide" (ui_v3.py LAUNCH): ten games stand side by side on every phone from 375px, so the finger reaches each one without a swipe */
