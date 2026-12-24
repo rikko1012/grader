@@ -214,7 +214,7 @@ def test_every_part_fits_reads_plainly_and_can_be_tapped(member, size):
         o = p.evaluate("""()=>{const c=document.getElementById('hub-center'),s=document.querySelector('.c2'),vis=e=>e.offsetParent;
             return {text:s.innerText,over:Math.max(c.scrollWidth-c.clientWidth,document.documentElement.scrollWidth-innerWidth),
             small:[...s.querySelectorAll('*')].filter(e=>vis(e)&&[...e.childNodes].some(n=>n.nodeType===3&&n.data.trim())&&parseFloat(getComputedStyle(e).fontSize)<11).length,
-            tap:[...s.querySelectorAll('button,a,select,input,textarea,summary')].filter(e=>vis(e)&&!e.closest('.c2-seg')&&e.getBoundingClientRect().height<43.5).map(e=>e.className+' '+e.textContent.slice(0,20))}}""")
+            tap:[...s.querySelectorAll('button,a,select,input,textarea,summary')].filter(e=>vis(e)&&e.getBoundingClientRect().height<43.5).map(e=>e.className+' '+e.textContent.slice(0,20))}}""")
         assert o["over"] <= 1 and o["small"] == 0 and o["tap"] == [] and not WORDS.search(o["text"]), (where, o["over"], o["small"], o["tap"], WORDS.findall(o["text"]))
     for tab in ("overview", "history", "match", "lines"):
         p.locator("#c2-t-" + tab).click()
