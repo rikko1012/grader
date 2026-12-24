@@ -708,7 +708,7 @@ html[data-ui-v3] #u-hub #hub-studio-section .h-batch-grid{gap:18px}
 }
 
 /* slip-check-locks-1224: live lock countdown pills + "Check a slip you have" multi-player finder */
-html[data-ui-v3] #u-hub .sb-lock{display:inline-flex;align-items:center;margin-left:6px;padding:2px 7px;border-radius:999px;background:var(--sc-s2);color:var(--sc-muted);
+html[data-ui-v3] #u-hub .sb-lock{display:table;margin:4px 0 0;padding:2px 7px;border-radius:999px;background:var(--sc-s2);color:var(--sc-muted);
   box-shadow:inset 0 0 0 1px var(--sc-edge);font:500 11px/1.2 var(--sc-font);vertical-align:middle;white-space:nowrap}
 html[data-ui-v3] #u-hub .sb-lock.is-soon{background:var(--sc-near-tint);color:var(--sc-text);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-near) 45%,transparent)}
 html[data-ui-v3] #u-hub .sb-lock.is-started{background:var(--sc-poor-tint);color:var(--sc-poor);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-poor) 45%,transparent)}

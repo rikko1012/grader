@@ -169,3 +169,23 @@ def test_no_sheet_of_the_phone_ends_below_the_largest_iphone():
         head = (v3 / name).read_text(encoding="utf-8").split(what)[0]
         assert int(re.findall(r"@media ?\(max-width: ?(\d+)px\)", head)[-1]) >= 600, name
     assert "(max-width: 600px)" in (v3 / "pricing.js").read_text(encoding="utf-8")
+
+
+def test_light_theme_headings_and_button_words_are_readable(engines, env, expansion):  # noqa: F811
+    """the guide's headings were white on white in the light theme, and the count on Apply filters dark on blue"""
+    c, p = opened(engines("chromium"), env, theme="light")
+    ink = "s => { const e = document.querySelector(s); return [getComputedStyle(e).color, getComputedStyle(e.parentElement).color]; }"
+    try:
+        p.evaluate("document.querySelector('#hub-board-section .rx-actions>button[data-rx=filters]').click()")
+        p.wait_for_selector("dialog[open] footer button[data-rx=apply]")
+        p.evaluate("document.querySelector('dialog[open] footer button[data-rx=apply] small') || document.querySelector('dialog[open] footer button[data-rx=apply]').append(document.createElement('small'))")
+        small, button = p.evaluate(ink, "dialog[open] footer button[data-rx=apply] small")
+        assert small == button
+        p.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+        p.evaluate("location.hash = '#/tools?v3=guide'")
+        p.wait_for_selector(".sc-guide__s h2")
+        for s in (".sc-guide__h", ".sc-guide__s h2"):
+            r = [int(x) for x in p.evaluate(ink, s)[0][4:-1].split(",")[:3]]
+            assert max(r) < 90, (s, r)
+    finally:
+        c.close()

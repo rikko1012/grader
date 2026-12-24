@@ -78,6 +78,7 @@ html[data-ui-v3] .sc-guide__head{position:relative;overflow:hidden;padding:28px 
   box-shadow:var(--sc-ring)}
 html[data-ui-v3] .sc-guide__eye{display:block;font-size:var(--sc-fs-12,12px);font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--sc-accent)}
 html[data-ui-v3] .sc-guide__h{margin:6px 0 6px;font-size:var(--sc-fs-40,40px);line-height:1.05;font-weight:600;letter-spacing:var(--sc-track-display,-.035em);outline:0}
+html[data-ui-v3] :is(.sc-guide__h,.sc-guide__s h2){color:var(--sc-text)!important}      /* the hub's own headings are white in both themes */
 html[data-ui-v3] .sc-guide__lead{margin:0;color:var(--sc-muted);font-size:var(--sc-fs-17,17px)}
 html[data-ui-v3] .sc-guide__acts{margin-top:16px}
 html[data-ui-v3] .sc-guide__go{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 18px;border:0;border-radius:var(--sc-r-md,12px);

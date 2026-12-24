@@ -240,7 +240,7 @@
             return '<li><span class="sb-check__m"><b>' + esc(side + ' ' + r.offer.line + ' ' + (r.market.stat_label || r.market.stat)) + '</b><small>' + esc(plat + ' · ' + (r.market.period_label || r.market.period) + p) + '</small></span>' + g +
               '<button type="button" class="sb-check__add" data-hub="add" data-id="' + esc(x.k) + '" aria-label="' + esc('Add ' + r.player.name + ' ' + side + ' ' + r.offer.line) + '">+ Add</button></li>';
           }).join('') + '</ul></div>';
-        }).join('') + (who.length > 4 ? '<p class="sb-check__none">' + (who.length - 4) + ' more players match “' + esc(raw) + '”. Type the full name.</p>' : '');
+        }).join('') + (who.length > 4 ? '<p class="sb-check__none">' + (who.length === 5 ? '1 more player matches “' : (who.length - 4) + ' more players match “') + esc(raw) + '”. Type the full name.</p>' : '');
       }).join('');
     }
     box.querySelector('.sb-check__go').addEventListener('click', search);
