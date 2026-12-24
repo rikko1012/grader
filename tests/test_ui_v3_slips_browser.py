@@ -435,6 +435,7 @@ def test_v3_quick_check_never_mixes_two_players_and_prints_no_made_up_chance(bro
     try:
         p.wait_for_selector('#hub-rows tr[data-record]')
         p.goto(env.url + '/#/slips?tab=slip')
+        p.locator('[role=tab][data-hub=studio-tab][data-id=slip]').click()
         p.wait_for_selector('.sb-check > summary')
         p.evaluate("""() => { const line = (name, team, p, side = 'over') => ({sport: 'nba', player: {name, team}, event: {id: 'g'}, offer: {platform: 'prizepicks', line: 9.5},
             market: {line_type: 'standard', stat: 'points', stat_label: 'Points', period_label: 'Full game'}, scout: {side, p_side: p, grade: 'B'}});

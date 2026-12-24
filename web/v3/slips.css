@@ -309,6 +309,7 @@ html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card>footer small:empty
 /* ------------------------------------------------------------------ Tracked */
 html[data-ui-v3] #u-hub #hub-studio-section .h-tracked-slips{margin:16px 0 0;padding:0;border:0;background:none}
 html[data-ui-v3] #u-hub #hub-studio-section .h-tracked-slips>header{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:0 0 14px;padding:0;border:0;background:none}
+@media (max-width:640px){html[data-ui-v3] #u-hub #hub-studio-section .h-tracked-slips>header{align-items:stretch}html[data-ui-v3] #u-hub #hub-studio-section .h-tracked-slips>header button{align-self:flex-end}}
 html[data-ui-v3] #u-hub #hub-studio-section .h-tracked-slips>header h2{margin:0;font:600 22px/1.2 var(--sc-font);letter-spacing:-.02em;color:var(--sc-text)}
 html[data-ui-v3] #u-hub #hub-studio-section .h-tracked-slips>header p{margin:4px 0 0;color:var(--sc-muted);font:400 13.5px/1.45 var(--sc-font)}
 html[data-ui-v3] #u-hub #hub-studio-section .h-tracked-slips>header button{flex:none;min-height:32px;padding:0;border:0;background:none;color:var(--sc-link);font:500 14px/1 var(--sc-font);box-shadow:none;cursor:pointer}
@@ -660,7 +661,7 @@ html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-btn:disabled{
 }
 @media (max-width:719px){
   html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports legend{width:auto;margin:0}
-  html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-bar{flex:1 1 auto;justify-content:flex-end}
+  html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-bar{flex:1 0 100%;justify-content:flex-end}
   html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-n{margin-right:0}
   html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-btn{min-height:34px;padding:0 12px}
 }
@@ -732,3 +733,7 @@ html[data-ui-v3] #u-hub .sb-check__m{flex:1 1 0;min-width:0}
 html[data-ui-v3] #u-hub .sb-check__m b{display:block;font:600 13.5px/1.25 var(--sc-font);color:var(--sc-text)}
 html[data-ui-v3] #u-hub .sb-check__m small{display:block;margin-top:2px;font:400 12px/1.25 var(--sc-font);color:var(--sc-muted)}
 html[data-ui-v3] #u-hub .sb-check__add{flex:none;min-height:44px;padding:0 11px;border:0;border-radius:var(--sc-r-sm);background:var(--sc-cta-bg);color:var(--sc-cta-ink);font:600 13px/1 var(--sc-font);cursor:pointer;white-space:nowrap}
+
+/* app-size-1224: the app shows its page at three quarters; what is pressed often on Slips and Edge keeps a finger's height (44 = 33 on the glass) */
+html[data-app-feel][data-ui-v3] #u-hub :is(.sb-qs-book,.sb-qs-jump),html[data-app-feel][data-ui-v3] #u-hub .sc-v3-edge .sc-pill,
+html[data-app-feel][data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-btn{min-height:44px}

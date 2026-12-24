@@ -256,12 +256,16 @@ APP_VIEW = re.compile(rb'<meta name="viewport"[^>]*>')
 def app_scale():
     """app-size-1224 (owner 2026-12-24, with a picture of the site in Safari at 75 %: "Make the in app feel & look like this"): how large the
     iPhone app shows its page. 0.75 = a page a third wider on the same glass, so more of the board and the phone layout of 536 px. Read per
-    request, no deploy: SCOUT_APP_SCALE=1 is the size before, anything from 0.6 to 1 in between. The site itself never changes."""
+    request, no deploy: SCOUT_APP_SCALE=1 (or 0, off, no, false) is the size before, 0.74 to 1 in between (below that the largest iPhone, 440 wide, passes
+    600 px and leaves the phone layout). The site itself never changes."""
+    say = os.environ.get("SCOUT_APP_SCALE", "0.75").strip().lower()
+    if say in ("off", "no", "false"):
+        return 1.0
     try:
-        v = round(float(os.environ.get("SCOUT_APP_SCALE", "0.75").strip()), 3)
+        v = round(float(say), 3)
     except ValueError:
         return 0.75
-    return v if 0.6 <= v <= 1 else 1.0
+    return v if 0.74 <= v <= 1 else 1.0
 
 
 def _app_size(out):
@@ -269,7 +273,7 @@ def _app_size(out):
     if v == 1:
         return out
     s = b"%g" % v
-    # shell.js and app-like.js leave a page alone that says both maximum-scale and user-scalable; app-live.js reads initial-scale here
+    # shell.js and app-like.js leave a page alone that says both maximum-scale and user-scalable
     return APP_VIEW.sub(b'<meta name="viewport" content="width=device-width, initial-scale=' + s + b', minimum-scale=' + s + b', maximum-scale=' + s + b', user-scalable=no">', out, count=1)
 
 

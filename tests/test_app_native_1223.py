@@ -51,7 +51,7 @@ def test_the_app_shows_its_page_at_three_quarters_and_the_site_never_does(v3env,
     assert said(SAFARI) == site == before and len(site) == 1 and b"0.75" not in site[0]
     monkeypatch.setenv("SCOUT_APP_SCALE", "0.85")                       # read per request: another size needs no release
     assert b"initial-scale=0.85" in said(APP)[0]
-    for raw, size in (("nonsense", 0.75), ("3", 1.0), ("0.1", 1.0), ("nan", 1.0), ("", 0.75)):
+    for raw, size in (("nonsense", 0.75), ("3", 1.0), ("0.1", 1.0), ("nan", 1.0), ("", 0.75), ("off", 1.0), ("No", 1.0), ("0.7", 1.0)):
         monkeypatch.setenv("SCOUT_APP_SCALE", raw)
         assert ui_v3.app_scale() == size
 

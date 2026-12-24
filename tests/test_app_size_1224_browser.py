@@ -33,7 +33,7 @@ def opened(engine, env, w=402, h=778, ua=APP, theme="dark"):  # noqa: F811
     return c, p
 
 
-@pytest.mark.parametrize("w,h,page", [(402, 778, 536), (375, 667, 500), (430, 860, 573), (320, 568, 427)])
+@pytest.mark.parametrize("w,h,page", [(402, 778, 536), (375, 667, 500), (430, 860, 573), (440, 868, 587), (320, 568, 427)])
 @pytest.mark.parametrize("which", ["chromium", "webkit"])
 def test_the_page_is_a_third_wider_and_nothing_sticks_out(engines, env, expansion, which, w, h, page):  # noqa: F811
     c, p = opened(engines(which), env, w, h)
@@ -46,6 +46,31 @@ def test_the_page_is_a_third_wider_and_nothing_sticks_out(engines, env, expansio
               return {wide: document.documentElement.clientWidth, all: document.documentElement.scrollWidth, scale: visualViewport.scale, seen: visualViewport.height, low: b.bottom, right: b.right, top: t.top}; }""")
             assert abs(s["wide"] - page) <= 1 and s["all"] <= s["wide"] and abs(s["scale"] - .75) < .01, (hash_, s)
             assert s["top"] == 0 and abs(s["low"] - s["seen"]) <= 1.5 and abs(s["right"] - s["wide"]) <= 1, (hash_, s)      # the bottom bar stands on the bottom edge
+        assert not p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("w,h", [(402, 778), (430, 860), (440, 868)])
+@pytest.mark.parametrize("which", ["chromium", "webkit"])
+def test_every_iphone_has_its_sheets_from_the_bottom_edge_to_edge(engines, env, expansion, which, w, h):  # noqa: F811
+    """440 / 0.75 is a page of 587: past the 560 and 580 px where two kinds of sheet became a panel of the desktop"""
+    c, p = opened(engines(which), env, w, h)
+    where = """() => { const d = [...document.querySelectorAll('dialog[open]')].pop(), b = d.getBoundingClientRect();
+      return [b.left, document.documentElement.clientWidth - b.right, visualViewport.height - b.bottom, b.top, d.classList.contains('fe-low') || d.classList.contains('fe-grab')]; }"""
+
+    def low(name):
+        p.wait_for_function("document.querySelector('dialog[open]')")
+        p.wait_for_timeout(700)
+        left, right, under, top, held = p.evaluate(where)
+        assert max(abs(left), abs(right), abs(under)) <= 1.5 and top > 20 and held, (name, left, right, under, top, held)
+        p.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+        p.wait_for_function("!document.querySelector('dialog[open]')")
+        p.wait_for_timeout(400)
+    try:
+        for name, sel in (("filters", ".rx-actions>button[data-rx=filters]"), ("sports", ".rx-sport-list")):
+            p.evaluate("s => document.querySelector('#hub-board-section ' + s).click()", sel)
+            low(name)
         assert not p.errors
     finally:
         c.close()
@@ -133,3 +158,14 @@ def test_a_field_is_not_taken_for_an_open_keyboard_and_a_keyboard_is(engines, en
         assert p.evaluate(kb) == [False, False] and not p.errors
     finally:
         c.close()
+
+
+def test_no_sheet_of_the_phone_ends_below_the_largest_iphone():
+    """the split filters of a card, the board's sheets and the price sheet keep their phone form up to 600 px (440 / 0.75 = 587)"""
+    import pathlib
+    import re
+    v3 = pathlib.Path(__file__).resolve().parent.parent / "web" / "v3"
+    for name, what in (("splits.css", "dialog.v3s-modal{margin:auto auto 0"), ("research.css", "dialog.rx-sheet[open]{inset:auto 0 0 0")):
+        head = (v3 / name).read_text(encoding="utf-8").split(what)[0]
+        assert int(re.findall(r"@media ?\(max-width: ?(\d+)px\)", head)[-1]) >= 600, name
+    assert "(max-width: 600px)" in (v3 / "pricing.js").read_text(encoding="utf-8")

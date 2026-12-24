@@ -637,6 +637,7 @@
       if (el) new MutationObserver(q).observe(el, {childList: true, subtree: true, characterData: true});
     });
     sec.querySelectorAll('[data-studio-panel]').forEach(function (p) { new MutationObserver(q).observe(p, {attributes: true, attributeFilter: ['hidden']}); });
+    setInterval(function () { if (!document.hidden && !sec.hidden) q(); }, 30000);      /* the countdowns go on by themselves */
     document.addEventListener('scout-v3-recs', function () { legIx.n = -1; q(); });   /* a new board answer: stakes re-read */
     run();
   }

@@ -134,7 +134,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-recipe label{font-size:15px;font
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-recipe>div{display:flex;gap:8px;margin:9px 0}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-recipe input{flex:1}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-recipe [data-save-status]{color:var(--c-blue);font-weight:600;margin-top:4px}
-@media(max-width:560px){
+@media(max-width:600px){
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3 dialog.v3s-modal{margin:auto auto 0;width:100vw;max-height:92dvh;max-height:calc(100dvh - max(14px,env(safe-area-inset-top)));border-radius:20px 20px 0 0;border-width:1px 0 0}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>:is(header,footer,.v3s-content){padding-left:16px;padding-right:16px}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-content .v3s-range{padding-left:12px;padding-right:12px}

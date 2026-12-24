@@ -74,7 +74,7 @@
      batch is judged against it (batchStatus), so a device whose clock is wrong never shows a passed batch as current. */
   let SKEW = 0;
   const serverNow = () => Date.now() + SKEW;
-  window.scoutNow = serverNow;                                   /* the countdowns of My slip (web/v3/slips.js) */
+  window.scoutNow = serverNow;                                   /* the countdowns of My slip */
   function noteServerTime(r) {
     const t = Date.parse((r && r.headers && r.headers.get("Date")) || "");
     if (Number.isFinite(t)) SKEW = t - (r.scoutAt || Date.now());   /* scoutAt: when an early answer landed, not when it was read (server.FAST_HEAD) */
