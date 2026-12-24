@@ -211,7 +211,8 @@ def test_slips_loaded_again_is_on_its_tab(app):  # noqa: F811
 
 def test_what_was_typed_on_another_page_is_back(app):  # noqa: F811
     p = app(path="/#/ev", wait=False)
-    p.wait_for_selector("#ev-q", state="visible", timeout=20000)
+    p.wait_for_selector("#ev-q", state="attached", timeout=20000)
+    p.evaluate("document.querySelectorAll('#hub-ev-section details').forEach(d => d.open = true)")      # the search sits in "Search and filters"
     p.locator("#ev-q").fill("Karl")
     p.wait_for_timeout(300)
     p.reload()
