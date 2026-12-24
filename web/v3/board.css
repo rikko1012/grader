@@ -1208,6 +1208,18 @@ html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools{display:none}
  }
 }
 /* zero-lag-1222: skip layout/paint for offscreen board rows during scroll and filter switches (zero visual change) */
+/* recent searches strip below #hub-q (craft.md #1) */
+html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent{display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:1 1 100%;margin:4px 0 6px;padding:2px 0}
+html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent[hidden]{display:none!important}
+html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-lbl{font:500 12px/1 var(--sc-font);color:var(--sc-faint);margin-right:2px}
+html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-chip{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border:0;border-radius:999px;background:var(--sc-s2);color:var(--sc-text);box-shadow:inset 0 0 0 1px var(--sc-edge);font:500 13px/1 var(--sc-font);cursor:pointer;white-space:nowrap;max-width:180px;overflow:hidden;text-overflow:ellipsis}
+html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-chip:is(:hover,:focus-visible){background:var(--sc-s3,var(--sc-s2));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-accent) 55%,transparent)}
+html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-clr{display:inline-flex;align-items:center;min-height:36px;padding:0 8px;border:0;background:none;color:var(--sc-muted);font:500 12.5px/1 var(--sc-font);cursor:pointer;margin-left:auto}
+html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-clr:is(:hover,:focus-visible){color:var(--sc-text)}
+@media (max-width:640px){
+  html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-chip,
+  html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent-clr{min-height:44px}
+}
 @media (max-width:1100px){
   html[data-ui-v3] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{content-visibility:auto;contain-intrinsic-size:auto 220px}
   /* uniform-cards-1223: consistent header pill, hit-strip borders, surface depth, and card rhythm across all 14 sports */

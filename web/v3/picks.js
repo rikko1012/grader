@@ -114,6 +114,56 @@
       '<span><i class="v"></i>Push or void <b class="sc-num">' + (push + vd) + '</b></span><span><i class="p"></i>Pending <b class="sc-num">' + pend + '</b></span></div>' +
       (rec.rule ? '<p class="v3c-rule">' + esc(rec.rule) + (rec.scope ? ' ' + esc(rec.scope) + '.' : '') + '</p>' : '');
   }
+  function paintStarred(sec, top) {
+    var strip = sec.querySelector('.v3c-starred');
+    var bell = typeof window.GraderBell === 'function' ? window.GraderBell() : null;
+    var watch = bell && Array.isArray(bell.watch) ? bell.watch : [];
+    if (!watch.length) {
+      if (strip) setHidden(strip, true);
+      return;
+    }
+    if (!strip) {
+      strip = document.createElement('section');
+      strip.className = 'v3c-starred';
+      strip.setAttribute('aria-label', 'Starred players');
+      strip.addEventListener('click', function (e) {
+        var btn = e.target.closest('button[data-star-key]');
+        if (!btn) return;
+        var b = typeof window.GraderBell === 'function' ? window.GraderBell() : null;
+        if (b && typeof b.open === 'function') b.open(btn.dataset.starKey);
+      });
+      top.insertAdjacentElement('afterend', strip);
+    }
+    var recs = bell.records || [], byPk = Object.create(null);
+    recs.forEach(function (r) {
+      if (!r || (bell.unavailable && bell.unavailable(r)) || (bell.ga && bell.ga(r))) return;
+      var pk = bell.playerKey ? bell.playerKey(r) : '';
+      if (!pk || watch.indexOf(pk) < 0) return;
+      var sc = r.scout || {}, p = num(sc.p_side) ? sc.p_side : 0;
+      var cur = byPk[pk];
+      if (!cur || p > cur.p) byPk[pk] = {r: r, p: p, k: bell.key ? bell.key(r) : ''};
+    });
+    var live = watch.map(function (pk) { return byPk[pk]; }).filter(Boolean);
+    var html = '<header class="v3c-star-head"><h3>Starred players <span class="sc-num">' + watch.length + '</span></h3>' +
+      (live.length ? '<small>' + live.length + ' with open lines</small>' : '<small>No open lines right now</small>') + '</header>';
+    if (live.length) {
+      html += '<div class="v3c-star-list">' + live.slice(0, 12).map(function (item) {
+        var r = item.r, sc = r.scout || {}, side = sc.side ? (sc.side === 'over' ? 'Over' : 'Under') : '';
+        var line = r.offer && r.offer.line != null ? r.offer.line : '';
+        var stat = (r.market && r.market.stat_label) || '';
+        var meta = [side, line, stat].filter(function (x) { return x !== ''; }).join(' ');
+        var chance = num(sc.p_side) ? pct(sc.p_side) : '';
+        var grade = sc.grade && /^[A-D][+-]?$/.test(sc.grade) ? sc.grade : '';
+        return '<button type="button" class="v3c-star-chip" data-star-key="' + esc(item.k) + '">' +
+          '<b>' + esc((r.player && r.player.name) || 'Player') + '</b>' +
+          '<span>' + esc(meta || 'Open line') + '</span>' +
+          (chance || grade ? '<em class="sc-num">' + esc([grade, chance].filter(Boolean).join(' · ')) + '</em>' : '') +
+          '</button>';
+      }).join('') + '</div>';
+    }
+    if (strip.dataset.html !== html) { strip.innerHTML = html; strip.dataset.html = html; }
+    setHidden(strip, false);
+  }
   function decoratePicks() {
     var sec = $('hub-picks-section'), box = $('hub-picks-body');
     if (!sec || !box) return;
@@ -124,6 +174,7 @@
       top.innerHTML = '<div class="v3c-score-box"></div><div class="v3c-pill-rows"></div>';
       sec.insertBefore(top, box);
     }
+    if (!sec.hidden) paintStarred(sec, top);
     var list = domReceipts(box), filters = sec.querySelector('.h-pick-filters');
     var any = !!box.querySelector('.u-pick, .h-pick-summary') || (filters && !filters.hidden);
     setHidden(top, !any);

@@ -369,17 +369,89 @@
     for (var k = 0; k < all.length; k++) if (wide[k]) all[k].classList.add('sc-foot2');
   }
 
-  /* ---------------------------------------------------------------- phone search: the header's search button opens the hub's own box */
+  /* ---------------------------------------------------------------- phone search: the header's search button opens the hub's own box + last-5 recent searches */
   function wireSearch(hub) {
     var sec = $('hub-board-section'), q = $('hub-q');
     if (!sec || !q) return;
+    var REC_KEY = 'pg_recent_q_v1', recTimer = 0;
+    function readRec() {
+      try {
+        var raw = JSON.parse(localStorage.getItem(REC_KEY) || '[]');
+        if (!Array.isArray(raw)) return [];
+        return raw.filter(function (s) { return typeof s === 'string' && s.trim().length >= 2; }).slice(0, 5);
+      } catch (_) { return []; }
+    }
+    function saveRec(val) {
+      var t = String(val || '').trim().slice(0, 40);
+      if (t.length < 2) return;
+      var low = t.toLowerCase();
+      var next = [t].concat(readRec().filter(function (x) { return x.toLowerCase() !== low; })).slice(0, 5);
+      try { localStorage.setItem(REC_KEY, JSON.stringify(next)); } catch (_) {}
+    }
+    var host = q.closest('.h-search') || q.parentNode;
+    var tray = sec.querySelector('.sc-bd-recent');
+    if (!tray && host && host.parentNode) {
+      tray = document.createElement('div');
+      tray.className = 'sc-bd-recent';
+      tray.setAttribute('role', 'region');
+      tray.setAttribute('aria-label', 'Recent searches');
+      tray.hidden = true;
+      host.insertAdjacentElement('afterend', tray);
+    }
+    function paintRec() {
+      if (!tray) return;
+      var items = readRec();
+      var show = document.activeElement === q && !q.value.trim() && items.length > 0;
+      if (!show) { tray.hidden = true; return; }
+      tray.innerHTML = '<span class="sc-bd-recent-lbl">Recent</span>' +
+        items.map(function (s) {
+          return '<button type="button" class="sc-bd-recent-chip" data-rq="' + V.esc(s) + '">' + V.esc(s) + '</button>';
+        }).join('') +
+        '<button type="button" class="sc-bd-recent-clr" data-rq-clear="1">Clear</button>';
+      tray.hidden = false;
+    }
+    if (tray) {
+      tray.addEventListener('mousedown', function (e) { e.preventDefault(); });
+      tray.addEventListener('click', function (e) {
+        var clr = e.target.closest('[data-rq-clear]');
+        if (clr) {
+          try { localStorage.removeItem(REC_KEY); } catch (_) {}
+          tray.hidden = true;
+          return;
+        }
+        var chip = e.target.closest('[data-rq]');
+        if (!chip) return;
+        var val = chip.getAttribute('data-rq') || '';
+        q.value = val;
+        saveRec(val);
+        sec.classList.add('sc-bd-search');
+        tray.hidden = true;
+        q.dispatchEvent(new Event('input', {bubbles: true}));
+      });
+    }
     document.addEventListener('click', function (e) {
       if (!e.target.closest || !e.target.closest('.sc-v3-bar [data-v3="search"]')) return;
       var tools = sec.querySelector('.pg-board-tools[aria-expanded="true"]');
       if (tools) tools.click();                       /* the open tools stand under the head: the field came out below them, under the keyboard */
       sec.classList.add('sc-bd-search');
+      setTimeout(paintRec, 0);
     }, true);
-    q.addEventListener('blur', function () { if (!q.value) sec.classList.remove('sc-bd-search'); });
+    q.addEventListener('focus', paintRec);
+    q.addEventListener('input', function () {
+      paintRec();
+      clearTimeout(recTimer);
+      var v = q.value.trim();
+      if (v.length >= 2) recTimer = setTimeout(function () { saveRec(q.value); }, 1200);
+    });
+    q.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && q.value.trim().length >= 2) { saveRec(q.value); if (tray) tray.hidden = true; }
+    });
+    q.addEventListener('blur', function () {
+      clearTimeout(recTimer);
+      if (q.value.trim().length >= 2) saveRec(q.value);
+      if (tray) tray.hidden = true;
+      if (!q.value) sec.classList.remove('sc-bd-search');
+    });
   }
 
 
