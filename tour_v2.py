@@ -235,6 +235,8 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         html = html.replace(mark, text)
     if app:                                                 # its first screens are written out above: nothing to hide without a script
         html = re.sub(r"<noscript>.*?</noscript>\s*", "", html, flags=re.S)
+    if not str(account).startswith("apple-"):               # what only an Apple subscriber reads is on their page alone
+        html = re.sub(r'[ \t]*<(button|p)\b[^>]*class="(?:cta )?a(?:end|due)"[^>]*>.*?</\1>\s*?\n|<span class="(?:aend|adue|ap)">.*?</span>', "", html)
     if account:                                             # someone signed in with a Whop account that has no membership, or a payment that failed
         html = html.replace('<html lang="en">', f'<html lang="en" data-account="{account if account in ACCOUNTS else "none"}">', 1)
     for mark, (name, kind) in INLINE.items():

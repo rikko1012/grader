@@ -92,7 +92,7 @@
 #note b{display:block;font:700 15px/21px var(--body)}
 #note p{margin-top:2px;color:var(--mut);font:400 14px/19px var(--body)}
 .go{margin-top:auto;padding:14px 16px 2px}
-.go .cta{height:52px;font-size:16.5px}
+.go .cta{width:100%;height:52px;font-size:16.5px}
 .go .alt{width:100%;margin-top:9px}
 #in[data-from=tour] .have{display:none}
 .go .links{margin-top:2px}

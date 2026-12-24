@@ -651,12 +651,13 @@ def test_an_apple_subscription_that_ended_or_was_not_paid(phone, sells, monkeypa
     clean(p)
     assert p.locator("#in-title").inner_text() == ("Apple could not take your last payment" if due else "Your Apple subscription has ended")
     said = p.locator("#in .go :is(a, button):visible").all_inner_texts()
+    assert len(set(p.locator("#in .go :is(.cta, .alt):visible").evaluate_all("l => l.map(b => Math.round(b.getBoundingClientRect().width))"))) == 1
     assert said[:2] == ["Open my Apple subscription" if due else "See the plans", "Sign in with Whop"]
     if due:
         p.locator("[data-act='manage']").tap()
         assert [m for n, m in p.evaluate("__sent") if n == "buy"] == [{"action": "manage"}]     # no plan to buy twice
     else:
-        p.locator("#in [data-act='offers']").tap()
+        p.locator("#in [data-act='offers']:visible").tap()
         assert dock(p)[0] == "Subscribe with Apple"
         assert ctx.cookies()                               # their own Apple sign-in stays: the app renews that very one
 
