@@ -1513,7 +1513,8 @@
   function picLeg(l) {
     const r = picRecord(l), label = legLabel(l), m = /^(?:([A-F][+-]?)|Lean) (?:Over|Under)$/.exec(label), kind = l.line_type || r?.market.line_type || "standard";
     const against = /^(?:Grader|Scout) side/.test(label), p = against || legWithheld(l) ? null : legPrinted(l);
-    const lean = !!m && !m[1] || !!r && r.scout.side === l.side && window.ScoutV3?.leanOnly?.(r) === true;
+    /* a line whose letter is not out yet reads "Lean" on the slip too (v3/board.js leanOnly) */
+    const lean = !!m && !m[1] || !!r && r.scout.side === l.side && !r.scout.grade && r.scout.hold?.short === "No grade yet" && !r.extra && r.offer[l.side]?.offered !== false && r.scout.offer_fact?.actionable !== false;
     const words = l.player.trim().split(/\s+/);
     return { name: l.player, two: (words.length > 1 ? words[0][0] + words[words.length - 1][0] : words[0].slice(0, 2)).toUpperCase(),
       bet: `${cap(l.side)} ${l.line}`, stat: l.stat_label, more: [/^full (?:game|match)$/i.test(l.period_label) ? "" : l.period_label, kind === "standard" ? "" : cap(kind)].filter(Boolean).join(" · "),
@@ -1546,6 +1547,7 @@
         while (w > max && rest.length > 1) {
           let n = rest.length - 1;
           while (n > 1 && wide(rest.slice(0, n), font) > max) n--;
+          n = rest.slice(0, n).lastIndexOf("-") + 1 || n;                    /* a double name turns at its hyphen */
           rows[rows.length - 1].push([rest.slice(0, n), 0, font, color]); rows.push([]); rest = rest.slice(n); w = wide(rest, font);
         }
         rows[rows.length - 1].push([rest, x, font, color]); x += w;

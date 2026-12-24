@@ -120,7 +120,11 @@ def my_slip(p, size=PHONE):
     p.set_viewport_size(size)
     p.evaluate("location.hash = '/slips?tab=slip'")
     p.wait_for_selector("#hub-studio-body .u-leg .sb-src", state="attached", timeout=20000)
-    p.wait_for_function(READY, timeout=30000)
+    try:
+        p.wait_for_function(READY, timeout=30000)
+    except sync_api.TimeoutError:
+        pytest.fail("no check: " + p.locator("#hub-studio-body").inner_text()[:600] + str(p.evaluate(
+            "fetch('/api/upgrade/state').then(r => r.json()).then(d => d.slip.legs.map(l => [l.sport, l.player, l.book, l.start_utc]))")))
 
 
 def shot(p, name):
@@ -136,8 +140,8 @@ def test_the_reason_stands_beside_not_ready(slip):
     add(p, "cs2", "vargo")
     my_slip(p)
     head = p.locator("#hub-studio-body .u-status b")
-    assert head.inner_text() == "0 of 1 entry ready. Add 1 more pick."
-    assert p.locator("#hub-studio-body .u-progress").inner_text().strip().startswith("Add 1 more pick")      # the same words as the card's own
+    said = p.locator("#hub-studio-body .u-progress").inner_text().strip()                                    # the same words as the card's own
+    assert said.startswith("Add 1 more pick") and head.inner_text() == f"0 of 1 entry ready. {said}."
     assert re.search(r"Checked \d", p.locator("#hub-studio-body .u-status p > span").first.inner_text())     # slips.js reads the first one
     assert re.search(r"^\d", p.locator(".sb-sum--slip dd").last.text_content())
     no_h_scroll(p)
@@ -159,7 +163,7 @@ def test_a_refused_pick_is_named_in_the_reason(slip, env):  # noqa: F811
 
     def refused(route):
         doc = route.fetch().json()
-        leg = next(k for k in doc["legs"] if "orlo" in k)
+        leg = next(x["id"] for x in route.request.post_data_json["legs"] if x["player"] == "orlo")
         doc["legs"][leg].update(ok=False, problems=[{"check": 1, "code": "moved", "text": "Line moved from 34.5 to 35.5.", "swap": True}])
         for e in doc["entries"].values():
             e.update(ok=False, trackable=False)
@@ -209,10 +213,10 @@ def test_copy_equals_the_screen_twenty_times(slip, env):  # noqa: F811
             if i % 4 == 3:
                 c.set_offline(True)
             p.evaluate("id => document.querySelector(`#hub-studio-body [data-u=leg-x][data-id=\"${CSS.escape(id)}\"]`).click()", out[i % 3])
-            on = {x["name"] for x in p.evaluate(LEGS)}
+            on = set(p.evaluate("[...document.querySelectorAll('#hub-studio-body .u-leg [data-u=leg-x]')].map(x => x.getAttribute('aria-label').split(' ')[1])"))
             if i % 4 == 3:
                 c.set_offline(False)
-            add(p, "cs2", next(n for n in names[i % 6:] + names if n not in on and n not in out[i % 3]))
+            add(p, "cs2", next(n for n in names[i % 6:] + names if n not in on))
         if i % 5 == 2:
             p.wait_for_timeout(300 if i % 2 else 1500)                                   # with and without the save having gone out
             p.reload()
@@ -284,6 +288,7 @@ def test_the_picture_says_what_the_slip_says(slip, env, tmp_path, n):  # noqa: F
     w, h = struct.unpack(">II", path.read_bytes()[16:24])
     assert w == 1080 and h > 600
     words, joined = [d["t"] for d in drawn], " ".join(d["t"] for d in drawn)
+    solid = joined.replace(" ", "")
     chances = [t for t in words if re.fullmatch(r"\d+\.\d%", t)]
     reads = [re.fullmatch(r"(.*?)\s*(\d+\.\d%)?", x["read"]).groups() for x in legs]
     assert chances == [c for _, c in reads if c], (words, legs)                              # the slip's own, in its order, and no other
@@ -291,7 +296,7 @@ def test_the_picture_says_what_the_slip_says(slip, env, tmp_path, n):  # noqa: F
     assert letters == [m.group(1) for r, _ in reads if (m := re.match(r"([A-F][+-]?) (?:Over|Under)$", r))], (words, legs)
     assert len([t for t in words if re.fullmatch(r"Lean (Over|Under)", t)]) >= len([1 for r, _ in reads if r.startswith("Lean ")])
     for x in legs:
-        assert x["name"] in joined and re.match(r"(?:Over|Under) [\d.]+", x["pick"]).group(0) in joined, (x, joined)
+        assert x["name"].replace(" ", "") in solid and re.match(r"(?:Over|Under) [\d.]+", x["pick"]).group(0) in joined, (x, joined)
         assert x["book"] in words
     assert "propsgrader.com" in words and "Prop Grader" in words and "…" not in joined
     assert not re.search(r"undefined|NaN|\bnull\b|payout|×|--|chance all|\bEV\b|hit rate|won|return", joined, re.I), joined
