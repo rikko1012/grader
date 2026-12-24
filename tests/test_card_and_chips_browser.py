@@ -183,7 +183,7 @@ def check_why(w, sp, extra=False):
 
 
 # grade_every._basis: every way a chance is made has its own sentence
-MADE_FROM = (r'book prices? at this line, averaged|two-way prices? on this prop, fees taken out|chance at this line\.|against this line\.|'
+MADE_FROM = (r'(?:book|two-way) prices? on this prop, weighed together|two-way prices? on this prop, fees taken out|chance at this line\.|against this line\.|'
              r'weighed against what this line pays|read from what this line pays|sit right on this line|usual share of all lines')
 CARDS = [('cs2', None), ('lol', 'Guigo'), ('nba', 'Karl Anders'), ('nfl', 'Dee Route'), ('nfl', 'Sam Field')]
 
