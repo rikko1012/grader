@@ -1,6 +1,7 @@
 """Owner, Dec 24 2026: "get rid of the classic board on the site we don't need it anymore" and "site and app". No link leads to it, its old
 addresses open the board, the tools on the same old pages stay, and a board that cannot start offers another try instead of the old one."""
 import re
+import time
 
 import pytest
 
@@ -98,6 +99,7 @@ def test_an_unknown_address_opens_the_board(browser, env, path, theme):
     c = context(browser, env, PHONE)
     if path.startswith("app:"):                                           # the installed app's page
         path = path[4:]
+        c.add_init_script("try{localStorage.setItem('scout-app-place','{\"at\":\"slips\",\"sport\":\"cs2\"}')}catch(e){}")      # the app's own last place is not what a wrong link opens
         c.add_init_script("Object.defineProperty(navigator, 'userAgent', {get: () => 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 PropGraderApp/1.0'})")
         c.set_extra_http_headers({"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 PropGraderApp/1.0"})
     c.add_init_script("try{localStorage.setItem('scout-theme','%s')}catch(e){};window.__cover=0;new MutationObserver(()=>{if(document.getElementById('u-no-board'))window.__cover++}).observe(document,{childList:true,subtree:true})" % theme)
@@ -130,8 +132,32 @@ def test_the_message_goes_as_soon_as_a_page_stands(browser, env):
         c.close()
 
 
-@pytest.mark.parametrize("path", ["/#/unknown", "/#/slips"])
-def test_a_real_failure_still_says_so_on_any_address(browser, env, path):
+@pytest.mark.parametrize("slow", ["me", "hub"])
+@pytest.mark.parametrize("path", ["/#/unknown", "/#unknown", "/lol#/made-up"])
+def test_a_slow_start_at_an_unknown_address_never_says_it_failed(browser, env, path, slow):
+    """launch-1225 4.6: the loading screen stands, as at the board's own address, then the board. Never "did not load" in between."""
+    c = context(browser, env, PHONE)
+    c.add_init_script("window.__cover=window.__veil=0;new MutationObserver(()=>{if(document.getElementById('u-no-board'))window.__cover++;if(document.documentElement.classList.contains('scout-boot'))window.__veil++}).observe(document,{childList:true,subtree:true})")
+    if slow == "me":
+        c.add_init_script("{const ask=window.fetch;window.fetch=async function(u){if(String(u&&u.url||u).includes('/api/upgrade/me'))await new Promise(r=>setTimeout(r,2500));return ask.apply(this,arguments)}}")
+    else:
+        def late(r):
+            time.sleep(3)
+            r.continue_()
+        c.route("**/upgrade/hub.js*", late)
+    p = c.new_page()
+    try:
+        p.goto(env.url + path, wait_until="commit")
+        p.wait_for_selector("#u-hub:not([hidden]) #hub-board-section:not([hidden])", timeout=30000)
+        p.wait_for_timeout(1800)
+        assert p.evaluate("window.__cover") == 0 and p.evaluate("window.__veil") > 0 and "#/board" in p.url, p.url
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("path, stays, section", [("/#/unknown", "#/board", "board"), ("/#/slips", "#/slips", "studio"), ("/#/picks", "#/picks", "picks"), ("/#scout/tools", "#scout/tools", "tools")])
+def test_a_real_failure_still_says_so_on_any_address(browser, env, path, stays, section):
+    """... and a member's own page keeps its address, so "Try again" opens that page and not the board."""
     c = context(browser, env, PHONE)
     c.route("**/upgrade/hub.js*", lambda r: r.fulfill(status=200, content_type="text/javascript",                    # the hub is there, and dead
                                                       body="export function mount(){const h=document.createElement('div');h.id='u-hub';h.hidden=true;document.body.append(h);throw new Error('broken')}"))
@@ -140,7 +166,11 @@ def test_a_real_failure_still_says_so_on_any_address(browser, env, path):
         p.goto(env.url + path)
         p.wait_for_selector("#u-no-board", timeout=30000)
         p.wait_for_timeout(1500)
-        assert p.locator("#u-no-board").inner_text().startswith("The board did not load.")
+        assert p.locator("#u-no-board").inner_text().startswith("The board did not load.") and stays in p.url, p.url
+        c.unroute("**/upgrade/hub.js*")
+        p.get_by_role("button", name="Try again").click()
+        p.wait_for_selector(f"#u-hub:not([hidden]) #hub-{section}-section:not([hidden])", timeout=30000)
+        assert stays in p.url, p.url
     finally:
         c.close()
 

@@ -470,7 +470,7 @@ APPLE = {"user": "apple_fixture", "name": "Apple member", "ok": True, "billing_p
 PLAN = "#hub-tools-body .v3-acct .v3-plan"
 
 
-@pytest.mark.parametrize("size", [{"width": 402, "height": 778}, {"width": 320, "height": 568}, {"width": 1440, "height": 900}], ids=["402", "320", "1440"])
+@pytest.mark.parametrize("size", [{"width": 402, "height": 778}, {"width": 320, "height": 568}, {"width": 768, "height": 1024}, {"width": 1440, "height": 900}], ids=["402", "320", "768", "1440"])
 @pytest.mark.parametrize("theme", ["dark", "light"])
 def test_plan_and_cancelling_are_two_taps_after_more(browser, env, monkeypatch, size, theme):
     """launch-1225 4.4: More, All tools, the link. Whop's own page, outside this one, and Sign out stays where it was."""
@@ -500,6 +500,8 @@ def test_plan_and_cancelling_are_two_taps_after_more(browser, env, monkeypatch, 
                 assert box["height"] >= 44 and box["x"] >= 0 and box["x"] + box["width"] <= size["width"]
                 assert box["y"] >= sign["y"] + sign["height"] or box["x"] >= sign["x"] + sign["width"] or box["x"] + box["width"] <= sign["x"]
                 assert box["y"] < size["height"] - (0 if desk else 60), "the link is in sight without scrolling"
+                eye = [x[0] for x in sorted([("plan", box), ("out", sign)], key=lambda x: (round(x[1]["y"] / 20), x[1]["x"]))]
+                assert eye == p.evaluate("[...document.querySelectorAll('.v3-acct a')].map(a => a.matches('.v3-plan') ? 'plan' : 'out')"), "read in the order it is seen"
                 c.route("https://whop.com/**", lambda r: r.fulfill(status=200, body="whop"))
                 with c.expect_page() as pop:                                          # the second tap
                     a.click()
@@ -510,6 +512,26 @@ def test_plan_and_cancelling_are_two_taps_after_more(browser, env, monkeypatch, 
         finally:
             c.close()
     assert at["cancel"][:3] == at[""][:3] and at["cancel"][3] == at[""][3], at
+
+
+@pytest.mark.parametrize("who", ["whop", "apple"])
+def test_sign_out_keeps_its_place_at_every_width(browser, env, monkeypatch, who):
+    """A tablet held upright, and a page made narrower while it is open: the link never pushes Sign out out of its row."""
+    monkeypatch.setenv("SCOUT_TOUR", "0")
+    if who == "apple":
+        monkeypatch.setattr(whop_auth, "session", lambda value: APPLE if value and value.startswith("good-") else None)
+    c, p = member_page(browser, env, monkeypatch, "/#/tools", {"width": 1440, "height": 900}, "dark", PLAN)
+    try:
+        for w in (1440, 1180, 1024, 1000, 960, 912, 900, 880, 860, 834, 820, 810, 800, 790, 768, 761, 760, 740, 700, 600, 430, 402, 390, 320):
+            p.set_viewport_size({"width": w, "height": 900})
+            p.wait_for_timeout(120)
+            on, off, order = p.evaluate("""() => { const c = document.querySelector('.v3-acct'), a = c.querySelector('.v3-plan'), out = c.querySelector('a[href="/auth/logout"]');
+              const at = e => { const r = e.getBoundingClientRect(), b = c.getBoundingClientRect(); return [r.left - b.left, r.top - b.top, r.width].map(Math.round); };
+              const on = at(out), mine = at(a), eye = Math.abs(mine[1] - on[1]) < 20 ? mine[0] < on[0] : mine[1] < on[1];
+              a.style.display = 'none'; const off = at(out); a.style.display = ''; return [on, off, eye === !!(a.compareDocumentPosition(out) & 4)]; }""")
+            assert on == off and order, (w, on, off, order)
+    finally:
+        c.close()
 
 
 def test_an_apple_member_is_led_to_apple(browser, env, monkeypatch):
