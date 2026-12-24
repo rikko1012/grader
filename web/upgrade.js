@@ -486,6 +486,7 @@
     const readOnce = async () => {
       try {
         const news = b.held && b.at && !b.error && !b.early ? await liveRead(sport, b.held) : null;
+        if (news) document.dispatchEvent(new CustomEvent("scout-board-live", { detail: { sport } }));       /* as good as a whole read: whoever dates the lines hears of it */
         if (live && !news) return b;
         const read = news || await boardRead(sport === "cs2" ? "board" : "board?sport=" + sport, b.at && !b.error ? b.etag : null, () => firstHold(sport));
         if (read.same) {

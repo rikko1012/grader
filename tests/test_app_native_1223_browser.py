@@ -364,7 +364,7 @@ class Boards:
     """what the page asks for its boards and what it gets: .asked = [(sport, held mark)]; .rows(doc) may change an answer; .mode"""
 
     def __init__(self, clock=True):
-        self.asked, self.mode, self.change, self.clock, self.held = [], "ok", None, clock, []
+        self.asked, self.mode, self.change, self.clock, self.held, self.small = [], "ok", None, clock, [], False
 
     def __call__(self, p):
         if self.clock:
@@ -376,10 +376,10 @@ class Boards:
 
     def live(self, route):
         """the small questions between two board reads (live-1223, tests of their own): a server that is gone, slow or behind is it for them
-        too, and what changed on a board always comes with the whole board here"""
+        too, and what changed on a board comes with the whole board here (.small = True: as the server really answers)"""
         if self.mode != "ok":
             return self.fail(route)
-        if "live?board=" in route.request.url:
+        if "live?board=" in route.request.url and not self.small:
             return route.fulfill(status=200, content_type="application/json", body='{"v":1,"full":true}')
         route.fallback()
 
@@ -567,6 +567,46 @@ def test_it_wakes_up_with_fresh_lines_once(phone):
         assert len(b.asked) == wanted and all(m for _, m in b.asked), (asleep, b.asked)
         assert "Offline" not in p.evaluate(LINE)
     assert not p.errors
+
+
+def small(p, b, n=1):
+    """the board is kept by the small answers (live-1223) from here on; the server knows its version once it has sent it whole"""
+    b.small = True
+    p.wait_for_function("fetch('/api/upgrade/live?on=nba').then(r => r.json()).then(d => !!(d.b || {}).nba)")
+    p.asked.clear()
+
+
+def test_waking_up_does_not_press_refresh_when_small_answers_keep_the_board(phone):
+    """the page's own question on waking is a small one now: the app did not know it as a board's, pressed Refresh too, and its sentence came up"""
+    b = Boards(clock=False)
+    p = phone("/#/board?sport=nba", setup=b)
+    quiet(p, b, 1)
+    small(p, b)
+    p.evaluate("window.__pressed = 0; document.addEventListener('click', e => { if (e.target.closest && e.target.closest('.h-refresh')) window.__pressed++; }, true)")
+    b.asked = []
+    nap(p, 130000)
+    p.wait_for_timeout(1500)
+    assert [a for a in p.asked if a.startswith("live?board=nba")] and not b.asked, (p.asked, b.asked)
+    assert p.evaluate("window.__pressed") == 0 and not p.errors
+
+
+def test_lines_kept_by_small_answers_are_as_old_as_the_last_of_them(phone):
+    """six minutes without one whole board, then the server is gone: the lines are from a moment ago, not from the first read, and stay"""
+    b = Boards()
+    p = phone("/#/board?sport=nba", setup=b)
+    quiet(p, b, 1)
+    small(p, b)
+    b.asked, rows = [], p.evaluate(ROWS)
+    minutes(p, 6)
+    assert not b.asked and [a for a in p.asked if a.startswith("live?board=nba")]
+    b.mode = "lost"
+    p.context.set_offline(True)
+    p.wait_for_function(f"/^Offline · from /.test({LINE})")
+    now, said = p.evaluate(f"[Date.now(), {LINE}]")
+    fresh = p.evaluate("now => [0, 1, 2, 3].map(m => new Date(now - m * 60000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}))", now)
+    assert said.split("from ")[1] in fresh, (said, fresh)
+    seconds(p, 30)
+    assert p.evaluate(ROWS) == rows and p.locator('#hub-rows>tr[data-record^="nba|"] .h-add').first.is_enabled() and not p.errors
 
 
 def without(rows):
