@@ -8146,10 +8146,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._v3_on():
             return key, 200, body
         if ui_v3.for_app(name, self.headers.get("User-Agent")):
-            key, body = key + ("v3", "app"), ui_v3.page(body, name, app=True)
-        else:
-            key, body = key + ("v3",), ui_v3.page(body, name)
-        key, body = asset_versions.page(sys.modules[__name__], key, body)    # speed-1222
+            return key + ("v3", "app"), 200, ui_v3.page(body, name, app=True)      # that page (off by default) preloads its sheets by their plain names
+        key, body = asset_versions.page(sys.modules[__name__], key + ("v3",), ui_v3.page(body, name))    # speed-1222
         return key, 200, body
 
     def _long_lived(self, u, q, file):
