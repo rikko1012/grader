@@ -83,7 +83,7 @@ class Page:
         if at:
             self.p.clock.set_fixed_time(at)
         self.errs, self.reads = [], []
-        self.p.on("pageerror", lambda e: self.errs.append(str(e)))
+        self.p.on("pageerror", lambda e: "ResizeObserver loop" in str(e) or self.errs.append(str(e)))     # a browser notice, no error
         self.p.on("response", lambda r: self.reads.append((r.status, r.url.split("/api/upgrade/", 1)[1])) if "/api/upgrade/" in r.url else None)
         if block:
             self.p.route("**/api/upgrade/live?*", block)
