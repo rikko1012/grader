@@ -12,6 +12,8 @@
 SCOUT_LAUNCH_OFF gives each part's old behaviour, so a test here cannot pass without the part."""
 import json
 import re
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -337,6 +339,22 @@ def test_one_team_written_two_ways_has_one_crest(cache, monkeypatch):   # noqa: 
         ic.fetch_one(k, get=lambda u: png(600, 436) if "headshots" in u else png(300, 300, (len(u), ord(u[-5]), 20, 255)))
     out = json.loads(ix.build(None, "nba")[1])["tn"]
     assert {k: v.split("?")[0] for k, v in out.items()} == {"NYK": "/img/t/nba/ny.webp", "SAS": "/img/t/nba/sa.webp", "GSW": "/img/t/nba/gs.webp"}
+
+
+def test_a_pick_on_slips_takes_the_photo_of_its_own_players_id():
+    """two Dota players of one nickname: the pick's board record says which one (web/v3/faces.js, no browser, no picture read)"""
+    code = (Path(__file__).resolve().parents[1] / "web/v3/faces.js").read_text(encoding="utf-8")
+    code = code[code.index("  function legPid("):code.index("    /* Auto-build cards: every leg")] + "  }\n"
+    run = """
+const window = {ScoutV3: {boardRecs: () => ({a: {sport: 'dota', player: {name: 'Nine', id: 'dota:player:7'}}, b: {sport: 'dota', player: {name: 'Nine', id: 'dota:player:9'}}, c: {sport: 'cs2', player: {name: 'Nine', id: 'x'}}})}};
+const SPORT_OF = {DOTA2: 'dota'}, seen = [], ownText = () => 'Nine', espnPid = () => '', paint = () => {}, face = (...a) => { seen.push(a); return null; };
+const leg = id => { const nm = {getAttribute: () => id, querySelector: () => ({textContent: 'DOTA2'})}; return {querySelector: s => s === '.u-leg-name' ? nm : {}}; };
+legs({querySelectorAll: () => ['a', 'b', 'c', 'gone'].map(leg)});
+console.log(JSON.stringify(seen));
+"""
+    got = [json.loads(subprocess.run(["node", "-"], input="const CREST = %s;\n" % on + code + run, text=True, capture_output=True, check=True, timeout=20).stdout) for on in ("true", "false")]
+    assert got[0] == [["dota", "Nine", "dota:player:7"], ["dota", "Nine", "dota:player:9"], ["dota", "Nine", ""], ["dota", "Nine", ""]]      # another sport's or an unknown pick: by name, as before
+    assert got[1] == [["dota", "Nine", ""]] * 4
 
 
 # ------------------------------------------------------------------------------------------------ the match-up rows
