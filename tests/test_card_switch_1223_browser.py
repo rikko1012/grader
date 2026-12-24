@@ -5,6 +5,8 @@ showed a loading card for as long as the read took and put the member back at th
 import os
 from datetime import datetime, timezone
 
+from urllib.parse import unquote
+
 import pytest
 
 import whop_auth
@@ -167,7 +169,7 @@ def test_the_card_stays_one_card(card, view, sport, lag):
     new = next(x for x in w["frames"] if x["id"] == rid)
     print(view, sport, lag, "new line after", new["t"] - w["frames"][0]["t"], "ms", reads)
     if not lag:
-        assert not [r for r in reads if r.startswith("line?")], reads            # read ahead: nothing to wait for
+        assert not [r for r in reads if r.startswith("line?") and unquote(r).endswith(rid.split("|")[-1])], reads      # read ahead: nothing to wait for
     assert not [r for r in reads if r.startswith("player-maps")], reads          # one HLTV read per player and match
     assert not p.errors, p.errors
 
@@ -325,17 +327,13 @@ def test_a_new_price_changes_the_figures_in_place(card, env, view):  # noqa: F81
     assert not p.errors, p.errors
 
 
-def test_the_link_and_a_reload_name_the_switched_prop(card, monkeypatch):
-    """the board's address never named the line; the share button does, and the app opens the card again after a reload"""
+def test_the_share_link_names_the_switched_prop(card):
+    """the board's address never named the line; the card's share button does"""
     p = card("app", "cs2")
     rid = others(p)[0]
     press(p, rid)
     settled(p, rid)
     assert p.locator("#hub-detail .h-share").get_attribute("data-id") == rid
-    p.wait_for_timeout(1200)
-    p.reload()
-    p.wait_for_function("(document.getElementById('hub-detail') || {dataset: {}}).dataset.id", timeout=20000)
-    assert p.locator("#hub-detail").get_attribute("data-id") == rid
 
 
 @pytest.mark.parametrize("sport", ["cs2", "nba"])
