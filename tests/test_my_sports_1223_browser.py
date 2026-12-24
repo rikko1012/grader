@@ -153,7 +153,7 @@ def test_a_member_picks_sports_and_the_row_shows_only_those(phone):
     assert p.evaluate(SEEN) == ["mlb", "nba", "cs2", "nfl"] and p.evaluate(FITS)       # four: "All" makes room, it heads the sheet
     p.wait_for_selector(ROW)
     shot(p, "4-after")
-    assert p.locator("#hub-generation-sports input").evaluate_all("n=>n.map(i=>i.value)")[:2] == ["nba", "cs2"]     # Auto-build
+    assert p.locator("#hub-generation-sports input").evaluate_all("n=>n.map(i=>i.value)")[:3] == ["mlb", "nba", "cs2"]     # Auto-build, every sport
     assert p.locator("#hub-pick-sport option").evaluate_all("n=>n.map(i=>i.value)")[:4] == ["all", "mlb", "nba", "cs2"]
     assert p.locator('.v3x-pills [data-v3x-sport]').evaluate_all("n=>n.map(i=>i.dataset.v3xSport)")[:4] == ["all", "mlb", "nba", "cs2"]
     saved(p, ["mlb", "nba", "cs2"])

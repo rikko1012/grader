@@ -2446,7 +2446,11 @@
     var aboveTabs = dec || lead;
     /* bl-1222 (book-lines.js): every book's line, right under the selected line */
     var books = V.bookLines && head.__v3Card ? V.bookLines(r, head.__v3Card, side, toText, schedule) : '';
+    var lines0 = box.querySelector(':scope > .v3p-lines'), tall = moved && lines0 ? lines0.offsetHeight : 0;
     if (books) aboveTabs = put(box, 'v3p-lines', books, aboveTabs); else drop(box, 'v3p-lines');
+    /* the new prop's books are being read: their place keeps its height until they are in */
+    if (SWITCH && books && /^<section[^>]* aria-busy="true"/.test(books)) { if (tall) aboveTabs.style.minHeight = tall + 'px'; }
+    else if (books && aboveTabs.style.minHeight) aboveTabs.style.minHeight = '';
     if (panels.markets) aboveTabs = put(box, 'v3p-market-links', panels.markets, aboveTabs);
     else drop(box, 'v3p-market-links');
     var tabs = put(box, 'v3p-tabs3', tabs3Html(box, r, cur, g, panels), aboveTabs);

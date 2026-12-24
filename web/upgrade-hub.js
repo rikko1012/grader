@@ -3673,7 +3673,8 @@ export function mount(C) {
   function paintStrip() {
     const el=$('hub-decision'), r=rec(H.detail);
     if(!el||!r||!cardOpen())return;
-    const restore=focusAfter(el);el.innerHTML=el.__h=decisionHtml(r);syncPendingLine();restore();
+    const restore=focusAfter(el);if(SWITCH())window.ScoutV3?.holdCard?.($('hub-detail'));
+    el.innerHTML=el.__h=decisionHtml(r);syncPendingLine();restore();
   }
   function paintBody() {
     const el=$('hub-card-body'), r=rec(H.detail);
