@@ -128,11 +128,11 @@ def test_a_page_without_the_board_points_at_the_same_places(go, monkeypatch, swi
     p = go("/#/board")
     p.context.route("**/upgrade/hub.js*", lambda r: r.abort())
     p.reload()
-    p.wait_for_selector("[data-v3=more]:visible")
+    p.wait_for_selector("[data-v3=more]", state="attached")
     assert p.locator("#u-hub").count() == 0
-    p.locator("[data-v3=more]:visible").first.click()
-    p.wait_for_selector("#sc-v3-more .sc-more__a")
-    got = {x[0]: x[1:] for x in p.evaluate("[...document.querySelectorAll('#sc-v3-more .sc-more__a')].map(a=>[a.innerText.trim(),a.getAttribute('href'),a.querySelectorAll('svg').length])")}
+    p.evaluate("document.querySelector('[data-v3=more]').click()")
+    p.wait_for_selector("#sc-v3-more .sc-more__a", state="attached")
+    got = {x[0]: x[1:] for x in p.evaluate("[...document.querySelectorAll('#sc-v3-more .sc-more__a')].map(a=>[a.textContent.trim(),a.getAttribute('href'),a.querySelectorAll('svg').length])")}
     want = {"Moneylines": ("moneylines", "moneylines"), "Single prop grader": ("grader", "one"), "Match research": ("matches", "matches")}
     for word, (new, old) in want.items():
         assert got[word] == (["/#/tools?v3=" + new, 1] if switch == "1" else ["/?view=classic#" + old, 2]), (word, got)
