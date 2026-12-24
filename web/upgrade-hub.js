@@ -309,7 +309,17 @@ export function mount(C) {
   const compOf = r => {const c=String(r.event.competition_label||r.event.competition||'').trim();return c&&c.toLowerCase()!==String(SPORTS[r.sport]||r.sport).toLowerCase()&&c.toLowerCase()!==String(r.sport).toLowerCase()?c:'';};   /* qa-boards-1210 (boards-10): never the raw key 'dota' */
   const eventTag = r => esc(SPORTS[r.sport]||r.sport)+(compOf(r)?' · '+esc(compOf(r)):'');
   const age = at => { const m = Math.max(0,Math.floor((C.serverNow()-Date.parse(at))/60000)); return Number.isFinite(m) ? m < 1 ? 'Just now' : m < 60 ? m+'m ago' : Math.floor(m/60)+'h ago' : 'Time unavailable'; };
-  const different = r => C.siblings(r).some(x => x.offer.platform !== r.offer.platform && x.offer.line !== r.offer.line);
+  /* differ-1224: each app counts with its one ordinary line. A goblin, demon or alternate is another product, and an app that lists a ladder
+     of lines for one prop (Polymarket does for most NBA props) disagrees with nobody. */
+  const ownLines = rows => {
+    const by = new Map();
+    for (const x of rows) if (!/^(?:goblin|demon|alternate|alt)$/.test(x.market.line_type || '') && x.offer.line != null) {
+      const a = by.get(x.offer.platform); by.set(x.offer.platform, a === undefined || a === x.offer.line ? x.offer.line : null);
+    }
+    return by;
+  };
+  const different = r => { const by = ownLines(C.siblings(r)), at = by.get(r.offer.platform);
+    return at != null && at === r.offer.line && [...by.values()].some(l => l != null && l !== at); };
   // An earlier fixture can expire while a newer one in the same feed is current.
   // Wake only for visible publications, never issue a book request from a client.
   let nextPriceExpiry=Infinity,expiryTimer=0;
