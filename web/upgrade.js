@@ -872,7 +872,8 @@
     /* on the slip a match says it once, under its first pick, with every other name in it (launch 2.11) */
     if (once && match[0].id === l.id) {
       const mates = match.filter((o) => o.player_key !== l.player_key), names = [...new Set(mates.map((o) => o.player))];
-      const apart = l.book === "prizepicks" && new Set(match.map((o) => o.team)).size > 1 && !R.me?.features?.build_modes?.pair_sports?.prizepicks?.includes(l.sport);
+      const told = freshCheck()?.entries[l.book]?.problems?.some((x) => /same-match limits/.test(x.text));      /* the entry itself says it already */
+      const apart = !told && l.book === "prizepicks" && new Set(match.map((o) => o.team)).size > 1 && !R.me?.features?.build_modes?.pair_sports?.prizepicks?.includes(l.sport);
       if (names.length) out.push(`Same match as ${names.length > 1 ? names.slice(0, -1).join(", ") + " and " : ""}${names[names.length - 1]}: results can move together.${apart ? " PrizePicks keeps its same-match limits in its app; Grader does not offer opposing players here." : ""}`);
     }
     return [...new Set(out)];
@@ -1322,7 +1323,7 @@
     if(!slip)return null;
     if(T.openBusy&&(!openRun?.stillValid||openRun.stillValid()))return null;
     const run={stillValid};
-    openRun=run;
+    openRun=T.openLast=run;
     T.openBusy=true;
     try{
       let res;
@@ -1502,26 +1503,26 @@
   const picImage = (src) => (!src ? Promise.resolve(null) : new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src; }));
   const picRecord = (l) => { const r = R.boards[l.sport]?.recs?.get(offerKey(l.book, l.row_id)); return r && r.event.id === l.event_id ? r : null; };
   /* our own pictures only (an image from elsewhere would lock the canvas), by the player's exact id: a name alone never picks a face */
-  async function picFaces(legs) {
-    const lists = new Map();
-    await Promise.all([...new Set(legs.map((l) => l.sport))].map(async (sport) => {
-      const doc = await fetch(`/img/index/${sport}.json`, { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-      if (isObj(doc?.p)) lists.set(sport, doc.p);
-    }));
+  const picLists = (legs) => new Map([...new Set(legs.map((l) => l.sport))].map((sport) => [sport,
+    fetch(`/img/index/${sport}.json`, { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).then((d) => (isObj(d?.p) ? d.p : null)).catch(() => null)]));
+  /* each picture on its own clock: one that is late, or one sport's list, costs only itself */
+  function picFaces(legs, lists, ms) {
     return Promise.all(legs.map((l) => {
-      const n = espnIdOf(l.sport, null, l.player_key), id = picRecord(l)?.player.id || (n ? `${l.sport}:player:espn:${n}` : null), p = lists.get(l.sport);
-      const own1 = (u) => (isStr(u) && /^\/img\/[pt]\//.test(u) ? u : null), f = p && id != null && own(p, id) ? p[id] : null;
-      return Promise.all([picImage(own1(f?.[0])), picImage(own1(f?.[1]))]);
+      const n = espnIdOf(l.sport, null, l.player_key), id = picRecord(l)?.player.id || (n ? `${l.sport}:player:espn:${n}` : null);
+      const own1 = (u) => (isStr(u) && /^\/img\/[pt]\//.test(u) ? u : null), found = lists.get(l.sport).then((p) => (p && id != null && own(p, id) ? p[id] : null));
+      return Promise.all([0, 1].map((i) => soonest(found.then((f) => picImage(own1(f?.[i]))), ms)));
     }));
   }
+  /* a saved pick does not name its line's kind: only the board knows a goblin or demon. "" = not known, and then nothing is drawn */
+  const picKind = (l) => { const r = picRecord(l); return l.line_type || (r ? r.market.line_type || "standard" : ""); };
   function picLeg(l) {
-    const r = picRecord(l), label = legLabel(l), m = /^(?:([A-F][+-]?)|Lean) (?:Over|Under)$/.exec(label), kind = l.line_type || r?.market.line_type || "standard";
+    const r = picRecord(l), label = legLabel(l), m = /^(?:([A-F][+-]?)|Lean) (?:Over|Under)$/.exec(label), kind = picKind(l);
     const against = /^(?:Grader|Scout) side/.test(label), p = against || legWithheld(l) ? null : legPrinted(l);
     /* a line whose letter is not out yet reads "Lean" on the slip too (v3/board.js leanOnly) */
     const lean = !!m && !m[1] || !!r && r.scout.side === l.side && !r.scout.grade && r.scout.hold?.short === "No grade yet" && !r.extra && r.offer[l.side]?.offered !== false && r.scout.offer_fact?.actionable !== false;
     const words = l.player.trim().split(/\s+/);
     return { name: l.player, two: (words.length > 1 ? words[0][0] + words[words.length - 1][0] : words[0].slice(0, 2)).toUpperCase(),
-      bet: `${cap(l.side)} ${l.line}`, stat: l.stat_label, more: [/^full (?:game|match)$/i.test(l.period_label) ? "" : l.period_label, kind === "standard" ? "" : cap(kind)].filter(Boolean).join(" · "),
+      bet: `${cap(l.side)} ${l.line}`, stat: l.stat_label, more: [/^full (?:game|match)$/i.test(l.period_label) ? "" : l.period_label, kind === "standard" ? "" : cap(kind).replace(/ /g, "\u00a0")].filter(Boolean).join(" ·\u00a0"),
       where: `${SPORTS[l.sport]} · ${l.event_label}`, chance: isNum(p) ? pct(p) : "", letter: m && m[1] && kind === "standard" ? m[1] : "", lean: lean ? `Lean ${cap(l.side)}` : "" };
   }
   /* what keeps a pick off a picture: the check refused it, or its line on the board is no longer the one on the slip */
@@ -1544,10 +1545,10 @@
     const flow = (runs, max) => {
       const rows = [[]];
       let x = 0;
-      for (const [text, font, color] of runs) for (const word of String(text).split(/\s+/).filter(Boolean)) {
+      for (const [text, font, color] of runs) for (const word of String(text).split(/[^\S\u00a0]+/).filter(Boolean)) {      /* "·\u00a0Demon" stays one word, and starts a line without its dot */
         let rest = word, w = wide(rest, font);
         const gap = x ? wide(" ", font) : 0;
-        if (x && x + gap + w > max) { rows.push([]); x = 0; } else x += gap;
+        if (x && x + gap + w > max) { rows.push([]); x = 0; if (rest.startsWith("·\u00a0")) { rest = rest.slice(2); w = wide(rest, font); } } else x += gap;
         while (w > max && rest.length > 1) {
           let n = rest.length - 1;
           while (n > 1 && wide(rest.slice(0, n), font) > max) n--;
@@ -1605,7 +1606,6 @@
       y += 16;
     }
     put("propsgrader.com", side + 4, y + 13, picFont(15, 600), PIC.ink);
-    put("Model estimates", W - side - 4, y + 12.5, picFont(11.5, 400), PIC.soft, "right");
     y += 13 + 20;
     canvas.width = 1080; canvas.height = Math.round(y * S);
     g.scale(S, S); g.fillStyle = PIC.bg; g.fillRect(0, 0, W, y + 1); g.textBaseline = "alphabetic"; g.imageSmoothingQuality = "high";
@@ -1613,6 +1613,22 @@
     return canvas;
   }
   let picBusy = false;
+  /* the picture needs the board and the check. When both are here this takes no time; a press made before that asks for what is missing
+     and waits, `until` at the latest. -> what to say instead of a picture, or "" */
+  async function picReady(legs, until) {
+    const out = new Set(), bare = () => legs.filter((l) => !picKind(l));
+    for (const sport of new Set(bare().map((l) => l.sport))) {
+      const b = R.boards[sport];
+      out.add(sport);
+      Promise.resolve(loadBoard(sport, !!b.at && !b.error && !b.early && !b.busy)).catch(() => null).then(() => out.delete(sport));
+    }
+    if (!freshCheck() && !T.checking && T.checkErr !== "limit") { T.checkErr = null; runCheck(); }
+    const waits = () => (freshCheck() ? !picStop() && bare().some((l) => out.has(l.sport)) : !T.checkErr);
+    while (waits() && Date.now() < until) await new Promise((r) => setTimeout(r, 40));
+    if (!freshCheck()) return T.checkErr === "limit" ? "Too many checks this minute. Try again shortly." : T.checkErr ? "The check did not answer. Press again in a moment." : "Your picks are still loading. Press again in a moment.";
+    const stop = picStop(), l = bare()[0], b = l && R.boards[l.sport];
+    return stop || (!l ? "" : b.at && !b.error && !b.early && !out.has(l.sport) ? `${l.player}: This line is not on the board right now.` : "Your picks are still loading. Press again in a moment.");
+  }
   async function slipPicture() {
     if (picBusy) return;
     if (!T.legs.length) return say("Add a pick first, then share your slip as a picture.");
@@ -1620,9 +1636,15 @@
     if (stop) return say(stop);
     picBusy = true;
     try {
-      const groups = entries().map((e) => ({ label: e.label, type: (PLATFORMS[e.platform].types.find(([v]) => v === typeOf(e)) || [])[1] || cap(typeOf(e)), from: e.legs, legs: e.legs.map(picLeg) }));
-      const [faces, mark] = await Promise.all([soonest(picFaces(groups.flatMap((e) => e.from)), 1500), soonest(picImage("/icon-192.png"), 1500),
+      const at = Date.now(), before = sig(), changed = () => sig() !== before && (say("Your slip changed. Press again for its picture."), true), lists = picLists(T.legs);
+      const not = await picReady(T.legs.slice(), at + 2000);
+      if (changed()) return;
+      if (not) return say(not);
+      const list = entries(), ms = Math.max(at + 2500 - Date.now(), 1000);          /* the sheet opens only shortly after the tap */
+      const groups = list.map((e) => ({ label: e.label, type: (PLATFORMS[e.platform].types.find(([v]) => v === typeOf(e)) || [])[1] || cap(typeOf(e)), legs: e.legs.map(picLeg) }));
+      const [faces, mark] = await Promise.all([picFaces(list.flatMap((e) => e.legs), lists, ms), soonest(picImage("/icon-192.png"), ms),
         soonest(Promise.all(['600 17px PGBoardStrong', '400 13px Inter', '500 13px Inter'].map((f) => document.fonts.load(f))), 1000)]);
+      if (changed()) return;
       const blob = await new Promise((res) => drawSlip(groups, faces, mark).toBlob(res, "image/png"));
       if (!blob) throw new Error("no picture");
       await givePicture(new File([blob], "prop-grader-slip.png", { type: "image/png" }));
@@ -2373,7 +2395,8 @@
     "genie-ask": (q) => genieAsk(q),
     'open-leg':id=>openBookLeg(T.legs.find(l=>l.id===id)),
     'open-entry':key=>{const e=entries().find(x=>x.key===key);if(!e)return;const before=sig(),same=()=>sig()===before;
-      openGenerated({platform:e.platform,entry_type:typeOf(e),legs:e.legs},launched('slip')?same:undefined).then(()=>{if(launched('slip')&&!same())say('Your slip changed. Press Open again.');}).catch(()=>{});},   /* the reason is already said */
+      const going=openGenerated({platform:e.platform,entry_type:typeOf(e),legs:e.legs},launched('slip')?same:undefined),run=T.openLast;   /* a newer Open speaks for itself */
+      going.then(()=>{if(launched('slip')&&!same()&&T.openLast===run)say('Your slip changed. Press Open again.');}).catch(()=>{});},   /* the reason is already said */
     pick(id) { T.openPick = T.openPick === id ? null : id; paintTray(); },
     ptab(id) { if (P.only && !P.only.includes(id)) { $("u-drawer").close(); return; } P.tab = id; paintDrawer(); $("u-drawer-body").scrollTop = 0; },
     pside(sd) { P.side = sd; paintDrawer(); },
