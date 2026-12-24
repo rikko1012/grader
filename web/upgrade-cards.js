@@ -75,7 +75,7 @@ export function panels(X) {
       ['Win chance, betting markets', num(c?.p_win) ? pct(c.p_win) : null, 0],
       ['Opening kills', !ho && num(ck.opening?.kills_per_round) ? `${n(ck.opening.kills_per_round, 3)}/round · ${pc0(ck.opening.duel_win)} duels won` : null, 0],
       ['Trade kills', !ho && num(ck.trade_pr) ? n(ck.trade_pr, 3) + '/round' : null, 0],
-      ho ? ['Days since last map', num(hv.days) ? `${esc(hv.days)} ${hl3(`last map ${esc(hv.newest)}`)}` : ck.rest_rule ? '30 or more' : null, ck.rest_rule ? 'Stake rule: max 1U' : 0]
+      ho ? ['Days since last map', num(hv.days) ? `${esc(hv.days)} ${hl3(`last map ${shortDate(hv.newest)}`)}` : ck.rest_rule ? '30 or more' : null, ck.rest_rule ? 'Stake rule: max 1U' : 0]
         : ['Days since last map', num(ck.days_since_last_map) ? esc(ck.days_since_last_map) : null, num(ck.days_since_last_map) && ck.days_since_last_map >= 30 ? 'Stake rule: max 1U' : 0],
     ];
     out.push(sec('cs2-factors', 'Every factor', factorTable(rows, show) + (show ? note('Used = it moves this projection. Weight 0 = shown for context: a factor moves grades only after a chronological test.') : ''), true));
@@ -120,7 +120,7 @@ export function panels(X) {
         ['Team VRS rank', num(rk?.rank) ? `#${esc(rk.rank)}${rk.change ? ` (${rk.change > 0 ? '▲' : '▼'}${Math.abs(rk.change)} in 4 weeks)` : ''}` : null],
         ['Opponent VRS rank', num(ork?.rank) ? `#${esc(ork.rank)}` : null],
         ['Next match (HLTV)', hc.next_match ? `${esc(when(hc.next_match.time))} vs ${esc(hc.next_match.opponent)} · ${esc(hc.next_match.format || '')}` : null],
-        ['Data up to', hl?.newest_map ? esc(hl.newest_map) : null]])
+        ['Data up to', hl?.newest_map ? shortDate(hl.newest_map) : null]])
         + (hl?.window ? note(`Last ${esc(hl.window)} · ${esc(hl.maps)} maps.`) : '')
         + (hc.h2h ? `<p class="h-fx-lab">Team vs opponent · last 12 months: ${esc(hc.h2h.wins)}–${esc(hc.h2h.losses)} in series</p>` + table(['Map', 'Team win %', 'Opp win %'], (hc.h2h.map_win_rates || []).map(m => `<tr><td>${esc(m.map)}</td><td>${wr(m.team)}</td><td>${wr(m.opponent)}</td></tr>`)) : '')
         + (last.length ? `<p class="h-fx-lab">Last ${last.length} HLTV maps</p>` + table(['Date', 'Map', 'vs', 'Score', 'K–D', 'Rating'], last) : '')));

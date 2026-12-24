@@ -718,6 +718,8 @@
     return null;
   }
   var ymd = function (s) { var m = /^(\d{4})-(\d\d)-(\d\d)/.exec(String(s || '')); return m ? m[0] : ''; };
+  /* the one way a card writes a day: "Dec 24", with its year only when that is not this year ("Nov 23, 2025") */
+  var niceDate = function (s) { var y = ymd(s), d = shortDate(y); return !d ? '' : +y.slice(0, 4) === new Date().getFullYear() ? d : d + ', ' + y.slice(0, 4); };
   /* audit-cards-1210: a card whose newest result is more than 30 days old says how far its history reaches ("History through Sep 1,
      2026"), on every sport's card, so a few old matches never read as a current L10. '' when the history is recent or empty. */
   var STALE_DAYS = 30;
@@ -727,6 +729,15 @@
     var t = d ? Date.parse(d + 'T00:00:00Z') : NaN;
     if (!isFinite(t) || (Date.now() - t) / 86400000 <= STALE_DAYS) return '';
     return 'History through ' + shortDate(d) + ', ' + d.slice(0, 4);
+  }
+  /* What stands behind that date: the newest map the same card knows (its Rest tile counts from it), never a second opinion. Dec 24,
+     2026: a headshot list ended Oct 29 with "No newer result on file" beside "Rest 1d", because HLTV's headshot counts of the maps
+     of Dec 23 had not been read yet. */
+  function afterThrough(r, doc, rows) {
+    var c = (doc && doc.cs2_card) || {}, a = ymd(c.hltv_v3 && c.hltv_v3.newest), b = ymd(c.hltv && c.hltv.newest_map), n = a > b ? a : b, d = '';
+    (rows || series(doc)).forEach(function (g) { var y = ymd(g.date); if (y > d) d = y; });
+    if (!n || n <= d) return 'No newer result on file.';
+    return 'Last map played ' + shortDate(n) + ', ' + n.slice(0, 4) + (isHsProp(r) ? ': no headshot count on file.' : ': not in this list.');
   }
   function sampleInfo(r, doc) {
     var all = series(doc), h = (doc && doc.history) || {}, m = h.matching, out = {shown: all.length};
@@ -758,15 +769,15 @@
     var cell = function (k, label, v, sub) { return '<div data-v3p-sum="' + k + '"><dt>' + esc(label) + '</dt><dd><b class="sc-num">' + esc(v) + '</b>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</dd></div>'; };
     if (s.shown) {
       var every = s.matching && s.matching.n === s.shown;
-      cells.push(cell('shown', 'Recent ' + unitOf(r, 2) + ' shown', s.shown, every ? 'Every result of this stat since ' + s.matching.since : s.first ? 'Since ' + s.first : ''));
-      if (s.matching && !every) cells.push(cell('matching', 'Matching ' + unitOf(r, 2), s.matching.n, 'Same stat and period since ' + s.matching.since));
+      cells.push(cell('shown', 'Recent ' + unitOf(r, 2) + ' shown', s.shown, every ? 'Every result of this stat since ' + niceDate(s.matching.since) : s.first ? 'Since ' + niceDate(s.first) : ''));
+      if (s.matching && !every) cells.push(cell('matching', 'Matching ' + unitOf(r, 2), s.matching.n, 'Same stat and period since ' + niceDate(s.matching.since)));
     }
     var fAt = f.logged_at || f.made_at || (r.scout && r.scout.forecast_at);
     /* fc-confirm-1204: the forecast's made time, and the last run that re-made it from the same inputs (when later) */
     var cAt = f.confirmed_at || (r.scout && r.scout.confirmed_at), reAt = cAt && Date.parse(cAt) > Date.parse(fAt || '') ? age(cAt) : '';
     if (s.model) cells.push(cell('model', 'Model sample', s.model.n + ' ' + s.model.unit, fAt && age(fAt) ? 'Forecast made ' + age(fAt) + (reAt ? ' · re-checked ' + reAt + ' with the same inputs' : '') : 'The count the forecast used'));
     var thru = historyThrough(doc);
-    if (s.latest) cells.push(cell('latest', 'Latest result', s.latest, thru ? 'No result in the last ' + STALE_DAYS + ' days' : ''));
+    if (s.latest) cells.push(cell('latest', 'Latest result', niceDate(s.latest), thru ? afterThrough(r, doc) : ''));
     if (!cells.length) return '';
     /* audit-cards-1210: research history and the model's own sample, one plain line where the two counts differ */
     var rn = s.matching ? s.matching.n : s.shown, vd = String((r.scout && r.scout.validation && r.scout.validation.detail) || '');
@@ -775,7 +786,7 @@
     var inp = inputsOf(r, doc);
     var rh = r.history || {}, scope = [r.market.stat_label, rh.scope && rh.scope_label && rh.scope !== r.market.period ? rh.scope_label : r.market.period_label].filter(Boolean).join(' · ');
     var how = ['Scope: ' + scope + '.', 'Shown: the newest completed ' + unitOf(r, 2) + ' on this card, newest first.']
-      .concat(s.matching && !every ? ['Matching: every completed ' + unitOf(r, 1) + ' of this stat and period in this card’s saved data since ' + s.matching.since + '.'] : [])
+      .concat(s.matching && !every ? ['Matching: every completed ' + unitOf(r, 1) + ' of this stat and period in this card’s saved data since ' + niceDate(s.matching.since) + '.'] : [])
       .concat(s.model ? ['Model sample: the count the saved forecast used; it can reach further back than this list.'] : [])
       .concat(inp ? ['Forecast inputs: ' + inp.used + ' used in the forecast' + (inp.context ? ', ' + inp.context + ' shown for context only' : '') + ' (Behind the grade).'] : [])
       .concat([SCOPE_NOTE[r.sport] || '', series(doc).some(function (g) { return g.zero_filled; })
@@ -1883,7 +1894,7 @@
       return '<section class="v3p-c2 is-empty" aria-label="Recent results"><header><div>' + title + sub + '</div></header><p class="v3p-c2__none">' + esc(why) + '</p></section>';
     }
     var thru = historyThrough(study ? {history: {series: study.rows}} : doc);
-    if (thru) sub += '<p class="v3p-c2__ctx v3p-thru" data-v3p-thru>' + esc(thru) + '. No newer result on file.</p>';
+    if (thru) sub += '<p class="v3p-c2__ctx v3p-thru" data-v3p-thru>' + esc(thru + '. ' + afterThrough(r, doc, study ? study.rows : null)) + '</p>';
     var w = chartN(id, all), n = w.n, sizes = w.sizes;
     var list = all.slice(0, n), vals = list.map(function (g) { return g.value; });
     var hi = niceTop(Math.max.apply(null, vals.concat(line != null ? [line] : [])) * 1.08);
@@ -1894,13 +1905,20 @@
     var hasPick = function (g) { return (g.champs || []).some(function (c) { return c && window.ScoutArt.key('champ', c) === pick; }); };
     if (pick && !list.some(hasPick)) pick = null;
     var stacked = false, marked = false;
+    /* a bar of another year than the newest one says which: "Nov 23" beside "Nov 1" read as out of order (an NFL card in December) */
+    var nowY = ymd((list[0] || {}).date).slice(0, 4), years = false;
+    var axisDay = function (g) {
+      var y = ymd(g.date).slice(0, 4), old = y && nowY && y !== nowY;
+      if (old) years = true;
+      return esc(shortDate(g.date)) + (old ? '<u>' + y + '</u>' : '');
+    };
     var bars = list.map(function (g, i) {
       var parts = study && r.sport === 'cs2' && V.splits.segments(g);
       var flag = study && V.splits.flags(g);
       if (flag) marked = true;
       if (parts) stacked = true;
       return '<button type="button" class="v3p-c2__bar ' + state(g.value) + (pick ? (hasPick(g) ? ' is-pool' : ' is-off') : '') + '" data-v3p-bar="' + i + '" aria-pressed="' + (i === sel) + '" style="--h:' + Math.max(3, g.value / hi * 100).toFixed(1) + '%"'
-        + ' aria-label="' + esc([shortDate(g.date), g.opponent ? 'vs ' + g.opponent : '', raw(g.value) + ' ' + stat, word(g.value), parts && parts.label, flag].filter(Boolean).join(', ')) + '"><b class="sc-num">' + esc(raw(g.value)) + '</b><i>' + (parts ? parts.html : '') + (flag ? '<span class="v3s-flag" title="' + esc(flag) + '" aria-hidden="true"></span>' : '') + '</i><small>' + esc(shortDate(g.date)) + '</small></button>';
+        + ' aria-label="' + esc([niceDate(g.date), g.opponent ? 'vs ' + g.opponent : '', raw(g.value) + ' ' + stat, word(g.value), parts && parts.label, flag].filter(Boolean).join(', ')) + '"><b class="sc-num">' + esc(raw(g.value)) + '</b><i>' + (parts ? parts.html : '') + (flag ? '<span class="v3s-flag" title="' + esc(flag) + '" aria-hidden="true"></span>' : '') + '</i><small>' + axisDay(g) + '</small></button>';
     }).reverse().join('');
     var t = line != null ? split(list, line) : null, avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length, med = median(vals);
     var dp = vals.some(function (v) { return Math.abs(v * 10 - Math.round(v * 10)) > 1e-9; }) ? 2 : 1;
@@ -1923,7 +1941,7 @@
         var rate = hits / sp.dec * 100, pct = Math.round(rate);
         var a = arr.reduce(function (s, g) { return s + g.value; }, 0) / arr.length;
         var tone = pct >= 60 ? 'is-good' : pct < 40 ? 'is-bad' : 'is-mid';
-        return {pct: rate, txt: (Math.abs(rate - pct) < 0.05 ? pct : rate.toFixed(1)) + '%', hits: hits, dec: sp.dec, avg: a, tone: tone};
+        return {pct: rate, txt: rate.toFixed(1) + '%', hits: hits, dec: sp.dec, avg: a, tone: tone};
       };
       var pCell = function (lbl, val, subTxt, tone, btnN, fillPct) {
         var bar = fillPct != null ? '<i class="v3p-ps-bar" aria-hidden="true"><u style="width:' + Math.max(4, Math.min(100, fillPct)).toFixed(1) + '%"></u></i>' : '';
@@ -2053,7 +2071,7 @@
     else {
       var g = list[sel], sc = state(g.value);
       var maps = (g.maps || []).map(function (m, i) { return g.values && g.values[i] != null ? mapName(m) + ' ' + raw(g.values[i]) : mapName(m); }).filter(Boolean);
-      detail = '<div class="v3p-c2__detail" aria-live="polite"><p class="v3p-c2__who"><b>' + esc(shortDate(g.date) || String(g.date || '')) + '</b>' + (g.opponent ? ' vs ' + esc(g.opponent) : '') + (study && V.splits.flags(g) ? ' · ' + esc(V.splits.flags(g)) : '') + '</p>'
+      detail = '<div class="v3p-c2__detail" aria-live="polite"><p class="v3p-c2__who"><b>' + esc(niceDate(g.date) || String(g.date || '')) + '</b>' + (g.opponent ? ' vs ' + esc(g.opponent) : '') + (study && V.splits.flags(g) ? ' · ' + esc(V.splits.flags(g)) : '') + '</p>'
         + '<p class="v3p-c2__res"><b class="sc-num">' + esc(raw(g.value)) + '</b> ' + esc(stat) + (word(g.value) ? ' <span class="v3p-c2__st ' + sc + '">' + esc(word(g.value)) + '</span>' : '') + '</p>'
         + (g.champs && g.champs.some(Boolean)
           ? '<p class="v3p-c2__more">' + esc(per) + '</p><ul class="v3p-c2__games">' + (g.maps || []).map(function (m, i) { var c = g.champs[i]; return '<li>' + (c ? artHtml('champ', c, 'is-sm') : '') + '<span><small>' + esc(mapName(m)) + '</small><b>' + esc(c || '—') + '</b></span>' + (g.values && g.values[i] != null ? '<i class="sc-num">' + esc(raw(g.values[i])) + '</i>' : '') + '</li>'; }).join('') + '</ul></div>'
@@ -2072,14 +2090,14 @@
       + factBar
       + parlayStrip
       + (study && n > 20 ? '<div class="v3s-scroll" tabindex="0" role="region" aria-label="All results, scroll to view older games">' : '')
-      + '<div class="v3p-c2__plot"' + (line != null || n > 20 ? ' style="' + (line != null ? '--ln:' + (line / hi * 100).toFixed(1) + '%;' : '') + (n > 20 ? 'min-width:' + (n * 28 + 60) + 'px' : '') + '"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars' + (n > 12 ? ' is-many' : n > 6 ? ' is-some' : '') + '" data-n="' + n + '">' + bars + '</div></div>'
+      + '<div class="v3p-c2__plot' + (years ? ' has-years' : '') + '"' + (line != null || n > 20 ? ' style="' + (line != null ? '--ln:' + (line / hi * 100).toFixed(1) + '%;' : '') + (n > 20 ? 'min-width:' + (n * 28 + 60) + 'px' : '') + '"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars' + (n > 12 ? ' is-many' : n > 6 ? ' is-some' : '') + '" data-n="' + n + '">' + bars + '</div></div>'
       + (study && n > 20 ? '</div>' : '')
       + '<p class="v3p-c2__cap">Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + ', oldest to newest' + (line != null ? ' · dashed line = ' + esc(line) : '') + (stacked ? ' · Maps stack from the bottom.' : '') + (marked ? ' · ● Long map or blowout' : '') + '</p>'
       + supportStrip
       + detail + (L3 && V.inspectLine && !(study && study.changed) ? V.inspectLine({r: r, doc: doc, line: line, side: side, list: list, sel: sel, stat: stat, period: per,
           grade: !r.extra && doc.grade_inputs && doc.grade_inputs.sport === r.sport && sameBlock(r, doc.grade_inputs) ? doc.grade_inputs : null}) : '')
       + (study ? V.splits.log(study, list, stat) : L3 ? '<details class="v3p-c2__tbl"><summary>View as a table</summary><div class="v3p-c2__scroll"><table><thead><tr><th>Date</th><th>Opponent</th><th>' + esc(per || 'Period') + '</th><th class="r">' + esc(stat) + '</th><th class="r">Result</th></tr></thead><tbody>'
-        + list.map(function (g) { return '<tr><td>' + esc(shortDate(g.date) || '') + '</td><td>' + esc(g.opponent || '—') + '</td><td>' + esc((g.maps || []).map(mapName).join(', ') || '—') + '</td><td class="r sc-num">' + esc(raw(g.value)) + '</td><td class="r">' + esc(line == null ? '—' : g.value === line ? 'Push' : g.value > line ? 'Over' : 'Under') + '</td></tr>'; }).join('') + '</tbody></table></div></details>' : '')
+        + list.map(function (g) { return '<tr><td>' + esc(niceDate(g.date) || '') + '</td><td>' + esc(g.opponent || '—') + '</td><td>' + esc((g.maps || []).map(mapName).join(', ') || '—') + '</td><td class="r sc-num">' + esc(raw(g.value)) + '</td><td class="r">' + esc(line == null ? '—' : g.value === line ? 'Push' : g.value > line ? 'Over' : 'Under') + '</td></tr>'; }).join('') + '</tbody></table></div></details>' : '')
       + '<p class="v3p-c2__foot"><span class="v3p-c2__legend">' + legend + '</span><span>' + (study && study.changed ? 'Historical results only. Your selected offer and forecast are unchanged.' : line == null ? 'Historical results only.' : 'Results use today’s line. The forecast is shown separately.') + '</span></p></section>'
       /* Form comparison belongs to the original card. Keep its approved sample
          and its regulation-time label even when extra split rows are available. */

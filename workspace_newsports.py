@@ -32,6 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from functools import lru_cache
 
+from game_day import game_day
 import offer_sides
 import units_all
 import workspace_sports as remote
@@ -309,7 +310,7 @@ def _past_games(row, sport):
             if not _ts(date) or _ts(date) >= _ts(row["quote"]["evaluated_at"]):
                 return []
             seen.add(eid)
-            out.append({"date": date[:10], "opponent": str(opp or ""), "value": value, "source": eid.split(":")[1]})
+            out.append({"date": game_day(date, sport), "opponent": str(opp or ""), "value": value, "source": eid.split(":")[1]})
         return out
     except (ValueError, KeyError, TypeError, IndexError):
         return []
@@ -915,7 +916,7 @@ def line_doc(srv, sport, book, rid, snap=None):
     r, row = x["rec"], x["row"]
     import workspace_h2h
     opp = r["player"].get("opponent")
-    meetings = [{"date": str(g[1])[:10], "opponent": opp, "value": g[3], "event_id":g[0]}
+    meetings = [{"date": game_day(g[1], sport), "opponent": opp, "value": g[3], "event_id":g[0]}
                 for g in row.get("meetings", []) if isinstance(g, list) and len(g)==4 and _num(g[3])]
     hh = workspace_h2h.h2h(meetings, opp, r["offer"]["line"]) if meetings else None
     maps = row.get("map_mix", []) if sport == "cod" else []
@@ -994,7 +995,7 @@ def line_doc(srv, sport, book, rid, snap=None):
                      "market_books": {"same": [], "other": []}, "h2h": hh, "map_mix": maps,
                      "market": {"available": False, "reason": "No verified price for this exact player market."}}
     f, h = row["forecast"], row.get("history") or {}
-    games = [{"date": str(g.get("start") or "")[:10], "value": g.get("value"), "opponent": "",
+    games = [{"date": game_day(g.get("start"), sport), "value": g.get("value"), "opponent": "",
               "source": str(g.get("event_id") or "").split(":")[1] if str(g.get("event_id") or "").count(":") >= 2 else ""}
              for g in (h.get("games") or [])[:20] if _num(g.get("value"))]
     for game, raw in zip(games, (g for g in (h.get("games") or [])[:20] if _num(g.get("value")))):
