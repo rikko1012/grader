@@ -3124,6 +3124,26 @@ def quiet_start():
     return os.environ.get("SCOUT_QUIET_START", "1") != "0"
 
 
+def veto_build_in_turn(build):
+    """The map-veto table build waits for the other helper jobs, on its own thread; without a turn the last table stays and it is
+    asked again. Here and not in veto_serve.py: the text of that file is part of the version of the CS2 comparison on the cards
+    (cs2_veto_marginals.version), so any edit there takes the comparison off every card."""
+    if getattr(build, "in_turn", False):
+        return build
+
+    def run(*a, **k):
+        import membudget
+        with membudget.job("veto-table", VETO_BUILD_MB, max_wait_s=VETO_WAIT_S, give_up_s=2 * VETO_WAIT_S) as turn:
+            if turn is None:
+                raise RuntimeError("no room for the build yet")
+            return build(*a, **k)
+    run.in_turn = True
+    return run
+
+
+VETO_BUILD_MB, VETO_WAIT_S = 200, 1800
+
+
 def after_start(done, at_most_s):
     """ready() for a start-up job: the warm-up is over, and the step before it is `done` or took its `at_most_s` since the start."""
     def ready():
@@ -3471,6 +3491,7 @@ def start_research():
     try:                                   # map veto (veto_serve, veto-1): DISPLAY + LOGGING only - its own background thread
         import veto_serve                  # builds the table in a child process, predicts board matches once per input
         veto_serve.BUSY = members_busy     # change; members only read the stored answer; it steps aside for a crowd
+        veto_serve.run_build = veto_build_in_turn(veto_serve.run_build)
         RESEARCH["veto_started"] = veto_serve.start()
     except Exception as e:
         RESEARCH["errors"].append(f"veto: {type(e).__name__}: {str(e)[:160]}")
@@ -5988,6 +6009,8 @@ class Handler(BaseHTTPRequestHandler):
         STATS["ms_total"] += (time.time() - getattr(self, "_t0", time.time())) * 1000
         if hasattr(self, "_c0"):
             cpumap.answer(getattr(self, "command", None), self.path, code, self._t0, (time.thread_time() - self._c0) * 1000)
+        if self.path.startswith("/api/"):
+            self._note_person(code)
         if self.path.startswith("/api/search"):        # server-side seconds: request received -> response sent
             SEARCH_TIMES.append(round(time.time() - getattr(self, "_t0", time.time()), 3))
         if code >= 500:
@@ -5999,6 +6022,15 @@ class Handler(BaseHTTPRequestHandler):
         except CLIENT_GONE:
             self.close_connection = True
             STATS["client_gone"] = STATS.get("client_gone", 0) + 1
+
+    def _note_person(self, code):
+        """sw-1: are people who signed in being turned away? The watch counts people, not requests, and never keeps the cookie."""
+        try:
+            who = self.cookie(whop_auth.COOKIE)
+            if who:
+                __import__("site_watch").answered(who, code)
+        except Exception:                              # noqa: BLE001 - counting never breaks an answer
+            pass
 
     def _write_response(self, code, data, ctype, headers):
         headers = dict(headers or {})
@@ -6290,6 +6322,11 @@ class Handler(BaseHTTPRequestHandler):
                                        "offer_controls": live_offer_controls.status(),
                                        "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:40],
                                        **({"sports_transport": ws_.transport_status()} if ws_ and hasattr(ws_, "transport_status") else {})})
+            if u.path == "/health/watch":                # sw-1: what is wrong right now, in fixed words, from memory (site_watch.public);
+                import site_watch                        # the GitHub look reads it. SCOUT_SITE_WATCH=0 = {"on": false}
+                if q.get("from") == "outside":
+                    site_watch.note_outside()
+                return self.send(200, site_watch.public(time.time() - STATS["since"]), headers={"Cache-Control": "no-store"})
             if u.path.rstrip("/") in OFFER_PATHS:        # the win-back link: the landing's own bytes for every visitor
                 if self._v3_on():
                     return self.send_shared(("page", "landing", "v3"), 200, landing_v3_page(), "text/html; charset=utf-8", keep=600)
@@ -6654,6 +6691,12 @@ class Handler(BaseHTTPRequestHandler):
                                            leagues_ready=__import__("league_ready").state(),
                                            start=__import__("start_order").state()),
                                  headers={"Cache-Control": "no-store"})
+            if u.path in ("/admin/watch", "/admin/watch.json") and self.authed(q.get("token")):   # sw-1: the owner's status page
+                import site_watch
+                doc_ = site_watch.status(time.time() - STATS["since"])
+                if u.path.endswith(".json"):
+                    return self.send(200, doc_, headers={"Cache-Control": "no-store"})
+                return self.send(200, __import__("site_watch_page").page(doc_), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             if u.path == "/admin/diagnostics" and self.authed(q.get("token")):
                 return self.send(200, (WEB / "diagnostics.html").read_bytes(), "text/html; charset=utf-8")
             if u.path in ("/admin/coverage", "/admin/coverage.json") and self.authed(q.get("token")):
@@ -7999,7 +8042,7 @@ class Handler(BaseHTTPRequestHandler):
         if getattr(self, "_head", False) or not (whop_auth.enabled() and whop_auth.find_on()) or not seo.canonical_host(self.headers.get("Host")):
             return False
         note = self.cookie(whop_auth.HOME_NOTE)
-        if note == "0" or "signin_error" in u.query:
+        if note == "0" or "signin_error" in u.query or whop_auth.HOME_ASKED in u.query:
             return False
         if note != "1":
             import iphone_welcome
@@ -8010,7 +8053,7 @@ class Handler(BaseHTTPRequestHandler):
         if not home or reviews.safe_next(here) != here:     # an address the sign-in could not bring back exactly is left alone
             return False
         self.redirect(home + whop_auth.HOME_PATH + ("?next=" + quote(here, safe="") if u.query else ""),
-                      [whop_auth.home_note("1")] if note else ())
+                      [whop_auth.home_note("1" if note == "1" else "2")])
         return True
 
     def _signin_home(self, q):
@@ -8019,6 +8062,8 @@ class Handler(BaseHTTPRequestHandler):
         target = reviews.safe_next(q.get("next") or "") or "/"
         host = self.headers.get("Host")
         if whop_auth.member_origin(host) is not None:
+            if not self.cookie(whop_auth.HOME_NOTE):        # sent away with a note and back without one: this browser keeps no cookies, so the address says it, or it would be sent round for ever
+                target += ("&" if "?" in target else "?") + whop_auth.HOME_ASKED
             return self.redirect(target, [whop_auth.home_note("0")])
         gone = self.signed_out()
         away = [whop_auth.set_cookie("", 0)] if whop_auth.session_ended(self.cookie(whop_auth.COOKIE)) else []
@@ -8479,6 +8524,13 @@ if __name__ == "__main__":
     threading.Thread(target=_serve, daemon=True, name="http").start()
     print(f"cs2_scout running on {HOST}:{PORT} - open http://localhost:{PORT}  (Ctrl+C to stop)", flush=True)
     board_handoff.load(DATA_DIR)                      # the boards of the process before this one, while they are honest
+    # sw-1 (SCOUT_SITE_WATCH, on unless "0"): the watch over both services: judges what they report about themselves every 5 minutes,
+    # repairs a hung LoL / Dota worker or a missed settling run (SCOUT_SITE_WATCH_REPAIR), keeps what is wrong in site_watch.json.
+    # Not one of the steps in `later`: it writes this start down now, and a site that keeps restarting never gets to the end of them
+    try:
+        __import__("site_watch").start(sys.modules[__name__], ready=lambda: WARM_START["finished"])
+    except Exception:                                 # the watch never keeps the site from starting
+        traceback.print_exc()
 
     # At once: what a member's first screen or its prices need. Everything else waits its turn in `later` (start_order.Queue).
     later = start_order.Queue()

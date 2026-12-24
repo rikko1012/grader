@@ -250,7 +250,7 @@ def test_propsgrader_brings_a_member_to_the_board(site):
     # not signed in: back to the page of before, which does not send them round again
     back = site.ask("/auth/home", ua=APP)
     assert back.to == f"https://{BRAND}/auth/home"
-    end = site.ask("/auth/home", host=BRAND, ua=APP)
+    end = site.ask("/auth/home", host=BRAND, ua=APP, note="2")
     note, had = attributes(end.sent[w.HOME_NOTE])
     assert (end.to, note) == ("/", "0") and int(had["max-age"]) <= 600 and "httponly" in had and "secure" in had
     assert site.ask("/", host=BRAND, ua=APP, note="0").status == 200
@@ -270,11 +270,32 @@ def test_everybody_else_gets_the_page_at_once(site, monkeypatch, kind):
     assert a.status == 200 and not a.sent, kind
 
 
+@pytest.mark.parametrize("start", ["/", "/?sport=nba"])
+@pytest.mark.parametrize("keeps", [True, False])
+def test_nobody_is_sent_round_for_ever(site, start, keeps):
+    """An app that keeps no cookies went / -> /auth/home -> /auth/home -> / without an end (check of Dec 24)."""
+    host, path, note, went = BRAND, start, None, []
+    for _ in range(8):
+        a = site.ask(path, host=host, ua=APP, note=note if host == BRAND else None)
+        if keeps and host == BRAND and w.HOME_NOTE in a.sent:
+            note = attributes(a.sent[w.HOME_NOTE])[0]
+        if a.status == 200:
+            break
+        went.append(a.to)
+        if a.to.startswith("https://"):
+            host, _, path = a.to[8:].partition("/")
+            path = "/" + path
+        else:
+            path = a.to
+    assert a.status == 200 and len(went) == 3 and host == BRAND, went
+    assert path == (start if keeps else start + ("&" if "?" in start else "?") + "home=asked")
+
+
 def test_the_step_between_the_addresses_goes_nowhere_else(site):
     for bad in ("https://evil.example", "//evil.example", "/admin", "/api/upgrade/me", "/?token=x"):
         for host in (MEMBER, BRAND):
             for held in (None, cookie()):
-                to = site.ask("/auth/home?next=" + quote(bad, safe=""), held, host=host).to
+                to = site.ask("/auth/home?next=" + quote(bad, safe=""), held, host=host, note="2").to
                 assert to in ("/", f"https://{BRAND}/auth/home"), (bad, host, to)
 
 

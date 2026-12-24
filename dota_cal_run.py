@@ -62,7 +62,9 @@ def _run(run):
     try:
         out = legs_path()
         out.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="dota-cal-") as td:
+        with R.in_turn(_S) as turn, tempfile.TemporaryDirectory(prefix="dota-cal-") as td:
+            if turn is None:
+                return
             for step, cmd in commands(Path(td) / "rows.jsonl", out):
                 _S["step"] = step
                 p = run(cmd, cwd=str(R.ROOT), capture_output=True, text=True, timeout=R.TIMEOUT_S,

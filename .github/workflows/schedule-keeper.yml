@@ -1,13 +1,13 @@
 name: Schedule keeper
 # GitHub had never fired a `schedule` event in this repo (Dec 11 2026).
-# This job dispatches hardrock-collector (every 5 min) and
-# sport-history-backfill (hourly) only when their last run on main is old
+# This job dispatches hardrock-collector (every 5 min), site-watch (every
+# 10 min) and sport-history-backfill (hourly) only when their last run on main is old
 # enough. Runs started any other way count, so duplicates are rare; a native
 # cron can still race, and the targets' own concurrency covers that.
 # Before the 6 h limit the job hands off to a successor (bounded retries,
 # confirmed by run id). If every handoff fails, the chain STOPS and the job
-# fails. Re-run this workflow by hand to restart it. The cron below only
-# restarts the chain if GitHub's scheduler ever starts working.
+# fails. site-watch (also started by every push to main) then starts it again;
+# re-running this workflow by hand does the same. The cron below fires rarely.
 # The concurrency group queues the successor behind this run; it never cancels.
 on:
   workflow_dispatch:

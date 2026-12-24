@@ -6,7 +6,7 @@ do not depend on SCOUT_SEO (seo.py only adds them to the sitemap and lets the ca
 Facts the privacy page states were checked in the code on 2026-12-10: Whop sign-in asks for scope "openid profile"
 (whop_auth.py) and the session cookie (cs2s) keeps the Whop user id, display name and membership check for 180 days after Whop's
 last yes (7 days with SCOUT_STAY_SIGNED_IN=0; the policy prints the number in use), renewed while the member uses the site
-(server.py); cs2s_home holds only 1 or 0 on propsgrader.com, so that it can bring a member to their board (SCOUT_FIND_SIGNIN);
+(server.py); cs2s_home holds only 1, 2 or 0 on propsgrader.com, so that it can bring a member to their board (SCOUT_FIND_SIGNIN);
 the other cookies are cs2s_pkce and the reviews return-page cookie (15 minutes,
 sign-in only) and scout_design (90 days, only when a member switches the design); alert delivery is opt-in Whop push keyed by
 the Whop user id (workspace_alerts.py: no email, phone or webhook); reviews and review photos are public and photos are
