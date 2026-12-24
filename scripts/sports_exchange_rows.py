@@ -60,6 +60,9 @@ def purge(con, apply=False, batch=2000, max_rows=50_000):
         out["deleted"] += got
         if got < n:
             break
+    if out["deleted"]:                                  # em-1 keeps settlement counts per game: count them all again
+        from sports import event_marks
+        event_marks.path().unlink(missing_ok=True)
     out["left"] = {v: con.execute("SELECT COUNT(*) FROM records WHERE kind IN ('offer', 'settlement') AND source = ?",
                                   (v,)).fetchone()[0] for v in VENUES}
     return out

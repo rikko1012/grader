@@ -457,6 +457,27 @@ def _put(con, rec, known_at):
     return {"status": "inserted" if rev == 1 else "revision", "record_id": rid, "revision": rev}
 
 
+def reconfirm(con, fc, key, rowid, forecast_id):
+    """put(fc) for a forecast an earlier run already found stored as `forecast_id` under this input key, at this
+    forecast_keys row (sports-fast-1223, model/forward_known.py): the same check, the same "unchanged" and the same
+    confirmed_at, without the lookups in three indexes ordered by hash (a cold page each on the live store). Inside the
+    caller's write transaction (opened here when there is none, as put(commit=False) does). None = not provably that
+    case: the caller uses put()."""
+    if os.environ.get("SPORTS_FC_CONFIRMED_1204", "1").strip().lower() in ("0", "false", "off", "no"):
+        return None
+    if fc.forecast_id == forecast_id or not fc.forecast_at:         # the very same record again: put() counts a sighting
+        return None
+    fc.validate_or_raise()
+    with _WRITE_LOCK:
+        if not con.in_transaction:
+            con.execute("BEGIN IMMEDIATE")
+        fc.validate_offers({rid: get(con, rid) for rid in fc.offer_snapshot_ids})
+        n = con.execute("UPDATE forecast_keys SET confirmed_at = CASE WHEN confirmed_at IS NULL OR confirmed_at < ? THEN ? ELSE "
+                        "confirmed_at END WHERE rowid = ? AND input_key = ? AND forecast_id = ?",
+                        (fc.forecast_at, fc.forecast_at, rowid, key, forecast_id)).rowcount
+    return {"status": "unchanged", "record_id": forecast_id, "revision": 1} if n == 1 else None
+
+
 def forecast_key(fc) -> str:
     """The INPUT KEY of a forecast (LINE_CORRECTNESS.md C11): everything in its content except the time it was made -
     offer revision (offer_snapshot_ids), every input record id, model / artifact / data / calibration / grade-policy /
@@ -518,24 +539,35 @@ def withdrawn(rec, observed_at):
                    source_updated_at=None, source_time_unknown=True)
 
 
-def put_many(con, recs) -> dict:
-    """One transaction for the whole batch (BEGIN IMMEDIATE): a crash or kill mid-batch leaves none of it."""
+def row_name(con, rid):
+    """The record id stored at row `rid`, or None. What a job kept "up to row N" is only good for the store it was read
+    from: it keeps this name with N, and another name there = another store (a restored copy): read whole (join-1223)."""
+    r = con.execute("SELECT record_id FROM records WHERE rid = ?", (rid,)).fetchone()
+    return r[0] if r else None
+
+
+def put_many(con, recs, then=None) -> dict:
+    """One transaction for the whole batch (BEGIN IMMEDIATE): a crash or kill mid-batch leaves none of it.
+    then: more records of the same transaction, stored after `recs` and counted apart (["then"]): a board read's
+    withdrawals, so that no reader sees the new lines beside the ones they replace."""
     counts = {"inserted": 0, "duplicate": 0, "revision": 0, "invalid": 0, "late": 0, "unchanged": 0}
+    later = dict(counts)
     ids, bad = [], []
     with write_tx(con):
-        for r in recs:
-            try:
-                res = put(con, r, commit=False)
-            except ContractError as e:
-                counts["invalid"] += 1
-                bad.append((r, str(e)))
-                continue
-            counts[res["status"]] += 1
-            ids.append(res["record_id"])
+        for tally, part in ((counts, recs), (later, then or ())):
+            for r in part:
+                try:
+                    res = put(con, r, commit=False)
+                except ContractError as e:
+                    tally["invalid"] += 1
+                    bad.append((r, str(e)))
+                    continue
+                tally[res["status"]] += 1
+                ids.append(res["record_id"])
     for r, e in bad:
         quarantine(con, r.KIND, r.identity()[0], r.identity()[1], f"invalid: {e[:160]}", r.to_dict(),
                    getattr(r, "league", None))
-    return {**counts, "record_ids": ids}
+    return {**counts, "record_ids": ids, **({"then": later} if then is not None else {})}
 
 
 def repair_prefix_duplicates(con, dry_run=False, _in_tx=False) -> dict:

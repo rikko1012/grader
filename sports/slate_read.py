@@ -17,12 +17,23 @@ def enabled():
     return os.environ.get("SPORTS_SLATE_READ_1213", "1").strip().lower() in ("1", "true", "on", "yes")
 
 
-def offers(con, league, event_ids, as_of, *, forward=False):
+def offers(con, league, event_ids, as_of, *, forward=False, keep=None):
     """(rows, rids) - current()'s rows without visiting every stored revision's table row (board_read.heads), and the
-    sorted row ids of the slate's offer revisions; None = read them with current()."""
+    sorted row ids of the slate's offer revisions; None = read them with current().
+    keep: board_keep.Slate - the row ids it kept from the last build, brought up to date, instead of the two index walks."""
     if not board_read.on() or not board_read.ready(con) or board_read.historical(con, league, as_of):
         return None
     event_ids = set(event_ids)
+    if keep is not None:
+        for read in (keep.read, keep.again):             # again: a kept row was archived meanwhile
+            got = read()
+            if got is None:
+                return None
+            try:
+                return board_read.slate_offers(con, league, event_ids, got[0], as_of, forward, got[1]), got[0]
+            except board_read.RowGone:
+                continue
+        return None
     rids = board_read.slate_rids(con, event_ids, as_of)
     rows = board_read.slate_offers(con, league, event_ids, rids, as_of, forward)
     return None if rows is None else (rows, rids)
