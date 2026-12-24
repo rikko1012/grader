@@ -879,9 +879,29 @@
     });
   }
 
+  /* edgetrue-1224: before a first answer the sheet says one thing. Checking = one line; not loaded (no answer, or an answer in which
+     no sport could be read) = "Prices did not load" and the hub's own Refresh as "Try again". The parts that need prices (the slip
+     generator, this worksheet, the head's own button) wait: pricing.css hides them by data-pg-state. ctx.why = 'timeout' when the
+     hub knows the answer was too slow. Asks for nothing itself. */
+  function priceState(anchor, ctx) {
+    const tools = anchor?.closest?.('.h-market-tools');
+    if (!tools) return '';
+    const doc = ctx?.doc, all = Object.values(doc?.sports || {});
+    const state = !doc ? (ctx?.loading ? 'loading' : ctx?.error ? 'failed' : '') : all.length && all.every(s => s?.state === 'unavailable') ? 'failed' : '';
+    if (tools.dataset.pgState !== state) tools.dataset.pgState = state;
+    if (state === 'failed') {
+      const box = document.createElement('div');
+      box.className = 'pg-failed';
+      box.innerHTML = `<p><b>Prices did not load</b>${ctx.why === 'timeout' ? 'The answer took too long.' : 'The price service did not answer.'}</p>
+        <button type="button" data-hub="refresh-markets"${ctx.loading ? ' disabled' : ''}>${ctx.loading ? 'Trying…' : 'Try again'}</button>`;
+      anchor.replaceChildren(box);
+    }
+    return state;
+  }
   // Called by paintMarketResults only behind its existing feature gate. The host
   // replaces its result HTML regularly, so keep this worksheet as a sibling.
   function mount(anchor, ctx) {
+    priceState(anchor, ctx);
     const tabs = (ctx?.mode === 'ev' ? ['ev'] : ['arb','middles']).filter(p => ctx?.doc?.method?.worksheets?.[p] !== false);
     if (!anchor || !['ev', 'arb'].includes(ctx?.mode) || !tabs.length) {
       if (active) { clearTimeout(active.timer); active.outer.remove(); active = null; }

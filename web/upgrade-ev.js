@@ -74,16 +74,18 @@ function query() {
   return out.toString();
 }
 async function fetchDoc() {
-  const seq = ++S.seq; S.loading = true; S.error = null; render();
+  /* evopen-1224: the page's first read (and an app just picked) may be the last answer the server has: it comes at once and carries its
+     time; the server then makes the next one, which the minute read brings. Nothing extra is asked for. */
+  const seq = ++S.seq, ask = () => 'pickem-ev?' + query() + (!S.doc || !S.p.entry ? '&open=1' : ''); S.loading = true; render();      /* a failure stays on the page until an answer replaces it, never "checking" again in between */
   try {
     let d;
-    try { d = await C.api('pickem-ev?' + query()); }
+    try { d = await C.api(ask()); }
     catch (e) {
       // A cold price build may outlast the request. Retry this read once, never a generation action.
       if (e.name !== 'AbortError' || seq !== S.seq || !onScreen()) throw e;
-      d = await C.api('pickem-ev?' + query());
+      d = await C.api(ask());
     }
-    if (seq !== S.seq) return; S.doc = d; S.p.app = d.app; S.p.entry = d.entry; S.p.n = d.n; S.docP = JSON.parse(JSON.stringify(S.p));
+    if (seq !== S.seq) return; S.error = null; S.doc = d; S.p.app = d.app; S.p.entry = d.entry; S.p.n = d.n; S.docP = JSON.parse(JSON.stringify(S.p));
     if (S.restored) {
       S.restored = false;
       if (filtersHideAll(d)) {
@@ -97,7 +99,7 @@ async function fetchDoc() {
   }
   catch (e) {
     if (seq === S.seq) {
-      S.error = S.doc ? 'Prices could not be refreshed.' : 'Prices could not be loaded.';
+      S.error = S.doc ? 'Prices could not be refreshed.' : e && e.name === 'AbortError' ? 'The answer took too long.' : 'The price service did not answer.';
       // bug #54: the board on screen is the last good copy - its app / entry / filters stay the ones it was asked with
       if (S.doc && S.docP) S.p = JSON.parse(JSON.stringify(S.docP));
     }
@@ -111,6 +113,7 @@ const odds = a => typeof a === 'number' ? (a > 0 ? '+' + a : '−' + Math.abs(a)
 const evText = x => typeof x === 'number' ? (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x * 100).toFixed(1) + '%' : '—';
 const evClass = x => typeof x === 'number' ? (x > 0 ? ' is-pos' : ' is-neg') : '';
 const age = s => typeof s !== 'number' ? '—' : s < 90 ? Math.round(s) + 's' : s < 5400 ? Math.round(s / 60) + 'm' : Math.round(s / 3600) + 'h';
+const checkedAgo = t => { const m = Math.floor((nowMs() - Date.parse(t)) / 60000); return !(m >= 1) ? 'just now' : m < 60 ? m + ' min ago' : C.when(t); };
 const side = s => s === 'over' ? 'Over' : 'Under';
 const ENTRY = {power: 'Power', flex: 'Flex', standard: 'Standard'};
 const MODEL_EV_HIDDEN = ['nba', 'nfl'];
@@ -503,7 +506,13 @@ function generatorHtml() {
 }
 function paintBox() {
   const d = S.doc;
-  if (!d) { box.innerHTML = head() + generatorHtml() + `<p class="ev-state" role="status">${S.error ? esc(S.error) + ' Use Refresh to try again.' : 'Checking current prices…'}</p>`; return; }
+  /* edgetrue-1224: nothing answered yet = one message and nothing to press that cannot work; a failure is told as a failure */
+  box.dataset.evState = d ? '' : S.error ? 'failed' : 'loading';
+  if (!d) {
+    box.innerHTML = head() + (S.error ? `<div class="ev-state ev-fail" role="alert"><p><b>Prices did not load</b>${esc(S.error)}</p><button data-ev="refresh"${S.loading ? ' disabled' : ''}>${S.loading ? 'Trying…' : 'Try again'}</button></div>`
+      : '<p class="ev-state" role="status">Checking current prices…</p>');
+    return;
+  }
   const live = d.rows.filter(r => rowLive(r, d)), aged = d.rows.length - live.length;   /* S2: never a row whose prices passed their limit */
   const sports = (d.sports || []).length, rows = live.filter(r => keep(r) && (!S.f.evOnly || (typeof r.ev === 'number' && r.ev > 0)));
   const model = d.model_only.filter(keep), entries = d.options.entries.filter(e => e.app === d.app);
@@ -538,7 +547,7 @@ function paintBox() {
 function head() {
   const d = S.doc;
   return `<div class="h-section-head ev-headline"><div><span class="h-eyebrow">PICK'EM PRICES</span><h2 tabindex="-1">Best prices</h2><p>Pick'em legs whose chance from the books beats what the entry needs. Pick'em entry EV is per pick on the selected entry${C.mtOn ? '; sportsbook EV (one straight bet, per $100) is listed separately below' : ''}.</p></div>`
-    + `<div class="ev-refresh"><button data-ev="refresh"${S.loading ? ' disabled' : ''}>${S.loading ? 'Checking…' : 'Refresh'}</button>${d ? `<small>Checked ${esc(C.when(d.as_of))} · updates every minute</small>` : ''}</div></div>`;
+    + (d ? `<div class="ev-refresh"><button data-ev="refresh"${S.loading ? ' disabled' : ''}>${S.loading ? 'Checking…' : 'Refresh'}</button><small title="${esc(C.when(d.as_of))}">Checked ${esc(checkedAgo(d.as_of))} · updates every minute</small></div>` : '') + '</div>';
 }
 
 const CSS = '#u-hub .ev-avail{flex:1 1 100%;margin:0}#u-hub .ev-avail p{margin:0 0 4px}#u-hub .ev-avail b{color:var(--u-text)}'
@@ -582,7 +591,10 @@ const CSS = '#u-hub .ev-avail{flex:1 1 100%;margin:0}#u-hub .ev-avail p{margin:0
   + '#u-hub .ev-books,#u-hub .ev-add,#u-hub .ev-refresh button,#u-hub .ev-drawer-foot button{min-height:40px}#u-hub .ev-badge{display:inline-block;font-size:11px;padding:1px 6px;border-radius:999px;border:1px solid var(--u-line);color:var(--u-muted)}'
   + '#u-hub .ev-src{grid-column:1/-1;overflow-x:auto}#u-hub .ev-src table{width:100%;border-collapse:collapse;font-size:13px}#u-hub .ev-src th,#u-hub .ev-src td{text-align:left;padding:4px 6px;border-top:1px solid var(--u-line)}'
   + '#u-hub .ev-src .ev-num{white-space:nowrap}#u-hub .ev-left{margin:8px 0 2px;font-size:12px;color:var(--u-muted)}#u-hub .ev-left-list{margin:0;padding-left:18px;font-size:12px;color:var(--u-muted);opacity:.75}'
-  + '#u-hub .ev-state{color:var(--u-muted)}#u-hub .ev-link{background:none;border:0;padding:0 4px;min-height:40px;color:var(--u-accent,#3b82f6);text-decoration:underline;cursor:pointer}'
+  + '#u-hub .ev-state{color:var(--u-muted)}#u-hub .ev-fail{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 12px 12px 16px;border:1px solid var(--u-line);border-radius:12px;background:var(--u-panel)}'
+  + '#u-hub .ev-fail p{margin:0;font-size:14px;line-height:1.4}#u-hub .ev-fail b{display:block;font-weight:600}#u-hub .ev-fail button{flex:none;min-height:44px;padding:0 16px}'
+  + '#u-hub #hub-ev-body[data-ev-state="loading"]+#hub-ev-priced .h-market-tools[data-pg-state="loading"]{display:none}'
+  + '#u-hub .ev-link{background:none;border:0;padding:0 4px;min-height:40px;color:var(--u-accent,#3b82f6);text-decoration:underline;cursor:pointer}'
   + '#u-hub .ev-how{margin:16px 0}#u-hub .ev-how summary{min-height:40px;display:flex;align-items:center;cursor:pointer;font-weight:600}#u-hub .ev-how p{color:var(--u-muted)}'
   + '@media(max-width:719px){#u-hub .ev-head{display:none}#u-hub .ev-row,#u-hub .ev-list-model .ev-row{grid-template-columns:1fr 1fr;gap:6px 12px}'
   + '#u-hub .ev-play{grid-column:1/-1}#u-hub .ev-cell[data-label]:not(.ev-play)::before{content:attr(data-label);display:block;font-size:11px;color:var(--u-muted)}'

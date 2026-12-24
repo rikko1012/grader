@@ -58,6 +58,12 @@ html[data-ui-v3] #u-hub #v3-ml-section .v3x-division__h{display:flex;align-items
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-division h2{margin:0;color:var(--sc-text);font:600 20px/1.2 var(--sc-font);letter-spacing:-.015em}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-division h2 small{margin-left:8px;color:var(--sc-faint);font:400 13px var(--sc-font);letter-spacing:0}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-empty{margin:0;padding:14px 16px;border-radius:var(--sc-r-lg);background:var(--sc-s1);box-shadow:var(--sc-ring);color:var(--sc-muted);font-size:14px}
+/* edgetrue-1224: a feed that did not load, with its button */
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-fail{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:16px 0 0;padding:12px 12px 12px 16px;border-radius:var(--sc-r-lg);
+  background:var(--sc-s1);box-shadow:var(--sc-ring)}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-fail p{margin:0;min-width:0;color:var(--sc-muted);font-size:14px;line-height:1.4}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-fail b{display:block;color:var(--sc-text);font-weight:600}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-fail .sc-btn{flex:none}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-more{margin-top:10px}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-sub{margin:-4px 0 12px;max-width:72ch;color:var(--sc-muted);font-size:13.5px;line-height:1.45}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-kept{margin:0 0 10px;color:var(--sc-muted);font-size:13.5px;line-height:1.45}

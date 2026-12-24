@@ -346,6 +346,17 @@
   function keptNote(name, readAt, now) {
     return '<p class="v3x-kept" role="note">' + esc(name) + ' could not refresh ' + EN + ' showing the prices read ' + esc(ago(readAt, now) || 'earlier') + '.</p>';
   }
+  /* edgetrue-1224: a feed that did not load is never told as "no prices". One sentence: which sports, why (no answer in time, or the
+     server refused), and a button that is the page's own Refresh, with its guards. Asked again on its own only by the minute timer. */
+  function listed(a) { return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
+  function kindOf(k) { var f = FEEDS[k]; return k === 'cs2' ? ML.err : f && f.error; }
+  function failNote(keys, whole) {
+    if (!keys.length) return '';
+    var slow = keys.every(function (k) { return kindOf(k) === 'timeout'; }), busy = ST.loading;
+    return '<div class="v3x-fail" role="' + (whole ? 'alert' : 'note') + '"><p><b>' + (whole ? '' : esc(listed(keys.map(function (k) { return NAMES[k]; }))) + ': ') +
+      (whole ? 'Prices did not load' : 'prices did not load') + '</b>' + (whole || slow ? '<span>' + (slow ? 'The answer took too long.' : 'The price service did not answer.') + '</span>' : '') + '</p>' +
+      '<button type="button" class="sc-btn" data-k="retry" data-v3x="ml-retry"' + (busy ? ' aria-busy="true"' : '') + '>' + (busy ? 'Trying…' : 'Try again') + '</button></div>';
+  }
   /* a failed refresh whose kept prices have all passed their limit: nothing is shown as a price */
   function expiredOutage(readAt, now) {
     var a = ago(readAt, now);
@@ -639,7 +650,12 @@
         html += entry.html;
         hasCards = true;
       });
-      if (!hasCards) html = emptyP(ST.loading ? 'Loading prices…' : term ? 'No matching games.' : 'No current pre-game prices. Prices refresh automatically.');
+      var feeds = ['cs2'].concat(LEAGUES).filter(function (k) { return (ST.sport === 'all' || ST.sport === k) && !(FEEDS[k] && FEEDS[k].hidden); });
+      var lost = feeds.filter(function (k) { return kindOf(k) && !active[k]; });       /* failed, and nothing of it is on the page */
+      var wait = feeds.some(function (k) { return !kindOf(k) && (k === 'cs2' ? !ML.data : !FEEDS[k]); });
+      if (!hasCards) html = wait && ST.loading ? emptyP('Loading prices…') : lost.length ? failNote(lost, lost.length === feeds.length) + (lost.length === feeds.length ? '' : emptyP('No current pre-game prices in the other sports.'))
+        : emptyP(term ? 'No matching games.' : 'No current pre-game prices. Prices refresh automatically.');
+      else if (lost.length) html = failNote(lost, false) + html;
       if (quiet.length) html += '<details data-k="availability" class="v3x-availability"><summary>Price availability</summary>' + quiet.join('') + '</details>';
     }
     var cl = AUTH ? '' : countLine(term, counts), cEl = sec.querySelector('.v3x-ml-count');
@@ -649,11 +665,12 @@
     if (list._mlHtml === html) return;                    /* nothing changed: leave the page as it is */
     /* keep open details, focus (a summary, a link, Show more) and the reader's place across the repaint */
     var keyOf = function (el) { var g = el.closest('[data-ml-game]'); return JSON.stringify([g ? g.getAttribute('data-ml-game') : '', el.getAttribute('data-k') || '']); };
-    var open = {}, focused = null, link = null, moreKey = null, fe = document.activeElement;
+    var open = {}, focused = null, link = null, moreKey = null, retry = false, fe = document.activeElement;
     list.querySelectorAll('details[open]').forEach(function (d) { open[keyOf(d)] = 1; });
     if (fe && list.contains(fe)) {
       if (fe.tagName === 'SUMMARY') focused = keyOf(fe.parentElement);
       else if (fe.tagName === 'A') link = [keyOf(fe), fe.getAttribute('href')];
+      else if (fe.hasAttribute('data-v3x')) retry = true;
       else if (fe.hasAttribute('data-v3x-more')) moreKey = fe.getAttribute('data-v3x-more');
     }
     var anchor = null, sp = scroller(list);
@@ -676,6 +693,7 @@
       if (now) { var dy = now.getBoundingClientRect().top - anchor[1]; if (Math.abs(dy) >= 1) sp.scrollTop += dy; }
     }
     if (link) [].some.call(list.querySelectorAll('a[href]'), function (a) { if (a.getAttribute('href') === link[1] && keyOf(a) === link[0]) { a.focus({preventScroll: true}); return true; } return false; });
+    if (retry) { var rb = list.querySelector('[data-v3x="ml-retry"]'); if (rb) rb.focus({preventScroll: true}); }
     if (moreKey) { var mb = list.querySelector('[data-v3x-more="' + moreKey + '"]'); if (mb) mb.focus({preventScroll: true}); }
   }
   /* -- loading: one request per feed, a deadline on each, limited retries, always settles */
@@ -741,7 +759,7 @@
       AUTH = null;
       if (key === 'cs2') ML = {data: x.doc, at: Date.now(), served: x.served, err: null, failedAt: 0};
       else { x.doc._at = Date.now(); x.doc._served = x.served; FEEDS[key] = x.doc; }
-    }, function () { if (!f.cancelled) failed(key, 'outage'); }).then(function () {
+    }, function (e) { if (!f.cancelled) failed(key, e && e.message === 'timeout' ? 'timeout' : 'outage'); }).then(function () {
       if (INFLIGHT[key] === f) delete INFLIGHT[key];
       if (!f.cancelled) settle();
     }, function () { if (INFLIGHT[key] === f) delete INFLIGHT[key]; settle(); });
@@ -901,7 +919,7 @@
         if (first) first.focus({preventScroll: true});
         return;
       }
-      if (e.target.closest('[data-v3x="ml-refresh"]')) loadML('force');
+      if (e.target.closest('[data-v3x="ml-refresh"],[data-v3x="ml-retry"]')) loadML('force');
     });
     var input = sec.querySelector('input[type=search]'), t = null;
     input.addEventListener('input', function () { clearTimeout(t); t = setTimeout(function () { ST.q = input.value; paintML(); }, 120); });

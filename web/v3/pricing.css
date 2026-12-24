@@ -209,3 +209,19 @@ html[data-ui-v3] #u-hub #hub-market-tools .pg-pricing input[aria-invalid=true] {
   #u-hub .pg-pricing .pg-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #u-hub .pg-pricing .pg-fields, #u-hub .pg-pricing .pg-sides { grid-template-columns: minmax(0,1fr); }
 }
+
+/* edgetrue-1224: before a first answer, one message (pricing.js priceState). The slip generator, the worksheet and the head's own
+   button come with the prices. */
+html[data-ui-v3] #u-hub .h-market-tools:is([data-pg-state=loading], [data-pg-state=failed]) :is(#hub-market-results > section.h-mt-state, .pg-pricing, .h-section-head > button, #hub-mt-clock) { display: none; }
+html[data-ui-v3] #u-hub #hub-market-results > .pg-failed {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; padding: 12px 12px 12px 16px;
+  border: 1px solid var(--sc-edge); border-radius: 12px; background: var(--sc-s1); color: var(--sc-muted); font: 400 14px/1.4 var(--sc-font);
+}
+#u-hub .pg-failed p { margin: 0; min-width: 0; }
+#u-hub .pg-failed b { display: block; color: var(--sc-text); font-weight: 600; }
+#u-hub .pg-failed button { flex: none; min-height: 44px; padding: 0 16px; }
+/* a message box is a plain surface with room around its words, never a dashed frame */
+html[data-ui-v3] #u-hub :is(#hub-market-results, #hub-market-results > section) :is(p, section, div).h-mt-state,
+html[data-ui-v3] #u-hub #hub-market-results > section.h-mt-state {
+  padding: 12px 14px; border: 1px solid var(--sc-edge); border-radius: 12px; background: var(--sc-s1);
+}

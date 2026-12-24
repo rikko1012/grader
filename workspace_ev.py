@@ -23,10 +23,13 @@ distinct builds stays small. Display filters (sport, search, odds-to-hit range, 
 For 700 members: one priced build per (parameters, sports the member sees) every TTL s through srv.shared; the fair chances
 behind it are memoised per (board generation, fair parameters), so changing only the entry type re-prices nothing.
 This module imports no lol or sports package."""
+import contextvars
 import json
 import os
+import sys
 import threading
 import time
+import zlib
 from dataclasses import replace
 from functools import lru_cache
 
@@ -47,6 +50,14 @@ _PACE = threading.local()           # workspace_auto's background scan sets .fn 
 
 
 YIELD_EVERY = 25                    # ~30 ms of pricing between checks
+# evopen-1224: a member who OPENS the page (open=1) gets the last answer at once, with the time it was built, while one build behind it
+# makes the next one (a cold build took 18 s live on 2026-12-24, and every newly read price starts a new shared answer). Compressed:
+# LAST_MAX answers of ~40 KB. Everything else - the minute read, generating, the recheck before a copy - reads the current answer as
+# before, and the page itself drops every leg whose book prices passed their age limit.
+LAST_S, LAST_MAX, LAST_BYTES = 600, 6, 2_000_000
+_LAST = {}                          # (params, sports seen, test namespace) -> (built at, compressed body)
+_FIT = {}                           # (app, sports seen, test namespace) -> (at, entry, n): the entry a member without a choice opens on
+_BUSY = set()
 
 
 def _yield(i):
@@ -587,11 +598,127 @@ def known_books(srv):
     return out
 
 
-def shared(srv, q, allowed):
-    """(status, body bytes): one build per (parameters, sports seen) every TTL s, for everyone."""
-    p = params(q, known_books(srv))
-    seen = tuple(sorted(s for s, v in allowed.items() if v))
+def fit_entry(srv, doc, allowed):
+    """(entry, size) today's games can fill, for a member who chose none: the largest entry whose slip can be filled from legs that
+    beat it, one per game; with none, the entry that needs the lowest chance among those with no more picks than there are priced
+    games; (None) when there are fewer than two games. An entry with more picks than games was offered as if it could be played."""
+    from gradecore import ev_board, fair, payouts
+    import workspace_api as wa
+    app, cfg = doc["app"], payouts.pickem_config()
+    games = lambda rows: len({(r["sport"], r["event"]) for r in rows})          # noqa: E731
+    most = games(doc["rows"])
+    cand = sorted((e for e in entries() if e["app"] == app and e["n"] <= most), key=lambda e: (-e["n"], e["break_even"]))
+    sports = [s for s in MARKET_SPORTS if allowed.get(s)]
+    memo = {}
+    for e in cand:
+        rows = []
+        for r in doc["rows"]:
+            k = (e["entry"], e["n"], r["multiplier"])
+            if r["be"] is None:                                                  # an unpublished payout stays unpriced at every size
+                continue
+            if k not in memo:
+                memo[k] = ev_board.pickem_break_even(app, *k, config=cfg)
+            if memo[k] is not None and fair.leg_ev(r["p_market"], memo[k]) > 0:
+                rows.append(dict(r, ev=round(fair.leg_ev(r["p_market"], memo[k]), 4)))
+        if games(rows) >= e["n"] and games(wa.ev_supported(srv, app, sports, {"as_of": doc["as_of"], "rows": rows})) >= e["n"]:
+            return e["entry"], e["n"]
+    if not cand:
+        return None
+    e = min(cand, key=lambda e: (round(e["break_even"], 6), e["n"]))
+    return e["entry"], e["n"]
 
+
+def _keep_last(key, body):
+    """The newest answer of a plain view (no book or price filter), for the next member who opens the page."""
+    now, z = time.time(), zlib.compress(body, 6)
+    with _LOCK:
+        for k in [k for k, v in _LAST.items() if k == key or now - v[0] >= LAST_S]:
+            _LAST.pop(k, None)
+        if len(z) <= LAST_BYTES:
+            _LAST[key] = (now, z)
+        while len(_LAST) > LAST_MAX or sum(len(v[1]) for v in _LAST.values()) > LAST_BYTES:
+            _LAST.pop(min(_LAST, key=lambda k: _LAST[k][0]))
+
+
+def _plain(p):
+    return p[3:] == params({})[3:]
+
+
+def _open(srv, q, allowed, seen):
+    """open=1: the last answer (status, body) at once, or None when there is none to show. One build at a time is started behind it."""
+    import smoke_ns
+    p, ns, now = params(q), smoke_ns.active(), time.time()
+    if not _plain(p) or q.get("req") or q.get("w"):
+        return None
+    fit = None if q.get("entry") else _FIT.get((p[0], seen, ns))
+    if fit and fit[1]:
+        p = (p[0], fit[1], fit[2]) + p[3:]
+    hit = _LAST.get((p, seen, ns))
+    if hit is None or now - hit[0] >= LAST_S or (not q.get("entry") and fit is None):
+        return None
+    if now - hit[0] >= TTL:
+        busy = (p[0], q.get("entry") or "", str(q.get("n") or ""), seen, ns)
+        with _LOCK:
+            start = busy not in _BUSY
+            _BUSY.add(busy)
+
+        def refresh():
+            try:
+                _current(srv, dict(q, open=""), allowed, seen, fit=True)
+            except Exception as e:                     # noqa: BLE001 - the last answer stays; the next member tries again
+                sys.stderr.write(f"  ev open refresh: {type(e).__name__}: {str(e)[:160]}\n")
+            finally:
+                with _LOCK:
+                    _BUSY.discard(busy)
+        if start:
+            try:
+                threading.Thread(target=contextvars.copy_context().run, args=(refresh,), name="ev-open", daemon=True).start()
+            except RuntimeError:                       # no thread to be had: the last answer stands
+                with _LOCK:
+                    _BUSY.discard(busy)
+    return srv.shared(("ws_ev_last", p, seen, ns, hit[0]), lambda: (200, zlib.decompress(hit[1])), ttl=TTL)
+
+
+def shared(srv, q, allowed):
+    """(status, body bytes): one build per (parameters, sports seen) every TTL s, for everyone. open=1 (the page's first read only):
+    the last answer at once when there is one, and without a chosen entry the one today's games can fill (fit_entry)."""
+    seen = tuple(sorted(s for s, v in allowed.items() if v))
+    if q.get("open") == "1":
+        got = _open(srv, q, allowed, seen)
+        if got is not None:
+            return got
+    return _current(srv, q, allowed, seen, fit=q.get("open") == "1")
+
+
+def _current(srv, q, allowed, seen, fit=False):
+    import smoke_ns
+    p = params(q, known_books(srv))
+    ns = smoke_ns.active()
+    if fit and not q.get("entry") and _plain(p):
+        # the entry is worked out from the default entry's own board, at most once in LAST_S; when both are one, that board is the answer
+        at = _FIT.get((p[0], seen, ns))
+        if at is None or time.time() - at[0] >= LAST_S:
+            st, body = _board(srv, p, seen, ns)
+            if st != 200:
+                return st, body
+            try:
+                got = srv.shared(("ws_ev_fit", p[0], seen, ns, zlib.crc32(body)),
+                                 lambda: (200, json.dumps(fit_entry(srv, json.loads(body), dict.fromkeys(seen, True))).encode()), ttl=TTL)
+                e, n = json.loads(got[1]) or p[1:3]
+            except Exception as err:                   # noqa: BLE001 - the default entry stands
+                sys.stderr.write(f"  ev entry: {type(err).__name__}: {str(err)[:160]}\n")
+                e, n = p[1:3]
+            with _LOCK:
+                if len(_FIT) >= 32:
+                    _FIT.clear()
+                at = _FIT[(p[0], seen, ns)] = (time.time(), e, n)
+            if (e, n) == p[1:3]:
+                return st, body
+        p = (p[0], at[1], at[2]) + p[3:]
+    return _board(srv, p, seen, ns)
+
+
+def _board(srv, p, seen, ns):
     def compute():
         doc = build(srv, p, dict.fromkeys(seen, True))
         try:                                           # the record: queued here (once per shared build), written by its own thread
@@ -601,6 +728,9 @@ def shared(srv, q, allowed):
                                                                                               p[8], p[9], ",".join(seen))))
         except Exception:                              # noqa: BLE001 - the record never breaks the board
             pass
-        return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
+        body = json.dumps(doc, default=str, separators=(",", ":")).encode()
+        if _plain(p):
+            _keep_last((p, seen, ns), body)
+        return 200, body
     from workspace_live_prices import suffix
     return srv.shared(("ws_pickem_ev", p, seen) + suffix(srv, time.time()), compute, ttl=TTL)
