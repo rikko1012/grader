@@ -52,6 +52,7 @@ import platform_rules
 import pplink
 import slips
 import slip_batches
+import background_turn           # mem-1224: large background remakes one at a time
 import smoke_ns                 # the owner's live smoke-test namespace (X-Load-Test + X-Test-Member): own files, no production log
 import comparison
 import prizepicks
@@ -279,6 +280,14 @@ class SharedWaitTimeout(Exception):
 STALE_BOARDS = ("ws_sports", "ws_expansion", "ws_newsports", "ws_period_listings")
 
 
+LARGE = STALE_BOARDS + ("ws_market_sheet", "ws_market_edge", "ws_team_odds", "ws_card_books", "ws_more_props")
+
+
+def _large(key):
+    """An answer that lays tens of MB of rows side by side while it is made (a test request's key starts with "test_ns")."""
+    return isinstance(key, tuple) and any(k in LARGE for k in key[:2] if isinstance(k, str))
+
+
 def _board_stale(key):
     if not (isinstance(key, tuple) and key and key[0] in STALE_BOARDS):
         return None
@@ -386,9 +395,14 @@ def _lead(key, compute, ttl, ev, stale=None):
 
 
 def _lead_quietly(key, compute, ttl, ev, stale):
-    """A background refresh: its failure is logged once and handed to any waiter; the last answer stays for the stale window."""
+    """A background refresh: its failure is logged once and handed to any waiter; the last answer stays for the stale window.
+    mem-1224: the large ones take turns (background_turn.refresh); their readers already hold the last answer."""
     try:
-        _lead(key, compute, ttl, ev, stale)
+        if _large(key):
+            with background_turn.refresh():
+                _lead(key, compute, ttl, ev, stale)
+        else:
+            _lead(key, compute, ttl, ev, stale)
     except Exception as e:                              # noqa: BLE001 - never an unhandled thread exception
         sys.stderr.write(f"  shared refresh {str(key)[:80]}: {type(e).__name__}: {str(e)[:200]}\n")
 
