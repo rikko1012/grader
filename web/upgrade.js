@@ -1533,7 +1533,7 @@
     }
     return "";
   }
-  function drawSlip(groups, faces, mark, at) {
+  function drawSlip(groups, faces, mark) {
     const canvas = document.createElement("canvas"), g = canvas.getContext("2d"), few = groups.reduce((n, e) => n + e.legs.length, 0) < 4;
     const W = few ? 376 : 402, S = 1080 / W, side = 12, pad = 14, face = 46, todo = [];
     let y = 0;
@@ -1605,7 +1605,7 @@
       y += 16;
     }
     put("propsgrader.com", side + 4, y + 13, picFont(15, 600), PIC.ink);
-    put(`Model estimates · ${at}`, W - side - 4, y + 12.5, picFont(11.5, 400), PIC.soft, "right");
+    put("Model estimates", W - side - 4, y + 12.5, picFont(11.5, 400), PIC.soft, "right");
     y += 13 + 20;
     canvas.width = 1080; canvas.height = Math.round(y * S);
     g.scale(S, S); g.fillStyle = PIC.bg; g.fillRect(0, 0, W, y + 1); g.textBaseline = "alphabetic"; g.imageSmoothingQuality = "high";
@@ -1621,10 +1621,9 @@
     picBusy = true;
     try {
       const groups = entries().map((e) => ({ label: e.label, type: (PLATFORMS[e.platform].types.find(([v]) => v === typeOf(e)) || [])[1] || cap(typeOf(e)), from: e.legs, legs: e.legs.map(picLeg) }));
-      const at = new Date(freshCheck()?.checked_at || serverNow()).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
       const [faces, mark] = await Promise.all([soonest(picFaces(groups.flatMap((e) => e.from)), 1500), soonest(picImage("/icon-192.png"), 1500),
         soonest(Promise.all(['600 17px PGBoardStrong', '400 13px Inter', '500 13px Inter'].map((f) => document.fonts.load(f))), 1000)]);
-      const blob = await new Promise((res) => drawSlip(groups, faces, mark, at).toBlob(res, "image/png"));
+      const blob = await new Promise((res) => drawSlip(groups, faces, mark).toBlob(res, "image/png"));
       if (!blob) throw new Error("no picture");
       await givePicture(new File([blob], "prop-grader-slip.png", { type: "image/png" }));
     } catch (e) { console.warn("upgrade", e); say("The picture could not be made. Try again."); }

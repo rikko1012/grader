@@ -1,9 +1,12 @@
 """The slip for the launch (PLAN 2.11 in web/upgrade.js, 2.12) in a real browser against the real server with fixture data: the reason beside
 "0 of 1 entry ready", one same-match note per match, Copy and Open with exactly the picks on screen, and the slip as a picture through the
 phone's share sheet. SLIP_SHOTS=<folder> keeps the pictures and pages."""
+import json
 import os
 import re
+import shutil
 import struct
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -25,8 +28,8 @@ WATCH = """(() => {
     window.__drawn.push({t: String(t), l, r: l + w, y: y * k, px: parseFloat(/([\\d.]+)px/.exec(this.font)[1]) * k, W: this.canvas.width, H: this.canvas.height});
     return f.apply(this, arguments);
   };
-  Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async (t) => { window.__copied.push(t); }}});
 })()"""
+CLIP = "Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async (t) => { window.__copied.push(t); }}});"
 SHEET = """(() => {
   navigator.canShare = (d) => !!(d && d.files && d.files.length);
   navigator.share = async (d) => { window.__shared.push({keys: Object.keys(d), n: d.files.length, name: d.files[0].name, type: d.files[0].type, size: d.files[0].size});
@@ -75,12 +78,12 @@ def slip(browser, env, monkeypatch):  # noqa: F811
     monkeypatch.setenv("SCOUT_WORKSPACE_V2", "1")
     made = []
 
-    def open_(sheet=False, touch=True, engine=None):
+    def open_(sheet=False, touch=True, engine=None, clip=True):
         c = (engine or browser).new_context(viewport=WIDE, has_touch=touch, accept_downloads=True)
         c.route("https://fonts.*/**", lambda r: r.abort())
         c.route("https://a.espncdn.com/**", lambda r: r.abort())
         c.add_cookies([{"name": whop_auth.COOKIE, "value": f"good-{OWNER}", "url": env.url}])
-        c.add_init_script(WATCH + (";" + SHEET if sheet else ""))
+        c.add_init_script(WATCH + (";" + CLIP if clip else "") + (";" + SHEET if sheet else ""))
         c.add_init_script(f"{{const m = window.matchMedia; window.matchMedia = q => q === '(pointer: coarse)' ? {{matches: {str(touch).lower()}}} : m.call(window, q);}}")
         p = c.new_page()
         p.errors = []
@@ -119,6 +122,11 @@ def add(p, sport, name, book="prizepicks"):
         p.evaluate("document.querySelector('#hub-detail [data-hub=history-side][data-id=under]').click()")
         p.wait_for_selector("#hub-detail [data-hub=detail-add]:not([disabled])", state="attached", timeout=15000)
         p.evaluate("document.querySelector('#hub-detail [data-hub=detail-add]:not([disabled])').click()")
+        p.wait_for_function("n => +document.getElementById('hub-slip-count').textContent === n", arg=n + 1, timeout=15000)
+        for _ in range(3):                                                                   # the card goes, the board is next
+            if p.locator("dialog[open]").count():
+                p.keyboard.press("Escape")
+                p.wait_for_timeout(500)
     try:
         p.wait_for_function("n => +document.getElementById('hub-slip-count').textContent === n", arg=n + 1, timeout=15000)
     except sync_api.TimeoutError:
@@ -144,6 +152,14 @@ def shot(p, name):
 
 
 # ------------------------------------------------------------------------------------------------ 2.11
+def test_without_the_mark_the_line_has_no_reason(slip, monkeypatch):
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "slip")
+    p = slip()
+    add(p, "cs2", "vargo")
+    my_slip(p)
+    assert p.locator("#hub-studio-body .u-status b").inner_text() == "0 of 1 entry ready."
+
+
 def test_the_reason_stands_beside_not_ready(slip):
     p = slip()
     add(p, "cs2", "vargo")
@@ -226,13 +242,17 @@ def test_copy_equals_the_screen_twenty_times(slip, env, monkeypatch):  # noqa: F
                 c.set_offline(True)
             p.evaluate("id => document.querySelector(`#hub-studio-body [data-u=leg-x][data-id=\"${CSS.escape(id)}\"]`).click()", out[i % 3])
             on = set(p.evaluate("[...document.querySelectorAll('#hub-studio-body .u-leg [data-u=leg-x]')].map(x => x.getAttribute('aria-label').split(' ')[1])"))
-            if i % 4 == 3:
-                c.set_offline(False)
             add(p, "cs2", next(n for n in names[i % 6:] + names if n not in on))
         if i % 5 == 2:
             p.wait_for_timeout(300 if i % 2 else 1500)                                   # with and without the save having gone out
             p.reload()
             p.wait_for_function("+document.getElementById('hub-slip-count')?.textContent === 3", timeout=30000)
+        if i % 4 == 3:                                                                       # past the save (0.8 s) and the check, and Copy says nothing false
+            p.wait_for_timeout(1500)
+            p.evaluate("""() => { __copied.length = 0; document.querySelector('#hub-studio-body [data-u=copy]')?.click(); }""")
+            p.wait_for_timeout(400)
+            assert p.evaluate("__copied") == [], i
+            c.set_offline(False)
         my_slip(p)
         p.wait_for_selector("#hub-studio-body [data-u=copy]:not([disabled])", timeout=30000)
         if i % 3 == 1:
@@ -248,9 +268,12 @@ def test_copy_equals_the_screen_twenty_times(slip, env, monkeypatch):  # noqa: F
             assert line.startswith(f"{k + 1}. {leg['name']} {leg['pick'].replace(' · ', ', ')} ("), (i, line, leg)
 
 
-def test_open_and_copy_drop_an_answer_for_picks_that_left_the_screen(slip, monkeypatch):
+@pytest.mark.parametrize("on", [True, False], ids=["on", "off"])
+def test_open_and_copy_drop_an_answer_for_picks_that_left_the_screen(slip, monkeypatch, on):
     import server
     monkeypatch.setattr(server, "PP_OPEN_LINK", True)
+    if not on:
+        monkeypatch.setenv("SCOUT_LAUNCH_OFF", "slip")
     p = slip()
     for n in ("vargo", "orlo"):
         add(p, "cs2", n)
@@ -261,9 +284,89 @@ def test_open_and_copy_drop_an_answer_for_picks_that_left_the_screen(slip, monke
           window.fetch = (u, o) => /upgrade\\/recheck/.test(u) && !held++ ? new Promise(r => setTimeout(r, 900)).then(() => real(u, o)) : real(u, o);
           document.querySelector(`#hub-studio-body [data-u=${act}]`).click();
           document.querySelectorAll('#hub-studio-body [data-u=etype]:not([aria-pressed=true])')[0].click(); setTimeout(() => { window.fetch = real; }, 3000); }""", act)
+        if not on:                                                                           # before: Open went on with the old picks, Copy blamed the check
+            if act == "open-entry":
+                p.wait_for_selector("#u-book-open[open]", timeout=10000)
+                return
         p.wait_for_function(f"w => {TOAST} === w", arg=words, timeout=10000)
         assert p.locator("#u-book-open[open]").count() == 0 and p.evaluate("__copied.length") == 0
         p.wait_for_timeout(2500)
+
+
+def test_track_sends_the_picks_on_the_screen(slip):
+    p = slip()
+    for n in ("vargo", "orlo", "mika7"):
+        add(p, "cs2", n)
+    my_slip(p)
+    p.locator("#hub-studio-body [data-u=leg-x]").nth(1).click()                              # one goes just before the press
+    p.wait_for_function("document.querySelectorAll('#hub-studio-body .u-leg').length === 2")
+    p.wait_for_selector("#hub-studio-body [data-u=track]:not([disabled])", timeout=30000)
+    seen = p.evaluate(LEGS)
+    with p.expect_request("**/api/upgrade/track") as req:
+        p.locator("#hub-studio-body [data-u=track]").first.click()
+    sent = req.value.post_data_json["legs"]
+    assert [f"{x['side'].capitalize()} {x['line']}" for x in sent] == [x["pick"].split(" ")[0] + " " + x["pick"].split(" ")[1] for x in seen]
+    p.wait_for_function(f"{TOAST}.includes('2 picks tracked')", timeout=20000)
+    got = p.evaluate("fetch('/api/upgrade/mine').then(r => r.json())")["receipts"]
+    assert len(got) == 2 and all(any(x["name"] in str(r) for r in got) for x in seen), got
+
+
+def test_a_ready_slip_looks_the_same_with_and_without_the_change(slip, monkeypatch):
+    """no reason to give and no shared match: the page is the page it was, to the pixel (the minute of the check aside)"""
+    shots = {}
+    for off in ("", "slip slippic".replace(" ", ",")):
+        monkeypatch.setenv("SCOUT_LAUNCH_OFF", off)
+        p = slip()
+        if not off:
+            for n in ("vargo", "orlo"):
+                add(p, "cs2", n)
+        my_slip(p)
+        p.wait_for_function("document.querySelector('#hub-studio-body .u-status b').textContent === '1 of 1 entry ready.'", timeout=20000)
+        p.wait_for_function("document.querySelector('#hub-studio-sync').textContent.startsWith('Saved')", timeout=20000)
+        p.wait_for_timeout(9000)                                                             # past the notes
+        assert ("slippic" in (p.evaluate("document.documentElement.dataset.launch") or "")) is (not off)
+        p.add_style_tag(content="*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}")
+        p.evaluate("document.querySelectorAll('#hub-studio-body .u-status p > span').forEach(s => { s.textContent = 'Checked 1:00 PM.'; }); document.activeElement?.blur(); scrollTo(0, 0)")
+        shots[off] = p.screenshot()
+    a, b = shots.values()
+    assert a == b
+
+
+def test_copy_with_webkits_own_clipboard(slip, webkit):
+    """no stand-in here: the check takes 2.5 s; the entry is copied then, or the note offers the tap that copies it"""
+    p = slip(engine=webkit, clip=False)
+    for n in ("vargo", "orlo"):
+        add(p, "cs2", n)
+    my_slip(p)
+    p.wait_for_selector("#hub-studio-body [data-u=copy]:not([disabled])", timeout=30000)
+    p.evaluate("""() => { const real = window.fetch; window.fetch = (u, o) => /upgrade.recheck/.test(u) ? new Promise(r => setTimeout(r, 2500)).then(() => real(u, o)) : real(u, o); }""")
+    p.locator("#hub-studio-body [data-u=copy]").click()
+    p.wait_for_function(f"/^(Copied|Your entry is checked|Copy failed)/.test({TOAST})", timeout=20000)
+    first = p.evaluate(TOAST)
+    print("webkit said:", first)
+    if first.startswith("Your entry is checked"):
+        p.locator("#u-toast .u-toast-undo").click()
+        p.wait_for_function(f"/^(Copied|Copy failed)/.test({TOAST})", timeout=10000)
+    assert p.evaluate(TOAST) == "Copied PrizePicks entry as text", first
+
+
+def test_the_lean_rule_is_the_boards():
+    """upgrade.js may not name the v3 pages, so it holds the board's rule itself: both say the same for every kind of line"""
+    root = Path(__file__).resolve().parents[1] / "web"
+    board, up = (root / "v3" / "board.js").read_text(encoding="utf-8"), (root / "upgrade.js").read_text(encoding="utf-8")
+    fn = re.search(r"  function leanOnly\(r\) \{.*?\n  \}", board, re.S).group(0)
+    mine = re.search(r"const lean = !!m && !m\[1\] \|\| (.*?);\n", up).group(1)
+    js = fn + "\nconst mine = (r, l) => " + mine + """;
+      const bad = []; let yes = 0, n = 0;
+      for (const side of ['over', 'under', null]) for (const grade of [null, 'B']) for (const hold of [null, {short: 'No grade yet'}, {short: 'Lineup'}, 'Research estimate'])
+      for (const extra of [undefined, {graded: true}]) for (const offered of [true, false, undefined]) for (const fact of [undefined, {actionable: true}, {actionable: false}]) {
+        const r = {scout: {side, grade, hold, offer_fact: fact}, extra, offer: {over: {offered}, under: {offered}}};
+        for (const s of ['over', 'under']) { const a = leanOnly(r) && side === s, b = mine(r, {side: s}); n++; yes += a; if (a !== b) bad.push([s, r]); } }
+      console.log(JSON.stringify({n, yes, bad: bad.slice(0, 3)}));"""
+    if shutil.which("node") is None:
+        pytest.skip("node not installed")
+    out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=60, check=True).stdout)
+    assert out["bad"] == [] and out["yes"] > 0 and out["n"] > 200, out
 
 
 def test_a_late_check_copies_with_one_more_tap(slip):
@@ -318,7 +421,7 @@ def test_the_picture_says_what_the_slip_says(slip, env, tmp_path, n):  # noqa: F
         add(p, sport, who, "prizepicks" if sport != "nfl" else "underdog")
     my_slip(p)
     legs = p.evaluate(LEGS)
-    assert len(legs) == n and (n != 4 or len({s for s, _ in SETS[n]}) == 4)
+    assert len(legs) == n
     path, drawn = picture(p, tmp_path, f"fixture-{n}")
     w, h = struct.unpack(">II", path.read_bytes()[16:24])
     assert w == 1080 and h > 600
@@ -333,6 +436,9 @@ def test_the_picture_says_what_the_slip_says(slip, env, tmp_path, n):  # noqa: F
     for x in legs:
         assert x["name"].replace(" ", "") in solid and re.match(r"(?:Over|Under) [\d.]+", x["pick"]).group(0) in joined, (x, joined)
         assert x["book"] in words
+    for sport in {s for s, _ in SETS[n]}:
+        assert f"{ {'cs2': 'CS2', 'nba': 'NBA', 'nfl': 'NFL', 'lol': 'LoL'}[sport]} · " in joined, (sport, joined)
+    assert not re.search(r"\d:\d\d|\bDec\b", joined)                                         # no time, no date
     assert "propsgrader.com" in words and "Prop Grader" in words and "…" not in joined
     assert not re.search(r"undefined|NaN|\bnull\b|payout|×|--|chance all|\bEV\b|hit rate|won|return", joined, re.I), joined
     for d in drawn:                                                                          # nothing cut, nothing on top of something else
