@@ -3,7 +3,7 @@
 - "evidence": one tap on the letter (or Lean Over / Lean Under) opens the card's own Evidence tab with the projection on screen, no new
   page, also when the card's answer comes after the tap; Back closes the card; Public Record stays a link at the foot of the tab;
 - "slide": a finger drawn sideways picks bar after bar and the last stays, up and down scrolls and picks nothing; a chart wider than the
-  card keeps its own swipe and is picked after a short rest;
+  card keeps its own swipe and is picked after a short rest; five games or three stay where they are when the finger lifts;
 - "crest": two letters for a side without a crest, a failed crest is asked for exactly once more;
 - "matchup": plain rows above the match price with the board card's own numbers, no row for what is not known, no request more;
 - a card opened by its link draws no ring until a key is pressed;
@@ -217,6 +217,74 @@ def test_a_finger_along_the_bars_shows_ten_games_in_order(browser, env, monkeypa
         c.close()
 
 
+SPOT = """() => { const b = document.getElementById('hub-detail'), c = b.querySelector('.v3p-top2 .v3p-c2__plot');
+  return {scroll: b.scrollTop, top: c.getBoundingClientRect().top, same: c === window.__plot, wide: !!b.querySelector('.v3p-top2 .v3s-scroll')}; }"""
+
+
+@pytest.mark.parametrize("games", [5, 3])
+def test_a_short_chart_stays_in_place_when_the_finger_lifts(browser, env, monkeypatch, games):   # noqa: F811
+    """five bars or fewer need no swipe box of their own. A price or clock repaint came in during the slide, the chart under the finger was
+    replaced, and the card jumped by the height of what stood above it"""
+    whole_numbers(monkeypatch)
+    if games < 5:                                                      # a player with three games: the chart the card opens with
+        assert "Array.from({length:24}" in splits.FIXTURE
+        monkeypatch.setattr(splits, "FIXTURE", splits.FIXTURE.replace("Array.from({length:24}", "Array.from({length:%d}" % games))
+    c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nba")
+    try:
+        if games == 5:
+            show_chart(p, "5")
+        else:
+            p.evaluate("document.querySelector('#hub-detail .v3p-top2 .v3p-c2__plot').scrollIntoView({block: 'center'})")
+            p.wait_for_timeout(200)
+        put, bars = finger(p), p.evaluate(BARS)
+        p.evaluate("window.__plot = document.querySelector('#hub-detail .v3p-top2 .v3p-c2__plot')")
+        was = p.evaluate(SPOT)
+        assert len(bars) == games and not was["wide"] and was["scroll"] > 100, (len(bars), was)
+        put("touchStart", bars[0][0], bars[0][1])
+        put("touchMove", bars[0][0] + 24, bars[0][1])
+        put("touchMove", bars[0][0], bars[0][1])
+        got = [p.evaluate(PICKED)[0]]
+        for b in bars[1:]:
+            put("touchMove", b[0], b[1])
+            got.append(p.evaluate(PICKED)[0])
+            p.evaluate("document.querySelector('#hub-detail').appendChild(document.createElement('i'))")       # the card is painted again, as for a price
+            p.wait_for_timeout(120)
+            now = p.evaluate(SPOT)
+            assert now["same"] and abs(now["top"] - was["top"]) < 1, (now, was)
+        assert got == [b[2] for b in bars]
+        put("touchEnd")
+        p.wait_for_timeout(300)
+        now = p.evaluate(SPOT)
+        assert abs(now["top"] - was["top"]) < 1 and abs(now["scroll"] - was["scroll"]) < 1, (now, was)
+        assert p.evaluate(PICKED)[0] == bars[-1][2]
+        assert p.errors == []
+    finally:
+        c.close()
+
+
+def test_a_rested_finger_that_goes_up_moves_the_page_and_keeps_the_pick(browser, env, monkeypatch):   # noqa: F811
+    c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nba")
+    try:
+        show_chart(p, "20")
+        put, b = finger(p), [b for b in p.evaluate(BARS) if 120 < b[0] < 300][0]
+        text = "document.querySelector('#hub-detail .v3p-top2 .v3p-c2__detail').textContent"
+        top, was, said = p.evaluate("document.querySelector('#hub-detail').scrollTop"), p.evaluate(PICKED), p.evaluate(text)
+        assert was[0] != b[2]
+        put("touchStart", b[0], b[1])
+        p.wait_for_timeout(500)
+        assert p.evaluate(PICKED)[0] == b[2]                           # the rest picks
+        for i in range(1, 9):
+            put("touchMove", b[0] + i, b[1] - 20 * i)
+        assert p.evaluate(PICKED) == was and p.evaluate(text) == said
+        put("touchEnd")
+        p.wait_for_timeout(400)
+        assert p.evaluate("document.querySelector('#hub-detail').scrollTop") > top + 80
+        assert p.evaluate(PICKED) == was and p.evaluate(text) == said
+        assert p.errors == []
+    finally:
+        c.close()
+
+
 def test_a_finger_resting_at_the_edge_of_twenty_games_goes_on_to_the_older_ones(browser, env, monkeypatch):   # noqa: F811
     c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nba")
     try:
@@ -355,10 +423,46 @@ def test_a_crest_that_failed_once_is_there_after_the_second_try_at_the_same_heig
     c, p, asked = crest_page(browser, env, monkeypatch, lambda asked: 502 if asked.count(asked[-1]) < 2 else 200)
     try:
         p.wait_for_timeout(900)
-        high = p.evaluate(CIRCLES)[0][2]
+        first = p.evaluate(CIRCLES)
+        assert all(re.fullmatch(r"[A-Z0-9]{2}", x[1]) for x in first), first           # two letters until then
+        assert {asked.count(u) for u in asked} == {1}, asked                             # and no second question at once
+        high = first[0][2]
         p.wait_for_function("document.querySelectorAll('#hub-detail .v3p-match .v3f-team.is-in').length === 2", timeout=12000)
         now = p.evaluate(CIRCLES)
         assert [x[1] for x in now] == ["crest", "crest"] and now[0][2] == high, (now, high)
+    finally:
+        c.close()
+
+
+def test_a_crest_whose_first_answer_is_slow_and_bad_still_gets_its_second_try(browser, env, monkeypatch):   # noqa: F811
+    """a restart of the site: the 502 comes after seconds. The strip was drawn twice by then, two pictures failed with one answer, and that
+    counted as both tries: no crest until the page was loaded again"""
+    c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
+    try:
+        names = p.evaluate("[...document.querySelectorAll('#hub-detail .v3p-match .sc-matchup__team > b')].map(b => b.textContent)")
+        urls, held, asked, bad = {n: f"/img/t/nba/{'ab'[i]}.webp?v=1" for i, n in enumerate(names)}, [], [], [True]
+        c.route("**/img/index/nba.json*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps({"p": {"x": ["", "", ""]}, "n": {}, "tn": urls})))
+
+        def picture(r):
+            asked.append(r.request.url.split("/img/")[1])
+            held.append(r) if bad[0] else r.fulfill(status=200, content_type="image/png", body=png(64, 64))
+        c.route("**/img/t/nba/*", picture)
+        p.add_init_script("Math.random = () => 0")
+        p.reload()
+        p.wait_for_selector("#hub-detail > .v3p-tabs3, #hub-rows tr[data-record]", timeout=30000)
+        if not p.locator("#hub-detail > .v3p-tabs3").count():
+            p.locator("#hub-rows tr[data-record] .h-player").first.click()
+            p.wait_for_selector("#hub-detail > .v3p-tabs3", timeout=30000)
+        p.wait_for_function("document.querySelectorAll('#hub-detail .v3p-match .v3f-team').length === 2")
+        # the strip drawn a second time while the first pictures still wait
+        p.evaluate("document.querySelectorAll('#hub-detail .v3p-match .v3f-team').forEach(i => i.remove()); document.querySelector('#hub-detail').appendChild(document.createElement('i'))")
+        p.wait_for_function("document.querySelectorAll('#hub-detail .v3p-match .v3f-team').length === 2")
+        p.wait_for_timeout(1200)
+        bad[0] = False
+        for r in held:
+            r.fulfill(status=502, content_type="image/png", body=b"")
+        p.wait_for_function("document.querySelectorAll('#hub-detail .v3p-match .v3f-team.is-in').length === 2", timeout=12000)
+        assert [x[1] for x in p.evaluate(CIRCLES)] == ["crest", "crest"]
     finally:
         c.close()
 
@@ -392,7 +496,7 @@ console.log(JSON.stringify(seen));
 
 
 # ------------------------------------------------------------------------------------------------ the match-up rows
-FACTS = {"allowed": {"rate": 44.13, "mean": 42.5, "rank": 3, "total": 30, "unit": "game", "role": ""}, "match": {"rank": 2, "total": 9, "share": 20, "pct": 80, "basis": "L10 avg"}, "win": 0.5}
+FACTS = {"allowed": {"rate": 4.04, "mean": 3.96, "rank": 3, "total": 30, "unit": "game", "role": ""}, "match": {"rank": 2, "total": 9, "share": 20, "pct": 80, "basis": "L10 avg"}, "win": 0.5}
 
 
 @pytest.mark.parametrize("facts,rows", [(FACTS, 2), ({**FACTS, "allowed": None}, 1), ({"allowed": None, "match": None}, 0), (None, 0)])
@@ -410,7 +514,8 @@ def test_match_up_rows_are_the_board_cards_numbers_or_nothing(browser, env, monk
         fixed = [g for g in got if " allow" in g or "Place in this match" in g]
         assert len(fixed) == rows, got
         if facts and facts["allowed"]:
-            assert "44.1 per game" in fixed[0] and "3rd most of 30 teams, average 42.5" in fixed[0], fixed
+            # the list counts per player: "allow 4.0 per game" would be a whole team's rebounds
+            assert "4.0 per player a game" in fixed[0] and "3rd most of 30 teams, average 4.0 per player" in fixed[0] and "4.0 per game" not in fixed[0], fixed
         if facts and facts["match"]:
             assert "#2 of 9" in fixed[-1] and "average of the last 10" in fixed[-1], fixed
         assert not any(re.search(r"\b0 of 0\b|NaN|undefined|null", g) for g in got), got

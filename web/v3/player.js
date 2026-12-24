@@ -2675,7 +2675,7 @@
     } else drop(box, 'v3p-extra');
     var on = cardsOn(), fresh = on && !box.querySelector(':scope > .v3p-top2 .v3s-scroll');       /* a new card: no chart, table or focus of an earlier paint to keep */
     var snapshot = study && (fresh ? {chartLeft: null, focus: null} : V.splits.capture(study));
-    var anchor = sliding && !fresh ? box.querySelector(':scope > .v3p-top2') : put(box, 'v3p-top2', chart2Html(r, doc, st, id, study) + rolePanel(r, doc) + ev3Html(r, doc, st, id, true) + matchupPanel(doc), afterTabs);
+    var anchor = sliding === id && box.querySelector(':scope > .v3p-top2 .v3p-c2__plot') ? box.querySelector(':scope > .v3p-top2') : put(box, 'v3p-top2', chart2Html(r, doc, st, id, study) + rolePanel(r, doc) + ev3Html(r, doc, st, id, true) + matchupPanel(doc), afterTabs);
     if (study && !on) V.splits.restore(study, snapshot);
     var gh = prof3Html(r, doc) + opp3Html(r, doc);
     if (gh) { anchor = put(box, 'v3p-game3', gh, anchor); anchor.classList.toggle('is-inline', !g); } else drop(box, 'v3p-game3');
@@ -3158,6 +3158,7 @@
   /* "matchup": what the board card says about tonight's opponent (ScoutV3.matchFacts, the same numbers), the last meetings at this line,
      the player's place among the players listed in the match, and his results without a teammate who is listed out. Plain rows above the
      match price. A row nothing is known for is not there. */
+  /* what an opponent allows is counted per player and game (the list averages over every player who met that team), so the row says so */
   function matchRows3(r, doc, study, side) {
     if (!part('matchup') || !/^(nba|nfl|soccer)$/.test(r.sport)) return '';
     var rows = [], line = lineNum(r.offer.line), stat = stat3(r), f = null, opp = oppOf(r);
@@ -3168,8 +3169,8 @@
     var a = f && f.allowed, m = f && f.match, hh = doc.h2h;
     if (a && opp && num(a.rate) && num(a.mean) && num(a.rank) && num(a.total)) {
       var most = a.rank <= a.total / 2, n = most ? a.rank : a.total - a.rank + 1;
-      add(opp + (/s$/i.test(opp) && opp.length > 4 || opp.length <= 4 ? ' allow' : ' allows') + (a.role ? ' to ' + a.role : ''), a.rate.toFixed(1) + ' per ' + a.unit,
-        (n === 1 ? '' : nth(n) + ' ') + (most ? 'most' : 'fewest') + ' of ' + a.total + ' teams, average ' + a.mean.toFixed(1));
+      add(opp + (/s$/i.test(opp) && opp.length > 4 || opp.length <= 4 ? ' allow' : ' allows') + (a.role ? ' to ' + a.role : ''), a.rate.toFixed(1) + ' per player a ' + a.unit,
+        (n === 1 ? '' : nth(n) + ' ') + (most ? 'most' : 'fewest') + ' of ' + a.total + ' teams, average ' + a.mean.toFixed(1) + ' per player');
     }
     if (hh && hh.opponent && line != null && num(hh.over) && num(hh.under) && hh.over + hh.under > 0)
       add('Last ' + (hh.n === 1 ? 'meeting' : hh.n + ' meetings') + ' with ' + hh.opponent, at(hh.over, hh.under), (num(hh.avg) ? 'average ' + fx(hh.avg, 1) : '') + (hh.push ? (num(hh.avg) ? ', ' : '') + hh.push + (hh.push === 1 ? ' push' : ' pushes') + ' not counted' : ''));
@@ -3201,9 +3202,10 @@
 
   /* "slide": a finger drawn sideways along the bars picks one after the other and the last one stays; up and down is the page's own
      scroll. While it moves only the pressed bar and the line under the chart change: the finger stays on the bar it started on, and the
-     chart is drawn once, when it is lifted (a repaint in between, for a clock or a price, leaves the chart alone). A chart wider than the card keeps its own sideways swipe: there the finger rests on a bar
-     for a moment first, as on any phone chart, and at its edge the older or newer games come in. */
-  var HOLD_MS = 240, sliding = false;
+     chart is drawn once, when it is lifted (a repaint in between, for a clock or a price, leaves the chart alone: `sliding` is that card's id). A chart wider than the card keeps its own sideways swipe: there the finger rests on a bar
+     for a moment first, as on any phone chart, and at its edge the older or newer games come in;
+     if it then goes up or down first, it moves the page and the pick from the rest is taken back. */
+  var HOLD_MS = 240, sliding = '';
   function chartFit(box) {
     var c = box.querySelector('.v3p-top2 .v3s-scroll');
     if (!c) return;
@@ -3212,7 +3214,7 @@
     if (!c.__v3pSlide) { c.__v3pSlide = true; c.addEventListener('touchmove', function (e) { if (sliding && e.cancelable) e.preventDefault(); }, {passive: false}); }
   }
   function pickBar(box, i) {
-    CHSEL[box.dataset.id] = i;
+    if (i >= 0) CHSEL[box.dataset.id] = i; else delete CHSEL[box.dataset.id];
     box.querySelectorAll('.v3p-top2 [data-v3p-bar]').forEach(function (b) { b.setAttribute('aria-pressed', String(+b.getAttribute('data-v3p-bar') === i)); });
     var now = box.querySelector('.v3p-top2 .v3p-c2__detail'), t = document.createElement('template');
     t.innerHTML = last.chart ? last.chart() : '';
@@ -3224,6 +3226,7 @@
     var n = e.target, plot = L3 && part('slide') && e.touches.length === 1 && n.closest && n.closest('#hub-detail .v3p-top2 .v3p-c2__plot');
     if (!plot) return;
     var box = document.getElementById('hub-detail'), id = box.dataset.id, x0 = e.touches[0].clientX, y0 = e.touches[0].clientY, on = false, at = -1;
+    var was = CHSEL[id], top0 = box.scrollTop, sure = false, page = false;
     var chart = plot.closest('.v3s-scroll'), wide = !!chart && chart.scrollWidth > chart.clientWidth + 1, rest = 0;
     var bars = [].map.call(plot.querySelectorAll('[data-v3p-bar]'), function (b) { var q = b.getBoundingClientRect(); return [q.left + q.width / 2, +b.getAttribute('data-v3p-bar')]; });
     if (bars.length < 2) return;
@@ -3241,29 +3244,32 @@
       clearInterval(turn); way = to;
       if (to) turn = setInterval(function () { chart.scrollLeft += way * Math.abs(bars[1][0] - bars[0][0]); pick(last0); }, 160);
     };
-    var off = function () { clearTimeout(rest); clearInterval(turn); sliding = false; n.removeEventListener('touchmove', move); n.removeEventListener('touchend', end); n.removeEventListener('touchcancel', end); };
+    var off = function () { clearTimeout(rest); clearInterval(turn); sliding = ''; n.removeEventListener('touchmove', move); n.removeEventListener('touchend', end); n.removeEventListener('touchcancel', end); };
     var move = function (m) {
       if (m.touches.length !== 1 || box.dataset.id !== id) return end();
-      var x = m.touches[0].clientX, dx = Math.abs(x - x0), dy = Math.abs(m.touches[0].clientY - y0);
+      var x = m.touches[0].clientX, y = m.touches[0].clientY, dx = Math.abs(x - x0), dy = Math.abs(y - y0);
       if (!on) {
         if (Math.max(dx, dy) < 8) return;
         if (dy >= dx || wide) return off();
-        on = sliding = true; pick(x0);
+        on = sure = true; sliding = id; pick(x0);
       }
       if (m.cancelable) m.preventDefault();
+      if (!sure && Math.max(dx, dy) >= 8) { sure = true; page = dy > dx; if (page) { clearInterval(turn); pickBar(box, was); } }
+      if (page) { box.scrollTop = top0 + y0 - y; return; }          /* by hand: Safari gives no scroll back once a move was taken */
       pick(x); edge(x);
     };
     var end = function () {
       off();
       if (!on) return;
-      if (box.dataset.id !== id) { schedule(); return; }
-      var y = plot.getBoundingClientRect().top;
+      if (page || box.dataset.id !== id) { schedule(); return; }
+      var chartTop = function () { var c = box.querySelector('.v3p-top2 .v3p-c2__plot'); return c ? c.getBoundingClientRect().top : null; };
+      var y = chartTop();                                  /* the chart in the page, not the one the finger started on */
       paint();
-      var now = box.querySelector('.v3p-top2 .v3p-c2__plot'), d = now ? now.getBoundingClientRect().top - y : 0;
+      var now = chartTop(), d = y != null && now != null ? now - y : 0;
       if (Math.abs(d) > 0.5) box.scrollTop += d;
       last.top = box.scrollTop;
     };
-    if (wide) rest = setTimeout(function () { if (box.dataset.id === id) { on = sliding = true; pick(x0); } }, HOLD_MS);
+    if (wide) rest = setTimeout(function () { if (box.dataset.id === id) { on = true; sliding = id; pick(x0); } }, HOLD_MS);
     n.addEventListener('touchmove', move, {passive: false}); n.addEventListener('touchend', end); n.addEventListener('touchcancel', end);
   }
   document.addEventListener('touchstart', slide, {capture: true, passive: true});

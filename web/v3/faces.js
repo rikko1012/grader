@@ -304,9 +304,12 @@
      letters stay (matchup-card.css). Without it every pass of the card asked again at once, for as long as the card was open. */
   var CREST = (' ' + (root.dataset.launch || '') + ' ').indexOf(' crest ') >= 0, CRASH = {};
   function resting(src) { return !!CRASH[src] && (CRASH[src].n > 1 || Date.now() < CRASH[src].at); }
-  function failed(src) {
+  function tries(src) { return CRASH[src] ? CRASH[src].n : 0; }
+  /* `before` = the failures known when this picture was asked for: an opening card draws its strip twice, and two pictures that waited for
+     the same answer are one failed try */
+  function failed(src, before) {
     var c = CRASH[src] || (CRASH[src] = {n: 0, at: 0}), ms = 3000 + Math.random() * 5000;
-    if (++c.n > 1) return;
+    if (before < c.n || ++c.n > 1) return;
     c.at = Date.now() + ms;
     setTimeout(schedule, ms + 20);
   }
@@ -457,6 +460,7 @@
     scope.querySelectorAll('#u-hub #hub-detail .sc-matchup__team').forEach(function (t) {
       var b = t.querySelector(':scope > b'), team = b ? b.textContent.trim() : '', logo = teamLogo(sport, team);
       var have = t.querySelector(':scope > .v3f-team');
+      var before = tries(logo);
       if (!logo || (CREST && resting(logo))) { if (have) have.remove(); return; }
       if (have && have.getAttribute('data-src') === logo) return;
       if (have) have.remove();
@@ -464,7 +468,7 @@
       im.className = 'v3f-team'; im.alt = ''; im.setAttribute('aria-hidden', 'true'); im.width = im.height = 128; im.decoding = 'async';
       im.setAttribute('data-src', logo);
       im.addEventListener('load', function () { im.classList.add('is-in'); });
-      im.addEventListener('error', function () { if (CREST) failed(logo); im.remove(); });
+      im.addEventListener('error', function () { if (CREST) failed(logo, before); im.remove(); });
       im.src = logo;
       if (im.complete && im.naturalWidth) im.classList.add('is-in');
       t.insertBefore(im, b);
