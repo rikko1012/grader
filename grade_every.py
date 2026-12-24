@@ -721,9 +721,9 @@ def _basis(how, x, rec, side, p, one):
         text = f"Projection {x['shown']:.1f} from the last {n} games against this line." if n else \
                f"Projection {x['shown']:.1f} against this line."
     elif how == "share":
-        text = f"{WORD[x['one']]} in {x['won']} of the last {n} games, weighed against what {'this line' if one else 'a one-sided line'} pays."
+        text = f"{WORD[x['one']]} in {x['won']} of the last {n} games, weighed against {'what this line pays' if one else 'what a one-sided line pays'}."
     elif how == "payout":
-        text = f"No past results yet: read from what {'this line' if one else 'a one-sided line'} pays."
+        text = f"No past results yet: read from {'what this line pays' if one else 'what a one-sided line pays'}."
     else:
         text = f"The last {n} games sit right on this line." if n else "No past results yet: the usual share of all lines."
     if how in ("books", "model+books") and x.get("ours"):
@@ -1484,6 +1484,16 @@ def member_row(sport, rec):
     except Exception:                                        # noqa: BLE001 - the line shows as it was
         STATS["errors"] += 1
         return rec
+
+
+def one_and_own(sport, rec, side):
+    """one-1: (the chance members read for this side, the row's own) where the two differ, else None. A leg is checked and settled by the
+    row's own saved forecast, and shows the line's one chance."""
+    if not enabled() or not one_on() or not isinstance(rec, dict) or not graded(rec):
+        return None
+    seen, own = (member_row(sport, rec).get("scout") or {}), rec["scout"]
+    a, b = seen.get("p_" + side), own.get("p_" + side)
+    return (a, b, seen.get("side")) if _num(a) and _num(b) and a != b and not seen.get("ap") else None
 
 
 def member_rows(sport, recs):

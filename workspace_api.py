@@ -1126,11 +1126,42 @@ def _open_link(srv, platform, entry_legs, results):
     return {"url": srv.pplink.UD_HOME, "label": "Open Underdog", "legs": links if any(links) else None}
 
 
-def _own_check(srv, l, snap, feeds, now):
-    """The check of the leg's own sport, as for a pick the member chose."""
-    if l["sport"] == "cs2":
-        return check_leg(srv, l, snap, feeds, now)
-    return _adapter("lol").check_leg(srv, l, now) if l["sport"] == "lol" else _adapter(l["sport"]).check_leg(srv, l, l["sport"], now)
+def _own_check(srv, l, snap, feeds, now, **kw):
+    """The check of the leg's own sport, as for a pick the member chose. one-1: it compares the leg with the row's own forecast, so a leg
+    that shows its line's one chance is handed over with the row's own, and the answer says the one chance again."""
+    def run(l):
+        if l["sport"] == "cs2":
+            return check_leg(srv, l, snap, feeds, now)
+        return _adapter("lol").check_leg(srv, l, now) if l["sport"] == "lol" else _adapter(l["sport"]).check_leg(srv, l, l["sport"], now, **kw)
+    got = _one_and_own(srv, l, snap)
+    if got is None:
+        return run(l)
+    one, own, side = got
+    near = l.get("shown_p") is not None and abs(l["shown_p"] - one) <= DISPLAY_MAX_GAP
+    res = run(dict(l, shown_p=own) if near else l)
+    was, new = f"{own * 100:.1f}%", f"{one * 100:.1f}%"
+    res = dict(res, problems=[dict(p, text=str(p.get("text")).replace(was, new)) if p.get("code") == "display_mismatch" else p for p in res["problems"]])
+    if isinstance(res.get("current"), dict) and res["current"].get("p_side") is not None:
+        res["current"] = dict(res["current"], p_side=one, scout_side=side)
+    return res
+
+
+def _one_and_own(srv, l, snap):
+    if not (grade_every.enabled() and grade_every.one_on()):
+        return None
+    try:
+        sport, k = l["sport"], (l["book"], l["row_id"])
+        if sport == "cs2":
+            x = snap["index"].get(k)
+            rec = x and record_of(x)
+        elif sport == "lol":
+            x = (_adapter("lol").snapshot(srv) or {}).get("index", {}).get(k)
+            rec = x and json.loads(x["rec"])
+        else:
+            rec = (every_track._find(srv, sport, *k) or {}).get("rec")
+        return grade_every.one_and_own(sport, rec, l["side"]) if rec else None
+    except (KeyError, TypeError, ValueError):                # a row it cannot read: the sport's own check names it
+        return None
 
 
 def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False, generated=False):
@@ -1153,10 +1184,8 @@ def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False, generated=
         got = every_track.board_pick(srv, l, snap, feeds, now)            # gen-2: a letter only the board shows; None = the sport's own
         if got is not None:
             return got
-    if l["sport"] == "cs2":
-        return check_leg(srv, l, snap, feeds, now)
-    if l["sport"] == "lol":
-        return _adapter("lol").check_leg(srv, l, now)
+    if l["sport"] in ("cs2", "lol"):
+        return _own_check(srv, l, snap, feeds, now)
     if not automated:                             # et-1: a member's own leg on a line the every-line layer graded; None = not one
         got = every_track.check(srv, l, now)
         if got is not None:
@@ -1166,8 +1195,8 @@ def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False, generated=
         if got is not None:
             return got
     if automated and l["sport"] in ("nba", "nfl"):
-        return _adapter(l["sport"]).check_leg(srv, l, l["sport"], now, automated=True)
-    return _adapter(l["sport"]).check_leg(srv, l, l["sport"], now)
+        return _own_check(srv, l, snap, feeds, now, automated=True)
+    return _own_check(srv, l, snap, feeds, now)
 
 
 def run_check(srv, member, legs, entry_types, now=None, allowed=None, *, automated=False):
