@@ -209,7 +209,7 @@
       prep: function () { closeCard(); return ensureBoard(); },
       target: function () { return pickRow(); },
       body: function (el) {
-        var dir = el && el.querySelector('.h-direction'), g = el && el.querySelector('.h-grade'), st = el && el.querySelector('.sc-stake'), ln = el && el.querySelector('.h-c-line>b');
+        var dir = el && el.querySelector('.h-direction'), g = el && el.querySelector('.h-grade'), st = el && el.querySelector('.sc-stake,.pc-stake'), ln = el && el.querySelector('.h-c-line>b');
         var lines = [], band = el && el.querySelector('.h-model-band b');
         var side = txt(dir && dir.querySelector('b')).replace(/[\u25b2\u25bc\u2197\u2198]/g, '').trim();
         var chance = txt(dir && dir.querySelector('span'));
