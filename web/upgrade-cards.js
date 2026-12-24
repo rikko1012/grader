@@ -317,7 +317,7 @@ export function panels(X) {
   }
   function oddsRows(r, doc, ctx) {
     const rows = [], seen = new Set(), base = p => String(p || '').split(':').pop().toLowerCase();
-    const add = x => {const k = base(x.platform) + '|' + x.line + '|' + (x.type || '');if (seen.has(k)) return;seen.add(k);rows.push(x);};
+    const add = x => {const k = base(x.platform) + '|' + x.line + '|' + (/^standard$/i.test(x.type || '') ? '' : x.type || '');   /* the app's own row and the player file's copy of it are one line */if (seen.has(k)) return;seen.add(k);rows.push(x);};
     const P = ctx.platforms || {};
     for (const b of doc?.books || []) {           // the board's own rows of this prop: every app and line, alternates included
       const pl = P[b.platform] || {}, kind = pl.kind === 'decimal' ? 'book' : 'pickem';
@@ -356,7 +356,9 @@ export function panels(X) {
       if (sd === 'over' ? l < bl : l > bl) best = x;
       else if (l === bl && val(x) > val(best)) best = x;
     }
-    return best;
+    /* "Best" needs something worse beside it: one number everywhere at no better price is not a best line, on either side */
+    const beats = y => y !== best && y[sd]?.offered && (Number(y.line) !== Number(best.line) || !!best[sd].dec && !!y[sd].dec && val(best) > val(y) || !!best[sd].mult && !!y[sd].mult && val(best) > val(y));
+    return best && rows.some(beats) ? best : null;
   }
   function oddsHtml(r, doc, ctx) {
     const rows = oddsRows(r, doc, ctx).sort((a, b) => Number(a.line) - Number(b.line) || String(a.label).localeCompare(String(b.label)));

@@ -1620,9 +1620,10 @@
      PrizePicks line again as a bare "Listed" row with no check time, beside its own Standard row) and names the second table for what it
      compares (book prices per side, while the first table's Best follows the line rule) */
   function wordAge(t) { return String(t).replace(/^Seen\s+/, 'checked ').replace(/(\d+)m ago/, '$1 min ago').replace(/(\d+)h ago/, '$1 h ago'); }
-  function linesTab(box) {
+  function linesTab(box, r) {
     var body = box.querySelector('#hub-card-body');
     if (!body) return;
+    if (r && V.bookLinesTab) V.bookLinesTab(body, r, toText);
     body.querySelectorAll('.h-odds-seen-m, td.h-odds-seen time').forEach(function (n) {
       var w = wordAge(n.textContent); if (n.textContent !== w) n.textContent = w;
     });
@@ -2882,7 +2883,7 @@
     if (r.sport === 'cs2') { try { hideBo3(box); } catch (e) { /* the hub's panels stay as they are */ } }
     if (r.sport === 'cs2') { try { h2hCore(box, r, doc); } catch (e) { /* the hub's own H2H section stays as it is */ } }
     try { likelyMaps(box, r, doc); } catch (e) { /* the hub's own line stays */ }
-    try { linesTab(box); } catch (e) { /* the hub's own table stays */ }
+    try { linesTab(box, r); } catch (e) { /* the hub's own table stays */ }
     put(box, 'v3p-dock sc-dock', dockHtml(r, doc, st, id), null);
     var dockAdd = box.querySelector(':scope > .v3p-dock [data-v3p="add"]'), hubAdd = box.querySelector('#hub-decision [data-hub="detail-add"]');
     if (dockAdd && hubAdd) dockAdd.inert = !!hubAdd.inert;
