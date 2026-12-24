@@ -40,7 +40,7 @@ def test_v2_header_follows_the_live_check_and_toggles_at_once(ctx, env, monkeypa
     body = p.locator("#hub-studio-body")
     text = body.inner_text()
     assert "Each leg needs" in text and "≥ 53.5%" in text and "(-115)" in text and "3.5×" in text
-    assert "settled matches" in text                      # the fixture has no settled results: the live check's own reason
+    assert "No settled results at" in text                      # the fixture has no settled results: the live check's own reason
     assert not [w for w in JARGON if w in text]
     shot(body, f"slip_header_v2_standard_{size['width']}.png")
     # spec: the toggle recomputes within 300 ms, from the answer already held for these legs (no request)

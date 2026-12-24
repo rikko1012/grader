@@ -448,7 +448,7 @@ def test_v3_quick_check_never_mixes_two_players_and_prints_no_made_up_chance(bro
             p.locator('.sb-check__go').click()
             return p.evaluate("[...document.querySelectorAll('.sb-check__grp')].map(g => [g.querySelector('strong').firstChild.textContent.trim(), g.querySelectorAll('li').length, (g.querySelector('small ~ small, li small') || {}).textContent])")
         assert [g[:2] for g in ask("Harper")] == [["Dylan Harper", 1], ["Ron Harper", 1], ["Dylan Harper + Josh Hart", 1]]
-        assert "0.0%" not in p.locator('.sb-check__out').inner_text() and "55.0%" in p.locator('.sb-check__out').inner_text()
+        assert "· 0.0%" not in p.locator('.sb-check__out').inner_text() and "NaN" not in p.locator('.sb-check__out').inner_text() and "55.0%" in p.locator('.sb-check__out').inner_text()
         assert [g[0] for g in ask("ron harper")] == ["Ron Harper"] and [g[0] for g in ask("doncic")] == ["Luka Dončić"]
         assert p.evaluate("typeof window.scoutNow()") == "number" and not p.errors
         no_h_scroll(p)

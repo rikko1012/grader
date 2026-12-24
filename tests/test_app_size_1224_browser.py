@@ -171,8 +171,9 @@ def test_no_sheet_of_the_phone_ends_below_the_largest_iphone():
     assert "(max-width: 600px)" in (v3 / "pricing.js").read_text(encoding="utf-8")
 
 
-def test_light_theme_headings_and_button_words_are_readable(engines, env, expansion):  # noqa: F811
+def test_light_theme_headings_and_button_words_are_readable(engines, env, expansion, monkeypatch):  # noqa: F811
     """the guide's headings were white on white in the light theme, and the count on Apply filters dark on blue"""
+    monkeypatch.setenv("SCOUT_TOUR", "1")
     c, p = opened(engines("chromium"), env, theme="light")
     ink = "s => { const e = document.querySelector(s); return [getComputedStyle(e).color, getComputedStyle(e.parentElement).color]; }"
     try:
