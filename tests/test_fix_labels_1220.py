@@ -194,6 +194,8 @@ def test_ns8_one_label_and_team_order_per_match():
     ud = _ns_offer(platform="underdog", team="100T", opponent="SEN", teams=["SEN", "100T"], match="SEN @ 100T")
     r = wn._bare_record(_ns_row(ud), "valorant")
     assert r["event"]["label"] == "SEN vs 100T" and r["event"]["teams"] == ["SEN", "100T"]   # launch 2.7: written as in the other esports
+    assert ra["player"]["role"] == "" and ra["market"]["stat_label"] == "Kills" and ra["market"]["stat"] == "kills" and ra["market"]["period_label"] == "Maps 1-2"
+    assert ra["key"].endswith("|kills|maps1_2|26.5")                         # launch 2.7: words only, the key is the same
     assert wn._event_label(_ns_offer(opponent="")) == "100 Thieves MAPS 1-2"
 
 

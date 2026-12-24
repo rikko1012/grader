@@ -1942,7 +1942,7 @@ export function mount(C) {
       const late=sourcesText(visibleSports(),true), on=told?[]:unread();
       const seen=on.filter(s=>{const b=R.boards[s];return !b.error&&[...(b.first||b).recs.values()].some(r=>!unavailableReason(r));});
       const gone=on.filter(s=>!seen.includes(s)), say=[gone.length?`<b>${unreadName(gone)} did not load.</b>`:'',seen.length?`<b>${unreadName(seen)} did not refresh.</b> You see the last lines we have.`:''].filter(Boolean).join(' ');
-      return late||say?`<p>${[say,late].filter(Boolean).join(' ')} ${on.length?againButton():'<button data-hub="refresh">Refresh</button>'}</p>`:'';
+      return late||say?`<p${say&&!late?' class="h-unread"':''}>${say&&!late?`<span>${say}</span>`:[say,late].filter(Boolean).join(' ')} ${on.length?againButton():'<button data-hub="refresh">Refresh</button>'}</p>`:'';
     }
     const t=sourcesText(visibleSports());
     return t?`<p>${t} <button data-hub="refresh">Refresh</button></p>`:'';

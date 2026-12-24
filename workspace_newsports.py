@@ -340,7 +340,8 @@ def _pair(o):
 
 
 # launch 2.7 (SCOUT_ESPORTS_WORDS=0 = the feed's words): the two newer esports read like CS2, LoL and Dota 2. Words only: a line keeps its
-# stat, its scope and its ids, and a receipt finds its line by those.
+# stat, its scope and its ids. A pick tracked under the old words is found by its offer id as before; the second way of distinct_core.watch_events
+# (player, words, match) does not find it, so a pick whose offer got a new id says nothing until its game starts.
 _ROLE_NONE = frozenset({"g", "gamer", "player"})
 _ON_MAPS = re.compile(r"^(?:(?P<lead>maps?\s*\d(?:\s*[-+&]\s*\d)*)\s+)?(?P<stat>.*?\S)(?:\s+(?:on|in)\s+(?P<tail>maps?\s*\d(?:\s*[-+&]\s*\d)*))?$", re.IGNORECASE)
 

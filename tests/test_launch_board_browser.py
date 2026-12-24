@@ -2,6 +2,7 @@
 browser at the app's size (402x778, touch, the iPhone app's user agent) against the real server with fixture data. Each part has its mark
 on <html data-launch>; SCOUT_LAUNCH_OFF=<mark> gives the page as it was."""
 import json
+import os
 import re
 
 import pytest
@@ -21,6 +22,7 @@ ROW = "#hub-rows>tr[data-record]"
 PHONE = {"width": 402, "height": 778}
 FLAGS = ("SCOUT_UI_V3", "SCOUT_WORKSPACE_V2", "SCOUT_RESEARCH_1220", "SCOUT_APP_FEEL", "SCOUT_WB_POLISH", "SCOUT_WB_ALERTS", "SCOUT_PUBLIC_RECORD", *PROD_FLAGS)
 CLIP = "window.__copied = []; Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async (t) => { window.__copied.push(t); }}});"
+SHOT = os.environ.get("BOARD_SHOTS")                                         # "C:/.../{}-402-after.png": a picture of the states only a test reaches
 SHEET = """window.__shared = []; window.__sheet = 'ok'; navigator.share = async (d) => { window.__shared.push(d);
   if (window.__sheet !== 'ok') throw new DOMException('x', window.__sheet); };"""
 TOAST = "document.getElementById('u-toast').textContent"
@@ -248,6 +250,7 @@ def test_a_board_that_did_not_load_is_one_message_with_one_button(phone, env, ho
     assert p.evaluate(SAID) == {"boxes": 1, "buttons": 1}
     box = p.locator("#hub-empty").bounding_box()
     assert abs(box["x"] - left) <= 1 and abs(402 - box["x"] - box["width"] - left) <= 1                 # the cards' own margin
+    assert p.locator("#hub-empty button").bounding_box()["height"] >= 44
     seen = p.evaluate("""() => new Promise(done => { const all = new Set(); const o = new MutationObserver(() => all.add(document.getElementById('hub-empty').textContent));
       o.observe(document.getElementById('hub-empty'), {childList: true, subtree: true, characterData: true}); setTimeout(() => done([...all]), 4500); })""")
     assert not [t for t in seen if "Loading" in t], seen                                                  # a try by itself does not blink
@@ -278,6 +281,10 @@ def test_lines_on_screen_stay_when_a_refresh_fails(phone, env):
     p.evaluate("document.querySelector('.h-toolbar [data-hub=refresh]').click()")
     p.wait_for_function("/did not refresh/.test(document.getElementById('hub-sources')?.textContent)", timeout=20000)
     assert p.locator(ROW).count() == rows_ and p.evaluate(SAID) == {"boxes": 1, "buttons": 1}
+    tap = p.evaluate("""() => { const b = document.querySelector('#hub-sources button'), r = b.getBoundingClientRect(), x = r.left + r.width / 2, on = y => b.contains(document.elementFromPoint(x, y));
+      let a = r.top, z = r.bottom - 1; while (on(a - 1)) a--; while (on(z + 1)) z++; return z - a + 1; }""")
+    assert tap >= 44, tap
+    p.screenshot(path=SHOT.format("did-not-refresh")) if SHOT else None
     assert "NBA did not refresh. You see the last lines we have." in " ".join(p.locator("#hub-sources").inner_text().split())
 
 
@@ -352,6 +359,7 @@ def test_a_sport_without_lines_stays_and_says_so(phone, env, sport, name):
     p.wait_for_timeout(1500)
     assert p.locator("#hub-empty").inner_text().split("\n") == [f"No {name} lines right now", "Show all sports"]      # no start is held: no second line
     assert f"sport={sport}" in p.url and p.evaluate(LIT) == sport and p.title() == f"Prop Grader · {name}"
+    assert p.locator("#hub-empty button").bounding_box()["height"] >= 44
     p.locator("#hub-empty [data-hub=sport]").click()
     p.wait_for_selector(ROW)
     assert p.evaluate(LIT) == "all" and "sport=" + sport not in p.url
@@ -364,6 +372,7 @@ def test_the_next_games_are_named_when_their_start_is_held(phone, env):
     p = phone("/#/board?sport=lol", wait=None, setup=no_lines("lol", at.strftime("%Y-%m-%dT%H:%M:%SZ")))
     p.wait_for_function("/right now/.test(document.getElementById('hub-empty')?.textContent)", timeout=20000)
     want = p.evaluate("t => { const d = new Date(t); return d.toLocaleDateString([], {weekday: 'long'}) + ' ' + d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}); }", at.isoformat())
+    p.screenshot(path=SHOT.format("next-games")) if SHOT else None
     assert p.locator("#hub-empty .q-empty-note").inner_text() == f"Next LoL games: {want}" and p.evaluate(LIT) == "lol"
 
 
@@ -435,8 +444,24 @@ def test_the_heads_five_controls_answer_just_outside_their_drawing(phone, nba, w
     assert len(got) == 5 and all(g["above"] and g["below"] and not g["own"] and g["tall"] <= 36 for g in got), json.dumps(got)
 
 
+FACTS = """let kept; Object.defineProperty(window, 'ScoutResearch', {configurable: true, get: () => kept, set(v) { const make = v.create;
+  kept = {...v, create(...a) { const o = make(...a), card = o.card; return {...o, card: r => ({...card(r), win: .614})}; }}; }});"""
+
+
 def test_two_apps_are_apps_and_a_team_has_one_name(phone, env):
-    p = phone("/#/board?sport=nba")
+    def espn(p):                                                             # as live: the logo's own short name differs from the name on the card
+        def go(r):
+            a = r.fetch(headers={k: v for k, v in r.request.headers.items() if k != "if-none-match"})
+            d = a.json()
+            for x in d.get("records") or []:
+                if x["player"]["team"] == "NYK":
+                    x["player"]["team_abbr"] = "NY"
+            r.fulfill(response=a, json=d)
+        p.route("**/api/upgrade/board*", go)
+    p = phone("/#/board?sport=nba", script=FACTS, setup=espn)
+    p.wait_for_function("/ win/.test(document.getElementById('hub-rows').textContent)", timeout=20000)
+    wins = p.evaluate("[...document.querySelectorAll('#hub-rows .pc-n small')].map(e => e.textContent).filter(t => / win$/.test(t))")
+    assert "NYK win" in wins and "NY win" not in wins, wins
     said = p.evaluate("[...document.querySelectorAll('#hub-rows .pc-books strong')].map(e => e.textContent)")
     assert any(t.startswith("2 apps") for t in said) and not any(t.startswith("2 books") for t in said), said
 
