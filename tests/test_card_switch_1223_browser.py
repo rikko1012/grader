@@ -86,7 +86,7 @@ def card(engines, env, monkeypatch):  # noqa: F811
     workspace_api.reset()
     opened = []
 
-    def launch(view, sport, settle=2500):
+    def launch(view, sport, settle=2500, who=None):
         b = engines[view]
         if isinstance(b, str):
             pytest.skip("engine missing: " + b)
@@ -101,6 +101,9 @@ def card(engines, env, monkeypatch):  # noqa: F811
         p.goto(env.url + "/#all-sports")
         p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
         p.wait_for_function("document.querySelector('#hub-sports').textContent.includes('NFL')")
+        if who:                                             # a player with one prop: no row of props to wait for
+            open3(p, sport, who)
+            return p
         open3(p, sport, "vargo" if sport == "cs2" else "Karl")
         p.wait_for_function("!!document.querySelector('#hub-detail .h-player-markets')")
         p.wait_for_timeout(settle)                          # the two nearest props are read by now
@@ -324,6 +327,44 @@ def test_a_new_price_changes_the_figures_in_place(card, env, view):  # noqa: F81
     w = frames(p)
     assert not [f for f in w["frames"] if f["load"] or not f["kept"]], w["gone"]
     assert p.evaluate("document.getElementById('hub-detail').scrollTop") == 180
+    assert not p.errors, p.errors
+
+
+@pytest.mark.parametrize("who", ["orlo", "raiko"])
+@VIEWS
+def test_a_card_with_one_prop_opens_at_its_top(card, view, who):
+    """the Lines block grows a moment after the card is up: the member at the very top stays there, the face and name whole"""
+    p = card(view, "cs2", who=who)
+    p.wait_for_function("(() => { const n = document.querySelector('#hub-detail > .v3p-lines'); return n && !n.querySelector('[aria-busy=true]'); })()", timeout=20000)
+    p.wait_for_timeout(900)
+    assert p.locator("#hub-detail .h-player-markets").count() == 0
+    pic(p, f"one-{who}-{view}")
+    assert p.evaluate("document.getElementById('hub-detail').scrollTop") == 0
+    assert not p.errors, p.errors
+
+
+@pytest.mark.parametrize("sport,tab", [("cs2", "maps"), ("cs2", "duo"), ("cs2", "game"), ("cs2", "evidence"), ("nba", "game"), ("nba", "matchup"), ("nba", "lines")])
+@VIEWS
+def test_a_tab_tapped_during_the_read_is_the_tab_that_opens(card, view, sport, tab):
+    """Headshots Map 1, then Maps before its results are in: the tab lights up at once and is what the member gets"""
+    p = card(view, sport)
+    rid, btn = others(p)[-1], f'#hub-detail [data-v3p-tab="{tab}"]'
+    assert p.locator(btn).count(), p.evaluate("[...document.querySelectorAll('#hub-detail [data-v3p-tab]')].map(b => b.dataset.v3pTab)")
+    p.evaluate("window.__lag = 3500")
+    p.evaluate(WATCH)
+    press(p, rid)
+    p.wait_for_function("document.getElementById('hub-detail').hasAttribute('data-v3wait')")
+    now = p.evaluate("""s => { const b = document.getElementById('hub-detail'); document.querySelector(s).click();
+      return [b.hasAttribute('data-v3wait'), [...b.querySelectorAll('[data-v3p-tab][aria-selected=true]')].map(x => x.dataset.v3pTab), b.scrollTop]; }""", btn)
+    assert now[:2] == [True, [tab]], now
+    if tab == "maps":
+        p.wait_for_timeout(1700)
+        pic(p, f"tab-wait-{view}")
+    settled(p, rid)
+    pic(p, f"tab-{tab}-{sport}-{view}")
+    assert p.evaluate("[document.getElementById('hub-detail').dataset.v3tab, ...[...document.querySelectorAll('#hub-detail [data-v3p-tab][aria-selected=true]')].map(x => x.dataset.v3pTab)]") == [tab, tab]
+    whole(frames(p), rid)
+    assert abs(p.evaluate("document.getElementById('hub-detail').scrollTop") - now[2]) <= 4, now
     assert not p.errors, p.errors
 
 
