@@ -100,9 +100,9 @@ def many(env, n=62):  # noqa: F811
     more_rows(env, *[row(f"pp:88{i:02d}", "prizepicks", f"player{i:02d}", f"Team{i}", f"Other{i}", 20.5 + i / 2, "More", 0.62, 2000 + i, late) for i in range(n)])
 
 
-def refuse(p, sport=None, status=503):
-    """from now on the board answers `status` (all sports, or one)"""
-    p.route("**/api/upgrade/board*", lambda r: r.fulfill(status=status, body="{}", content_type="application/json")
+def refuse(p, sport=None, status=503, page=False):
+    """from now on the board answers `status` (all sports, or one); `page`: with the host's own HTML page"""
+    p.route("**/api/upgrade/board*", lambda r: r.fulfill(status=status, body="<html>Bad gateway</html>" if page else "{}", content_type="text/html" if page else "application/json")
             if sport is None or f"sport={sport}" in r.request.url else r.continue_())
 
 
@@ -229,6 +229,16 @@ def test_the_picture_button_says_what_it_does(phone, nba):
     assert p.locator("[data-hub=share-card]").text_content().strip() == "Share slip picture"
 
 
+def test_a_refused_slip_is_told_in_whole_sentences(chrome):
+    """it read "You already tracked this pick.: Player 15." """
+    with open(os.path.join(os.path.dirname(__file__), "..", "web", "upgrade-hub.js"), encoding="utf-8") as f:
+        fn = re.search(r"const changedLine=(res=>\{.*?\});\s*\n\s*function slipAnswer", f.read(), re.S)[1]
+    p = chrome.new_page()
+    got = p.evaluate(f"({fn})({{changed: [{{state: 'other', text: 'You already tracked this pick.', player: 'A'}}, {{state: 'other', text: 'You already tracked this pick.', player: 'B'}}, {{state: 'other', player: 'C'}}]}})")
+    p.close()
+    assert got == "You already tracked this pick: A, B. Did not pass recheck: C."
+
+
 # ------------------------------------------------------------------------------------------------ 2.2: a load that fails
 FAILED = "#hub-empty:not([hidden]) [data-failed]"
 SAID = """() => { const on = s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length && e.textContent.trim());
@@ -274,10 +284,11 @@ def test_try_again_answers_the_tap(phone, env):
     p.wait_for_selector(ROW, timeout=20000)
 
 
-def test_lines_on_screen_stay_when_a_refresh_fails(phone, env):
+@pytest.mark.parametrize("page", [False, True])
+def test_lines_on_screen_stay_when_a_refresh_fails(phone, env, page):
     p = phone("/#/board?sport=nba")
     rows_ = p.locator(ROW).count()
-    refuse(p)
+    refuse(p, page=page)
     p.evaluate("document.querySelector('.h-toolbar [data-hub=refresh]').click()")
     p.wait_for_function("/did not refresh/.test(document.getElementById('hub-sources')?.textContent)", timeout=20000)
     assert p.locator(ROW).count() == rows_ and p.evaluate(SAID) == {"boxes": 1, "buttons": 1}
@@ -288,6 +299,28 @@ def test_lines_on_screen_stay_when_a_refresh_fails(phone, env):
     assert note["y"] + note["height"] + 4 <= card["y"] and abs(note["x"] - card["x"]) <= 1, (note, card)      # clear of the first card, as wide as it
     p.screenshot(path=SHOT.format("did-not-refresh")) if SHOT else None
     assert "NBA did not refresh. You see the last lines we have." in " ".join(p.locator("#hub-sources").inner_text().split())
+
+
+def test_by_game_says_the_same_one_message(phone, env):
+    """it said "No upcoming games" under "NBA did not load": nothing was read, so that was not known"""
+    p = phone("/#/board?sport=nba", wait=FAILED, setup=refuse)
+    p.evaluate("location.hash = '/games'")
+    p.wait_for_selector("#hub-games-body:not([hidden]) [data-failed]", timeout=20000)
+    p.screenshot(path=SHOT.format("games-failed")) if SHOT else None
+    assert p.locator("#hub-games-body").inner_text().split("\n") == ["NBA did not load", "Try again"]
+    assert p.evaluate(SAID) == {"boxes": 0, "buttons": 1} and p.locator("#hub-games-body button").bounding_box()["height"] >= 44
+    p.unroute("**/api/upgrade/board*")
+    p.wait_for_selector("#hub-games-body .h-game-card", timeout=45000)
+    assert not p.locator("#hub-games-body [data-failed]").count()
+
+
+def test_the_keyboard_stays_on_try_again(phone, env):
+    p = phone("/#/board?sport=nba", wait=FAILED, setup=refuse, touch=False)
+    p.locator("#hub-empty [data-hub=refresh]").focus()
+    p.keyboard.press("Enter")
+    p.wait_for_function("document.querySelector('#hub-empty button')?.textContent === 'Trying\u2026'")
+    p.wait_for_function("document.querySelector('#hub-empty button')?.textContent === 'Try again'", timeout=20000)
+    assert p.evaluate("document.activeElement === document.querySelector('#hub-empty button')"), p.evaluate("document.activeElement.outerHTML.slice(0, 200)")
 
 
 def test_one_sport_that_failed_is_named_over_the_others(phone, env):
@@ -375,6 +408,8 @@ def test_the_next_games_are_named_when_their_start_is_held(phone, env):
     p.wait_for_function("/right now/.test(document.getElementById('hub-empty')?.textContent)", timeout=20000)
     want = p.evaluate("t => { const d = new Date(t); return d.toLocaleDateString([], {weekday: 'long'}) + ' ' + d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}); }", at.isoformat())
     p.screenshot(path=SHOT.format("next-games")) if SHOT else None
+    late, card = p.locator("#hub-sources p").bounding_box(), p.locator("#hub-empty").bounding_box()
+    assert abs(late["x"] - card["x"]) <= 1 and abs(late["width"] - card["width"]) <= 1 and late["y"] + late["height"] <= card["y"], (late, card)      # the two boxes line up
     assert p.locator("#hub-empty .q-empty-note").inner_text() == f"Next LoL games: {want}" and p.evaluate(LIT) == "lol"
 
 
@@ -484,6 +519,19 @@ def test_the_next_page_opens_with_the_head_in_view(phone, env, w, h):
         assert seen[0] >= 0 and 0 < seen[1] < seen[2] - 120, seen
 
 
+def test_the_keyboard_goes_on_at_the_next_pages_first_card(phone, env):
+    many(env)
+    p = phone(touch=False)
+    p.locator('#hub-pagination [data-hub=page][data-id="1"]').focus()
+    p.keyboard.press("Shift+Tab")
+    p.keyboard.press("Tab")
+    p.keyboard.press("Enter")
+    p.wait_for_function("document.querySelector('#hub-pagination span').textContent.startsWith('1–') === false")
+    still(p, 400)
+    assert p.evaluate(f"document.activeElement === document.querySelector('{ROW} .h-player')"), p.evaluate("document.activeElement.outerHTML.slice(0, 200)")
+    assert p.evaluate("document.getElementById('hub-center').scrollTop") == 0                                     # and the head is still in view
+
+
 def test_without_the_mark_the_next_page_starts_at_its_rows(phone, env, monkeypatch):
     monkeypatch.setenv("SCOUT_LAUNCH_OFF", "more")
     many(env)
@@ -518,6 +566,18 @@ def test_share_opens_the_phones_sheet(phone, env):
     b.click()
     p.wait_for_function("window.__copied.length === 1")
     assert p.evaluate("window.__copied[0]") == got["url"]
+
+
+def test_a_second_tap_while_the_sheet_comes_up_copies_nothing(phone, env):
+    p, b = share_button(phone, script="""window.__open = 0; window.__refused = 0; window.__shared = []; navigator.share = d => { if (window.__open) { window.__refused++;
+      return Promise.reject(new DOMException('x', 'InvalidStateError')); } window.__open = 1; window.__shared.push(d); return new Promise(() => {}); };""")
+    b.evaluate("b => { b.click(); b.click(); }")
+    p.wait_for_function("window.__refused === 1")
+    p.wait_for_timeout(300)
+    assert p.evaluate("[window.__shared.length, window.__copied.length]") == [1, 0] and "copied" not in p.evaluate(TOAST).lower()
+    p.wait_for_timeout(3000)                                                  # a phone that still says so later has no sheet up: the link is copied
+    b.click()
+    p.wait_for_function("window.__copied.length === 1")
 
 
 @pytest.mark.parametrize("how", ["no sheet", "a computer", "switched off"])
