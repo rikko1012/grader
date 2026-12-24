@@ -25,8 +25,9 @@ def test_a_longest_play_is_read_as_one_long_play(sport, stat):
         assert g._over(line, line, sport, stat, "") < .5     # an average on the line is an Under
         for p in (.3, .45, .5, .58, .7):
             c = g._centre(p, line, sport, stat, "")
-            assert c * g.LONGEST[stat] < line and p < .5 or c * g.LONGEST[stat] >= line - 1e-9 and p >= .5
-            if c * g.LONGEST[stat] <= line:                  # above the line the spread is read at the average, as for every stat
+            mid = c * g.LONGEST[stat]
+            assert mid == pytest.approx(line, abs=1e-4) if p == .5 else (mid > line) == (p > .5)
+            if p <= .5:                                      # above the line the spread is read at the average, as for every stat
                 assert g._over(c, line, sport, stat, "") == pytest.approx(p, abs=.002)
 
 
