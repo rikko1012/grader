@@ -632,6 +632,30 @@ def test_a_sheet_that_springs_back_says_nothing(app):
     assert felt(p, lambda: drag("short and quick")) == ["light"] and p.evaluate(GONE) and not p.errors
 
 
+def test_a_pull_is_felt_when_new_lines_came(app, env):  # noqa: F811
+    env.sports.boards["nba"] = big_nba_board(38)
+    b = Boards(clock=False)
+    p = app("/#/board?sport=nba", engine="chromium", setup=lambda p: (p.add_init_script(HAND), b(p)))
+    quiet(p, b, 1)
+
+    def pull():
+        n = len(b.asked)
+        p.evaluate(FINGER, ["#hub-center", 200, path(330, 260, 260, 12), 8])
+        for _ in range(60):
+            if len(b.asked) > n or b.mode == "off":
+                break
+            p.wait_for_timeout(50)
+    b.change = lambda doc: doc["records"].pop()
+    assert felt(p, pull, 2500) == ["light", "success"]                        # the point where it catches, then the lines
+    b.change = None
+    felt(p, pull, 2500)                                                       # (back to the server's own board)
+    assert felt(p, pull, 2500) == ["light"]                                   # nothing changed, nothing said
+    b.mode = "off"
+    p.context.set_offline(True)
+    p.wait_for_function(f"/^Offline/.test({LINE})")
+    assert felt(p, pull, 7500) == ["light", "error"] and not p.errors
+
+
 # ---------------------------------------------------------------- 3.6 the bottom bar steps aside while typing
 BAR = "document.querySelector('.sc-v3-tabs').getClientRects().length > 0"
 

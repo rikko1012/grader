@@ -560,7 +560,12 @@
     }
     /* when lines last came: an answer "nothing changed" leaves a sport the same Map */
     var maps = {}, came = 0;
-    D.addEventListener('scout-board-committed', function (e) { var d = e.detail || {}; if (d.records && d.records !== maps[d.sport]) { maps[d.sport] = d.records; came = Date.now(); } });
+    D.addEventListener('scout-board-committed', function (e) { 
+      var d = e.detail || {};
+      if (!d.records || d.records === maps[d.sport]) return;
+      if (maps[d.sport] || !D.querySelector('#hub-rows>tr[data-record]')) came = Date.now();      /* (the first one heard of may be the copy that is on the screen) */
+      maps[d.sport] = d.records;
+    });
     function refresh(from) {
       var b = button(), t0 = Date.now(), t = 0, mo = null, over = false;
       if (!b) { finish(from); return; }
