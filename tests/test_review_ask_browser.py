@@ -366,8 +366,9 @@ def test_the_iphone_app_never_draws_it_and_never_spends_the_ask(browser, asked, 
         if drawn:
             p.wait_for_selector("#pg-ra:not([hidden])", timeout=15000)
         else:
-            p.wait_for_function("window.scoutReviewAsk === true")
+            p.wait_for_selector("script[src*='review-ask.js']", state="attached")
             p.wait_for_timeout(8000)
+            assert p.evaluate("window.scoutReviewAsk") is None
         assert p.locator("#pg-ra").count() == int(drawn) and bool(calls) == drawn, calls
         assert not errors, errors
     finally:
