@@ -176,7 +176,7 @@ def hold(p):
 FRAME = """() => { const f = document.getElementById('af-first'); if (!f) return null;
   const all = q => [...f.querySelectorAll(q)].filter(n => n.getClientRects().length), t = q => all(q).map(n => n.textContent.trim());
   return {brand: t('.a-bar b')[0], title: t('.a-h')[0] || t('.a-band')[0] || '', tabs: t('.a-tabs a'), lit: t('.a-tabs .a-on')[0] || '', view: t('.a-vw b')[0] || '', all: t('.a-sp b')[0] || '', tool: t('.a-st .a-on')[0] || '', slip: t('.a-3 .a-on')[0] || '',
-    rows: all('.a-rows>div>div').length, back: getComputedStyle(f).backgroundColor, light: f.classList.contains('a-l'),
+    rows: all('.a-rows>div').length, back: getComputedStyle(f).backgroundColor, light: f.classList.contains('a-l'),
     covers: [[4, 4], [200, 60], [200, 300], [200, innerHeight - 60], [innerWidth - 4, innerHeight - 4]].every(([x, y]) => f.contains(document.elementFromPoint(x, y)))}; }"""
 PAINTED = "performance.getEntriesByName('first-contentful-paint').length"
 
