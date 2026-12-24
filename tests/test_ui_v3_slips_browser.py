@@ -351,8 +351,10 @@ def test_v3_autobuild_presets_and_sport_bar(browser, env, monkeypatch, size):
     toggle every enabled sport with a live X / Y count badge and zero horizontal overflow."""
     c, p = v3_page(browser, env, monkeypatch, "slips", size, "dark")
     try:
-        p.wait_for_selector('.sb-presets .sb-preset[data-preset="2p"]')
-        seg(p, 'hub-generation-book', 'prizepicks')
+        p.wait_for_selector('.sb-quickstart .sb-preset[data-preset="2p"]')
+        p.locator('.sb-qs-book[data-book="prizepicks"]').click()
+        p.wait_for_function("document.getElementById('hub-generation-book').value==='prizepicks'")
+        assert p.locator('.sb-qs-book[data-book="prizepicks"]').get_attribute('aria-pressed') == 'true'
         p.locator('.sb-preset[data-preset="2p"]').click()
         p.wait_for_function("document.getElementById('hub-generation-count').value==='2' && document.getElementById('hub-generation-type').value==='power' && document.getElementById('hub-generation-slips').value==='4'")
         assert p.locator('.sb-preset[data-preset="2p"]').get_attribute('aria-pressed') == 'true'
@@ -363,7 +365,9 @@ def test_v3_autobuild_presets_and_sport_bar(browser, env, monkeypatch, size):
         assert p.locator('.sb-preset[data-preset="2p"]').get_attribute('aria-pressed') == 'false'
 
         # Underdog maps power -> standard and flex -> flex
-        seg(p, 'hub-generation-book', 'underdog')
+        p.locator('.sb-qs-book[data-book="underdog"]').click()
+        p.wait_for_function("document.getElementById('hub-generation-book').value==='underdog'")
+        assert p.locator('.sb-qs-book[data-book="underdog"]').get_attribute('aria-pressed') == 'true'
         p.locator('.sb-preset[data-preset="2p"]').click()
         p.wait_for_function("document.getElementById('hub-generation-count').value==='2' && document.getElementById('hub-generation-type').value==='standard' && document.getElementById('hub-generation-slips').value==='4'")
         assert p.locator('.sb-preset[data-preset="2p"]').get_attribute('aria-pressed') == 'true'
