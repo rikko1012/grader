@@ -30,6 +30,9 @@ BUNDLES = {
     "member.js": ("shell.js", "board.js", "slips.js", "picks.js", "art.js", "line-inspector.js", "duos.js", "duo-card.js", "player.js", "account.js", "views.js", "faces.js", "research-prices.js", "research-consensus.js", "research-metrics.js", "research-games.js", "research-defense.js", "splits.js", "pricing.js", "research-build.js", "research-updates.js", "research-tickets.js", "research-room.js", "research-calls.js", "research-focus.js", "research-community.js", "research.js", "line-replay.js", "research-card.js", "research-tape.js", "tour.js"),
     "record.css": ("tokens.css", "typography.css", "components.css", "shell.css", "record.css", "matchup.css", "matchup-record.css"),
     "record.js": ("shell.js", "record.js"),
+    # tools-new-1224: the CS2 prop grader, slate and matches. Asked for by tools-new.js when one is opened, never with the board
+    "cs2-tools.css": ("cs2-tools.css",),
+    "cs2-tools.js": ("cs2-tools.js",),
     "landing.css": ("tokens.css", "components.css", "shell.css", "landing.css"),
     "landing.js": ("shell.js", "landing.js"),
 }
@@ -54,7 +57,7 @@ def _art_names():
 
 
 PHOTO = PHOTO | _art_names()
-ROUTE = re.compile(r"^/v3/(?:(member|record|landing)\.(css|js)|art/([a-z0-9-]{1,24})\.svg|font/([a-z0-9-]{1,24})\.woff2|photo/([a-z0-9-]{1,32})\.webp)$")
+ROUTE = re.compile(r"^/v3/(?:(member|record|landing|cs2-tools)\.(css|js)|art/([a-z0-9-]{1,24})\.svg|font/([a-z0-9-]{1,24})\.woff2|photo/([a-z0-9-]{1,32})\.webp)$")
 NEXT_SWITCH = b"const ck=document.cookie,NEXT="          # the UI_NEXT head script (server.upgrade_page): v3 pages never take the redesign
 
 _LOCK = threading.Lock()
@@ -212,6 +215,13 @@ def community_on():
     return os.environ.get("SCOUT_RESEARCH_1220") != "0" and os.environ.get("SCOUT_COMMUNITY_SLIPS", "1").strip() != "0"
 
 
+def tools_new_on():
+    """tools-new-1224 (owner 2026-12-24: "upgrade sheets etc also"): the tools that stood on the old pages are sections of the board's own page
+    (features.tools_new for the hub's links, web/v3/tools-new.js, server.TOOLS_NEW_HEAD): ON unless SCOUT_TOOLS_NEW=0 / false / off / no
+    (read per request, no deploy). Off = the links lead to the old pages, which stay as they are."""
+    return os.environ.get("SCOUT_TOOLS_NEW", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def app_feel_on():
     # on again since apphead-1223: the app's own header is out of it, its signed-in pages are the site's phone pages
     return os.environ.get("SCOUT_APP_FEEL", "1").strip().lower() not in ("0", "false", "off", "no")
@@ -290,6 +300,8 @@ def bundle(name):
             parts += ("qol-1223" + name[6:],)
         if my_sports_on():
             parts += ("my-sports" + name[6:],)
+        if tools_new_on():
+            parts += ("tools-new" + name[6:],)
     if name == "member.css" and cards_on():            # cards-1223
         parts = tuple(parts) + (CARDS_PART,)
     # --- changelog-bell-1220 (SCOUT_WB_POLISH, server DEFAULT_ON): bell + What's new + Share to Discord + page tours, last ---

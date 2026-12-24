@@ -5812,6 +5812,20 @@ history.replaceState(history.state,'','#/board?sport='+s);window.scoutOpenSport=
 })();</script>"""
 
 
+# tools-new-1224 (ui_v3.tools_new_on): the old addresses of the tools that moved into the board's page open them there. Each kind of old page
+# has its own line: which hash goes where.
+TOOLS_NEW_HEAD = {"cs2": br"""<script>(function(){
+if(!document.documentElement.hasAttribute('data-ui-v3'))return;
+function go(){var q=new URLSearchParams(location.search),m=/^#(one|slate|matches)(?:\/([a-z]+))?$/.exec(location.hash),n;
+if(q.has('slip')||(!m&&(!q.has('p')||/^#\//.test(location.hash)||q.get('bv')==='1')))return;
+n=new URLSearchParams();n.set('v3',m?m[1].replace('one','grader'):'grader');
+if(m&&m[1]==='matches'){if(m[2])n.set('bk',m[2]);}
+else if(!m||m[1]==='one')['p','l','t','lt','sc','bk','tm','vs','st'].forEach(function(k){if(q.get(k))n.set(k,q.get(k));});
+location.replace('/#/tools?'+n);}
+go();window.addEventListener('hashchange',go);
+})();</script>"""}
+
+
 def classic_board_on():
     """Owner, Dec 24 2026: "get rid of the classic board on the site we don't need it anymore", "site and app". Off (default) = no link to it
     anywhere, its old addresses open the board, and a board that cannot start says so and offers another try. The tools that live on the
@@ -5874,7 +5888,7 @@ def upgrade_page(body, name):
     tokens, lazy = ui_tokens_on(), name == "cs2" and classic_lazy_on()
     import ui_v3
     mine = name == "cs2" and ui_v3.my_sports_on()
-    tokens = (tokens, ui_next_default(), fast_pages_on(), head_first_on(), page_flags(), mine, classic_board_on())   # the memo key carries every page switch
+    tokens = (tokens, ui_next_default(), fast_pages_on(), head_first_on(), page_flags(), mine, classic_board_on(), ui_v3.tools_new_on())   # the memo key carries every page switch
     hit = _UPGRADE_MEMO.get((id(body), name, tokens, lazy))
     if hit is not None and hit[0] is body:
         return hit[1]
@@ -5931,7 +5945,7 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
     tail = f'<script src="/upgrade/upgrade.js" data-page="{name}"></script>'.encode()
     mark = f'<html data-upgrade="{name}" '
     key = (id(body), name, tokens, lazy)
-    tokens, nxt, fast, early, flags, mine, classic = tokens
+    tokens, nxt, fast, early, flags, mine, classic, tools = tokens
     if nxt:                                             # UI_NEXT=1 only: the redesign is the default; one literal flips
         head = head.replace(b"(false/*UI_NEXT*/&&", b"(true/*UI_NEXT*/&&", 1)
     if tokens:                                          # flag on only: the token sheet joins the two hub sheets, nothing else moves
@@ -5945,6 +5959,8 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
         fast = NO_CLASSIC_HEAD + fast
         if name != "cs2":                               # on /lol and /sports the old page lies under the board from the start: a slow start never uncovers it
             head = head.replace(b"setTimeout(window.scoutBootDone,8000)", b"setTimeout(function(){window.scoutBootDone();window.scoutClassicMount();},30000)", 1)
+    if tools:                                           # tools-new-1224: an old tool's address leaves first too
+        fast = TOOLS_NEW_HEAD.get(name, b"") + fast
     i, j = body.rfind(b"</head>"), body.rfind(b"</body>")
     out = body
     v = _VIEWPORT.search(body, 0, max(i, 0)) if early else None
