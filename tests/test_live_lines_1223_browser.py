@@ -227,6 +227,31 @@ def test_refresh_says_when_each_app_was_read(engine, board):
         assert "PrizePicks" in took[1] and "Underdog" in took[1] and not g.errs
 
 
+@pytest.mark.parametrize("how", ["an app without a name", "the sentence fails"])
+def test_refresh_reads_the_board_whatever_becomes_of_the_sentence(engine, board, how):
+    """With the other apps switched off the page has no list of them: an app it could not name stopped the button (nothing was read)."""
+    def answer(route):
+        if "on=" not in route.request.url:
+            return route.continue_()
+        return route.fulfill(status=200, content_type="application/json", body=json.dumps(
+            {"v": 1, "every": 60, "b": {"cs2": {"v": "0" * 24, "read": {"nobody_knows": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}}}}))
+    with Page(engine, board, block=answer) as g:
+        p = g.p
+        p.wait_for_timeout(2500)
+        if how == "the sentence fails":
+            p.evaluate("()=>{ScoutLive.tell=()=>Promise.reject(new Error('x'))}")
+        reads = lambda: len([r for r in g.reads if r[1].startswith(("board?", "live?board=cs2")) or r[1] == "board"])
+        n = reads()
+        p.evaluate("()=>document.querySelector('#u-hub [data-hub=refresh]').click()")
+        t0 = time.time()
+        while reads() == n and time.time() - t0 < 5:
+            p.wait_for_timeout(50)
+        assert reads() > n, g.reads[-8:]
+        if how != "the sentence fails":
+            assert "nobody_knows" in p.evaluate("()=>[...document.querySelectorAll('.u-toast')].map(x=>x.textContent).join('')")
+        assert not g.errs
+
+
 @pytest.mark.parametrize("kind", ["503", "garbage", "wrong rows", "hang"])
 def test_a_bad_answer_keeps_the_board_and_the_ordinary_read_goes_on(engine, board, kind):
     def bad(route):

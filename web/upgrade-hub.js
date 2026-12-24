@@ -2486,7 +2486,7 @@ export function mount(C) {
   /* never under a moving finger: the change waits until the list rests (at most 4 s) */
   const atRest=async()=>{const t=performance.now();while(performance.now()-scrolledAt<250&&performance.now()-t<4000)await new Promise(r=>setTimeout(r,120));};
   const tabBooks=()=>{const p=isExtra(H.book)&&H.section==='board'&&EXTRA.find(x=>x.id===H.book);return p?visibleSports().filter(s=>p.sports.includes(s)).map(s=>s+':'+H.book):[];};
-  window.scoutLiveHooks={api,say:C.say,now:C.serverNow,held:C.heldVersion,label:p=>C.PLATFORMS[p]?.label||EXTRA.find(x=>x.id===p)?.label||p,
+  window.scoutLiveHooks={api,say:C.say,now:C.serverNow,held:C.heldVersion,label:p=>C.PLATFORMS[p]?.label||EXTRA?.find(x=>x.id===p)?.label||p,
     on:()=>isOpen()&&(H.section==='board'||cardOpen()),
     books:()=>['prizepicks','underdog',H.book],
     keys:()=>{const open=cardOpen()&&H.detail?String(H.detail).split('|')[0]:null;
@@ -5364,7 +5364,7 @@ export function mount(C) {
     watch(id){const r=rec(id)||H.research?.exchange?.localQuote?.(id);if(!r)return;const k=playerKey(r);H.watch=H.watch.includes(k)?H.watch.filter(x=>x!==k):[...H.watch,k].slice(-100);savePreferences();paintBoard();if(cardOpen())paintDetail();},
     diff(){H.onlyDiff=!H.onlyDiff;H.page=0;paintBoard();}, watched(){H.watched=!H.watched;H.page=0;paintBoard();},
     /* live-1223: what the server has is said first (one tiny answer, at most a quarter second), then the board is read and drawn as ever */
-    async refresh(){H.bookLinesAt=0;orderHeld=false;const said=window.ScoutLive?.tell?.();if(said)await Promise.race([said.then(()=>new Promise(r=>requestAnimationFrame(()=>setTimeout(r)))),new Promise(r=>setTimeout(r,250))]);discoverSports(true);load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;hubLayer(false);try{location.assign(u.href);}catch(e){hubLayer(true);throw e;}},
+    async refresh(){H.bookLinesAt=0;orderHeld=false;try{const said=window.ScoutLive?.tell?.();if(said)await Promise.race([said.then(()=>new Promise(r=>requestAnimationFrame(()=>setTimeout(r)))),new Promise(r=>setTimeout(r,250))]);}catch(e){/* the sentence never holds up the read */}discoverSports(true);load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;hubLayer(false);try{location.assign(u.href);}catch(e){hubLayer(true);throw e;}},
     'save-view'(){togglePop(null);openSave('view');}, 'save-alert'(){togglePop(null);openSave('alert');}, 'save-retry':savePreferences,
     'pick-older'(){C.loadOlderMine?.().then(paintPicks);},
     'pick-clear'(){H.pickSport='all';H.pickStatus='all';$('hub-pick-sport').value='all';$('hub-pick-status').value='all';paintPicks();},
