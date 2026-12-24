@@ -116,7 +116,7 @@
   }
   /* the starred players with an open line, one quiet row under the open picks. The hub picks the line and its words (GraderStars: what the
      board row prints, from the boards already read). No line, or no board read yet: nothing is drawn, not even the heading. */
-  var stars = null, starsHtml = '', starsX = 0;
+  var stars = null, starsHtml = '', starsX = 0, starsOn = null;
   function starChip(l) {
     var side = l.side === 'over' ? 'Over' : 'Under', part = /^full (game|match)$/i.test(l.period || '') || /\bmaps? \d/i.test(l.stat || '') ? '' : l.period;
     var bet = [l.letter ? side : 'Lean ' + side, l.line, l.stat].filter(function (x) { return x != null && x !== ''; }).join(' ');
@@ -136,7 +136,10 @@
       stars.className = 'h-picks-part v3c-starred';
       stars.setAttribute('aria-labelledby', 'v3c-starred-h');
       stars.innerHTML = '<h3 id="v3c-starred-h">Starred players</h3><div class="v3c-star-list"></div>';
+      /* the hub writes its list anew and this row goes back in: where it was scrolled to and the chip in focus are kept */
       stars.lastChild.addEventListener('scroll', function () { if (stars.isConnected) starsX = this.scrollLeft; }, {passive: true});
+      stars.addEventListener('focusin', function (e) { starsOn = e.target; });
+      stars.addEventListener('focusout', function (e) { if (stars.isConnected && e.relatedTarget) starsOn = null; });
       stars.addEventListener('click', function (e) {
         var b = e.target.closest('[data-star]');
         if (b && !window.GraderStars.open(b.dataset.star)) paintStarred();
@@ -148,7 +151,12 @@
     var parts = [].filter.call(box.querySelectorAll('.h-picks-part'), function (n) { return n !== stars; });
     var after = parts.length && parts[0].querySelector('.u-st.pending') ? parts[0] : null, before = after ? after.nextSibling : parts[0] || null;
     if (before === stars) before = stars.nextSibling;
-    if (stars.parentNode !== box || stars.nextSibling !== before) { var x = starsX; box.insertBefore(stars, before); row.scrollLeft = x; }
+    if (stars.parentNode !== box || stars.nextSibling !== before) {
+      var x = starsX;
+      box.insertBefore(stars, before);
+      row.scrollLeft = x;
+      if (starsOn && starsOn.isConnected && document.activeElement === document.body) starsOn.focus({preventScroll: true});
+    }
   }
   function decoratePicks() {
     var sec = $('hub-picks-section'), box = $('hub-picks-body');

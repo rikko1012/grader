@@ -224,6 +224,8 @@ def test_a_tap_opens_the_card_over_my_picks_and_the_board_keeps_its_filters(open
     p.wait_for_function("document.querySelector('#hub-card').hidden")
     p.wait_for_timeout(300)
     assert p.evaluate("[location.hash, document.activeElement.className]") == ["#/picks", "v3c-star-chip"]
+    p.evaluate("(() => { const b = document.querySelector('#hub-picks-body'); b.innerHTML = b.querySelector('.h-empty').outerHTML; })()")           # the hub writes its list anew
+    p.wait_for_function("document.activeElement.className === 'v3c-star-chip'")
     to(p, "board")
     now = p.locator("#hub-rows").inner_text()
     assert "Lindqvist" in now and "Reyes" not in now and p.evaluate("document.querySelector('#hub-q').value") == "lindqvist"
@@ -245,8 +247,7 @@ def test_one_small_row_under_the_open_picks(open_page, kind, theme):
     assert len(at["chips"]) == 7 and len({round(c["y"]) for c in at["chips"]}) == 1 and at["row"][0]                  # one row that scrolls sideways
     assert abs(at["chips"][0]["x"] - at["heads"][0][1]) <= 1 and all(44 <= c["h"] <= 56 and c["w"] <= 301 for c in at["chips"])
     assert at["strip"]["h"] <= 100 and at["small"] >= 11 and at["page"] <= 0 and at["row"][1] == "rgba(0, 0, 0, 0)"          # no box round the row
-    p.evaluate("document.querySelector('.v3c-star-list').scrollLeft = 120")
-    p.wait_for_timeout(200)
+    p.evaluate("new Promise(ok => { const l = document.querySelector('.v3c-star-list'); l.addEventListener('scroll', () => ok(1), {once: true}); l.scrollLeft = 120; })")
     assert p.evaluate("(() => { const b = document.querySelector('#hub-picks-body .u-pick > button'); b.click(); return true; })()")                # the hub draws its list again
     p.wait_for_timeout(500)
     assert p.locator(STRIP).count() == 1 and abs(p.evaluate("document.querySelector('.v3c-star-list').scrollLeft") - 120) <= 1
