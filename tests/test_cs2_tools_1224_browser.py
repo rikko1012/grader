@@ -117,6 +117,38 @@ def test_a_typed_line_shows_the_grade_as_sent_and_side_lines_carry_no_letter(mem
     assert p.locator(".c2-ans .c2-chip").count() == 0 and "Lean Over" in p.locator(".c2-ans").inner_text() and not p.errors
 
 
+def test_a_typed_line_of_a_listed_prop_shows_its_own_chance_only(member):
+    """std-1: the letter and the stake are the standard line's; another number of the same prop carries neither."""
+    def verdict(q, n):
+        d = copy.deepcopy(GRADE)
+        d["player_block"]["player"]["nick"] = q["player"]
+        d["grade"].update(line=float(q["line"]), line_type=q["line_type"])
+        d["verdict"].update(side="More", state="GRADE", grade="B+", p=0.6412, units=1.0, side_unavailable=None, available=True, stake_reason=None)
+        return 200, d
+    r = first(member("/#/tools?v3=matches"))
+    p = member(f"/#/tools?v3=grader&p={r['name']}&l={float(r['line']) + 7}&t=kills", answer=verdict)
+    done(p)
+    head = p.locator(".c2-ans").inner_text()
+    assert "64.1%" in head and "B+" not in head and "Stake" not in head and "The letter is given at the standard line, " in head, head
+    assert not p.errors
+
+
+def test_the_app_comes_back_to_the_same_place_in_a_tool(member):
+    r = first(member("/#/tools?v3=matches"))
+    p = member(f"/#/tools?v3=grader&p={r['name']}&l={r['line']}&t=kills&bk={r['book']}")
+    p.context.add_init_script("Object.defineProperty(navigator,'standalone',{get:()=>true})")
+    p.reload()
+    done(p)
+    at = "()=>document.getElementById('hub-center').scrollTop"
+    p.evaluate("()=>{document.getElementById('hub-center').scrollTop=500}")
+    p.wait_for_timeout(1200)                                                    # app-like.js notes the place a moment after a move
+    was = p.evaluate(at)
+    p.reload()
+    done(p)
+    p.wait_for_function("(y)=>Math.abs(document.getElementById('hub-center').scrollTop-y)<60", arg=was, timeout=15000)
+    assert was > 300 and p.evaluate("!!window.AppPlace") and not p.errors, (was, p.errors)
+
+
 def test_a_failed_read_keeps_the_boards_answer_and_one_refusal_never_ends_the_session(member):
     p = member("/#/tools?v3=matches")
     r = first(p)

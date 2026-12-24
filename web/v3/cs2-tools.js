@@ -81,7 +81,8 @@
     bk: r.offer.platform, tm: r.player.team || '', vs: r.player.opponent || '', st: r.event.start_utc || ''});
 
   /* ---------------------------------------------------------------- one line's numbers, the same wherever they are shown
-     A listed line: the record the board draws (chance, letter, stake). Any other line: the grade as it was sent. */
+     A listed line: the record the board draws (chance, letter, stake). A typed line of a prop that is listed at another number: its own
+     chance only, as the board reads a side line. A typed line of a prop nobody lists: the grade as it was sent. */
   function ofRecord(r) {
     const s = r.scout || {}, look = B() ? B().look(r) : {}, off = look.kind === 'fact';
     return {rec: r, key: keyOf(r), pid: r.player.id, name: r.player.name, team: r.player.team, opp: r.player.opponent, role: r.player.role, start: r.event.start_utc, bo: r.event.best_of, event: r.event.competition,
@@ -90,13 +91,16 @@
       l10: ten((r.history || {}).l10, off ? null : s.side), note: off && s.side ? Side(s.side) + ' is not offered on this line.' : !s.side ? 'This line is being graded. Look again in a minute.' : ''};
   }
   const ten = (h, side) => (h && h.n && side ? h[side] + ' of ' + h.n : '–');
+  const home = (q) => recs().filter((r) => nameIs(r, q.p) && r.market.stat === q.t && r.market.period === SCOPE[q.sc][0] && typeOf(r) === 'standard' && (!q.vs || q.vs === r.player.opponent))
+    .sort((a, b) => Math.abs(a.offer.line - q.l) - Math.abs(b.offer.line - q.l))[0];
+  const hisId = (n) => (recs().find((r) => nameIs(r, n)) || {player: {}}).player.id;
   function ofGrade(d, q) {
     const v = d.verdict || {}, g = d.grade || {}, pb = d.player_block || {}, nm = d.next_match || {}, side = v.side === 'More' ? 'over' : v.side === 'Less' ? 'under' : null;
-    const std = (g.line_type || q.lt) === 'standard', letter = std && v.state !== 'SCOUT' && LETTER.test(v.grade || '') && v.grade !== 'C' ? v.grade : '';
-    const at = /line, ([\d.]+)/.exec(v.stake_reason || '');
-    return {rec: null, pid: d.hltv && d.hltv.hltv_id, name: pb.player && pb.player.nick || q.p, team: pb.playing_for || pb.current_team, opp: nm.opponent, role: d.role_label, start: nm.start, bo: nm.bo, event: nm.event,
+    const at0 = home(q), std = (g.line_type || q.lt) === 'standard', same = std && at0 && Number(at0.offer.line) === Number(q.l), aside = !std || at0 && !same, own = same ? ofRecord(at0) : null, letter = own ? own.letter : !aside && v.state !== 'SCOUT' && LETTER.test(v.grade || '') && v.grade !== 'C' ? v.grade : '';
+    const at = at0 && !same ? [0, at0.offer.line] : /line, ([\d.]+)/.exec(v.stake_reason || '');
+    return {rec: null, pid: hisId(q.p) || d.hltv && d.hltv.hltv_id || ((pb.data_source || d.data_source) === 'hltv' && pb.player ? pb.player.id : null), name: pb.player && pb.player.nick || q.p, team: pb.playing_for || pb.current_team, opp: nm.opponent, role: d.role_label, start: nm.start, bo: nm.bo, event: nm.event,
       stat: g.prop || q.t, scope: SCOPE[g.scope || q.sc][1], line: num(g.line) ? g.line : Number(q.l), type: g.line_type || q.lt, app: q.bk, side, p: v.p, push: d.dist_view && d.dist_view.push, letter,
-      stake: side && num(v.units) && !v.side_unavailable ? String(v.units) : null, proj: g.withheld ? null : g.lambda_final, refuse: 'not listed', l10: ten(count(series(d), Number(g.line || q.l)), side), nomatch: v.state === 'SCOUT',
+      stake: own ? own.stake : !aside && side && num(v.units) && !v.side_unavailable ? String(v.units) : null, proj: g.withheld ? null : g.lambda_final, refuse: 'not listed', l10: ten(count(series(d), Number(g.line || q.l)), side), nomatch: v.state === 'SCOUT',
       note: v.side_unavailable && side ? Side(side) + ' is not offered on this line.' : at ? 'The letter is given at the standard line, ' + at[1] + '. Here you see the chance only.' : ''};
   }
   const word = (a) => (a.side ? (a.letter ? '' : 'Lean ') + Side(a.side) : '');
@@ -259,7 +263,7 @@
     if (tool === 'grader' && on()) { paintForm(); paintAnswer(); paintMore(); }
   }
   /* the board was read again: a listed line's answer follows it */
-  function relook() { const r = G.q && listed(G.q); if (r && G.a && !G.busy) { const n = ofRecord(r); if (JSON.stringify([n.p, n.letter, n.stake, n.side]) !== JSON.stringify([G.a.p, G.a.letter, G.a.stake, G.a.side]) || !G.a.rec) { G.a = n; paintAnswer(); } } }
+  function relook() { const r = G.q && listed(G.q); if (G.a && !G.busy && (r || G.d && !G.a.rec)) { const n = r ? ofRecord(r) : ofGrade(G.d, G.q); if (JSON.stringify([n.p, n.letter, n.stake, n.side]) !== JSON.stringify([G.a.p, G.a.letter, G.a.stake, G.a.side]) || r && !G.a.rec) { G.a = n; paintAnswer(); } } }
   function miss(sel, text) { const el = $(sel); G.err = null; G.open = true; paintForm(); $('#c2-out').innerHTML = '<p class="c2-hint" role="alert">' + text + '</p>'; if (el) el.focus(); }
   const missing = (d) => { const g = d && d.grade || {}; return !!(g.withheld || !('p_more' in g)); };
 
@@ -289,7 +293,7 @@
       '<div class="c2-bet"><b>' + esc(bet(a)) + '</b><span>' + STAT[a.stat] + '</span><span class="c2-dim">' + esc(a.scope) + (a.type !== 'standard' ? ' · ' + a.type[0].toUpperCase() + a.type.slice(1) : '') + '</span></div></div>' +
       '<div class="c2-nums">' + seal(a) + '<span class="c2-pct"><b>' + pc(a.p) + '</b>' + stakeOf(a) + '</span>' +
       fig('Proj', f1(a.proj)) + fig('Vs line', signed(gap(a)), gap(a) == null ? '' : gap(a) > 0 === (a.side === 'over') ? 'is-good' : 'is-poor') + fig('Last 10', a.l10) + '</div>' +
-      (num(over) ? '<div class="c2-two" role="img" aria-label="Over ' + pc(over) + ', Under ' + pc(1 - over) + '"><i style="width:' + (100 * over).toFixed(1) + '%"></i><i></i></div><p class="c2-two-l"><span><b>Over</b> ' + pc(over) + '</span>' + (num(a.push) && a.push > .0005 ? '<span>Push ' + pc(a.push) + '</span>' : '') + '<span><b>Under</b> ' + pc(1 - over) + '</span></p>' : '') +
+      (num(over) ? '<div class="c2-two" role="img" aria-label="Over ' + pc(over) + ', Under ' + pc(1 - over) + '"><i style="width:' + (100 * over).toFixed(1) + '%"></i><i></i></div><p class="c2-two-l"><span><b>Over</b> ' + pc(over) + '</span>' + '<span><b>Under</b> ' + pc(1 - over) + '</span></p>' : '') +
       (lines.some(Boolean) ? '<ul class="c2-say">' + lines.filter(Boolean).map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '') +
       '<div class="c2-acts">' + (a.rec ? btn('add', onSlip ? 'On your slip' : 'Add to slip', can && !onSlip ? '' : ' disabled', 'is-main') + openCard(a.key) : '') + btn('copy-pick', 'Copy pick') + btn('copy-link', 'Copy link') + btn('compare', inTray(a) ? 'In compare' : 'Compare', ' aria-pressed="' + inTray(a) + '"') + '</div>';
   }
@@ -310,7 +314,7 @@
     const l = (d.ladder || []).filter((x) => num(x.line) && num(x.p));
     if (l.length < 2 || missing(d)) return '';
     return '<section class="c2-part"><h3>Nearby lines</h3><div class="c2-scroll" role="group" aria-label="Nearby lines">' + btn('step', '−1', ' data-v="-1" aria-label="Line down 1"', 'is-small') + l.map((x) => {
-      const now = Number(x.line) === Number(a.line), r = listed(Object.assign({}, G.q, {l: String(x.line)})), n = now ? a : r ? ofRecord(r) : {side: x.side === 'More' ? 'over' : 'under', p: x.p, letter: a.type === 'standard' && LETTER.test(x.grade || '') && x.grade !== 'C' ? x.grade : ''};
+      const now = Number(x.line) === Number(a.line), r = listed(Object.assign({}, G.q, {l: String(x.line)})), n = now ? a : r ? ofRecord(r) : {side: x.side === 'More' ? 'over' : 'under', p: x.p, letter: ''};
       return '<button type="button" class="c2-pill' + (now ? ' is-now' : '') + '" data-c2="near" data-v="' + x.line + '"' + (now ? ' aria-current="true"' : '') + '><small>' + esc(word(n)) + (n.letter ? ' · ' + n.letter : '') + '</small><b>' + x.line + '</b> ' + pc(n.p) + '</button>';
     }).join('') + btn('step', '+1', ' data-v="1" aria-label="Line up 1"', 'is-small') + '</div></section>';
   }
@@ -338,7 +342,7 @@
     const col = (t, xs, cls) => (xs.length ? '<div class="' + cls + '"><h4>' + t + '</h4><ul>' + xs.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul></div>' : '');
     const whole = Number(a.line) % 1 === 0;
     return part('At a glance', (why.length + against.length ? '<div class="c2-why">' + col('For ' + Side(side), why, 'is-for') + col('Against', against, 'is-against') + '</div>' : '') +
-      facts(fact('Expected range', num(dv.lo) && num(dv.hi) ? dv.lo + ' to ' + dv.hi + ' <small>8 times in 10</small>' : '') + fact('Over needs', whole ? Number(a.line) + 1 + ' or more, ' + Number(a.line) + ' pushes' : Math.ceil(a.line) + ' or more') +
+      facts(fact('Expected range', num(dv.lo) && num(dv.hi) ? dv.lo + ' to ' + dv.hi + ' <small>8 times in 10</small>' : '') + fact('Over needs', whole ? Number(a.line) + 1 + ' or more, ' + Number(a.line) + ' pushes' : Math.ceil(a.line) + ' or more') + fact('Push', num(a.push) && a.push > .0005 ? pc(a.push) + ' <small>lands on ' + esc(a.line) + '</small>' : '') +
         fact('Last ' + (l.length || 10), l.length ? f1(avg) + ' average · ' + f1(med) + ' median' : '') + fact(Side(k) + ', last 5', c5.n ? c5[k] + ' of ' + c5.n : '') +
         fact('Graded', a.rec && a.rec.scout.forecast_at ? esc(when(a.rec.scout.forecast_at)) : '') + fact('Line seen', a.rec && a.rec.offer.seen_at ? esc(when(a.rec.offer.seen_at)) : '') + fact('Team wins', num(det.p_win) && !/^NO/.test((d.grade || {}).market_quality || '') ? pc(det.p_win) : '') + fact('Headshots', num((d.player_block || {}).overall && d.player_block.overall.hs_all_envs) ? pc(d.player_block.overall.hs_all_envs / 100) + ' of kills' : ''))) +
       part('Where the total lands', spread(dv, a)) + scripts(d, a);
@@ -412,7 +416,7 @@
     if (x.error) return h + problem(x, 'players');
     const props = M.prop === 'both' ? ['kills', 'hs'] : [M.prop], by = {};
     recs().forEach((r) => { by[r.offer.platform + '|' + r.offer.offer_id] = r; });
-    const read1 = (e, p) => { const c = e[p] || {}, r = by[M.bk + '|' + String(c.row_id || '').replace(/^pp:/, '')] || by[M.bk + '|' + c.row_id]; return r ? ofRecord(r) : c.line == null || !c.side ? {proj: c.proj, line: c.line} : {side: c.side === 'More' ? 'over' : 'under', p: c.p, proj: c.proj, line: c.line, letter: LETTER.test(c.grade || '') && c.grade !== 'C' ? c.grade : '', stake: c.units > 0 ? String(c.units) : null}; };
+    const read1 = (e, p) => { const c = e[p] || {}, r = by[M.bk + '|' + String(c.row_id || '').replace(/^pp:/, '')] || by[M.bk + '|' + c.row_id]; return r ? ofRecord(r) : c.line == null || !c.side ? {proj: c.proj, line: c.line} : {side: c.side === 'More' ? 'over' : 'under', p: c.p, proj: c.proj, line: c.line, letter: '', stake: null};      /* not on the board: side and chance only */ };
     const show = (a) => a.side && (M.side === 'both' || a.side === M.side), best = (e) => Math.max.apply(null, props.map((p) => { const a = read1(e, p); return show(a) && num(a.p) ? a.p : -1; }));
     const cell = (a) => [f1(a.proj), a.line == null ? '–' : '<b>' + a.line + '</b>', !a.side ? (a.line == null ? 'No line' : '–') : !show(a) ? '–' : (a.key ? '<button type="button" class="c2-cell" data-hub="expand" data-id="' + esc(a.key) + '">' : '<span class="c2-cell">') + '<b class="' + (a.side === 'over' ? 'o' : 'u') + '">' + word(a) + '</b> ' + pc(a.p) + (a.letter ? ' ' + a.letter : '') + (a.stake != null ? ' <small>' + a.stake + 'U</small>' : '') + (a.key ? '</button>' : '</span>')];
     const empty = !(x.doc.teams || []).some((t) => (t.players || []).length);

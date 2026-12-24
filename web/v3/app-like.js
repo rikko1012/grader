@@ -111,7 +111,7 @@
 
   /* ---------------------------------------------------------------- 1. loaded again where it was */
   var SPOT = 'scout-app-spot', OLD = 6 * 3600000, hub = null, list = null, bringing = false, due = 0;
-  function page() { for (var n = list && list.firstElementChild; n; n = n.nextElementSibling) if (/^hub-[a-z]+-section$/.test(n.id) && !n.hidden) return n; return null; }
+  function page() { for (var n = list && list.firstElementChild; n; n = n.nextElementSibling) if (/^(?:hub-[a-z]+|v3-tool)-section$/.test(n.id) && !n.hidden) return n; return null; }
   function rowAt() {
     var top = list.getBoundingClientRect().top, rows = D.querySelectorAll('#hub-rows>tr[data-record]');
     for (var i = 0; i < rows.length; i++) { var r = rows[i].getBoundingClientRect(); if (r.height && r.bottom > top + 1) return [rows[i].dataset.record, Math.round(r.top - top)]; }
