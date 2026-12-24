@@ -126,6 +126,29 @@ def test_request_path_follows_the_switch_and_keeps_one_bytes_object(page, monkey
     assert b'id="sp-p-nhl"' in c and b'id="sp-p-nhl"' not in b
 
 
+@pytest.mark.parametrize("round_1223", ["0", "1"], ids=["third-pass", "with-1223-and-hero"])
+def test_the_app_store_line_waits_for_its_mark_and_changes_both_places(page, monkeypatch, round_1223):
+    """launch-1225 4.3a: "nothing to install" stays until SCOUT_LAUNCH_ON=store, then it is gone everywhere, on the very next request."""
+    monkeypatch.setenv("SCOUT_LANDING_1223", round_1223)
+    monkeypatch.setenv("SCOUT_HOME_HERO", round_1223)
+    for k in ("SCOUT_LAUNCH_ON", "SCOUT_LAUNCH_OFF"):
+        monkeypatch.delenv(k, raising=False)
+    landing_v3.reset()
+    get = lambda: landing_v3.page(page, JOIN).decode("utf-8")
+    raw = landing_multi3.TEMPLATE.read_text(encoding="utf-8")
+    off = get()
+    assert NEW3.split('"')[0] in off and len(re.findall("(?i)nothing to install", words(off))) >= 2 and "App Store" not in off
+    monkeypatch.setenv("SCOUT_LAUNCH_ON", "tour5,store")
+    on = get()                                                       # the kept page does not win
+    assert not re.search("(?i)to install", on) and all(raw.count(old) == 1 and on.count(now) >= 1 for old, now in landing_multi3.STORE)
+    back = on
+    for old, now in landing_multi3.STORE:                            # nothing else changed (the questions for search engines follow the page)
+        back = back.replace(now, old)
+    assert back == off
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "store")
+    assert get() == off
+
+
 def test_page_reads_no_board_and_no_feed(page, monkeypatch):
     monkeypatch.setattr(workspace_api, "snapshot", lambda *a, **k: pytest.fail("the landing read a board"))
     assert NEW3 in text(page)
