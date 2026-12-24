@@ -2430,7 +2430,6 @@
       + detailTable(pool) + outsideHtml(pool, inv) + '</section>';
   }
   function cur3doc() { var c = current(); return c ? c.doc : null; }
-  function cur3rec(box) { var d = cur3doc(); return d ? d.record : null; }
   /* the game tab shows the hub's own panels for that game; the folded ones open once per hub render (a member's later close stays) */
   var GFX = ['cs2-hltv', 'cs2-env', 'cs2-rank-band', 'cs2-mates', 'lol-model', 'sp-usage', 'sp-splits', 'sp-matchup'];
   function openFx(box) {
@@ -2590,7 +2589,7 @@
       if (study.researchState === 'loading') EXTRA_TABS.forEach(function (t) {
         if (panels[t[0]] || !last.tabs[t[0]]) return;
         var was = t[0] === cur && box.querySelector(':scope > .v3p-extra');
-        panels[t[0]] = '<div class="v3p-hold3" aria-busy="true" style="height:' + (was ? Math.round(was.offsetHeight) : 0) + 'px"></div>'; panels[t[0] + 'Label'] = last.tabs[t[0]];
+        panels[t[0]] = '<div class="v3p-hold3" aria-busy="true" style="height:' + (was ? Math.round(was.offsetHeight) : t[0] === cur ? box.clientHeight : 0) + 'px"></div>'; panels[t[0] + 'Label'] = last.tabs[t[0]];
       });
     }
     if (isExtraTab(cur) && !panels[cur]) cur = 'results';
@@ -2698,7 +2697,7 @@
   var STEP_MS = 150, tapAt = 0;        /* when the member last tapped (cards-1222) */
   if (CARDS_ON) window.addEventListener('click', function () { tapAt = performance.now(); }, true);
   /* where the member is, taken before the hub writes a new prop into the card. What he looks at stays under his eye: the row of props he
-     tapped, else the first of the two rows on screen, else the tabs; above those the scroll itself */
+     tapped, the tabs once he tapped one, else the first of the two rows on screen, else the tabs; above those the scroll itself */
   var held = null, tapped = null;
   function spot(box, q) {
     if (q === 'tabs') return tabsTop(box);
@@ -2707,19 +2706,22 @@
   }
   function hold(box) {
     if (!SWITCH || !L3 || !box.querySelector(':scope > .v3p-tabs3')) return null;
-    var h = {top: box.scrollTop, view: box.dataset.v3tab, at: null, y: 0}, b = box.getBoundingClientRect(), head = box.querySelector(':scope > .h-card-head');
+    var h = {top: box.scrollTop, view: box.dataset.v3tab, wait: box.hasAttribute('data-v3wait'), at: null, y: 0}, b = box.getBoundingClientRect(), head = box.querySelector(':scope > .h-card-head');
     var cover = head && getComputedStyle(head).position === 'sticky' ? head.getBoundingClientRect().bottom : b.top, rows = ['.h-player-markets', '.v3p-market-links'];
-    if (tapped && Date.now() - tapped.t < 20000 && tapped.q === rows[1]) rows.reverse();
-    rows.some(function (q) {
+    /* at the very top nothing above is out of sight: what grows there pushes the rest down and the card stays, unless he just tapped a row */
+    var tap = tapped && Date.now() - tapped.t < 20000 && tapped.q;
+    if (h.top <= 1 && (!tap || tap === 'tabs')) return h;
+    if (tap === rows[1]) rows.reverse();
+    if (tap !== 'tabs') rows.some(function (q) {
       var e = box.querySelector(':scope > ' + q), r = e && e.getClientRects().length && e.getBoundingClientRect();
       if (!r || r.bottom < cover + 8 || r.top > b.bottom - 8) return false;
       h.at = q; h.y = spot(box, q); return true;
     });
-    if (!h.at) { var y = tabsTop(box); if (y < h.top + box.clientHeight) { h.at = 'tabs'; h.y = y; } }
+    if (!h.at && h.top > 1) { var y = tabsTop(box); if (y < h.top + box.clientHeight) { h.at = 'tabs'; h.y = y; } }
     return h;
   }
   function settle(box, h) {
-    if (!h || h.view !== box.dataset.v3tab) return false;
+    if (!h || (h.view !== box.dataset.v3tab && !h.wait)) return false;      /* a tab chosen during the read (pickTab3) opens with the results */
     var now = h.at ? spot(box, h.at) : Infinity, to = isFinite(now) ? h.top + now - h.y : h.top;
     if (Math.abs(box.scrollTop - to) > 0.5) box.scrollTop = to;
     return true;
@@ -2739,7 +2741,16 @@
     }
     put(box, 'v3p-dock sc-dock', dockHtml(r, null, st, box.dataset.id), null);
     var add = box.querySelector(':scope > .v3p-dock [data-v3p="add"]'); if (add) add.inert = true;
+    pickTab3(box, T3[last.id]);
     settle(box, h);
+  }
+  /* a tab tapped while the new prop is read: it lights up now, and paint3 opens it with the results (they take the last prop's tab) */
+  function pickTab3(box, tab) {
+    var tabs = box.querySelector(':scope > .v3p-tabs3'), b = tabs && [].slice.call(tabs.querySelectorAll('[data-v3p-tab]'));
+    if (!b || !b.some(function (x) { return x.dataset.v3pTab === tab && x.getAttribute('aria-selected') !== 'true'; })) return;
+    b.forEach(function (x) { x.setAttribute('aria-selected', String(x.dataset.v3pTab === tab)); });
+    tabs.__html = null;                  /* the row on screen is no longer the one that was written: write it again with the results */
+    var all = tabs.querySelector(':scope > .v3p-picker3 select'); if (all) all.value = tab;
   }
   /* the card's head: face, name, "Role, Team" */
   function paintHead(head, r, doc) {
@@ -2939,9 +2950,9 @@
       return;
     }
     if (t.hasAttribute('data-v3p-tab')) {
-      var tb = t.getAttribute('data-v3p-tab'), own = tb === 'results' || tb === 'maps' || tb === 'duo' || tb === 'evidence' || isExtraTab(tb), cg = tb === 'game' ? gameOf(cur3rec(box), cur3doc()) : null, hubTab = own ? 'overview' : cg ? cg.hub : tb;
+      var tb = t.getAttribute('data-v3p-tab'), wait = box.hasAttribute('data-v3wait') && last.doc, tdoc = wait || cur3doc(), own = tb === 'results' || tb === 'maps' || tb === 'duo' || tb === 'evidence' || isExtraTab(tb), cg = tb === 'game' && tdoc ? gameOf(tdoc.record, tdoc) : null, hubTab = own ? 'overview' : cg ? cg.hub : tb;
       var wasTop = box.scrollTop;
-      T3[id] = tb;
+      T3[wait ? last.id : id] = tb;
       var hb = box.querySelector(':scope > .h-card-tabs [data-hub="card-tab"][data-id="' + hubTab + '"]');
       if (hb && box.dataset.tab !== hubTab) hb.click();
       paint();
@@ -3010,8 +3021,8 @@
     /* the hub's two calls: before it writes into the card, and after */
     if (SWITCH) { box.__hold = function () { if (!held) held = hold(box); }; box.__paint = schedule; }
     if (SWITCH) box.addEventListener('click', function (e) {
-      var row = e.target.closest && e.target.closest('.h-player-markets,.v3p-market-links');
-      if (row) tapped = {q: row.classList.contains('v3p-market-links') ? '.v3p-market-links' : '.h-player-markets', t: Date.now()};
+      var row = e.target.closest && e.target.closest('.h-player-markets,.v3p-market-links,[data-v3p-tab]');
+      if (row) tapped = {q: row.hasAttribute('data-v3p-tab') ? 'tabs' : row.classList.contains('v3p-market-links') ? '.v3p-market-links' : '.h-player-markets', t: Date.now()};
     }, true);
     box.__v3p = true;
     document.documentElement.classList.add('v3p-on');

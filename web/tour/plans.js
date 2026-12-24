@@ -22,7 +22,7 @@ const Last = (() => {
     },
     show() {
       const {D, S, F, esc, icon, logo} = T, q = D.quote, [score, reviews, read] = D.store, n = D.plans.length;
-      T.talk('That was ' + T.day + '.', 'Get today’s board.', 'Prop Grader plus the 1Time Esports plays.');
+      T.talk('That was a replay.', 'Get today’s board.', 'Prop Grader plus the 1Time Esports plays.');
       F.stops = n; F.stop = D.plans.findIndex(p => p.key === S.plan);
       T.rails.innerHTML = '<div role="radiogroup" aria-label="Membership plans">' + D.plans.map((p, i) => '<button type="button" class="stop" role="radio" data-act="plan" data-id="' + esc(p.key) + '" aria-checked="' + (p.key === S.plan) + '" aria-label="' + esc(p.label + ', ' + p.text) + '" style="left:' + (i * 100 / n).toFixed(2) + '%"><b>' + esc(p.label) + '</b><span>' + esc(p.price) + '</span><small>' + esc(per(p)) + '</small></button>').join('') + '</div>';
       tag();

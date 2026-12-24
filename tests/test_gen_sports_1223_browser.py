@@ -1,5 +1,6 @@
 """gen-1 in a real browser on the Slips page members see (v3): a box for every sport of the board, unticked at first; a made slip from a newer
 sport goes Auto-build -> My slip -> Track -> My picks with the board's grade, chance and stake. V3_SHOTS=<folder> keeps the pictures."""
+import re
 import pytest
 
 from tests.test_every_track_1223 import mine
@@ -108,6 +109,31 @@ def test_every_newer_sport_at_once_does_not_crowd_the_page(browser, gen, monkeyp
             no_h_scroll(p)
             p.locator("#hub-generation-sports").scroll_into_view_if_needed()
             shot(p, f"gen-all-{w}-dark")
+        assert not p.errors
+    finally:
+        c.close()
+
+
+def test_a_sport_whose_board_comes_late_gets_its_count_without_a_tap(browser, gen, monkeypatch):
+    c, p = v3_page(browser, gen, monkeypatch, "slips", {"width": 402, "height": 700}, "dark")
+    held, let_go = [], []
+    try:
+        late = re.compile(r"/api/upgrade/.*sport=cbb")
+        p.route(late, lambda r: r.continue_() if let_go else held.append(r))
+        studio(p, gen)
+        p.reload()                                                    # the page had read them before the route stood
+        p.wait_for_selector('.sb-seg[data-for="hub-generation-book"]', timeout=20000)
+        text = "s=>document.querySelector(`#hub-generation-sports input[value=${s}]`).parentElement.textContent"
+        p.wait_for_function(f"()=>/\\d+ open$/.test(({text})('nhl'))", timeout=20000)
+        for _ in range(100):
+            if held:
+                break
+            p.wait_for_timeout(100)
+        assert held and "open" not in p.evaluate(text, "cbb")
+        let_go.append(1)
+        for r in held:
+            r.continue_()
+        p.wait_for_function(f"()=>/\\d+ open$/.test(({text})('cbb'))", timeout=10000)
         assert not p.errors
     finally:
         c.close()

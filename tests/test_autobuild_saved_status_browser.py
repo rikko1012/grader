@@ -100,11 +100,12 @@ def test_research_decision_and_build_time_note_survive_reload(browser, env, monk
         for reload_page in (False, True):
             if reload_page:
                 reopen(p, env)
+                first = p.locator("#hub-generated .h-history-note").inner_text()  # the boards may not be read yet: no stake is denied
+                assert "Check the final payout in your app." in first and "No stake is recommended" not in first
+                p.wait_for_selector("#hub-generated .h-gen-stake", timeout=20000)  # they come without a tap when the board does
             generated = p.locator("#hub-generated")
-            text = generated.inner_text()
-            printed = re.search(r"Stake [\d.]+U", text)
-            assert printed or reload_page                                    # after a reload the boards may not be read yet: no stake is printed, and none is denied
-            assert bool(printed) == ("Each stake is for that pick, not for the whole slip." in text) and "Check the final payout in your app." in text
+            text = generated.inner_text()                                    # the picks print the board's stakes, so the sentence says whose they are
+            assert re.search(r"Stake [\d.]+U", text) and "Each stake is for that pick, not for the whole slip. Check the final payout in your app." in text
             assert "Research drafts" not in text and "No stake is recommended" not in text
             metrics = generated.locator(".h-batch-range").inner_text()
             assert "Base payout" in metrics and "All-hit payout" not in metrics

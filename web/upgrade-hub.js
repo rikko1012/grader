@@ -2620,6 +2620,7 @@ export function mount(C) {
       observeWarmup(s,!b.retry&&!b.error&&Object.values(b.feeds||{}).some(f=>f?.state==='loading'||(s==='dota'&&f?.history_pending)));
       retryBoard(s);
       setBoardBusy();
+      if(H.section==='studio')slipsBoardCame();
       // Cold all-sports loads can finish seconds apart. Commit completed
       // indexes in short batches without blocking on a slower provider.
       if(H.loading&&H.sport==='all'&&!progressTimer&&H.section==='board'&&isOpen()){
@@ -2637,6 +2638,17 @@ export function mount(C) {
     boardRequests.set(s,task);
     return task;
   }
+  /* gen-1: Slips opened before the boards were read. The sport boxes get their counts and the made picks their grade and stake as each
+     board arrives; both waited for the next tap. The batch is painted again only when what its picks read has changed. */
+  let slipsTimer=0;
+  function slipsBoardCame(){
+    if(!slipsTimer)slipsTimer=setTimeout(()=>{
+      slipsTimer=0;if(!isOpen()||H.section!=='studio')return;
+      generationSummary();
+      if(H.studioTab==='build'&&H.batch?.slips?.length&&batchReads()!==H.batchReads)paintBatch();
+    },95);
+  }
+  const batchReads=()=>(H.batch?.slips||[]).map(s=>s.legs.map(l=>{const r=readRow(l,!!C.legWithheld?.(l));return r?`${r.scout.grade}/${r.scout.units}`:'';}).join()).join('|');
   /* qol-1223: the line of the open card moved and its research could not be read again. The card emptied (past games, matchup, everything);
      what does not depend on the line stays: the past games, counted at the new line as every row does, team and role facts. The
      new row brings its own chance, grade and prices; what was worked out for the old line goes. The next board read asks again. */
@@ -4322,6 +4334,7 @@ export function mount(C) {
     const b=H.batch, slips=b?.slips||[];
     if(!slips.length){box.innerHTML=b?.unreadable?'<div class="h-empty"><h3>An earlier batch could not be read</h3><p>Its slips were saved in an older format. Generate a fresh batch for current lines; your slip stays separate.</p><div class="h-empty-acts"><button data-hub="fresh-batch">Generate a fresh batch</button></div></div>'
       :'<div class="h-empty"><h3>Your generated slips appear here</h3><p>Choose how many slips and how many picks per slip. Your slip stays separate.</p></div>';return;}
+    H.batchReads=batchReads();
     const st=C.batchStatus?C.batchStatus(b,undefined,H.batchCheck):{state:'needs_recheck',legs:{},slips:slips.map(()=>({state:'needs_recheck',legs:{}})),started:0,total:0};
     const old=st.state!=='current', genAt=esc(when(b.built_at||b.created_at)), atGen=old?' at generation':'';
     const legWh=l=>!!(C.legWithheld&&C.legWithheld(l));      /* combined-1204 review: its line is held now (live record withholds) */
