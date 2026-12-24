@@ -208,7 +208,9 @@ def _ask(config, original, fresh=False):
     -> (time, "yes" / "ended" / "due", paid until). Raises when Apple gave no clear answer."""
     while True:
         with _guard:
-            flight = _flights.get(original)
+            flight, hit = _flights.get(original), _known.get(original)
+            if not fresh and flight is None and hit and time.time() - hit[0] < 20 and _stale.get(original, 0) <= hit[0]:
+                return hit                       # answered while this one was on its way here
             if flight is None:
                 flight = _flights[original] = threading.Event()
                 break

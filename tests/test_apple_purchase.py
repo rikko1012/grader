@@ -260,6 +260,15 @@ def test_seven_hundred_due_checks_run_behind_the_members_back(apple, monkeypatch
     assert ttl == ap.SESSION_S and "renew" not in whop.session(new)
 
 
+def test_a_question_that_was_just_answered_is_not_asked_again(apple):
+    config = ap._config()
+    first = ap._ask(config, "12345")                        # a request that read the old answer right before this one still queues the question
+    assert ap._ask(config, "12345") == first and apple.calls == 1
+    ap._stale["12345"] = time.time() + 1                    # a notice from Apple in between: asked
+    ap._ask(config, "12345")
+    assert apple.calls == 2
+
+
 def test_apple_down_keeps_everyone_in_until_past_the_paid_day(apple, monkeypatch):
     monkeypatch.setattr(ap, "_active_until", lambda *a: (_ for _ in ()).throw(TimeoutError()))
     with ThreadPoolExecutor(max_workers=64) as pool:
