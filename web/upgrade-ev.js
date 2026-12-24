@@ -648,11 +648,11 @@ function onClick(e) {
   }
   if (a === 'clearall') { S.notice = ''; const keepEv = S.f.evOnly; Object.assign(S.p, DEF_P()); S.f = Object.assign(DEF_F(), {evOnly: keepEv}); return fetchDoc(); }
   if (a === 'save') {
-    const m = box.querySelector('#ev-saved');
+    const m = box.querySelector('#ev-saved'), IN_APP = document.documentElement.hasAttribute('data-app-feel');
     if (S.loading || JSON.stringify(S.p) !== JSON.stringify(S.docP)) { if (m) m.textContent = 'Wait for the prices to load, then save.'; return; }
     if (filtersHideAll(S.doc)) { if (m) m.textContent = 'This view shows no legs right now, so it was not saved.'; return; }
     let ok = true; try { localStorage.setItem(KEY, JSON.stringify({v: VIEW_V, p: S.p, f: S.f})); } catch (err) { ok = false; }
-    if (m) m.textContent = ok ? 'Saved in this browser.' : 'This browser does not allow saving.'; return;
+    if (m) m.textContent = ok ? (IN_APP ? 'Saved on this phone.' : 'Saved in this browser.') : IN_APP ? 'It could not be saved on this phone.' : 'This browser does not allow saving.'; return;
   }
   if (a === 'reset') {
     try { localStorage.removeItem(KEY); } catch (err) { /* storage blocked */ }

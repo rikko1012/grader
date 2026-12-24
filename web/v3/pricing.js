@@ -865,7 +865,7 @@
             message = pgAction === 'save' ? 'Settings apply only to this session.' : 'Worksheet settings reset.';
           } else if (pgAction === 'save') {
             root.localStorage.setItem(prefsKey, JSON.stringify(prefs));
-            message = 'Saved in this browser. Bankroll and budget stay in this session.';
+            message = (document.documentElement.hasAttribute('data-app-feel') ? 'Saved on this phone.' : 'Saved in this browser.') + ' Bankroll and budget stay in this session.';
           } else {
             root.localStorage.removeItem(prefsKey); message = 'Worksheet settings reset.';
           }

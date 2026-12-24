@@ -172,7 +172,7 @@
       var ok = false;
       try { ok = D.execCommand('copy'); } catch (e) { ok = false; }
       ta.remove();
-      if (ok) done(); else V.toast('Copy did not work in this browser. Long-press the text to copy it.');
+      if (ok) done(); else V.toast('Copy did not work' + (document.documentElement.hasAttribute('data-app-feel') ? '' : ' in this browser') + '. Long-press the text to copy it.');
     }
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
     else fallback();

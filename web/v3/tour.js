@@ -702,7 +702,7 @@
       ['Refine', 'Narrows the view with filters and ranges. Results use the exact line on Grader\u2019s side.'],
       viewBuild ? ['Build from view', 'Runs Auto-build on the lines in the view.'] : null,
       ['Copy link', 'The link button copies a link that reopens this view on any signed-in device.'],
-      window.ScoutUpdates ? ['Since you last looked', 'Above the board: what changed since your previous visit in this browser. New A grades, new lines for starred players, grade changes, and moved lines on your tracked picks and watchlist. Open a row for the latest line.'] : null
+      window.ScoutUpdates ? ['Since you last looked', 'Above the board: what changed since your previous visit' + (D.documentElement.hasAttribute('data-app-feel') ? '' : ' in this browser') + '. New A grades, new lines for starred players, grade changes, and moved lines on your tracked picks and watchlist. Open a row for the latest line.'] : null
     ])});
     S.push({id: 'grades', h: 'Grades, chances, units and Lean', show: true, html: dl([
       ['Grader chance', 'The model\u2019s estimate of the chance Grader\u2019s side comes in at this line. It is labelled Model estimate.'],

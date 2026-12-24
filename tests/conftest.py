@@ -5,7 +5,6 @@ import os
 # explicitly enable startup around a controlled target.
 os.environ["SCOUT_IMG_WARM"] = "0"
 os.environ.setdefault("SCOUT_UI_V3", "0")   # tests pin the classic pages unless a test turns v3 on (live default is ON)
-os.environ.setdefault("SCOUT_APP_FEEL", "1")   # tests keep the app's own parts under test (live default is OFF, ui_v3.app_feel_on)
 os.environ.setdefault("SCOUT_DOTA_FORECAST_SHOW", "0")   # tests pin Dota estimates off unless a test turns them on (live default is ON)
 import os
 import sys
