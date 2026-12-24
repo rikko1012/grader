@@ -43,8 +43,16 @@ def hdr(h, name):
     return [v for k, v in h.sent if k == name]
 
 
+def in_app(path, **headers):
+    """Inside the app /pay and /pay/done are sent on to "/", the only address the app draws no bar of its own over."""
+    who = {**headers, "User-Agent": APP_UA}
+    h = get(path, headers=who)
+    to = hdr(h, "Location")[0] if h.code == 302 else ""
+    return get(to, headers=who) if to.startswith("/?pay=") else h
+
+
 def page(path, **headers):
-    h = get(path, headers=headers)
+    h = in_app(path, **headers) if headers.get("User-Agent") == APP_UA else get(path, headers=headers)
     assert h.code == 200, path
     return h, h.wfile.getvalue().decode("utf-8")
 
@@ -323,7 +331,7 @@ def test_inside_the_app_the_form_has_a_switch_of_its_own_and_starts_switched_on(
         monkeypatch.setenv("SCOUT_PAY_APP", pay_app) if pay_app is not None else monkeypatch.delenv("SCOUT_PAY_APP")
         there = pay_app != "0"                                                                      # =0 while Apple reviews the app
         assert pay.on() and pay.on_in_app() is there and tour_v2.pay_on() is there                 # the app's plan step offers what is there
-        h = get("/pay?plan=weekly&from=app", headers=app)
+        h = in_app("/pay?plan=weekly&from=app")
         assert h.code == (200 if there else 302) and (there or hdr(h, "Location") == [plans.checkout("weekly")]) and (b"pg-pay-data" in h.wfile.getvalue()) is there
         for status in ("failed", "canceled", ""):
             html = page(f"/pay/done?plan=weekly&from=app&status={status}", **app)[1]
@@ -765,3 +773,28 @@ def test_every_state_fits_every_screen(browser, env, size):
             box = p.locator(".acts a").first.bounding_box()
             assert box["y"] + box["height"] <= size[1], (state, app)                          # the button is on the screen without scrolling
         v.quiet()
+
+
+def test_the_app_shows_the_form_at_its_front_address_without_its_own_bar(site, monkeypatch):
+    """The owner, Dec 24: the app's bar and its "On this iPhone" menu stood over the payment form. The app draws them for every path but "/"."""
+    app = {"User-Agent": APP_UA}
+    to = lambda path: hdr(get(path, headers=app), "Location")
+    assert to("/pay?plan=weekly&from=app") == ["/?pay=weekly&from=app"] and to("/pay") == ["/?pay=monthly"]
+    assert to("/pay/done?plan=yearly&from=app&status=failed&payment=pay_abc") == ["/?pay=done&plan=yearly&from=app&status=failed&payment=pay_abc"]
+    for path, plan in (("/?pay=weekly&from=app", "weekly"), ("/?pay=weekly&from=app&plan=yearly", "yearly"), ("/?pay=nonsense", "monthly")):      # a plan picked there counts after a reload
+        html = page(path, **app)[1]
+        assert "pg-pay-data" in html and f'data-plan="{plan}"' in html and 'data-place="app"' in html and 'id="back"' in html, path
+    assert "That payment did not go through." in words(page("/?pay=done&plan=weekly&status=failed", **app)[1])
+    assert b"pg-pay-data" not in get("/?pay=weekly").wfile.getvalue()                               # a browser's front page stays what it is
+    assert get("/pay?plan=weekly").code == 200 and get("/pay?plan=weekly&from=app").code == 200       # and /pay stays where it was
+    monkeypatch.setenv("SCOUT_PAY_APP", "0")                                                        # Apple's review: no form at the front address either
+    assert to("/?pay=weekly") == [plans.checkout("weekly")]
+
+
+def test_apples_file_for_apple_pay_is_served_unchanged_on_both_addresses(site):
+    """Apple reads it from the address the form is on. A byte more or less, or a redirect, and Apple Pay, Google Pay and PayPal stay away."""
+    want = (server.WEB / ".well-known" / "apple-developer-merchantid-domain-association").read_bytes()
+    assert json.loads(bytes.fromhex(want.decode().strip()))["version"] == 1
+    for host in ("cs2-scout.onrender.com", "propsgrader.com"):
+        h = get("/.well-known/apple-developer-merchantid-domain-association", headers={"Host": host})
+        assert h.code == 200 and h.wfile.getvalue() == want, host
