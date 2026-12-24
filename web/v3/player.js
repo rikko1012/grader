@@ -105,6 +105,7 @@
     if (t12 && t12.rounds) { out.kpr12 = t12.kills / t12.rounds; out.maps12 = t12.maps; }
     if (d.newest_map) {
       out.newest = d.newest_map;
+      if ('newest_hs_map' in d) out.newestHs = d.newest_hs_map;      /* the last map whose headshot count is on file; null = none */
       var a = Date.parse(String(d.as_of || '').slice(0, 10) + 'T00:00:00Z'), b = Date.parse(String(d.newest_map).slice(0, 10) + 'T00:00:00Z');
       if (isFinite(a) && isFinite(b) && a >= b) out.days = Math.round((a - b) / 86400000);
     }
@@ -734,10 +735,13 @@
      2026: a headshot list ended Oct 29 with "No newer result on file" beside "Rest 1d", because HLTV's headshot counts of the maps
      of Dec 23 had not been read yet. */
   function afterThrough(r, doc, rows) {
-    var c = (doc && doc.cs2_card) || {}, a = ymd(c.hltv_v3 && c.hltv_v3.newest), b = ymd(c.hltv && c.hltv.newest_map), n = a > b ? a : b, d = '';
+    var c = (doc && doc.cs2_card) || {}, v = c.hltv_v3 || {}, a = ymd(v.newest), b = ymd(c.hltv && c.hltv.newest_map), n = a > b ? a : b, d = '';
     (rows || series(doc)).forEach(function (g) { var y = ymd(g.date); if (y > d) d = y; });
     if (!n || n <= d) return 'No newer result on file.';
-    return 'Last map played ' + shortDate(n) + ', ' + n.slice(0, 4) + (isHsProp(r) ? ': no headshot count on file.' : ': not in this list.');
+    /* "no headshot count" only when HLTV's maps themselves say so: newestHs is known (the key is there) and older than that same map.
+       A single-map match with its count, or a day only the other source knows, is simply not in this list. */
+    var noCount = isHsProp(r) && n === a && v.newestHs !== undefined && ymd(v.newestHs) < n;
+    return 'Last map played ' + shortDate(n) + ', ' + n.slice(0, 4) + (noCount ? ': no headshot count on file.' : ': not in this list.');
   }
   function sampleInfo(r, doc) {
     var all = series(doc), h = (doc && doc.history) || {}, m = h.matching, out = {shown: all.length};
