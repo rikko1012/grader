@@ -256,6 +256,20 @@ def test_propsgrader_brings_a_member_to_the_board(site):
     assert site.ask("/", host=BRAND, ua=APP, note="0").status == 200
 
 
+def test_the_app_opened_again_minutes_after_the_sign_in_finds_its_member(site):
+    """The app signs in through the phone's own window, so propsgrader.com keeps saying "looked, nobody there": ten minutes of that was a member
+    standing before the page for strangers. In the app the note only has to stop a second round trip."""
+    end = site.ask("/auth/home", host=BRAND, ua=APP, note="2")
+    note, had = attributes(end.sent[w.HOME_NOTE])
+    assert note == "0" and int(had["max-age"]) <= 15
+    note, had = attributes(site.ask("/auth/home", host=BRAND, note="2").sent[w.HOME_NOTE])
+    assert note == "0" and int(had["max-age"]) == 600           # a browser: as it was
+    was = server.STATS.get("app_home_found", 0), server.STATS.get("app_home_out", 0)
+    assert site.ask("/auth/home", cookie(), ua=APP).to == "/"
+    assert site.ask("/auth/home", ua=APP).to == f"https://{BRAND}/auth/home"
+    assert (server.STATS["app_home_found"], server.STATS["app_home_out"]) == (was[0] + 1, was[1] + 1)
+
+
 @pytest.mark.parametrize("kind", ["visitor", "crawler", "head", "failed", "member address", "off", "no address", "strange host"])
 def test_everybody_else_gets_the_page_at_once(site, monkeypatch, kind):
     how = {"path": "/", "host": BRAND, "ua": SAFARI}

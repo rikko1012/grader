@@ -343,7 +343,7 @@ def phone(kit, site):
     def show(ctx, path="/"):
         p = ctx.new_page()
         p.on("pageerror", lambda e: errors.append(str(e)))
-        p.on("response", lambda r: errors.append(f"{r.status} {r.url}") if r.status >= 400 else None)
+        p.on("response", lambda r: errors.append(f"{r.status} {r.url}") if r.status >= 400 and r.status != 502 else None)     # 502 = a test's own restart
         assert p.goto(site.base + path).status == 200
         p.wait_for_function("document.documentElement.dataset.open !== undefined && document.querySelector('.vd, h1 .in')")
         p.evaluate("document.fonts.ready")
@@ -512,6 +512,31 @@ def test_every_code_the_server_can_send_has_its_own_words(phone):
     assert len(seen) == 4
 
 
+def test_the_sign_in_button_waits_out_a_restart_of_the_site(phone):
+    """The owner's phone, Dec 24: a sign-in begun while a new version was starting broke off, because the app gives up at its first unanswered call."""
+    make, show = phone
+    ctx = make()
+    p = show(ctx)
+    p.locator("#dock [data-login]").tap()
+    left = [2]
+
+    def me(route):
+        if left[0]:
+            left[0] -= 1
+            return route.fulfill(status=502, body="restarting")
+        return route.fulfill(status=200, content_type="application/json", body='{"signed_in":false,"member":false}')
+    p.route("**/auth/me", me)
+    p.locator("#whop").tap()
+    p.wait_for_function("document.getElementById('whop').textContent === 'Opening sign in'")
+    p.locator("#whop").tap()                               # an impatient second tap starts nothing twice
+    assert ctx.away == [] and p.evaluate("localStorage.length") == 0
+    p.wait_for_function("localStorage.length === 1", timeout=15000)
+    p.wait_for_timeout(300)
+    assert left == [0] and ctx.away == ["/auth/login?next=%2F%23%2Fboard"]
+    p.wait_for_function("!document.getElementById('whop').hasAttribute('aria-busy')", timeout=5000)
+    assert "Whop" in p.locator("#whop").inner_text()       # Whop's sheet was closed: the button is itself again
+
+
 def test_the_phone_keeps_a_yes_and_a_day_and_nothing_else(phone):
     make, show = phone
     ctx = make()
@@ -521,6 +546,7 @@ def test_the_phone_keeps_a_yes_and_a_day_and_nothing_else(phone):
     p.locator("#dock [data-login]").tap()
     p.locator("#whop").tap()
     p.wait_for_function("localStorage.length === 1")
+    p.wait_for_timeout(300)
     assert ctx.away == ["/auth/login?next=%2F%23%2Fboard"]
     stored, session, jar = kept(p)
     note = json.loads(stored["pgDoor"])
@@ -946,6 +972,7 @@ def test_no_membership_leads_to_the_plans_or_another_account(phone, site):
     p.wait_for_function("document.documentElement.dataset.open === 'in'")
     p.locator("#whop").tap()
     p.wait_for_function("localStorage.length === 1")
+    p.wait_for_timeout(300)
     assert ctx.away == ["/auth/login?next=%2F%23%2Fboard"]
     site.access["user_1"] = True                           # paid meanwhile: the page asks, and the board opens by itself
     p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
