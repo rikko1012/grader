@@ -532,10 +532,12 @@ def _work(job, srv):
 
 
 def _loop():
+    wait = 1.0
     while True:
         if not _load():                                 # locked at the start: open deletions wait for it, not for the next restart
-            _WAKE.wait(1.0)
+            _WAKE.wait(wait)
             _WAKE.clear()
+            wait = min(wait * 2, 60.0)
             continue
         with _LOCK:
             jobs = list(_ST["jobs"].values())
