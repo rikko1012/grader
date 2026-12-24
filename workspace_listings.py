@@ -21,11 +21,20 @@ LIVE = {}
 # A 304 saves a potentially multi-MB transfer. It never extends an offer's lifetime.
 _SOURCES = {}
 APPS = ("prizepicks", "underdog")
-FRESH = 225
+FRESH = 225                           # how long one merged view stands before it is worked out again
+KEEP_S = 900                          # an app's lines stand this long after its list was read. The lists are read every 120 s, but a read that
+#                                       fails or comes late is no word that a line is gone: that is said by two lists in a row (_pulled)
+LATE_S = 240                          # a row's own end lies this much behind it: a kept answer is sent up to 45 s late (workspace_ready.GRACE_S)
+#                                       and an open NBA / NFL page asks again every 120 to 150 s
 MAX_COUNT = 16000
 MAX_BYTES = 27_000_000
 READ_TTL = 20
 SKIP_S = 120                          # a view worked out this long ago is worked out again, changed or not
+
+
+def keep_s():
+    """SCOUT_LISTED_KEEP=0: an app's lines leave the board 225 s after its last list, as before."""
+    return KEEP_S if os.environ.get("SCOUT_LISTED_KEEP", "1") != "0" else FRESH
 
 
 def enabled():
@@ -362,7 +371,7 @@ def _record(lg, app, at, r, events, proof, now, names=None):
         "slip_ok": False,
         "view_only": not series,
         "inventory_only": True,
-        "inventory_until": int(at + FRESH),
+        "inventory_until": int(at + keep_s() + (LATE_S if keep_s() != FRESH else 0)),
     }
     if point:
         workspace_points.attach(rec, point)
@@ -606,6 +615,7 @@ def build(lg, snap, src, now):
     index = (snap or {}).get("index", {})
     ruled = _ruled_out(index, snap)
     counts = {}
+    keep = keep_s()
     limit = math.inf                                     # the first moment a shown extra line has to leave
     # the first moment anything here can come out differently: a list or a history gets too old, a game day begins, a line locks
     hold = (now // 86400 + 1) * 86400
@@ -630,7 +640,7 @@ def build(lg, snap, src, now):
             continue
         app, at, rows = entry.get("book"), entry.get("at"), entry.get("rows")
         if _val(at):
-            hold = min(hold, at + FRESH) if now - at < FRESH else hold
+            hold = min(hold, at + keep) if now - at < keep else hold
             if at > now:
                 hold = now
         if (
@@ -638,7 +648,7 @@ def build(lg, snap, src, now):
             or entry.get("league") != lg
             or entry.get("v") != 1
             or not _val(at)
-            or not 0 <= now - at < FRESH
+            or not 0 <= now - at < keep
             or not isinstance(rows, list)
             or len(rows) > MAX_COUNT
             or app in counts
@@ -713,7 +723,7 @@ def build(lg, snap, src, now):
                     omit.add(orig)
                     moved[orig] = rid
                     got["replaced"] += 1
-                cards[app, rid] = (blob, _dump(series))
+                cards[app, rid] = (blob, _dump(series), r[0])     # r[0]: the app's own id of this offer (a link only)
                 extra.append(blob)
                 # Keep artwork separate from the member record, keyed by the ID we actually displayed.
                 if isinstance(entry.get("images"), dict):
@@ -729,7 +739,7 @@ def build(lg, snap, src, now):
                     except (TypeError, ValueError, IndexError, KeyError, AttributeError):
                         pass  # Optional art cannot cost a row or compromise its expiry.
                 counts[app] += 1
-                limit = min(limit, at + FRESH, _ts(rec["event"].get("lock_utc") or rec["event"]["start_utc"]))
+                limit = min(limit, at + keep, _ts(rec["event"].get("lock_utc") or rec["event"]["start_utc"]))
             except (TypeError, ValueError, IndexError, KeyError, AttributeError):
                 continue
     missing, pulled = _pulled(lg, index, stats, seen, at_of)
@@ -802,6 +812,24 @@ def _again(cur, gen, tag, now):
     return dict(cur, at=now, stop=min(now + FRESH, cur["limit"]))
 
 
+def _carry(lg, src, prior):
+    """The sports service leaves an app's list out of its answer 225 s after the read. The list of the last answer stands in for it while
+    it is young enough (keep_s), so a late or failed read never empties the board of that app's lines."""
+    if prior is None or keep_s() == FRESH:
+        return src
+    have = {b.get("book") for b in src["books"] if isinstance(b, dict)}
+    if have >= set(APPS):
+        return src
+    try:
+        old, now = json.loads(gzip.decompress(prior)), time.time()
+        kept = [b for b in old["books"] if b.get("book") in APPS and b["book"] not in have and _val(b.get("at")) and 0 <= now - b["at"] < KEEP_S]
+    except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError):
+        return src
+    if not kept:
+        return src
+    return dict(src, books=[*src["books"], *kept], **({"research": old["research"]} if not src.get("research") and old.get("research") else {}))
+
+
 def view(srv, lg, snap):
     if lg not in ("nba", "nfl") or not enabled():
         return None
@@ -818,6 +846,7 @@ def view(srv, lg, snap):
             # inventory. Negative-cache it for the normal polling interval.
             _SOURCES.pop(lg, None)
             return 404, b""
+        src = _carry(lg, src, prior)
         raw = gzip.compress(_dump(src), compresslevel=1)
         if got:
             _SOURCES[lg] = (got, raw)

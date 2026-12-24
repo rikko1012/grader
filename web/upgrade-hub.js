@@ -54,7 +54,7 @@ export function mount(C) {
   const HAS_EDGE=!!COLS||P('edge');
   /* rel-1210b (QA books-17, owner rule: never "hit rate" on member pages): the window sorts name what they sort on - the share of
      past results on Grader's side at this line (sortValue below). Keys and order unchanged. */
-  const SORTS=[...(HAS_EDGE?[['edge','Edge vs break-even']]:[]),...(MX?[['medge','Market edge']]:[]),['chance','Grader chance (model estimate)'],['start','Start time'],['l5',"L5 % on Grader's side"],['l10',"L10 % on Grader's side"],['l20',"L20 % on Grader's side"],
+  const SORTS=[...(HAS_EDGE?[['edge','Edge vs break-even']]:[]),...(MX?[['medge','Market edge']]:[]),['chance','Grader chance (model estimate)'],...(R.me.features?.every_track===true?[['grade','Grade'],['stake','Stake']]:[]),['start','Start time'],['l5',"L5 % on Grader's side"],['l10',"L10 % on Grader's side"],['l20',"L20 % on Grader's side"],
     ...(COLS?[['h2h',"H2H % on Grader's side"],['season',"Season % on Grader's side"]]:[]),['line','Line'],['player','Player name'],...(P('hit_sort')?[['hit','Past results vs break-even']]:[])];
   const SORT_KEYS=SORTS.map(x=>x[0]);
   const DEFAULT_SORT=HAS_EDGE?'edge':'start';
@@ -189,6 +189,10 @@ export function mount(C) {
       return;
     }
     const keep=new Set(next.flatMap(q=>q.nodes));
+    /* a card whose figures changed keeps its loaded photo: drawn anew it shows the initials again until the picture is put back */
+    const faces=new Map();
+    for(const n of box.querySelectorAll(':scope>tr.pg-card'))if(!keep.has(n)&&n.dataset.faceId){const f=n.querySelector('.u-face.v3f-on');if(f)faces.set(n.dataset.record,[n.dataset.faceId,f]);}
+    if(faces.size)for(const [q] of fresh)for(const n of q.nodes){const had=faces.get(n.dataset.record),f=had&&had[0]===n.dataset.faceId&&n.querySelector('.u-face');if(f){f.replaceWith(had[1]);faces.delete(n.dataset.record);}}
     for(const n of [...box.childNodes])if(!keep.has(n))n.remove();
     let at=box.firstChild;
     for(const q of next)for(const n of q.nodes){if(n===at)at=at.nextSibling;else box.insertBefore(n,at);}
@@ -322,7 +326,7 @@ export function mount(C) {
     const list=pool.filter(r=>matches(r,f)&&(!H.research||H.research.matches(r)));
     const sort=SORT_KEYS.includes(H.sort)?H.sort:DEFAULT_SORT;
     /* ap-1: a row graded by the every-prop layer shows its edge but never moves the board's order: the models' own edges lead it */
-    H.sortFallback=(sort==='edge'&&!list.some(r=>sortEdge(r)!=null))||(sort==='medge'&&!list.some(r=>mxValue(r)!=null))||(sort==='hit'&&!list.some(r=>parOf(r)?.hit))||(WINDOWS.has(sort)&&!list.some(r=>sortValue(r,sort)!=null));
+    H.sortFallback=(sort==='edge'&&!list.some(r=>sortEdge(r)!=null))||(sort==='medge'&&!list.some(r=>mxValue(r)!=null))||(sort==='hit'&&!list.some(r=>parOf(r)?.hit))||((WINDOWS.has(sort)||sort==='grade'||sort==='stake')&&!list.some(r=>sortValue(r,sort)!=null));
     H.sortBy=H.sortFallback?'start':sort;
     const asc=H.sortFallback?true:H.sortDir==='asc';
     const starts=new Map();
@@ -348,6 +352,7 @@ export function mount(C) {
       if(H.sortBy==='player') return (asc?1:-1)*a.player.name.localeCompare(b.player.name)||byStart(a,b);
       if(H.sortBy==='chance'){const x=sortValue(a,'chance'),y=sortValue(b,'chance');   /* n4s-1 / pb-1: a 0U side after every staked one, either direction */
         return x==null&&y==null?byStart(a,b):x==null?1:y==null?-1:(chanceTier(a)-chanceTier(b))||byValue(x,y)||byStart(a,b);}
+      if(H.sortBy==='grade'||H.sortBy==='stake')return byValue(sortValue(a,H.sortBy),sortValue(b,H.sortBy))||byStart(a,b);
       if(H.sortBy==='line'||WINDOWS.has(H.sortBy)){const x=sortValue(a,H.sortBy),y=sortValue(b,H.sortBy);return (x!=null&&y!=null&&H.sortBy!=='line'?apTier(a)-apTier(b):0)||byValue(x,y)||byStart(a,b);}
       if(H.sortBy==='medge') return byValue(mxValue(a),mxValue(b))||byStart(a,b);   /* rows with no market edge last, in either direction */
       if(H.sortBy==='edge'){const x=sortEdge(a),y=sortEdge(b),ea=P('edge')&&!!evOf(a),eb=P('edge')&&!!evOf(b);   /* rated EV % first, then points, then sharp-book Market edge tie-break */
@@ -363,7 +368,7 @@ export function mount(C) {
   function sortFast(list,asc,start,researched) {
     const by=H.sortBy, win=by==='line'||WINDOWS.has(by), useEv=P('edge');
     const rows=list.map(r=>{const gk=gameKey(r);return {r,t:start(r),gk,re:researched.size&&researched.has(gk)?1:0,vo:r.view_only?1:0,n:r.player.name,
-      v:by==='chance'?sortValue(r,'chance'):win?sortValue(r,by):by==='medge'?mxValue(r):by==='edge'?sortEdge(r):null,
+      v:by==='chance'||by==='grade'||by==='stake'?sortValue(r,by):win?sortValue(r,by):by==='medge'?mxValue(r):by==='edge'?sortEdge(r):null,
       mx:by==='edge'?mxSide(r):null,
       tier:by==='chance'?chanceTier(r):by==='edge'?noStakeTier(r):win&&by!=='line'?apTier(r):0, ev:by==='edge'&&useEv&&evOf(r)?1:0, h:by==='hit'?parOf(r)?.hit:null};});
     const byStart=(a,b)=>a.t-b.t||b.re-a.re||(a.gk===b.gk?0:a.gk.localeCompare(b.gk))||a.vo-b.vo||(a.n===b.n?0:a.n.localeCompare(b.n));
@@ -373,7 +378,7 @@ export function mount(C) {
       :by==='player'?(a,b)=>(asc?1:-1)*a.n.localeCompare(b.n)||byStart(a,b)
       :by==='chance'?(a,b)=>a.v==null&&b.v==null?byStart(a,b):a.v==null?1:b.v==null?-1:(a.tier-b.tier)||(b.ev-a.ev)||(asc?a.v-b.v:b.v-a.v)||byStart(a,b)
       :by==='edge'?(a,b)=>a.v==null&&b.v==null?byStart(a,b):a.v==null?1:b.v==null?-1:(a.tier-b.tier)||(b.ev-a.ev)||(asc?a.v-b.v:b.v-a.v)||byValue(a.mx,b.mx)||byStart(a,b)
-      :win||by==='medge'?(a,b)=>(a.v!=null&&b.v!=null?a.tier-b.tier:0)||byValue(a.v,b.v)||byStart(a,b)
+      :win||by==='medge'||by==='grade'||by==='stake'?(a,b)=>(a.v!=null&&b.v!=null?a.tier-b.tier:0)||byValue(a.v,b.v)||byStart(a,b)
       :by==='hit'?(a,b)=>rk(a.h)-rk(b.h)||(a.h&&b.h?b.h.key-a.h.key:0)||byStart(a,b):byStart;
     return rows.sort(cmp).map(x=>x.r);
   }
@@ -412,9 +417,13 @@ export function mount(C) {
   /* the break-even texts name the number they compare: the raw win chance (a push is not a win), never printed beside a letter */
   const beChance=r=>{const s=r.scout,d=disp(s);return d!==s?`Grader's win chance, counting a push (${pct(d.p_push)}) as no win,`:`Grader chance (model estimate) ${pct(s.p_side)}`;};
   /* the value a row sorts on: Grader's chance on its side; a window's hit rate for Grader's side (no side: empty, sorted last); the line */
+  const GRADE_LADDER=['D-','D','D+','Lean','C-','C','C+','B-','B','B+','A-','A','A+'];
   const WINDOWS=new Set(['l5','l10','l20','h2h','season']);
   function sortValue(r,k) {
     if(k==='chance'){const d=disp(r.scout);return num(d.p_side)?d.p_side:null;}   /* pb-2: the printed chance */
+    /* et-1: best grade / biggest stake first; on a tie the models' own rows, then the higher chance */
+    if(k==='grade'||k==='stake'){const s=r.scout,v=k==='stake'?s.units:Math.max(0,GRADE_LADDER.indexOf(s.grade||'Lean'));
+      return !s.side||s.hold||notOffered(r)||!num(v)?null:v*(k==='stake'?1000:10)+(s.ap?0:5)+(disp(s).p_side||0);}
     if(k==='line')return Number.isFinite(Number(r.offer.line))?Number(r.offer.line):null;
     if(WINDOWS.has(k)){const t=C.tallies(r)[k];if(!t||!t.n||!r.scout.side)return null;return countOf(t,r.scout.side)/t.n;}
     return null;
@@ -936,7 +945,7 @@ export function mount(C) {
   const openLadders = new Set();
   H.groupBy='prop';
   try{if(localStorage.getItem('scout-board-group')==='player')H.groupBy='player';}catch(e){/* storage blocked */}
-  const RANKED=new Set(['chance','line','edge','medge','l5','l10','l20','h2h','season','hit']);
+  const RANKED=new Set(['chance','grade','stake','line','edge','medge','l5','l10','l20','h2h','season','hit']);
   const PAGE_PROPS=50,PAGE_PLAYERS=25;
   /* by player: the member's choice, or a search that lands on a few players (their props together, grouped by stat) */
   const byPlayer=groups=>H.groupBy==='player'||(!!fold(H.q)&&new Set(groups.map(g=>g.player)).size<=3);
@@ -947,9 +956,11 @@ export function mount(C) {
   /* NBA / NFL faces (audit 2026-11-05): ESPN headshot in a circle with the team logo; esports rows get none */
   const researchSport=r=>r.sport==='soccer'||r.sport==='tennis'||!!R.me.features?.new_sports?.[r.sport];
   const bookOnly=r=>R.me?.features?.card_lines===true&&['nba','nfl'].includes(r.sport)&&!PICKEM.includes(r.offer.platform)&&!!C.PLATFORMS[r.offer.platform]&&!C.PLATFORMS[r.offer.platform].slip;   /* bl-1222: tracked from the card's Lines block, never a slip leg */
-  /* ap-1 (scout.ap): a line graded by the every-prop layer has no saved forecast, so its button opens the card, never the slip */
-  const infoOnly=r=>!!r.exchange_only||!!r.inventory_only||!!r.scout?.ap&&!r.extra||r.offer.platform===H.book&&isExchange(H.book)||
-    researchSport(r)&&r.research_only&&!r.slip_ok&&!notOffered(r)&&!C.oneSided(r);
+  /* ap-1 (scout.ap): a line graded by the every-prop layer has no saved forecast. et-1: on PrizePicks and Underdog its Add button puts
+     it on the slip like any other pick (C.layerLeg; rollback SCOUT_EVERY_TRACK=0 = the button opens the card, as before) */
+  const layerLeg=r=>!!C.layerLeg&&C.layerLeg(r);
+  const infoOnly=r=>!!r.exchange_only||!layerLeg(r)&&(!!r.inventory_only||!!r.scout?.ap&&!r.extra)||r.offer.platform===H.book&&isExchange(H.book)||
+    !layerLeg(r)&&researchSport(r)&&r.research_only&&!r.slip_ok&&!notOffered(r)&&!C.oneSided(r);
   const faceOf = (r,size) => C.faceHtml?C.faceHtml(r.sport,{id:r.player.id,key:r.player.key,name:r.player.name,team:r.player.team_abbr||r.player.team,size,cls:'h-face'}):'';
   const kindOf = r => C.lineKind?C.lineKind(r.offer.platform,r.market.line_type):'';
   const boardPlayerKey = r => [r.sport,r.event.id,r.player.key].join('|');
@@ -2833,7 +2844,7 @@ export function mount(C) {
   }
   function decisionHtml(r) {
     const side=H.histSide, line=r.offer.line, s=r.scout, quotes=myBooks(C.siblings(r),r), on=C.onSlip(r);
-    const marketOnly=r.sport==='soccer'&&r.offer.platform==='underdog'&&(!r.offer.over.offered||!r.offer.under.offered);
+    const marketOnly=!layerLeg(r)&&r.sport==='soccer'&&r.offer.platform==='underdog'&&(!r.offer.over.offered||!r.offer.under.offered);
     const eligible=!r.extra&&!offFact(r)&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r)&&r.offer[side].offered;   /* os-3: a line with no pick is never added */
     const de=r.dota_estimate&&!s.side?r.dota_estimate:null, chance=de?(num(de.chances?.[side])?de.chances[side]:null):C.printedChanceOf(r,side), cnote=de?null:C.chanceNote(r);   /* pb-2: the printed chance (excluding pushes on an excl_push record); Dota: the model estimate's offered-side chance */
     const duo=pairedForm(r), form=duo||(historyProjection(r)?r.point_estimate:null);
@@ -2850,7 +2861,7 @@ export function mount(C) {
       <div class="h-segment h-side-toggle" role="group" aria-label="Side">${['over','under'].map(sd=>`<button data-hub="history-side" data-id="${sd}" aria-pressed="${side===sd}">${sideWord(sd)}</button>`).join('')}</div>
       <div class="h-dec-chance"><b title="${cnote?esc(cnote):'Grader chance (model estimate)'} · ${sideWord(side)} ${esc(line)}"${cnote?' data-basis="excl_push"':''}>${chance==null?'—':pct(chance)}</b>${pick?`<span class="h-dec-pick">${pick}</span>`:''}${estimateBand(r)&&s.side===side&&!C.oneSided(r)&&!offFact(r)?'<span class="h-dec-stake">Stake 0U</span>':num(s.units)&&s.side===side&&!notOffered(r)&&!C.oneSided(r)&&(!r.extra||!!r.extra.graded)?`<span class="h-dec-stake" title="Grader's stake on this line">Stake ${esc(String(s.units))}U</span>`:''}${s.side===side?belowChip(r):''}</div>
       <div class="h-dec-proj"><b>${num(s.projection)?esc(s.projection.toFixed(1)):num(de?.projection)?esc(de.projection.toFixed(1)):form?esc(form.projection.toFixed(duo || Math.abs(form.projection)<10 ? 2 : 1)):'—'}</b><span>${duo?'Form total':form?.previous_clubs_only?'Prior team':form?'Form proj.':'Proj.'}</span></div>${P('prefs')&&s.side===side&&parOf(r)&&!notOffered(r)?`<small class="h-dec-size">Break-even ${esc(beOdds(parOf(r)))}${sizeText(parOf(r))?` · ${esc(sizingLabel())}: ${esc(sizeText(parOf(r)))}`:''}</small>`:''}
-      ${r.research_only&&!r.slip_ok&&r.manual_track!==true?`<div class="h-dec-act h-dec-view"><small>${s.ap?r.extra?`Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.`:'This line cannot be tracked on a slip yet.':estimateBand(r)&&s.side===side?'View only. This model estimate grades the chance of hitting. No stake or Auto-build.':duo?'Two separate histories. No pick or stake.':(r.format_note||r.forecast_pending||s.reliability||(s.chance_withheld&&(r.sport==='soccer'||r.sport==='tennis')))?esc(s.hold?.reason||'Research only'):r.price_pending?esc(s.hold?.reason||'No grade for this line.'):de||r.sport==='dota'||r.view_only||R.me.features?.new_sports?.[r.sport]?'View only.':form?.previous_clubs_only?'Previous teams only. No pick or stake.':form?'Recent form only. No pick or stake.':s.projection!=null?'Model estimate · pick tracking is not connected for this sport yet.':'View only. Player history is available without a forecast.'}</small></div>`:against?againstHtml():offFact(r)?`<div class="h-dec-act h-dec-view"><small>${esc(offFact(r).label||offFact(r).text)}. No pick on this line.</small></div>`:C.oneSided(r)&&!r.extra?`<div class="h-dec-act h-dec-view"><small>${esc(C.oneSidedNote(r))}</small></div>`:r.extra?`<div class="h-dec-act h-dec-view"><small>View only. Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.</small></div>`:bookOnly(r)?`<div class="h-dec-act h-dec-view"><small>Slips cover PrizePicks and Underdog.</small></div>`:`<div class="h-dec-act">${marketOnly?'<small>One side offered. Unavailable for slips.</small>':`<button class="h-dec-add${on?' is-on':''}" data-hub="detail-add" ${on||eligible?'':'disabled'}>${on?'On slip ✓':`Add ${sideWord(side)} ${esc(line)}`}</button>`}${BM()&&bmHas('around')&&eligible&&s.side&&r.offer[s.side].offered&&C.PLATFORMS[r.offer.platform]&&C.buildable(r)?`<button class="bm-around" data-hub="build-around" data-id="${esc(key(r))}" title="Every slip holds ${esc(bmLeg(r))}, Grader’s side">Build around this</button>`:''}${R.me.features?.book_links&&(['cs2','lol','nba','nfl'].includes(r.sport)||r.offer.has_entry_link===true)&&r.offer.platform==='underdog'?`<button data-hub="open-line" ${eligible?'':'disabled'}>Open in Underdog</button>`:''}</div>`}
+      ${r.research_only&&!r.slip_ok&&r.manual_track!==true&&!layerLeg(r)?`<div class="h-dec-act h-dec-view"><small>${s.ap?r.extra?`Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.`:'This line cannot be tracked on a slip yet.':estimateBand(r)&&s.side===side?'View only. This model estimate grades the chance of hitting. No stake or Auto-build.':duo?'Two separate histories. No pick or stake.':(r.format_note||r.forecast_pending||s.reliability||(s.chance_withheld&&(r.sport==='soccer'||r.sport==='tennis')))?esc(s.hold?.reason||'Research only'):r.price_pending?esc(s.hold?.reason||'No grade for this line.'):de||r.sport==='dota'||r.view_only||R.me.features?.new_sports?.[r.sport]?'View only.':form?.previous_clubs_only?'Previous teams only. No pick or stake.':form?'Recent form only. No pick or stake.':s.projection!=null?'Model estimate · pick tracking is not connected for this sport yet.':'View only. Player history is available without a forecast.'}</small></div>`:against?againstHtml():offFact(r)?`<div class="h-dec-act h-dec-view"><small>${esc(offFact(r).label||offFact(r).text)}. No pick on this line.</small></div>`:C.oneSided(r)&&!r.extra?`<div class="h-dec-act h-dec-view"><small>${esc(C.oneSidedNote(r))}</small></div>`:r.extra?`<div class="h-dec-act h-dec-view"><small>View only. Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.</small></div>`:bookOnly(r)?`<div class="h-dec-act h-dec-view"><small>Slips cover PrizePicks and Underdog.</small></div>`:`<div class="h-dec-act">${marketOnly?'<small>One side offered. Unavailable for slips.</small>':`<button class="h-dec-add${on?' is-on':''}" data-hub="detail-add" ${on||eligible?'':'disabled'}>${on?'On slip ✓':`Add ${sideWord(side)} ${esc(line)}`}</button>`}${BM()&&bmHas('around')&&eligible&&s.side&&r.offer[s.side].offered&&C.PLATFORMS[r.offer.platform]&&C.buildable(r)?`<button class="bm-around" data-hub="build-around" data-id="${esc(key(r))}" title="Every slip holds ${esc(bmLeg(r))}, Grader’s side">Build around this</button>`:''}${R.me.features?.book_links&&(['cs2','lol','nba','nfl'].includes(r.sport)||r.offer.has_entry_link===true)&&r.offer.platform==='underdog'&&!(layerLeg(r)&&r.inventory_only)?`<button data-hub="open-line" ${eligible?'':'disabled'}>Open in Underdog</button>`:''}</div>`}
       ${rotationHtml(r)}
       ${!r.offer[side].offered&&!against&&!r.extra?.reference_only?'<small class="h-dec-note">This side is not offered on the selected platform.</small>':''}`;
   }
@@ -3463,21 +3474,22 @@ export function mount(C) {
     const all=T.mine.receipts||[];
     filters.hidden=!all.length;
     if(!all.length){box.innerHTML='<div class="h-empty"><h3>No tracked picks yet</h3><p>Track a slip to save the exact line and chance you saw. Each pick settles here.</p><button data-hub="section" data-id="board">Find a player prop</button></div>';return;}
-    const list=all.filter(r=>(H.pickSport==='all'||r.sport===H.pickSport)&&(H.pickStatus==='all'||r.status===H.pickStatus));
+    const stOf=r=>C.noScore&&C.noScore(r)?'none':r.status;     /* et-1: a started pick no box score carries has no result, it is not pending */
+    const list=all.filter(r=>(H.pickSport==='all'||r.sport===H.pickSport)&&(H.pickStatus==='all'||stOf(r)===H.pickStatus));
     const older=T.mine.next_before?`<button class="h-link" data-hub="pick-older"${T.olderBusy?' disabled':''}>Older picks</button> `:'';   /* audit-1215 #40 */
     if(!list.length){box.innerHTML=`<div class="h-empty"><h3>No picks in this view</h3><p>Change the sport or outcome above to see your other tracked picks.</p><button data-hub="pick-clear">Show all picks</button>${older}</div>`;return;}
-    const n=st=>list.filter(r=>r.status===st).length, won=n('hit'),lost=n('miss'),push=n('push'),voids=n('void'),pending=n('pending');
-    const parts=[won+lost?`<b>${won}–${lost}</b> won–lost`:'',push?`${push} ${push===1?'push':'pushes'} counted apart`:'',voids?`${voids} void`:'',pending?`${pending} pending`:''].filter(Boolean);
+    const n=st=>list.filter(r=>stOf(r)===st).length, none=n('none'), won=n('hit'),lost=n('miss'),push=n('push'),voids=n('void'),pending=n('pending');
+    const parts=[won+lost?`<b>${won}–${lost}</b> won–lost`:'',push?`${push} ${push===1?'push':'pushes'} counted apart`:'',voids?`${voids} void`:'',pending?`${pending} pending`:'',none?`${none} with no result`:''].filter(Boolean);
     const slips=T.mine.slips||[], ids=new Set(slips.map(t=>t.slip_id));
     const groups=slips.map(t=>({t,legs:list.filter(r=>r.slip_id===t.slip_id)})).filter(g=>g.legs.length);
     const loose=list.filter(r=>!ids.has(r.slip_id));
     if(loose.length)groups.push({t:null,legs:loose});
     const card=({t,legs})=>{
-      const c=st=>legs.filter(r=>r.status===st).length, bits=[c('hit')&&`${c('hit')} won`,c('miss')&&`${c('miss')} lost`,c('push')&&`${c('push')} ${c('push')===1?'push':'pushes'}`,c('void')&&`${c('void')} void`,c('pending')&&`${c('pending')} pending`].filter(Boolean).join(' · ');
+      const c=st=>legs.filter(r=>stOf(r)===st).length, bits=[c('hit')&&`${c('hit')} won`,c('miss')&&`${c('miss')} lost`,c('push')&&`${c('push')} ${c('push')===1?'push':'pushes'}`,c('void')&&`${c('void')} void`,c('pending')&&`${c('pending')} pending`,c('none')&&`${c('none')} with no result`].filter(Boolean).join(' · ');
       const head=t?`${esc((C.PLATFORMS[t.platform]||{}).label||legs[0].platform_label||t.platform)}${t.entry_type?` · ${esc(String(t.entry_type).replace(/^./,x=>x.toUpperCase()))}`:''}`:'Other tracked picks';
       return `<section class="h-picks-group"><header><h4>${head}</h4><span>${t?`Tracked ${esc(when(t.tracked_at))} · `:''}${esc(bits)}</span></header>${legs.map(C.receiptHtml).join('')}</section>`;
     };
-    const open=groups.filter(g=>g.legs.some(r=>r.status==='pending')), done=groups.filter(g=>!g.legs.some(r=>r.status==='pending'));
+    const open=groups.filter(g=>g.legs.some(r=>stOf(r)==='pending')), done=groups.filter(g=>!g.legs.some(r=>stOf(r)==='pending'));
     box.innerHTML=`<p class="h-pick-summary">Your tracked picks: ${parts.join(' · ')}</p>
       ${open.length?`<section class="h-picks-part"><h3>Pending <span>${open.length} ${open.length===1?'slip':'slips'}</span></h3>${open.map(card).join('')}</section>`:''}
       ${done.length?`<section class="h-picks-part"><h3>Settled <span>${done.length} ${done.length===1?'slip':'slips'}</span></h3>${done.map(card).join('')}</section>`:''}
