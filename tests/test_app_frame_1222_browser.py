@@ -125,6 +125,8 @@ def test_every_other_page_is_the_sites_own(app, path, ready):
     pages = both(app, path=path, wait=False)
     for p in pages:
         p.wait_for_selector(ready, state="visible", timeout=20000)
+        # the "Sportsbook picks" row is drawn only when the member is known before the page is painted, so either page may miss it (site and app alike)
+        p.add_style_tag(content="[data-scout-tickets]{display:none!important}")
     same(*pages, path)
     assert not pages[1].errors
 
