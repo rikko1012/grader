@@ -31,9 +31,9 @@ from tests.test_landing_v3 import JOIN, REVIEWS, seed, srv, wait_builder  # noqa
 from tests.test_landing_words import words
 
 FLAG = "SCOUT_HOME_WHOP_PROOF"
-# web/v3/landing-multi3.html on origin/main a8f308fb9 (2026-12-22) with std-1's one sentence (the grade is at the standard line, Dec 23), LF line ends:
+# web/v3/landing-multi3.html on origin/main a8f308fb9 (2026-12-22) with std-1's one sentence (Dec 23) and the plan links to our pay page (Dec 24), LF line ends:
 # what the switch "0" must still build from
-MAIN_TEMPLATE_SHA = "8bece5891416593135123e6b83a3f3dc7878cee40049a819422d4c21bd02e127"
+MAIN_TEMPLATE_SHA = "775995f17a501836deaba0512fe14683a27449330622fea90785f2b8c6f42eaa"
 # the two lines of before, as origin/main printed them for 15 reviews averaging 5.0
 OLD_PILL = ('<a class="pill" href="/reviews"><span class="star" aria-hidden="true">★</span><span class="sr-only">Rated </span><b>5.0</b>'
             '<span class="sr-only"> out of 5 </span><span>from 15 member reviews</span>')

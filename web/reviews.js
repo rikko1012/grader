@@ -261,7 +261,7 @@
         el("a", { href: "/contact", text: "Request account data deletion through support" })
       ]));
       body.appendChild(el("p", { text: "Reviews are written by paying Prop Grader members." }));
-      body.appendChild(el("a", { class: "btn", href: me.join, text: "Join on Whop" }));
+      body.appendChild(el("a", { class: "btn", href: payPage(me.join_pay) || me.join, text: "Join on Whop" }));
       planOpts(body, me.plans);
       return;
     }
@@ -269,6 +269,7 @@
   }
 
   // owner 2026-11-30: a signed-in visitor without access also sees every plan (the server's plans.py list: name, price, checkout)
+  function payPage(u) { return typeof u === "string" && /^\/pay\?plan=[a-z]+$/.test(u) ? u : ""; }       // our own pay page (Whop's form in it), when the server names it
   function planOpts(box, list) {
     var ps = (Array.isArray(list) ? list : []).filter(function (p) {
       return p && typeof p.checkout === "string" && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(p.checkout);
@@ -276,7 +277,7 @@
     if (!ps.length) return;
     box.appendChild(el("p", { class: "rv-plans-h", text: "Or choose a plan on Whop" }));
     box.appendChild(el("div", { class: "rv-plans" }, ps.map(function (p) {
-      return el("a", { class: "rv-plan" + (p.featured ? " ft" : ""), href: p.checkout }, [
+      return el("a", { class: "rv-plan" + (p.featured ? " ft" : ""), href: payPage(p.pay) || p.checkout }, [
         el("b", { text: p.name }), el("span", { text: p.price + (p.per ? " " + p.per : "") }),
         p.note ? el("small", { text: p.note }) : null]);
     })));

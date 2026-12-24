@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   var tags = location.search.slice(1).split('&').filter(function (p) { return /^utm_(source|medium|campaign|term|content)=/.test(p); }).join('&');
-  if (tags) [].forEach.call(document.querySelectorAll('a[href*="whop.com/checkout/"],a[href="/tour"]'), function (a) {
+  if (tags) [].forEach.call(document.querySelectorAll('a[href*="whop.com/checkout/"],a[href^="/pay?"],a[href="/tour"]'), function (a) {
     var h = a.getAttribute('href');
     a.setAttribute('href', h + (h.indexOf('?') < 0 ? '?' : '&') + tags);
   });

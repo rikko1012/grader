@@ -98,7 +98,10 @@ def test_privacy_claims_match_the_served_code():
     asks = {f.relative_to(ROOT).as_posix() for f in (ROOT / "web").rglob("*") if f.suffix in (".html", ".js", ".css") and f.is_file()
             and "cdn.whop.com" in f.read_text(encoding="utf-8", errors="ignore")}
     assert asks == {"web/pay/pay.html", "web/pay/pay.js"}                  # "No other page of ours loads this form"
-    assert "skipPixel: true" in (ROOT / "web/pay/pay.js").read_text(encoding="utf-8")       # "the pay page does not load the Whop Pixel"
+    script = (ROOT / "web/pay/pay.js").read_text(encoding="utf-8")       # "in a browser the pay page also loads the Whop Pixel ... inside our app, or with a signal, it does not"
+    assert "skipPixel: !pixel" in script and "pixel = D.pixel === true && !quiet" in script
+    assert "In a browser the pay page also loads the Whop Pixel described above; inside our iPhone app, or with a Global Privacy Control or Do Not Track signal, it does not." in policy
+    assert "to the Join links that open Whop's checkout or our pay page." in policy
     trackers = re.compile(r"googletagmanager|google-analytics|gtag\(|plausible|posthog|hotjar|clarity\.ms|fbq\(|mixpanel|umami", re.I)
     for rel in ("web/landing.html", "web/v3/landing-story.html", "web/v3/landing.html", "web/v3/landing-demo.html",
                 "web/v3/landing-multi.html", "web/seo/sport.html", "web/reviews.html", "web/record.html"):
