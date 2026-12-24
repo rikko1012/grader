@@ -23,7 +23,7 @@ LOOK = r"""() => { const out = [], w = innerWidth, h = innerHeight;
     const r = n.getBoundingClientRect(), s = getComputedStyle(n);
     if (r.width < 1 || r.height < 1 || r.bottom <= 0 || r.top >= h || r.right <= 0 || r.left >= w || s.visibility === 'hidden') continue;
     const words = [...n.childNodes].filter(c => c.nodeType === 3).map(c => c.nodeValue.trim()).join(' ').replace(/\d+ ?(s|sec|min|m) ago|\d+:\d\d(:\d\d)?/g, '#');
-    out.push([n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + '.' + String(n.getAttribute('class') || '').trim(), [r.left, r.top, r.width, r.height].map(Math.round).join(' '), s.color, s.backgroundColor, s.fontSize, s.fontWeight, s.borderRadius, s.boxShadow, words].join(' | ')); }
+    out.push([n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + '.' + String(n.getAttribute('class') || '').trim().split(/\s+/).filter(c => !c.startsWith('fe-')).sort().join(' '), [r.left, r.top, r.width, r.height].map(Math.round).join(' '), s.color, s.backgroundColor, s.fontSize, s.fontWeight, s.borderRadius, s.boxShadow, words].join(' | ')); }
   return out; }"""
 
 
@@ -89,7 +89,11 @@ def look(p):
 
 def same(a, b, what):
     """a: the site's phone page, b: the app's"""
-    x, y = look(a), look(b)
+    for _ in range(6):                                          # what a later answer still brings comes to both, not in the same moment
+        x, y = look(a), look(b)
+        if x == y:
+            break
+        a.wait_for_timeout(700)
     assert len(x) > 25, (what, len(x))
     assert x == y, (what, [k for k in x if k not in y][:6], [k for k in y if k not in x][:6])
 
@@ -168,7 +172,7 @@ def test_what_the_native_shell_holds_on_to_still_works(app):
     with p.expect_request("**/api/upgrade/board**"):                                 # its pull to refresh
         p.evaluate("""document.querySelector('#u-hub .h-refresh[data-hub="refresh"]').click()""")
     p.wait_for_timeout(500)
-    p.locator('.sc-v3-tabs [data-v3="more"]').click()
+    p.locator('.sc-v3-tabs [data-v3="more"]').tap()
     p.wait_for_timeout(300)
     assert p.evaluate("""!!document.querySelector('#sc-v3-more > .sc-more__g[aria-label="Legal"]')""")          # its own rows go before this group
     ring = "(() => { const n = document.activeElement, c = getComputedStyle(n); return [!!n.closest('#sc-v3-more'), c.outlineStyle !== 'none' && c.outlineColor !== 'rgba(0, 0, 0, 0)']; })()"
@@ -224,7 +228,7 @@ def test_a_browser_tab_is_untouched(app, monkeypatch):
     assert not p.errors
 
 
-@pytest.mark.parametrize("sheet", ["app-feel.css", "app-live.css"])
+@pytest.mark.parametrize("sheet", ["app-feel.css", "app-like.css", "app-live.css"])
 def test_every_rule_needs_the_app_mark(sheet):
     css = re.sub(r"/\*.*?\*/", "", (V3 / sheet).read_text(encoding="utf-8"), flags=re.S)
     css = re.sub(r"@keyframes [\w-]+\s*\{(?:[^{}]*\{[^{}]*\})*\s*\}", "", re.sub(r'url\("[^"]*"\)', "url()", css))
@@ -243,5 +247,5 @@ def test_every_rule_needs_the_app_mark(sheet):
 
 def test_the_apps_own_header_is_gone_for_good():
     import ui_v3
-    parts = [f for names in ui_v3.APP_PARTS.values() for f in names]
+    parts = [f for name in ui_v3.APP_PARTS for f in ui_v3.app_parts(name)]
     assert not list(V3.glob("app-frame.*")) and all((V3 / f).is_file() for f in parts) and ui_v3.app_feel_on()

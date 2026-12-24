@@ -66,6 +66,7 @@ def remembers(env, **place):  # noqa: F811
 def test_the_last_sport_and_app_are_back_and_asked_for_first(phone):
     p = phone("/#/board?sport=nfl")
     assert p.evaluate(ON, SPORT) == "nfl"
+    p.locator(".pg-board-tools").tap()                                        # the apps stand under the tools button of the two-row head
     p.locator('#hub-platform [data-id="prizepicks"]').click()
     p.wait_for_function("document.querySelector('#hub-platform [data-id=\"prizepicks\"]').getAttribute('aria-pressed') === 'true'")
     kept = close_app(p, ("book", "prizepicks"))
