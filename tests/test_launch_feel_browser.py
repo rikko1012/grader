@@ -259,9 +259,14 @@ def test_the_second_page_is_back_behind_the_quick_first_one(app, env):  # noqa: 
 
 
 def test_another_tab_is_back_at_its_place(app):
-    p = app("/#/slips?tab=build", wait="#hub-build-modes .bm-b")
+    p = app("/#/board?sport=nba")
+    p.locator('.sc-v3-tabs [data-v3-nav="slips"]').click()
+    p.locator('.h-studio-tabs [data-id="build"]').click()
+    p.wait_for_selector("#hub-build-modes .bm-b")
+    p.wait_for_timeout(600)
     p.evaluate("document.querySelector('#hub-center').scrollTop = 400")
-    p.wait_for_function(f"{LEFT} && {LEFT}.y > 300")
+    p.wait_for_timeout(1100)
+    assert p.evaluate(Y) == 400 and p.evaluate(LEFT)["sec"] == "hub-studio-section", p.evaluate(LEFT)
     q = app(kept=later(close_app(p, ("sub", "build")), 3), wait="#hub-build-modes .bm-b")
     q.wait_for_function(f"Math.abs({Y} - 400) < 3")
     assert q.evaluate(ON)[0] == "hub-studio-section"
@@ -491,8 +496,9 @@ CLEAR = """() => { const a = document.querySelector('.af-off').getBoundingClient
   return {bad: bad.slice(0, 4), solid, inside: a.top >= r.top && a.bottom <= r.bottom && a.left >= 0 && a.right <= innerWidth, joint: Math.abs(r.bottom - t.top) < 1, high: r.height, over: bars.filter(b => b[1] > 0 && b[2]), side: document.documentElement.scrollWidth - innerWidth}; }"""
 
 
-def clear(p, name):
+def clear(p, name, under=()):
     c = p.evaluate(CLEAR)
+    c["over"] = [b for b in c["over"] if b[0] not in under]
     assert c == {"bad": [], "solid": True, "inside": True, "joint": True, "high": 44, "over": [], "side": 0}, (name, c)
 
 
@@ -537,9 +543,148 @@ def test_the_offline_line_never_lies_on_a_number(app, env, w, h, theme):  # noqa
     for y in (0, 300, 99999):
         p.evaluate("y => { document.querySelector('#hub-center').scrollTop = y; }", y)
         p.wait_for_timeout(350)
-        clear(p, f"slips {y}")
+        clear(p, f"slips {y}", () if y == 99999 else ("sb-rail",))           # (further up the Generate bar still comes in from below, as the page does)
         if y == 300:
             pic(p, f"offline-slips-{tag}")
     p.context.set_offline(False)
     p.wait_for_function(f"!/^Offline/.test({LINE})")
     assert p.evaluate("getComputedStyle(document.querySelector('.af-room')).display") == "none" and not p.errors
+
+
+# ---------------------------------------------------------------- 3.5 vibration tells the truth
+FELT = "window.__felt.filter(m => m.action === 'haptic').map(m => m.kind)"
+SAY = """t => { let n = document.querySelector('#u-toast'); n.textContent = t; n.classList.add('on'); }"""
+
+
+def felt(p, act, wait=900):
+    p.wait_for_timeout(120)
+    p.evaluate("window.__felt = []; window.__when = []")
+    act()
+    p.wait_for_timeout(wait)
+    when = p.evaluate("window.__when")
+    assert all(b - a >= 49 for a, b in zip(when, when[1:])), when
+    return p.evaluate(FELT)
+
+
+HAND = SPY + "(() => { const h = window.webkit.messageHandlers.propGraderResearch, o = h.postMessage; window.__when = []; h.postMessage = m => { window.__when.push(performance.now()); o(m); }; })();"
+
+
+def test_a_pick_is_felt_when_it_is_on_the_slip(app):
+    p = app("/#/board?sport=nba", engine="chromium", setup=lambda p: p.add_init_script(HAND))
+    add = p.locator("#hub-rows .h-add").first
+    assert felt(p, lambda: add.click()) == ["light", "success"]
+    assert felt(p, lambda: add.click()) == ["light"]                          # taken off again: nothing to be glad about
+    assert felt(p, lambda: p.locator("#hub-rows .h-star").first.click()) in (["light"], ["light", "success"])
+    assert felt(p, lambda: (p.mouse.move(200, 500), p.mouse.wheel(0, 900))) == [] and not p.errors
+
+
+# the app's own words, one good and one refused for each kind of press (copy, track, line, share, view, report)
+WORDS = [("Copied PrizePicks entry as text", "Copy failed. Nothing from the PrizePicks entry is on your clipboard."),
+         ("2 picks tracked.", "Track did not finish. Your slip is still here."), ("Added Sam Field Over 20.5 to your slip.", "A slip holds 6 picks."),
+         ("Link copied. It opens this prop for any member, after sign-in too.", "Select the link to copy it."), ("Saved. NBA comes first.", "This entry cannot be tracked yet."),
+         ("Thanks. Your report was sent to the Grader team.", "Too many reports just now. Try again in a minute."), ("Swapped A for B Over 3.5.", "That line has left the board."),
+         ("Rechecked and opened in My slip.", "The line check failed. No book was opened. Try again.")]
+
+
+def test_the_words_of_the_page_answer_a_press_once(app):
+    p = app("/#/board?sport=nba", engine="chromium", setup=lambda p: p.add_init_script(HAND))
+    p.wait_for_timeout(500)
+    star = p.locator("#hub-rows .h-star").first
+    for pair in WORDS:
+        for text, kind in zip(pair, ("success", "error")):
+            def act():
+                p.evaluate("document.querySelector('#u-toast').textContent = ''")
+                p.locator('.sc-v3-bar [data-v3="theme"]').click()             # a press that says nothing itself
+                p.evaluate(SAY, text)
+                p.evaluate(SAY, text + " ")
+            assert felt(p, act, 250) == [kind], text
+    for text in ("Removed Sam Field Over 20.5", "No connection. The lines on screen are from 5:08 AM.", "Connected again."):
+        assert felt(p, lambda: (p.locator('.sc-v3-bar [data-v3="theme"]').click(), p.evaluate(SAY, text)), 250) == [], text
+    p.wait_for_timeout(200)
+    felt(p, lambda: (star.click(), p.evaluate(SAY, "That line has left the board.")), 250)
+    assert felt(p, lambda: p.evaluate(SAY, "This line has expired. The board has been updated."), 250) == [] and not p.errors      # nobody pressed anything
+
+
+@pytest.mark.parametrize("line,kind", [("1 of 1 slip generated and rechecked. Review them below; your slip is unchanged.", "success"), ("No combinations passed recheck. Widen your settings.", "error")])
+def test_generate_is_felt_when_the_slips_stand_there(app, line, kind):
+    p = app("/#/slips?tab=build", engine="chromium", wait="#hub-generate", setup=lambda p: p.add_init_script(HAND))
+    p.wait_for_timeout(500)
+    p.evaluate("""() => { const b = document.querySelector('#hub-generate'); window.addEventListener('click', e => { if (e.target !== b) return; e.stopPropagation(); b.disabled = true; }, true); }""")
+    assert felt(p, lambda: p.locator("#hub-generate").click(), 700) == ["light"]        # pressed, not done
+    done = "t => { document.querySelector('#hub-generation-status').textContent = t; document.querySelector('#hub-generate').disabled = false; }"
+    assert felt(p, lambda: p.evaluate(done, line), 300) == [kind] and not p.errors
+
+
+def test_generate_really_refused_is_felt_as_a_no(app):
+    p = app("/#/slips?tab=build", engine="chromium", wait="#hub-generate", setup=lambda p: p.add_init_script(HAND))
+    p.wait_for_timeout(500)
+    p.evaluate("document.querySelectorAll('#hub-generation-sports input:checked').forEach(n => { n.checked = false; })")
+    assert felt(p, lambda: p.locator("#hub-generate").click(), 1200) == ["light", "error"]
+    assert p.locator("#hub-generation-status").inner_text() and not p.errors
+
+
+def test_a_sheet_that_springs_back_says_nothing(app):
+    p = app("/#/board?sport=nba", engine="chromium", setup=lambda p: p.add_init_script(HAND))
+    p.add_style_tag(content=MORE_360)
+    top = more(p)
+    drag = lambda name: p.evaluate(FINGER, ["#sc-v3-more", 200, [[ms, y + top + 14] for ms, y in THROWS[name][0]], 8])      # noqa: E731
+    assert felt(p, lambda: drag("short and slow")) == []
+    assert felt(p, lambda: drag("short and quick")) == ["light"] and p.evaluate(GONE) and not p.errors
+
+
+# ---------------------------------------------------------------- 3.6 the bottom bar steps aside while typing
+BAR = "document.querySelector('.sc-v3-tabs').getClientRects().length > 0"
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+def test_the_bottom_bar_steps_aside_while_typing(app, env, engine):  # noqa: F811
+    env.sports.boards["nba"] = big_nba_board(60)
+    p = app("/#/board?sport=nba", engine=engine)
+    assert "bar" in marks(p)
+    p.set_viewport_size({"width": 402, "height": 442})                        # shorter, but nobody types
+    p.wait_for_timeout(200)
+    assert p.evaluate(BAR)
+    p.set_viewport_size({"width": 402, "height": 778})
+    p.locator('.sc-v3-bar [data-v3="search"]').click()
+    p.locator("#hub-q").fill("Player 04")
+    p.wait_for_timeout(300)
+    assert p.evaluate(BAR)                                                    # typing, but nothing is taken from the page
+    p.set_viewport_size({"width": 402, "height": 442})
+    p.wait_for_function("!(" + BAR + ")")
+    q, row = p.locator("#hub-q").bounding_box(), p.locator(ROW).first.bounding_box()
+    assert 48 <= q["y"] and q["y"] + q["height"] <= 442 and row["y"] < 442 - 40
+    pic(p, f"typing-{engine}")
+    p.evaluate("window.__t = performance.now(); document.activeElement.blur()")
+    p.set_viewport_size({"width": 402, "height": 778})
+    p.wait_for_function(BAR)
+    assert p.evaluate("performance.now() - window.__t") >= 115 and not p.errors
+
+
+def test_the_bar_stands_when_it_is_switched_off_and_on_a_computer(app, monkeypatch):
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "bar")
+    p = app("/#/board?sport=nba", engine="chromium")
+    assert "bar" not in marks(p)
+    p.locator('.sc-v3-bar [data-v3="search"]').click()
+    p.locator("#hub-q").fill("a")
+    p.set_viewport_size({"width": 402, "height": 442})
+    p.wait_for_timeout(300)
+    assert p.evaluate(BAR)
+    monkeypatch.delenv("SCOUT_LAUNCH_OFF")
+    q = app("/#/board?sport=nba", engine="chromium", w=1440, h=900)
+    q.locator("#hub-q").fill("a")
+    q.set_viewport_size({"width": 1440, "height": 600})
+    q.wait_for_timeout(300)
+    assert not q.evaluate("document.documentElement.hasAttribute('data-af-typing')") and not p.errors and not q.errors
+
+
+# ---------------------------------------------------------------- 3.8 the frame knows the theme
+def test_the_frame_has_the_colour_of_the_theme(app, monkeypatch):
+    colour = "[...document.querySelectorAll('meta[name=\"theme-color\"]')].map(n => n.content)"
+    p = app("/#/board?sport=nba", engine="webkit")
+    assert "theme" in marks(p) and p.evaluate(colour) == ["#0c0e11"]
+    p.locator('.sc-v3-bar [data-v3="theme"]').click()
+    p.wait_for_function(f"{colour}[0] === '#f6f7f9'")
+    p.locator('.sc-v3-bar [data-v3="theme"]').click()
+    p.wait_for_function(f"{colour}[0] === '#0c0e11'")
+    q = app("/#/board?sport=nba", theme="light")
+    assert q.evaluate(colour) == ["#f6f7f9"] and not p.errors and not q.errors

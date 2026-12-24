@@ -5,7 +5,8 @@
      2. without a connection the last board stays on screen, one short line above the bottom bar says since when, and it is read again when
         the connection is back
      3. back from the background after more than a minute: fresh lines, and the row being read stays where it is
-     4. the keyboard never covers the field it types into
+     4. the keyboard never covers the field it types into, and the bottom bar steps aside while one types
+     5. the frame around the page has the colour of the theme
    The first frame (app-first.html, only in the iPhone app's own page) goes when this file, the last of the bundle, has run. */
 (function () {
   'use strict';
@@ -328,6 +329,36 @@
     eye.addEventListener('resize', room);
     D.addEventListener('focusin', function () { if (root.hasAttribute('data-af-kb')) requestAnimationFrame(room); });
     D.addEventListener('focusout', function () { setTimeout(room, 60); });
+  }
+
+  /* launch-1225 "bar" (html[data-launch]): while a field has the focus and the keyboard takes at least 120 px (the page got shorter, or only
+     what is seen of it), the bottom bar steps aside; it is back 120 ms after (data-af-typing, app-live.css) */
+  var MARKS = ' ' + (root.dataset.launch || '') + ' ', small = W.matchMedia('(max-width:1023px)'), tall = 0, wide = 0, after = 0;
+  function typing() {
+    if (W.innerWidth !== wide) { wide = W.innerWidth; tall = 0; }
+    tall = Math.max(tall, W.innerHeight);
+    var away = small.matches && !!field() && tall - Math.min(W.innerHeight, eye ? eye.height * (eye.scale || 1) : W.innerHeight) >= 120;
+    clearTimeout(after);
+    if (away) root.setAttribute('data-af-typing', '');
+    else if (root.hasAttribute('data-af-typing')) after = setTimeout(function () { root.removeAttribute('data-af-typing'); }, 120);
+  }
+  if (MARKS.indexOf(' bar ') >= 0) {
+    typing();
+    W.addEventListener('resize', typing);
+    if (eye) eye.addEventListener('resize', typing);
+    D.addEventListener('focusin', typing);
+    D.addEventListener('focusout', function () { setTimeout(typing, 0); });
+  }
+
+  /* ---------------------------------------------------------------- 5. the frame around the page */
+  /* launch-1225 "theme": the app's own frame takes its colour from this tag; the sun button (shell.js setTheme) changes data-theme */
+  if (MARKS.indexOf(' theme ') >= 0) {
+    var tag = D.querySelector('meta[name="theme-color"]'), day = W.matchMedia('(prefers-color-scheme:light)');
+    if (!tag) { tag = D.createElement('meta'); tag.name = 'theme-color'; D.head.appendChild(tag); }
+    var colour = function () { tag.content = (root.dataset.theme || (day.matches ? 'light' : 'dark')) === 'light' ? '#f6f7f9' : '#0c0e11'; };
+    colour();
+    if (W.MutationObserver) new MutationObserver(colour).observe(root, {attributes: true, attributeFilter: ['data-theme']});
+    if (day.addEventListener) day.addEventListener('change', colour);
   }
 
   if (W.scoutFirstLook) W.scoutFirstLook();

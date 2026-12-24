@@ -22,3 +22,10 @@ html[data-app-feel] #u-hub #hub-center[data-af-hold]{overflow-anchor:none}
 /* the keyboard is up: what lies under it can be scrolled into sight */
 html[data-app-feel][data-af-kb] #u-hub#u-hub #hub-center{padding-bottom:calc(var(--af-kb) + 16px)!important}
 html[data-app-feel][data-af-kb] body dialog.rx-sheet .rx-inner{padding-bottom:calc(var(--af-kb) + 16px)!important}
+/* a field is being typed into and the keyboard is up: the bottom bar, the offline line and the room of both are the page's (app-live.js) */
+@media (max-width:1023px){
+html[data-app-feel][data-af-typing] :is(.sc-v3-tabs,.af-off,.af-room):not(#_){display:none!important}
+html[data-app-feel][data-af-typing]:not([data-af-kb]) #u-hub#u-hub #hub-center#hub-center{padding-bottom:16px!important}
+html[data-app-feel][data-af-typing] #u-hub#u-hub .h-card-panel{bottom:0}
+html[data-app-feel][data-af-typing] #u-hub#u-hub .h-pop{bottom:0!important}
+}

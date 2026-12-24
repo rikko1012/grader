@@ -32,10 +32,58 @@
   }
 
   /* ---------------------------------------------------------------- 7. haptics: unknown to the native side until it learns the word */
+  var felt = 0, owed = 0;
+  function send(kind) { felt = performance.now(); try { W.webkit.messageHandlers.propGraderResearch.postMessage({action: 'haptic', kind: kind}); } catch (e) { /* no native side */ } }
+  /* one in 50 ms: an outcome that comes with its own press waits that long, anything smaller is left out */
   function tick(kind) {
-    try { W.webkit.messageHandlers.propGraderResearch.postMessage({action: 'haptic', kind: kind || 'light'}); } catch (e) { /* no native side */ }
+    var ago = performance.now() - felt;
+    if (ago >= 50 && !owed) { send(kind || 'light'); return; }
+    if (kind !== 'success' && kind !== 'error') return;
+    clearTimeout(owed); owed = setTimeout(function () { owed = 0; send(kind); }, Math.max(0, 60 - ago));
   }
   V.tick = tick;
+  /* what a press came to is read off the page's own words, never guessed at the press: success = it is done, error = the app said no. One
+     answer for one press; words that came by themselves answer nothing */
+  var DONE = /^(?:Added |Copied |Saved\.|Swapped |Shared\. |Slip restored|(?:Link|View link) copied|Share card downloaded|Rechecked and opened|Price tracked|Alert saved|Live highlight saved|Thanks\. )|(?:is|is back) on your slip\.|picks? tracked\./;
+  var ASIDE = /^(?:Removed |Slip (?:tray )?cleared|Now |Showing |Connected again|No connection|Not saved yet)/;
+  var NO = /(?:did not|could not|cannot|failed|no longer|no eligible|not ready|not offered|has left|unavailable|needs a fresh|already on your|A slip holds|changed|Rechecking|is busy|again|wait a |Too many|expired|has started|Select |invalid|Nothing was)/i;
+  var press = null, heard = W.WeakSet ? new WeakSet() : null;
+  function answer(kind, p) { if (!p || p.said || Date.now() - p.at > 20000) return; p.said = true; tick(kind); }
+  function words(t, p) { t = t.trim(); if (!t || ASIDE.test(t)) return; if (DONE.test(t)) answer('success', p); else if (NO.test(t)) answer('error', p); }
+  function listen() {
+    if (!heard || !W.MutationObserver) return;
+    [].forEach.call(D.querySelectorAll('.u-toast'), function (n) {
+      if (heard.has(n)) return;
+      heard.add(n);
+      new MutationObserver(function () { words(n.textContent, press); }).observe(n, {childList: true, characterData: true, subtree: true});
+    });
+  }
+  /* slips being built: the button is held until they stand there or the line under it says why not */
+  function making(p) {
+    var b = $('hub-generate'), mo;
+    if (p.made || !b || !b.disabled || !W.MutationObserver) return;
+    p.made = true;
+    mo = new MutationObserver(function () {
+      if (b.disabled) return;
+      mo.disconnect();
+      setTimeout(function () {
+        var t = ($('hub-generation-status') || {}).textContent || '';
+        if (t) tick(/ generated and rechecked|^Built from /.test(t) ? 'success' : 'error');
+      }, 0);
+    });
+    mo.observe(b, {attributes: true, attributeFilter: ['disabled']});
+  }
+  function pressed(e) {
+    var p = press = {at: Date.now(), n: picks()}, box = up(e.target, '[data-hub="use-generated"]') && $('hub-generated'), mo;
+    listen();
+    setTimeout(function () { listen(); making(p); }, 0);
+    setTimeout(function () { if (up(e.target, ADD) && picks() > p.n) answer('success', p); making(p); }, 90);
+    if (box && W.MutationObserver) {                              /* a refused one says so in its own card */
+      mo = new MutationObserver(function () { if (/Not opened\.|Could not recheck/.test(box.textContent)) answer('error', p); if (p.said) mo.disconnect(); });
+      setTimeout(function () { if (!p.said) mo.observe(box, {childList: true, characterData: true, subtree: true}); }, 0);
+      setTimeout(function () { mo.disconnect(); }, 20000);
+    }
+  }
 
   /* one movement. stop() takes it off at once; done() always comes, also on a page that was put away before the last frame */
   function run(n, frames, ms, ease, done, more) {
@@ -180,8 +228,8 @@
       var v = speed(k.pts, e.timeStamp), goes = e.type === 'touchend' && k.at > 0 && (THROW ? v > -.2 && (k.at > s.h * .25 || k.at + (k.slack || 0) + v * COAST > s.h / 2) : k.at > s.h * .25 && v > -.2 || v > .5 && k.at > 12);
       box.style.willChange = '';
       if (CALM.matches) { if (goes) s.shut(); return; }      /* nothing moved: it is gone at once, or stays */
-      tick('light');
       if (goes) {
+        tick('light');                                            /* (one that springs back says nothing) */
         away(s, k.at, Math.round(Math.max(120, Math.min(240, (s.h - k.at) / Math.max(v, 1.6)))), 'cubic-bezier(.3,.6,.6,1)', s.shut);
       } else glide(s, k.at, 0, 260);
     }
@@ -519,11 +567,13 @@
       var s = [].filter.call(center.children, function (n) { return n.nodeName === 'SECTION' && !n.hidden; })[0], b = s && s.querySelector('[data-hub="refresh-markets"]');
       return b && !b.disabled && b.getClientRects().length ? b : hub.querySelector('.h-refresh[data-hub="refresh"]') || hub.querySelector('[data-hub="refresh"]');
     }
+    /* when lines last came: an answer "nothing changed" leaves a sport the same Map */
+    var maps = {}, came = 0;
+    D.addEventListener('scout-board-committed', function (e) { var d = e.detail || {}; if (d.records && d.records !== maps[d.sport]) { maps[d.sport] = d.records; came = Date.now(); } });
     function refresh(from) {
       var b = button(), t0 = Date.now(), t = 0, mo = null, over = false;
       if (!b) { finish(from); return; }
       busy = true;
-      tick('success');
       ring.classList.add('is-on');
       ring.style.opacity = 1; ring.style.transform = 'translate3d(0,12px,0)';
       ease(from, REST, function () {});
@@ -531,6 +581,7 @@
       function end() {
         if (over) return;
         over = true; clearTimeout(t); mo.disconnect();
+        if (came >= t0 && !V.offline) tick('success'); else if (V.offline) tick('error');      /* new lines, or none could come; nothing new says nothing */
         requestAnimationFrame(function () { busy = false; finish(CALM.matches ? 0 : REST); });       /* after the frame that shows the new board */
       }
       function check() { if (!working() && Date.now() - t0 > 600) end(); }
@@ -590,8 +641,7 @@
   /* ---------------------------------------------------------------- presses, before the page sees them */
   var ADD = '#hub-rows .h-add,[data-hub="add"],[data-hub="detail-add"],[data-v3p="add"]';
   var H_SELECT = '#hub-sports button,#hub-books button,.rx-tabs button,.sb-qs-book,.sb-seg button,#hub-card [role="tab"],#hub-card .v3p-seg button,#hub-card .h-series-bar,[data-hub="studio-tab"]';
-  var H_LIGHT = '.sb-preset,.rx-pool-preset,.bm-b,.sb-sport-btn,.h-star,#hub-quick9 button,[data-rx="use-view"]';
-  var H_SUCCESS = '#hub-generate,[data-rx="pool-run"],[data-hub="use-generated"],[data-u="copy"],[data-u="track"]';
+  var H_LIGHT = ADD + ',#hub-generate,[data-rx="pool-run"],[data-hub="use-generated"],[data-u="copy"],[data-u="track"],.sb-preset,.rx-pool-preset,.bm-b,.sb-sport-btn,.h-star,#hub-quick9 button,[data-rx="use-view"]';
   function picks() { var n = $('hub-slip-count') || $('hub-tab-slip-n'); return n ? parseInt(n.textContent, 10) || 0 : 0; }
   on(W, 'click', function (e) {
     if (pressShut(e) || !card) return;
@@ -600,8 +650,7 @@
     if (!e.isTrusted || e.defaultPrevented || card.back(e)) return;
     var a = up(e.target, '.sc-v3-tabs [data-v3-nav]');
     if (a) { card.tab(e, a); return; }
-    if (up(e.target, ADD)) { var n = picks(); setTimeout(function () { if (picks() > n) tick('success'); else tick('light'); }, 90); return; }
-    if (up(e.target, H_SUCCESS)) { tick('success'); return; }
+    pressed(e);
     if (up(e.target, H_LIGHT)) { tick('light'); return; }
     if (up(e.target, H_SELECT)) { tick('select'); }
   }, true);
