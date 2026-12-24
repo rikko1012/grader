@@ -1,9 +1,9 @@
-/* tools-new.js (SCOUT_TOOLS_NEW): the door to Sheets, Compare and the player page (#/tools?v3=...); their files load when one is opened. */
+/* tools-new.js (SCOUT_TOOLS_NEW): the door to Sheets, Compare, the player page and the CS2 prop grader, slate and match research (#/tools?v3=...); their files load when one is opened. */
 (function () {
   'use strict';
-  var V = window.ScoutV3, D = document, W = window, FILE = {sheets: 'nba-tools', compare: 'nba-tools', player: 'nba-tools'}, asked = {}, hub, sec, now, card, pop;
+  var V = window.ScoutV3, D = document, W = window, FILE = {sheets: 'nba-tools', compare: 'nba-tools', player: 'nba-tools', grader: 'cs2-tools', slate: 'cs2-tools', matches: 'cs2-tools'}, asked = {}, hub, sec, now, card, pop;
   if (!V) return;
-  var T = V.tools = {open: open, sync: sync};
+  var T = V.tools = {open: open, sync: sync, due: function () { var q = at(location.hash); return !!q && !(now && T[now]); }};   /* due: a tool is asked for and not in the page yet (app-like.js waits for it) */
   function at(s) { var m = /#\/tools\?(.*)$/.exec(s), q = m && new URLSearchParams(m[1]); return q && FILE[q.get('v3')] ? q : null; }
   function box() { return D.getElementById('hub-tools-section'); }
   function sync() {

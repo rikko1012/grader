@@ -5819,6 +5819,16 @@ if(!document.documentElement.hasAttribute('data-ui-v3'))return;
 function go(){var m=/^#\/(sheets|compare|player)(?:\/([^?]*))?(?:\?(.*))?$/.exec(location.hash);if(!m||(m[1]==='player'&&!m[2]))return;
 location.replace('/#/tools?v3='+m[1]+(m[2]?(m[1]==='player'?'&id=':'&sheet=')+m[2]:'')+(m[3]?'&'+m[3]:''));}
 go();window.addEventListener('hashchange',go);
+})();</script>""",
+                  "cs2": br"""<script>(function(){
+if(!document.documentElement.hasAttribute('data-ui-v3'))return;
+function go(){var q=new URLSearchParams(location.search),m=/^#(one|slate|matches)(?:\/([a-z]+))?$/.exec(location.hash),n;
+if(q.has('slip')||(!m&&(!q.has('p')||/^#\//.test(location.hash)||q.get('bv')==='1')))return;
+n=new URLSearchParams();n.set('v3',m?m[1].replace('one','grader'):'grader');
+if(m&&m[1]==='matches'){if(m[2])n.set('bk',m[2]);}
+else if(!m||m[1]==='one')['p','l','t','lt','sc','bk','tm','vs','st'].forEach(function(k){if(q.get(k))n.set(k,q.get(k));});
+location.replace('/#/tools?'+n);}
+go();window.addEventListener('hashchange',go);
 })();</script>"""}
 
 

@@ -34,6 +34,9 @@ BUNDLES = {
     "nba-tools.css": ("sheets-tool.css",),
     "nba-tools.js": ("../sports/stats.js", "../sports/labels.js", "../sports/table.js", "../sports/sheets.js", "../sports/compare.js", "../sports/without.js",
                      "sheets-tool.js", "compare-tool.js", "player-tool.js"),
+    # tools-new-1224: the CS2 prop grader, slate and matches. Asked for by tools-new.js when one is opened, never with the board
+    "cs2-tools.css": ("cs2-tools.css",),
+    "cs2-tools.js": ("cs2-tools.js",),
     "landing.css": ("tokens.css", "components.css", "shell.css", "landing.css"),
     "landing.js": ("shell.js", "landing.js"),
 }
@@ -58,7 +61,7 @@ def _art_names():
 
 
 PHOTO = PHOTO | _art_names()
-ROUTE = re.compile(r"^/v3/(?:(member|record|landing|nba-tools)\.(css|js)|art/([a-z0-9-]{1,24})\.svg|font/([a-z0-9-]{1,24})\.woff2|photo/([a-z0-9-]{1,32})\.webp)$")
+ROUTE = re.compile(r"^/v3/(?:(member|record|landing|nba-tools|cs2-tools)\.(css|js)|art/([a-z0-9-]{1,24})\.svg|font/([a-z0-9-]{1,24})\.woff2|photo/([a-z0-9-]{1,32})\.webp)$")
 NEXT_SWITCH = b"const ck=document.cookie,NEXT="          # the UI_NEXT head script (server.upgrade_page): v3 pages never take the redesign
 
 _LOCK = threading.Lock()
