@@ -21,6 +21,7 @@
     }
   } catch (e) { return; }
   if (!first || !p || typeof p !== 'object' || L.pathname !== '/' || L.search || !/^(?:#\/board)?$/.test(L.hash) || document.getElementById('u-hub')) return;
+  window.scoutPlainOpen = true;   /* the address below gets a sport: the page still knows it was opened plainly (the sports question, the first sport of the account) */
   var sport = /^[a-z0-9]{2,12}$/.test(p.sport) ? p.sport : '', tab = /^(?:slip|build|tracked)$/.test(p.sub) ? p.sub : 'slip';
   var AT = {board: '#/board', moves: '#/board?v3=moves', differ: '#/board?v3=differ', moneylines: '#/tools?v3=moneylines', ev: '#/ev', arb: '#/arb', books: '#/books',
     picks: '#/picks', slips: '#/slips?tab=' + tab};
