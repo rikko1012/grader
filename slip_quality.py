@@ -53,7 +53,12 @@ SPORTS = ("cs2", "lol", "nba", "nfl", "soccer", "tennis", "dota")
 # settled chance band from its own forecast reviews (sports/expansion_settle.record), shrunk toward the research weight
 EXPANSION_SPORTS = ("soccer", "tennis")
 RESEARCH_SPORTS = ("nba", "nfl") + EXPANSION_SPORTS
-SPORT_LABEL = {"cs2": "CS2", "lol": "LoL", "nba": "NBA", "nfl": "NFL", "soccer": "Soccer", "tennis": "Tennis", "dota": "Dota 2"}
+# gen-1 (owner 2026-12-23 "add every sport to slip generator"): the sports that joined the board later. SPORTS stays the released list; these
+# are read only while SCOUT_GEN_ALL_SPORTS is on and only from rows gen_sports.py prepared (the board's own grade, chance and stake).
+NEWER_SPORTS = ("wnba", "cbb", "cfb", "mlb", "nhl", "valorant", "cod")
+SPORT_LABEL = {"cs2": "CS2", "lol": "LoL", "nba": "NBA", "nfl": "NFL", "soccer": "Soccer", "tennis": "Tennis", "dota": "Dota 2",
+               "wnba": "WNBA", "cbb": "CBB", "cfb": "CFB", "mlb": "MLB", "nhl": "NHL", "valorant": "Valorant", "cod": "CoD"}
+NEWER_GRADES = ("A+", "A", "A-", "B+", "B")        # as the board prints them, the payout counted
 CS2_GRADES = ("A+", "A", "A-", "B+", "B")          # B- left out, as the studio and batch builders (no evidence it belongs in slips)
 LOL_GRADES = ("A+", "A", "A-", "B+", "B")
 EXPANSION_GRADES = ("A+", "A", "A-", "B+", "B")    # gradecore.policy letters; a "Lean" is not a quality leg
@@ -92,6 +97,17 @@ SHARP_DISAGREE_PTS = 0.03
 # SLIP_QUALITY_V2 is four separate rules, each with its own switch (2026-12-22: one switch for four rules meant a weak one could not be
 # taken out alone). A part runs only while SLIP_QUALITY_V2 is on; "0" on Render turns that part off.
 V2_PARTS = {"c": "SLIP_DROP_C", "markets": "SLIP_SKIP_MARKETS", "books": "SLIP_BOOK_CHECK", "rank": "SLIP_RANK_C1"}
+
+
+def gen_all_on():
+    """SCOUT_GEN_ALL_SPORTS (default on, read per build; "0" = the released sports only and the member's goblin rule, as before gen-1)."""
+    import os
+    return os.environ.get("SCOUT_GEN_ALL_SPORTS", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def gen_sports():
+    """Every sport Auto-build may read; which of them a member sees is the route's question."""
+    return SPORTS + (NEWER_SPORTS if gen_all_on() else ())
 
 
 def quality_v2_on():
@@ -372,15 +388,18 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
     book, side = offer.get("platform"), sc.get("side")
     if book not in PLATFORMS:
         return "platform"
-    if sport not in SPORTS:
+    newer = sport in NEWER_SPORTS and gen_all_on()
+    if sport not in SPORTS and not newer:
         return "sport"
+    if newer and not ((offer.get("over") or {}).get("offered") and (offer.get("under") or {}).get("offered")):
+        return "side"                               # first here, so that a sport whose lines are all one-sided can say just that
     if (rec.get("state") or {}).get("kind") != "ok":
         return "held"
     if sc.get("hold"):
         return "held"
     if sc.get("letter_held"):                       # letter containment lc-1: a held letter has no rating, never a leg
         return "contained"
-    if sc.get("ga"):                                # ga-1 (owner 2026-12-21, letters only): an opened letter is 0U, never a leg
+    if sc.get("ga") and not newer:                  # ga-1 (owner 2026-12-21, letters only): an opened letter is 0U, never a leg
         return "no_stake"
     if feeds is not None and ((feeds or {}).get(book) or {}).get("state") != "ok":
         return "feed"
@@ -398,6 +417,10 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
         return "settle"                             # no forecast to settle from, or a total that may include extra time
     if sport == "dota" and not rec.get("slip_ok"):
         return "settle"                             # dota-grades-on-1211: no letter, or a leg the DLTV results cannot settle
+    if newer and rec.get("pick_ok") is not True:    # gen-1: neither its model's own slip letter nor a graded, staked line of the board
+        return "no_stake"
+    if newer and rec.get("result_ok") is not True:
+        return "settle"                             # gen-1: nothing Grader reads will say how it ended (every_track.scored)
     p = sc.get("p_over") if side == "over" else sc.get("p_under")
     if not _num(p) or not 0 < p < 1:
         return "chance"
@@ -439,6 +462,9 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
     elif sport == "dota":
         if grade not in DOTA_GRADES:
             return "grade"
+    elif newer:
+        if grade not in NEWER_GRADES and not (relaxed and p >= 0.5 and grade in FILL_GRADES):
+            return "grade"
     elif sport in EXPANSION_SPORTS:
         if grade not in EXPANSION_GRADES:
             return "grade"
@@ -452,6 +478,24 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
         if not research_ok:
             return "research"
     return None
+
+
+# gen-1: what a short batch of a newer sport may be filled up with, in this order. The number is the weight on the leg's place in the
+# ranking, so that a letter always goes first; no chance, grade or stake changes.
+FILL_GRADES = ("B-", "C", "Lean")
+FILL_TIERS = ("c", "over", "near")
+FILL_WEIGHT = {"c": 0.9, "over": 0.8, "near": 0.7}
+
+
+def fill_of(leg):
+    """The step of FILL_TIERS a reserve leg belongs to: a C, a Lean at or over what one pick of the app's 2-pick entry has to win, or
+    the Leans under it. margin: how far over (+) or under (-) that point its chance is, a short payout counted."""
+    from gradecore import parity
+    be = (parity.break_even(leg["book"]) or {}).get("be")
+    r = leg.get("multiplier")
+    worth = min(leg["p"], leg["p"] * r) if _num(r) and r > 0 else leg["p"]
+    margin = worth - be if be else None
+    return ("c" if leg.get("grade") in ("B-", "C") else "over" if margin is not None and margin >= 0 else "near"), margin
 
 
 def cs2_decided(rec):
@@ -497,7 +541,8 @@ def make_leg(rec, table):
     sc, offer, m = rec["scout"], rec["offer"], rec["market"]
     side = sc["side"]
     p = sc["p_over"] if side == "over" else sc["p_under"]
-    research = rec["sport"] in RESEARCH_SPORTS
+    newer = rec["sport"] in NEWER_SPORTS
+    research = rec["sport"] in RESEARCH_SPORTS or newer
     # ec-1: the band table is fitted on the model's own chance, so a calibrated row is ranked at its raw chance (p_raw); the
     # printed chance p is unchanged
     p_rank = sc["p_raw"] if isinstance(sc.get("p_raw"), (int, float)) and not isinstance(sc.get("p_raw"), bool) else p
@@ -513,16 +558,16 @@ def make_leg(rec, table):
     decided_cs2 = cs2_decided(rec) and os.environ.get("SCOUT_CS2_DECIDED_RANK", "1") != "0"
     if decided_cs2 and table and "cs2_periods" in table:
         table = table["cs2_periods"].get(m["period"])
-    push = 0.0 if dota or typed or decided_cs2 else sc.get("p_push")
+    push = 0.0 if dota or typed or decided_cs2 or newer else sc.get("p_push")
     q, band = ranked_chance(rec["sport"], m["stat"], side, p_rank, push, research, table)
-    if research and part_on("rank"):
+    if research and not newer and part_on("rank"):
         import slip_rank_c1
         q_mono = slip_rank_c1.rank_p(rec["sport"], p_rank, 0.0, table)
         if q_mono is not None:
             q = q_mono
     if typed or decided_cs2:
         q *= 1 - (sc.get("p_push") or 0.0)
-    elif (dota or rec["sport"] in EXPANSION_SPORTS) and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
+    elif (dota or newer or rec["sport"] in EXPANSION_SPORTS) and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
         q *= 1 - sc["p_push"]                       # soccer / tennis chances are stated on a non-push result; all_hit multiplies rank_p
     elif rec["sport"] in ("nba", "nfl") and research_push_on() and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
         q *= 1 - sc["p_push"]                       # sp-1 (default ON, =0 rollback): a whole-number NBA / NFL line's push is not a win either
@@ -530,6 +575,10 @@ def make_leg(rec, table):
     if rec["sport"] in ("nba", "nfl") and rec.get("_ab_profile"):
         import auto_build_evidence
         selection = auto_build_evidence.selection(rec, table, SPORT_BANDS, p_rank, q, PRIOR_K)
+    if newer:                                       # its place counts what the side pays: 60% at 0.8x is not a 60% pick
+        r = (offer.get(side) or {}).get("payout")
+        if _num(r) and 0 < r < 1:
+            selection = {"worth": (0.5 + (p * r - 0.5) * RESEARCH_WEIGHT) * (1 - (sc.get("p_push") or 0.0))}
     start = rec["event"].get("lock_utc") or rec["event"].get("start_utc")
     return {"key": leg_key(offer["platform"], offer["offer_id"], side), "sport": rec["sport"], "book": offer["platform"], "row_id": str(offer["offer_id"]),
             "side": side, "line": offer.get("line"), "line_type": m.get("line_type") or "standard", "event": str(rec["event"]["id"]),
@@ -569,6 +618,14 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
             try:
                 if exclusion(rec, now, None if feeds is None else feeds.get(rec.get("sport")) or {}, research_ok, relaxed=True) is None:
                     reserve.append(dict(make_leg(rec, table), reserve=r))
+            except (KeyError, TypeError, AttributeError, ValueError):
+                pass
+        if r == "grade" and reserve is not None and rec["sport"] in NEWER_SPORTS:
+            try:
+                if exclusion(rec, now, None if feeds is None else feeds.get(rec["sport"]) or {}, research_ok, relaxed=True) is None:
+                    spare = make_leg(rec, table)
+                    tier, margin = fill_of(spare)
+                    reserve.append(dict(spare, reserve=r, fill=tier, margin=margin, worth=order_value(spare) * FILL_WEIGHT[tier]))
             except (KeyError, TypeError, AttributeError, ValueError):
                 pass
         if r is None:
@@ -690,8 +747,9 @@ def scope_choice(legs, value=lambda l: l["rank_p"]):
 
 
 def order_value(leg):
-    """Ranking only. Payouts, hit probabilities and grades never consume this."""
-    return leg.get("selection_score", leg["rank_p"])
+    """Ranking only. Payouts, hit probabilities and grades never consume this. worth (gen-1): a newer sport's leg with a short payout, or
+    one from the reserve."""
+    return leg.get("selection_score", leg.get("worth", leg["rank_p"]))
 
 
 def order_key(leg):
@@ -1001,7 +1059,7 @@ def why_line(legs, pool_size, first, reused, spread=False, exact=True, matched=F
     one = "one leg each" if matches == len(legs) else "same-match legs"
     research = [l for l in legs if l["research"] and not l.get("band")]
     cohort = ("NBA/NFL" if all(l["sport"] in ("nba","nfl") for l in research)
-              else "/".join(sorted({l["sport"].upper() for l in research})))
+              else "/".join(sorted({SPORT_LABEL[l["sport"]] if l["sport"] in NEWER_SPORTS else l["sport"].upper() for l in research})))
     tail = f"; {len(research)} {cohort} {'leg' if len(research) == 1 else 'legs'} ranked by Grader chance (no settled record yet)" if research else ""
     if matched or research or matches < len(legs) or not exact:
         games = "match" if matches == 1 else "matches"

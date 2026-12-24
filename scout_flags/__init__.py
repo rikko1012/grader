@@ -104,6 +104,7 @@ SWITCHES = (
     Switch("TENNIS_POP_SHRINK", _W, "Tennis: chances pulled toward the tour's usual scores (tp-shrink-1). Off for sports: its letters won less on settled props."),
     Switch("TENNIS_THIN_LEAN_CAP", _BOTH, "Tennis: a player with under 5 past matches at a stat is a Lean at most (tt-cap-1)."),
     Switch("SPORTS_BOOK_AGREES_1222", _S, "NBA assists, rebounds, threes on Underdog keep their letter when the books agree (ba-1)."),
+    Switch("SCOUT_GEN_ALL_SPORTS", _W, "The slip generator takes every sport on the board and standard lines only; off = the seven sports and the goblin rule."),
     Switch("SLIP_QUALITY_V2", _W, "Auto-build leg rules, second version: off turns the next four off together."),
     Switch("SLIP_DROP_C", _W, "Auto-build leaves out NBA and NFL C letters unless a batch would be empty."),
     Switch("SLIP_SKIP_MARKETS", _W, "Auto-build leaves out the markets whose letters settled near a coin flip."),
@@ -114,6 +115,8 @@ SWITCHES = (
     # ---- protection
     Switch("SCOUT_AI_SHIELD", _W, "Slows down and blocks automated attacks."),
     Switch("SCOUT_HSTS", _W, "Tells browsers to use https only."),
+    Switch("SCOUT_SITE_WATCH", _W, "Watches both services and every feed and tells the owner when something members see stays wrong."),
+    Switch("SCOUT_SITE_WATCH_REPAIR", _W, "Lets the watch end a hung LoL or Dota worker and ask again for a missed settling run."),
     # ---- set before the CS2 modules load (live_offer_controls.py)
     Switch("SCOUT_AUDIT1215_DOTAPLAT", _W, "Dota: each app's lines go stale on their own clock.", RENDER, "offers"),
     Switch("SCOUT_AUDIT1215_LOLCONFIRM", _W, "LoL: a line is shown only while its app still lists it.", RENDER, "offers"),

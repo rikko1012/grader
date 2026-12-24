@@ -102,6 +102,9 @@ export function mount(C) {
   H.bookLines=null;
   /* owner 2026-11-05: the member's goblin rule for every slip Grader builds or suggests (generator and adder). Saved in prefs. */
   const LINE_RULES=[['no_goblins','No goblins'],['one_goblin','At most 1 goblin per slip'],['standard','No goblins or demons'],['all','Any lines']];
+  /* gen-1 (features.gen_all; rollback SCOUT_GEN_ALL_SPORTS=0): every sport of the board has a box, and slips use standard lines only, so
+     there is no goblin choice. The member's saved one stays in prefs untouched. */
+  const genAll=()=>R.me.features?.gen_all===true;
   const cleanLines=v=>LINE_RULES.some(r=>r[0]===v)?v:'no_goblins';
   H.slipLines='no_goblins';T.slipLines=H.slipLines;
   /* owner 2026-11-16: AWPer headshot lines stay out of generated CS2 slips and suggested swaps unless the member allows them. Saved in prefs. */
@@ -546,6 +549,7 @@ export function mount(C) {
         return;
       }
       const added=C.registerSports(next);
+      addGenSports(added);
       R.me.features.discovery_pending=Boolean(next.features?.discovery_pending);
       if(waitingSport&&allowed().includes(waitingSport)&&H.sport==='all'&&!H.detail){
         H.sport=waitingSport;
@@ -2463,7 +2467,7 @@ export function mount(C) {
          Lines select's 'all' (its first option and default), which is not a choice to allow goblins, so it reads as No goblins; the
          old 'Standard lines only' was a deliberate opt-out and carries over as No goblins or demons (review 2026-11-05). */
       if(!earlyFields.has('slipLines'))H.slipLines=cleanLines(p.slipLines||(state.studio?.options?.lines==='standard'?'standard':null));T.slipLines=H.slipLines;
-      if($('hub-generation-lines'))$('hub-generation-lines').value=H.slipLines;
+      if($('hub-generation-lines')&&!genAll())$('hub-generation-lines').value=H.slipLines;
       if(!earlyFields.has('awpHs'))H.awpHs=cleanAwpHs(p.awpHs);T.awpHs=H.awpHs;
       const entries=cleanEntry(p.genEntry);
       for(const bk of Object.keys(entries))if(earlyFields.has('entry:'+bk))entries[bk]=H.genEntry[bk];
@@ -3579,7 +3583,7 @@ export function mount(C) {
     if(st.state==='partly_started')return `${st.started} of ${st.total} picks have started. A slip with a started pick cannot be opened; the others are rechecked before they open.`;
     if(st.state==='current'){
       const fromView=String(b.note||'').match(/^(Props|Form|Line gaps|Community|Model vs\. market) · \d+ lines reviewed\./);
-      return (fromView?fromView[0]+' ':'')+'Built from the board at '+when(at)+'. We recheck each slip when you open it.';
+      return (fromView?fromView[0]+' ':'')+'Built from the board at '+when(at)+'. We recheck each slip when you open it.'+(b.said?' '+b.said:'');      /* gen-1: a ticked sport that came up short, said where the batch is read */
     }
     const moved=Object.values(st.legs).filter(l=>!['started','unchanged','unknown'].includes(l.state)).length;
     if(moved)return `${moved} ${moved===1?'pick has':'picks have'} changed since generation. Each slip is rechecked before it opens.`;
@@ -3600,9 +3604,10 @@ export function mount(C) {
     filters:{mode_soon:'starting after your time window',mode_watch:'not on your watchlist',mode_game:'from other games',started:'starting within 2 minutes',research:'from a sport not ticked',side:'outside your Over / Under choice',market:'outside your markets',
       excluded:'left out after a failed recheck',awp_hs:'AWPer headshot lines'},
     ev:{not_positive:'with no positive expected value'},
-    line_rule:{line_rule:'goblin or demon lines (your line rule)'}};
+    line_rule:{line_rule:genAll()?'goblin or demon lines':'goblin or demon lines (your line rule)'}};
   function shortLine(b,o){
     const e=b.pool?.eligible, got=(b.slips||[]).length, want=o.count||0, size=o.size||0;
+    if(!got&&b.said)return esc(b.said);
     if(!e||!e.need||got>=want)return '';
     const lab=esc(C.PLATFORMS[o.platform]?.label||'this platform');
     if(!o.games||o.games!=='stacks'){if(e.matches<e.need.matches){const m=e.need.matches-e.matches;
@@ -3625,7 +3630,7 @@ export function mount(C) {
       return `<li><span>${esc(x.label)}</span><b class="sc-num">${esc(x.kept)}</b>${why?`<small>Left out: ${why}</small>`:''}</li>`;}).join('');
     const e=b.pool?.eligible, line=!short?'':o.mode?esc(b.note||''):shortLine(b,o), fix=short&&o.mode&&BM()?bmFixHtml(b,o):short&&U9A()?deadEnd1209(b,o):'';
     const head=e?`${esc(e.legs)} eligible ${e.legs===1?'leg':'legs'} · ${esc(e.props)} ${e.props===1?'prop':'props'} · ${esc(e.matches)} ${e.matches===1?'match':'matches'}`:'Eligible legs';
-    return `<details class="h-elig"${short?' open':''}><summary>${head}</summary>${line?`<p class="h-elig-short">${line}</p>`:''}${fix}<ol class="h-elig-stages">${rows}</ol><p class="h-elig-note">Counts are for ${esc(C.PLATFORMS[o.platform]?.label||'')} across the ticked sports. Widening a filter adds legs; no leg is added just to fill a slip.</p></details>`;
+    return `<details class="h-elig"${short?' open':''}><summary>${head}</summary>${line?`<p class="h-elig-short">${line}</p>`:''}${fix}<ol class="h-elig-stages">${rows}</ol><p class="h-elig-note">Counts are for ${esc(C.PLATFORMS[o.platform]?.label||'')} across the ticked sports. Widening a filter adds legs${genAll()?'':'; no leg is added just to fill a slip'}.</p></details>`;
   }
   /* ui-1209 (audit 2026-12-09: 24 of 73 live setting combinations came back with 0 slips, every one a real board limit - CS2 had 3
      PrizePicks matches for a 4-6 pick slip while Underdog had 5; no tennis on PrizePicks, no soccer on Underdog): a short batch offers
@@ -4065,7 +4070,7 @@ export function mount(C) {
     const acts=[],size=Number(o.size)||0,min=o.entryType==='flex'?3:2,pairs=o.mode==='corr'||o.mode==='game',have=BM()?.pair_sports?.[o.platform]||[];
     const html=()=>`<div class="h-gen-fix"><span class="h-gen-fix-h">Ways to fill this batch</span>${acts.slice(0,4).map(([id,t,s])=>`<button class="h-gen-act" data-hub="gen-fix" data-id="${esc(id)}"><b>${esc(t)}</b><small>${esc(s)}</small></button>`).join('')}</div>`;
     if(b.blocked){                                           /* the named pick itself cannot be used: only its own setting, another pick or another build helps */
-      const app=String(o.around||'').split('|')[1],one={line_rule:['lines:all','Allow any lines','Goblins and demons included'],awp_hs:['awphs:allow','Allow AWPer headshots','Your pick is one'],
+      const app=String(o.around||'').split('|')[1],one={line_rule:genAll()?null:['lines:all','Allow any lines','Goblins and demons included'],awp_hs:['awphs:allow','Allow AWPer headshots','Your pick is one'],
         market:['markets:all','Use every market','Your pick’s market is unticked'],platform:[`platform:${app}`,`Build on ${bmApp(app)}`,'Your pick is on that app'],side:o.side&&o.side!=='any'?['side:any','Either side','Overs and Unders']:null}[b.blocked];
       if(one)acts.push(one);
       acts.push(['mode:around','Choose another pick','Find a player to build around'],['mode:top','Use Top picks','Grader’s top-ranked picks for your settings']);
@@ -4109,19 +4114,25 @@ export function mount(C) {
     $('hub-build-panel').querySelector(`[data-id="${w}"]`)?.focus({preventScroll:true});return generate();}
   /* the listed pairs of one slip in words, and who sets its payout */
   const bmPairsHtml=s=>!s.pairs?.length?'':`<div class="bm-pairs"><b>Why these go together</b>${s.pairs.map(t=>`<p>${esc(t)}</p>`).join('')}${s.pair_n>s.pairs.length?`<small>${s.pair_n-s.pairs.length} more ${s.pair_n-s.pairs.length===1?'pair':'pairs'} on this slip move together too.</small>`:''}${s.payout_note?`<small>${esc(s.payout_note)}</small>`:''}</div>`;
+  /* a sport's box: soccer, tennis and the sports that joined later start unticked, so a default batch stays what it was */
+  const genSport=s=>`<label><input type="checkbox" value="${s}"${['soccer','tennis'].includes(s)||R.me.features?.new_sports?.[s]?'':' checked'}><span>${SPORTS[s]}</span></label>`;
+  function addGenSports(added){                              /* a sport that came onto the board after the page was built */
+    const box=$('hub-generation-sports');if(!box||!genAll())return;
+    for(const s of added)if(!box.querySelector(`input[value="${CSS.escape(s)}"]`))box.insertAdjacentHTML('beforeend',genSport(s));
+  }
   function generatorHtml() {
-    return `<section class="h-generator" aria-label="Generate slips"><span class="h-eyebrow">LINEUP GENERATOR</span><h2>Build your batch</h2><p>Choose your sports and entry size. Review each generated slip before adding it to your picks. Slips are built from PrizePicks and Underdog lines.</p>${modesHtml()}<fieldset id="hub-generation-sports"><legend>Eligible sports</legend>${allowed().filter(s=>s!=='dota'||dotaSlips()).filter(s=>!(R.me.features&&R.me.features.new_sports&&R.me.features.new_sports[s])).map(s=>`<label><input type="checkbox" value="${s}"${['soccer','tennis'].includes(s)?'':' checked'}><span>${SPORTS[s]}</span></label>`).join('')}</fieldset><div class="h-generator-controls">
+    return `<section class="h-generator" aria-label="Generate slips"><span class="h-eyebrow">LINEUP GENERATOR</span><h2>Build your batch</h2><p>Choose your sports and entry size. Review each generated slip before adding it to your picks. Slips are built from PrizePicks and Underdog lines.</p>${modesHtml()}<fieldset id="hub-generation-sports"><legend>Eligible sports</legend>${allowed().filter(s=>s!=='dota'||dotaSlips()).filter(s=>genAll()||!(R.me.features&&R.me.features.new_sports&&R.me.features.new_sports[s])).map(genSport).join('')}</fieldset><div class="h-generator-controls">
       <div class="h-generator-step"><span>01</span><h3>Entry setup</h3></div><label>Platform<select id="hub-generation-book"><option value="prizepicks">PrizePicks</option><option value="underdog">Underdog</option></select></label>
       <label>Entry type<select id="hub-generation-type" aria-describedby="hub-generation-type-help"><option value="power">Power</option><option value="flex">Flex</option></select><small id="hub-generation-type-help">${entryHelp('prizepicks')}</small></label>
       <label>Number of slips<select id="hub-generation-slips">${[1,2,4,8,12].map(n=>`<option value="${n}" ${n===8?'selected':''}>${n===1?'1 slip':n+' slips'}</option>`).join('')}</select></label>
       <label>Picks per slip<select id="hub-generation-count">${[2,3,4,5,6].map(n=>`<option value="${n}">${n} picks</option>`).join('')}</select></label>
       <div class="h-generator-step"><span>02</span><h3>Selection rules</h3></div><label>Sport mix<select id="hub-generation-mix"><option value="any">Any mix</option><option value="mixed">Mixed sports</option><option value="single">One sport</option></select></label>
-      <label class="h-goblin-rule">Goblins<select id="hub-generation-lines" aria-describedby="hub-generation-lines-help">${LINE_RULES.map(([v,t])=>`<option value="${v}"${v===H.slipLines?' selected':''}>${t}</option>`).join('')}</select><small id="hub-generation-lines-help">Goblins are easier lines that pay less. Grader leaves them out unless you allow them.</small></label>
+      ${genAll()?'<select id="hub-generation-lines" hidden style="display:none"><option value="standard">Standard lines only</option></select>':`<label class="h-goblin-rule">Goblins<select id="hub-generation-lines" aria-describedby="hub-generation-lines-help">${LINE_RULES.map(([v,t])=>`<option value="${v}"${v===H.slipLines?' selected':''}>${t}</option>`).join('')}</select><small id="hub-generation-lines-help">Goblins are easier lines that pay less. Grader leaves them out unless you allow them.</small></label>`}
       ${allowed().includes('cs2')?`<label class="h-goblin-rule h-awp-rule" id="hub-generation-awphs-wrap">AWPer headshots<select id="hub-generation-awphs" aria-describedby="hub-generation-awphs-help"><option value="out"${H.awpHs==='out'?' selected':''}>Leave out</option><option value="allow"${H.awpHs==='allow'?' selected':''}>Allow</option></select><small id="hub-generation-awphs-help">CS2 headshot lines for AWPers. Grader leaves them out of your slips and suggested swaps unless you allow them.</small></label>`:''}
       <label>Game selection<select id="hub-generation-games"><option value="spread">One per match</option><option value="stacks">Same match (Underdog)</option></select></label>
       <label>Prop reuse<select id="hub-generation-repeats"><option value="allow">Allow across slips</option><option value="none">No repeat props</option><option value="players">No repeat players</option></select></label>
       <details class="h-generation-more"><summary>More filters <span id="hub-generation-filter-count"></span></summary><div><label>Pick side<select id="hub-generation-side"><option value="any">Either side</option><option value="over">Overs only</option><option value="under">Unders only</option></select><small>Uses Grader’s recommended side. Picks are never flipped to fill a slip.</small></label><fieldset id="hub-generation-markets" class="h-gen-markets"><legend>Markets</legend><p id="hub-generation-markets-note">Every market of the ticked sports. Untick a market to leave it out.</p><div id="hub-generation-markets-list"></div></fieldset></div></details>
-      <div class="h-generation-submit"><p id="hub-generation-summary" role="status" aria-live="polite"></p><button id="hub-generate" data-hub="generate">Generate slips</button><small>Current lines are rechecked before results appear.</small></div></div><p id="hub-generation-status" role="status" aria-live="polite"></p><div id="hub-generation-why"></div><details><summary>How lineups are built</summary><p>Only open lines enter: the platform feed is current, the match has not started, Grader’s side is offered and the line is not held. Each sport applies its own eligibility checks. Rankings use the model estimate and settled results where available. A player’s grade describes the forecast. A draft can include research picks with no stake. Auto-build compares eligible combinations under the app’s entry rules. It takes one leg per player and uses different matches, unless you allow same-match legs on Underdog. The all-hit estimate assumes different matches are independent. A push counts as no win on that leg. Actual payouts can change after a push. Goblins (PrizePicks lines set below the standard line, which pay less) stay out of every slip and every suggested swap unless you allow them under Goblins: at most one per slip, or any number; No goblins or demons keeps standard lines only. A goblin you add yourself is never removed. AWPer headshots (CS2 headshot lines for players Grader lists as AWPers) stay out of every CS2 slip and suggested swap unless you allow them; one you add yourself stays on your slip. No repeat players uses each player once across the batch, even across different stats. No repeat props limits each player’s stat and period to one slip, including all lines and sides. When repeats are allowed, a leg already used ranks lower. The same slip is never built twice. Every slip is rechecked against the current offer before it appears.</p></details></section>`;
+      <div class="h-generation-submit"><p id="hub-generation-summary" role="status" aria-live="polite"></p><button id="hub-generate" data-hub="generate">Generate slips</button><small>Current lines are rechecked before results appear.</small></div></div><p id="hub-generation-status" role="status" aria-live="polite"></p><div id="hub-generation-why"></div><details><summary>How lineups are built</summary><p>Only open lines enter: the platform feed is current, the match has not started, Grader’s side is offered and the line is not held. Each sport applies its own eligibility checks. Rankings use the model estimate and settled results where available. A player’s grade describes the forecast. A draft can include research picks with no stake. Auto-build compares eligible combinations under the app’s entry rules. It takes one leg per player and uses different matches, unless you allow same-match legs on Underdog. The all-hit estimate assumes different matches are independent. A push counts as no win on that leg. Actual payouts can change after a push. ${genAll()?'Slips and suggested swaps use standard lines only: no goblins, demons or alternate lines. A line you add yourself is never removed. When a sport has too few picks with a B or better, C grades and then Leans can fill the batch, and the result says so.':'Goblins (PrizePicks lines set below the standard line, which pay less) stay out of every slip and every suggested swap unless you allow them under Goblins: at most one per slip, or any number; No goblins or demons keeps standard lines only. A goblin you add yourself is never removed.'} AWPer headshots (CS2 headshot lines for players Grader lists as AWPers) stay out of every CS2 slip and suggested swap unless you allow them; one you add yourself stays on your slip. No repeat players uses each player once across the batch, even across different stats. No repeat props limits each player’s stat and period to one slip, including all lines and sides. When repeats are allowed, a leg already used ranks lower. The same slip is never built twice. Every slip is rechecked against the current offer before it appears.</p></details></section>`;
   }
   /* 30 days of the record; a run of days with no decided pick folds into one quiet tile instead of a wall of dashes */
   function calendarHTML(doc){
