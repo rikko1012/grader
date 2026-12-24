@@ -705,6 +705,27 @@ html[data-ui-v3] #u-hub #hub-empty.sc-bd-loading{padding:16px 20px!important;bor
 html[data-ui-v3] #u-hub .sc-bd-skel{display:grid;gap:0;padding:0 20px 8px;border-radius:0 0 var(--sc-r-xl) var(--sc-r-xl);background:var(--sc-s1);box-shadow:var(--sc-ring)}
 html[data-ui-v3] #u-hub .sc-bd-skel .sc-skrow{display:grid;grid-template-columns:32px minmax(0,1fr) 72px 72px;align-items:center;gap:12px;min-height:56px;border-top:1px solid var(--sc-hair)}
 html[data-ui-v3] #u-hub .sc-bd-skel .sc-sk.c{width:32px;height:32px;border-radius:50%}
+/* cards-1223: the place of a card on phone and tablet, in the card's own measures (cards-1223.css); the words stay for a screen reader */
+@media (max-width:1100px){
+  html[data-ui-v3][data-pg-cards] #u-hub #hub-empty.sc-bd-loading{position:absolute!important;width:1px!important;height:1px!important;min-height:0!important;margin:0!important;padding:0!important;overflow:hidden!important;clip-path:inset(50%)}
+  html[data-ui-v3] #u-hub .sc-bd-cards{display:block;padding:0;background:none;box-shadow:none}
+  .sc-bd-cards .k{box-sizing:border-box;height:200px;margin:0 10px 10px;padding:12px 14px 0;border:1px solid var(--sc-hair);border-radius:14px;background:var(--sc-s1);overflow:hidden}
+  .sc-bd-cards i{display:block;height:11px}
+  .sc-bd-cards .k-h{display:flex;gap:10px;height:40px}
+  .sc-bd-cards .k-h>i{flex:none;width:40px;height:40px;border-radius:50%}
+  .sc-bd-cards .k-h>b{flex:1 1 0;display:grid;align-content:center;gap:9px}
+  .sc-bd-cards .k-h>b:last-child{flex:0 0 84px;justify-items:end}
+  .sc-bd-cards .k-h>b>i{width:100%}
+  .sc-bd-cards .k-h>b>i:last-child{width:66%}
+  .sc-bd-cards .k-f{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:18px;align-items:center;height:32px;margin-top:12px}
+  .sc-bd-cards .k-f+.k-f{margin-top:9px}
+  .sc-bd-cards .k-b{display:flex;align-items:center;height:40px;margin:11px -14px 0;padding:0 14px;border-top:1px solid var(--sc-hair)}
+  .sc-bd-cards .k-b>i{width:42%}
+}
+@media (min-width:700px) and (max-width:1100px){
+  html[data-ui-v3] #u-hub .sc-bd-cards{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;padding:0 10px 10px}
+  .sc-bd-cards .k{margin:0}
+}
 
 /* reduced motion: no spin, no shimmer, no row fade; the busy state stays visible as a muted, dimmed control */
 @media (prefers-reduced-motion:reduce){
