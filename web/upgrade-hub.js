@@ -190,8 +190,11 @@ export function mount(C) {
   let LIVE=null,paintW=null,paints=0;                             /* paints: whole-board paints so far (paintRows gives way to one) */
   const openLines=src=>src.filter(r=>!C.started(r)&&!unavailableReason(r));
   const liveOf=src=>{if(!LIVE)return openLines(src);let l=LIVE.get(src);if(!l){l=openLines(src);LIVE.set(src,l);}return l;};
-  function setHtml(el,html){if(FAST&&el.__h===html)return;if(window.ScoutLive)putHtml(el,el.__h,html);else el.innerHTML=html;el.__h=html;}
-  function setText(el,t){if(FAST&&el.textContent===t)return;const n=el.firstChild;if(window.ScoutLive&&n?.nodeType===3&&!n.nextSibling&&t)n.data=t;else el.textContent=t;}
+  function setHtml(el,html){if(FAST&&el.__h===html)return;el.innerHTML=html;el.__h=html;}
+  function setText(el,t){if(!FAST||el.textContent!==t)el.textContent=t;}
+  /* live-1223: the counts that move with every live step (the board's, the play buttons') change in the text node they have: a new one costs the
+     page as much as a new row. Whoever watches them hears a changed text too. */
+  function setCount(el,t){const n=el.firstChild;if(LINES_ON()&&n?.nodeType===3&&!n.nextSibling&&t){if(n.data!==t)n.data=t;}else setText(el,t);}
   const laterJobs=new Map();let laterQ=false;
   function afterFrame(name,fn){
     laterJobs.set(name,fn);if(laterQ)return;laterQ=true;
@@ -1093,7 +1096,7 @@ export function mount(C) {
       const n=playsCount(b.dataset.id);let chip=b.querySelector('.h-plays');
       if(n==null){chip?.remove();b.setAttribute('aria-label',b.dataset.base);return;}
       if(!chip){chip=document.createElement('span');chip.className='h-plays';chip.setAttribute('aria-hidden','true');b.appendChild(chip);}
-      setText(chip,String(n));b.setAttribute('aria-label',`${b.dataset.base}, ${n} ${n===1?'play':'plays'}`);
+      setCount(chip,String(n));b.setAttribute('aria-label',`${b.dataset.base}, ${n} ${n===1?'play':'plays'}`);
     });
   }
   /* start countdown on the game header row and the card; the ticker below keeps it current between board refreshes */
@@ -2117,7 +2120,7 @@ export function mount(C) {
     return {cols:9+(H.showEdge?1:0)+(MXC()?1:0),headers:H.sortBy==='start'};
   }
   function boardRest(list,{players,size,total,lines,pages},nx=null){
-    if(!NEXT||H.loading&&!list.length)setText($('hub-count'),H.loading&&!list.length?'Loading lines…':`${total.toLocaleString()} ${total===1?'player':'players'} · ${lines.toLocaleString()} ${lines===1?'line':'lines'}`);
+    if(!NEXT||H.loading&&!list.length)setCount($('hub-count'),H.loading&&!list.length?'Loading lines…':`${total.toLocaleString()} ${total===1?'player':'players'} · ${lines.toLocaleString()} ${lines===1?'line':'lines'}`);
     $('hub-clear').hidden=!activeFilters()&&(H.book==='all'||QOL())&&!H.q&&!H.research?.active();
     setHtml($('hub-chips'),filterChips());
     try{quick1209();}catch(e){/* the toolbar keeps its own controls */}
