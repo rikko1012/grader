@@ -37,7 +37,9 @@ def board(h, srv, key):
         for r in doc["records"]:
             if r["offer"]["platform"] == app: r["offer"]["seen_at"] = stamp(clock[0])
         for r in rng.sample(doc["records"], 40): r["offer"]["line"] += 1; r["offer"]["revision"] += "+"
-        BODY[0] = dump(doc)
+        body = dump(doc)
+        ll.note("nba", body, server.compress_br(body, "application/json")[0], order=time.time())     # as workspace_ready.keep tells of each board it keeps
+        BODY[0] = body
     h.send_shared(("ws_board", "nba"), 200, BODY[0], keep=60)
 wa.get_board = lambda h, srv, q, *a: board(h, srv, "nba")
 wa.GET["board"] = wa.get_board
