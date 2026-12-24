@@ -84,4 +84,8 @@ def _build(body, vs):
                  (b'<script src="/upgrade/review-ask.js"', "/upgrade/review-ask.js"), (b'<script src="/v3/member.js"', "/v3/member.js"),
                  (b'<link rel="stylesheet" href="/v3/member.css"', "/v3/member.css")):
         out = out.replace(a, a.replace(p.encode(), url(p)), 1)
-    return out.replace(b'<link rel="stylesheet" href="/scout-ui.css?v=3">', b'<link rel="stylesheet" href="' + url("/scout-ui.css") + b'">', 1)
+    out = out.replace(b'<link rel="stylesheet" href="/scout-ui.css?v=3"', b'<link rel="stylesheet" href="' + url("/scout-ui.css") + b'"', 1)
+    # the iPhone app's copy (ui_v3._app_copy) also fetches each sheet ahead by name: the same name, or it would be fetched twice
+    for a, p in (("/scout-ui.css?v=3", "/scout-ui.css"), ("/v3/member.css", "/v3/member.css"), *((p, p) for p in SHEETS)):
+        out = out.replace(b'<link rel="preload" href="' + a.encode() + b'" as="style">', b'<link rel="preload" href="' + url(p) + b'" as="style">', 1)
+    return out

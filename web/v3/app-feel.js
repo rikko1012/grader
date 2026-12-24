@@ -50,7 +50,7 @@
 
   /* ---------------------------------------------------------------- 3. sheets */
   /* a press that does nothing but close the sheet it is in */
-  var SHUT = '[data-rx="close"],[data-af="close"],[data-bell="close"],[data-split-action="cancel"],[data-u="tclose"],[data-u="pclose"],.dx-sheet form[method="dialog"] button,.h-pop-foot [data-hub="filters"]';
+  var SHUT = '[data-rx="close"],[data-bell="close"],[data-split-action="cancel"],[data-u="tclose"],[data-u="pclose"],.dx-sheet form[method="dialog"] button,.h-pop-foot [data-hub="filters"]';
   var sheets = [], falling = [], again = false;
   function sheetOf(n) {
     if (n.__fe) return n.__fe;
@@ -430,7 +430,7 @@
 
     function mine(e) { e.preventDefault(); e.stopImmediatePropagation(); }
     card = {gone: gone, keep: keep, back: function (e) {
-      if (!up(e.target, '#hub-card [data-af="back"],#hub-card ' + CLOSE) || !goOut()) return false;
+      if (!up(e.target, '#hub-card ' + CLOSE) || !goOut()) return false;
       mine(e);
       return true;
     }, flick: function (e) {                                  /* a pull down on the card's head, as the hub reads it */

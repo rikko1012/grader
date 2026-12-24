@@ -111,6 +111,7 @@
             if (r.status === 503) throw new ApiError("unavailable", 503, b.error);
             if (r.status === 404) throw new ApiError("notfound", 404, b.error);
             if (!r.ok) throw new ApiError("error", r.status, b.error);
+            stdLines(b);
             var v = {data: b, at: Date.now(), stale: false};
             self.mem[key] = v;
             return v;
@@ -631,6 +632,19 @@
     var ls = lines.filter(Boolean);
     if (!ls.length && !buttons) return "";
     return '<details class="sw-tech"><summary>Details</summary><div class="sw-small sw-faint">' + ls.join("<br>") + "</div>" + (buttons ? '<div class="sw-tech-src">' + buttons + "</div>" : "") + "</details>";
+  }
+  // std-1 (sports/std_lines.py): on another line than the prop's standard one a quote has no letter and says which line is graded; where
+  // its side pays less than a standard pick it has the letter that counts it. Read once here, so every page below prints the same.
+  var STD_SKIP = {fc: 1, forecasts: 1, forecast_detail: 1, factors: 1, history: 1, x: 1};
+  function stdLines(v) {
+    if (!v || typeof v !== "object") return;
+    if (Array.isArray(v)) { for (var i = 0; i < v.length; i++) if (v[i] && typeof v[i] === "object") stdLines(v[i]); return; }
+    if (v.std && v.x) {
+      if (v.std.n !== undefined) { v.x = Object.assign({}, v.x, {b: "std_line", t: "Standard line " + S.line(v.std.n)}); delete v.x.gr; }
+      else if (v.std.g) v.x = Object.assign({}, v.x, {gr: v.std.g});
+      delete v.x.bp;
+    }
+    for (var k in v) if (!STD_SKIP[k] && v[k] && typeof v[k] === "object") stdLines(v[k]);
   }
   // rg-1 research grade of a quote: the server's letter (sports/board_view.quote_x q.x.gr) - every surface renders it
   // A held quote (q.x.b: cap-3 near-even price, sg-2 sanity, vg-1 gate) has no letter; it says why in the server's own text

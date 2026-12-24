@@ -140,3 +140,17 @@ def test_off_switch_and_other_sports_keep_no_reserve(monkeypatch):
     monkeypatch.delenv("SLIP_DROP_C")
     sq.pool([_rec(sport="soccer", stat="shots", grade="C")], research_ok=True, reserve=spare)
     assert spare == []
+
+
+def test_a_build_filled_with_leans_says_leans(monkeypatch):
+    """Dec 24, Underdog NBA live: six picks whose B had become a Lean because they pay 0.62x to 0.80x, under a note that spoke of C letters."""
+    snap = _board(monkeypatch, "BBBB")
+    for x in snap["index"].values():
+        r = x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
+        r["offer"][r["scout"]["side"]]["payout"] = 0.7
+        r["scout"].update(grade="Lean", paid_from="B")
+        x["rec"] = json.dumps(r)
+    monkeypatch.setattr(workspace_api.grade_every, "for_slips", lambda sport, recs: recs)
+    doc = _gen(_opts(size=2, count=1))
+    assert len(doc["slips"]) == 1 and doc["slips"][0]["why"].endswith(workspace_api.LEAN_NOTE)
+    assert doc["note"] == "Too few NBA picks have a B or better right now, so these slips also use Leans, some of them below break-even."

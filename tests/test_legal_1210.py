@@ -56,7 +56,7 @@ def test_sitemap_lists_terms_and_privacy(live):
 
 def test_terms_cover_the_required_points():
     t = _text(legal.page("/terms"))
-    assert "Last updated December 23, 2026" in t
+    assert "Last updated December 24, 2026" in t
     for need in ("Nothing on Prop Grader is betting, financial or professional advice", "promise of any outcome", "at least 18 years old",
                  "21 where local law requires", "laws where you live", "not affiliated with or endorsed by PrizePicks, Underdog",
                  "sold and billed by Whop", "renew automatically", "cancel at any time from your Whop account",
@@ -68,7 +68,7 @@ def test_terms_cover_the_required_points():
 
 def test_privacy_states_the_checked_facts():
     t = _text(legal.page("/privacy"))
-    assert "Last updated December 23, 2026" in t
+    assert "Last updated December 24, 2026" in t
     assert whop_auth.member_days() == 180 and "each visit renews it for up to 180 days" in t           # the session cookie's real lifetime
     assert "one on propsgrader.com that remembers for up to 180 days that a sign-in was started there, without your name" in t
     for need in ("Whop user id", "username or display name", "membership is active", "never receive or store your card",
@@ -98,7 +98,10 @@ def test_privacy_claims_match_the_served_code():
     asks = {f.relative_to(ROOT).as_posix() for f in (ROOT / "web").rglob("*") if f.suffix in (".html", ".js", ".css") and f.is_file()
             and "cdn.whop.com" in f.read_text(encoding="utf-8", errors="ignore")}
     assert asks == {"web/pay/pay.html", "web/pay/pay.js"}                  # "No other page of ours loads this form"
-    assert "skipPixel: true" in (ROOT / "web/pay/pay.js").read_text(encoding="utf-8")       # "the pay page does not load the Whop Pixel"
+    script = (ROOT / "web/pay/pay.js").read_text(encoding="utf-8")       # "in a browser the pay page also loads the Whop Pixel ... inside our app, or with a signal, it does not"
+    assert "skipPixel: !pixel" in script and "pixel = D.pixel === true && !quiet" in script
+    assert "In a browser the pay page also loads the Whop Pixel described above; inside our iPhone app, or with a Global Privacy Control or Do Not Track signal, it does not." in policy
+    assert "to the Join links that open Whop's checkout or our pay page." in policy
     trackers = re.compile(r"googletagmanager|google-analytics|gtag\(|plausible|posthog|hotjar|clarity\.ms|fbq\(|mixpanel|umami", re.I)
     for rel in ("web/landing.html", "web/v3/landing-story.html", "web/v3/landing.html", "web/v3/landing-demo.html",
                 "web/v3/landing-multi.html", "web/seo/sport.html", "web/reviews.html", "web/record.html"):
@@ -171,6 +174,6 @@ def test_the_policy_names_a_feature_only_while_it_is_switched_on(monkeypatch):
         text, terms = policy(pay_on, app_on)
         assert all((w in text) == (pay_on == "1") for w in form) and (plain in text) == (pay_on == "0"), (pay_on, app_on)
         assert all((w in text) == (app_on == "1") for w in note), (pay_on, app_on)
-        day = "December 22, 2026" if (pay_on, app_on) == ("0", "0") else "December 23, 2026"
+        day = "December 22, 2026" if (pay_on, app_on) == ("0", "0") else "December 24, 2026"
         assert "Last updated " + day in text and "Last updated " + day in terms, (pay_on, app_on)
         assert "local storage keeps display choices such as the theme. " in text and text.count("<h2") == 11 and "  " not in re.sub(r"<style>.*?</style>", "", text, flags=re.S)

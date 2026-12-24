@@ -652,13 +652,15 @@
     var calls = cs2 && Array.isArray(arch.cs2) && arch.cs2.indexOf('calls') >= 0;
     var viewBuild = Array.isArray(f.view_build) && f.view_build.length > 0;
     var discord = !!D.querySelector('#sc-v3-more [data-v3-bell-group] a[href]');
+    /* gen-1 (features.gen_all): the sports whose board grades Auto-build picks from */
+    var late = f.gen_all === true && f.new_sports && typeof f.new_sports === 'object' ? Object.keys(f.new_sports).filter(has).map(function (s) { return String(f.new_sports[s]); }) : [];
     var letters = (has('cs2') || has('lol') ? 'CS2 and LoL use A+, A, A-, B+, B and B-. ' : '') + (has('dota') || has('soccer') || has('tennis') ? 'Dota 2, soccer and tennis use A+, A, A-, B+ and B. ' : '') +
       (has('nba') || has('nfl') ? 'NBA and NFL use A, B and C.' : '');
     var S = [];
     S.push({id: 'sports', h: 'Sports covered', show: names.length > 0,
       html: '<p>Your board covers ' + esc(list(names)) + '. A sport appears on the board when it has open lines for the apps you selected.</p>'});
     S.push({id: 'board', h: 'Board', show: true, html: dl([
-      ['Sport tabs', 'Choose a sport or select All to see the active boards together.' + (rx ? ' Open the sport count for the full list of sports and esports.' : '')],
+      ['Sport tabs', 'Choose a sport or select All to see the active boards together.' + (rx ? ' Open the sport count for the full list of sports and esports.' + (window.GraderMySports ? ' Choose my sports in that list puts yours first, in your order.' : '') : '')],
       ['Search', 'Find a player, team or game. The magnifier in the header jumps straight to it.'],
       ['App buttons', 'Show the lines of one app (PP is PrizePicks, UD is Underdog), with how many lines it has on this board.'],
       extras.length ? ['Other apps and books', 'Your board also has ' + list(extras.map(function (b) { return String(b.label); })) + '. Each has its own button with its own lines.' +
@@ -700,12 +702,13 @@
       ['Refine', 'Narrows the view with filters and ranges. Results use the exact line on Grader\u2019s side.'],
       viewBuild ? ['Build from view', 'Runs Auto-build on the lines in the view.'] : null,
       ['Copy link', 'The link button copies a link that reopens this view on any signed-in device.'],
-      window.ScoutUpdates ? ['Since you last looked', 'Above the board: what changed since your previous visit in this browser. New A grades, new lines for starred players, grade changes, and moved lines on your tracked picks and watchlist. Open a row for the latest line.'] : null
+      window.ScoutUpdates ? ['Since you last looked', 'Above the board: what changed since your previous visit' + (D.documentElement.hasAttribute('data-app-feel') ? '' : ' in this browser') + '. New A grades, new lines for starred players, grade changes, and moved lines on your tracked picks and watchlist. Open a row for the latest line.'] : null
     ])});
     S.push({id: 'grades', h: 'Grades, chances, units and Lean', show: true, html: dl([
       ['Grader chance', 'The model\u2019s estimate of the chance Grader\u2019s side comes in at this line. It is labelled Model estimate.'],
       ['Grade letter', ('How strong that chance is: the higher the letter, the higher the chance. ' + letters).trim()],
-      ev ? ['Every line is graded', 'A line the sport\u2019s own model leaves open still gets a grade and a stake: from the sportsbook prices on that prop, the player\u2019s own results and what the line pays. The card says which. ' + (f.every_track === true ? 'You can add them to a slip and track them. They stay out of Auto-build.' : 'These lines stay out of Auto-build and tracked slips.')]
+      ev ? ['Every prop is graded at its standard line', 'Goblins, demons and alternate lines show their own chance and name the standard line and its grade, such as Graded at 6.5 \u00b7 C. They carry no letter or stake of their own. When a side pays less than a standard pick, its letter counts that.'] : null,
+      ev ? ['Where a grade comes from', 'A prop the sport\u2019s own model leaves open still gets a grade and a stake: from the sportsbook prices on that prop, the player\u2019s own results and what the line pays. The card says which. ' + (f.every_track === true ? 'You can add them to a slip and track them. ' + (late.length ? 'Auto-build uses them in ' + esc(list(late)) + '; in the other sports they stay out of it.' : 'They stay out of Auto-build.') : 'These lines stay out of Auto-build and tracked slips.')]
         : ['Model grade', 'A letter marked Model estimate describes the estimated chance at this line. These grades carry 0U and stay out of Auto-build.'],
       ['Stake', 'The units Grader puts on the pick, such as 0.5U or 1U. ' + (ev ? 'The lower the grade or the longer the payout, the smaller the stake.' : 'A graded pick can show Stake 0U when a stake rule holds it at zero; the card says why.')],
       ev ? ['D', 'The app offers one side of this line only, and that side is less likely than not. The stake is the smallest one, 0.1U.'] : null,
@@ -751,7 +754,11 @@
       tickets ? ['Sportsbook slip', 'In Games, the star on a moneyline price adds it to the Sportsbook slip. Recheck price, then Track price saves it to My picks. Tracking records a price and never places a bet.'] : null
     ])});
     S.push({id: 'autobuild', h: 'Auto-build', show: true, html: '<p>Auto-build makes whole slips from PrizePicks and Underdog lines for the sports and entry size you choose. Review each slip before you add it.</p>' +
-      dl(ms.map(function (k) { return [BM_NAME[k], BM_TEXT[k]]; }).concat([['Line rule', 'Your goblin and demon rule (No goblins unless you change it) applies to every slip Grader builds or suggests.']])) +
+      dl(ms.map(function (k) { return [BM_NAME[k], BM_TEXT[k]]; }).concat(f.gen_all === true
+        ? [['Sports', 'Tick any sport on your board, one or several. PrizePicks slips can mix sports; an Underdog slip stays with one.'],
+          ['Standard lines', 'Slips Grader builds or suggests use standard lines only: no goblins, demons or alternate lines.'],
+          ['Few picks', 'When a sport has too few picks with a B or better, C grades and then Leans can fill the batch, and the result says so.']]
+        : [['Line rule', 'Your goblin and demon rule (No goblins unless you change it) applies to every slip Grader builds or suggests.']])) +
       (ms.indexOf('corr') >= 0 ? '<p>Linked picks tend to hit together and miss together.</p>' : '')});
     S.push({id: 'edge', h: 'Edge tools', show: edge.length > 0, html: dl(edge)});
     S.push({id: 'potd', h: 'Pick of the Day', show: potdOn(), html: '<p>Up to one standard PrizePicks line per sport each day, chosen by a fixed rule from graded lines with a positive stake. It stays fixed once posted and shows the result when the game is final.</p>'});

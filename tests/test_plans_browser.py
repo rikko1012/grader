@@ -18,6 +18,7 @@ from tests.test_ui_v3_landing_browser import member_page
 
 PHONE, DESK = {"width": 390, "height": 844}, {"width": 1280, "height": 900}
 APP_PAGE = "exp_W6a3m1Ps4dxbCG"       # the Whop member app page (whop_auth.JOIN_URL): Renew only, never a gate's join link (review 2026-11-30)
+PAY = ["/pay?plan=weekly", "/pay?plan=monthly", "/pay?plan=yearly"]     # where a plan button leads since 2026-12-23 (plans.button_url)
 THREE = ("weekly", "monthly", "yearly")                       # owner 2026-11-30: "3 tops"
 SHOTS = Path(os.environ.get("PLANS_SHOTS") or "")
 CLIPPED = """(sel) => { const out = [];
@@ -55,8 +56,7 @@ def test_story_landing_pricing_lists_the_three_plans(browser, live, size, theme)
         cards = p.locator("#plans a.pk-c")
         assert cards.count() == 3
         hrefs = [cards.nth(i).get_attribute("href") for i in range(3)]
-        assert hrefs == [plans.checkout(k) for k in THREE] and hrefs[2] == plans.default_checkout(plans.get("yearly"))
-        assert all(h.startswith("https://whop.com/") for h in hrefs)
+        assert hrefs == [plans.button_url(k) for k in THREE] and hrefs[2] == PAY[2]              # `live` gives Weekly and Monthly a link of their own: that one stays
         names = [cards.nth(i).locator(".pk-n").inner_text() for i in range(3)]
         assert names == ["Weekly", "Monthly", "Yearly"]
         for i in range(3):
@@ -109,13 +109,13 @@ def test_gate_lists_the_three_plans_for_a_signed_in_non_member(browser, env, mon
         opts = g.locator(".plan-opts a.plan-o")
         assert opts.count() == 3
         assert [opts.nth(i).locator("b").inner_text() for i in range(3)] == ["Weekly", "Monthly", "Yearly"]
-        assert [opts.nth(i).get_attribute("href") for i in range(3)] == [plans.checkout(k) for k in THREE]
+        assert [opts.nth(i).get_attribute("href") for i in range(3)] == PAY
         assert "free" not in g.inner_text().lower() and "trial" not in g.inner_text().lower()
         assert g.locator(".plan-opts a.plan-o.ft").count() == 1 and "$24.99" in g.locator(".plan-opts a.plan-o.ft").inner_text()
         # Release 2's renew line anchors on the first a.go and needs the logout link: both stay, plan links are not .go
         assert g.locator("a.go").count() <= 1 and g.locator("a.plan-o.go").count() == 0
         assert g.locator('a[href="/auth/logout"]').count() == 1
-        assert g.locator("a.go").count() == 1 and g.locator("a.go").get_attribute("href") == plans.join_url()
+        assert g.locator("a.go").count() == 1 and g.locator("a.go").get_attribute("href") == PAY[1]
         assert g.locator("a.go").inner_text() == "Join Monthly on Whop"
         assert g.locator(f'a[href*="{APP_PAGE}"]').count() == 0
         if g.locator("a.go").count():
@@ -210,7 +210,7 @@ def test_other_landing_variants_list_the_three_plans(browser, live, monkeypatch,
         assert cards.count() == n and "trial" not in p.locator("body").inner_text().lower()
         cards.first.scroll_into_view_if_needed()
         for i in range(n):
-            assert cards.nth(i).is_visible() and cards.nth(i).get_attribute("href").startswith("https://whop.com/")
+            assert cards.nth(i).is_visible() and cards.nth(i).get_attribute("href") == plans.button_url(THREE[i])
         assert p.evaluate(CLIPPED, "#plans a.pk-c") == []
         no_h_scroll(p)
         shot(p, f"{variant}-pricing-{size['width']}", p.locator("#plans"))
@@ -245,9 +245,9 @@ def test_other_gates_list_the_three_plans(browser, env, monkeypatch, path, ready
         assert links.count() == 3
         join = {"/lol": ".gate a", "/sports": ".sw-gate a.sw-btn", "/reviews": "#write-body a.btn"}[path]
         join = p.locator(join, has_text="Get membership" if path == "/sports" else "Join on Whop")
-        assert join.count() == 1 and join.get_attribute("href") == plans.join_url(), path
+        assert join.count() == 1 and join.get_attribute("href") == PAY[1], path
         assert p.locator(f'a[href*="{APP_PAGE}"]').count() == 0, path
-        assert [links.nth(i).get_attribute("href") for i in range(3)] == [plans.checkout(k) for k in THREE]
+        assert [links.nth(i).get_attribute("href") for i in range(3)] == PAY
         assert not any(w in links.nth(i).inner_text().lower() for i in range(3) for w in ("free", "trial"))
         for i in range(3):
             box = links.nth(i).bounding_box()
@@ -291,18 +291,18 @@ def test_v3_moneylines_notice_lists_the_three_plans_for_a_signed_in_non_member(b
     try:
         p.wait_for_selector(".v3x-division[aria-label=CS2] .v3x-ml", timeout=30000)
         body = {"error": "members_only", "signed_in": True, "upgrade": "https://whop.com/1timeesports/exp_W6a3m1Ps4dxbCG/app/",
-                "join": plans.join_url(), "plans": plans.public_list()}
+                "join": plans.join_url(), "join_pay": plans.pay_url("monthly"), "plans": plans.public_list()}
         for pat in ("**/api/moneyline-games?*", "**/api/moneylines"):   # registered last, so these answer first
             c.route(pat, lambda r: r.fulfill(status=401, json=body))
         p.locator("[data-v3x=ml-refresh]").click()
         p.wait_for_selector("#v3-ml-section .v3x-auth", timeout=10000)
         note = p.locator("#v3-ml-section .v3x-auth")
         assert "This Whop account does not include the Grader" in note.inner_text()
-        assert note.locator("a", has_text="Join on Whop").get_attribute("href") == plans.join_url()      # never the app page ('upgrade')
+        assert note.locator("a", has_text="Join on Whop").get_attribute("href") == PAY[1]      # never the app page ('upgrade')
         assert note.locator(f'a[href*="{APP_PAGE}"]').count() == 0
         links = note.locator(".v3x-plans a")
         assert links.count() == 3
-        assert [links.nth(i).get_attribute("href") for i in range(3)] == [plans.checkout(k) for k in THREE]
+        assert [links.nth(i).get_attribute("href") for i in range(3)] == PAY
         for i, pl in enumerate(plans.visible()):
             assert links.nth(i).inner_text().startswith(pl.label + ": " + plans.price_text(pl)), (i, links.nth(i).inner_text())
             assert links.nth(i).is_visible() and links.nth(i).bounding_box()["height"] >= 44
@@ -348,7 +348,7 @@ def test_signed_out_gates_join_link_opens_the_monthly_checkout(browser, env, mon
         text = "Get membership" if path == "/sports" else "Join on Whop"
         p.wait_for_selector(sel + ":has-text('" + text + "')", timeout=30000)
         join = p.locator(sel, has_text=text)
-        assert join.count() == 1 and join.get_attribute("href") == plans.join_url(), path
+        assert join.count() == 1 and join.get_attribute("href") == PAY[1], path
         assert p.locator(f'a[href*="{APP_PAGE}"]').count() == 0, path
         assert not p.errors, p.errors
     finally:

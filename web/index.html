@@ -1154,11 +1154,12 @@ const pushTag = (line, mo) => line != null && +line % 1 === 0 && mo && +mo.push 
 let gatePoll = null;
 // owner 2026-11-30: a signed-in visitor without access also sees every plan (the server's plans.py list in /auth/me and the 401
 // answers: name, price, checkout link). Plain links to Whop checkout; nothing here is read from Whop by the page.
+const payPage = u => typeof u === "string" && /^\/pay\?plan=[a-z]+$/.test(u) ? u : "";       // our own pay page (Whop's form in it), when the server names it
 function planOpts(list) {
   const ps = (Array.isArray(list) ? list : []).filter(p => p && typeof p.checkout === "string" && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(p.checkout)).slice(0, 12);
   if (!ps.length) return "";
   return `<div class="plan-opts"><div class="small muted plan-opts-h">Or choose a plan on Whop</div><div class="plan-opts-l">${ps.map(p =>
-    `<a class="plan-o${p.featured ? " ft" : ""}" href="${esc(p.checkout)}"><b>${esc(p.name)}</b><span>${esc(p.price)}${p.per ? ` <i>${esc(p.per)}</i>` : ""}</span>${p.note ? `<small>${esc(p.note)}</small>` : ""}</a>`).join("")}</div></div>`;
+    `<a class="plan-o${p.featured ? " ft" : ""}" href="${esc(payPage(p.pay) || p.checkout)}"><b>${esc(p.name)}</b><span>${esc(p.price)}${p.per ? ` <i>${esc(p.per)}</i>` : ""}</span>${p.note ? `<small>${esc(p.note)}</small>` : ""}</a>`).join("")}</div></div>`;
 }
 function showGate(state) {
   if (state.signed_in && !gatePoll) gatePoll = setInterval(async () => {     // paying right now: let them in as soon as Whop says so
@@ -1166,7 +1167,7 @@ function showGate(state) {
   }, 20000);
   // review 2026-11-30: every join link opens the Monthly checkout ('join' = plans.join_url), never the Whop app page ('upgrade'
   // stays for Renew only); a value that is not a whop.com link draws no link.
-  const g = $("#gate"), up = typeof state.join === "string" && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(state.join) ? state.join : "";
+  const g = $("#gate"), up = payPage(state.join_pay) || (typeof state.join === "string" && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(state.join) ? state.join : "");
   const perks = `<div class="perks">
        <div class="perk"><b>Single Prop</b><span>Grade any CS2 player's kills or headshots line (Maps 1–2, Map 1 or Maps 1–3): Over or Under, the chance, a grade from A+ to B– (or Lean) and suggested units.</span></div>
        <div class="perk"><b>Slate</b><span>Paste up to 15 props and grade them all at once, then build a 2–6 pick slip and check every line before you copy.</span></div>

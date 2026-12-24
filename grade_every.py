@@ -106,15 +106,30 @@ def reread(sport):
     return width(sport) is not None or paid(sport) or pays_on() or standard_line.on()
 
 
-def soft(rec, po, both=False):
+def soft(rec, po, both=False, read=None):
     """A new sport's own chance of Over as it is shown: drawn to even, or where one side is offered to what that side pays. both: another
-    app offers both sides of this very line; then it is read as that one, so one prop never shows two chances at one line."""
+    app offers both sides of this very line; then it is read as that one, so one prop never shows two chances at one line. read: the prop's
+    other lines, so that a one-sided line never says the reverse of a two-sided one (_in_order)."""
     k = width(rec.get("sport"))
     if k is None:
         return po
     one = [s for s in SIDES if _side(rec, s)]
     at = 0. if both or len(one) != 1 else _logit(_share(rec, one[0])[0]) * (1 if one[0] == "over" else -1)
-    return _sig(at + k * (_logit(po) - at))
+    po = _sig(at + k * (_logit(po) - at))
+    return po if both or len(one) != 1 else _in_order(read, rec["offer"]["line"], po)
+
+
+def _in_order(read, line, po):
+    """Over 16.5 is never less likely than Over 17.5: a one-sided line's chance stays on its side of the shown chance of every line of the
+    prop that is offered both ways. Only where the sport's chances are drawn in (WIDTH): there the two kinds are drawn to different marks. With std-1 on
+    such a line has no letter, so only its printed chance moves; without it a D can become a Lean. A rule of order, not measured on results.
+    Off: SCOUT_CBB_ORDER=0."""
+    k = width(read.sport) if read is not None and _on("SCOUT_CBB_ORDER") else None
+    for x in read.both if k is not None else ():
+        model = read.model.get(x)
+        if model and model[1] and x != line:
+            po = (max if x > line else min)(po, _sig(k * model[0]))
+    return po
 
 
 # a hold that states a fact about the game or the player, never an opinion about the line
@@ -572,7 +587,7 @@ def chance(rec, read):
     alone = width(sport) or alone                            # ap-3: a held chance is the same model, so the same width
     both = line in read.both or len(one) == 2                # another app offers both sides of this very line: read it as that one
     if model and model[1] and (model[2] == line or not price):
-        return soft(rec, _sig(model[0]), both), "model", {}
+        return soft(rec, _sig(model[0]), both, read), "model", {}
     if price:
         lo = wb * price[0] + (wm * model[0] if model else .05 * z(form[0]) if form else 0.)
         po, mid = _crowded(sport, rec, _sig(lo)), read.centre()
@@ -585,7 +600,8 @@ def chance(rec, read):
             x = (x + _logit(_over(form[0], line, sport, stat, label))) / 2
         if not both:                                         # one side offered: drawn to what that side pays, not to even
             at = _logit(_share(rec, one[0])[0]) * (1 if one[0] == "over" else -1)
-        return _crowded(sport, rec, _sig(at + alone * (x - at))), "model", {}
+        po = _sig(at + alone * (x - at))
+        return _crowded(sport, rec, po if both else _in_order(read, line, po)), "model", {}
     if not both:
         p, n, won = _share(rec, one[0])
         return (p if one[0] == "over" else 1 - p), "share" if n else "payout", {"n": n, "won": won}
@@ -688,19 +704,20 @@ def _counted(rec, sc, read=None):
     stays, a letter only goes down, a row without a letter gets none. The block itself where nothing changes."""
     sport, side, po = rec.get("sport"), sc.get("side"), _own(sc)
     k, pays = width(sport), paid(sport) or _short(rec, side)
-    if (k is None and not pays) or po is None or sc.get("ap"):
+    if (k is None and not pays) or po is None or sc.get("ap") or sc.get("drawn"):      # drawn: read this way already, never drawn in twice
         return sc
     new = {}
     if k is not None:
-        po = soft(rec, po, read is not None and rec["offer"]["line"] in read.both)
-        new = {"p_over": round(po, 6), "p_under": round(1 - po, 6)}
+        po = soft(rec, po, read is not None and rec["offer"]["line"] in read.both, read)
+        new = {"p_over": round(po, 6), "p_under": round(1 - po, 6), "drawn": True}
         new["p_side"] = new["p_" + side]
     was, name = sc.get("grade"), letter(sport, po if side == "over" else 1 - po, ratio(rec, side) if pays else 1.)
     if was in RANK and RANK.index(name) > RANK.index(was):
         new["grade"] = name
     if not new:
         return sc
-    return dict({k: v for k, v in sc.items() if k != "shown" or "p_side" not in new}, **new)
+    no_best = new.get("grade") in ("Lean", "D")               # "Best prop" is the best of the lettered lines
+    return dict({k: v for k, v in sc.items() if (k != "shown" or "p_side" not in new) and not (no_best and k == "featured")}, **new)
 
 
 def _short(rec, side):
@@ -1107,9 +1124,13 @@ def _make(key, body, cut=0):
     return out
 
 
+def one_answer_on():
+    return os.environ.get("SCOUT_ONE_ANSWER", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def _swap(sport, attached, out):
-    """The comparison step keeps the finished answer from now on, not the copy without these grades."""
-    if out is attached:
+    """The comparison step keeps the finished answer from now on, not the copy without these grades. SCOUT_ONE_ANSWER=0: both stay."""
+    if out is attached or not one_answer_on():
         return False
     import supplemental_quotes
     return supplemental_quotes.graded(sport, attached, out)
@@ -1121,7 +1142,7 @@ def tail_body(sport, base, attached, wait=False):
     if not enabled() or attached is base or not isinstance(attached, (bytes, bytearray)):
         return attached
     cut = len(base) - 1 if isinstance(base, (bytes, bytearray)) else 0       # attach() adds its rows after the board's own bytes
-    same = 0 < cut < len(attached) and attached[cut:cut + 2] == b',"' and attached[max(0, cut - 4096):cut] == base[max(0, cut - 4096):cut]
+    same = one_answer_on() and 0 < cut < len(attached) and attached[cut:cut + 2] == b',"' and attached[max(0, cut - 4096):cut] == base[max(0, cut - 4096):cut]
     return board_body(sport, attached, "+", wait=wait, cut=cut if same else 0)
 
 
@@ -1316,7 +1337,8 @@ def receipt(sport, payload, rec=None):
         s, own = view(rec, read).get("scout") or {}, rec.get("scout") or {}
         if s.get("side") == payload["scout_side"] and any(s.get(k) != own.get(k) for k in ("grade", "p_side", "units")):
             return dict(payload, displayed_p=s.get("p_side"), grade=s.get("grade"), units=s.get("units") or 0.0,
-                        units_model=s.get("units_model") or 0.0, stake_reason=s.get("stake_reason") or (s.get("hold") or {}).get("reason"))
+                        units_model=s.get("units_model") or 0.0, stake_reason=s.get("stake_reason") or (s.get("hold") or {}).get("reason"),
+                        **({"std": dict(s["std"], text=s["hold"]["short"])} if s.get("std") and s.get("hold") else {}))
     if _num(payload.get("units")) and payload["units"] > 0:
         return payload
     name = payload.get("grade")

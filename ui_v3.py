@@ -154,6 +154,13 @@ def cards_on():
     return os.environ.get("SCOUT_CARDS_1223", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+def switch_on():
+    """cardswitch-1223 (owner 2026-12-23: "make sure player cards don't refresh after switching a different prop so people can check maps
+    easily"): the open card stays one card from prop to prop; the page's head marks it (data-pg-switch), web/upgrade-hub.js and
+    web/v3/player.js do the rest. ON unless SCOUT_CARD_SWITCH=0 / false / off / no (read per request, no deploy)."""
+    return os.environ.get("SCOUT_CARD_SWITCH", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def qol_on():
     """qol-1223: the small helps on the board, the slip and My picks (features.qol for upgrade.js and the hub, web/v3/qol-1223.* for the rest):
     ON unless SCOUT_QOL_1223=0 / false / off / no (read per request, no deploy). Off = the pages work as before; the repairs in upgrade.js, upgrade-hub.js
@@ -161,18 +168,33 @@ def qol_on():
     return os.environ.get("SCOUT_QOL_1223", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+def my_sports_on():
+    """my-sports-1223 (owner 2026-12-23: members "can choose what sports they want to see first"): the sheet to pick and order sports, the row
+    that shows only those, the page that opens on the first one (features.my_sports for the hub, server.MY_SPORTS_HEAD, web/v3/my-sports.*):
+    ON unless SCOUT_MY_SPORTS=0 / false / off / no (read per request, no deploy). Off = every row and picker as before; a saved choice stays saved."""
+    return os.environ.get("SCOUT_MY_SPORTS", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def my_sports_ask_on():
+    """The one small question on a member's first plain visit ("Pick your sports"): ON unless SCOUT_MY_SPORTS_ASK=0."""
+    return my_sports_on() and os.environ.get("SCOUT_MY_SPORTS_ASK", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 # app-feel-1222 (owner 2026-12-22: "our app feels and act's like a site fix this issue also"): the installed iPhone app (and the page
-# opened from the home screen) gets its own frame and touch: app-frame.* = one header, less above the first card; app-feel.* = screens
-# that slide, sheets that follow the finger, nothing that bounces, selects or flashes. Everything is under html[data-app-feel], a mark the
+# opened from the home screen) gets its own touch, never its own look (owner 2026-12-23: "keep this header and style"): app-feel.* = screens
+# that slide, sheets that follow the finger, nothing that bounces, selects or flashes; app-live.* = the last place, no connection, fresh lines. Everything is under html[data-app-feel], a mark the
 # head sets before the first paint, so a browser tab is untouched. SCOUT_APP_FEEL=0 (read per request) leaves the parts and the mark out.
-APP_PARTS = {"member.css": ("app-frame.css", "app-feel.css"), "member.js": ("app-open.js", "app-frame.js", "app-feel.js", "app-live.js")}
+APP_PARTS = {"member.css": ("app-feel.css", "app-live.css"), "member.js": ("app-open.js", "app-feel.js", "app-live.js")}
+# applike-1223 (owner 2026-12-23: "make sure the app behaves like a app and not like a site"): back where it was after the phone loaded the page again,
+# no zoom, our own pages stay in the app. SCOUT_APP_LIKE=0 (read per request) leaves these two out.
+APP_LIKE = {"member.css": "app-like.css", "member.js": "app-like.js"}
 APP_MARK = (b"if(/(?:^|\\s)PropGraderApp\\/1\\.0(?:\\s|$)/.test(navigator.userAgent)){r.setAttribute('data-pg-iphone','');r.setAttribute('data-app-feel','')}"
             b"else if(navigator.standalone===true)r.setAttribute('data-app-feel','');")
 
 
 # app-native-1223: the iPhone app names itself in every request (iphone_welcome.APP_UA), so its member page can be its own copy (page(app=True)):
 #   the last sport, app and tab are in the address before the page asks for a board (app-open.js, first in the head), and
-#   the first frame (app-first.html: header, tabs, card outlines) is painted without waiting for a style sheet, a script or an answer.
+#   the first frame (app-first.html: the brand bar, the head of the page that opens, the bottom bar) is painted without waiting for a style sheet, a script or an answer.
 # Every other request gets the same bytes and cache key as before; SCOUT_APP_FEEL=0 sends the app those too.
 APP_UA = re.compile(r"(?:^|\s)PropGraderApp/1\.0(?=\s|$)")
 _SHEET = re.compile(rb'<link\b[^>]*\brel="stylesheet"[^>]*>')
@@ -190,8 +212,15 @@ def community_on():
 
 
 def app_feel_on():
-    # off until its own header is out of it (owner 2026-12-23: "keep this header and style"): the app gets the site's bytes. =1 turns it on
-    return os.environ.get("SCOUT_APP_FEEL", "0").strip().lower() not in ("", "0", "false", "off", "no")
+    # on again since apphead-1223: the app's own header is out of it, its signed-in pages are the site's phone pages
+    return os.environ.get("SCOUT_APP_FEEL", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def app_parts(name):
+    parts = APP_PARTS[name]
+    if os.environ.get("SCOUT_APP_LIKE", "1").strip().lower() in ("0", "false", "off", "no"):
+        return parts
+    return parts[:-1] + (APP_LIKE[name], parts[-1])               # app-live.js stays the last one: it takes the first frame away
 
 
 def for_app(name, user_agent):
@@ -255,6 +284,8 @@ def bundle(name):
         parts = tuple(parts) + (("book-lines" + name[6:],) if card_books.on() else ())
         if qol_on():
             parts += ("qol-1223" + name[6:],)
+        if my_sports_on():
+            parts += ("my-sports" + name[6:],)
         import live_lines                               # live-1223 (SCOUT_LIVE_LINES): moved lines on open pages in seconds
         parts = parts + (("live-lines" + name[6:],) if live_lines.on() else ())
     if name == "member.css" and cards_on():            # cards-1223
@@ -264,7 +295,7 @@ def bundle(name):
         parts = tuple(parts) + POLISH_PARTS[name]
     # --- /changelog-bell-1220 ---
     if name in APP_PARTS and app_feel_on():                                     # app-feel-1222, last: it only rearranges what is there
-        parts = tuple(parts) + APP_PARTS[name]
+        parts = tuple(parts) + app_parts(name)
     mtimes = tuple((V3 / p).stat().st_mtime for p in parts)
     hit = _BUNDLE.get(name)
     if hit and hit[0] == mtimes:
@@ -291,7 +322,8 @@ def head(name):
     lay = card_layout()
     return (b'<script>(function(){var r=document.documentElement,t=null;window.scoutV3=true;'
             + (b"window.scoutCardDefault='" + lay.encode() + b"';" if lay != "1" else b"")
-            + (b"r.dataset.pgCards='1';" if stem == "member" and cards_on() else b"") +
+            + (b"r.dataset.pgCards='1';" if stem == "member" and cards_on() else b"")
+            + (b"r.dataset.pgSwitch='1';" if stem == "member" and switch_on() else b"") +
             b"try{t=localStorage.getItem('scout-theme');}catch(e){}if(t==='light'||t==='dark')r.dataset.theme=t;"
             + (APP_MARK if stem == "member" and app_feel_on() else b"") + b"})();</script>"
             b'<link rel="stylesheet" href="/v3/' + stem.encode() + b'.css">'
@@ -315,7 +347,7 @@ def page(body, name, app=False):
     """The v3 copy of a page's bytes (already upgraded or not). Memoised per body OBJECT, as upgrade_page is (and per sport list on
     the landing page, two env reads). app = the iPhone app's own copy (for_app)."""
     sp = sports_on() if name == "landing" else ""
-    key = (id(body), name, sp, card_layout(), cards_on(), app_feel_on(), app and community_on(), app)
+    key = (id(body), name, sp, card_layout(), cards_on(), switch_on(), app_feel_on(), app and community_on(), app)
     hit = _PAGE.get(key)
     if hit is not None and hit[0] is body:
         return hit[1]

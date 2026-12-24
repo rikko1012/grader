@@ -255,6 +255,8 @@
     c.comparable = data?.comparable !== false && !(scope && c.r.market.period && scope !== c.r.market.period);
     c.scope = hist.scope_label || original.scope_label || (c.comparable ? c.period : fieldTitle(plain(data?.history_scope) || scope || ''));
   }
+  /* cardswitch-1223: a prop the member comes back to within two minutes shows its research at once and asks the server nothing */
+  const kept = new Map(), KEEP_MS = 120000, SWITCH = document.documentElement.getAttribute('data-pg-switch') === '1';
   const researchQuery = e => String(new URLSearchParams({sport: e.sport, book: e.book, id: e.id, rev: e.revision}));
   /* speed-1222 (SCOUT_FAST_PAGES): the tap sends this beside the card's own request (the server reads the same line for both, once).
      One at a time; load() takes it only for exactly the same line and revision, and checks its answer as before. */
@@ -264,7 +266,8 @@
     if (window.scoutFast !== true || typeof send !== 'function') return;
     const e = r && r.offer && r.market && r.player && r.event ? identity(r) : null;
     if (!e || !Object.values(e).every(v => v != null && v !== '')) return;
-    const query = researchQuery(e);
+    const query = researchQuery(e), same = JSON.stringify(e) + ']';
+    if ([...kept].some(([k, v]) => k.endsWith(same) && Date.now() - v.at < KEEP_MS)) return;      /* load() shows what it kept */
     if (asked && asked.query === query && Date.now() - asked.at < 10000) return;
     if (asked) asked.controller.abort();
     const controller = new AbortController(), mine = asked = {query, controller, at: Date.now()};
@@ -282,6 +285,11 @@
   async function load(c) {
     if (c.researchState === 'loading' || !selected(c)) return;
     const expected = identity(c.r);
+    const slot = JSON.stringify([c.head.__v3Card?.member, expected]), had = SWITCH && kept.get(slot);
+    if (had && Date.now() - had.at < KEEP_MS) {
+      c.research = had.data; c.timeOffset = had.offset; c.researchState = had.state; populate(c);
+      return;
+    }
     if (!c.fetch || !Object.values(expected).every(v => v != null && v !== '')) return;
     const query = researchQuery(expected), early = taken(query);
     const controller = early ? early.controller : new AbortController();
@@ -305,6 +313,7 @@
       }
       c.research = data;
       c.researchState = isList(data.series) || keyCount(data.matchup || {}) || keyCount(data.details || {}) || data.past ? 'ready' : 'empty';
+      if (SWITCH) { kept.delete(slot); kept.set(slot, {data, at: Date.now(), offset: c.timeOffset, state: c.researchState}); while (kept.size > 12) kept.delete(kept.keys().next().value); }
       populate(c);
     } catch (_) {
       if (!selected(c)) return;
@@ -319,17 +328,29 @@
     const old = c.filtered?.[c.selectedIndex];
     const matches = old && old.date && old.opponent ? filterRows(c, c.filters).map((g, index) =>
       g.date === old.date && g.opponent === old.opponent && g.value === old.value ? index : -1).filter(i => i >= 0) : [];
+    adopt(c);
     c.context = researchContext(c, c.teamOdds);
     if (c.dialog?.open) refreshDialog(c);
     c.redraw(true, false, matches.length === 1 ? matches[0] : -1);
   }
+  /* cardswitch-1223: the games the member picked (map, opponent, LAN) stay picked on the player's next prop when it has such games */
+  function adopt(c) {
+    if (!c.want) return;
+    const w = Object.fromEntries(Object.entries(c.want).filter(([k]) => k !== 'value'));
+    if (keyCount(w) && Object.keys(w).every(k => c.fields.has(k)) && filterRows(c, w).length) c.filters = w;
+    else if (keyCount(w) && c.researchState === 'loading') return;
+    c.want = null;
+  }
   function prepare(opts) {
     if (!active || opts.id !== active.id || opts.doc !== active.doc || opts.box !== active.box) {
+      const old = active;
       release();
       const c = active = {...opts, offeredLine: opts.line, research: null, researchState: 'empty', filters: {},
         sortKey: 'date', sortDir: -1, dialog: null};
+      if (SWITCH && old && opts.card && old.card === opts.card) c.want = old.want || old.filters;
       populate(c);
       load(c);
+      adopt(c);
     }
     const c = active;
     c.side = opts.side;

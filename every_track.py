@@ -4,8 +4,9 @@ Owner, Dec 23 2026: "we need to have every single player prop available with a m
 
 THE NUMBERS. The slip and the receipt carry the grade, chance and stake of the board, worked out here from the server's own copy
 (grade_every's reads). What the phone sends is only compared with them: a different grade, stake, side or chance refuses the leg and
-offers the current one. Legs Grader picks itself (Auto-build, Prop of the Day) never come here: _check_one asks this module for a
-member's own leg only, so every picker still chooses from the tested grades.
+offers the current one. Prop of the Day, alerts and posts never come here: they still choose from the tested grades. Auto-build does for
+the newer sports alone (gen-1, picked): a leg it generated there is held to more than a member's own (Grader's side, both sides offered,
+the standard line, a result Grader can read). For the seven released sports a generated leg on such a line stays refused.
 
 THE RECEIPT keeps payload.every = {version, mark, how, settles, why}, the shown grade and stake, and the model's own letter apart
 (forecast_grade) with units_model 0. A line without a letter of its own is stored with model_version = the layer's version.
@@ -35,6 +36,7 @@ _LEAGUE_PLAYER = re.compile(r"^(nba|nfl):player:espn:(\d{1,20})$")
 _SOURCE_ID = re.compile(r"^(wnba|cbb|cfb|mlb):espn:\d{1,20}$|^nhl:nhl:\d{1,20}$|^mlb:mlb:\d{1,20}$")
 STARTERS = {("mlb", None): ("pitcher_strikeouts", "pitcher_outs", "earned_runs", "hits_allowed", "walks_allowed"),
             ("nhl", "prizepicks"): ("saves", "goals_allowed")}         # new_sports.settle holds these: no starter rule is published for the app
+OPEN_ENDED = ("valorant", "cod")
 _STAT = re.compile(r"^[a-z0-9_]{1,60}$")
 PAIR = "Two-player lines are not scored in My picks."
 UNMATCHED = "No box score carries this line, so My picks cannot score it."
@@ -250,6 +252,28 @@ def check(srv, leg, now):
     return _answer(rec, leg, got, view, problems)
 
 
+def picked(srv, leg, now):
+    """gen-1: check() for a leg the generator chose in a newer sport. None = not a line this layer graded, or no longer the standard line:
+    then the sport's own check decides (it takes only its model's own slip letters)."""
+    wa = _wa()
+    got = _find(srv, leg["sport"], leg["book"], leg["row_id"])
+    rec = grade_every.member_row(leg["sport"], got["rec"]) if got else None
+    side_line = bool(rec) and bool((rec.get("scout") or {}).get("std"))
+    res = None if side_line else check(srv, leg, now)
+    if side_line:
+        return {"ok": False, "problems": [wa._pr(1, "side", "This is no longer the standard line for the prop.")], "current": None}
+    if res is None:
+        return None
+    o, extra = rec["offer"], []
+    if leg["side"] != rec["scout"].get("side"):
+        extra.append(wa._pr(2, "not_gradable", "Grader grades the other side of this line."))
+    if not all((o.get(s) or {}).get("offered") for s in ("over", "under")):
+        extra.append(wa._pr(1, "side", f"{o.get('platform_label') or leg['book']} offers one side only on this line now."))
+    if not scored(rec, res["_every"]):
+        extra.append(wa._pr(2, "not_gradable", res["_every"]["why"] or UNMATCHED))
+    return dict(res, ok=res["ok"] and not extra, problems=res["problems"] + extra)
+
+
 def _answer(rec, leg, got, view, problems):
     sport, side = rec["sport"], leg["side"]
     sc, o, ev, pl, m = rec["scout"], rec["offer"], rec["event"], rec["player"], rec["market"]
@@ -342,6 +366,18 @@ def settle_of(rec, got, side):
         out["ref"]["start"] = row["offer"]["start"]
         return out
     return none(UNMATCHED)
+
+
+def scored(rec, settle):
+    """gen-1: Grader can say how this line ends. A result source alone is not enough: sports/new_sports/settle.py keeps a pick open for ever
+    where the app publishes no rule for it - pitchers and PrizePicks goalies who may not start, and on PrizePicks the esports whose series
+    can run past the maps of the line. The generator leaves those out; a member can still track one."""
+    if not settle or not settle["kind"]:
+        return False
+    sport, app = rec["sport"], rec["offer"]["platform"]
+    if any(rec["market"]["stat"] in v for (s, a), v in STARTERS.items() if s == sport and a in (None, app)):
+        return False
+    return not (sport in OPEN_ENDED and app == "prizepicks")
 
 
 def box_key(ref):

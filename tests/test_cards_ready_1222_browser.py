@@ -409,7 +409,7 @@ def test_a_slow_phone_shows_the_player_and_the_pick_first_and_nothing_above_them
         first = steps[0]
         assert first["loading"] and not first["tabs"] and first["lead"] is not None and first["pick"] is not None, steps[:3]
         assert steps[-1]["tabs"] and not steps[-1]["loading"]
-        assert [steps[-1][k] for k in ("head", "lead", "pick")] == [first[k] for k in ("head", "lead", "pick")], (first, steps[-1])
+        assert [steps[-1][k] for k in ("head", "lead", "pick")] == [first[k] for k in ("head", "lead", "pick")], [(s["head"], s["lead"], s["pick"]) for s in (first, steps[-1])]
         assert p.calls == [] and not p.errs, (p.calls, p.errs)
     finally:
         c.close()

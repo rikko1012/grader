@@ -5,7 +5,6 @@ import os
 # explicitly enable startup around a controlled target.
 os.environ["SCOUT_IMG_WARM"] = "0"
 os.environ.setdefault("SCOUT_UI_V3", "0")   # tests pin the classic pages unless a test turns v3 on (live default is ON)
-os.environ.setdefault("SCOUT_APP_FEEL", "1")   # tests keep the app's own parts under test (live default is OFF, ui_v3.app_feel_on)
 os.environ.setdefault("SCOUT_DOTA_FORECAST_SHOW", "0")   # tests pin Dota estimates off unless a test turns them on (live default is ON)
 import os
 import sys
@@ -198,6 +197,14 @@ def tour_off(monkeypatch):
     written before it runs with it off (the member bundle then holds no tour code, byte for byte the earlier bundle);
     tests/test_tour_1220.py and tests/test_tour_1220_browser.py cover the default itself."""
     monkeypatch.setenv("SCOUT_TOUR", "0")
+
+
+@pytest.fixture(autouse=True)
+def sports_question_off(monkeypatch):
+    """my-sports-1223: "Pick your sports" (SCOUT_MY_SPORTS_ASK, default ON) stands once over the foot of the board on a first visit;
+    tests/test_my_sports_1223_browser.py turns it on and covers it. The feature itself (SCOUT_MY_SPORTS) stays on everywhere."""
+    monkeypatch.setenv("SCOUT_MY_SPORTS_ASK", "0")
+
 
 @pytest.fixture
 def old_card(monkeypatch):

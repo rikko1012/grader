@@ -28,6 +28,10 @@ Owner: "make sure we are grading off standard line for all sports not demons, go
   NBA letters that fell for the payout: 241 on Underdog (median payout 0.84x), 99 on an exchange, 25 at two sportsbooks. No side and no chance changed anywhere.
 - **What the model itself does is untouched:** the pick log, the CS2 tag and the saved forecasts keep the model's own letters; a tracked pick keeps both.
 - **Way back:** `SCOUT_STD_LINE=0`, `SCOUT_LETTER_PAYS=0`. Scripts: cs2_scout_ops/logs/night_1223/std_line.
+- **Every other reader (`std-2`):** alert rules, the bell and its phone notices, the slip explanation and pick events, post drafts and the research room, the classic CS2, LoL,
+  NBA and NFL pages, the card's other books, the arbitrage sheet, the public page's rows, the Genie, tracked picks and their shared picture ask the same two functions
+  (`grade_every.for_slips`, `standard_line`). The sports service writes it beside each quote (`sports/std_lines.py`, `q.std`) and leaves the letter in `q.x` for the main board; the
+  same two switches there turn it off. Saved forecasts, the pick log and the CS2 version tag are unchanged.
 
 ## 2026-12-23 - `ap-3` and `px-2`: honest college chances, payouts in the hockey and college letters, two soccer stats, NFL receptions
 
@@ -64,13 +68,15 @@ number here is a fresh look.
 | NFL, Dec 23 | 7,082 | 0 | 0 | 3,011.0 -> 3,011.0 | 32 -> 32 |
 
   No side changed on any board. On the NFL board 172 chances moved, by 0.84 points at most, and 448 projections, by 0.12 at most. CS2, Dota, Valorant, soccer and tennis boards: only the version name.
-- **What picks see:** `ap-3` is in the member's copy only. Auto-build, Prop of the Day, the bell and alerts do not carry hockey or college rows. A tracked hockey pick now keeps
+- **After the check:** two small fixes, college basketball only. A lower line is never shown less likely to go Over than a higher one of the same prop (one-sided lines are drawn to their payout, two-sided ones to even, and one pair on the saved board of Dec 23 read 47.2% at 16.5 beside 48.1% at 17.5; 2 rows of 408 move there, none of 318 the day before, no side, letter or stake). With `std-1` on such a line has no letter, so only its printed chance moves; with `SCOUT_STD_LINE=0` it can turn a D 0.1U into a Lean 0.5U. It is a rule of order, not measured on finished lines. A graded row that is read again is not drawn in a second time (mark `scout.drawn`). The order goes with `SCOUT_CBB_ORDER=0`, both with `SCOUT_CBB_WIDTH=0`. Not proven: the receptions spread was measured on full games only and is also used for first halves and first quarters.
+- **What picks see:** `ap-3` is in the member's copy only. Prop of the Day, the bell and alerts do not carry hockey or college rows; the slip generator (`gen-1`) reads them as members see them, so with `ap-3`. A tracked hockey pick now keeps
   the letter and stake the member saw; the model's own stay in `forecast_grade` and `units_model`. `px-2` sits where the soccer rows are made, so Auto-build, Prop of the Day, the bell
   and slip checks read the corrected chance and letter of those two stats.
 - **Refused, not built:** the soccer slope for shots, clearances, crosses and shots on target; 0.5U caps for hockey, Dota and college basketball. NBA ideas were never scored.
 - **Checked:** the shipped code against the study's formulas on 9,428 finished lines (college 3,169, hockey 1,715, football 83, soccer 1,076, NFL receptions 3,385).
 - **Undo:** `SCOUT_CBB_WIDTH=0`, `SCOUT_NEWSPORT_PAID=0` (`SCOUT_NEWSPORT_HONEST=0` for both), `SCOUT_CFB_HALF=0`, `SCOUT_NFL_REC_SPREAD=0`, `EXPANSION_PX2=0`, all on cs2-scout. With the
-  first ones at 0 every saved board is ap-2 byte for byte but for the version name, and so are the cards and tracked picks of the hockey and college boards. Scripts: cs2_scout_ops/logs/night_1223/models/build and /skeptic.
+  first ones at 0 every saved board is ap-2 byte for byte but for the version name, and so are the cards and tracked picks of the hockey and college boards. Since
+  `std-1` (above) every sport counts the payout, so hockey and college letters go back only with `SCOUT_LETTER_PAYS=0` and `SCOUT_STD_LINE=0` as well. Scripts: cs2_scout_ops/logs/night_1223/models/build and /skeptic.
 
 ## 2026-12-23 - `ap-2`: the new grades read right (`grade_every.py`)
 

@@ -226,7 +226,7 @@
       const page = rows.slice(offset,offset+PAGE);
       const html = `<details class="ru-stream"${opened ? ' open' : ''}><summary>
         <span>Since you last looked</span><b>${rows.length} ${rows.length === 1 ? 'update' : 'updates'}</b></summary>
-        <p>Compared with your previous visit in this browser. Open a row for the latest line.</p>
+        <p>Compared with your previous visit${document.documentElement.hasAttribute('data-app-feel') ? '' : ' in this browser'}. Open a row for the latest line.</p>
         <div class="ru-list">${page.map((row,i)=>entry(row,offset+i)).join('')}</div>
         ${rows.length > PAGE ? `<div class="ru-pages"><button type="button" data-ru-page="-1"${!cursor?' disabled':''}>Previous</button>
           <span>${cursor+1} / ${Math.ceil(rows.length/PAGE)}</span>

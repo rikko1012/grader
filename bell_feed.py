@@ -276,6 +276,24 @@ class Rows:
                 yield r
 
 
+def as_shown(sport, new, units):
+    """std-1: the new rows of a drop with the letters members read. A goblin, a demon or an alternate has none and a side that pays less
+    has its lower one, which only the prop's other lines can tell: they are read from `units` ({(sport, app): (ok, Rows)}, both apps of
+    this pass). Runs for a drop only; nothing is kept."""
+    import grade_every as ge
+    try:
+        props, have = {ge.prop_key(r) for r in new}, {row_key(r) for r in new}
+        others = []
+        for (s, _book), (_ok, rows) in units.items():
+            for r in rows if s == sport else ():
+                if ge.prop_key(r) in props and row_key(r) not in have:
+                    have.add(row_key(r))
+                    others.append(r)
+        return ge.for_slips(sport, new + others)[:len(new)]
+    except Exception:                                   # noqa: BLE001 - never a letter that was not checked: such a drop names none
+        return [dict(r, scout=dict(r.get("scout") or {}, grade=None, units=None)) for r in new]
+
+
 class Watcher:
     """Per (sport, app): the keys on the last pass, whether its feed was ok then and when; keys that left the board recently.
     observe() -> the new rows that count toward a drop, or [] (baseline, feed not ok either side, not seen for STALE_S, or fewer
@@ -427,9 +445,11 @@ def pass_once(srv, now=None, root=None, boards=None):
         _WATCH["w"] = Watcher()
     w = _WATCH["w"]
     found = []
-    for (sport, book), (ok, recs) in sorted((boards if boards is not None else _boards(srv)).items()):
+    units = boards if boards is not None else _boards(srv)
+    for (sport, book), (ok, recs) in sorted(units.items()):
         new = w.observe(sport, book, ok, recs, now)
         if new:
+            new = as_shown(sport, new, units)
             doc = record_drop(sport, book, new, now, root)
             found.append((doc, new))
     for doc, new in found:
