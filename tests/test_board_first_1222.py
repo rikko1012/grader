@@ -66,6 +66,9 @@ def test_me_lists_a_kept_sport_at_once_and_reads_it_again_behind(stuck):
         t0 = time.perf_counter()
         assert wn.inventory(None, ["nhl", "cfb", "cbb"]) == ({"nhl", "cfb", "cbb"}, False)      # False: no phone asks /me again
         assert time.perf_counter() - t0 < .05
+    t0 = time.time()
+    while len(calls) < 3 and time.time() - t0 < 5:                                               # the reads start behind the answer
+        time.sleep(.01)
     assert sorted(calls) == ["cbb", "cfb", "nhl"]                                                # one read a sport, however many ask
     gate.set()
     t0 = time.time()
