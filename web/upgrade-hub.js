@@ -2603,7 +2603,8 @@ export function mount(C) {
       old.forEach((r,i)=>{if(!now.has(key(r))&&!left.has(prop(r)))left.set(prop(r),i);});
       const place=r=>at.get(key(r))??left.get(prop(r))??1e9;
       list.sort((a,b)=>place(a)-place(b));groups.set(k,list);
-      if(!list.length){if(H.sortBy==='start')return false;continue;}
+      if(H.sortBy==='start'&&list.length!==old.length)return false;            /* the match's own row counts its lines */
+      if(!list.length)continue;
       paintW=width;
       try{made.set(k,[rowPart(list[0],()=>row(list[0],list)),...(openPlayers.has(k)?list.slice(1).map(x=>rowPart(x,()=>row(x))):[])]);}finally{paintW=null;}
       if(++n%3===0){await breathe();if(!same())return true;}

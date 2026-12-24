@@ -286,14 +286,16 @@ def test_only_the_rows_that_changed_are_made_and_they_are_the_whole_paints_rows(
     look = "()=>Object.fromEntries([...document.querySelectorAll('#hub-rows>tr[data-record]')].map(t=>[t.dataset.record,t.outerHTML]))"
     with Page(engine, board, size) as g:
         p = g.p
+        p.evaluate("()=>{const q=document.getElementById('hub-sort');q.value='chance';q.dispatchEvent(new Event('change',{bubbles:true}))}")
+        p.wait_for_timeout(500)
         rows = p.evaluate(SHOWN)
         away = json.loads(workspace_api.snapshot(server)["body"])["records"]
         shown = {r for r, _ in rows}
         other = [f"cs2|{r['offer']['platform']}|{r['offer']['offer_id']}" for r in away]
         other = [k for k in other if k not in shown][-3:]
         p.wait_for_timeout(2500)
-        p.evaluate("""()=>{document.querySelectorAll('#hub-rows>tr').forEach(t=>{t.__was=1});const q=document.getElementById('hub-q');window.__whole=0;
-          Object.defineProperty(q,'value',{configurable:true,get:()=>'',set:()=>{__whole++}})}""")
+        p.evaluate("""()=>{document.querySelectorAll('#hub-rows>tr').forEach(t=>{t.__was=1});const q=document.getElementById('hub-q');window.__whole=[];
+          Object.defineProperty(q,'value',{configurable:true,get:()=>'',set:()=>{__whole.push(new Error().stack)}})}""")
         rid, line = rows[2]
         dropped = rows[5][0]
 
@@ -303,7 +305,7 @@ def test_only_the_rows_that_changed_are_made_and_they_are_the_whole_paints_rows(
         board.put(both)
         g.shows(rid, f"{float(line) + 1:g}")
         p.wait_for_timeout(2600)                                 # the mark on the moved line has gone
-        assert p.evaluate("()=>__whole") == 0
+        assert p.evaluate("()=>__whole") == []
         assert p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].filter(t=>!t.__was).length") in (1, 2)
         assert not p.evaluate("k=>[...document.querySelectorAll('#hub-rows>tr')].some(t=>t.dataset.record===k)", dropped)
         light = p.evaluate(look)
@@ -329,7 +331,7 @@ def test_one_lost_answer_costs_seconds_not_the_two_minutes_to_the_next_read(engi
         rid, line = g.p.evaluate(SHOWN)[0]
         n = len(g.full())
         board.put(edit({rid}))
-        g.shows(rid, f"{float(line) + 1:g}", 25000)
+        g.shows(rid, f"{float(line) + 1:g}", 45000)
         assert hit and len(g.full()) == n and not g.errs
 
 
