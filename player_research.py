@@ -340,14 +340,14 @@ def _boxes(games, stat, period, league, event):
         if stat not in stats:
             continue
         if i + 1 < len(rows):
-            days = (at.date() - rows[i + 1][0].date()).days
+            days = (day(game_day(at.isoformat(), league)) - day(game_day(rows[i + 1][0].isoformat(), league))).days
             if 1 <= days <= 30:
                 stats["rest_days"] = days - 1
         box = g.get("box") if isinstance(g.get("box"), dict) else {}
         if period == "full_game":
             stats.update({k: v for k, v in (box.get("stats") or {}).items() if k in FINAL_STATS and num(v)})
         eid = g.get("event_id")
-        series.append(compact(date=at.date().isoformat(), opponent=text(g.get("opponent")), team=text(g.get("team")),
+        series.append(compact(date=game_day(at.isoformat(), league), opponent=text(g.get("opponent")), team=text(g.get("team")),
                               series_id=_series_id(league, eid) if duplicates[eid] == 1 else None,
                               season=str(g["season"]) if type(g.get("season")) in (int, str) else None,
                               season_type=text(g.get("season_type")), home=g.get("home") if type(g.get("home")) is bool else None,
