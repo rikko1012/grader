@@ -225,3 +225,8 @@ html[data-ui-v3] #u-hub :is(#hub-market-results, #hub-market-results > section) 
 html[data-ui-v3] #u-hub #hub-market-results > section.h-mt-state {
   padding: 12px 14px; border: 1px solid var(--sc-edge); border-radius: 12px; background: var(--sc-s1);
 }
+/* the price panel's head: the button and its time stand together, every control is 44 px */
+html[data-ui-v3] #u-hub .h-market-tools .h-section-head { align-items: center; }
+html[data-ui-v3] #u-hub .h-market-tools .h-section-head > button { margin-left: auto; margin-right: 10px; }
+@media (max-width: 719px) { html[data-ui-v3] #u-hub .h-market-tools .h-section-head > button { margin-left: 0; } }
+html[data-ui-v3] #u-hub .h-market-tools :is(button, select, summary, input:not([type=checkbox]):not([type=radio])) { min-height: 44px !important; }

@@ -58,7 +58,7 @@
   /* mlgames-1224: NBA / NFL games are read every 30 min once they start within 36 h and every 6 h before that (sports/games/collect.py
      CONTEXT_NEAR_*, CONTEXT_FAR_*), and a near read lands 5 to 9 min after it is due. The flat 30 min limit hid most games most of the
      time (1 of 16 NFL games on 2026-12-24 10:52Z). Now a near game's price is current for 75 min (team_odds.GAME_NEAR_S), and a game
-     whose last price is older is still listed, as an older quote: with its age, never as the best price or the market favourite. */
+     whose last price is older is still listed, as an older quote: with its age, never as the best price or the market favorite. */
   var NEAR = {leagues: ['nba', 'nfl'], start: 36 * 3600e3, limit: 75 * 60e3};
   var ML = {data: null, at: 0, served: null, err: null, failedAt: 0}, FEEDS = {}, AUTH = null, INFLIGHT = {};
   var ST = {sport: 'all', q: '', more: {}, loading: false, checked: 0};
@@ -173,7 +173,7 @@
     return out;
   }
   function implied(kind, v) { return !num(v) ? null : kind === 'midpoint' ? v : v >= 100 ? 100 / (v + 100) : v <= -100 ? -v / (-v + 100) : null; }
-  /* the market favourite: the side every current quote prices highest (no favourite when a quote is level, incomplete or the books
+  /* the market favorite: the side every current quote prices highest (no favorite when a quote is level, incomplete or the books
      disagree) -> {team} | {split: true} | null */
   function marketFav(teams, quotes) {
     var idx = quotes.map(function (q) {
@@ -185,14 +185,14 @@
     if (!idx.length || idx.some(function (i) { return i == null; })) return null;
     return idx.every(function (i) { return i === idx[0]; }) ? {team: teams[idx[0]]} : {split: true};
   }
-  /* one line: the market favourite and whether the Grader pick (a direction, never a chance) agrees with it */
+  /* one line: the market favorite and whether the Grader pick (a direction, never a chance) agrees with it */
   function vsLine(fav, pick) {
-    /* a pick made from the market alone is the market favourite by construction: then only the favourite is stated */
+    /* a pick made from the market alone is the market favorite by construction: then only the favorite is stated */
     var has = pickOk(pick) && !/^Market (only|tie-break)$/.test(pick.basis || ''), out = '';
     if (fav && fav.team) {
-      out = has ? (nrm(fav.team) === nrm(pick.team) ? 'Grader pick agrees with the market favourite, ' + esc(fav.team) + '.'
-        : 'Grader pick differs from the market favourite, ' + esc(fav.team) + '.') : 'Market favourite: ' + esc(fav.team) + '.';
-    } else if (fav && fav.split) out = 'The sources disagree on the favourite.';
+      out = has ? (nrm(fav.team) === nrm(pick.team) ? 'Grader pick agrees with the market favorite, ' + esc(fav.team) + '.'
+        : 'Grader pick differs from the market favorite, ' + esc(fav.team) + '.') : 'Market favorite: ' + esc(fav.team) + '.';
+    } else if (fav && fav.split) out = 'The sources disagree on the favorite.';
     return out ? '<p class="v3x-ml-vs">' + out + '</p>' : '';
   }
   /* a Grader pick is shown only when at least one factor points somewhere: with no factor at all gradecore.winner names a side by an
@@ -210,11 +210,17 @@
   }
   function pickWhy(pick) {
     if (!pickOk(pick)) return '';
-    return '<details class="v3x-det" data-k="pick"><summary>Why ' + esc(pick.team) + (pick.basis ? ' · ' + esc(pick.basis) : '') + '</summary><div class="v3x-factors-wrap"><ul class="v3x-factors">' +
+    return '<details class="v3x-det" data-k="pick"><summary>Why ' + esc(pick.team) + (pick.basis ? ' · ' + esc(pick.basis) : '') + '</summary>' + factors(pick) + '</details>';
+  }
+  /* inside an opened calm card nothing is folded a second time but the long quote notes */
+  function calmWhy(pick) { return pickOk(pick) ? '<h4>Why ' + esc(pick.team) + (pick.basis ? ' · ' + esc(pick.basis) : '') + '</h4>' + factors(pick) : ''; }
+  function calmPick(pick, older, none) { return pickOk(pick) ? '' : (pick && pick.team) || none ? '<p class="v3x-c__none">' + esc(pick && pick.team ? NO_FACTOR : none) + '</p>' : ''; }
+  function factors(pick) {
+    return '<div class="v3x-factors-wrap"><ul class="v3x-factors">' +
       pick.factors.map(function (f) {
         var w = num(+f.weight) ? Math.max(0, Math.min(1, +f.weight)) : 0;
         return '<li><span>' + esc(f.label) + '</span><span class="w" aria-hidden="true"><i style="width:' + (w * 100).toFixed(0) + '%"></i></span><b>' + (f.team ? esc(f.team) : 'Level') + ' · ' + Math.round(100 * w) + '%</b></li>';
-      }).join('') + '</ul><small>Percentages are factor weights. A near-even factor has less influence.</small></div></details>';
+      }).join('') + '</ul><small>Percentages are factor weights. A near-even factor has less influence.</small></div>';
   }
   function split(A, B, pa, src, pickTeam) {
     if (!num(pa)) return '';
@@ -222,6 +228,8 @@
     return '<div class="v3x-split" aria-hidden="true"><div class="v3x-split__bar"><i class="' + (other ? 'b' : 'a') + '" style="width:' + (pa * 100).toFixed(1) + '%"></i><i class="' + (other ? 'a' : 'b') + '" style="flex:1"></i></div>' +
       '<div class="v3x-split__lbl"><span><b>' + pct(pa) + '</b>' + esc(A) + '</span><span>' + esc(B) + '<b class="r">' + pct(1 - pa) + '</b></span></div><small>' + esc(src) + '</small></div>';
   }
+  /* the server's own sentences, in the page's spelling */
+  function us(t) { return String(t == null ? '' : t).replace(/([Ff])avour/g, '$1avor'); }
   function badge(t) { return '<span class="v3x-badge">' + esc(t) + '</span>'; }
 
   /* "Context and quote details": every field of the classic card (mlCard), in v3 blocks */
@@ -251,13 +259,13 @@
     if (!sd || !sd.label || (sd.baseline_source === 'thunderpick' && tu === false)) return '';
     var quoteOnly = quote && sd.kind !== 'market', v = sd.hltv_view, c = sd.hltv_counts || {};
     var b = v === 'agrees' ? 'HLTV agrees' + (c.available ? ' (' + c['for'] + ' of ' + c.available + ')' : '')
-      : v === 'disagrees' ? 'HLTV disagrees' + (c.available ? ' (' + c.against + ' of ' + c.available + ' favour the other side)' : '')
+      : v === 'disagrees' ? 'HLTV disagrees' + (c.available ? ' (' + c.against + ' of ' + c.available + ' favor the other side)' : '')
       : v === 'mixed' ? 'HLTV mixed' : '';
     var rs = (sd.reasons || []).filter(function (r) { return !/not linked|not resolved|no usable|no market price|unavailable|not confirmed|unconfirmed|\bstale\b|not current/i.test(r); }).slice(0, 6);
     return '<div class="v3x-ctx"><h4>' + (m.research_pick ? 'Original baseline and HLTV notes' : 'Baseline and HLTV notes') + '</h4>' +
       '<p class="big">' + esc(quoteOnly ? 'Market quote shown · analysis uses HLTV context only' : sd.label) + (b ? ' ' + badge(b) : '') + '</p>' +
-      (rs.length ? '<ul>' + rs.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') + '</ul>' : '') +
-      (!quoteOnly && sd.basis ? '<p class="f">' + esc(sd.basis) + '</p>' : '') + '</div>';
+      (rs.length ? '<ul>' + rs.map(function (r) { return '<li>' + esc(us(r)) + '</li>'; }).join('') + '</ul>' : '') +
+      (!quoteOnly && sd.basis ? '<p class="f">' + esc(us(sd.basis)) + '</p>' : '') + '</div>';
   }
   function ctxPlatform(p, blk, A, B, names) {
     if (!blk || !blk.available || !blk.usable) return '';           /* only usable quotes are shown */
@@ -303,24 +311,67 @@
     if (quality.length || agree) blocks += '<div class="v3x-ctx"><h4>Quote details</h4>' + (quality.length ? '<p>Prices ' + quality.join(' ') + '</p>' : '') + (agree ? '<p>Agreement ' + agree + '</p>' : '') + '</div>';
     return blocks + plats;
   }
+  /* ---- calmedge (ui_v3.py LAUNCH): the same facts as the cards above, as the board's own flat card. What decides stands on the card:
+     when, who (with the crest the app already has), the best price of each side, the Grader pick, which book and how old. Everything
+     else - every book's price, the favorite, the factors, the notes - is one tap below, in the same words and with the same marks. */
+  var CALM = (' ' + (root.dataset.launch || '') + ' ').indexOf(' calmedge ') >= 0;
+  var CODES = {nba: 'Atlanta Hawks:ATL|Boston Celtics:BOS|Brooklyn Nets:BKN|Charlotte Hornets:CHA|Chicago Bulls:CHI|Cleveland Cavaliers:CLE|Dallas Mavericks:DAL|Denver Nuggets:DEN|Detroit Pistons:DET|Golden State Warriors:GSW|Houston Rockets:HOU|Indiana Pacers:IND|LA Clippers:LAC|Los Angeles Lakers:LAL|Memphis Grizzlies:MEM|Miami Heat:MIA|Milwaukee Bucks:MIL|Minnesota Timberwolves:MIN|New Orleans Pelicans:NOP|New York Knicks:NYK|Oklahoma City Thunder:OKC|Orlando Magic:ORL|Philadelphia 76ers:PHI|Phoenix Suns:PHX|Portland Trail Blazers:POR|Sacramento Kings:SAC|San Antonio Spurs:SAS|Toronto Raptors:TOR|Utah Jazz:UTA|Washington Wizards:WAS',
+    nfl: 'Arizona Cardinals:ARI|Atlanta Falcons:ATL|Baltimore Ravens:BAL|Buffalo Bills:BUF|Carolina Panthers:CAR|Chicago Bears:CHI|Cincinnati Bengals:CIN|Cleveland Browns:CLE|Dallas Cowboys:DAL|Denver Broncos:DEN|Detroit Lions:DET|Green Bay Packers:GB|Houston Texans:HOU|Indianapolis Colts:IND|Jacksonville Jaguars:JAX|Kansas City Chiefs:KC|Las Vegas Raiders:LV|Los Angeles Chargers:LAC|Los Angeles Rams:LAR|Miami Dolphins:MIA|Minnesota Vikings:MIN|New England Patriots:NE|New Orleans Saints:NO|New York Giants:NYG|New York Jets:NYJ|Philadelphia Eagles:PHI|Pittsburgh Steelers:PIT|San Francisco 49ers:SF|Seattle Seahawks:SEA|Tampa Bay Buccaneers:TB|Tennessee Titans:TEN|Washington Commanders:WAS'};
+  var RAW = {GSW: 'GS', NOP: 'NO', NYK: 'NY', SAS: 'SA', UTA: 'UTAH', WAS: 'WSH'};       /* the feed's own code, when the picture list has that one */
+  function codeOf(sport, team) {
+    var all = CODES[sport], i = all ? ('|' + all).indexOf('|' + team + ':') : -1;
+    return i < 0 ? '' : ('|' + all).slice(i + team.length + 2).split('|')[0];
+  }
+  function crest(sport, team) {
+    if (team === 'Draw') return '<i class="v3x-crest is-draw" aria-hidden="true"></i>';       /* the space alone, so the names stay in one column */
+    var code = codeOf(sport, team), of = V.teamLogo, src = '';
+    if (of) src = of(sport, code || team) || (RAW[code] ? of(sport, RAW[code]) : '');
+    else if (sport === 'cs2' && V.duoPhoto) src = (V.duoPhoto('', team) || {}).logo || '';
+    var all = String(team || '').trim().split(/\s+/), own = all.filter(function (x) { return !/^(the|team|esports|gaming)$/i.test(x); }), w = own.length ? own : all;
+    var short = code || (w.length > 1 ? w[0].charAt(0) + w[w.length - 1].charAt(0) : (w[0] || '').slice(0, 2)).toUpperCase();
+    return '<i class="v3x-crest' + (short.length > 2 ? ' is-3' : '') + '" aria-hidden="true">' + esc(short) + (src ? '<img src="' + esc(src) + '" alt="" width="26" height="26" decoding="async" onerror="this.remove()">' : '') + '</i>';
+  }
+  /* o: key, exp, older, sport, title, when (html), sub, teams, rows (table()'s rows, each with `at` = how long ago), best, pick, none, more (html) */
+  function calmCard(o) {
+    var lead = o.teams.map(function (t, j) {
+      var b = (o.best && o.best[j]) || [], i = b.length ? b[0] : -1;
+      if (i < 0) o.rows.some(function (r, k) { if (r.values[j] == null) return false; i = k; return true; });
+      return i < 0 ? null : {v: o.rows[i].values[j], by: o.rows[i].source, how: o.rows[i].type === 'Margin removed' ? ', margin removed' : o.rows[i].type === 'Exchange midpoint' ? ' midpoint' : '', at: o.rows[i].at, best: b.length > 0};
+    });
+    var many = o.rows.length > 1, split = lead.some(function (x) { return x && x.best; }), one = lead.filter(Boolean)[0] || {by: '', how: '', at: ''};
+    var src = (o.older ? 'Older quote · ' : '') + (split ? 'Best of ' + o.rows.length + ' books' : one.by + one.how) + (one.at ? ' · ' + one.at : '');
+    var pick = pickOk(o.pick) ? '<span class="v3x-c__pick">' + (o.older ? 'Pick at that quote' : 'Grader pick') + ' <b>' + esc(o.pick.team) + '</b></span>'
+      : o.none || o.pick ? '<span class="v3x-c__pick">No Grader pick</span>' : '<span class="v3x-c__pick">' + (many ? 'All ' + o.rows.length + ' prices' : 'Price details') + '</span>';
+    return '<article class="v3x-ml v3x-c' + (o.older ? ' is-older' : '') + '" tabindex="-1" data-ml-game="' + esc(o.key) + '" data-exp="' + o.exp + '">' +
+      '<h3 class="sc-sr v3x-ml__fix">' + esc(o.title) + '</h3><p class="v3x-c__top"><span>' + o.when + '</span><span>' + esc(src) + '</span></p>' + (o.sub ? '<p class="v3x-c__top v3x-c__sub">' + esc(o.sub) + '</p>' : '') +
+      '<ul class="v3x-c__sides">' + o.teams.map(function (t, j) {
+        var x = lead[j];
+        return '<li>' + crest(o.sport, t) + '<b>' + esc(t) + '</b>' + (x && x.best ? '<small>' + esc(x.by) + '</small>' : '') +
+          (x ? '<strong>' + esc(x.v) + '</strong>' : '<strong class="is-none" aria-label="Price unavailable">' + DASH + '</strong>') + '</li>';
+      }).join('') + '</ul>' + (o.more ? '<details class="v3x-det v3x-c__more" data-k="more"><summary>' + pick + '<span class="sc-sr">Prices and reasons</span></summary><div>' + o.more + '</div></details>' : '') + '</article>';
+  }
   function cs2Card(m) {
     var A = (m.teams || {}).a || 'Team A', B = (m.teams || {}).b || 'Team B', t = m.thunderpick, tu = tpLive(t, m);
     var ctx = context(m, A, B);
     if (!ctx) return '';                                              /* no usable price: not listed (owner 2026-10-16) */
     var rows = [], first = null, probs = [];
     if (tu) {
-      rows.push({source: 'Thunderpick', type: 'Margin removed', age: 'checked ' + agoSec(tpAge(t)) + clock(t.retrieved_at), values: [pct(t.p_a), pct(t.p_b)]});
+      rows.push({source: 'Thunderpick', type: 'Margin removed', at: agoSec(tpAge(t)), age: 'checked ' + agoSec(tpAge(t)) + clock(t.retrieved_at), values: [pct(t.p_a), pct(t.p_b)]});
       first = [+t.p_a, 'Thunderpick, margin removed']; probs.push({kind: 'midpoint', prices: [+t.p_a, +t.p_b]});
     }
     ['polymarket', 'kalshi'].forEach(function (p) {
       var pa = priceA(m, p, A, B), k = (m.platforms || {})[p] || {};
       if (pa == null) return;
-      rows.push({source: PLAT[p], type: 'Exchange midpoint', age: k.received_ts ? 'checked ' + ago(k.received_ts) + clock(k.received_ts) : '', values: [pct(pa), pct(1 - pa)]});
+      rows.push({source: PLAT[p], type: 'Exchange midpoint', at: k.received_ts ? ago(k.received_ts) : '', age: k.received_ts ? 'checked ' + ago(k.received_ts) + clock(k.received_ts) : '', values: [pct(pa), pct(1 - pa)]});
       probs.push({kind: 'midpoint', prices: [pa, 1 - pa]});
       if (!first) first = [pa, PLAT[p] + ' midpoint'];
     });
     var pick = !tu && m.pick_without_book ? m.pick_without_book : m.research_pick;
     var key = JSON.stringify(['cs2', m.match_id || [A, B, m.start, m.event]]);
+    if (CALM) return calmCard({key: key, exp: Math.round(cs2Exp(m)), sport: 'cs2', title: A + ' vs ' + B, when: esc(m.start ? when(m.start) : 'Start not listed'),
+      sub: [m.event, m.bo ? 'BO' + m.bo : ''].filter(Boolean).join(' · '), teams: [A, B], rows: rows, pick: pick, none: NO_TEAMS,
+      more: calmPick(pick, false, NO_TEAMS) + vsLine(marketFav([A, B], probs), pick) + table([A, B], rows) + calmWhy(pick) +
+        '<details class="v3x-det" data-k="ctx"><summary>Context and quote details</summary><div class="v3x-ctx-grid">' + ctx + '</div></details>'});
     return '<article class="v3x-ml" tabindex="-1" data-ml-game="' + esc(key) + '" data-exp="' + Math.round(cs2Exp(m)) + '"><div class="v3x-ml__top"><div class="v3x-ml__id"><h3 class="v3x-ml__fix">' + esc(A) + ' vs ' + esc(B) + '</h3>' +
       '<div class="v3x-ml__meta">' + esc(m.start ? when(m.start) : 'Start not listed') + (m.event ? ' · ' + esc(m.event) : '') + (m.bo ? ' · BO' + esc(m.bo) : '') + ' · Series winner</div></div>' +
       pickHead(pick, false, NO_TEAMS) + (first ? split(A, B, first[0], first[1], pickOk(pick) ? pick.team : null) : '') + vsLine(marketFav([A, B], probs), pick) + '</div>' + table([A, B], rows) + pickWhy(pick) +
@@ -408,14 +459,18 @@
       var qs = (g.quotes || []).filter(function (q) { return !c || fresh(qSeen(g, q), most(g)); });
       var rows = qs.map(function (q) {
         if (c) exp = Math.min(exp, most(g) - age(qSeen(g, q)) + 1);
-        return {source: q.source, type: q.description || (q.kind === 'midpoint' ? 'Exchange midpoint' : 'American odds via ESPN'),
+        return {at: ago(qSeen(g, q), now), source: q.source, type: q.description || (q.kind === 'midpoint' ? 'Exchange midpoint' : 'American odds via ESPN'),
           age: (c ? 'Read ' : 'Older quote · read ') + ago(qSeen(g, q), now) + clock(qSeen(g, q)),
           values: (q.prices || []).map(function (v) { return !num(v) ? null : q.kind === 'midpoint' ? (100 * v).toFixed(1) + '%' : (v > 0 ? '+' : '') + v; })};
       });
-      /* best price and the market favourite only from current quotes: an older quote is history, never a price to compare */
+      /* best price and the market favorite only from current quotes: an older quote is history, never a price to compare */
       var best = c ? bestCols(qs, teams.length) : [], fav = c ? marketFav(teams, qs) : null;
       exp = Math.min(exp, Date.parse(g.start) - now);
       var key = JSON.stringify([league, g.id || [teams, g.start]]);
+      if (CALM) return calmCard({key: key, exp: Math.round(Date.now() + Math.max(0, Math.min(exp, 864e5))), older: !c, sport: league,
+        title: g.label || teams.join(exchange ? ' vs ' : ' at '), when: '<time datetime="' + esc(g.start) + '">' + esc(when(g.start)) + '</time>', sub: g.competition || '',
+        teams: teams, rows: rows, best: best, pick: g.pick, none: expansion ? null : NO_TEAMS,
+        more: calmPick(g.pick, !c, expansion ? null : NO_TEAMS) + vsLine(fav, c ? g.pick : null) + table(teams, rows, roles(g, teams), best) + calmWhy(g.pick)});
       return '<article class="v3x-ml' + (c ? '' : ' is-older') + '" tabindex="-1" data-ml-game="' + esc(key) + '" data-exp="' + Math.round(Date.now() + Math.max(0, Math.min(exp, 864e5))) + '"><div class="v3x-ml__top"><div class="v3x-ml__id"><h3 class="v3x-ml__fix">' +
         (g.label ? esc(g.label) : teams.map(esc).join(exchange ? ' vs ' : ' at ')) + '</h3><div class="v3x-ml__meta"><time datetime="' + esc(g.start) + '">' + esc(when(g.start)) + '</time>' +
         (g.competition ? ' · ' + esc(g.competition) : '') + '</div></div>' +
@@ -458,7 +513,7 @@
       (cards.length ? cards.slice(0, cap).join('') + more : emptyHtml) +
       '<details class="v3x-det v3x-which" data-k="which"><summary>Which price is shown</summary><div><p><b>Thunderpick first.</b> Bookmaker odds with the margin removed, shown while they are current (retrieved within the last 75 minutes, before the match starts).</p>' +
       '<p><b>Exchanges.</b> Polymarket and Kalshi: each platform’s bid/ask midpoint for the first team, shown to 0.1%, when the quote is open, current and tight. A last trade is never used as a price.</p>' +
-      '<p>Expand the Grader pick to see which factors favour each team. The pick carries no stake or recommendation to wager.</p></div></details>')};
+      '<p>Expand the Grader pick to see which factors favor each team. The pick carries no stake or recommendation to wager.</p></div></details>')};
   }
   /* The directory already matched the winner market to a board id. A cached board can supply
      kickoff and veto a changed event. Never infer the start from expiry or join on a team name. */
@@ -519,6 +574,9 @@
     });
     var cap = ST.sport === 'all' && !ST.more[sport] ? 3 : Infinity;
     var cards = shown.slice(0, cap).map(function (g) {
+      if (CALM) return calmCard({key: JSON.stringify([sport, g.id]), exp: Math.round(Date.now() + Math.max(0, Math.min(g.until - g.now, 864e5))), sport: sport,
+        title: g.sides[0][0] + ' vs ' + g.sides[1][0], when: g.start ? '<time datetime="' + esc(g.start) + '">' + esc(when(g.start)) + '</time>' : 'Polymarket',
+        teams: g.sides.map(function (s) { return s[0]; }), rows: [{source: 'Polymarket', at: ago(g.at, g.now), values: g.sides.map(function (s) { return pct(s[1]); })}]});
       var teams = g.sides.map(function (side) {
         return '<span><bdi>' + esc(side[0]) + '</bdi><strong>' + pct(side[1]) + '</strong></span>';
       }).join('');
@@ -661,6 +719,7 @@
     var cl = AUTH ? '' : countLine(term, counts), cEl = sec.querySelector('.v3x-ml-count');
     if (!AUTH && refNote) cl = '<span class="v3x-ref-note">' + esc(refNote) + '</span>' + cl;
     if (cEl.innerHTML !== cl) cEl.innerHTML = cl;
+    if (CALM) cEl.classList.toggle('is-live', !!(term || refNote));      /* what was searched stands above the games, the plain totals below them */
     if (!ML.at && ST.loading && !Object.keys(FEEDS).length && !AUTH) { V.state(list, 'loading', {rows: 4, label: 'Loading prices'}); list._mlHtml = null; return; }
     if (list._mlHtml === html) return;                    /* nothing changed: leave the page as it is */
     /* keep open details, focus (a summary, a link, Show more) and the reader's place across the repaint */
@@ -890,7 +949,13 @@
     sec.id = 'v3-ml-section'; sec.className = 'v3x-ml-sec'; sec.hidden = true; sec.setAttribute('aria-labelledby', 'v3-ml-title');
     var pills = '<button type="button" class="sc-pill" data-v3x-sport="all" aria-pressed="true">All</button>' +
       (window.GraderMySports ? window.GraderMySports.order(ML_SPORTS) : ML_SPORTS).map(function (k) { return '<button type="button" class="sc-pill" data-v3x-sport="' + k + '" aria-pressed="false"' + (REFERENCES.includes(k) ? ' hidden' : '') + '>' + NAMES[k] + '</button>'; }).join('');
-    sec.innerHTML = '<div class="sc-lit v3x-lit"><div class="sc-lit__in v3x-lit__in"><div><h1 class="sc-lit__title" id="v3-ml-title" tabindex="-1">Moneylines</h1>' +
+    sec.innerHTML = CALM ? '<div class="v3x-c-head"><h1 id="v3-ml-title" tabindex="-1">Moneylines</h1>' +
+      '<label class="v3x-search"><span class="sc-sr">Search moneylines</span><input type="search" placeholder="Team or event" aria-label="Search moneylines by team or event"></label>' +
+      '<button type="button" class="sc-btn v3x-refresh" data-v3x="ml-refresh" aria-label="Refresh"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16.2 3v3.4h-3.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>' +
+      '<div class="v3x-ml-body"><div class="v3x-sport-row"><div class="v3x-pills" role="group" aria-label="Moneyline sport">' + pills + '</div>' +
+      '<select hidden class="v3x-choose" aria-label="Choose a moneyline league or check prices"></select></div>' +
+      '<p class="v3x-ml-count" role="status"></p><div class="v3x-ml-list"></div><p class="v3x-c-foot">Compare game and series winners by team, source and start time.</p></div>'
+      : '<div class="sc-lit v3x-lit"><div class="sc-lit__in v3x-lit__in"><div><h1 class="sc-lit__title" id="v3-ml-title" tabindex="-1">Moneylines</h1>' +
       '<p class="sc-lit__meta">Compare game and series winners by team, source and start time.</p></div>' +
       '<button type="button" class="sc-btn v3x-refresh" data-v3x="ml-refresh">Refresh</button></div></div>' +
       '<div class="v3x-ml-body"><div class="v3x-sport-row"><div class="v3x-pills" role="group" aria-label="Moneyline sport">' + pills + '</div>' +

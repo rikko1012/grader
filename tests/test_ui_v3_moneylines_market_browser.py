@@ -1,6 +1,6 @@
 """v3 Moneylines, brief section 6 (2026-11-30): per game the competition, start, outcome names, each book with its read time, the
 odds as listed, the best comparable CURRENT price, the Grader pick with its explanation where the Grader makes one (none - with the
-missing requirement stated - when no factor points to either side), and whether the pick agrees with the market favourite. Scope
+missing requirement stated - when no factor points to either side), and whether the pick agrees with the market favorite. Scope
 wording per sport (soccer 90 min + stoppage, tennis book retirement rules). Older odds are history: no best price, no favourite.
 
 Display only: the Grader's winner pick is a direction with factor weights (gradecore.winner), never a chance; nothing here changes a
@@ -80,12 +80,12 @@ def test_best_current_price_favourite_pick_and_scope_per_sport(browser, env, mon
         fd = g0["quotes"][1]["prices"]
         assert sorted(best) == [[0, "FanDuel", _american(fd[0])], [1, "FanDuel", _american(fd[1])]], best
         assert "best current price for that side across 2 books" in card.locator(".v3x-best-note").inner_text()
-        # the Grader pick (a direction) against the market favourite, from the current quotes only
+        # the Grader pick (a direction) against the market favorite, from the current quotes only
         fav = g0["teams"][1] if g0["quotes"][0]["prices"][1] < 0 else g0["teams"][0]
         vs = card.locator(".v3x-ml-vs").inner_text()
-        assert vs == f"Grader pick agrees with the market favourite, {fav}." if g0["pick"]["team"] == fav else "differs" in vs, vs
+        assert vs == f"Grader pick agrees with the market favorite, {fav}." if g0["pick"]["team"] == fav else "differs" in vs, vs
         under = nba.locator(".v3x-ml[data-ml-game*='espn:under']")
-        assert under.locator(".v3x-ml-vs").inner_text() == "Grader pick differs from the market favourite, Delta Home."
+        assert under.locator(".v3x-ml-vs").inner_text() == "Grader pick differs from the market favorite, Delta Home."
         assert under.locator(".v3x-ml-pick b").inner_text() == "Charlie Road" and under.locator("td.is-best").count() == 0
         # no factor at all: no side is named, the missing requirement is stated, no 'Why' details
         level = nba.locator(".v3x-ml[data-ml-game*='espn:level']")
@@ -103,7 +103,7 @@ def test_best_current_price_favourite_pick_and_scope_per_sport(browser, env, mon
         got = tie.locator("td.is-best").evaluate_all("tds => tds.map(td => [td.cellIndex - 1, td.closest('tr').querySelector('th').firstChild.textContent, td.textContent])")
         assert sorted(got) == [[0, "DraftKings", "+150"], [0, "FanDuel", "+150"], [1, "Caesars", "-140"]], got
         # a pick from the market alone is the favourite by construction: only the favourite is stated
-        assert nba.locator(".v3x-ml[data-ml-game*='espn:mkt'] .v3x-ml-vs").inner_text() == "Market favourite: Hotel Home."
+        assert nba.locator(".v3x-ml[data-ml-game*='espn:mkt'] .v3x-ml-vs").inner_text() == "Market favorite: Hotel Home."
         # older odds are history: listed (mlgames-1224: no box to tick), labelled, no best price, no favourite, the pick read 'At last quote'
         older = nba.locator(".v3x-ml[data-ml-game*='espn:older']")
         assert older.count() == 1 and "is-older" in older.get_attribute("class")
@@ -111,7 +111,7 @@ def test_best_current_price_favourite_pick_and_scope_per_sport(browser, env, mon
         assert older.locator("td.is-best").count() == 0 and older.locator(".v3x-ml-vs").count() == 0 and older.locator(".v3x-best-note").count() == 0
         assert "At last quote" in older.locator(".v3x-ml-pick small").inner_text()
         assert re.search(r"· 1 older$", nba.locator("h2 small").inner_text())
-        # soccer: prices only (stated once per section), the market favourite where every book agrees, best across two books
+        # soccer: prices only (stated once per section), the market favorite where every book agrees, best across two books
         p.locator("[data-v3x-sport=soccer]").click()
         s = section(p, "Soccer")
         assert "Prices only: Grader winner picks cover CS2, LoL, NBA and NFL." in s.locator(".v3x-sub").inner_text()
@@ -128,19 +128,19 @@ def test_best_current_price_favourite_pick_and_scope_per_sport(browser, env, mon
             favs = {max(range(3), key=lambda i: row[i]) for row in imp}
             vs = card.locator(".v3x-ml-vs")
             if len(favs) == 1:
-                assert vs.inner_text() == f"Market favourite: {g['teams'][favs.pop()]}.", g["label"]
+                assert vs.inner_text() == f"Market favorite: {g['teams'][favs.pop()]}.", g["label"]
             else:
-                assert vs.inner_text() == "The sources disagree on the favourite."
+                assert vs.inner_text() == "The sources disagree on the favorite."
         no_h_scroll(p)
         shot(p, f"fixture-ml-soccer-{size['width']}-{theme}-best-favourite", full=True)
         p.locator("[data-v3x-sport=tennis]").click()
         t = section(p, "Tennis")
         assert "Each book settles a retirement or walkover by its own rules." in t.locator(".v3x-sub").inner_text()
         shot(p, f"fixture-ml-tennis-{size['width']}-{theme}-scope")
-        # CS2: the pick against the market favourite from the shown prices
+        # CS2: the pick against the market favorite from the shown prices
         p.locator("[data-v3x-sport=cs2]").click()
         cs = section(p, "CS2").locator(".v3x-ml").first
-        assert re.match(r"(Grader pick (agrees with|differs from) the market favourite, .+\.|Market favourite: .+\.|The sources disagree on the favourite\.)$",
+        assert re.match(r"(Grader pick (agrees with|differs from) the market favorite, .+\.|Market favorite: .+\.|The sources disagree on the favorite\.)$",
                         cs.locator(".v3x-ml-vs").inner_text())
         shot(p, f"fixture-ml-cs2-{size['width']}-{theme}-favourite")
         assert not p.errors, p.errors

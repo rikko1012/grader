@@ -1,0 +1,191 @@
+"""launch-1225, two looks that wait for the owner (ui_v3.LAUNCH_WAIT). "calmedge": Moneylines as the board's own flat cards - three games
+and more on a phone screen, no gradient, the best price clear, and every fact of today's cards still there one tap below. "evtop": the EV
+page opens with its picks. Off, both pages stay as they are."""
+import copy
+from datetime import timedelta
+
+import pytest
+
+from tests.test_edge_truth_1224_browser import READ
+from tests.test_pickem_ev_browser import ev_on, ev_page  # noqa: F401 (fixture)
+from tests.test_ui_v3_moneylines_states_browser import NOW, open_page as ml_page, payloads, section
+from tests.test_upgrade_browser import browser, context, env, no_h_scroll  # noqa: F401 (fixtures)
+
+PHONES = {"402x778": (402, 778), "402x700": (402, 700), "390x763": (390, 763), "320x568": (320, 568)}
+ALL = {**PHONES, "1440x900": (1440, 900)}
+
+
+def view(name):
+    w, h = ALL[name]
+    return {"width": w, "height": h}
+
+
+def docs():
+    """The fixture feeds, plus five NBA games of today's shape: two at two books, one 3 h old, long names, a pick or none."""
+    d = payloads()
+    base = next(g for g in d["nba"]["games"] if g.get("pick"))
+    names = [("San Antonio Spurs", "New York Knicks"), ("Miami Heat", "Boston Celtics"), ("Philadelphia 76ers", "Los Angeles Lakers"),
+             ("Oklahoma City Thunder", "Minnesota Timberwolves"), ("Denver Nuggets", "Golden State Warriors")]
+    out = []
+    for i, (a, b) in enumerate(names):
+        g = copy.deepcopy(base)
+        read = (NOW() - timedelta(minutes=5 if i != 1 else 180)).isoformat()
+        q = {**copy.deepcopy(base["quotes"][0]), "kind": "american"}
+        q.pop("seen_at", None)
+        qs = [{**q, "source": "DraftKings", "prices": [-177, 148]}]
+        if i in (0, 3):
+            qs.append({**copy.deepcopy(q), "source": "FanDuel", "prices": [-165, 140]})
+        g.update(id=f"espn:calm{i}", label=f"{a} at {b}", teams=[a, b], start=(NOW() + timedelta(hours=3 + i)).isoformat(), seen_at=read, quotes=qs)
+        g["pick"] = None if i == 4 else {**copy.deepcopy(base["pick"]), "team": a}
+        out.append(g)
+    d["nba"].update(observed_at=NOW().isoformat(), games=out)
+    return d
+
+
+def open_ml(browser, env, monkeypatch, size, theme="dark", on="calmedge", feeds=None):  # noqa: F811
+    monkeypatch.setenv("SCOUT_LAUNCH_ON", on)
+    c, p, f = ml_page(browser, env, monkeypatch, view(size), theme=theme, docs=feeds or docs())
+    p.wait_for_selector(".v3x-division[aria-label=NBA] .v3x-ml")
+    p.wait_for_selector(".v3x-division[aria-label=CS2] .v3x-ml")
+    return c, p
+
+
+GRADIENTS = """root => [...document.querySelectorAll(root + ',' + root + ' *')].flatMap(e => [null, '::before', '::after'].map(x => [e, x]))
+  .filter(([e, x]) => e.getClientRects().length && !e.closest('.v3x-pills') && (!x || getComputedStyle(e, x).content !== 'none') && getComputedStyle(e, x).backgroundImage.includes('gradient'))
+  .map(([e, x]) => e.tagName + '.' + e.className + (x || ''))"""
+TAPS = """root => [...document.querySelectorAll(root + ' :is(button,select,input,summary,a)')].filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden')
+  .map(e => { const r = e.getBoundingClientRect(), a = getComputedStyle(e, '::after'); return [e.className || e.textContent.slice(0, 20), Math.round(Math.max(r.height, a.content !== 'none' && a.position === 'absolute' ? parseFloat(a.height) || 0 : 0))]; })
+  .filter(x => x[1] < 44)"""
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+@pytest.mark.parametrize("size", list(ALL))
+def test_calm_cards_are_flat_readable_and_three_games_fit(browser, env, monkeypatch, size, theme):  # noqa: F811
+    c, p = open_ml(browser, env, monkeypatch, size, theme)
+    try:
+        nba = section(p, "NBA").locator(".v3x-c")
+        assert nba.count() >= 3
+        bar = p.evaluate("(() => { const t = document.querySelector('.sc-v3-tabs'); const r = t && t.getBoundingClientRect(); return r && r.height ? r.top : innerHeight; })()")
+        whole = [b for b in (n.bounding_box() for n in nba.all()) if b["y"] >= 0 and b["y"] + b["height"] <= bar]
+        need = {"402x778": 3, "390x763": 3, "402x700": 2, "320x568": 1, "1440x900": 3}[size]
+        assert len(whole) >= need, (bar, [n.bounding_box() for n in nba.all()])
+        assert p.evaluate(GRADIENTS, "#v3-ml-section") == []
+        no_h_scroll(p)
+        first = nba.first
+        first.locator(".v3x-c__sides b").first.click()                      # anywhere on the card opens the reasons
+        assert first.locator("details[data-k=more]").evaluate("d => d.open")
+        assert first.locator("tbody tr").count() == 2 and first.locator(".v3x-factors").is_visible()
+        no_h_scroll(p)
+        for d in p.locator("#v3-ml-section details").all():
+            d.evaluate("d => { d.open = true; }")
+        no_h_scroll(p)
+        seen, bad = p.evaluate(READ, "#v3-ml-section")
+        assert seen > 60 and not bad, bad
+        assert p.evaluate(TAPS, "#v3-ml-section") == []
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+FACTS = """() => Object.fromEntries([...document.querySelectorAll('#v3-ml-section .v3x-ml')].map(c => [c.dataset.mlGame, [c.classList.contains('is-older'),
+  ...['h3', 'tbody', 'thead', '.v3x-ml-vs', '.v3x-best-note', '.v3x-factors-wrap', '.v3x-ctx-grid'].map(s => [...c.querySelectorAll(s)].map(e => e.textContent.replace(/\\d+ s ago|just now/g, 'now').trim())),
+  [...c.querySelectorAll('td.is-best')].map(e => e.textContent)]]))"""
+
+
+def test_nothing_on_todays_cards_is_lost(browser, env, monkeypatch):  # noqa: F811
+    got = {}
+    feeds = docs()
+    for on in ("", "calmedge"):
+        c, p = open_ml(browser, env, monkeypatch, "402x778", on=on, feeds=copy.deepcopy(feeds))
+        try:
+            for m in p.locator("[data-v3x-more]").all():
+                m.click()
+            while p.locator("[data-v3x-more]").count():
+                p.locator("[data-v3x-more]").first.click()
+            got[on] = p.evaluate(FACTS)
+            page = p.locator("#v3-ml-section").inner_text()
+            assert "Compare game and series winners by team, source and start time." in page
+            assert p.locator("#v3-ml-section .v3x-ml-count").inner_text().strip() and p.locator("[data-v3x=ml-refresh]").count() == 1
+            assert (p.locator(".v3x-c").count() > 0) == bool(on) and (p.locator("#v3-ml-section .sc-lit").count() > 0) == (not on)
+            assert not p.errors, p.errors
+        finally:
+            c.close()
+    assert len(got[""]) >= 8 and list(got[""]) == list(got["calmedge"])
+    for k, was in got[""].items():
+        assert got["calmedge"][k] == was, k
+
+
+def test_best_price_older_quote_and_pick_stand_on_the_closed_card(browser, env, monkeypatch):  # noqa: F811
+    c, p = open_ml(browser, env, monkeypatch, "402x778")
+    try:
+        card = lambda i: section(p, "NBA").locator(f".v3x-ml[data-ml-game*='espn:calm{i}']")  # noqa: E731
+        two = card(0).inner_text()
+        rows = [li.inner_text().split("\n") for li in card(0).locator(".v3x-c__sides li").all()]
+        assert [r[-2:] for r in rows] == [["FanDuel", "-165"], ["DraftKings", "+148"]], rows
+        assert "Best of 2 books · 5 min ago" in two and "Grader pick San Antonio Spurs" in two.replace("\n", " "), two
+        old = card(1)
+        assert "Older quote · DraftKings · 3 h ago" in old.inner_text() and "is-older" in old.get_attribute("class")
+        assert old.locator(".v3x-c__sides small").count() == 0 and "Pick at that quote" in old.inner_text()
+        p.locator("[data-v3x-more=nba]").click()
+        assert "No Grader pick" in card(4).locator("summary").first.inner_text()
+        # the opened reasons stay open, and the keyboard stays on them, when the page repaints
+        s = card(0).locator("summary").first
+        s.focus()
+        p.keyboard.press("Enter")
+        p.locator("[data-v3x=ml-refresh]").evaluate("b => b.click()")
+        p.wait_for_timeout(600)
+        assert card(0).locator("details[data-k=more]").evaluate("d => d.open") and p.evaluate("document.activeElement.tagName") == "SUMMARY"
+        # soccer: three prices, the draw between the sides
+        assert section(p, "Soccer").count() == 0 or section(p, "Soccer").locator(".v3x-c__sides").first.locator("li").count() == 3
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("path,root", [("/#/ev", "#hub-ev-section"), ("/#/arb", "#hub-arb-section")])
+def test_ev_and_arbitrage_stand_on_the_flat_page(browser, env, monkeypatch, path, root):  # noqa: F811
+    from tests.test_edge_truth_1224_browser import edge_page
+    for on in ("", "calmedge"):
+        monkeypatch.setenv("SCOUT_LAUNCH_ON", on)
+        c, p = edge_page(browser, env, monkeypatch, view("402x778"), path)
+        try:
+            p.wait_for_selector(root + ":not([hidden])", timeout=30000)
+            s = p.evaluate("""r => { const e = document.querySelector(r), a = getComputedStyle(e, '::before'), b = getComputedStyle(e.parentElement, '::before');
+              return [a.content !== 'none' && a.backgroundImage === 'none' && parseFloat(a.height) >= parseFloat(b.height), a.backgroundColor === getComputedStyle(e.parentElement).backgroundColor]; }""", root)
+            assert s[0] == bool(on) and (not on or s[1]), s
+            no_h_scroll(p)
+            assert not p.errors, p.errors
+        finally:
+            c.close()
+
+
+@pytest.mark.parametrize("size", ["402x778", "320x568", "1440x900"])
+def test_the_ev_page_opens_with_its_picks_when_evtop_is_on(browser, env, ev_on, monkeypatch, size):  # noqa: F811
+    order = {}
+    for on in ("", "evtop"):
+        monkeypatch.setenv("SCOUT_LAUNCH_ON", on)
+        c = context(browser, env, view(size))
+        try:
+            p = ev_page(c, env, view(size))
+            p.locator('[data-ev="app"][data-id="underdog"]').click()
+            p.wait_for_selector("#hub-ev-body .ev-row", timeout=30000)
+            if on:
+                p.evaluate("scrollTo(0, 0)")
+                y = p.locator("#hub-ev-body .ev-row").first.bounding_box()["y"]
+                assert y < 500 or size == "320x568", y
+                assert p.evaluate(TAPS.replace("input,", "input:not([type=checkbox]),"), "#hub-ev-body") == []
+            for d in p.locator("#hub-ev-body details").all():
+                d.evaluate("d => { d.open = true; }")
+            p.wait_for_timeout(200)
+            no_h_scroll(p)
+            ids = p.evaluate("[...document.querySelectorAll('#hub-ev-body [data-ev],#hub-ev-body [id]')].map(e => e.id || e.dataset.ev + ':' + (e.dataset.id || '')).sort()")
+            text = p.locator("#hub-ev-body").inner_text()
+            order[on] = (ids, text)
+            assert not p.errors, p.errors
+        finally:
+            c.close()
+    assert order[""][0] == order["evtop"][0]                    # the same buttons, fields and links
+    for part in ("Pick'em legs whose chance from the books beats", "Check the final payout in the app", "plays hidden:", "Generate EV slips", "No book price", "How this works"):
+        assert part in order[""][1] and part in order["evtop"][1], part
+    a, b = order[""][1], order["evtop"][1]
+    assert a.index("Generate EV slips") < a.index("Market priced") and b.index("Market priced") < b.index("Generate EV slips")
