@@ -67,7 +67,7 @@ export function mount(C) {
   /* my-sports-1223 (SCOUT_MY_SPORTS, features.my_sports): the sports a member follows, in their order. H.my = {v: ids, at: when it was
      saved}; at 0 = never answered. This device's copy is read first, so the first row drawn is already theirs (and the page head opens
      their first sport, server.MY_SPORTS_HEAD); the account copy is prefs.researchHub.sports and the newer of the two wins. With nothing
-     chosen every row, picker and request is as before. web/v3/my-sports.js draws the sheet and the one question. */
+     chosen every row, picker and request is as before. my-sports.js draws the sheet and the one question. */
   const MY_LS='scout-my-sports';
   const cleanMy=v=>v&&typeof v==='object'&&Array.isArray(v.v)&&Number.isFinite(v.at)&&v.at>0?{v:[...new Set(v.v.filter(s=>typeof s==='string'&&/^[a-z0-9]{2,12}$/.test(s)))].slice(0,24),at:v.at}:null;
   const MY_ON=()=>R.me.features?.my_sports===true&&V3UI();
@@ -3784,7 +3784,7 @@ export function mount(C) {
     if(SWITCH()){if(H.propSeen?.who!==cardWho(r))H.propSeen={who:cardWho(r),ids:{}};H.propSeen.ids[r.market.stat+'|'+r.market.period]=key(r);}
     const playerMarkets=marketStrip(r);
     const watched=H.watch.includes(playerKey(r));
-    if(SWITCH())window.ScoutV3?.holdCard?.(box);   /* where the member is in the card, before anything moves */
+    if(SWITCH())box.__hold?.();   /* where the member is in the card, before anything moves */
     const who=cardWho(r), inPlace=SWITCH()&&box.__card===who&&patchCard(box,r,playerMarkets,watched);
     if(!inPlace){
     box.innerHTML=`${cardHeadHtml(r,watched)}
@@ -3799,7 +3799,7 @@ export function mount(C) {
     // Use only the document accepted by researchRead for this open card. A hover
     // or rejected revision of the same offer can also reach the fetch observers.
     if(V3UI()){
-      const model={pid:r.player.id,doc:H.detailState==='ready'?H.detailDoc:null,row:r};      /* row: the board's own record, for the card's first look (web/v3/player.js) */
+      const model={pid:r.player.id,doc:H.detailState==='ready'?H.detailDoc:null,row:r};      /* row: the board's own record, for the card's first look (player.js) */
       if(SWITCH()){model.card=who;model.rec=r;model.wait=!!H.cardWait;}
       if(window.ScoutResearch){
         const same=x=>x.sport===r.sport&&x.event.id===r.event.id&&x.player.key===r.player.key&&
@@ -3839,13 +3839,13 @@ export function mount(C) {
     }   /* H3: a short phone scrolls the whole card */
     if(H.cardTab==='overview'&&!H.cardWait)drawChart();
     syncPendingLine(box);
-    if(SWITCH()){markSwitch();window.ScoutV3?.paintCard?.();aheadSoon(900);}
+    if(SWITCH()){markSwitch();box.__paint?.();aheadSoon(900);}
     restoreFocus();
   }
   function paintStrip() {
     const el=$('hub-decision'), r=rec(H.detail);
     if(!el||!r||!cardOpen())return;
-    const restore=focusAfter(el);if(SWITCH())window.ScoutV3?.holdCard?.($('hub-detail'));
+    const restore=focusAfter(el);if(SWITCH())$('hub-detail').__hold?.();
     el.innerHTML=el.__h=decisionHtml(r);syncPendingLine();restore();
   }
   function paintBody() {

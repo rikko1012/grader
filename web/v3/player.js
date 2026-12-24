@@ -3004,10 +3004,11 @@
        Replacing a sorted table here can reset the reader's scroll position. */
     if (changes.some(function (m) { return !m.target.closest || !m.target.closest('.v3s-modal,.v3s-log'); })) schedule();
   }) : null;
-  if (SWITCH) { V.paintCard = function () { schedule(); }; V.holdCard = function (box) { if (!held) held = hold(box); }; }
   V.onHub(function () {
     var box = document.getElementById('hub-detail');
     if (!box || box.__v3p) return;
+    /* the hub's two calls: before it writes into the card, and after */
+    if (SWITCH) { box.__hold = function () { if (!held) held = hold(box); }; box.__paint = schedule; }
     if (SWITCH) box.addEventListener('click', function (e) {
       var row = e.target.closest && e.target.closest('.h-player-markets,.v3p-market-links');
       if (row) tapped = {q: row.classList.contains('v3p-market-links') ? '.v3p-market-links' : '.h-player-markets', t: Date.now()};

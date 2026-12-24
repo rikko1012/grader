@@ -153,6 +153,57 @@ def test_a_board_in_doubt_is_never_carried_over(boards, monkeypatch, tmp_path, c
     assert bh.STATS["refused"] == ({why: 1} if why else {})
 
 
+def test_the_program_number_covers_every_module_that_makes_a_board(monkeypatch, tmp_path):
+    """A release that changes only a chance, a letter or a table never shows the last release's grades; pages and tests may change."""
+    files = ["workspace_api.py", "every_track.py", "letter_containment.py", "offer_contracts/expansion_px.py", "offer_contracts/expansion_cal_tier.py",
+             "gradecore/chance_cal.py", "sports/model/artifacts/table.json", "lol/model.json.gz", "igl.csv", "requirements.txt"]
+    free = ["web/v3/board.css", "web/v3/player.js", "tests/test_x.py", "sports/tests/test_y.py", "README.md", ".cache/a.json"]
+    for name in files + free:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(b"one\n")
+    monkeypatch.setattr(bh, "HERE", tmp_path)
+
+    def number():
+        monkeypatch.setattr(bh, "_CODE", [None])
+        return bh.code()
+    seen = [number()]
+    for name in files:
+        (tmp_path / name).write_bytes(b"two\n")
+        seen.append(number())
+    assert len(set(seen)) == len(files) + 1
+    for name in free:
+        (tmp_path / name).write_bytes(b"two\n")
+    assert number() == seen[-1]
+    (tmp_path / "igl.csv").write_bytes(b"two\r\n")
+    assert number() == seen[-1]                            # the same text with another line end
+    (tmp_path / "igl.csv").rename(tmp_path / "igm.csv")
+    assert number() != seen[-1]
+
+
+@pytest.mark.parametrize("name", ["offer_contracts/expansion_px.py", "offer_contracts/expansion_cal_tier.py", "every_track.py",
+                                  "letter_containment.py", "gradecore/chance_cal.py"])
+def test_a_board_of_another_release_is_refused_whatever_module_changed(boards, monkeypatch, tmp_path, name):
+    real, changed = Path.read_bytes, ROOT / name
+    assert changed.is_file()
+    _made()
+    monkeypatch.setattr(bh, "_CODE", [None])
+    bh.save(Srv, tmp_path)
+    ws.reset()
+    bh.reset()
+    monkeypatch.setattr(bh, "_CODE", [None])               # the next release's process
+    monkeypatch.setattr(Path, "read_bytes", lambda p: real(p) + (b"# px-3\n" if p == changed else b""))
+    assert bh.load(tmp_path) == [] and bh.first("nba") is None and bh.STATS["refused"] == {"other program": 1}
+
+
+def test_the_number_is_ready_before_the_stop_needs_it(boards, monkeypatch, tmp_path):
+    monkeypatch.setattr(bh, "_CODE", [None])
+    assert bh.load(tmp_path) == []                         # nothing was left by a process before
+    end = time.time() + 30
+    while bh._CODE[0] is None and time.time() < end:
+        time.sleep(.05)
+    assert bh._CODE[0]
+
+
 def test_a_price_that_ended_a_moment_ago_follows_the_rule_of_the_kept_boards(boards, monkeypatch, tmp_path):
     body = _made(until=time.time() + 5)
     _restart(tmp_path)

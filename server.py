@@ -3111,9 +3111,11 @@ def learning_cycle_once():
         finally:
             _learning_os_unlock(fh)
     finally:
-        if turn is not None:
-            turn.release()
-        _LEARNING_SPAWN.release()
+        try:
+            if turn is not None:
+                turn.release()
+        finally:
+            _LEARNING_SPAWN.release()
 
 
 # A calm start (Dec 23, 2026): after each deploy the warm-up, the research index, the pick of the day, the self-audit, the LoL rebuild
@@ -3176,18 +3178,23 @@ def research_index_start(srv, sleep=time.sleep):
     research_index.run(srv)
 
 
+LEARNING_FIRST_S = 240
+
+
 def learning_first_delay_s():
-    """The first learning cycle comes 30 minutes after a start; ten when the last one is over two hours old (several starts in a row)."""
+    """The first learning cycle comes when the last finished one is 30 minutes old, four minutes after the start queue at the earliest.
+    Counted from that cycle and not from the start (Dec 24, 2026): on a day with many releases every start began the wait anew, and the
+    HLTV tables the live CS2 grades read were not renewed for hours. The one-job turn keeps it apart from the LoL rebuild and the Dota pass."""
     import learning
     if not quiet_start():
-        return 240
+        return LEARNING_FIRST_S
     try:
         import ops_freshness
         at = ops_freshness.learning_last_cycle_at(learning.DB_PATH)
-        old = at is None or time.time() - datetime.fromisoformat(at).timestamp() > 7200
-    except Exception:
-        old = True
-    return 600 if old else learning.START_DELAY_S
+        left = learning.START_DELAY_S - (time.time() - datetime.fromisoformat(at).timestamp())
+    except Exception:                                  # no cycle yet, or its time cannot be read
+        left = 0
+    return min(max(left, LEARNING_FIRST_S), learning.START_DELAY_S)
 
 
 def learning_forever():
@@ -3197,9 +3204,18 @@ def learning_forever():
         learning.STATE["disabled"] = True
         return
     time.sleep(learning_first_delay_s())
+    said = None
     while True:
+        try:
+            ran = learning_cycle_once()
+        except Exception as e:                         # this thread is the only one that starts cycles: it never ends
+            ran, why = False, f"{type(e).__name__}: {str(e)[:400]}"
+            learning.STATE["last_error"] = why
+            if why != said:                            # the same fault every 30 s is printed once
+                traceback.print_exc()
+            said = why
         # waiting for its turn or for room: asked again soon, the cycle is late, never left out
-        time.sleep(learning.CYCLE_S if learning_cycle_once() else LEARNING_RETRY_S)
+        time.sleep(learning.CYCLE_S if ran else LEARNING_RETRY_S)
 
 
 def learning_http(path, q):
