@@ -98,8 +98,11 @@ class Page:
         return [r for r in self.asked("board") if r[0] == 200 and not r[1].startswith("board-first")]
 
     def shows(self, rid, line, ms=9000):
-        self.p.wait_for_function("([k,v])=>{const t=document.querySelector(`#hub-rows>tr[data-record=\"${k}\"] .h-c-line`);return t&&(t.textContent.match(/[\\d.]+/)||[''])[0]===v}",
-                                 arg=[rid, line], timeout=ms)
+        try:
+            self.p.wait_for_function("([k,v])=>{const t=document.querySelector(`#hub-rows>tr[data-record=\"${k}\"] .h-c-line`);return t&&(t.textContent.match(/[\\d.]+/)||[''])[0]===v}",
+                                     arg=[rid, line], timeout=ms)
+        except Exception as e:                                   # what the page asked and what the server had to tell
+            raise AssertionError(f"{rid} never showed {line}: {self.reads[-14:]} {ll.STATS} {ll.stamps(['cs2'])}") from e
 
     def still(self):
         """Until the parts above the list have all arrived. Frames keep coming from here on, as on a phone in a hand: headless Safari draws
@@ -309,7 +312,7 @@ def test_only_the_rows_that_changed_are_made_and_they_are_the_whole_paints_rows(
         g.shows(rid, f"{float(line) + 1:g}")
         p.wait_for_timeout(2600)                                 # the mark on the moved line has gone
         assert p.evaluate("()=>__whole") == []
-        assert p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].filter(t=>!t.__was).length") in ((0, 1) if size is PHONE else (1, 2))
+        assert p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].filter(t=>!t.__was).length") in ((0, 1) if size is PHONE else tuple(range(1, 8)))
         if size is PHONE:                                        # the card's own nodes, with the new line in them
             assert p.evaluate("k=>{const t=[...document.querySelectorAll('#hub-rows>tr')].find(t=>t.dataset.record===k);return t.__was===1&&t.matches('.pg-card')}", rid)
         assert not p.evaluate("k=>[...document.querySelectorAll('#hub-rows>tr')].some(t=>t.dataset.record===k)", dropped)
@@ -381,7 +384,7 @@ def test_a_list_that_glides_is_never_pulled_back(engine, board):
         g.still()
         ids = [r for r, _ in p.evaluate(SHOWN)]
         p.evaluate("""()=>{const c=document.getElementById('hub-center'),s=c&&c.scrollHeight>c.clientHeight+2&&getComputedStyle(c).overflowY!=='visible'?c:document.scrollingElement;
-          window.__back=[];window.__drawn=0;new MutationObserver(()=>{__drawn++}).observe(document.getElementById('hub-rows'),{childList:true});let last=s.scrollTop,at=last;const t0=performance.now();
+          window.__back=[];window.__drawn=0;new MutationObserver(()=>{__drawn++}).observe(document.getElementById('hub-rows'),{childList:true,subtree:true,characterData:true});let last=s.scrollTop,at=last;const t0=performance.now();
           const f=()=>{const now=s.scrollTop;if(now<last-1)__back.push([Math.round(performance.now()-t0),last,now]);at=now+4;s.scrollTop=at;last=s.scrollTop;if(performance.now()-t0<9000)requestAnimationFrame(f)};requestAnimationFrame(f)}""")
         board.put(edit(set(ids[::3])))
         p.wait_for_timeout(9500)

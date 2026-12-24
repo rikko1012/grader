@@ -2608,11 +2608,13 @@ export function mount(C) {
   const rowsOnly=()=>FAST&&!NEXT&&!onFirst()&&H.view!=='games'&&(H.research?.pane?.()||'board')==='board'&&!isExchange(H.book)&&
     $('hub-rows').__sport===H.sport&&!!$('hub-rows').__parts?.some(p=>p.who);
   let rowsLast=Promise.resolve();                                 /* one after the other: the second would start from rows the first replaces */
-  const paintRows=players=>rowsLast=rowsLast.then(()=>rowsNow(players)).catch(()=>false);
-  async function rowsNow(players){
+  const paintRows=(players,places)=>rowsLast=rowsLast.then(()=>rowsNow(players,places)).catch(()=>false);
+  /* a card also says its player's place among those listed for this stat in this match: who came or went there moves everyone's */
+  const placeKey=r=>[r.sport,r.event.id,r.market.stat,r.market.period].join('|');
+  async function rowsNow(players,places){
     const box=$('hub-rows'),was=box.__parts,seq=paints,same=()=>seq===paints&&box.__parts===was&&isOpen()&&H.section==='board'&&rowsOnly();
     if(!rowsOnly())return false;
-    const here=new Set(was.map(p=>p.who).filter(k=>k&&(!players||players.has(k))));
+    const here=new Set(was.map(p=>p.who).filter(k=>k&&(!players||players.has(k)||places?.size&&H.groups.get(k)?.some(r=>places.has(placeKey(r))))));
     if(!here.size)return true;
     const src=boardSource(),lines=new Map([...here].map(k=>[k,[]]));let n=0;
     for(const r of src){lines.get(boardPlayerKey(r))?.push(r);if(++n%2500===0){await breathe();if(!same())return true;}}
@@ -2651,7 +2653,7 @@ export function mount(C) {
     return true;
   }
   async function showLive(sports,before){
-    const moved=new Set(),props=new Set(),players=new Set(),others=[];let changed=false;
+    const moved=new Set(),props=new Set(),players=new Set(),places=new Set(),others=[];let changed=false;
     for(const s of sports){
       const b=R.boards[s],old=before.get(s);
       if(!old||b.recs===old.recs)continue;
@@ -2663,15 +2665,16 @@ export function mount(C) {
         if(!H.groups?.has(boardPlayerKey(r)))others.push(r);
         if(!was){const same=(old.props.get(C.propKey(r))||[]).filter(x=>x.offer.platform===r.offer.platform&&!b.recs.has(x.offer.platform+'|'+x.offer.offer_id));if(same.length===1)was=same[0];}
         if(was&&was.offer.line!==r.offer.line)moved.add(key(r));
+        if(!was||!num(r.scout.projection)||was.scout.projection!==r.scout.projection)places.add(placeKey(r));
       }
-      for(const [id,r] of old.recs)if(!b.recs.has(id)){props.add(s+'|'+C.propKey(r));players.add(boardPlayerKey(r));}
+      for(const [id,r] of old.recs)if(!b.recs.has(id)){props.add(s+'|'+C.propKey(r));players.add(boardPlayerKey(r));places.add(placeKey(r));}
     }
     if(!changed)return;                                        /* only read times moved: the next timed paint prints them */
     orderHeld=true;
     await breathe();
     /* the list fits one page and a player who was not on it fits its filters now: the page is made whole */
     const f=boardFilter(), more=()=>H.groups?.size<40&&others.some(r=>matches(r,f)&&(!H.research||H.research.matches(r)));
-    if(!isOpen()||H.section!=='board'||more()||!await paintRows(players))keepPlace(paintBoard);
+    if(!isOpen()||H.section!=='board'||more()||!await paintRows(players,places))keepPlace(paintBoard);
     light(moved);
     document.dispatchEvent(new CustomEvent('scout-live-moved',{detail:{props}}));
     checkAlerts();
