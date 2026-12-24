@@ -294,10 +294,12 @@ NIGHT_1223_SHORT = dict(NIGHT_1223_RUN_S, **{"model-forward": 200, "ui-snapshots
 # results_stages, settle_stages of the same ops file) and the parts' bench ratios - nothing here was measured live. Not
 # shortened, because not built: settle, settle-post, archive, the learning and member jobs. `full` = the seconds of a run that
 # uses nothing kept, and how often one is due (a build that finds other inputs is one too, at least every 3 h for Results).
+# results-public: 45 s = nothing settled since the last run (new member picks alone are written into the kept file); on an evening
+# with a settlement in every half hour the season is assembled each time, 230 s - the cautious table counts every run as one.
 NIGHT_1223_JOINED = dict(NIGHT_1223_RUN_S, **{"model-forward": 220, "ui-snapshots-nba": 85, "ui-snapshots-nfl": 75, "sheets": 25,
                                               "results-public": 45, "prebuilt": 10, "results-ledger": 205})
 NIGHT_1223_CAUTIOUS = dict(NIGHT_1223_RUN_S, **{"model-forward": 310, "ui-snapshots-nba": 105, "ui-snapshots-nfl": 88, "sheets": 40,
-                                                "results-public": 90, "prebuilt": 20, "results-ledger": 220})
+                                                "results-public": 230, "prebuilt": 20, "results-ledger": 220})
 NIGHT_1223_FULL = {"model-forward": (653, 4 * 3600), "ui-snapshots-nba": (143, 3 * 3600), "ui-snapshots-nfl": (105, 3 * 3600),
                    "sheets": (181, 12 * 3600), "results-public": (377, 3 * 3600)}
 AGAIN_AT = 0.45                       # how far into a board build board_keep.Watch looks (live: board rows, 77 s before the end)

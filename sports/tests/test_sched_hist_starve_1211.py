@@ -105,7 +105,9 @@ def replay(mod, mp, tmp, hours=4.0, restarts=(), seed=1118, carry="1", gap_s=30.
     starts = {}
     box = {}
     reserved_ok = heavy_ok = True
-    with sim._Patched(mod, sim.prod_env(LIVE_1211B_ENV), seed, LIVE_1211B_CADENCE):
+    # carry="0" = the scheduler before this file: without the table of turns-1223 too
+    env = dict(LIVE_1211B_ENV, **({"SPORTS_SCHED_TABLE": "0"} if carry == "0" else {}))
+    with sim._Patched(mod, sim.prod_env(env), seed, LIVE_1211B_CADENCE):
         def spawn(spec):
             name = next(n for n, s in box["J"].items() if s is spec)
             return sim.FakeChild(clock, run_s.get(name, 30), 0)
@@ -202,11 +204,12 @@ def test_ref_reproduces_the_stall_with_deploys_every_30_to_45_min(ref_deploys):
 @pytest.mark.parametrize("tab", TABLES)
 def test_history_starts_within_the_bound_across_deploys(deploys, tab):
     """FAILS without the carry (2c91f192 / REF: 0 starts). The bound: the 1-h starve rule + its turn among the urgent jobs, plus the boot
-    (measured, both tables: first start 37-98 min, 2-4 starts, longest gap 60-105 min)."""
+    (measured, both tables: first start 37-98 min, 2-4 starts, longest gap 60-105 min). turns-1223: the table keeps the other
+    jobs' waits as well, so history is no longer alone in having one: first start up to 105.7 min (one seed), bound 105 -> 110."""
     for every in (30, 40, 45):
         for s in SEEDS:
             r = deploys[(tab, every, s)]
-            assert _first_min(r, "history") <= 105, (tab, every, s, r["starts"].get("history"))
+            assert _first_min(r, "history") <= 110, (tab, every, s, r["starts"].get("history"))
             assert len(r["starts"]["history"]) >= 2, (tab, every, s, r["starts"]["history"])
             assert _gap_min(r, "history") <= 115, (tab, every, s, _gap_min(r, "history"))
 
@@ -216,13 +219,16 @@ def test_member_facing_jobs_and_memory_hold_across_deploys(deploys, tab):
     """The jobs the carry lets run again take turns that went to the member-facing jobs on REF. Measured (both tables,
     30-45 min deploys): settle <= 75 min longest gap (REF 30-46), model-forward <= 65 (REF 30-46), board builds <= 35
     (REF <= 23), collectors <= 36 (REF <= 25). Bounds: the sched-launch-1210 pins (collectors <= 50, settle <= 120),
-    board builds <= 40, model-forward <= 90; memory never over the child budget, never more than two heavy slots."""
+    board builds <= 40, model-forward <= 90; memory never over the child budget, never more than two heavy slots.
+    turns-1223: model-forward <= 105 (100.7 on one seed with a deploy every 30 min for 4 h). It no longer runs again right after
+    a deploy it ran just before, and its drain counts from the boot: kept over the boot, or kept until both app reads and
+    both boards were done once, it made the boards and the NFL reads later (test_sched_turns_1223)."""
     for every in (30, 40, 45):
         for s in SEEDS:
             r = deploys[(tab, every, s)]
             assert r["reserved_ok"] and r["heavy_ok"], (tab, every, s)
             for n, g in (("ui-snapshots-nba", 40), ("ui-snapshots-nfl", 40), ("ingest-nba", 50), ("ingest-nfl", 50),
-                         ("settle", 120), ("model-forward", 90)):
+                         ("settle", 120), ("model-forward", 105)):
                 assert _gap_min(r, n) <= g, (tab, every, s, n, _gap_min(r, n))
 
 
