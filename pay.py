@@ -18,6 +18,8 @@ The switches, all read per request (no deploy needed):
   SCOUT_PAY_LINKS=0   the site's plan buttons lead straight to Whop's checkout again; this page stays.
   SCOUT_PAY=0         no form anywhere: the buttons lead to Whop again, and whoever still opens /pay (a tab from before) is handed on to the same
                       plan on Whop. /pay/done keeps answering, because somebody may be at their bank with a payment running at that moment.
+  SCOUT_PAY_WHY=0     the page without its reasons (owner 2026-12-24, a paywall guide: say what it does, who says so, and the way out beside
+                      the price): "Join Prop Grader." and the plans alone, as before.
   SCOUT_PAY_APP=0     no form inside the iPhone app; the browser keeps it. SET THIS WHILE APPLE REVIEWS THE APP: Apple's rules do not clearly
                       allow another company's payment form there. The app's plan step then offers Whop's page in the phone's browser alone, and
                       /pay opened inside the app is handed on to it. On by default since Dec 23, 2026 (owner: they can pay through the app, but
@@ -35,6 +37,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import json
 import os
 import re
@@ -55,6 +58,8 @@ SHORT = {"week": "/wk", "month": "/mo", "year": "/yr"}
 ELSEWHERE = {"app": "Finish in your browser"}                     # the app hands every other site to the phone's own browser, Safari or not
 OVER = {"app": "Start again in your browser"}                     # under a form that is open: the link leads to a new checkout, not to a bank's question
 SELLER = "Billed by Whop as 1Time Esports."                       # the store's name on Whop's own form; Whop's docs: most card statements show it after "WHOP*"
+WHY = ("Grade, projection and chance on player props", "Lines compared across apps and sportsbooks",
+       "Slips built for you, or build your own")
 INLINE = {"__FONT_HEAD__": ("tour/font-head.woff2", "font/woff2"), "__FONT_BODY__": ("tour/font-body.woff2", "font/woff2"),
           "__GRAIN__": ("tour/grain.png", "image/png"), "__MARK__": ("tour/mark.webp", "image/webp")}
 FILES = {"/pay": ("pay/pay.html", "pay/pay.css", "pay/pay.js"), "/pay/done": ("pay/done.html", "pay/pay.css")}
@@ -100,6 +105,29 @@ def on_in_app() -> bool:
     """Is there a form inside the iPhone app? Yes, unless SCOUT_PAY_APP=0: needed while Apple reviews the app. Then the app's plan step offers
     Whop's page alone, in the phone's own browser."""
     return on() and os.environ.get("SCOUT_PAY_APP", "1").strip() != "0"
+
+
+def why_on() -> bool:
+    return os.environ.get("SCOUT_PAY_WHY", "1").strip() != "0"
+
+
+def _why() -> dict:
+    """What the page says beside the plans. Words the app does today, no result and no promise; the rating is the whole store's, with its day
+    (seo.WHOP_RATING, as on the home page); the difference between Yearly and Monthly is counted from the prices the page prints."""
+    if not why_on():
+        return {"__HEAD__": "Join Prop Grader.", "__WHY__": "", "__LESS__": "", "__ANYTIME__": "", "__SOURCE__": ""}
+    import landing_multi3
+    proof = landing_multi3.whop_proof()
+    rate = source = ""
+    if proof:
+        average, reviews, day = (html.escape(x) for x in proof)
+        rate = f'    <p class="rate"><b>{average}</b> out of 5 from <b>{reviews}</b> reviews on Whop</p>\n'
+        source = f"  <p>{landing_multi3.PROOF_FOR} Read {day}.</p>\n"
+    points = "".join(f"<li>{x}</li>" for x in WHY)
+    less = 12 * plans.get("monthly").price_cents - plans.get("yearly").price_cents
+    return {"__HEAD__": "<span>See the grade before you pick.</span>", "__WHY__": f'{rate}    <ul class="why">{points}</ul>\n',
+            "__LESS__": f' <span class="less">Yearly is {plans.money(less)} less than 12 months of Monthly.</span>' if less > 0 else "",
+            "__ANYTIME__": " · cancel any time", "__SOURCE__": source}
 
 
 def open_to(user_agent) -> bool:
@@ -288,14 +316,14 @@ def _policy(script, pixel=False) -> str:
 
 
 @lru_cache(maxsize=96)
-def _render(path, plan, where, state, form, files, rows_json, pixel=False):
+def _render(path, plan, where, state, form, files, rows_json, pixel=False, why=()):
     """-> (body, headers). Page code first, the data last: nothing inside the data is ever read as a placeholder."""
     files, rows = dict(files), json.loads(rows_json)
     # A browser hashes a script after turning CRLF into LF, so the page is built with LF whatever the checkout has on disk.
     text = {n: files[n].decode("utf-8").replace("\r\n", "\n") for n in FILES[path]}
     page, script = text[FILES[path][0]], text.get("pay/pay.js")
     mine = next(r for r in rows if r["key"] == plan)
-    fill = {"/*PAY_CSS*/": text["pay/pay.css"], "/*PAY_JS*/": script or "", "__PLACE__": where, "__PLAN__": plan, "__LOGIN__": LOGIN, "__OUT__": OUT,
+    fill = {**dict(why), "/*PAY_CSS*/": text["pay/pay.css"], "/*PAY_JS*/": script or "", "__PLACE__": where, "__PLAN__": plan, "__LOGIN__": LOGIN, "__OUT__": OUT,
             "__SWITCH__": _switch(rows, plan, where), "__TAG__": mine["tag"], "__DUE__": mine["price"], "__WHOP__": mine["url"].replace("&", "&amp;"),
             "__ELSEWHERE__": ELSEWHERE.get(where, "Finish on Whop"), "__OVER__": OVER.get(where, "Finish on Whop"), "__SELLER__": SELLER,
             "__PANEL__": panel(state or "succeeded", plan, where, form), "__ASK__": panel("unknown", plan, where), "__BANK__": panel("confirm", plan, where) if where == "app" else ""}
@@ -378,6 +406,6 @@ def handle_get(handler, srv, path, q, at_front=False):
     pixel = path == "/pay" and where == "site" and _pixel_on()
     names, form = (*FILES[path], *(v[0] for v in INLINE.values())), open_to(handler.headers.get("User-Agent"))
     with _LOCK:                                                   # 700 people at once: each page is built once, then only read
-        body, headers = _render(path, plan, where, state, form, tuple((n, srv.web_file(n)) for n in names), json.dumps(_plan_rows()), pixel)
+        body, headers = _render(path, plan, where, state, form, tuple((n, srv.web_file(n)) for n in names), json.dumps(_plan_rows()), pixel, tuple(_why().items()))
     with _only_policy(handler, headers["Content-Security-Policy"]):
         return handler.send_shared(("page", path, plan, where, state, form, pixel), 200, body, "text/html; charset=utf-8", keep=600, headers=headers)

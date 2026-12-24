@@ -48,6 +48,15 @@ h1{font:800 27px/32px var(--head);letter-spacing:-.028em;text-wrap:balance}
   border-radius:12px;background:#fff;color:var(--ink);font:800 18px/1 var(--head);letter-spacing:-.02em;font-feature-settings:"tnum";white-space:nowrap;box-shadow:0 8px 20px rgba(0,0,0,.42);pointer-events:none;transition:left .45s var(--e)}
 .next{margin-top:11px;padding:0 var(--pad);text-align:center;color:rgba(255,255,255,.78);font:400 13.5px/18px var(--body);text-wrap:balance}
 
+/* what it is and who says so, before the price: only with SCOUT_PAY_WHY on (pay.why_on) */
+@media (max-width:599px){h1 span{font-size:min(27px,6.15vw)}}      /* one line on every phone */
+.rate{padding:5px var(--pad) 0;color:var(--mut);font:400 13.5px/20px var(--body)}
+.rate b{color:var(--text);font-weight:700}
+.why{list-style:none;margin:9px 0 0;padding:0 var(--pad);display:grid;gap:3px;font:400 14.5px/21px var(--body)}
+.why li{position:relative;padding-left:23px}
+.why li::before{content:"";position:absolute;left:3px;top:5px;width:10px;height:5px;border:solid var(--under);border-width:0 0 2px 2px;transform:rotate(-45deg)}
+.next .less{display:block}
+
 /* ---------------------------------------------------------------- the form */
 .card{position:relative;display:grid;margin:13px 10px 0;border-radius:18px;background:var(--s1);box-shadow:0 0 0 1px var(--hair),0 24px 60px rgba(0,0,0,.34)}
 .card>*{grid-area:1/1;min-width:0;padding:16px 20px}
@@ -130,8 +139,8 @@ footer a{display:inline-flex;align-items:center;min-height:44px;padding:0 9px;co
 [data-place=app] .back{display:inline-flex}
 
 @media (max-width:389px){.price{font-size:17px;padding:0 11px}}
-@media (max-width:359px){:root{--pad:16px;--in:10px}h1{font-size:24px;line-height:29px}.price{font-size:15.5px;height:34px;top:31px;padding:0 9px}.plans a small{font-size:11.5px}.plans a b{font-size:14px}.card{margin:13px 8px 0}.card>.stuck{padding:14px 16px}.side{margin-top:13px}.end h1{font-size:25px;line-height:30px}.card>.outline{padding:12px 14px 20px}}
-@media (min-width:600px) and (max-width:999px){:root{--in:calc(50% - 280px)}.pick h1{text-align:center}.pay{width:480px;margin:0 auto}}
+@media (max-width:359px){:root{--pad:16px;--in:10px}.rate{padding-top:2px;font-size:13px;line-height:18px}.why{margin-top:5px;gap:1px;font-size:13px;line-height:18px}.why li{padding-left:20px}.why li::before{top:4px}.pick .plans{margin-top:8px}h1{font-size:24px;line-height:29px}.price{font-size:15.5px;height:34px;top:31px;padding:0 9px}.plans a small{font-size:11.5px}.plans a b{font-size:14px}.card{margin:13px 8px 0}.card>.stuck{padding:14px 16px}.side{margin-top:13px}.end h1{font-size:25px;line-height:30px}.card>.outline{padding:12px 14px 20px}}
+@media (min-width:600px) and (max-width:999px){:root{--in:calc(50% - 280px)}.pick h1,.rate{text-align:center}.why{width:max-content;max-width:100%;margin-inline:auto}.pay{width:480px;margin:0 auto}}
 
 /* ---------------------------------------------------------------- desktop: the line comes in from the left edge of the window and runs behind the form */
 @media (min-width:1000px){
@@ -140,6 +149,7 @@ footer a{display:inline-flex;align-items:center;min-height:44px;padding:0 9px;co
   #buy{display:grid;grid-template-columns:var(--edge) minmax(0,1fr) 460px var(--edge);align-items:start;padding-top:18px}
   .pick{grid-column:2;position:sticky;top:20px;padding-top:44px}.pick h1{font-size:38px;line-height:43px;padding:0 var(--out) 0 0}
   .pay{grid-column:3}
+  .rate{padding:9px 0 0;font-size:15px;line-height:22px}.why{margin-top:16px;padding:0 var(--out) 0 0;gap:6px;font-size:16.5px;line-height:24px}.why li{padding-left:28px}.why li::before{top:6px;width:12px;height:6px}
   .plans{height:112px;margin-top:26px}
   .plans::before,.plans::after{left:calc(var(--reach) - var(--l));right:calc(var(--reach) - 460px - var(--r))}
   .plans::before{top:57px;height:760px;background:radial-gradient(760px 330px at 44% 0,rgba(48,156,255,.55),transparent 72%),linear-gradient(to bottom,rgba(28,122,246,.42),rgba(24,96,220,.18) 26%,rgba(20,80,200,.06) 52%,transparent 78%)}

@@ -214,7 +214,7 @@ def test_a_plain_start_stands_where_the_app_was_left(app, env, engine, minutes):
     p.evaluate("id => document.querySelector(`#hub-rows>tr[data-record=\"${CSS.escape(id)}\"] .h-player`).click()", row[0])
     p.wait_for_selector("#hub-detail > .v3p-tabs3")
     was = p.evaluate("document.querySelector('#hub-detail').dataset.id")
-    p.wait_for_function(f"id => {LEFT}.card === id", arg=was)
+    p.wait_for_function(f"id => (({LEFT}) || {{}}).card === id", arg=was)
     kept = close_app(p)
     # the measure: the same phone after half an hour, as the app opened until now
     old = app(kept=later(json.loads(json.dumps(kept)), 30), engine=engine, setup=lambda p: p.add_init_script(FIRST))
@@ -244,7 +244,7 @@ def test_the_search_is_back_after_the_first_rows(app, env, engine):  # noqa: F81
     p.wait_for_function("document.querySelectorAll('#hub-rows>tr[data-record]').length === 10")
     p.evaluate("document.activeElement.blur()")
     row = deep(p, 500)
-    p.wait_for_function(f"{LEFT}.find === 'Player 04'")
+    p.wait_for_function(f"(({LEFT}) || {{}}).find === 'Player 04'")
     kept = later(close_app(p), 5)
     q = app(kept=kept, engine=engine, setup=lambda p: p.add_init_script(FIRST))
     q.wait_for_function("document.querySelector('#hub-q').value === 'Player 04' && document.querySelectorAll('#hub-rows>tr[data-record]').length === 10", timeout=20000)
@@ -263,7 +263,7 @@ def test_the_second_page_is_back_behind_the_quick_first_one(app, env):  # noqa: 
     p.locator('#hub-pagination [data-id="1"]').evaluate("n => n.click()")
     p.wait_for_function(f"was => {shown} !== was", arg=one)
     two, row = p.evaluate(shown), deep(p, 900)
-    p.wait_for_function(f"{LEFT}.page === 1")
+    p.wait_for_function(f"(({LEFT}) || {{}}).page === 1")
     q = app(kept=later(close_app(p), 2))
     assert [a for a in q.asked if a.startswith("board-first")]
     q.wait_for_function(f"was => document.querySelector('#hub-pagination span') && {shown} === was", arg=two, timeout=20000)

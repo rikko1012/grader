@@ -4,6 +4,7 @@ on <html data-launch>; SCOUT_LAUNCH_OFF=<mark> gives the page as it was."""
 import json
 import os
 import re
+from pathlib import Path
 
 import pytest
 
@@ -500,6 +501,16 @@ def test_two_apps_are_apps_and_a_team_has_one_name(phone, env):
     assert "NYK win" in wins and "NY win" not in wins, wins
     said = p.evaluate("[...document.querySelectorAll('#hub-rows .pc-books strong')].map(e => e.textContent)")
     assert any(t.startswith("2 apps") for t in said) and not any(t.startswith("2 books") for t in said), said
+    p.evaluate("[...document.querySelectorAll('#hub-rows tr[data-record]')].find(r => /^2 apps/.test(r.querySelector('.pc-books strong')?.textContent || '')).querySelector('.h-player').click()")
+    p.wait_for_selector(".v3p-lines .bl header span", timeout=20000)
+    assert p.locator(".v3p-lines .bl header span").first.inner_text() == "2 apps"                    # the card counts the same places
+
+
+def test_the_card_and_the_board_know_the_same_apps():
+    hub, card = ((Path(__file__).resolve().parent.parent / "web" / n).read_text(encoding="utf-8") for n in ("upgrade-hub.js", "v3/book-lines.js"))
+    ids = lambda s: re.findall(r"'([a-z]+)'", s)
+    pickem = ids(re.search(r"const PICKEM=\[(.*?)\]", hub).group(1))
+    assert pickem + ids(re.search(r"const APP_IDS=new Set\(\[(.*?)\]\)", hub).group(1)) == ids(re.search(r"var APP_IDS = \[(.*?)\]", card).group(1))
 
 
 # ------------------------------------------------------------------------------------------------ 2.1a: the next page

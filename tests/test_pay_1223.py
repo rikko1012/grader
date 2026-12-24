@@ -13,6 +13,7 @@ import pytest
 
 import pay
 import plans
+import seo
 import server
 import tour_v2
 import whop_auth
@@ -34,7 +35,7 @@ STATES = ("succeeded", "pending", "failed", "canceled", "unknown")
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
-    for name in ("SCOUT_PAY", "PUBLIC_URL", "SCOUT_CSP", "SCOUT_CSP_POLICY", "SCOUT_HSTS", "SCOUT_FRAME_ANCESTORS", *plans.URL_ENV.values()):
+    for name in ("SCOUT_PAY", "SCOUT_PAY_WHY", "SCOUT_HOME_WHOP_PROOF", "PUBLIC_URL", "SCOUT_CSP", "SCOUT_CSP_POLICY", "SCOUT_HSTS", "SCOUT_FRAME_ANCESTORS", *plans.URL_ENV.values()):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("SCOUT_PAY_APP", "1")               # both forms are looked at here; what holds without it has a test of its own
 
@@ -188,7 +189,7 @@ def test_the_price_is_written_beside_the_form_for_the_moment_of_the_press():
     for key in plans.DEFAULT_SHOWN:
         html = page("/pay?plan=" + key)[1]
         [line] = re.findall(r'<p class="due" id="due">(.*?)</p>', html)
-        assert words(line) == plans.price_text(plans.get(key)) + " plus any tax"
+        assert words(line) == plans.price_text(plans.get(key)) + " plus any tax · cancel any time"
 
 
 def test_a_member_whose_plan_runs_gets_the_board_and_no_second_form(site):
@@ -798,3 +799,28 @@ def test_apples_file_for_apple_pay_is_served_unchanged_on_both_addresses(site):
     for host in ("cs2-scout.onrender.com", "propsgrader.com"):
         h = get("/.well-known/apple-developer-merchantid-domain-association", headers={"Host": host})
         assert h.code == 200 and h.wfile.getvalue() == want, host
+
+
+def test_the_page_says_what_it_is_who_says_so_and_what_yearly_saves(monkeypatch):
+    """Owner 2026-12-24 (a paywall guide). Every number is read from where it is kept, and the switch gives the page of before."""
+    average, reviews, day = seo.WHOP_RATING
+    for who in ({}, {"User-Agent": APP_UA}):
+        html = page("/pay?plan=weekly", **who)[1]
+        said = words(html)
+        assert [words(x) for x in re.findall(r"<h1>(.*?)</h1>", html)] == ["See the grade before you pick."]
+        assert f"{average} out of 5 from {reviews} reviews on Whop" in said
+        assert f"covers the whole 1Time Esports store, which includes Prop Grader. Read {day}." in said     # the store's rating, never called this membership's
+        assert [words(x) for x in re.findall(r"<li>(.*?)</li>", html)] == list(pay.WHY)
+        assert "Yearly is $49.89 less than 12 months of Monthly." in said
+        assert not re.search(r"\bstakes?\b|\bunits?\b|\bwins?\b|accura|profit|discord|dabble", " ".join(pay.WHY).lower())
+    monkeypatch.setattr(plans, "PLANS", tuple(p._replace(price_cents=29988) if p.key == "yearly" else p for p in plans.PLANS))
+    monkeypatch.setattr(plans, "_BY_KEY", {p.key: p for p in plans.PLANS})
+    assert "less than 12 months" not in words(page("/pay")[1])                                # nothing saved, nothing said
+    monkeypatch.undo()
+    monkeypatch.setenv("SCOUT_PAY_APP", "1")
+    monkeypatch.setenv("SCOUT_HOME_WHOP_PROOF", "0")
+    said = words(page("/pay")[1])
+    assert "reviews on Whop" not in said and "Whop rating" not in said and pay.WHY[0] in said
+    monkeypatch.setenv("SCOUT_PAY_WHY", "0")
+    said = words(page("/pay")[1])
+    assert "Join Prop Grader." in said and "plus any tax" in said and "cancel any time" not in said and pay.WHY[0] not in said and "12 months" not in said
