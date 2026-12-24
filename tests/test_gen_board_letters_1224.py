@@ -27,7 +27,7 @@ from tests.workspace_other_fixture import event, forecast, market, quote
 OWN = {"v": "cf-2", "ln": "over", "pl": .66, "gr": "A", "e": 9.0, "g": 9.0, "c": 3, "cw": [], "s": 3.0}
 
 
-def rows(n=6, own=0, p=.72, first=10, stat="assists", **kw):
+def rows(n=6, own=0, p=.72, first=10, stat="assists", pays=1.0, **kw):
     """n players in n games, both apps, both sides offered, a forecast; the first `own` with the sport's own live A, the others held back."""
     markets, events, fcs, start = [], {}, {}, datetime.now(timezone.utc) + timedelta(hours=3)
     for i in range(first, first + n):
@@ -38,7 +38,7 @@ def rows(n=6, own=0, p=.72, first=10, stat="assists", **kw):
         fcs[b] = dict(fcs[a])
         x = {"x": dict(OWN, pl=p)} if i < first + own else {}
         markets.append(market("nba", eid, f"nba:player:espn:{i}", f"Player {i}", "G", home, f"nba:team:espn:{home}", stat,
-                              [quote("underdog", f"ud:g{i}", 7.5, a, mult=[1.0, 1.0], **x, **kw), quote("prizepicks", f"pp:g{i}", 7.5, b, **x, **kw)]))
+                              [quote("underdog", f"ud:g{i}", 7.5, a, mult=[pays, 1.0], **x, **kw), quote("prizepicks", f"pp:g{i}", 7.5, b, **x, **kw)]))
     return markets, events, fcs
 
 
@@ -269,6 +269,177 @@ def test_a_line_the_board_calls_a_lean_is_counted_as_graded_below_the_cut(nba):
     assert not legs and books["underdog"]["why"] == {"grade": 6}
     st, doc = make(nba)
     assert st == 200 and not doc["slips"]
+
+
+# ------------------------------------------------------------------------------------------------------------- a short batch
+def short(board, c, lean):
+    """`board` letters only the board shows, then the sport's own reserve: `c` C's and `lean` B's that are Leans because their side pays 0.8x."""
+    return [rows(board), rows(c, first=40, p=.57, x=dict(OWN, pl=.57, gr="C")), rows(lean, first=60, p=.60, x=dict(OWN, pl=.60, gr="B"), pays=.8)]
+
+
+@pytest.mark.parametrize("app, kind, board, c, lean, size", [("prizepicks", "power", 2, 6, 0, 2), ("prizepicks", "power", 3, 6, 0, 3), ("prizepicks", "power", 4, 6, 0, 3),
+                                                             ("underdog", "standard", 3, 0, 8, 3), ("underdog", "standard", 3, 4, 4, 3)])
+def test_a_few_board_letters_never_make_a_batch_shorter(nba, monkeypatch, app, kind, board, c, lean, size):
+    put(nba, *short(board, c, lean))
+    monkeypatch.setenv("SCOUT_GEN_BOARD_LETTERS", "0")
+    before = make(nba, platform=app, type=kind, slips=6, picks=size)[1]
+    assert len(before["slips"]) == 6 and not any(l.get("board") for l in picks(before)), before["shortage"]
+    monkeypatch.delenv("SCOUT_GEN_BOARD_LETTERS")
+    fresh()
+    doc = make(nba, platform=app, type=kind, slips=6, picks=size)[1]
+    assert len(doc["slips"]) == 6 and doc["shortage"] is None, (len(doc["slips"]), doc["shortage"])
+    grade = {(r["offer"]["platform"], r["offer"]["offer_id"]): r["scout"]["grade"] for r in get(nba, "board?sport=nba")[1]["records"]}
+    got = [[("board" if l.get("board") else grade[(l["book"], l["row_id"])]) for l in s["legs"]] for s in doc["slips"]]
+    assert set(got[0]) == {"board"} and {x for s in got for x in s} <= {"board", "C", "Lean"}, got       # letters first ...
+    if c and not lean:
+        assert "Lean" not in {x for s in got for x in s} and "C grades" in doc["note"], (got, doc["note"])
+    for kinds, s in zip(got, doc["slips"]):                                                              # ... and only the slips that hold one say so
+        said = workspace_api.LEAN_NOTE if "Lean" in kinds else workspace_api.RESERVE_NOTE if "C" in kinds else ""
+        assert s["why"].endswith(said) and ("Too few" in s["why"]) == bool(said)
+    st = doc["pool"]["stages"]
+    assert st and st[-1]["kept"] == doc["pool"]["eligible"]["legs"] and all(v > 0 for x in st for v in x["dropped"].values()), st
+
+
+def test_the_switch_never_returns_fewer_slips_on_any_board(nba, monkeypatch):
+    """Random pools through slip_quality.build itself: with the letters on, no request comes back shorter than without them."""
+    import random
+    rnd, tried = random.Random(1224), 0
+    for _ in range(40):
+        put(nba, *short(rnd.randint(0, 4), rnd.randint(0, 5), rnd.randint(0, 4)), rows(rnd.randint(0, 3), own=3, first=80))
+        app, kind = rnd.choice((("prizepicks", "power"), ("underdog", "standard")))
+        q = dict(platform=app, type=kind, slips=rnd.randint(1, 8), picks=rnd.randint(2, 4), repeats=rnd.choice(("allow", "none", "players")), side=rnd.choice(("any", "any", "over")))
+        n = []
+        for on in ("0", "1"):
+            monkeypatch.setenv("SCOUT_GEN_BOARD_LETTERS", on)
+            fresh()
+            st, doc = make(nba, user=f"u{_}{on}", **q)
+            assert st == 200, doc
+            n.append(len(doc["slips"]))
+        assert n[1] >= n[0], (q, n)
+        tried += n[1] > 0
+    assert tried > 20
+
+
+# ------------------------------------------------------------------------------------------------------------- lines only the apps' newest lists have
+def newest(fx, n=4, line=4.5, at=None, first=10, stat="rebounds", **kw):
+    """The apps' newest PrizePicks list over the stub board: n players of the board's games with a stat the full board has not got, and their last games."""
+    import workspace_listings as wl
+    from tests.test_every_track_1223 import item, listing
+    now, ev = datetime.now(timezone.utc), fx.sports.boards["nba"][0]["events"]
+    out, series = [], {}
+    for i in range(first, first + n):
+        start = int(datetime.fromisoformat(ev[f"nba:espn:g{i}"]["start_utc"].replace("Z", "+00:00")).timestamp())
+        r = item(f"77{i}", start, stat=stat, line=line, scope="full_game", who=f"Player {i}", club=f"H{i}", opp=f"A{i}", **kw)
+        out.append(r)
+        series[wl._binding("nba", r)] = [str(300 + i), [[(now - timedelta(days=2 * k + 1)).strftime("%Y-%m-%d"), "MIA", v] for k, v in enumerate((9, 8, 7, 9, 8, 10, 9, 7, 8, 9))], None]
+    fx.src = listing(at or now.timestamp() - 5, *out, series=series)
+    wl.LIVE.clear()
+    wl._SOURCES.clear()
+    fresh()
+    workspace_api.reset()
+    grade_every.reset()
+    return [r for r in get(fx, "board?sport=nba")[1]["records"] if r["offer"]["offer_id"].startswith("i-")]
+
+
+def test_a_line_only_the_newest_list_has_goes_the_whole_way(nba, monkeypatch):
+    """What members see of it is a B or better with a stake, so it is a pick: made, around it, checked, tracked with its box score, shared, listed."""
+    import community_slips as cs
+    import distinct_api
+    import every_track
+    import workspace_listings as wl
+    put(nba, rows(4, p=.52))                                              # nothing of the full board is a B
+    recs = newest(nba)
+    assert len(recs) == 4 and all(r["inventory_only"] and r["scout"]["ap"] and r["scout"]["grade"] in sq.NEWER_GRADES and r["scout"]["units"] > 0 for r in recs), [r["scout"] for r in recs]
+    q = dict(platform="prizepicks", type="power")
+    st, doc = make(nba, **q)
+    assert len(doc["slips"]) == 2 and all(l["row_id"].startswith("i-") and l["board"] for l in picks(doc)), (doc["shortage"], doc["pool"]["stages"])
+    stages = doc["pool"]["stages"]
+    assert stages[0]["kept"] == 8 and stages[-1]["kept"] == doc["pool"]["eligible"]["legs"] == 4 and stages[2]["dropped"] == {"grade": 4}, stages
+    shown = [seen(nba, l) for l in doc["slips"][0]["legs"]]
+    for l, r in zip(doc["slips"][0]["legs"], shown):
+        assert (l["side"], l["p"], l["line"]) == (r["scout"]["side"], r["scout"]["p_side"], r["offer"]["line"])
+    st, around = make(nba, mode="around", around=f"nba|prizepicks|{recs[0]['offer']['offer_id']}", **q)
+    assert st == 200 and around["slips"] and all(any(l["row_id"] == recs[0]["offer"]["offer_id"] for l in s["legs"]) for s in around["slips"]), around.get("mode")
+    legs = [wire(r) for r in shown]
+    got = recheck(nba, legs)
+    assert all(v["ok"] for v in got.values()), {k: v["problems"] for k, v in got.items()}
+    for change in (dict(shown_grade="C"), dict(shown_units=5.0), dict(shown_p=.51), dict(line=legs[0]["line"] + 1), dict(rev="d-0"),
+                   dict(side="under" if legs[0]["side"] == "over" else "over"), dict(row_id="i-000000000000000000000000")):
+        assert not next(iter(recheck(nba, [dict(legs[0], **change)]).values()))["ok"], change
+    ask = lambda **kw: workspace_api._check_one(server, legs[0], None, {}, datetime.now(timezone.utc), {"nba": True}, automated=True, **kw)
+    assert ask(generated=True)["ok"] and not ask()["ok"]                   # Prop of the Day never takes one
+    st, out = track(nba, legs, "prizepicks", "power")
+    assert st == 200, out
+    kept = {x["id"]: x for x in mine(nba)["receipts"]}
+    for rc, r in zip(out["receipts"], shown):
+        v, s = kept[rc["id"]], r["scout"]
+        assert (v["grade"], v["units"], v["displayed_p"], v["line"]) == (s["grade"], s["units"], s["p_side"], r["offer"]["line"]) and v["every"]["settles"] is True
+    leg = next(l for l in pool()[0] if l["row_id"] == legs[0]["row_id"])
+    ref = workspace_api._settle_of(leg, {"nba": dict(snap_of(nba))})
+    assert ref["ref"]["kind"] == every_track.BOX and ref["ref"]["line"] == leg["line"] and ref["start"]
+    # shared, and read again by the Community tab while only that list has it
+    now, by = datetime.now(timezone.utc).timestamp(), distinct_api.board(server, "nba")[0]
+    rec = cs._row(by, "nba", "prizepicks", legs[0]["row_id"])
+    assert cs._why_not(rec, legs[0]["side"], now) is None
+    card = cs._leg(rec, legs[0]["side"])
+    assert (card["grade"], card["units"]) == (shown[0]["scout"]["grade"], shown[0]["scout"]["units"])
+    old, lines = dict(card, app="prizepicks"), {"nba": (by, {})}
+    ok = lambda *_: True
+    assert cs._leg_now(old, lines, ok, now) == {"st": "open"}
+    assert cs._leg_now(dict(old, line=card["line"] + 1), lines, ok, now)["now"] == card["line"]
+    assert cs._leg_now(dict(old, id="i-000000000000000000000000", stat="none"), lines, ok, now) == {"st": "closed"}
+    monkeypatch.setattr(wl, "LIVE", {})
+    assert cs._leg_now(old, lines, ok, now) == {}                          # the list was not read: nothing is said
+
+
+def test_a_listed_line_leaves_the_pool_with_its_list(nba, monkeypatch):
+    import workspace_listings as wl
+    put(nba, rows(4, p=.52))
+    recs = newest(nba)
+    legs = pool()[0]
+    assert len(legs) == 4
+    live = wl.LIVE["nba"]
+    k = ("prizepicks", legs[0]["row_id"])
+    moved = json.loads(live["cards"][k][0])
+    moved["offer"].update(line=5.5, revision="d-new")
+    monkeypatch.setitem(live["cards"], k, (wl._dump(moved),) + tuple(live["cards"][k][1:]))      # the app moved it
+    assert len(workspace_api._held_legs("nba", legs)) == 3
+    monkeypatch.delitem(live["cards"], k)                                                        # took it down
+    assert len(workspace_api._held_legs("nba", legs)) == 3
+    monkeypatch.setitem(live, "stop", 1)                                                         # its list is too old to be tracked
+    assert workspace_api._held_legs("nba", legs) == []
+    assert recs
+
+
+@pytest.mark.parametrize("kw, why", [(dict(u=False), "side"), (dict(stat="fantasy", bare=True), "held"), (dict(line=8.5), "grade")])
+def test_a_listed_line_without_both_sides_a_result_or_a_letter_stays_out(nba, kw, why):
+    put(nba, rows(4, p=.52))
+    kw, bare = {k: v for k, v in kw.items() if k != "bare"}, kw.get("bare")
+    if bare:                                                                # no game log: nothing says how it ends
+        import workspace_listings as wl
+        newest(nba, **kw)
+        nba.src["research"]["series"] = {}
+        wl.LIVE.clear()
+        wl._SOURCES.clear()
+        fresh()
+        workspace_api.reset()
+        grade_every.reset()
+        get(nba, "board?sport=nba")
+    else:
+        newest(nba, **kw)
+    legs, books = pool()
+    assert not legs and books["prizepicks"]["source"] == 8 and books["prizepicks"]["why"].get(why, 0) >= 4, books
+
+
+def test_with_the_switch_off_the_newest_lists_give_no_pick(nba, monkeypatch):
+    put(nba, rows(4, p=.52))
+    recs = newest(nba)
+    monkeypatch.setenv("SCOUT_GEN_BOARD_LETTERS", "0")
+    workspace_api.reset()
+    legs, books = pool()
+    assert not legs and books["prizepicks"]["source"] == 4
+    st, doc = make(nba, platform="prizepicks", type="power", mode="around", around=f"nba|prizepicks|{recs[0]['offer']['offer_id']}")
+    assert not doc["slips"] and doc["mode"]["blocked"] == "gone"
 
 
 # ------------------------------------------------------------------------------------------------------------- the edges

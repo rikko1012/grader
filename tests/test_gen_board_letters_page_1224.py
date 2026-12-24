@@ -43,3 +43,13 @@ def test_a_board_letter_stands_on_a_generated_slip(sport):
 def test_everything_else_stays_off(bad):
     (gen, blocked, build), = run([bad])
     assert not gen and blocked and not build
+
+
+def test_a_line_only_the_newest_list_has_is_offered_where_the_server_takes_it():
+    """The server reads its result from the box score (every_track.settle_of): without a game log or its game's own id the page offers no build."""
+    kw = dict(inventory_only=True, view_only=False, event={"id": "nba:espn:401"}, history={"l10": {"n": 10}})
+    good = row(**kw)
+    assert run([good, row("nfl", **dict(kw, event={"id": "nfl:espn:401"}))]) == [[True, False, True]] * 2
+    bad = [row(**dict(kw, **c)) for c in (dict(view_only=True), dict(history={"l10": None}), dict(event={"id": "nba:fixture:ab12"}), dict(event={"id": "nba:combo:ab12"}))]
+    assert run(bad) == [[False, True, False]] * 4
+    assert run([good], gen_board=False)[0] == [False, True, False]
