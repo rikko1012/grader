@@ -751,8 +751,8 @@
     const proj = width('.v3p-c2__proj b', 0, 3, 6.7);
     const line = width('.v3p-c2__line em', 0, proj ? 32 : 36);
     /* "slide" (ui_v3.py LAUNCH): ten games stand side by side on every phone from 375px, so the finger reaches each one without a swipe */
-    const ten = / slide /.test(' ' + (document.documentElement.dataset.launch || '') + ' ') ? (proj ? 19 : 20) : 24;
-    const step = width('[data-v3p-bar] b', bars.length > 10 ? 36 : ten, 3, 6.7);
+    const ten = / slide /.test(' ' + (document.documentElement.dataset.launch || '') + ' ') ? (proj ? 18 : 20) : 24;
+    const step = width('[data-v3p-bar] b', bars.length > 10 ? (proj ? 34 : 36) : ten, 3, 6.7);
     plot.style.setProperty('--split-axis', axis + 'px');
     plot.style.setProperty('--split-line', line + 'px');
     if (proj) plot.style.setProperty('--split-proj', Math.max(proj, 40) + 'px');
