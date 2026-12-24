@@ -982,7 +982,7 @@ def match_compare(team_slug, opp_slug, team, opponent, start, scope="12", book="
     # one platform's graded lines (2026-10-10: PrizePicks like Underdog); the table shows each player's STANDARD line -
     # PrizePicks goblin / demon markets stay on the board, never mixed into this table. A promo line is a standard Over /
     # Under line graded as standard (2026-10-13 audit: it was left out here and re-added from the feed as 'grading...')
-    rows = [r for r in letter_containment.cs2_rows(board_payload(book)["rows"])          # lc-1: held letters read Lean, 0U
+    rows = [r for r in letter_containment.cs2_rows(board_payload(book)["rows"], beside=_beside)          # lc-1: held letters read Lean, 0U
             if (r.get("line_type") or r.get("odds_type") or "standard") in ("standard", "promo")]
     same = [r for r in rows if (r.get("scope") or "12") == scope and same_match(r, match_slug, st)
             and ({comparison._team_same(r.get("team_name") or r.get("team"), team), comparison._team_same(r.get("team_name") or r.get("team"), opponent)} & {True})]
@@ -1620,7 +1620,7 @@ def content_book_page():
         try:
             b = board_payload(bk)["rows"]
             rows += b
-            d = posts.drafts(b, bk, picklog.DB, min_grade="B-")
+            d = posts.drafts(b, bk, picklog.DB, min_grade="B-", lines=_beside)
             drafts += d["drafts"]
             skipped += len(d["skipped"])
         except Exception:
@@ -3920,6 +3920,15 @@ _GB = {}                                                      # book -> (built_a
 _GB_LOCKS = {"underdog": threading.Lock(), "prizepicks": threading.Lock()}
 
 
+def _beside():
+    """std-1: both apps' rows, only to name a prop's standard line; none on a failed read (each app's own rows then decide)."""
+    try:
+        return _bs_rows()
+    except Exception:
+        traceback.print_exc()
+        return []
+
+
 def graded_board(book, max_age=5.0):
     """board_payload(book), rebuilt by ONE thread at most every `max_age` seconds; everyone else gets that copy (700
     Build presses = one board rebuild, not 700)."""
@@ -3934,6 +3943,21 @@ def graded_board(book, max_age=5.0):
             hit = _GB[book] = (time.time(), board_payload(book), ua)
             _closing_observe(book, hit[1])
     return hit[1]
+
+
+def studio_board(book, max_age=5.0):
+    """graded_board as members read its letters (letter_containment.cs2_board), made once per copy and kept beside it."""
+    doc = graded_board(book, max_age)
+    hit = _GB.get(book)
+    if hit and hit[1] is doc and len(hit) > 3:
+        return hit[3]
+    with _GB_LOCKS[book]:
+        hit = _GB.get(book)
+        if not (hit and hit[1] is doc):
+            return letter_containment.cs2_board(doc, _beside)
+        if len(hit) < 4:
+            hit = _GB[book] = hit[:3] + (letter_containment.cs2_board(doc, _beside),)
+        return hit[3]
 
 
 def line_usual_rows(now=None):
@@ -6583,7 +6607,7 @@ class Handler(BaseHTTPRequestHandler):
                 # lc-1 (letter_containment): a held market shows Lean, 0U and the banner - display only, BOARD untouched
                 bkey_ = ("board", bk_, units_all.key())            # ua-1 changes the stakes in this body
                 st_, body_ = shared(bkey_, lambda: (200, json.dumps(letter_containment.cs2_board(
-                    with_ud_links(board_payload(bk_)) if PP_OPEN_LINK and bk_ == "underdog" else board_payload(bk_)),
+                    with_ud_links(board_payload(bk_)) if PP_OPEN_LINK and bk_ == "underdog" else board_payload(bk_), _beside),
                     default=str).encode()), ttl=BOARD_TTL)
                 return self.send_shared(bkey_, st_, body_)
             if u.path == "/admin":
@@ -6885,7 +6909,7 @@ class Handler(BaseHTTPRequestHandler):
                 # publication drafts built ONLY from saved board forecasts of lines offered now (posts.py, owner 2026-10-16)
                 import posts
                 bk_ = "prizepicks" if q.get("book") == "prizepicks" else "underdog"
-                out = posts.drafts(board_payload(bk_)["rows"], bk_, picklog.DB, min_grade=q.get("min") or "B-")
+                out = posts.drafts(board_payload(bk_)["rows"], bk_, picklog.DB, min_grade=q.get("min") or "B-", lines=_beside)
                 try:                                            # the grader's own record at real offered lines (P1)
                     import learning
                     pr_ = ((learning.dashboard().get("scorecard") or {}).get("product") or {})
@@ -7616,7 +7640,7 @@ class Handler(BaseHTTPRequestHandler):
         key = ("studio_cap",) + tuple(st[k] for k in ("book", "side", "stat", "scope", "market"))
 
         def compute():
-            gb = letter_containment.cs2_board(graded_board(st["book"]))      # lc-1: a held leg has no rating
+            gb = studio_board(st["book"])                                    # lc-1: a held leg has no rating
             out = slip_builder.capacity(gb.get("rows") or [], st, model=gb.get("version"))
             out["board"] = {"book": st["book"], "updated": gb.get("updated"), "graded_rows": len(gb.get("rows") or [])}
             return 200, json.dumps(out, default=str).encode()
@@ -7690,7 +7714,7 @@ class Handler(BaseHTTPRequestHandler):
             batch = bid
         else:
             batch = sb.current_batch(sid)
-        gb = letter_containment.cs2_board(graded_board(st["book"]))          # lc-1: a held leg has no rating
+        gb = studio_board(st["book"])                                        # lc-1: a held leg has no rating
         try:
             res = sb.build(gb["rows"], st, batch=batch, key=idem, model=gb.get("version"), replace=rep)
         except ValueError as e:
@@ -7739,7 +7763,7 @@ class Handler(BaseHTTPRequestHandler):
                                    "legs": [], "slip_id": rec["slip_id"], "batch_id": rec["batch_id"], "book": book,
                                    "copy_text": None})
         feed = prizepicks.board() if book == "prizepicks" else underdog.board()
-        graded = letter_containment.cs2_board(graded_board(book, max_age=2))   # lc-1: a held grade reads Lean
+        graded = studio_board(book, max_age=2)                                 # lc-1: a held grade reads Lean
         v = sb.verify_before_copy(rec, {book: {"feed": feed, "graded": graded}}, model=graded.get("version"))
         # one stored row per request id - or per slip per 30 s without one (the answer is still computed every time)
         key = "v:" + (idem or f"{rec['slip_id']}:{int(time.time() // 30)}")
@@ -7951,7 +7975,7 @@ class Handler(BaseHTTPRequestHandler):
             res = letter_containment.cs2_card(res)       # lc-1: after the pick log - a held market reads Lean, 0U (display only)
             res = units_all.cs2_card(res)                # ua-1: last - the card's stake as the board shows it (display only)
             try:                                         # std-1: a letter only at the prop's standard line (display only)
-                res = letter_containment.std_card(res, _bs_rows(), line, lt)
+                res = letter_containment.std_card(res, _bs_rows(), line, lt, book)
             except Exception:
                 traceback.print_exc()
             t0 = time.time()

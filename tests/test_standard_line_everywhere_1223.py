@@ -28,6 +28,7 @@ import workspace_market_edge as me
 from tests.test_grade_every_1223 import NOW, on  # noqa: F401
 from tests.test_standard_line_1223 import at, defaults, own  # noqa: F401
 from tests.test_posts_lc1 import add, db, row as post_row  # noqa: F401
+from tests.test_workspace_all_sports import env  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 OFF = ("SCOUT_STD_LINE", "SCOUT_LETTER_PAYS")
@@ -130,6 +131,39 @@ def test_the_cs2_rows_whose_letter_members_do_not_read(monkeypatch):
     assert wa.shown_letters([std, demon, *ud, low]) == {}
 
 
+def test_a_one_sided_line_reads_beside_the_other_apps_standard_line():
+    """An Underdog "higher only" line at another number than PrizePicks' standard one: a side line, as on the main board."""
+    std, only = raw(1, 30.5), raw(2, 26.5, "A", .7, "underdog", higher=1.0, under_available=False)
+    assert wa.shown_letters([only]) == {} and wa.shown_letters([only], [std])[id(only)]["std"]["line"] == 30.5
+    assert wa.shown_letters([only], [dict(only)]) == {}                # its own copy beside it says nothing new
+    assert lc.cs2_board({"rows": [only]}, [std, only])["rows"][0]["grade"] == "LEAN"
+    asked = []
+    other = lambda: asked.append(1) or [std]  # noqa: E731
+    assert wa.shown_letters([raw(9, 30.5)], other) == {} and not asked  # the other app is read only where it can matter
+    assert wa.shown_letters([only], other)[id(only)]["std"]["line"] == 30.5 and asked == [1]
+
+
+def test_the_old_slip_studio_reads_one_shared_copy(monkeypatch):
+    import server
+    made = []
+    doc = {"rows": [raw(1, 30.5), raw(2, 36.5, "A+", .8, kind="demon")], "version": "v"}
+    monkeypatch.setattr(server, "_GB", {})
+    monkeypatch.setattr(server, "_beside", lambda: [])
+    monkeypatch.setattr(server, "board_payload", lambda book: made.append(book) or doc)
+    monkeypatch.setattr(server, "_closing_observe", lambda *a: None)
+    got = server.studio_board("prizepicks")
+    assert [r["grade"] for r in got["rows"]] == ["B+", "LEAN"] and server.studio_board("prizepicks") is got and made == ["prizepicks"]
+    assert server.graded_board("prizepicks") is doc                    # the main board and the logs keep the model's own rows
+
+
+def test_the_softest_defenses_list_names_the_letters_on_the_board():
+    import research_api
+    std, demon, low = prop()
+    got = research_api._as_read("nba", [("prizepicks", "o1", {}, std), ("prizepicks", "o2", {}, demon), ("underdog", "o3", {}, low)])
+    assert [r[3]["scout"]["grade"] for r in got] == ["B+", None, "Lean"] and got[0][:3] == ("prizepicks", "o1", {})
+    assert (ROOT / "research_api.py").read_text(encoding="utf-8").count("_as_read(") == 3
+
+
 def test_a_post_is_never_drafted_from_a_side_line_or_a_letter_before_its_payout(db, monkeypatch):  # noqa: F811
     add(db, 1, "good", "kills", 27.5, "underdog", "More", 0.608, "B", 0.5)
     add(db, 2, "cheap", "kills", 27.5, "underdog", "More", 0.608, "B", 0.5)
@@ -168,11 +202,18 @@ def test_the_classic_cs2_card_and_its_nearby_lines(monkeypatch):
     res = {"grade": {"prop": "kills", "scope": "12", "grade": "A+", "grade_less": "LEAN", "units": 3.0}, "player_block": {"player": {"nick": "Tester"}},
            "verdict": {"side": "More", "grade": "A+", "model_grade": "A+", "units": 3.0, "p": .8, "match_id": "m1"},
            "ladder": [{"line": n, "side": "More", "grade": "A", "model_grade": "A", "units": 1.0, "p": .7} for n in (29.5, 30.5, 31.5)]}
-    side = lc.std_card(res, rows, 36.5, "demon")
+    side = lc.std_card(res, rows, 36.5, "demon", "prizepicks")
     assert side["verdict"]["grade"] == "LEAN" and side["verdict"]["units"] == 0.0 and side["verdict"]["p"] == .8 and side["grade"]["grade"] == "LEAN"
-    main = lc.std_card(res, rows, 30.5, "standard")
+    main = lc.std_card(res, rows, 30.5, "standard", "prizepicks")
     assert main["verdict"] is res["verdict"] and [x["grade"] for x in main["ladder"]] == ["LEAN", "A", "LEAN"]
     assert lc.std_card(res, [], 30.5, "standard") == res               # a line no board lists: as before
+    # each app by its own standard number, as on the board: Underdog's 28.5 stands beside PrizePicks' 30.5, and a promo is a standard line
+    both = [*rows, raw(3, 28.5, "A", .66, "underdog", higher=1.0, lower=1.0)]
+    grade = lambda *a: lc.std_card(res, both, *a)["verdict"]["grade"]  # noqa: E731
+    assert (grade(28.5, "standard", "underdog"), grade(28.5, "standard", "prizepicks"), grade(30.5, "standard", "underdog")) == ("A+", "LEAN", "LEAN")
+    assert (grade(28.5, "standard", None), grade(30.5, "standard", None), grade(33.5, "standard", None)) == ("A+", "A+", "LEAN")
+    promo = [raw(1, 30.5, kind="promo")]
+    assert lc.std_card(res, promo, 30.5, "standard", "prizepicks")["verdict"] is res["verdict"]
     off(monkeypatch)
     assert lc.std_card(res, rows, 36.5, "demon") is res
 
@@ -202,6 +243,29 @@ def test_the_classic_lol_board(monkeypatch):
     assert workspace_lol.shown_board(body) is body
 
 
+def test_the_classic_lol_page_on_the_board_the_server_makes(env):  # noqa: F811
+    """/api/lol/board over HTTP on rows of a real board: a graded line's copy as a demon three higher has no letter there."""
+    import copy
+
+    import server
+    fx = env
+    server._LOL_MEMBER.update(mtime=None, body=None)
+    rows = json.loads(server.lol_member_board())["rows"]
+    k = next(i for i, r in enumerate(fx.lol.rows) if r["platform"] == "prizepicks" and any(
+        x["player"] == r["player"] and x["line"] == r["line"] and x["platform"] == "prizepicks" and x["grade"] in lc.LETTERS for x in rows))
+    demon = copy.deepcopy(fx.lol.rows[k])
+    demon.update(market_key=demon["market_key"].replace("|standard|", "|demon|"), odds_type="demon", line=demon["line"] + 3)
+    demon["forecast"].update(line=demon["line"])
+    fx.lol.rows.append(demon)
+    fx.lol.write()
+    server._LOL_MEMBER.update(mtime=None, body=None)
+    raw_, body = json.loads(server.lol_member_board()), json.loads(workspace_lol.shown_board(server.lol_member_board()))
+    pick = lambda d: [x for x in d["rows"] if x["player"] == demon["player"] and x["line"] == demon["line"] and x["line_type"] == "Demon"]  # noqa: E731
+    assert len(pick(raw_)) == len(pick(body)) == 1 and pick(body)[0]["grade"] is None and pick(body)[0]["units"] is None
+    assert len(raw_["rows"]) == len(body["rows"]) and [x["p_over"] for x in raw_["rows"]] == [x["p_over"] for x in body["rows"]]
+    assert workspace_lol.shown_board(b"not json") == b"not json"
+
+
 # ----------------------------------------------------------------------------------------------- the card's other books, the sheet
 def test_a_book_list_row_names_the_standard_line(monkeypatch):
     std, demon, _low = prop()
@@ -229,10 +293,11 @@ def test_the_genie_and_the_receipt_say_the_same_as_the_board():
 
 
 def test_best_prop_goes_when_its_letter_does():
-    std, _demon, low = prop()
-    for r in (std, low):
+    std, demon, low = prop()
+    for r in (std, low, demon):
         r["scout"]["featured"] = True
-    a, b = g.for_slips("nba", [std, low])
+    a, b, c = g.for_slips("nba", [std, low, demon])
+    assert "featured" not in c["scout"] and c["scout"]["std"]
     assert a is std and a["scout"]["featured"] and b["scout"]["grade"] == "Lean" and "featured" not in b["scout"] and low["scout"]["featured"]
 
 

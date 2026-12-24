@@ -36,6 +36,7 @@ UNREAD = {
     ("web", "SOCCER_GA_PRIOR"): "only sports/ makes soccer forecasts",
     ("web", "TENNIS_POP_SHRINK"): "only sports/ makes tennis forecasts",
     ("web", "TENNIS_THIN_LEAN_CAP"): "only sports/ makes tennis forecasts",
+    ("sports", "SCOUT_GRADE_EVERY"): "read there through grade_every.for_slips (sports/std_lines.py), not in a file of sports/",
 }
 
 

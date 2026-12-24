@@ -22,6 +22,7 @@ import re
 import sqlite3
 import threading
 import time
+import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -270,6 +271,14 @@ def shown_board(body):
     import grade_every
     if not body or not grade_every.enabled() or not grade_every.reread("lol"):
         return body
+    try:
+        return _shown_board(body, grade_every)
+    except Exception:                                          # never a missing page: the body goes out as it was
+        traceback.print_exc()
+        return body
+
+
+def _shown_board(body, grade_every):
     doc = json.loads(body)
     rows, hit = doc.get("rows") or [], False
 
