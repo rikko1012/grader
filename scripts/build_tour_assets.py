@@ -4,6 +4,8 @@
   cut down to the letters the tour can print and the weights it uses. Names, app names and prices are plain Latin.
 - web/tour/logos.webp: one row of the app and sportsbook logos of web/book-logos, 96 px each, in the order of ORDER.
   tour_v2.LOGOS reads that order, so a new logo is added at the END and the file rebuilt.
+- web/tour/door-face.webp and door-mark.webp: the first face of the iPhone app's opening screen (cut from the tour's own strip of
+  faces) and our icon at the size its sign-in screen shows it.
 Inside the page they need no request of their own: the first picture on screen is the finished one.
 """
 import io
@@ -52,7 +54,21 @@ def logos():
     print("logos.webp", len(buf.getvalue()), row.size)
 
 
+def door():
+    import json
+    import re
+    from PIL import Image
+    day = json.loads((OUT / "day.json").read_text(encoding="utf-8"))
+    sport, name = re.search(r'DOOR = \(\("(\w+)", "([^"]+)"\)', (ROOT / "tour_v2.py").read_text(encoding="utf-8")).groups()
+    strip, n = Image.open(ROOT / "web" / "iphone" / day["strip"]).convert("RGBA"), day["faces"].index(sport + ":" + name)
+    strip.crop((n * 112, 0, n * 112 + 112, 112)).save(OUT / "door-face.webp", "WEBP", quality=88, method=6, alpha_quality=90)
+    icon = Image.open(ROOT / "web" / "icons" / "icon-512.png").convert("RGBA").resize((192, 192), Image.LANCZOS)
+    icon.save(OUT / "door-mark.webp", "WEBP", quality=88, method=6, alpha_quality=90)
+    print("door", (OUT / "door-face.webp").stat().st_size, (OUT / "door-mark.webp").stat().st_size)
+
+
 if __name__ == "__main__":
     fonts()
     logos()
+    door()
     sys.exit(0)

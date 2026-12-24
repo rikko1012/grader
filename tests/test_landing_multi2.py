@@ -171,9 +171,7 @@ def test_a_new_sport_board_is_named_only_while_its_member_switch_is_on_and_never
     assert 'id="q11"' not in s and "<li><b>6</b><em>Sports and esports</em></li>" in s
     n0 = landing_multi2.prop_count(["nba", "nfl", "cs2", "lol", "soccer", "tennis"])
     assert f"<li><b>{n0}</b><em>Prop types</em></li>" in s
-    # switches the page has no copy for (WNBA, MLB) never name a sport; one that is on names exactly that board
-    monkeypatch.setenv("SCOUT_NEWSPORT_MEMBER_WNBA", "1")
-    monkeypatch.setenv("SCOUT_NEWSPORT_MEMBER_MLB", "1")
+    # a switch that is on names exactly that board
     monkeypatch.setenv("SCOUT_NEWSPORT_MEMBER_NHL", "1")
     monkeypatch.setenv("SCOUT_NEWSPORT_MEMBER_CFB", "true")        # the member switch reads exactly "1": anything else is off
     assert landing_multi2.new_sports() == ["nhl"]
@@ -188,10 +186,10 @@ def test_a_new_sport_board_is_named_only_while_its_member_switch_is_on_and_never
     s = text(page)
     t = visible(s)
     sp = landing_multi2.sports(landing_v3.sports_on())
-    assert sp == ["nba", "nfl", "cs2", "lol", "soccer", "tennis", "cbb", "cfb", "nhl", "valorant", "cod"]
-    assert "CBB, CFB, NHL, Valorant and CoD show lines and results at the line, with a model estimate where the model has one, never a letter grade." in t
-    assert "What do the CBB, CFB, NHL, Valorant and CoD boards show?" in t and "These boards carry no letter grade." in t
-    assert "NBA, NFL, CS2 and 8 more sports" in t
+    assert sp == ["nba", "nfl", "cs2", "lol", "soccer", "tennis", "cbb", "cfb", "nhl", "mlb", "wnba", "valorant", "cod"]
+    assert "CBB, CFB, NHL, MLB, WNBA, Valorant and CoD show lines and results at the line, with a model estimate where the model has one, never a letter grade." in t
+    assert "What do the CBB, CFB, NHL, MLB, WNBA, Valorant and CoD boards show?" in t and "These boards carry no letter grade." in t
+    assert "NBA, NFL, CS2 and 10 more sports" in t
     for k in landing_multi2.NEW:
         assert not landing_multi2.PROPS[k]["graded"] and landing_multi2.PROPS[k]["more"]
         panel = re.search(rf'<div class="sp-panel" role="tabpanel" id="sp-p-{k}".*?</div></div>', s, re.S).group(0)
@@ -206,7 +204,7 @@ def test_a_new_sport_board_is_named_only_while_its_member_switch_is_on_and_never
     assert set(DOC["sets"]) == {"nba", "nfl", "cs2"}
     body = re.sub(r"(?s)<(script|style)\b.*?</\1>", " ", s)
     for node in re.findall(r">([^<>]+)<", body):                    # no single piece of text puts a new board beside "graded" / a letter
-        if re.search(r"(?i)\b(cbb|cfb|nhl|valorant|cod|college (basketball|football)|call of duty)\b", node):
+        if re.search(r"(?i)\b(cbb|cfb|nhl|mlb|wnba|valorant|cod|college (basketball|football)|call of duty)\b", node):
             assert not re.search(r"(?i)\bgraded?\b|\bgrades\b|letter grade or lean", node) or "never a letter grade" in node or "carry no letter grade" in node, node
 
 
@@ -390,7 +388,7 @@ def test_board_window_rows_are_the_saved_rows(page, monkeypatch):
             assert (f'<b>{r.get("edge")}</b><small>pts</small>' in got) == bool(r.get("edge")) and ("pts" in visible(got)) == bool(r.get("edge"))
         # the app chips: only apps and sportsbooks that are on, each with the saved count
         chips = re.findall(r'<li title="([^"]+)"><b>(\w+)</b>([\d,]+)</li>', panel)
-        on = dict(landing_multi.apps() + landing_multi.books())
+        on = dict(landing_multi.named_apps() + landing_multi.books())
         assert [c[0] for c in chips] == [on[c["app"]] for c in st["chips"] if c["app"] in on] and chips
     # a switched-off app or sportsbook leaves the chips and the compare cells
     monkeypatch.setenv("SCOUT_BOOK_FANDUEL", "0")

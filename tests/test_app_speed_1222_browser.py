@@ -13,6 +13,8 @@ import re
 
 import pytest
 
+import grade_every
+import league_ready
 import server
 import whop_auth
 import workspace_api
@@ -45,7 +47,8 @@ def test_the_members_board_is_the_same_board(browser, members, size, monkeypatch
             assert a[part] == b[part], (name, part)
     steps = dict(new)
     assert steps["304"]["rows"] != steps["2 minutes later, 304"]["rows"], "an unchanged price still grows older"
-    assert "checked 2 min ago" in steps["2 minutes later, 304"]["rows"] and "checked just now" not in steps["2 minutes later, 304"]["rows"]
+    old_age, new_age = ("· now</strong>", "· 2m</strong>") if size is PHONE else ("checked just now", "checked 2 min ago")      # the phone card's foot, the table's line cell
+    assert new_age in steps["2 minutes later, 304"]["rows"] and old_age not in steps["2 minutes later, 304"]["rows"]
     assert steps["changed lines"]["count"] != steps["304"]["count"]
 
 
@@ -102,6 +105,8 @@ CARD_ROWS = """()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].m
 
 def keeps(browser, members, monkeypatch, card="0"):  # noqa: F811
     monkeypatch.setenv("SCOUT_CARDS_1223", card)
+    league_ready.reset()
+    grade_every.reset()
     ROWS = CARD_ROWS if card == "1" else globals()["ROWS"]
     c, p, reads = _open(browser, members, PHONE, "1", monkeypatch, "keep")
     try:
@@ -128,7 +133,8 @@ def keeps(browser, members, monkeypatch, card="0"):  # noqa: F811
                 x["offer"]["revision"] += "-moved"
         monkeypatch.setattr(workspace_api, "snapshot", lambda srv: snap)
         snap = {**snap, "body": json.dumps(doc).encode(), "gen": snap["gen"] + 1}
-        __import__("league_ready").reset()                    # the kept answer of a moment ago (boards-1223) ends
+        league_ready.reset()                                  # the kept answer of a moment ago (boards-1223) ends
+        grade_every.reset()
         assert _refresh(p, reads) == 200
         assert [r[0] for r in p.evaluate(ROWS)] == ["" if ids[i] in moved else f"k{i}" for i in range(n)]
         assert not p.errs, p.errs

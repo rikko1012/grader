@@ -120,6 +120,9 @@ def same_leg(receipt, watch):
     side = ref.get("side")
     if side not in ("over", "under") or side != receipt["side"]:
         return False
+    if ref.get("kind") == "box":                            # et-1 (every_track): a box score value, bound by the source's own ids
+        import every_track
+        return every_track.same_box(receipt, watch)
     if sport == "lol":
         unit = ref.get("unit")
         if not isinstance(unit, str) or key != f"lol|{unit}|{side}":

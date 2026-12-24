@@ -301,6 +301,7 @@ def site(env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(whop_auth, "cookie_valid", lambda v: bool(v and v.startswith("good-")))
     for k in ("SCOUT_FAST_PAGES", "SCOUT_HEAD_FIRST", "SCOUT_BOARD_FIRST", "SCOUT_FACES_FIRST", "SCOUT_SPORTS_IDLE"):
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr("league_ready._feeds_due", lambda srv: False)      # the two CS2 feeds are the fixture's own: never due for a read
     bf.reset()
     yield env
     settle()

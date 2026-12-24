@@ -198,3 +198,8 @@ html[data-ui-v3] #u-hub #v3-ml-section .v3x-availability{border-top:1px solid va
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-availability>summary{padding:15px 0;cursor:pointer;color:var(--sc-muted);font-weight:600;font-size:14px}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-availability .v3x-division{margin-top:12px}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-availability .v3x-division h2{font-size:16px}
+/* the same light colours when the phone itself is set to light and no theme was picked here (a copy of the light rules above, tested) */
+@media (prefers-color-scheme:light){
+  html[data-ui-v3]:not([data-theme]) #u-hub #v3-ml-section .sc-pill[aria-pressed="true"]{background:#0E1320;color:#fff;box-shadow:none}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-views-pop .v3x-views .sc-pill[aria-pressed="true"]{background:#0E1320;color:#fff;box-shadow:none}
+}

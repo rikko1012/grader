@@ -499,8 +499,19 @@ def test_phone_board_is_simple(browser, many_apps, width, theme):
         c, p = page(browser, many_apps, width, theme, path)
         try:
             fix_shot(p, f"simple-board-{path.strip('/') or 'cs2'}-{width}-{theme}")
-            rows = p.locator("#hub-rows tr.h-row").evaluate_all("rs=>rs.slice(0,12).map(r=>Math.round(r.getBoundingClientRect().height))")
-            assert rows and all(56 <= h <= (124 if width <= 320 else 104) for h in rows), (path, width, sorted(rows))          # 64-72px; a PrizePicks kind or a below-break-even note adds a line
+            # 64-72px; a PrizePicks kind adds a line. Since Dec 23 every line carries a side, a chance and a grade (owner), so the
+            # "Below break-even" note is on most rows: it has its own 18px footer line, and only the rows that show it may be that much taller
+            rows = p.locator("#hub-rows tr.h-row").evaluate_all("""rs=>rs.slice(0,12).map(r=>{const n=r.querySelector('.h-below-alt'),h=r.getBoundingClientRect().height;
+                return [Math.round(h),!!(n&&n.offsetParent&&n.getBoundingClientRect().height>0)]})""")
+            assert rows and all(56 <= h <= (124 if width <= 320 else 104) + (18 if note else 0) for h, note in rows), (path, width, sorted(rows))
+            if width > 360:                                     # the chance stands beside its side, never under it
+                pairs = p.locator("#hub-rows tr.h-row .h-direction").evaluate_all("""ds=>ds.filter(d=>d.offsetParent&&d.children.length>1).slice(0,12)
+                    .map(d=>[d.textContent.trim(),Math.round(d.children[1].getBoundingClientRect().left-d.children[0].getBoundingClientRect().right),Math.round(d.getBoundingClientRect().height)])""")
+                assert pairs and all(gap >= 0 and h <= 26 for _, gap, h in pairs), (path, width, pairs)
+                # and it does not take the price's room: "Needs -115" reads whole, only what follows it may be shortened
+                cut = p.locator("#hub-rows tr.h-row .h-c-line .h-odds").evaluate_all("""os=>os.filter(o=>o.offsetParent).slice(0,12).map(o=>{const w=document.createTreeWalker(o,NodeFilter.SHOW_TEXT),n=w.nextNode(),r=document.createRange();
+                    r.setStart(n,0);r.setEnd(n,n.data.includes(' \u00b7')?n.data.indexOf(' \u00b7'):n.data.length);return [r.toString(),Math.round(r.getBoundingClientRect().right-o.getBoundingClientRect().right)]}).filter(x=>x[1]>0)""")
+                assert cut == [], (path, width, cut)
             # the row: photo (sports), name, line, side + chance, one 44px add; no strip, no meta
             r0 = p.locator("#hub-rows tr.h-row").first
             assert r0.locator(".h-c-hits").is_hidden() and r0.locator(".h-c-line small:not(.h-odds)").is_hidden()

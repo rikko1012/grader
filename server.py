@@ -6249,9 +6249,15 @@ class Handler(BaseHTTPRequestHandler):
             if u.path in BOOK_LOGOS:
                 f, ct = BOOK_LOGOS[u.path]
                 return self.send(200, web_file(f), ct, {"Cache-Control": "public, max-age=604800"})
+            if u.path in ("/tour/", "/start/"):             # a typed or pasted slash: the page itself, with the ad's tags kept
+                return self.redirect(u.path[:-1] + ("?" + u.query if u.query else ""))
             if u.path == "/tour":
                 import tour_v2
                 return tour_v2.handle_get(self, sys.modules[__name__])
+            if u.path in ("/pay", "/pay/done"):            # pay-1223: Whop's own checkout form in our look; SCOUT_PAY=0 = no /pay (404), SCOUT_PAY_APP=1 = in the iPhone app too
+                import pay
+                if u.path == "/pay/done" or pay.open_to(self.headers.get("User-Agent")):      # the way back from a bank answers whatever the switch says: a payment may be running
+                    return pay.handle_get(self, sys.modules[__name__], u.path, q)
             if u.path.startswith("/iphone/"):           # Exact public art/font allowlist. No account or example files.
                 import iphone_welcome as welcome
                 resource = u.path[len(welcome.PREFIX):]
@@ -6334,25 +6340,12 @@ class Handler(BaseHTTPRequestHandler):
                 if self._v3_on():
                     return self.send_shared(("page", "landing", "v3"), 200, landing_v3_page(), "text/html; charset=utf-8", keep=600)
                 return self.send_shared(("page", "landing", ui_next_default()), 200, landing_page(), "text/html; charset=utf-8", keep=600)
+            if u.path == "/" and self._app_first_page(u):   # the iPhone app, opened by someone without a board
+                return
             if u.path in LANDING_PATHS and landing_route(u.path) and self.signed_out():     # signed-out visitors only
-                # The iOS applicationNameForUserAgent distinguishes just the signed-out launch. A valid member session,
-                # shared offer, offer link or ordinary Safari visit follows the existing route unchanged.
+                # The iOS applicationNameForUserAgent distinguishes just the signed-out launch (_app_first_page above). A valid
+                # member session, shared offer, offer link or ordinary Safari visit follows the existing route unchanged.
                 v3 = self._v3_on()
-                if v3 and u.path == "/" and not u.params:
-                    import iphone_welcome as welcome
-                    if welcome.eligible(u.path, u.query, self.headers.get("User-Agent")):
-                        try:
-                            welcome_page = welcome.page(web_file)
-                        except Exception:               # a missing example must never strand the login
-                            STATS["iphone_welcome_fallback"] = STATS.get("iphone_welcome_fallback", 0) + 1
-                        else:
-                            return self.send_shared(("page", "iphone-welcome"), 200, welcome_page,
-                                                    "text/html; charset=utf-8", keep=600, headers={
-                                                        "Cache-Control": "private, no-store",
-                                                        "Vary": "Accept-Encoding, User-Agent, Cookie",
-                                                        "X-Robots-Tag": "noindex, nofollow",
-                                                        "Referrer-Policy": "no-referrer",
-                                                    })
                 self._seo_index = u.path == "/"         # seo-1210: the landing at '/' is the public page ('/' signed in = the board)
                 vary = {"Vary": "Accept-Encoding, User-Agent, Cookie"} if self._seo_index else None
                 if v3:
@@ -6422,6 +6415,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"required": whop_auth.enabled(), "signed_in": bool(sess), "plans": plans.public_list(),
                                        "member": bool(sess and sess["ok"]), "name": (sess or {}).get("name"),
                                        "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
+                                       **({"past_due": True} if sess and not sess["ok"] and whop_auth.past_due(sess.get("user")) else {}),
                                        **({"pp_open_link": True} if PP_OPEN_LINK else {})})
             if u.path == "/auth/login" and whop_auth.enabled():
                 if not studio_rate_ok(self.client_ip(), bucket=_LOGIN_HITS, limit=120):
@@ -6915,6 +6909,10 @@ class Handler(BaseHTTPRequestHandler):
                 # lf-1222: daily totals of the /start page's own events (views, taps, Join clicks by position and plan). Totals only
                 import landing_funnel
                 return self.send(200, landing_funnel.admin_view())
+            if u.path == "/admin/community.json" and self.authed(q.get("token")):
+                # community-1223: counts and the slips members reported (no member ids); the owner removes and restores in the app
+                import community_slips
+                return self.send(200, community_slips.admin())
             if u.path == "/admin/whop_check" and self.authed(q.get("token")):
                 # read-only health of the member gate for NEW and existing members (no names, emails or tokens returned)
                 import requests as _rq
@@ -8035,6 +8033,49 @@ class Handler(BaseHTTPRequestHandler):
             body = ui_v3.page(body, "sports-results" if u.path == "/sports/results" else "sports")      # v3: styling only
         return self.send(code, body, ctype, hdrs)
 
+    def _app_first_page(self, u):
+        """What the iPhone app opens with for someone without a board; True when it was sent. Only for '/' asked by the app's own web view
+        (iphone_welcome.eligible: a sign-in that came back with a code counts too).
+        - signed out: opening screen, sign-in, tour and plans (tour_v2.app_page). SCOUT_APP_TOUR=0, or a page that cannot be built, gives
+          the earlier welcome instead, and if that fails too the landing answers as it does for Safari.
+        - signed in with a Whop account that has no membership, or whose last payment failed: the same page, opened on the screen that says
+          so. Off or broken, the member page's own gate stays as it was.
+        A member, Safari and every other address get what they always got; nothing here opens or changes a session."""
+        if u.params or not self._v3_on():
+            return False
+        import iphone_welcome as welcome
+        if not welcome.eligible(u.path, u.query, self.headers.get("User-Agent")):
+            return False
+        account = not self.signed_out()
+        if account:
+            who = whop_auth.cookie_refused(self.cookie(whop_auth.COOKIE)) and self.member() or {}
+            if who.get("ok") is not False:
+                return False
+            account = "due" if whop_auth.past_due(who.get("user")) else "none"      # a payment that failed, or no membership at all
+
+        def tour():
+            import tour_v2
+            return tour_v2.app_page(web_file, account) if tour_v2.app_on() else None
+
+        ways = [(("page", "app-tour", account), "app_tour_fallback", tour)]
+        if not account:
+            ways.append((("page", "iphone-welcome"), "iphone_welcome_fallback", lambda: welcome.page(web_file)))
+        for key, stat, build in ways:
+            try:
+                body = build()
+            except Exception:                           # a missing example must never strand the login
+                STATS[stat] = STATS.get(stat, 0) + 1
+                continue
+            if body is not None:
+                self.send_shared(key, 200, body, "text/html; charset=utf-8", keep=600, headers={
+                    "Cache-Control": "private, no-store",
+                    "Vary": "Accept-Encoding, User-Agent, Cookie",
+                    "X-Robots-Tag": "noindex, nofollow",
+                    "Referrer-Policy": "no-referrer",
+                })
+                return True
+        return False
+
     def _v3_on(self):
         """v3 interface (web/UI_V3.md) for this request: SCOUT_UI_V3=1 (everyone), or the owner's preview cookie (an HMAC of ADMIN_TOKEN
         that /preview/v3 sets for the owner only). Off and no cookie = two cheap reads, and every caller sends exactly what it sent before."""
@@ -8044,10 +8085,15 @@ class Handler(BaseHTTPRequestHandler):
         return bool(c) and ui_v3.preview_ok(c, ADMIN_TOKEN)
 
     def _v3(self, key, body, name):
-        """-> (key, 200, body) for send_shared: unchanged when v3 is off; else the v3 copy under its own cache key."""
+        """-> (key, 200, body) for send_shared: unchanged when v3 is off; else the v3 copy under its own cache key (the iPhone app's
+        own copy of the member page under one more: app-native-1223)."""
         if not self._v3_on():
             return key, 200, body
-        key, body = asset_versions.page(sys.modules[__name__], key + ("v3",), ui_v3.page(body, name))    # speed-1222
+        if ui_v3.for_app(name, self.headers.get("User-Agent")):
+            key, body = key + ("v3", "app"), ui_v3.page(body, name, app=True)
+        else:
+            key, body = key + ("v3",), ui_v3.page(body, name)
+        key, body = asset_versions.page(sys.modules[__name__], key, body)    # speed-1222
         return key, 200, body
 
     def _long_lived(self, u, q, file):

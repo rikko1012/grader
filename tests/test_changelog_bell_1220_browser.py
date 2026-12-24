@@ -342,8 +342,9 @@ def test_narrow_bell_ignores_quote_sheet_only_contracts(request, engine, seeded,
         p.evaluate("scoutBell.refresh()")
         p.wait_for_function("k => JSON.parse(localStorage.getItem(k)).base.mine", arg=BELL_KEY)
         choose(p, "kalshi")
-        row = p.locator(BOARD_ROW, has_text="Jay Brown").first
-        assert "View only" in row.inner_text()
+        # the chip is pressed before the board has repainted: wait for the Kalshi row itself (a row being replaced reads as '')
+        p.wait_for_function("s => [...document.querySelectorAll(s)].some(r => /Jay Brown/.test(r.innerText) && /View only/.test(r.innerText))",
+                            arg=BOARD_ROW, timeout=10000)
         press(p, "[data-v3-bell]", True)
         assert p.evaluate("GraderBell().records.length > 0 && !GraderBell().records.some(r => r.exchange_only)")
         assert not p.locator("#sc-bell .sc-bi--follow").count()
@@ -572,7 +573,7 @@ PROBE = "(() => { const t = window.scoutPageTours, id = t.page(); return {page: 
 
 def test_which_page_tours_show_on_this_build(browser, seeded, monkeypatch):
     """The pages main has today: Board, Card, By game, Lines differ, EV. What each detects and which steps it can show (a step whose
-    element is not on the page is skipped). The Card tour runs to Done and leaves the member's card open. Codex's research panes
+    element is not on the page is skipped). The Card tour explains the test line, Splits and Evidence, runs to Done and leaves the member's card open. The research panes
     (Games cards, Community, Gaps, Splits, Pricing) carry the other steps; they show once that UI lands with these selectors."""
     flags(monkeypatch)
     c, p = member(browser, seeded, DESK)
@@ -607,7 +608,7 @@ def test_which_page_tours_show_on_this_build(browser, seeded, monkeypatch):
         print("PAGE-TOURS", json.dumps({k: {kk: v[kk] for kk in ("page", "steps", "ran") if kk in v} for k, v in seen.items()}))
         assert seen["board"]["page"] == "board" and seen["board"]["steps"] == ["filters", "row", "grade", "add"]
         # By game includes the research builder once its real control is on this page.
-        assert (seen["card"]["page"], seen["card"]["steps"], seen["card"].get("ran")) == ("card", ["evidence"], ["evidence"]), seen["card"]
+        assert (seen["card"]["page"], seen["card"]["steps"], seen["card"].get("ran")) == ("card", ["stepper", "split", "evidence"], ["stepper", "split", "evidence"]), seen["card"]
         assert (seen["bygame"]["page"], seen["bygame"]["steps"]) == ("games", ["card", "props", "build"]), seen["bygame"]
         assert (seen["differ"]["page"], seen["differ"]["steps"]) == ("discrepancies", ["pair", "chance", "payout"]), seen["differ"]
         assert (seen["ev"]["page"], seen["ev"]["steps"]) == ("ev", ["fair"]), seen["ev"]

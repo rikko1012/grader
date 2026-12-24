@@ -1,0 +1,273 @@
+/* Community slips (community-1223), drawn by research-community.js. The card is the Form cards' own (research.css,
+   premium-form-cards-1223): same gradient, border, shadow and grade line, one line of colour per pick here.
+   :is() gives the page and the confirm sheet the same weight, so the card in the sheet looks exactly like the one in the feed. */
+
+/* ---- The tab row. Every rule needs [data-community], so with the switch off the row is research.css's own. Its height does not
+   change, so nothing below it moves. */
+#u-hub .rx-bar[data-community] :is(.rx-explore-mark,.rx-build-mark){display:none}
+#u-hub .rx-bar[data-community] .rx-tabs button.rx-explore>span{display:inline}
+@media(max-width:940px){
+  #u-hub .rx-bar[data-community] .rx-tabs button[data-rid=community]{display:inline-flex}
+}
+@media(max-width:480px){
+  /* the same gaps on every page of the row, so a tab never moves when it is tapped */
+  #u-hub .rx-bar[data-community] .rx-tabs{gap:clamp(0px,calc((100vw - 376px)*.33),16px)}
+  #u-hub .rx-bar[data-community] .rx-tabs button{padding-inline:4px;justify-content:center}
+  #u-hub .rx-bar[data-community] .rx-tabs button[data-rid=board]{margin-left:-4px}
+  #u-hub .rx-bar[data-community] .rx-tabs button[aria-pressed=true]::after{left:4px;right:4px}
+  #u-hub .rx-bar[data-community] .rx-tabs button.rx-explore{gap:1px;min-width:42px}
+  #u-hub .rx-bar[data-community] .rx-tabs button.rx-explore>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #u-hub .rx-bar[data-community] .rx-explore-mark{display:inline-flex}
+  #u-hub .rx-bar[data-community] .rx-explore>svg{width:11px;height:11px}
+  #u-hub .rx-bar[data-community] .rx-actions [data-rx=filters]>svg{display:none}
+}
+@media(max-width:385px){
+  #u-hub .rx-bar[data-community] .rx-tabs{gap:clamp(0px,calc((100vw - 351px)*.33),9px)}
+  #u-hub .rx-bar[data-community] .rx-actions button[data-rx=filters]{position:relative;padding:0;width:40px;min-width:40px}
+  #u-hub .rx-bar[data-community] .rx-actions [data-rx=filters]>svg{display:block}
+  #u-hub .rx-bar[data-community] .rx-actions [data-rx=filters]>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #u-hub .rx-bar[data-community] .rx-actions [data-rx=filters]>b{position:absolute;right:-5px;top:-6px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;display:grid;place-items:center;
+    font-size:11px;color:var(--pg-on,var(--sc-ink-on-accent));background:var(--pg-fill,var(--sc-accent-fill))}
+}
+@media(max-width:355px){
+  #u-hub .rx-bar[data-community] .rx-tabs{gap:0}
+  #u-hub .rx-bar[data-community] .rx-tabs button{font-size:13px}
+  #u-hub .rx-bar[data-community] .rx-actions [data-rx=use-view]{width:38px;padding:0;margin:0 4px;font-size:0;gap:0}
+  #u-hub .rx-bar[data-community] .rx-build-mark{display:inline-flex}
+}
+
+#u-hub .rx-bar[data-community] .rx-actions .rx-share-slip{position:relative;gap:7px;min-height:38px;padding:0 13px;border:0;border-radius:11px;font:680 14px/1 var(--sc-font);white-space:nowrap;
+  color:var(--pg-on,var(--sc-ink-on-accent));background:var(--pg-fill,var(--sc-accent-fill))}
+#u-hub .rx-bar[data-community] .rx-actions .rx-share-slip:hover{filter:brightness(1.07)}
+#u-hub .rx-bar[data-community] .rx-share-slip::after{content:"";position:absolute;inset:-4px 0}
+#u-hub .rx-bar[data-community] .rx-share-slip i{font-style:normal}
+@media(max-width:425px){
+  #u-hub .rx-bar[data-community] .rx-actions .rx-share-slip{padding:0 12px;gap:6px}
+  #u-hub .rx-bar[data-community] .rx-share-slip i{display:none}
+}
+
+/* ---- The page */
+#u-hub .rx-body .cs{--cs-ink:var(--pg-left,var(--sc-accent))}
+dialog.cs-sheet{--cs-ink:var(--pg-left,var(--sc-accent))}
+#u-hub .rx-body .cs-head{display:flex;flex-wrap:wrap;align-items:center;gap:2px 18px;margin:12px 0 10px}
+#u-hub .rx-body .cs-head h2{display:flex;align-items:center;gap:10px;margin:0;font:780 clamp(20px,1.9vw,25px)/1.23 var(--pg-title,Manrope,Inter,system-ui,sans-serif);letter-spacing:-.036em}
+#u-hub .rx-body .cs-head p{font-size:12.5px;line-height:1.4}
+@media(min-width:900px){#u-hub .rx-body .cs-head p{margin-left:auto}}
+:is(#u-hub .rx-body,dialog.rx-sheet) :is(.cs-go,.cs-add){border:0;background:none;padding:0;min-height:44px;flex:none}
+:is(#u-hub .rx-body,dialog.rx-sheet) :is(.cs-go,.cs-add)>span{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:0 14px;border-radius:11px;white-space:nowrap;
+  font:680 13.5px/1 var(--sc-font);color:var(--pg-on,var(--sc-ink-on-accent));background:var(--pg-fill,var(--sc-accent-fill))}
+:is(#u-hub .rx-body,dialog.rx-sheet) :is(.cs-go,.cs-add):hover{background:none}
+:is(#u-hub .rx-body,dialog.rx-sheet) :is(.cs-go,.cs-add):not(:disabled):hover>span{filter:brightness(1.07)}
+/* one filled button on the page (Share); each card's own action is tinted, so a page of slips stays calm */
+#u-hub .rx-body .cs-add>span{color:var(--cs-ink);background:color-mix(in srgb,var(--cs-ink) 17%,var(--sc-s1));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--cs-ink) 46%,transparent)}
+#u-hub .rx-body .cs-add[data-have]>span{color:var(--sc-good);background:color-mix(in srgb,var(--sc-good) 13%,var(--sc-s1));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-good) 40%,transparent)}
+#u-hub .rx-body .cs-add:disabled{opacity:1}
+#u-hub .rx-body .cs-add:is(:disabled,[data-wait])>span{color:var(--sc-muted);background:var(--sc-s2);box-shadow:none}
+
+#u-hub .rx-body .cs-tabs{display:flex;gap:6px;max-width:100%;margin:0;overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:none}
+#u-hub .rx-body .cs-tabs::-webkit-scrollbar{display:none}
+#u-hub .rx-body .cs-chip{border:0;background:none;padding:0;min-height:44px;flex:none;border-radius:18px}
+#u-hub .rx-body .cs-chip:hover{background:none}
+#u-hub .rx-body .cs-chip>span{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 13px;border-radius:17px;border:1px solid var(--sc-edge);background:var(--sc-s1);color:var(--sc-muted);
+  font:600 13px/1 var(--sc-font);white-space:nowrap;transition:background-color .15s,border-color .15s,color .15s}
+#u-hub .rx-body .cs-chip:hover>span{color:var(--sc-text)}
+#u-hub .rx-body .cs-chip b{font-weight:700;font-variant-numeric:tabular-nums}
+#u-hub .rx-body .cs-chip[aria-pressed=true]>span{color:var(--cs-ink);font-weight:680;border-color:color-mix(in srgb,var(--cs-ink) 52%,transparent);background:color-mix(in srgb,var(--cs-ink) 14%,var(--sc-s1))}
+
+#u-hub .rx-body .cs-room:has(.ot-room){margin-bottom:12px}
+#u-hub .rx-body .cs-note{margin:0 0 10px;color:var(--sc-text)}
+#u-hub .rx-body .cs-note:has(>[hidden]){display:none}
+#u-hub .rx-body .cs-note button{display:inline;min-height:44px;padding:0 4px;border:0;background:none;color:var(--cs-ink);font:650 13px/1.5 var(--sc-font);text-decoration:underline;text-underline-offset:3px}
+/* the lines' own quick filters and filter chips do not act on members' slips; sport, app and search do, and show above */
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode=community]:has(.cs-feed:not([hidden])) .h-table-title{display:none!important}
+#u-hub .rx-body .cs-feed{position:relative}
+#u-hub .rx-body .cs-feed[data-stale] :is(.cs-grid,.cs-end){opacity:.5}
+#u-hub .rx-body .cs-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,350px),1fr));gap:12px;align-items:start}
+#u-hub .rx-body .cs-late{position:sticky;top:10px;z-index:3;display:flex;width:max-content;min-height:44px;margin:0 auto 10px;padding:0 18px;border:0;border-radius:22px;font:680 14px/1 var(--sc-font);
+  color:var(--pg-on,var(--sc-ink-on-accent));background:var(--pg-fill,var(--sc-accent-fill));box-shadow:0 8px 24px -8px rgba(0,0,0,.6)}
+#u-hub .rx-body .cs-late[hidden]{display:none}
+#u-hub .rx-body .cs-more{width:100%;min-height:46px;margin-top:12px;border-radius:13px;font-size:14px}
+#u-hub .rx-body .cs-quiet{margin:12px 2px 0;text-align:center;font-size:13px}
+#u-hub .rx-body .cs-quiet button{display:inline;min-height:44px;padding:0 2px;border:0;background:none;color:var(--cs-ink);font-weight:650;text-decoration:underline;text-underline-offset:3px}
+#u-hub .rx-body .cs-empty-acts{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 10px;margin-top:12px}
+#u-hub .rx-body .cs-empty .cs-empty-acts button{margin:0;min-height:44px}
+#u-hub .rx-body .cs-empty-acts button:not(.cs-go){min-height:44px;border-radius:11px}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-skel{height:190px;border-radius:18px;border:1px solid var(--sc-hair);background:linear-gradient(100deg,var(--sc-s1) 32%,var(--sc-s2) 50%,var(--sc-s1) 68%) 0 0/300% 100%}
+
+/* ---- One slip */
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-card{container-type:inline-size;position:relative;overflow:hidden;min-width:0;padding:9px 12px 5px;border-radius:18px;text-align:left;color:var(--sc-text);
+  background:linear-gradient(165deg,color-mix(in srgb,var(--sc-s2) 52%,var(--sc-s1)),var(--sc-s1));border:1px solid color-mix(in srgb,var(--sc-edge) 85%,transparent);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 10px 26px -18px rgba(0,0,0,.72)}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-card::before{content:"";position:absolute;inset:0 0 auto;height:3px;background:var(--cs-strip);pointer-events:none}
+#u-hub .rx-body .cs-ours{border-color:color-mix(in srgb,var(--cs-ink) 42%,var(--sc-edge));
+  background:radial-gradient(ellipse 300px 150px at 0 0,color-mix(in srgb,var(--cs-ink) 17%,transparent),transparent),linear-gradient(165deg,color-mix(in srgb,var(--sc-s2) 52%,var(--sc-s1)),var(--sc-s1))}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-top{display:flex;align-items:center;gap:9px;min-height:44px}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-label{margin:3px 0 0;font:680 12px/1.3 var(--sc-font);color:var(--cs-ink)}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-mark{--h:#38bdf8;display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:50%;font:760 13px/1 var(--pg-title,var(--sc-font));font-variant-numeric:tabular-nums;
+  color:color-mix(in srgb,var(--h) 62%,var(--sc-text));background:color-mix(in srgb,var(--h) 19%,var(--sc-s1));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--h) 55%,transparent)}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-mark[data-hue="1"]{--h:#a78bfa}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-mark[data-hue="2"]{--h:#f472b6}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-mark[data-hue="3"]{--h:#fb923c}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-mark[data-hue="4"]{--h:#34d399}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-mark[data-hue="5"]{--h:#eab308}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-brand{border-radius:10px;background:none;box-shadow:none;overflow:hidden}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-brand img{display:block;width:34px;height:34px}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-who{display:grid;gap:1px;flex:1;min-width:0}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-who strong{font:720 15px/1.25 var(--pg-title,var(--sc-font));letter-spacing:-.02em;color:var(--sc-text);overflow-wrap:anywhere}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-meta{font:450 12px/1.35 var(--sc-font);color:var(--sc-muted)}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-app{display:inline-flex;align-items:center;gap:6px;flex:none;font:600 12px/1 var(--sc-font);color:var(--sc-muted)}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-app .pg-book-logo{width:20px;height:20px;margin:0}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-icon{display:grid;place-items:center;flex:none;width:44px;min-height:44px;padding:0;border:0;background:none;color:var(--sc-muted)}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-icon:hover{background:none;color:var(--sc-text)}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-menu{margin:0 -10px 0 -8px}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-held{margin:2px 0 6px;padding:7px 10px;border-radius:9px;font-size:12.5px;color:var(--sc-text);background:color-mix(in srgb,var(--sc-poor) 13%,var(--sc-s1))}
+
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-legs{margin-top:3px;border-radius:12px;border:1px solid var(--sc-hair);background:var(--sc-bg);overflow:hidden}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-leg{display:grid;grid-template-columns:28px minmax(0,1fr);align-items:center;gap:9px;width:100%;min-height:44px;padding:4px 9px;border:0;border-radius:0;
+  background:none;color:var(--sc-text);text-align:left;font:400 13px/1.35 var(--sc-font)}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-leg+.cs-leg{border-top:1px solid var(--sc-hair)}
+#u-hub .rx-body button.cs-leg:hover{background:color-mix(in srgb,var(--cs-ink) 7%,transparent)}
+#u-hub .rx-body button.cs-leg:focus-visible{outline-offset:-3px;border-radius:10px}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-leg .u-face{flex:none}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-line{display:block;min-width:0}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-row{display:flex;align-items:center;gap:0 7px;min-width:0}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-row+.cs-row{flex-wrap:wrap;align-items:baseline}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-line strong{flex:1;min-width:0;font:700 14.5px/1.28 var(--pg-title,var(--sc-font));letter-spacing:-.018em;overflow-wrap:anywhere}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-pick{font:450 12.5px/1.35 var(--sc-font);color:var(--sc-muted);font-variant-numeric:tabular-nums;min-width:0}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-pick b{font-weight:650;color:var(--sc-text);white-space:nowrap}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-pick i{font-style:normal;white-space:nowrap}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-flag{font:680 12.5px/1.35 var(--sc-font);color:var(--sc-muted);white-space:nowrap}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-now{padding:1px 6px;border-radius:6px;color:#fbbf24;background:color-mix(in srgb,#f59e0b 15%,transparent)}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-kind{margin-left:6px;padding:1px 5px;border-radius:5px;font:650 11px/1.3 var(--sc-font);border:1px solid var(--sc-edge)}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-kind[data-kind=goblin]{color:var(--sc-good)}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-kind[data-kind=demon]{color:var(--sc-poor)}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-est{display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;white-space:nowrap;font:720 14px/1 var(--pg-title,var(--sc-font));font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-stake{margin-left:auto;font:600 12px/1.35 var(--sc-font);color:var(--sc-muted);font-variant-numeric:tabular-nums}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-est b{display:inline-grid;place-items:center;min-width:27px;height:20px;padding:0 5px;border-radius:7px;border:1px solid;font:750 12.5px/1 var(--sc-font);letter-spacing:0}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-est b[data-tone=a]{color:var(--sc-good);background:color-mix(in srgb,var(--sc-good) 18%,var(--sc-bg));border-color:color-mix(in srgb,var(--sc-good) 55%,transparent)}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-est b[data-tone=b]{color:var(--sc-link,#38bdf8);background:color-mix(in srgb,var(--sc-link,#38bdf8) 16%,var(--sc-bg));border-color:color-mix(in srgb,var(--sc-link,#38bdf8) 50%,transparent)}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-est b[data-tone=c]{color:#f59e0b;background:color-mix(in srgb,#f59e0b 14%,var(--sc-bg));border-color:color-mix(in srgb,#f59e0b 45%,transparent)}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-other{font:600 12px/1.2 var(--sc-font);color:var(--sc-muted)}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-leg:is([data-st=started],[data-st=closed]) :is(.u-face,strong,.cs-pick b,.cs-est,.cs-stake){opacity:.55}
+
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-acts{display:flex;align-items:center;min-height:44px;margin:2px 0 0 -8px}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-like{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:44px;min-height:44px;padding:0 8px;border:0;background:none;color:var(--sc-muted);font:650 13px/1 var(--sc-font);font-variant-numeric:tabular-nums}
+#u-hub .rx-body button.cs-like:hover{background:none;color:var(--sc-text)}
+#u-hub .rx-body .cs-like>span:empty{display:none}
+#u-hub .rx-body .cs-like[aria-pressed=true]{color:#f43f5e}
+#u-hub .rx-body .cs-like[aria-pressed=true] svg{fill:currentColor}
+#u-hub .rx-body .cs-acts .cs-add{margin-left:auto}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-starts{display:flex;align-items:center;gap:5px;min-width:0;padding:0 8px;font:500 12px/1.3 var(--sc-font);color:var(--sc-muted);font-variant-numeric:tabular-nums}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-starts:empty{display:none}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-starts svg{flex:none}
+:is(#u-hub .rx-body,dialog.rx-sheet) .cs-starts i{font-style:normal}
+dialog.cs-sheet .cs-acts{min-height:30px;margin-bottom:-6px}
+
+/* ---- The sheet. Initials look as they do in the feed (research.css, .rx-avatar). */
+html[data-ui-v3] dialog.cs-sheet .rx-avatar{display:inline-grid;place-items:center;width:var(--face);height:var(--face);border-radius:50%;flex:none;color:var(--pg-left,var(--sc-link));background:color-mix(in srgb,currentColor 9%,var(--sc-s1));
+  border:1px solid color-mix(in srgb,currentColor 24%,transparent)}
+html[data-ui-v3] dialog.cs-sheet .rx-avatar i{font:600 12px/1 Inter,system-ui,sans-serif;font-style:normal}
+/* the title has the focus only so that a screen reader starts there; !important, because the page's ring for every :focus-visible has it too (scout-ui.css) */
+dialog.cs-sheet .rx-inner h2:focus{outline:none!important}
+html[data-ui-v3] body dialog.cs-sheet .rx-x{right:10px;top:10px}
+html[data-ui-v3] body dialog.cs-sheet .rx-x button{width:44px;height:44px}
+dialog.cs-sheet .cs-card{margin:14px 0 6px;padding-bottom:12px}
+dialog.cs-sheet .cs-skel{margin-top:14px}
+dialog.cs-sheet .cs-problem{margin:12px 0 4px;padding:11px 13px;border-radius:12px;font:500 14px/1.45 var(--sc-font);color:var(--sc-text);
+  background:color-mix(in srgb,var(--sc-poor) 12%,var(--sc-s1));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-poor) 40%,transparent)}
+dialog.cs-sheet .cs-problem ul{margin:0;padding-left:18px}
+dialog.cs-sheet .cs-problem li+li{margin-top:5px}
+dialog.cs-sheet .cs-fine{margin-top:8px;font-size:12.5px}
+dialog.cs-sheet .cs-sub{margin:18px 0 0;font:680 14px/1.3 var(--sc-font);color:var(--sc-text)}
+dialog.cs-sheet .cs-reasons{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}
+dialog.cs-sheet .cs-reasons button{min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--sc-edge);background:var(--sc-s2);color:var(--sc-text);font:600 14px/1.2 var(--sc-font)}
+dialog.cs-sheet .cs-reasons button:hover{border-color:color-mix(in srgb,var(--sc-poor) 55%,var(--sc-edge))}
+html[data-ui-v3] dialog.cs-sheet .cs-options{margin:10px 0 0;gap:4px}
+html[data-ui-v3] dialog.cs-sheet .cs-options button{display:grid;grid-template-columns:20px minmax(0,1fr);align-items:center;gap:13px;min-height:52px;padding:6px 10px;text-align:left}
+dialog.cs-sheet .cs-options button>svg{color:var(--cs-ink)}
+dialog.cs-sheet .cs-appline{display:flex;align-items:center;gap:10px}
+dialog.cs-sheet .cs-appline .pg-book-logo{width:24px;height:24px}
+dialog.cs-sheet .cs-switch{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:54px;cursor:pointer;border-top:1px solid var(--sc-hair);border-bottom:1px solid var(--sc-hair);margin-top:10px}
+dialog.cs-sheet .cs-switch b{display:block;font:650 15px/1.3 var(--sc-font);color:var(--sc-text)}
+dialog.cs-sheet .cs-switch small{display:block;font:400 12.5px/1.4 var(--sc-font);color:var(--sc-muted)}
+dialog.rx-sheet.cs-sheet .cs-switch input[type=checkbox]{appearance:none;-webkit-appearance:none;position:relative;flex:none;width:48px;height:28px;margin:0;border:0;border-radius:14px;cursor:pointer;transition:background-color .16s}
+html[data-ui-v3] body dialog.cs-sheet .cs-switch input[type=checkbox]{background:color-mix(in srgb,var(--sc-muted) 42%,var(--sc-s2))!important}
+dialog.cs-sheet .cs-switch input::after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .16s}
+html[data-ui-v3] body dialog.cs-sheet .cs-switch input[type=checkbox]:checked{background:var(--pg-fill,var(--sc-accent-fill))!important}
+dialog.cs-sheet .cs-switch input:checked::after{transform:translateX(20px)}
+html[data-ui-v3] body dialog.cs-sheet button.cs-danger{flex:1;color:#fff;background:#c2283d;border-color:transparent}
+
+/* ---- Share to Community on Slips, Auto-build and My picks. The doubled class outranks each page's own button colours. */
+html[data-ui-v3] #u-hub :is(#hub-studio-section,#hub-picks-section,#hub-slip-content) button.cs-share.cs-share.cs-share{grid-column:1/-1;flex:1 1 100%;display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:44px;margin:0;padding:0 14px;
+  border-radius:11px;border:1px solid color-mix(in srgb,var(--pg-left,var(--sc-accent)) 34%,var(--sc-edge));background:color-mix(in srgb,var(--pg-left,var(--sc-accent)) 9%,var(--sc-s1));color:var(--pg-left,var(--sc-accent));
+  box-shadow:none;font:650 14px/1.2 var(--sc-font);cursor:pointer}
+html[data-ui-v3] #u-hub :is(#hub-studio-section,#hub-picks-section,#hub-slip-content) button.cs-share.cs-share.cs-share:hover{background:color-mix(in srgb,var(--pg-left,var(--sc-accent)) 15%,var(--sc-s1))}
+html[data-ui-v3] #u-hub .cs-share b{font-weight:750;text-decoration:underline;text-underline-offset:3px}
+html[data-ui-v3] #u-hub #hub-picks-section .h-picks-group button.cs-share.cs-share.cs-share{width:calc(100% - 32px);margin:10px 16px 16px}
+/* slips.css gives an only button the whole row; it keeps that when this one stands under it */
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card>footer button:first-of-type:nth-last-of-type(2):has(~.cs-share){grid-column:1/-1}
+/* the More sheet: this row joins the group of What's new and Discord, with the icon size of the other groups */
+html[data-ui-v3] .sc-v3-more [data-v3-bell-group]:has([data-v3-more-key=community]) svg{width:20px;height:20px}
+
+@media(max-width:480px){
+  /* the tab above already says Community: on a phone the slips start higher */
+  #u-hub .rx-body .cs-head{gap:0;margin:5px 0 8px}
+  #u-hub .rx-body .cs-head h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #u-hub .rx-body .cs-head p{margin:0;font-size:12px}
+}
+/* the logo alone where the name would push the line under the member's name onto a second row; screen readers still hear the app */
+@container(max-width:400px){
+  :is(#u-hub .rx-body,dialog.rx-sheet) .cs-app>span,#u-hub .rx-body .cs-starts i{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+}
+@media(max-width:355px){
+  :is(#u-hub .rx-body,dialog.rx-sheet) .cs-card{padding-inline:9px}
+  :is(#u-hub .rx-body,dialog.rx-sheet) .cs-leg{gap:7px;padding-inline:7px}
+  :is(#u-hub .rx-body,dialog.rx-sheet) .cs-est{gap:5px}
+  #u-hub .rx-body .cs-starts{padding:0 4px 0 2px}
+  #u-hub .rx-body .cs-starts svg{display:none}
+  #u-hub .rx-body .cs-acts>.cs-starts:first-child{padding-left:8px}   /* no buttons before it: the start stays on the card's own edge */
+}
+
+/* ---- Light theme: the Form cards' light surface and inks that stay readable on it */
+html[data-theme=light] :is(#u-hub .rx-body,dialog.rx-sheet) .cs-card:not(.cs-ours){background:linear-gradient(180deg,#fff,#fafbfd);box-shadow:0 6px 18px -12px rgba(14,19,32,.16)}
+html[data-theme=light] #u-hub .rx-body .cs-ours{box-shadow:0 6px 18px -12px rgba(14,19,32,.16)}
+html[data-theme=light] :is(#u-hub .rx-body,dialog.rx-sheet) .cs-est b[data-tone=a]{color:#0b6039}
+html[data-theme=light] :is(#u-hub .rx-body,dialog.rx-sheet) .cs-est b[data-tone=b]{color:color-mix(in srgb,var(--sc-link,#0667a9) 88%,#000)}
+html[data-theme=light] :is(#u-hub .rx-body,dialog.rx-sheet) .cs-est b[data-tone=c]{color:#8a4b00}
+html[data-theme=light] :is(#u-hub .rx-body,dialog.rx-sheet) .cs-now{color:#8a4b00}
+html[data-theme=light] :is(#u-hub .rx-body,dialog.rx-sheet) .cs-mark{color:color-mix(in srgb,var(--h) 42%,#101828)}
+html[data-theme=light] #u-hub .rx-body .cs-like[aria-pressed=true]{color:#d11a43}
+@media(prefers-color-scheme:light){
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-card:not(.cs-ours){background:linear-gradient(180deg,#fff,#fafbfd);box-shadow:0 6px 18px -12px rgba(14,19,32,.16)}
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-est b[data-tone=a]{color:#0b6039}
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-est b[data-tone=b]{color:color-mix(in srgb,var(--sc-link,#0667a9) 88%,#000)}
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-est b[data-tone=c]{color:#8a4b00}
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-now{color:#8a4b00}
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-mark{color:color-mix(in srgb,var(--h) 42%,#101828)}
+  html:not([data-theme]) #u-hub .rx-body .cs-like[aria-pressed=true]{color:#d11a43}
+}
+
+@media(prefers-reduced-motion:no-preference){
+  :is(#u-hub .rx-body,dialog.rx-sheet) .cs-skel{animation:cs-wait 1.5s linear infinite}
+  #u-hub .rx-body .cs-in{animation:cs-in .22s ease-out}
+  #u-hub .rx-body .cs-feed :is(.cs-grid,.cs-end){transition:opacity .15s}
+  #u-hub .rx-body .cs-like svg{transition:transform .16s cubic-bezier(.3,1.7,.5,1)}
+  #u-hub .rx-body .cs-like[aria-pressed=true] svg{transform:scale(1.1)}
+  #u-hub .rx-body :is(.cs-go,.cs-add):not(:disabled):active>span{transform:scale(.97)}
+}
+@media(prefers-reduced-motion:reduce){
+  dialog.rx-sheet.cs-sheet .cs-switch input[type=checkbox],dialog.cs-sheet .cs-switch input::after,#u-hub .rx-body .cs-chip>span{transition:none}
+}
+@keyframes cs-wait{to{background-position:-150% 0}}
+@keyframes cs-in{from{opacity:0;transform:translateY(6px)}}
+/* the same light colours when the phone itself is set to light and no theme was picked here (a copy of the light rules above, tested) */
+@media (prefers-color-scheme:light){
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-card:not(.cs-ours){background:linear-gradient(180deg,#fff,#fafbfd);box-shadow:0 6px 18px -12px rgba(14,19,32,.16)}
+  html:not([data-theme]) #u-hub .rx-body .cs-ours{box-shadow:0 6px 18px -12px rgba(14,19,32,.16)}
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-est b[data-tone=a]{color:#0b6039}
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-est b[data-tone=b]{color:color-mix(in srgb,var(--sc-link,#0667a9) 88%,#000)}
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-est b[data-tone=c]{color:#8a4b00}
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-now{color:#8a4b00}
+  html:not([data-theme]) :is(#u-hub .rx-body,dialog.rx-sheet) .cs-mark{color:color-mix(in srgb,var(--h) 42%,#101828)}
+  html:not([data-theme]) #u-hub .rx-body .cs-like[aria-pressed=true]{color:#d11a43}
+}

@@ -79,17 +79,22 @@ def public_url():
     return _env("PUBLIC_URL", "https://cs2-scout-production.up.railway.app").rstrip("/")
 
 
-def login_origin_redirect(host):
-    """Issue PKCE only on the configured callback host (cookies are host-only)."""
+def member_origin(host):
+    """The address the sign-in cookie lives on (PUBLIC_URL), for a request that came in on another one. None on that address itself, and
+    while PUBLIC_URL is not set. The cookie is host-only: on any other address of ours a member looks like a stranger."""
     configured = _env("PUBLIC_URL")
     if not configured:
         return None
     origin = urlsplit(configured)
     if origin.scheme not in ("http", "https") or not origin.netloc or origin.username or origin.password:
         raise ValueError("PUBLIC_URL must be an HTTP(S) origin")
-    if (host or "").lower() != origin.netloc.lower():
-        return f"{origin.scheme}://{origin.netloc}/auth/login"
-    return None
+    return None if (host or "").lower() == origin.netloc.lower() else f"{origin.scheme}://{origin.netloc}"
+
+
+def login_origin_redirect(host):
+    """Issue PKCE only on the configured callback host (cookies are host-only)."""
+    origin = member_origin(host)
+    return origin + "/auth/login" if origin else None
 
 
 def upgrade_url():
@@ -191,6 +196,17 @@ def _claim_state(state):
         return True
 
 
+def _first_word(info):
+    """The first word of the real name in the Whop profile, for the member who chooses to show it on a shared slip (community_slips);
+    "" = none. Never the username: Whop can give it as the name too, so a name of one word counts only beside a username with other letters."""
+    name, user = info.get("name"), str(info.get("preferred_username") or "").strip().lstrip("@").casefold()
+    words = name.split() if isinstance(name, str) else []
+    if not words or len(words[0]) > 40 or _env("SCOUT_COMMUNITY_SLIPS", "1") == "0" or _env("SCOUT_RESEARCH_1220") == "0":
+        return ""
+    first, letters = words[0].casefold(), lambda s: [c for c in s if c.isalpha()]
+    return "" if first == user or (len(words) == 1 and (not user or letters(first) == letters(user))) else words[0]
+
+
 def finish_login(code, state, pkce_cookie):
     """-> (session cookie value or None, message)."""
     p = _unsign(pkce_cookie)
@@ -231,7 +247,8 @@ def finish_login(code, state, pkce_cookie):
         return None, "Whop didn't return your account - please try again"
     ok = has_access(uid, force=True)
     now = int(time.time())
-    return _sign({"u": uid, "n": info.get("preferred_username") or info.get("name") or "",
+    first = _first_word(info)
+    return _sign({"u": uid, "n": info.get("preferred_username") or info.get("name") or "", **({"f": first} if first else {}),
                   "exp": now + SESSION_DAYS * 86400, "chk": now, "ok": bool(ok)}), ("ok" if ok else "no_access")
 
 
@@ -275,7 +292,21 @@ def plan_access(user_id):
         raise RuntimeError(f"memberships HTTP {r.status_code}")
     # only THIS member's rows count (2026-10-10): if Whop ever ignored the user_id filter, another member's live
     # membership must never let someone in
-    return any(_row_user(m) == user_id and _row_paid(m) for m in r.json().get("data") or [])
+    rows = [m for m in r.json().get("data") or [] if _row_user(m) == user_id]
+    ok = any(_row_paid(m) for m in rows)
+    due = not ok and any(m.get("status") == "past_due" and _row_paid({**m, "status": "active"}) for m in rows)
+    with _LOCK:
+        if due and len(_DUE) < 10000:
+            _DUE.add(user_id)
+        else:
+            _DUE.discard(user_id)
+    return ok
+
+
+def past_due(user_id):
+    """The last payment for this member's paid plan failed and Whop is still trying to collect it. From the answer has_access just read, so
+    Whop is not asked twice. It picks words (buy nothing new, update the card); it never opens or closes anything."""
+    return user_id in _DUE
 
 
 def _row_user(m):
@@ -375,6 +406,7 @@ def _keep_unclear(user_id, hit, last_known):
     return prev
 
 
+_DUE = set()              # members whose only paid plan here is past_due, as Whop last said (plan_access)
 _CHECKING = {}
 _UNCLEAR = {}             # user -> (until, last known answer) after an unclear Whop answer
 _DOWN = {"until": 0.0}    # Whop's last answer was unclear: until then routine re-checks probe one at a time
@@ -400,8 +432,16 @@ def cookie_user(cookie_value):
     return s.get("u") if s and time.time() <= s.get("exp", 0) else None
 
 
+def cookie_refused(cookie_value):
+    """True for a signed, unexpired session cookie that carries Whop's own "no membership on this account". No Whop call: whoever
+    needs the answer of right now asks session() after it."""
+    s = _unsign(cookie_value)
+    return bool(s) and time.time() <= s.get("exp", 0) and not s.get("ok", False)
+
+
 def session(cookie_value):
-    """-> {'user', 'name', 'ok'} for a valid session cookie, else None. Re-checks access every PAID_RECHECK_S seconds.
+    """-> {'user', 'name', 'ok'} for a valid session cookie, else None; 'first' = the first word of the member's real name, there only
+    when the sign-in found one ('name' is the username). Re-checks access every PAID_RECHECK_S seconds.
     After a CLEAR answer from Whop newer than the cookie's own check, 'renew' = (new cookie value, max-age s) carrying
     that answer and its time (2026-10-13 audit: 'chk' was never refreshed, so after a restart a member signed in more than
     five minutes ago was re-checked with Whop on every request); the caller re-issues the cookie."""
@@ -410,6 +450,8 @@ def session(cookie_value):
         return None
     ok = s.get("ok", False)
     out = {"user": s["u"], "name": s.get("n", "")}
+    if s.get("f"):
+        out["first"] = s["f"]
     # A newer decision from another tab or device must take precedence.
     with _LOCK:
         latest = _ACCESS_CACHE.get(s["u"])

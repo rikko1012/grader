@@ -1,5 +1,77 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-23 - `std-1`: the grade and the stake belong to the standard line, in every sport
+
+Owner: "make sure we are grading off standard line for all sports not demons, goblins or alt lines". A rule, not a gain: nothing here was tested to win more often.
+
+- **Which line is the standard one (`standard_line.py`):** PrizePicks' own standard line(s); Underdog's line with both sides, the one paying nearest to even where it lists
+  several. A sportsbook or exchange counts with the number those two use, else with its own two-sided line nearest to even, and beside a PrizePicks / Underdog line only
+  if it is priced within 40-60%. A book's "alternate" at the very standard number is that line. Goblins, demons, alternates, other rungs of a ladder and lines with one side
+  only at another number are side lines. The feeds' own type is not enough: an exchange sends its whole ladder as "standard".
+- **A side line** keeps its own chance and side, has no letter and no stake, and names the grade: "Graded at 6.5 · C". A prop that exists only with one side keeps its grade;
+  one that exists only as a goblin or demon has a Lean with 0.5U at most, as before.
+- **The payout counts in every letter:** until now only the new grades, hockey and college letters counted it. A side that pays under 0.97 of a standard pick (Underdog 1.0x, a
+  sportsbook at -115) has its letter read again with min(p, p x payout / standard payout). It only goes down. PrizePicks' standard picks are not touched.
+- **On the board:** the standard line stands for its prop in every sort; sorted by chance, sides that pay less stand behind the others, as they are likelier for that very reason.
+- **Auto-build** reads the same letters as the board: side lines are out, a pick that fell to a Lean only through its payout waits in the reserve for an otherwise empty batch.
+
+| saved live board, Dec 23 22:02Z | rows | side lines | letters on them before -> now | A to C before -> now |
+|---|---|---|---|---|
+| NBA | 9,412 | 285 | 86 -> 0 | 935 -> 499 |
+| NFL | 7,572 | 533 | 5 -> 0 | 586 -> 560 |
+| hockey (with ap-3) | 1,494 | 0 | 0 | 358 -> 137 |
+| college basketball (with ap-3) | 266 | 22 | 1 -> 0 | 82 -> 8 |
+| college football (with ap-3) | 2,320 | 24 | 0 | 38 -> 30 |
+| soccer | 899 | 16 | 1 -> 0 | 53 -> 51 |
+| CS2, Dota, Valorant | 182 | 0 | 0 | unchanged |
+
+  NBA letters that fell for the payout: 241 on Underdog (median payout 0.84x), 99 on an exchange, 25 at two sportsbooks. No side and no chance changed anywhere.
+- **What the model itself does is untouched:** the pick log, the CS2 tag and the saved forecasts keep the model's own letters; a tracked pick keeps both.
+- **Way back:** `SCOUT_STD_LINE=0`, `SCOUT_LETTER_PAYS=0`. Scripts: cs2_scout_ops/logs/night_1223/std_line.
+
+## 2026-12-23 - `ap-3` and `px-2`: honest college chances, payouts in the hockey and college letters, two soccer stats, NFL receptions
+
+None of these makes picks win more often. They make printed chances honest, or stop stakes that nothing supports. Errors are one standard error, grouped by
+game. Log loss gains are x1000, plus is better. December had been read many times before, and the studies behind this tried well over 300 variants, so no
+number here is a fresh look.
+
+- **College basketball, chance (`grade_every.py`):** the member's copy keeps 0.13 of the model's log-odds. The side never changes. 1,753 finished lines, 55 games: said
+  60.8%, won 51.5%, now says 51.5%; gain +31.5 +-10.4 (second file, 1,416 lines: +36.8 +-12.7). A plain coin flip does as well (+31.1), so the chance is honest, not
+  informative. 0.13 was fitted on these same days. Held college chances use 0.13 instead of 0.35.
+  - One side offered: drawn to what that side pays, as held rows already were. **Not tested:** no one-sided college line has settled.
+  - Where another app offers both sides of the same line, that line's chance is used. This is a change to the reviewed rule: as written it gave one prop an Over at one
+    app and "Under is the likelier side" at the other on 20 and 14 lines of the two saved boards. Now none.
+- **Hockey, college basketball, college football, letter (`grade_every.py`):** the published letter counts what the side pays, min(p, p x payout / standard payout), as the
+  new grades already did. It only goes down. A 79.4% Under paid 0.65x read "A+ 3U"; now Lean 0.5U. 461 Underdog hockey lines with their real payout: 738U -> 260U staked,
+  -14.0U -> -8.4U. The 478U taken off had returned -1.2% +-3.2, so this is a rule kept straight, not a gain. PrizePicks' standard picks are not touched.
+- **College football, stake (`grade_every.py`):** 0.5U at most. Lettered lines won 26 of 81; the 108U taken off on PrizePicks had returned -39.1% +-10.6. Only 9 games.
+- **NFL receptions (`grade_every.py`):** a price moved to another line uses spread 0.04 instead of 0.09, at every line (a normal curve from 7 before). A hidden real price was
+  read closer on 276 December lines: miss 0.1061 -> 0.0988 in log-odds, +0.0072 +-0.0032. On results no difference (+0.3 +-2.8). The projection uses the same spread, or 13
+  of 287 landed across the pick. Underdog's NFL fantasy points move a little with it, because they are read from the receptions.
+- **Soccer on PrizePicks, `px-2` (`offer_contracts/expansion_px.py`):** fantasy score and shots assisted keep 0.44 of the log-odds. Side and projection stay; the letter is read
+  again, downward only. Before Dec 1 (370 lines) +31.8 +-12.7; Dec 1-20 (638 lines, 132 games) said 61.0%, won 54.4%, now says 55.1%, +17.1 +-8.4. The two stats were picked
+  after December was seen by stat. With the live letter rule (PrizePicks' break-even 57.7%) 181 December letters become Leans (they won 57.5% +-3.9) and 78 stay (57.7%
+  +-6.6), so the letters do not get better. Units 595.5 -> 363.0, result -11.8U -> -12.3U.
+
+| saved board | rows | letters changed | stakes changed | units | stakes over 0.5U |
+|---|---|---|---|---|---|
+| college basketball, Dec 23 | 408 | 189 | 170 | 343.9 -> 143.2 | 153 -> 0 |
+| college basketball, Dec 22 | 318 | 101 | 90 | 248.4 -> 123.0 | 84 -> 0 |
+| hockey, Dec 23 | 544 | 181 | 146 | 419.2 -> 197.2 | 153 -> 13 |
+| hockey, Dec 22 | 337 | 90 | 80 | 289.9 -> 161.4 | 100 -> 27 |
+| college football, Dec 23 | 2,165 | 12 | 31 | 540.7 -> 485.7 | 31 -> 0 |
+| college football, Dec 22 | 2,162 | 13 | 26 | 524.8 -> 479.8 | 26 -> 0 |
+| NFL, Dec 23 | 7,082 | 0 | 0 | 3,011.0 -> 3,011.0 | 32 -> 32 |
+
+  No side changed on any board. On the NFL board 172 chances moved, by 0.84 points at most, and 448 projections, by 0.12 at most. CS2, Dota, Valorant, soccer and tennis boards: only the version name.
+- **What picks see:** `ap-3` is in the member's copy only. Auto-build, Prop of the Day, the bell and alerts do not carry hockey or college rows. A tracked hockey pick now keeps
+  the letter and stake the member saw; the model's own stay in `forecast_grade` and `units_model`. `px-2` sits where the soccer rows are made, so Auto-build, Prop of the Day, the bell
+  and slip checks read the corrected chance and letter of those two stats.
+- **Refused, not built:** the soccer slope for shots, clearances, crosses and shots on target; 0.5U caps for hockey, Dota and college basketball. NBA ideas were never scored.
+- **Checked:** the shipped code against the study's formulas on 9,428 finished lines (college 3,169, hockey 1,715, football 83, soccer 1,076, NFL receptions 3,385).
+- **Undo:** `SCOUT_CBB_WIDTH=0`, `SCOUT_NEWSPORT_PAID=0` (`SCOUT_NEWSPORT_HONEST=0` for both), `SCOUT_CFB_HALF=0`, `SCOUT_NFL_REC_SPREAD=0`, `EXPANSION_PX2=0`, all on cs2-scout. With the
+  first ones at 0 every saved board is ap-2 byte for byte but for the version name, and so are the cards and tracked picks of the hockey and college boards. Scripts: cs2_scout_ops/logs/night_1223/models/build and /skeptic.
+
 ## 2026-12-23 - `ap-2`: the new grades read right (`grade_every.py`)
 
 Seen on the live site an hour after ap-1, fixed here:

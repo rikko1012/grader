@@ -32,7 +32,7 @@ ASKED_S = 1800                       # a sport asked for this recently is made f
 HERE = Path(__file__).resolve().parent
 # what an answer is made by: another version of any of these = the answer is not carried over
 FILES = ("board_handoff.py", "workspace_sports.py", "workspace_listings.py", "workspace_ready.py", "workspace_expansion.py",
-         "workspace_newsports.py", "grade_every.py", "supplemental_quotes.py", "supplemental_books.py", "market_column.py",
+         "workspace_newsports.py", "grade_every.py", "standard_line.py", "supplemental_quotes.py", "supplemental_books.py", "market_column.py",
          "league_ready.py", "prop_lines_all.py", "quote_identity.py", "novig_quotes.py", "pickem_extra.py", "sleeper_extra.py", "self_audit.py", "units_all.py", "offer_sides.py", "grade_display.py")
 STEPS = ("_ready_board", "_league_snapshot", "_league_board", "_with_comparison", "_comparison_body", "_priced_body", "_held_body", "_member_body")   # of workspace_api
 SWITCHES = re.compile(r"^(SCOUT|SPORTS|EXPANSION|NEWSPORTS?|NBA|NFL|SOCCER|TENNIS|UI|PICKEM|KALSHI|AUTOBUILD)_|^RENDER$")
