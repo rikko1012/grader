@@ -43,7 +43,8 @@ def test_a_made_nba_slip_is_opened_and_tracked_with_the_boards_numbers(browser, 
         p.locator("[role=tab][data-hub=studio-tab][data-id=slip]").click()
         p.wait_for_selector("#hub-studio-body .u-entry.ready", timeout=20000)
         if own:
-            assert "Stake 1U" in " ".join(p.locator("#hub-studio-body").inner_text().split()), p.locator("#hub-studio-body").inner_text()
+            p.wait_for_function("()=>{const x=[...document.querySelectorAll('#hub-studio-body .u-leg .sb-stake')];return x.length===2&&x.every(e=>e.textContent.trim()==='Stake 1U')}",
+                                timeout=20000)                       # slips.js draws it a frame after the pick
         shot(p, f"gen2-slip-{w}-{next(iter(own or {}), 'held')}")
         p.locator('#hub-studio-body [data-u="track"]').first.click()
         p.wait_for_selector("#hub-studio-body .u-note.good", timeout=20000)
