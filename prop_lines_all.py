@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 
+from game_day import game_day
 from scout_flags import all_props
 from quote_identity import SKEW, _timestamp, _token, club, numeric, person
 
@@ -259,7 +260,7 @@ def box_games(sport, snap, people_rows, stat):
             box = dict(zip(names, values))
             parts = [box.get(k) for k in _SUMS.get(stat, (stat,))]
             if all(numeric(v) for v in parts):
-                out.append({"date": start[:10], "opponent": opp.get(start[:10], ""), "value": sum(parts)})
+                out.append({"date": game_day(start, sport), "opponent": opp.get(game_day(start, sport), ""), "value": sum(parts)})
         if len(out) > len(best):
             best = out
     return best

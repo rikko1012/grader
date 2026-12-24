@@ -418,6 +418,16 @@ def _iso(t):
     return str(t)
 
 
+def _new_at(x):
+    """When the app first showed this line, only while that is less than an hour ago ("New in the last hour" in CS2 match research)."""
+    try:
+        t = datetime.fromisoformat(str(_iso(x.get("first_seen"))).replace("Z", "+00:00"))
+        t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        return None
+    return t.isoformat(timespec="seconds") if 0 <= (datetime.now(timezone.utc) - t).total_seconds() < 3600 else None
+
+
 def _book(x):
     return x.get("book") or "underdog"
 
@@ -627,7 +637,8 @@ def record_of(x):
                       "line": x.get("line"), "seen_at": _iso(x.get("seen_at") or x.get("updated_at")),
                       "over": {"offered": _offered(x, "over"), "payout": x.get("higher" if book == "underdog" else "mod_higher"), "price": x.get("price_higher")},
                       "under": {"offered": _offered(x, "under"), "payout": x.get("lower" if book == "underdog" else "mod_lower"), "price": x.get("price_lower")},
-                      "moved_from": x.get("open_line") if moved else None, "moved_at": _iso(x.get("moved_at")) if moved else None},
+                      "moved_from": x.get("open_line") if moved else None, "moved_at": _iso(x.get("moved_at")) if moved else None,
+                      **({"new_at": new} if (new := _new_at(x)) else {})},
             "scout": {"side": side, "read_rev": read_rev(x), "p_side": p, "p_over": p if side == "over" else None, "p_under": p if side == "under" else None, "p_push": _push(x),
                       **({"p_raw": x["p_raw"]} if x.get("cal_v") and x.get("p_raw") is not None else {}),
                       "projection": x.get("proj"), "range80": None, "grade": grade if grade in ("A+", "A", "A-", "B+", "B", "B-") else None,
@@ -1128,11 +1139,42 @@ def _open_link(srv, platform, entry_legs, results):
     return {"url": srv.pplink.UD_HOME, "label": "Open Underdog", "legs": links if any(links) else None}
 
 
-def _own_check(srv, l, snap, feeds, now):
-    """The check of the leg's own sport, as for a pick the member chose."""
-    if l["sport"] == "cs2":
-        return check_leg(srv, l, snap, feeds, now)
-    return _adapter("lol").check_leg(srv, l, now) if l["sport"] == "lol" else _adapter(l["sport"]).check_leg(srv, l, l["sport"], now)
+def _own_check(srv, l, snap, feeds, now, **kw):
+    """The check of the leg's own sport, as for a pick the member chose. one-1: it compares the leg with the row's own forecast, so a leg
+    that shows its line's one chance is handed over with the row's own, and the answer says the one chance again."""
+    def run(l):
+        if l["sport"] == "cs2":
+            return check_leg(srv, l, snap, feeds, now)
+        return _adapter("lol").check_leg(srv, l, now) if l["sport"] == "lol" else _adapter(l["sport"]).check_leg(srv, l, l["sport"], now, **kw)
+    got = _one_and_own(srv, l, snap)
+    if got is None:
+        return run(l)
+    one, own, side = got
+    near = l.get("shown_p") is not None and abs(l["shown_p"] - one) <= DISPLAY_MAX_GAP
+    res = run(dict(l, shown_p=own) if near else l)
+    was, new = f"{own * 100:.1f}%", f"{one * 100:.1f}%"
+    res = dict(res, problems=[dict(p, text=str(p.get("text")).replace(was, new)) if p.get("code") == "display_mismatch" else p for p in res["problems"]])
+    if isinstance(res.get("current"), dict) and res["current"].get("p_side") is not None:
+        res["current"] = dict(res["current"], p_side=one, scout_side=side)
+    return res
+
+
+def _one_and_own(srv, l, snap):
+    if not (grade_every.enabled() and grade_every.one_on()):
+        return None
+    try:
+        sport, k = l["sport"], (l["book"], l["row_id"])
+        if sport == "cs2":
+            x = snap["index"].get(k)
+            rec = x and record_of(x)
+        elif sport == "lol":
+            x = (_adapter("lol").snapshot(srv) or {}).get("index", {}).get(k)
+            rec = x and json.loads(x["rec"])
+        else:
+            rec = (every_track._find(srv, sport, *k) or {}).get("rec")
+        return grade_every.one_and_own(sport, rec, l["side"]) if rec else None
+    except (KeyError, TypeError, ValueError):                # a row it cannot read: the sport's own check names it
+        return None
 
 
 def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False, generated=False):
@@ -1155,10 +1197,8 @@ def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False, generated=
         got = every_track.board_pick(srv, l, snap, feeds, now)            # gen-2: a letter only the board shows; None = the sport's own
         if got is not None:
             return got
-    if l["sport"] == "cs2":
-        return check_leg(srv, l, snap, feeds, now)
-    if l["sport"] == "lol":
-        return _adapter("lol").check_leg(srv, l, now)
+    if l["sport"] in ("cs2", "lol"):
+        return _own_check(srv, l, snap, feeds, now)
     if not automated:                             # et-1: a member's own leg on a line the every-line layer graded; None = not one
         got = every_track.check(srv, l, now)
         if got is not None:
@@ -1168,8 +1208,8 @@ def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False, generated=
         if got is not None:
             return got
     if automated and l["sport"] in ("nba", "nfl"):
-        return _adapter(l["sport"]).check_leg(srv, l, l["sport"], now, automated=True)
-    return _adapter(l["sport"]).check_leg(srv, l, l["sport"], now)
+        return _own_check(srv, l, snap, feeds, now, automated=True)
+    return _own_check(srv, l, snap, feeds, now)
 
 
 def run_check(srv, member, legs, entry_types, now=None, allowed=None, *, automated=False):
@@ -1805,6 +1845,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({} if __import__("card_ready").on() else {"cards_ready": False}),   # cards-1222: absent = on
                                      **({"qol": True} if __import__("ui_v3").qol_on() else {}),   # qol-1223: rollback SCOUT_QOL_1223=0
                                      **({"my_sports": True} if __import__("ui_v3").my_sports_on() else {}), **({"my_sports_ask": True} if __import__("ui_v3").my_sports_ask_on() else {}),   # my-sports-1223: rollback SCOUT_MY_SPORTS=0
+                                     **({"tools_new": True} if __import__("ui_v3").tools_new_on() else {}),   # tools-new-1224: rollback SCOUT_TOOLS_NEW=0
                                      **({"tour": True} if _tour_on() else {}),   # tour-1220: absent when SCOUT_TOUR=0, so /me is as before
                                      **({"slip_rules": sq.page_rules()} if sq.quality_v2_on() else {}),   # V2: "Build around this" follows the server's cut
                                      **({"ga_guards": True} if ga_client_guard_on() else {}),   # ga-guards-1221: rollback SCOUT_GA_CLIENT_GUARD=0
@@ -3285,8 +3326,7 @@ def get_stated(h, srv, q, member, scratch, name):
 
 
 def stated_body(srv):
-    """(status, body) of the shared CS2 stated-against-observed build: one build every 300 s for the stated route and the Ask tab's
-    tier record (workspace_genie.tier_record) together."""
+    """(status, body) of the shared CS2 stated-against-observed build: one build every 300 s for every reader of the stated route."""
     def compute():
         import results_stated
         return 200, json.dumps(results_stated.stated_observed(getattr(srv, "_p1_export_printed", srv._p1_export)()), default=str, separators=(",", ":")).encode()
@@ -3970,7 +4010,7 @@ def _wire_slip(s, srv, now):
                      "revision": l.get("revision"), "read_rev": l.get("read_rev"), "player_key": l.get("pkey"),
                      **({"source_event": l["source_event"]} if l.get("source_event") else {}),
                      "player": l["player"], "p": l["p"], "rank": l["rank"], "rank_p": round(l["rank_p"], 4), "research": l["research"],
-                     "record": sq.band_text(l.get("selection_evidence") or l["band"], l["sport"], l["line_type"]),
+                     **({} if l.get("selection_evidence") or (l.get("band") or {}).get("n") else {"no_record": True}),
                      "start": l.get("start"), "event": l.get("event"), "stat": l.get("stat"), "period": l.get("period"),
                      **({"board": True} if l.get("board") else {})} for l in s["legs"]]}
     # A draft is useful for research even when no stake is approved. Never turn the
@@ -4964,15 +5004,11 @@ def post_genie(h, srv, q, member, scratch, name, n):
     if rev is not None and rev != (rec.get("offer") or {}).get("revision"):
         return h.send(409, {"error": "offer_changed"})
     sport = qq["sport"]
-    try:                                        # site audit N9: every book's line and the letter's settled record, both read-only
+    try:                                        # site audit N9: every book's line, read-only
         import workspace_books
         doc["extra_books"] = workspace_books.prop_lines(srv, sport, rec)
     except Exception:                           # noqa: BLE001 - the answer stands on the line's own payload
         doc["extra_books"] = []
-    try:
-        doc["tier_record"] = genie.tier_record(srv, sport, rec)
-    except Exception:                           # noqa: BLE001
-        doc["tier_record"] = None
     out = genie.answer(doc, question.strip(), side)
     if out["matched"]:
         try:

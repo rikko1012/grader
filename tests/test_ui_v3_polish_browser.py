@@ -358,7 +358,7 @@ def test_first_load_shows_skeleton_rows_then_the_board(browser, env, monkeypatch
     try:
         p.route("**/api/upgrade/board*", lambda r: held.append(r))
         p.goto(env.url + "/#all-sports")
-        p.wait_for_selector("#sc-bd-skel .sc-skrow", timeout=20000)
+        p.wait_for_selector("#sc-bd-skel .k, #sc-bd-skel .sc-skrow", timeout=20000)          # a phone: the cards' shape
         assert p.locator("#sc-bd-skel").is_visible()
         assert p.locator("#sc-bd-skel").get_attribute("aria-hidden") == "true"
         assert not re.search(r"\d", p.locator("#sc-bd-skel").inner_text())              # skeletons carry no digits

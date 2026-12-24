@@ -97,6 +97,29 @@ def agree(sport):
     return sport in AGREE and _on("SCOUT_NBA_AGREE")
 
 
+def one_on():
+    """one-1 (owner order Dec 25, 2026): one chance for one player, stat, period and line, whatever app lists it. Off: SCOUT_ONE_CHANCE=0."""
+    return _on("SCOUT_ONE_CHANCE")
+
+
+# what a row takes over from the row its line is read from: the pick, its chance, letter and stake. Its price, payout and break-even stay
+ONE = ("side", "p_side", "p_over", "p_under", "p_push", "shown", "chance_basis", "uncalibrated", "grade", "letter_held", "model_grade", "units",
+       "units_model", "no_stake", "stake_reason", "validation")
+_FIRST = {"prizepicks": 0, "underdog": 1}
+_NONE, _TEXTS = object(), {}
+_LETTER = ONE.index("grade")
+
+
+def _shared(v):
+    """The same few sentences stand on every row: kept once (at most 512 of them)."""
+    if type(v) not in (str, dict):
+        return v
+    k = v if type(v) is str else json.dumps(v, sort_keys=True, default=str)
+    if len(_TEXTS) > 512:
+        _TEXTS.clear()
+    return _TEXTS.setdefault((type(v), k), v)
+
+
 def pays_on():
     """std-1: every sport's own letter counts what its side pays where that is less than a standard pick."""
     return _on("SCOUT_LETTER_PAYS")
@@ -434,12 +457,13 @@ def _own_price(rec):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given", "one", "said")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
         self.books, self.own, self.model, self.form, self.both, self.mid = {}, {}, {}, None, set(), ()
         self.lines, self.given = None, None                  # std-1: the prop's standard numbers, and the letter given at its standard line
+        self.one, self.said = {}, {}                         # one-1: {line: (order, the published pick there)}, {line: the chance worked out there}
 
     def _prices(self, every=False):
         """{line: logit of Over} of every priced line; the books before the apps' own payouts. std-1: only the standard lines' prices where
@@ -497,6 +521,30 @@ class Read:
             sure = sc.get("grade") is not None and not hold or isinstance(hold, dict) and hold.get("short") == ESTIMATE
             if line not in self.model or (sure and not self.model[line][1]):
                 self.model[line] = (_logit(p), sure)
+            if self.lead(rec):
+                self.model[line] = (_logit(p), True)
+
+    def lead(self, rec):
+        """one-1: the sports service leaves a book's own price out of the chance beside it, so one line had up to four chances. The row a line
+        is read from: PrizePicks, then Underdog, then the other apps by name (an app's standard line before its goblin or demon)."""
+        if not one_on() or not graded(rec):
+            return False
+        line, app = rec["offer"]["line"], standard_line.app_of(rec)
+        at, had = (standard_line.named(rec), _FIRST.get(app, 2), app), self.one.get(line)
+        if had and had[0] <= at:
+            return False
+        sc = rec["scout"]
+        self.one[line] = at, tuple(_shared(sc[k]) if k in sc else _NONE for k in ONE)      # a tuple, equal texts once: 2.5 MB on the largest board (13,890 rows)
+        return True
+
+    def once(self, line, made):
+        """one-1: a chance worked out for a line stays that line's chance for every app. made: () -> (chance of Over, how, numbers)."""
+        if not one_on():
+            return made()
+        got = self.said.get(line)
+        if got is None:
+            got = self.said.setdefault(line, made())         # two readers at once: the first answer stands for both
+        return got
 
     def _moved(self, table, line):
         """The nearest known line's chance moved to this line."""
@@ -612,7 +660,7 @@ def chance(rec, read):
         return _crowded(sport, rec, po if both else _in_order(read, line, po)), "model", {}
     if not both:
         p, n, won = _share(rec, one[0])
-        return (p if one[0] == "over" else 1 - p), "share" if n else "payout", {"n": n, "won": won}
+        return (p if one[0] == "over" else 1 - p), "share" if n else "payout", {"n": n, "won": won, "one": one[0]}
     mid = read.centre()
     if mid is not None and round(mid, 2) != line:
         return _sig(FORM_SLOPE.get(sport, FORM) * z(mid) + FORM_BASE.get(sport, 0.)), "form", {"n": form[1] if form else 0}
@@ -686,9 +734,9 @@ def _basis(how, x, rec, side, p, one):
         text = f"Projection {x['shown']:.1f} from the last {n} games against this line." if n else \
                f"Projection {x['shown']:.1f} against this line."
     elif how == "share":
-        text = f"{WORD[one]} in {x['won']} of the last {n} games, weighed against what this line pays."
+        text = f"{WORD[x['one']]} in {x['won']} of the last {n} games, weighed against {'what this line pays' if one else 'what a one-sided line pays'}."
     elif how == "payout":
-        text = "No past results yet: read from what this line pays."
+        text = f"No past results yet: read from {'what this line pays' if one else 'what a one-sided line pays'}."
     else:
         text = f"The last {n} games sit right on this line." if n else "No past results yet: the usual share of all lines."
     if how in ("books", "model+books") and x.get("ours"):
@@ -707,6 +755,21 @@ def graded(rec):
             and not (isinstance(f, dict) and f.get("actionable") is False) and (rec.get("state") or {}).get("kind") != "held")
 
 
+def as_one(rec, one):
+    """one-1: this row with the pick its line is read from (one: Read.one's entry), or the row itself where it says the same already."""
+    sc = rec.get("scout") or {}
+    if not one or not graded(rec) or all(sc.get(k) == (None if v is _NONE else v) for k, v in zip(ONE, one[1])):
+        return rec
+    new = {**{k: v for k, v in sc.items() if k not in ONE}, **{k: v for k, v in zip(ONE, one[1]) if v is not _NONE}}
+    if new.get("side") != sc.get("side") or (new.get("grade") in (None, "Lean", "D") and sc.get("grade") not in (None, "Lean", "D")):
+        new.pop("featured", None)
+    rec = dict(rec, scout=new)
+    if "parity" in rec:
+        import board_parity
+        rec = board_parity.attach(rec)
+    return rec
+
+
 def _counted(rec, sc, read=None):
     """ap-3: a new sport's own graded row as members see it: its chance at the measured width, its letter with the payout counted. The side
     stays, a letter only goes down, a row without a letter gets none. The block itself where nothing changes."""
@@ -716,7 +779,8 @@ def _counted(rec, sc, read=None):
         return sc
     new = {}
     if k is not None:
-        po = soft(rec, po, read is not None and rec["offer"]["line"] in read.both, read)
+        line, drawn = rec["offer"]["line"], lambda: (soft(rec, po, read is not None and line in read.both, read), "model", {})
+        po = (drawn() if read is None else read.once(line, drawn))[0]
         new = {"p_over": round(po, 6), "p_under": round(1 - po, 6), "drawn": True}
         new["p_side"] = new["p_" + side]
     was, name = sc.get("grade"), letter(sport, po if side == "over" else 1 - po, ratio(rec, side) if pays else 1.)
@@ -762,6 +826,9 @@ _DROP = ("hold", "chance_withheld", "reliability", "uncalibrated", "no_stake", "
 def view(rec, read=None, now=None):
     """The member's copy of one row (a new dict), or the row itself when nothing changes: its own grade on a standard line, its chance and
     the standard line's grade on any other one (std-1)."""
+    raw = rec
+    if read is not None and isinstance(rec, dict):
+        rec = as_one(rec, read.one.get((rec.get("offer") or {}).get("line")) if one_on() else None)
     out = _view(rec, read, now)
     lines = getattr(read, "lines", None)
     if not isinstance(rec, dict):
@@ -769,6 +836,12 @@ def view(rec, read=None, now=None):
     if lines is None:
         return _aside(out) if _by_name(rec) else out
     x = standard_line.entry(as_offered(rec))
+    if one_on() and standard_line.on():
+        if _orphan(raw, lines):
+            return _aside(out, lines)
+        kind = (raw.get("market") or {}).get("line_type")
+        if kind in ("alternate", "alt") and lines.at is not None and x is not None and not lines.side(x):
+            out = dict(out, market=dict(out["market"], line_type="standard"))       # its number is the prop's standard one: it reads as that
     if lines.side(x) and not standard_line.its_own(rec):       # its own number moved since these reads were made: still a standard line
         return _aside(out, lines, read.given)
     if x is not None and lines.at == x[:2] and read.given is None:
@@ -780,6 +853,11 @@ def view(rec, read=None, now=None):
 _ASIDE = ("grade", "units", "units_model", "stake_reason", "no_stake", "featured", "letter_held", "model_grade", "line_chance")
 
 
+def _orphan(rec, lines):
+    """one-1: a goblin, a demon or an alternate of a prop nobody lists a standard line for."""
+    return one_on() and lines.at is None and standard_line.named(rec)
+
+
 def _by_name(rec):
     """No board was graded yet, or it does not know this prop: only the app's own word (goblin, demon, alternate) says it is a side line."""
     return standard_line.on() and standard_line.Lines().side(standard_line.entry(rec))
@@ -787,12 +865,13 @@ def _by_name(rec):
 
 def _aside(rec, lines=None, given=None):
     """std-1: a goblin, a demon, an alternate or a ladder's other rung. Its own chance stays; the letter and the stake are the standard
-    line's. A prop without any standard line has nothing to point at: there a Lean at the smallest stake is the most such a line gets.
+    line's. A prop without any standard line has nothing to point at: its lines show their chance and nothing else (one-1; with
+    SCOUT_ONE_CHANCE=0 a Lean at the smallest stake, as before).
     lines None: the prop's other lines are not known here, so the row names no number."""
     sc = rec.get("scout") or {}
     if sc.get("side") not in SIDES or not (sc.get("grade") or sc.get("units")):
         return rec
-    if lines is not None and lines.at is None:
+    if lines is not None and lines.at is None and not one_on():
         if sc.get("grade") in (None, "Lean", "D"):
             return rec
         u = min(sc["units"], LEAN_STAKE) if _num(sc.get("units")) else LEAN_STAKE
@@ -802,6 +881,11 @@ def _aside(rec, lines=None, given=None):
         new.update(grade=None, units=None, stake_reason=None, std={"line": None, "grade": None},
                    hold={"label": "Model estimate", "short": "Model estimate", "code": "std_line",
                          "reason": "Grader grades the standard line. This is another line for the same prop, so it shows its own chance only."})
+        return dict(rec, scout=new)
+    if lines.at is None:
+        new.update(grade=None, units=None, stake_reason=None, std={"line": None, "grade": None},
+                   hold={"label": "Model estimate", "short": "Model estimate", "code": "std_line",
+                         "reason": "Grader grades standard lines. No app lists one for this prop, so this line shows its own chance only."})
         return dict(rec, scout=new)
     at = f"{lines.at[1]:g}"
     new.update(grade=None, units=None, stake_reason=None, std={"line": lines.at[1], "grade": given},
@@ -848,13 +932,21 @@ def _view(rec, read=None, now=None):
         read = Read(sport, m.get("stat"), m.get("stat_label") or "")
         read.add(rec)
     one = [s for s in SIDES if _side(rec, s)]
-    po, how, x = chance(rec, read)
+    line = rec["offer"]["line"]
+    po, how, x = read.once(line, lambda: chance(rec, read))
     side = one[0] if len(one) == 1 else ("over" if po >= .5 else "under")
     p = po if side == "over" else 1 - po
     r = ratio(rec, side)
     name = letter(sport, p, r)
     if sport in CROWDED and how in ("books", "model+books") and name in ("A+", "A", "A-"):
         name = "B"
+    if one_on():
+        top = read.one.get(line)                             # one-1: never a better letter than the published pick of this very line
+        top = top and (top[1][_LETTER] if top[1][_LETTER] in RANK else "Lean")
+        if top and name in RANK and RANK.index(name) < RANK.index(top):
+            name = top
+        elif how in ("share", "payout") and len(one) == 2 and name != "D":
+            name = "Lean"                                    # read from another app's one-sided line: a chance, never a letter
     held_back = bool(x.get("against")) and name not in ("Lean", "D") and agree(sport)
     if held_back:
         name = "Lean"
@@ -1029,6 +1121,8 @@ def build(sport, body, base=None, now=None, drop=True):
                 k = prop_key(rec)
                 if k in known:
                     reads[k] = known[k]
+                    if rec["offer"]["line"] not in known[k].one:
+                        known[k].lead(rec)
                 else:
                     if k not in reads:
                         m, who = rec.get("market") or {}, person(rec)
@@ -1104,13 +1198,30 @@ def lowered(rec, own):
     return u, (PAYS_LESS if sc.get("paid_from") else "") + _stake_text(sc.get("grade"), u)
 
 
+def _leads(sport, recs):
+    """one-1: {prop: Read} with only the row each line is read from, for rows picked before any board was graded."""
+    out, people = {}, {}
+    for r in recs:
+        try:
+            if _num((r.get("offer") or {}).get("line")) and graded(r):
+                k = prop_key(r)
+                if k not in out:
+                    who = person(r)
+                    out[k] = people.setdefault(who, Read(sport, k[2])) if who else Read(sport, k[2])
+                out[k].lead(r)
+        except Exception:                                    # noqa: BLE001 - an odd row stands by itself
+            STATS["errors"] += 1
+    return out
+
+
 def for_slips(sport, recs):
     """std-1: the rows Auto-build picks from, with the letters members read on the board: a side line has none, and a letter counts what its
     side pays, with the board's smaller stake beside it. A row that keeps its letter comes back as the same object; the input rows are
     never changed. Two spellings of one player are one prop, as in build()."""
-    if not enabled() or not (standard_line.on() or pays_on()):
+    if not enabled() or not (standard_line.on() or pays_on() or one_on()):
         return recs
     by, people, props = {}, {}, []
+    ones, board = _leads(sport, recs) if one_on() else {}, ((_OUT.get((sport, None)) or {}).get("reads") or {}) if one_on() else {}
     for r in recs if standard_line.on() else ():
         k = prop_key(r)
         if k not in by:
@@ -1132,8 +1243,12 @@ def for_slips(sport, recs):
     out = []
     for r in recs:
         try:
-            lines = by.get(prop_key(r))
-            if lines is not None and lines.side(standard_line.entry(as_offered(r))):
+            k = prop_key(r)
+            if one_on():                                     # the board's own answer first: a slip never prints another chance than the card
+                read, line = board.get(k), (r.get("offer") or {}).get("line")
+                r = as_one(r, (read.one.get(line) if read is not None else None) or ones[k].one.get(line) if k in ones else None)
+            lines = by.get(k)
+            if lines is not None and (lines.side(standard_line.entry(as_offered(r))) or _orphan(r, lines)):
                 r = _aside(r, lines)
             elif graded(r) and _short(r, r["scout"]["side"]):
                 was, sc = r["scout"], _counted(r, r["scout"])
@@ -1251,6 +1366,8 @@ def _joined(rows, base, sport, now):
                 m = rec.get("market") or {}
                 read = own.get(k) or own.setdefault(k, Read(rec.get("sport") or sport, m.get("stat"), m.get("stat_label") or ""))
                 read.add(rec)
+            elif _num(rec["offer"].get("line")) and rec["offer"]["line"] not in read.one and not closed(rec, now):
+                read.lead(rec)
             found.setdefault(id(read), (read, []))[1].append(standard_line.entry(rec))
         except Exception:                                    # noqa: BLE001 - one odd row stays as it was
             STATS["errors"] += 1
@@ -1381,6 +1498,16 @@ def member_row(sport, rec):
     except Exception:                                        # noqa: BLE001 - the line shows as it was
         STATS["errors"] += 1
         return rec
+
+
+def one_and_own(sport, rec, side):
+    """one-1: (the chance members read for this side, the row's own) where the two differ, else None. A leg is checked and settled by the
+    row's own saved forecast, and shows the line's one chance."""
+    if not enabled() or not one_on() or not isinstance(rec, dict) or not graded(rec):
+        return None
+    seen, own = (member_row(sport, rec).get("scout") or {}), rec["scout"]
+    a, b = seen.get("p_" + side), own.get("p_" + side)
+    return (a, b, seen.get("side")) if _num(a) and _num(b) and a != b and not seen.get("ap") else None
 
 
 def member_rows(sport, recs):
