@@ -141,6 +141,7 @@ def test_the_app_store_line_waits_for_its_mark_and_changes_both_places(page, mon
     monkeypatch.setenv("SCOUT_LAUNCH_ON", "tour5,store")
     on = get()                                                       # the kept page does not win
     assert not re.search("(?i)to install", on) and all(raw.count(old) == 1 and on.count(now) >= 1 for old, now in landing_multi3.STORE)
+    assert not hits(words(on)) and "App Store" in words(on)
     back = on
     for old, now in landing_multi3.STORE:                            # nothing else changed (the questions for search engines follow the page)
         back = back.replace(now, old)

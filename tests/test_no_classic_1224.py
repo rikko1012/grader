@@ -91,10 +91,14 @@ UNKNOWN = ["/#/unknown", "/#scout/nothing", "/#/player/12", "/?utm=x#/settings/p
 
 
 @pytest.mark.parametrize("theme", ["dark", "light"])
-@pytest.mark.parametrize("path", UNKNOWN)
+@pytest.mark.parametrize("path", [*UNKNOWN, "app:/#/unknown"])
 def test_an_unknown_address_opens_the_board(browser, env, path, theme):
     """launch-1225 4.6: a wrong or old link leads to the board within three seconds of the page being there, never to "did not load"."""
     c = context(browser, env, PHONE)
+    if path.startswith("app:"):                                           # the installed app's page
+        path = path[4:]
+        c.add_init_script("Object.defineProperty(navigator, 'userAgent', {get: () => 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 PropGraderApp/1.0'})")
+        c.set_extra_http_headers({"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 PropGraderApp/1.0"})
     c.add_init_script("try{localStorage.setItem('scout-theme','%s')}catch(e){};window.__cover=0;new MutationObserver(()=>{if(document.getElementById('u-no-board'))window.__cover++}).observe(document,{childList:true,subtree:true})" % theme)
     p, errors = c.new_page(), []
     p.on("pageerror", lambda e: errors.append(str(e)))
