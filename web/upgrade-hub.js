@@ -2106,7 +2106,7 @@ export function mount(C) {
     try{quick1209();}catch(e){/* the toolbar keeps its own controls */}
     /* an automatic try does not take the message away and put it back: it stays until lines or an answer come */
     const failing=launched('failed')&&!list.length&&!isExtra(H.book)&&unread().length===visibleSports().length, blank=list.length||H.loading&&!failing?'':emptyReasons(), told=blank.includes('data-failed')&&(!H.research?.pane||H.research.pane()==='board');
-    $('hub-sources').toggleAttribute('data-alone',!list.length);   /* no cards under it: as wide as the card that says why */
+    $('hub-sources').toggleAttribute('data-alone',!list.length&&H.view!=='games');   /* no cards under it: as wide as the card that says why */
     if(!H.loading||told){const src=sourcesHtml(told);if($('hub-sources').innerHTML!==src)$('hub-sources').innerHTML=src;try{paintStudioSources();}catch(e){/* Slips keeps its own content */}}
     /* lc-1 (SCOUT_LETTER_CONTAINMENT, off unless the owner turns it on): one plain-fact banner per visible sport whose letters
        the server holds; those rows read Lean Over/Under with the chance, no letter, 0U */
