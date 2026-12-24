@@ -58,13 +58,17 @@ def test_the_research_index_comes_after_the_role_averages(up, monkeypatch):
 def test_the_first_learning_cycle(monkeypatch):
     import learning
     import ops_freshness
-    at = {"v": datetime.now(timezone.utc) - timedelta(minutes=20)}
+    at = {"v": datetime.now(timezone.utc) - timedelta(minutes=5)}
     monkeypatch.setattr(ops_freshness, "learning_last_cycle_at", lambda p: at["v"] and at["v"].isoformat())
-    assert server.learning_first_delay_s() == learning.START_DELAY_S == 1800
+    assert learning.START_DELAY_S == 1800 and 1490 < server.learning_first_delay_s() <= 1500       # 30 minutes after that cycle, not the start
+    at["v"] -= timedelta(minutes=20)
+    assert 290 < server.learning_first_delay_s() <= 300
     at["v"] -= timedelta(hours=2)
-    assert server.learning_first_delay_s() == 600              # several starts in a row never keep the live tables from being renewed
+    assert server.learning_first_delay_s() == 240              # several starts in a row never keep the live tables from being renewed
     at["v"] = None
-    assert server.learning_first_delay_s() == 600
+    assert server.learning_first_delay_s() == 240
+    at["v"] = datetime.now(timezone.utc) + timedelta(days=9)   # a clock that was wrong: never longer than one delay
+    assert server.learning_first_delay_s() == 1800
     monkeypatch.setenv("SCOUT_QUIET_START", "0")
     assert server.learning_first_delay_s() == 240
 
@@ -87,6 +91,49 @@ def test_a_cycle_that_waits_is_asked_again_soon_not_a_cycle_later(monkeypatch):
     with pytest.raises(Stop):
         server.learning_forever()
     assert slept == [1, server.LEARNING_RETRY_S, server.LEARNING_RETRY_S, learning.CYCLE_S]
+
+
+def test_a_cycle_that_fails_never_ends_the_learning_thread(monkeypatch, capsys):
+    import learning
+    slept, answers = [], iter([KeyError("state"), KeyError("state"), True])
+
+    class Stop(BaseException):
+        pass
+
+    def once():
+        got = next(answers)
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    def sleep(s):
+        slept.append(s)
+        if len(slept) == 4:
+            raise Stop
+    monkeypatch.setattr(learning, "STATE", {})
+    monkeypatch.setattr(server, "learning_first_delay_s", lambda: 1)
+    monkeypatch.setattr(server, "learning_cycle_once", once)
+    monkeypatch.setattr(server.time, "sleep", sleep)
+    monkeypatch.delenv("LEARNING", raising=False)
+    with pytest.raises(Stop):
+        server.learning_forever()
+    assert slept == [1, server.LEARNING_RETRY_S, server.LEARNING_RETRY_S, learning.CYCLE_S]
+    assert learning.STATE["last_error"] == "KeyError: 'state'" and capsys.readouterr().err.count("KeyError: 'state'") == 1
+
+
+def test_a_turn_that_cannot_be_given_back_does_not_block_the_next_cycle(monkeypatch):
+    import membudget
+
+    class Bad:
+        outcome = None
+
+        def release(self):
+            raise ValueError("x")
+    monkeypatch.setattr(membudget, "process_memory", lambda: {"container_limit_mb": 4295.0, "container_mb": 4200.0, "container_anon_mb": 4000.0})
+    monkeypatch.setattr(membudget, "take_turn", lambda *a, **k: Bad())
+    with pytest.raises(ValueError):
+        server.learning_cycle_once()
+    assert not server._LEARNING_SPAWN.locked()
 
 
 def test_the_admin_page_shows_the_helper_jobs():

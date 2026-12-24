@@ -195,36 +195,64 @@ def _born(pid):
     """The start mark of a process (a pid is used again after a restart); None = no such process, 0 = not known here."""
     try:
         with open(f"/proc/{int(pid)}/stat", encoding="utf-8", errors="replace") as fh:
-            return int(fh.read().rsplit(")", 1)[1].split()[19])
-    except (OSError, ValueError, IndexError, TypeError):
+            fields = fh.read().rsplit(")", 1)[1].split()
+        return None if fields[0] in ("Z", "X") else int(fields[19])     # Z: it has ended, only nobody has collected it yet
+    except (OSError, ValueError, IndexError, TypeError, OverflowError):
         if os.path.isdir("/proc/self"):
             return None
     return 0 if pid else None
 
 
+STATES = ("running", "waiting", "idle", "ended")
+_NUMBERS = ("pid", "born", "child", "child_born", "since", "beat", "peak_mb", "max_wait_s", "runs", "longest_s", "longest_wait_s")
+
+
 def _read_job(path):
+    """One job's state file, or {}. A field of another type than this program writes is left out: the files stay on the data disk
+    over a restart, so one odd file must never stop a job (or keep the turn) for good. The next write replaces it."""
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
-        return doc if isinstance(doc, dict) else {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
+    if not isinstance(doc, dict):
+        return {}
+    for k in _NUMBERS:
+        v = doc.get(k)
+        if v is not None and not (isinstance(v, (int, float)) and abs(v) < 1e15):     # nan and inf are no numbers either
+            del doc[k]
+    if doc.get("state") not in STATES:
+        doc.pop("state", None)
+    if not isinstance(doc.get("reason") or "", str):
+        del doc["reason"]
+    return doc
 
 
 def _write_job(name, **new):
-    """Best effort: a full disk never stops a job."""
-    path = jobs_dir() / f"{name}.json"
+    """Best effort: a full disk never stops a job. -> True when it is written."""
+    path, tmp = jobs_dir() / f"{name}.json", None
     try:
         doc = dict(_read_job(path), name=name, pid=os.getpid(), born=_born(os.getpid()), **new)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
         tmp.write_text(json.dumps(doc), encoding="utf-8")
         os.replace(tmp, path)
+        return True
+    except OSError:
+        if tmp is not None:
+            _remove(tmp)                               # half a file
+        return False
+
+
+def _remove(path):
+    try:
+        path.unlink(missing_ok=True)
     except OSError:
         pass
 
 
 def jobs(now=None):
-    """{name: state} of every helper job. A state left by a process that is gone reads "ended", a wait nobody renews "idle"."""
+    """{name: state} of every helper job. A state left by a process that is gone reads "ended", a wait nobody renews "idle". A file
+    without a known state says nothing about its job and is left out."""
     now, out = time.time() if now is None else now, {}
     try:
         files = sorted(jobs_dir().glob("*.json"))
@@ -232,15 +260,16 @@ def jobs(now=None):
         return out
     for path in files:
         doc = _read_job(path)
-        if not doc.get("name"):
-            continue
         state = doc.get("state")
+        if state is None or not doc.get("name"):
+            continue
+        doc["name"] = path.stem                        # the file's own name: _write_job makes one from the other
         pid = doc.get("child") or doc.get("pid")
         born = doc.get("child_born") if doc.get("child") else doc.get("born")
         alive = pid and _born(pid) is not None and _born(pid) == (born or 0)
         if state == "running" and not alive:
             doc["state"] = "ended"
-        elif state == "waiting" and (not alive or now - (doc.get("beat") or 0) > BEAT_OLD_S):
+        elif state == "waiting" and (not alive or abs(now - (doc.get("beat") or 0)) > BEAT_OLD_S):
             doc["state"] = "idle"
         if doc["state"] in ("running", "waiting") and doc.get("since"):
             doc["for_s"] = round(max(0, now - doc["since"]), 1)
@@ -282,8 +311,9 @@ class Turn:
     """A job's permission to run. how: turn (holds the lock) / beside (waited its maximum, clearly room) / late (urgent, see
     take_turn) / free (switched off or no lock possible)."""
 
-    def __init__(self, name, how, fh=None, waited_s=0.0, now=None):
+    def __init__(self, name, how, fh=None, waited_s=0.0, now=None, says=None):
         self.name, self.how, self.fh, self.waited_s = name, how, fh, waited_s
+        self.says = says or {}                         # what its state file says while it runs
         self.started = time.time() if now is None else now
         self.outcome, self.done = "done", False
 
@@ -292,21 +322,30 @@ class Turn:
         return {"pass_fds": (self.fh.fileno(),)} if self.fh is not None and os.name == "posix" else {}
 
     def child(self, pid):
-        if self.how != "free":
-            _write_job(self.name, child=pid, child_born=_born(pid))
+        if self.how != "free" and not self.done:       # the whole state: on a full disk the one at the start was not written
+            _write_job(self.name, **self.says, child=pid, child_born=_born(pid))
 
     def release(self, now=None):
         if self.done:
             return
         self.done = True
         now = time.time() if now is None else now
+        try:
+            self._say_idle(now)
+        finally:                                       # whatever happens to the state file, the turn itself is given back
+            self._unlock()
+
+    def _say_idle(self, now):
         if self.how != "free":
             last = {"started": round(self.started, 1), "seconds": round(now - self.started, 1),
                     "waited_s": round(self.waited_s, 1), "how": self.how, "outcome": self.outcome}
             old = _read_job(jobs_dir() / f"{self.name}.json")
-            _write_job(self.name, state="idle", since=None, reason=None, child=None, last=last,
-                       runs=(old.get("runs") or 0) + 1, longest_s=max(old.get("longest_s") or 0, last["seconds"]),
-                       longest_wait_s=max(old.get("longest_wait_s") or 0, last["waited_s"]))
+            if not _write_job(self.name, state="idle", since=None, reason=None, child=None, last=last,
+                              runs=(old.get("runs") or 0) + 1, longest_s=max(old.get("longest_s") or 0, last["seconds"]),
+                              longest_wait_s=max(old.get("longest_wait_s") or 0, last["waited_s"])):
+                _remove(jobs_dir() / f"{self.name}.json")      # full disk: no state is better than one that says it still runs
+
+    def _unlock(self):
         if self.fh is not None:
             try:
                 if os.name == "nt":
@@ -336,7 +375,10 @@ def take_turn(name, peak_mb, max_wait_s=600, urgent=False, late_s=None, now=None
         if wait and now - wait["asked"] > FORGET_S:        # it stopped asking long ago (its work went away): a new wait
             wait = _WAITS.pop(name) and None
     waited = now - wait["since"] if wait else 0.0
-    others = {k: v for k, v in jobs(now).items() if k != name}
+    try:
+        others = {k: v for k, v in jobs(now).items() if k != name}
+    except Exception:                                      # noqa: BLE001 - no state can be read: the lock alone decides
+        others = {}
     running = [v for v in others.values() if v["state"] == "running"]
     reason, how = None, "turn"
     fh, busy = None, False
@@ -347,6 +389,8 @@ def take_turn(name, peak_mb, max_wait_s=600, urgent=False, late_s=None, now=None
         fh, busy = _flock(jobs_dir() / "turn.lock")
         if fh is None and not busy:
             how = "free"
+        elif fh is not None:                               # nobody holds the turn: a job that ran with it is over, whatever its file says
+            running = [v for v in running if v.get("reason") in ("beside", "late")]
         if busy or running:                                # `running` with the lock free: one that started beside another
             who = ", ".join(v["name"] for v in running) or "another job"
             if waited < max_wait_s:
@@ -372,9 +416,10 @@ def take_turn(name, peak_mb, max_wait_s=600, urgent=False, late_s=None, now=None
         return None
     with _JOBS_LOCK:
         _WAITS.pop(name, None)
+    says = dict(state="running", since=now, reason=how, peak_mb=peak_mb, urgent=urgent, max_wait_s=max_wait_s)
     if how != "free":
-        _write_job(name, state="running", since=now, reason=how, peak_mb=peak_mb, urgent=urgent, max_wait_s=max_wait_s, child=None)
-    return Turn(name, how, fh, waited, now)
+        _write_job(name, **says, child=None)
+    return Turn(name, how, fh, waited, now, says)
 
 
 def room_for(mb):
