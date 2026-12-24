@@ -64,6 +64,22 @@ export function mount(C) {
   const SORT_LS=()=>'scout-board-sort:'+(R.me?.member||'me');
   function adoptSort(v){if(!v||typeof v!=='object'||!SORT_KEYS.includes(v.key))return false;H.sort=v.key;H.sortDir=v.dir==='asc'||v.dir==='desc'?v.dir:sortDirOf(v.key);H.sortChosen=true;return true;}
   try{adoptSort(JSON.parse(localStorage.getItem(SORT_LS())||'null'));}catch(e){/* no saved sort on this device */}
+  /* my-sports-1223 (SCOUT_MY_SPORTS, features.my_sports): the sports a member follows, in their order. H.my = {v: ids, at: when it was
+     saved}; at 0 = never answered. This device's copy is read first, so the first row drawn is already theirs (and the page head opens
+     their first sport, server.MY_SPORTS_HEAD); the account copy is prefs.researchHub.sports and the newer of the two wins. With nothing
+     chosen every row, picker and request is as before. web/v3/my-sports.js draws the sheet and the one question. */
+  const MY_LS='scout-my-sports';
+  const cleanMy=v=>v&&typeof v==='object'&&Array.isArray(v.v)&&Number.isFinite(v.at)&&v.at>0?{v:[...new Set(v.v.filter(s=>typeof s==='string'&&/^[a-z0-9]{2,12}$/.test(s)))].slice(0,24),at:v.at}:null;
+  const MY_ON=()=>R.me.features?.my_sports===true&&V3UI();
+  H.my={v:[],at:0};H.mySport=null;
+  if(R.me.features?.my_sports===true)try{const v=JSON.parse(localStorage.getItem(MY_LS)||'null');if(v&&v.m===(R.me.member||'me'))H.my=cleanMy(v)||H.my;}catch(e){/* no copy on this device */}
+  const mySports=()=>MY_ON()?H.my.v:[];
+  const mineFirst=(list,of=x=>x)=>{const m=mySports();return m.length?[...m.flatMap(s=>list.filter(x=>of(x)===s)),...list.filter(x=>!m.includes(of(x)))]:list;};
+  /* last + t: the sport the member was reading. A phone drops the page of an app it put away: back within half an hour is the same visit. */
+  function myKeep(last=null){
+    if(!MY_ON()||!H.my.at)return;
+    try{localStorage.setItem(MY_LS,JSON.stringify({m:R.me.member||'me',v:H.my.v,at:H.my.at,...(last?{last,t:Date.now()}:{})}));}catch(e){/* storage blocked: the account copy stands */}
+  }
   const CARD_TABS=[['overview','Overview'],['lines','Lines'],['stats','Stats'],['ask','Ask']];
   const DESKTOP=matchMedia('(min-width:1101px)');
   const V3UI=()=>!!document.documentElement.dataset.uiV3;   /* journey 2026-11-30: the card's Copy link is styled by the v3 shell only */
@@ -730,25 +746,48 @@ export function mount(C) {
       return s!==H.sport&&(hintBusy.has(s)||!!R.boards[s]?.busy);
     }));
     const original=pending.size?allowed().filter(s=>sports.includes(s)||pending.has(s)):sports;
-    const favorites=H.research?.sportPriority?.(sports)||[];
+    /* my-sports-1223: the member's own sports, in their order, then the open one. The rest stay in the row's markup (the sheet behind the
+       "9 sports" button is made from it) but are not drawn. None of theirs has lines right now: the row as everybody has it. */
+    const my=H.research?mySports().filter(s=>original.includes(s)):[];
+    if(my.length&&H.sport!=='all'&&original.includes(H.sport)&&!my.includes(H.sport))my.push(H.sport);
+    const favorites=my.length?my:H.research?.sportPriority?.(sports)||[];
     const layout=favorites.length?[...favorites,...original.filter(s=>!favorites.includes(s))]:original;
     const field=layout.filter(s=>!esports.includes(s)), arena=layout.filter(s=>esports.includes(s));
-    const grouped=favorites.length&&!esports.includes(favorites[0])?[...field,...arena]:[...arena,...field];
-    const group=s=>layout.length<5||!field.length||!arena.length?'':s===field[0]?'<strong class="ns-group">Sports</strong>':s===arena[0]?'<strong class="ns-group ns-arena">Esports</strong>':'';
+    const grouped=my.length?layout:favorites.length&&!esports.includes(favorites[0])?[...field,...arena]:[...arena,...field];
+    const rest=s=>my.length&&s!=='all'&&!my.includes(s)?' class="h-sport-rest"':'';
+    const group=s=>my.length||layout.length<5||!field.length||!arena.length?'':s===field[0]?'<strong class="ns-group">Sports</strong>':s===arena[0]?'<strong class="ns-group ns-arena">Esports</strong>':'';
     const strip=$('hub-sports'),focused=strip.contains(document.activeElement)?document.activeElement.dataset.id:null;
     const markup=['all',...grouped].map(s=>group(s)+(pending.has(s)
-      ?`<button type="button" data-reserving="${s}" disabled aria-label="Checking for lines" aria-busy="true"><span aria-hidden="true">&hellip;</span></button>`
-      :`<button type="button" data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}">${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`)).join('');
+      ?`<button type="button"${rest(s)} data-reserving="${s}" disabled aria-label="Checking for lines" aria-busy="true"><span aria-hidden="true">&hellip;</span></button>`
+      :`<button type="button"${rest(s)} data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}">${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`)).join('');
     const busy=pending.size?'true':'false';
     if(strip.getAttribute('aria-busy')!==busy)strip.setAttribute('aria-busy',busy);
-    if(strip.__tabs!==markup){
+    const ours=my.length>0, turned=!!strip.__mine!==ours;
+    strip.__mine=ours;strip.classList.toggle('h-sports-mine',ours);
+    if(strip.__tabs!==markup||turned){
       strip.innerHTML=markup;
       strip.__tabs=markup;
+      if(ours)fitMine();
       if(focused)Array.from(strip.querySelectorAll('button[data-id]')).find(b=>b.dataset.id===focused)?.focus({preventScroll:true});
     }
     /* ns-member-1: a strip wider than the screen scrolls sideways; keep the open tab fully in view (8 px clear of either edge).
        Existing sports can also exceed the available width. */
     if(FAST)afterFrame('strip',fitStrip);else fitStrip();
+  }
+  /* my-sports-1223: only what stands in the row without a swipe. "All" gives way first (it heads the sheet), then the last ones; never the open one */
+  function fitMine(){
+    const st=$('hub-sports');
+    if(!st?.__mine||!st.clientWidth)return;
+    const on=[...st.querySelectorAll('button:not(.h-sport-rest)')];
+    for(const b of on)b.classList.remove('h-sport-over');
+    st.scrollLeft=0;
+    const edge=Math.min(st.getBoundingClientRect().right,document.documentElement.clientWidth)-1;
+    while(on.length>1&&on[on.length-1].getBoundingClientRect().right>edge){
+      const free=b=>b.getAttribute('aria-pressed')!=='true';
+      let i=on.length-1;
+      if(on[0].dataset.id==='all'&&free(on[0]))i=0;else while(i>0&&!free(on[i]))i--;
+      on.splice(i,1)[0].classList.add('h-sport-over');
+    }
   }
   function fitStrip(){
     {const st=$('hub-sports'),on=st.querySelector('[aria-pressed="true"]');if(on&&st.scrollWidth>st.clientWidth+1){const sr=st.getBoundingClientRect(),br=on.getBoundingClientRect();
@@ -1913,6 +1952,9 @@ export function mount(C) {
     if(!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!R.boards[H.sport].refreshFailed&&
        !(slateHints.get(H.sport)?.at>R.boards[H.sport].at&&slateHints.get(H.sport).books.length)&&
        !isExtra(H.book)&&!isExchange(H.book)&&!someOpen(R.boards[H.sport].recs)){
+      /* my-sports-1223: the page opened on the member's first sport and it has no lines today: their next one */
+      const next=H.mySport===H.sport&&!H.detail&&!H.pendingOpen?mySports().slice(mySports().indexOf(H.sport)+1).find(s=>allowed().includes(s)&&!noLines(s)):null;
+      if(next){openMine(next);return;}
       Object.assign(H,{sport:'all',stat:'all',league:'all',game:'all',page:0});
       if(!H.detail&&!H.pending&&location.hash.includes('sport=')){
         const [prefix,query]=location.hash.split('?'),params=new URLSearchParams(query);
@@ -2043,6 +2085,55 @@ export function mount(C) {
     if(box.innerHTML!==html)box.innerHTML=html;
     box.hidden=!items.length;
   }
+  /* my-sports-1223 */
+  const noLines=s=>{const b=R.boards[s],h=slateHints.get(s);
+    if(h&&Date.now()-h.at<120000&&h.at>(b?.at||0))return !h.books.length;
+    return !!b?.at&&!b.error&&!b.refreshFailed&&!b.busy&&!someOpen(b.recs);};
+  function openMine(s){
+    H.mySport=s;
+    Object.assign(H,{sport:s,stat:'all',league:'all',game:'all',page:0});
+    if(/^#\/board(?:\?sport=[a-z0-9]*)?$/.test(location.hash)||!location.hash){history.replaceState(history.state,'','#/board?sport='+s);H.routeHash=location.pathname+location.hash;}
+    void load(false);
+  }
+  let myTouched=false;
+  for(const k of ['pointerdown','keydown'])window.addEventListener(k,()=>{myTouched=true;},{capture:true,once:true,passive:true});
+  /* the pickers that were drawn once: their own sports first, "All sports" stays on top */
+  function myPickers(){
+    if(!MY_ON())return;
+    const place=(box,kids,of)=>{const now=[...kids],want=[...now.filter(n=>of(n)==='all'),...mineFirst(now.filter(n=>of(n)!=='all'),of)];if(box&&want.some((n,i)=>n!==now[i]))box.append(...want);};
+    const gen=$('hub-generation-sports');
+    if(gen)place(gen,gen.querySelectorAll(':scope>label'),n=>n.querySelector('input')?.value);
+    for(const id of ['hub-pick-sport','hub-record-sport']){const el=$(id);if(el){const v=el.value;place(el,el.options,n=>n.value);el.value=v;}}
+    document.dispatchEvent(new Event('scout:my-sports'));
+  }
+  function adoptMy(v){                                            /* the account's answer, once it is read */
+    const theirs=cleanMy(v), was=H.my;
+    if(!theirs||theirs.at<=was.at){if(MY_ON()&&was.at>(theirs?.at||0))queueMicrotask(savePreferences);return;}
+    H.my=theirs;
+    if(!MY_ON())return;
+    myKeep();myPickers();
+    const first=theirs.v.find(s=>allowed().includes(s)&&!noLines(s));
+    if(!was.v.length&&first&&first!==H.sport&&window.scoutPlainOpen&&!myTouched&&isOpen()&&H.section==='board'&&H.view!=='games'&&!cardOpen()&&!H.pendingOpen&&!H.pendingShare)openMine(first);
+    else if(isOpen()&&H.section==='board')syncSportTabs();
+  }
+  if(R.me.features?.my_sports===true)window.GraderMySports=Object.freeze({
+    on:MY_ON, ask:R.me.features.my_sports_ask===true, get:()=>({v:H.my.v.slice(),at:H.my.at}), order:(list,of)=>mineFirst(list,of), all:()=>[...new Set([...allowed(),...H.my.v])], label:s=>SPORTS[s]||'',
+    quiet:s=>H.book==='all'&&noLines(s), say:t=>C.say(t),
+    ready:()=>preferencesReady&&R.me.scratch===false&&!!R.me.member, openedPlain:()=>window.scoutPlainOpen===true, busy:()=>cardOpen()||H.section!=='board'||!isOpen()||!!H.pendingOpen||!!H.pendingShare,
+    save(v){
+      const now=cleanMy({v,at:Math.max(Date.now(),H.my.at+1)});if(!now)return;
+      H.my=now;myKeep();myPickers();
+      const first=now.v.find(s=>allowed().includes(s)&&!noLines(s));
+      if(first&&H.section==='board'&&!now.v.includes(H.sport))actions.sport(first);
+      else syncSportTabs();
+      savePreferences();
+    }
+  });
+  /* the buttons beside the row (sports, Apps) come and grow after it: what fits is measured again before the next picture */
+  if(MY_ON()&&typeof ResizeObserver!=='undefined')queueMicrotask(()=>{const st=$('hub-sports');let w=-1;if(st)new ResizeObserver(()=>{if(st.clientWidth!==w){w=st.clientWidth;fitMine();}}).observe(st);document.fonts?.ready?.then(fitMine);});
+  const myLeave=()=>{if(H.section==='board')myKeep(H.sport);};
+  window.addEventListener('pagehide',myLeave);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)myLeave();});
   function filterChips() {
     const chips=[];
     const add=(id,label)=>chips.push(`<button class="h-chip" data-hub="filter-remove" data-id="${id}" aria-label="${esc('Remove '+label+' filter')}"><span>${esc(label)}</span><b aria-hidden="true">×</b></button>`);
@@ -2419,6 +2510,8 @@ export function mount(C) {
   const saveRetry=()=>{if(H.saveError&&!document.hidden)savePreferences();};
   window.addEventListener('online',saveRetry);
   document.addEventListener('visibilitychange',saveRetry);
+  /* my-sports-1223: the newer of this page's choice and the account's; a page with the switch off keeps what the account holds */
+  const myOut=v=>{const theirs=cleanMy(v),s=MY_ON()&&H.my.at>(theirs?.at||0)?H.my:theirs;return s?{sports:s}:{};};
   async function savePreferences() {
     if(H.saveBusy) {H.saveAgain=true;return;}
     H.saveBusy=true;
@@ -2428,7 +2521,7 @@ export function mount(C) {
       for(let i=0;i<3;i++) {
         const state=await api('state');
         try {
-          await api('state',{rev:state.rev,prefs:{...state.prefs,researchHub:{...(H.research?{apps:H.research.apps()}:state.prefs?.researchHub?.apps?{apps:state.prefs.researchHub.apps}:{}),views:H.views,watch:H.watch,alerts:H.alerts,slipLines:H.slipLines,awpHs:H.awpHs,genEntry:H.genEntry,...(H.sortChosen?{sort:{key:H.sort,dir:H.sortDir}}:{}),...(H.parKeep?{parity:H.parKeep}:{})}}});
+          await api('state',{rev:state.rev,prefs:{...state.prefs,researchHub:{...(H.research?{apps:H.research.apps()}:state.prefs?.researchHub?.apps?{apps:state.prefs.researchHub.apps}:{}),views:H.views,watch:H.watch,alerts:H.alerts,slipLines:H.slipLines,awpHs:H.awpHs,genEntry:H.genEntry,...myOut(state.prefs?.researchHub?.sports),...(H.sortChosen?{sort:{key:H.sort,dir:H.sortDir}}:{}),...(H.parKeep?{parity:H.parKeep}:{})}}});
           H.saveError=false;saveFails=0; break;
         } catch(e) { if(e.status!==409||i===2) throw e; }
       }
@@ -2484,6 +2577,7 @@ export function mount(C) {
       H.alerts=mergeSaved(p.alerts,H.alerts);
       preferencesReady=true;
       earlyFields.clear();
+      adoptMy(p.sports);
       $('hub-studio-section')?.dispatchEvent(new Event('change'));      /* the summary card reads the settings just restored */
       if(R.me.features?.background_alerts)api('alert-delivery').then(d=>{H.delivery=d;paintAlerts();}).catch(()=>{H.saveError=true;});
     } catch(e) {H.saveError=true;}
@@ -4121,7 +4215,7 @@ export function mount(C) {
     for(const s of added)if(!box.querySelector(`input[value="${CSS.escape(s)}"]`))box.insertAdjacentHTML('beforeend',genSport(s));
   }
   function generatorHtml() {
-    return `<section class="h-generator" aria-label="Generate slips"><span class="h-eyebrow">LINEUP GENERATOR</span><h2>Build your batch</h2><p>Choose your sports and entry size. Review each generated slip before adding it to your picks. Slips are built from PrizePicks and Underdog lines.</p>${modesHtml()}<fieldset id="hub-generation-sports"><legend>Eligible sports</legend>${allowed().filter(s=>s!=='dota'||dotaSlips()).filter(s=>genAll()||!(R.me.features&&R.me.features.new_sports&&R.me.features.new_sports[s])).map(genSport).join('')}</fieldset><div class="h-generator-controls">
+    return `<section class="h-generator" aria-label="Generate slips"><span class="h-eyebrow">LINEUP GENERATOR</span><h2>Build your batch</h2><p>Choose your sports and entry size. Review each generated slip before adding it to your picks. Slips are built from PrizePicks and Underdog lines.</p>${modesHtml()}<fieldset id="hub-generation-sports"><legend>Eligible sports</legend>${mineFirst(allowed()).filter(s=>s!=='dota'||dotaSlips()).filter(s=>genAll()||!(R.me.features&&R.me.features.new_sports&&R.me.features.new_sports[s])).map(genSport).join('')}</fieldset><div class="h-generator-controls">
       <div class="h-generator-step"><span>01</span><h3>Entry setup</h3></div><label>Platform<select id="hub-generation-book"><option value="prizepicks">PrizePicks</option><option value="underdog">Underdog</option></select></label>
       <label>Entry type<select id="hub-generation-type" aria-describedby="hub-generation-type-help"><option value="power">Power</option><option value="flex">Flex</option></select><small id="hub-generation-type-help">${entryHelp('prizepicks')}</small></label>
       <label>Number of slips<select id="hub-generation-slips">${[1,2,4,8,12].map(n=>`<option value="${n}" ${n===8?'selected':''}>${n===1?'1 slip':n+' slips'}</option>`).join('')}</select></label>
@@ -4454,7 +4548,7 @@ export function mount(C) {
     const fresh=d?.method?.fresh_filters||[[120,'2 min'],[600,'10 min'],[1800,'30 min']];
     const more=[f.side!=='all',f.minEv!=='0',f.fresh!=='all',f.sort!=='ev',f.alt].filter(Boolean).length;
     return `<div class="h-market-filters" role="group" aria-label="Price filters"><label class="h-search"><span>Search</span><input id="hub-mt-q" type="search" value="${esc(f.q)}" placeholder="Player, market or book" aria-label="Search prices"></label>`
-      +`<label>Sport<select id="hub-mt-league">${opt('all','All sports',f.league)}${sports.map(l=>opt(l,SPORTS[l]||l,f.league)).join('')}</select></label>`
+      +`<label>Sport<select id="hub-mt-league">${opt('all','All sports',f.league)}${mineFirst(sports).map(l=>opt(l,SPORTS[l]||l,f.league)).join('')}</select></label>`
       +`<label>Book<select id="hub-mt-book">${opt('all','All books',f.book)}${books.map(b=>opt(b.id,b.label,f.book)).join('')}</select></label>`
       +`<details class="h-mt-more"${H.mt.moreOpen?' open':''}><summary>More filters${more?` (${more})`:''}</summary><div class="h-mt-more-body">`
       +`<label>Side<select id="hub-mt-side">${opt('all','Both sides',f.side)}${opt('over','Over',f.side)}${opt('under','Under',f.side)}</select></label>`
@@ -4889,7 +4983,7 @@ export function mount(C) {
     try{
       const ev=await import('/upgrade/ev.js');
       if(!active())return;
-      ev.paint(box,{api,esc,when,SPORTS,fresh:freshState,serverNow:C.serverNow,generateEV,mtOn:MT_ON,checkEV:C.checkGenerated,openEV:C.openGenerated,bookLinks:!!R.me.features?.book_links,autoOn:EVB,autoSlip,useGenerated:C.useGenerated,legWithheld:C.legWithheld,addLeg(id,side){const r=rec(id);if(!r)return C.say('Open the board first, then add this line.');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.offer[side]?.offered)return openCard(id,'overview');if(C.addLeg(r,side)){refreshSlip();C.say('Added to your slip.');}}});}
+      ev.paint(box,{sportOrder:mineFirst,api,esc,when,SPORTS,fresh:freshState,serverNow:C.serverNow,generateEV,mtOn:MT_ON,checkEV:C.checkGenerated,openEV:C.openGenerated,bookLinks:!!R.me.features?.book_links,autoOn:EVB,autoSlip,useGenerated:C.useGenerated,legWithheld:C.legWithheld,addLeg(id,side){const r=rec(id);if(!r)return C.say('Open the board first, then add this line.');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.offer[side]?.offered)return openCard(id,'overview');if(C.addLeg(r,side)){refreshSlip();C.say('Added to your slip.');}}});}
     catch(e){if(!active())return;box.innerHTML=`<p class="h-mt-state">EV could not be loaded. Use Refresh to try again.</p>`;window.scoutBuild?.assetFailed?.();}
   }
   function section(name,navigate=true) {
@@ -4956,7 +5050,13 @@ export function mount(C) {
       const wasSport=H.sport;
       H.sport=modern?routeSport(modern):scout?routeSport(scout):location.hash==='#all-sports'?'all':location.pathname==='/lol'?'lol':location.pathname==='/sports'?(/[?&](?:lg|sport)=nfl(?:&|$)/.test(location.hash)?'nfl':'nba'):'cs2';
       waitingSport=waitForSport(H.sport)?H.sport:null;
-      if(!allowed().includes(H.sport))H.sport='all';
+      if(!allowed().includes(H.sport)){
+        /* my-sports-1223: their first sport is out of season: the next one that is on */
+        const want=H.sport!=='all'&&H.sport===window.scoutOpenSport&&!waitingSport&&mySports().find(s=>allowed().includes(s));
+        H.sport=want||'all';
+        if(want){window.scoutOpenSport=want;history.replaceState(history.state,'','#/board?sport='+want);H.routeHash=location.pathname+location.hash;}
+      }
+      if(!H.routed)H.mySport=window.scoutOpenSport===H.sport?H.sport:null;
       /* journey 2026-11-30: a shared prop link (the card's Copy link) carries the prop in the query, so it survives Whop sign-in through
          the server's ?next / Referer return: /?sport=..&player=..&stat=..&period=..&book=..&line=.. (open= stays the alerts link) */
       const deep=R.me.features?.background_alerts?new URLSearchParams((modern?modern[2]:scout?scout[2]:'')||'').get('open'):null;
@@ -5077,7 +5177,7 @@ export function mount(C) {
     section(id){if(id==='board')H.view='list';if(id==='studio')H.studioTab='slip';section(id);},
     'studio-open'(id){H.studioTab=['slip','build','tracked'].includes(id)?id:'slip';section('studio');},
     'studio-tab'(id){if(!['slip','build','tracked'].includes(id))return;H.studioTab=id;paintStudio();if(id==='build')paintBatch();if(id==='tracked')C.loadMine();sectionFocus('studio-tab',id);},
-    sport(id){H.research?.sport();waitingSport=H.pendingOpen=H.pendingShare=null;H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
+    sport(id){H.mySport=null;H.research?.sport();waitingSport=H.pendingOpen=H.pendingShare=null;H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
     'sort-col'(id){if(!SORT_KEYS.includes(id))return;setSort(id,H.sortBy===id&&H.sort===id?(H.sortDir==='asc'?'desc':'asc'):sortDirOf(id));document.querySelector(`#hub-table [data-hub="sort-col"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});},
     'sort-dir'(){setSort(H.sort,H.sortDir==='asc'?'desc':'asc');},
     'qol-keep-search'(){const q=H.q;actions['clear-filters']();H.q=q;paintBoard();},
@@ -5191,8 +5291,8 @@ export function mount(C) {
         <div data-studio-panel="slip" role="tabpanel" aria-label="My slip"><div class="h-studio-intro"><span id="hub-studio-sync" class="h-sync"></span><button data-hub="section" data-id="board">+ Add player props</button></div><section class="h-working-draft" aria-label="My slip"><div id="hub-studio-body"></div></section><div class="h-studio-explain"><h3>Before you track</h3><p>Grader rechecks the event, line revision, offered side and platform rules. Tracking saves a receipt of the line and forecast you chose. Unsupported combinations stay blocked, with the reason beside that entry.</p><button data-hub="receipts">My picks →</button></div></div>
         <div data-studio-panel="build" role="tabpanel" aria-label="Auto-build" hidden>${generatorHtml()}<section id="hub-generated" aria-label="Generated slips"></section></div>
         <div data-studio-panel="tracked" role="tabpanel" aria-label="Tracked" hidden><section class="h-tracked-slips"><header><div><h2>Tracked slips</h2><p>Exact saved lines, grouped by entry. Each leg keeps its settlement receipt.</p></div><button data-hub="receipts">My picks →</button></header><div id="hub-slip-history"></div></section></div></section>
-      <section id="hub-picks-section" hidden><div class="h-section-head"><div><p>Your tracked picks, with the line and chance saved when you tracked. Each settles at that line; pushes are counted apart.</p></div><div class="h-pick-filters" hidden><label>Sport<select id="hub-pick-sport"><option value="all">All sports</option>${allowed().map(s=>`<option value="${s}">${SPORTS[s]}</option>`).join('')}</select></label><label>Status<select id="hub-pick-status">${pickStatus.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label></div></div><div id="hub-picks-body"></div></section>
-      <section id="hub-record-section" hidden><div class="h-section-head"><div><h2>Public Record</h2><p>Stated chances beside actual outcomes. Different sport cohorts stay separate.</p></div><select id="hub-record-sport" aria-label="Public Record sport"><option value="all">All sports</option>${allowed().filter(hasRecord).map(s=>`<option value="${s}">${SPORTS[s]}</option>`).join('')}</select></div><div id="hub-record-body"></div></section>
+      <section id="hub-picks-section" hidden><div class="h-section-head"><div><p>Your tracked picks, with the line and chance saved when you tracked. Each settles at that line; pushes are counted apart.</p></div><div class="h-pick-filters" hidden><label>Sport<select id="hub-pick-sport"><option value="all">All sports</option>${mineFirst(allowed()).map(s=>`<option value="${s}">${SPORTS[s]}</option>`).join('')}</select></label><label>Status<select id="hub-pick-status">${pickStatus.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label></div></div><div id="hub-picks-body"></div></section>
+      <section id="hub-record-section" hidden><div class="h-section-head"><div><h2>Public Record</h2><p>Stated chances beside actual outcomes. Different sport cohorts stay separate.</p></div><select id="hub-record-sport" aria-label="Public Record sport"><option value="all">All sports</option>${mineFirst(allowed()).filter(hasRecord).map(s=>`<option value="${s}">${SPORTS[s]}</option>`).join('')}</select></div><div id="hub-record-body"></div></section>
       ${BOOKS_ON?'<section id="hub-books-section" hidden><a class="h-ml-entry" href="/?view=classic#moneylines"><span><strong>Moneylines</strong><small>Compare game and series winners across sports and esports</small></span><span aria-hidden="true">→</span></a><section id="hub-books-strip" class="h-books-strip" aria-labelledby="hub-books-strip-title" hidden></section><section id="hub-book-board" class="h-market-tools"></section></section>':''}<section id="hub-tools-section" hidden><div class="h-section-head"><div><p>Every research tool outside the board, in one place.</p></div></div><div id="hub-tools-body"></div></section>
       <section id="hub-alerts-section" hidden><div id="hub-alerts-body"></div></section>${EV_ON?'<section id="hub-ev-section" hidden><div id="hub-ev-body"></div><div id="hub-ev-priced"></div></section>':''}${ARB_ON?'<section id="hub-arb-section" hidden><div id="hub-arb-body"></div></section>':''}
     </div><aside class="h-slip" aria-label="Slip"><header><h2>Slip <span id="hub-slip-count">0</span></h2><button data-hub="receipts">My picks →</button></header><p id="hub-save-status" class="h-sync" aria-live="polite"></p><div id="hub-slip-content" tabindex="-1"></div><footer>One entry per platform. Rechecked against current offers before tracking.</footer></aside>
@@ -5550,8 +5650,8 @@ export function mount(C) {
   function mountResearch(late=false){
     if(H.research||!V3UI()||!window.ScoutResearch)return;
     try{
-    H.research=window.ScoutResearch.create({H,R,C,SPORTS,api,esc,when,allowed,gradeOrder,SORT_KEYS,EXTRA,key,boardFilter,matches,ready:()=>preferencesReady,
-      welcome,exchanges,noteDeadline,openBoardLines:()=>liveOf(boardSource()),
+    H.research=window.ScoutResearch.create({H,R,C,SPORTS,api,esc,when,allowed:()=>mineFirst(allowed()),gradeOrder,SORT_KEYS,EXTRA,key,boardFilter,matches,ready:()=>preferencesReady,
+      welcome:welcome||(MY_ON()?{member:R.me.member,get sports(){return H.my.v;},apps:[],focus:'board',pending:false,finish(){}}:undefined),exchanges,noteDeadline,openBoardLines:()=>liveOf(boardSource()),
       checkingSport:s=>!!(discovering||discoveryTimer||discoveryDeferred)&&waitForSport(s),
       gameKey,playerKey,mxRow,section,unavailableReason,refresh:paintBoard,filters,savePreferences,openCard,actions,cardOpen,
       async buildView(rows,options,progress,present,label){

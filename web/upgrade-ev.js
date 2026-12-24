@@ -511,7 +511,7 @@ function paintBox() {
   if (nextKey !== pageKey) { pageKey = nextKey; marketPage = modelPage = 0; }
   marketPage = Math.min(marketPage, Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1));
   modelPage = Math.min(modelPage, Math.max(0, Math.ceil(model.length / PAGE_SIZE) - 1));
-  const sportOpts = [['all', 'All sports'], ...d.sports.map(s => [s, C.SPORTS[s] || s])];
+  const sportOpts = [['all', 'All sports'], ...(C.sportOrder ? C.sportOrder(d.sports) : d.sports).map(s => [s, C.SPORTS[s] || s])];
   const banner = d.hidden && d.hidden.text ? `<p class="ev-banner" role="status">${esc(d.hidden.text)} Old, one-sided or wide prices never set a chance.</p>` : '';
   box.innerHTML = head()
     + `<div class="ev-apps" role="group" aria-label="App">${(d.apps || [d.app]).map(a => `<button data-ev="app" data-id="${a}" aria-pressed="${d.app === a}">${a === 'prizepicks' ? 'PrizePicks' : 'Underdog'} <span class="ev-chip">${d.plays[a] || 0} beat the entry</span></button>`).join('')}</div>`

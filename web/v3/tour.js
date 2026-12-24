@@ -660,7 +660,7 @@
     S.push({id: 'sports', h: 'Sports covered', show: names.length > 0,
       html: '<p>Your board covers ' + esc(list(names)) + '. A sport appears on the board when it has open lines for the apps you selected.</p>'});
     S.push({id: 'board', h: 'Board', show: true, html: dl([
-      ['Sport tabs', 'Choose a sport or select All to see the active boards together.' + (rx ? ' Open the sport count for the full list of sports and esports.' : '')],
+      ['Sport tabs', 'Choose a sport or select All to see the active boards together.' + (rx ? ' Open the sport count for the full list of sports and esports.' + (window.GraderMySports ? ' Choose my sports in that list puts yours first, in your order.' : '') : '')],
       ['Search', 'Find a player, team or game. The magnifier in the header jumps straight to it.'],
       ['App buttons', 'Show the lines of one app (PP is PrizePicks, UD is Underdog), with how many lines it has on this board.'],
       extras.length ? ['Other apps and books', 'Your board also has ' + list(extras.map(function (b) { return String(b.label); })) + '. Each has its own button with its own lines.' +
