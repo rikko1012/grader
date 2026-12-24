@@ -2152,7 +2152,7 @@
       + '<div class="v3p-o3__cols">' + cols + '</div></div>'
       + (num(line) ? '<p class="v3p-o3__key"><span class="is-over">Over</span><span class="is-under">Under</span><span class="is-part">' + esc(part) + '</span></p>' : '')
       + '<details class="v3p-c2__tbl"><summary>View as a table</summary><div class="v3p-scroll3"><table><thead><tr><th>Date</th><th>Game</th><th>' + esc(stat) + '</th><th>' + (num(line) ? 'At ' + esc(line) : '') + '</th><th>' + esc(part) + '</th></tr></thead><tbody>' + rows + '</tbody></table></div></details>'
-      + '<p class="v3p-o3__note">' + esc(RES3 + '. Past games only.') + '</p></section>';
+      + '<p class="v3p-o3__note">' + esc((r.scout && r.scout.ap ? '' : RES3 + '. ') + 'Past games only.') + '</p></section>';
   }
   var EXTRA_TABS = [['matchup', 'Matchup'], ['shooting', 'Shooting'], ['weather', 'Weather'], ['court', 'Opponent'],
     ['lineups', 'Lineups'], ['odds', 'Odds'], ['role', 'Role'], ['history', 'Line history']];
@@ -2169,7 +2169,7 @@
   function ev3Html(r, doc, st, id, brief) {
     if (!doc) return '';
     var all = series(doc), line = lineNum(r.offer.line), side = sideOf(r, st), sc = r.scout || {}, up = side === 'under' ? -1 : 1;
-    var thru = historyThrough(doc), unit = function (n) { return unitOf(r, n) + (thru ? ' · ' + thru.charAt(0).toLowerCase() + thru.slice(1) : ''); }, cand = [], ctx = [], RES = 'Research · not in the grade';
+    var thru = historyThrough(doc), unit = function (n) { return unitOf(r, n) + (thru ? ' · ' + thru.charAt(0).toLowerCase() + thru.slice(1) : ''); }, cand = [], ctx = [], RES = sc.ap ? '' : RES3;   /* ap-1: that grade can be made from these very results */
     if (all.length && line != null) {
       var n = chartN(id, all).n, win = all.slice(0, n), t = split(win, line);
       cand.push({d: side ? (side === 'under' ? t.under - t.over : t.over - t.under) : 0, html: 'Over ' + esc(line) + ' in <b class="sc-num">' + t.over + ' of ' + t.dec + '</b>' + (t.push ? ' (' + t.push + (t.push === 1 ? ' push' : ' pushes') + ' not counted)' : '') + '.', smp: 'Last ' + t.n + ' ' + unit(t.n), tag: RES});
@@ -2200,7 +2200,7 @@
     };
     var body = grp('is-for', 'Supports ' + S, sup) + grp('is-against', 'Works against ' + S, ag) + grp('is-ctx', 'Context', ctx);
     if (!body) return '';
-    var used = num(sc.projection) && line != null && !sc.chance_withheld && (r.sport !== 'dota' || sc.side) ? '<p class="v3p-ev3__used"><span class="v3p-tag3 is-g">' + (sc.workload_games ? 'Workload model' : sc.rotation ? 'Minutes model' : 'Used in the grade') + '</span> Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line. The items above are past results and research.</p>' : '';
+    var used = num(sc.projection) && line != null && !sc.chance_withheld && (r.sport !== 'dota' || sc.side) ? sc.ap ? '<p class="v3p-ev3__used">Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line.</p>' : '<p class="v3p-ev3__used"><span class="v3p-tag3 is-g">' + (sc.workload_games ? 'Workload model' : sc.rotation ? 'Minutes model' : 'Used in the grade') + '</span> Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line. The items above are past results and research.</p>' : '';
     return '<section class="v3p-ev3" aria-label="Evidence"><header><h4>Evidence</h4><p>' + (side ? 'What the record says about ' + esc(S + ' ' + line) + '.' : 'What the record says at this line.') + '</p></header>' + body + used
       + (brief ? '<button type="button" class="v3p-more3" data-v3p-tab="evidence">All evidence and model inputs</button>' : '') + '</section>';
   }
@@ -2304,7 +2304,7 @@
         (combinedYards ? 'Estimated directly from ' + esc(form.n) + ' full games with passing and rushing stats. ' :
           'Based on ' + esc(form.n) + ' full games with passing stats. ') + 'Uses pass volume, completions and recent workload.' :
         form.previous_clubs_only ? 'All ' + esc(form.n) + ' results for this period came before the team change. The new role may differ.' :
-        'Based on ' + esc(form.n) + ' results for this stat and period. Recent games carry more weight.') + ' No grade or stake.</small>';
+        'Based on ' + esc(form.n) + ' results for this stat and period. Recent games carry more weight.') + ((r.scout || {}).ga ? '' : ' No grade or stake.') + '</small>';
       if (firstScorer) {
         var recent = ((doc.history || {}).series || []).slice(0, form.n);
         if (form.n > 0 && recent.length === form.n && recent.every(function (g) { return g.value === 0 || g.value === 1; })) {

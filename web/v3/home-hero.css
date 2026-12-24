@@ -64,6 +64,11 @@
 .wrap>.cap,.sp-note,.pk-f{margin:16px auto 0;text-align:center}
 .tabs{justify-content:center;gap:8px;margin-bottom:16px}
 .sp-tabs{gap:8px;margin-bottom:16px}
+/* fourteen sports: two rows of seven, one row ran off the side of the page */
+@media (min-width:1061px){
+.sp-tabs{flex-wrap:wrap;justify-content:center}
+.sp-tabs button{flex:0 0 calc((100% - 48px)/7)}
+}
 .ab{margin-top:var(--sec);padding:96px 0}
 .ab-in{gap:24px}
 .ab-l{gap:12px}

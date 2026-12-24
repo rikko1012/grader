@@ -270,6 +270,7 @@ def test_discovery_rank_never_recovers_small_or_moved_groups(browser, env, monke
         p.goto(env.url+'/#/board?sport=nba')
         p.wait_for_selector(ROW)
         select_view(p,'community')
+        p.locator('[data-cs=view][data-v=tracked]').click()      # community-1223: members' slips lead the tab, tracked lines are one tap away
         p.locator('.rx-heat').first.wait_for()
         visible = p.locator('.rx-heat article')
         assert visible.count() == 3

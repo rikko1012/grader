@@ -56,7 +56,7 @@ def test_sitemap_lists_terms_and_privacy(live):
 
 def test_terms_cover_the_required_points():
     t = _text(legal.page("/terms"))
-    assert "Last updated December 22, 2026" in t
+    assert "Last updated December 23, 2026" in t
     for need in ("Nothing on Prop Grader is betting, financial or professional advice", "promise of any outcome", "at least 18 years old",
                  "21 where local law requires", "laws where you live", "not affiliated with or endorsed by PrizePicks, Underdog",
                  "sold and billed by Whop", "renew automatically", "cancel at any time from your Whop account",
@@ -68,11 +68,12 @@ def test_terms_cover_the_required_points():
 
 def test_privacy_states_the_checked_facts():
     t = _text(legal.page("/privacy"))
-    assert "Last updated December 22, 2026" in t
-    assert whop_auth.SESSION_DAYS == 7 and "up to 7 days" in t           # the session cookie's real lifetime
+    assert "Last updated December 23, 2026" in t
+    assert whop_auth.member_days() == 180 and "each visit renews it for up to 180 days" in t           # the session cookie's real lifetime
+    assert "one on propsgrader.com that remembers for up to 180 days that a sign-in was started there, without your name" in t
     for need in ("Whop user id", "username or display name", "membership is active", "never receive or store your card",
                  "Picks and slips you track", "Reviews, ratings and photos", "metadata", "no advertising or analytics cookies of our own",
-                 "no third-party analytics scripts", "anonymous daily totals: no IP address, cookie or per-visit record is saved", "Whop Pixel", "Global Privacy Control", "never load it", "the sport pages, Reviews, Terms, Privacy and Contact", "site-verification", "Google Fonts", "a.espncdn.com", "15 minutes", "90 days",
+                 "no third-party analytics scripts", "anonymous daily totals: no IP address, cookie or per-visit record is saved", "Whop Pixel", "Global Privacy Control", "never load it", "the sport pages, Reviews, Terms, Privacy and Contact", "site-verification", "Google Fonts", "a.espncdn.com", "15 minutes", "90 days", "the sign-in was used there and on which day, without a name or an email address",
                  "never a phone number or email address", "do not sell your personal information",
                  "How long we keep it", "deleted", "under 18", "Changes to this policy"):
         assert need in t, need
@@ -84,13 +85,20 @@ def test_privacy_claims_match_the_served_code():
     assert '"scope": "openid profile"' in src
     srv_src = (ROOT / "server.py").read_text(encoding="utf-8")                # the cookies the policy lists, with their lifetimes
     assert "Max-Age=900" in srv_src and "Max-Age=7776000" in srv_src and "UI_NEXT_COOKIE" in srv_src
-    # every external host a page asks the browser to load is named in the policy (Google Fonts, ESPN's image host)
+    # every external host a page asks the browser to load is named in the policy (Google Fonts, ESPN's image host, Whop's form on /pay)
     hosts = set()
     for f in (ROOT / "web").rglob("*"):
         if f.suffix in (".html", ".js", ".css") and f.is_file():
             hosts |= set(re.findall(r"https://([a-z0-9.-]+\.[a-z]{2,})", f.read_text(encoding="utf-8", errors="ignore")))
-    loaded = hosts - {"app.underdogsports.com", "app.prizepicks.com", "www.prizepicks.com", "underdogfantasy.onelink.me", "discord.gg"}   # links (discord.gg: the free Discord invite, owner 2026-12-19)
-    assert "fonts.googleapis.com" in loaded and loaded <= {"fonts.googleapis.com", "fonts.gstatic.com", "a.espncdn.com"}, loaded
+    loaded = hosts - {"app.underdogsports.com", "app.prizepicks.com", "www.prizepicks.com", "underdogfantasy.onelink.me", "discord.gg", "whop.com"}   # links (discord.gg: the free Discord invite, owner 2026-12-19; whop.com: the buyer's own card and account there)
+    assert "fonts.googleapis.com" in loaded and loaded <= {"fonts.googleapis.com", "fonts.gstatic.com", "a.espncdn.com", "cdn.whop.com"}, loaded
+    policy = _text(legal.page("/privacy"))
+    assert "Our pay page loads Whop's payment form from Whop (cdn.whop.com)" in policy and "not through our servers" in policy
+    assert "we tell Whop whether you came from our site or our app, and the ad tags in the page's address if there are any" in policy     # `from` in pay.js
+    asks = {f.relative_to(ROOT).as_posix() for f in (ROOT / "web").rglob("*") if f.suffix in (".html", ".js", ".css") and f.is_file()
+            and "cdn.whop.com" in f.read_text(encoding="utf-8", errors="ignore")}
+    assert asks == {"web/pay/pay.html", "web/pay/pay.js"}                  # "No other page of ours loads this form"
+    assert "skipPixel: true" in (ROOT / "web/pay/pay.js").read_text(encoding="utf-8")       # "the pay page does not load the Whop Pixel"
     trackers = re.compile(r"googletagmanager|google-analytics|gtag\(|plausible|posthog|hotjar|clarity\.ms|fbq\(|mixpanel|umami", re.I)
     for rel in ("web/landing.html", "web/v3/landing-story.html", "web/v3/landing.html", "web/v3/landing-demo.html",
                 "web/v3/landing-multi.html", "web/seo/sport.html", "web/reviews.html", "web/record.html"):
@@ -138,3 +146,31 @@ def test_served_landing_footer_has_the_links(live):
 
 def test_pages_are_built_once():
     assert legal.page("/terms") is legal.page("/terms")
+
+
+def test_the_policy_prints_the_sign_in_time_in_use(monkeypatch):
+    """signin-1223: SCOUT_STAY_SIGNED_IN=0 and SCOUT_FIND_SIGNIN=0 give back the 7 days and one cookie less."""
+    monkeypatch.setenv("SCOUT_STAY_SIGNED_IN", "0")
+    monkeypatch.setenv("SCOUT_FIND_SIGNIN", "0")
+    t = _text(legal.page("/privacy"))
+    assert "(each visit renews it for up to 7 days); two short-lived cookies (15 minutes)" in t and "180" not in t and "{days}" not in t
+
+
+def test_the_policy_names_a_feature_only_while_it_is_switched_on(monkeypatch):
+    """SCOUT_PAY=0 and SCOUT_APP_TOUR=0 give back the pages of before, and the policy is one of them: no word about a form or a note that is not there."""
+    form = ("Our pay page", "Whop's payment form", "On our pay page you type", "your browser tab remembers for up to an hour when you used it and whether you paid")
+    note = ("Our iPhone app also keeps, on that phone only",)
+    plain = "<b>Payments.</b> Checkout and billing happen on Whop. We never receive or store your card or bank details.</p>"
+
+    def policy(pay, app):
+        monkeypatch.setenv("SCOUT_PAY", pay)
+        monkeypatch.setenv("SCOUT_APP_TOUR", app)
+        return [legal.page(p).decode("utf-8") for p in ("/privacy", "/terms")]
+
+    for pay_on, app_on in (("1", "1"), ("1", "0"), ("0", "1"), ("0", "0"), ("1", "1")):
+        text, terms = policy(pay_on, app_on)
+        assert all((w in text) == (pay_on == "1") for w in form) and (plain in text) == (pay_on == "0"), (pay_on, app_on)
+        assert all((w in text) == (app_on == "1") for w in note), (pay_on, app_on)
+        day = "December 22, 2026" if (pay_on, app_on) == ("0", "0") else "December 23, 2026"
+        assert "Last updated " + day in text and "Last updated " + day in terms, (pay_on, app_on)
+        assert "local storage keeps display choices such as the theme. " in text and text.count("<h2") == 11 and "  " not in re.sub(r"<style>.*?</style>", "", text, flags=re.S)

@@ -102,12 +102,12 @@
   function legStake(leg) {
     var x = leg.querySelector('[data-u="leg-x"]'), read = leg.querySelector('.sb-read');
     if (!x || !read || !V.stakeOf) return;
-    var r = legIndex()[x.getAttribute('data-id')], st = r ? V.stakeOf(r, null) : null, have = read.querySelector('.sb-stake');
+    var r = legIndex()[x.getAttribute('data-id')], st = leg.dataset.stake || (r ? V.stakeOf(r, null) : null), have = read.querySelector('.sb-stake');
     if (st == null) { if (have) have.remove(); return; }
     var html = 'Stake <b>' + esc(st) + 'U</b>';
     if (!have) { have = document.createElement('small'); have.className = 'sb-stake'; read.appendChild(have); }
     if (have.innerHTML !== html) have.innerHTML = html;
-    if (V.leanOnly && V.leanOnly(r)) {
+    if (r && V.leanOnly && V.leanOnly(r)) {
       var g = read.querySelector('.sc-grade'), lab = 'Lean ' + (r.scout.side === 'over' ? 'Over' : 'Under');
       if (!g) read.insertAdjacentHTML('beforeend', '<span class="sc-grade sc-grade--sm sc-grade--lean">' + esc(lab) + '</span>');
       var sm = read.querySelector(':scope > small:not(.sb-stake)');

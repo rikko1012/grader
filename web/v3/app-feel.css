@@ -1,0 +1,53 @@
+/* app-feel.css (app-feel-1222, owner: "our app feels and act's like a site"): how the installed app moves under a finger.
+   Every rule starts with html[data-app-feel], a mark only the iPhone app and a page opened from the home screen carry (ui_v3.APP_MARK);
+   a browser tab has none of it. Nothing here changes a colour, a size, a word or a place at rest. Movement: app-feel.js. */
+html[data-app-feel]{-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none}
+@media (max-width:1023px){
+/* ------------------------------------------------------------------ 1. one still screen: only the list between the bars moves */
+html[data-app-feel].hub-open,html[data-app-feel].hub-open body{overflow:hidden;overscroll-behavior:none}
+html[data-app-feel] .sc-v3-bar{touch-action:pan-x}
+html[data-app-feel] .sc-v3-tabs,html[data-app-feel] .sc-v3-scrim,html[data-app-feel] .sc-bell__scrim,html[data-app-feel] :is(.fe-veil,.fe-scrim){touch-action:none}
+html[data-app-feel] #u-hub{touch-action:none}
+html[data-app-feel] #u-hub #hub-center{position:relative;touch-action:pan-y pinch-zoom;overscroll-behavior:contain}
+html[data-app-feel] #u-hub #hub-detail{touch-action:pan-y pinch-zoom;overscroll-behavior:contain}
+/* always one pixel to scroll: a short page keeps its own rubber band and never hands the pull to the page around it */
+html[data-app-feel] #u-hub #hub-center::after{content:"";position:absolute;top:0;left:0;width:1px;height:calc(100% + 1px);visibility:hidden;pointer-events:none}
+html[data-app-feel] :is(#sc-v3-more,.sc-bell__list,.rx-inner,.dx-sheet,#u-hub .h-pop,#u-drawer,#u-tray,.v3s-content){overscroll-behavior:contain}
+html[data-app-feel] .fe-top{position:absolute;top:0;left:0;width:1px;height:1px;visibility:hidden;pointer-events:none}
+
+/* our own pull to refresh: a thin ring in the room the list leaves */
+html[data-app-feel] .fe-pull{position:absolute;top:0;left:50%;z-index:8;width:28px;height:28px;margin-left:-14px;opacity:0;pointer-events:none}
+html[data-app-feel] .fe-pull[hidden]{display:none}
+html[data-app-feel] .fe-pull svg{display:block;width:28px;height:28px;fill:none;stroke-width:2.5;stroke-linecap:round}
+html[data-app-feel] .fe-pull circle{stroke:var(--sc-edge)}
+html[data-app-feel] .fe-pull path{stroke:var(--sc-accent)}
+html[data-app-feel] .fe-pull.is-on svg{animation:fe-turn .8s linear infinite}
+@keyframes fe-turn{to{transform:rotate(360deg)}}
+
+/* ------------------------------------------------------------------ 2. a player card slides over the board */
+html[data-app-feel] #u-hub>.fe-dim{position:absolute;inset:0;z-index:39;background:#000;opacity:0;pointer-events:none}
+html[data-app-feel] #u-hub>.fe-dim[hidden]{display:none}
+
+/* ------------------------------------------------------------------ 3. sheets: a grab bar, and a scrim that follows the finger */
+html[data-app-feel] :is(dialog,.sc-bell__box,#u-hub .h-pop).fe-grab::before{content:"";position:absolute;top:6px;left:50%;z-index:3;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:var(--sc-edge);pointer-events:none}
+html[data-app-feel] dialog::backdrop{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+html[data-app-feel] dialog.fe-low::backdrop{opacity:var(--fe-k,1)}
+html[data-app-feel] .fe-veil{position:fixed;inset:0;z-index:44;background:rgba(4,6,12,.55)}
+html[data-app-feel] .fe-scrim{position:fixed;inset:0;z-index:298;background:rgba(3,7,16,.64);pointer-events:none}
+
+/* ------------------------------------------------------------------ 5. touch: nothing gets selected, previewed or dragged off by mistake */
+html[data-app-feel].hub-open body{-webkit-user-select:none;user-select:none}
+html[data-app-feel].hub-open :is(input,textarea,[contenteditable="true"],.dx-share-text,#u-hub :is(#hub-detail,.rx-body,#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section) table){-webkit-user-select:text;user-select:text}
+html[data-app-feel] :is(a,img){-webkit-user-drag:none}
+/* the page moves the focus by script; after a finger no frame is drawn round it, after a key it is */
+html[data-app-feel][data-fe-finger] :focus-visible:not(input,textarea,select){outline-color:transparent!important}
+/* the new cards' own rules (cards-1223.css: all:unset!important) let no animation through: app-feel.js marks what is pressed, and it moves as far as it does under their own :active */
+html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_)[data-fe-down]{opacity:.9!important}
+html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_) [data-fe-down]{opacity:.7!important}
+}
+@media (max-width:1023px) and (prefers-reduced-motion:no-preference){
+html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_)[data-fe-down]{transform:scale(.985)!important}
+html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_) :is(.h-star,.h-add)[data-fe-down]{transform:scale(.86)!important}
+html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_) .h-prop-toggle[data-fe-down]{transform:scale(.95)!important}
+}
+@media (prefers-reduced-motion:reduce){html[data-app-feel] .fe-pull.is-on svg{animation:none}}
