@@ -379,8 +379,18 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(
             assert ln.locator('.h-ld-side').text_content().lower().endswith(sc[app]['side']) and sc[app]['side'] in ('over', 'under')
             assert ln.locator('.h-ld-p').inner_text() == f"{sc[app]['p_side'] * 100:.1f}%"
             assert sc[app]['grade'] in ln.locator('.h-ld-grade').text_content()
-            # such a line cannot go on a slip: its button opens the card and says so (it read "+ Add" and opened the card)
-            assert ln.locator('.h-ld-act').inner_text() == 'Card' and ln.locator('.h-ld-act').get_attribute('data-hub') == 'expand'
+            # its button does what it says (it read "+ Add" and opened the card). A line with a stake goes on a slip like any other pick
+            # (main, track-1223): pressed, it is on the slip with its line and side, and no card opened; the slip's own button takes it off
+            act = ln.locator('.h-ld-act')
+            assert sc[app]['units'] > 0 and act.inner_text() == '+ Add' and act.get_attribute('data-hub') == 'add'
+            says = "([k, w]) => document.querySelector(`tr[data-line^=\"${k}\"] .h-ld-act`)?.textContent === w"
+            act.click()
+            p.wait_for_function(says, arg=[f'nba|{app}|', 'On slip'])
+            assert not p.locator('#hub-detail').is_visible()
+            off = p.locator(f"#u-hub [data-u=leg-x][aria-label='Remove Deni Avdija {sc[app]['side'].capitalize()} {'6.5' if app == 'underdog' else '7.5'}']").first
+            off.wait_for(state='attached')
+            off.evaluate("b => b.click()")
+            p.wait_for_function(says, arg=[f'nba|{app}|', '+ Add'])
         assert pp.locator('.h-ld-best').text_content() == 'Best Under' and pp.locator('.h-ld-best').is_visible()   # the highest line
         assert sc['prizepicks']['side'] == 'under' and sc['prizepicks']['p_side'] > sc['underdog']['p_side']   # the higher line: the likelier Under
         btn.click()

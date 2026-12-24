@@ -492,6 +492,7 @@ def test_desktop_every_item_kind_opens_its_row(browser, seeded, monkeypatch):
     """A returning member with a saved view (CS2, B or better) and a starred player: a settled pick, Pick of the Day, the saved view's
     new line, the starred player's new line and a board drop that matches the view each show with Grader's number; the drop that
     matches is counted (a drop that matches nothing stays quiet); each opens its row or view."""
+    import league_ready
     import server
     import workspace_api
     from datetime import datetime, timedelta, timezone
@@ -523,6 +524,7 @@ def test_desktop_every_item_kind_opens_its_row(browser, seeded, monkeypatch):
         seeded.seed(new)
         server._GB.clear()
         server._RESULTS.clear()
+        league_ready.reset()               # the finished CS2 answer is kept 20 s and no worker makes the next one here: a read now builds it
         press(p, ".sc-v3-bar .sc-nav [data-v3-nav=board]", False)
         p.evaluate("document.querySelector('[data-hub=refresh]') ? document.querySelector('[data-hub=refresh]').click() : null")
         p.wait_for_function("GraderBell().records.some(r => r.offer.offer_id === 'pp:8101' || String(r.offer.offer_id).endsWith('8101'))", timeout=30000)
