@@ -769,7 +769,7 @@ def view(rec, read=None, now=None):
     if lines is None:
         return _aside(out) if _by_name(rec) else out
     x = standard_line.entry(as_offered(rec))
-    if lines.side(x) and not standard_line.its_own(x):       # its own number moved since these reads were made: still a standard line
+    if lines.side(x) and not standard_line.its_own(rec):       # its own number moved since these reads were made: still a standard line
         return _aside(out, lines, read.given)
     if x is not None and lines.at == x[:2] and read.given is None:
         sc = out.get("scout") or {}
@@ -1114,7 +1114,11 @@ def for_slips(sport, recs):
     for r in recs if standard_line.on() else ():
         k = prop_key(r)
         if k not in by:
-            who = person(r)
+            try:
+                who = person(r)
+            except Exception:                                # noqa: BLE001 - an odd row stands by its own key
+                STATS["errors"] += 1
+                who = None
             rows = people.get(who) if who else None
             if rows is None:
                 rows = []
@@ -1353,11 +1357,11 @@ def shown_side(sport, app, rid):
 
 def _read_of(sport, k):
     """What is known of a prop: the board's read, else the one of a tab that lists it alone; None = nobody has read it."""
-    for key in ((sport, None), *(x for x in list(_OUT) if x[0] == sport and x[1] not in (None, "+"))):
-        read = ((_OUT.get(key) or {}).get("reads") or {}).get(k)
-        if read is not None:
-            return read
-    return None
+    read = ((_OUT.get((sport, None)) or {}).get("reads") or {}).get(k)
+    for key in list(_OUT) if read is None else ():
+        if key[0] == sport and key[1] not in (None, "+") and (read := ((_OUT.get(key) or {}).get("reads") or {}).get(k)) is not None:
+            break
+    return read
 
 
 def member_row(sport, rec):

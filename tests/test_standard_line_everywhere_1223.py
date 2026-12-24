@@ -374,6 +374,8 @@ def test_a_pick_tracked_while_its_standard_line_moves(monkeypatch):
     assert g.member_row("cs2", pp[1])["scout"]["grade"] == "B+"
     demon = wa.record_of(raw(2, 36.5, "A+", .8, kind="demon"))
     assert g.member_row("cs2", demon)["scout"]["grade"] is None
+    odd = dict(pp[1], market={k: v for k, v in pp[1]["market"].items() if k != "line_type"})     # a row that does not say what it is: the board decides
+    assert g.member_row("cs2", odd)["scout"]["grade"] is None
 
 
 def card(line, rows, book=None, side="More", **kw):
@@ -442,10 +444,16 @@ def test_a_card_makes_the_first_board_once_for_everybody(monkeypatch):
     [t.start() for t in ts]
     [t.join() for t in ts]
     assert made == [1] and len(seen) == 120 and set(seen) == {"Graded at 6.5 \u00b7 " + g.member_row("nhl", recs[0])["scout"]["grade"]}
-    monkeypatch.setattr(wa, "_adapter", lambda sport: 1 / 0)
+    was = g.mark("nhl")
+    wa.std_ready(None, "nhl", newest=True)                             # the board is the one already graded: nothing is made again
+    assert made == [1] and g.mark("nhl") == was
+    asked = []
+    monkeypatch.setattr(wa, "_adapter", lambda sport: asked.append(1) or 1 / 0)
+    monkeypatch.setattr(wa, "_STD_FAILED", {})
     g.reset()
-    wa.std_ready(None, "nhl")                                          # a board that cannot be read stops no card
-    assert g.mark("nhl") is None
+    for _ in range(5):
+        wa.std_ready(None, "nhl")                                      # a board that cannot be read stops no card, and is not asked for by each
+    assert g.mark("nhl") is None and asked == [1]
 
 
 def test_a_promo_beside_the_standard_line_is_a_side_line(monkeypatch):
@@ -496,7 +504,7 @@ def test_a_ladder_only_a_price_list_has_carries_one_standard_line(monkeypatch):
     assert all(shown())
 
 
-def test_two_spellings_of_one_player_are_one_prop_for_every_reader():
+def test_two_spellings_of_one_player_are_one_prop_for_every_reader(monkeypatch):
     a = at(1, 6.5, scout=own(.62, "B+", **STAKED), player="hill")
     b = at(2, 5.5, "underdog", over=1.0, under=None, scout=own(.8, "A", **STAKED), player="hilljr")
     a["player"].update(name="Dierre Hill", team="ORE")
@@ -507,6 +515,9 @@ def test_two_spellings_of_one_player_are_one_prop_for_every_reader():
     slips = g.for_slips("nba", [a, b])
     assert [r["scout"]["grade"] for r in board] == [r["scout"]["grade"] for r in slips] == ["B+", None]
     assert slips[1]["scout"]["std"]["line"] == 6.5
+    monkeypatch.setitem(g.STATS, "errors", 0)
+    monkeypatch.setattr(g, "person", lambda r: 1 / 0)                  # a row that cannot be read that way stands by its own key
+    assert [r["scout"]["grade"] for r in g.for_slips("nba", prop())] == ["B+", None, "Lean"]
 
 
 def test_a_tab_follows_a_moved_standard_line(monkeypatch):

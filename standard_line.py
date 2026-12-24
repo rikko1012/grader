@@ -49,9 +49,9 @@ def called(rec):
     return named(rec) or (PROMO if (rec.get("market") or {}).get("promo") is True and app_of(rec) == "prizepicks" else False)
 
 
-def its_own(x):
-    """PrizePicks itself calls this row (entry) standard: a standard line whatever was read before it (the number may just have moved)."""
-    return x is not None and x[0] == "prizepicks" and not x[2]
+def its_own(rec):
+    """PrizePicks itself calls this row standard: a standard line whatever was read before it (the number may just have moved)."""
+    return app_of(rec) == "prizepicks" and (rec.get("market") or {}).get("line_type") == "standard" and not called(rec)
 
 
 def both(rec):

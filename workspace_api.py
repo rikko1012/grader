@@ -2313,7 +2313,8 @@ def _ready_board(srv, sport):
                                  wait=True), snap
 
 
-_STD_READY = {}                                      # one lock per sport
+_STD_READY, _STD_FAILED = {}, {}                     # one lock per sport; when its board could not be made (asked again STD_AGAIN_S later)
+STD_AGAIN_S = 5
 
 
 def std_ready(srv, sport, newest=False):
@@ -2324,8 +2325,9 @@ def std_ready(srv, sport, newest=False):
         return
     try:
         with _STD_READY.setdefault(sport, threading.Lock()):                                           # 700 cards after a restart: one of them makes it, the others find it made
-            if grade_every.mark(sport) is not None and not newest:
+            if grade_every.mark(sport) is not None and not newest or time.time() - _STD_FAILED.get(sport, 0) < STD_AGAIN_S:
                 return
+            _STD_FAILED[sport] = time.time()                 # until it is made, below
             snap = _league_snapshot(srv, sport)
             listing = None
             if sport in ("nba", "nfl"):
@@ -2335,6 +2337,7 @@ def std_ready(srv, sport, newest=False):
                 snap = dict(snap)
             if listing or snap:
                 grade_every.board_body(sport, _held_body(sport, (listing or snap)["body"], snap), wait=True)
+                _STD_FAILED.pop(sport, None)
     except Exception as e:                                   # noqa: BLE001 - a board blip: the card opens without it
         print("[std-line]", sport, "board not graded for a card:", type(e).__name__, str(e)[:120], flush=True)
 
