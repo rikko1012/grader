@@ -541,7 +541,16 @@ def drop_legs(lg, legs):
     """Auto-build's legs without the ones the app has pulled, moved or repriced since the last full board (the same list when none)."""
     v = _now(lg) if lg in ("nba", "nfl") else None
     out = (v["omit"] | set(v.get("payouts") or ())) if v else ()
-    return [x for x in legs if (x.get("book"), x.get("row_id")) not in out] if out else legs
+    legs = [x for x in legs if (x.get("book"), x.get("row_id")) not in out] if out else legs
+    if lg in ("nba", "nfl") and any(str(x.get("row_id")).startswith("i-") for x in legs):       # gen-2: a line only those lists have
+        legs = [x for x in legs if not str(x.get("row_id")).startswith("i-") or _still(v, x)]
+    return legs
+
+
+def _still(v, leg):
+    """The app's newest list has this very offer (its number and both multipliers are in the revision), read recently enough to be tracked."""
+    entry = v["cards"].get((leg.get("book"), leg.get("row_id"))) if v and time.time() < v["stop"] else None
+    return bool(entry and leg.get("revision")) and b'"revision":' + _dump(leg["revision"]) in entry[0]
 
 
 def confirmed(lg, book, rid):

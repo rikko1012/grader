@@ -473,3 +473,61 @@ def test_ev_module_gone_after_a_deploy_shows_the_notice(ctx, env, monkeypatch):
     p.wait_for_selector("#hub-ev-body .h-mt-state", timeout=20000)
     p.wait_for_selector(NOTE, timeout=5000)
     assert p.locator("#scout-bn").get_attribute("data-build") == "bbb222"
+
+
+@pytest.fixture
+def keeping(browser, env):
+    """A phone whose browser keeps what it may keep (Playwright turns that off as soon as a context routes requests); no name but ours resolves."""
+    from tests.test_app_frame_1222_browser import SAFARI
+    b = browser.browser_type.launch(args=["--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"])
+    c = b.new_context(viewport={"width": 402, "height": 700}, has_touch=True, is_mobile=True, user_agent=SAFARI)
+    c.add_cookies([{"name": server.whop_auth.COOKIE, "value": "good-the-owner", "url": env.url}])
+    yield c
+    b.close()
+
+
+ART = "fetch('/v3/art/dust2.svg').then(r => r.headers.get('X-Scout-Build'))"
+
+
+def test_refresh_ends_the_notice_although_the_phone_kept_older_files(keeping, env, monkeypatch):
+    """Owner, Dec 24: "This refresh button never works". Art kept for a week still carries the old stamp after the reload."""
+    deploy(monkeypatch, "aaa111")
+    p = keeping.new_page()
+    p.goto(env.url + "/#/board?sport=cs2")
+    p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
+    assert p.evaluate(ART) == "aaa111"
+    deploy(monkeypatch, "bbb222")
+    p.evaluate("fetch('/api/upgrade/state', {cache: 'no-store'})")
+    p.wait_for_selector(NOTE)
+    with p.expect_navigation():
+        p.locator("#scout-bn .bn-go").tap()
+    p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
+    assert p.evaluate("window.scoutBuild.base") == "bbb222"
+    assert p.evaluate(ART) == "aaa111"                                 # the kept copy, as on the owner's phone
+    p.wait_for_timeout(900)
+    assert p.locator(NOTE).count() == 0
+    deploy(monkeypatch, "ccc333")                                       # a real new version still says so
+    p.evaluate("fetch('/api/upgrade/state', {cache: 'no-store'})")
+    p.wait_for_selector(NOTE)
+    assert p.locator("#scout-bn").get_attribute("data-build") == "ccc333"
+
+
+def test_a_tap_during_a_restart_waits_for_the_site(ctx, env, monkeypatch):
+    deploy(monkeypatch, "aaa111")
+    p = hub(ctx, env)
+    deploy(monkeypatch, "bbb222")
+    p.evaluate("fetch('/api/upgrade/state')")
+    p.wait_for_selector(NOTE)
+    down = []
+
+    def page(route):
+        if route.request.resource_type == "fetch" and len(down) < 2:
+            down.append(1)
+            return route.fulfill(status=502, body="Bad Gateway")
+        route.fallback()
+    p.route(lambda u: u.split("#")[0].rstrip("/") == env.url.rstrip("/"), page)
+    with p.expect_navigation(timeout=15000):
+        p.locator("#scout-bn .bn-go").click()
+        assert p.locator("#scout-bn .bn-go").text_content() == "Refreshing…"
+    p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
+    assert len(down) == 2 and p.evaluate("window.scoutBuild.base") == "bbb222"

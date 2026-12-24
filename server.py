@@ -6659,6 +6659,8 @@ class Handler(BaseHTTPRequestHandler):
                 value, msg = whop_auth.finish_login(q.get("code", ""), q.get("state", ""),
                                                      self.cookie(whop_auth.PKCE_COOKIE))
                 back = reviews.next_from_cookie(self.cookie(reviews.NEXT_COOKIE)) or "/"      # validated again, else /
+                if not value and (self.member() or {}).get("ok"):       # an old answer opened again by somebody who is signed in: their page, no error
+                    return self.redirect(back, [whop_auth.set_cookie(*self._renew)] if self._renew else ())
                 if not value:      # a fixed code; the page has the words. A page target keeps its address (and its cookie, for the retry)
                     if back.partition("?")[0].partition("#")[0] in ("/lol", "/sports", "/sports/") or back.startswith(("/?", "/#")):
                         path, hash_, frag = back.partition("#")

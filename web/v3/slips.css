@@ -576,3 +576,114 @@ html[data-ui-v3] #u-hub #hub-generation-sports label:has(input:checked) .h-gen-n
   :root:not([data-theme]) #u-hub .sb-seg button[aria-pressed=true]{background:var(--sc-s1)}
   :root:not([data-theme]) dialog.u-book-dialog,:root:not([data-theme]) #u-hub dialog.h-price-draft{background:var(--sc-s1)}
 }
+
+/* ---- autobuild-ux-1224: above-the-fold Quick-Config command bar, 1-tap presets, compact build modes, All/Clear sport bar, premium slip cards ---- */
+@keyframes sbCardIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes sbBtnPulse{0%,100%{opacity:.68}50%{opacity:.92}}
+
+/* Above-the-fold Quick-Config command bar (platform pill switcher + live sports jump + 1-tap slip presets) */
+html[data-ui-v3] #u-hub #hub-studio-section .h-generator>h2{margin:12px 0 2px}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generator>p{margin:0 0 10px;font-size:13px;line-height:1.4}
+html[data-ui-v3] #u-hub .sb-quickstart{display:grid;gap:8px;margin:0 0 14px;padding:10px;border-radius:var(--sc-r-xl);
+  background:linear-gradient(180deg,color-mix(in srgb,var(--sc-accent-fill) 7%,var(--sc-s1)),var(--sc-s1));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-accent-fill) 22%,var(--sc-edge)),var(--sc-drop);min-width:0}
+html[data-ui-v3] #u-hub .sb-qs-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+html[data-ui-v3] #u-hub .sb-qs-books{display:inline-grid;grid-auto-flow:column;gap:2px;padding:3px;border-radius:var(--sc-r-md);background:var(--sc-bg);box-shadow:inset 0 0 0 1px var(--sc-hair)}
+:root[data-theme="light"] #u-hub .sb-qs-books{background:var(--sc-s2)}
+html[data-ui-v3] #u-hub .sb-qs-book{min-height:34px;padding:0 14px;border:0;border-radius:7px;background:none;color:var(--sc-muted);font:600 13px/1 var(--sc-font);cursor:pointer;
+  transition:background .12s var(--sc-ease),color .12s var(--sc-ease)}
+html[data-ui-v3] #u-hub .sb-qs-book[aria-pressed=true]{background:var(--sc-s2);color:var(--sc-text);box-shadow:inset 0 0 0 1px var(--sc-sel-edge),inset 0 1px 0 var(--sc-spec)}
+:root[data-theme="light"] #u-hub .sb-qs-book[aria-pressed=true]{background:var(--sc-s1)}
+html[data-ui-v3] #u-hub .sb-qs-jump{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 11px;border:0;border-radius:999px;background:var(--sc-s2);color:var(--sc-text);
+  box-shadow:inset 0 0 0 1px var(--sc-edge);font:500 12.5px/1 var(--sc-font);cursor:pointer;white-space:nowrap;transition:background .12s var(--sc-ease)}
+html[data-ui-v3] #u-hub .sb-qs-jump:hover{background:var(--sc-s3)}
+html[data-ui-v3] #u-hub .sb-qs-jump-n{color:var(--sc-accent);font-weight:600}
+html[data-ui-v3] #u-hub .sb-qs-jump-t{color:var(--sc-muted)}
+html[data-ui-v3] #u-hub .sb-qs-jump-t::after{content:" ▾";font-size:10px;opacity:.75}
+@media (prefers-color-scheme:light){
+  :root:not([data-theme]) #u-hub .sb-qs-books{background:var(--sc-s2)}
+  :root:not([data-theme]) #u-hub .sb-qs-book[aria-pressed=true]{background:var(--sc-s1)}
+}
+
+/* 1-tap quick presets strip */
+html[data-ui-v3] #u-hub .sb-presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;min-width:0}
+html[data-ui-v3] #u-hub .sb-preset{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;min-height:46px;padding:8px 11px;border:0;border-radius:var(--sc-r-md);
+  background:var(--sc-bg);color:var(--sc-text);box-shadow:inset 0 0 0 1px var(--sc-hair);font-family:var(--sc-font);text-align:left;cursor:pointer;
+  transition:transform .12s var(--sc-ease),background .15s var(--sc-ease),box-shadow .15s var(--sc-ease)}
+:root[data-theme="light"] #u-hub .sb-preset{background:var(--sc-s2)}
+html[data-ui-v3] #u-hub .sb-preset:hover{background:var(--sc-s2);transform:translateY(-1px)}
+html[data-ui-v3] #u-hub .sb-preset:active{transform:scale(.985)}
+html[data-ui-v3] #u-hub .sb-preset b{font:600 13px/1.15 var(--sc-font);letter-spacing:-.01em;color:var(--sc-text)}
+html[data-ui-v3] #u-hub .sb-preset small{font:400 11px/1.2 var(--sc-font);color:var(--sc-muted)}
+html[data-ui-v3] #u-hub .sb-preset[aria-pressed=true]{background:linear-gradient(135deg,color-mix(in srgb,var(--sc-accent-fill) 18%,var(--sc-s2)),var(--sc-s1));
+  box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--sc-accent-fill) 70%,transparent),inset 0 1px 0 var(--sc-spec)}
+html[data-ui-v3] #u-hub .sb-preset[aria-pressed=true] b{color:var(--sc-accent)}
+:root[data-theme="light"] #u-hub .sb-preset[aria-pressed=true]{background:linear-gradient(135deg,color-mix(in srgb,var(--sc-accent-fill) 12%,#fff),#fff);
+  box-shadow:inset 0 0 0 1.5px var(--sc-accent-fill)}
+@media (prefers-color-scheme:light){
+  :root:not([data-theme]) #u-hub .sb-preset{background:var(--sc-s2)}
+  :root:not([data-theme]) #u-hub .sb-preset[aria-pressed=true]{background:linear-gradient(135deg,color-mix(in srgb,var(--sc-accent-fill) 12%,#fff),#fff);
+    box-shadow:inset 0 0 0 1.5px var(--sc-accent-fill)}
+}
+@media (max-width:719px){
+  html[data-ui-v3] #u-hub .sb-qs-top{flex-wrap:nowrap;gap:6px}
+  html[data-ui-v3] #u-hub .sb-qs-book{padding:0 10px;font-size:12.5px}
+  html[data-ui-v3] #u-hub .sb-qs-jump{padding:0 9px;font-size:12px}
+  html[data-ui-v3] #u-hub .sb-presets{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  html[data-ui-v3] #u-hub .sb-preset{min-height:44px;padding:7px 10px}
+  /* Compact One tap to build cards on phone so Quick-Config + Modes fit cleanly above the fold */
+  html[data-ui-v3] #u-hub #hub-build-modes{margin:0 0 6px}
+  html[data-ui-v3] #u-hub #hub-build-modes h3{margin:0 0 8px;font-size:14px}
+  html[data-ui-v3] #u-hub #hub-build-modes .bm-row{gap:8px}
+  html[data-ui-v3] #u-hub #hub-build-modes .bm-b{min-height:66px;padding:10px 11px;border-radius:14px}
+  html[data-ui-v3] #u-hub #hub-build-modes .bm-b[data-id=corr]{min-height:64px;padding:12px 14px;gap:12px}
+  html[data-ui-v3] #u-hub #hub-build-modes .bm-b[data-id=corr] i{width:36px;height:36px;border-radius:10px}
+  html[data-ui-v3] #u-hub #hub-build-modes .bm-b[data-id=corr] b{font-size:17px}
+  html[data-ui-v3] #u-hub #hub-build-modes .bm-b[data-id=corr] small{font-size:12px}
+  html[data-ui-v3] #u-hub #hub-build-modes .bm-b:not([data-id=corr]) i{width:28px;height:28px;border-radius:8px}
+  html[data-ui-v3] #u-hub #hub-build-modes .bm-b:not([data-id=corr]) svg{width:16px;height:16px}
+  html[data-ui-v3] #u-hub #hub-build-modes .bm-b:not([data-id=corr]) b{font-size:13.5px}
+  html[data-ui-v3] #u-hub #hub-build-modes .bm-b:not([data-id=corr]) small{font-size:11.5px;line-height:1.25}
+}
+
+/* Instant All / Clear sport selection controls inside #hub-generation-sports */
+html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-bar{display:inline-flex;align-items:center;gap:6px;flex:1 1 180px;justify-content:flex-end;margin-bottom:2px}
+html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-n{margin-right:auto;padding:3px 8px;border-radius:999px;background:var(--sc-s2);color:var(--sc-muted);
+  box-shadow:inset 0 0 0 1px var(--sc-hair);font:600 11.5px/1 var(--sc-font);white-space:nowrap}
+html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-btn{min-height:30px;padding:0 11px;border:0;border-radius:999px;background:var(--sc-s2);color:var(--sc-text);
+  box-shadow:inset 0 0 0 1px var(--sc-edge);font:500 12.5px/1 var(--sc-font);cursor:pointer;transition:background .12s var(--sc-ease),opacity .12s var(--sc-ease)}
+html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-btn:hover:not(:disabled){background:var(--sc-s3)}
+html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-btn:disabled{opacity:.38;cursor:default}
+@media (min-width:720px){
+  html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports legend{width:auto;margin-right:4px}
+  html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-bar{flex:1 1 calc(100% - 140px)}
+}
+@media (max-width:719px){
+  html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports legend{width:auto;margin:0}
+  html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-bar{flex:1 1 auto;justify-content:flex-end}
+  html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-n{margin-right:0}
+  html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-btn{min-height:34px;padding:0 12px}
+}
+
+/* Tactile feedback on Generate CTA + subtle pulse while building */
+html[data-ui-v3] #u-hub .sb-rail #hub-generate{transition:transform .12s var(--sc-ease),box-shadow .15s var(--sc-ease),opacity .15s var(--sc-ease)}
+html[data-ui-v3] #u-hub .sb-rail #hub-generate:hover:not(:disabled){transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 6px 18px -6px color-mix(in srgb,var(--sc-accent-fill) 55%,transparent)}
+html[data-ui-v3] #u-hub .sb-rail #hub-generate:active:not(:disabled){transform:scale(.985)}
+html[data-ui-v3] #u-hub .sb-rail #hub-generate:disabled{animation:sbBtnPulse 1.4s ease-in-out infinite}
+
+/* Premium generated slip cards: luminous top hairline, accent slip badge, primary CTA */
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card{position:relative;animation:sbCardIn .22s var(--sc-ease) both;
+  transition:transform .16s var(--sc-ease),box-shadow .16s var(--sc-ease)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card::before{content:"";position:absolute;top:0;left:0;right:0;height:2px;pointer-events:none;
+  background:linear-gradient(90deg,var(--sc-accent-fill),color-mix(in srgb,var(--sc-good) 65%,transparent) 60%,transparent)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card:hover{transform:translateY(-2px);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-accent-fill) 32%,var(--sc-edge)),0 14px 30px -16px rgba(0,0,0,.55)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card>header>span{background:color-mix(in srgb,var(--sc-accent-fill) 14%,var(--sc-s3));
+  color:var(--sc-accent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-accent-fill) 35%,transparent)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card>footer button:first-of-type:not([disabled]){background:var(--sc-cta-bg);color:var(--sc-cta-ink);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 1px 2px rgba(0,0,0,.24);transition:transform .12s var(--sc-ease),opacity .12s var(--sc-ease)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card>footer button:first-of-type:not([disabled]):active{transform:scale(.985)}
+@media (prefers-reduced-motion:reduce){
+  html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card,html[data-ui-v3] #u-hub .sb-rail #hub-generate:disabled{animation:none;transition:none}
+  html[data-ui-v3] #u-hub .sb-preset,html[data-ui-v3] #u-hub .sb-rail #hub-generate{transition:none}
+}

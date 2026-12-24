@@ -54,6 +54,12 @@
     var here = location.pathname + location.search + location.hash;
     if (here !== '/' && here.length <= 600) a.setAttribute('href', '/auth/login?next=' + encodeURIComponent(here));
   }, true);
+  /* signin-1224: Sign out is the first thing on the app's Tools page and one tap ended the sign-in; the way back is Whop's whole sign-in
+     again (owner, Dec 24). In the app it asks first; the shell draws the question as the phone's own alert. */
+  if (document.documentElement.hasAttribute('data-app-feel')) document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href="/auth/logout"]');
+    if (a && !window.confirm('Sign out on this phone? You will need to sign in with Whop again.')) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
   /* a signed-in visitor without access (never paid, or a membership that ended) reads one more line on the gate: how to get back in */
   function renewLine(g) {
     if (!g || g.hidden || g.querySelector('.v3-renew') || !g.querySelector('a[href="/auth/logout"]')) return;

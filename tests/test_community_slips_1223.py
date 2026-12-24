@@ -138,8 +138,8 @@ def test_a_sub_letter_pick_says_lean(fx):
 
 
 def test_with_every_line_graded_the_slip_carries_the_boards_stake_and_no_view_only_line(fx, monkeypatch):
-    """ap-1 (SCOUT_GRADE_EVERY, on where members are): the board prints a stake beside a Lean, and a line only ap-1 graded opens its card
-    instead of going on a slip. A shared slip says the same as that board."""
+    """ap-1 (SCOUT_GRADE_EVERY, on where members are): the board prints a stake beside a Lean, and a line only ap-1 graded goes on
+    a slip with that grade (gen-2; for viewing only with the switch off). A shared slip says the same as that board."""
     monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
     monkeypatch.setenv("SCOUT_GRADE_EVERY_WAIT", "1")
     grade_every.reset()
@@ -154,7 +154,9 @@ def test_with_every_line_graded_the_slip_carries_the_boards_stake_and_no_view_on
     fx.by("orlo").update(side=None)
     fresh()
     row = records(fx)[("orlo", "underdog")]
-    assert row["scout"]["ap"] and row["scout"]["grade"] and row["slip_ok"] is False     # the board shows ap-1's own letter; its button opens the card
+    assert row["scout"]["ap"] and row["scout"]["grade"] and row["slip_ok"] is False     # the board shows ap-1's own letter; its button adds it
+    assert say(fx, "preview", legs=ls)[0] == 200
+    monkeypatch.setenv("SCOUT_GEN_BOARD_LETTERS", "0")
     st, d = say(fx, "preview", legs=ls)
     assert st == 422 and d["message"] == "orlo: this line is for viewing only and cannot go on a slip."
     grade_every.reset()

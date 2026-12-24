@@ -12,9 +12,12 @@ Reads (all bounded, all cached - research_cache: single flight, byte-bounded LRU
   opponent one read per opponent per OPP_TTL: every player's maps against that team over DEF_DAYS (Similar).
   prices  one read per PRICES_TTL of the moneyline log (moneyline.py ml_forecasts, never archived): the last pre-match market
           chance per HLTV match - the only stored historical match price. Coverage starts when that log started (Oct 2026).
+          The read takes most of a minute on the live disk, so no member waits for it (prices-ready-1224, SCOUT_PRICES_READY,
+          "0" = as before): it runs behind the readers, who get the last copy, after a restart the one in PRICES_FILE.
   picks   indexed read of the pick log by exact match slug (picks_match) for Similar's past lines and the model's miss.
 Rules stated once (research_api.md): HIGH_ROUND_RULE, BLOWOUT_RULE, TIER_RULE, research_core.defense_label, SPLIT_CHANCE_BASIS."""
 import bisect
+import json
 import math
 import os
 import threading
@@ -35,6 +38,7 @@ LEAGUE_TTL = 6 * 3600
 LEAGUE_RETRY = 600
 OPP_TTL = 3600
 PRICES_TTL = 3600
+PRICES_FILE, PRICES_FILE_H = "research_prices.json", 72      # beside the moneyline log; a copy older than this is not used
 FORM_TTL = 1800
 MAPS_SERIES = 30               # a team's newest series read for the pick / ban / win table
 MAPS_DAYS = 180
@@ -439,10 +443,69 @@ def prices():
                 continue
             out[int(mid[5:])] = (r[1], r[2], r[3])
         return out
+    key = ("r1220-prices",)
     try:
-        return cache.fetch(("r1220-prices",), read, PRICES_TTL)
+        if PRICES_LOADER or os.environ.get("SCOUT_PRICES_READY", "1").strip().lower() in ("0", "false", "off", "no"):
+            return cache.fetch(key, read, PRICES_TTL)
+        fresh = cache.fresh(key)
+        if fresh is not None:
+            return fresh
+        kept = cache.peek(key)
+        if kept is None:
+            kept = _prices_file()
+            if kept is not None:
+                cache.keep_old(key, kept)
+        with _PRICES_LOCK:
+            go = not _PRICES_BG[0]
+            _PRICES_BG[0] = True
+        if go:
+            try:
+                threading.Thread(target=_prices_behind, args=(key, read), name="research-prices", daemon=True).start()
+            except BaseException:                      # no thread to be had: the next reader tries again
+                _PRICES_BG[0] = False
+        until = time.time() + cache.WAIT               # no copy anywhere (the first start): as long as a second reader always waited
+        while kept is None and time.time() < until and _PRICES_BG[0]:
+            time.sleep(.02)
+            kept = cache.peek(key)
+        return kept or {}
     except (cache.Unavailable, cache.Busy):
         return {}
+
+
+_PRICES_LOCK, _PRICES_BG = threading.Lock(), [False]
+
+
+def _prices_behind(key, read):
+    """The slow read, one at a time and never on a member's request; a good one is also kept for the next restart."""
+    try:
+        def both():
+            out = read()
+            _prices_file(out)
+            return out
+        cache.fetch(key, both, PRICES_TTL)
+    except (cache.Unavailable, cache.Busy):
+        pass
+    finally:
+        _PRICES_BG[0] = False
+
+
+def _prices_file(save=None):
+    """The last good answer on disk (match id, teams, chance: nothing about a member). None = none young enough. Never raises."""
+    import moneyline
+    path = moneyline.db_path().parent / PRICES_FILE
+    try:
+        if save is None:
+            if time.time() - path.stat().st_mtime > PRICES_FILE_H * 3600:
+                return None
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            return {int(r[0]): (r[1], r[2], r[3]) for r in doc["rows"]} if doc.get("model") == moneyline.MODEL_VERSION else None
+        if save:                                       # an empty read never replaces a good copy
+            tmp = path.with_name(PRICES_FILE + ".tmp")
+            tmp.write_text(json.dumps({"model": moneyline.MODEL_VERSION, "rows": [[k, *v] for k, v in save.items()]},
+                                      separators=(",", ":")), encoding="utf-8")
+            os.replace(tmp, path)
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return None
 
 
 # ======================================================================================================== league artifact

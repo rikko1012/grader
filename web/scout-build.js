@@ -3,7 +3,12 @@
 
    - Every same-origin fetch answer carries X-Scout-Build (server.Handler._write_response, 304s included). An answer whose build
      differs from the page's shows one small notice: "The Grader was updated. Refresh to get the latest version." + Refresh.
-     No new request and no timer: the page's own reads carry the header. A missing header (another origin, a proxy error) says nothing.
+     No timer: the page's own reads carry the header. A missing header (another origin, a proxy error) says nothing.
+     Before the notice shows, one small uncached request asks the server itself (owner, 2026-12-24: "This refresh button never works"):
+     an answer the browser kept (the board's art stays a week) still carries the stamp of the day it was kept, so the notice came back
+     after every Refresh. A stamp the server does not confirm is an old copy's and is left alone for a minute.
+   - Refresh says so on the button and reloads once the site answers with the page: a tap during a restart waits, it never ends on the
+     host's error page.
    - Never reloads by itself, never moves focus, never opens a dialog. Dismissed once per build (localStorage, per browser).
    - Refresh first writes a one-shot draft copy to sessionStorage: the form fields on the page (search boxes, filters, Auto-build /
      stake inputs, My Picks forms; never passwords) plus whatever the pages hand in through scoutBuild.onBeforeRefresh(save =>
@@ -22,7 +27,7 @@
   var SNAP = 'scout.build.drafts', SEEN = 'scout.build.dismissed', MAX_AGE = 10 * 60 * 1000;
   var meta = document.querySelector('meta[name="scout-build"]');
   var BASE = (meta && meta.getAttribute('content')) || '';
-  var hooks = [], snap = null, latest = '', box = null, probed = false;
+  var hooks = [], snap = null, latest = '', box = null, probed = false, nativeFetch = window.fetch;
 
   function ss(fn) { try { return fn(window.sessionStorage); } catch (e) { return null; } }
   function ls(fn) { try { return fn(window.localStorage); } catch (e) { return null; } }
@@ -90,9 +95,31 @@
     return !!ok;
   }
 
+  var going = false;
   function refresh() {
-    saveDrafts();
-    location.reload();
+    if (going) return;
+    going = true;
+    var go = box && box.querySelector('.bn-go'), text = box && box.querySelector('p'), end = Date.now() + 60000;
+    if (go) { go.textContent = 'Refreshing\u2026'; go.setAttribute('aria-disabled', 'true'); }
+    function reload() { saveDrafts(); location.reload(); }
+    function sorry() {
+      going = false;
+      if (go) { go.textContent = 'Try again'; go.removeAttribute('aria-disabled'); }
+      if (text) text.textContent = 'No answer yet. Check your connection and try again.';
+      if (!go) reload();
+    }
+    (function ask() {
+      if (!nativeFetch) return reload();
+      var c = window.AbortController ? new AbortController() : null, t = setTimeout(function () { if (c) c.abort(); }, 12000);
+      nativeFetch.call(window, location.pathname + location.search, {cache: 'reload', credentials: 'same-origin', signal: c ? c.signal : undefined}).then(function (r) {
+        clearTimeout(t);
+        if (r.status < 500) return reload();                         /* the new page, now also the browser's own copy of it */
+        throw 0;
+      }).catch(function () {
+        clearTimeout(t);
+        if (Date.now() < end) setTimeout(ask, 1500); else sorry();
+      });
+    })();
   }
 
   /* ---- put the fields back as they render (at most 20 s; each field once; never one the member is in or has typed in since the
@@ -336,10 +363,19 @@
     box.setAttribute('data-build', latest);
     if (box.hidden) { box.hidden = false; place(); }
   }
+  var asking = false, old = {};
   function found(b) {
-    if (!BASE || !b || b === BASE || b === latest) return;
-    latest = b;
-    show();
+    if (!BASE || !b || b === BASE || b === latest || asking || Date.now() - (old[b] || 0) < 60000) return;
+    asking = true;
+    nativeFetch.call(window, '/scout-ui.css', {method: 'HEAD', cache: 'no-store', credentials: 'same-origin'}).then(function (r) {
+      asking = false;
+      var now = r.ok && r.headers.get('X-Scout-Build');
+      if (!now) return;                                                /* no clear answer: the next read that differs asks again */
+      if (now !== b) old[b] = Date.now();
+      if (now === BASE || now === latest) return;
+      latest = now;
+      show();
+    }).catch(function () { asking = false; });
   }
   function look(r) {
     try {
@@ -348,7 +384,6 @@
   }
 
   /* ---- watch the answers the page already asks for (the same promise goes back: nothing is read from the body) */
-  var nativeFetch = window.fetch;
   if (BASE && typeof nativeFetch === 'function') {
     window.fetch = function () {
       var p = nativeFetch.apply(window, arguments);

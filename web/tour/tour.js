@@ -24,7 +24,6 @@
   const Side = s => s === 'under' ? 'Under' : 'Over';
   const one = v => Number(v).toFixed(1), plain = v => String(Number(v)), many = n => Number(n).toLocaleString('en-US');
   const last = p => p.name.split(' ').slice(-1)[0];
-  const dated = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'}), day = dated(D.date);
   const face = p => {
     const n = D.faces.indexOf(p.sport + ':' + p.name), own = D.face[p.name];
     const w = p.name.split(/\s+/), two = (w[1] ? w[0][0] + w[1][0] : p.name.slice(0, 2)).toUpperCase();      // always two letters: one alone reads as a grade
@@ -210,8 +209,8 @@
   }
 
   // ---- 1  Call it
-  const tease = p => p === HERO ? ['Make the call.', 'Then see the grade.', 'A real prop from ' + day + '. <span class="nb">Tap Over or Under.</span>'] :
-    p.sport === 'nba' ? ['Two more calls.', '', 'Same day, now on PrizePicks. The slip takes the grader’s side.'] : ['The last one is Counter-Strike 2.', '', 'Headshots on the first two maps.'];
+  const tease = p => p === HERO ? ['Make the call.', 'Then see the grade.', 'A real prop. <span class="nb">Tap Over or Under.</span>'] :
+    p.sport === 'nba' ? ['Two more calls.', '', 'Now on PrizePicks. The slip takes the grader’s side.'] : ['The last one is Counter-Strike 2.', '', 'Headshots on the first two maps.'];
   const NOUN = {'Receptions': 'catches', '3-pointers made': 'threes', 'Headshots': 'headshots'};
   function sides(p, line) {                                // what each side of the line means, in the prop's own words
     const what = ' ' + (NOUN[p.stat] || p.stat.toLowerCase());
@@ -382,7 +381,7 @@
     foot(D.swap ? {cta: 'Swap it in', act: 'swap'} : {cta: 'See the whole board'});
     wait(650, () => { const r = slip.querySelector('.row'); if (r) r.classList.add('weak'); });
   }
-  const WAYS = {corr: 'Same-game picks that tend to go together. They can also miss together.', top: 'The top-ranked picks of that morning.', soon: 'Only games starting in the next few hours.',
+  const WAYS = {corr: 'Same-game picks that tend to go together. They can also miss together.', top: 'The top-ranked picks.', soon: 'Only games starting in the next few hours.',
     mixed: 'Two or more sports on every PrizePicks slip.'};
   function mended() {
     mended.words(); h1.dataset.way = '';
@@ -418,14 +417,11 @@
     if (!quiet) { pluck(n ? 1300 : 700, F.W * .7); speak(m.name + ': ' + (n ? m.legs.map(l => l.name + ' ' + Side(l.side) + ' ' + l.line).join(', ') : $('built').textContent)); }
   }
 
-  // ---- 4  The board: every sport there is a saved board of, and each says the day it was saved
+  // ---- 4  The board: every sport there is a saved board of, and how many props each graded. No dates on the tour (owner, Dec 24)
   const NUM = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen'];
   const kinds = Object.keys(D.counts);
-  function days(id) {                                      // "Dec 23", or with All every day there is: "Dec 17 and 23"
-    const all = [...new Set(id === 'all' ? kinds.map(k => D.days[k]) : [D.days[id]])].sort().map(dated);
-    return all.map((d, i) => i && d.split(' ')[0] === all[i - 1].split(' ')[0] ? d.split(' ')[1] : d).join(' and ');
-  }
-  function tagged() { setKnob('', days(S.sport)); $('when').textContent = days(S.sport) + ' replay'; }
+  const graded = id => many(kinds.reduce((t, k) => t + (id === 'all' || id === k ? D.counts[k].graded : 0), 0)) + ' graded';
+  const tagged = () => setKnob('', graded(S.sport));
   const chosen = b => b.scrollIntoView({behavior: calm || still ? 'auto' : 'smooth', inline: 'center', block: 'nearest'});
   function board() {
     const old = rects();
@@ -463,7 +459,7 @@
     if (still) root.classList.add('still');
     root.dataset.scene = S.step < 0 ? 'door' : String(S.step);
     progress();
-    $('when').textContent = day + ' replay';
+    $('when').textContent = 'Replay';
     (STEPS[S.step] || Last.door)();
     if (Last.shown) Last.shown(quiet);
     if (quiet) { if (raf) cancelAnimationFrame(raf); raf = 0; draw(); requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('still'))); }
@@ -501,7 +497,7 @@
     turn() { S.k++; store(); show(); h1.focus({preventScroll: true}); },
     mode: id => { drop(); build(id); buzz(8); },
     genie: id => ask_(Number(id)),
-    sport(id, b) { S.sport = id; store(); slip.querySelectorAll('.sports .chip').forEach(x => x.setAttribute('aria-pressed', String(x === b))); chosen(b); list(); tagged(); place(); pluck(500, F.W * .6); speak(b.textContent + ', ' + days(id)); },
+    sport(id, b) { S.sport = id; store(); slip.querySelectorAll('.sports .chip').forEach(x => x.setAttribute('aria-pressed', String(x === b))); chosen(b); list(); tagged(); place(); pluck(500, F.W * .6); speak(b.textContent + ', ' + graded(id)); },
     open(_, b) { const r = b.closest('.row'), on = r.classList.toggle('open'); b.setAttribute('aria-expanded', String(on)); slip.querySelectorAll('.row.open').forEach(x => { if (x !== r) { x.classList.remove('open'); x.querySelector('.rmain').setAttribute('aria-expanded', 'false'); } }); }};
   let swallow = 0;
   root.addEventListener('click', e => {
@@ -541,7 +537,7 @@
   let width = innerWidth;
   new ResizeObserver(() => { if (width !== innerWidth) { width = innerWidth; still = true; place(); still = calm; draw(); } else place(); }).observe(field);
 
-  Last.start({S, D, F, P, LAST, HERO, saved, root, field, rails, more, dock, who, h1, sub, beads, esc, icon, logo, appName, Side, one, letter, day, talk, foot, person, mode, stage, place, clean, setKnob, pluck,
+  Last.start({S, D, F, P, LAST, HERO, saved, root, field, rails, more, dock, who, h1, sub, beads, esc, icon, logo, appName, Side, one, letter, talk, foot, person, mode, stage, place, clean, setKnob, pluck,
     to, look, roll, store, go, show, buzz, speak, sides, legend, calm, SPORT});
   history.replaceState({pgTour: JSON.parse(JSON.stringify(S)), inside: Boolean(history.state && history.state.inside)}, '');
   show(true);                                              // the first picture is the finished one; on a first visit the line is then drawn out from its middle
