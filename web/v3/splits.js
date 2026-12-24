@@ -743,12 +743,15 @@
     const width = (selector, min, padding, digit = 7.6) => Math.max(min, ...[...plot.querySelectorAll(selector)].map(el =>
       Math.ceil([...el.textContent].reduce((w, ch) => w + (ch === '.' ? 3.5 : digit), padding))));
     const axis = width('.v3p-c2__axis span', 24, 7);
-    const line = width('.v3p-c2__line em', 0, 36);
+    /* Grader's own bar stands between the newest game and the line's label, in a column of its own: no game, never counted as one */
+    const proj = width('.v3p-c2__proj b', 0, 3, 6.7);
+    const line = width('.v3p-c2__line em', 0, proj ? 32 : 36);
     /* "slide" (ui_v3.py LAUNCH): ten games stand side by side on every phone from 375px, so the finger reaches each one without a swipe */
-    const ten = / slide /.test(' ' + (document.documentElement.dataset.launch || '') + ' ') ? 20 : 24;
+    const ten = / slide /.test(' ' + (document.documentElement.dataset.launch || '') + ' ') ? (proj ? 19 : 20) : 24;
     const step = width('[data-v3p-bar] b', bars.length > 10 ? 36 : ten, 3, 6.7);
     plot.style.setProperty('--split-axis', axis + 'px');
     plot.style.setProperty('--split-line', line + 'px');
+    if (proj) plot.style.setProperty('--split-proj', Math.max(proj, 40) + 'px');
     let scroll = plot.closest('.v3s-scroll');
     if (!scroll && (bars.length >= 7 || step > 34)) {
       scroll = document.createElement('div');
@@ -757,7 +760,7 @@
       scroll.append(plot);
     }
     if (scroll) {
-      scroll.__grid = {plot, step, line, axis, n: bars.length, narrow: ten < 24};
+      scroll.__grid = {plot, step, line, axis, proj, n: bars.length, narrow: ten < 24};
       const range = document.createElement('div');
       range.className = 'v3s-window';
       range.hidden = true;
@@ -807,15 +810,18 @@
   function layoutHistory(chart) {
     const width = chart.clientWidth;
     if (!width || !chart.__grid || width === chart.__width) return;
-    const {plot, step, line, axis, n, range} = chart.__grid;
+    const {plot, step, line, axis, proj, n, range} = chart.__grid;
     // Size the visible window to whole results, even after phone rotation.
     // A clipped sliver of an adjacent game looks like an extra column.
-    const usable = width - axis - line;
-    const visible = Math.max(1, Math.min(n, Math.floor(usable / step)));
+    const room = width - axis - line;
+    const visible = Math.max(1, Math.min(n, Math.floor((room - proj) / step)));
+    // As wide as a game where the games leave the room for it.
+    const even = room / (visible + 1), own = !proj ? 0 : even >= step ? Math.min(58, Math.max(proj, even)) : proj;
+    const usable = room - own;
     const end = !chart.__width || chart.scrollLeft + chart.__width >= chart.scrollWidth - 2;
     chart.__width = width;
     const stride = Math.max(step, usable / visible);
-    plot.style.minWidth = (stride * n + line) + 'px';
+    plot.style.minWidth = (stride * n + own + line) + 'px';
     const dates = [...plot.querySelectorAll('[data-v3p-bar] small')];
     const activeIndex = dates.findIndex(el => el.parentElement.getAttribute('aria-pressed') === 'true');
     const anchor = activeIndex < 0 ? n - 1 : activeIndex;
@@ -827,6 +833,15 @@
       if (show) shownDates.push([i, el]);
       el.style.visibility = show ? 'visible' : 'hidden';
     });
+    if (proj) {
+      // On a narrow phone the newest date is wider than its bar: it and the word under the projection give way to each other.
+      const word = plot.querySelector('.v3p-c2__proj small'), date = dates[n - 1];
+      plot.style.setProperty('--split-proj', own + 'px');
+      const apart = date.style.visibility === 'hidden' ? 0
+        : Math.max(0, (date.offsetWidth - stride) / 2 + 7 - (own - word.offsetWidth) / 2);
+      date.style.translate = apart ? -apart / 2 + 'px' : '';
+      word.style.translate = apart ? apart / 2 + 'px' : '';
+    }
     const canScroll = chart.scrollWidth > width + 1;
     chart.tabIndex = canScroll ? 0 : -1;
     if (end) chart.scrollLeft = chart.scrollWidth;

@@ -1876,6 +1876,17 @@
       '<span>' + esc(unitOf(r, width)) + '</span><strong>Previous ' + width + '</strong></div>' + rows +
       '<p>Based on the last ' + (width * 2) + ' ' + esc(unitOf(r, width)) + ' on file.' + pushNote + '</p></section>';
   }
+  /* Grader's own projection as a dashed bar right of the games: only beside results of the offer's own period at the offer's own line, and
+     never where the chance is held back or the player is out, changed role or stands on an old price. A side line ("Graded at 30.5") is the
+     same player on the same day and keeps it. Form numbers are no projection and get no bar. */
+  var NO_PROJ = /ruled out|injured|suspend|not in the lineup|role change|price/i;
+  function chartProj(r, study) {
+    var s = r.scout || {}, h = s.hold || {}, scope = (r.history || {}).scope;
+    if (!L3 || !num(s.projection) || s.projection <= 0 || s.chance_withheld || (s.offer_fact || {}).chance_withheld || r.forecast_pending) return null;
+    if (!s.std && NO_PROJ.test(h.short || h.label || '')) return null;
+    if (study ? study.changed || !study.comparable : scope && r.market.period && scope !== r.market.period) return null;
+    return s.projection;
+  }
   function chart2Html(r, doc, st, id, study) {
     var title = '<h4>Recent results</h4>';
     if (!doc) return '<section class="v3p-c2 is-loading" aria-busy="true" aria-label="Recent results">' + title + '<div class="v3p-c2__skel"></div></section>';
@@ -1906,8 +1917,7 @@
     if (thru) sub += '<p class="v3p-c2__ctx v3p-thru" data-v3p-thru>' + esc(thru + '. ' + afterThrough(r, doc, study ? study.rows : null)) + '</p>';
     var w = chartN(id, all), n = w.n, sizes = w.sizes;
     var list = all.slice(0, n), vals = list.map(function (g) { return g.value; });
-    var proj = !(study && study.changed) && r.scout && num(r.scout.projection) ? r.scout.projection : null;
-    if (proj == null && !(study && study.changed) && !(r.scout || {}).chance_withheld && r.point_estimate && num(r.point_estimate.projection)) proj = r.point_estimate.projection;
+    var proj = chartProj(r, study);
     var hi = niceTop(Math.max.apply(null, vals.concat(line != null ? [line] : [], proj != null ? [proj] : [])) * 1.08);
     var sel = CHSEL[id] != null && CHSEL[id] < n ? CHSEL[id] : -1;   /* no bar picked until the member taps one */
     var state = function (v) { return line == null ? '' : v === line ? 'is-push' : L3 ? (v > line ? 'is-over' : 'is-under') : side ? ((side === 'over' ? v > line : v < line) ? 'is-hit' : 'is-miss') : v > line ? 'is-over' : 'is-under'; };
@@ -2095,7 +2105,7 @@
     var legend = line == null ? '' : L3 ? leg('is-over', 'Over ' + line) + leg('is-under', 'Under ' + line) + (t && t.push ? leg('is-push', 'Push') : '') : (side ? leg('is-hit', cap1(side) + ' ' + line) + leg('is-miss', (side === 'over' ? 'Under ' : 'Over ') + line) : leg('is-over', 'Over ' + line) + leg('is-under', 'Under ' + line)) + (t && t.push ? leg('is-push', 'Push') : '');
     var axis = '<div class="v3p-c2__axis" aria-hidden="true"><span style="--y:100%">' + esc(raw(hi)) + '</span><span style="--y:50%">' + esc(raw(hi / 2)) + '</span><span style="--y:0%">0</span></div>';
     var projBar = proj != null && hi > 0
-      ? '<span class="v3p-c2__bar v3p-c2__proj" style="--h:' + Math.max(3, Math.min(100, proj / hi * 100)).toFixed(1) + '%" aria-label="Projection ' + esc(raw(proj)) + ' ' + esc(stat) + '"><b class="sc-num">' + esc(raw(proj)) + '</b><i aria-hidden="true"></i><small>Proj</small></span>'
+      ? '<span class="v3p-c2__proj" role="img" style="--h:' + Math.max(3, Math.min(100, proj / hi * 100)).toFixed(1) + '%" aria-label="Projection ' + proj.toFixed(1) + (stat ? ' ' + esc(stat) : '') + '"><b class="sc-num">' + proj.toFixed(1) + '</b><i></i><small>Proj</small></span>'
       : '';
     return '<section class="v3p-c2" aria-label="Recent results against the line">'
       + '<header><div>' + title + sub + '</div>' + seg + '</header>'
@@ -2105,9 +2115,9 @@
       + '<div class="v3p-c2__sum' + (parlayStrip && !(t && t.push) ? ' is-compact' : '') + '" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
       + factBar
       + (study && n > 20 ? '<div class="v3s-scroll" tabindex="0" role="region" aria-label="All results, scroll to view older games">' : '')
-      + '<div class="v3p-c2__plot' + (years ? ' has-years' : '') + '"' + (line != null || n > 20 ? ' style="' + (line != null ? '--ln:' + (line / hi * 100).toFixed(1) + '%;' : '') + (n > 20 ? 'min-width:' + (n * 28 + 60) + 'px' : '') + '"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars' + (n > 12 ? ' is-many' : n > 6 ? ' is-some' : '') + '" data-n="' + n + '">' + bars + projBar + '</div></div>'
+      + '<div class="v3p-c2__plot' + (years ? ' has-years' : '') + (projBar ? ' has-proj' : '') + '"' + (line != null || n > 20 ? ' style="' + (line != null ? '--ln:' + (line / hi * 100).toFixed(1) + '%;' : '') + (n > 20 ? 'min-width:' + (n * 28 + 60) + 'px' : '') + '"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars' + (n > 12 ? ' is-many' : n > 6 ? ' is-some' : '') + '" data-n="' + n + '">' + bars + '</div>' + projBar + '</div>'
       + (study && n > 20 ? '</div>' : '')
-      + '<p class="v3p-c2__cap">Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + ', oldest to newest' + (line != null ? ' · dashed line = ' + esc(line) : '') + (projBar ? ' · dashed bar = projection' : '') + (stacked ? ' · Maps stack from the bottom.' : '') + (marked ? ' · ● Long map or blowout' : '') + '</p>'
+      + '<p class="v3p-c2__cap">Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + ', oldest to newest' + (line != null ? ' · dashed line = ' + esc(line) : '') + (stacked ? ' · Maps stack from the bottom.' : '') + (marked ? ' · ● Long map or blowout' : '') + '</p>'
       + parlayStrip
       + supportStrip
       + detail + (L3 && V.inspectLine && !(study && study.changed) ? V.inspectLine({r: r, doc: doc, line: line, side: side, list: list, sel: sel, stat: stat, period: per,
@@ -2175,7 +2185,7 @@
     var pair = /^(.*\S)\s+on maps\s+([1-9])\s*\+\s*([1-9])$/i.exec(stat);
     if (pair && +pair[3] === +pair[2] + 1 &&
         period.toLowerCase().replace(/\s+/g, '').replace('–', '-') === 'maps' + pair[2] + '-' + pair[3]) stat = pair[1];
-    return '<p class="v3p-sel3__eb">Selected line</p><h4 class="sc-num">' + esc((side ? side + ' ' : '') + (line != null ? line : '')) + '</h4>'
+    return '<p class="v3p-sel3__eb">Selected line</p><h4 class="sc-num">' + esc(side ? side + ' ' : '') + (line != null ? '<span class="v3p-sel3__n">' + esc(line) + '</span>' : '') + '</h4>'
       + '<p class="v3p-sel3__mk"><span>' + esc(stat) + '</span>' + (period ? '<span>' + esc(period) + '</span>' : '') + '</p>';
   }
 
