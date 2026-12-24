@@ -1800,3 +1800,8 @@ html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p i.is-a{color:var(--c-over)}
 html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p i.is-b{color:var(--c-blue)}
 html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p i.is-c{color:var(--c-under)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3.is-folded>.v3p-tabs3{top:52px}
+/* dashed projection bar right of the last game bar (peers.md #9) */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar.v3p-c2__proj{cursor:default;pointer-events:none;margin-left:4px;padding-left:6px;border-left:1px solid var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar.v3p-c2__proj b{color:var(--c-blue);font-weight:700}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar.v3p-c2__proj i{background:color-mix(in srgb,var(--c-blue) 14%,transparent);border:1.5px dashed var(--c-blue);box-shadow:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar.v3p-c2__proj small{visibility:visible!important;color:var(--c-blue);font-weight:600}

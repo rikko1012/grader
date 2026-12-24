@@ -1906,7 +1906,9 @@
     if (thru) sub += '<p class="v3p-c2__ctx v3p-thru" data-v3p-thru>' + esc(thru + '. ' + afterThrough(r, doc, study ? study.rows : null)) + '</p>';
     var w = chartN(id, all), n = w.n, sizes = w.sizes;
     var list = all.slice(0, n), vals = list.map(function (g) { return g.value; });
-    var hi = niceTop(Math.max.apply(null, vals.concat(line != null ? [line] : [])) * 1.08);
+    var proj = !(study && study.changed) && r.scout && num(r.scout.projection) ? r.scout.projection : null;
+    if (proj == null && !(study && study.changed) && !(r.scout || {}).chance_withheld && r.point_estimate && num(r.point_estimate.projection)) proj = r.point_estimate.projection;
+    var hi = niceTop(Math.max.apply(null, vals.concat(line != null ? [line] : [], proj != null ? [proj] : [])) * 1.08);
     var sel = CHSEL[id] != null && CHSEL[id] < n ? CHSEL[id] : -1;   /* no bar picked until the member taps one */
     var state = function (v) { return line == null ? '' : v === line ? 'is-push' : L3 ? (v > line ? 'is-over' : 'is-under') : side ? ((side === 'over' ? v > line : v < line) ? 'is-hit' : 'is-miss') : v > line ? 'is-over' : 'is-under'; };
     var word = function (v) { return line == null ? '' : v === line ? 'Push at ' + line : (v > line ? 'Over ' : 'Under ') + line + ' by ' + raw(Math.abs(v - line)); };
@@ -2092,6 +2094,9 @@
     var leg = function (c, label) { return '<span><i class="' + c + '"></i>' + esc(label) + '</span>'; };
     var legend = line == null ? '' : L3 ? leg('is-over', 'Over ' + line) + leg('is-under', 'Under ' + line) + (t && t.push ? leg('is-push', 'Push') : '') : (side ? leg('is-hit', cap1(side) + ' ' + line) + leg('is-miss', (side === 'over' ? 'Under ' : 'Over ') + line) : leg('is-over', 'Over ' + line) + leg('is-under', 'Under ' + line)) + (t && t.push ? leg('is-push', 'Push') : '');
     var axis = '<div class="v3p-c2__axis" aria-hidden="true"><span style="--y:100%">' + esc(raw(hi)) + '</span><span style="--y:50%">' + esc(raw(hi / 2)) + '</span><span style="--y:0%">0</span></div>';
+    var projBar = proj != null && hi > 0
+      ? '<span class="v3p-c2__bar v3p-c2__proj" style="--h:' + Math.max(3, Math.min(100, proj / hi * 100)).toFixed(1) + '%" aria-label="Projection ' + esc(raw(proj)) + ' ' + esc(stat) + '"><b class="sc-num">' + esc(raw(proj)) + '</b><i aria-hidden="true"></i><small>Proj</small></span>'
+      : '';
     return '<section class="v3p-c2" aria-label="Recent results against the line">'
       + '<header><div>' + title + sub + '</div>' + seg + '</header>'
       + (r.sport === 'soccer' && doc.history && typeof doc.history.research_note === 'string'
@@ -2101,9 +2106,9 @@
       + factBar
       + parlayStrip
       + (study && n > 20 ? '<div class="v3s-scroll" tabindex="0" role="region" aria-label="All results, scroll to view older games">' : '')
-      + '<div class="v3p-c2__plot' + (years ? ' has-years' : '') + '"' + (line != null || n > 20 ? ' style="' + (line != null ? '--ln:' + (line / hi * 100).toFixed(1) + '%;' : '') + (n > 20 ? 'min-width:' + (n * 28 + 60) + 'px' : '') + '"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars' + (n > 12 ? ' is-many' : n > 6 ? ' is-some' : '') + '" data-n="' + n + '">' + bars + '</div></div>'
+      + '<div class="v3p-c2__plot' + (years ? ' has-years' : '') + '"' + (line != null || n > 20 ? ' style="' + (line != null ? '--ln:' + (line / hi * 100).toFixed(1) + '%;' : '') + (n > 20 ? 'min-width:' + (n * 28 + 60) + 'px' : '') + '"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars' + (n > 12 ? ' is-many' : n > 6 ? ' is-some' : '') + '" data-n="' + n + '">' + bars + projBar + '</div></div>'
       + (study && n > 20 ? '</div>' : '')
-      + '<p class="v3p-c2__cap">Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + ', oldest to newest' + (line != null ? ' · dashed line = ' + esc(line) : '') + (stacked ? ' · Maps stack from the bottom.' : '') + (marked ? ' · ● Long map or blowout' : '') + '</p>'
+      + '<p class="v3p-c2__cap">Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + ', oldest to newest' + (line != null ? ' · dashed line = ' + esc(line) : '') + (projBar ? ' · dashed bar = projection' : '') + (stacked ? ' · Maps stack from the bottom.' : '') + (marked ? ' · ● Long map or blowout' : '') + '</p>'
       + supportStrip
       + detail + (L3 && V.inspectLine && !(study && study.changed) ? V.inspectLine({r: r, doc: doc, line: line, side: side, list: list, sel: sel, stat: stat, period: per,
           grade: !r.extra && doc.grade_inputs && doc.grade_inputs.sport === r.sport && sameBlock(r, doc.grade_inputs) ? doc.grade_inputs : null}) : '')
