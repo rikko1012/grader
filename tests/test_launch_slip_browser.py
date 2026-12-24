@@ -112,7 +112,13 @@ def add(p, sport, name, book="prizepicks"):
     p.locator("#hub-q").fill(name)
     btn = p.locator("#hub-rows tr[data-record]", has_text=name).locator(".h-add:not([disabled]):not(.is-on):not(.h-add-info)").first
     btn.wait_for(timeout=15000)
+    choose = btn.inner_text().strip() == "Side"
     btn.click()
+    if choose:                                                                               # no side of ours on this line: the member picks one on the card
+        p.wait_for_selector("#hub-detail [data-hub=history-side][data-id=under]", state="attached", timeout=15000)
+        p.evaluate("document.querySelector('#hub-detail [data-hub=history-side][data-id=under]').click()")
+        p.wait_for_selector("#hub-detail [data-hub=detail-add]:not([disabled])", state="attached", timeout=15000)
+        p.evaluate("document.querySelector('#hub-detail [data-hub=detail-add]:not([disabled])').click()")
     try:
         p.wait_for_function("n => +document.getElementById('hub-slip-count').textContent === n", arg=n + 1, timeout=15000)
     except sync_api.TimeoutError:
@@ -289,7 +295,7 @@ def test_the_picture_says_what_the_slip_says(slip, env, tmp_path, n):  # noqa: F
         add(p, sport, who, "prizepicks" if sport != "nfl" else "underdog")
     my_slip(p)
     legs = p.evaluate(LEGS)
-    assert len(legs) == n
+    assert len(legs) == n and (n != 4 or len({s for s, _ in SETS[n]}) == 4)
     path, drawn = picture(p, tmp_path, f"fixture-{n}")
     w, h = struct.unpack(">II", path.read_bytes()[16:24])
     assert w == 1080 and h > 600
