@@ -13,7 +13,8 @@ def test_other_host_redirects_before_oauth(srv, monkeypatch, host):
     r = req(srv, "GET", "/auth/login?next=reviews", headers={"Host": host})
     assert r["status"] == 302
     assert r["headers"]["location"] == "https://cs2-scout.onrender.com/auth/login?next=reviews"
-    assert "set-cookie" not in r["headers"]
+    note = r["headers"].get("set-cookie", "")                  # signin-1223: propsgrader.com notes that a sign-in started there, never who
+    assert "pkce" not in note and note.partition(";")[0] == ("cs2s_home=1" if host == "propsgrader.com" else "")
 
 
 def test_return_target_cannot_escape_allowlist(srv, monkeypatch):
