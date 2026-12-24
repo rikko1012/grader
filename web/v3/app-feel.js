@@ -379,12 +379,14 @@
 
     /* 4. pages: each comes back where it was left */
     var PAGE = /^hub-[a-z]+-section$/, at = page(), left = {}, noted = '', bringing = null, since = 0;
+    /* applike-1223: Slips keeps its tab in the app, so each of its tabs has a place of its own */
+    function slot(id) { var t = V.place && id === 'hub-studio-section' && $(id).querySelector('.h-studio-tabs [aria-selected="true"]'); return t ? id + '|' + t.getAttribute('data-id') : id; }
     function page() { for (var n = center.firstElementChild; n; n = n.nextElementSibling) if (PAGE.test(n.id) && !n.hidden) return n.id; return ''; }
     /* measured from the page's own top: what stands above it (the Edge strip, the title) differs from page to page */
     function keep() {
       var n = $(at);
       if (!n || n.hidden) return;                            /* the page has turned already: the list stands where the new one put it */
-      if (!bringing) left[at] = center.scrollTop > 0 ? center.scrollTop - n.offsetTop : null;
+      if (!bringing) left[slot(at)] = center.scrollTop > 0 ? center.scrollTop - n.offsetTop : null;
       noted = at;
     }
     on(center, 'scroll', function () { noted = ''; });         /* a place holds until the list moves */
@@ -409,12 +411,23 @@
       if (bringing) bringing();
       /* the phone's own Back can turn the page before its place is read: an older place of ours is not where the member left it, and the hub
          has put the board back by itself */
-      if (noted !== at) left[at] = null;
+      if (noted !== at) left[slot(at)] = null;
       at = id; since = Date.now(); soon(coolAll, 900);
-      if (left[id] != null) bring(id, left[id]);
+      id = slot(id);
+      if (left[id] != null) bring(at, left[id]);
       if (!still() && !inPop) { var f = run(center, [{opacity: .3}, {opacity: 1}], 120, 'ease-out', function () { f.stop(); }); }
     }
     on(center, 'touchstart', function () { if (bringing) bringing(); });
+    /* a tab of Slips is pressed: the one that opens stands where it was left */
+    function slipTab() {
+      var was = slot(at);
+      setTimeout(function () {
+        var now = slot(at);
+        if (now === was || at !== 'hub-studio-section') return;
+        if (bringing) bringing();
+        if (left[now] != null) bring(at, left[now]);
+      }, 0);
+    }
 
     /* a page the hub empties to say "Loading" while it reads again keeps what it showed until the new answer is in */
     ['hub-record-body', 'hub-book-board'].forEach(function (id) {
@@ -429,7 +442,7 @@
     });
 
     function mine(e) { e.preventDefault(); e.stopImmediatePropagation(); }
-    card = {gone: gone, keep: keep, back: function (e) {
+    card = {gone: gone, keep: keep, slip: slipTab, back: function (e) {
       if (!up(e.target, '#hub-card ' + CLOSE) || !goOut()) return false;
       mine(e);
       return true;
@@ -567,6 +580,7 @@
   on(W, 'click', function (e) {
     if (pressShut(e) || !card) return;
     card.keep();
+    if (V.place && up(e.target, '[data-hub="studio-tab"]')) card.slip();
     if (!e.isTrusted || e.defaultPrevented || card.back(e)) return;
     var a = up(e.target, '.sc-v3-tabs [data-v3-nav]');
     if (a) { card.tab(e, a); return; }

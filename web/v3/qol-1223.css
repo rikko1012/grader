@@ -12,6 +12,8 @@ html[data-ui-v3] #u-hub #hub-chips button>span{display:inline;height:auto;paddin
 html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg .u-x{right:2px;top:6px;width:44px;height:44px;display:grid;place-items:center}
 html[data-ui-v3] #u-hub .h-slip #hub-slip-content .u-leg .u-x{right:-2px}
 html[data-ui-v3] #u-hub .u-leg .u-leg-name[data-hub],html[data-ui-v3] #u-hub .u-leg :is(.sb-face,.sb-av){cursor:pointer}
+/* on a phone the name is one 20px line: a thumb gets 12px more above and below it, nothing is drawn differently */
+@media (max-width:768px){html[data-ui-v3] #u-hub .u-leg .u-leg-name[data-hub]{position:relative}html[data-ui-v3] #u-hub .u-leg .u-leg-name[data-hub]::after{content:"";position:absolute;inset:-12px 0}}
 html[data-ui-v3] #u-hub .u-leg .u-leg-name[data-hub]:focus-visible{outline:2px solid var(--sc-accent);outline-offset:2px;border-radius:4px}
 @media (hover:hover){html[data-ui-v3] #u-hub .u-leg .u-leg-name[data-hub]:hover{text-decoration:underline;text-underline-offset:3px}}
 html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-progress:has(>.u-more){padding:0;box-shadow:none}
