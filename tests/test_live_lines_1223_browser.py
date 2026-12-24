@@ -202,7 +202,7 @@ def test_an_open_card_stays_open_and_takes_the_new_line(engine, env, quick, monk
         while time.time() - t0 < 15 and f"{old + 1:g}" not in p.evaluate("()=>document.getElementById('hub-detail').innerText"):
             fresh()
             p.wait_for_timeout(400)
-        assert f"{old + 1:g}" in p.evaluate("()=>document.getElementById('hub-detail').innerText")
+        assert f"{old + 1:g}" in p.evaluate("()=>document.getElementById('hub-detail').innerText"), (old, p.evaluate(SHOWN)[:4], g.reads[-22:], ll.STATS, ll.stamps(["cs2"]))
         assert not p.evaluate("()=>document.getElementById('hub-card').hidden") and not g.errs
 
 
@@ -364,6 +364,9 @@ def test_a_board_this_member_does_not_get_stops_only_its_own_asking(engine, boar
 def test_switched_off_while_a_page_is_open_it_stops_asking(engine, board, monkeypatch):
     with Page(engine, board) as g:
         p = g.p
+        end = time.time() + 15                               # the first question comes 1.5 s after the script: later than the rows on a slow machine
+        while not g.asked("live?on") and time.time() < end:
+            p.wait_for_timeout(200)
         assert g.asked("live?on")
         monkeypatch.setenv("SCOUT_LIVE_LINES", "0")
         p.wait_for_timeout(3000)
