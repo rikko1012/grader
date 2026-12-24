@@ -11,7 +11,7 @@
   const txt = s => String(s).replace(/—/g, '–');
   const pct = p => txt(S.pct(p)), line = x => txt(S.line(x)), num = (x, d) => txt(S.num(x, d)), age = (t, n) => txt(S.age(t, n)), when = (t, o) => txt(S.localTime(t, o));
   const DAY = {weekday: 'short', hour: 'numeric', minute: '2-digit'}, SIDE = {over: 'Over', under: 'Under'}, STD = /^(standard|balanced|main|ladder_rung)$/;
-  const LGS = {nba: 'NBA', nfl: 'NFL'}, TTL = 120000, LIMIT = 15000;
+  const LGS = {nba: 'NBA', nfl: 'NFL'}, TTL = 120000, AWAY = 600000, LIMIT = 15000;
 
   /* ------------------------------------------------------------------------------------------------ reading the member API */
   let tok = null, exp = 0, base = '', minting = null, mintAt = 0;
@@ -203,8 +203,8 @@
     return el;
   }
   /* ------------------------------------------------------------------------------------------------ a page left open
-     el.vtLive = {at, load, draw, tick}. Shown again, back in front or back online: an answer older than two minutes, or one that did not come,
-     is read again, and what stands stays until the new one is here. The board changed: the letters follow it, nothing is asked. Once a minute,
+     el.vtLive = {at, load, draw, tick}. Shown again from another tool (once a whole page load): an answer read more than two minutes ago is read
+     again. Back in front or back online: more than ten minutes ago, as the old page did. One that did not come is read again either way, and what stands stays until the new one is here. The board changed: the letters follow it, nothing is asked. Once a minute,
      and nothing is asked: ages run on and started games leave. */
   let recs = 0, due = 0;
   const typing = el => { const a = document.activeElement; return !!a && el.contains(a) && (a.tagName === 'SELECT' || a.tagName === 'INPUT' && /^(text|search|number)$/.test(a.type)); };
@@ -215,13 +215,13 @@
     if (el.vtLive.over()) draw(el);
   }
   /* the tool is on screen as it was left */
-  function back(el) {
+  function back(el, limit) {
     if (!el.vtLive || document.hidden) return;
     if (el.vtRecs !== recs) draw(el);
     tick(el);
-    if (!(Date.now() - el.vtLive.at() < TTL)) el.vtLive.load();
+    if (!(Date.now() - el.vtLive.at() < (limit || TTL))) el.vtLive.load();
   }
-  const front = () => { if (shown) back(shown); };
+  const front = () => { if (shown) back(shown, AWAY); };
   document.addEventListener('visibilitychange', front);
   window.addEventListener('pageshow', e => { if (e.persisted) front(); });
   window.addEventListener('online', front);

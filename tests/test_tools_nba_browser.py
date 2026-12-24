@@ -488,9 +488,12 @@ def test_a_tool_left_open_reads_again_when_the_member_comes_back(go, tool):
     assert n >= 1
     p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     p.wait_for_timeout(1200)
-    assert p.api.hits.count(own) == n                                                        # a moment later: nothing is asked again
     _later(p, 6)
-    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")                      # back in the app
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    p.wait_for_timeout(1200)
+    assert p.api.hits.count(own) == n                                                        # read by this page minutes ago: not asked again, though the answer was built 25 min before
+    _later(p, 5)
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")                      # back in the app after more than ten minutes, the old page's rule
     p.wait_for_timeout(2500)
     assert p.api.hits.count(own) == n + 1, p.api.hits
     _tab(p, "/#/tools?v3=grader")
@@ -510,7 +513,7 @@ def test_a_failed_second_read_keeps_the_sheet_and_the_scroll(go):
     p.evaluate("document.getElementById('hub-center').scrollTop = 400")
     was = p.evaluate("document.getElementById('hub-center').scrollTop")
     p.api.mode["prizepicks"] = 500
-    _later(p, 6)
+    _later(p, 11)
     p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     p.wait_for_selector("text=The update did not load.")
     assert 0 < some <= full and rows(p).count() == some and p.locator("#vt-q").input_value() == "a"
