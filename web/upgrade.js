@@ -595,11 +595,13 @@
   const LIVE = { off: false, no: new Set(), full: new Map(), late: new Map(), books: new Map() };
   const liveVersion = (etag) => (/[0-9a-f]{24}/.exec(etag || "") || [null])[0];
   const liveOn = () => !LIVE.off && !!globalThis.ScoutLiveSteps && !TOKEN;
+  /* the board may be here before live-lines.js is: the version is kept either way, or this page would never ask for what changed */
+  const LIVE_LISTS = ["records", "exchange_rows", "novig_rows", "comparison_rows"];      /* live-lines.js LISTS */
   function liveHold(etag, doc) {                                       /* own copies of the lists: the page sorts and cuts its own */
-    const v = liveOn() ? liveVersion(etag) : null;
+    const v = LIVE.off || TOKEN ? null : liveVersion(etag);
     if (!v) return null;
     const copy = Object.assign({}, doc);
-    for (const k of window.ScoutLiveSteps.LISTS) if (Array.isArray(copy[k])) copy[k] = copy[k].slice();
+    for (const k of LIVE_LISTS) if (Array.isArray(copy[k])) copy[k] = copy[k].slice();
     return { v, doc: copy };
   }
   /* why there was none decides when this board is asked again: lost or late = in a few seconds, with more patience each time; the server

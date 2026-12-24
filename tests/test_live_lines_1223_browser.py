@@ -2,8 +2,10 @@
 in its place, with nothing downloaded again; a page nobody looks at asks nothing; whatever goes wrong, the board on screen stays."""
 import copy
 import json
+import re
 import time
 from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 
 import pytest
 
@@ -360,6 +362,42 @@ def test_a_board_this_member_does_not_get_stops_only_its_own_asking(engine, boar
         g.shows(rid, f"{float(line) + 1:g}", 15000)
         assert p.evaluate("()=>[scoutLiveHooks.wait('nba'),!!scoutLiveHooks.held('cs2')]") == [False, True]      # the others go on
         assert not g.errs
+
+
+def test_the_live_part_that_arrives_after_the_board_still_asks(engine, board):
+    """The board was read before live-lines.js had run (one page in three on a slow machine): the page kept no version of it and never asked."""
+    c = engine.new_context(viewport=PHONE)
+    try:
+        c.add_cookies([{"name": whop_auth.COOKIE, "value": "good-live", "url": board.url}])
+        c.route("https://**/*", lambda r: r.abort())
+        p, reads = c.new_page(), []
+        p.on("response", lambda r: reads.append(r.url.split("/api/upgrade/", 1)[1]) if "/api/upgrade/" in r.url else None)
+        p.add_init_script("""try{localStorage.setItem('scout-tour-v1','seen')}catch(e){}
+          let steps,wait=true;window.__early=()=>{wait=false};Object.defineProperty(window,'ScoutLiveSteps',{configurable:true,get:()=>wait?undefined:steps,set:v=>{steps=v}});""")
+        p.goto(board.url + "/#/board?sport=cs2")
+        p.wait_for_selector(ROW, state="attached", timeout=30000)
+        end = time.time() + 20
+        while not any(r.split("?")[0] == "board" for r in reads) and time.time() < end:
+            p.wait_for_timeout(100)
+        p.wait_for_timeout(1500)
+        p.evaluate("()=>__early()")                              # only now is it there
+        rid, line = p.evaluate(SHOWN)[0]
+        n = sum(r.split("?")[0] == "board" for r in reads)
+        board.put(edit({rid}))
+        end = time.time() + 20
+        while dict(p.evaluate(SHOWN)).get(rid) != f"{float(line) + 1:g}" and time.time() < end:
+            p.wait_for_timeout(200)
+        assert dict(p.evaluate(SHOWN))[rid] == f"{float(line) + 1:g}", reads[-20:]
+        assert any(r.startswith("live?board") for r in reads) and sum(r.split("?")[0] == "board" for r in reads) == n
+    finally:
+        c.close()
+
+
+def test_both_files_name_the_same_lists():
+    web = Path(server.__file__).parent / "web"
+    a = re.search(r"LISTS = (\[[^]]*\])", (web / "v3" / "live-lines.js").read_text(encoding="utf-8")).group(1)
+    b = re.search(r"LIVE_LISTS = (\[[^]]*\])", (web / "upgrade.js").read_text(encoding="utf-8")).group(1)
+    assert json.loads(a.replace("'", '"')) == json.loads(b)
 
 
 def test_switched_off_while_a_page_is_open_it_stops_asking(engine, board, monkeypatch):
