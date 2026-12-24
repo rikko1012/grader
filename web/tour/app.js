@@ -181,6 +181,24 @@
     if (!known()) fresh = performance.now();               // (Whop's window was closed): after a real sign-in this page is gone
     try { localStorage.setItem(KEY, JSON.stringify({in: 1, on: today()})); } catch (e) { /* storage is blocked: the opening screen it is */ }
   }
+  // The site is away for up to a minute while a new version starts, and the app's own sign-in gives up at its first unanswered call. So the
+  // button asks first, waits as long as it takes, and only then hands over.
+  let entering = 0;
+  async function signIn(a) {
+    if (entering) return;
+    const run = entering = Date.now(), words = a.innerHTML, end = run + 90000;
+    const free = () => { if (entering === run) { entering = 0; a.innerHTML = words; a.removeAttribute('aria-busy'); } };
+    const up = async () => { const stop = new AbortController(), t = setTimeout(() => stop.abort(), 6000); try { return (await fetch('/auth/me', {cache: 'no-store', signal: stop.signal})).ok; } catch (e) { return false; } finally { clearTimeout(t); } };
+    a.setAttribute('aria-busy', 'true');
+    const slow = setTimeout(() => { if (entering === run) a.textContent = 'Opening sign in'; }, 350);
+    let ok = await up();
+    while (!ok && Date.now() < end) { await new Promise(r => setTimeout(r, 2000)); ok = await up(); }
+    clearTimeout(slow);
+    if (!ok) { free(); tell('Prop Grader is not answering. Check your connection, then tap again.'); return; }
+    setTimeout(free, 2500);                                // the shell opens its own sheet over this page, which is still here when that closes
+    remember();
+    location.assign(a.getAttribute('href'));
+  }
   function forget() { if (fresh && performance.now() - fresh > 1200) { fresh = 0; try { localStorage.removeItem(KEY); } catch (e) { /* nothing was kept */ } } }
 
   // ---- the plan step
@@ -230,7 +248,7 @@
       const back = () => { returned(); if (!document.hidden && (S.out || apple()) && S.step === T.LAST) dock(); };
       document.addEventListener('visibilitychange', back);
       addEventListener('pageshow', e => { if (e.persisted) back(); });       // from our pay page, which this same view shows
-      $('whop').addEventListener('click', () => { tick('light'); remember(); });
+      $('whop').addEventListener('click', e => { e.preventDefault(); tick('light'); signIn($('whop')); });
       addEventListener('pointerdown', forget, true);
       addEventListener('keydown', e => { if (e.key === 'Escape' && S.in) leave(); });
       if ('account' in page.dataset) {                     // they may be paying right now: the board opens as soon as Whop says so (today's gate does the same)
