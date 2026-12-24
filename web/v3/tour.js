@@ -338,6 +338,38 @@
       }}
   ];
 
+  /* launch-1225 4.2 (waiting mark "tour5"): the walkthrough in five steps, one sentence each. A bold word is read from the target itself, so
+     the sentence never names what this screen does not show. The rest is in "What everything does". The key stays the same: a member who
+     finished the longer tour is not asked again. */
+  var FIVE = (' ' + (root.dataset.launch || '') + ' ').indexOf(' tour5 ') >= 0;
+  function bold(el) { var t = vis(el) ? txt(el) : ''; return t ? '<b>' + esc(t) + '</b>' : ''; }
+  function say(s) { return '<p>' + s + '</p>'; }
+  var STEPS5 = [
+    {id: 'sports', title: 'Pick a sport', has: STEPS[0].has, prep: STEPS[0].prep, target: STEPS[0].target, body: function () {
+      var all = bold(first(['.rx-sport-list']));
+      return say('Tap a sport to see its props' + (all ? ', or ' + all + ' for the full list' : '') + '.');
+    }},
+    {id: 'read', title: 'Read a card', has: STEPS[1].has, prep: STEPS[1].prep, target: STEPS[1].target, body: function (el) {
+      var q = function (s) { return bold(el && el.querySelector(s)); };
+      var g = q('.h-grade'), p = q('.h-direction span'), u = q('.pc-stake b') || q('.sc-stake b'), out = [];
+      if (g) out.push(g + ' is the grade');
+      if (p) out.push(p + (g ? ' the chance' : ' is the chance of Grader\u2019s side'));
+      if (u && out.length) out.push(u + ' the stake');
+      return say(out.length ? list(out) + '.' : 'Each card shows the player, the line and Grader\u2019s side.');
+    }},
+    {id: 'open', title: 'Open it', low: true, has: STEPS[1].has, prep: function () { return openCard(); }, target: function () { return first(['#hub-detail>#hub-decision', '#hub-detail>.h-card-head']); }, body: function () {
+      return say('Tap a player\u2019s name to see the whole pick: line, chance, stake and past results.');
+    }},
+    {id: 'slip', title: 'Build a slip', has: function () { return true; }, prep: function () { closeCard(); return Promise.resolve(true); },
+      target: function () { return first(['.sc-v3-bar .sc-slip', '.sc-v3-tabs [data-v3-nav="slips"]']); }, body: function () {
+        return say('Picks you add land in <b>Slip' + (vis(D.querySelector('.sc-v3-bar .sc-slip')) ? '' : 's') + '</b>, where Grader can also build a whole slip for you.');
+      }},
+    {id: 'picks', title: 'Find it in My picks', last: true, has: function () { return true; }, prep: function () { return Promise.resolve(true); },
+      target: function () { return first(['.sc-v3-bar .sc-nav [data-v3-nav="picks"]', '.sc-v3-tabs [data-v3-nav="picks"]']); }, body: function () {
+        return say('Slips you track are in <b>My picks</b>, each pick with its line, chance and result.');
+      }}
+  ];
+
   /* ------------------------------------------------------------------ the overlay */
   var T = {on: false, i: -1, list: [], seq: 0, el: null, card: null, spot: null, live: null, from: null, rowKey: null, openedCard: false, raf: 0, auto: false,
     page: null, seen: [], done: false};   /* changelog-bell-1220: page = the page tour's id (null = the walkthrough) */
@@ -378,6 +410,8 @@
     if (T.page && k === n - 1) return '<button type="button" class="sc-tour__skip" data-tour="skip">Close</button><span class="sc-tour__sp"></span>' + back +
       '<button type="button" class="sc-tour__btn sc-tour__go" data-tour="finish">Done</button>';
     /* --- /changelog-bell-1220 --- */
+    if (FIVE && !T.page && k === n - 1) return '<button type="button" class="sc-tour__skip" data-tour="guide">Full guide</button><span class="sc-tour__sp"></span>' + back +
+      '<button type="button" class="sc-tour__btn sc-tour__go" data-tour="finish">Done</button>';
     if (step.last || k === n - 1) {
       return '<button type="button" class="sc-tour__skip" data-tour="finish">Finish</button><span class="sc-tour__sp"></span>' + back +
         '<button type="button" class="sc-tour__btn sc-tour__go" data-tour="guide">' + ICON_GUIDE + 'Open the guide</button>';
@@ -466,7 +500,7 @@
       else if (r.top - 12 - ch >= lo && (r.top + r.bottom) / 2 > vh / 2) top = r.top - 12 - ch;
       else if (r.bottom + 12 <= hi) top = r.bottom + 12;
       else if (r.top - 12 - ch >= lo) top = r.top - 12 - ch;
-      else top = (r.top + r.bottom) / 2 > vh / 2 ? lo : hi;
+      else top = !step.low && (r.top + r.bottom) / 2 > vh / 2 ? lo : hi;
     } else if (!r) { left = vw - cw - 24; top = vh - ch - 24; }
     else {
       /* below, above, right or left of it; a long step that fits nowhere at 400 px tries a wider, shorter card first */
@@ -552,7 +586,7 @@
     T.scroll = boardShown() && !G.on ? [hc ? hc.scrollTop : 0, window.scrollX, window.scrollY] : null;
     /* --- changelog-bell-1220: start({id, steps}) runs a page tour (web/v3/page-tours.js) on this engine; it never writes KEY --- */
     T.page = o.id && Array.isArray(o.steps) ? String(o.id) : null; T.seen = []; T.done = false;
-    T.list = (T.page ? o.steps : STEPS).filter(function (s) { try { return s.has(); } catch (e) { return false; } });
+    T.list = (T.page ? o.steps : FIVE ? STEPS5 : STEPS).filter(function (s) { try { return s.has(); } catch (e) { return false; } });
     if (!T.list.length) { T.page = null; T.scroll = null; return false; }
     if (!T.page) markSeen();
     /* --- /changelog-bell-1220 --- */
