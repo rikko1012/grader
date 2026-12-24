@@ -93,6 +93,10 @@ def half(sport):
     return sport in HALF and _on("SCOUT_CFB_HALF")
 
 
+def agree(sport):
+    return sport in AGREE and _on("SCOUT_NBA_AGREE")
+
+
 def pays_on():
     """std-1: every sport's own letter counts what its side pays where that is less than a standard pick."""
     return _on("SCOUT_LETTER_PAYS")
@@ -140,6 +144,9 @@ WEIGHT = (.80, .15, .35)
 # NBA: where the books price a side at 58% or more and the app still pays the standard price, that side won 46-57% of 700 later
 # lines (the app's line is the newer one), so the chance is drawn in towards 60% and the letter stops at B
 CROWDED = {"nba": (.58, .02, .06)}
+# NBA, a line graded from book prices and our held model: a letter only where the model is on the same side. Dec 1-20 (3,651 letters): 56.9%
+# won with it, 48.7% against it; before Dec 1 57.5% and 56.1% (cs2_scout_ops/logs/night_1223/models/nba). Off: SCOUT_NBA_AGREE=0
+AGREE = frozenset(("nba",))
 EXCHANGES = ("polymarket", "kalshi", "novig")
 ESTIMATE = "Model estimate"
 # how much a typical game one spread over the line is worth (logit), fitted to Dec 1 and held well under the fit where lines are few
@@ -593,7 +600,8 @@ def chance(rec, read):
         po, mid = _crowded(sport, rec, _sig(lo)), read.centre()
         if both and abs(po - .5) < NEAR and sport not in NEAR_OFF and mid is not None and mid != line and (mid > line) != (po >= .5):
             po = 1 - po                                      # a price this even names no side: the projection does
-        return po, "model+books" if model else "books", {"books": price[1], "at": price[2]}
+        return po, "model+books" if model else "books", {
+            "books": price[1], "at": price[2], "against": bool(model) and model[0] * (po - .5) <= 0}
     if model:                                                # the model held this chance back: its own projection counts as much
         x, at = model[0], 0.
         if form and form[2] == 2:
@@ -831,10 +839,15 @@ def _view(rec, read=None, now=None):
     name = letter(sport, p, r)
     if sport in CROWDED and how in ("books", "model+books") and name in ("A+", "A", "A-"):
         name = "B"
+    held_back = bool(x.get("against")) and name not in ("Lean", "D") and agree(sport)
+    if held_back:
+        name = "Lean"
     u = stake(sport, name, r)
     m = rec.get("market") or {}
     mid = shown(read, how, rec["offer"]["line"], po, sport, m.get("stat"), m.get("stat_label") or "")
     text = _basis(how, dict(x, shown=mid, ours=read.form is not None), rec, side, p, one[0] if len(one) == 1 else None)
+    if held_back:
+        text += " Our model is on the other side, so this stays a Lean."
     new = {k: v for k, v in sc.items() if k not in _DROP}
     if new.get("range80") is None:
         new.pop("range80", None)
