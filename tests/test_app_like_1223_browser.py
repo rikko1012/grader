@@ -68,7 +68,7 @@ def test_another_page_keeps_its_place_too(app):  # noqa: F811
 
 def test_nothing_zooms(app):  # noqa: F811
     p = app()
-    assert re.search(r"maximum-scale=1, user-scalable=no$", p.evaluate("document.querySelector('meta[name=viewport]').content"))
+    assert re.search(r"initial-scale=0\.75, minimum-scale=0\.75, maximum-scale=0\.75, user-scalable=no$", p.evaluate("document.querySelector('meta[name=viewport]').content"))
     assert p.evaluate("getComputedStyle(document.querySelector('#hub-center')).touchAction") == "pan-y"
     assert p.evaluate("(() => { const e = new Event('gesturestart', {bubbles: true, cancelable: true}); document.body.dispatchEvent(e); return e.defaultPrevented; })()")
     site = app(ua=SAFARI)                                                    # a browser keeps its own zoom

@@ -39,6 +39,23 @@ def test_only_the_app_gets_the_copy_and_the_switch_takes_it_back(v3env, monkeypa
     assert ask(v3env.base, APP)[1] == ask(v3env.base, SAFARI)[1] and OPEN not in ask(v3env.base, APP)[1]
 
 
+def test_the_app_shows_its_page_at_three_quarters_and_the_site_never_does(v3env, monkeypatch):
+    """app-size-1224 (owner 2026-12-24, a picture of the site in Safari at 75 %: "Make the in app feel & look like this")"""
+    for k in ("SCOUT_UI_V3", "SCOUT_UPGRADE", "SCOUT_APP_FEEL"):
+        monkeypatch.setenv(k, "1")
+    said = lambda ua: re.findall(rb'<meta name="viewport" content="([^"]*)"', ask(v3env.base, ua)[1])  # noqa: E731
+    monkeypatch.setenv("SCOUT_APP_SCALE", "1")
+    before, site = said(APP), said(SAFARI)
+    monkeypatch.delenv("SCOUT_APP_SCALE")
+    assert said(APP) == [b"width=device-width, initial-scale=0.75, minimum-scale=0.75, maximum-scale=0.75, user-scalable=no"]
+    assert said(SAFARI) == site == before and len(site) == 1 and b"0.75" not in site[0]
+    monkeypatch.setenv("SCOUT_APP_SCALE", "0.85")                       # read per request: another size needs no release
+    assert b"initial-scale=0.85" in said(APP)[0]
+    for raw, size in (("nonsense", 0.75), ("3", 1.0), ("0.1", 1.0), ("nan", 1.0), ("", 0.75)):
+        monkeypatch.setenv("SCOUT_APP_SCALE", raw)
+        assert ui_v3.app_scale() == size
+
+
 def test_no_style_sheet_script_or_answer_holds_up_the_apps_first_paint(v3env, monkeypatch):
     """The first frame (app-first.html) is the first thing in the body, and nothing before it blocks: every sheet of the head is fetched
     at once and switched on when it is in, in its old place; the three sheets server.upgrade_page's script adds are too."""
