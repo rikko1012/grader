@@ -574,6 +574,7 @@ def test_a_pick_is_felt_when_it_is_on_the_slip(app):
     add = p.locator("#hub-rows .h-add").first
     assert felt(p, lambda: add.click()) == ["light", "success"]
     assert felt(p, lambda: add.click()) == ["light"]                          # it is there already: it is shown, nothing new
+    p.locator('.sc-v3-tabs [data-v3-nav="board"]').click()                     # (the slip was opened to show it)
     assert felt(p, lambda: p.locator("#hub-rows .h-star").first.click()) in (["light"], ["light", "success"])
     assert felt(p, lambda: (p.mouse.move(200, 500), p.mouse.wheel(0, 900))) == [] and not p.errors
 

@@ -558,18 +558,14 @@
       var s = [].filter.call(center.children, function (n) { return n.nodeName === 'SECTION' && !n.hidden; })[0], b = s && s.querySelector('[data-hub="refresh-markets"]');
       return b && !b.disabled && b.getClientRects().length ? b : hub.querySelector('.h-refresh[data-hub="refresh"]') || hub.querySelector('[data-hub="refresh"]');
     }
-    /* when lines last came: an answer "nothing changed" leaves a sport the same Map */
-    var maps = {}, came = 0;
-    D.addEventListener('scout-board-committed', function (e) { 
-      var d = e.detail || {};
-      if (!d.records || d.records === maps[d.sport]) return;
-      if (maps[d.sport] || !D.querySelector('#hub-rows>tr[data-record]')) came = Date.now();      /* (the first one heard of may be the copy that is on the screen) */
-      maps[d.sport] = d.records;
-    });
+    /* did new lines come? An answer "nothing changed" leaves every line the object it was (board.js boardRecs) */
+    function lines() { return V.boardRecs ? V.boardRecs() : {}; }
+    function other(was) { var now = lines(), k = Object.keys(now); return k.length !== Object.keys(was).length || k.some(function (id) { return now[id] !== was[id]; }); }
     function refresh(from) {
       var b = button(), t0 = Date.now(), t = 0, mo = null, over = false;
       if (!b) { finish(from); return; }
       busy = true;
+      var was = Object.assign({}, lines());
       ring.classList.add('is-on');
       ring.style.opacity = 1; ring.style.transform = 'translate3d(0,12px,0)';
       ease(from, REST, function () {});
@@ -577,7 +573,7 @@
       function end() {
         if (over) return;
         over = true; clearTimeout(t); mo.disconnect();
-        if (came >= t0 && !V.offline) tick('success'); else if (V.offline) tick('error');      /* new lines, or none could come; nothing new says nothing */
+        if (V.offline) tick('error'); else if (other(was)) tick('success');      /* new lines, or none could come; nothing new says nothing */
         requestAnimationFrame(function () { busy = false; finish(CALM.matches ? 0 : REST); });       /* after the frame that shows the new board */
       }
       function check() { if (!working() && Date.now() - t0 > 600) end(); }
