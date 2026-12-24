@@ -5,13 +5,14 @@
      2. no zoom: not by a double tap, not by two fingers, not by a field that is pressed
      3. Terms, Privacy, Contact and the Public Record open as a sheet over the page that is there, without a new page being loaded; any
         other page of ours opens in the app, never in a browser beside it
-     5. Props, Form and Community each stand where they were left, and so do the tabs of Slips (list.__stay, read by upgrade-hub.js and app-feel.js)
+     5. Props, Form and Community each stand where they were left, and so do the tabs of Slips (app-feel.js)
      4. a page the phone kept as it was (Terms and back) reads its lines again when they are old */
 (function () {
   'use strict';
   var W = window, D = document, root = D.documentElement, V = W.ScoutV3;
   if (!V || !root.hasAttribute('data-app-feel')) return;
   function $(id) { return D.getElementById(id); }
+  var P = window.AppPlace = V.place = {};          /* the installed app keeps places: upgrade-hub.js (the tab of Slips; it adds page() and go() of the board) and app-feel.js read it */
 
   /* ---------------------------------------------------------------- 2. no zoom */
   var vp = D.querySelector('meta[name="viewport"]');
@@ -121,7 +122,7 @@
     if (!sec || bringing) return;
     var q = sec.id === 'hub-board-section' ? null : sec.querySelector('input[type="search"][id]');      /* (the board keeps its own) */
     try {
-      sessionStorage.setItem(SPOT, JSON.stringify({hash: location.hash, sec: sec.id, page: list.__page && sec.id === 'hub-board-section' ? list.__page.page() : 0, y: Math.max(0, list.scrollTop - sec.offsetTop), row: sec.id === 'hub-board-section' && list.scrollTop > 0 ? rowAt() : null,
+      sessionStorage.setItem(SPOT, JSON.stringify({hash: location.hash, sec: sec.id, page: P.page && sec.id === 'hub-board-section' ? P.page() : 0, y: Math.max(0, list.scrollTop - sec.offsetTop), row: sec.id === 'hub-board-section' && list.scrollTop > 0 ? rowAt() : null,
         q: q && q.value ? [q.id, q.value] : null, card: card && !card.hidden && detail && detail.dataset.id || '', at: Date.now()}));
     } catch (e) { /* storage blocked: it opens at the top */ }
   }
@@ -156,9 +157,9 @@
       }
       if (!paged) {                                             /* asked again only when the board has more or fewer lines than the last time */
         n = $('hub-pagination').textContent;
-        if (!list.__page || n === asked) return;
+        if (!P.go || n === asked) return;
         asked = n;
-        if (!list.__page.go(s.page)) return;
+        if (!P.go(s.page)) return;
         paged = true;
       }
       if (!placed) {
@@ -182,7 +183,7 @@
   }
   V.onHub(function (h) {
     hub = h; list = $('hub-center');
-    if (list) { list.__stay = true; again(); list.addEventListener('scroll', soon, {passive: true}); }
+    if (list) { again(); list.addEventListener('scroll', soon, {passive: true}); }
     var sec = $('hub-board-section');
     if (sec && list) new MutationObserver(function () { requestAnimationFrame(viewed); }).observe(sec, {attributes: true, attributeFilter: ['data-rx-mode']});
   });
