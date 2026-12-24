@@ -26,6 +26,16 @@ def _h(x):
     return hashlib.sha256(s.encode()).hexdigest()[:20]
 
 
+def _plain(rec):
+    """lp-1 (2026-12-24): a chance made with book prices also names their count, scout.validation.books; the goldens predate it. That one key
+    is checked and taken out, every other byte is still compared."""
+    v = (rec.get("scout") or {}).get("validation") or {}
+    if "books" in v:
+        assert v["books"] == rec["market_chance"]["sources"] > 0
+        rec = dict(rec, scout=dict(rec["scout"], validation={k: x for k, x in v.items() if k != "books"}))
+    return rec
+
+
 def test_nba_records_on_mains_quotes_differ_from_main_only_by_the_basis_key(monkeypatch):
     monkeypatch.setenv("SCOUT_UNITS_ALL", "1")  # the Dec 3 golden was captured under ua-1
     b = FIX["boards"]["nba"]
@@ -42,7 +52,7 @@ def test_nba_records_on_mains_quotes_differ_from_main_only_by_the_basis_key(monk
             assert sc["chance_basis"] == "incl_push" and "shown" not in sc      # this subset: half lines only
             rec = dict(rec, scout={k: v for k, v in sc.items() if k != "chance_basis"})
             based += 1
-        assert _h(rec) == want
+        assert _h(_plain(rec)) == want
     assert len(gold["records"]) == sum(len(m["q"]) for m in ms) >= 20 and based == len(gold["records"])
 
 
@@ -54,7 +64,7 @@ def test_nba_records_x_and_cards_are_byte_identical_to_the_reviewed_branch_golde
     gold = BR["golden_records_nba"]
     assert sorted(out) == sorted(gold) and BR["main_sha"] == FIX["main_sha"]
     for k in sorted(gold):
-        assert [_h(x) for x in out[k]] == gold[k], k
+        assert [_h(_plain(x) if k == "records" else x) for x in out[k]] == gold[k], k
 
 
 def test_binding_default_changes_only_the_thirteen_legacy_stakes_and_their_wording(monkeypatch):
