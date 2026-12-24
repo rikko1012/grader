@@ -180,6 +180,8 @@ jobs:
         run: >-
           python -m pytest -q --junitxml=test-results/browser-research.xml
           tests/test_changelog_bell_1220_browser.py
+          tests/test_community_slips_1223_browser.py
+          tests/test_qol_1223_browser.py
           tests/test_distinct_1220_browser.py
           tests/test_tour_1220_browser.py
           tests/test_tour_1221_browser.py
@@ -187,6 +189,10 @@ jobs:
           tests/test_player_round_flags_browser.py
           tests/test_iphone_welcome_browser.py
           tests/test_iphone_welcome_member_browser.py
+          tests/test_app_tour_1223.py
+          tests/test_app_way_1223.py
+          tests/test_pay_1223.py
+          tests/test_tour_v2_1222.py
           tests/test_member_line_replay_browser.py
           tests/test_research_manual_line_browser.py
           tests/test_exchange_filters_1221_browser.py

@@ -37,6 +37,7 @@ MEDIA = {   # read at full size before pinning: one CS2 board and card of Dec 22
     "/landing/board-first.mp4": "fe6f951d50e2dfc9",
     "/landing/board-first.webm": "8f200165f379a2aa",
     "/landing/board-first-poster.webp": "b97fc6dd42465cdd",
+    "/landing/board-first-poster-564.webp": "95e1331dc93843b7",      # the poster above, 564 px wide
     "/landing/home-board-1180.webp": "b24e536b776e5f69",
     "/landing/home-board-2360.webp": "29bc8e9b8c5c6899"}
 
@@ -159,7 +160,7 @@ def test_counts_are_the_products_own(on, monkeypatch):
         s = text(on)
         sp = landing_multi2.sports(landing_v3.sports_on())
         strip = section(s, '<section class="pf"')
-        assert re.findall(r"<b>(\d+)</b>", strip) == [str(len(sp)), str(len(landing_multi.apps())), "1"]
+        assert re.findall(r"<b>(\d+)</b>", strip) == [str(len(sp)), str(len(landing_multi.named_apps())), "1"]
         h = section(s, '<section class="hero"')
         assert f"NBA, NFL, CS2 and {len(sp) - 3} more sports." in h
         assert "prop types" not in strip + h and "sportsbooks" not in strip and not re.search(r"\d+ prop types", words(s))

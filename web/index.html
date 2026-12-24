@@ -1177,10 +1177,20 @@ function showGate(state) {
   const ERR = {expired: "Sign-in expired - please try again", whop: "Whop sign-in did not complete - please try again",
                no_account: "Whop didn't return your account - please try again"};
   const err = errCode ? (Object.prototype.hasOwnProperty.call(ERR, errCode) ? ERR[errCode] : "Sign-in did not complete - please try again") : "";
+  // Whoever paid with another email comes out here too: Whop signs the account in again that it knows in this browser, without a question.
+  // So this is said before anything is sold. A 401 answer carries no name.
+  const other = `<div class="small muted gate-who" style="margin-bottom:10px">${state.name ? `Signed in as <b>${esc(state.name)}</b>. ` : ""}Paid with another email? Sign out at <a href="https://whop.com/" target="_blank" rel="noopener">whop.com</a>, then <a href="/auth/login">sign in here</a> with that one.</div>`;
+  // past_due: the renewal failed and Whop keeps trying the card for days. The way to that card, never a second plan to buy. (Its .v3-renew
+  // gap keeps v3/account.js from adding "Membership ended? Renew it": nothing has ended.)
   g.innerHTML = state.signed_in
-    ? `<h3 style="margin:0 0 8px">Your Whop account doesn't have access yet</h3>
+    ? `${state.past_due === true ? `<h3 style="margin:0 0 8px">Your last payment did not go through</h3>
+       <div class="small muted" style="margin-bottom:14px">Update your card on Whop. Your board opens here by itself once the payment is through.</div>
+       <a class="go" style="display:inline-block;text-decoration:none;padding:10px 18px" href="https://whop.com/@me/settings/memberships">Update your card on Whop</a>
+       <div class="v3-renew" style="height:14px"></div>${other}`
+       : `<h3 style="margin:0 0 8px">Your Whop account doesn't have access yet</h3>
+       ${other}
        <div class="small muted" style="margin-bottom:14px">The grader is for paid members only.</div>
-       ${up ? `<a class="go" style="display:inline-block;text-decoration:none;padding:10px 18px" href="${esc(up)}">Join Monthly on Whop</a>` : ""}${planOpts(state.plans)}
+       ${up ? `<a class="go" style="display:inline-block;text-decoration:none;padding:10px 18px" href="${esc(up)}">Join Monthly on Whop</a>` : ""}${planOpts(state.plans)}`}
        <div class="small" style="margin-top:14px"><a href="/auth/logout">Sign out</a> · <a href="/auth/login">Signed up just now? Check again</a></div>
        <div class="small muted" style="margin-top:8px">Just joined? This page lets you in automatically within a minute.</div>${perks}`
     : `<h3 style="margin:0 0 8px">Members only</h3>

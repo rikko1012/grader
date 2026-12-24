@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+import board_first
 import server
 import whop_auth
 from tests.test_speed_pages_1217_browser import big, click, pick  # noqa: F401
@@ -280,9 +281,13 @@ def pack_of(old, env, sport="cs2", players=48, until=None, at=None):  # noqa: F8
     if leagues:
         counts["leagues"] = len(leagues)
     hits = {k: v for k, v in (old.get("hits") or {}).items() if f"{sport}|{k}" in {rid(r) for r in recs}}
-    return {**{k: v for k, v in doc.items() if k not in ("records", "exchange_rows", "novig_rows", "comparison_rows")}, "sport": sport, "records": [r for r in recs if not gone(r)],
+    recs = [r for r in recs if not gone(r)]
+    _, ev, be = board_first.rules()                 # "In match #5 of 12" is counted over the whole board: the server's own numbers for it
+    read = {rid(r): board_first._read(r, 0, 0, ev, be, (old.get("hits") or {}) if sport == "cs2" else {}) for r in doc["records"]}
+    place = board_first._places([x for x in read.values() if board_first._open(x, doc.get("feeds") or {}, at)], [read[rid(r)] for r in recs])
+    return {**{k: v for k, v in doc.items() if k not in ("records", "exchange_rows", "novig_rows", "comparison_rows")}, "sport": sport, "records": recs,
             "first": {"v": 1, "until": until or at + 80, "sort": "start" if old["look"]["sort"] == "start" else "edge", "players": len(want), "all": total <= len(want),
-                      "more": {who(by[k]): old["more"][k] for k in lead if old["more"][k]}, "counts": counts, **({"hits": hits} if hits else {})}}
+                      "more": {who(by[k]): old["more"][k] for k in lead if old["more"][k]}, "counts": counts, "place": place, **({"hits": hits} if hits else {})}}
 
 
 def test_the_first_page_is_todays_page_and_the_full_board_replaces_it_in_place(engine, members):

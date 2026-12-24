@@ -228,7 +228,7 @@ def test_cache_keys_read_as_main_while_off(monkeypatch):
     calls = []
 
     class Srv:
-        def shared(self, key, fn, ttl=None):
+        def shared(self, key, fn, ttl=None, stale=0):
             calls.append(key)
             return 200, b"{}"
     wb.board(Srv(), "cs2", "sleeper")

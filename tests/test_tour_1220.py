@@ -54,6 +54,8 @@ def test_flag_off_bundle_is_the_bundle_without_the_tour(monkeypatch, name):
     monkeypatch.setenv("SCOUT_BOOKS_ON_CARDS", "0")                    # bl-1222: the book-lines part follows the tour too
     monkeypatch.setenv("SCOUT_LIVE_LINES", "0")                        # live-1223: and so does the live-lines part
     monkeypatch.setenv("SCOUT_CARDS_1223", "0")                        # cards-1223: the phone card's sheet follows it as well
+    monkeypatch.setenv("SCOUT_QOL_1223", "0")                          # qol-1223: so do the small helps
+    monkeypatch.setenv("SCOUT_APP_FEEL", "0")                          # app-feel-1222: the installed app's parts come last
     monkeypatch.setenv("SCOUT_TOUR", "1")
     on = ui_v3.bundle(name)
     assert b"/* ---- web/v3/tour." in on and on.startswith(without_tour(name))

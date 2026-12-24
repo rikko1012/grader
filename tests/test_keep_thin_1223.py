@@ -34,6 +34,15 @@ def test_the_answer_keeps_three_fields_of_a_graded_row():
     assert rows and all(type(v) is tuple and len(v) == 3 for v in rows.values())
 
 
+def test_market_edge_reads_the_side_of_a_graded_row_from_those_fields():
+    """Live, December 23 22:56Z: market edge answered 503 for NBA and NFL, because its reader still expected the whole block."""
+    shown = json.loads(g.board_body("nba", body(row(1), row(2, player="p2", history=hist(15, 5, 14.0)))))["records"]
+    sides = {(r["offer"]["platform"], r["offer"]["offer_id"]): r["scout"]["side"] for r in shown if g.graded(r)}
+    assert sides and set(sides.values()) <= {"over", "under"}
+    assert {k: g.shown_side("nba", *k) for k in sides} == sides
+    assert g.shown_side("nba", "underdog", "not on the board") is None and g.shown_side("nfl", *next(iter(sides))) is None
+
+
 def test_the_comparison_step_lets_the_ungraded_copy_go(monkeypatch):
     a, tail, attached = _priced(_nv())
     monkeypatch.setattr(sq, "CACHE", {})
@@ -177,7 +186,7 @@ def test_an_unchanged_list_on_an_unchanged_board_is_not_built_again(listed):
 def test_every_answer_is_the_one_a_full_build_gives(listed, monkeypatch):
     """Every 10 s until the lists are too old: the kept view equals the built one in everything a reader sees."""
     seen, kept = [], 0
-    for _ in range(40):
+    for _ in range(100):
         got = {}
         for on_ in ("1", "0"):
             monkeypatch.setenv("SCOUT_LISTED_SKIP", on_)

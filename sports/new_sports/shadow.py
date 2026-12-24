@@ -388,7 +388,10 @@ def _run_limits(root, env, explicit):
     space = disk_room.room(root, env)
     if space[0]:
         for store, name in _store_files().items():
-            live = _live_mb(Path(root) / name) or 0.0
+            try:
+                live = _live_mb(Path(root) / name) or 0.0
+            except StorageCorrupt:                      # the run itself meets the damaged store and reports storage_corrupt
+                continue
             caps[store] = round(max(caps[store], disk_room.limit(live * 1e6, store, space) / 1e6), 3)
     return caps
 

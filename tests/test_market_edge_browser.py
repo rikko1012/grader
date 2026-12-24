@@ -1,11 +1,12 @@
 """Owner site audit 2026-11-06 in a real browser (real Handler, fixture upstreams, the production flags server.DEFAULT_ON):
 - B: the sport tabs All, CS2, LoL, NBA and NFL are all visible at 320 / 360 / 390 / 414 / 768 / 1440 - equal widths, 44px targets, no
   sideways strip, no page scroll sideways; the count badges never move a tab;
-- A: the Market edge column on every sport (NBA / NFL: the books' chance minus the 2-pick break-even, with or without a Grader side, green
+- A: the Market edge column on every sport (NBA / NFL: the books' chance minus the 2-pick break-even, also where the model itself has no pick, green
   only when positive; CS2 / LoL: "—" with the plain reason); the Grader Edge column stays;
 - C: the best Over and Under across books in each row and on the card's Lines tab; the discrepancy chip where books differ by 1+.
 MARKET_SHOTS=<folder> keeps a screenshot of every sport at every width."""
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -29,7 +30,7 @@ def bk(p, line, over, under, mins=1):
 
 
 def boards():
-    """The fixture NBA / NFL boards with fresh sportsbook rows: an Avdija-like row (no Grader side, two books), a two-book Karl Anders
+    """The fixture NBA / NFL boards with fresh sportsbook rows: an Avdija-like row (no pick of the model's own, two books), a two-book Karl Anders
     row, and an NFL row whose third book lists a line 2 yards higher (a discrepancy)."""
     doc, view = nba_board()
     towns = doc["markets"][0]
@@ -116,7 +117,7 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width(browser, live, wid
             assert p.locator('#hub-table thead th.h-c-medge').count() == 1
             assert p.locator('#hub-table thead th.h-c-edge').count() == 1      # Grader's Edge column stays
             shot(p, f"board-{s}")
-        # NBA: the Avdija-like row has no Grader side and still gets a market edge on the side the books favour
+        # NBA: the Avdija-like row has no pick of the model's own and still gets a market edge on the side the books favour
         pick(p, 'nba')
         p.locator('#hub-q').fill('Deni Avdija')
         p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record] .h-player b')].some(b => b.innerText === 'Deni Avdija')")
@@ -125,7 +126,13 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width(browser, live, wid
         p.wait_for_selector('#hub-rows tr[data-record^="nba|underdog|"]')
         row = p.locator('#hub-rows tr[data-record^="nba|underdog|"]', has_text='Deni Avdija').first
         cell = row.locator('td.h-c-medge')
-        assert row.locator('.h-direction').count() == 0                       # no Grader side on this line
+        # every line carries a side, a grade and a stake (owner 2026-12-23, grade_every); the books' own number stays beside it.
+        # This older design prints a Lean's stake on the card only (the members' design prints it on the row): read from the record here
+        sc = p.evaluate("""async () => (await (await fetch('/api/upgrade/board?sport=nba')).json()).records
+          .find(r => r.offer.platform === 'underdog' && r.player.name === 'Deni Avdija').scout""")
+        assert sc['side'] in ('over', 'under') and sc['grade'] and sc['units'] > 0, sc
+        assert row.locator('.h-direction').count() == 1 and sc['side'] in row.locator('.h-direction').inner_text().lower()
+        assert sc['grade'] in row.locator('td.h-c-scout .h-scout-grade').inner_text()
         assert cell.locator('.h-medge b').inner_text().startswith(('+', '−', '±'))
         assert cell.locator('.h-medge-side').first.inner_text() in ('Over', 'Under')
         title = cell.locator('.h-medge-wrap').get_attribute('title')

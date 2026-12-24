@@ -191,8 +191,9 @@ def _esc(v):
     return html.escape(str(v), quote=True)
 
 
-def card_html(p, url=None):
-    """One plan as a plain link card (works with scripts off): name, price, period, a per-month line where useful, terms."""
+def card_html(p, url=None, button=False):
+    """One plan as a plain link card (works with scripts off): name, price, period, a per-month line where useful, terms.
+    button: the card also shows the words a tap on it means, drawn as a button (the card stays one link)."""
     url = url or checkout(p.key)
     pm = per_month_text(p)
     if p.trial_days:                                   # the featured free trial: the free days are the headline, the price follows
@@ -202,15 +203,16 @@ def card_html(p, url=None):
     ft = bool(p.trial_days) or p.key == FEATURED       # the plan the Join buttons open is marked (a restored trial would be too)
     return (f'<li><a class="pk-c{" ft" if ft else ""}" href="{_esc(url)}"><span class="pk-n">{_esc(p.label)}</span>' + head
             + (f'<span class="pk-m">{_esc(pm)}</span>' if pm else "")
-            + f'<span class="pk-t">{_esc(terms(p))}</span></a></li>')
+            + f'<span class="pk-t">{_esc(terms(p))}</span>'
+            + (f'<span class="pk-go">Join for {_esc(price_text(p))}</span>' if button else "") + "</a></li>")
 
 
-def grid_html(urls=None):
+def grid_html(urls=None, button=False):
     """Every offered plan (registry order: PLANS_SHOW / PLANS_HIDE applied; by default Weekly, Monthly, Yearly) as one <ul class="pk">
     of plain link cards, the featured plan (Monthly) marked. urls: {plan key: link} for the links the page's own buttons use (the
     landing passes the resolved ones, so a card and a button never point at different checkouts); '' when no plan is offered."""
     urls = urls or {}
-    items = [card_html(p, urls.get(p.key)) for p in visible()]
+    items = [card_html(p, urls.get(p.key), button) for p in visible()]
     if not items:
         return ""
     return '<ul class="pk" aria-label="Plans">' + "".join(items) + "</ul>"

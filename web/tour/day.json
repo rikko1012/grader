@@ -1,5 +1,5 @@
 {
- "about": "The tour's own saved examples, all from the member app's answers on 2026-12-17 (12:10-12:17 UTC, read-only), beside web/v3/landing-multi3.json. counts: the lines on that morning's NFL, NBA and CS2 boards (rows kept out of members' view are not counted) and how many carried a letter or a Lean. nba: the board row; its per-game threes are the public ESPN game log the sports service reads, and give the same 5 of 5, 7 of 10 and 12 of 20 the board showed. cs2: the board row; the duel is web/v3/duos.js over that day's map list (headshots per map, last 90 days). swap: what slip_quality.advise answers for the PrizePicks slip McConkey Under 5, Irving Under 2.5, nilo Over 18 on that board. faces: the order of the pictures in the strip web/iphone/tour-faces-*.webp, the app's own player pictures.",
+ "about": "The tour's own saved examples, all from the member app's answers on 2026-12-17 (12:10-12:17 UTC, read-only), beside web/v3/landing-multi3.json. counts: the lines on that morning's NFL, NBA and CS2 boards (rows kept out of members' view are not counted) and how many carried a letter or a Lean. nba: the board row; its per-game threes are the public ESPN game log the sports service reads, and give the same 5 of 5, 7 of 10 and 12 of 20 the board showed. cs2: the board row; the duel is web/v3/duos.js over that day's map list (headshots per map, last 90 days). swap: the pick ranked first of the 48 that fitted a PrizePicks slip that morning (landing-multi3 build 'top'; its board row). soon: the first slip of that day's Starting soon build, 13:06 UTC. CS2 kills are on no slip here: Auto-build leaves them out since Dec 18. faces: the order of the pictures in the strip web/iphone/tour-faces-*.webp, the app's own player pictures.",
  "at": {
   "nfl": "2026-12-17T12:16:57Z",
   "nba": "2026-12-17T12:10:35Z",
@@ -282,42 +282,100 @@
   }
  },
  "swap": {
-  "sport": "cs2",
-  "match": "Inner Circle vs WBT",
-  "name": "zeRRoFIX",
-  "team": "Inner Circle",
-  "opp": "WBT",
-  "role": "",
-  "stat": "Kills",
-  "per": "Maps 1-2",
+  "sport": "nba",
+  "match": "POR at IND",
+  "name": "Jayson Kent",
+  "team": "POR",
+  "opp": "IND",
+  "role": "PF",
+  "stat": "Rebounds",
+  "per": "Full game",
   "app": "prizepicks",
-  "line": 29.5,
+  "line": 3.5,
   "side": "under",
-  "p": 60.8,
-  "g": "B",
-  "proj": 27.4,
+  "p": 61.5,
+  "g": "A",
+  "proj": 2.3,
   "hist": {
+   "l5": {
+    "under": 3,
+    "n": 5
+   },
    "l10": {
-    "under": 7,
+    "under": 8,
     "n": 10
+   },
+   "l20": {
+    "under": 18,
+    "n": 20
+   },
+   "szn": {
+    "under": 13,
+    "n": 15
    }
   },
   "lines": [
    {
     "app": "prizepicks",
     "label": "PrizePicks",
-    "line": 29.5,
+    "line": 3.5,
     "side": "under",
-    "p": 60.8,
-    "g": "B"
+    "p": 61.5,
+    "g": "A"
    },
    {
     "app": "underdog",
     "label": "Underdog",
-    "line": 28.5,
+    "line": 3.5,
     "side": "under",
-    "p": 55.8,
-    "g": "B-"
+    "p": 61.5,
+    "g": "A"
+   }
+  ]
+ },
+ "soon": {
+  "app": "prizepicks",
+  "seen": 97,
+  "fit": 15,
+  "legs": [
+   {
+    "name": "IceBerg",
+    "sport": "cs2",
+    "stat": "Headshots",
+    "line": 13.5,
+    "side": "under",
+    "g": "B",
+    "p": 58.2,
+    "per": "Maps 1-2",
+    "team": "BBL",
+    "match": "BBL vs HEROIC",
+    "rank": 1
+   },
+   {
+    "name": "zeRRoFIX",
+    "sport": "cs2",
+    "stat": "Headshots",
+    "line": 16.5,
+    "side": "under",
+    "g": "B",
+    "p": 57.2,
+    "per": "Maps 1-2",
+    "team": "Inner Circle",
+    "match": "Inner Circle vs WBT",
+    "rank": 2
+   },
+   {
+    "name": "ammar",
+    "sport": "cs2",
+    "stat": "Headshots",
+    "line": 16.5,
+    "side": "over",
+    "g": "B",
+    "p": 58.9,
+    "per": "Maps 1-2",
+    "team": "Illyrians",
+    "match": "9INE vs Illyrians",
+    "rank": 5
    }
   ]
  }

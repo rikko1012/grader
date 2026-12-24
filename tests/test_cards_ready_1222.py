@@ -11,6 +11,7 @@ from urllib.parse import quote
 import pytest
 
 import card_ready as cr
+import league_ready
 import membudget
 import server
 import whop_auth
@@ -270,7 +271,7 @@ def test_a_changed_row_drops_its_copy_and_gets_a_new_one(env):  # noqa: F811
     first = json.loads(batch(env, [key])[1])["cards"][cr.name_of(key)]
     row = next(r for r in env.rows if r["id"] == key[2])
     row["line"] += 1
-    server._GB.clear(), server._RESULTS.clear()
+    server._GB.clear(), server._RESULTS.clear(), league_ready.reset()
     board = {r["offer"]["offer_id"]: r for r in get(env, "board")[1]["records"]}
     assert board[key[2]]["offer"]["line"] == first["record"]["offer"]["line"] + 1
     doc = json.loads(batch(env, [key])[1])
@@ -290,7 +291,7 @@ def test_a_new_grade_or_a_moved_sibling_drops_the_copy_and_a_new_clock_does_not(
     old = cr.signature(*key)
 
     def publish():
-        server._GB.clear(), server._RESULTS.clear()
+        server._GB.clear(), server._RESULTS.clear(), league_ready.reset()
         get(env, "board")
         return cr.signature(*key)
     row["graded_at"] = "2026-12-22T23:59:59+00:00"

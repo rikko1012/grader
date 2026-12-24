@@ -1,13 +1,14 @@
 /* The ad landing page at /start (start_v2.py inlines this file). The page is complete without it: the server prints the ad angle's
-   headline, every section and picture is there, the recording plays on its own, and there is only no join bar. This file is the only
+   headline, every section and picture is there, the recording's first frame stands in the phone, and there is only no join bar. This file is the only
    thing that sets html.js. What it does:
-   1. Counts: the page view and the Join / Discord clicks go to this site only, as anonymous daily totals (landing_funnel.py). Nothing
+   1. Counts: the page view and the Join / Discord / tour clicks go to this site only, as anonymous daily totals (landing_funnel.py). Nothing
       is sent with Global Privacy Control or Do Not Track on, and nothing here stops or changes a click: Join is a plain link.
    2. Arrivals: elements marked .rv get .in as they come into view. They are never hidden, they only move.
    3. Join bar: shown after the hero button has scrolled away; away over the plans, the last button and the footer.
-   4. The recording: shown only once it is playing (its real still shows until then, and stays if it never plays),
-      paused off screen, and a refused autoplay is retried on the first touch.
-   5. What follows the recording's own clock (the constants below): the touch dot, and the colour of the strip under
+   4. The recording: fetched only after the page has loaded and never for a data-saving browser, shown only once it is playing (its
+      real still shows until then, and stays if it never plays), paused off screen; a refused start is retried on the first touch.
+   5. The ad's own utm tags go on to the checkout and to the tour, and nothing else of the address does (web/tour/plans.js: same rule).
+   6. What follows the recording's own clock (the constants below): the touch dot, and the colour of the strip under
       the app that holds the home indicator, which is the colour of whichever of the app's bottom bars is above it. */
 (function () {
   'use strict';
@@ -62,6 +63,13 @@
       W.addEventListener('pagehide', showAll);
     }
 
+    /* the ad's tags on the way out */
+    var tags = location.search.slice(1).split('&').filter(function (p) { return /^utm_(source|medium|campaign|term|content)=/.test(p); }).join('&');
+    if (tags) $$('a[href*="whop.com/checkout/"],a[href="/tour"]').forEach(function (a) {
+      var h = a.getAttribute('href');
+      a.setAttribute('href', h + (h.indexOf('?') < 0 ? '?' : '&') + tags);
+    });
+
     /* join bar */
     var dock = $('#dock'), hero = $('#hero-join'), tick = 0;
     var stops = $$('#plans, #last, #foot');
@@ -85,8 +93,8 @@
        autoplay never plays at all): only then does .on go on the box. Nothing swaps the still away, so if no frame ever
        comes, after 3 s or after 30, the still simply stays. */
     var v = $('#vid'), box = $('#vid-box');
-    if (v && box && !calm && v.canPlayType) {
-      var on = false;
+    if (v && box && !calm && v.canPlayType && !(navigator.connection && navigator.connection.saveData)) {
+      var on = false, loaded = false, seen = true;
       var reveal = function () { if (!on) { on = true; box.classList.add('on'); } };
       var painted = function () {
         if (on || v.paused || v.readyState < 2 || !v.videoWidth) return;
@@ -119,15 +127,21 @@
         var run = 0, poll = function () { follow(v.currentTime); run = v.paused ? 0 : W.requestAnimationFrame(poll); };
         v.addEventListener('playing', function () { if (!run) run = W.requestAnimationFrame(poll); });
       }
-      var play = function () { var p = v.play(); if (p && p.catch) p.catch(function () {}); };
+      var play = function () {
+        if (!loaded || !seen) return;
+        var p = v.play();
+        if (p && p.catch) p.catch(function () {});
+      };
       var kick = function () { play(); W.removeEventListener('touchstart', kick); W.removeEventListener('scroll', kick); };
       W.addEventListener('touchstart', kick, { passive: true });
       W.addEventListener('scroll', kick, { passive: true });
       if ('IntersectionObserver' in W) {
         new IntersectionObserver(function (es) {
-          es.forEach(function (e) { if (e.isIntersecting) play(); else v.pause(); });
+          es.forEach(function (e) { seen = e.isIntersecting; if (seen) play(); else v.pause(); });
         }, { threshold: 0.05 }).observe(box);
       }
+      var begin = function () { loaded = true; play(); };
+      if (D.readyState === 'complete') setTimeout(begin, 0); else W.addEventListener('load', function () { setTimeout(begin, 0); });
     }
   }
   if (D.readyState === 'loading') D.addEventListener('DOMContentLoaded', ready); else ready();
