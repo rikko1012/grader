@@ -416,6 +416,16 @@ def _iso(t):
     return str(t)
 
 
+def _new_at(x):
+    """When the app first showed this line, only while that is less than an hour ago ("New in the last hour" in CS2 match research)."""
+    try:
+        t = datetime.fromisoformat(str(_iso(x.get("first_seen"))).replace("Z", "+00:00"))
+        t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        return None
+    return t.isoformat(timespec="seconds") if 0 <= (datetime.now(timezone.utc) - t).total_seconds() < 3600 else None
+
+
 def _book(x):
     return x.get("book") or "underdog"
 
@@ -625,7 +635,8 @@ def record_of(x):
                       "line": x.get("line"), "seen_at": _iso(x.get("seen_at") or x.get("updated_at")),
                       "over": {"offered": _offered(x, "over"), "payout": x.get("higher" if book == "underdog" else "mod_higher"), "price": x.get("price_higher")},
                       "under": {"offered": _offered(x, "under"), "payout": x.get("lower" if book == "underdog" else "mod_lower"), "price": x.get("price_lower")},
-                      "moved_from": x.get("open_line") if moved else None, "moved_at": _iso(x.get("moved_at")) if moved else None},
+                      "moved_from": x.get("open_line") if moved else None, "moved_at": _iso(x.get("moved_at")) if moved else None,
+                      **({"new_at": new} if (new := _new_at(x)) else {})},
             "scout": {"side": side, "read_rev": read_rev(x), "p_side": p, "p_over": p if side == "over" else None, "p_under": p if side == "under" else None, "p_push": _push(x),
                       **({"p_raw": x["p_raw"]} if x.get("cal_v") and x.get("p_raw") is not None else {}),
                       "projection": x.get("proj"), "range80": None, "grade": grade if grade in ("A+", "A", "A-", "B+", "B", "B-") else None,

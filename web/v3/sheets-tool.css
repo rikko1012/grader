@@ -27,10 +27,10 @@ html[data-ui-v3] #u-hub #v3-tool-section :where(.vt) select{padding-right:32px!i
 html[data-ui-v3] #u-hub #v3-tool-section :where(.vt) select option{background:var(--sc-s1);color:var(--sc-text)}
 html[data-ui-v3] #u-hub #v3-tool-section :where(.vt) input::placeholder{color:var(--sc-faint);opacity:1}
 html[data-ui-v3] #u-hub #v3-tool-section :where(.vt) :is(input,select):focus-visible{outline:2px solid var(--sc-accent)!important;outline-offset:1px}
-html[data-ui-v3] #u-hub #v3-tool-section .vt-filters{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:14px 0 4px;align-items:end}
+html[data-ui-v3] #u-hub #v3-tool-section .vt-filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:14px 0 4px;align-items:end}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-filters[data-shut]{display:none}
-html[data-ui-v3] #u-hub #v3-tool-section .vt-field{display:grid;gap:5px;min-width:0;color:var(--sc-muted);font:500 12px/16px var(--sc-font)}
-html[data-ui-v3] #u-hub #v3-tool-section .vt-field :is(select,input){width:100%!important;min-width:0}
+html[data-ui-v3] #u-hub #v3-tool-section .vt-field{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;min-width:0;color:var(--sc-muted);font:500 12px/16px var(--sc-font)}
+html[data-ui-v3] #u-hub #v3-tool-section .vt-field :is(select,input){width:100%!important;min-width:0!important;max-width:100%!important;overflow:hidden;text-overflow:ellipsis}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-check{display:flex;align-items:center;gap:10px;min-height:44px;color:var(--sc-text);font:400 15px/1.2 var(--sc-font);cursor:pointer}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-check input{width:20px;height:20px;margin:0;accent-color:var(--sc-accent-fill)}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-filters>.vt-btn{justify-self:stretch}
@@ -51,7 +51,7 @@ html[data-ui-v3] #u-hub #v3-tool-section .vt-table :is(th,td) small{display:bloc
 html[data-ui-v3] #u-hub #v3-tool-section .vt-table :is(th,td):first-child{position:sticky;left:0;z-index:1;background:var(--sc-s1);box-shadow:inset -1px 0 0 var(--sc-hair)}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-table .vt-empty{position:static;padding:28px 16px;box-shadow:none;color:var(--sc-muted);white-space:normal}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-empty .vt-btn{margin-left:8px}
-html[data-ui-v3] #u-hub #v3-tool-section .vt-table thead button{display:inline-flex;align-items:center;gap:4px;min-height:44px;margin:-9px 0;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
+html[data-ui-v3] #u-hub #v3-tool-section .vt-table thead button{display:inline-flex;align-items:center;gap:4px;min-width:44px;min-height:44px;margin:-9px 0;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-table thead [aria-sort$="ending"]{color:var(--sc-text);font-weight:600}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-table thead button i{font-style:normal;width:9px}
 html[data-ui-v3] #u-hub #v3-tool-section .vt-sheet th:first-child{width:172px;min-width:172px;max-width:172px;padding-left:10px;padding-right:8px}
@@ -226,7 +226,14 @@ html[data-ui-v3] #u-hub #v3-tool-section .vt-distx .vt-side+.vt-side{margin-left
   html[data-ui-v3] #u-hub #v3-tool-section .vt-bar{flex-wrap:wrap}
   html[data-ui-v3] #u-hub #v3-tool-section .vt-bar .vt-search{flex:1 0 100%!important}
   html[data-ui-v3] #u-hub #v3-tool-section .vt-bar .vt-btn{flex:1 1 0}
-  html[data-ui-v3] #u-hub #v3-tool-section .vt-sheet th:first-child{width:150px;min-width:150px;max-width:150px}
+  /* the whole pick stands beside the name and the line, nothing to slide first */
+  html[data-ui-v3] #u-hub #v3-tool-section .vt-sheet th:first-child{width:112px;min-width:112px;max-width:112px}
+  html[data-ui-v3] #u-hub #v3-tool-section .vt-sheet .c-line{width:66px;min-width:66px;max-width:66px;white-space:normal}
+  html[data-ui-v3] #u-hub #v3-tool-section .vt-sheet .c-line small{overflow-wrap:anywhere}
+  html[data-ui-v3] #u-hub #v3-tool-section .vt-sheet :is(th,td):not(:first-child){padding-left:7px;padding-right:7px}
+  html[data-ui-v3] #u-hub #v3-tool-section .vt-sheet .c-cmp{padding-left:0;padding-right:0}
+  html[data-ui-v3] #u-hub #v3-tool-section .vt-sheet .vt-pick{gap:6px}
+  html[data-ui-v3] #u-hub #v3-tool-section .vt-winbar .vt-seg button{padding:0 9px}
   html[data-ui-v3] #u-hub #v3-tool-section .vt-sheet .vt-face{display:none}
   html[data-ui-v3] #u-hub #v3-tool-section .vt-dl{grid-template-columns:1fr 1fr}
 }

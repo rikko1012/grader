@@ -5,7 +5,7 @@
   'use strict';
   const V = window.ScoutV3, T = V && V.tools, K = T && T.kit, S = window.SportsStats, L = window.SportsLabels, R = window.SportsRows, C = window.SportsCompare;
   if (!K || T.compare) return;
-  const {esc, nn, pct, line, num, age, when, DAY, SIDE, href} = K;
+  const {esc, nn, pct, line, num, ago, when, DAY, SIDE, href} = K;
   const stat = r => L.STAT[r.stat] || L.statLabel(r.stat), book = p => esc(S.bookName(p));
   const title = r => `${r.player} ${r.lean ? SIDE[r.lean] + ' ' : ''}${line(r.line)} ${stat(r)}`;
 
@@ -17,11 +17,11 @@
     let markets = dec(b).concat(dec(m.data));
     Object.keys(fc).forEach(k => { fc[k] = Object.assign({}, fc[k], {id: k}); });
     if (lg === 'nba') markets = R.starterMarkets(b, markets, fc, Date.now());
-    return {markets, fc, view: v ? v.data.rows || {} : {}, kept: a.kept, at: a.at};
+    return {markets, fc, view: v ? v.data.rows || {} : {}, kept: a.kept || m.kept, at: Math.min(a.at, m.at)};
   }
   /* why a prop has no rank, in the words of this page */
   function why(r) {
-    if (!r.rec) return 'This line is not on the board right now.';
+    if (!r.rec && !r.shown) return 'This line is not on the board right now.';
     if (!r.shown) return 'No chance at this line.';
     if (!r.lean) return 'No side at this line.';
     if (!nn(r.edge)) return 'No sportsbook price at this line.';
@@ -31,38 +31,44 @@
 
   T.compare = function (sec, q) {
     const lg = K.league(q), share = q.get('c') || '', id = lg + ':' + share, el = K.page(sec, 'compare'), key = () => C.list(lg).map(x => C.shareItem(x)).join();
-    if (el.vtId === id && (share || el.vtList === key())) return;
+    if (el.vtId === id && (share || el.vtList === key())) { if (el.vtBack) K.back(el); return; }
     if (el.vtId === id) { el.vtLoad(); return; }                /* a line was added elsewhere */
-    el.vtId = id;
+    el.vtId = id; el.vtLive = null;
     const shared = share ? C.parseShare(share) : null;
     el.innerHTML = K.band('Compare', 'Up to six props side by side', K.lgPills('compare', lg)) + '<div class="vt-body"></div>';
     const body = el.querySelector('.vt-body');
-    let items = [], B = null, undo = null;
+    let items = [], B = null, undo = null, chk = null, refused = [], ready = false, live = [], got0 = 0;
     K.faces(lg, el);
     el.vtLoad = load;
     async function load(fresh) {
       const mine = el.vtSeq = (el.vtSeq || 0) + 1, list = C.list(lg);
       el.vtList = key();
-      if (!shared && !list.length) { empty(); return; }
+      if (!shared && !list.length) { items = live = []; got0 = Date.now(); empty(); return; }
       if (!B) V.state(body, 'loading', {rows: 6, label: 'Loading your props'});
-      let chk = null;
+      let b, c;
       try {
-        [B, chk] = await Promise.all([boardOf(lg, fresh), shared && shared.length ? K.get('/api/sports/compare/check', {league: lg, items: C.shareString(shared)}, fresh).then(v => v.data) : null]);
-      } catch (e) { if (mine === el.vtSeq) K.error(body, e, () => load(true)); return; }
-      const refused = [];
-      items = list;
+        [b, c] = await Promise.all([boardOf(lg, fresh), shared && shared.length ? K.get('/api/sports/compare/check', {league: lg, items: C.shareString(shared)}, fresh).then(v => v.data) : null]);
+      } catch (e) { if (mine === el.vtSeq) { B = null; live = []; got0 = 0; K.error(body, e, () => load(true)); } return; }
+      let its = list; const no = [];
       if (shared) {
-        const idx = C.indexBoard(B.markets); items = [];
-        ((chk && chk.items) || []).forEach((x, i) => {
+        const idx = C.indexBoard(b.markets); its = [];
+        ((c && c.items) || []).forEach((x, i) => {
           const it = shared[i] || {p: x.p, o: x.o, l: x.l}, h = idx[it.p + '|' + it.o], full = h ? Object.assign({r: h.q.r, k: h.m.k, pid: h.m.pid, n: h.m.n, st: h.m.st, e: h.m.e}, it) : it;
-          if (x.status === 'ok') items.push(full); else refused.push({item: full, status: x.status, text: x.text});
+          if (x.status === 'ok') its.push(full); else no.push({item: full, status: x.status, text: x.text});
         });
       }
-      const built = C.buildRows(B, items, Date.now()), ready = await K.letters(lg, built.rows);
+      const ok = await K.letters(lg, C.buildRows(b, its, Date.now()).rows);
       if (mine !== el.vtSeq) return;
-      built.rows.forEach(r => { r.matchup = r.m.matchup; K.board(lg, r, true); });
-      draw(built.rows, refused.concat(built.changed), chk, ready);
+      B = b; chk = c; items = its; refused = no; ready = ok; got0 = b.kept ? 0 : b.at; K.redraw(el);
     }
+    /* what is held, as of now: a started game's line moves down to what changed */
+    function show() {
+      const built = C.buildRows(B, items, Date.now());
+      built.rows.forEach(r => { r.matchup = r.m.matchup; K.board(lg, r, true); });
+      live = built.rows; ready = ready || K.have(lg);
+      K.hold(body, () => draw(built.rows, refused.concat(built.changed), chk, ready));
+    }
+    el.vtLive = {at: () => got0, load, over: () => live.some(r => K.gone(r.start)), holds: true, draw: () => { if (B) show(); }};
     const empty = () => {
       body.innerHTML = undoBar() + `<div class="vt-none0"><b>Nothing to compare yet</b><p>Press + beside a line on a sheet or on a player’s page. Up to ${C.MAX} props, from one game or many.</p><p><a class="vt-btn vt-main" href="${esc(href('sheets', {lg}))}">Open the ${K.LGS[lg]} sheets</a></p></div>`;
     };
@@ -71,7 +77,7 @@
       const res = C.rank(rows), order = res.ranked.concat(res.noPick.map(x => x.row)), groups = C.sameGame(rows), best = res.best;
       let h = undoBar() + K.kept(B);
       if (!ready) h += '<p class="vt-say" role="status">The grades did not load. <button type="button" class="vt-link" data-vt="again">Try again</button></p>';
-      if (shared) h += `<div class="vt-shared"><p><b>Shared comparison.</b> ${items.length} of ${shared.length} props are still open at the same line. Checked ${esc(chk && chk.checked_at ? age(chk.checked_at) : 'now')}.</p><p>${items.length ? '<button type="button" class="vt-btn vt-main" data-vt="keep">Save as my comparison</button>' : ''}<a class="vt-btn" href="${esc(href('compare', {lg}))}" data-swap>My comparison</a></p></div>`;
+      if (shared) h += `<div class="vt-shared"><p><b>Shared comparison.</b> ${items.length} of ${shared.length} props are still open at the same line. Checked ${chk && chk.checked_at ? ago(chk.checked_at) : 'now'}.</p><p>${items.length ? '<button type="button" class="vt-btn vt-main" data-vt="keep">Save as my comparison</button>' : ''}<a class="vt-btn" href="${esc(href('compare', {lg}))}" data-swap>My comparison</a></p></div>`;
       if (order.length) {
         h += `<section class="vt-best"><h2>${best ? 'Better line' : 'No better line yet'}</h2>${best ? `<p class="vt-best__p">${K.face(lg, best.pid, best.player, 44)}<span><b>${esc(title(best))}</b><small>${pct(best.pLean)} · ${R.edgeText(best.edge)} points over the books · ${book(best.book)}</small></span></p>` : '<p>None of these has a side the books price lower than Grader does.</p>'}
           <p class="vt-fine">The best line is the one where Grader’s chance is furthest above the books’ chance.</p></section>`;
@@ -81,7 +87,9 @@
       h += moved(changed) + (order.length ? books(rows) + splits(order) + (shared ? '' : `<div class="vt-acts vt-end"><button type="button" class="vt-btn" data-vt="share">Copy share link</button><button type="button" class="vt-btn" data-vt="clear">Clear comparison</button></div><p class="vt-url" hidden></p>`) : '');
       if (!order.length && !changed.length && !shared) { empty(); return; }
       if (!order.length && shared && !changed.length) h += '<p class="vt-say">None of the shared props is open now.</p>';
+      const old = Array.from(body.querySelectorAll('.vt-wo'));
       body.innerHTML = h;
+      body.querySelectorAll('.vt-wo').forEach(d => K.carry(old.find(x => x.dataset.k === d.dataset.k), d));
     }
     /* one column per prop, one row per number: every number of the old cards and of the old table once */
     function side(rows) {
@@ -96,7 +104,7 @@
         ['Last 10', r => hit(r.hit && r.hit.l10)], ['Last 5', r => hit(r.hit && r.hit.l5)],
         ['Confidence', r => r.conf && nn(r.conf.score) ? `<span title="${esc(r.conf.why.join('; '))}">${r.conf.score} of 5</span>` : '–'],
         ['Game', r => `${esc(r.matchup)}<small>${esc(when(r.start, DAY))}</small>`],
-        ['Checked', r => `${esc(age(r.q.t))}${r.scout && r.scout.at ? `<small>Projection ${esc(age(r.scout.at))}</small>` : ''}`],
+        ['Checked', r => `${ago(r.q.t)}${r.scout && r.scout.at ? `<small>Projection ${ago(r.scout.at)}</small>` : ''}`],
         ['Rank', r => r.rank ? `<b>${r.rank}</b> of ${rows.filter(x => x.rank).length}` : `<small>${esc(why(r))}</small>`],
         ['', r => `<div class="vt-colacts">${r.rec && r.lean && r.leanOffered !== false && r.rec.slip_ok !== false && !r.rec.research_only && !r.rec.view_only ? `<button type="button" class="vt-btn" data-hub="add" data-id="${esc(r.key2)}">Add to slip</button>` : ''}${r.key2 ? `<button type="button" class="vt-btn" data-hub="slip-card" data-id="${esc(r.key2)}">Open card</button>` : ''}</div>`]];
       return `<table class="vt-table vt-side6"><caption class="sc-sr">Props side by side</caption><thead><tr><th scope="col"><span class="sc-sr">Number</span></th>${rows.map(r => `<th scope="col"${r.rank === 1 ? ' class="is-best"' : ''}><div class="vt-col"><a href="${esc(href('player', {id: r.pid, lg, stat: r.stat, q: r.rid}))}">${K.face(lg, r.pid, r.player, 36)}<b>${esc(r.player)}</b></a>${shared ? '' : `<button type="button" class="vt-x" data-vt="drop" data-it="${esc(JSON.stringify(r.item))}" aria-label="Remove ${esc(title(r))}">×</button>`}</div>
@@ -123,7 +131,7 @@
     /* with and without a teammate: read only when a player's part is opened */
     function splits(rows) {
       const one = {};
-      return `<section class="vt-sec"><h2>With and without a teammate</h2>${rows.filter(r => !one[r.pid] && (one[r.pid] = 1)).map(r => `<details class="vt-det vt-wo" data-pid="${esc(r.pid)}" data-stat="${esc(r.stat)}" data-line="${r.line}"><summary>${esc(r.player)}</summary><div></div></details>`).join('')}</section>`;
+      return `<section class="vt-sec"><h2>With and without a teammate</h2>${rows.filter(r => !one[r.pid] && (one[r.pid] = 1)).map(r => `<details class="vt-det vt-wo" data-k="${esc([r.pid, r.stat, r.line].join())}" data-pid="${esc(r.pid)}" data-stat="${esc(r.stat)}" data-line="${r.line}"><summary>${esc(r.player)}</summary><div></div></details>`).join('')}</section>`;
     }
     body.addEventListener('toggle', e => {
       const d = e.target, box = d.classList && d.classList.contains('vt-wo') && d.open && !d.vtOn && d.querySelector('div');
@@ -138,13 +146,13 @@
       };
       go();
     }, true);
-    const keep = (list, text) => { undo = text ? {text, list: C.list(lg)} : null; C.save(lg, list); load(); };
+    const keep = (list, text) => { undo = text ? {text, list: C.list(lg)} : null; C.save(lg, list); if (B) { items = list; show(); } load(); };
     el.vtDo = {
       again: () => load(true),
       drop: b => { const it = JSON.parse(b.dataset.it); keep(C.remove(C.list(lg), it), `Removed ${it.n || 'the prop'} ${line(it.l)}.`); },
       use: b => { const it = JSON.parse(b.dataset.it); keep(C.remove(C.list(lg), it).concat(Object.assign({}, it, {l: +b.dataset.to}))); },
       clear: () => keep([], 'Comparison cleared.'),
-      undo: () => { const l = undo.list; undo = null; C.save(lg, l); load(); },
+      undo: () => keep(undo.list),
       keep: () => { C.save(lg, items); V.toast('Saved as your comparison'); T.open(href('compare', {lg}), true); },
       share: () => {
         const url = location.origin + '/' + href('compare', {lg, c: C.shareString(C.list(lg))}), out = body.querySelector('.vt-url');

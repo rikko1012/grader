@@ -44,6 +44,7 @@
     if (h && at(h) && !(e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) { e.preventDefault(); open(h, a.hasAttribute('data-swap')); } else if (now) soon();
   }, true);
   W.addEventListener('hashchange', soon);
+  W.addEventListener('online', soon);
   W.addEventListener('popstate', function () { pop = 1; soon(); });
   V.onHub(function (h) { hub = h; new MutationObserver(soon).observe(box(), {attributes: true, attributeFilter: ['hidden']}); soon(); });
 })();

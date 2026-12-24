@@ -6,7 +6,7 @@
   'use strict';
   const V = window.ScoutV3, T = V && V.tools, K = T && T.kit, S = window.SportsStats, L = window.SportsLabels, R = window.SportsRows, C = window.SportsCompare, W = window.SportsWithout;
   if (!K || T.player) return;
-  const {esc, nn, pct, line, num, age, when, txt, SIDE, href} = K, day = t => txt(S.shortDate(t)), DAYY = {month: 'short', day: 'numeric', year: '2-digit'}, book = p => esc(S.bookName(p).replace(/_/g, ' ').replace(/^[a-z]/, c => c.toUpperCase()).replace(/ au$/, ' AU')), PERIOD = {q1: '1st quarter', q2: '2nd quarter', q3: '3rd quarter', q4: '4th quarter', first_half: '1st half', second_half: '2nd half'}, period = s => PERIOD[s] || s.replace(/_/g, ' ');
+  const {esc, nn, pct, line, num, ago, when, txt, SIDE, href} = K, day = t => txt(S.shortDate(t)), DAYY = {month: 'short', day: 'numeric', year: '2-digit'}, book = p => esc(S.bookName(p).replace(/_/g, ' ').replace(/^[a-z]/, c => c.toUpperCase()).replace(/ au$/, ' AU')), PERIOD = {q1: '1st quarter', q2: '2nd quarter', q3: '3rd quarter', q4: '4th quarter', first_half: '1st half', second_half: '2nd half'}, period = s => PERIOD[s] || s.replace(/_/g, ' ');
   const word = o => o ? `<b class="vt-side ${o}">${o === 'push' ? 'Push' : SIDE[o]}</b>` : '–', tag = o => o ? L.teamTag(o.abbr, String(o.team_id || o.id || '').split(':')[0]) || o.name || '' : '', opp = g => (g.home === false ? '@ ' : 'vs ') + tag(g.opponent);
   const words = s => txt(s === null || s === undefined ? '' : s).replace(/\bhis\b/g, 'the player’s').replace(/\bhe\b/g, 'the player').replace(/ - /g, ', ')
     .replace(/box-score usage proxy/, 'usage estimate from the box score').replace(/\bproxy\b/g, 'estimate');
@@ -58,38 +58,50 @@
 
   T.player = function (sec, q) {
     const pid = q.get('id') || '', lg = K.LGS[q.get('lg')] ? q.get('lg') : /^nfl:/.test(pid) ? 'nfl' : /^nba:/.test(pid) ? 'nba' : K.league(q), el = K.page(sec, 'player'), id = lg + '|' + pid, want = [q.get('stat'), q.get('market'), q.get('q')].join('|');
-    if (el.vtId === id) { if (el.vtWant !== want) { el.vtWant = want; if (el.vtPick) el.vtPick(q); } return; }
-    el.vtId = id; el.vtWant = want; el.vtPick = null;
+    el.vtAt = q.toString();
+    if (el.vtId === id) { if (el.vtWant !== want) { el.vtWant = want; if (el.vtPick) el.vtPick(q); } if (el.vtBack) K.back(el); return; }
+    el.vtId = id; el.vtWant = want; el.vtPick = null; el.vtLive = null;
     el.innerHTML = `<button type="button" class="vt-back" data-vt="back">${V.ICON.chev}Back</button>` + '<div class="vt-body"></div>';
     const body = el.querySelector('.vt-body'), shut = {};
-    let P, games = [], bad = null, list = [], m, pick, sel, own = null, all = false, win = 10, ready = false, rows = new Map(), feats = null;
+    let P, games = [], bad = null, list = [], m, pick, sel, own = null, all = false, win = 10, ready = false, rows = new Map(), feats = null, seq = 0, got0 = 0;
     K.faces(lg, el);
     async function load(fresh) {
+      const mine = ++seq, here = () => mine === seq && el.vtId === id;
       if (!P) V.state(body, 'loading', {rows: 7, label: 'Loading the player'});
-      let v;
+      let v, past, off = null;
       try {
         if (!pid) throw Object.assign(new Error(), {kind: 'none'});
-        const hist = K.get('/api/sports/history', {league: lg, id: pid}, fresh).then(h => { bad = null; return h.data.games; }, e => { bad = e; return []; });
-        v = await K.get('/api/sports/player', {league: lg, id: pid}, fresh); games = await hist;
+        const hist = K.get('/api/sports/history', {league: lg, id: pid}, fresh).then(h => h.data.games, e => { off = e; return []; });
+        v = await K.get('/api/sports/player', {league: lg, id: pid}, fresh); past = await hist;
         if (!v.data.markets.length) throw Object.assign(new Error(), {kind: 'none'});
       } catch (e) {
-        if (el.vtId !== id) return;
-        if (e.kind === 'none') body.innerHTML = `<div class="vt-none0"><b>This player has no open lines</b><p>Lines may have been taken down, or the game has started.</p><p><a class="vt-btn vt-main" href="${esc(href('sheets', {lg}))}">Open the ${K.LGS[lg]} sheets</a></p></div>`;
-        else K.error(body, e, () => load(true));
+        if (!here()) return;
+        P = null; got0 = e.kind === 'none' ? Date.now() : 0;
+        if (e.kind === 'none') noLines(); else K.error(body, e, () => load(true));
         return;
       }
-      if (el.vtId !== id) return;
-      P = v.data; P.kept = v;
-      list = P.markets.slice().sort((a, b) => (b.primary - a.primary) || (a.stat_label < b.stat_label ? -1 : 1));
-      const cand = []; rows.clear();
-      list.forEach(x => shownQuotes(x).forEach(y => { const r = rowOf(x, y); rows.set(y.record_id, r); cand.push(r); }));
-      const got = K.letters(lg, cand);
-      ready = await Promise.race([got, new Promise(ok => setTimeout(ok, 1500))]) || false;
-      if (el.vtId !== id) return;
-      cand.forEach(r => K.board(lg, r, ready));
-      el.vtPick = p => { choose(p); draw(); }; choose(new URLSearchParams(location.hash.split('?')[1])); draw();
-      if (!ready) { ready = await got; if (el.vtId !== id) return; cand.forEach(r => { fill(r); K.board(lg, r, true); }); draw(); if (!ready) body.insertAdjacentHTML('afterbegin', '<p class="vt-say" role="status">The grades did not load. <button type="button" class="vt-link" data-vt="again">Try again</button></p>'); }
+      if (!here()) return;
+      const asked = K.letters(lg, v.data.markets.flatMap(x => x.quotes.concat(x.alternates).map(y => ({variant: y.variant, rid: y.record_id, book: y.platform})))), known = await Promise.race([asked, new Promise(ok => setTimeout(ok, 1500))]) || false;
+      if (!here()) return;
+      P = Object.assign({}, v.data, {kept: v}); games = past; bad = off; ready = known; got0 = v.kept || off ? 0 : v.at;
+      K.redraw(el);
+      if (!ready) { const ok = await asked; if (!here()) return; ready = true; K.redraw(el); if (!ok) body.insertAdjacentHTML('afterbegin', '<p class="vt-say vt-nog" role="status">The grades did not load. <button type="button" class="vt-link" data-vt="again">Try again</button></p>'); }
     }
+    const noLines = () => { body.innerHTML = `<div class="vt-none0"><b>This player has no open lines</b><p>Lines may have been taken down, or the game has started.</p><p><a class="vt-btn vt-main" href="${esc(href('sheets', {lg}))}">Open the ${K.LGS[lg]} sheets</a></p></div>`; };
+    /* what is held, as of now: started games and prices past their time are left out, and what the member chose stays */
+    const starts = x => { const e = P.next_event && P.next_event.event_id === x.event_id ? P.next_event : (P.events || {})[x.event_id] || {}; return e.start_utc || e.s; };
+    const open = () => P.markets.filter(x => !K.gone(starts(x))), held = () => open().map(x => x.key + shownQuotes(x).map(y => y.record_id)).join();
+    let drawn = '';
+    function soft() {
+      if (!P) return;
+      drawn = held(); rows.clear();
+      list = open().sort((a, b) => (b.primary - a.primary) || (a.stat_label < b.stat_label ? -1 : 1));
+      if (!list.length) { el.vtPick = null; noLines(); return; }
+      list.forEach(x => shownQuotes(x).forEach(y => rows.set(y.record_id, K.board(lg, rowOf(x, y), ready))));
+      el.vtPick = p => { choose(p); draw(); };
+      choose(new URLSearchParams(el.vtAt)); K.hold(body, draw);
+    }
+    el.vtLive = {at: () => got0, load, holds: true, over: () => !!P && held() !== drawn, draw: () => { ready = ready || K.have(lg); soft(); }};
     /* a book's line only while it has a price that is still good (the old page's rule) */
     const sides = y => { const o = {}; y.sides.forEach(x => { o[x.side] = x; }); return {o: o.over || {}, u: o.under || {}}; };
     const shownQuotes = x => x.quotes.concat(x.alternates).filter(y => { const {o, u} = sides(y);
@@ -108,34 +120,35 @@
       r.shown = r.scout && nn(r.scout.po) ? {po: n.po, pu: n.pu, pp: n.pp, basis: 'incl_push'} : null;
       r.lean = y.x && y.x.ln && !no ? y.x.ln : null; r.leanOffered = r.lean ? r.offered[r.lean === 'over' ? 0 : 1] : null;
       r.market = mk && S.marketShown(mk) ? {po: mk.po, pu: mk.pu, pp: mk.pp, n: mk.n} : null;
-      r.isBook = !/^(prizepicks|underdog)$/.test(y.platform); r.own = r.shown; r.edge = null; r.key2 = '';
+      r.isBook = S.isBook(y.platform); r.edge = null; r.key2 = '';
       return r;
     }
     function choose(p) {
       const was = m, wasSel = sel;
       m = S.playerMarket(list, p.get('stat') || list[0].stat, p.get('market'), p.get('q')); pick = shownQuotes(m).sort((a, b) => rank(a) - rank(b));
-      sel = pick.find(y => y.record_id === p.get('q')) || pick.find(y => rows.get(y.record_id).key2) || pick.find(y => y.forecast_id) || pick[0] || null;
-      if (m !== was || sel !== wasSel) own = null;
-      if (m !== was) all = false;
+      sel = pick.find(y => y.record_id === p.get('q')) || p.get('q') && wasSel && was.key === m.key && pick.find(y => y.platform === wasSel.platform && y.offer_id === wasSel.offer_id) || pick.find(y => rows.get(y.record_id).key2) || pick.find(y => y.forecast_id) || pick[0] || null;
+      if (!was || m.key !== was.key || !sel || !wasSel || sel.platform + sel.offer_id !== wasSel.platform + wasSel.offer_id) own = null;
+      if (!was || m.key !== was.key) all = false;
     }
     const alt = y => !ODD.test(y.variant || 'standard'), rank = y => (alt(y) ? 10 : 0) + (y.platform === 'prizepicks' ? 0 : y.platform === 'underdog' ? 1 : 2);
     const go = o => T.open(href('player', Object.assign({id: pid, lg, stat: m.stat}, o)), true);
-    /* the chance at a sportsbook's line: the board's own where it holds that very line, else the one read at the line */
-    const same = r => { const x = r.isBook && pick.map(y => rows.get(y.record_id)).find(z => z.key2 && z.line === r.line && z.shown); return x ? x.shown : r.isBook ? r.own : r.shown; };
+    const same = r => r.shown;
 
     function draw() {
       const y = sel, r = y && rows.get(y.record_id), f = y && P.forecasts[y.forecast_id], ln = own !== null ? own : y ? y.line : null, full = !m.scope || m.scope === 'full_game', ev = P.next_event, act = document.activeElement, keepF = act && body.contains(act) && act.dataset.f;
       body.querySelectorAll('details[data-d]').forEach(d => { shut[d.dataset.d] = d.open; });
+      const was = ['wo', 'fact'].map(k => body.querySelector(`[data-d="${k}"]`)), key = [m.key, ln].join(), key2 = [m.key, y && y.record_id, P.built_at].join();
       const det = (k, t, html, on) => html ? `<details class="vt-det" data-d="${k}"${(k in shut ? shut[k] : on) ? ' open' : ''}><summary>${t}</summary><div>${html}</div></details>` : '';
       const name = L.STAT[m.stat] || m.stat_label, scope = full ? '' : period(m.scope);
       body.innerHTML = `${K.kept(P.kept)}<div class="vt-id">${K.face(lg, pid, P.player, 64)}<div><h1 tabindex="-1">${esc(P.player)}</h1><p>${K.mark(lg, pid)}${esc([P.role || P.position, P.team && P.team.name].filter(Boolean).join(' · '))}</p>${P.injury ? `<p class="vt-inj">${esc(txt(L.injuryText(P.injury.status, P.injury.detail)))}</p>` : ''}</div></div>
         ${ev ? `<p class="vt-next"><span>${ev.home === false ? 'At' : 'Against'} <b>${esc(ev.opponent ? ev.opponent.name || ev.opponent.abbr : 'opponent to be named')}</b>, ${esc(when(ev.start_utc, {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}))}</span><button type="button" class="vt-link" data-vt="game">All props in this game</button></p>` : ''}
         <div class="vt-tabs vt-stats" role="group" aria-label="Stat">${list.map((x, i) => `<button type="button" data-vt="stat" data-f="s${i}" data-i="${i}" aria-pressed="${x === m}">${esc(L.STAT[x.stat] || x.stat_label)}${!x.scope || x.scope === 'full_game' ? '' : ` <small>${esc(period(x.scope))}</small>`}</button>`).join('')}</div>
         <div class="vt-cols"><div class="vt-c1">${strip(r)}${y ? block(r, f) : '<p class="vt-say">No line for this stat right now.</p>'}</div>
-        <div class="vt-c2">${full ? history(ln, name) + `<details class="vt-det vt-wo" data-d="wo"${shut.wo ? ' open' : ''}><summary>With and without a teammate</summary><div></div></details>` : `<p class="vt-say">Game history covers full games, so none is shown for the ${esc(scope)}.</p>`}
+        <div class="vt-c2">${full ? history(ln, name) + `<details class="vt-det vt-wo" data-d="wo" data-k="${esc(key)}"${shut.wo ? ' open' : ''}><summary>With and without a teammate</summary><div></div></details>` : `<p class="vt-say">Game history covers full games, so none is shown for the ${esc(scope)}.</p>`}
         ${full ? det('match', 'Matchup', matchup(ln, name)) + det('role', lg === 'nba' ? 'Minutes and role' : 'Role and chances', role()) : ''}${det('inj', 'Injury report since this projection', injuries(f))}${det('books', 'Every book on this prop', books(r))}${det('kalshi', 'Kalshi prices', kalshi())}
-        ${r && f && r.shown && !r.moved ? det('dist', 'Chances at other lines', other(r, f)) : ''}${f ? det('why', 'What the projection uses', inputs(f)) : ''}${full ? `<details class="vt-det" data-d="fact"${shut.fact ? ' open' : ''}><summary>Every factor for ${esc(name)}</summary><div></div></details>` : ''}${det('src', 'Where the numbers come from', sources(r, f))}</div></div>`;
-      body.querySelectorAll('.vt-wo[open],[data-d="fact"][open]').forEach(lazy);
+        ${r && f && r.shown && !r.moved ? det('dist', 'Chances at other lines', other(r, f)) : ''}${f ? det('why', 'What the projection uses', inputs(f)) : ''}${full ? `<details class="vt-det" data-d="fact" data-k="${esc(key2)}"${shut.fact ? ' open' : ''}><summary>Every factor for ${esc(name)}</summary><div></div></details>` : ''}${det('src', 'Where the numbers come from', sources(r, f))}</div></div>`;
+      was.forEach(o => K.carry(o, o && body.querySelector(`[data-d="${o.dataset.d}"]`)));
+      body.querySelectorAll('.vt-wo[open],[data-d="fact"][open]').forEach(d => { if (!d.querySelector('div').firstChild) lazy(d); });
       const on = body.querySelector('.vt-strip [aria-pressed="true"]'), tab = body.querySelector('.vt-stats [aria-pressed="true"]');
       [on, tab].forEach(b => { const p = b && b.parentNode; if (p && b.offsetLeft + b.offsetWidth > p.clientWidth) p.scrollLeft = b.offsetLeft - 16; });
       if (keepF) { const n = body.querySelector(`[data-f="${keepF}"]`); if (n) n.focus({preventScroll: true}); }
@@ -154,7 +167,7 @@
     function block(r, f) {
       const c = same(r), plain = K.plain(r), off = i => r.offered[i] ? (r.mult[i] && r.mult[i] !== 1 ? `Offered at ${S.mult(r.mult[i])}` : 'Offered') : 'Not offered', b = r.rec, s = r.scout;
       const one = (t, v, n, k) => `<div${r.lean === k ? ' class="is-on"' : ''}><span>${t}</span><b>${v}</b><small>${n}</small></div>`;
-      return `<section class="vt-card vt-block"><header><div><h3>${line(r.line)} ${esc(L.STAT[m.stat] || m.stat_label)}</h3><small>${book(r.book)}${r.scout && r.scout.at ? ' · projection ' + esc(age(r.scout.at)) : ''}</small></div>${r.isBook ? '' : K.pick(r, true)}</header>
+      return `<section class="vt-card vt-block"><header><div><h3>${line(r.line)} ${esc(L.STAT[m.stat] || m.stat_label)}</h3><small>${book(r.book)}${r.scout && r.scout.at ? ' · projection ' + ago(r.scout.at) : ''}</small></div>${K.pick(r, true)}</header>
         ${r.oneSided ? '<p class="vt-fine">Grader grades lines that offer both sides.</p>' : r.wait ? `<div class="vt-three">${one('Over', K.wait, '')}${one('Under', K.wait, '')}${one('Projection', K.wait, '')}</div>` : `<div class="vt-three">${one('Over', c && nn(c.po) ? pct(c.po) : '–', off(0), 'over')}${one('Under', c && nn(c.pu) ? pct(c.pu) : '–', off(1), 'under')}${c && c.pp > .0005 ? one('Push', pct(c.pp), 'Stake back') : ''}${one('Projection', s && nn(s.mu) ? num(s.mu, 1) : '–', s && s.iv && nn(s.iv[0]) ? `Usually ${line(s.iv[0])} to ${line(s.iv[1])}` : '')}</div>`}
         ${!r.wait && !r.oneSided && plain && !(c && nn(c.po)) ? `<p class="vt-fine">${esc(why(r))}</p>` : ''}
         ${nn(r.edge) || r.market ? `<p class="vt-fine">${r.market ? `Books: ${pct(r.market.po)} over, ${pct(r.market.pu)} under, from ${S.plural(r.market.n, 'book')}.` : ''}${nn(r.edge) ? ` Grader is ${num(Math.abs(r.edge), 1)} points ${r.edge < 0 ? 'below' : 'above'} the books on this side.` : ''}${r.conf && nn(r.conf.score) ? ` Confidence ${r.conf.score} of 5.` : ''}</p>` : ''}
@@ -209,12 +222,12 @@
     }
     function books(r) {
       const mk = m.market, list = mk ? S.usableBooks(mk, Date.now()) : [];
-      return list.length ? (r && r.market ? `<p>${pct(r.market.po)} over, ${pct(r.market.pu)} under at ${line(r.line)}, from ${S.plural(r.market.n, 'book')}.</p>` : '') + table([['Book'], ['Line', 1], ['Price'], ['Over', 1], ['Read']], list.map(b => [book(b.p), line(b.l), esc(txt(S.bookPrice(b))), esc(txt(S.bookChance(b))), `${esc(age(b.t))}<small>${b.in ? 'Counted' : 'Not counted'}</small>`]), 'Books') +
+      return list.length ? (r && r.market ? `<p>${pct(r.market.po)} over, ${pct(r.market.pu)} under at ${line(r.line)}, from ${S.plural(r.market.n, 'book')}.</p>` : '') + table([['Book'], ['Line', 1], ['Price'], ['Over', 1], ['Read']], list.map(b => [book(b.p), line(b.l), esc(txt(S.bookPrice(b))), esc(txt(S.bookChance(b))), `${ago(b.t)}<small>${b.in ? 'Counted' : 'Not counted'}</small>`]), 'Books') +
         '<p class="vt-fine">Every counted book has one equal vote. A price counts for 15 minutes, with both sides priced, moved to this line where the book’s own line differs. A line’s own book never counts for itself.</p>' : '';
     }
     function kalshi() {
       const k = m.kalshi.filter(x => { const s = x.sides && x.sides[0]; return S.rungShown(x, Date.now()) && s && (nn(s.bid) || nn(s.ask)); });
-      return k.length ? table([['Over'], ['Yes bid', 1], ['Yes ask', 1], ['Volume', 1], ['Open', 1], ['Read']], k.map(x => [line(x.line), txt(S.cents(x.sides[0].bid)), txt(S.cents(x.sides[0].ask)), num(x.liquidity.volume, 0), num(x.liquidity.open_interest, 0), esc(age(x.last_seen_at))]), 'Kalshi prices') : '';
+      return k.length ? table([['Over'], ['Yes bid', 1], ['Yes ask', 1], ['Volume', 1], ['Open', 1], ['Read']], k.map(x => [line(x.line), txt(S.cents(x.sides[0].bid)), txt(S.cents(x.sides[0].ask)), num(x.liquidity.volume, 0), num(x.liquidity.open_interest, 0), ago(x.last_seen_at)]), 'Kalshi prices') : '';
     }
     /* the projection's own spread and its other lines: it stands beside the board's chance, which adds the book prices, so it says which is which */
     function other(r, f) {

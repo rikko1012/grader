@@ -82,12 +82,13 @@
 
   /* ---------------------------------------------------------------- one line's numbers, the same wherever they are shown
      A listed line: the record the board draws (chance, letter, stake). A typed line of a prop that is listed at another number: its own
-     chance only, as the board reads a side line. A typed line of a prop nobody lists: the grade as it was sent. */
+     chance only, as the board reads a side line. A typed line of a prop nobody lists: the grade as it was sent. A goblin or a demon never has a
+     letter or a stake, whatever its record holds. */
   function ofRecord(r) {
-    const s = r.scout || {}, look = B() ? B().look(r) : {}, off = look.kind === 'fact';
+    const s = r.scout || {}, look = B() ? B().look(r) : {}, off = look.kind === 'fact', std = typeOf(r) === 'standard';
     return {rec: r, key: keyOf(r), pid: r.player.id, name: r.player.name, team: r.player.team, opp: r.player.opponent, role: r.player.role, start: r.event.start_utc, bo: r.event.best_of, event: r.event.competition,
       stat: r.market.stat, scope: r.market.period_label, line: r.offer.line, type: typeOf(r), app: r.offer.platform, side: off ? null : s.side, p: s.side ? s.p_side : null, push: s.p_push,
-      letter: !off && LETTER.test(s.grade || '') ? s.grade : '', stake: look.stake == null ? null : look.stake, proj: s.projection, refuse: B() ? B().refuse(r) : 'not offered',
+      letter: std && !off && LETTER.test(s.grade || '') ? s.grade : '', stake: !std || look.stake == null ? null : look.stake, proj: s.projection, refuse: B() ? B().refuse(r) : 'not offered',
       l10: ten((r.history || {}).l10, off ? null : s.side), note: off && s.side ? Side(s.side) + ' is not offered on this line.' : !s.side ? 'This line is being graded. Look again in a minute.' : ''};
   }
   const ten = (h, side) => (h && h.n && side ? h[side] + ' of ' + h.n : '–');
@@ -107,6 +108,7 @@
   const stakeOf = (a) => '<small>' + (a.letter ? '' : esc(word(a))) + (a.stake != null ? (a.letter ? 'Stake ' : ' · ') + '<b>' + esc(a.stake) + 'U</b>' : '') + '</small>';
   const lean = (a) => (word(a) + ' ' + a.line).trim();
   const bet = (a) => (Side(a.side) ? Side(a.side) + ' ' : '') + a.line;
+  const kindOf = (a, sep) => (a.type && a.type !== 'standard' ? (sep || ' ') + a.type : '');           /* goblin, demon: said wherever the line is */
 
   /* ---------------------------------------------------------------- shared pieces */
   function face(pid, name, cls) {
@@ -235,8 +237,8 @@
       (x.s === 'More' ? 'Over ' : 'Under ') + esc(x.l) + ' ' + STAT[x.t === 'hs' ? 'hs' : 'kills'] + '</span><em>' + pc(x.pc) + '</em></button>').join('') + '</div></section>'
       : G.a || G.busy ? '' : '<section class="c2-part"><h3>Try one</h3><div class="c2-row">' + TRY.map((x, i) => btn('try', x[0] + ' ' + x[1] + ' ' + STAT[x[2]], ' data-i="' + i + '"', 'is-small')).join('') + '</div></section>') +
       '<details class="c2-how"><summary class="t-more">How grades work</summary><p>The projection is the total Grader expects, from the player’s official maps on HLTV: kills per round with recent months counting most, headshots per kill, the opponent, and LAN or online.</p>' +
-      '<p>The chance compares that projection with your line. On a whole number, landing on it is a push. Kills chances stop at 78%.</p><p>Letters: A+ from 80%, A 74%, A- 68%, B+ 63%, B 57%, B- 55%. Under that it reads Lean Over or Lean Under. Letters are for the standard line only.</p>' +
-      '<p>Stakes: A+ 3U, A 2U, A- 1.5U, B+ 1U, B and B- 0.5U. A stand-in, few recent maps or a weak price can lower the stake, never the chance.</p><p>Every chance is the model’s estimate.</p></details>';
+      '<p>The chance compares that projection with your line. On a whole number, landing on it is a push. Kills chances stop at 78%.</p><p>Letters: A+ from 80%, A 74%, A- 68%, B+ 63%, B 57%, B- 55%. Under that it reads Lean Over or Lean Under. D: the only side offered is under 50%. Letters and stakes are for the standard line only.</p>' +
+      '<p>Stakes: A+ 3U, A 2U, A- 1.5U, B+ 1U, B, B- and a lean 0.5U, D 0.1U. A stand-in, few recent maps or a weak price can lower the stake, never the chance.</p><p>Every chance is the model’s estimate.</p></details>';
   }
   let run = null, clock = null;
   async function grade() {
@@ -418,7 +420,7 @@
     recs().forEach((r) => { by[r.offer.platform + '|' + r.offer.offer_id] = r; });
     const read1 = (e, p) => { const c = e[p] || {}, r = by[M.bk + '|' + String(c.row_id || '').replace(/^pp:/, '')] || by[M.bk + '|' + c.row_id]; return r ? ofRecord(r) : c.line == null || !c.side ? {proj: c.proj, line: c.line} : {side: c.side === 'More' ? 'over' : 'under', p: c.p, proj: c.proj, line: c.line, letter: '', stake: null};      /* not on the board: side and chance only */ };
     const show = (a) => a.side && (M.side === 'both' || a.side === M.side), best = (e) => Math.max.apply(null, props.map((p) => { const a = read1(e, p); return show(a) && num(a.p) ? a.p : -1; }));
-    const cell = (a) => [f1(a.proj), a.line == null ? '–' : '<b>' + a.line + '</b>', !a.side ? (a.line == null ? 'No line' : '–') : !show(a) ? '–' : (a.key ? '<button type="button" class="c2-cell" data-hub="expand" data-id="' + esc(a.key) + '">' : '<span class="c2-cell">') + '<b class="' + (a.side === 'over' ? 'o' : 'u') + '">' + word(a) + '</b> ' + pc(a.p) + (a.letter ? ' ' + a.letter : '') + (a.stake != null ? ' <small>' + a.stake + 'U</small>' : '') + (a.key ? '</button>' : '</span>')];
+    const cell = (a) => [f1(a.proj), a.line == null ? '–' : '<b>' + a.line + '</b>', !a.side ? (a.line == null ? 'No line' : '–') : !show(a) ? '–' : (a.key ? '<button type="button" class="c2-cell" data-hub="expand" data-id="' + esc(a.key) + '">' : '<span class="c2-cell">') + '<b class="' + (a.side === 'over' ? 'o' : 'u') + '">' + word(a) + '</b> ' + pc(a.p) + (a.letter ? ' ' + a.letter : '') + (a.stake != null ? ' <small>' + a.stake + 'U</small>' : '') + (kindOf(a) ? ' <small>' + esc(kindOf(a)) + '</small>' : '') + (a.key ? '</button>' : '</span>')];
     const empty = !(x.doc.teams || []).some((t) => (t.players || []).length);
     return h + '<div class="c2-filters c2-in2">' + pick('App', 'm.bk', M.bk, [['underdog', 'Underdog'], ['prizepicks', 'PrizePicks']]) + pick('Stat', 'm.prop', M.prop, [['both', 'Both stats'], ['kills', 'Kills'], ['hs', 'Headshots']]) + pick('Side', 'm.side', M.side, [['both', 'Both sides'], ['over', 'Over'], ['under', 'Under']]) + pick('Sort', 'm.sort', M.sort, [['chance', 'Chance'], ['name', 'Name']]) + '</div>' +
       (empty ? '<p class="c2-hint">No projections for these teams yet.</p>' : x.doc.teams.map((t) => {
@@ -449,7 +451,7 @@
     const all = V.boardRecs ? V.boardRecs() : {}, l = tray().map((x) => Object.assign({}, x, x.key && all[x.key] ? ofRecord(all[x.key]) : {}, {k: x.k}));
     if (!l.length) return '';
     const row = (t, f) => [t].concat(l.map(f));
-    return part('Compare', wide('Compare', [''].concat(l.map((a) => esc(a.name))), [row('Pick', (a) => '<b>' + word(a) + ' ' + esc(a.line) + '</b>'), row('Stat', (a) => STAT[a.stat] + '<small>' + esc(a.scope) + '</small>'), row('Chance', (a) => pc(a.p)), row('Grade', (a) => a.letter || '–'), row('Stake', (a) => (a.stake == null ? '–' : a.stake + 'U')), row('Projection', (a) => f1(a.proj)), row('Vs line', (a) => signed(gap(a))),
+    return part('Compare', wide('Compare', [''].concat(l.map((a) => esc(a.name))), [row('Pick', (a) => '<b>' + word(a) + ' ' + esc(a.line) + '</b>'), row('Stat', (a) => STAT[a.stat] + '<small>' + esc(a.scope + kindOf(a, ' · ')) + '</small>'), row('Chance', (a) => pc(a.p)), row('Grade', (a) => a.letter || '–'), row('Stake', (a) => (a.stake == null ? '–' : a.stake + 'U')), row('Projection', (a) => f1(a.proj)), row('Vs line', (a) => signed(gap(a))),
       row('Match', (a) => (a.opp ? esc(a.team) + ' vs ' + esc(a.opp) : '–') + '<small>' + esc(when(a.start)) + '</small>'), row('App', (a) => esc(APP[a.app] || 'Typed')), row('', (a) => btn('untray', 'Remove', ' data-v="' + esc(a.k) + '" aria-label="Remove ' + esc(a.name) + '"', 'is-text'))]) + btn('tray-clear', 'Clear compare', '', 'is-text'));
   }
 
@@ -493,9 +495,15 @@
     if (!S.text) S.text = store(sessionStorage, 'scout-c2-slate') || '';
     box.innerHTML = frame('<div class="c2-form"><label class="c2-field"><span>Your props, one per line</span><textarea id="c2-text" rows="5" spellcheck="false" autocapitalize="none" placeholder="ZywOo 27.5 K&#10;ropz 22.5 HS&#10;donk 30.5&#10;m0NESY 14.5 hs goblin"></textarea></label>' +
       '<div id="c2-prev" aria-live="polite"></div><button type="button" class="c2-btn is-main" data-c2="slate-go">Grade slate</button></div><div id="c2-out" aria-live="polite"></div>');
-    $('#c2-text').value = S.text; preview(); slateOut(); focusTitle();
-    loadBoard().then(() => { if (tool === 'slate' && on()) { preview(); if (!S.busy) S.rows.forEach((x) => { const r = x.q && listed(x.q); if (r) x.a = ofRecord(r); }); slateOut(); } });
+    $('#c2-text').value = S.text; preview(); slateLook(true); focusTitle();
+    loadBoard().then(() => { if (tool === 'slate' && on()) { preview(); slateLook(true); } });
   };
+  /* the board was read again: the listed lines of the slate follow it */
+  function slateLook(draw) {
+    const was = JSON.stringify(S.rows.map((x) => x.a && [x.a.key, x.a.p, x.a.letter, x.a.stake, x.a.side, x.a.proj, x.a.refuse]));
+    if (!S.busy) S.rows.forEach((x) => { const r = x.q && !x.wait && listed(x.q); if (r) { x.a = ofRecord(r); x.err = null; } });
+    if (draw || was !== JSON.stringify(S.rows.map((x) => x.a && [x.a.key, x.a.p, x.a.letter, x.a.stake, x.a.side, x.a.proj, x.a.refuse]))) slateOut();
+  }
   function preview() {
     const el = $('#c2-prev'), l = parse(S.text), over = S.text.split(/\n+/).filter((s) => s.trim()).length - MAX;
     if (!el) return;
@@ -554,7 +562,7 @@
   /* one line as the board's card reads it: who and which bet, then the numbers */
   function rowCard(a, i) {
     const to = a.key ? 'data-hub="expand" data-id="' + esc(a.key) + '"' : 'data-c2="slate-open" data-i="' + i + '"';
-    return '<button type="button" class="c2-card c2-pick" ' + to + ' aria-label="' + esc(pickLine(a)) + '"><span class="c2-who">' + face(a.pid, a.name) + '<span class="c2-id"><b>' + esc(a.name) + '</b><small>' + esc(a.team && a.opp ? a.team + ' vs ' + a.opp : a.team || '') + '</small><small>' + esc([when(a.start), a.rec ? a.rec.offer.platform_label : 'Typed line'].filter(Boolean).join(' · ')) + '</small></span><span class="c2-bet"><b>' + esc(bet(a)) + '</b><span>' + STAT[a.stat] + ' <i>' + esc(a.scope) + '</i></span></span></span>' +
+    return '<button type="button" class="c2-card c2-pick" ' + to + ' aria-label="' + esc(pickLine(a)) + '"><span class="c2-who">' + face(a.pid, a.name) + '<span class="c2-id"><b>' + esc(a.name) + '</b><small>' + esc(a.team && a.opp ? a.team + ' vs ' + a.opp : a.team || '') + '</small><small>' + esc([when(a.start), a.rec ? a.rec.offer.platform_label : 'Typed line'].filter(Boolean).join(' · ')) + '</small></span><span class="c2-bet"><b>' + esc(bet(a)) + '</b><span>' + STAT[a.stat] + ' <i>' + esc(a.scope + kindOf(a, ' · ')) + '</i></span></span></span>' +
       '<span class="c2-nums">' + seal(a) + '<span class="c2-pct"><b>' + pc(a.p) + '</b>' + stakeOf(a) + '</span>' + fig('Proj', f1(a.proj)) + fig('Vs line', signed(gap(a)), gap(a) == null || !a.side ? '' : gap(a) > 0 === (a.side === 'over') ? 'is-good' : 'is-poor') + fig('Last 10', a.l10) + '</span>' +
       (a.nomatch || a.note ? '<small class="c2-why1">' + esc(a.nomatch ? 'No match scheduled' : a.note) + '</small>' : '') + '</button>';
   }
@@ -578,8 +586,21 @@
     if (!el) return;
     el.hidden = !more; b.setAttribute('aria-expanded', String(more)); b.textContent = n ? 'Filters ' + n : 'Filters';
     el.innerHTML = '<div class="c2-in2">' + pick('App', 'r.bk', R.bk, [['', 'Both apps'], ['underdog', 'Underdog'], ['prizepicks', 'PrizePicks']]) + pick('Stat', 'r.t', R.t, [['', 'Both stats'], ['kills', 'Kills'], ['hs', 'Headshots']]) + pick('Maps', 'r.m', R.m, [['', 'Any maps']].concat(MAPS)) + pick('Side', 'r.sd', R.sd, [['', 'Both sides'], ['over', 'Over'], ['under', 'Under']]) +
-      pick('Grade', 'r.g', R.g, [['', 'Any'], ['A-', 'A- or better'], ['B+', 'B+ or better'], ['B', 'B or better'], ['B-', 'B- or better'], ['60', '60% or better'], ['55', '55% or better'], ['u', 'With a stake']]) + pick('Show', 'r.x', R.x, [['', 'All lines'], ['moved', 'Line moved'], ['differ', 'Apps differ'], ['ready', 'Graded lines'], ['watch', 'Watched players']]) + pick('Order', 'r.o', R.o, [['start', 'Start time'], ['chance', 'Best chance'], ['lines', 'Most lines']]) + '</div><div class="c2-row">' + btn('r-link', 'Copy this view') + (DEF() ? '' : btn('r-clear', 'Reset filters', '', 'is-text')) + '</div>';
+      pick('Grade', 'r.g', R.g, [['', 'Any'], ['A', 'A or better'], ['A-', 'A- or better'], ['B+', 'B+ or better'], ['B', 'B or better'], ['B-', 'B- or better'], ['70', '70% or better'], ['65', '65% or better'], ['60', '60% or better'], ['55', '55% or better'], ['u', 'With a stake']]) + pick('Show', 'r.x', R.x, [['', 'All lines'], ['moved', 'Line moved'], ['differ', 'Apps differ'], ['new', 'New in the last hour'], ['ready', 'Graded lines'], ['watch', 'Watched players']]) + pick('Order', 'r.o', R.o, [['start', 'Start time'], ['chance', 'Best chance'], ['lines', 'Most lines']]) + '</div><div class="c2-row">' + btn('r-link', 'Copy this view') + (DEF() ? '' : btn('v-name', 'Save this view') + btn('r-clear', 'Reset filters', '', 'is-text')) + '</div>' +
+      (naming && !DEF() ? '<div class="c2-view-in"><label class="c2-field"><span>Name</span><input id="c2-view" type="text" maxlength="40" autocomplete="off"></label>' + btn('v-save', 'Save', '', 'is-main') + '</div>' : '') +
+      (views().length ? '<div class="c2-views" role="group" aria-label="Saved views">' + views().map((x, i) => '<span>' + btn('v-use', esc(x.n), ' data-i="' + i + '" aria-pressed="' + (sig(x.v) === sig(R)) + '"', 'is-small') + btn('v-drop', '×', ' data-i="' + i + '" aria-label="Delete saved view ' + esc(x.n) + '"', 'is-text') + '</span>').join('') + '</div>' : '');
   }
+  /* named views, kept in this browser. The old page's own come along: what each of them filtered, in the words used here */
+  let naming = false;
+  const VK = 'scout-c2-views', KEEP = ['bk', 't', 'm', 'sd', 'g', 'o', 'x', 'q'], sig = (v) => KEEP.map((k) => v[k] || (k === 'o' ? 'start' : '')).join('|');
+  function views() {
+    const l = store(localStorage, VK);
+    if (Array.isArray(l)) return l.filter((x) => x && x.n && x.v).slice(0, 12);
+    const old = store(localStorage, 'cs2s_views');
+    return (Array.isArray(old) ? old : []).filter((x) => x && x.n && x.v).slice(0, 12).map(({n, v}) => ({n: String(n), v: {bk: APP[v.bk] ? v.bk : '', t: STAT[v.p] ? v.p : '', m: SCOPE[v.sc] ? String(v.sc) : '', sd: v.sd === 'More' ? 'over' : v.sd === 'Less' ? 'under' : '',
+      g: v.g || (Number(v.c) ? String(Math.round(100 * v.c)) : Number(v.b) ? 'u' : ''), o: v.s === 't' ? 'start' : 'chance', x: {bump: 'moved', gap: 'differ', fresh: 'new', watch: 'watch'}[(v.k || [])[0]] || '', q: String(v.q || '')}}));
+  }
+  const saveViews = (l) => { store(localStorage, VK, l.slice(0, 12)); filters(); };
   const RANK = ['A+', 'A', 'A-', 'B+', 'B', 'B-', 'C', 'D'];
   const prop = (r) => [r.event.id, r.player.key, r.market.stat, r.market.period].join('|');
   function watched() { try { const g = window.GraderBell && window.GraderBell(); return new Set((g && g.watch || []).map((w) => low(typeof w === 'string' ? w.split('|').pop() : w && (w.player || w.name || w.key)))); } catch (e) { return new Set(); } }
@@ -588,7 +609,7 @@
     all.forEach((r) => { if (typeOf(r) === 'standard') (lines[prop(r)] = lines[prop(r)] || new Set()).add(Number(r.offer.line)); });
     all.forEach((r) => {
       const a = ofRecord(r);
-      if (R.bk && r.offer.platform !== R.bk || R.t && r.market.stat !== R.t || R.sd && a.side !== R.sd || R.m && r.market.period !== SCOPE[R.m][0] || R.g && !(R.g === 'u' ? a.side && Number(a.stake) > 0 : Number(R.g) ? a.side && a.p >= R.g / 100 : a.letter && RANK.indexOf(a.letter) <= RANK.indexOf(R.g)) || R.x === 'moved' && r.offer.moved_from == null ||
+      if (R.bk && r.offer.platform !== R.bk || R.t && r.market.stat !== R.t || R.sd && a.side !== R.sd || R.m && r.market.period !== SCOPE[R.m][0] || R.g && !(R.g === 'u' ? a.side && Number(a.stake) > 0 : Number(R.g) ? a.side && a.p >= R.g / 100 : a.letter && RANK.indexOf(a.letter) <= RANK.indexOf(R.g)) || R.x === 'moved' && r.offer.moved_from == null || R.x === 'new' && !(Date.now() - Date.parse(r.offer.new_at) < 36e5) ||
         R.x === 'differ' && (lines[prop(r)] || {size: 0}).size < 2 || R.x === 'ready' && !(a.side && (r.state || {}).kind === 'ok') || w && !w.has(low(r.player.key)) && !w.has(low(r.player.name)) || q && ![r.player.name, r.player.team, r.player.opponent, r.event.label, r.event.competition].some((t) => flat(t).includes(q))) return;
       (by[r.event.id] = by[r.event.id] || {id: r.event.id, e: r.event, rows: []}).rows.push(a);
     });
@@ -619,8 +640,8 @@
       teams.filter((x) => x[1].length).map(([n, rows]) => {
         const by = {}; rows.forEach((a) => { (by[low(a.name)] = by[low(a.name)] || []).push(a); });
         return '<h4 class="c2-team">' + mark(n) + esc(n) + '</h4><div class="c2-men">' + Object.values(by).sort((x, y) => Math.max.apply(null, y.map((a) => a.p || 0)) - Math.max.apply(null, x.map((a) => a.p || 0))).map((l) => '<div class="c2-man">' + face(l[0].pid, l[0].name) + '<div><b>' + esc(l[0].name) + '</b>' + (l[0].role ? '<small>' + esc(l[0].role) + '</small>' : '') + '</div><div class="c2-props">' +
-          l.sort((x, y) => (x.stat === y.stat ? (x.app === 'underdog' ? -1 : 1) : x.stat === 'kills' ? -1 : 1)).map((a) => '<button type="button" data-hub="expand" data-id="' + esc(a.key) + '" aria-label="' + esc(pickLine(a) + ', ' + a.rec.offer.platform_label) + '"><span><b>' + esc(bet(a)) + '</b> ' + STAT[a.stat] + '<small>' + esc(a.rec.offer.platform_label) + (a.type !== 'standard' ? ' · ' + a.type : '') + ' · Proj ' + f1(a.proj) + (a.rec.offer.moved_from != null ? ' · was ' + esc(a.rec.offer.moved_from) : '') + '</small></span><span class="c2-r"><b>' + pc(a.p) + '</b><small>' + (a.letter ? esc(a.letter) : esc(word(a) || '–')) + (a.stake != null ? ' · ' + esc(a.stake) + 'U' : '') + '</small></span></button>').join('') + '</div></div>').join('') + '</div>';
-      }).join('') + '<div id="c2-veto">' + vetoPart(m.id) + '</div><p class="c2-sub">Picks from one match tend to win or lose together.</p></section>';
+          l.sort((x, y) => (x.stat === y.stat ? (x.app === 'underdog' ? -1 : 1) : x.stat === 'kills' ? -1 : 1)).map((a) => '<div><button type="button" data-hub="expand" data-id="' + esc(a.key) + '" aria-label="' + esc(pickLine(a) + ', ' + a.rec.offer.platform_label) + '"><span><b>' + esc(bet(a)) + '</b> ' + STAT[a.stat] + '<small>' + esc(a.rec.offer.platform_label) + (a.type !== 'standard' ? ' · ' + a.type : '') + ' · Proj ' + f1(a.proj) + (a.rec.offer.moved_from != null ? ' · was ' + esc(a.rec.offer.moved_from) : '') + '</small></span><span class="c2-r"><b>' + pc(a.p) + '</b><small>' + (a.letter ? esc(a.letter) : esc(word(a) || '–')) + (a.stake != null ? ' · ' + esc(a.stake) + 'U' : '') + '</small></span></button><button type="button" class="c2-tick" data-c2="tick" data-k="' + esc(a.key) + '" aria-pressed="' + inTray(a) + '" aria-label="Compare ' + esc(a.name + ' ' + bet(a) + ' ' + STAT[a.stat] + kindOf(a) + ', ' + a.rec.offer.platform_label) + '">' + (inTray(a) ? V.ICON.check : V.ICON.plus) + '</button></div>').join('') + '</div></div>').join('') + '</div>';
+      }).join('') + '<div id="c2-tray">' + compareHtml() + '</div><div id="c2-veto">' + vetoPart(m.id) + '</div><p class="c2-sub">Picks from one match tend to win or lose together.</p></section>';
   }
   const vetoPart = (id) => { const v = vetos[id]; return !v || v.busy ? '<div class="c2-wait" role="status" aria-label="Loading the map veto"><i></i><i></i></div>' : v.error ? problem(v, 'veto-again') : v.html ? '<h3>Map veto</h3>' + v.html : ''; };
   async function loadVeto(id, force) {
@@ -634,17 +655,31 @@
 
   /* ================================================================ one set of listeners */
   let opened = false;                                                    /* the tool the page itself opened with stays where the app puts it (app-like.js) */
-  function focusTitle() { const h = $('h1'), c = $id('hub-center'); if (enter.fresh) { if (h) h.focus({preventScroll: true}); if (c && opened) c.scrollTop = 0; } opened = true; }
-  const $id = (x) => D.getElementById(x);
+  const $id = (x) => D.getElementById(x), tops = {};
+  let popped = 0;
+  window.addEventListener('popstate', () => { popped = Date.now(); });
+  D.addEventListener('scroll', (e) => { if (e.target.id === 'hub-center' && on() && box.offsetParent) tops[tool] = e.target.scrollTop; }, {capture: true, passive: true});
+  /* opened by a tap: from the top. Back with the browser's or the phone's Back: where it was, as soon as the page is long enough again */
+  function place(want) {
+    const c = $id('hub-center'), until = Date.now() + 2500, mine = place.run = {};
+    if (!c) return;
+    c.scrollTop = want;
+    const more = () => { if (place.run !== mine || !want || c.scrollTop >= want - 2 || Date.now() > until) return; c.scrollTop = want; setTimeout(more, 60); };
+    ['wheel', 'touchstart', 'keydown'].forEach((n) => c.addEventListener(n, () => { if (place.run === mine) place.run = null; }, {once: true, passive: true}));
+    more();
+  }
+  function focusTitle() { const h = $('h1'); if (enter.fresh) { if (h) h.focus({preventScroll: true}); if (opened) place(enter.top); } opened = true; }
   /* true = this tool has to be drawn; false = it is on screen as asked */
   function enter(name, sec, q) {
     const p = new URLSearchParams(q).toString();
     if (!sec.c2) { sec.c2 = true; wire(sec); }
-    if (tool === name && params === p && sec.querySelector('.c2')) return false;
+    enter.top = Date.now() - popped < 600 && tops[name] || 0;
+    if (tool === name && params === p && sec.querySelector('.c2')) { if (enter.top && $id('hub-center').scrollTop !== enter.top) place(enter.top); return false; }
     enter.fresh = tool !== name || !sec.querySelector('.c2');
     box = sec; tool = name; params = p;
     return true;
   }
+  const trayOut = () => { paintAnswer(); paintMore(); if (tool === 'matches') matches(); };
   const change = () => { if (tool === 'grader') { G.open = true; paintForm(); $('#c2-player').focus(); $('#c2-player').select(); } else { S.open = true; preview(); slateOut(); $('#c2-text').focus(); } };
   const fill = (x) => { G.q = Object.assign(EMPTY(), x); $('#c2-player').value = G.q.p; $('#c2-line').value = G.q.l; grade(); };
   const share = (q) => location.origin + '/?' + new URLSearchParams(Object.entries({p: q.p, l: q.l, t: q.t, lt: q.lt === 'standard' ? '' : q.lt, sc: q.sc === '12' ? '' : q.sc, bk: q.bk, tm: q.tm, vs: q.vs, st: q.st}).filter((e) => e[1]));
@@ -661,13 +696,17 @@
     tab(b) { G.tab = b.dataset.v; store(sessionStorage, 'scout-c2-tab', G.tab); paintAnswer(); again('#c2-t-' + G.tab); }, players: loadPlayers,
     match(b) { fill(Object.assign({}, G.q, {match: b.dataset.v, vs: b.dataset.vs, st: b.dataset.st, bk: ''})); },
     add() { if (G.a && G.a.rec) { B().add(G.a.rec); paintAnswer(); } }, 'copy-pick'() { copy(pickLine(G.a), 'Pick copied'); }, 'copy-link'() { copy(share(G.q), 'Link copied'); },
-    compare() { flip(G.a); paintAnswer(); paintMore(); again('[data-c2="compare"]'); }, untray(b) { store(sessionStorage, 'scout-c2-compare', tray().filter((x) => x.k !== b.dataset.v)); paintAnswer(); paintMore(); }, 'tray-clear'() { store(sessionStorage, 'scout-c2-compare', []); paintAnswer(); paintMore(); },
+    compare() { flip(G.a); paintAnswer(); paintMore(); again('[data-c2="compare"]'); }, untray(b) { store(sessionStorage, 'scout-c2-compare', tray().filter((x) => x.k !== b.dataset.v)); trayOut(); }, 'tray-clear'() { store(sessionStorage, 'scout-c2-compare', []); trayOut(); },
+    tick(b) { const r = V.boardRecs()[b.dataset.k], n = tray().length; if (!r) return; flip(ofRecord(r)); const l = tray().length; if (l !== n) V.toast(l > n ? 'Added to compare: ' + l + ' of 6' : 'Removed from compare'); matches(); again('.c2-tick[data-k="' + b.dataset.k + '"]'); },
     'slate-go'() { gradeSlate(); }, 'slate-retry'(b) { gradeSlate([S.rows[+b.dataset.i]]); },
     'slate-name'(b) { const x = S.rows[+b.dataset.i], was = x.q.p; x.q.p = b.dataset.v; S.text = S.text.split('\n').map((l) => (low(l).startsWith(low(was) + ' ') ? b.dataset.v + l.trim().slice(was.length) : l)).join('\n'); $('#c2-text').value = S.text; store(sessionStorage, 'scout-c2-slate', S.text); preview(); gradeSlate([x]); },
     'slate-open'(b) { const x = S.rows[+b.dataset.i]; T.open('/#/tools?' + new URLSearchParams(Object.entries({v3: 'grader', p: x.a.name, l: x.q.l, t: x.q.t, lt: x.q.lt === 'standard' ? '' : x.q.lt, sc: x.q.sc === '12' ? '' : x.q.sc, bk: x.q.bk}).filter((e) => e[1]))); },
     'slate-add'() { let n = 0; usable().forEach((a) => { if (a.rec && !a.refuse && !B().on(a.rec) && B().add(a.rec)) n++; }); V.toast(n ? 'Added ' + n + ' to your slip' : 'Nothing was added'); slateOut(); }, 'slate-copy'() { const l = usable(); copy(l.map(pickLine).join('\n'), 'Copied ' + l.length + (l.length === 1 ? ' pick' : ' picks')); },
     game(b) { R.open = R.open === b.dataset.id ? '' : b.dataset.id; rAddress(); matches(); const n = [].find.call(box.querySelectorAll('.c2-game'), (g) => g.dataset.id === b.dataset.id); if (n) { n.focus({preventScroll: true}); const y = n.getBoundingClientRect().top; if (y < 60) n.scrollIntoView({block: 'start'}); } },
-    filters() { more = !more; filters(); }, 'r-clear'() { Object.assign(R, {q: '', bk: '', t: '', m: '', sd: '', g: '', o: 'start', x: ''}); $('#c2-find').value = ''; rAddress(); filters(); matches(); }, 'r-link'() { copy(location.origin + '/#/tools?' + params, 'Link copied'); },
+    filters() { more = !more; filters(); }, 'r-clear'() { Object.assign(R, {q: '', bk: '', t: '', m: '', sd: '', g: '', o: 'start', x: ''}); $('#c2-find').value = ''; naming = false; rAddress(); filters(); matches(); }, 'v-name'() { naming = !naming; filters(); again(naming ? '#c2-view' : '[data-c2="v-name"]'); },
+    'v-save'() { const n = $('#c2-view').value.trim().slice(0, 40), v = KEEP.reduce((o, k) => { o[k] = R[k]; return o; }, {}); if (!n) { $('#c2-view').focus(); return; } naming = false; saveViews([{n, v}].concat(views().filter((x) => x.n !== n && sig(x.v) !== sig(v)))); V.toast('View saved'); again('[data-c2="v-use"]'); },
+    'v-use'(b) { const x = views()[+b.dataset.i]; if (!x) return; Object.assign(R, x.v, {open: ''}); $('#c2-find').value = R.q; rAddress(); filters(); matches(); again('[data-c2="v-use"][data-i="' + b.dataset.i + '"]'); },
+    'v-drop'(b) { const l = views(), x = l.splice(+b.dataset.i, 1)[0]; saveViews(l); if (x) V.toast('View deleted'); again('[data-c2="r-link"]'); }, 'r-link'() { copy(location.origin + '/#/tools?' + params, 'Link copied'); },
     'r-again'() { board.state = 'loading'; matches(); loadBoard().then(() => { if (tool === 'matches' && on()) matches(); }); }, 'veto-again'() { loadVeto(R.open, true); }
   };
   function again(sel) { const n = $(sel); if (n) n.focus({preventScroll: true}); }
@@ -692,6 +731,7 @@
     });
     sec.addEventListener('keydown', (e) => {
       if (e.target.id === 'c2-text' && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); gradeSlate(); }
+      if (e.target.id === 'c2-view' && e.key === 'Enter') { e.preventDefault(); ACT['v-save'](); }
       if (e.target.id !== 'c2-player' || !found.length) return;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length;
@@ -708,7 +748,7 @@
     let due = 0;
     D.addEventListener('scout-v3-recs', () => {                          /* the board was read again */
       if (!on() || due) return;
-      due = setTimeout(() => { due = 0; if (!on()) return; if (tool === 'matches') matches(); else if (tool === 'grader') { if (D.activeElement !== $('#c2-player')) paintForm(); relook(); } }, 300);
+      due = setTimeout(() => { due = 0; if (!on()) return; if (tool === 'matches') matches(); else if (tool === 'grader') { if (D.activeElement !== $('#c2-player')) paintForm(); relook(); } else if (tool === 'slate') slateLook(); }, 300);
     });
     setInterval(() => { if (on() && !D.hidden) loadBoard().then(() => { if (tool === 'matches' && on() && board.failed) matches(); }); }, 60000);
   }
