@@ -1,0 +1,297 @@
+"""live-1223 on the page (web/v3/live-lines.js, SCOUT_LIVE_LINES): a line an app moved shows on an open board seconds after the server has it,
+in its place, with nothing downloaded again; a page nobody looks at asks nothing; whatever goes wrong, the board on screen stays."""
+import copy
+import json
+import time
+from http.server import BaseHTTPRequestHandler
+
+import pytest
+
+import live_lines as ll
+import server
+import whop_auth
+import workspace_api
+from tests.test_speed_pages_1217_browser import big, pick  # noqa: F401
+from tests.test_upgrade_browser import env  # noqa: F401
+from tests.test_workspace_api import fresh
+
+sync_api = pytest.importorskip("playwright.sync_api")
+PHONE = {"width": 402, "height": 778}
+DESK = {"width": 1440, "height": 900}
+ROW = "#hub-rows>tr[data-record][data-sc]"
+SHOWN = """()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>[tr.dataset.record,(tr.querySelector('.h-c-line').textContent.match(/[\\d.]+/)||[''])[0]])"""
+TOP = """()=>{const c=document.getElementById('hub-center'),s=c&&c.scrollHeight>c.clientHeight+2&&getComputedStyle(c).overflowY!=='visible'?c:document.scrollingElement,t=s===c?c.getBoundingClientRect().top:0;
+ const r=[...document.querySelectorAll('#hub-rows>tr[data-record]')].find(x=>x.getBoundingClientRect().bottom>t+1);return [r.dataset.record,Math.round(r.getBoundingClientRect().top),Math.round(s.scrollTop)]}"""
+FRAMES = """()=>{if(!window.__fr){const f=()=>{window.__fr=requestAnimationFrame(f)};f()}}"""
+DOWN = """()=>{const c=document.getElementById('hub-center'),s=c&&c.scrollHeight>c.clientHeight+2&&getComputedStyle(c).overflowY!=='visible'?c:document.scrollingElement;s.scrollTop=900}"""
+
+
+@pytest.fixture(scope="module")
+def play():
+    with sync_api.sync_playwright() as pw:
+        yield pw
+
+
+@pytest.fixture(scope="module", params=["chromium", "webkit"])
+def engine(request, play):
+    try:
+        b = getattr(play, request.param).launch()
+    except sync_api.Error as e:
+        pytest.skip(f"{request.param} missing: {e}")
+    yield b
+    b.close()
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    monkeypatch.setenv("SCOUT_FAST_PAGES", "1")
+    monkeypatch.setenv("SCOUT_LEAGUES_READY", "0")          # the board below is put in by hand; the kept boards: test_live_lines_1223.py
+    monkeypatch.setattr(ll, "EVERY_S", 1)
+    monkeypatch.setattr(ll, "PUMP_S", .3)
+    ll.reset()
+    yield
+    ll.reset()
+
+
+@pytest.fixture
+def board(big, quick, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("UI_NEXT", "0")
+    monkeypatch.setattr(server.Handler, "date_time_string", BaseHTTPRequestHandler.date_time_string)
+    held = {"doc": json.loads(workspace_api.snapshot(server)["body"]), "gen": 50}
+    base = dict(workspace_api.snapshot(server))
+
+    def put(edit):
+        held["doc"] = copy.deepcopy(held["doc"])
+        edit(held["doc"]["records"])
+        held["gen"] += 1
+        snap = {**base, "body": json.dumps(held["doc"], separators=(",", ":")).encode(), "gen": held["gen"]}
+        monkeypatch.setattr(workspace_api, "snapshot", lambda srv: snap)
+    put(lambda recs: None)
+    big.put = put
+    return big
+
+
+class Page:
+    def __init__(self, browser, env, size=PHONE, block=None, at=None, **ctx):  # noqa: F811
+        self.c = browser.new_context(viewport=size, **ctx)
+        self.c.add_cookies([{"name": whop_auth.COOKIE, "value": "good-live", "url": env.url}])
+        self.c.add_init_script("""try{localStorage.setItem('scout-tour-v1','seen')}catch(e){}
+          window.__hide=v=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>v});document.dispatchEvent(new Event('visibilitychange'))};""")
+        self.c.route("https://**/*", lambda r: r.abort())
+        self.p = self.c.new_page()
+        if at:
+            self.p.clock.set_fixed_time(at)
+        self.errs, self.reads = [], []
+        self.p.on("pageerror", lambda e: "ResizeObserver loop" in str(e) or self.errs.append(str(e)))     # a browser notice, no error
+        self.p.on("response", lambda r: self.reads.append((r.status, r.url.split("/api/upgrade/", 1)[1])) if "/api/upgrade/" in r.url else None)
+        if block:
+            self.p.route("**/api/upgrade/live?*", block)
+        self.p.goto(env.url + "/#/board?sport=cs2")
+        self.p.wait_for_selector(ROW, state="attached", timeout=30000)
+        self.p.wait_for_timeout(1500)
+
+    def asked(self, word):
+        return [r for r in self.reads if r[1].startswith(word)]
+
+    def full(self):
+        return [r for r in self.asked("board") if r[0] == 200 and not r[1].startswith("board-first")]
+
+    def shows(self, rid, line, ms=9000):
+        self.p.wait_for_function("([k,v])=>{const t=document.querySelector(`#hub-rows>tr[data-record=\"${k}\"] .h-c-line`);return t&&(t.textContent.match(/[\\d.]+/)||[''])[0]===v}",
+                                 arg=[rid, line], timeout=ms)
+
+    def still(self):
+        """Until the parts above the list have all arrived. Frames keep coming from here on, as on a phone in a hand: headless Safari draws
+        none on a quiet page, leaves rows at their stand-in height (content-visibility) and moves the page itself at the next one."""
+        self.p.evaluate(FRAMES)
+        last, since, end = None, time.time(), time.time() + 20
+        while time.time() - since < 2:
+            now = self.p.evaluate(TOP)
+            assert time.time() < end, now
+            if now != last:
+                last, since = now, time.time()
+            self.p.wait_for_timeout(100)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.c.close()
+
+
+def edit(ids, **offer):
+    def go(recs):
+        for r in recs:
+            if f"cs2|{r['offer']['platform']}|{r['offer']['offer_id']}" in ids:
+                r["offer"].update(line=r["offer"]["line"] + 1, revision=r["offer"]["revision"] + "+", **offer)
+    return go
+
+
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["phone", "desk"])
+def test_a_moved_line_shows_in_its_place_without_a_download(engine, board, size):
+    with Page(engine, board, size) as g:
+        p = g.p
+        p.evaluate(DOWN)
+        g.still()
+        before, place = p.evaluate(SHOWN), p.evaluate(TOP)
+        downloads = len(g.full())
+        p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].forEach(t=>{t.__same=1})")
+        i = next(n for n, x in enumerate(before) if x[0] == place[0]) + 1
+        rid, line = before[i]
+        want = f"{float(line) + 1:g}"
+        t0 = time.time()
+
+        def news(recs):                                      # the line moves, its chance now sorts it elsewhere, and a line above it is gone
+            edit({rid})(recs)
+            for r in recs:
+                if rid.endswith("|" + r["offer"]["offer_id"]):
+                    r["scout"].update(p_over=.999, p_under=.001, side="over", grade="A", units=2)
+        board.put(news)
+        g.shows(rid, want)
+        took = time.time() - t0
+        lit = p.evaluate("k=>document.querySelector(`#hub-rows>tr[data-record=\"${k}\"]`).classList.contains('sc-live')", rid)
+        look = p.evaluate("""k=>{const t=document.querySelector(`#hub-rows>tr[data-record="${k}"]`);t.getAnimations({subtree:true}).forEach(a=>{a.pause();a.currentTime=100});
+          const c=getComputedStyle(t),o=[c.outlineStyle,c.outlineWidth,c.outlineColor,getComputedStyle(t.querySelector('.h-c-line')).textShadow];t.getAnimations({subtree:true}).forEach(a=>a.play());return o}""", rid)
+        assert look[:2] == ["solid", "2px"] and look[2] not in ("transparent", "rgba(0, 0, 0, 0)") and look[3] != "none", look     # really seen, not only named
+        p.wait_for_timeout(400)
+        after = p.evaluate(SHOWN)
+        assert [x[0] for x in after] == [x[0] for x in before] and [x for x in after if x[0] != rid] == [x for x in before if x[0] != rid]
+        now = p.evaluate(TOP)
+        assert now[0] == place[0] and abs(now[1] - place[1]) <= 1 and lit
+        assert p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].filter(t=>!t.__same).length") == 1
+        board.put(lambda recs: recs.__delitem__(slice(0, 0)) or recs.remove(next(r for r in recs if before[0][0].endswith("|" + r["offer"]["offer_id"]))))
+        p.wait_for_function("k=>!document.querySelector(`#hub-rows>tr[data-record=\"${k}\"]`)", arg=before[0][0], timeout=9000)
+        p.wait_for_timeout(300)
+        now = p.evaluate(TOP)
+        assert now[0] == place[0] and abs(now[1] - place[1]) <= 1, (place, now)
+        assert took < 5 and len(g.full()) == downloads and g.asked("live?board=cs2") and not g.errs
+        p.wait_for_function("()=>!document.querySelector('#hub-rows .sc-live')", timeout=5000)
+
+
+def test_with_filters_on_only_what_fits_them_shows(engine, board):
+    with Page(engine, board) as g:
+        p = g.p
+        p.evaluate(pick("hub-q", "player 1"))
+        p.wait_for_timeout(700)
+        before = p.evaluate(SHOWN)
+        rid, line = before[1]
+        board.put(edit({rid, "cs2|prizepicks|none"}))
+        g.shows(rid, f"{float(line) + 1:g}")
+        assert [x[0] for x in p.evaluate(SHOWN)] == [x[0] for x in before]
+        assert p.evaluate("()=>document.getElementById('hub-q').value") == "player 1" and not g.errs
+
+
+def test_an_open_card_stays_open_and_takes_the_new_line(engine, env, quick, monkeypatch):  # noqa: F811
+    with Page(engine, env) as g:
+        p = g.p
+        rid = p.evaluate("()=>document.querySelector('#hub-rows>tr[data-record] .h-player').dataset.id")
+        p.evaluate("()=>document.querySelector('#hub-rows>tr[data-record] .h-player').click()")
+        p.wait_for_function("()=>!document.getElementById('hub-card').hidden&&!document.querySelector('#hub-detail .h-detail-loading')&&document.getElementById('hub-detail').textContent.length>200", timeout=20000)
+        p.wait_for_timeout(800)
+        book, oid = rid.split("|")[1:]
+        r = next(x for x in env.rows if x["book"] == book and str(x.get("id", "")).endswith(oid.split(":")[-1]))
+        old = r["line"]
+        r["line"] = old + 1
+        fresh()
+        t0 = time.time()
+        while time.time() - t0 < 15 and f"{old + 1:g}" not in p.evaluate("()=>document.getElementById('hub-detail').innerText"):
+            fresh()
+            p.wait_for_timeout(400)
+        assert f"{old + 1:g}" in p.evaluate("()=>document.getElementById('hub-detail').innerText")
+        assert not p.evaluate("()=>document.getElementById('hub-card').hidden") and not g.errs
+
+
+def test_a_hidden_page_asks_nothing_and_catches_up_at_once(engine, board):
+    with Page(engine, board) as g:
+        p = g.p
+        p.evaluate("()=>__hide(true)")
+        p.wait_for_timeout(1500)
+        n = len(g.asked("live"))
+        rid, line = p.evaluate(SHOWN)[0]
+        board.put(edit({rid}))
+        p.wait_for_timeout(4000)
+        assert len(g.asked("live")) == n
+        p.evaluate("()=>__hide(false)")
+        g.shows(rid, f"{float(line) + 1:g}", 6000)
+        assert len(g.asked("live")) > n and not g.errs
+
+
+def test_refresh_says_when_each_app_was_read(engine, board):
+    with Page(engine, board) as g:
+        p = g.p
+        took = p.evaluate("""async()=>{const t=performance.now();document.querySelector('#u-hub [data-hub=refresh]').click();
+          while(![...document.querySelectorAll('.u-toast')].some(x=>/read .*(just now|ago)/.test(x.textContent))&&performance.now()-t<4000)await new Promise(r=>setTimeout(r,10));
+          return [performance.now()-t,[...document.querySelectorAll('.u-toast')].map(x=>x.textContent).join('')]}""")
+        assert took[0] < 1500, took                          # a shared CI machine; measured on its own: see the report
+        assert "PrizePicks" in took[1] and "Underdog" in took[1] and not g.errs
+
+
+@pytest.mark.parametrize("how", ["an app without a name", "the sentence fails"])
+def test_refresh_reads_the_board_whatever_becomes_of_the_sentence(engine, board, how):
+    """With the other apps switched off the page has no list of them: an app it could not name stopped the button (nothing was read)."""
+    def answer(route):
+        if "on=" not in route.request.url:
+            return route.continue_()
+        return route.fulfill(status=200, content_type="application/json", body=json.dumps(
+            {"v": 1, "every": 60, "b": {"cs2": {"v": "0" * 24, "read": {"nobody_knows": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}}}}))
+    with Page(engine, board, block=answer) as g:
+        p = g.p
+        p.wait_for_timeout(2500)
+        if how == "the sentence fails":
+            p.evaluate("()=>{ScoutLive.tell=()=>Promise.reject(new Error('x'))}")
+        reads = lambda: len([r for r in g.reads if r[1].startswith(("board?", "live?board=cs2")) or r[1] == "board"])
+        n = reads()
+        p.evaluate("()=>document.querySelector('#u-hub [data-hub=refresh]').click()")
+        t0 = time.time()
+        while reads() == n and time.time() - t0 < 5:
+            p.wait_for_timeout(50)
+        assert reads() > n, g.reads[-8:]
+        if how != "the sentence fails":
+            assert "nobody_knows" in p.evaluate("()=>[...document.querySelectorAll('.u-toast')].map(x=>x.textContent).join('')")
+        assert not g.errs
+
+
+@pytest.mark.parametrize("kind", ["503", "garbage", "wrong rows", "hang"])
+def test_a_bad_answer_keeps_the_board_and_the_ordinary_read_goes_on(engine, board, kind):
+    def bad(route):
+        if "board=" not in route.request.url:
+            return route.continue_()
+        if kind == "hang":
+            return None
+        if kind == "503":
+            return route.fulfill(status=503, body='{"error":"busy"}')
+        if kind == "garbage":
+            return route.fulfill(status=200, body="<html>")
+        since = route.request.url.split("since=")[1]
+        return route.fulfill(status=200, content_type="application/json", body=json.dumps(
+            {"v": 1, "to": "f" * 24, "steps": [{"from": since, "to": "f" * 24, "lists": {"records": {"n": 3, "m": 2, "gone": [[0, 1]]}}}]}))
+    with Page(engine, board, block=bad) as g:
+        p = g.p
+        before = p.evaluate(SHOWN)
+        rid, line = before[0]
+        board.put(edit({rid}))
+        p.wait_for_timeout(3500)
+        assert p.evaluate(SHOWN) == before
+        n = len(g.full())
+        p.evaluate("()=>document.querySelector('#u-hub [data-hub=refresh]').click()")
+        g.shows(rid, f"{float(line) + 1:g}", 15000)
+        assert len(g.full()) == n + 1 and not g.errs
+
+
+def test_the_board_at_rest_is_the_same_page_with_the_switch_off(engine, board, monkeypatch):
+    look = """()=>({rows:[...document.querySelectorAll('#hub-rows>tr')].map(t=>t.outerHTML),box:[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(r=>{const b=r.getBoundingClientRect();return [b.x,b.width,b.height]})})"""
+    at = time.time() + 2
+    monkeypatch.setattr(server.Handler, "date_time_string", lambda self, t=None: BaseHTTPRequestHandler.date_time_string(self, at))
+    with Page(engine, board, at=at) as g:
+        on = g.p.evaluate(look)
+        assert g.asked("live")
+    monkeypatch.setenv("SCOUT_LIVE_LINES", "0")
+    with Page(engine, board, at=at) as g:
+        off = g.p.evaluate(look)
+        g.p.wait_for_timeout(2500)
+        assert not g.asked("live") and not g.errs
+    assert on["box"] == off["box"] and len(on["rows"]) == len(off["rows"])
+    for a, b in zip(on["rows"], off["rows"]):
+        i = next((n for n, (x, y) in enumerate(zip(a, b)) if x != y), None)
+        assert a == b, (a[max(0, i - 60):i + 80], b[max(0, i - 60):i + 80])
