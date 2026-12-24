@@ -1729,3 +1729,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-parlay-strip .v3p-ps-cell{border
 /* cardswitch-1223: the open player's next prop. A tapped prop answers at once; what is not in yet is out of sight at its old height. */
 #hub-detail :is(.h-player-markets,.rx-markets) button[aria-busy=true]{cursor:progress;background:color-mix(in srgb,var(--c-blue,#6fb1ff) 11%,transparent)!important;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c-blue,#6fb1ff) 57%,transparent)!important}
 #hub-detail[data-v3wait]>:is(.v3p-top2,.v3p-extra,.v3p-game3,.v3p-pool2,.v3p-evfull3,.v3p-res3,.v3p-maps,.v3p-tmh,.v3p-duo,.h-card-body){visibility:hidden!important}
+/* a read that takes longer than a second: the chart's own placeholder stands under the tabs instead of nothing */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3wait]>.v3p-tabs3::after{content:"";position:absolute;top:calc(100% + 20px);left:0;right:0;height:240px;border-radius:10px;pointer-events:none;opacity:0;background:linear-gradient(90deg,var(--c-raise),color-mix(in srgb,var(--c-raise) 60%,var(--c-line2)),var(--c-raise));background-size:200% 100%;animation:v3p3sk 1.4s linear infinite,v3pwait .2s 1s forwards}
+@keyframes v3pwait{to{opacity:1}}
+@media (prefers-reduced-motion:reduce){html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3wait]>.v3p-tabs3::after{animation:v3pwait 1ms 1s forwards}}
