@@ -74,14 +74,12 @@ struct SessionView:View {
         ZStack{
             Ink.base.ignoresSafeArea()
             VStack(spacing:0){
-                if live.signingIn || live.auxPage {
+                // Only for a page without a way back of its own. Not while signing in: Whop's sheet has its own close button, and a bar
+                // that comes and goes pushed the whole page down and up again.
+                if live.auxPage && !live.signingIn {
                     HStack{
-                        Button{live.goBack()}label:{Label(live.signingIn ? "Cancel":"Back",systemImage:"chevron.left")}
+                        Button{live.goBack()}label:{Label("Back",systemImage:"chevron.left").frame(minHeight:44)}
                         Spacer()
-                        Text(live.signingIn ? "Member sign-in":"Prop Grader").font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Button{live.options=true}label:{Image(systemName:"ellipsis.circle").frame(width:44,height:44)}
-                            .accessibilityLabel("iPhone options")
                     }.padding(.horizontal,12).tint(Ink.blue)
                 }
                 ProductView(session:live).id(live.revision)
@@ -99,8 +97,19 @@ struct SessionView:View {
                     .frame(maxWidth:.infinity,maxHeight:.infinity).background(Ink.base)
             }else if live.loading {
                 ZStack{Ink.base;ProgressView().tint(Ink.blue).accessibilityLabel("Opening Prop Grader")}
+            }else if live.signingIn {
+                VStack{
+                    Spacer()
+                    HStack(spacing:12){
+                        ProgressView().tint(Ink.blue)
+                        Text("Opening sign in").font(.subheadline.weight(.semibold))
+                        Button("Cancel"){live.goBack()}.frame(minHeight:44)
+                    }.padding(.horizontal,18).background(Ink.base,in:Capsule()).overlay(Capsule().stroke(Ink.muted.opacity(0.35)))
+                        .padding(.bottom,28)
+                }.tint(Ink.blue)
             }
-            if phase != .active{Ink.base.ignoresSafeArea().accessibilityHidden(true)}
+            // .inactive too meant a black screen behind every system window: the sign-in sheet, a notification pulled down, an Apple prompt.
+            if phase == .background{Ink.base.ignoresSafeArea().accessibilityHidden(true)}
         }
         .sheet(isPresented:$live.showPlans){SubscriptionSheet(access:live.subscriptions)}
         .sheet(item:$live.study){study in ResearchSheet(study:study)}

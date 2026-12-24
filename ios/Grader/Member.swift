@@ -54,6 +54,13 @@ import UniformTypeIdentifiers
     private var retryLine:URL?
     private var callbackNavigation:WKNavigation?
     private var callbackIssued=false
+    private var callbackTries=0
+    private static let otherAccountKey="pg.signin.other-account"
+    /// Set by a sign-out: the next sign-in must offer an empty Whop page, so somebody else can sign in on this phone.
+    private var otherAccount:Bool {
+        get{UserDefaults.standard.bool(forKey:Self.otherAccountKey)}
+        set{UserDefaults.standard.set(newValue,forKey:Self.otherAccountKey)}
+    }
     var signingOut=false
     private var logoutNeeded=false
     private var logoutRoot=Site.memberRoot
@@ -213,7 +220,7 @@ import UniformTypeIdentifiers
     func reset()async {
         guard !clearing else{return}
         cancelApple()
-        clearing=true;logoutNeeded=false;signingOut=true
+        clearing=true;logoutNeeded=false;signingOut=true;otherAccount=true
         discardExport();abandonAuth();generation=UUID();inbound=nil;retryLine=nil;edgeTask?.cancel()
         web.stopLoading()
         issue=nil;lastSiteURL=nil;signingIn=false;inFlightLogin=false;pending=nil;lastGesture=nil
@@ -265,6 +272,7 @@ import UniformTypeIdentifiers
     }
     private func loginFailed(_ id:UUID, cancelled:Bool=false) {
         guard attempt==id else{return}
+        if web.url != nil{loading=false}
         cancelLogin()
         if !cancelled,dialog==nil,!signingOut {
             dialog=SiteDialog(message:"Sign-in didn’t finish. Check your connection and try signing in again.",accept:{},decline:nil)
@@ -278,16 +286,26 @@ import UniformTypeIdentifiers
         issue=nil;attempt=id;signingIn=true;inFlightLogin=true;lastGesture=nil
         if let original=web.url.flatMap(Site.sharedLine) {retryLine=original}
         authTask=Task{[weak self] in
-            do {
-                let login=try await MemberLogin.challenge(at:start)
-                guard !Task.isCancelled else{return}
-                self?.presentLogin(login,id:id)
-            } catch {
-                self?.loginFailed(id)
+            // The site answers 502 for up to a minute while a new version starts: ask again before giving up.
+            for tries in 0..<8 {
+                do {
+                    let login=try await MemberLogin.challenge(at:start)
+                    guard !Task.isCancelled,let self else{return}
+                    // Signed in already (no membership on that account) or just signed out: an empty Whop page. Otherwise the phone's own
+                    // Whop sign-in is used, so a buyer who is signed in at Whop in Safari does not type an email and a code again.
+                    let signedIn=await self.memberCookie() != nil
+                    self.presentLogin(login,id:id,empty:signedIn || self.otherAccount)
+                    return
+                } catch {
+                    guard !Task.isCancelled else{return}
+                    guard tries<7,(error as? URLError)?.code == .badServerResponse else{self?.loginFailed(id);return}
+                    try? await Task.sleep(nanoseconds:3_000_000_000)
+                    guard !Task.isCancelled else{return}
+                }
             }
         }
     }
-    private func presentLogin(_ login:MemberLogin,id:UUID){
+    private func presentLogin(_ login:MemberLogin,id:UUID,empty:Bool){
         guard id==attempt else{return}
         guard web.window != nil,login.active else{loginFailed(id);return}
         let session=ASWebAuthenticationSession(url:login.authorize,
@@ -299,13 +317,14 @@ import UniformTypeIdentifiers
                     self.loginFailed(id,cancelled:(error as? ASWebAuthenticationSessionError)?.code == .canceledLogin)
                     return
                 }
+                self.loading=true            // one quiet screen from the closing sheet to the board, never the signed-out page in between
                 await self.completeLogin(callback,login:login,id:id)
             }
         }
         anchor=web.window
         session.presentationContextProvider=self
         // A member who signs out must be able to choose a different Whop account.
-        session.prefersEphemeralWebBrowserSession=true
+        session.prefersEphemeralWebBrowserSession=empty
         systemSheet=session
         if !session.start(){loginFailed(id)}
     }
@@ -326,9 +345,24 @@ import UniformTypeIdentifiers
         web.stopLoading();web.navigationDelegate=nil;web.uiDelegate=nil
         replaceBrowser()
         auxPage=false;loading=true
+        callbackTries=0
+        openCallback(url)
+        if callbackNavigation==nil {failure("Sign-in could not be completed. Please sign in again.")}
+    }
+
+    private func openCallback(_ url:URL){
         callbackIssued=true
         callbackNavigation=web.load(URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:65))
-        if callbackNavigation==nil {failure("Sign-in could not be completed. Please sign in again.")}
+    }
+    /// The site is starting anew and has not seen the callback yet, so its one-time code is still good: ask again.
+    private func callbackAgain(_ url:URL){
+        callbackTries+=1
+        let run=generation
+        Task{[weak self] in
+            try? await Task.sleep(nanoseconds:3_000_000_000)
+            guard let self,self.generation==run,self.inFlightLogin,self.attempt==nil else{return}
+            self.openCallback(url)
+        }
     }
 
     func retry(){
@@ -400,6 +434,10 @@ import UniformTypeIdentifiers
     }
     func webView(_ w:WKWebView,decidePolicyFor response:WKNavigationResponse,decisionHandler:@escaping (WKNavigationResponsePolicy)->Void){
         guard w===web else{decisionHandler(.cancel);return}
+        if response.isForMainFrame,let r=response.response as? HTTPURLResponse,[502,503,504].contains(r.statusCode),
+           let url=r.url,Site.firstParty(url),url.path==Site.callbackPath,inFlightLogin,attempt==nil,callbackTries<20 {
+            decisionHandler(.cancel);callbackAgain(url);return
+        }
         if response.isForMainFrame,let url=response.response.url,Site.firstParty(url),
            url.path.hasPrefix("/auth/"),signingOut || (inFlightLogin && attempt==nil){
             decisionHandler(.cancel);failure("Sign-in or sign-out did not finish. Reconnect and try again.");return
@@ -430,6 +468,7 @@ import UniformTypeIdentifiers
                     guard self.web===w else{return}
                     self.signingOut=false
                     if remains {self.failure("Sign-out did not finish. Reconnect and try again.");return}
+                    self.otherAccount=true
                     w.stopLoading();w.navigationDelegate=nil;w.uiDelegate=nil
                     self.logoutNeeded=false;self.lastSiteURL=nil;self.replaceBrowser()
                     if let line=self.inbound {self.openShared(line)}else{self.load(Site.publicRoot)}
@@ -438,6 +477,7 @@ import UniformTypeIdentifiers
             }
             if attempt==nil && inFlightLogin && u.host==Site.callbackHost {
                 abandonAuth()
+                Task{[weak self] in if let self,await self.hasMemberSession(){self.otherAccount=false}}
             }
             auxPage=Site.showsBack(u)
             if u.path=="/" && u.query==nil {lastSiteURL=u}
