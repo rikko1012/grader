@@ -7,9 +7,14 @@ Flow (Whop OAuth 2.0 + PKCE, docs.whop.com/developer/guides/oauth):
   /auth/callback -> POST https://api.whop.com/oauth/token -> GET /oauth/userinfo (user_...)
                  -> GET https://api.whop.com/api/v1/users/{user}/access/{prod_...}
                     (has_access + access_level: customer/admin; the FREE product is never listed)
-  -> signed session cookie (7 days). Access is re-checked with Whop at most once a day per member,
-     so a cancelled membership stops working within a day. Whop is only called at sign-in and at
-     that daily check - never per grade (700 members at once stays cheap).
+  -> signed session cookie. Access is re-checked with Whop on the first request after PAID_RECHECK_S (5 minutes) per member, so an
+     ended membership stops working within minutes. Whop is only called at sign-in and at that check - never per grade (700 members
+     at once stays cheap).
+
+How long a sign-in lasts (signin-1223, owner 2026-12-23: "make sure the app stays logged in so people don't have to keep logging into
+their account"): STAY_DAYS from the last time Whop said yes. The cookie used to end 7 days after the sign-in however often the member came
+back: the renewal below signed it again with the old end. Only a yes moves the end. A "no", or an account without a membership, keeps the
+end it had, and the access check itself is the same as before. SCOUT_STAY_SIGNED_IN=0 = the 7 days of before.
 
 Switched OFF until these Railway variables exist (so deploying this can't lock anyone out):
   WHOP_CLIENT_ID       app_...   (the app's ID)
@@ -35,7 +40,9 @@ AUTHORIZE = "https://api.whop.com/oauth/authorize"
 TOKEN = "https://api.whop.com/oauth/token"
 USERINFO = "https://api.whop.com/oauth/userinfo"
 ACCESS = "https://api.whop.com/api/v1/users/{user}/access/{resource}"
-SESSION_DAYS = 7
+SESSION_DAYS = 7         # a sign-in without a membership, and everybody while SCOUT_STAY_SIGNED_IN=0
+STAY_DAYS = 180          # a member: this long after Whop's last yes
+GRACE_DAYS = 2           # a member whose sign-in would end while Whop gives no answer
 PAID_RECHECK_S = 300     # next protected request after five minutes
 COOKIE = "cs2s"
 PKCE_COOKIE = "cs2s_pkce"
@@ -122,6 +129,82 @@ def _unsign(value):
         return json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
     except Exception:
         return None
+
+
+# ---------------------------------------------------------------- how long a sign-in lasts
+def stay_on():
+    return _env("SCOUT_STAY_SIGNED_IN", "1").lower() not in ("0", "false", "no", "off")
+
+
+def member_days():
+    """How many days after Whop's last yes a member's sign-in lasts (the privacy page prints it)."""
+    return STAY_DAYS if stay_on() else SESSION_DAYS
+
+
+def set_cookie(value, max_age):
+    """The Set-Cookie value of the sign-in cookie, for the sign-in, every renewal and the sign-out alike. Max-Age from the server, so a
+    browser keeps it over a restart. No Domain: the iPhone app takes the cookie only when it belongs to the member host exactly
+    (Member.swift memberCookie), with this path, HttpOnly and Secure."""
+    return f"{COOKIE}={value}; Max-Age={int(max_age)}; Path=/; HttpOnly; Secure; SameSite=Lax"
+
+
+def sign_in_age(cookie_value):
+    """Max-Age for a session cookie finish_login() just signed."""
+    s = _unsign(cookie_value) or {}
+    return max(0, int(s["exp"] - time.time())) if s.get("exp") else SESSION_DAYS * 86400
+
+
+# signin-1223: our two addresses. The sign-in cookie lives on PUBLIC_URL only, so propsgrader.com showed a member its page for strangers every
+# time, also in the iPhone app, which opens there when it finds no sign-in. Now that address remembers in a note of its own that a sign-in
+# was started from it, and its first page asks the member address once: signed in there = the board, else back here to the page as it was,
+# and it does not ask again for HOME_REST_S. The note holds "1" or "0", never who. SCOUT_FIND_SIGNIN=0 = off.
+HOME_NOTE = "cs2s_home"
+HOME_PATH = "/auth/home"
+HOME_REST_S = 600
+
+
+def find_on():
+    return _env("SCOUT_FIND_SIGNIN", "1").lower() not in ("0", "false", "no", "off")
+
+
+def home_note(value):
+    age = STAY_DAYS * 86400 if value == "1" else HOME_REST_S
+    return f"{HOME_NOTE}={value}; Max-Age={age}; Path=/; HttpOnly; Secure; SameSite=Lax"
+
+
+# Sign-outs of this process. An answer that was already under way when a member signs out can still carry the renewed cookie and would sign
+# them in again, for months now. So a sign-in has an id, and one that was signed out is neither renewed nor accepted.
+_ENDED_LIMIT = 16384
+_ENDED = {}
+
+
+def _sid(s):
+    """The id of one sign-in, the same through all its renewals. A cookie from before 2026-12-23 has none: user and end name it (the end never
+    moved then), so parallel first renewals of it agree."""
+    return s.get("i") or hashlib.sha256(f"{s.get('u')}|{s.get('exp')}".encode()).hexdigest()[:16]
+
+
+def end_session(cookie_value):
+    """Sign-out: this sign-in is over, also for a copy of its cookie that arrives late. Other devices keep theirs."""
+    s = _unsign(cookie_value)
+    if not isinstance(s, dict) or not stay_on():
+        return
+    with _LOCK:
+        _ENDED[_sid(s)] = True
+        while len(_ENDED) > _ENDED_LIMIT:
+            del _ENDED[next(iter(_ENDED))]
+
+
+def session_ended(cookie_value):
+    """True for a cookie whose sign-in was signed out."""
+    s = _unsign(cookie_value) if _ENDED else None
+    return isinstance(s, dict) and _sid(s) in _ENDED
+
+
+def _open(cookie_value):
+    """The content of a signed cookie that has not run out and was not signed out, else None."""
+    s = _unsign(cookie_value)
+    return s if isinstance(s, dict) and time.time() <= s.get("exp", 0) and _sid(s) not in _ENDED else None
 
 
 # ---------------------------------------------------------------- OAuth
@@ -249,7 +332,8 @@ def finish_login(code, state, pkce_cookie):
     now = int(time.time())
     first = _first_word(info)
     return _sign({"u": uid, "n": info.get("preferred_username") or info.get("name") or "", **({"f": first} if first else {}),
-                  "exp": now + SESSION_DAYS * 86400, "chk": now, "ok": bool(ok)}), ("ok" if ok else "no_access")
+                  **({"i": secrets.token_hex(8)} if stay_on() else {}),
+                  "exp": now + (member_days() if ok else SESSION_DAYS) * 86400, "chk": now, "ok": bool(ok)}), ("ok" if ok else "no_access")
 
 
 # ---------------------------------------------------------------- membership
@@ -422,21 +506,19 @@ def _note(msg):
 def cookie_valid(cookie_value):
     """True for a signed, unexpired session cookie - the same first check session() makes, with no Whop call (the
     server's signed-out landing page uses it)."""
-    s = _unsign(cookie_value)
-    return bool(s) and time.time() <= s.get("exp", 0)
+    return _open(cookie_value) is not None
 
 
 def cookie_user(cookie_value):
     """The user a signed, unexpired session cookie names, or None. No Whop call: it says who, never whether they have paid."""
-    s = _unsign(cookie_value)
-    return s.get("u") if s and time.time() <= s.get("exp", 0) else None
+    return (_open(cookie_value) or {}).get("u")
 
 
 def cookie_refused(cookie_value):
     """True for a signed, unexpired session cookie that carries Whop's own "no membership on this account". No Whop call: whoever
     needs the answer of right now asks session() after it."""
-    s = _unsign(cookie_value)
-    return bool(s) and time.time() <= s.get("exp", 0) and not s.get("ok", False)
+    s = _open(cookie_value)
+    return s is not None and not s.get("ok", False)
 
 
 def session(cookie_value):
@@ -444,9 +526,10 @@ def session(cookie_value):
     when the sign-in found one ('name' is the username). Re-checks access every PAID_RECHECK_S seconds.
     After a CLEAR answer from Whop newer than the cookie's own check, 'renew' = (new cookie value, max-age s) carrying
     that answer and its time (2026-10-13 audit: 'chk' was never refreshed, so after a restart a member signed in more than
-    five minutes ago was re-checked with Whop on every request); the caller re-issues the cookie."""
-    s = _unsign(cookie_value)
-    if not s or time.time() > s.get("exp", 0):
+    five minutes ago was re-checked with Whop on every request); the caller re-issues the cookie. A yes also moves the end of the sign-in
+    to STAY_DAYS after that answer; a no leaves it where it was."""
+    s = _open(cookie_value)
+    if s is None:
         return None
     ok = s.get("ok", False)
     out = {"user": s["u"], "name": s.get("n", "")}
@@ -462,6 +545,13 @@ def session(cookie_value):
             hit = _ACCESS_CACHE.get(s["u"])
             unclear = s["u"] in _UNCLEAR
         if hit and not unclear and hit[1] == ok and (int(hit[0]) > s.get("chk", 0) or changed):
-            out["renew"] = (_sign(dict(s, chk=int(hit[0]), ok=bool(ok))), max(0, int(s.get("exp", 0) - time.time())))
+            new = dict(s, chk=int(hit[0]), ok=bool(ok))
+            if stay_on():                     # the end counts from Whop's answer: parallel requests sign the same cookie
+                new.update(i=_sid(s), **({"exp": max(s["exp"], int(hit[0]) + STAY_DAYS * 86400)} if ok else {}))
+            out["renew"] = (_sign(new), max(0, int(new.get("exp", 0) - time.time())))
+        elif unclear and ok and s.get("ok") and stay_on() and s["exp"] - time.time() < 86400:
+            # Whop gives no answer and the sign-in is about to run out: an outage signs nobody out. 'chk' stays, so Whop is still asked.
+            end = int(time.time()) + GRACE_DAYS * 86400
+            out["renew"] = (_sign(dict(s, i=_sid(s), exp=end)), GRACE_DAYS * 86400)
     out["ok"] = ok
     return out

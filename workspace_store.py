@@ -104,7 +104,7 @@ CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 APPEND_ONLY = ("receipts", "settlements", "slips")
 RECEIPT_COLS = ("receipt_id", "member", "slip_id", "leg_no", "tracked_at", "sport", "platform", "row_id", "offer_rev", "side", "line", "line_type", "pick_id",
                 "forecast_id", "match_slug", "match_id", "match_key", "nick", "prop", "scope", "start_utc", "model_version", "scratch", "payload")
-LIGHT_SQL = ("SELECT r.sport, r.platform, r.model_version, r.match_key, r.nick, r.prop, r.scope, (SELECT s.result FROM settlements s "
+LIGHT_SQL = ("SELECT r.settle_key LIKE 'every|none|%' AS no_result, r.sport, r.platform, r.model_version, r.match_key, r.nick, r.prop, r.scope, (SELECT s.result FROM settlements s "
              "WHERE s.receipt_id = r.receipt_id ORDER BY s.revision DESC LIMIT 1) AS st FROM receipts r WHERE r.member = ? "
              "ORDER BY r.tracked_at DESC LIMIT ?")
 LABEL = {"underdog": "Underdog", "prizepicks": "PrizePicks"}
@@ -426,11 +426,13 @@ class Store:
                              r["match_key"], r["nick"], r["prop"], r["scope"], r.get("start_utc"), r.get("model_version"), int(bool(r.get("scratch"))),
                              json.dumps(r["payload"], separators=(",", ":")), r.get("settle_key")))
                 # a pick the settler had finished with is read again, so this new receipt cannot wait behind an old mark
-                if r["sport"] == "cs2":
+                if r["sport"] == "cs2" and (r["pick_id"] or 0) < 0:
+                    pass                                   # et-1: no pick in the log, so nothing is watched
+                elif r["sport"] == "cs2":
                     con.execute("INSERT INTO pick_watch(pick_id, mark, active, last_tracked) VALUES(?, NULL, 1, ?) ON CONFLICT(pick_id) DO UPDATE SET "
                                 "last_tracked = excluded.last_tracked, mark = CASE WHEN pick_watch.active = 1 THEN pick_watch.mark END, active = 1",
                                 (r["pick_id"], r["tracked_at"]))
-                else:
+                elif r["settle_ref"] is not None:          # et-1: None = no result can be read for this line, so nothing is watched
                     rechecks.revive(con, r)
                     con.execute("INSERT INTO leg_watch(settle_key, sport, ref, start_utc, mark, active, last_tracked) VALUES(?,?,?,?,NULL,1,?) ON CONFLICT(settle_key) DO UPDATE SET "
                                 "last_tracked = excluded.last_tracked, mark = CASE WHEN leg_watch.active = 1 THEN leg_watch.mark END, active = 1",
@@ -531,7 +533,7 @@ class Store:
         slip_out = [{"slip_id": s["slip_id"], "platform": s["platform"], "entry_type": s["entry_type"], "tracked_at": s["tracked_at"],
                      "legs": s["legs"], "counts": _counts(by_slip.get(s["slip_id"], []))} for s in slips]
         total_capped = len(light) > RECORD_SCAN
-        lights = [{"status": _status(r["st"]), "sport": r["sport"], "platform_label": LABEL.get(r["platform"], r["platform"]), "model_version": r["model_version"],
+        lights = [{"no_result": r["no_result"], "status": _status(r["st"]), "sport": r["sport"], "platform_label": LABEL.get(r["platform"], r["platform"]), "model_version": r["model_version"],
                    "match_key": r["match_key"], "nick": r["nick"], "prop": r["prop"], "scope": r["scope"]} for r in light[:RECORD_SCAN]]
         return {"record": record_of(lights, total_capped), "by_sport": _sport_groups(lights), "by_platform": _groups(lights, "platform_label"), "by_version": _groups(lights, "model_version"),
                 "slips": slip_out, "receipts": views, "next_before": page[-1]["tracked_at"] if more and page else None}
@@ -905,6 +907,10 @@ def receipt_view(r, revisions):
         timeline.append({"at": s["recorded_at"], "kind": "settled" if first else "correction", "result": s["result"],
                          "text": _settled_text(s, first)})
     status = _status(revisions[-1]["result"]) if revisions else "pending"
+    ev = p.get("every") or {}                                       # et-1: a pick no box score carries says so, it is never just pending
+    if ev.get("settles") is False:
+        timeline.append({"at": r["tracked_at"], "kind": "no_result", "text": ev.get("why") or "My picks cannot score this line."})
+        p["no_result"] = ev.get("why") or "My picks cannot score this line."
     return dict(p, id=r["receipt_id"], slip_id=r["slip_id"], leg_no=r["leg_no"], sport=r["sport"], platform=r["platform"], side=r["side"],
                 line=r["line"], line_type=r["line_type"], pick_id=r["pick_id"], forecast_id=r["forecast_id"], match_slug=r["match_slug"],
                 offer_revision=r["offer_rev"], row_id=r["row_id"], model_version=r["model_version"], tracked_at=r["tracked_at"],
@@ -916,7 +922,8 @@ def receipt_view(r, revisions):
 def _counts(views):
     c = {"hit": 0, "miss": 0, "push": 0, "void": 0, "pending": 0}
     for v in views:
-        c[v["status"]] += 1
+        if not (v.get("no_result") and v["status"] == "pending"):     # et-1: no result will come for it
+            c[v["status"]] += 1
     return c
 
 

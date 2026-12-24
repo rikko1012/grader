@@ -209,7 +209,7 @@ def test_an_unchanged_list_on_an_unchanged_board_is_not_built_again(listed):
 def test_every_answer_is_the_one_a_full_build_gives(listed, monkeypatch):
     """Every 10 s until the lists are too old: the kept view equals the built one in everything a reader sees."""
     seen, kept = [], 0
-    for _ in range(40):
+    for _ in range(100):
         got = {}
         for on_ in ("1", "0"):
             monkeypatch.setenv("SCOUT_LISTED_SKIP", on_)
