@@ -442,7 +442,8 @@ def _bare_record(row, sport):
         import workspace_points
         point = row["research_log"].get("point")
         if (isinstance(point, dict) and point.get("n") == len(games)
-                and point.get("through") == games[0]["date"] and
+                # the point is dated by the UTC day (history_point.estimate), the card by the arena's day (game_day): like with like
+                and point.get("through") == str(row["research_log"]["games"][0][1])[:10] and
                 _ts(row["quote"]["evaluated_at"]) < (_ts(rec["event"]["lock_utc"]) or 0)):
             workspace_points.attach(rec, point)
             if sport == "cfb" and rec.get("point_estimate") and row["research_log"].get("cfb_usage"):
