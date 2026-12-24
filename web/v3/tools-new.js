@@ -1,9 +1,9 @@
-/* tools-new.js (SCOUT_TOOLS_NEW): the door to the tools at #/tools?v3=...; their files load when one is opened. */
+/* SCOUT_TOOLS_NEW, see ui_v3.py */
 (function () {
   'use strict';
   var V = window.ScoutV3, D = document, W = window, N = 'nba-tools', C = 'cs2-tools', FILE = {sheets: N, compare: N, player: N, grader: C, slate: C, matches: C}, asked = {}, hub, sec, now, card, pop;
   if (!V) return;
-  var T = V.tools = {open: open, sync: sync, due: function () { var q = at(location.hash); return !!q && !(now && T[now]); }};   /* app-like.js waits for it */
+  var T = V.tools = {open: open, sync: sync, due: function () { var q = at(location.hash); return !!q && !(now && T[now]); }};
   function at(s) { var m = /#\/tools\?(.*)$/.exec(s), q = m && new URLSearchParams(m[1]); return q && FILE[q.get('v3')] ? q : null; }
   function box() { return D.getElementById('hub-tools-section'); }
   function sync() {
@@ -30,7 +30,7 @@
     D.head.append(l, s);
   }
   function open(href, swap) {
-    var step = box().hidden;   /* the tools page on the way is no step of its own */
+    var step = box().hidden;
     if (step) { card = W.GraderBoard.card(); hub.querySelector('.h-sidebar [data-id="tools"]').click(); }
     var other = hub.matches('.v3x-ml-on,.potd-on');
     history[swap || step ? 'replaceState' : 'pushState'](null, '', href.replace(/^[^#]*/, location.pathname + location.search));
@@ -44,6 +44,6 @@
     if (h && at(h) && !(e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) { e.preventDefault(); open(h, a.hasAttribute('data-swap')); } else if (now) soon();
   }, true);
   W.addEventListener('hashchange', soon);
-  W.addEventListener('popstate', function () { pop = 1; soon(); });   /* Back opens the card again */
+  W.addEventListener('popstate', function () { pop = 1; soon(); });
   V.onHub(function (h) { hub = h; new MutationObserver(soon).observe(box(), {attributes: true, attributeFilter: ['hidden']}); soon(); });
 })();

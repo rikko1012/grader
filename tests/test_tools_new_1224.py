@@ -1,9 +1,11 @@
 """tools-new-1224, the two halves joined (NBA / NFL Sheets, Compare, player page; CS2 prop grader, slate, match research): one base of colours and
 controls, one switch, and no address of an old page left for a member. What needs no browser; the pages: test_tools_new_1224_browser.py."""
+import gzip
 import re
 
 import pytest
 
+import server
 import ui_v3
 
 PAGE = b"<html><head></head><body><main></main></body></html>"
@@ -40,3 +42,15 @@ def test_a_page_without_the_board_knows_the_switch(monkeypatch, name, on_it):
     assert (b"data-tools-new" in ui_v3.page(PAGE, name)) == on_it
     monkeypatch.setenv("SCOUT_TOOLS_NEW", "0")
     assert b"data-tools-new" not in ui_v3.page(PAGE, name)                                    # the kept copy follows the switch
+
+
+def test_the_boards_first_load_grows_by_less_than_two_kilobytes(monkeypatch):
+    """both halves together: scripts, styles and the page itself, switch on against off (each file as it is sent)"""
+    page = (ui_v3.V3.parent / "index.html").read_bytes()
+
+    def load():
+        server._UPGRADE_MEMO.clear()
+        return sum(len(gzip.compress(b, 6)) for b in (ui_v3.bundle("member.js"), ui_v3.bundle("member.css"), server.upgrade_page(page, "cs2")))
+    on = load()
+    monkeypatch.setenv("SCOUT_TOOLS_NEW", "0")
+    assert 0 < on - load() <= 2048 - 770                                                      # 770: the links in the hub and the More sheet, there either way

@@ -83,7 +83,7 @@ def test_one_half_never_changes_the_other_and_both_have_one_head(go):  # noqa: F
 
 
 NEW = [("cs2", "/?view=classic#one", "/#/tools?v3=grader"), ("cs2", "/#one", "/#/tools?v3=grader"), ("cs2", "/?view=classic#slate", "/#/tools?v3=slate"), ("cs2", "/#slate", "/#/tools?v3=slate"),
-       ("cs2", "/?view=classic#matches", "/#/tools?v3=matches"), ("cs2", "/?view=classic#matches/prizepicks", "/#/tools?v3=matches&bk=prizepicks"),
+       ("cs2", "/?view=classic#matches", "/#/tools?v3=matches"), ("cs2", "/#matches", "/#/tools?v3=matches"), ("cs2", "/?view=classic#matches/prizepicks", "/#/tools?v3=matches&bk=prizepicks"),
        ("cs2", "/?p=ZywOo&l=27.5&t=hs&lt=goblin&sc=123", "/#/tools?v3=grader&p=ZywOo&l=27.5&t=hs&lt=goblin&sc=123"), ("cs2", "/?view=classic&p=a%26b&l=9.5#one", "/#/tools?v3=grader&p=a%26b&l=9.5"),
        ("sports", "/sports?view=classic#/sheets?lg=nfl", "/#/tools?v3=sheets&lg=nfl"), ("sports", "/sports#/sheets/underdog?lg=nba", "/#/tools?v3=sheets&sheet=underdog&lg=nba"),
        ("sports", "/sports?view=classic#/compare?lg=nba&c=x", "/#/tools?v3=compare&lg=nba&c=x"), ("sports", "/sports?view=classic#/player/5?lg=nba&stat=points", "/#/tools?v3=player&id=5&lg=nba&stat=points")]
@@ -115,3 +115,16 @@ def test_which_old_addresses_open_a_new_tool(browser, monkeypatch, switch):  # n
     finally:
         c.close()
     assert not bad, bad
+
+
+@pytest.mark.parametrize("switch", ["1", "0"])
+def test_a_page_without_the_board_points_at_the_same_places(go, monkeypatch, switch):  # noqa: F811
+    """the public record's More sheet: plain links. Off: the addresses and the mark of before"""
+    monkeypatch.setenv("SCOUT_TOOLS_NEW", switch)
+    p = go("/record")
+    p.locator("[data-v3=more]:visible").first.click()
+    p.wait_for_selector("#sc-v3-more .sc-more__a")
+    got = {x[0]: x[1:] for x in p.evaluate("[...document.querySelectorAll('#sc-v3-more .sc-more__a')].map(a=>[a.innerText.trim(),a.getAttribute('href'),a.querySelectorAll('svg').length])")}
+    want = {"Moneylines": ("moneylines", "moneylines"), "Single prop grader": ("grader", "one"), "Match research": ("matches", "matches")}
+    for word, (new, old) in want.items():
+        assert got[word] == (["/#/tools?v3=" + new, 1] if switch == "1" else ["/?view=classic#" + old, 2]), (word, got)

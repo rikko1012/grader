@@ -31,6 +31,8 @@ BUNDLES = {
     "record.css": ("tokens.css", "typography.css", "components.css", "shell.css", "record.css", "matchup.css", "matchup-record.css"),
     "record.js": ("shell.js", "record.js"),
     # tools-new-1224: Sheets, Compare and the player page (NBA / NFL). Asked for by tools-new.js when one is opened, never with the board
+    # tools-new.js is part of the first load, so its notes stand here: open() replaces the tools page's own step on the way; Back opens the
+    # card the member came from again; app-like.js waits (due) until a tool that a reload or link asked for is drawn
     "nba-tools.css": ("tools-base.css", "sheets-tool.css"),
     "nba-tools.js": ("../sports/stats.js", "../sports/labels.js", "../sports/table.js", "../sports/sheets.js", "../sports/compare.js", "../sports/without.js",
                      "sheets-tool.js", "compare-tool.js", "player-tool.js"),
