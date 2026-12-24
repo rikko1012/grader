@@ -44,6 +44,11 @@ def _open(p):
 
 
 def _press(p, loc):
+    if p.phone and p.context.browser.browser_type.name == "webkit" and p.evaluate("visualViewport.scale") != 1:
+        # app-size-1224: Playwright's WebKit takes a page pixel for a screen pixel where the page is shown smaller; a finger is on the screen
+        loc.scroll_into_view_if_needed()
+        x, y = loc.evaluate("e => { const r = e.getBoundingClientRect(), k = visualViewport.scale; return [(r.left + r.width / 2) * k, (r.top + r.height / 2) * k]; }")
+        return p.touchscreen.tap(x, y)
     loc.tap() if p.phone else loc.click()
 
 

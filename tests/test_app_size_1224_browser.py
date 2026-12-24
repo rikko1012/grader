@@ -1,8 +1,8 @@
 """app-size-1224 (owner 2026-12-24, a picture of the site in Safari at 75 %: "Make the in app feel & look like this"): the iPhone app at the size it is
-shown at. A phone of 402 x 778 lays the page out 536 wide; the finger moves in the phone's own pixels, the page answers in its own. Real touches, both engines."""
+shown at. A phone of 402 x 778 lays the page out 536 wide; a finger on the screen presses what is drawn under it. Real touches, both engines."""
 import pytest
 
-from tests.test_app_feel_1222_browser import APP, CARD, SAFARI, SPY, STATE, WHERE, Finger, one_pixel_is_one_pixel  # noqa: F401
+from tests.test_app_feel_1222_browser import APP, CARD, SAFARI, SEEN, SPY, STATE, WHERE, Finger, one_pixel_is_one_pixel  # noqa: F401
 from tests.test_launch_feel_browser import engines  # noqa: F401
 from tests.test_expansion_main_board import expansion  # noqa: F401
 from tests.test_ui_qol_1216_browser import member_flags, ROW  # noqa: F401
@@ -11,14 +11,6 @@ import whop_auth
 
 MORE = '.sc-v3-tabs [data-v3="more"]'
 SHEET = "document.querySelector('#sc-v3-more:not([hidden])')"
-
-
-class Small(Finger):
-    """a finger that is told where on the PAGE to go"""
-    k = .75
-
-    def put(self, kind, x=None, y=None):
-        super().put(kind, x if x is None else x * self.k, y if y is None else y * self.k)
 
 
 @pytest.fixture(autouse=True)
@@ -69,7 +61,7 @@ def test_the_site_keeps_its_own_size(engines, env, expansion):  # noqa: F811
 
 def test_a_finger_on_the_list_a_sheet_and_a_card(engines, env, expansion):  # noqa: F811
     c, p = opened(engines("chromium"), env)
-    f = Small(c, p)
+    f = Finger(c, p)          # DevTools takes the page's own pixels
     try:
         s0 = p.evaluate(STATE)
         f.drag(260, 400, 260, 480, up=False)                                           # a pull: the list follows, the bars stay
@@ -101,6 +93,24 @@ def test_a_finger_on_the_list_a_sheet_and_a_card(engines, env, expansion):  # no
         p.wait_for_function("document.querySelector('#hub-card').hidden")
         p.wait_for_timeout(500)
         assert abs(p.evaluate(WHERE, k["id"]) - k["top"]) <= 1 and p.evaluate(STATE)["page"] == [0, 0] and not p.errors
+    finally:
+        c.close()
+
+
+def test_a_finger_presses_what_it_is_on(engines, env, expansion):  # noqa: F811
+    """WebKit is told where on the SCREEN the finger is, as an iPhone is: a row at the bottom of the list, the first bar and the last"""
+    c, p = opened(engines("webkit"), env)
+    try:
+        tap = lambda x, y: p.touchscreen.tap(x * .75, y * .75)  # noqa: E731
+        k = p.evaluate(CARD)
+        tap(k["x"], k["y"])
+        p.wait_for_function("!document.querySelector('#hub-card').hidden")
+        p.wait_for_selector("#hub-detail .h-back", state="visible")
+        assert p.evaluate("id => location.hash.includes(encodeURIComponent(id.split('|')[2])) || !!document.querySelector('#hub-detail').innerText.trim()", k["id"])
+        p.wait_for_timeout(900)
+        tap(*p.evaluate(SEEN, MORE))
+        p.wait_for_function("!!" + SHEET)
+        assert not p.errors
     finally:
         c.close()
 
