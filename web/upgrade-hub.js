@@ -3914,9 +3914,11 @@ export function mount(C) {
       const c=open.filter(r=>r.offer.platform===plat&&!late.has(plat)).length,inv=open.length;
       H.genOpen[x.value]=c;
       if(!n){n=document.createElement('small');n.className='h-gen-n';(lab.querySelector('span')||lab).appendChild(n);}
-      const t=`${c.toLocaleString()} open on ${pl}`+(inv!==c?` · ${inv.toLocaleString()} on the board`:'');
+      /* gen-1: the newer sports' boxes say it short, so two or three fit a phone's row and the page stays as calm as with seven sports */
+      const brief=genAll()&&!!R.me.features?.new_sports?.[x.value];
+      const t=brief?`${c.toLocaleString()} open`:`${c.toLocaleString()} open on ${pl}`+(inv!==c?` · ${inv.toLocaleString()} on the board`:'');
       if(n.textContent!==t)n.textContent=t;n.dataset.zero=String(c===0);
-      n.title=inv!==c?`${c.toLocaleString()} ${c===1?'line':'lines'} this request can use now; ${inv.toLocaleString()} open pick'em ${inv===1?'line':'lines'} on the ${SPORTS[x.value]||x.value} board for research.`:'';
+      n.title=inv!==c?`${c.toLocaleString()} ${c===1?'line':'lines'} this request can use now; ${inv.toLocaleString()} open pick'em ${inv===1?'line':'lines'} on the ${SPORTS[x.value]||x.value} board for research.`:brief?`${c.toLocaleString()} open on ${pl}`:'';
     });
   }
   /* the batch's own market filter, by the labels its legs and the loaded boards carry */
