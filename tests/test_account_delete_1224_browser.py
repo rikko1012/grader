@@ -75,7 +75,7 @@ def real(env, whop, monkeypatch):
     """Really signed cookies instead of the stand-in of `env`; no sports service to call."""
     for n, f in REAL.items():
         monkeypatch.setattr(w, n, f)
-    for k in ("SPORTS_API", "SPORTS_UI"):
+    for k in ("SPORTS_API", "SPORTS_UI", "SPORTS_API_BASE", "SPORTS_API_INTERNAL", "SPORTS_UPSTREAM"):
         monkeypatch.delenv(k, raising=False)
     for k in PROD_FLAGS + ("SCOUT_UI_V3",):
         monkeypatch.setenv(k, "1")
@@ -219,12 +219,13 @@ def test_an_answer_from_somewhere_else_says_nothing_about_the_data(browser, real
     """A gateway in front of the server answers for it: the deletion may have begun."""
     c, p = open_at(browser, real, ad.PAGE, (320, 568), cookie=held())
     p.fill("#w", "DELETE")
+    now = {}
+    c.route("**" + ad.ROUTE, lambda r: r.fulfill(**now))
     for code, body in ((502, "<html>Bad gateway</html>"), (503, "<html>Service unavailable</html>"), (500, "{}")):
-        c.route("**" + ad.ROUTE, lambda r, code=code, body=body: r.fulfill(status=code, body=body))
+        now.update(status=code, body=body)
         p.click("#go")
         until(p, "document.getElementById('said').textContent.startsWith('No clear answer from the server')")
         assert "nothing was deleted" not in p.locator("main").inner_text() and p.locator("#go").is_enabled() and p.evaluate(LOOK) == []
-        c.unroute("**" + ad.ROUTE)
         p.fill("#w", "DELETE")
     c.close()
 
