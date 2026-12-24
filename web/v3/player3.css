@@ -1496,7 +1496,9 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-parlay-strip .v3p-ps-cell.is-mid
     padding:9px 7px 10px;
   }
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-parlay-strip .v3p-ps-cell:nth-child(4):nth-last-child(2),
-  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-parlay-strip .v3p-ps-cell:nth-child(5):last-child {
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-parlay-strip .v3p-ps-cell:nth-child(5):last-child,
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-parlay-strip .v3p-ps-cell:first-child:nth-last-child(4),       /* few games on file: four parts, two and two */
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-parlay-strip .v3p-ps-cell:first-child:nth-last-child(4) ~ .v3p-ps-cell {
     grid-column:span 3;
   }
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-parlay-strip span {
@@ -1800,8 +1802,11 @@ html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p i.is-a{color:var(--c-over)}
 html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p i.is-b{color:var(--c-blue)}
 html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p i.is-c{color:var(--c-under)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3.is-folded>.v3p-tabs3{top:52px}
-/* dashed projection bar right of the last game bar (peers.md #9) */
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar.v3p-c2__proj{cursor:default;pointer-events:none;margin-left:4px;padding-left:6px;border-left:1px solid var(--c-line)}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar.v3p-c2__proj b{color:var(--c-blue);font-weight:700}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar.v3p-c2__proj i{background:color-mix(in srgb,var(--c-blue) 14%,transparent);border:1.5px dashed var(--c-blue);box-shadow:none}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar.v3p-c2__proj small{visibility:visible!important;color:var(--c-blue);font-weight:600}
+/* only the number rolls when it changes (qol-1223.js), never the side's word before it */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision :is(.v3p-sel3__n,.v3p-cmp3 summary b,.v3p-cmp3__t b){display:inline-block}
+/* the projection beside the games: a dashed bar in a column of its own (splits.js sizes it), its number backed as the games' numbers are */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__plot.has-proj .v3p-c2__bars{padding-right:calc(var(--split-line,64px) + var(--split-proj,44px))}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__proj{position:absolute;top:0;bottom:0;right:var(--split-line,64px);width:var(--split-proj,44px);box-sizing:border-box;padding-inline:3px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;pointer-events:none;color:var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__proj b{position:relative;z-index:2;padding:2px 1px;margin-bottom:2px;border-radius:4px;background:var(--c-bg);font:700 11.5px/1 var(--c-body);letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__proj i{flex:none;box-sizing:border-box;width:100%;height:calc((100% - 26px) * var(--h) / 100%);min-height:3px;border:1.5px dashed currentColor;border-radius:7px 7px 2px 2px;background:color-mix(in srgb,currentColor 12%,transparent)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__proj small{flex:none;height:26px;font:600 12px/26px var(--c-body);white-space:nowrap}

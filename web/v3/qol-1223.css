@@ -68,18 +68,10 @@ html[data-ui-v3] .u-session-act a{min-height:44px}
 
 /* launch-polish-1224: spring badge pop on slip count change + crisp add-button micro-motion */
 @keyframes qBadgePop{0%{transform:scale(1)}35%{transform:scale(1.32)}70%{transform:scale(.94)}100%{transform:scale(1)}}
-@keyframes qRollUp{0%{opacity:.4;transform:translateY(5px)}100%{opacity:1;transform:none}}
-@keyframes qRollDn{0%{opacity:.4;transform:translateY(-5px)}100%{opacity:1;transform:none}}
-@keyframes qSlideL{0%{opacity:.78;transform:translateX(14px)}100%{opacity:1;transform:none}}
-@keyframes qSlideR{0%{opacity:.78;transform:translateX(-14px)}100%{opacity:1;transform:none}}
 html[data-ui-v3] .q-pop{animation:qBadgePop .32s cubic-bezier(.34,1.56,.64,1)}
-html[data-ui-v3] .q-roll-up{display:inline-block;animation:qRollUp .28s cubic-bezier(.2,.8,.2,1)}
-html[data-ui-v3] .q-roll-dn{display:inline-block;animation:qRollDn .28s cubic-bezier(.2,.8,.2,1)}
-html[data-ui-v3] #hub-detail.q-slide-l{animation:qSlideL .22s cubic-bezier(.2,.8,.2,1)}
-html[data-ui-v3] #hub-detail.q-slide-r{animation:qSlideR .22s cubic-bezier(.2,.8,.2,1)}
 html[data-ui-v3] #u-hub :is(#hub-rows .h-add,[data-hub="detail-add"],[data-v3p="add"]){transition:transform .14s cubic-bezier(.34,1.56,.64,1),background .14s ease,border-color .14s ease}
 html[data-ui-v3] #u-hub :is(#hub-rows .h-add,[data-hub="detail-add"],[data-v3p="add"]):active{transform:scale(.9)}
 @media (prefers-reduced-motion:reduce){
-  html[data-ui-v3] .q-pop,html[data-ui-v3] .q-roll-up,html[data-ui-v3] .q-roll-dn,html[data-ui-v3] #hub-detail.q-slide-l,html[data-ui-v3] #hub-detail.q-slide-r{animation:none}
+  html[data-ui-v3] .q-pop{animation:none}
   html[data-ui-v3] #u-hub :is(#hub-rows .h-add,[data-hub="detail-add"],[data-v3p="add"]){transition:none}
 }

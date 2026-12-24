@@ -160,100 +160,122 @@
     });
   }
 
-  /* ---------------------------------------------------------------- 6. sideways flick / arrow step between open player cards (sports.md #6) */
-  function boardKeys() {
-    var rows = D.querySelectorAll('#hub-rows > tr[data-record]');
-    var out = [], seen = Object.create(null);
-    for (var i = 0; i < rows.length; i++) {
-      var k = rows[i].getAttribute('data-record');
-      if (k && !seen[k]) { seen[k] = 1; out.push(k); }
-    }
-    return out;
+  /* ---------------------------------------------------------------- 6. from card to card: a sideways flick or Left / Right goes to the next
+     player in the board's own order, through that row's own open control (GraderBell.open would undo the member's filters and app). */
+  function visible(n) { return !!n && !n.hidden && !!n.getClientRects().length; }
+  /* something stands over the card: a sheet, the tour, a menu, or the card is on its way out */
+  function covered() {
+    if (top() || D.querySelector('.sc-tour')) return true;
+    var c = $('hub-card');
+    return !!c && c.style.pointerEvents === 'none' || [].some.call(D.querySelectorAll('#sc-help,.h-pop,#hub-more,[aria-modal="true"]:not(#hub-card)'), visible);
   }
-  function activeCardKey() {
-    var head = D.querySelector('#hub-detail .h-card-head');
-    if (head && head.__v3Card && head.__v3Card.record && head.__v3Card.record.key) return head.__v3Card.record.key;
-    var add = D.querySelector('#hub-detail [data-hub="detail-add"][data-id], #hub-detail [data-id]');
-    return add ? add.getAttribute('data-id') : '';
+  function openKey() {
+    var board = W.GraderBoard, k = board && typeof board.card === 'function' ? board.card() : '';
+    if (k) return k;
+    var row = D.querySelector('#hub-rows > tr.is-expanded[data-record]'), box = $('hub-detail');
+    return row ? row.getAttribute('data-record') : box && box.dataset.id || '';
+  }
+  /* the row the card stands on. The member may have gone on to another prop or line in the card: then the row that holds it, or his first */
+  function rowAt(rows, key) {
+    var i, recs, me, r;
+    for (i = 0; i < rows.length; i++) if (rows[i].getAttribute('data-record') === key) return i;
+    for (i = 0; i < rows.length; i++) if (rows[i].classList.contains('is-expanded')) return i;
+    recs = V.boardRecs && V.boardRecs() || {}; me = recs[key];
+    if (me && me.player) for (i = 0; i < rows.length; i++) {
+      r = recs[rows[i].getAttribute('data-record')];
+      if (r && r.sport === me.sport && r.player && r.player.key === me.player.key) return i;
+    }
+    return -1;
   }
   function stepCard(dir) {
-    var card = $('hub-card');
-    if (!card || card.hidden) return false;
-    var keys = boardKeys();
-    if (keys.length < 2) return false;
-    var cur = activeCardKey(), idx = keys.indexOf(cur);
-    if (idx < 0) return false;
-    var next = keys[idx + dir];
-    if (!next) return false;
-    var bell = typeof W.GraderBell === 'function' ? W.GraderBell() : null;
-    if (bell && typeof bell.open === 'function') {
-      bell.open(next);
-    } else {
-      var btn = D.querySelector('#hub-rows > tr[data-record="' + next.replace(/"/g, '\\"') + '"] .h-player[data-id]');
-      if (btn) btn.click(); else return false;
-    }
-    var detail = $('hub-detail');
-    if (detail) {
-      detail.classList.remove('q-slide-l', 'q-slide-r');
-      void detail.offsetWidth;
-      detail.classList.add(dir > 0 ? 'q-slide-l' : 'q-slide-r');
-    }
+    var card = $('hub-card'), sec = $('hub-board-section'), box = $('hub-detail');
+    if (!card || card.hidden || !sec || sec.hidden || !box || covered()) return false;
+    var key = openKey(), all = [].slice.call(D.querySelectorAll('#hub-rows > tr[data-record]')), i = rowAt(all, key);
+    if (i < 0) return false;
+    /* the open props under a player's row are his own: a step goes to the next player */
+    var main = function (n) { return !n.classList.contains('is-sub'); };
+    if (dir < 0) while (i > 0 && !main(all[i])) i--;
+    do i += dir; while (all[i] && !main(all[i]));
+    var go = all[i] && all[i].querySelector('.h-player[data-id]');
+    if (!go) return false;
+    go.click();
+    if (openKey() === key) return false;
+    if (box.animate && !calm()) box.animate([{opacity: .78, transform: 'translateX(' + 14 * dir + 'px)'}, {opacity: 1, transform: 'none'}], {duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)'});
     return true;
   }
+  function calm() { return W.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+  /* All distances are page px, whatever size the app shows its page at. Not a step: a touch that starts within 30 px of an edge (the phone's
+     own Back), on anything that moves sideways itself or is dragged, with two fingers, on a page made larger, on selected text, held, or
+     that goes up or down. The browser says pointercancel at the start of every scroll, so what ends a step is touchcancel. */
+  var EDGE = 30, FAR = 64, OWN = 'input,select,textarea,[contenteditable],[role="slider"],[role="tablist"],.v3p-tabs3,.h-player-markets,.v3p-c2__plot,.v3s-scroll,table';
+  function sideways(n, end) {
+    for (; n && n !== end; n = n.parentElement) if (n.scrollWidth > n.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return true;
+    return false;
+  }
+  function enlarged() { var eye = W.visualViewport, w = D.documentElement.clientWidth; return !!eye && !!eye.width && eye.width < w - 4; }
+  function selecting() { var s = W.getSelection && W.getSelection(); return !!s && !s.isCollapsed && !!String(s).trim(); }
   function wireCardSwipe() {
     var card = $('hub-card');
     if (!card || card.__qSwipe) return;
     card.__qSwipe = true;
-    var sx = 0, sy = 0, st = 0, skipSwipe = false;
-    var IGNORE = '.v3p-tabs3,.v3s-scroll,.h-player-markets,.v3p-c2__plot,.v3p-parlay-strip,.v3p-tablewrap,table,input,select,textarea,[role="slider"]';
-    card.addEventListener('touchstart', function (e) {
-      if (card.hidden || !e.touches || e.touches.length !== 1) { skipSwipe = true; return; }
-      if (e.target && e.target.closest && e.target.closest(IGNORE)) { skipSwipe = true; return; }
-      skipSwipe = false;
-      sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now();
-    }, {passive: true});
-    card.addEventListener('touchend', function (e) {
-      if (skipSwipe || card.hidden || !e.changedTouches || !e.changedTouches.length) return;
-      var dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy, dt = Date.now() - st;
-      if (dt > 650 || Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+    var from = null;
+    function off() {
+      if (!from) return;
+      from.n.removeEventListener('touchend', end); from.n.removeEventListener('touchcancel', off);
+      from = null;
+    }
+    function end(e) {
+      var a = from, t = e.changedTouches[0];
+      off();
+      if (!a || !t || e.touches.length || card.hidden) return;
+      var dx = t.clientX - a.x, dy = Math.abs(t.clientY - a.y);
+      if (Date.now() - a.t > 650 || Math.abs(dx) < FAR || dy > 48 || Math.abs(dx) < dy * 2 || selecting()) return;
       stepCard(dx < 0 ? 1 : -1);
+    }
+    card.addEventListener('touchstart', function (e) {
+      off();
+      if (card.hidden || e.touches.length !== 1 || !e.target.closest) return;
+      var t = e.touches[0];
+      if (t.clientX < EDGE || t.clientX > D.documentElement.clientWidth - EDGE || e.target.closest(OWN) || enlarged() || selecting() || covered() || sideways(e.target, card)) return;
+      /* the end is heard on what was touched: a card drawn again under the finger takes that node out, and its touch no longer reaches the card */
+      from = {x: t.clientX, y: t.clientY, t: Date.now(), n: e.target};
+      from.n.addEventListener('touchend', end); from.n.addEventListener('touchcancel', off);
     }, {passive: true});
     W.addEventListener('keydown', function (e) {
-      if ((e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || top()) return;
-      if (card.hidden) return;
+      if ((e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') || e.defaultPrevented || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || card.hidden) return;
       var at = D.activeElement;
-      if (at && at !== D.body && at.closest('input,select,textarea,[contenteditable],[role=tab],[role=slider]')) return;
+      if (at && at !== D.body && at.closest('input,select,textarea,[contenteditable],[role=tab],[role=slider],[role=menu],[role=listbox],[role=radio]')) return;
+      if (at && at !== D.body && card.contains(at) && sideways(at, card)) return;      /* a chart or table that the arrows scroll */
       if (stepCard(e.key === 'ArrowRight' ? 1 : -1)) e.preventDefault();
     });
   }
 
-  /* ---------------------------------------------------------------- 7. rolling digit transition when card line/chance/proj updates (craft.md #3) */
+  /* ---------------------------------------------------------------- 7. a number of the open card that changes while he looks at it (line, chance,
+     projection) rolls a few px the way it went; the others stand still. One look per drawn frame, and only at a card that was written to;
+     the roll is an animation, no class and no node, so it is nothing the look could see. A new player or prop starts from nothing. */
   function wireDigitRoll() {
-    var detail = $('hub-detail');
-    if (!detail || detail.__qRoll) return;
-    detail.__qRoll = true;
-    var lastWho = '', prev = Object.create(null);
-    var parseVal = function (s) { var m = /-?\d+(?:\.\d+)?/.exec(String(s || '').replace(/,/g, '')); return m ? parseFloat(m[0]) : NaN; };
-    function check() {
-      var head = detail.querySelector('.h-card-head h3');
-      var who = head ? head.textContent.trim() : '';
-      if (!who) { lastWho = ''; prev = Object.create(null); return; }
-      var samePlayer = who === lastWho;
-      lastWho = who;
-      var sels = [['line', '#hub-decision .h-dec-line, .v3p-sel3 .v3p-big'], ['chance', '#hub-decision .h-dec-chance > b'], ['proj', '#hub-decision .h-dec-proj b']];
-      sels.forEach(function (pair) {
-        var k = pair[0], el = detail.querySelector(pair[1]);
-        if (!el) return;
-        var txt = el.textContent.trim(), v = parseVal(txt);
-        if (samePlayer && prev[k] && prev[k].txt !== txt && isFinite(v) && isFinite(prev[k].v)) {
-          el.classList.remove('q-roll-up', 'q-roll-dn');
-          void el.offsetWidth;
-          el.classList.add(v > prev[k].v ? 'q-roll-up' : 'q-roll-dn');
-        }
-        prev[k] = {txt: txt, v: v};
+    var box = $('hub-detail');
+    if (!box || box.__qRoll || !box.animate) return;
+    box.__qRoll = true;
+    var NUMS = ['.v3p-sel3__n', '#hub-decision > .h-dec-chance > b', '#hub-decision > .v3p-cmp3 :is(summary,.v3p-cmp3__t) b'], card = '', prev = [], due = false;
+    function whose() {
+      var r = (V.boardRecs && V.boardRecs() || {})[box.dataset.id] || null, h = box.querySelector('.h-card-head h3');
+      return r && r.player && r.market ? [r.sport, r.player.key, r.market.stat, r.market.period].join('|') : h ? h.textContent.trim() : '';
+    }
+    function look() {
+      due = false;
+      var now = whose();
+      if (now !== card) { card = now; prev = []; }
+      if (!card) return;
+      NUMS.forEach(function (q, i) {
+        var n = box.querySelector(q), m = n && /-?\d+(?:\.\d+)?/.exec(n.textContent), v = m ? +m[0] : null, was = prev[i];
+        if (v === null) return;
+        prev[i] = v;
+        if (was == null || was === v || calm()) return;
+        n.animate([{opacity: .4, transform: 'translateY(' + (v > was ? 5 : -5) + 'px)'}, {opacity: 1, transform: 'none'}], {duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)'});
       });
     }
-    new MutationObserver(check).observe(detail, {childList: true, subtree: true, characterData: true});
+    new MutationObserver(function () { if (!due) { due = true; requestAnimationFrame(look); } }).observe(box, {childList: true, subtree: true, characterData: true});
   }
 
   /* ---------------------------------------------------------------- wiring: once the hub is in the page */
