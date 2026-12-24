@@ -1,5 +1,5 @@
 """mlgames-1224: every NBA / NFL game the collector has a price for is listed. A game over 36 h away is read every 6 h, one closer every
-30 min (sports/games/collect.py), so a flat 30 min limit hid 15 of 16 NFL games on 2026-12-24. The age of each price stays on its row."""
+30 min (sports/games/collect.py), so a flat 30 min limit hid 15 of 16 NFL games on 2026-12-24. A price too old to be current is shown as an older quote with its age."""
 import copy
 from datetime import timedelta
 
@@ -16,48 +16,52 @@ def game(base, name, hours, read_min):
     return g
 
 
-def test_each_game_stays_as_long_as_its_own_reading_step(browser, env, monkeypatch):  # noqa: F811
+def test_every_game_is_listed_and_only_a_recent_price_is_current(browser, env, monkeypatch):  # noqa: F811
     docs = payloads()
     base = docs["nba"]["games"][0]
-    docs["nba"]["games"] = [game(base, "Farread", 40, 300), game(base, "Farlost", 40, 420), game(base, "Nearread", 10, 39),
-                            game(base, "Nearlost", 10, 80), game(base, "Crossing", 35.5, 350)]
-    docs["nba"]["observed_at"] = NOW().isoformat()
+    q = {**copy.deepcopy(base["quotes"][0]), "kind": "american"}
+    q.pop("seen_at", None)
+    pair = [{**q, "source": "Book A", "prices": [-150, 130]}, {**q, "source": "Book B", "prices": [-170, 145]}]
+    docs["nba"].update(observed_at=NOW().isoformat(), games=[
+        {**game(base, n, h, m), "quotes": copy.deepcopy(pair)}
+        for n, h, m in (("Nearread", 10, 39), ("Nearold", 11, 80), ("Farnew", 40, 5), ("Farread", 41, 300), ("Gone", 42, 25 * 60))])
     c, p, f = open_page(browser, env, monkeypatch, PHONE, docs=docs, clock=True)
     try:
         p.wait_for_selector(".v3x-division[aria-label=NBA] .v3x-ml")
         p.locator("[data-v3x-sport=nba]").click()
-        nba = section(p, "NBA")
-        text = nba.inner_text()
-        assert [n for n in ("Farread", "Farlost", "Nearread", "Nearlost", "Crossing") if n in text] == ["Farread", "Nearread", "Crossing"], text
-        assert "Read 5 h ago" in nba.locator(".v3x-ml", has_text="Farread").locator("tbody th small").first.inner_text()
-        # the feed itself stopped: after 30 min without a new answer nothing is listed, however far away the game is
+        got = section(p, "NBA").locator(".v3x-ml").evaluate_all(
+            "cs => cs.map(c => [c.querySelector('h3').textContent.split(' ')[0], c.classList.contains('is-older'),"
+            " c.querySelectorAll('td.is-best').length, c.querySelectorAll('.v3x-ml-vs').length, c.querySelector('tbody th small').textContent])")
+        assert [g[:4] for g in got] == [["Nearread", False, 2, 1], ["Nearold", True, 0, 0], ["Farnew", False, 2, 1], ["Farread", True, 0, 0]], got
+        assert "Read 39 min ago" in got[0][4] and "Older quote · read 5 h ago" in got[3][4], got
+        assert "4 games with prices" in p.locator(".v3x-ml-count").inner_text()
+        assert section(p, "NBA").locator("h2 small").inner_text().endswith("· 2 · 2 older")
+        # the feed itself stopped: after 30 min without a new answer no price is current, the games stay with their age
         f.mode["nba"] = 503
         p.clock.fast_forward(31 * 60 * 1000)
         p.clock.run_for(6000)
-        p.wait_for_function("document.querySelectorAll('.v3x-division[aria-label=NBA] .v3x-ml').length === 0", timeout=5000)
+        p.wait_for_function("document.querySelectorAll('.v3x-division[aria-label=NBA] .v3x-ml').length === 4 &&"
+                            " document.querySelectorAll('.v3x-division[aria-label=NBA] .v3x-ml:not(.is-older)').length === 0", timeout=5000)
         assert not p.errors, p.errors
     finally:
         c.close()
 
 
-def test_an_older_price_is_never_marked_best(browser, env, monkeypatch):  # noqa: F811
+def test_soccer_prices_still_leave_after_five_minutes(browser, env, monkeypatch):  # noqa: F811
+    from tests.test_ui_v3_moneylines_states_browser import expansion_doc
     docs = payloads()
-    base = docs["nba"]["games"][0]
-    q = copy.deepcopy(base["quotes"][0])
-    q.update(kind="american", prices=[-150, 130])
-    now, old = NOW().isoformat(), (NOW() - timedelta(hours=3)).isoformat()
-    both = []
-    for name, seen in (("Mixed", old), ("Current", now)):
-        g = game(base, name, 60, 1)
-        g["quotes"] = [{**q, "source": "Book A", "seen_at": now}, {**q, "source": "Book B", "prices": [-120, 105], "seen_at": seen}]
-        both.append(g)
-    docs["nba"].update(games=both, observed_at=now)
+    docs["soccer"], _ = expansion_doc("soccer")
+    for g in docs["soccer"]["games"]:
+        g["start"] = (NOW() + timedelta(hours=10)).isoformat()
+    first = docs["soccer"]["games"][0]
+    first["seen_at"] = (NOW() - timedelta(minutes=9)).isoformat()
+    for q in first["quotes"]:
+        q["seen_at"] = first["seen_at"]
     c, p, f = open_page(browser, env, monkeypatch, PHONE, docs=docs)
     try:
-        p.wait_for_selector(".v3x-division[aria-label=NBA] .v3x-ml")
-        marks = {n: section(p, "NBA").locator(".v3x-ml", has_text=n + " Home").locator(".is-best").count() for n in ("Mixed", "Current")}
-        rows = section(p, "NBA").locator(".v3x-ml", has_text="Mixed Home").locator("tbody tr").count()
-        assert rows == 2 and marks == {"Mixed": 0, "Current": 2}, (rows, marks)
+        p.wait_for_selector(".v3x-division[aria-label=Soccer] .v3x-ml")
+        p.locator("[data-v3x-sport=soccer]").click()
+        assert section(p, "Soccer").locator(".v3x-ml").count() == len(docs["soccer"]["games"]) - 1
         assert not p.errors, p.errors
     finally:
         c.close()

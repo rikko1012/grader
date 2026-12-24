@@ -158,7 +158,6 @@ def test_moneylines_lists_what_the_classic_tab_lists(browser, env, monkeypatch):
         v3 = p.evaluate("""[...document.querySelectorAll('#v3-ml-section .v3x-ml')].map(a=>[a.querySelector('h3').textContent,
             [...a.querySelectorAll('tbody tr')].map(r=>[r.querySelector('th').firstChild.textContent,...[...r.querySelectorAll('td')].map(t=>t.textContent)])])""")
         p.locator("[data-v3x-sport=nfl]").click()
-        p.locator(".v3x-older input").check()
         v3_nfl = p.evaluate("[...document.querySelectorAll('#v3-ml-section .v3x-ml h3')].map(h=>h.textContent)")
         q = c.new_page()
         q.errors = []
