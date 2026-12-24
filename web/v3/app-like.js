@@ -1,17 +1,18 @@
 /* app-like.js (applike-1223, owner: "make sure the app behaves like a app and not like a site"): what still gave the site away inside the
    installed app. Runs only under html[data-app-feel]; SCOUT_APP_LIKE=0 leaves this file and app-like.css out. It draws nothing.
-     1. loaded again where it was: an iPhone takes the page of an app in the background away and loads it again. The page, the row at the
-        top of the list and the open card are back (sessionStorage "scout-app-spot": this phone, this visit)
+     1. loaded again where it was: an iPhone takes the page of an app in the background away and loads it again. The page, the board's page,
+        the row at the top of the list and the open card are back (sessionStorage "scout-app-spot": this phone, this visit)
      2. no zoom: not by a double tap, not by two fingers, not by a field that is pressed
      3. Terms, Privacy, Contact and the Public Record open as a sheet over the page that is there, without a new page being loaded; any
         other page of ours opens in the app, never in a browser beside it
-     5. Props, Form and Community each stand where they were left
+     5. Props, Form and Community each stand where they were left, and so do the tabs of Slips (app-feel.js)
      4. a page the phone kept as it was (Terms and back) reads its lines again when they are old */
 (function () {
   'use strict';
   var W = window, D = document, root = D.documentElement, V = W.ScoutV3;
   if (!V || !root.hasAttribute('data-app-feel')) return;
   function $(id) { return D.getElementById(id); }
+  var P = V.place = {};          /* the installed app keeps places: upgrade-hub.js (the tab of Slips; it adds page() and go() of the board) and app-feel.js read it */
 
   /* ---------------------------------------------------------------- 2. no zoom */
   var vp = D.querySelector('meta[name="viewport"]');
@@ -74,13 +75,17 @@
     /* the page's own head (its logo, "Sign in", its name) stands in the sheet's */
     var s = d.createElement('style');
     s.textContent = 'main>header,main>h1,.skip{display:none!important}html,body{overscroll-behavior:contain;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}main{padding-top:14px!important}';
+    if ((root.dataset.theme || (W.matchMedia('(prefers-color-scheme:light)').matches ? 'light' : 'dark')) === 'light' && w.location.pathname !== '/record')
+      s.textContent += ':root{color-scheme:light;background:#fff;color:#101828}p,li{color:#344054}a{color:#1d5fd0}.upd,footer{color:#5b6779}footer{border-color:#dde3ec}.box{background:#f3f6fb;border-color:#d3dcea;border-left-color:#2471ed}';
     d.head.appendChild(s);
     d.addEventListener('click', function (e) {
       var a = e.target.closest && e.target.closest('a[href]');
-      if (!a || a.getAttribute('href').charAt(0) === '#') return;
+      if (!a) return;
       if (a.origin !== location.origin) { a.target = '_blank'; return; }      /* opened outside, by the app */
-      if (OWN[a.pathname]) { a.removeAttribute('target'); return; }
       e.preventDefault();
+      /* a step inside the sheet is none of the app's: with one of its own in the history, Back would go a place too far */
+      if (a.getAttribute('href').charAt(0) === '#') { var to = d.getElementById(a.hash.slice(1)); if (to) to.scrollIntoView(); return; }
+      if (OWN[a.pathname]) { w.location.replace(a.href); return; }
       if (a.pathname === '/') box.close(); else away(a.href);
     }, true);
     word('');
@@ -105,7 +110,7 @@
   }
 
   /* ---------------------------------------------------------------- 1. loaded again where it was */
-  var SPOT = 'scout-app-spot', OLD = 6 * 3600000, hub = null, list = null, bringing = false;
+  var SPOT = 'scout-app-spot', OLD = 6 * 3600000, hub = null, list = null, bringing = false, due = 0;
   function page() { for (var n = list && list.firstElementChild; n; n = n.nextElementSibling) if (/^hub-[a-z]+-section$/.test(n.id) && !n.hidden) return n; return null; }
   function rowAt() {
     var top = list.getBoundingClientRect().top, rows = D.querySelectorAll('#hub-rows>tr[data-record]');
@@ -115,19 +120,23 @@
   function note() {
     var sec = hub && !hub.hidden && page(), card = $('hub-card'), detail = $('hub-detail');
     if (!sec || bringing) return;
+    var q = sec.id === 'hub-board-section' ? null : sec.querySelector('input[type="search"][id]');      /* (the board keeps its own) */
     try {
-      sessionStorage.setItem(SPOT, JSON.stringify({hash: location.hash, sec: sec.id, y: Math.max(0, list.scrollTop - sec.offsetTop), row: sec.id === 'hub-board-section' && list.scrollTop > 0 ? rowAt() : null,
-        card: card && !card.hidden && detail && detail.dataset.id || '', at: Date.now()}));
+      sessionStorage.setItem(SPOT, JSON.stringify({hash: location.hash, sec: sec.id, page: P.page && sec.id === 'hub-board-section' ? P.page() : 0, y: Math.max(0, list.scrollTop - sec.offsetTop), row: sec.id === 'hub-board-section' && list.scrollTop > 0 ? rowAt() : null,
+        q: q && q.value ? [q.id, q.value] : null, card: card && !card.hidden && detail && detail.dataset.id || '', at: Date.now()}));
     } catch (e) { /* storage blocked: it opens at the top */ }
   }
   D.addEventListener('visibilitychange', function () { if (D.hidden) note(); });
   W.addEventListener('pagehide', note);
+  /* and after each move: the phone can take the page away while it is used, and what was closed by then stays closed */
+  function soon() { clearTimeout(due); due = setTimeout(note, 700); }
+  ['click', 'popstate', 'input'].forEach(function (k) { W.addEventListener(k, soon, true); });
   function again() {
     var how = performance.getEntriesByType && performance.getEntriesByType('navigation')[0], s = null;
     if (!how || !/^(?:reload|back_forward)$/.test(how.type)) return;
     try { s = JSON.parse(sessionStorage.getItem(SPOT) || 'null'); } catch (e) { return; }
-    if (!s || typeof s !== 'object' || s.hash !== location.hash || !(Date.now() - s.at < OLD) || !(s.y > 0 || s.card)) return;
-    var seen = null, t = 0, carded = !s.card, placed = !(s.y > 0), stops = ['touchstart', 'pointerdown', 'keydown', 'popstate', 'hashchange'];
+    if (!s || typeof s !== 'object' || s.hash !== location.hash || !(Date.now() - s.at < OLD) || !(s.y > 0 || s.card || s.page > 0 || s.q)) return;
+    var seen = null, t = 0, carded = !s.card, placed = !(s.y > 0), paged = !(s.page > 0), asked = '', typed = !s.q, rows = false, stops = ['touchstart', 'pointerdown', 'keydown', 'popstate', 'hashchange'];
     bringing = true;
     function stop() {
       if (!bringing) return;
@@ -139,18 +148,32 @@
       var sec = page(), n;
       if (!bringing || !sec || sec.id !== s.sec) return;
       if (sec.id === 'hub-board-section' && !D.querySelector('#hub-rows>tr[data-record]')) return;
+      if (sec.id === 'hub-board-section' && !rows) { rows = true; clearTimeout(t); t = setTimeout(stop, 5000); }      /* what does not come with the lines does not come later */
+      if (!typed) {
+        n = $(s.q[0]);
+        if (!n) return;
+        typed = true;
+        if (!n.value) { n.value = s.q[1]; n.dispatchEvent(new Event('input', {bubbles: true})); }
+      }
+      if (!paged) {                                             /* asked again only when the board has more or fewer lines than the last time */
+        n = $('hub-pagination').textContent;
+        if (!P.go || n === asked) return;
+        asked = n;
+        if (!P.go(s.page)) return;
+        paged = true;
+      }
       if (!placed) {
         n = s.row && D.querySelector('#hub-rows>tr[data-record="' + CSS.escape(String(s.row[0])) + '"]');
         var y = n ? list.scrollTop + n.getBoundingClientRect().top - list.getBoundingClientRect().top - s.row[1] : s.y + sec.offsetTop;
-        if (y > list.scrollHeight - list.clientHeight + 1) return;
-        list.scrollTop = y; placed = true;
+        /* a line that is gone: the list stays at its top, never at a stranger's */
+        if ((n || !s.row) && y <= list.scrollHeight - list.clientHeight + 1) { list.scrollTop = y; placed = true; }
       }
       if (!carded) {
         n = D.querySelector('#hub-rows .h-player[data-id="' + CSS.escape(String(s.card)) + '"]');
-        carded = true;
-        if (n) setTimeout(function () { n = D.querySelector('#hub-rows .h-player[data-id="' + CSS.escape(String(s.card)) + '"]'); if (n && $('hub-card').hidden) n.click(); }, 0);
+        carded = !!n;
+        if (n) setTimeout(function () { n = D.querySelector('#hub-rows .h-player[data-id="' + CSS.escape(String(s.card)) + '"]'); if (n && $('hub-card').hidden) { root.setAttribute('data-fe-finger', ''); n.click(); } }, 0);
       }
-      stop();
+      if (placed && carded) stop();
     }
     seen = new MutationObserver(set);
     seen.observe(list, {childList: true, subtree: true, attributes: true, attributeFilter: ['hidden']});
@@ -160,7 +183,7 @@
   }
   V.onHub(function (h) {
     hub = h; list = $('hub-center');
-    if (list) again();
+    if (list) { again(); list.addEventListener('scroll', soon, {passive: true}); }
     var sec = $('hub-board-section');
     if (sec && list) new MutationObserver(function () { requestAnimationFrame(viewed); }).observe(sec, {attributes: true, attributeFilter: ['data-rx-mode']});
   });

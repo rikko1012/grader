@@ -209,6 +209,16 @@ def test_slips_loaded_again_is_on_its_tab(app):  # noqa: F811
     assert p.evaluate(TAB) == "build" and not p.errors
 
 
+def test_what_was_typed_on_another_page_is_back(app):  # noqa: F811
+    p = app(path="/#/ev", wait=False)
+    p.wait_for_selector("#ev-q", state="visible", timeout=20000)
+    p.locator("#ev-q").fill("Karl")
+    p.wait_for_timeout(300)
+    p.reload()
+    p.wait_for_function("(document.querySelector('#ev-q') || {}).value === 'Karl'", timeout=20000)
+    assert not p.errors
+
+
 SHOWN = "document.querySelector('#hub-pagination span').textContent"
 
 

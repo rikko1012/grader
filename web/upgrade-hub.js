@@ -5126,6 +5126,10 @@ export function mount(C) {
       ev.paint(box,{sportOrder:mineFirst,api,esc,when,SPORTS,fresh:freshState,serverNow:C.serverNow,generateEV,mtOn:MT_ON,checkEV:C.checkGenerated,openEV:C.openGenerated,bookLinks:!!R.me.features?.book_links,autoOn:EVB,autoSlip,useGenerated:C.useGenerated,legWithheld:C.legWithheld,addLeg(id,side){const r=rec(id);if(!r)return C.say('Open the board first, then add this line.');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.offer[side]?.offered)return openCard(id,'overview');if(C.addLeg(r,side)){refreshSlip();C.say('Added to your slip.');}}});}
     catch(e){if(!active())return;box.innerHTML=`<p class="h-mt-state">EV could not be loaded. Use Refresh to try again.</p>`;window.scoutBuild?.assetFailed?.();}
   }
+  /* applike-1223: in the installed app (ScoutV3.place, set by web/v3/app-like.js) Slips stays on the tab it was left on; only a pick added since
+     then opens My slip. Every other page opens My slip, as before. */
+  const slipLeg=l=>[l.sport,l.book,l.row_id,l.side].join('|');
+  const slipsStay=()=>!!window.ScoutV3?.place&&(H.section==='studio'||!!H.slipSeen&&T.legs.every(l=>H.slipSeen.has(slipLeg(l))));
   function section(name,navigate=true) {
     if(name==='games'){H.view='games';name='board';}
     if(!SECTIONS.includes(name))name='board';
@@ -5135,6 +5139,7 @@ export function mount(C) {
        same place in the list; it opened at the top. A sport tab or a game link still starts at the top (they reset it after this). */
     const from=H.section,center=$('hub-center');
     if(from==='board'&&name!=='board'&&center){H.boardScroll=center.scrollTop;H.boardScrollGames=H.lastGames;}
+    if(from==='studio'&&name!=='studio')H.slipSeen=new Set(T.legs.map(slipLeg));
     H.section=name;
     if(name==='board'){
       resumeDiscovery();
@@ -5314,7 +5319,7 @@ export function mount(C) {
     view(id){H.research?.home();H.view=id==='games'?'games':'list';H.page=0;section('board');},
     /* N14 (site audit 2026-11-06): opens Tools scrolled to its Alerts section (it opened at the top of Tools) */
     'manage-alerts'(){togglePop(null);section('tools');H.alertsJump=Date.now();jumpAlerts(true);},
-    section(id){if(id==='board')H.view='list';if(id==='studio')H.studioTab='slip';section(id);},
+    section(id){if(id==='board')H.view='list';if(id==='studio'&&!slipsStay())H.studioTab='slip';section(id);},
     'studio-open'(id){H.studioTab=['slip','build','tracked'].includes(id)?id:'slip';section('studio');},
     'studio-tab'(id){if(!['slip','build','tracked'].includes(id))return;H.studioTab=id;paintStudio();if(id==='build')paintBatch();if(id==='tracked')C.loadMine();sectionFocus('studio-tab',id);},
     sport(id){H.mySport=null;H.research?.sport();waitingSport=H.pendingOpen=H.pendingShare=null;H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
@@ -5788,6 +5793,8 @@ export function mount(C) {
     return entry;
   }
   const welcome=takeWelcome();
+  /* applike-1223: the board's page, for app-like.js. go() answers whether the board has that page yet; a board that is still filling stays where it is */
+  if(window.ScoutV3?.place)Object.assign(window.ScoutV3.place,{page:()=>H.page,go(n){const was=H.page;if(n===was)return true;H.page=n;paintBoard();if(H.page===n)return true;H.page=was;paintBoard();return false;}});
   function mountResearch(late=false){
     if(H.research||!V3UI()||!window.ScoutResearch)return;
     try{
