@@ -76,6 +76,28 @@ def test_the_page_offers_every_sport_and_stays_calm(browser, gen, monkeypatch, w
         c.close()
 
 
+def test_every_newer_sport_at_once_does_not_crowd_the_page(browser, gen, monkeypatch):
+    for s in SW:
+        if s not in ("nhl", "cfb", "cbb"):
+            publish(gen, monkeypatch, s, lines(s, 3), p_over=.7)
+            monkeypatch.setenv(SW[s], "1")
+    c, p = v3_page(browser, gen, monkeypatch, "slips", {"width": 402, "height": 700}, "dark")
+    try:
+        for w, h, rows in ((402, 700, 3), (320, 568, 4), (1440, 900, 2)):
+            p.set_viewport_size({"width": w, "height": h})
+            studio(p, gen)
+            for s in SW:
+                p.wait_for_function("s=>/\\d+ open$/.test(document.querySelector(`#hub-generation-sports input[value=${s}]`).parentElement.textContent)", arg=s, timeout=20000)
+            tops = {round(p.locator(BOX.format(s)).evaluate("e=>e.parentElement.getBoundingClientRect().top+scrollY")) for s in SW}
+            assert len(tops) <= rows, (w, len(tops))
+            no_h_scroll(p)
+            p.locator("#hub-generation-sports").scroll_into_view_if_needed()
+            shot(p, f"gen-all-{w}-dark")
+        assert not p.errors
+    finally:
+        c.close()
+
+
 def test_a_made_newer_slip_is_opened_and_tracked_with_the_boards_numbers(browser, gen, monkeypatch):
     c, p = v3_page(browser, gen, monkeypatch, "slips", {"width": 402, "height": 778}, "dark")
     try:
