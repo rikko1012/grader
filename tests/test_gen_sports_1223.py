@@ -382,6 +382,8 @@ def test_the_pool_holds_legs_only(gen, monkeypatch):
 @pytest.fixture
 def shares(gen, monkeypatch):
     import community_slips as cs
+    import league_ready
+    league_ready.reset()                                             # the kept board answer of the test before
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     for k in ("SCOUT_COMMUNITY_SLIPS", "SCOUT_RESEARCH_1220"):
         monkeypatch.delenv(k, raising=False)
@@ -481,13 +483,21 @@ def test_the_older_sports_reserve_is_ranked_as_before():
 
 
 def test_too_few_games_is_the_reason_that_is_said(gen, monkeypatch):
-    up(gen, monkeypatch, "cbb", n=3, p_over=.64)                    # three games, Leans only
+    more = [offer("cbb", f"cbb-b{i}", stat="points", line=12.5, team=b, team_name=b.title(), opponent=a, teams=[a, b], match=f"{a} @ {b}", player=NAMES[i + 3]) for i, (a, b) in enumerate(CLUBS[:3])]
+    publish(gen, monkeypatch, "cbb", lines("cbb", 3) + more, p_over=.64)                                 # six Leans, three games
+    monkeypatch.setenv(SW["cbb"], "1")
+    real = gen_sports.row_of
+
+    def one_id_a_game(sport, x):                                    # the fixture gives every line a game id of its own
+        r = real(sport, x)
+        return dict(r, event=dict(r["event"], id="-".join(sorted((r["player"]["team"], r["player"]["opponent"])))))
+    monkeypatch.setattr(gen_sports, "row_of", one_id_a_game)
     st, doc = make(gen, "cbb", picks=4)
     assert st == 200 and doc["slips"] == [] and "note" not in doc, doc
     assert doc["shortage"] == "The eligible legs on PrizePicks come from 3 matches; a 4-pick slip needs 4 different matches."
-    assert (doc["pool"]["eligible"]["legs"], doc["pool"]["eligible"]["matches"]) == (3, 3)                # the page offers 3-pick slips from this
+    assert (doc["pool"]["eligible"]["legs"], doc["pool"]["eligible"]["matches"]) == (6, 3)                # the page offers 3-pick slips from this
     st, doc = make(gen, "cbb", picks=3)
-    assert len(doc["slips"]) == 1 and doc["note"].startswith("Too few CBB picks")
+    assert len(doc["slips"]) == 2 and doc["note"].startswith("Too few CBB picks")
 
 
 # ------------------------------------------------------------------------------------------------------------- made behind the readers
@@ -509,7 +519,7 @@ def test_a_new_boards_picks_are_made_before_a_member_asks(gen, monkeypatch):
     assert workspace_api._POOLS_DUE.is_set()                         # a new board wakes the warm thread
     assert workspace_api.keep_pools(server) == ["nhl"] and len(made) == 1
     t = workspace_api.gen_timings()["pools"]["nhl"]
-    assert t["made"] == 2 and {"wait", "grades", "rows", "pool", "s", "slowest", "by"} <= set(t)
+    assert t["made"] == 1 and {"wait", "grades", "rows", "pool", "s", "slowest", "by"} <= set(t)
     monkeypatch.setenv("SCOUT_GEN_ALL_SPORTS", "0")
     assert workspace_api.keep_pools(server, read=True) == []
 
