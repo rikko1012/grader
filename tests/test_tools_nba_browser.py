@@ -18,7 +18,7 @@ NOW = datetime(2026, 12, 24, 6, 8, tzinfo=timezone.utc)
 REAL = json.loads(gzip.decompress((Path(__file__).parent / "data" / "tools_nba" / "nba.json.gz").read_bytes()))
 PID = REAL["player"]["player_id"]
 PLAYER = f"/#/tools?v3=player&id={PID}&lg=nba&stat=points"
-CLOCK = "(()=>{const D=Date,off=%d-D.now();class X extends D{constructor(...a){a.length?super(...a):super(D.now()+off)}static now(){return D.now()+off}}window.Date=X})()" % int(NOW.timestamp() * 1000)
+CLOCK = "(()=>{const D=Date,off=%d-D.now();class X extends D{constructor(...a){a.length?super(...a):super(D.now()+off+(window.__skew||0))}static now(){return D.now()+off+(window.__skew||0)}}window.Date=X})()" % int(NOW.timestamp() * 1000)
 
 
 class Api:
@@ -457,3 +457,131 @@ def test_the_switch_brings_the_old_links_back(go, monkeypatch):
     p.locator("[data-v3=more]:visible").first.click()
     more = p.locator("#sc-v3-more").inner_text()
     assert "Sheets" not in more and "Compare props" not in more
+
+
+# ------------------------------------------------------------------------------------------------ a page left open (findings of the two reviews)
+def _later(p, minutes):
+    p.evaluate("m => { window.__skew = (window.__skew || 0) + m * 60000 }", minutes)
+
+
+def _tab(p, v3):
+    """to another place and back with the phone's own Back"""
+    p.evaluate("h=>{const a=document.createElement('a');a.href=h;document.getElementById('u-hub').append(a);a.click();a.remove()}", v3)
+
+
+TOOLS = {"sheets": ("/#/tools?v3=sheets&lg=nba", ".vt-sheet tbody th", "prizepicks"), "compare": ("/#/tools?v3=compare&lg=nba", ".vt-side6", "primary"), "player": (PLAYER, ".vt-block", "player")}
+
+
+@pytest.mark.parametrize("tool", list(TOOLS))
+def test_a_tool_left_open_reads_again_when_the_member_comes_back(go, tool):
+    path, seen, own = TOOLS[tool]
+    p = go()
+    rows(p)
+    p.locator("#vt-q").fill("brunson")
+    p.locator(".vt-sheet .vt-cmp").first.click()
+    p.locator("#vt-q").fill("")
+    if tool != "sheets":
+        _tab(p, path)
+    p.wait_for_selector(seen)
+    p.wait_for_function("!document.querySelector('[data-tool]:not([hidden]) .vt-wait')")
+    n = p.api.hits.count(own)
+    assert n >= 1
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    p.wait_for_timeout(1200)
+    assert p.api.hits.count(own) == n                                                        # a moment later: nothing is asked again
+    _later(p, 6)
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")                      # back in the app
+    p.wait_for_timeout(2500)
+    assert p.api.hits.count(own) == n + 1, p.api.hits
+    _tab(p, "/#/tools?v3=grader")
+    p.wait_for_selector("#c2-player:visible")
+    _later(p, 6)
+    p.go_back()                                                                              # back from another tool
+    p.wait_for_selector(seen)
+    p.wait_for_timeout(2500)
+    assert p.api.hits.count(own) == n + 2, p.api.hits
+
+
+def test_a_failed_second_read_keeps_the_sheet_and_the_scroll(go):
+    p = go()
+    full = rows(p).count()
+    p.locator("#vt-q").fill("a")
+    some = rows(p).count()
+    p.evaluate("document.getElementById('hub-center').scrollTop = 400")
+    was = p.evaluate("document.getElementById('hub-center').scrollTop")
+    p.api.mode["prizepicks"] = 500
+    _later(p, 6)
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    p.wait_for_selector("text=The update did not load.")
+    assert 0 < some <= full and rows(p).count() == some and p.locator("#vt-q").input_value() == "a"
+    assert was > 100 and abs(p.evaluate("document.getElementById('hub-center').scrollTop") - was) < 80
+
+
+def test_a_started_game_leaves_the_sheet(go):
+    p = go()
+    assert rows(p).count() > 0
+    _later(p, 60 * 24 * 9)
+    p.api.mode["prizepicks"] = 500                                                           # nothing new comes: the clock alone takes them off
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    p.wait_for_function("document.querySelectorAll('.vt-sheet tbody th[scope=row]').length === 0")
+
+
+def test_the_letters_follow_the_board_without_another_read_of_the_sheet(go):
+    p = go("/#/tools?v3=sheets&lg=nba&sheet=underdog")
+    rows(p)
+    was, n = p.locator(".vt-sheet .vt-l").count(), p.api.hits.count("underdog")
+    assert was > 0
+    for r in p.api.docs["hub"]["records"]:
+        if r["scout"].get("grade") in ("A", "B", "C", "D"):
+            r["scout"].update(grade="Lean", units=0.5)
+    _later(p, 3)
+    p.evaluate("GraderBoard.load('nba')")
+    p.wait_for_function("document.querySelectorAll('.vt-sheet .vt-l').length === 0")
+    assert p.api.hits.count("underdog") == n
+
+
+def test_a_read_that_never_answers_ends_with_another_try(go):
+    p = go(mode={"prizepicks": "hang"})
+    p.wait_for_selector("[data-tool=sheets] .vt-body .sc-skel")
+    p.wait_for_selector("[data-tool=sheets] .vt-body button", timeout=25000)
+    p.api.mode.clear()
+    p.locator("[data-tool=sheets] .vt-body button").first.click()
+    assert rows(p).count() > 0
+
+
+def test_a_sportsbook_line_keeps_its_pick_in_compare(go):
+    p = go(PLAYER, DESK)
+    p.wait_for_selector(".vt-block")
+    p.locator(".vt-strip button", has_text="FanDuel").first.click()
+    p.wait_for_function("/FanDuel/.test(document.querySelector('.vt-block').innerText) && !document.querySelector('.vt-block .vt-wait')")
+    block = p.locator(".vt-block").inner_text()
+    assert "Lean Under" in block and "50.2%" in block
+    p.locator(".vt-block .vt-cmp").click()
+    _tab(p, "/#/tools?v3=compare&lg=nba")
+    p.wait_for_selector(".vt-side6")
+    p.wait_for_function("!document.querySelector('.vt-side6 .vt-wait')")
+    t = p.locator(".vt-side6").inner_text()
+    assert "FanDuel" in t and "Lean Under" in t and "50.2%" in t and "49.8%" in t, t
+
+
+def test_webkit_fits_the_filters_and_the_pick_at_320(env, monkeypatch):
+    """Safari's engine lets a long choice of a select push the page sideways; and the pick has to stand beside the line, nothing to slide first."""
+    from playwright.sync_api import sync_playwright
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    with sync_playwright() as pw:
+        b = pw.webkit.launch()
+        try:
+            c = context(b, env, SMALL)
+            c.add_init_script(CLOCK)
+            a = Api()
+            c.route("**/api/sports/**", a.handle)
+            c.route("**/api/upgrade/board?*", a.handle)
+            p = c.new_page()
+            p.goto(env.url + "/#/tools?v3=sheets&lg=nba&sheet=underdog")
+            rows(p)
+            edge = p.evaluate("Math.max(...[...document.querySelectorAll('.vt-sheet tbody .c-pick')].flatMap(e => [...e.querySelectorAll('.vt-l,.vt-side,small')]).filter(e => e.offsetParent).map(e => e.getBoundingClientRect().right))")
+            filters(p)
+            over = p.evaluate("(()=>{const c=document.getElementById('hub-center');return Math.max(c.scrollWidth-c.clientWidth,document.documentElement.scrollWidth-innerWidth)})()")
+        finally:
+            b.close()
+    assert over <= 1 and 0 < edge <= 309, (over, edge)

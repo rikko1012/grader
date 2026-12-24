@@ -54,3 +54,20 @@ def test_the_files_keep_the_house_rules():
     for rule in re.findall(r"(?:^|[{}])\s*([^@{}\s][^{}]*)\{", flat):               # nothing outside these sections can change
         assert rule.strip() == "to" or all("#v3-tool-section" in x for x in rule.split(",")), rule
     assert "/api/grade?" in JS and "method:" not in JS and "sport=cs2" not in JS     # reads only; the address never switches the member's board
+
+
+def test_a_line_says_when_it_is_new_and_only_for_an_hour():
+    """"New in the last hour" of match research: the time comes with the line, and nothing else of the record changes."""
+    from datetime import datetime, timedelta, timezone
+
+    import workspace_api
+    from tests.test_audit_board_ui_1106 import row
+    now = datetime.now(timezone.utc)
+    base = row("33333333-0000-4000-8000-000000000009", "underdog", "b", "Halcyon", "Norrland", 20.5, "More", 0.6, 952, (now + timedelta(hours=3)).isoformat())
+    base.pop("first_seen", None)
+    plain = workspace_api.record_of(base)
+    ago = lambda m: (now - timedelta(minutes=m)).isoformat(timespec="seconds")  # noqa: E731
+    new = workspace_api.record_of(dict(base, first_seen=ago(20)))
+    assert new["offer"].pop("new_at") == ago(20) and new == plain
+    for x in (ago(61), ago(-5), None, "", "soon", 0):
+        assert workspace_api.record_of(dict(base, first_seen=x)) == plain

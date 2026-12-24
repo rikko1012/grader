@@ -255,3 +255,134 @@ def test_next_line_and_compare_keep_the_boards_numbers(member):
     p.locator("[data-c2=turn][data-v='-1']").click()
     p.wait_for_function("t=>(document.querySelector('.c2-ans')||{}).innerText.includes(t)", arg=r["name"])
     assert r["p"] in p.locator(".c2-ans").inner_text() and not p.errors, p.errors
+
+
+# ---------------------------------------------------------------- findings of the two reviews
+def _board(p, change):
+    """the board as the server sends it, with one change"""
+    def handle(route):
+        if "sport=cs2" not in route.request.url:
+            return route.fallback()
+        a = route.fetch(headers={k: v for k, v in route.request.headers.items() if k.lower() != "if-none-match"})
+        d = a.json()
+        change(d["records"])
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(d))
+    p.context.route("**/api/upgrade/board?*", handle)
+
+
+def _demon(records):
+    r = next(r for r in records if r["scout"].get("side") and r["market"]["stat"] == "kills" and (r["market"].get("line_type") or "standard") == "standard")
+    d = copy.deepcopy(r)
+    d["market"]["line_type"] = "demon"
+    d["offer"].update(platform="prizepicks", platform_label="PrizePicks", offer_id="9900001", line=r["offer"]["line"] + 4)
+    d["scout"].update(grade="B", units=0.5, side="over", p_side=0.571, p_over=0.571, p_under=None)
+    d["player"].update(name="zzdemon", key="zzdemon")
+    records.append(d)
+
+
+@pytest.mark.parametrize("tool", ["matches", "slate"])
+def test_a_demon_never_has_a_letter_or_a_stake(member, tool):
+    p = member("/#/tools")
+    _board(p, _demon)
+    p.goto(p.url.split("#")[0] + "#/tools?v3=" + tool)
+    p.reload()
+    p.wait_for_function("()=>window.ScoutV3&&Object.values(ScoutV3.boardRecs()).some(r=>r.player.name==='zzdemon')", timeout=30000)
+    line = p.evaluate("()=>String(Object.values(ScoutV3.boardRecs()).find(r=>r.player.name==='zzdemon').offer.line)")
+    if tool == "matches":
+        p.fill("#c2-find", "zzdemon")
+        p.locator(".c2-game").first.click()
+        t = p.locator(".c2-props button").first
+    else:
+        p.fill("#c2-text", f"zzdemon {line} K demon")
+        p.locator("[data-c2=slate-go]").click()
+        t = p.locator(".c2-pick").first
+    t.wait_for()
+    x = t.inner_text()
+    assert "demon" in x and "57.1%" in x and "Lean Over" in x and not re.search(r"\dU\b|Stake", x) and t.locator(".c2-chip").count() == 0, x
+    assert not re.search(r"\bB\b", x), x
+    if tool == "matches":
+        for want, n in (("u", 0), ("B", 0), ("55", 1)):                          # not among the staked or the lettered lines
+            if not p.locator("[data-c2-set='r.g']").is_visible():
+                p.locator("[data-c2=filters]").click()
+            p.locator("[data-c2-set='r.g']").select_option(want)
+            p.wait_for_function("n=>document.querySelectorAll('.c2-game').length===n", arg=n)
+    assert not p.errors, p.errors
+
+
+def test_back_returns_to_the_same_place_in_the_slate(member):
+    p = member("/#/tools?v3=matches")
+    first(p)
+    names = p.evaluate("()=>Object.values(ScoutV3.boardRecs()).filter(r=>r.sport==='cs2'&&r.scout.side&&(r.market.line_type||'standard')==='standard').slice(0,14).map(r=>r.player.name+' '+r.offer.line+(r.market.stat==='hs'?' hs':' K')).join('\\n')")
+    p.locator(".c2-tabs a", has_text="Slate").click()
+    at = "()=>document.getElementById('hub-center').scrollTop"
+    p.fill("#c2-text", names + "\naaa 21.5\nbbb 22.5\nccc 23.5\nddd 24.5\neee 25.5")
+    p.locator("[data-c2=slate-go]").click()
+    p.wait_for_function("()=>document.querySelectorAll('.c2-pick').length>=6", timeout=30000)
+    p.wait_for_timeout(600)
+    p.evaluate("()=>{const c=document.getElementById('hub-center');c.scrollTop=c.scrollHeight}")
+    p.wait_for_timeout(300)
+    was = p.evaluate(at)
+    p.locator("[data-c2=slate-open]").last.click()
+    p.wait_for_selector("#c2-player")
+    p.wait_for_function("()=>document.getElementById('hub-center').scrollTop<5")   # a tap opens a tool from its top
+    p.go_back()
+    p.wait_for_selector(".c2-pick")
+    p.wait_for_function("y=>Math.abs(document.getElementById('hub-center').scrollTop-y)<40", arg=was, timeout=8000)
+    assert was > 150 and not p.errors, (was, p.errors)
+
+
+def test_match_lines_are_ticked_for_compare_where_they_stand(member):
+    p = member("/#/tools?v3=matches")
+    r = first(p)
+    p.fill("#c2-find", r["name"])
+    p.locator(".c2-game").first.click()
+    t = p.locator(f".c2-tick[data-k='{r['key']}']")
+    box = t.bounding_box()
+    assert box["width"] >= 43.5 and box["height"] >= 43.5
+    t.click()
+    p.wait_for_selector("#c2-tray table")
+    assert t.get_attribute("aria-pressed") == "true" and r["name"] in p.locator("#c2-tray").inner_text() and r["p"] in p.locator("#c2-tray").inner_text()
+    p.locator("[data-c2=untray]").click()
+    p.wait_for_function("()=>!document.querySelector('#c2-tray table')")
+    assert t.get_attribute("aria-pressed") == "false" and not p.errors
+
+
+def test_a_view_is_saved_by_name_and_the_old_ones_come_along(member):
+    p = member("/#/tools")
+    p.evaluate("()=>localStorage.setItem('cs2s_views',JSON.stringify([{n:'Old hs',v:{bk:'prizepicks',p:'hs',sc:'12',sd:'Less',c:'0.55',s:'p',k:['bump'],q:''}}]))")
+    p.goto(p.url.split("#")[0] + "#/tools?v3=matches")
+    p.reload()
+    first(p)
+    p.locator("[data-c2=filters]").click()
+    p.locator("[data-c2=v-use]", has_text="Old hs").click()
+    v = p.evaluate("()=>[...document.querySelectorAll('#v3-tool-section [data-c2-set]')].map(e=>e.dataset.c2Set+'='+e.value)")
+    for x in ("r.bk=prizepicks", "r.t=hs", "r.m=12", "r.sd=under", "r.g=55", "r.x=moved", "r.o=chance"):
+        assert x in v, (x, v)
+    p.locator("[data-c2-set='r.x']").select_option("differ")
+    p.locator("[data-c2=v-name]").click()
+    p.fill("#c2-view", "Gaps")
+    p.locator("#c2-view").press("Enter")
+    p.reload()
+    first(p)
+    p.locator("[data-c2=filters]").click()
+    assert p.locator("[data-c2=v-use]").all_inner_texts() == ["Gaps", "Old hs"] and p.locator("[data-c2=v-use][aria-pressed=true]").inner_text() == "Gaps"
+    p.locator("[data-c2=v-drop]").first.click()
+    assert p.locator("[data-c2=v-use]").all_inner_texts() == ["Old hs"] and not p.errors
+
+
+def test_lines_new_in_the_last_hour(member):
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+
+    def fresh(records):
+        s = [r for r in records if r["scout"].get("side")]
+        for r in records:
+            r["offer"].pop("new_at", None)
+        s[0]["offer"]["new_at"] = (now - timedelta(minutes=20)).isoformat(timespec="seconds")
+        s[1]["offer"]["new_at"] = (now - timedelta(minutes=70)).isoformat(timespec="seconds")
+    p = member("/#/tools")
+    _board(p, fresh)
+    p.goto(p.url.split("#")[0] + "#/tools?v3=matches&x=new")
+    p.reload()
+    p.locator(".c2-game").first.click(timeout=30000)
+    assert p.locator(".c2-game").count() == 1 and p.locator(".c2-props .c2-tick").count() == 1 and not p.errors
