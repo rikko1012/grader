@@ -3715,6 +3715,7 @@ def _stages(o, stages, _filtered_by_book, before_ev, legs, ev):
     return out
 
 
+LEAN_NOTE = "Too few of Grader's first-choice picks fit this build right now, so it also uses Leans."
 RESERVE_NOTE = "Too few of Grader's first-choice picks fit this build right now, so it also uses C letters or picks with a closer sportsbook price."
 
 
@@ -3979,7 +3980,7 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
                 before_ev += len(spare)
                 stages = _with_reserve(stages, spare)
                 for s in b["slips"]:
-                    s["why"] = f'{s["why"]} {RESERVE_NOTE}'
+                    s["why"] = f'{s["why"]} {LEAN_NOTE if any(l.get("fill") in ("over", "near") for l in s["legs"]) else RESERVE_NOTE}'
     if len(b["slips"]) < o["count"] and ev_doc is None and not b.get("blocked") and any(s in NEW_SPORTS for s in o["sports"]):
         # gen-1: a newer sport with too few picks of B or better fills up step by step (gen_sports.steps); a step that makes no more
         # slips is not used
