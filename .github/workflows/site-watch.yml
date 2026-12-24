@@ -6,8 +6,8 @@ name: Site watch
 # clock (hours apart in this repository), and the end of any of the other jobs. GitHub creates that last event only for runs that its clock
 # or a person started, never for those the keeper starts, so it adds nothing while the keeper lives. It always runs the code of main.
 # "Run workflow" with the box ticked sends one test message.
-# OFF until the owner says yes: this repository is public, so everybody can read the issues it opens. On: repository variable
-# SCOUT_SITE_WATCH=1. SCOUT_SITE_WATCH_REPAIR=0 = without its repairs. The watch inside the site (site_watch.py) runs either way.
+# ON since Dec 24 2026 (owner: yes). This repository is public, so everybody can read the issues it opens. Off: repository variable
+# SCOUT_SITE_WATCH=0. SCOUT_SITE_WATCH_REPAIR=0 = without its repairs. The watch inside the site (site_watch.py) runs either way.
 on:
   workflow_dispatch:
     inputs:
