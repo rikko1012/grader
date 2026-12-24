@@ -223,21 +223,23 @@ def test_a_finger_resting_at_the_edge_of_twenty_games_goes_on_to_the_older_ones(
         show_chart(p, "20")
         put, q = finger(p), "document.querySelector('#hub-detail .v3p-top2 .v3s-scroll').scrollLeft"
         left, b = p.evaluate(q), [b for b in p.evaluate(BARS) if 180 < b[0] < 330][-1]
+        # every pick is written down as it happens (looking from outside would miss some on a slow machine)
+        p.evaluate("""window.__got = []; new MutationObserver(() => {
+            const b = document.querySelector('#hub-detail .v3p-top2 [data-v3p-bar][aria-pressed=true]');
+            if (b) __got.push(+b.dataset.v3pBar);
+        }).observe(document.querySelector('#hub-detail .v3p-top2'), {subtree: true, attributes: true, attributeFilter: ['aria-pressed']})""")
         put("touchStart", b[0], b[1])
         p.wait_for_timeout(400)
-        got = []
         for x in range(int(b[0]), 60, -8):
             put("touchMove", x, b[1])
-            got.append(int(p.evaluate(PICKED)[0]))
-        for _ in range(9):
-            p.wait_for_timeout(170)
-            got.append(int(p.evaluate(PICKED)[0]))
+        p.wait_for_timeout(1500)
+        got = p.evaluate("__got.slice()")
         games = list(dict.fromkeys(got))
         assert games == list(range(games[0], games[0] + len(games))) and len(games) >= 10, (got, p.evaluate(q), left)      # one game after the other, none left out
         assert p.evaluate(q) < left
         put("touchEnd")
         p.wait_for_timeout(300)
-        assert int(p.evaluate(PICKED)[0]) == got[-1] or int(p.evaluate(PICKED)[0]) == got[-1] + 1
+        assert int(p.evaluate(PICKED)[0]) == p.evaluate("__got.at(-1)")
         now = [x for x in p.evaluate(BARS) if x[2] == p.evaluate(PICKED)[0]][0]
         assert 30 < now[0] < 372, now                                  # still in sight after the lift
         assert p.errors == []
