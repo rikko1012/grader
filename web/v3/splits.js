@@ -692,7 +692,8 @@
       + '<div class="v3p-c2__scroll" tabindex="0" role="region" aria-label="Sortable game log"><table><thead><tr>' + th + '</tr></thead><tbody>'
       + ordered.map(({g,i}) => '<tr data-v3s-row="' + i + '">' + used.map(([k, , get]) => {
         const v = get(g);
-        const val = v == null || v === '' ? '—' : esc(num(v) ? /(^|[._])(kd|kpr|rating)$/.test(k) ? two(v) : Number.isInteger(v) ? v : one(v) : k === 'date' ? niceDay(v) : v);
+        /* the prop's own results keep what was recorded, as the bars do: 18.46 at 18.5 is an Under, never "18.5 Under" */
+        const val = v == null || v === '' ? '—' : esc(num(v) ? k === 'value' ? +v.toFixed(2) : /(^|[._])(kd|kpr|rating)$/.test(k) ? two(v) : Number.isInteger(v) ? v : one(v) : k === 'date' ? niceDay(v) : v);
         return '<td class="sc-num">' + (k === 'at' ? '<span class="v3s-at is-' + v.toLowerCase() + '">' + val + '</span>' : val) + '</td>';
       }).join('') + '</tr>').join('') + '</tbody></table></div></details>';
   }

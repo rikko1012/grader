@@ -17,6 +17,7 @@ import re
 import sys
 import threading
 
+from game_day import game_day
 import team_odds as odds
 
 
@@ -179,7 +180,7 @@ def _side_markets(book, markets):
         book[field] = {"prices": prices, **result}
 
 
-def _form(rows, seen, start):
+def _form(rows, seen, start, sport):
     """Project only the capped, as-of summary. Never forward a game document."""
     if not isinstance(rows, list) or len(rows) != 2:
         return None
@@ -192,15 +193,20 @@ def _form(rows, seen, start):
                 or row.get("n") != len(margins) or not all(type(m) is int and abs(m) <= 1000 for m in margins)
                 or not last or not seen - timedelta(days=120) <= last < seen):
             continue
-        result[i] = dict(_run(margins, last.date(), start), last_at=odds._iso(last))
+        result[i] = dict(_run(margins, _day(last, sport), _day(start, sport)), last_at=odds._iso(last))
     return result if any(result) else None
 
 
-def _run(margins, last, start):
+def _day(at, sport):
+    """The arena's day, as every card dates the game: an evening game is the next day in UTC and lost one day of rest."""
+    return date.fromisoformat(game_day(at.isoformat(), sport))
+
+
+def _run(margins, last, day):
     marks = ["W" if m > 0 else "L" if m < 0 else "T" for m in margins]
     run = next((n for n, v in enumerate(marks) if v != marks[0]), len(marks))
     return {"margins": list(margins), "n": len(margins), "streak": marks[0] + str(run),
-            "rest_days": max(0, (start.date() - last).days - 1)}
+            "rest_days": max(0, (day - last).days - 1)}
 
 
 def _cs2_board(now):
@@ -235,7 +241,7 @@ def _maps(block, start, day, days):
         dates.append(when)
         ids.add(mid)
     if margins:
-        return dict(_run(margins, dates[0], start), unit="maps", last_date=dates[0].isoformat())
+        return dict(_run(margins, dates[0], start.date()), unit="maps", last_date=dates[0].isoformat())
 
 
 def _cs2_form(board, match, primary, now):
@@ -293,7 +299,7 @@ def _espn(event, sport, primary, now):
             books.append(row)
     if not any(_same(row, primary) for row in books):
         return [], None
-    return books, _form(event.get("recent_form"), seen, start)
+    return books, _form(event.get("recent_form"), seen, start, sport)
 
 
 def _projection(raw, event):
