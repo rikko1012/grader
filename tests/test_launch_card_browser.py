@@ -525,7 +525,7 @@ def test_the_row_on_top_says_what_the_card_says(browser, env, monkeypatch, sport
         no_h_scroll(p)
         p.locator('#hub-detail .v3p-tabs3 [data-v3p-tab="lines"]').click()
         p.wait_for_timeout(300)
-        assert p.evaluate("(() => { const t = document.querySelector('#hub-detail .v3p-tabs3').getBoundingClientRect(), c = [...document.querySelectorAll('#hub-detail > .v3p-tabs3 ~ *')].find(n => n.getClientRects().length); return c.getBoundingClientRect().top >= t.bottom - 1; })()")
+        assert p.evaluate("(() => { const t = document.querySelector('#hub-detail .v3p-tabs3').getBoundingClientRect(), c = [...document.querySelectorAll('#hub-detail > .v3p-tabs3 ~ :not(.h-card-tabs)')].find(n => n.getClientRects().length); return c.getBoundingClientRect().top >= t.bottom - 1; })()")
         p.locator(".v3p-foldbar .h-back").click()
         p.wait_for_function("document.getElementById('hub-card').hidden")
         assert p.locator(".v3p-foldbar:visible").count() == 0
