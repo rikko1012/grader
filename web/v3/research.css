@@ -464,6 +464,13 @@ dialog.rx-sheet .rx-pool{display:grid;gap:12px;margin-top:20px}
 dialog.rx-sheet .rx-pool-apps,dialog.rx-sheet .rx-pool-opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(128px,100%),1fr));gap:10px}
 dialog.rx-sheet .rx-pool-apps button{display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;font-size:16px;min-height:68px;padding:13px 15px}
 dialog.rx-sheet .rx-pool [aria-pressed=true]{background:color-mix(in srgb,var(--sc-link) 9%,var(--sc-s1));box-shadow:0 0 0 1px var(--sc-link);border-color:var(--sc-link)}
+dialog.rx-sheet .rx-pool-presets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+dialog.rx-sheet .rx-pool-preset{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;min-height:48px;padding:8px 11px;border:1px solid var(--sc-edge);border-radius:11px;background:var(--sc-s2);color:var(--sc-text);font-family:var(--sc-font);text-align:left;cursor:pointer;transition:transform .12s ease,border-color .15s ease,background .15s ease}
+dialog.rx-sheet .rx-pool-preset:active{transform:scale(.98)}
+dialog.rx-sheet .rx-pool-preset b{font:600 13px/1.15 var(--sc-font);color:var(--sc-text)}
+dialog.rx-sheet .rx-pool-preset small{font:400 11.5px/1.2 var(--sc-font);color:var(--sc-muted)}
+dialog.rx-sheet .rx-pool-preset[aria-pressed=true]{background:linear-gradient(135deg,color-mix(in srgb,var(--sc-link) 16%,var(--sc-s2)),var(--sc-s1));border-color:var(--sc-link);box-shadow:0 0 0 1px color-mix(in srgb,var(--sc-link) 60%,transparent)}
+dialog.rx-sheet .rx-pool-preset[aria-pressed=true] b{color:var(--sc-link)}
 dialog.rx-sheet .rx-pool small{color:var(--sc-muted);font:500 13px/1.25 var(--sc-font)}
 dialog.rx-sheet .rx-pool p{margin:0;font-size:14px;line-height:1.45}
 dialog.rx-sheet .rx-pool-opts{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}

@@ -366,12 +366,18 @@ def _layer(rec):
     import gen_sports
     import workspace_api as wa
     sport = rec.get("sport")                        # a newer sport's row may carry no mark of its own: the board gives it one
-    if not every_track.on() or not ((rec.get("scout") or {}).get("ga") or gen_sports.is_newer(sport)) or rec.get("extra") or (rec.get("offer") or {}).get("platform") not in wa.BOOKS:
+    board = gen_sports.board_on()                   # gen-2: nor may a released sport's row, where its own letter is held
+    known = (rec.get("scout") or {}).get("ga") or gen_sports.is_newer(sport)
+    if not every_track.on() or not (known or board) or rec.get("extra") or (rec.get("offer") or {}).get("platform") not in wa.BOOKS:
         return None
     seen = grade_every.member_row(sport, rec)
     s = seen.get("scout") or {}
+    if board and not s.get("ga") and not gen_sports.is_newer(sport):
+        return None                                 # the sport's own letter: its own rules below
+    if not known and not (gen_sports.letter_ok(seen) and all((seen["offer"].get(k) or {}).get("offered") for k in ("over", "under"))):
+        return None                                 # only what the generator itself would use: B or better, both sides offered
     open_ = (core.num(s.get("units")) and s["units"] > 0 and not s.get("hold") and not s.get("std")
-             and (s.get("ap") or sport not in ("nba", "nfl", "cs2", "lol", "dota")))
+             and (s.get("ap") or sport not in ("nba", "nfl", "cs2", "lol", "dota") or board and sport == "dota"))
     return seen if open_ else None
 
 
@@ -390,7 +396,7 @@ def _why_not(rec, side, now):
     if lock is None:
         return "no_start", "there is no start time for this game yet."
     own_track = rec.get("manual_track") is True
-    if (layer is None and gen_sports.is_newer(sport) and grade_every.enabled() and grade_every.mark(sport) is None
+    if (layer is None and (gen_sports.is_newer(sport) or gen_sports.board_on() and not grade_every.graded(rec)) and grade_every.enabled() and grade_every.mark(sport) is None
             and not s.get("std") and not grade_every.closed(rec, now)):
         return "held", "the grade on this line is held right now."       # just after a restart: this board's grades are not made yet
     if app not in wa.BOOKS or rec.get("comparison_only") or layer is None and (
@@ -608,6 +614,14 @@ def _leg_now(leg, lines, feeds_ok, now):
     rec, state = core.resolve_leg({"sport": leg["sport"], "book": leg["app"], "row_id": leg["id"], "line": leg["line"], "event_id": leg["event"],
                                    "player_key": leg.get("pkey"), "stat": leg.get("stat"), "period": leg.get("period"),
                                    "line_type": leg.get("kind") or "standard"}, have[0], now, feeds_ok)
+    if leg["sport"] in LISTED and str(leg["id"]).startswith("i-"):          # gen-2: a line only the app's newest list has is on no full board
+        import workspace_listings as lists
+        new = lists.now_row(leg["sport"], leg["app"], leg["id"])
+        if new is not None:
+            lock, line = core.lock_of(new), (new.get("offer") or {}).get("line")
+            rec, state = new, "started" if lock is not None and lock <= now else "same" if core.num(line) and float(line) == float(leg["line"]) else "moved"
+        elif rec is None and lists._now(leg["sport"]) is None:              # that list was not read just now: nothing is said
+            return {}
     if rec is not None and core.norm((rec.get("player") or {}).get("name")) != core.norm(leg.get("player")):
         return {}
     if state == "started":
@@ -689,7 +703,7 @@ def note_build(o, out):
         if not (old and old[1] == digest):
             top = [[(l.get("sport"), str(l.get("row_id")), l.get("side"), l.get("line")) for l in s.get("legs") or ()]
                    for s in (json.loads(body).get("slips") or [])[:BUILD_TOP]
-                   if not any(gen_sports.is_newer(l.get("sport")) for l in s.get("legs") or ())]     # Grader's own card keeps its sports (gen-1)
+                   if not any(gen_sports.is_newer(l.get("sport")) or l.get("board") for l in s.get("legs") or ())]     # Grader's own card keeps its sports (gen-1) and their live letters (gen-2)
         with _BUILDS_LOCK:
             if top is not None:
                 _BUILDS[key] = [time.time(), digest, top]

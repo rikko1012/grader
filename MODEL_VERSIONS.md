@@ -1,5 +1,15 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-24 - `gen-2`: the slip generator uses the board's letters in every sport
+
+- No grade, chance or stake changes. In NBA, NFL, CS2, LoL, Dota 2, soccer and tennis the generator used only each sport's own live letters, so a line the board shows as an A with 1U could be left out while the batch came back with Leans.
+- A standard line with both sides offered, B or better and a stake on the board, and a result Grader can read now goes on generated slips with that same letter, chance and stake. Order: the sport's own live letters, these, then C, then Leans.
+- NBA and NFL lines that only the apps' newest lists have (first quarters and halves, lines added since the last full board) count too, when their game and game log can be read from a box score afterwards. They leave the pool the moment the app moves them or takes them down.
+- A short NBA / NFL batch is filled up step by step (C, Leans over break-even, Leans under it), and a step stays only when it makes more slips. The switch never makes a batch shorter than it was without it.
+- Everything else still keeps a line off: a stale list, a start within two minutes, one side offered, a goblin, demon or alternate line, books that disagree with the side, a chance near certain, no result source, a role change, a market left out on purpose, a player ruled out.
+- The final check, Track, the receipt and a shared slip read the same rule (`gen_sports.board_row`). Prop of the Day and price-based slips keep to the sports' own live letters.
+- Way back: `SCOUT_GEN_BOARD_LETTERS=0`.
+
 ## 2026-12-23 - `std-1`: the grade and the stake belong to the standard line, in every sport
 
 Owner: "make sure we are grading off standard line for all sports not demons, goblins or alt lines". A rule, not a gain: nothing here was tested to win more often.

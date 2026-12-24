@@ -674,11 +674,11 @@
   /* et-1 (features.every_track; rollback SCOUT_EVERY_TRACK=0): a PrizePicks / Underdog line the every-line layer graded is a full slip
      leg: the server checks it (every_track.py) and answers with the board's grade, chance and stake. The member's own Add only -
      gaBlocked keeps every automated leg and alert to the tested grades. NBA / NFL letters of the model itself keep their own check. */
-  const layerLeg = (r) => { const s = r && r.scout; return !!(R.me?.features?.every_track === true && s && (s.ga || r.sport === "soccer" && r.offer.platform === "underdog" && r.slip_ok === true && !s.chance_withheld && !!r.offer.over?.offered !== !!r.offer.under?.offered && r.offer[s.side]?.offered) && s.units > 0 && !s.hold && !r.extra && slipOffer(r) && (s.ap || !["nba", "nfl", "cs2", "lol", "dota"].includes(r.sport))); };
+  const layerLeg = (r) => { const s = r && r.scout; return !!(R.me?.features?.every_track === true && s && (s.ga || r.sport === "soccer" && r.offer.platform === "underdog" && r.slip_ok === true && !s.chance_withheld && !!r.offer.over?.offered !== !!r.offer.under?.offered && r.offer[s.side]?.offered) && s.units > 0 && !s.hold && !r.extra && slipOffer(r) && (s.ap || !["nba", "nfl", "cs2", "lol", "dota"].includes(r.sport) || r.sport === "dota" && R.me.features.gen_board === true)); };
   function makeLeg(r, side, addedAt) {
     return {
       id: legId(r, side), key: r.key, sport: r.sport, book: r.offer.platform, row_id: r.offer.offer_id, side, line: r.offer.line, rev: r.offer.revision, read_rev: r.scout.read_rev || null, shown_p: chanceOf(r, side),
-      ...(layerLeg(r) ? { shown_grade: side === r.scout.side ? r.scout.grade || null : null, shown_units: side === r.scout.side ? r.scout.units : 0, shown_side: r.scout.side } : {}),
+      ...(layerLeg(r) || boardGen(r) ? { shown_grade: side === r.scout.side ? r.scout.grade || null : null, shown_units: side === r.scout.side ? r.scout.units : 0, shown_side: r.scout.side } : {}),
       ...(shownBasis(r) ? { shown_d: printedChanceOf(r, side) } : {}),     /* pb-2: the printed chance, display only (wireLeg never sends it) */
       event_id: r.event.id, event_label: r.event.label, player: r.player.name, player_key: r.player.key, team: r.player.team, stat: r.market.stat, stat_label: r.market.stat_label,
       period: r.market.period, period_label: r.market.period_label, platform_label: r.offer.platform_label, shown_label: verdictText(r, side), added_at: addedAt || new Date().toISOString(),
@@ -825,7 +825,14 @@
   /* gen-1 (features.gen_all; rollback SCOUT_GEN_ALL_SPORTS=0): in the newer sports the generator picks from the board's own grades, so
      a slip takes these rows there. Alerts, highlights and the released sports keep gaBlocked. */
   const newerGen = (r) => R.me?.features?.gen_all === true && !!R.me.features.new_sports?.[r && r.sport];
-  const autoBlocked = (r) => gaBlocked(r) && !(newerGen(r) && layerLeg(r));
+  /* gen-2 (features.gen_board; rollback SCOUT_GEN_BOARD_LETTERS=0): in the released sports a standard line with both sides offered and a B or
+     better with a stake on the board is a pick for the generator too. The server's pool and its check decide (gen_sports.board_row). A line
+     only the app's newest list has (inventory_only) needs a box score behind it: every_track.settle_of's rule for it. */
+  const boardGen = (r) => { const s = r && r.scout, o = (r && r.offer) || {}; return !!(R.me?.features?.gen_board === true && s && gaRow(r) && ["cs2", "lol", "nba", "nfl", "soccer", "tennis", "dota"].includes(r.sport)
+    && ["A+", "A", "A-", "B+", "B"].includes(s.grade) && s.units > 0 && !s.hold && !s.std && !s.letter_held && !s.chance_withheld && !r.extra && r.state?.kind === "ok"
+    && (r.market?.line_type || "standard") === "standard" && o.over?.offered && o.under?.offered && slipOffer(r)
+    && !(r.inventory_only && (r.view_only || !r.history?.l10 || !/^(nba|nfl):espn:\d+$/.test(String(r.event?.id))))); };
+  const autoBlocked = (r) => gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r);
   function addRefusal(rec, side) {
     const open = layerLeg(rec);                /* et-1: the every-line layer's grade is a slip pick; each older reason below stays for every other row */
     if (!open && rec.scout?.ga && rec.slip_ok === false && rec.manual_track !== true) return 'Model grade only. This line is excluded from slips.';
@@ -1568,7 +1575,7 @@
     if (gaGuards() && (!r.offer?.[s.side]?.offered || s.offer_fact?.actionable === false)) return false;
     /* the server's own stake cut (slip_quality.exclusion): CS2 needs a stake; elsewhere only a marked 0U side (no_stake) is out. Every NBA and
        NFL letter carries "Stakes remain 0", so reading units there hid Build around this on every one of them */
-    const u = r.sport !== "cs2" ? (s.no_stake ? 0 : null) : "units_model" in s ? s.units_model : s.units;
+    const u = R.me?.features?.gen_board === true ? s.units : r.sport !== "cs2" ? (s.no_stake ? 0 : null) : "units_model" in s ? s.units_model : s.units;   /* gen-2: the stake on the board */
     if ((["soccer", "tennis", "dota"].includes(r.sport) || newerGen(r)) && !(r.offer?.over?.offered && r.offer?.under?.offered)) return false;   /* the server never uses a one-sided line there */
     const v2 = R.me?.features?.slip_rules, research = r.sport === "nba" || r.sport === "nfl";   /* slip_quality.page_rules: the server's own cut */
     if (v2) {
@@ -2665,7 +2672,7 @@
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        research, researchDoc, cachedResearch, keptResearch, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        research, researchDoc, cachedResearch, keptResearch, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load

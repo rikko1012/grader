@@ -1355,6 +1355,11 @@ def shown_side(sport, app, rid):
     return kept[2] if kept else None                         # (grade, p_side, side): _build keeps these three
 
 
+def shown_row(sport, app, rid):
+    """(grade, chance, side) members see on a line graded here (the last board made), or None. A dict read, as shown_side."""
+    return ((_OUT.get((sport, None)) or {}).get("rows") or {}).get((str(app), str(rid))) if enabled() else None
+
+
 def _read_of(sport, k):
     """What is known of a prop: the board's read, else the one of a tab that lists it alone; None = nobody has read it."""
     read = ((_OUT.get((sport, None)) or {}).get("reads") or {}).get(k)

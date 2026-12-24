@@ -285,7 +285,8 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
     # number of the board's grades, so a pool never outlives them. std-2: _frozen is post_track's own step; std_ready only makes the
     # board's copy before the first card or tracked pick reads it
     assert users == {"_member_tab", "get_board", "_league_board", "_priced_body", "_member_body", "_held_card", "get_me", "_slip_pool_of", "_pool_matches", "_ready_board",
-                     "shown_letters", "_frozen", "std_ready", "_first_board"}, users
+                     "shown_letters", "_frozen", "std_ready", "_first_board",
+                     "_board_mark"}, users                     # gen-2: the number of the graded board a pool was built from
 
 
 # ------------------------------------------------------------------------------------------------ (3) units 0, (4) unoffered side
@@ -408,8 +409,8 @@ def test_client_automated_and_alert_paths_read_the_guard():
     # the card keeps its Add button on a manual_track row (NBA / NFL ga, #499 manual tracking); NHL / CBB stay "View only"
     assert "${r.research_only&&!r.slip_ok&&r.manual_track!==true&&!layerLeg(r)?`<div class=\"h-dec-act h-dec-view\">" in hub
     # gen-1: the newer sports' board grades may be generated (C.autoBlocked); every other automated leg reads gaBlocked, with the switch off all do
-    assert "const blocked=r=>(r.slip_ok===false&&!newer(r))||!!(C.autoBlocked||C.gaBlocked)?.(r);" in build and "||blocked(r)||" in build
-    assert "const autoBlocked = (r) => gaBlocked(r) && !(newerGen(r) && layerLeg(r));" in UPG
+    assert "const blocked=r=>(r.slip_ok===false&&!newer(r)&&!C.boardGen?.(r))||!!(C.autoBlocked||C.gaBlocked)?.(r);" in build and "||blocked(r)||" in build
+    assert "const autoBlocked = (r) => gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r);" in UPG
     assert "R.me?.features?.gen_all === true && !!R.me.features.new_sports?.[r && r.sport]" in UPG
     assert bell.count("(H.ga && H.ga(r))") == 3          # saved-view notices, starred players, board-drop matches / best
     assert "gaRow, gaBlocked, autoBlocked, checkGenerated" in UPG

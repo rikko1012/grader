@@ -9,7 +9,7 @@
     const allows=mode=>Array.isArray(supported())&&supported().length&&['form','board','gaps','community','signals'].includes(mode);
     /* gen-1: Auto-build uses the board's own grades in the newer sports (C.autoBlocked) */
     const newer=r=>R.me?.features?.gen_all===true&&!!R.me.features.new_sports?.[r.sport]&&C.layerLeg?.(r);
-    const blocked=r=>(r.slip_ok===false&&!newer(r))||!!(C.autoBlocked||C.gaBlocked)?.(r);
+    const blocked=r=>(r.slip_ok===false&&!newer(r)&&!C.boardGen?.(r))||!!(C.autoBlocked||C.gaBlocked)?.(r);
     const choice=(k,v)=>'<option value="'+e(k)+'">'+e(v)+'</option>';
     const select=(title,k,items)=>'<label>'+e(title)+'<select data-pool="'+k+'">'+items.map(([v,t])=>choice(v,t)).join('')+'</select></label>';
     function open(mode,label,offers){
@@ -30,8 +30,16 @@
           button('close','Back to board','','class="rx-primary"'),'pool');
         return;
       }
+      const PRESETS=[
+        {id:'2p',label:'2-Pick Power',ud:'2-Pick Std',sub:'All picks hit',size:'2',count:'4',entry:'power'},
+        {id:'3f',label:'3-Pick Flex',ud:'3-Pick Flex',sub:'Balanced',size:'3',count:'4',entry:'flex'},
+        {id:'4f',label:'4-Pick Flex',ud:'4-Pick Flex',sub:'Higher payout',size:'4',count:'4',entry:'flex'},
+        {id:'6f',label:'6-Pick Max',ud:'6-Pick Max',sub:'Big upside',size:'6',count:'2',entry:'flex'}
+      ];
+      const presetsHtml='<div class="rx-pool-presets" role="group" aria-label="Quick slip presets">'+PRESETS.map(p=>
+        '<button type="button" class="rx-pool-preset" data-rx-preset="'+p.id+'" aria-pressed="false"><b>'+e(p.label)+'</b><small>'+e(p.sub)+'</small></button>').join('')+'</div>';
       const body='<div class="rx-pool"><div class="rx-pool-apps">'+ids.map(id=>button('pool-app',e(apps[id])+'<small>'+byApp[id].size+' lines</small>',id)).join('')+
-        '</div><p data-pool="sports"></p><div class="rx-pool-opts">'+select('Picks per slip','size',[2,3,4,5,6].map(n=>[n,n]))+
+        '</div><p data-pool="sports"></p>'+presetsHtml+'<div class="rx-pool-opts">'+select('Picks per slip','size',[2,3,4,5,6].map(n=>[n,n]))+
         select('Slips','count',[1,2,3,4,5,6,7,8,9,10,11,12].map(n=>[n,n]))+select('Entry','type',[])+
         select('Repeats','repeat',[['none','No repeat props'],['players','No repeat players'],['allow','Allow repeats']])+'</div>'+
         '<div class="rx-pool-detail"><strong>Only the lines you see here</strong><p>Uses the Grader’s side on standard lines across all pages. One pick per game. Excludes AWPer headshots. Every slip gets a final check.</p>'+
@@ -41,6 +49,16 @@
       const el=k=>box.querySelector('[data-pool="'+k+'"]');
       let app,rows,sports,pending=false;
       const present=()=>dlg.open&&box.isConnected;
+      function syncPresets(){
+        const sz=el('size').value, ct=el('count').value, ty=el('type').value;
+        box.querySelectorAll('.rx-pool-preset').forEach(b=>{
+          const p=PRESETS.find(x=>x.id===b.dataset.rxPreset);if(!p)return;
+          const wantType=p.entry==='power'?(app==='prizepicks'?'power':'standard'):'flex';
+          b.setAttribute('aria-pressed',String(sz===p.size&&ct===p.count&&ty===wantType));
+          const lbl=b.querySelector('b'), wantLbl=app==='underdog'?p.ud:p.label;
+          if(lbl&&lbl.textContent!==wantLbl)lbl.textContent=wantLbl;
+        });
+      }
       function change(){
         const types=el('type'), previous=types.value;
         const base=(app==='prizepicks'?['power','Power']:['standard','Standard']);
@@ -50,6 +68,7 @@
         const issue=tooBig?'This view is too broad. Refine by sport, grade or stat first.':
           rows.length<+el('size').value?'Too few lines for this slip size. Try fewer picks or a wider view.':'';
         el('note').textContent=issue;run.disabled=!!issue;
+        syncPresets();
       }
       function choose(id){
         app=id;rows=[...byApp[app].values()];sports=[...new Set(rows.map(row=>row[0]))];
@@ -59,8 +78,20 @@
       }
       box.addEventListener('change',()=>{if(!pending)change();});
       box.addEventListener('click',ev=>{
+        if(pending)return;
+        const pre=ev.target.closest('.rx-pool-preset');
+        if(pre){
+          const p=PRESETS.find(x=>x.id===pre.dataset.rxPreset);if(!p)return;
+          el('size').value=p.size;el('count').value=p.count;
+          change();
+          const wantType=p.entry==='power'?(app==='prizepicks'?'power':'standard'):'flex';
+          if(el('type').querySelector('option[value="'+wantType+'"]'))el('type').value=wantType;
+          syncPresets();
+          if(W.ScoutV3&&W.ScoutV3.tick)W.ScoutV3.tick('light');
+          return;
+        }
         const id=ev.target.closest('[data-rx="pool-app"]')?.dataset.rid;
-        if(!pending&&ids.includes(id))choose(id);
+        if(ids.includes(id))choose(id);
       });
       choose(ids[0]);
       run.addEventListener('click',async()=>{
