@@ -1360,7 +1360,11 @@
     paintTray();
     if (launched("slip") && sig() !== before) { say("Your slip changed. Press Copy again."); return; }
     if (!c || !c.ok) { say(`The check did not pass. Nothing from the ${e.label} entry is on your clipboard.`); return; }
-    try { await navigator.clipboard.writeText(entryText(e)); say(`Copied ${e.label} entry as text`); } catch (err) { say(`Copy failed. Nothing from the ${e.label} entry is on your clipboard.`); }
+    const text = entryText(e), copied = () => say(`Copied ${e.label} entry as text`);
+    try { await navigator.clipboard.writeText(text); copied(); } catch (err) {
+      /* a phone lets a page copy only right after a tap: when the check took longer, one more tap copies the checked picks */
+      if (launched("slip") && err?.name === "NotAllowedError") { say("Your entry is checked.", () => { if (sig() !== before) say("Your slip changed. Press Copy again."); else navigator.clipboard.writeText(text).then(copied, () => say("Copy failed. Allow this page to use the clipboard.")); }, "Copy"); return; }
+      say(`Copy failed. Nothing from the ${e.label} entry is on your clipboard.`); }
   }
   async function trackEntry(key) {
     const e = entries().find((x) => x.key === key), c = freshCheck();

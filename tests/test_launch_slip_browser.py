@@ -266,6 +266,29 @@ def test_open_and_copy_drop_an_answer_for_picks_that_left_the_screen(slip, monke
         p.wait_for_timeout(2500)
 
 
+def test_a_late_check_copies_with_one_more_tap(slip):
+    """a phone refuses the clipboard once the tap is too long ago: the note carries Copy, for these picks only"""
+    p = slip()
+    for n in ("vargo", "orlo"):
+        add(p, "cs2", n)
+    my_slip(p)
+    for change in (False, True):
+        p.wait_for_selector("#hub-studio-body [data-u=copy]:not([disabled])", timeout=30000)
+        p.evaluate("""() => { const real = navigator.clipboard.writeText; __copied.length = 0; document.getElementById('u-toast').textContent = '';
+          navigator.clipboard.writeText = async () => { navigator.clipboard.writeText = real; throw new DOMException('x', 'NotAllowedError'); }; }""")
+        p.locator("#hub-studio-body [data-u=copy]").click()
+        p.wait_for_function(f"{TOAST}.startsWith('Your entry is checked.')", timeout=20000)
+        assert p.evaluate("__copied.length") == 0
+        if change:                                                                           # the picks change while the note stands
+            p.evaluate("""() => { document.querySelectorAll('#hub-studio-body [data-u=etype]:not([aria-pressed=true])')[0].click(); document.querySelector('#u-toast .u-toast-undo').click(); }""")
+            p.wait_for_function(f"{TOAST} === 'Your slip changed. Press Copy again.'")
+            assert p.evaluate("__copied.length") == 0
+        else:
+            p.locator("#u-toast .u-toast-undo").click()
+            p.wait_for_function("__copied.length === 1")
+            assert "vargo" in p.evaluate("__copied[0]") and "orlo" in p.evaluate("__copied[0]")
+
+
 # ------------------------------------------------------------------------------------------------ 2.12
 SETS = {2: [("cs2", "vargo"), ("cs2", "orlo")],
         4: [("cs2", LONG), ("nba", "Karl Anders"), ("nfl", "Sam Field"), ("lol", "Harky")],
