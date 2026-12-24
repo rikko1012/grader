@@ -113,7 +113,10 @@ def add(p, sport, name, book="prizepicks"):
     btn = p.locator("#hub-rows tr[data-record]", has_text=name).locator(".h-add:not([disabled]):not(.is-on):not(.h-add-info)").first
     btn.wait_for(timeout=15000)
     btn.click()
-    p.wait_for_function("n => +document.getElementById('hub-slip-count').textContent === n", arg=n + 1)
+    try:
+        p.wait_for_function("n => +document.getElementById('hub-slip-count').textContent === n", arg=n + 1, timeout=15000)
+    except sync_api.TimeoutError:
+        pytest.fail(f"{name} ({sport}, {book}) was not added: " + p.evaluate(TOAST))
 
 
 def my_slip(p, size=PHONE):
@@ -198,8 +201,11 @@ def test_a_match_is_named_once(slip, env, monkeypatch, on):  # noqa: F811
     shot(p, f"match-{'on' if on else 'off'}")
 
 
-def test_copy_equals_the_screen_twenty_times(slip, env):  # noqa: F811
+def test_copy_equals_the_screen_twenty_times(slip, env, monkeypatch):  # noqa: F811
     """a pick replaced, the entry type changed, the page started again, the signal lost: Copy gives the picks that are on the screen"""
+    import workspace_api
+    for limit in ("RECHECK_PER_MIN", "STATE_PER_MIN", "MINE_PER_MIN"):                    # twenty rounds in a minute: more than a member's hand does
+        monkeypatch.setattr(workspace_api, limit, 1000)
     late, names = env.rows[-1]["start"], ["vargo", "orlo", "zenith", "korda", "pellet", "quarry"]
     more_rows(env, *[row(f"pp:76{i}", "prizepicks", n, f"Team{n}", f"Other{n}", 20.5 + i, "More", 0.62, 910 + i, late) for i, n in enumerate(names[2:])])
     p = slip()
