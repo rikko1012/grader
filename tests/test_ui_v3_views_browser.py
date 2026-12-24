@@ -114,7 +114,7 @@ def test_moneylines_v3_view_reads_the_real_answers(browser, env, monkeypatch, si
         parts = dict(re.findall(r"(CS2|NBA|NFL|LoL|Soccer|Tennis) (\d+)", m.group(2)))
         assert sum(map(int, parts.values())) == int(m.group(1)) and set(parts) >= {"CS2", "NBA"}, count
         for sp, n in parts.items():
-            assert re.search(rf"· {n}$", p.locator(f".v3x-division[aria-label={sp}] h2 small").inner_text()), (sp, n)
+            assert re.search(rf"· {n}(?: · \d+ older)?$", p.locator(f".v3x-division[aria-label={sp}] h2 small").inner_text()), (sp, n)
         assert p.locator("[data-v3x-sport=lol]").is_hidden()
         assert p.locator(".v3x-availability .v3x-division[aria-label=LoL]").count() == 1
         heads = p.locator(".v3x-ml-list > .v3x-division h2").all_inner_texts()
@@ -158,7 +158,6 @@ def test_moneylines_lists_what_the_classic_tab_lists(browser, env, monkeypatch):
         v3 = p.evaluate("""[...document.querySelectorAll('#v3-ml-section .v3x-ml')].map(a=>[a.querySelector('h3').textContent,
             [...a.querySelectorAll('tbody tr')].map(r=>[r.querySelector('th').firstChild.textContent,...[...r.querySelectorAll('td')].map(t=>t.textContent)])])""")
         p.locator("[data-v3x-sport=nfl]").click()
-        p.locator(".v3x-older input").check()
         v3_nfl = p.evaluate("[...document.querySelectorAll('#v3-ml-section .v3x-ml h3')].map(h=>h.textContent)")
         q = c.new_page()
         q.errors = []

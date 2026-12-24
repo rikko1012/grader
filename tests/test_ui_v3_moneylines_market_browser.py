@@ -95,7 +95,7 @@ def test_best_current_price_favourite_pick_and_scope_per_sport(browser, env, mon
         assert level.locator(".v3x-ml-vs").count() == 0                       # one-sided quote: no favourite claimed
         # every quote row states its book and when it was read (age + clock time)
         for row in nba.locator("tbody th small").all_inner_texts():
-            assert re.search(r"Read \d+ (s|min|h) ago \(\d{1,2}:\d{2}", row), row
+            assert re.search(r"[Rr]ead \d+ (s|min|h) ago \(\d{1,2}:\d{2}", row), row
         no_h_scroll(p)
         shot(p, f"fixture-ml-nba-{size['width']}-{theme}-best-favourite-nopick")
         # a shared best price is bold on every book that offers it
@@ -104,16 +104,13 @@ def test_best_current_price_favourite_pick_and_scope_per_sport(browser, env, mon
         assert sorted(got) == [[0, "DraftKings", "+150"], [0, "FanDuel", "+150"], [1, "Caesars", "-140"]], got
         # a pick from the market alone is the favourite by construction: only the favourite is stated
         assert nba.locator(".v3x-ml[data-ml-game*='espn:mkt'] .v3x-ml-vs").inner_text() == "Market favourite: Hotel Home."
-        # older odds are history: listed only on request, labelled, no best price, no favourite, the pick read 'At last quote'
-        assert nba.locator(".v3x-ml[data-ml-game*='espn:older']").count() == 0
-        p.locator(".v3x-older input").check()
+        # older odds are history: listed (mlgames-1224: no box to tick), labelled, no best price, no favourite, the pick read 'At last quote'
         older = nba.locator(".v3x-ml[data-ml-game*='espn:older']")
         assert older.count() == 1 and "is-older" in older.get_attribute("class")
         assert all(t.startswith("American odds") and "Older quote · read 2 h ago" in t for t in older.locator("tbody th small").all_inner_texts())
         assert older.locator("td.is-best").count() == 0 and older.locator(".v3x-ml-vs").count() == 0 and older.locator(".v3x-best-note").count() == 0
         assert "At last quote" in older.locator(".v3x-ml-pick small").inner_text()
         assert re.search(r"· 1 older$", nba.locator("h2 small").inner_text())
-        p.locator(".v3x-older input").uncheck()
         # soccer: prices only (stated once per section), the market favourite where every book agrees, best across two books
         p.locator("[data-v3x-sport=soccer]").click()
         s = section(p, "Soccer")

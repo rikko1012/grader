@@ -337,6 +337,21 @@ def card_layout():
     return v if v in ("1", "2", "3") else "3"
 
 
+# launch-1225 (owner 2026-12-24: "get the app ready by tomorrow"): one mark on the member page's <html>, data-launch="crest evidence ...", names
+# the parts that are on; the scripts only read it. LAUNCH_WAIT parts change the look of an approved page, so they stay off until the owner has
+# seen pictures. SCOUT_LAUNCH_ON=why,tour5 turns waiting parts on, SCOUT_LAUNCH_OFF=slide takes parts out (both read per request).
+LAUNCH = ("app", "ask", "bar", "cancel", "crest", "empty", "ev", "evidence", "failed", "games", "matchup", "more", "offered", "place", "pointer",
+          "share", "slide", "slip", "slippic", "theme", "throw", "windows")
+LAUNCH_WAIT = ("evtop", "facts", "folding", "oneprop", "repeats", "slipcolor", "sortsheet", "store", "tour5", "when", "why")
+
+
+def launch_parts():
+    def named(env):
+        return set(re.split(r"[\s,]+", (os.environ.get(env) or "").lower()))
+    on, off = named("SCOUT_LAUNCH_ON"), named("SCOUT_LAUNCH_OFF")
+    return " ".join(sorted(p for p in LAUNCH + LAUNCH_WAIT if (p in LAUNCH or p in on) and p not in off and "all" not in off))
+
+
 def head(name):
     stem, sport = PAGES[name]
     lay = card_layout()
@@ -345,6 +360,7 @@ def head(name):
             + (b"r.dataset.pgCards='1';" if stem == "member" and cards_on() else b"")
             + (b"r.dataset.pgSwitch='1';" if stem == "member" and switch_on() else b"") +
             b"try{t=localStorage.getItem('scout-theme');}catch(e){}if(t==='light'||t==='dark')r.dataset.theme=t;"
+            + (b"r.dataset.launch='" + launch_parts().encode() + b"';" if stem == "member" else b"")
             + (APP_MARK if stem == "member" and app_feel_on() else b"") + b"})();</script>"
             b'<link rel="stylesheet" href="/v3/' + stem.encode() + b'.css">'
             # ct-1204 (card speed): the layout-3 card's two fonts load with the page, not on the first card open (a late swap re-flows it)
@@ -367,7 +383,7 @@ def page(body, name, app=False):
     """The v3 copy of a page's bytes (already upgraded or not). Memoised per body OBJECT, as upgrade_page is (and per sport list on
     the landing page, two env reads). app = the iPhone app's own copy (for_app)."""
     sp = sports_on() if name == "landing" else ""
-    key = (id(body), name, sp, card_layout(), cards_on(), switch_on(), app_feel_on(), app and my_sports_on(), app and community_on(), app, tools_new_on())
+    key = (id(body), name, sp, card_layout(), cards_on(), switch_on(), launch_parts(), app_feel_on(), app and my_sports_on(), app and community_on(), app, tools_new_on())
     hit = _PAGE.get(key)
     if hit is not None and hit[0] is body:
         return hit[1]
