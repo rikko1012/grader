@@ -389,7 +389,7 @@ def _read_specs(con, specs):
 # Headshot counts stand on HLTV's map-stats page only, and that page can stay shut while match pages still open (since Dec 21, 2026).
 # So: played maps whose match page has been on file for more than a day and which still have no headshot count. A day without matches
 # leaves nothing waiting. Measured Dec 24, 2026: over the 3,000 maps before Dec 21 not one waited a day (99% came within 7 minutes).
-# Match ids are not in the order of play, hence the 2,000 rows (about 6 ms, by index).
+# Match ids are not in the order of play, hence the 2,000 rows (7 ms, by index).
 HS_FLAG = "SCOUT_WATCH_HEADSHOTS"
 HS_WAIT_H = 24
 HS_LOOK, HS_WRONG = 3, 10
@@ -414,6 +414,11 @@ def _read_headshots(con):
             n, since = cur.fetchone()
         return {"waiting": int(n), "since": _iso_any(since)}
     except Exception as e:
+        try:
+            if not getattr(con, "autocommit", True):
+                con.rollback()
+        except Exception:
+            pass
         return {"error": _err(e)}
 
 

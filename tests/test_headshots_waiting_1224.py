@@ -63,6 +63,12 @@ def test_an_unread_database_is_unknown_never_good():
         assert seen(c).level == "unknown"
 
 
+def test_a_failed_read_leaves_the_shared_connection_clean():
+    con, undone = Con(fail=True), []
+    con.autocommit, con.rollback = False, lambda: undone.append(1)
+    assert of._read_headshots(con)["error"] and undone == [1]
+
+
 def test_the_switch_and_a_site_without_hltv(monkeypatch):
     assert seen(of.headshots_check(None, on=False)).level == "off"
     monkeypatch.setenv(of.HS_FLAG, "0")
