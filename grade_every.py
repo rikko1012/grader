@@ -1123,9 +1123,13 @@ def _make(key, body, cut=0):
     return out
 
 
+def one_answer_on():
+    return os.environ.get("SCOUT_ONE_ANSWER", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def _swap(sport, attached, out):
-    """The comparison step keeps the finished answer from now on, not the copy without these grades."""
-    if out is attached:
+    """The comparison step keeps the finished answer from now on, not the copy without these grades. SCOUT_ONE_ANSWER=0: both stay."""
+    if out is attached or not one_answer_on():
         return False
     import supplemental_quotes
     return supplemental_quotes.graded(sport, attached, out)
@@ -1137,7 +1141,7 @@ def tail_body(sport, base, attached, wait=False):
     if not enabled() or attached is base or not isinstance(attached, (bytes, bytearray)):
         return attached
     cut = len(base) - 1 if isinstance(base, (bytes, bytearray)) else 0       # attach() adds its rows after the board's own bytes
-    same = 0 < cut < len(attached) and attached[cut:cut + 2] == b',"' and attached[max(0, cut - 4096):cut] == base[max(0, cut - 4096):cut]
+    same = one_answer_on() and 0 < cut < len(attached) and attached[cut:cut + 2] == b',"' and attached[max(0, cut - 4096):cut] == base[max(0, cut - 4096):cut]
     return board_body(sport, attached, "+", wait=wait, cut=cut if same else 0)
 
 
