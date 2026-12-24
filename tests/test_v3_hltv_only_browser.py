@@ -363,11 +363,12 @@ def test_board_row_l10_is_the_hltv_count_the_card_shows(browser, env, monkeypatc
         c, p = open_line(browser, env, monkeypatch, size, {"pp:17255714": KILLS, "pp:17255719": HS})
         row = p.locator("#hub-rows tr[data-record]", has_text="Kills").first
         p.wait_for_function("(() => { const e = [...document.querySelectorAll('#hub-rows tr[data-record]')].find(r => /Kills/.test(r.textContent));"
-                            " const c = e && e.querySelector('.h-s-l10 .h-hit'); return c && !c.classList.contains('h-hit-wait'); })()", timeout=20000)
-        cell = row.locator(".h-s-l10 .h-hit")
+                            " const c = e && e.querySelector(':is(.h-s-l10,.pc-w-l10) .h-hit'); return c && !c.classList.contains('h-hit-wait'); })()", timeout=20000)
+        cell = row.locator(":is(.h-s-l10,.pc-w-l10) .h-hit")
+        assert cell.is_visible()
         label = cell.get_attribute("aria-label") or ""
         assert "3 Over of the last 10" in label and "7 Over" not in label, label
-        assert "2 Over of the last 5" in (row.locator(".h-s-l5 .h-hit").get_attribute("aria-label") or "")
+        assert "2 Over of the last 5" in (row.locator(":is(.h-s-l5,.pc-w-l5) .h-hit").get_attribute("aria-label") or "")
         assert not p.errors, p.errors
     finally:
         if c:
