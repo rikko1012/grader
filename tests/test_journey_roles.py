@@ -196,7 +196,8 @@ def test_a_failed_sign_in_keeps_the_page_and_says_why(auth):
 def test_the_canonical_host_hop_keeps_a_valid_target(auth, monkeypatch):
     monkeypatch.setenv("PUBLIC_URL", "https://cs2-scout.onrender.com")
     r = call(auth.base, "GET", "/auth/login?next=" + quote(SHARE, safe=""), headers={"Host": "propsgrader.com"})
-    assert r["location"] == "https://cs2-scout.onrender.com/auth/login?next=" + quote(SHARE, safe="") and not r["cookies"]
+    assert r["location"] == "https://cs2-scout.onrender.com/auth/login?next=" + quote(SHARE, safe="")
+    assert [c.partition(";")[0] for c in r["cookies"]] == ["cs2s_home=1"]      # signin-1223: only the note that a sign-in started here
     r = call(auth.base, "GET", "/auth/login", headers={"Host": "propsgrader.com", "Referer": "https://propsgrader.com" + SHARE})
     assert r["location"] == "https://cs2-scout.onrender.com/auth/login?next=" + quote(SHARE, safe="")
     r = call(auth.base, "GET", "/auth/login?next=reviews", headers={"Host": "propsgrader.com"})
