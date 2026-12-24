@@ -35,7 +35,7 @@ def test_whoever_was_sent_pays_on_whop_with_the_code_and_the_ads_tags(site):
     assert to("/pay?plan=monthly", Cookie="pg_from=whop") == [WHOP["monthly"]]
     for plain in ("", "pg_from=", "pg_from=a:", "pg_from=a:x y", "pg_from=nonsense"):
         assert get("/pay?plan=monthly", headers={"Cookie": plain}).code == 200, plain
-    assert get("/pay?plan=monthly", headers={"Cookie": "pg_from=whop", "User-Agent": APP_UA}).code == 200      # the app's own button
+    assert get("/?pay=monthly", headers={"Cookie": "pg_from=whop", "User-Agent": APP_UA}).code == 200      # the app's own button
 
 
 def test_the_code_survives_the_way_to_the_other_address_and_a_member_is_still_told(site):
