@@ -7,6 +7,7 @@ from itertools import groupby, islice
 import json
 import math
 import os
+from pathlib import Path
 import re
 import sys
 import threading
@@ -27,6 +28,9 @@ _STATUS = {}
 _REFRESH = threading.Lock()
 _RUN = threading.Lock()
 _WORK = threading.BoundedSemaphore(1)
+_KEEP = threading.Lock()
+_HEAD = re.compile(rb'\{"sport":"([a-z0-9]+)","at":([0-9.]+),')
+_KEPT = None        # the folder whose saved answers this process has read
 
 
 def _stamp(at):
@@ -317,7 +321,7 @@ def _refresh(srv, sport):
         return False
     # Independently limit the number of serialized bytes retained across
     # sports. All state changes are atomic dictionary operations by one writer.
-    pending = [(stamp, k, len(value)) for k, (stamp, value) in _LOADED.items() if k != sport]
+    pending = [(stamp, k, len(value)) for k, (stamp, value) in list(_LOADED.items()) if k != sport]
     used = sum(n for _, _, n in pending) + len(blob)
     if len(blob) > _CACHE_BYTES:
         raise OverflowError("catalog cache budget")
@@ -327,10 +331,64 @@ def _refresh(srv, sport):
         _LOADED.pop(key, None)
         used -= size
     _LOADED[sport] = doc["at"], blob
+    _save(sport, blob)
     return True
 
 
+_FORMAT = "1"       # raise it when the numbers in an index are made differently: files of the earlier kind are then not shown
+
+
+def _name(sport):
+    return f"{sport}.v{_FORMAT}.json"
+
+
+def _folder():
+    """Finished answers stay on the deployed volume, so a restart shows them at once: the first new build came 8 minutes after a start
+    (Dec 24, 2026) and every board card had no opponent number until then. A dev checkout keeps nothing. SCOUT_RESEARCH_KEEP=0 = off."""
+    root = os.environ.get("CS2_DATA_DIR")
+    return Path(root) / ".cache" / "research_index" if root and os.environ.get("SCOUT_RESEARCH_KEEP") != "0" else None
+
+
+def _save(sport, blob):
+    folder = _folder()
+    if not folder:
+        return
+    new = folder / (sport + ".tmp")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        new.write_bytes(blob)
+        os.replace(new, folder / _name(sport))
+    except OSError as exc:
+        print("research index not kept", sport, type(exc).__name__, flush=True)
+
+
+def _restore(now):
+    """Once per process, by the first reader. A saved answer keeps its own time: older than a day is not shown, a newer build wins."""
+    global _KEPT
+    folder = _folder()
+    if folder is None or _KEPT == folder:
+        return
+    with _KEEP:
+        if _KEPT == folder:
+            return
+        used = sum(len(v) for _, v in list(_LOADED.values()))
+        for sport in _SPORTS:
+            try:
+                path = folder / _name(sport)
+                if sport in _LOADED or not path.is_file() or path.stat().st_size > min(_MAX_BYTES, _CACHE_BYTES - used):
+                    continue
+                blob = path.read_bytes()
+                # pack() writes sport and time first, and a file is only ever swapped in whole: nothing is parsed while a member waits
+                head = _HEAD.match(blob)
+                if head and head[1].decode() == sport and blob.endswith(b"}") and 0 <= now - float(head[2]) < _MAX_AGE:
+                    used += len(_LOADED.setdefault(sport, (float(head[2]), blob))[1])
+            except (OSError, ValueError):
+                continue
+        _KEPT = folder
+
+
 def snapshot(sport, now):
+    _restore(now)
     hit = _LOADED.get(sport)
     if hit and os.environ.get("SCOUT_RESEARCH_1220") != "0" and 0 <= now-hit[0] < _MAX_AGE:
         return hit[1]

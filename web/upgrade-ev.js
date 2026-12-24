@@ -10,6 +10,9 @@ const DEF_F = () => ({q: '', sport: 'all', lo: '', hi: '', quick: '', evOnly: tr
 const S = {doc: null, loading: false, error: null, seq: 0, open: new Set(), showModel: false, restored: false, notice: '',
   p: Object.assign({app: 'prizepicks', entry: '', n: 0}, DEF_P()), f: DEF_F()};
 let C = null, box = null;
+/* evtop (ui_v3.py LAUNCH): the page opens with the picks - app, entry, the picks that beat it - and what explains or builds follows.
+   Nothing is left out: only the order and the head change. */
+const EVTOP = (' ' + (document.documentElement.dataset.launch || '') + ' ').includes(' evtop ');
 /* review 2026-11-30 (AB-EV-3): price ages and slip expiries are judged on the server's clock (the hub's serverNow, read from the Date
    header of every API answer), so a phone whose clock is off never hides current prices or keeps passed ones */
 const nowMs = () => (C && typeof C.serverNow === 'function' ? C.serverNow() : Date.now());
@@ -32,6 +35,29 @@ async function fetchAuto() {
   catch (e) { if (n !== A.seq) return; A.error = true; }
   finally { if (n === A.seq) A.loading = false; }
   render();
+}
+/* edgetrue-1224: an answer grows older while it stands on the page - a kept first answer, or a field in use that holds the minute read
+   back. What tells its age is written again every 15 s, in place: no request, and nothing under the finger is redrawn. */
+const OLD_S = 120;
+const sinceDoc = d => Math.max(0, (nowMs() - Date.parse(d && d.as_of)) / 1000) || 0;
+function checkedText(d) {
+  return 'Checked ' + checkedAgo(d.as_of) + (sinceDoc(d) < OLD_S ? ' · updates every minute' : typing() ? ' · paused while you search or filter' : '');
+}
+/* "right now" is only true of a new answer (the ready slips carry their own time) */
+function pastWords(d) {
+  if (sinceDoc(d) < OLD_S) return;
+  const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) if (n.data.includes(' right now') && !n.parentElement.closest('.ev-ready,.ev-generated,option')) n.data = n.data.replaceAll(' right now', ' at that check');
+}
+function stamp() {
+  const d = S.doc;
+  if (!d || !onScreen()) return;
+  const put = (e, t) => { if (e && e.textContent !== t) e.textContent = t; };
+  put(box.querySelector('[data-ev-at]'), checkedText(d));
+  box.querySelectorAll('[data-ev-age]').forEach(e => put(e, age(Number(e.dataset.evAge) + sinceDoc(d))));
+  const none = box.querySelector('[data-ev-none]'), live = d.rows.filter(r => rowLive(r, d)), html = none && emptyRows(d, live, d.rows.length - live.length);
+  if (html && none._html !== html) none.innerHTML = none._html = html;
+  pastWords(d);
 }
 const onScreen = () => !!box && box.isConnected && !box.closest('[hidden]') && !document.hidden;
 const typing = () => { const a = document.activeElement; return !!a && box.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName); };
@@ -74,16 +100,18 @@ function query() {
   return out.toString();
 }
 async function fetchDoc() {
-  const seq = ++S.seq; S.loading = true; S.error = null; render();
+  /* evopen-1224: the page's first read (and an app just picked) may be the last answer the server has: it comes at once and carries its
+     time; the server then makes the next one, which the minute read brings. Nothing extra is asked for. */
+  const seq = ++S.seq, ask = () => 'pickem-ev?' + query() + (!S.doc || !S.p.entry ? '&open=1' : ''); S.loading = true; render();      /* a failure stays on the page until an answer replaces it, never "checking" again in between */
   try {
     let d;
-    try { d = await C.api('pickem-ev?' + query()); }
+    try { d = await C.api(ask()); }
     catch (e) {
       // A cold price build may outlast the request. Retry this read once, never a generation action.
       if (e.name !== 'AbortError' || seq !== S.seq || !onScreen()) throw e;
-      d = await C.api('pickem-ev?' + query());
+      d = await C.api(ask());
     }
-    if (seq !== S.seq) return; S.doc = d; S.p.app = d.app; S.p.entry = d.entry; S.p.n = d.n; S.docP = JSON.parse(JSON.stringify(S.p));
+    if (seq !== S.seq) return; S.error = null; S.doc = d; S.p.app = d.app; S.p.entry = d.entry; S.p.n = d.n; S.docP = JSON.parse(JSON.stringify(S.p));
     if (S.restored) {
       S.restored = false;
       if (filtersHideAll(d)) {
@@ -97,7 +125,7 @@ async function fetchDoc() {
   }
   catch (e) {
     if (seq === S.seq) {
-      S.error = S.doc ? 'Prices could not be refreshed.' : 'Prices could not be loaded.';
+      S.error = S.doc ? 'Prices could not be refreshed.' : e && e.name === 'AbortError' ? 'The answer took too long.' : e && e.status ? 'The price service answered with an error.' : 'The price service did not answer.';
       // bug #54: the board on screen is the last good copy - its app / entry / filters stay the ones it was asked with
       if (S.doc && S.docP) S.p = JSON.parse(JSON.stringify(S.docP));
     }
@@ -111,6 +139,7 @@ const odds = a => typeof a === 'number' ? (a > 0 ? '+' + a : '−' + Math.abs(a)
 const evText = x => typeof x === 'number' ? (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x * 100).toFixed(1) + '%' : '—';
 const evClass = x => typeof x === 'number' ? (x > 0 ? ' is-pos' : ' is-neg') : '';
 const age = s => typeof s !== 'number' ? '—' : s < 90 ? Math.round(s) + 's' : s < 5400 ? Math.round(s / 60) + 'm' : Math.round(s / 3600) + 'h';
+const checkedAgo = t => { const m = Math.floor((nowMs() - Date.parse(t)) / 60000); return !(m >= 1) ? 'just now' : m < 60 ? m + ' min ago' : C.when(t); };
 const side = s => s === 'over' ? 'Over' : 'Under';
 const ENTRY = {power: 'Power', flex: 'Flex', standard: 'Standard'};
 const MODEL_EV_HIDDEN = ['nba', 'nfl'];
@@ -152,6 +181,8 @@ function legOdds(r) {
 function addBtn(r) {
   return `<button class="ev-add" data-ev="add" data-id="${esc(r.key)}" data-side="${esc(r.side)}" aria-label="Add ${esc(r.player)} ${esc(side(r.side))} ${esc(r.line)} to slip">+ Slip</button>`;
 }
+/* a price's age today: its age when the answer was built, and the time since */
+const ageNow = s => typeof s !== 'number' ? age(s) : `<span data-ev-age="${s}">${age(s + sinceDoc(S.doc))}</span>`;
 function sourcesHtml(r) {
   const width = s => {
     const info = s.kind === 'sportsbook' && window.ScoutPricing?.marketWidth?.(s.over, s.under);
@@ -159,8 +190,8 @@ function sourcesHtml(r) {
   };
   const rows = r.sources.map(s => `<tr><td>${esc(s.label)}${s.kind === 'exchange' ? ' <small>exchange</small>' : ''}</td><td class="ev-num">${esc(s.line)}${s.shifted ? ` <small>read at ${esc(r.line)}</small>` : ''}</td>`
     + `<td class="ev-num">${pct(s.p)}</td><td class="ev-num">${s.width == null ? '—' : s.kind === 'exchange' ? (s.width * 100).toFixed(0) + '¢ buy-sell gap' : (s.width * 100).toFixed(1) + '% book cut'}${width(s)}</td>`
-    + `<td class="ev-num">${typeof s.liquidity === 'number' ? '$' + Math.round(s.liquidity).toLocaleString() : '—'}</td><td class="ev-num">${age(s.age_s)}</td><td class="ev-num">${esc(s.weight)}</td></tr>`).join('');
-  const out = (r.left_out || []).map(d => `<li>${esc(d.label)} ${esc(d.line)}: ${esc(reason(d.reason))}${typeof d.age_s === 'number' ? ' · ' + age(d.age_s) + ' old' : ''}</li>`).join('');
+    + `<td class="ev-num">${typeof s.liquidity === 'number' ? '$' + Math.round(s.liquidity).toLocaleString() : '—'}</td><td class="ev-num">${ageNow(s.age_s)}</td><td class="ev-num">${esc(s.weight)}</td></tr>`).join('');
+  const out = (r.left_out || []).map(d => `<li>${esc(d.label)} ${esc(d.line)}: ${esc(reason(d.reason))}${typeof d.age_s === 'number' ? ' · ' + ageNow(d.age_s) + ' old' : ''}</li>`).join('');
   return `<div class="ev-src"><table><thead><tr><th>Book</th><th>Line</th><th>${esc(side(r.side))} chance</th><th>Book cut</th><th>Money on it</th><th>Age</th><th>Counts as</th></tr></thead><tbody>${rows}</tbody></table>`
     + (out ? `<p class="ev-left">Left out (greyed, never priced):</p><ul class="ev-left-list">${out}</ul>` : '') + '</div>';
 }
@@ -233,6 +264,13 @@ function chipsHtml(d) {
   return `<div class="ev-chips" role="group" aria-label="Active filters"><span>Filters on:</span>${c.map(([k, t]) => `<button class="ev-chip-on" data-ev="unchip" data-id="${esc(k)}" aria-label="Remove filter ${esc(t)}">${esc(t)} <span aria-hidden="true">×</span></button>`).join('')}`
     + (c.length > 1 ? '<button class="ev-link" data-ev="clearall">Clear all</button>' : '') + '</div>';
 }
+/* search and sport: beside the entry, or (evtop) the first row of the filters */
+function findHtml(d) {
+  const many = (d.sports || []).length > 1;
+  const sportOpts = [['all', 'All sports'], ...(C.sportOrder ? C.sportOrder(d.sports) : d.sports).map(s => [s, C.SPORTS[s] || s])];
+  return `<label class="ev-search">Search<input id="ev-q" type="search" value="${esc(S.f.q)}" placeholder="Player, team or market"></label>`
+    + (many ? `<label>Sport<select id="ev-sport">${sportOpts.map(([k, t]) => `<option value="${k}"${S.f.sport === k ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>` : '');
+}
 function filtersHtml(d) {
   const p = S.p, f = S.f, o = d.options, books = o.books || [];
   const methods = window.ScoutPricing ? (o.methods || []).filter(name => Object.hasOwn(METHOD_LABEL, name)) : [];
@@ -247,7 +285,7 @@ function filtersHtml(d) {
     <p>Worst case uses the lowest fair chance for this side across the supported methods. Only prices at the exact line count. A shared feed counts once. Uncheck a required book before setting it to Off.</p>
     <p>Pick’em returns depend on the full entry. An unpublished payout has no calculated edge.${C.mtOn && window.ScoutPricing?.openValue ? ' For single-price Kelly sizing, use the sportsbook worksheet.' : ''}</p>
     ${C.mtOn && window.ScoutPricing?.openValue ? '<button type="button" data-ev="sportsbook-pricing">Open sportsbook worksheet</button>' : ''}` : ''}</div>` : '';
-  return `<details class="ev-drawer"${S.drawer ? ' open' : ''}><summary>Filters</summary><div class="ev-drawer-body">`
+  return `<details class="ev-drawer"${S.drawer ? ' open' : ''}><summary>${EVTOP ? 'Search and filters' : 'Filters'}</summary><div class="ev-drawer-body">${EVTOP ? `<div class="ev-bar">${findHtml(d)}</div>` : ''}`
     + `<div class="ev-quick" role="group" aria-label="Quick filters">${[['sharp', 'Top books only'], ['favorites', 'Favorites'], ['longshots', 'Longshots']].map(([k, t]) => { const on = k === 'sharp' ? p.preset === 'sharp' : f.quick === k; return `<button data-ev="quick" data-id="${k}" aria-pressed="${on}">${on ? '<span aria-hidden="true">✓ </span>' : ''}${t}</button>`; }).join('')}`
     + `</div>`
     + `<div class="ev-grid">${sel('preset', 'How books count', o.presets.map(x => [x, x === 'equal' ? 'All the same' : x === 'sharp' ? 'Top books count more' : 'Choose for each book']), p.preset)}`
@@ -495,7 +533,7 @@ function emptyRows(d, live, aged) {
     return freshHtml('stale', {at: sourceAt(d, ages.length ? Math.min(...ages) : null), source: 'book prices', detail: `${pl(aged, `${app} leg`)} had book prices that passed their age limit since the last check.`});
   }
   if (S.f.evOnly && !clientFiltered() && !live.some(r => typeof r.ev === 'number' && r.ev > 0))
-    return freshHtml('none', {at: sourceAt(d, f.newest_age_s), source: 'book prices', detail: `No leg beats the entry right now (${pl(live.length, 'priced leg')} checked).`});
+    return sinceDoc(d) >= OLD_S ? `No leg beat the entry at that check (${pl(live.length, 'priced leg')} checked).` : freshHtml('none', {at: sourceAt(d, f.newest_age_s), source: 'book prices', detail: `No leg beats the entry right now (${pl(live.length, 'priced leg')} checked).`});
   return null;
 }
 function generatorHtml() {
@@ -503,7 +541,13 @@ function generatorHtml() {
 }
 function paintBox() {
   const d = S.doc;
-  if (!d) { box.innerHTML = head() + generatorHtml() + `<p class="ev-state" role="status">${S.error ? esc(S.error) + ' Use Refresh to try again.' : 'Checking current prices…'}</p>`; return; }
+  /* edgetrue-1224: nothing answered yet = one message and nothing to press that cannot work; a failure is told as a failure */
+  box.dataset.evState = d ? '' : S.error ? 'failed' : 'loading';
+  if (!d) {
+    box.innerHTML = head() + (S.error ? `<div class="ev-state ev-fail" role="alert"><p><b>Prices did not load</b>${esc(S.error)}</p><button data-ev="refresh"${S.loading ? ' disabled' : ''}>${S.loading ? 'Trying…' : 'Try again'}</button></div>`
+      : '<p class="ev-state" role="status">Checking current prices…</p>');
+    return;
+  }
   const live = d.rows.filter(r => rowLive(r, d)), aged = d.rows.length - live.length;   /* S2: never a row whose prices passed their limit */
   const sports = (d.sports || []).length, rows = live.filter(r => keep(r) && (!S.f.evOnly || (typeof r.ev === 'number' && r.ev > 0)));
   const model = d.model_only.filter(keep), entries = d.options.entries.filter(e => e.app === d.app);
@@ -511,40 +555,44 @@ function paintBox() {
   if (nextKey !== pageKey) { pageKey = nextKey; marketPage = modelPage = 0; }
   marketPage = Math.min(marketPage, Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1));
   modelPage = Math.min(modelPage, Math.max(0, Math.ceil(model.length / PAGE_SIZE) - 1));
-  const sportOpts = [['all', 'All sports'], ...(C.sportOrder ? C.sportOrder(d.sports) : d.sports).map(s => [s, C.SPORTS[s] || s])];
   const banner = d.hidden && d.hidden.text ? `<p class="ev-banner" role="status">${esc(d.hidden.text)} Old, one-sided or wide prices never set a chance.</p>` : '';
-  box.innerHTML = head()
-    + `<div class="ev-apps" role="group" aria-label="App">${(d.apps || [d.app]).map(a => `<button data-ev="app" data-id="${a}" aria-pressed="${d.app === a}">${a === 'prizepicks' ? 'PrizePicks' : 'Underdog'} <span class="ev-chip">${d.plays[a] || 0} beat the entry</span></button>`).join('')}</div>`
-    + `<div class="ev-bar"><label>Entry<select id="ev-entry">${entries.map(e => `<option value="${e.entry}-${e.n}"${e.entry === d.entry && e.n === d.n ? ' selected' : ''}>${ENTRY[e.entry] || e.entry} ${e.n}-pick · each leg needs ${pct(e.break_even)} (${odds(Math.round(e.american))})</option>`).join('')}</select></label>`
-    + `<label class="ev-search">Search<input id="ev-q" type="search" value="${esc(S.f.q)}" placeholder="Player, team or market"></label>`
-    + (sports > 1 ? `<label>Sport<select id="ev-sport">${sportOpts.map(([k, t]) => `<option value="${k}"${S.f.sport === k ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>` : '') + `</div>`
-    + readyHtml(d)
-    + generatorHtml()
-    + (S.error ? `<p class="ev-banner ev-err" role="alert">${esc(S.error)} Showing the prices checked at ${esc(C.when(d.as_of))}. Use Refresh to try again.</p>` : '')   // bug #54
-    + (S.notice ? `<p class="ev-banner" role="status">${esc(S.notice)}</p>` : '')
-    + (d.payout && d.payout.text ? `<p class="ev-banner">Base table only. ${esc(d.payout.text)} Check the final payout in the app before using a slip.</p>` : '') + filtersHtml(d) + chipsHtml(d) + banner
-    + generatedHtml()
-    + `<section aria-label="Market priced legs"><div class="ev-quick"><button data-ev="evonly" aria-pressed="${S.f.evOnly}">Only picks that beat the entry</button>${S.f.evOnly ? '<span>Turn off to explore every priced line.</span>' : '<span>All priced lines, including those below break-even.</span>'}</div><h3>Market priced <small>${rows.length} of ${d.rows_total} legs${S.f.evOnly ? ' · only picks that beat the entry' : ''}</small></h3>`
-    + (aged ? `<p class="ev-banner" role="status">${aged} ${aged === 1 ? 'leg is' : 'legs are'} hidden: ${aged === 1 ? 'its' : 'their'} book prices passed their age limit since the last check. Use Refresh for current prices.</p>` : '')
-    + (rows.length && S.f.evOnly && !clientFiltered() ? (n => n ? `<p class="ev-banner ev-short-note">Not enough eligible legs for this entry: ${esc(n)}</p>` : '')(eligScope(d) ? eligShort(eligScope(d), d.n, 1, false, appName(d)) : shortNote(d)) : '')
-    + (rows.length ? `<ol class="ev-list"><li class="ev-head" aria-hidden="true"><span>Play</span><span>App leg</span><span>To hit · need ${pct(d.break_even)}</span><span>Edge vs base</span><span>Grader</span><span>Market</span><span></span></li>${rows.slice(marketPage * PAGE_SIZE, (marketPage + 1) * PAGE_SIZE).map(r => rowHtml(r, sports)).join('')}</ol>${pager('market', marketPage, rows.length)}`
-      : (x => x ? `<p class="ev-state" role="status">${x}</p>` : '')(emptyRows(d, live, aged)) || `<p class="ev-state">${d.rows_total ? (S.f.evOnly ? (clientFiltered() ? 'No leg beats the entry right now with these filters.' : 'No leg beats the entry right now.') : 'No priced leg matches these filters.') : d.params.min_books > 1 ? `No pick'em leg has ${d.params.min_books} independent books on its exact line right now.` : 'No pick\'em leg has a current book price right now.'}${S.f.evOnly && d.rows_total ? ' <button class="ev-link" data-ev="evonly">Show every priced leg</button>' : ''}</p>`)
-    + `</section><section aria-label="Model only legs" class="ev-model"><h3>No book price <small>${model.length} legs · no book price to use on this exact line, ranked by Grader's chance</small></h3>`
+  const apps = `<div class="ev-apps" role="group" aria-label="App">${(d.apps || [d.app]).map(a => `<button data-ev="app" data-id="${a}" aria-pressed="${d.app === a}">${a === 'prizepicks' ? 'PrizePicks' : 'Underdog'} <span class="ev-chip">${d.plays[a] || 0} beat the entry</span></button>`).join('')}</div>`;
+  const bar = `<div class="ev-bar"><label>Entry<select id="ev-entry">${entries.map(e => `<option value="${e.entry}-${e.n}"${e.entry === d.entry && e.n === d.n ? ' selected' : ''}>${ENTRY[e.entry] || e.entry} ${e.n}-pick · each leg needs ${pct(e.break_even)} (${odds(Math.round(e.american))})</option>`).join('')}</select></label>`
+    + (EVTOP ? '' : findHtml(d)) + `</div>`;
+  const told = (S.error ? `<p class="ev-banner ev-err" role="alert">${esc(S.error)} Showing the prices checked at ${esc(C.when(d.as_of))}. Use Refresh to try again.</p>` : '')   // bug #54
+    + (S.notice ? `<p class="ev-banner" role="status">${esc(S.notice)}</p>` : '');
+  const payout = (d.payout && d.payout.text ? `<p class="ev-banner">Base table only. ${esc(d.payout.text)} Check the final payout in the app before using a slip.</p>` : '');
+  const quick = `<div class="ev-quick"><button data-ev="evonly" aria-pressed="${S.f.evOnly}">Only picks that beat the entry</button>${S.f.evOnly ? '<span>Turn off to explore every priced line.</span>' : '<span>All priced lines, including those below break-even.</span>'}</div>`;
+  const title = `<h3>Market priced <small>${rows.length} of ${d.rows_total} legs${S.f.evOnly ? ' · only picks that beat the entry' : ''}</small></h3>`;
+  const gone = (aged ? `<p class="ev-banner" role="status">${aged} ${aged === 1 ? 'leg is' : 'legs are'} hidden: ${aged === 1 ? 'its' : 'their'} book prices passed their age limit since the last check. Use Refresh for current prices.</p>` : '');
+  const short = (rows.length && S.f.evOnly && !clientFiltered() ? (n => n ? `<p class="ev-banner ev-short-note">Not enough eligible legs for this entry: ${esc(n)}</p>` : '')(eligScope(d) ? eligShort(eligScope(d), d.n, 1, false, appName(d)) : shortNote(d)) : '');
+  const list = (rows.length ? `<ol class="ev-list"><li class="ev-head" aria-hidden="true"><span>Play</span><span>App leg</span><span>To hit · need ${pct(d.break_even)}</span><span>Edge vs base</span><span>Grader</span><span>Market</span><span></span></li>${rows.slice(marketPage * PAGE_SIZE, (marketPage + 1) * PAGE_SIZE).map(r => rowHtml(r, sports)).join('')}</ol>${pager('market', marketPage, rows.length)}`
+      : (x => x ? `<p class="ev-state" role="status" data-ev-none>${x}</p>` : '')(emptyRows(d, live, aged)) || `<p class="ev-state">${d.rows_total ? (S.f.evOnly ? (clientFiltered() ? 'No leg beats the entry right now with these filters.' : 'No leg beats the entry right now.') : 'No priced leg matches these filters.') : d.params.min_books > 1 ? `No pick'em leg has ${d.params.min_books} independent books on its exact line right now.` : 'No pick\'em leg has a current book price right now.'}${S.f.evOnly && d.rows_total ? ' <button class="ev-link" data-ev="evonly">Show every priced leg</button>' : ''}</p>`);
+  const rest = `<section aria-label="Model only legs" class="ev-model"><h3>No book price <small>${model.length} legs · no book price to use on this exact line, ranked by Grader's chance</small></h3>`
     + (model.length ? `<button class="ev-link" data-ev="model" aria-expanded="${S.showModel}">${S.showModel ? 'Hide' : 'Show'} legs with no book price</button>${S.showModel ? `<ol class="ev-list ev-list-model"><li class="ev-head" aria-hidden="true"><span>Play</span><span>App leg</span><span>Grader</span><span>Model edge vs base</span><span></span></li>${model.slice(modelPage * PAGE_SIZE, (modelPage + 1) * PAGE_SIZE).map(r => modelRowHtml(r, sports)).join('')}</ol>${pager('model', modelPage, model.length)}` : ''}` : '<p class="ev-state">None right now.</p>')
-    + `</section><details class="ev-how"><summary>How this works</summary><p>To hit is the books' chance for this side at the app's exact line, with each book's cut taken out (the least favourable of three ways, so the chance is never flattered). A book counts only when it prices this exact line and settles a player who sits out the way the app does; nothing is moved over from another line. Exchange prices count only when buy and sell are within ${Math.round(d.options.max_spread * 100)}¢. Prices older than ${Math.round(d.options.freshness_s.sportsbook / 60)} minutes (exchanges ${Math.round(d.options.freshness_s.exchange / 60)}) are left out. Books that share one price feed count once, and by default a leg needs two independent books. Lower Fewest independent books to 1 to see legs that rest on a single book; they are marked 1 book.</p>`
+    + `</section><details class="ev-how"><summary>How this works</summary>${EVTOP ? `<p>${ABOUT()}</p>` : ''}<p>To hit is the books' chance for this side at the app's exact line, with each book's cut taken out (the least favorable of three ways, so the chance is never flattered). A book counts only when it prices this exact line and settles a player who sits out the way the app does; nothing is moved over from another line. Exchange prices count only when buy and sell are within ${Math.round(d.options.max_spread * 100)}¢. Prices older than ${Math.round(d.options.freshness_s.sportsbook / 60)} minutes (exchanges ${Math.round(d.options.freshness_s.exchange / 60)}) are left out. Books that share one price feed count once, and by default a leg needs two independent books. Lower Fewest independent books to 1 to see legs that rest on a single book; they are marked 1 book.</p>`
     + `<p>Edge vs base divides the fair chance by the base table break-even chance and subtracts one. This comparison assumes equal odds on independent picks. It cannot tell you what the finished entry will return. Modified picks, ties and shared games can change the payout. Check the price in the app. Grader shows its own estimate alongside the book prices.</p>`
     + `<p>Payouts: ${esc(d.app_label)} table from ${d.payout_source.source ? `<a href="${esc(d.payout_source.source)}" target="_blank" rel="noopener">its help center</a>` : 'its help center'}, read ${esc(d.payout_source.read_at || '')}. The app's own entry screen is final. Grader links to the app and never places an entry.</p></details>`;
+  const legs = html => `<section aria-label="Market priced legs">${html}</section>`;
+  box.classList.toggle('ev-top', EVTOP);
+  box.innerHTML = head() + apps + bar + (EVTOP
+    ? told + chipsHtml(d) + filtersHtml(d) + legs(title + list + gone + short + quick) + payout + banner + readyHtml(d) + generatorHtml() + generatedHtml()
+    : readyHtml(d) + generatorHtml() + told + payout + filtersHtml(d) + chipsHtml(d) + banner + generatedHtml() + legs(quick + title + gone + short + list)) + rest;
+  pastWords(d);
 }
+const ABOUT = () => `Pick'em legs whose chance from the books beats what the entry needs. Pick'em entry EV is per pick on the selected entry${C.mtOn ? '; sportsbook EV (one straight bet, per $100) is listed separately below' : ''}.`;
 function head() {
   const d = S.doc;
-  return `<div class="h-section-head ev-headline"><div><span class="h-eyebrow">PICK'EM PRICES</span><h2 tabindex="-1">Best prices</h2><p>Pick'em legs whose chance from the books beats what the entry needs. Pick'em entry EV is per pick on the selected entry${C.mtOn ? '; sportsbook EV (one straight bet, per $100) is listed separately below' : ''}.</p></div>`
-    + `<div class="ev-refresh"><button data-ev="refresh"${S.loading ? ' disabled' : ''}>${S.loading ? 'Checking…' : 'Refresh'}</button>${d ? `<small>Checked ${esc(C.when(d.as_of))} · updates every minute</small>` : ''}</div></div>`;
+  if (EVTOP) return `<div class="ev-lean"><div><h2 tabindex="-1">Best prices</h2>${d ? `<small data-ev-at title="${esc(C.when(d.as_of))}">${esc(checkedText(d))}</small>` : ''}</div>`
+    + (d ? `<button data-ev="refresh"${S.loading ? ' disabled' : ''}>${S.loading ? 'Checking…' : 'Refresh'}</button>` : '') + '</div>';
+  return `<div class="h-section-head ev-headline"><div><span class="h-eyebrow">PICK'EM PRICES</span><h2 tabindex="-1">Best prices</h2><p>${ABOUT()}</p></div>`
+    + (d ? `<div class="ev-refresh"><button data-ev="refresh"${S.loading ? ' disabled' : ''}>${S.loading ? 'Checking…' : 'Refresh'}</button><small data-ev-at title="${esc(C.when(d.as_of))}">${esc(checkedText(d))}</small></div>` : '') + '</div>';
 }
 
 const CSS = '#u-hub .ev-avail{flex:1 1 100%;margin:0}#u-hub .ev-avail p{margin:0 0 4px}#u-hub .ev-avail b{color:var(--u-text)}'
-  + '#u-hub .ev-avail .ev-link{min-height:40px;margin-left:6px}#u-hub .ev-elig{font-size:12px;color:var(--u-muted)}#u-hub .ev-elig summary{min-height:32px;cursor:pointer}'
+  + '#u-hub .ev-avail .ev-link{min-height:44px;margin-left:6px}#u-hub .ev-elig{font-size:12px;color:var(--u-muted)}#u-hub .ev-elig summary{min-height:44px;cursor:pointer}'
   + '#u-hub .ev-elig ol{margin:4px 0 0;padding-left:18px}#u-hub .ev-gen-state{margin:6px 0 4px;font-size:12px;color:var(--u-muted)}#u-hub .ev-gen-state.is-expired{color:var(--u-text)}#u-hub .ev-gen-state b{display:block}'
-  + '#u-hub .ev-gen-state button{min-height:40px;margin-top:6px}#u-hub .ev-generated-card.is-expired{border-style:dashed}#u-hub .ev-generated-card.is-expired ol{opacity:.6}'
+  + '#u-hub .ev-gen-state button{min-height:44px;margin-top:6px}#u-hub .ev-generated-card.is-expired ol{opacity:.6}'
   + '#u-hub .ev-short p{margin:4px 0 0}#u-hub .ev-short b,#u-hub .ev-state>b{color:var(--u-text)}'
   + '#u-hub .ev-ready{margin:0 0 16px}#u-hub .ev-ready-head p{color:var(--u-muted);font-size:13px;margin:0 0 10px}'
   + '#u-hub .ev-ready-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:12px}'
@@ -555,38 +603,45 @@ const CSS = '#u-hub .ev-avail{flex:1 1 100%;margin:0}#u-hub .ev-avail p{margin:0
   + '#u-hub .ev-ready-foot{display:flex;flex-wrap:wrap;gap:8px;padding-top:10px}#u-hub .ev-ready-foot button{min-height:44px;flex:1 1 auto}'
   + '#u-hub .ev-ready-card p[role=status]{margin:6px 0 0;font-size:12px;color:var(--u-muted)}#u-hub .ev-ready-card p[role=status]:empty{display:none}'
   + '#u-hub .ev-generated-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:16px}#u-hub .ev-generated-card{border:1px solid var(--u-line);border-radius:10px;padding:16px;min-width:0}#u-hub .ev-generated-card li{padding:12px 0;border-bottom:1px solid var(--u-line);overflow-wrap:anywhere}#u-hub .ev-generated-card li>*{display:block}#u-hub .ev-generated-card footer{display:flex;flex-wrap:wrap;gap:8px;padding-top:12px}#u-hub .ev-generated-card button{min-height:44px}'
-  + '#u-hub .ev-pages{display:flex;align-items:center;justify-content:center;gap:16px;padding:16px 0}#u-hub .ev-pages button{min-height:40px;padding:8px 16px}#u-hub .ev-pages button:disabled{opacity:.45}'
+  + '#u-hub .ev-pages{display:flex;align-items:center;justify-content:center;gap:16px;padding:16px 0}#u-hub .ev-pages button{min-height:44px;padding:8px 16px}#u-hub .ev-pages button:disabled{opacity:.45}'
   + '#u-hub .ev-wrap{max-width:1180px}#u-hub .ev-headline{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}'
   + '#u-hub .ev-refresh{display:flex;flex-direction:column;align-items:flex-end;gap:4px}#u-hub .ev-refresh small{color:var(--u-muted)}'
-  + '#u-hub .ev-apps{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 10px}#u-hub .ev-apps button{min-height:40px;display:inline-flex;align-items:center;gap:8px}'
+  + '#u-hub .ev-apps{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 10px}#u-hub .ev-apps button{min-height:44px;display:inline-flex;align-items:center;gap:8px}'
   + '#u-hub .ev-apps button[aria-pressed="true"]{border-color:var(--u-accent,#3b82f6);box-shadow:inset 0 0 0 1px var(--u-accent,#3b82f6)}'
   + '#u-hub .ev-chip{font-size:12px;padding:1px 7px;border-radius:999px;background:var(--u-panel-2,rgba(127,127,127,.15))}'
-  + '#u-hub .ev-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:0 0 10px}#u-hub .ev-bar label,#u-hub .ev-grid label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--u-muted)}'
-  + '#u-hub .ev-bar select,#u-hub .ev-bar input,#u-hub .ev-grid select,#u-hub .ev-grid input{min-height:40px;max-width:100%}#u-hub .ev-search{flex:1 1 200px}'
-  + '#u-hub .ev-drawer{border:1px solid var(--u-line);border-radius:9px;background:var(--u-panel);margin:0 0 12px}#u-hub .ev-drawer summary{min-height:42px;display:flex;align-items:center;padding:0 12px;cursor:pointer;font-weight:600}'
-  + '#u-hub .ev-drawer-body{padding:4px 12px 12px}#u-hub .ev-quick{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}#u-hub .ev-quick button{min-height:40px}'
+  + '#u-hub .ev-bar button{min-height:44px}#u-hub .ev-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:0 0 10px}#u-hub .ev-bar label,#u-hub .ev-grid label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--u-muted)}'
+  + '#u-hub .ev-bar select,#u-hub .ev-bar input,#u-hub .ev-grid select,#u-hub .ev-grid input{min-height:44px;max-width:100%}#u-hub .ev-search{flex:1 1 200px}'
+  + '#u-hub .ev-drawer{border:1px solid var(--u-line);border-radius:9px;background:var(--u-panel);margin:0 0 12px}#u-hub .ev-drawer summary{min-height:44px;display:flex;align-items:center;padding:0 12px;cursor:pointer;font-weight:600}'
+  + '#u-hub .ev-drawer-body{padding:4px 12px 12px}#u-hub .ev-quick{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}#u-hub .ev-quick button{min-height:44px}'
   + '#u-hub .ev-quick button[aria-pressed="true"]{border-color:var(--u-accent,#3b82f6);background:rgba(59,130,246,.18);box-shadow:inset 0 0 0 1px var(--u-accent,#3b82f6);font-weight:600}'
   + '#u-hub .ev-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 12px}#u-hub .ev-chips>span{font-size:12px;color:var(--u-muted)}'
-  + '#u-hub .ev-chip-on{min-height:40px;border-radius:999px;padding:0 12px;border:1px solid var(--u-accent,#3b82f6);background:rgba(59,130,246,.12)}'
+  + '#u-hub .ev-chip-on{min-height:44px;border-radius:999px;padding:0 12px;border:1px solid var(--u-accent,#3b82f6);background:rgba(59,130,246,.12)}'
   + '#u-hub .ev-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}#u-hub .ev-req,#u-hub .ev-weights{border:0;padding:0;margin:10px 0 0;display:flex;flex-wrap:wrap;gap:6px 14px}'
-  + '#u-hub .ev-req legend,#u-hub .ev-weights legend{font-size:12px;color:var(--u-muted);margin-bottom:4px}#u-hub .ev-req label{min-height:40px;display:inline-flex;align-items:center;gap:6px}'
-  + '#u-hub [data-ev="advanced"],#u-hub [data-ev="sportsbook-pricing"],#u-hub .ev-weights select{min-height:42px}#u-hub [data-ev="advanced"]{margin-top:12px}#u-hub .ev-weights label{display:grid;gap:4px}#u-hub #ev-fair-settings{padding:12px 0 0;max-width:62ch}#u-hub #ev-fair-settings[hidden]{display:none}#u-hub #ev-fair-settings p{font-size:13px;color:var(--u-muted);line-height:1.5}'
+  + '#u-hub .ev-req legend,#u-hub .ev-weights legend{font-size:12px;color:var(--u-muted);margin-bottom:4px}#u-hub .ev-req label{min-height:44px;display:inline-flex;align-items:center;gap:6px}'
+  + '#u-hub [data-ev="advanced"],#u-hub [data-ev="sportsbook-pricing"],#u-hub .ev-weights select{min-height:44px}#u-hub [data-ev="advanced"]{margin-top:12px}#u-hub .ev-weights label{display:grid;gap:4px}#u-hub #ev-fair-settings{padding:12px 0 0;max-width:62ch}#u-hub #ev-fair-settings[hidden]{display:none}#u-hub #ev-fair-settings p{font-size:13px;color:var(--u-muted);line-height:1.5}'
   + '#u-hub .ev-drawer-foot{display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap}#u-hub .ev-drawer-foot span{color:var(--u-muted);font-size:12px}'
   + '#u-hub .ev-banner{padding:10px 12px;border-radius:8px;border:1px solid var(--u-line);background:var(--u-panel);margin:0 0 12px}#u-hub .ev-err{border-color:var(--u-warn,#d97706)}'
   + '#u-hub .ev-wrap h3{font-size:16px;margin:14px 0 6px}#u-hub .ev-wrap h3 small{font-weight:400;color:var(--u-muted);font-size:12px;margin-left:6px}'
   + '#u-hub .ev-list{list-style:none;margin:0;padding:0;border:1px solid var(--u-line);border-radius:9px;overflow:hidden}'
-  + '#u-hub .ev-row,#u-hub .ev-head{display:grid;grid-template-columns:minmax(180px,2.2fr) 1fr 1fr .8fr .8fr 1fr auto;gap:10px;align-items:center;padding:9px 12px;border-top:1px solid var(--u-line)}'
-  + '#u-hub .ev-list-model .ev-row,#u-hub .ev-list-model .ev-head{grid-template-columns:minmax(180px,2.2fr) 1fr 1.2fr 1fr auto}'
+  + '#u-hub .ev-row,#u-hub .ev-head{display:grid;grid-template-columns:minmax(180px,2.2fr) 1fr 1fr .8fr .8fr 1fr 92px;gap:10px;align-items:center;padding:9px 12px;border-top:1px solid var(--u-line)}'
+  + '#u-hub .ev-list-model .ev-row,#u-hub .ev-list-model .ev-head{grid-template-columns:minmax(180px,2.2fr) 1fr 1.2fr 1fr 92px}'
   + '#u-hub .ev-head{border-top:0;font-size:12px;color:var(--u-muted);background:var(--u-panel)}#u-hub .ev-cell small{display:block;color:var(--u-muted);font-size:12px}'
   + '#u-hub .ev-play b{display:block}#u-hub .ev-ev.is-pos b{color:var(--u-good,#16a34a)}#u-hub .ev-ev.is-neg b{color:var(--u-muted)}#u-hub .ev-na{color:var(--u-muted);font-size:12px}'
-  + '#u-hub .ev-books,#u-hub .ev-add,#u-hub .ev-refresh button,#u-hub .ev-drawer-foot button{min-height:40px}#u-hub .ev-badge{display:inline-block;font-size:11px;padding:1px 6px;border-radius:999px;border:1px solid var(--u-line);color:var(--u-muted)}'
+  + '#u-hub .ev-books,#u-hub .ev-add,#u-hub .ev-refresh button,#u-hub .ev-drawer-foot button{min-height:44px}#u-hub .ev-badge{display:inline-block;font-size:11px;padding:1px 6px;border-radius:999px;border:1px solid var(--u-line);color:var(--u-muted)}'
   + '#u-hub .ev-src{grid-column:1/-1;overflow-x:auto}#u-hub .ev-src table{width:100%;border-collapse:collapse;font-size:13px}#u-hub .ev-src th,#u-hub .ev-src td{text-align:left;padding:4px 6px;border-top:1px solid var(--u-line)}'
-  + '#u-hub .ev-src .ev-num{white-space:nowrap}#u-hub .ev-left{margin:8px 0 2px;font-size:12px;color:var(--u-muted)}#u-hub .ev-left-list{margin:0;padding-left:18px;font-size:12px;color:var(--u-muted);opacity:.75}'
-  + '#u-hub .ev-state{color:var(--u-muted)}#u-hub .ev-link{background:none;border:0;padding:0 4px;min-height:40px;color:var(--u-accent,#3b82f6);text-decoration:underline;cursor:pointer}'
-  + '#u-hub .ev-how{margin:16px 0}#u-hub .ev-how summary{min-height:40px;display:flex;align-items:center;cursor:pointer;font-weight:600}#u-hub .ev-how p{color:var(--u-muted)}'
+  + '#u-hub .ev-src .ev-num{white-space:nowrap}#u-hub .ev-left{margin:8px 0 2px;font-size:12px;color:var(--u-muted)}#u-hub .ev-left-list{margin:0;padding-left:18px;font-size:12px;color:var(--u-muted)}'
+  + '#u-hub .ev-state{color:var(--u-muted)}#u-hub .ev-fail{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 12px 12px 16px;border:1px solid var(--u-line);border-radius:12px;background:var(--u-panel)}'
+  + '#u-hub .ev-fail p{margin:0;font-size:14px;line-height:1.4}#u-hub .ev-fail b{display:block;font-weight:600}#u-hub .ev-fail button{flex:none;min-height:44px;padding:0 16px}'
+  + '#u-hub #hub-ev-body[data-ev-state="loading"]+#hub-ev-priced .h-market-tools[data-pg-state="loading"],#u-hub #hub-ev-body[data-ev-state="failed"]+#hub-ev-priced .h-market-tools:is([data-pg-state="loading"],[data-pg-state="failed"]){display:none}'
+  + '#u-hub .ev-link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--u-accent,#3b82f6);text-decoration:underline;cursor:pointer}'
+  + '#u-hub .ev-how{margin:16px 0}#u-hub .ev-how summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600}#u-hub .ev-how p{color:var(--u-muted)}'
+  + '#u-hub #hub-ev-body .h-eyebrow{font-size:11px;color:var(--u-muted)}#u-hub .ev-elig summary{display:flex;align-items:center}'
+  /* evtop: the head is one row, the entry stands above its picks, the words come after them */
+  + '#u-hub .ev-lean{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;margin:0 0 8px}#u-hub .ev-lean h2{margin:0;font-size:20px;line-height:24px}#u-hub .ev-lean small{color:var(--u-muted);font-size:12.5px}#u-hub .ev-lean button{min-height:44px;padding:0 14px;flex:none}'
+  + '#u-hub .ev-top .ev-apps{margin:0 0 8px}#u-hub .ev-top .ev-list{margin:0 0 10px}#u-hub .ev-top .ev-apps button{flex:0 1 260px;justify-content:space-between;padding:0 14px}#u-hub .ev-top .ev-bar{margin:0 0 8px}#u-hub .ev-top .ev-drawer{margin:0 0 8px}#u-hub .ev-top .ev-drawer .ev-bar{padding-bottom:4px}#u-hub .ev-top .ev-quick{margin:10px 0;align-items:center}'
   + '@media(max-width:719px){#u-hub .ev-head{display:none}#u-hub .ev-row,#u-hub .ev-list-model .ev-row{grid-template-columns:1fr 1fr;gap:6px 12px}'
   + '#u-hub .ev-play{grid-column:1/-1}#u-hub .ev-cell[data-label]:not(.ev-play)::before{content:attr(data-label);display:block;font-size:11px;color:var(--u-muted)}'
-  + '#u-hub .ev-act{grid-column:1/-1}#u-hub .ev-act .ev-add{width:100%}#u-hub .ev-headline{flex-direction:column}#u-hub .ev-refresh{align-items:flex-start}#u-hub .ev-bar>label{flex:1 1 100%}}';
+  + '#u-hub .ev-act{grid-column:1/-1}#u-hub .ev-act .ev-add{width:100%}#u-hub .ev-headline{flex-direction:column}#u-hub .ev-refresh{align-items:flex-start}#u-hub .ev-top .ev-apps button{flex:1 1 0;min-width:0;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;min-height:48px;padding:4px 14px}#u-hub .ev-top .ev-apps .ev-chip{padding:0!important;background:none!important;color:inherit!important;opacity:.8}#u-hub .ev-bar>label{flex:1 1 100%}}';
 
 function onClick(e) {
   const b = e.target.closest('[data-ev]'); if (!b || !box.contains(b) || b.disabled) return;
@@ -625,7 +680,11 @@ function onClick(e) {
   }
   if (a === 'fit') { const [en, n] = String(id).split('-'); S.p.entry = en; S.p.n = Number(n); generateMessage = ''; return fetchDoc(); }
   if (a === 'fit-count') { slipCount = Number(id); generateMessage = ''; return render(); }
-  if (a === 'refresh') return fetchDoc();
+  if (a === 'refresh') {
+    /* nothing loaded: one box and one button for both parts of the page, so the button asks for both (the hub's own Refresh, its guards) */
+    if (!S.doc) document.querySelector('#hub-ev-priced .h-market-tools[data-pg-state="failed"] [data-hub="refresh-markets"]')?.click();
+    return fetchDoc();
+  }
   if (a === 'app' && id !== S.p.app) { S.p.app = id; S.p.entry = ''; S.p.n = 0; return fetchDoc();   /* the server opens each app on the entry that needs the lowest chance */ }
   if (a === 'books') { S.open.has(id) ? S.open.delete(id) : S.open.add(id); return render(); }
   if (a === 'model') { S.showModel = !S.showModel; return render(); }
@@ -708,6 +767,7 @@ export function paint(el, ctx) {
   resumePrices();
   if (!autoTimer) {
     autoTimer = setInterval(tick, AUTO_MS);
-    document.addEventListener('visibilitychange', () => { if (!typing() && !generating && !draftBusy) resumePrices(); else if (unpainted) render(); });
+    setInterval(stamp, 15000);
+    document.addEventListener('visibilitychange', () => { if (!typing() && !generating && !draftBusy) resumePrices(); else if (unpainted) render(); else stamp(); });
   }
 }

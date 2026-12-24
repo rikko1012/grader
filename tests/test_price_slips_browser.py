@@ -120,7 +120,7 @@ def test_ev_generate_stays_on_ev_and_keeps_studio_untouched(browser,env,monkeypa
 
 @pytest.mark.parametrize('design', ['0', '1'])
 @pytest.mark.parametrize('size', [DESK, PHONE])
-def test_generators_remain_visible_without_prices(browser,env,monkeypatch,size,design):
+def test_generators_wait_for_prices_and_stay_without_opportunities(browser,env,monkeypatch,size,design):
     monkeypatch.setenv('SCOUT_PICKEM_EV','1')
     monkeypatch.setenv('SCOUT_MARKET_TOOLS','1')
     monkeypatch.setenv('UI_NEXT',design)
@@ -128,9 +128,10 @@ def test_generators_remain_visible_without_prices(browser,env,monkeypatch,size,d
     try:
         c.route('**/api/upgrade/pickem-ev?*',lambda r:r.fulfill(status=502,json={'error':'unavailable'}))
         p=open_page(c,env,'/#/ev',size)
-        p.wait_for_function("document.querySelector('#hub-ev-body')?.textContent.includes('Prices could not be loaded')")
-        assert p.get_by_role('button',name='Generate EV slips',exact=True).is_visible()
-        assert p.get_by_role('button',name='Generate EV slips',exact=True).is_disabled()
+        # edgetrue-1224: a page without prices says so and offers one button that works, not a generator that cannot
+        p.wait_for_function("document.querySelector('#hub-ev-body')?.textContent.includes('Prices did not load')")
+        assert p.get_by_role('button',name='Generate EV slips',exact=True).count()==0
+        assert p.get_by_role('button',name='Try again',exact=True).first.is_enabled()
         no_h_scroll(p)
         doc=market_doc()
         for d in doc['sports'].values():

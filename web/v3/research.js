@@ -362,7 +362,7 @@
    let currentTime=0, active=false, appliedHash='', mainOrder='', flag='', page=0, gs='edge', matchSort='start', situation='any', chosen='', club='', market='', position='', competition='', search='', exps=false;
    let classify=null, focusDefense='', defenseMatches=new Map();
    let currentPane='', orderDef='soft', jobs=0, timeout=0, generation=0, lastShared='';
-   const cache=new Map(), pending=new Set(), queue=[];
+   const cache=new Map(), pending=new Set(), queue=[], again=new Map();
    const spName=sp=>SPORTS[sp]||String(sp||'').toUpperCase();
    const activeSp=()=>H.sport!=='all'?H.sport:allowed().includes(chosen)?chosen:list[0]?.sport||allowed()[0];
    const data=k=>cache.get(k)?.data;
@@ -373,12 +373,26 @@
      if(pending.has(path)||(!force&&(cache.get(path)?.retry||0)>Date.now()))return;
      pending.add(path);queue.push({path,ttl});pump();
    }
+   /* one timer a list, however often it was asked by hand; ten times a minute apart, then every ten minutes. -> the wait, 0 = none */
+   function askAgain(path,ttl,missing){
+     if(!path.startsWith('research-index?'))return 0;
+     const old=again.get(path);clearTimeout(old?.timer);again.delete(path);
+     if(!missing)return 0;
+     const n=(old?.n||0)+1, wait=n>10?600000:45000+Math.random()*15000;
+     again.set(path,{n,timer:setTimeout(()=>{if(H.section==='board'&&!document.hidden&&bar.isConnected)request(path,ttl,true);},wait)});
+     return wait;
+   }
    function pump(){
      if(jobs>=2||!queue.length)return;
      const {path,ttl}=queue.shift();
      jobs++;
      const read=path.startsWith('market-column?')&&W.ScoutConsensus?.load ? W.ScoutConsensus.load(api,path) : api(path);
-     read.then(doc=>{cache.set(path,{data:doc,retry:Date.now()+(doc?.pending?12000:ttl)});},err=>{
+     read.then(doc=>{
+       /* an index not built yet (the service has just started) is asked for again within a minute, also on a board nobody touches */
+       const wait=askAgain(path,ttl,!doc?.at);
+       cache.set(path,{data:doc,retry:Date.now()+(wait||(doc?.pending?12000:ttl))});
+     },err=>{
+       if(err?.status!==404)askAgain(path,ttl,true);
        cache.set(path,{error:true,retry:Date.now()+(err?.status===404?300000:30000)});
      }).finally(()=>{
        jobs--;pending.delete(path);pump();

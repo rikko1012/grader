@@ -2867,6 +2867,7 @@
     paintHead(head, r, doc);
     var st = strip();
     box.classList.toggle('v3p-l2', L2); box.classList.toggle('v3p-l3', L3);
+    if (L3) box.dataset.v3sport = r.sport || '';            /* before the first step below: the crests' place is kept by the sport's own style */
     /* cards-1222: a phone that has already spent STEP_MS on this tap shows the player, the line and the pick now, with the chart's place
        held as while loading, and builds the rest right after. A quicker one goes straight to the finished card. Measured on an NBA card,
        all answers in hand: 4x-slowed Chromium, first picture 5.0 s in one go, 2.4 s in two, finished at 5.0 / 5.1 s; WebKit at full
