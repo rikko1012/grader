@@ -4,6 +4,7 @@ pages, the ad's utm tags, /save50, the Whop Pixel's visitor on the way to the fo
 No network and no payment: Whop's form is the stand-in of test_pay_1223, every other outside address is refused."""
 import json
 import re
+import time
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -162,6 +163,18 @@ def test_whoever_is_signed_in_when_the_payment_is_through_goes_straight_to_the_b
     assert first("/pay/done?plan=weekly&status=failed", Cookie="cs2s=good-in") == "/pay?plan=weekly#form"
 
 
+@pytest.mark.parametrize("status, to", [("active", "/#/board"), ("expired", pay.LOGIN)])
+def test_a_buyer_who_was_signed_in_without_a_plan_is_a_member_as_soon_as_whop_says_so(site, status, to):
+    """The usual buyer: signed in, no plan, pays. Their cookie still says no; Whop is asked, and its answer decides, not the address."""
+    from tests.test_whop import WEEKLY, _whop
+    _whop(site, [{"user_id": "user_new", "plan_id": WEEKLY, "status": status}])
+    site.setattr(whop_auth, "enabled", lambda: True)
+    now = int(time.time())
+    cookie_ = "cs2s=" + whop_auth._sign({"u": "user_new", "n": "Tester", "ok": False, "chk": now - 60, "exp": now + 86400})
+    html = page("/pay/done?plan=weekly&status=succeeded&payment=pay_abc123456", Cookie=cookie_)[1]
+    assert re.search(r'<a class="cta" href="([^"]+)">', html).group(1) == to
+
+
 def test_the_connection_is_opened_early_only_where_a_button_leads_away(monkeypatch):
     body = b'<html><head></head><body><a href="/pay?plan=weekly">x</a></body></html>'
     assert landing_v3._warm_pay(body) is body                                               # no PUBLIC_URL: the form is right here
@@ -255,7 +268,7 @@ def test_a_tap_takes_the_pixels_visitor_to_the_form_and_out_of_the_address(visit
     assert "wuid" not in v.page.url and "utm_source=ig" in v.page.url
     assert v.page.evaluate("window.__whop.global.skipPixel") is False
     assert v.page.evaluate("window.whop === undefined")                                    # an element with that id would be taken for the pixel, and none would load
-    assert v.page.evaluate("localStorage.getItem('_wuid')") == "wuid_Visitor-1"
+    assert v.page.evaluate("localStorage.getItem('_wuid')") == "wuid_Visitor-1" and "_wuid=wuid_Visitor-1" in v.page.evaluate("document.cookie")
     form = v.page.evaluate("window.__whop.forms[0].sent")
     assert form["plan"] == plans.get("monthly").plan_id and form["attribution"]["utmSource"] == "ig"
 

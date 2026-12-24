@@ -23,9 +23,9 @@ The switches, all read per request (no deploy needed):
                       /pay opened inside the app is handed on to it. On by default since Dec 23, 2026 (owner: they can pay through the app, but
                       we suggest paying on the site).
 
-Whop Pay (a buyer who paid with Whop before finds email, address and card filled in) is part of the form and needs nothing from us. What it does
-need is a browser that lets Whop's frame read Whop's own cookie on our page: Chrome does, Safari and the browsers inside other apps do not. There
-the form is the ordinary one, and a buyer with a Whop account can still sign in by a code or a passkey in the email field.
+Whop Pay (a buyer who paid with Whop before finds email, address and card filled in) is part of the form and needs nothing from us. Whop's docs
+name one condition for knowing a buyer before the email is typed: "if the browser permits cross-site cookies". Safari and the iPhone app do not
+permit them by default, so expect the ordinary form there. Nobody here has seen a recognised buyer: it takes one, and this page was checked signed out.
 
 The Whop Pixel (an ad on Whop is credited with the sale by it) runs on the home page and links its visitor to whop.com by itself, but not to a page
 of ours. So our own button hands the visitor's id over (?wuid=, landing_v3.PIXEL_PAY), web/pay/pay.js puts it where the pixel looks for it and takes

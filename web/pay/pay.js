@@ -49,7 +49,7 @@
     here.searchParams.delete('wuid');
     history.replaceState(history.state, '', here);
     if (pixel && /^wuid_[\w-]{1,128}$/.test(visitor)) try {
-      document.cookie = '_wuid=' + visitor + '; path=/; max-age=63072000; SameSite=Lax; Secure';
+      document.cookie = '_wuid=' + visitor + '; path=/; max-age=63072000; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
       localStorage.setItem('_wuid', visitor);
     } catch { /* storage is blocked: the pixel starts with a new visitor */ }
   }
