@@ -275,8 +275,8 @@ def test_the_buttons_work_without_a_script(browser, live):  # noqa: F811
         p = ctx.new_page()
         for path in ("/", "/start"):
             p.goto(f"http://127.0.0.1:{live}{path}", wait_until="domcontentloaded")
-            p.goto(f"http://127.0.0.1:{live}" + p.locator('a[href="/pay?plan=yearly"]').first.get_attribute("href"), wait_until="domcontentloaded")
-            assert p.locator("a[data-whop]:visible").first.get_attribute("href") == WHOP["yearly"]      # no form without a script: Whop's own page is one tap away
+            p.goto(f"http://127.0.0.1:{live}" + p.locator('a[href="/pay?plan=weekly"]').first.get_attribute("href"), wait_until="domcontentloaded")
+            assert p.locator("a[data-whop]:visible").first.get_attribute("href") == WHOP["weekly"]      # no form without a script: Whop's own page is one tap away
     finally:
         ctx.close()
 

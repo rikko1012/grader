@@ -194,7 +194,7 @@ def test_whole_way_from_the_first_call_to_the_checkout(browser, env):
         href = cta.get_attribute("href")
         assert href == "/pay?plan=weekly&utm_source=meta&utm_campaign=x"
         p.locator("[data-act='plan'][data-id='yearly']").tap()
-        assert "$249.99" in cta.inner_text() and plans.get("yearly").plan_id in cta.get_attribute("href")
+        assert "$249.99" in cta.inner_text() and cta.get_attribute("href").startswith("/pay?plan=yearly")
         assert p.locator(".stop[aria-checked='true']").count() == 1 and "Whop" in text("#dock .fine")
         _fits(p)
     finally:
