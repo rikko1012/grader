@@ -254,6 +254,7 @@ def test_the_order_of_lines_can_raise_a_one_sided_pick_and_has_its_own_way_back(
 @pytest.mark.parametrize("app", ["prizepicks", "underdog", "sleeper", "dabble", "fanduel", "polymarket", "draftkings"])
 @pytest.mark.parametrize("stat", ["points", "never_seen_stat"])
 def test_any_app_and_a_stat_nobody_knows_keep_the_side_and_never_gain_a_letter(sport, app, stat):
+    before = g.STATS["errors"]                                             # counts the whole test session
     for player in ("p1", "p1+p2"):                                         # two players on one line
         for side in g.SIDES:
             for over, under in ((None, 1.7), (1.7, None), (1.7, 1.7), (.6, 1.4)):
@@ -264,4 +265,4 @@ def test_any_app_and_a_stat_nobody_knows_keep_the_side_and_never_gain_a_letter(s
                 s = scout(r, sport=sport)["o1"]
                 assert s["side"] == side and g.RANK.index(s["grade"]) >= g.RANK.index("A") and s["units"] > 0
                 assert s["p_side"] == s["p_" + side] and s["p_over"] + s["p_under"] == pytest.approx(1, abs=2e-6)
-    assert not g.STATS["errors"]
+    assert g.STATS["errors"] == before
