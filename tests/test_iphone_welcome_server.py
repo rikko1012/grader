@@ -103,6 +103,7 @@ def test_app_marker_never_grants_access_or_replaces_an_account(request_page, mon
     get = request_page
     for feel in ("1", "0"):
         monkeypatch.setenv("SCOUT_APP_FEEL", feel)
+        monkeypatch.setenv("SCOUT_ASSET_VERSIONS", "0" if feel == "1" else "1")      # the versioned names in the app's copy: tests/test_app_native_1223.py
         for cookie in ("good-paid", "lapsed-old"):
             status, headers, body = get(cookie=cookie)
             tab = get(ua=SAFARI, cookie=cookie)[2]
@@ -306,3 +307,13 @@ def test_saved_images_are_local_and_bound_to_only_one_archived_identity(request_
         row = {"name": name, "team": team}
         welcome._portrait(row, league)
         assert "portrait" not in row
+
+
+def test_storekit_readiness_varies_cached_app_html_without_exposing_credentials(request_page, monkeypatch):
+    import iphone_welcome
+    for ready in (False, True, False):
+        monkeypatch.setattr(iphone_welcome, "purchases_ready", lambda: ready)
+        code, _, body = request_page()
+        assert code == 200
+        assert examples(body).get("purchases", False) is ready
+        assert b"pg-examples" not in request_page(ua=SAFARI)[2]

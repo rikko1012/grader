@@ -6,21 +6,22 @@
    from the script bundle. */
 (function () {
   'use strict';
-  var L = location, p = null, first = false, at = '';
+  var L = location, p = null, first = false, at = '', chosen = '', mine = window.scoutMySports === true;
   if (!/(?:^|\s)PropGraderApp\/1\.0(?:\s|$)/.test(navigator.userAgent) && navigator.standalone !== true) return;
   try {
     first = !sessionStorage.getItem('scout-app-on');
     sessionStorage.setItem('scout-app-on', '1');
     p = JSON.parse(localStorage.getItem('scout-app-place') || 'null');
-    /* my-sports-1223: the board opens on the member's first sport, or on the one they were reading less than half an hour ago */
-    var my = JSON.parse(localStorage.getItem('scout-my-sports') || 'null');
+    /* my-sports-1223 (window.scoutMySports, ui_v3._app_copy: SCOUT_MY_SPORTS): the board opens on the member's first sport, or on the
+       one they were reading less than half an hour ago */
+    var my = mine && JSON.parse(localStorage.getItem('scout-my-sports') || 'null');
     if (my && my.v && my.v.length) {
       p = p && typeof p === 'object' ? p : {at: 'board', book: 'all'};
-      p.sport = my.last && Date.now() - my.t >= 0 && Date.now() - my.t < 1800000 ? my.last : my.v[0];
-      window.scoutOpenSport = p.sport;
+      p.sport = chosen = my.last && Date.now() - my.t >= 0 && Date.now() - my.t < 1800000 ? my.last : my.v[0];
     }
   } catch (e) { return; }
   if (!first || !p || typeof p !== 'object' || L.pathname !== '/' || L.search || !/^(?:#\/board)?$/.test(L.hash) || document.getElementById('u-hub')) return;
+  window.scoutPlainOpen = true;   /* the address below gets a sport: the page still knows it was opened plainly (the sports question, the first sport of the account) */
   var sport = /^[a-z0-9]{2,12}$/.test(p.sport) ? p.sport : '', tab = /^(?:slip|build|tracked)$/.test(p.sub) ? p.sub : 'slip';
   var AT = {board: '#/board', moves: '#/board?v3=moves', differ: '#/board?v3=differ', moneylines: '#/tools?v3=moneylines', ev: '#/ev', arb: '#/arb', books: '#/books',
     picks: '#/picks', slips: '#/slips?tab=' + tab};
@@ -32,5 +33,6 @@
     if (/^scout-board-state:/.test(p.key) && /^[a-z][a-z0-9_]{0,31}$/.test(p.book) && !sessionStorage.getItem(p.key)) sessionStorage.setItem(p.key, JSON.stringify({book: p.book}));
     history.replaceState(history.state, '', at);
   } catch (e) { return; }
+  if (chosen) window.scoutOpenSport = chosen;      /* the sport it opened on because the member chose it */
   window.scoutAppPlace = p;
 })();

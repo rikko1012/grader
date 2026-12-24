@@ -10,6 +10,8 @@ Owner: "make sure we are grading off standard line for all sports not demons, go
   only at another number are side lines. The feeds' own type is not enough: an exchange sends its whole ladder as "standard".
 - **A side line** keeps its own chance and side, has no letter and no stake, and names the grade: "Graded at 6.5 · C". A prop that exists only with one side keeps its grade;
   one that exists only as a goblin or demon has a Lean with 0.5U at most, as before.
+- **A PrizePicks promo (std-2, Dec 24, CS2 and LoL):** a standard line that pays more. Beside another standard number of the prop it is a side line; where it is PrizePicks'
+  only one it keeps its letter.
 - **The payout counts in every letter:** until now only the new grades, hockey and college letters counted it. A side that pays under 0.97 of a standard pick (Underdog 1.0x, a
   sportsbook at -115) has its letter read again with min(p, p x payout / standard payout). It only goes down. PrizePicks' standard picks are not touched.
 - **On the board:** the standard line stands for its prop in every sort; sorted by chance, sides that pay less stand behind the others, as they are likelier for that very reason.

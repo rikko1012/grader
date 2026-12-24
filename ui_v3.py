@@ -59,7 +59,7 @@ NEXT_SWITCH = b"const ck=document.cookie,NEXT="          # the UI_NEXT head scri
 
 _LOCK = threading.Lock()
 _FILES = {}                                  # path -> (mtime, bytes)
-_BUNDLE = {}                                 # name -> (mtimes, bytes)
+_BUNDLE = {}                                 # name -> ((parts, mtimes), bytes)
 _PAGE = {}                                   # (id(body), name) -> (body, out)
 
 
@@ -203,6 +203,7 @@ _ON = b"this.onload=this.onerror=null;this.media='all'"
 # the three sheets server.upgrade_page's script adds to the head: they wait beside the page too, and still answer scoutStylesReady
 UPGRADE_LINK = b"link.onload=link.onerror=resolve;"
 UPGRADE_LATE = b"link.media='print';link.dataset.afCss='';link.onload=link.onerror=()=>{link.onload=link.onerror=null;link.media='all';resolve();};"
+PLAIN_OPEN = b"<script>(function(){\nif(location.pathname!=='/'||location.search||"           # how server.MY_SPORTS_HEAD begins
 UPGRADE_SHEETS = (b"/upgrade/upgrade.css", b"/upgrade/hub.css", b"/upgrade/hub-plus.css")
 
 
@@ -237,6 +238,8 @@ def _app_copy(out):
     """The page as the iPhone app gets it. No style sheet holds up the first paint: each is fetched at once (preload) and switched on when it is
     in (the same place in the head, so the same order of rules); app-first.html stands in front until they and the scripts are ready."""
     i, j = out.find(b"<link"), out.find(b"</head>")
+    mine = out.find(PLAIN_OPEN, 0, max(i, 0))                    # server.MY_SPORTS_HEAD comes after the app's own last place, which looks at the address first
+    i = mine if mine > 0 else i
     k = out.find(b">", out.find(b"<body", j)) + 1
     if not 0 < i < j < k:
         return out
@@ -254,7 +257,8 @@ def _app_copy(out):
     first = _file(V3 / "app-first.html")
     if community_on():                       # the row of views the page will draw has Community in it
         first = first.replace(b'<div class="a-vw">', b'<div class="a-vw a-cm">', 1)
-    return (out[:i] + _script("app-open.js") + b"".join(b'<link rel="preload" href="' + h + b'" as="style">' for h in own)
+    # my-sports-1223: app-open.js runs before anything else here, server.MY_SPORTS_HEAD included, so it is told the switch
+    return (out[:i] + (b"<script>window.scoutMySports=true</script>" if my_sports_on() else b"") + _script("app-open.js") + b"".join(b'<link rel="preload" href="' + h + b'" as="style">' for h in own)
             + b'<link rel="preload" href="/v3/font/board-display.woff2" as="font" type="font/woff2" crossorigin>'
             + head + out[j:k] + first[first.index(b"-->") + 3:].strip() + out[k:])
 
@@ -294,17 +298,17 @@ def bundle(name):
     # --- /changelog-bell-1220 ---
     if name in APP_PARTS and app_feel_on():                                     # app-feel-1222, last: it only rearranges what is there
         parts = tuple(parts) + app_parts(name)
-    mtimes = tuple((V3 / p).stat().st_mtime for p in parts)
+    key = (tuple(parts), tuple((V3 / p).stat().st_mtime for p in parts))      # the names too: a fresh checkout can give all files one time
     hit = _BUNDLE.get(name)
-    if hit and hit[0] == mtimes:
+    if hit and hit[0] == key:
         return hit[1]
     with _LOCK:                              # single flight
         hit = _BUNDLE.get(name)
-        if hit and hit[0] == mtimes:
+        if hit and hit[0] == key:
             return hit[1]
         sep = b"\n;\n" if name.endswith(".js") else b"\n"
         out = sep.join(b"/* ---- web/v3/" + p.encode() + b" */\n" + _file(V3 / p) for p in parts)
-        _BUNDLE[name] = (mtimes, out)
+        _BUNDLE[name] = (key, out)
         return out
 
 
@@ -345,7 +349,7 @@ def page(body, name, app=False):
     """The v3 copy of a page's bytes (already upgraded or not). Memoised per body OBJECT, as upgrade_page is (and per sport list on
     the landing page, two env reads). app = the iPhone app's own copy (for_app)."""
     sp = sports_on() if name == "landing" else ""
-    key = (id(body), name, sp, card_layout(), cards_on(), switch_on(), app_feel_on(), app and community_on(), app)
+    key = (id(body), name, sp, card_layout(), cards_on(), switch_on(), app_feel_on(), app and my_sports_on(), app and community_on(), app)
     hit = _PAGE.get(key)
     if hit is not None and hit[0] is body:
         return hit[1]

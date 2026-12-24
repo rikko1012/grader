@@ -15,6 +15,7 @@ import pytest
 import bell_feed
 import distinct_api
 import distinct_core
+import every_track
 import grade_every as g
 import letter_containment as lc
 import posts
@@ -328,6 +329,220 @@ def test_every_reader_goes_through_the_boards_own_functions():
     for name in ("workspace_alerts.py", "bell_feed.py", "distinct_api.py", "landing_v3.py", "workspace_market_edge.py", "workspace_markets.py", "workspace_api.py", "workspace_lol.py"):
         assert "for_slips(" in (ROOT / name).read_text(encoding="utf-8"), name
     assert "shown_letters(" in (ROOT / "posts.py").read_text(encoding="utf-8") and "shown_letters(" in (ROOT / "letter_containment.py").read_text(encoding="utf-8")
+
+
+# ------------------------------------------------------------------------------------------ the check of Dec 24: seven places that leaked
+def cs2_receipt(monkeypatch, x, body, srv=None):
+    """The numbers a tracked CS2 pick keeps, by the steps post_track takes after its check."""
+    snap = {"body": body, "index": {(x["book"], x["id"]): x}, "at": time.time(), "feeds": {}}
+    monkeypatch.setattr(wa, "snapshot", lambda srv: snap)
+    leg = {"sport": "cs2", "book": x["book"], "row_id": x["id"], "side": "over", "line": x["line"], "shown_p": x["p"]}
+    res = {"ok": True, "problems": [], "current": {}, "_x": x, "_ev": {}, "_fc": {"id": "f", "pick_id": 1, "grade": x["grade"], "units": x["units"], "p_pick": x["p"]}}
+    r = every_track.esport(srv, leg, res)
+    own_ = lambda: wa._own_fields(x, leg, r, {})  # noqa: E731
+    f = every_track.esport_fields(own_, leg, r, {}) if "_shown" in r else own_()
+    return wa._frozen(srv, "cs2", f["payload"], wa._leg_record("cs2", x))
+
+
+def test_a_tracked_cs2_pick_keeps_what_the_board_shows(monkeypatch):
+    rows = [raw(1, 30.5), raw(2, 26.5, "A+", .82, kind="goblin", units=3.0), raw(3, 30.5, "A", .75, "underdog", higher=.62, lower=1.3, units=2.0)]
+    body = json.dumps({"sport": "cs2", "records": [wa.record_of(x) for x in rows], "feeds": {}}).encode()
+    g.reset()                                                          # nobody has read the board yet: the pick makes it first
+    std, goblin, low = (cs2_receipt(monkeypatch, x, body) for x in rows)
+    shown = [r["scout"] for r in json.loads(g.board_body("cs2", body))["records"]]
+    assert (std["grade"], std["units"]) == ("B+", 1.0) == (shown[0]["grade"], shown[0]["units"])
+    assert (goblin["grade"], goblin["units"], goblin["std"]["text"]) == (None, 0.0, "Graded at 30.5 \u00b7 B+") and shown[1]["grade"] is None
+    assert (low["grade"], low["units"]) == (shown[2]["grade"], shown[2]["units"]) == ("Lean", .5)
+    assert goblin["forecast_grade"] == "A+" and low["forecast_grade"] == "A"                     # the model's own letter stays beside it
+    off(monkeypatch)
+    g.reset()
+    assert cs2_receipt(monkeypatch, rows[1], body)["grade"] == "A+"
+
+
+def test_a_pick_tracked_while_its_standard_line_moves(monkeypatch):
+    """The receipt stays as it is written: it is read from the board of now, not of a moment ago."""
+    old, new = ([raw(1, n, "B+", .63, "underdog", higher=1.0, lower=1.0)] for n in (30.5, 31.5))
+    body = lambda rows: json.dumps({"sport": "cs2", "records": [wa.record_of(x) for x in rows], "feeds": {}}).encode()  # noqa: E731
+    g.reset()
+    g.board_body("cs2", body(old), wait=True)
+    assert g.member_row("cs2", wa.record_of(new[0]))["scout"]["std"]["line"] == 30.5            # Underdog's other number: only the next board can tell
+    got = cs2_receipt(monkeypatch, new[0], body(new))
+    assert (got["grade"], got["units"], "std" in got) == ("B+", 1.0, False)
+    pp = [wa.record_of(raw(1, n)) for n in (30.5, 31.5)]                                         # PrizePicks calls the line standard itself
+    g.reset()
+    g.board_body("cs2", json.dumps({"records": pp[:1]}).encode(), wait=True)
+    assert g.member_row("cs2", pp[1])["scout"]["grade"] == "B+"
+    demon = wa.record_of(raw(2, 36.5, "A+", .8, kind="demon"))
+    assert g.member_row("cs2", demon)["scout"]["grade"] is None
+    odd = dict(pp[1], market={k: v for k, v in pp[1]["market"].items() if k != "line_type"})     # a row that does not say what it is: the board decides
+    assert g.member_row("cs2", odd)["scout"]["grade"] is None
+
+
+def card(line, rows, book=None, side="More", **kw):
+    less = side == "Less"
+    res = {"grade": {"prop": "kills", "scope": "12", "grade": "LEAN" if less else "A+", "grade_less": "A+" if less else "LEAN", "units": 0.0 if less else 3.0,
+                     "units_less": 3.0 if less else 0.0, "units_free": 3.0}, "player_block": {"player": {"nick": "tester"}},
+           "verdict": {"side": side, "p": .82, "grade": "A+", "model_grade": "A+", "units": 3.0, "match_id": "m1"},
+           "ladder": [{"line": n, "side": side, "p": .82, "grade": "A+", "units": 3.0} for n in (line, line + 1)]}
+    return res, lc.std_card(res, rows, line, "standard", book)
+
+
+def test_the_classic_card_counts_a_low_payout_everywhere_on_it(monkeypatch):
+    ud = lambda **kw: raw(3, 30.5, "A+", .82, "underdog", units=3.0, **kw)  # noqa: E731
+    letter = lambda r, k="grade": (r["verdict"]["grade"], r["grade"][k], r["ladder"][0]["grade"])  # noqa: E731
+    _, low = card(30.5, [ud(higher=.62, lower=1.3)], "underdog")
+    assert letter(low) == ("LEAN",) * 3 and low["verdict"]["units"] <= .5 and low["grade"]["units"] <= .5 and low["ladder"][0]["units"] <= .5
+    assert low["verdict"]["p"] == .82 and "units_free" not in low["grade"]
+    _, some = card(30.5, [ud(higher=.85, lower=1.1)], "underdog")
+    board = lc.cs2_board({"rows": [ud(higher=.85, lower=1.1)]})["rows"][0]["grade"]
+    assert letter(some) == (board,) * 3 and board in lc.LETTERS and board != "A+" and some["grade"]["units"] == some["verdict"]["units"] < 3.0
+    _, less = card(30.5, [raw(3, 30.5, "A+", .82, "underdog", side="Less", higher=1.3, lower=.62, units=3.0)], "underdog", "Less")
+    assert letter(less, "grade_less") == ("LEAN",) * 3 and less["grade"]["units_less"] <= .5
+    # the board's row already reads Lean (another grade a moment ago): the card's own letter still counts the payout
+    _, late = card(30.5, [raw(3, 30.5, "LEAN", .55, "underdog", higher=.62, lower=1.3, units=.5)], "underdog")
+    assert letter(late) == ("LEAN",) * 3
+    # no app named, and PrizePicks pays that line in full: the letter stands
+    res, both = card(30.5, [raw(1, 30.5), ud(higher=.62, lower=1.3)])
+    assert both["verdict"] is res["verdict"] and both["grade"] is res["grade"] and both["ladder"][0]["grade"] == "A+"
+    off(monkeypatch)
+    res, was = card(30.5, [ud(higher=.62, lower=1.3)], "underdog")
+    assert was is res
+
+
+def test_no_letter_on_a_goblin_before_the_first_board_is_graded(monkeypatch):
+    """After a restart: nothing says yet which line is the standard one, but the app calls this one a goblin itself."""
+    import card_books
+    import community_slips
+    std, goblin = at(1, 6.5, scout=own(.62, "B+", **STAKED)), at(2, 4.5, kind="goblin", scout=own(.8, "A", **STAKED))
+    g.reset()
+    assert g.member_row("nba", std) is std and g.view(std)["scout"]["grade"] == "B+"
+    for r in (g.member_row("nba", goblin), g.view(goblin)):
+        assert r["scout"]["grade"] is None and r["scout"]["units"] is None and r["scout"]["p_side"] == .8 and r["scout"]["hold"]["code"] == "std_line"
+    doc = {"record": goblin, "books": [{"platform": "prizepicks", "row_id": "o2", "line": 4.5, "line_type": "goblin", "grade": "A", "p_side": .8},
+                                       {"platform": "prizepicks", "row_id": "o1", "line": 6.5, "line_type": "standard", "grade": "B+", "p_side": .62}]}
+    got = json.loads(wa._held_card("nba", "prizepicks", "o2", (200, json.dumps(doc).encode()))[1])
+    assert got["record"]["scout"]["grade"] is None and [q["grade"] for q in got["books"]] == [None, "B+"]
+    assert [x.get("grade") for _, x in card_books._board("nba", [std, goblin], {})] == ["B+", None]
+    assert "grade" not in (leg := community_slips._leg(goblin, "over")) and "units" not in leg
+    off(monkeypatch)
+    assert g.member_row("nba", goblin) is goblin and g.view(goblin)["scout"]["grade"] == "A"
+
+
+def test_a_card_makes_the_first_board_once_for_everybody(monkeypatch):
+    import threading
+    recs = [at(1, 6.5, scout=own(.62, "B+", **STAKED), sport="nhl"), at(2, 4.5, kind="goblin", scout=own(.8, "A", **STAKED), sport="nhl")]
+    snap, made, real = {"body": json.dumps({"sport": "nhl", "records": recs}).encode(), "index": {}}, [], g._make
+    monkeypatch.setattr(wa, "_adapter", lambda sport: types.SimpleNamespace(snapshot=lambda *a: snap))
+    monkeypatch.setattr(g, "_make", lambda *a: made.append(1) or time.sleep(.05) or real(*a))
+    g.reset()
+    seen = []
+
+    def open_card():
+        wa.std_ready(None, "nhl")
+        seen.append(g.member_row("nhl", recs[1])["scout"]["hold"]["short"])
+    ts = [threading.Thread(target=open_card) for _ in range(120)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert made == [1] and len(seen) == 120 and set(seen) == {"Graded at 6.5 \u00b7 " + g.member_row("nhl", recs[0])["scout"]["grade"]}
+    was = g.mark("nhl")
+    wa.std_ready(None, "nhl", newest=True)                             # the board is the one already graded: nothing is made again
+    assert made == [1] and g.mark("nhl") == was
+    asked = []
+    monkeypatch.setattr(wa, "_adapter", lambda sport: asked.append(1) or 1 / 0)
+    monkeypatch.setattr(wa, "_STD_FAILED", {})
+    g.reset()
+    for _ in range(5):
+        wa.std_ready(None, "nhl")                                      # a board that cannot be read stops no card, and is not asked for by each
+    assert g.mark("nhl") is None and asked == [1]
+
+
+def test_a_promo_beside_the_standard_line_is_a_side_line(monkeypatch):
+    letters = lambda rows: [r["scout"]["grade"] for r in json.loads(g.board_body("cs2", json.dumps({"records": [wa.record_of(x) for x in rows]}).encode(), wait=True))["records"]]  # noqa: E731
+    std, promo = raw(1, 30.5), raw(2, 26.5, "A+", .82, kind="promo", units=3.0)
+    assert letters([std, promo]) == ["B+", None] and set(wa.shown_letters([std, promo])) == {id(promo)}
+    assert letters([promo]) == ["A+"] and wa.shown_letters([promo]) == {}                        # the only line PrizePicks has: its standard one, paying more
+    assert letters([std, raw(2, 30.5, "B+", kind="promo")]) == ["B+", "B+"]                      # at the standard number
+    assert wa.record_of(promo)["market"]["line_type"] == "standard" and "promo" not in wa.record_of(std)["market"]
+    assert lc.std_card(card(26.5, [])[0], [std, promo], 26.5, "promo", "prizepicks")["verdict"]["grade"] == "LEAN"
+    who = {"player": "A", "team": "T1", "opponent": "GEN", "match": "GEN vs T1", "start": "2027-01-02T00:00:00Z", "stat": "kills", "stat_name": "Kills", "scope": "Maps 1-2", "units": 3.0}
+    body = json.dumps({"rows": [dict(lol_line(5.5, grade="B"), key="a", **who), dict(lol_line(2.5, "Promo", grade="A+"), key="b", **who)]}).encode()
+    assert [x["grade"] for x in json.loads(workspace_lol.shown_board(body))["rows"]] == ["B", None]
+    off(monkeypatch)
+    assert letters([std, dict(promo)]) == ["B+", "A+"]
+
+
+def test_a_lower_letter_brings_its_own_stake():
+    who = {"player": "A", "team": "T1", "opponent": "GEN", "match": "GEN vs T1", "start": "2027-01-02T00:00:00Z", "stat": "kills", "stat_name": "Kills", "scope": "Maps 1-2",
+           "stake_reason": "x"}
+    page = lambda *rows: [(x["grade"], x["units"]) for x in json.loads(workspace_lol.shown_board(json.dumps({"rows": [dict(r, key=str(i), **who) for i, r in enumerate(rows)]}).encode()))["rows"]]  # noqa: E731
+    assert page(lol_line(5.5, app="underdog", grade="A", pay=.62, units=2.0)) == [("Lean", .5)]
+    assert page(lol_line(2.5, "Goblin", grade="A+", units=3.0)) == [("Lean", .5)]
+    assert page(lol_line(5.5, app="underdog", grade="A", pay=.62, units=0.0)) == [("Lean", 0.0)]  # never more than the page's own
+    _std, _demon, low = prop()
+    got = g.for_slips("nba", [low])[0]["scout"]
+    assert (got["grade"], got["units"], got["paid_from"]) == ("Lean", .5, "A+") and "Lean carries 0.5U" in got["stake_reason"] and low["scout"]["units"] == 1.0
+    assert json.loads(g.board_body("nba", json.dumps({"records": [low]}).encode(), wait=True))["records"][0]["scout"]["units"] == got["units"]
+
+
+def test_a_ladder_only_a_price_list_has_carries_one_standard_line(monkeypatch):
+    rungs = [at(n, x, "novig", "alternate", scout=own(p, "A", **STAKED), player="solo") for n, (x, p) in enumerate(((.5, .8), (1.5, .6), (2.5, .52)), 1)]
+    for r in rungs:
+        r["comparison_only"] = True
+    base = json.dumps({"sport": "nba", "records": [at(9, 6.5)]}).encode()
+    attached = base[:-1] + b',"novig_rows":' + json.dumps(rungs).encode() + b"}"
+
+    def shown():
+        g.reset()
+        board = g.board_body("nba", base, wait=True)
+        n = len(g._OUT["nba", None]["reads"])
+        out = json.loads(g.tail_body("nba", board, attached, wait=True))["novig_rows"]
+        assert len(g._OUT["nba", None]["reads"]) == n                  # the board's own reads are not added to
+        return [r["scout"]["grade"] for r in out]
+    got = shown()
+    assert got[:2] == [None, None] and got[2]
+    monkeypatch.setenv("SCOUT_STD_LINE", "0")
+    assert all(shown())
+
+
+def test_two_spellings_of_one_player_are_one_prop_for_every_reader(monkeypatch):
+    a = at(1, 6.5, scout=own(.62, "B+", **STAKED), player="hill")
+    b = at(2, 5.5, "underdog", over=1.0, under=None, scout=own(.8, "A", **STAKED), player="hilljr")
+    a["player"].update(name="Dierre Hill", team="ORE")
+    b["player"].update(name="Dierre Hill Jr.", team="ORE")
+    b["offer"]["under"]["offered"] = False
+    b["event"], a["event"] = dict(a["event"]), dict(a["event"], id="another id of the same game")
+    board = json.loads(g.board_body("nba", json.dumps({"records": [a, b]}).encode(), wait=True))["records"]
+    slips = g.for_slips("nba", [a, b])
+    assert [r["scout"]["grade"] for r in board] == [r["scout"]["grade"] for r in slips] == ["B+", None]
+    assert slips[1]["scout"]["std"]["line"] == 6.5
+    monkeypatch.setitem(g.STATS, "errors", 0)
+    monkeypatch.setattr(g, "person", lambda r: 1 / 0)                  # a row that cannot be read that way stands by its own key
+    assert [r["scout"]["grade"] for r in g.for_slips("nba", prop())] == ["B+", None, "Lean"]
+
+
+def test_a_tab_follows_a_moved_standard_line(monkeypatch):
+    side = at(5, 4.5, "sleeper", "alternate", scout=own(.8, "A", **STAKED))
+    tab = json.dumps({"records": [side]}).encode()
+    body = lambda n: json.dumps({"records": [at(1, n, scout=own(.62, "B+", **STAKED))]}).encode()  # noqa: E731
+    says = lambda: json.loads(g.board_body("nba", tab, "sleeper", wait=True))["records"][0]["scout"]["hold"]["short"]  # noqa: E731
+    g.board_body("nba", body(6.5), wait=True)
+    assert says() == "Graded at 6.5 \u00b7 B+"
+    first = g.board_body("nba", tab, "sleeper", wait=True)
+    g.board_body("nba", body(8.5), wait=True)
+    g._OUT["nba", "sleeper"]["at"] -= g.TAB_STD_S + 1                  # at most once a minute for one tab
+    assert says() == "Graded at 8.5 \u00b7 B+"
+    now = g.board_body("nba", tab, "sleeper", wait=True)
+    g.board_body("nba", body(8.5) + b" ", wait=True)                   # a new board with the same standard lines: the tab stays the same object
+    g._OUT["nba", "sleeper"]["at"] -= g.TAB_STD_S + 1
+    assert first is not now and g.board_body("nba", tab, "sleeper", wait=True) is now
+
+
+def test_a_ladder_only_one_tab_has_reads_the_same_on_its_card_and_in_the_book_list():
+    rungs = [at(n, x, "sleeper", "alternate", scout=own(p, "A", **STAKED), player="solo") for n, (x, p) in enumerate(((.5, .8), (2.5, .52)), 1)]
+    g.board_body("nba", json.dumps({"records": [at(9, 6.5)]}).encode(), wait=True)
+    assert [r["scout"]["grade"] is None for r in g.member_rows("nba", rungs)] == [True, False]
+    g.board_body("nba", json.dumps({"records": rungs}).encode(), "sleeper", wait=True)
+    assert [g.member_row("nba", r)["scout"]["grade"] is None for r in rungs] == [True, False]
 
 
 def test_nothing_is_kept_and_a_full_board_is_quick():

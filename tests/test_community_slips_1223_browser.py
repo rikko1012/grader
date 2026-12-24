@@ -287,6 +287,8 @@ def app_changed(p, monkeypatch, *names):
         return {"st": "moved", "now": leg["line"] + 1, "nid": "i-" + leg["player"], "wait": True} if leg["player"] in names else real(leg, *a)
 
     def board(route):
+        if "/board-first" in route.request.url:                    # the small first page: the whole board follows and says what moved
+            return route.fallback()
         r = route.fetch()
         d = r.json()
         for x in list(d["records"]):

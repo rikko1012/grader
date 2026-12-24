@@ -3,7 +3,7 @@
    prints. One small read per prop while its card is open. Display only: no chance, grade or stake is worked out here. */
 (function () {
   'use strict';
-  var FIRST = 5, FRESH = 60000, RETRY = 20000, KEEP = 24;
+  var FIRST = 5, FRESH = 60000, RETRY = 20000, KEEP = 48;
   var num = function (v) { return typeof v === 'number' && isFinite(v); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); };
   var word = function (side) { return side === 'under' ? 'Under' : 'Over'; };
@@ -100,21 +100,30 @@
   /* ---------------------------------------------------------------- the card */
   var V = window.ScoutV3;
   if (!V) return;
-  var DOCS = {}, UI = {}, timer = 0, redraw = null, shown = null, card = null, sideOn = 'over';
+  var DOCS = {}, UI = {}, timer = 0, next = 0, redraw = null, shown = null, card = null, sideOn = 'over';
   var propOf = function (r) { return [r.event && r.event.id, r.player && r.player.key, r.market && r.market.stat, r.market && r.market.period].join('|'); };
+  var isDoc = function (d) { return !!d && Array.isArray(d.lines) && !!d.over && !!d.under; };
+  /* cards-1222: the lines that came with a card's early copy (player.js many). The card opens with its block in place; later it reads its
+     own, as ever. The newest answer is kept, and never one for another prop. */
+  V.bookLinesHeld = function (r, d, at) {
+    var prop = propOf(r), key = r.sport + '|' + prop, e = DOCS[key];
+    if (!isDoc(d) || d.prop !== prop || d.sport !== r.sport || e && (e.busy || e.at >= at)) return;
+    if (d.again > 0) at += d.again * 1000 - FRESH;      /* made from a copy a few minutes old: shown as the card opens, and read again then */
+    delete DOCS[key];
+    DOCS[key] = {doc: d, at: at, tried: at, busy: false, fail: false};
+    var keys = Object.keys(DOCS), open = shown && shown.sport + '|' + propOf(shown);
+    keys.slice(0, Math.max(0, keys.length - KEEP)).forEach(function (k) { if (!DOCS[k].busy && k !== open) delete DOCS[k]; });
+  };
   function load(key, sport, prop, model) {
     var e = DOCS[key] || (DOCS[key] = {doc: null, at: 0, tried: 0, busy: false});
     if (e.busy || Date.now() - e.tried < (e.doc ? FRESH : RETRY) && e.tried) return e;
     if (e.doc && Date.now() - e.at < FRESH) return e;
     e.busy = true; e.tried = Date.now();
     model.api('card-lines?sport=' + encodeURIComponent(sport) + '&prop=' + encodeURIComponent(prop)).then(function (d) {
-      if (d && Array.isArray(d.lines) && d.over && d.under) {
+      if (isDoc(d)) {
         e.doc = d; e.at = Date.now(); e.fail = false;
         if (!(d.again > 0)) e.asks = 0;
-        else if ((e.asks = (e.asks || 0) + 1) < 5) {      /* a copy from a few minutes ago: the newest one is seconds away */
-          e.at = e.tried = Date.now() - FRESH + d.again * 1000;
-          setTimeout(function () { var card = document.getElementById('hub-card'); if (redraw && card && !card.hidden) redraw(); }, d.again * 1000 + 40);
-        }
+        else if ((e.asks = (e.asks || 0) + 1) < 5) e.at = e.tried = Date.now() - FRESH + d.again * 1000;      /* a copy from a few minutes ago: the newest one is seconds away */
       } else e.fail = true;
     }, function () { e.fail = true; }).then(function () {      /* the last answer stays until its own quotes expire */
       e.busy = false;
@@ -128,12 +137,18 @@
     clearTimeout(timer);
     timer = setTimeout(function () { var card = document.getElementById('hub-card'); if (redraw && card && !card.hidden && !document.hidden) redraw(); }, 30000);
   }
+  /* the open card asks again as soon as that newest copy may be there (its own answer's, or the one that came with the early copy) */
+  function soon(e) {
+    clearTimeout(next);
+    if (!e.busy && e.doc && e.doc.again > 0 && (e.asks || 0) < 5) next = setTimeout(function () { var card = document.getElementById('hub-card'); if (redraw && card && !card.hidden) redraw(); }, Math.max(0, e.tried + FRESH - Date.now()) + 40);
+  }
   /* r = the line on screen, model = the card's own model, side = the side on screen */
   V.bookLines = function (r, model, side, odds, again) {
     if (!r || !model || !model.features || model.features.card_lines !== true || !r.event || !r.player || !r.market) return '';
     redraw = again; shown = r; card = model; sideOn = side === 'under' ? 'under' : 'over';
     var prop = propOf(r), key = r.sport + '|' + prop, e = load(key, r.sport, prop, model), ui = UI[key] || {};
     tick();
+    soon(e);
     if (!e.doc) return e.fail ? '' : waiting((model.offers || []).length);
     var mine = model.mine ? model.mine() : [];
     return html(e.doc, {side: sideOn, track: ui.track, tracked: function (x, sd) {

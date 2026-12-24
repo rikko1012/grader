@@ -3,7 +3,7 @@
 Owner, Dec 23 2026: "make sure we are grading off standard line for all sports not demons, goblins or alt lines".
 
 A prop is one player, game, stat and period, over every app that lists it. Its standard numbers:
-  PrizePicks    the lines it calls standard
+  PrizePicks    the lines it calls standard; a promo only where it is the one such line of the prop
   Underdog      its line with both sides (several: the one nearest even; the same distance: PrizePicks' number, then the lower one)
   a sportsbook  the number one of those two uses; where it lists neither, its own two-sided number nearest even, and beside a
   or exchange   PrizePicks / Underdog line only where that number is near even (NEAR)
@@ -41,6 +41,19 @@ def named(rec):
     return kind in NAMED and not rec.get("comparison_only")
 
 
+PROMO = "promo"                      # not True: an ordinary line of the app until it lists another standard number beside it
+
+
+def called(rec):
+    """named(), or PROMO: CS2 and LoL keep a PrizePicks promo (a standard line that pays more) as "standard" and mark it on the row."""
+    return named(rec) or (PROMO if (rec.get("market") or {}).get("promo") is True and app_of(rec) == "prizepicks" else False)
+
+
+def its_own(rec):
+    """PrizePicks itself calls this row standard: a standard line whatever was read before it (the number may just have moved)."""
+    return app_of(rec) == "prizepicks" and (rec.get("market") or {}).get("line_type") == "standard" and not called(rec)
+
+
 def both(rec):
     o = rec.get("offer") or {}
     return all(isinstance(o.get(s), dict) and o[s].get("offered") for s in SIDES)
@@ -70,7 +83,7 @@ def gap(rec):
 def entry(rec):
     """What the rule needs of one row: (app, number, called a side line by its app, both sides offered, distance from even), or None."""
     line = (rec.get("offer") or {}).get("line")
-    return (app_of(rec), float(line), named(rec), both(rec), gap(rec)) if _num(line) else None
+    return (app_of(rec), float(line), called(rec), both(rec), gap(rec)) if _num(line) else None
 
 
 def _even(x):
@@ -99,7 +112,7 @@ class Lines:
         main = dict(had)                                       # changed as a whole at the end: cards read this while a tab adds to it
         of = lambda apps=None: {n for a, v in main.items() if apps is None or a in apps for n in v}
         for app in PICKEM:
-            own = [x for x in by.get(app, ()) if not x[2] and (x[3] or app == "prizepicks")]
+            own = [x for x in by.get(app, ()) if not x[2] and (x[3] or app == "prizepicks")] or [x for x in by.get(app, ()) if x[2] == PROMO]
             if own and app == "prizepicks":
                 main[app] = tuple(sorted({x[1] for x in own}))
             elif own:
@@ -134,7 +147,7 @@ class Lines:
         """Is this row (entry) a side line of the prop?"""
         if x is None:
             return False
-        app, number, called = x[0], x[1], x[2]
+        app, number, called = x[0], x[1], x[2] is True
         if called and app in PICKEM:
             return True
         if app in self.main:

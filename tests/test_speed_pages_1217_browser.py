@@ -70,7 +70,13 @@ def big(env, monkeypatch):  # noqa: F811
         recs.append(r)
     doc.update(records=recs, board_at=stamp(now))
     state = {"doc": doc, "gen": 1}
-    put = lambda: state.update(snap={**real, "body": json.dumps(state["doc"]).encode(), "gen": state["gen"]})
+
+    def put():
+        import grade_every
+        import league_ready
+        state.update(snap={**real, "body": json.dumps(state["doc"]).encode(), "gen": state["gen"]})
+        league_ready.reset()                    # the answers kept ready for this league (boards-1223) are those of the board before this one
+        grade_every.reset()
     put()
     monkeypatch.setattr(workspace_api, "snapshot", lambda srv: state["snap"])
     original = copy.deepcopy(doc)

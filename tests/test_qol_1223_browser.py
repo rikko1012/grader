@@ -110,7 +110,7 @@ def test_an_app_file_that_stays_lost_says_so_with_a_reload(tab, site):  # noqa: 
 
 
 @pytest.mark.parametrize("path,ok", [("/upgrade/upgrade.js", "!!document.querySelector('#u-hub:not([hidden])')"), ("/v3/member.js", "!!window.ScoutV3"),
-                                     ("/upgrade/hub.css", "[...document.querySelectorAll('link')].some(l => /hub\\.css\\?r=/.test(l.href) && l.sheet)")])
+                                     ("/upgrade/hub.css", "[...document.querySelectorAll('link')].some(l => /hub\\.css\\?(v=\\w+&)?r=/.test(l.href) && l.sheet)")])
 def test_a_script_or_sheet_lost_once_is_fetched_once_more(tab, site, monkeypatch, path, ok):  # noqa: F811
     monkeypatch.setattr(server, "BUILD_ID", "0123456789ab")          # as deployed: the notice script is in the page
     p, asked = tab(), []
@@ -122,7 +122,7 @@ def test_a_script_or_sheet_lost_once_is_fetched_once_more(tab, site, monkeypatch
     p.goto(site.url + "/")
     p.wait_for_selector(ROW, timeout=30000)
     p.wait_for_function(ok, timeout=10000)
-    assert len(asked) == 2 and "?r=" in asked[1], asked
+    assert len(asked) == 2 and re.search(r"[?&]r=", asked[1]), asked
     assert p.locator("#u-boot-note").count() == 0
 
 

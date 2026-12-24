@@ -465,3 +465,17 @@ def test_landing_v3_web_vitals_lcp_and_cls(browser, lbase, size):
         ctx.close()
 
 
+
+def test_apple_account_v3(browser, env, monkeypatch):
+    monkeypatch.setattr(whop_auth, "session", lambda value: {
+        "user": "apple_fixture", "name": "Apple member", "ok": True,
+        "billing_provider": "apple"} if value and value.startswith("good-") else None)
+    c, p = member_page(browser, env, monkeypatch, "/#/tools", PHONE, "dark", "#hub-tools-section:not([hidden])")
+    try:
+        acct = p.locator("#hub-tools-body .v3-acct")
+        assert "Subscribed through Apple" in acct.inner_text()
+        assert "Whop" not in acct.inner_text()
+        assert acct.locator("a").get_attribute("href") == "/auth/logout"
+        assert not p.errors
+    finally:
+        c.close()

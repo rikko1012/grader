@@ -21,6 +21,7 @@ import card_grade_inputs
 import line_usual
 import offer_sides
 import units_all
+import contextvars
 import gzip
 import hashlib
 import workspace_h2h
@@ -2227,6 +2228,28 @@ def _player(srv, lg, pid, path):
     return srv.shared(("ws_sp_file", path, lg, pid), compute, ttl=HISTORY_TTL if path == "/api/sports/history" else PLAYER_TTL)[1]
 
 
+def _player_files(srv, lg, pid):
+    """(game log, player file) of one player. cards-1222 (SCOUT_CARD_FILES_TOGETHER, on unless "0"): when neither is in memory the two
+    reads leave together instead of one after the other. Same shared reads, same three slots, same count."""
+    paths = ("/api/sports/history", "/api/sports/player")
+    if os.environ.get("SCOUT_CARD_FILES_TOGETHER", "1").strip() != "0":
+        kept = getattr(srv, "_RESULTS", None) or {}
+        now = time.time()
+        if all(not (e := kept.get(("ws_sp_file", p, lg, pid))) or e[3] <= now for p in paths):
+            got = []
+            t = threading.Thread(target=contextvars.copy_context().run, args=(lambda: got.append(_player(srv, lg, pid, paths[1])),),
+                                 name="card-player-file", daemon=True)
+            try:
+                t.start()
+            except RuntimeError:                        # no thread under load: one after the other
+                t = None
+            if t is not None:
+                hist = _player(srv, lg, pid, paths[0])
+                t.join()
+                return hist, got[0] if got else _player(srv, lg, pid, paths[1])
+    return _player(srv, lg, pid, paths[0]), _player(srv, lg, pid, paths[1])
+
+
 SPLIT_GAMES = 82        # the classic player page's splits read the last 82 games held (web/sports/app.js historyPanel)
 OPP_PARTS = ("min", "targets", "rush_att", "pass_att")
 
@@ -2426,8 +2449,7 @@ def line_doc(srv, lg, book, rid, snap=None):
         return 404, {"error": "not found"}
     rec = json.loads(x["rec"])
     pid = x["pid"] if _PID_RE.match(str(x["pid"] or "")) else None
-    hist = _player(srv, lg, pid, "/api/sports/history") if pid else None
-    player = _player(srv, lg, pid, "/api/sports/player") if pid else None
+    hist, player = _player_files(srv, lg, pid) if pid else (None, None)
     series = series_of(hist, x["st"]) if x["scope"] == "full_game" else None
     books = []
     for bk, i in snap["props"].get((x["e"], x["pkey"], x["st"], x["scope"]), []):

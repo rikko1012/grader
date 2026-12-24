@@ -210,6 +210,9 @@ W.addEventListener('error',lost,true);
 W.addEventListener('online',function(){if(f.parentNode&&f.classList.contains('a-fail'))L.reload();});
 var links=[].slice.call(D.querySelectorAll('link[data-af-css]'));
 W.scoutStylesReady=Promise.all([W.scoutStylesReady].concat(links.map(function(l){return new Promise(function(ok){if(l.media==='all')ok();else{l.addEventListener('load',ok);l.addEventListener('error',ok);}});})));
+/* the page's own two faces are asked for as soon as its styles name them (the files are here already): asked for only when its words are drawn,
+   they came a moment after this frame had gone, and the row of views moved by a pixel or two */
+W.scoutStylesReady.then(function(){['700 20px PGBoardDisplay','600 14px PGBoardStrong'].forEach(function(x){D.fonts.load(x).catch(function(){});});});
 mo=new MutationObserver(look);mo.observe(r,{attributes:true,attributeFilter:['class']});mo.observe(f,{attributes:true,attributeFilter:['inert']});
 var iv=setInterval(look,250);
 W.scoutFirstLook=look;

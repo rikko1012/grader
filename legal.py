@@ -233,11 +233,35 @@ APP_WORDS = ("Our iPhone app also keeps, on that phone only, that the sign-in wa
              "address, so that it opens on the sign-in screen the next time. ", "")
 
 
+# Apple subscriptions (SCOUT_APPLE_IAP and its keys): said only while they can really be bought. Section -> (paragraph it follows, what it adds).
+APPLE_ADDS = {
+    "Subscriptions and billing": ("", (
+        "You can also subscribe in our iPhone app through Apple. Apple shows the price and the billing period before you confirm and "
+        "charges your Apple Account. The subscription renews automatically until you cancel, at least 24 hours before the period ends, in your "
+        "iPhone's Settings: tap your name, then Subscriptions. Apple decides on refunds for its own purchases. A plan on Whop and a "
+        "subscription through Apple are separate: with one of them you already have everything, so you never need both.",)),
+    "What we collect": ("<b>Payments.</b>", (
+        "<b>Apple subscriptions.</b> When you subscribe in the iPhone app, Apple handles the payment and we never see your card, your "
+        "name or your Apple Account. We receive Apple's signed record of the subscription and ask Apple whether it is still running. "
+        "Your sign-in cookie holds its transaction number, and what you save is stored under a code made from that number.",)),
+}
+APPLE_NAMES = ("(Whop for sign-in, billing and ad measurement, and our hosting provider)",
+               "(Whop for sign-in, billing and ad measurement, Apple for subscriptions bought in the iPhone app, and our hosting provider)")
+
+
 def _switches():
-    """(is there a pay page, does the app keep its note): the two switches this policy depends on."""
+    """(is there a pay page, does the app keep its note): the two switches this policy depends on, beside Apple (apple_purchase.enabled)."""
     import pay
     import tour_v2
     return pay.on(), tour_v2.app_on()
+
+
+def _with_apple(heading, paras):
+    after, more = APPLE_ADDS.get(heading, (None, ()))
+    if more:
+        at = next((i + 1 for i, p in enumerate(paras) if after and p.startswith(after)), len(paras))
+        paras = [*paras[:at], *more, *paras[at:]]
+    return [p.replace(*APPLE_NAMES) for p in paras]
 
 
 def _signin_words():
@@ -246,25 +270,28 @@ def _signin_words():
     return whop_auth.member_days(), whop_auth.find_on()
 
 
-def _named(sections, pay_on, app_on, days, home_on):
+def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False):
     out = []
     for h, paras in sections:
         paras = [p for p in paras if pay_on or not p.startswith(PAY_PARAGRAPH)]
         for on, words in ((pay_on, PAY_WORDS), (pay_on, PIXEL_WORDS), (app_on, APP_WORDS), (home_on, HOME_WORDS)):
             paras = paras if on else [p.replace(*words) for p in paras]
         paras = [p.replace("{days}", str(days)) for p in paras]
+        if apple_on:
+            paras = _with_apple(h, paras)
         out.append((h, paras))
     return out
 
 
-def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True):
+def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, apple_on=False):
     title, desc, sections = PAGES[path]
-    sections = sections and _named(sections, pay_on, app_on, days, home_on)
+    sections = sections and _named(sections, pay_on, app_on, days, home_on, apple_on=apple_on)
     esc = html.escape
     out = []
     if sections is None:
         out.append(f"<h1>{esc(title)}</h1>{CONTACT_HTML}"
-                   '<p>To cancel, change or check a membership, use your Whop account. See also our <a href="/terms">Terms of '
+                   '<p>To cancel, change or check a membership, use your Whop account. ' + (
+                       "Subscribed through Apple? Open your iPhone's Settings, tap your name, then Subscriptions. " if apple_on else "") + 'See also our <a href="/terms">Terms of '
                    'Service</a> and <a href="/privacy">Privacy Policy</a>.</p>')
     else:
         out.append(f'<h1>{esc(title)}</h1><p class="upd">Last updated {UPDATED if pay_on or app_on else UPDATED_BEFORE}</p>')
@@ -291,9 +318,11 @@ def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True):
 
 def page(path, *, iphone=False):
     """Keep the disclosure and all links identical across the two presentations."""
+    import apple_purchase
     import landing_v3
+    apple = apple_purchase.enabled()
     pixel = not iphone and landing_v3.whop_pixel_on()
-    key = (path, _origin(), iphone, pixel, *_switches(), *_signin_words())
+    key = (path, _origin(), iphone, pixel, apple, *_switches(), *_signin_words())
     hit = _CACHE.get(key)
     if hit is None:
         with _LOCK:
@@ -301,7 +330,7 @@ def page(path, *, iphone=False):
             if hit is None:
                 if len(_CACHE) > 16:
                     _CACHE.clear()
-                body = _body(path, key[1], *key[4:])
+                body = _body(path, key[1], *key[5:], apple_on=apple)
                 hit = _CACHE[key] = landing_v3.pixel_page(body) if pixel else body
     return hit
 

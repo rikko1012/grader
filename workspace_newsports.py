@@ -70,6 +70,11 @@ _INVENTORY_LOCK = threading.Lock()
 _INVENTORY = {}
 
 
+def me_nowait():
+    """SCOUT_ME_NOWAIT (default on; "0" = as before): /me does not wait up to 1.5 s for a sport whose kept copy can be shown."""
+    return os.environ.get("SCOUT_ME_NOWAIT", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def _readable(srv, sport):
     return snapshot(srv, sport) is not None
 
@@ -87,6 +92,7 @@ def inventory(srv, sports, budget=1.5):
             if visible(sport):
                 listed.add(sport)
             continue
+        shown = me_nowait() and snap is not None and visible(sport)
         with _INVENTORY_LOCK:
             future = _INVENTORY.get(sport)
             if future is None or future.done():
@@ -94,6 +100,11 @@ def inventory(srv, sports, budget=1.5):
                 # stayed here with a whole board (57 MB of college football) until that sport was asked for again.
                 future = _INVENTORY_POOL.submit(_readable,srv,sport)
                 _INVENTORY[sport] = future
+        if shown:
+            # The same test as after the timeout below, made before the wait: a tab with an open, in-date offer is listed now and its
+            # copy is read again behind this answer. Not a retry: the member already has the tab.
+            listed.add(sport)
+        else:
             reads[sport] = future
     if not reads:
         return listed, False
@@ -836,6 +847,9 @@ def _build(srv, sport):
                     **({"research_maps": doc["research_maps"]} if sport in ("valorant", "cod") and doc.get("research_maps") else {}),
                     **({"research_boxes": doc["research_boxes"]} if sport in ("wnba","cbb","nhl","mlb","cfb") and doc.get("research_boxes") else {}),
                     "rows": len(records), "left": left, "open_until": open_until}
+    if not (prev and prev["body"] is body):
+        import workspace_api
+        workspace_api.pools_due()                       # gen-1: Auto-build's picks of this board are made behind the readers
     return 200, body
 
 

@@ -1,5 +1,6 @@
 """gen-1 in a real browser on the Slips page members see (v3): a box for every sport of the board, unticked at first; a made slip from a newer
 sport goes Auto-build -> My slip -> Track -> My picks with the board's grade, chance and stake. V3_SHOTS=<folder> keeps the pictures."""
+import re
 import pytest
 
 from tests.test_every_track_1223 import mine
@@ -62,6 +63,10 @@ def test_the_page_offers_every_sport_and_stays_calm(browser, gen, monkeypatch, w
         assert p.locator(".h-goblin-rule:not(.h-awp-rule)").count() == 0 and "Goblins" not in p.locator(".h-generator").inner_text()
         boxes = [lab.bounding_box() for lab in p.locator("#hub-generation-sports label").all()]
         assert len({b["height"] for b in boxes}) == 1 and all(b["x"] >= 0 and b["x"] + b["width"] <= w for b in boxes)      # one kind of box, none cut off
+        row = p.locator("#hub-generation-sports").bounding_box()
+        assert all(b["x"] + b["width"] <= row["x"] + row["width"] + .5 for b in boxes), (row, boxes)                          # nor past its own row
+        taps = [x.bounding_box()["height"] for x in p.locator("#hub-generation-sports input").all()]
+        assert min(taps) >= 44, taps                                                                                        # the box is drawn as before, the tap is 44 px
         no_h_scroll(p)
         shot(p, f"gen-form-{w}-{theme}")
         p.locator("#hub-generation-sports").scroll_into_view_if_needed()
@@ -71,6 +76,10 @@ def test_the_page_offers_every_sport_and_stays_calm(browser, gen, monkeypatch, w
         no_h_scroll(p)
         p.wait_for_timeout(500)
         shot(p, f"gen-made-{w}-{theme}")
+        made = p.locator("#hub-generated").inner_text()
+        assert "Stake " in made and "No stake is recommended" not in made and "0U" not in made
+        assert "Each stake is for that pick, not for the whole slip. Check the final payout in your app." in made
+        assert "A pick with no settled record yet counts closer to 50% in it." in made and "All-hit chance" in made
         assert not p.errors
     finally:
         c.close()
@@ -90,7 +99,11 @@ def test_every_newer_sport_at_once_does_not_crowd_the_page(browser, gen, monkeyp
             p.set_viewport_size({"width": w, "height": h})
             studio(p, gen)
             for s in SW:
-                p.wait_for_function("s=>/\\d+ open$/.test(document.querySelector(`#hub-generation-sports input[value=${s}]`).parentElement.textContent)", arg=s, timeout=20000)
+                try:
+                    p.wait_for_function("s=>/\\d+ open$/.test(document.querySelector(`#hub-generation-sports input[value=${s}]`).parentElement.textContent)", arg=s, timeout=20000)
+                except Exception as e:
+                    raise AssertionError((w, s, p.locator("#hub-generation-sports").inner_text(), p.errors, p.evaluate(
+                        "async s=>{const r=await fetch('/api/upgrade/board?sport='+s);return [r.status,(await r.text()).slice(0,300)]}", s))) from e
             tops = {round(p.locator(BOX.format(s)).evaluate("e=>e.parentElement.getBoundingClientRect().top+scrollY")) for s in SW}
             assert len(tops) <= rows, (w, len(tops))
             no_h_scroll(p)
@@ -99,6 +112,51 @@ def test_every_newer_sport_at_once_does_not_crowd_the_page(browser, gen, monkeyp
         assert not p.errors
     finally:
         c.close()
+
+
+def test_a_sport_whose_board_comes_late_gets_its_count_without_a_tap(browser, gen, monkeypatch):
+    c, p = v3_page(browser, gen, monkeypatch, "slips", {"width": 402, "height": 700}, "dark")
+    held, let_go = [], []
+    try:
+        late = re.compile(r"/api/upgrade/.*sport=cbb")
+        p.route(late, lambda r: r.continue_() if let_go else held.append(r))
+        studio(p, gen)
+        p.reload()                                                    # the page had read them before the route stood
+        p.wait_for_selector('.sb-seg[data-for="hub-generation-book"]', timeout=20000)
+        text = "s=>document.querySelector(`#hub-generation-sports input[value=${s}]`).parentElement.textContent"
+        p.wait_for_function(f"()=>/\\d+ open$/.test(({text})('nhl'))", timeout=20000)
+        for _ in range(100):
+            if held:
+                break
+            p.wait_for_timeout(100)
+        assert held and "open" not in p.evaluate(text, "cbb")
+        let_go.append(1)
+        for r in held:
+            r.continue_()
+        p.wait_for_function(f"()=>/\\d+ open$/.test(({text})('cbb'))", timeout=10000)
+        assert not p.errors
+    finally:
+        c.close()
+
+
+def test_a_made_slip_is_shared_from_its_card(browser, gen, monkeypatch):
+    import community_slips as cs
+    monkeypatch.delenv("SCOUT_COMMUNITY_SLIPS", raising=False)
+    cs.reset()
+    c, p = v3_page(browser, gen, monkeypatch, "slips", {"width": 402, "height": 778}, "dark")
+    try:
+        studio(p, gen)
+        tick(p, "nhl")
+        assert "slips generated and rechecked" in build(p)
+        p.locator("#hub-generated [data-cs-share]").first.click()
+        p.wait_for_function("()=>[...document.querySelectorAll('dialog[open],[role=dialog]')].some(d=>/Robin Vale|Casey Moor|Jordan Pike|Taylor Reed|Morgan Lake|Avery Holt/.test(d.innerText))", timeout=20000)
+        said = p.evaluate("()=>[...document.querySelectorAll('dialog[open],[role=dialog]')].map(d=>d.innerText).join(' ')")
+        shot(p, "gen-share-402-dark")
+        assert "viewing only" not in said, said
+        assert not p.errors
+    finally:
+        c.close()
+        cs.reset()
 
 
 def test_a_made_newer_slip_is_opened_and_tracked_with_the_boards_numbers(browser, gen, monkeypatch):

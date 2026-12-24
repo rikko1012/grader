@@ -1,0 +1,899 @@
+"""cards-1222 (SCOUT_CARDS_READY, on unless "0"): a member card's answers, made before anyone taps, and the one read that returns several.
+
+Owner, Dec 22 2026: "Player cards load to slow everything should be ready soon as it loads into the site and app on mobile". A card is
+two or more answers (the line, its research, a CS2 card's maps and two-map history), each read only once the card was opened.
+
+What is kept: one copy per CARD, never per member. `prepare` takes no request and no member: it calls the very functions the single
+reads call (workspace_api._line_answer / _research_answer / _pmaps_job / _pseries_job), so a copy is what GET line would have returned at
+that moment. Copies are held compressed (about 14 KB a card) in one store of at most SCOUT_CARDS_READY_MB (16 MB).
+
+Which card: the ones phones asked for in the last WANT_S, the ones most asked for on a sport whose board is being opened, and every CS2
+board row (79 rows on Dec 22; it is the sport with database reads behind its card). One background thread makes them, one at a time,
+only while the member readers have room, resting after each in proportion to what it cost. Cost follows the number of cards.
+
+When a copy is served: never by age alone. The board row on the published board NOW must hash the same as the row the copy was made from
+(line, revision, sides, chances, grade, stake, projection, hold, the other apps' lines of the same prop, each as grade_every shows it
+(ap-1), the self-audit generation, the withheld lines of an NFL / NBA prop; only read clocks are left out) and the copy must be under LIFE_S old. An extra book's line has no
+row in memory: its copy lives LINE_TTL, as the single read's does. The batch answers from finished copies only: it never reads a source,
+builds a card or board, or waits. A card it does not have goes to the thread and is named in "not_ready".
+
+The books' lines of a card (GET card-lines: card_books, one index per sport kept for every member) travel with it: the thread puts the
+block together from that index while phones ask for the card, so the answer itself still works nothing out.
+
+Nothing is recorded: no view, no open, no pick. Contract: cs2_scout_ops/logs/cards_ready_1222/CONTRACT.md."""
+import gzip
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+import zlib
+from collections import OrderedDict, deque
+from datetime import datetime, timezone
+from urllib.parse import quote, unquote
+
+import membudget
+
+ITEMS_MAX = 8               # one request, as many as the phone sends; the rest is cut
+ASKS_PER_MIN = 60           # one member
+WANT_S = 150                # a card stays prepared this long after the last ask (a phone that shows it asks again within a minute). Ten minutes
+#                             (Dec 22) kept remaking 240 cards nobody looked at any more: 13 processor seconds in 45 after 700 members had left
+PLAN_S = 1.0                # what is due is worked out this often, not again before every card (14 ms a look with 240 cards)
+WANT_MAX = 240              # cards kept prepared at once, all sports
+QUEUE_MAX = 160             # more unmade asks than this: "busy", the phone stops asking for a minute
+LIFE_S = 90.0               # an older copy is not served even when its row did not change
+FRESH_S = 45.0              # an older copy is made again behind its readers
+MOVED_S = 15.0              # ... sooner when a read clock on its row moved (seen / graded again with the same numbers)
+SHORT_S = 30.0              # a card whose player file could not be read on three tries
+SEED_FRESH_S = 75.0         # a CS2 row nobody asked for
+RESEARCH_S = 240.0          # CS2 research reads the HLTV database: made again this often (or when the row changes)
+TOP = 16                    # cards made ready when a sport's board is opened: the most asked for there
+PUBLISHED_S = 100.0         # a board older than this is no proof of what the row says now
+BOOKS_S = 45.0              # a card's Lines block (every book's line) put together longer ago than this is not sent
+BOOKS_ASKED_S = 150.0       # ... it is renewed while phones ask for the card (one that shows it asks again within 40 s)
+BOOKS_EVERY = 5.0           # ... by a look this often; one is made again only when card_books has a newer index
+SPORT_STEPS = deque(maxlen=400)
+KEEP_CHARS = "!~*'()"       # encodeURIComponent leaves these
+_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+# read clocks: they move while the offer and the grade stay the same
+CLOCKS = frozenset(("seen_at", "forecast_at", "confirmed_at", "projection_at", "checked_at", "made_at"))
+PARTS = ("cards", "research", "maps", "series", "books")
+
+_LOCK = threading.Lock()
+_WANT = OrderedDict()       # (sport, book, id) -> {"asked", "due", "tries", "seed"}; least recently asked first
+_POP = {}                   # sport -> {(sport, book, id): asks}
+_OPENED = {}                # sport -> last time its board open put the most asked cards in the queue
+_SIGS = {}                  # sport -> (publication, {(book, id): (row hash, row hash with clocks, start)})
+_WAKE = threading.Event()
+_PLAN = [0.0, []]           # when it was worked out, the cards due then (first one last)
+_THREAD = [None]
+_HITS = {}
+_CUT = {}                   # shared research answer -> when it was made with a stage left out (research_cut)
+STATS = {"asks": 0, "items": 0, "served": 0, "not_ready": 0, "none": 0, "builds": 0, "research": 0, "changed": 0, "incomplete": 0,
+         "books": 0, "gave_way": 0, "errors": 0}
+
+
+def on():
+    return os.environ.get("SCOUT_CARDS_READY", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def seed_on():
+    """SCOUT_CARDS_READY_CS2=0: no copy of a CS2 row nobody asked for."""
+    return on() and os.environ.get("SCOUT_CARDS_READY_CS2", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+_STORE = membudget.BudgetLRU("cards_ready", membudget.env_mb("SCOUT_CARDS_READY_MB", 16), max_items=1000, cost=lambda e: e["bytes"])
+
+
+def reset():
+    with _LOCK:
+        for d in (_WANT, _POP, _OPENED, _SIGS, _HITS, _CUT):
+            d.clear()
+        _PLAN[:] = [0.0, []]
+        SPORT_STEPS.clear()
+        for k in STATS:
+            STATS[k] = 0
+    _STORE.clear()
+
+
+# ---------------------------------------------------------------------------------------------------------------- compressed pieces
+# A document is compressed once, when it is made. One gzip answer is then put together from finished pieces (each ends on a full flush,
+# so it stands alone) and their checksums: 700 phones asking for different sets of cards compress nothing.
+_POLY = 0xEDB88320
+
+
+def _mul(a, b):
+    m, p = 1 << 31, 0
+    while a:
+        if a & m:
+            p ^= b
+            a ^= m
+        m >>= 1
+        b = (b >> 1) ^ _POLY if b & 1 else b >> 1
+    return p
+
+
+def _shift_table():
+    out = [1 << 30]
+    for _ in range(63):
+        out.append(_mul(out[-1], out[-1]))
+    return out
+
+
+_X2N = _shift_table()
+
+
+def _shift(n):
+    """x^(8n) mod the CRC polynomial: what n more bytes do to a checksum (zlib's crc32_combine)."""
+    p, k = 1 << 31, 3
+    while n:
+        if n & 1:
+            p = _mul(_X2N[k], p)
+        n >>= 1
+        k += 1
+    return p
+
+
+class Piece:
+    __slots__ = ("data", "crc", "n", "shift")
+
+    def __init__(self, raw):
+        c = zlib.compressobj(6, zlib.DEFLATED, -15)
+        self.data = c.compress(raw) + c.flush(zlib.Z_FULL_FLUSH)
+        self.crc, self.n, self.shift = zlib.crc32(raw), len(raw), _shift(len(raw))
+
+    def raw(self):
+        return zlib.decompressobj(-15).decompress(self.data)
+
+
+_GZ_HEAD = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff"
+
+
+def join(pieces):
+    """One gzip file holding the pieces' bytes in order."""
+    crc = n = 0
+    out = [_GZ_HEAD]
+    for p in pieces:
+        out.append(p.data)
+        crc = _mul(p.shift, crc) ^ p.crc
+        n += p.n
+    out.append(b"\x03\x00" + crc.to_bytes(4, "little") + (n & 0xFFFFFFFF).to_bytes(4, "little"))
+    return b"".join(out)
+
+
+_COMMA = Piece(b",")
+_OPEN = {name: Piece((("{" if name == "cards" else "},") + f'"{name}":' + "{").encode()) for name in PARTS}
+
+
+# ---------------------------------------------------------------------------------------------------------------- the row now
+def _bare(o):
+    if isinstance(o, dict):
+        return {k: _bare(v) for k, v in o.items() if k not in CLOCKS}
+    return [_bare(v) for v in o] if isinstance(o, list) else o
+
+
+def _hash(*parts):
+    return hashlib.blake2b(json.dumps(parts, sort_keys=True, default=str, separators=(",", ":")).encode(), digest_size=16).digest()
+
+
+def _epoch(s):
+    try:
+        t = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+        return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).timestamp()
+    except ValueError:
+        return None
+
+
+def _board(sport):
+    """The sport's published board in memory (never a read, never a build), or None."""
+    if sport == "cs2":
+        import workspace_api
+        s = workspace_api._SNAP
+    elif sport == "lol":
+        import workspace_lol
+        s = workspace_lol._SNAP
+    else:
+        import workspace_api
+        s = workspace_api._adapter(sport)._SNAP
+        s = s if sport == "dota" else (s or {}).get(sport)
+    return s if s and s.get("body") is not None else None
+
+
+def extra_line(rid):
+    return rid.startswith("x-")
+
+
+def _rec(x):
+    r = x["rec"] if isinstance(x, dict) and "rec" in x else x
+    return r if isinstance(r, dict) else json.loads(r)
+
+
+def _graded(sport):
+    """ap-1 (grade_every): the answer the board's grades come from now ({"at", "rows"}), or {} (off, or nobody read this board yet)."""
+    import grade_every
+    return (grade_every._OUT.get((sport, None)) or {}) if grade_every.enabled() else {}
+
+
+def _read_row(sport, book, rid, board):
+    """(record, the other lines its card prints, whatever else decides what the card may show) or None. Records as a member reads them."""
+    import grade_every
+    import workspace_api as api
+    seen = lambda r: grade_every.member_row(sport, r)
+    if sport in ("nba", "nfl") and rid.startswith("i-"):
+        got = board["cards"].get((book, rid))
+        return None if got is None else (seen(json.loads(got[0])), [], hashlib.blake2b(repr(got[1:]).encode(), digest_size=8).hexdigest())
+    x = board["index"].get((book, rid))
+    if x is None:
+        x = (board.get("pending_cards") or board.get("warming") or {}).get((book, rid))
+        return None if x is None else (seen(_rec(x)), [], "pending")
+    props, more = board.get("props") or {}, None
+    if sport == "cs2":
+        rec = api.record_of(x)
+        key = (rec["event"]["id"], rec["player"]["key"], x.get("prop"), x.get("scope") or "12")
+    else:
+        rec = _rec(x)
+        if sport == "lol":
+            key = (x["eid"], x["pkey"], x["stat"], x["period"])
+        elif sport in ("nba", "nfl"):
+            import workspace_sports
+            key, more = (x["e"], x["pkey"], x["st"], x["scope"]), workspace_sports.line_state(board, book, rid, sport)
+        else:
+            key = (rec["event"]["id"], rec["player"]["key"], rec["market"]["stat"], rec["market"]["period"])
+    others = [board["index"].get(k) for k in props.get(key, []) if tuple(k) != (book, rid)]
+    return seen(rec), [seen(api.record_of(o) if sport == "cs2" else _rec(o)) for o in others if o is not None], more
+
+
+def _current(sport, rid, now):
+    """(the board in memory that proves what this row says now, its slot) or None: there is none, or it is too old to prove anything."""
+    import units_all
+    if sport in ("nba", "nfl") and rid.startswith("i-"):
+        import workspace_listings
+        s = workspace_listings.LIVE.get(sport)
+        return (s, sport + "|i") if s and s["at"] <= now < s["stop"] else None
+    s = _board(sport)
+    if s is None or not -5 <= now - (s.get("at") or 0) <= PUBLISHED_S or s.get("ua", units_all.key()) != units_all.key():
+        return None
+    return dict(s), sport                             # CS2 and LoL publish by replacing fields of one mapping: one whole board, not a mix
+
+
+def _listed(sport, book, rid):
+    """What the app's newest list says about an NBA / NFL board row since the full board (fresh-1223): taken down, the payout it shows now,
+    and when it was listed last. GET line prints the last two."""
+    if sport not in ("nba", "nfl") or rid.startswith("i-"):
+        return (False, None, None)
+    import workspace_listings as wl
+    at = wl.confirmed(sport, book, rid)
+    return wl.gone(sport, book, rid), at and wl.payout(sport, book, rid), at and int(at)
+
+
+def signature(sport, book, rid, now=None):
+    """(hash of the row as a member sees it now, the same with its read clocks, its start) or None: not on a current board in memory.
+    Worked out once per row and published board, however many phones ask."""
+    import self_audit
+    import units_all
+    now = time.time() if now is None else now
+    here = _current(sport, rid, now)
+    if here is None:
+        return None
+    s, slot = here
+    cut = (s.get("gen"), s.get("at"), self_audit.gen(), units_all.key(), _graded(sport).get("at"))
+    kept = _SIGS.get(slot)
+    if kept is None or kept[0] != cut:
+        kept = _SIGS[slot] = (cut, {})
+    k = (book, rid) + _listed(sport, book, rid)
+    if k in kept[1]:
+        return kept[1][k]
+    got = _read_row(sport, book, rid, s)
+    if got is None:
+        return None
+    rec, others, more = got
+    event = rec.get("event") or {}
+    out = (_hash(_bare(rec), _bare(others), more, cut[2], cut[3], k[2:4]), _hash(rec, others, k[4:]), _epoch(event.get("lock_utc") or event.get("start_utc")))
+    kept[1][k] = out
+    return out
+
+
+def ready(key, now=None):
+    """The copy of this card, only while it says what the board row says now."""
+    e = _STORE.get(key)
+    if e is None:
+        return None
+    now = time.time() if now is None else now
+    if not 0 <= now - e["at"] < e["life"] or (e["until"] is not None and now >= e["until"]):
+        return None
+    if e["sig"] is None:
+        return e
+    s = signature(*key, now=now)
+    if s is None or s[0] != e["sig"]:
+        return None
+    return e
+
+
+# ---------------------------------------------------------------------------------------------------------------- the queue
+def want(key, now=None, seed=False):
+    """Keep this card prepared. seed: nobody asked for it (a CS2 board row)."""
+    now = time.time() if now is None else now
+    with _LOCK:
+        w = _WANT.pop(key, None)
+        if w is None:
+            w = {"asked": None, "due": 0.0, "tries": 0, "seen": now}
+        w["seen"] = now
+        if not seed:
+            w["asked"] = now
+        _WANT[key] = w
+        if seed and w["asked"] is None:
+            _WANT.move_to_end(key, last=False)          # the first to leave when the list is full
+        while len(_WANT) > WANT_MAX:
+            _WANT.popitem(last=False)
+
+
+def _count(key):
+    with _LOCK:
+        d = _POP.setdefault(key[0], {})
+        d[key] = d.get(key, 0) + 1
+        if len(d) > 200:
+            keep = sorted(d, key=d.get, reverse=True)[:100]
+            _POP[key[0]] = {k: (d[k] + 1) // 2 for k in keep}
+
+
+def board_opened(srv, sport):
+    """A member is reading this sport's board: the cards most asked for on it are made ready while the page draws. At most one look every
+    LIFE_S / 2 per sport, a dict read otherwise."""
+    if sport not in _POP or not on():                 # only sports a batch named; the word itself is checked by the board read
+        return
+    now = time.time()
+    if now - _OPENED.get(sport, 0) < LIFE_S / 2:
+        return
+    _OPENED[sport] = now
+    with _LOCK:
+        d = dict(_POP.get(sport) or {})
+    for key in sorted(d, key=d.get, reverse=True)[:TOP]:
+        want(key, now)
+    if d:
+        _WAKE.set()
+        start(srv)
+
+
+def seed(srv, rows):
+    """Every CS2 board row (workspace_api.card_warm_pass, once a minute)."""
+    if not seed_on():
+        return
+    now = time.time()
+    for book, rid in rows:
+        if _ID.match(str(rid)):
+            want(("cs2", book, str(rid)), now, seed=True)
+    start(srv)
+
+
+# ---------------------------------------------------------------------------------------------------------------- making a copy
+class _Clock:
+    def __init__(self, sport):
+        self.rec = {"at": round(time.time(), 1), "sport": sport}
+        self.t = self.t0 = time.perf_counter()
+
+    def mark(self, name):
+        now = time.perf_counter()
+        self.rec[name] = round((now - self.t) * 1000, 1)
+        self.t = now
+
+    def done(self):
+        self.rec["total"] = round((time.perf_counter() - self.t0) * 1000, 1)
+        SPORT_STEPS.append(self.rec)
+
+
+def note(sport, name, ms):
+    """One step of a member's own read (diagnostics: which sport's card waits for its board)."""
+    SPORT_STEPS.append({"at": round(time.time(), 1), "sport": sport, "who": "member", name: round(ms, 1)})
+
+
+def _room(sport):
+    """The readers a member's own card would need are free: the thread takes one only while another is left for a member."""
+    import workspace_api as api
+    free = lambda sem, n: getattr(sem, "_value", n) >= n
+    if not free(api._RESEARCH_READERS, 2):
+        return False
+    if sport == "cs2":
+        import hltv_maps
+        import player_research_cs2
+        return (free(api._HIST_SLOTS, 2) and free(api._FC_SLOTS, 6) and free(hltv_maps.SLOTS, 2) and free(player_research_cs2.SLOTS, 2))
+    if sport in ("nba", "nfl"):
+        import workspace_sports
+        return free(workspace_sports._PLAYER, 2)
+    return True
+
+
+_SCOUT = ("side", "p_side", "p_over", "p_under", "grade", "units", "projection", "read_rev")
+
+
+def _is_now(srv, api, sport, book, rid, doc):
+    """False when the shared answer was built from an earlier board. Every other sport's answer carries its board in its shared key; the
+    NBA / NFL key carries the revision, the read and the holds, not the stake or the other apps' prices, and a copy must not make an
+    answer that is up to 15 s behind live for 90."""
+    if sport not in ("nba", "nfl") or rid.startswith("i-") or extra_line(rid):
+        return True
+    import workspace_sports as ws
+    s = ws._SNAP[sport]
+    x = s["index"].get((book, rid))
+    if x is None:
+        return False
+    import grade_every
+    face = lambda r: ([(r.get("offer") or {}).get(k) for k in ("line", "revision", "over", "under")], [(r.get("scout") or {}).get(k) for k in _SCOUT])
+    marks = _graded(sport).get("rows") or {}
+
+    def side(bk, i):                                  # another app's line as the card lists it: its own letter, else the one ap-1 gave its row
+        r = _rec(s["index"][(bk, i)])
+        sc, mark = r["scout"], marks.get((str(bk), str(i)))          # mark: (grade, chance, side), grade_every's own form
+        p, g = (mark[1], mark[0]) if mark and (not sc["grade"] or grade_every.reread(sport)) else (sc.get("p_side"), sc.get("grade"))
+        return [r["offer"]["line"], r["offer"]["over"], r["offer"]["under"], p, g]
+    now = {i: side(bk, i) for bk, i in s["props"].get((x["e"], x["pkey"], x["st"], x["scope"]), []) if (bk, i) in s["index"]}
+    then = {b["row_id"]: [b["line"], b["over"], b["under"], b["p_side"], b["grade"]] for b in doc.get("books") or []}
+    import workspace_listings
+    here = workspace_listings.confirm(sport, book, rid, {"record": grade_every.member_row(sport, _rec(x)), "books": [{"row_id": rid}]})
+    own = here["books"][0]
+    if rid in now and "over" in own:                  # the payout the app shows now, as the card prints it
+        now[rid][1:3] = own["over"], own["under"]
+    if face(doc.get("record") or {}) == face(here["record"]) and now == then:
+        return True
+    import self_audit                                 # a held line's card is scrubbed, so it differs from its row: its age decides
+    import dfs_platforms
+    age = api._shared_age(srv, ("ws_line", sport, book, rid) + dfs_platforms.key(book) + (ws.line_state(s, book, rid, sport),))
+    return bool(self_audit.holds_of(sport)) and age is not None and time.time() - age >= s["at"]
+
+
+def _whole_line(srv, api, sport, book, rid):
+    """False when an input was missing for now (a busy reader, a service that did not answer): the card is made again."""
+    if sport == "cs2":
+        return not getattr(api._LINE_TL, "hist_busy", False)
+    if sport in ("nba", "nfl") and not rid.startswith("i-"):
+        import workspace_sports as ws
+        x = ws._SNAP[sport]["index"].get((book, rid)) or {}
+        pid = x.get("pid")
+        if pid and ws._PID_RE.match(str(pid)):
+            return all(api._peek_shared(srv, ("ws_sp_file", p, sport, pid)) is not None for p in ("/api/sports/history", "/api/sports/player"))
+    return True
+
+
+def research_cut(key, short):
+    """workspace_api's research build says whether a stage was left out. The answer is shared for 15 s, so the one a copy is made from may
+    be a member's: what this thread saw itself is not enough."""
+    now = time.time()
+    with _LOCK:
+        _CUT.pop(key, None)
+        if short:
+            for k in [k for k, t in _CUT.items() if now - t > 60]:
+                _CUT.pop(k)
+            _CUT[key] = now
+
+
+def _whole_research(rec, doc):
+    """False when a CS2 answer has no team form at all: usually a read that failed, now and then a pair of teams with no saved games."""
+    if rec.get("sport") != "cs2" or (rec.get("market") or {}).get("stat") not in ("kills", "hs"):
+        return True
+    return not str((rec.get("event") or {}).get("id") or "").startswith("hltv:") or bool(doc.get("matchup"))
+
+
+def prepare(srv, key, settle=False):
+    """Make this card's copy through the single reads' own functions. settle: an input was missing on earlier tries too (a player with no
+    saved file), so keep what a tap would show now, for SHORT_S. -> "ok", "settled" (kept that way), "partly" (kept without its
+    research, which the phone then reads on its own), "gone", "later" (an input is missing or the row moved while it was made)."""
+    import workspace_api as api
+    sport, book, rid = key
+    if not _may_build(srv, sport):
+        return "later"
+    clock = _Clock(sport)
+    old = _STORE.get(key)
+    sig = None
+    if not extra_line(rid):
+        sig = signature(*key)
+        if sig is None:
+            b = _board(sport)
+            if b is None or time.time() - (b.get("at") or 0) > FRESH_S or rid.startswith("i-"):
+                _refresh_board(srv, api, sport)
+                sig = signature(*key)
+                clock.mark("board")
+        if sig is None:
+            _STORE.pop(key)
+            return "gone"
+    at = time.time()
+    api._LINE_TL.hist_busy = False
+    got = api._line_answer(srv, sport, book, rid)
+    clock.mark("line")
+    if got is None or got[0] in (404, 410):
+        _STORE.pop(key)
+        return "gone"
+    st, raw = got
+    if st != 200:
+        return "later"
+    doc = json.loads(raw)
+    if not _is_now(srv, api, sport, book, rid, doc):
+        STATS["changed"] += 1
+        return "later"
+    short = not _whole_line(srv, api, sport, book, rid)
+    if short:
+        STATS["incomplete"] += 1
+        if not settle:
+            return "later"
+    rec = doc.get("record") or {}
+    parts = {"cards": Piece(raw)}
+    research_at, whole, empty = at, True, False
+    if api._research_on():
+        had = old if old and sport == "cs2" and sig and old["sig"] == sig[0] and "research" in old["parts"] else None
+        if had and at - had["research_at"] < RESEARCH_S:
+            parts["research"], research_at = old["parts"]["research"], old["research_at"]
+        else:
+            if sport == "cs2":
+                import player_research_cs2
+                player_research_cs2._EARLY.on = True
+            try:
+                st, body = api._research_answer(srv, raw, background=True)
+            except Exception:                         # noqa: BLE001 - research is optional: the phone reads it on its own
+                st, body = 503, b""
+            finally:
+                if sport == "cs2":
+                    player_research_cs2._EARLY.on = False
+            whole = st == 200 and api._research_key(raw) not in _CUT
+            if whole and not _whole_research(rec, json.loads(body)):
+                whole = empty = settle
+                research_at = 0.0                     # never carried over: read again with the next renewal
+            if whole:
+                parts["research"] = Piece(body)
+                STATS["research"] += 1
+            elif had and at - had["research_at"] < 2 * RESEARCH_S:       # a short read never takes away what the same row already had
+                parts["research"], research_at = had["parts"]["research"], had["research_at"]
+            clock.mark("research")
+    if sport == "cs2" and book in api.BOOKS:
+        x = api._SNAP["index"].get((book, rid))
+        if x is not None:
+            jobs = [("maps", api._pmaps_job(x))] + ([("series", api._pseries_job(x))] if api._series_on() else [])
+            for name, (k, compute) in jobs:
+                try:
+                    st, body = srv.shared(k, compute, ttl=api.PMAPS_TTL)
+                    if st == 200:
+                        parts[name] = Piece(body)
+                except Exception:                     # noqa: BLE001 - that part is read when the card is opened
+                    pass
+            clock.mark("maps")
+    if sig is not None:
+        after = signature(*key)
+        if after is None or after[0] != sig[0]:
+            STATS["changed"] += 1
+            return "later"
+    odds = _odds_here(srv, api, sport)
+    until = sig[2] if sig and sig[2] and sig[2] > at else None
+    import workspace_market_edge
+    e = {"sig": sig[0] if sig else None, "full": sig[1] if sig else None, "at": at, "until": until, "research_at": research_at, "odds": odds,
+         "life": api.LINE_TTL if not sig else SHORT_S if short else LIFE_S, "parts": parts, "key": Piece((json.dumps(name_of(key)) + ":").encode()),
+         "prop": workspace_market_edge.prop_key(rec), "books": (old or {}).get("books"),
+         "bytes": sum(len(p.data) + 200 for p in parts.values()) + 2000}
+    _books(srv, sport, e)
+    clock.mark("books")
+    _STORE.put(key, e)
+    STATS["builds"] += 1
+    clock.done()
+    return "partly" if not whole else "settled" if short or empty else "ok"
+
+
+def _books(srv, sport, e):
+    """The card's Lines block, the answer GET card-lines gives for it, when card_books has a newer index than the one in hand. A copy whose
+    block cannot be made has none: the phone reads it when the card is open."""
+    import card_books
+    if not card_books.on() or not _may_build(srv, sport):
+        return
+    try:
+        idx, built = card_books.ready(srv, sport)      # card_books' one kept index per sport: at once, its next one made behind it
+        if idx is None:
+            return
+        had = e.get("books")
+        if had and had["built"] == built and had["prop"] == e["prop"]:
+            return
+        import self_audit
+        gen = self_audit.gen()
+        st, doc = card_books.card(srv, sport, e["prop"])
+        if st == 200:
+            e["books"] = {"piece": Piece(json.dumps(doc, separators=(",", ":")).encode()), "at": time.time(), "built": built, "gen": gen, "prop": e["prop"]}
+            STATS["books"] += 1
+    except Exception:                                 # noqa: BLE001 - the card is whole without it
+        STATS["errors"] += 1
+
+
+def _keep_books(srv, now):
+    """The Lines blocks of the cards phones ask for, renewed with card_books' own index (one build per sport every 30 s, all members')."""
+    with _LOCK:
+        keys = [k for k, w in _WANT.items() if w["asked"] is not None and now - w["asked"] < BOOKS_ASKED_S]
+    for key in keys:
+        e = _STORE.get(key)
+        if e is not None:
+            _books(srv, key[0], e)
+
+
+def _part(e, name, now):
+    if name != "books":
+        return e["parts"].get(name)
+    import self_audit
+    b = e.get("books")
+    return b["piece"] if b and now - b["at"] <= BOOKS_S and b["gen"] == self_audit.gen() else None
+
+
+def _odds_here(srv, api, sport):
+    """Whether the sport's team prices were in memory (the research prints them when they are)."""
+    return api._peek_shared(srv, ("ws_team_odds", sport)) is not None
+
+
+def _may_build(srv, sport):
+    """False when reading this sport's board here could start a read of a pick'em app. Dota's Underdog lines have no reader of their own:
+    a board build starts it. Its cards are therefore made only from a board a member's read has just built, never from one built here."""
+    if sport != "dota":
+        return True
+    with srv._RG:
+        hit = srv._RESULTS.get(("ws_dota",))
+    return bool(hit) and len(hit) > 3 and hit[1] == 200 and hit[3] - time.time() > 5
+
+
+def _refresh_board(srv, api, sport):
+    """The board's own shared read (its ttl, its single flight): nothing when it is current."""
+    if not _may_build(srv, sport):
+        return
+    if sport == "cs2":
+        api.snapshot(srv)
+    elif sport == "lol":
+        api._adapter("lol").snapshot(srv)
+    else:
+        s = api._adapter(sport).snapshot(srv, sport)
+        if sport in ("nba", "nfl"):
+            import workspace_listings
+            workspace_listings.view(srv, sport, s)
+
+
+# ---------------------------------------------------------------------------------------------------------------- the thread
+def _due(srv, key, w, now):
+    """0 = asked for and not there, 1 = there and getting old, None = nothing to do."""
+    if now < w["due"] or not _may_build(srv, key[0]):
+        return None
+    asked = w["asked"] is not None and now - w["asked"] < WANT_S
+    e = _STORE.get(key)
+    s = None if extra_line(key[2]) else signature(*key, now=now)
+    if e is None or (s is not None and s[0] != e["sig"]) or (e["until"] is not None and now >= e["until"]):
+        return 0 if asked else 1
+    age = now - e["at"]
+    if e["sig"] is None:
+        return 1 if age > e["life"] * .6 and now - (w["asked"] or 0) < 60 else None
+    if age > min(e["life"] * .6, FRESH_S) if asked else age > SEED_FRESH_S:
+        return 1
+    if asked and age > MOVED_S:
+        import workspace_api as api
+        if s is not None and s[1] != e["full"] or not e["odds"] and _odds_here(srv, api, key[0]):
+            return 1
+    return None
+
+
+def _rank(srv, key, w, now):
+    try:
+        return _due(srv, key, w, now)
+    except Exception:                                 # noqa: BLE001 - a row this code cannot read is left to the single read
+        w["due"] = now + 60
+        STATS["errors"] += 1
+        return None
+
+
+def _next(srv, now):
+    """(card, its entry, 0 asked for and missing / 1 a renewal) or None. Each card of the plan is looked at again as its turn comes."""
+    fresh = False
+    while True:
+        if not _PLAN[1] or not 0 <= now - _PLAN[0] < PLAN_S:
+            if fresh:
+                return None
+            fresh = True
+            with _LOCK:
+                for k in [k for k, w in _WANT.items() if now - max(w["asked"] or 0, w["seen"]) > WANT_S]:
+                    _WANT.pop(k)
+                items = list(_WANT.items())
+            due = [((r, w["asked"] is None, w["tries"], w["asked"] or 0), key) for key, w in items if (r := _rank(srv, key, w, now)) is not None]
+            due.sort(key=lambda x: x[0], reverse=True)
+            _PLAN[:] = [now, [key for _, key in due]]
+        while _PLAN[1]:
+            key = _PLAN[1].pop()
+            w = _WANT.get(key)
+            r = None if w is None else _rank(srv, key, w, now)
+            if r is not None:
+                return key, w, r
+
+
+def _pause(seconds):
+    """The rest after a renewal: an ask for a card that is not there ends it."""
+    _WAKE.wait(seconds)
+
+
+def step(srv, sleep=time.sleep, pause=None):
+    """One card. -> True when there was something to do."""
+    _WAKE.clear()
+    now = time.time()
+    got = _next(srv, now)
+    if got is None:
+        return False
+    key, w, rank = got
+    if not _room(key[0]) or (rank and threading.active_count() > 250):       # members first
+        STATS["gave_way"] += 1
+        w["due"] = now + (.3 if rank == 0 else 2.0)
+        sleep(.1)
+        return True
+    t, cpu = time.perf_counter(), time.thread_time()
+    try:
+        out = prepare(srv, key, settle=w["tries"] >= 2)
+    except Exception:                                 # noqa: BLE001 - one card never stops the thread
+        STATS["errors"] += 1
+        out = "later"
+    took, cpu = time.perf_counter() - t, time.thread_time() - cpu
+    if out == "gone":
+        with _LOCK:
+            _WANT.pop(key, None)
+            (_POP.get(key[0]) or {}).pop(key, None)
+    elif out in ("later", "partly"):
+        w["tries"] += 1
+        w["due"] = time.time() + min(120, (1 if out == "later" else 15) * 2 ** min(w["tries"], 7))
+    elif out == "ok":
+        w["tries"] = 0
+    if rank == 0:
+        sleep(min(.25, max(.005, cpu * .5)))           # at most 2/3 of one core for cards a phone waits for
+    else:
+        (pause or sleep)(min(2.0, max(.05, cpu * 3, took * .5)))      # at most 1/4 of one core for renewals
+    return True
+
+
+def _keep_boards(srv, now):
+    """The published board a copy is compared with, for sports phones ask about: renewed here when no member read it lately."""
+    import workspace_api as api
+    with _LOCK:
+        sports = {k[0] for k, w in _WANT.items() if w["asked"] is not None and now - w["asked"] < WANT_S or k[0] == "cs2"}
+    for sport in sports:
+        s = _board(sport)
+        if s is None or now - (s.get("at") or 0) > 25:
+            try:
+                _refresh_board(srv, api, sport)
+            except Exception:                         # noqa: BLE001
+                STATS["errors"] += 1
+
+
+def _run(srv):
+    kept = booked = 0.0
+    while True:
+        try:
+            if not on():
+                time.sleep(5)
+                continue
+            now = time.time()
+            if now - kept > 10:
+                kept = now
+                _keep_boards(srv, now)
+            if now - booked > BOOKS_EVERY:
+                booked = now
+                _keep_books(srv, now)
+            if not step(srv, pause=_pause):
+                _WAKE.wait(1.0)
+                _WAKE.clear()
+        except Exception:                             # noqa: BLE001 - the next turn tries again
+            STATS["errors"] += 1
+            time.sleep(1)
+
+
+def start(srv):
+    """The one thread, started by the first need. A server that cannot start a thread simply has no early copies."""
+    if _THREAD[0] is not None and _THREAD[0].is_alive():
+        return
+    with _LOCK:
+        if _THREAD[0] is not None and _THREAD[0].is_alive():
+            return
+        t = threading.Thread(target=_run, args=(srv,), name="cards-ready", daemon=True)
+        try:
+            t.start()
+        except RuntimeError:
+            return
+        _THREAD[0] = t
+
+
+# ---------------------------------------------------------------------------------------------------------------- the batch read
+def name_of(key):
+    return ":".join(quote(p, safe=KEEP_CHARS) for p in key)
+
+
+def parse(q):
+    """[(item as sent, (sport, book, id) or None)], each once, in order."""
+    out, seen = [], set()
+    text = q.get("items")
+    if not isinstance(text, str) or len(text) > 4000:
+        return out
+    for item in text.split(","):
+        if not item or item in seen or len(out) >= ITEMS_MAX:
+            continue
+        seen.add(item)
+        parts = [unquote(p) for p in item.split(":")]
+        good = len(parts) == 3 and parts[0].isalnum() and 0 < len(parts[1]) <= 40 and _ID.match(parts[1]) and _ID.match(parts[2])
+        out.append((item, tuple(parts) if good else None))
+    return out
+
+
+def answer(srv, items, sports, parts=PARTS, now=None):
+    """The batch: (pieces, not ready, none, busy). sports: the ones this member sees. Copies only; nothing is read or built here."""
+    now = time.time() if now is None else now
+    got, waiting, none = [], [], []
+    for item, key in items:
+        if key is None or key[0] not in sports:
+            none.append(item)
+            continue
+        e = ready(key, now)
+        if e is not None:
+            got.append((item, key, e))
+        elif extra_line(key[2]) or _current(key[0], key[2], now) is None or signature(*key, now=now) is not None:
+            waiting.append(item)
+        else:
+            none.append(item)                          # not on the current board
+            continue
+        want(key, now)
+        _count(key)
+    out = []
+    for name in PARTS:
+        out.append(_OPEN[name])
+        first = True
+        for item, key, e in got:
+            piece = _part(e, name, now) if name in parts else None
+            if piece is None:
+                continue
+            if not first:
+                out.append(_COMMA)
+            first = False
+            out.append(e["key"] if item == name_of(key) else Piece((json.dumps(item) + ":").encode()))
+            out.append(piece)
+    with _LOCK:
+        busy = sum(1 for k, w in _WANT.items() if w["asked"] is not None and k not in _STORE) > QUEUE_MAX
+    tail = {"age": {item: round(now - e["at"], 1) for item, _, e in got}, "not_ready": waiting, "none": none, "busy": busy}
+    out.append(Piece(b"}," + json.dumps(tail, separators=(",", ":")).encode()[1:]))
+    STATS["asks"] += 1
+    STATS["items"] += len(items)
+    STATS["served"] += len(got)
+    STATS["not_ready"] += len(waiting)
+    STATS["none"] += len(none)
+    if waiting:
+        _WAKE.set()
+    return out
+
+
+def get_lines(h, srv, q, member, scratch, name):
+    """GET lines?items=: the early copies of the cards on a phone's screen. Same sign-in and the same sport access as GET line; research,
+    maps and series only where their own reads answer. Records nothing."""
+    import workspace_api as api
+    if not on():
+        return h.send(404, {"error": "not found"})
+    items = parse(q)
+    if not items:
+        return h.send(400, {"error": "bad items"})
+    if not srv.studio_rate_ok(member, None, bucket=_HITS, limit=ASKS_PER_MIN):
+        return h.send(429, {"error": "slow down"}, headers={"Retry-After": "60"})
+    allowed = api.access(h, srv, q)
+    sports = {s for s in api.read_sports() if s == "cs2" or allowed.get(s)}
+    import card_books
+    v3 = api._v3_request(h)
+    parts = (("cards",) + (("research",) if v3 and api._research_on() else ()) + (("maps",) if v3 else ()) + (("series",) if v3 and api._series_on() else ())
+             + (("books",) if v3 and card_books.on() else ()))
+    body = join(answer(srv, items, sports, parts))
+    start(srv)
+    headers = {"X-Served-At": datetime.now(timezone.utc).isoformat(timespec="milliseconds"), "Vary": "Accept-Encoding"}
+    if srv.accepts_gzip(h.headers.get("Accept-Encoding")):
+        headers["Content-Encoding"] = "gzip"
+    else:
+        body = gzip.decompress(body)
+    return h.send(200, body, headers=headers)
+
+
+def stats():
+    """For /admin/line_timing.json."""
+    steps, rows = {}, list(SPORT_STEPS)
+    for r in rows:
+        for k, v in r.items():
+            if k not in ("at", "sport", "who"):
+                steps.setdefault((r["sport"] + (" member" if r.get("who") else "")), {}).setdefault(k, []).append(v)
+    pct = lambda v, q: sorted(v)[min(len(v) - 1, int(q * len(v)))]
+    with _LOCK:
+        wanted = len(_WANT)
+        asked = sum(w["asked"] is not None for w in _WANT.values())
+    return {"on": on(), **STATS, "wanted": wanted, "asked_for": asked, "store": _STORE.stats(),
+            "ms": {s: {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9), "max": max(v)} for k, v in d.items()} for s, d in steps.items()}}

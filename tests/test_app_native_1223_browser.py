@@ -74,6 +74,8 @@ def test_the_last_sport_and_app_are_back_and_asked_for_first(phone):
     q = phone(kept=kept)                                                     # the iPhone app always opens "/#/board"
     assert q.evaluate(ON, SPORT) == "nfl" and q.evaluate(ON, BOOK) == "prizepicks"
     boards = [a for a in q.asked if a.startswith("board")]
+    assert boards[0] in ("board-first?sport=nfl", "board?sport=nfl")          # (its small first page goes ahead of it)
+    boards = [a for a in boards if not a.startswith("board-first")]
     assert boards and boards[0] == "board?sport=nfl"                         # the first board it asks for is the one it opens on
     assert set(q.evaluate("[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(r => r.dataset.record.split('|').slice(0, 2).join())")) == {"nfl,prizepicks"}
     assert not q.errors
@@ -292,7 +294,7 @@ def test_a_part_that_does_not_arrive_is_asked_for_again_then_said(phone):
             def handler(route):
                 asked.append(1)
                 route.fulfill(status=503, body="") if len(asked) <= times else route.fallback()
-            p.route("**/v3/member.js", handler)
+            p.route("**/v3/member.js*", handler)
         return setup
     p = phone("/#/board?sport=nba", setup=lose(1), wait=None)                 # lost once: the app loads itself again and nobody notices
     p.wait_for_function("window.ScoutV3 && !document.getElementById('af-first')", timeout=20000)
@@ -373,6 +375,8 @@ class Boards:
 
     def answer(self, route):
         q = route.request
+        if "/board-first" in q.url:                                           # the small first page (board-first-1222) is not a board read
+            return route.fallback()
         mark = q.headers.get("if-none-match")
         self.asked.append((q.url.rpartition("sport=")[2] if "sport=" in q.url else "cs2", mark))
         if self.mode == "slow":                                               # it takes the question and does not answer
@@ -436,6 +440,9 @@ def test_without_a_connection_the_last_board_stays_and_it_comes_back_by_itself(p
     p.wait_for_function(f"{LINE} === 'Offline'")                             # the time belongs to the board's lines
     off, bar = p.locator(".af-off").bounding_box(), p.locator(".sc-v3-tabs").bounding_box()
     assert off["y"] > 600 and 4 <= bar["y"] - off["y"] - off["height"] <= 12 and p.evaluate("getComputedStyle(document.querySelector('.af-off')).pointerEvents") == "none"
+    # a short message stands above that line, not on it
+    toast = """(() => { const t = document.createElement('div'); t.className = 'u-toast'; document.body.append(t); const y = parseFloat(getComputedStyle(t).bottom); t.remove(); return y; })()"""
+    assert abs(p.evaluate(toast) - p.evaluate("parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--af-low'))") - 38) < 0.6
     p.locator('.sc-v3-tabs [data-v3-nav="board"]').click()
     p.wait_for_function("!document.querySelector('#hub-board-section').hidden")
     p.wait_for_timeout(400)
@@ -621,6 +628,19 @@ KEYS = """window.__eye = new (class extends EventTarget { constructor() { super(
 KEYBOARD = "h => { window.__eye.height = 778 - h; window.__eye.dispatchEvent(new Event('resize')); }"
 
 
+def types_into_a_field_low_on_the_page(p):
+    p.goto(p.url.split("#")[0] + "#/slips?tab=build")
+    p.locator('#hub-build-modes button:has-text("Build around a pick")').click()
+    f = p.locator("#hub-build-q")
+    f.wait_for(state="visible")
+    f.evaluate("n => { const c = document.querySelector('#hub-center'); c.scrollTop += n.getBoundingClientRect().bottom - 700; n.focus({preventScroll: true}); }")
+    assert f.bounding_box()["y"] > 778 - 336
+    p.evaluate(KEYBOARD, 336)
+    p.wait_for_timeout(200)
+    box = f.bounding_box()
+    assert 52 < box["y"] and box["y"] + box["height"] <= 778 - 336 and not p.errors, box
+
+
 @pytest.mark.parametrize("offline_before", [False, True])
 def test_the_keyboard_never_covers_the_field_it_types_into(phone, offline_before):
     p = phone("/#/board?sport=nba", setup=lambda p: p.add_init_script(KEYS))
@@ -641,14 +661,35 @@ def test_the_keyboard_never_covers_the_field_it_types_into(phone, offline_before
     p.evaluate("document.activeElement.blur()")
     p.evaluate(KEYBOARD, 0)
     p.wait_for_function("!document.documentElement.hasAttribute('data-af-kb')")
-    p.goto(p.url.split("#")[0] + "#/slips?tab=build")
-    p.locator('#hub-build-modes button:has-text("Build around a pick")').click()
-    f = p.locator("#hub-build-q")
-    f.wait_for(state="visible")
-    f.evaluate("n => { const c = document.querySelector('#hub-center'); c.scrollTop += n.getBoundingClientRect().bottom - 700; n.focus({preventScroll: true}); }")
-    assert f.bounding_box()["y"] > 778 - 336
-    p.evaluate(KEYBOARD, 336)
-    p.wait_for_timeout(200)
-    box = f.bounding_box()
-    assert 52 < box["y"] and box["y"] + box["height"] <= 778 - 336 and not p.errors, box
+    types_into_a_field_low_on_the_page(p)
 
+
+@pytest.mark.parametrize("mode,says", [("lost", "Offline"), ("gate", "Lines from ")])
+def test_the_keyboard_has_its_room_also_after_the_line_above_the_bar(phone, mode, says):
+    """the line that says "Offline" or since when the lines are has a timer of its own: it took the keyboard's place once"""
+    b = Boards()
+
+    def setup(p):
+        p.add_init_script(KEYS)
+        b(p)
+    p = phone("/#/board?sport=nba", setup=setup)
+    quiet(p, b, 1)
+    b.mode = mode
+    p.context.set_offline(mode == "lost")
+    for _ in range(80):
+        if p.evaluate(LINE).startswith(says):
+            break
+        seconds(p, 5, 5)
+    assert p.evaluate(LINE).startswith(says)
+    types_into_a_field_low_on_the_page(p)                                     # while it stands there
+    p.evaluate("document.activeElement.blur()")
+    p.evaluate(KEYBOARD, 0)
+    p.wait_for_function("!document.documentElement.hasAttribute('data-af-kb')")
+    b.mode = "ok"
+    p.context.set_offline(False)
+    for _ in range(80):
+        if not p.evaluate(LINE):
+            break
+        seconds(p, 5, 5)
+    assert not p.evaluate(LINE)
+    types_into_a_field_low_on_the_page(p)                                     # and once it is gone

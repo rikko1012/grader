@@ -1,6 +1,7 @@
 """The v3 interface gate (web/UI_V3.md): SCOUT_UI_V3 off and no owner preview cookie = every page, asset and route answers exactly
 as before (same bytes, same ETag, the unknown-route answer for /v3/* and /preview/v3); a member cannot forge or reach the preview;
 the owner's /preview/v3 turns it on for that browser only; SCOUT_UI_V3=1 turns it on for everyone. No network, no production data."""
+import os
 import shutil
 import subprocess
 import urllib.error
@@ -169,6 +170,23 @@ def test_bundles_list_existing_files_and_every_script_parses():
         if name.endswith(".js"):
             r = subprocess.run([node, "--check", "-"], input=ui_v3.bundle(name), capture_output=True, timeout=60)
             assert r.returncode == 0, (name, r.stderr[-400:])
+
+
+def test_a_bundle_of_other_switches_is_never_handed_out(monkeypatch, tmp_path):
+    """a fresh checkout can give every file one and the same time: which files are in it counts, not their times alone"""
+    v3 = tmp_path / "v3"
+    shutil.copytree(ui_v3.V3, v3)
+    for f in v3.iterdir():
+        os.utime(f, (1_700_000_000, 1_700_000_000))
+    monkeypatch.setattr(ui_v3, "V3", v3)
+    monkeypatch.setattr(ui_v3, "_BUNDLE", {})
+    cards, qol = b"web/v3/cards-1223.css", b"web/v3/qol-1223.css"
+    for on in ("cards", "qol", "cards"):                                     # as many files each time
+        monkeypatch.setenv("SCOUT_CARDS_1223", "1" if on == "cards" else "0")
+        monkeypatch.setenv("SCOUT_QOL_1223", "1" if on == "qol" else "0")
+        out = ui_v3.bundle("member.css")
+        assert (cards in out, qol in out) == (on == "cards", on == "qol"), on
+        assert ui_v3.bundle("member.css") is out                             # and it is still kept
 
 
 def test_page_without_markers_goes_out_as_it_is():

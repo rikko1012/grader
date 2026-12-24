@@ -33,18 +33,20 @@
   /* audit-1215 #12: a book tab's own rows (Sleeper / Dabble ..., the hub's book-board read, batch "extra:...") are indexed apart and
      read by rowRecord only, so a graded row shows the stake its card prints; slips and Lines differ keep reading RECS */
   var XRECS = Object.create(null);
+  /* board-first-1222: rows drawn from the short first copy (detail.early) are read by rowRecord only: slips and Lines differ wait for the board */
+  var ERECS = Object.create(null);
   var recKey = function (r) { return [r.sport, r.offer.platform, r.offer.offer_id].join('|'); };
-  V.acceptBoard = function (sport, records) {
-    var prior = batches.get(sport), into = String(sport).indexOf('extra:') === 0 ? XRECS : RECS;
-    if (prior === records) return;
-    if (prior) prior.forEach(function (row) { delete into[recKey(row)]; });
-    batches.set(sport, records);
+  V.acceptBoard = function (sport, records, early) {
+    var was = batches.get(sport), prior = was && was.records, into = early ? ERECS : String(sport).indexOf('extra:') === 0 ? XRECS : RECS;
+    if (was && prior === records) return;
+    if (prior) prior.forEach(function (row) { delete was.into[recKey(row)]; });
+    batches.set(sport, {records: records, into: into});
     if (records) records.forEach(function (row) { into[recKey(row)] = row; });
     soon();
-    document.dispatchEvent(new CustomEvent('scout-v3-recs'));
+    if (!early) document.dispatchEvent(new CustomEvent('scout-v3-recs'));
   };
   V.rowRecord = function (tr) {
-    var k = tr.getAttribute('data-record'), r = RECS[k] || XRECS[k], rev = tr.getAttribute('data-offer-rev');
+    var k = tr.getAttribute('data-record'), r = RECS[k] || XRECS[k] || ERECS[k], rev = tr.getAttribute('data-offer-rev');
     return !r || (rev && rev !== String(r.offer.revision)) ? null : r;
   };
 
@@ -196,6 +198,24 @@
     b.insertAdjacentElement('afterend', seen);
     small.classList.add('sc-bd-orig');
   }
+  /* speed-1222: the hub keeps a row whose only change is the age of its last read and updates its own cell text in place
+     (upgrade-hub.js putRows, event scout-row-age); the "checked N min ago" copy printed here follows that text, same wording */
+  function tickLine(tr) {
+    var td = tr && tr.querySelector && tr.querySelector('td.h-c-line');
+    var small = td && td.querySelector(':scope>small'), seen = td && td.querySelector(':scope>.sc-seen');
+    if (!small || !seen) return;
+    var m = AGE.exec(small.textContent.replace(/\s+/g, ' ').trim()), c = m ? checked(m[2]) : '';
+    var sp = seen.querySelector(':scope>span:not(.sc-seen-px)');
+    if (c && sp) { if (sp.textContent !== c) sp.textContent = c; return; }
+    /* another shape (no time before, or none now): build the line's copy again from the cell's own text */
+    seen.remove(); small.classList.remove('sc-bd-orig');
+    var s = td.querySelector(':scope>b>s.sc-was'); if (s) s.remove();
+    decorateLine(td);
+  }
+  document.addEventListener('scout-row-age', function (e) {
+    var rows = e.detail && e.detail.rows;
+    if (rows && rows.length) for (var i = 0; i < rows.length; i++) { try { tickLine(rows[i]); } catch (x) { /* the hub's own text stays right */ } }
+  });
   function decorateHits(tr) {
     tr.querySelectorAll('.h-hit').forEach(function (h) {
       var r = parseFloat(h.style.getPropertyValue('--hit'));
@@ -307,6 +327,8 @@
       board.addEventListener('change',function (e) { if (e.target.id === 'hub-sort') phoneTools(); });
     }
     if (CARDS) return phoneHead(board, toggle, sort);
+    /* the research bar is put in front of the title too: whichever came first, this row sits under it, against the title */
+    if (toggle.nextElementSibling !== title) title.before(toggle);
     var active = board.querySelector('.h-viewmode [aria-pressed=true]');
     var label = (active && active.dataset.id === 'games' ? 'By game · ' : '') + sort.selectedOptions[0].textContent;
     if (toggle.firstChild.textContent !== label) toggle.firstChild.textContent = label;
@@ -563,7 +585,7 @@
   document.addEventListener('scout-board-committed', function (e) {
     var d = e.detail;
     if (d && typeof d.sport === 'string' && (d.records === null || d.records instanceof Map))
-      V.acceptBoard(d.sport, d.records);
+      V.acceptBoard(d.sport, d.records, d.early === true);
   });
   document.dispatchEvent(new CustomEvent('scout-board-subscribed'));
   V.onHub(function (hub) {

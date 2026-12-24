@@ -131,16 +131,22 @@
   /* and after each move: the phone can take the page away while it is used, and what was closed by then stays closed */
   function soon() { clearTimeout(due); due = setTimeout(note, 700); }
   ['click', 'popstate', 'input'].forEach(function (k) { W.addEventListener(k, soon, true); });
-  function again() {
+  function spot() {
     var how = performance.getEntriesByType && performance.getEntriesByType('navigation')[0], s = null;
-    if (!how || !/^(?:reload|back_forward)$/.test(how.type)) return;
-    try { s = JSON.parse(sessionStorage.getItem(SPOT) || 'null'); } catch (e) { return; }
-    if (!s || typeof s !== 'object' || s.hash !== location.hash || !(Date.now() - s.at < OLD) || !(s.y > 0 || s.card || s.page > 0 || s.q)) return;
+    if (!how || !/^(?:reload|back_forward)$/.test(how.type)) return null;
+    try { s = JSON.parse(sessionStorage.getItem(SPOT) || 'null'); } catch (e) { return null; }
+    return !s || typeof s !== 'object' || s.hash !== location.hash || !(Date.now() - s.at < OLD) || !(s.y > 0 || s.card || s.page > 0 || s.q) ? null : s;
+  }
+  /* left on a later page of the board: the board's first page is not drawn ahead of the whole board (upgrade-hub.js plainView) */
+  P.later = !!((spot() || {}).page > 0);
+  function again() {
+    var s = spot();
+    if (!s) { P.later = false; return; }
     var seen = null, t = 0, carded = !s.card, placed = !(s.y > 0), paged = !(s.page > 0), asked = '', typed = !s.q, rows = false, stops = ['touchstart', 'pointerdown', 'keydown', 'popstate', 'hashchange'];
     bringing = true;
     function stop() {
       if (!bringing) return;
-      bringing = false; clearTimeout(t); seen.disconnect();
+      bringing = P.later = false; clearTimeout(t); seen.disconnect();
       stops.forEach(function (k) { W.removeEventListener(k, stop, true); });
     }
     /* before the first picture of the rows (a MutationObserver runs before it); a page that still fills takes its place once it is long enough */
@@ -148,7 +154,7 @@
       var sec = page(), n;
       if (!bringing || !sec || sec.id !== s.sec) return;
       if (sec.id === 'hub-board-section' && !D.querySelector('#hub-rows>tr[data-record]')) return;
-      if (sec.id === 'hub-board-section' && !rows) { rows = true; clearTimeout(t); t = setTimeout(stop, 5000); }      /* what does not come with the lines does not come later */
+      if (sec.id === 'hub-board-section' && !rows && !(P.early && P.early())) { rows = true; clearTimeout(t); t = setTimeout(stop, 5000); }      /* what does not come with the lines does not come later */
       if (!typed) {
         n = $(s.q[0]);
         if (!n) return;

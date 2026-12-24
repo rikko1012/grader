@@ -171,7 +171,15 @@
     pause = setTimeout(open, 300);                                    // three quick taps open one form, not three
   });
   $('#again').addEventListener('click', open);
+  $('#back').addEventListener('click', e => { if (history.length > 1) { e.preventDefault(); history.back(); } });      // where they came from, at the place they left it
   new IntersectionObserver(([e]) => document.body.toggleAttribute('data-tag', e.intersectionRatio === 1), {threshold: [0, 1]}).observe($('#price'));   // the line at the foot rests while the tag itself is in sight
+  const over = () => {                                                // Join is the last 110 pixels of the card; the strip is at the top while the two would meet
+    const end = $('#card').getBoundingClientRect().bottom;
+    document.body.toggleAttribute('data-join', end - 110 < innerHeight && end > innerHeight - 48);
+  };
+  addEventListener('scroll', over, {passive: true});
+  addEventListener('resize', over);
+  new ResizeObserver(over).observe($('#card'));
   /* Every load of this page is a new checkout at Whop, and Whop has no sign for "a payment is running". So once a buyer has been in the form,
      leaving it (a reload, the phone closing the page, a bank's page and Back) brings the question first, never a silent second form. */
   addEventListener('blur', () => setTimeout(() => {

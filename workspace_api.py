@@ -163,7 +163,7 @@ def line_timing():
     return {"n": len(rows), "total": {"p50": pct(tot, .5), "p90": pct(tot, .9), "max": max(tot) if tot else None},
             "by_history": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9)} for k, v in by_hist.items()},
             "steps": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9), "max": max(v)} for k, v in steps.items()},
-            "slowest": sorted(rows, key=lambda r: -r["total_ms"])[:15], "card_warm": dict(CARD_WARM, on=card_warm_on())}
+            "slowest": sorted(rows, key=lambda r: -r["total_ms"])[:15], "card_warm": dict(CARD_WARM, on=card_warm_on(), cards_ready=__import__("card_ready").stats())}
 _HITS = {"recheck": {}, "track": {}, "state": {}, "mine": {}, "genie": {}, "generate": {}, "build_games": {}, "advice": {}, "report": {}, "review_ask": {}}
 _ST = {"store": None, "test_store": None}
 _ST_LOCK = threading.Lock()
@@ -337,6 +337,8 @@ def reset():
             _ST[k] = None
         _ST["srv"] = None
         _ST["sports"] = False
+    if "board_first" in sys.modules:
+        sys.modules["board_first"].reset()
     _PRIVATE.clear()
     _SNAP.update(at=0.0, body=None, index={}, props={}, last={}, doc=None, gen=0, feeds={})
     _HITS_DOC.update(body=None, at=0.0, ttl=HITS_TTL, key=None, cursor=0, rows={}, sigs={}, open=None, built_for=None, published=None)
@@ -345,6 +347,8 @@ def reset():
     _SLIP_RESERVE.clear()
     _LAST_BANDS.clear()
     build_modes._KEPT.clear()
+    POOL_TIMES.clear()
+    _POOLS_DUE.clear()
     _TABLE_READS.update(failed=(), at=0.0, times={})
     AUTOBUILD_WARM.update(boot_done=False, boot_s=None, boot_stages=None, refreshes=0, last_refresh_s=None, last_at=None, fail_streak=0,
                           errors=0, tried_at=0.0)
@@ -352,7 +356,7 @@ def reset():
     _LINE_TYPE_CACHE.clear()
     for d in _HITS.values():
         d.clear()
-    for name in ("workspace_lol", "workspace_sports", "workspace_expansion", "workspace_dota", "workspace_genie", "workspace_books", "review_ask", "workspace_newsports",
+    for name in ("workspace_lol", "workspace_sports", "workspace_expansion", "workspace_dota", "workspace_genie", "workspace_books", "review_ask", "workspace_newsports", "card_ready",
                  "workspace_ready", "league_ready", "grade_every", "community_slips"):       # these serve a kept board while the next one is made
         mod = sys.modules.get(name)
         if mod is not None:
@@ -615,7 +619,8 @@ def record_of(x):
                        "opponent": x.get("opp_name") or x.get("opponent") or "", "role": _role(x), **({"awper": True} if _awper(x) else {}),
                        **({"role_change": True} if str(x.get("awp_src") or "").startswith("Role change") else {}),
                        **({"aka": aka} if (aka := _team_aka(x, (x.get("team_name") or x.get("team"), x.get("opp_name") or x.get("opponent")))) else {})},
-            "market": {"stat": prop, "stat_label": STAT.get(prop, prop), "period": period, "period_label": period_label, "line_type": lt},
+            "market": {"stat": prop, "stat_label": STAT.get(prop, prop), "period": period, "period_label": period_label, "line_type": lt,
+                       **({"promo": True} if book == "prizepicks" and x.get("odds_type") == "promo" else {})},      # std-1: a side line beside a standard one
             "offer": {"platform": book, "platform_label": LABEL.get(book, book), "offer_id": str(x.get("id")), "revision": offer_rev(x), "revision_kind": "derived",
                       "line": x.get("line"), "seen_at": _iso(x.get("seen_at") or x.get("updated_at")),
                       "over": {"offered": _offered(x, "over"), "payout": x.get("higher" if book == "underdog" else "mod_higher"), "price": x.get("price_higher")},
@@ -1749,6 +1754,8 @@ def get_me(h, srv, q, member, scratch, name):
     import workspace_alerts
     import workspace_market_edge
     import card_books
+    session = (getattr(h, 'member', lambda: None)() or {}) if member and not scratch and not smoke_ns.active() else {}
+    apple_member = session.get("ok") and session.get("billing_provider") == "apple"
     welcome = not scratch and member and iphone_welcome.eligible("/", "", getattr(h, "headers", {}).get("User-Agent"))
     expansion = [s for s in ('soccer', 'tennis') if os.getenv(f'SCOUT_{s.upper()}_ENABLED') == '1']
     sports, new = access(h, srv, q), {}
@@ -1777,11 +1784,13 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({'sport_discovery': True} if sports.get('nba') and _new_on() else {}),
                                      "public_record": os.environ.get('SCOUT_PUBLIC_RECORD') == '1',
                                      **({"reviews": True} if _reviews_page_on() else {}),
-                                     "background_alerts": bool(workspace_alerts.configured()),
+                                     "background_alerts": not apple_member and bool(workspace_alerts.configured()),
+                                     **({"apple_member": True} if apple_member else {}),
                                      **({"old_member_labels": True} if not _member_labels_on() else {}),   # ml-1204 rollback only
                                      "market_tools": os.getenv('SCOUT_MARKET_TOOLS')=='1', "book_links": bool(srv.PP_OPEN_LINK),
                                      **({"ui_tokens": True} if os.getenv('SCOUT_UI_TOKENS', '').strip() == '1' else {}),
                                      **({"genie": True} if os.environ.get("SCOUT_GENIE") == "1" else {}),
+                                     **({} if __import__("card_ready").on() else {"cards_ready": False}),   # cards-1222: absent = on
                                      **({"qol": True} if __import__("ui_v3").qol_on() else {}),   # qol-1223: rollback SCOUT_QOL_1223=0
                                      **({"my_sports": True} if __import__("ui_v3").my_sports_on() else {}), **({"my_sports_ask": True} if __import__("ui_v3").my_sports_ask_on() else {}),   # my-sports-1223: rollback SCOUT_MY_SPORTS=0
                                      **({"tour": True} if _tour_on() else {}),   # tour-1220: absent when SCOUT_TOUR=0, so /me is as before
@@ -2133,6 +2142,8 @@ def post_alert_delivery(h, srv, q, member, scratch, name, n):
     if not d or not isinstance(d.get('enabled'),bool):return h.send(400,{'error':'enabled must be true or false'})
     if _limited(h,srv,'state',member,STATE_PER_MIN):return None
     sess=h.member() or {}
+    if d['enabled'] and sess.get('billing_provider') == 'apple':
+        return h.send(403,{'error':'Whop notifications require a Whop membership.'})
     if d['enabled'] and (scratch or not sess.get('ok') or not sess.get('user')):
         return h.send(403,{'error':'Sign in with Whop to enable personal notifications.'})
     import workspace_alerts
@@ -2243,10 +2254,13 @@ def get_board(h, srv, q, member, scratch, name):
         return h.send(503, {"error": "board_unavailable"}) if got is None else league_ready.send(h, srv, got)
     league_ready.used()
     if sport == "cs2":
+        before = _first_before(h, sport)
         snap = snapshot(srv)
         if snap is None:
             return h.send(503, {"error": "board_unavailable"})
-        return h.send_shared(("ws_board",), 200, _priced_body(h, sport, snap, _member_body(sport, snap["body"], snap)), keep=60)
+        body = _member_body(sport, snap["body"], snap)
+        _first_note(srv, sport, body, snap, before)
+        return h.send_shared(("ws_board",), 200, _priced_body(h, sport, snap, body), keep=60)
     import board_handoff
     import workspace_ready
     if sport in workspace_ready.SPORTS and workspace_ready.on() and _v3_request(h):   # speed-1222: the finished answer, kept ready
@@ -2265,20 +2279,97 @@ def get_board(h, srv, q, member, scratch, name):
             return _again(h)
         if got is not None:
             return h.send_shared(("ws_board", sport), 200, got["body"], keep=60, made=(got["etag"], got["br"]))
+    before = _first_before(h, sport)
     snap = _adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport)
     if sport in ("nba","nfl"):
         import workspace_listings
         listing=workspace_listings.view(srv,sport,snap)
         if listing or snap:
             body = _member_body(sport, (listing or snap)["body"], snap)
+            _first_note(srv, sport, body, snap, before, (listing or {}).get("stop"))
             body = _priced_body(h, sport, snap, body)
             return h.send_shared(("ws_board", sport), 200, body, keep=60)
     if snap is None:
         return h.send(503, {"error": "board_unavailable"})
-    body = _priced_body(h, sport, snap, _member_body(sport, snap["body"], snap))
+    body = _member_body(sport, snap["body"], snap)
+    _first_note(srv, sport, body, snap, before)
+    body = _priced_body(h, sport, snap, body)
     if v3 and sport not in ("nba", "nfl", "lol", "dota"):
         board_handoff.note(sport, body, snap)
     return h.send_shared(("ws_board", sport), 200, body, keep=60)
+
+
+def _first_before(h, sport):
+    """board-instant 1222 (board_first): the holds, switches and price sources as they stand BEFORE this board body is put together.
+    None = no pack is made from this read (switch off, or not a v3 page)."""
+    import board_first
+    if not board_first.on() or (h is not None and not _v3_request(h)):
+        return None
+    import workspace_ready
+    return workspace_ready._sources(sport, time.time())
+
+
+def _first_note(srv, sport, body, snap, before, until=None):
+    if before is None or not snap:
+        return
+    import board_first
+    try:
+        board_first.note(srv, sport, body, dict(snap), before, until)       # dict(): CS2 and LoL publish into the same mapping
+    except Exception:                                # noqa: BLE001 - the board itself never fails because of its first page
+        board_first.STATS["errors"] += 1
+
+
+def _first_board(srv, sport):
+    """One board brought in the background for its pack, through the calls get_board makes for a member; the pack is made from it."""
+    import workspace_ready
+    if sport in workspace_ready.SPORTS and workspace_ready.on():
+        return workspace_ready.refresh(srv, sport, _league_board)            # ends in keep(), which notes the body
+    import league_ready
+    if sport in league_ready.SPORTS and league_ready.on():                   # the finished answer kept there notes its body too
+        return league_ready.refresh(srv, sport, _ready_board, _league_snapshot)
+    before = _first_before(None, sport)
+    if sport in ("nba", "nfl"):
+        import workspace_listings
+        snap = _adapter(sport).snapshot(srv, sport)
+        listing = workspace_listings.view(srv, sport, snap)
+        if not (listing or snap):
+            return None
+        _first_note(srv, sport, _member_body(sport, (listing or snap)["body"], snap), snap, before, (listing or {}).get("stop"))
+        return True
+    snap = _league_snapshot(srv, sport)
+    if snap is None:
+        return None
+    _first_note(srv, sport, _member_body(sport, snap["body"], snap), snap, before)
+    return True
+
+
+def get_board_first(h, srv, q, member, scratch, name):
+    """board-instant 1222 (board_first, SCOUT_BOARD_FIRST): the first page of a board as a small answer. Kept bytes only: no board is
+    built, waited for or parsed on this request. No pack in hand = {"first": null} at once and one background make."""
+    import board_first
+    if q.get("sport") == "all":
+        acc = access(h, srv, q)
+        e, missing = board_first.get_all(srv, tuple(s for s in read_sports() if s == "cs2" or acc.get(s)))
+        want, empty = tuple(s for s in missing if s != "dota"), {"sport": "all", "first": None}    # Dota is brought only when it is asked for
+    else:
+        sport = _sport_q(h, srv, q)
+        if sport is None:
+            return h.send(404, {"error": "not found"})
+        e = board_first.get(srv, sport)
+        want, empty = () if e else (sport,), {"sport": sport, "first": None}
+    if want:
+        board_first.ask(srv, want, _first_board)
+    head = {"Cache-Control": "private, no-store"}
+    if e is None:
+        board_first.STATS["empty"] += 1
+        return h.send(200, empty, headers=head)
+    board_first.STATS["served"] += 1
+    accept, head["Vary"] = h.headers.get("Accept-Encoding"), "Accept-Encoding"
+    if e["br"] and srv.accepts_brotli(accept):
+        return h.send(200, e["br"], headers={**head, "Content-Encoding": "br"})
+    if srv.accepts_gzip(accept):
+        return h.send(200, board_first.gzipped(e), headers={**head, "Content-Encoding": "gzip"})
+    return h.send(200, e["raw"], headers=head)
 
 
 def _again(h):
@@ -2303,6 +2394,35 @@ def _ready_board(srv, sport):
     body = grade_every.board_body(sport, _held_body(sport, snap["body"], snap), wait=True)
     return grade_every.tail_body(sport, body, _with_comparison(sport, snap, body, workspace_ready.LEAD_S if workspace_ready.behind() else 0.0),
                                  wait=True), snap
+
+
+_STD_READY, _STD_FAILED = {}, {}                     # one lock per sport; when its board could not be made (asked again STD_AGAIN_S later)
+STD_AGAIN_S = 5
+
+
+def std_ready(srv, sport, newest=False):
+    """std-1: which line of a prop is its standard one is known from the graded board. After a restart, before anybody read this sport's
+    board, a card or a tracked pick makes that copy first: the same one, once for all, that the board's own readers get. newest: the
+    copy of the board of this moment. No board = nothing happens, and grade_every goes by the app's own word."""
+    if not grade_every.enabled() or not grade_every.standard_line.on() or (grade_every.mark(sport) is not None and not newest):
+        return
+    try:
+        with _STD_READY.setdefault(sport, threading.Lock()):                                           # 700 cards after a restart: one of them makes it, the others find it made
+            if grade_every.mark(sport) is not None and not newest or time.time() - _STD_FAILED.get(sport, 0) < STD_AGAIN_S:
+                return
+            _STD_FAILED[sport] = time.time()                 # until it is made, below
+            snap = _league_snapshot(srv, sport)
+            listing = None
+            if sport in ("nba", "nfl"):
+                import workspace_listings
+                listing = workspace_listings.view(srv, sport, snap)
+            elif snap:
+                snap = dict(snap)
+            if listing or snap:
+                grade_every.board_body(sport, _held_body(sport, (listing or snap)["body"], snap), wait=True)
+                _STD_FAILED.pop(sport, None)
+    except Exception as e:                                   # noqa: BLE001 - a board blip: the card opens without it
+        print("[std-line]", sport, "board not graded for a card:", type(e).__name__, str(e)[:120], flush=True)
 
 
 def _league_board(srv, sport):
@@ -2352,7 +2472,14 @@ def _line_shared(h, srv, q):
     book, rid, sport = q.get("book"), q.get("id"), _sport_q(h, srv, q)
     if sport is None or not isinstance(book, str) or not book or len(book) > 40 or not isinstance(rid, str) or not rid or not _ID_RE.match(rid):
         return None
+    return _line_answer(srv, sport, book, rid)
+
+
+def _line_answer(srv, sport, book, rid):
+    """GET line's answer for one card, the same for every member (cards-1222: card_ready makes its early copies through this)."""
     got = _line_for(srv, sport, book, rid)
+    if got is not None:
+        std_ready(srv, sport)
     return got if got is None else _held_card(sport, book, rid, got)
 
 
@@ -2450,9 +2577,11 @@ def _line_for(srv, sport, book, rid):
 
 
 def get_line(h, srv, q, member, scratch, name):
+    t = time.perf_counter()
     got = _line_shared(h, srv, q)
     if got is None:
         return h.send(404, {"error": "not found"})
+    __import__("card_ready").note(q.get("sport") or "cs2", "whole_line", (time.perf_counter() - t) * 1000)   # diagnostics only
     st, body = got
     return h.send(st, body)
 
@@ -2504,6 +2633,41 @@ _RESEARCH_READERS = threading.BoundedSemaphore(3)
 _RESEARCH_SPLIT_HITS = {}
 
 
+def _research_on():
+    return os.environ.get("SCOUT_RESEARCH_1220") != "0"
+
+
+def _research_key(raw):
+    # Identical card revisions share a result. The document may also change with no line move.
+    return ("ws_player_research", hashlib.sha256(raw).digest())
+
+
+def _research_answer(srv, raw, background=False):
+    """GET player-research's shared answer for one card's /line bytes. background (card_ready's one thread): takes none of the members'
+    three reader places, so making an early copy never answers a member "busy"."""
+    def compute():
+        if not background and not _RESEARCH_READERS.acquire(blocking=False):
+            return 503, b'{"error":"busy"}'
+        try:
+            import player_research
+            source = json.loads(raw)
+            cs2 = (source.get("record") or {}).get("sport") == "cs2"
+            if cs2:
+                import player_research_cs2
+                player_research_cs2._EARLY.short = False
+            doc = player_research.for_line(srv, source)
+            if cs2:
+                __import__("card_ready").research_cut(_research_key(raw), player_research_cs2._EARLY.short)
+            if (source.get("record") or {}).get("sport") in ("cs2", "lol"):
+                import player_research_split
+                player_research_split.prepare(srv, source["record"], doc)
+            return 200, json.dumps(doc, allow_nan=False, separators=(",", ":")).encode()
+        finally:
+            if not background:
+                _RESEARCH_READERS.release()
+    return srv.shared(_research_key(raw), compute, ttl=15, wait=3)
+
+
 def get_player_split(h, srv, q, member, scratch, name):
     return get_player_research(h, srv, q, member, scratch, name, split=True)
 
@@ -2523,25 +2687,9 @@ def get_player_research(h, srv, q, member, scratch, name, *, split=False):
     st, raw = got
     if st != 200:
         return h.send(st, raw)
-    # Identical card revisions share a result. The document may also change with no line move.
-    key = ("ws_player_research", hashlib.sha256(raw).digest())
-
-    def compute():
-        if not _RESEARCH_READERS.acquire(blocking=False):
-            return 503, b'{"error":"busy"}'
-        try:
-            import player_research
-            source = json.loads(raw)
-            doc = player_research.for_line(srv, source)
-            if (source.get("record") or {}).get("sport") in ("cs2", "lol"):
-                import player_research_split
-                player_research_split.prepare(srv, source["record"], doc)
-            return 200, json.dumps(doc, allow_nan=False, separators=(",", ":")).encode()
-        finally:
-            _RESEARCH_READERS.release()
-
+    key = _research_key(raw)
     try:
-        st, body = srv.shared(key, compute, ttl=15, wait=3)
+        st, body = _research_answer(srv, raw)
         if st == 200 and (split or q.get("rev")):
             data = json.loads(body)
             ident = data.get("identity") or {}
@@ -2669,6 +2817,23 @@ def get_player_compare(h, srv, q, member, scratch, name):
     return h.send(st, body)
 
 
+def _series_on():
+    return os.environ.get("SCOUT_TWO_MAP_HISTORY") == "1"
+
+
+def _pseries_job(x):
+    """(shared key, compute) of the player-series answer for a board row (the card's read and card_ready share both)."""
+    nick, team = _nick(x), x.get("team_name") or x.get("team")
+
+    def compute():
+        import two_map_history
+        doc = two_map_history.for_player(nick, team)
+        if doc.get("state") == "unavailable":
+            return 503, json.dumps({"error": "hltv_unavailable"}).encode()
+        return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
+    return ("ws_pseries", _norm(nick), _norm(team)), compute
+
+
 def get_player_series(h, srv, q, member, scratch, name):
     """tm-1 (owner 2026-11-30): the board row's player's completed HLTV BO3s of the last 12 months with the maps in order and the
     verified kills / headshots per map (two_map_history.py), for the v3 card's two-map history. One answer per player, not per map
@@ -2680,17 +2845,9 @@ def get_player_series(h, srv, q, member, scratch, name):
         return h.send(404, {"error": "not found"})
     if snapshot(srv) is None or (book, rid) not in _SNAP["index"]:
         return h.send(404, {"error": "not found"})
-    x = _SNAP["index"][(book, rid)]
-    nick, team = _nick(x), x.get("team_name") or x.get("team")
-
-    def compute():
-        import two_map_history
-        doc = two_map_history.for_player(nick, team)
-        if doc.get("state") == "unavailable":
-            return 503, json.dumps({"error": "hltv_unavailable"}).encode()
-        return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
+    key, compute = _pseries_job(_SNAP["index"][(book, rid)])
     try:
-        st, body = srv.shared(("ws_pseries", _norm(nick), _norm(team)), compute, ttl=PMAPS_TTL)
+        st, body = srv.shared(key, compute, ttl=PMAPS_TTL)
     except Exception:
         return h.send(503, {"error": "hltv_unavailable"}, headers={"Retry-After": "5"})
     if st == 503:
@@ -3506,7 +3663,9 @@ def _pool_matches(hit, snap, sport):
 
 
 def _leg_record(sport, x):
-    """The board's own record of a checked leg, or None (CS2 and Dota rows are the record's source themselves)."""
+    """The board's own record of a checked leg, or None. A CS2 leg is the board's row itself: its record is made here."""
+    if sport == "cs2" and isinstance(x, dict):
+        return record_of(x)
     rec = x.get("rec") if isinstance(x, dict) else None
     try:
         return rec if isinstance(rec, dict) else json.loads(rec) if isinstance(rec, (str, bytes)) else None
@@ -3516,17 +3675,18 @@ def _leg_record(sport, x):
 
 def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
     """The cached pool of one snapshot build. books_out receives the per-platform counts of that same build."""
-    body = snap["body"]
+    body, t_in = snap["body"], time.perf_counter()
     with _SLIP_LOCKS[sport]:
         hit = _SLIP_POOL.get(sport)
         if _pool_matches(hit, snap, sport) and hit[1] is table:
             if books_out is not None:
                 books_out.update(hit[4])
             return _held_legs(sport, hit[2]), hit[3]
-        recs, books = [], {}
+        recs, books, laps = [], {}, [t_in, time.perf_counter()]
         index = snap.get("index") or {}
         canon = _cs2_canon(index) if sport == "cs2" and cs2_canon_on() else {}
         made = gen_sports.board_mark(srv, sport, snap) if sport in NEW_SPORTS else None
+        laps.append(time.perf_counter())
         empty = lambda: {"source": 0, "invalid": 0, "why": {}, "untrack": {}}       # noqa: E731
         for (book, _rid), x in list(index.items()):
             if book not in sq.PLATFORMS:
@@ -3548,6 +3708,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
                 continue
         per = {}
         spare = []
+        laps.append(time.perf_counter())
         if sport not in NEW_SPORTS:                        # row_of read them from the board itself
             recs = grade_every.for_slips(sport, recs)      # std-1: the letters members read on the board
         legs, why = sq.pool(recs, feeds={sport: snap.get("feeds") or {}}, research_ok=True, table=table, by_book=per, reserve=spare)
@@ -3574,9 +3735,56 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
                         leg["source_event"] = source_event
         _SLIP_RESERVE[sport] = (legs, spare)
         _SLIP_POOL[sport] = (body, table, legs, why, books, snap.get("index") if sport in ("nba", "nfl") else made)
+        _pool_time(sport, laps + [time.perf_counter()])
         if books_out is not None:
             books_out.update(books)
         return _held_legs(sport, legs), why
+
+
+POOL_TIMES = {}                         # {sport: the steps of its last pool in seconds, how many were made, the slowest one}: /admin/timings
+
+
+def _pool_time(sport, laps):
+    steps = {k: round(b - a, 3) for k, a, b in zip(("wait", "grades", "rows", "pool"), laps, laps[1:])}
+    was, total = POOL_TIMES.get(sport) or {}, round(laps[-1] - laps[0], 3)
+    slow = was.get("slowest")
+    POOL_TIMES[sport] = {**steps, "s": total, "at": round(time.time(), 1), "made": was.get("made", 0) + 1, "by": threading.current_thread().name[:24],
+                         "slowest": slow if slow and slow["s"] >= total else {**steps, "s": total}}
+
+
+_POOLS_DUE = threading.Event()
+
+
+def pools_due():
+    """A newer sport has a new board: the Auto-build warm thread makes its picks at once (keep_pools)."""
+    _POOLS_DUE.set()
+
+
+def keep_pools(srv, read=False):
+    """gen-1: the picks of every newer sport that is switched on, made from the board already in memory, so that no member's Generate pays
+    for grading a new board (live Dec 24: 15.9 s for CFB, 36.2 s for NHL right after a start). Nothing is asked of the sports service and
+    nothing happens while the board, its grades and the table are the same; read: the pass after a start may read a board first.
+    -> the sports whose picks were made."""
+    if not gen_sports.on():
+        return []
+    import workspace_newsports as wn
+    table, done = None, []
+    for sport in NEW_SPORTS:
+        if sport not in wn.enabled():
+            continue
+        try:
+            snap = wn.snapshot(srv, sport) if read else wn._SNAP.get(sport)
+            if snap is None or not snap.get("rows") or time.time() - snap["at"] > gen_sports.MAX_AGE_S:
+                continue
+            table = table or _slip_table(srv)
+            hit = _SLIP_POOL.get(sport)
+            if _pool_matches(hit, snap, sport) and hit[1] is table:
+                continue
+            _slip_pool_of(dict(snap), sport, table, None, srv)
+            done.append(sport)
+        except Exception:                             # noqa: BLE001 - that sport is left to its next board, or to a member's build
+            AUTOBUILD_WARM["errors"] += 1
+    return done
 
 
 def _reserve_legs(sources):
@@ -4025,6 +4233,12 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
                 b, with_, used = again, _ranked(legs + spare), spare
             if len(b["slips"]) >= o["count"]:
                 break
+        if spare and len(b["slips"]) < o["count"]:
+            # still short with every reserve pick in: the reason and the counts are those of all the picks, not of the letters alone
+            # (saved CBB board, 4 picks: "Only 1 eligible leg" while 92 were usable, over 3 games)
+            b = dict(b, shortage=again["shortage"])
+            if not b["slips"]:
+                with_, used = _ranked(legs + spare), spare
         if with_ is not legs:
             legs = with_
             before_ev += len(used)
@@ -4043,7 +4257,7 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
     if ev_doc is None and view is None and not b.get("blocked"):
         have = {l["sport"] for l in mine}
         gone = [s for s in o["sports"] if s in NEW_SPORTS and s not in have and not filtered_by_sport.get(s)]
-        spare = {l["sport"] for l in _fill_legs(sources) if l["book"] == o["platform"] and left_out(l) is None} if gone and b["slips"] else ()
+        spare = {l["sport"] for l in _fill_legs(sources) if l["book"] == o["platform"] and left_out(l) is None} if gone else ()
         empty = [x for x in [gen_sports.note_of(b["slips"])] if x] + [
             gen_sports.nothing_of(s, o["platform"], rules.LABEL.get(o["platform"], o["platform"]), (stages.get(s) or {}).get("books"), s not in missing, s in spare)
             for s in gone]
@@ -4308,7 +4522,8 @@ def gen_timings(n=60):
         xs = sorted(xs)
         return {"n": len(xs), **({"p50_s": xs[len(xs) // 2], "p95_s": xs[min(len(xs) - 1, int(len(xs) * .95))], "max_s": xs[-1]} if xs else {})}
     return {"recent": rows[-n:], "built": stats([r["s"] for r in rows if r["built"]]), "shared": stats([r["s"] for r in rows if not r["built"]]),
-            "failed": sum(not r["ok"] for r in rows), "warm": {k: AUTOBUILD_WARM.get(k) for k in ("boot_done", "boot_s", "boot_stages")}}
+            "failed": sum(not r["ok"] for r in rows), "warm": {k: AUTOBUILD_WARM.get(k) for k in ("boot_done", "boot_s", "boot_stages")},
+            "pools": dict(POOL_TIMES)}
 
 
 def _advice_legs(d):
@@ -4472,6 +4687,17 @@ def _own_fields(x, l, r, e):
     return f
 
 
+def _frozen(srv, sport, payload, rec):
+    """The receipt's numbers as the board shows them (grade_every.receipt). A pick that reads as another line than the standard one is read
+    from the board of now, not of a moment ago: its line may have moved since, and a receipt stays as it is written."""
+    std_ready(srv, sport)
+    out = grade_every.receipt(sport, payload, rec)
+    if out is not payload and out.get("std") and not payload.get("std"):
+        std_ready(srv, sport, newest=True)
+        out = grade_every.receipt(sport, payload, rec)
+    return out
+
+
 def post_track(h, srv, q, member, scratch, name, n):
     d = _read_json(h, srv, n)
     legs = _legs_of(d) if d else None
@@ -4510,7 +4736,7 @@ def post_track(h, srv, q, member, scratch, name, n):
         else:
             f = _own_fields(x, l, r, e)
         # ap-1: the stake the member saw. An et-1 receipt has the shown numbers already: read again they would be reckoned twice
-        f["payload"] = grade_every.receipt(l["sport"], f["payload"], None if "_every" in r else _leg_record(l["sport"], x))
+        f["payload"] = _frozen(srv, l["sport"], f["payload"], None if "_every" in r else _leg_record(l["sport"], x))
         rid = "rc-" + hashlib.sha256(f"{member}|{key}|{l['row_id']}|{f['line']}|{l['side']}|{f['offer_rev']}".encode()).hexdigest()[:20]
         receipts.append(dict(f, receipt_id=rid, member=member, slip_id=slip_id, leg_no=i, tracked_at=now, platform=key, scratch=scratch))
     slip = {"slip_id": slip_id, "member": member, "tracked_at": now, "platform": key, "entry_type": e.get("entry_type"), "sports": e.get("sports"),
@@ -4734,6 +4960,9 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
     """Every workspace API route, under /preview/workspace/api/ or /api/upgrade/. The caller has already passed that prefix's gate."""
     name = path[len(prefix or srv.WORKSPACE_API):]
     fn = (GET if method == "GET" else POST).get(name)
+    if fn is None and method == "GET" and name == "lines":      # cards-1222 (card_ready.py, SCOUT_CARDS_READY): early copies of cards
+        import card_ready
+        fn = card_ready.get_lines if card_ready.on() else None
     if fn is None and name == "review-ask" and os.environ.get("SCOUT_REVIEW_ASK", "").strip() == "1":
         fn = REVIEW_ASK["GET" if method == "GET" else "POST"]
     # --- changelog-bell-1220 (bell_feed.py, SCOUT_WB_POLISH): GET bell, POST tour-step; off = the unknown-route answer ---
@@ -4767,6 +4996,9 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         if team_odds.on():
             import research_tickets
             fn = research_tickets.get_tickets if method == "GET" else research_tickets.post_tickets
+    if fn is None and method == "GET" and name == "board-first" and q.get("sport") and _v3_request(h):
+        import board_first
+        fn = get_board_first if board_first.on() else None      # board-instant 1222: off, "board-first" is the unknown-route answer
     if fn is None and method == "GET" and name == "player-maps" and _v3_request(h):
         fn = get_player_maps                         # v3 only: off, "player-maps" is the unknown-route answer
     if (fn is None and method == "GET" and name == "player-compare" and _v3_request(h)
@@ -4822,6 +5054,8 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
             return h.send(409, {"error": "account_changed"}, headers={"Cache-Control": "private, no-store"})
     try:
         if method == "GET":
+            if name in ("board", "board-first"):
+                __import__("card_ready").board_opened(srv, q.get("sport") or "cs2")      # its most asked-for cards, made while the page draws
             return fn(h, srv, q, member, scratch, who)
         return fn(h, srv, q, member, scratch, who, n)
     except wstore.Busy:
@@ -4990,6 +5224,7 @@ def card_warm_pass(srv, now=None, sleep=time.sleep):
                     reads += step()
                 except Exception:                     # noqa: BLE001 - one row never stops the pass
                     CARD_WARM["errors"] += 1
+        __import__("card_ready").seed(srv, live)     # cards-1222: every CS2 row's finished copy (its second answer reads HLTV)
     except Exception:                                 # noqa: BLE001 - the next pass tries again
         CARD_WARM["errors"] += 1
     CARD_WARM["passes"] += 1
@@ -5075,6 +5310,8 @@ def autobuild_warm_once(srv, board_wait_s=AUTOBUILD_WARM_BOARD_WAIT_S, sleep=tim
                 break
             sleep(AUTOBUILD_WARM_POLL_S)              # live 2026-12-17: right after a restart the sport's board is not there yet (None
             asked += AUTOBUILD_WARM_POLL_S            # in 0.0 s), so asking once warmed nothing
+    if gen_sports.on():
+        stage("pool_newer", lambda: keep_pools(srv, read=True))
     AUTOBUILD_WARM.update(boot_done=True, boot_s=round(time.perf_counter() - t_all, 3), boot_stages=dict(st, board_wait_s=waited),
                           last_at=round(time.time(), 1))
     reads = " ".join(f"{k} {v:.2f}s" for k, v in (_TABLE_READS.get("times") or {}).items())
@@ -5130,11 +5367,16 @@ def autobuild_warm_forever(srv, sleep=time.sleep):
                 if not AUTOBUILD_WARM["boot_done"]:
                     autobuild_warm_once(srv, sleep=sleep)
                 else:
+                    _POOLS_DUE.clear()                # before the look: a board that comes in meanwhile sets it again
                     autobuild_warm_refresh(srv)
+                    keep_pools(srv)
                     community_keep(srv)
             except Exception:                         # noqa: BLE001 - the next pass tries again
                 AUTOBUILD_WARM["errors"] += 1
                 AUTOBUILD_WARM["boot_done"] = True    # a boot pass that raised is not repeated: the refresh keeps the table
                 import traceback
                 traceback.print_exc()
-        sleep(AUTOBUILD_WARM_EVERY_S)
+        if sleep is time.sleep and autobuild_warm_on():
+            _POOLS_DUE.wait(AUTOBUILD_WARM_EVERY_S)   # a newer sport's new board ends the rest
+        else:
+            sleep(AUTOBUILD_WARM_EVERY_S)

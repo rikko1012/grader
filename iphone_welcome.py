@@ -27,7 +27,7 @@ _PORTRAITS = {
 ASSETS = {
     **{name: "image/webp" for name in _PORTRAITS.values()},
     "field.webp": "image/webp",
-    "tour-faces-397af89084.webp": "image/webp",             # the tour's other players (web/tour/day.json says who)
+    "tour-faces-5c47908492.webp": "image/webp",             # the tour's other players (web/tour/day.json says who)
     "PGWDisplay-ExtraBold.woff2": "font/woff2",
     "PGWSans-Semibold.woff2": "font/woff2",
     "pgw-OFL.txt": "text/plain; charset=utf-8",
@@ -116,7 +116,7 @@ def example(source, sport, approved):
 
 
 @lru_cache(maxsize=4)
-def _html(sports, apps, template, css, js, public):
+def _html(sports, apps, template, css, js, public, purchases):
     source = json.loads(public)
     if VERSION not in source["about"]:
         raise ValueError("the interactive example must be checked against its source date")
@@ -124,12 +124,24 @@ def _html(sports, apps, template, css, js, public):
     examples = {s: example(source, s, approved) for s in ("nfl", "nba", "cs2") if s in sports}
     from seo import WHOP_RATING
     data = {"store": WHOP_RATING, "sports": sports, "apps": apps, "examples": examples, "date": VERSION}
+    if purchases:
+        data["purchases"] = True
     payload = json.dumps(data, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     payload = payload.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
     return (template.replace(b"/*WELCOME_CSS*/", css).replace(b"/*WELCOME_JS*/", js)
             .replace(b"__WELCOME_DATA__", payload.encode("ascii")))
 
 
+def purchases_ready():
+    # Expose one capability bit only. An incomplete deployment must never
+    # solicit transactions that the server cannot verify or disrupt Whop login.
+    try:
+        import apple_purchase
+        return apple_purchase.offered() is True
+    except (ImportError, OSError, ValueError, RuntimeError):
+        return False
+
+
 def page(web_file):
     return _html(*catalog(), web_file("iphone/welcome.html"), web_file("iphone/welcome.css"),
-                 web_file("iphone/welcome.js"), web_file("v3/landing-multi3.json"))
+                 web_file("iphone/welcome.js"), web_file("v3/landing-multi3.json"), purchases_ready())

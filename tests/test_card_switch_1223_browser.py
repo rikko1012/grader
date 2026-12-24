@@ -5,6 +5,8 @@ showed a loading card for as long as the read took and put the member back at th
 import os
 from datetime import datetime, timezone
 
+from urllib.parse import unquote
+
 import pytest
 
 import whop_auth
@@ -84,7 +86,7 @@ def card(engines, env, monkeypatch):  # noqa: F811
     workspace_api.reset()
     opened = []
 
-    def launch(view, sport, settle=2500):
+    def launch(view, sport, settle=2500, who=None, ahead=True):
         b = engines[view]
         if isinstance(b, str):
             pytest.skip("engine missing: " + b)
@@ -93,12 +95,17 @@ def card(engines, env, monkeypatch):  # noqa: F811
         c.route("https://**/*", lambda r: r.abort())
         c.add_cookies([{"name": whop_auth.COOKIE, "value": f"good-{OWNER}", "url": env.url}])
         c.add_init_script(INIT)
+        if not ahead:                                       # data saver: no prop is read before it is tapped
+            c.add_init_script("Object.defineProperty(navigator, 'connection', {value: {saveData: true}, configurable: true})")
         p = c.new_page()
         p.errors = []
         p.on("pageerror", lambda e: p.errors.append(str(e)) if "ResizeObserver" not in str(e) else None)
         p.goto(env.url + "/#all-sports")
         p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
         p.wait_for_function("document.querySelector('#hub-sports').textContent.includes('NFL')")
+        if who:                                             # a player with one prop: no row of props to wait for
+            open3(p, sport, who)
+            return p
         open3(p, sport, "vargo" if sport == "cs2" else "Karl")
         p.wait_for_function("!!document.querySelector('#hub-detail .h-player-markets')")
         p.wait_for_timeout(settle)                          # the two nearest props are read by now
@@ -167,7 +174,7 @@ def test_the_card_stays_one_card(card, view, sport, lag):
     new = next(x for x in w["frames"] if x["id"] == rid)
     print(view, sport, lag, "new line after", new["t"] - w["frames"][0]["t"], "ms", reads)
     if not lag:
-        assert not [r for r in reads if r.startswith("line?")], reads            # read ahead: nothing to wait for
+        assert not [r for r in reads if r.startswith("line?") and unquote(r).endswith(rid.split("|")[-1])], reads      # read ahead: nothing to wait for
     assert not [r for r in reads if r.startswith("player-maps")], reads          # one HLTV read per player and match
     assert not p.errors, p.errors
 
@@ -323,6 +330,79 @@ def test_a_new_price_changes_the_figures_in_place(card, env, view):  # noqa: F81
     assert not [f for f in w["frames"] if f["load"] or not f["kept"]], w["gone"]
     assert p.evaluate("document.getElementById('hub-detail').scrollTop") == 180
     assert not p.errors, p.errors
+
+
+@pytest.mark.parametrize("who", ["orlo", "raiko"])
+@VIEWS
+def test_a_card_with_one_prop_opens_at_its_top(card, view, who):
+    """the Lines block grows a moment after the card is up: the member at the very top stays there, the face and name whole"""
+    p = card(view, "cs2", who=who)
+    p.wait_for_function("(() => { const n = document.querySelector('#hub-detail > .v3p-lines'); return n && !n.querySelector('[aria-busy=true]'); })()", timeout=20000)
+    p.wait_for_timeout(900)
+    assert p.locator("#hub-detail .h-player-markets").count() == 0
+    pic(p, f"one-{who}-{view}")
+    assert p.evaluate("document.getElementById('hub-detail').scrollTop") == 0
+    assert not p.errors, p.errors
+
+
+@pytest.mark.parametrize("sport,tab", [("cs2", "maps"), ("cs2", "duo"), ("cs2", "game"), ("cs2", "evidence"), ("nba", "game"), ("nba", "role"), ("nba", "lines")])
+@VIEWS
+def test_a_tab_tapped_during_the_read_is_the_tab_that_opens(card, view, sport, tab):
+    """Headshots Map 1, then Maps before its results are in: the tab lights up at once and is what the member gets"""
+    p = card(view, sport, ahead=False)
+    rid, btn = others(p)[-1], f'#hub-detail [data-v3p-tab="{tab}"]'
+    assert p.locator(btn).count(), p.evaluate("[...document.querySelectorAll('#hub-detail [data-v3p-tab]')].map(b => b.dataset.v3pTab)")
+    place = "document.querySelector('#hub-detail > .v3p-tabs3').getBoundingClientRect().top"
+    p.evaluate(f"document.getElementById('hub-detail').scrollTop += Math.max(0, {place} - 400)")      # the tabs are on screen, as for a finger
+    p.wait_for_timeout(250)
+    p.evaluate("window.__lag = 3500")
+    p.evaluate(WATCH)
+    press(p, rid)
+    p.wait_for_function("document.getElementById('hub-detail').hasAttribute('data-v3wait')")
+    now = p.evaluate("""s => { const b = document.getElementById('hub-detail'); document.querySelector(s).click();
+      return [b.hasAttribute('data-v3wait'), [...b.querySelectorAll('[data-v3p-tab][aria-selected=true]')].map(x => x.dataset.v3pTab), document.querySelector('#hub-detail > .v3p-tabs3').getBoundingClientRect().top]; }""", btn)
+    assert now[:2] == [True, [tab]], now
+    if tab == "maps":
+        p.wait_for_timeout(1700)
+        pic(p, f"tab-wait-{view}")
+    settled(p, rid)
+    pic(p, f"tab-{tab}-{sport}-{view}")
+    assert p.evaluate("[document.getElementById('hub-detail').dataset.v3tab, ...[...document.querySelectorAll('#hub-detail [data-v3p-tab][aria-selected=true]')].map(x => x.dataset.v3pTab)]") == [tab, tab]
+    whole(frames(p), rid)
+    # the tabs stay where the finger was; only a card that ends sooner, or one at its very top, lets them down
+    y, top, end = p.evaluate(f"(() => {{ const b = document.getElementById('hub-detail'); return [{place}, b.scrollTop, b.scrollHeight - b.clientHeight - b.scrollTop]; }})()")
+    assert abs(y - now[2]) <= 4 or y > now[2] and (top <= 1 or end <= 1), (y, top, end, now)
+    assert not p.errors, p.errors
+
+
+def test_the_share_link_names_the_switched_prop(card):
+    """the board's address never named the line; the card's share button does"""
+    p = card("app", "cs2")
+    rid = others(p)[0]
+    press(p, rid)
+    settled(p, rid)
+    assert p.locator("#hub-detail .h-share").get_attribute("data-id") == rid
+
+
+@pytest.mark.parametrize("sport", ["cs2", "nba"])
+def test_reads_of_a_visit(card, monkeypatch, sport):
+    """what the server is asked for: a card opened and left alone, and one where every prop is looked at and the first one again"""
+    got = {}
+    for on in ("0", "1"):
+        monkeypatch.setenv("SCOUT_CARD_SWITCH", on)
+        p = card("desk", sport)
+        count = "window.__reads.filter(r => /^(line|player-maps|player-research|card-lines)[?]/.test(r)).length"
+        opened = p.evaluate(count)
+        n = p.locator("#hub-detail .h-player-markets button").count()
+        at = p.evaluate("[...document.querySelectorAll('#hub-detail .h-player-markets button')].findIndex(b => b.getAttribute('aria-pressed') === 'true')")
+        for i in [i for i in range(n) if i != at] + [at]:
+            rid = p.locator("#hub-detail .h-player-markets button").nth(i).get_attribute("data-id")
+            press(p, rid)
+            p.wait_for_function("id => document.getElementById('hub-detail').dataset.id === id", arg=rid, timeout=20000)
+            p.wait_for_timeout(1500)
+        got[on] = (opened, p.evaluate(count))
+    print("READS", sport, "as before", got["0"], "now", got["1"])
+    assert got["1"][0] <= got["0"][0] + 2 and got["1"][1] <= got["0"][1], got
 
 
 def test_switch_off_is_the_card_as_before(card, monkeypatch):

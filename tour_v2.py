@@ -4,7 +4,8 @@ an opening screen, the way in for people who have a membership already, the same
 One page, one request: the fonts, the logos and the first face travel inside it (scripts/build_tour_assets.py), so the first picture
 on screen is the finished one. The other faces are one strip that loads after it. Only published facts are used:
 - the archived rows, example and saved slips of web/v3/landing-multi3.json, read from the board on iphone_welcome.VERSION
-- web/tour/day.json: the same morning's two other examples, the counts of its boards, the replacement and one more saved slip
+- web/tour/day.json: the same morning's two other examples, the counts of its boards, the replacement and one more saved slip; and the
+  other sports' boards with the day they were read (boards). The board step shows every sport there is a saved board of, each with its day
 - the sports and apps that are switched on now (iphone_welcome.catalog)
 - the store's rating (seo.WHOP_RATING), the approved quotes (start_v2.QUOTES) and the plans on sale (plans.py)
 - Genie's answers, made by the member app's own engine (workspace_genie) from the archived example
@@ -61,6 +62,10 @@ DOOR = (("nba", "VJ Edgecombe"), ("cs2", "IceBerg"), ("nba", "LeBron James"), ("
 NO_SLIP = ("corr", "game")
 
 
+# Someone signed in without a board: no membership, a payment on Whop that failed, an Apple subscription that ended or could not be charged.
+ACCOUNTS = ("none", "due", "apple-ended", "apple-due")
+
+
 def handles(path: str) -> bool:
     return path == PATH
 
@@ -68,6 +73,11 @@ def handles(path: str) -> bool:
 def app_on() -> bool:
     """The iPhone app opens this tour. SCOUT_APP_TOUR=0 brings the earlier welcome (web/iphone/welcome.*) back."""
     return os.environ.get("SCOUT_APP_TOUR", "1") != "0"
+
+
+def more_boards() -> bool:
+    """The board step's sports beside NFL, NBA and CS2 (day.json "boards"). SCOUT_TOUR_SPORTS=0 leaves the three of Dec 17."""
+    return os.environ.get("SCOUT_TOUR_SPORTS", "1") != "0"
 
 
 @lru_cache(maxsize=1)
@@ -83,6 +93,27 @@ def pay_on() -> bool:
     return bool(pay.on_in_app())
 
 
+def apple_on(account=False) -> bool:
+    """Apple subscriptions can be bought: SCOUT_APPLE_IAP=1, its keys and Apple's library are there, SCOUT_APPLE_OFFER is not 0. Never offered to
+    someone whose running plan only waits for a payment, on Whop ("due") or with Apple ("apple-due"): a second plan would charge them twice."""
+    if account in ("due", "apple-due"):
+        return False
+    try:
+        import apple_purchase
+        return apple_purchase.offered()
+    except Exception:
+        return False
+
+
+def restore_on() -> bool:
+    """Someone who has subscribed with Apple can come back: also while nothing new is sold (SCOUT_APPLE_OFFER=0), and for every account."""
+    try:
+        import apple_purchase
+        return apple_purchase.enabled()
+    except Exception:
+        return False
+
+
 def _plans_payload():
     """The plans on sale, in the registry's own words (plans.py): never a price Whop does not show."""
     rows = [p for p in plans.visible() if p.key in plans.DEFAULT_SHOWN] or [plans.get(k) for k in plans.DEFAULT_SHOWN]
@@ -96,7 +127,7 @@ def _keep(row, keys):
 
 def _prop(row, approved, last=0):
     """One archived prop: what the member's row says, every app's own line, and with last=10 its latest values against the line."""
-    out = _keep(row, "sport name team opp role stat per app proj")
+    out = _keep(row, "sport name team opp role stat per app proj only less")
     out["lines"] = [_keep(r, "app line side p g from") for r in row["lines"] if r["app"] in approved]
     out["hist"] = {k: _keep(t, "n over under") for k, t in row.get("hist", {}).items()}
     if last and row.get("games"):
@@ -111,6 +142,7 @@ def _board(source, day, sports, approved):
     """The saved board rows, best chance first. The replacement pick is on it too, as it was that morning."""
     rows = [r for sp in ("nfl", "nba", "cs2") if sp in sports for r in source["sets"][sp]["rows"]]
     rows += [day["swap"]] if day["swap"]["sport"] in sports else []
+    rows += [r for sp, b in day.get("boards", {}).items() if sp in sports for r in b["rows"]]
     mine = {id(r): next((x for x in r["lines"] if x["app"] == r["app"] and x.get("g") and x["app"] in approved), None) for r in rows}
     return [_prop(r, approved) for r in sorted((r for r in rows if mine[id(r)]), key=lambda r: -mine[id(r)]["p"])]
 
@@ -174,12 +206,16 @@ def _uri(data: bytes, kind: str) -> str:
     return "data:" + kind + ";base64," + base64.b64encode(data).decode("ascii")
 
 
-@lru_cache(maxsize=6)
-def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, app: bool, account, pay: bool) -> bytes:
+@lru_cache(maxsize=8)
+def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, app: bool, account, pay: bool, apple: bool = False,
+            restore: bool = False, more: bool = True) -> bytes:
     source, files = json.loads(public), dict(files)
     day, approved = json.loads(files["tour/day.json"]), {a[0] for a in apps}
     if iphone_welcome.VERSION not in source["about"] or iphone_welcome.VERSION not in day["about"]:
         raise ValueError("the tour's examples must be checked against their own date")
+    if not more:
+        day.pop("boards", None)
+    boards = {**{sp: {"counts": c, "date": iphone_welcome.VERSION} for sp, c in day["counts"].items()}, **day.get("boards", {})}
     first = iphone_welcome.example(source, "nfl", approved)
     props = {"nfl": _prop(first, approved, 10), "nba": _prop(day["nba"], approved, 10), "cs2": _prop(day["cs2"], approved)}
     data = {
@@ -190,7 +226,8 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         "props": {sp: p for sp, p in props.items() if p and sp in sports},
         "swap": _prop(day["swap"], approved) if day["swap"]["sport"] in sports else None,
         "board": (board := _board(source, day, sports, approved)),
-        "counts": {sp: c for sp, c in day["counts"].items() if sp in sports},
+        "counts": {sp: b["counts"] for sp, b in boards.items() if sp in sports},
+        "days": {sp: b["date"] for sp, b in boards.items() if sp in sports},           # the US day each board was read on
         "modes": _modes(source, day, sports, approved),
         "genie": _genie(first) if "nfl" in sports else [],
         "store": list(seo.WHOP_RATING) if seo.WHOP_RATING else [],
@@ -203,6 +240,10 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
     parts = dict.fromkeys(PARTS, "")
     if app:
         data.update(door=_door(board), pay=pay, pick=plans.FEATURED)
+        if apple:
+            data["purchases"] = True                        # web/tour/app.js offers it only if the installed app can sell as well
+        if restore:
+            data["restore"] = True
         data["face"][DOOR[0][1]] = _uri(files["tour/door-face.webp"], "image/webp")
         parts = dict(re.findall(r"<!--part:([a-z]+)-->\s*(.*?)\s*(?=<!--part:|\Z)", files["tour/app.html"].decode("utf-8"), re.S))
         icon = _uri(files["tour/door-mark.webp"], "image/webp")
@@ -217,8 +258,12 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         html = html.replace(mark, text)
     if app:                                                 # its first screens are written out above: nothing to hide without a script
         html = re.sub(r"<noscript>.*?</noscript>\s*", "", html, flags=re.S)
+    if not str(account).startswith("apple-"):               # what only an Apple subscriber reads is on their page alone
+        html = re.sub(r'[ \t]*<(button|p)\b[^>]*class="(?:cta )?a(?:end|due)"[^>]*>.*?</\1>\s*?\n|<span class="(?:aend|adue|ap)">.*?</span>', "", html)
+    if not restore:
+        html = re.sub(r'[ \t]*<button\b[^>]*class="have rest"[^>]*>.*?</button>\s*?\n', "", html)
     if account:                                             # someone signed in with a Whop account that has no membership, or a payment that failed
-        html = html.replace('<html lang="en">', f'<html lang="en" data-account="{"due" if account == "due" else "none"}">', 1)
+        html = html.replace('<html lang="en">', f'<html lang="en" data-account="{account if account in ACCOUNTS else "none"}">', 1)
     for mark, (name, kind) in INLINE.items():
         html = html.replace(mark, _uri(files[name], kind))
     left = re.search(r"__[A-Z][A-Z_]+__|/\*TOUR_[A-Z]+\*/", html.replace("__TOUR_DATA__", "", 1))
@@ -243,7 +288,7 @@ def _build(web_file, app: bool, account=False) -> bytes:
     files = tuple((n, web_file(n)) for n in (*names, *(v[0] for v in INLINE.values())))
     face = web_file("iphone/" + iphone_welcome._PORTRAITS[("nfl", "LAC", "Ladd McConkey")])
     args = (sports, apps, files, web_file("v3/landing-multi3.json"), face, json.dumps(_plans_payload(), separators=(",", ":")),
-            app, account, app and pay_on())
+            app, account, app and pay_on(), app and apple_on(account), app and restore_on(), more_boards())
     with _LOCK:                                             # a crowd at a cold start waits for one build; after that this is a lookup
         if _FAILED.get(args, 0) > time.monotonic():         # and one that failed is not tried again by every visitor
             raise ValueError("the tour could not be built from these files a moment ago")
@@ -262,7 +307,8 @@ def page(srv) -> bytes:
 
 def app_page(web_file, account=False) -> bytes:
     """The iPhone app for someone without a board: opening screen, sign-in, the tour and the plans. account: they are signed in with a
-    Whop account that has no membership ("none") or whose last payment failed ("due"), so it opens on the sign-in screen and says so."""
+    Whop account that has no membership ("none") or whose last payment failed ("due"), or their Apple subscription ended ("apple-ended",
+    "apple-due": Apple could not charge), so it opens on the sign-in screen and says so."""
     return _build(web_file, True, account)
 
 

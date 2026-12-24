@@ -88,7 +88,7 @@ def test_line_doc_end_to_end_on_a_real_board_row(monkeypatch):
     import card_grade_inputs
     assert item == card_grade_inputs.line_vs_usual(ws.line_vs_usual(x, _player([ent])))
     assert item["weight"] == 0 and "explained" not in item and all("used" not in r for r in item["reasons"])
-    assert calls == ["/api/sports/history", "/api/sports/player"]
+    assert sorted(calls) == ["/api/sports/history", "/api/sports/player"]                 # cards-1222: they leave together
     monkeypatch.setattr(ws, "_player", files(False))
     st, plain = ws.line_doc(object(), "nba", x["p"], "r1")
     assert "line_vs_usual" not in plain and "line_vs_usual" not in (plain.get("grade_inputs") or {})

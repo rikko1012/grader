@@ -69,6 +69,7 @@ import plans                    # membership plans shown on the site (display on
 import reviews                  # member reviews (/reviews): its own SQLite file + photo store; never grades
 import ui_v3                    # v3 interface, SCOUT_UI_V3 / owner preview only (web/UI_V3.md); display only, off = nothing changes
 import landing_media            # home-hero-1222: the public pages' recording of the app, with byte ranges
+import asset_versions           # speed-1222: hash-named scripts and styles kept by the browser (SCOUT_ASSET_VERSIONS)
 import legal                    # legal-1210: /terms /privacy /contact (static public pages, always on)
 import ai_shield
 import seo                      # seo-1210: robots / sitemap / icons / sport pages / X-Robots-Tag (SCOUT_SEO; off = nothing changes)
@@ -4056,6 +4057,7 @@ def settled_batches():
 
 
 _STUDIO_HITS, _STUDIO_EV_HITS, _STUDIO_GUARD = {}, {}, threading.Lock()
+_APPLE_PURCHASE_HITS, _APPLE_NOTICE_HITS, _APPLE_CHECK_HITS = {}, {}, {}
 _LOGIN_HITS, _CALLBACK_HITS = {}, {}                 # separate from member activity and each other
 _SLIP_LOG_HITS = {}                                   # /api/slip_log: its own per-member bucket (studio_rate_ok)
 _MC_HITS = {}                                         # /api/match_compare: its own per-member bucket (audit 20)
@@ -5383,6 +5385,9 @@ SITE_ICONS = {"/favicon.ico": ("favicon.ico", "image/x-icon"), "/favicon-48.png"
 # aasa-1220: the iPhone app's Associated Domains file (webcredentials for the sign-in callback; applinks only for a shared
 # prop line "/" carrying all six keys). Static, public, identical on every host, never redirected (Apple's CDN needs a 200).
 AASA_PATH = "/.well-known/apple-app-site-association"
+# Whop's own file, unchanged (whop.com/.well-known/apple-platform-integrator/...): with it Apple allows Apple Pay in the form on /pay, and Whop
+# shows Google Pay and PayPal there only after that. Whop's dashboard, Websites, says whether Apple found it.
+APPLE_PAY_PATH = "/.well-known/apple-developer-merchantid-domain-association"
 
 
 def web_file(name):
@@ -5747,7 +5752,7 @@ else if(document.body.classList.contains('locked')){document.body.classList.remo
 # older than that is simply asked for again. Each is stamped when it lands (scoutAt): the page sets its clock by the answer's Date, and
 # an answer that waited for the scripts must not set it back (prices would look newer). The board here is the one the address opens;
 # the server's own gates answer it exactly as a later read. Never with ?token= (the owner's link sends a header).
-FAST_HEAD = br"""<link rel="modulepreload" href="/upgrade/hub.js"><script>(function(){
+_FAST_OLD = br"""<link rel="modulepreload" href="/upgrade/hub.js"><script>(function(){
 window.scoutFast=true;
 if(!document.documentElement.classList.contains('scout-boot'))return;
 var q=new URLSearchParams(location.search),h=location.hash,e={};if(q.has('token'))return;
@@ -5758,6 +5763,41 @@ if(!q.has('player'))s=m?new URLSearchParams(m[1]||'').get('sport'):!h||/^#board(
 if(s&&s!=='all'&&/^[a-z0-9]{2,12}$/.test(s)){ask(s==='cs2'?'board':'board?sport='+s,1);window.scoutEarlyImg=window.scoutEarlyImg||{};window.scoutEarlyImg[s]=fetch('/img/index/'+s+'.json',{credentials:'same-origin',priority:'low'}).then(function(r){return r.ok?r.json():null;}).catch(function(){return null;});}
 window.scoutEarly=function(p){var x=e[p];delete e[p];return x&&Date.now()<x.end?x.r:null;};
 })();</script>"""
+
+# board-instant 1222. scoutFlags tells the page's scripts which of its switches are on. With SCOUT_BOARD_FIRST the small first page of the
+# board (/api/upgrade/board-first, board_first.py) is asked for right after the sign-in answer, the whole board after it at low priority;
+# "#/board" with no sport (and the first run's ?welcome=1) opens All, whose first page comes from the sports' packs in one answer.
+_FAST_ASKS = _FAST_OLD[_FAST_OLD.index(b"var m=/^#"):_FAST_OLD.index(b"window.scoutEarly=")]
+_FAST_IMG = _FAST_ASKS[_FAST_ASKS.index(b"window.scoutEarlyImg="):_FAST_ASKS.rindex(b"}")]      # the picture list, asked for beside the board
+_FIRST_ASKS = br"""var m=/^#(?:\/|scout\/)board(?:\?(.*))?$/.exec(h),s=null,b;
+if(!q.has('player')){if(m){b=new URLSearchParams(m[1]||'');s=b.get('welcome')==='1'?'all':b.get('sport')||'all';}
+else if(!h||/^#board(?:\/(?:all|prizepicks|underdog))?$/.test(h))s=location.pathname==='/'?'cs2':location.pathname==='/lol'?'lol':null;}
+if(s&&/^[a-z0-9]{2,12}$/.test(s)){ask('board-first?sport='+s);if(s!=='all'){ask(s==='cs2'?'board':'board?sport='+s,1);""" + _FAST_IMG + b"""}}
+"""
+
+
+def _switch(name):
+    return os.environ.get(name, "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def head_first_on():
+    """SCOUT_HEAD_FIRST (default on): the loading veil and the early asks sit before every style sheet, so they do not wait for one.
+    "0" = at the end of the head, as before. The sheets keep their places and order either way."""
+    return _switch("SCOUT_HEAD_FIRST")
+
+
+def page_flags():
+    """(first page of the board, its pictures, the other sports when idle): SCOUT_BOARD_FIRST, SCOUT_FACES_FIRST, SCOUT_SPORTS_IDLE."""
+    return tuple(_switch(k) for k in ("SCOUT_BOARD_FIRST", "SCOUT_FACES_FIRST", "SCOUT_SPORTS_IDLE"))
+
+
+def fast_head(flags):
+    flags = tuple(int(bool(x)) for x in flags)
+    out = _FAST_OLD.replace(b"window.scoutFast=true;\n", b"window.scoutFast=true;\nwindow.scoutFlags={first:%d,faces:%d,idle:%d};\n" % flags, 1)
+    return out.replace(_FAST_ASKS, _FIRST_ASKS, 1) if flags[0] else out
+
+
+FAST_HEAD = fast_head((1, 1, 1))
 
 
 # my-sports-1223 (ui_v3.my_sports_on): the page opened plainly ("/" or "/#/board") goes to the member's own first sport before anything reads the
@@ -5777,7 +5817,8 @@ def upgrade_page(body, name):
     identity, so a fresh copy per request would recompress the page every time."""
     tokens, lazy = ui_tokens_on(), name == "cs2" and classic_lazy_on()
     import ui_v3
-    tokens = (tokens, ui_next_default(), fast_pages_on(), name == "cs2" and ui_v3.my_sports_on())   # the memo key carries the design switches and SCOUT_FAST_PAGES
+    mine = name == "cs2" and ui_v3.my_sports_on()
+    tokens = (tokens, ui_next_default(), fast_pages_on(), head_first_on(), page_flags(), mine)   # the memo key carries every page switch
     hit = _UPGRADE_MEMO.get((id(body), name, tokens, lazy))
     if hit is not None and hit[0] is body:
         return hit[1]
@@ -5788,9 +5829,26 @@ def upgrade_page(body, name):
         return _upgrade_build(body, name, tokens, lazy)
 
 
+_VIEWPORT = re.compile(rb'<meta name="viewport"[^>]*>')
+_LATE_FONT = (b"const f=document.createElement('link');", b"document.head.appendChild(f);")
+_LATE_SHEETS = (b"window.scoutStylesReady=", b"})));\n")
+
+
+def _split_head(head):
+    """(what must run first, what must stay after the page's own sheets) of the veil block: the style sheets it adds keep their place in
+    the cascade, so nothing looks different; only the veil, its timer and the page's design choice move up."""
+    def cut(marks):
+        a = head.index(marks[0])
+        return head[a:head.index(marks[1], a) + len(marks[1])]
+    font, sheets = cut(_LATE_FONT), cut(_LATE_SHEETS)
+    return (head.replace(font, b"", 1).replace(sheets, b"window.scoutNext=NEXT;\n", 1),
+            b"<script>\n(function(){\nconst NEXT=window.scoutNext;if(NEXT){" + font + b"}\n" + sheets + b"})();\n</script>")
+
+
 def _upgrade_build(body, name, tokens, lazy):
     # Runs in the head, before the original board can paint. Classic keeps its
     # tools and renderers; a failed workspace load always releases the page.
+    page = body
     head = br'''<style>
 html.scout-boot body{visibility:hidden!important}
 html.scout-boot{background:#101215}
@@ -5816,20 +5874,25 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
 </script>'''
     tail = f'<script src="/upgrade/upgrade.js" data-page="{name}"></script>'.encode()
     mark = f'<html data-upgrade="{name}" '
-    tokens, nxt, fast, mine = (tuple(tokens) + (False, False, False))[:4] if isinstance(tokens, tuple) else (tokens, False, False, False)
-    key = (id(body), name, (tokens, nxt, fast, mine), lazy)
+    key = (id(body), name, tokens, lazy)
+    tokens, nxt, fast, early, flags, mine = tokens
     if nxt:                                             # UI_NEXT=1 only: the redesign is the default; one literal flips
         head = head.replace(b"(false/*UI_NEXT*/&&", b"(true/*UI_NEXT*/&&", 1)
     if tokens:                                          # flag on only: the token sheet joins the two hub sheets, nothing else moves
         head = head.replace(b"html.scout-boot{background:#101215}", b"html.scout-boot{background:#080808}", 1)
         head = head.replace(b"['/upgrade/upgrade.css','/upgrade/hub.css']", b"['/upgrade/upgrade.css','/upgrade/hub.css','" + UI_TOKENS_ROUTE.encode() + b"']", 1)
         mark += 'data-ui-tokens="1" '
-    if mine:                                            # before FAST_HEAD, which asks for the board the address names
-        head += MY_SPORTS_HEAD
-    if fast:
-        head += FAST_HEAD
+    fast = fast_head(flags) if fast else b""
+    if mine:                                            # before the asks, which ask for the board the address names (the app's own last
+        fast = MY_SPORTS_HEAD + fast                    # place goes in front of both: ui_v3._app_copy)
     i, j = body.rfind(b"</head>"), body.rfind(b"</body>")
     out = body
+    v = _VIEWPORT.search(body, 0, max(i, 0)) if early else None
+    if v and i < j:                                     # board-instant 1222: the veil and the asks first, the sheets where they were
+        top, head = _split_head(head)
+        body, i, j = body[:v.end()] + top + fast + body[v.end():], i + len(top) + len(fast), j + len(top) + len(fast)
+    else:
+        head += fast
     if 0 <= i < j:                                      # a page without its markers goes out as it is
         k = body.find(b"<body", i)
         k = body.find(b">", k) + 1 if 0 <= k < j else 0
@@ -5840,7 +5903,7 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
         out = out.replace(b"<html ", mark.encode(), 1)
     if len(_UPGRADE_MEMO) > 16:                         # a handful of pages; old versions drop when a file changes
         _UPGRADE_MEMO.clear()
-    _UPGRADE_MEMO[key] = (body, out)
+    _UPGRADE_MEMO[key] = (page, out)
     return out
 
 
@@ -6008,7 +6071,8 @@ def _health_diagnostics():
     # These diagnostics can wait on SQLite, Postgres or a directory scan.
     # Render liveness must not wait for them. Freshness is explicit in the response.
     return {"ok": True, "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:40], "faceit_key": bool(faceit_key()), "preload": PRELOAD_STATUS, "warm_start": WARM_START,
-                                       "whop_signin": {"on": whop_auth.enabled(), "recent_errors": whop_auth.LAST_ERRORS[-3:]},
+                                       "whop_signin": {"on": whop_auth.enabled(), "recent_errors": whop_auth.LAST_ERRORS[-3:],
+                                                       "app_home": [STATS.get("app_home_found", 0), STATS.get("app_home_out", 0)]},
                                        "memory_mb": memory_mb(), "threads": threading.active_count(),
                                        "hltv": _hltv_status(public=True),
                                        "bo3_access": bo3_bridge.status(),        # br-1205: refusals / stored copies served
@@ -6314,6 +6378,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path in ("/pay", "/pay/done"):            # pay-1223: Whop's own checkout form in our look; SCOUT_PAY=0 (in the iPhone app SCOUT_PAY_APP=0) = handed on to Whop's page
                 import pay
                 return pay.handle_get(self, sys.modules[__name__], u.path, q)
+            if u.path == "/" and q.get("pay"):              # the same page inside the iPhone app, where only "/" stands without the app's own bar
+                import pay
+                in_app = pay.asked_in_app(self, u.path, q)
+                if in_app:
+                    return pay.handle_get(self, sys.modules[__name__], in_app, q, at_front=True)
             if u.path.startswith("/iphone/"):           # Exact public art/font allowlist. No account or example files.
                 import iphone_welcome as welcome
                 resource = u.path[len(welcome.PREFIX):]
@@ -6326,6 +6395,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == AASA_PATH:                         # aasa-1220: public on any host, before every gate
                 return self.send(200, web_file(".well-known/apple-app-site-association"), "application/json",
                                  {"Cache-Control": "public, max-age=3600"})
+            if u.path == APPLE_PAY_PATH:
+                return self.send(200, web_file(APPLE_PAY_PATH[1:]), "application/octet-stream", {"Cache-Control": "public, max-age=3600"})
             if u.path == "/landing/og.png":                 # the link-preview image (original art, no numbers): public, cached like the screenshots
                 return self.send(200, web_file("landing/og.png"), "image/png", {"Cache-Control": "public, max-age=86400"})
             if legal.handles(u.path):                       # legal-1210: /terms /privacy /contact, public on every host (no flag)
@@ -6367,7 +6438,8 @@ class Handler(BaseHTTPRequestHandler):
                 status,body=shared(key,record_read,ttl=300)
                 return self.send_shared(key,status,body,keep=300)
             if u.path == "/scout-ui.css":
-                return self.send_shared(("asset", "scout-ui"), 200, web_file("scout-ui.css"), "text/css; charset=utf-8", keep=600)
+                return self.send_shared(("asset", "scout-ui"), 200, web_file("scout-ui.css"), "text/css; charset=utf-8",
+                                        self._long_lived(u, q, "scout-ui.css"), keep=600)
             if u.path.startswith(("/v3/", ui_v3.PREVIEW)) and self._v3_route(u, q):   # v3 (web/UI_V3.md): False = not sent, so
                 return                                                              # off / not the owner = the unknown-route answer below
             if u.path.startswith("/img/") and self._img_route(u, q):                       # v3 card pictures (img_cache.py): v3 off =
@@ -6433,15 +6505,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.redirect("/#all-sports", cookies=(f"{UI_NEXT_COOKIE}={want}; Max-Age=7776000; Path=/; SameSite=Lax{secure}",))
             if u.path in UPGRADE_ROUTES and self._upgrade_on(q):        # not allowed = the unknown-route answer below
                 name, ctype = UPGRADE_ROUTES[u.path]
-                return self.send_shared(("upgrade", name), 200, web_file(name), ctype, headers={"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
+                # speed-1222: a name made from these very bytes is kept for good; any other ask gets the copy that is refreshed behind the page
+                return self.send_shared(("upgrade", name), 200, web_file(name), ctype, self._long_lived(u, q, name) or {"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
             if u.path == UI_TOKENS_ROUTE and ui_tokens_on() and self._upgrade_on(q):    # SCOUT_UI_TOKENS only
                 return self.send_shared(("upgrade", "upgrade-tokens.css"), 200, web_file("upgrade-tokens.css"), "text/css; charset=utf-8", headers={"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
             if u.path == PICKEM_EV_ROUTE and os.environ.get("SCOUT_PICKEM_EV", "").strip() == "1" and self._upgrade_on(q):
-                return self.send_shared(("upgrade", "upgrade-ev.js"), 200, web_file("upgrade-ev.js"), "text/javascript; charset=utf-8", headers={"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
+                return self.send_shared(("upgrade", "upgrade-ev.js"), 200, web_file("upgrade-ev.js"), "text/javascript; charset=utf-8",
+                                        self._long_lived(u, q, "upgrade-ev.js") or {"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
             if u.path == POTD_ROUTE and potd_on() and self._upgrade_on(q):      # potd-1: off = the unknown-route answer below
-                return self.send_shared(("upgrade", "upgrade-potd.js"), 200, web_file("upgrade-potd.js"), "text/javascript; charset=utf-8", headers={"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
+                return self.send_shared(("upgrade", "upgrade-potd.js"), 200, web_file("upgrade-potd.js"), "text/javascript; charset=utf-8",
+                                        self._long_lived(u, q, "upgrade-potd.js") or {"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
             if u.path == REVIEW_ASK_ROUTE and review_ask_on() and self._upgrade_on(q):    # ra-1210: off = the unknown-route answer below
-                return self.send_shared(("upgrade", "upgrade-review-ask.js"), 200, web_file("upgrade-review-ask.js"), "text/javascript; charset=utf-8", headers={"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
+                return self.send_shared(("upgrade", "upgrade-review-ask.js"), 200, web_file("upgrade-review-ask.js"), "text/javascript; charset=utf-8",
+                                        self._long_lived(u, q, "upgrade-review-ask.js") or {"Cache-Control": "public, max-age=120, stale-while-revalidate=86400"}, keep=600)
             if u.path.startswith(UPGRADE_API) and self._upgrade_on(q):
                 return self._workspace_api("GET", u.path, q, prefix=UPGRADE_API)
             if u.path in ("/", "/index.html"):
@@ -6472,14 +6548,22 @@ class Handler(BaseHTTPRequestHandler):
                 st_, body = shared(("lolboard_shown", hash(raw_)), lambda: (200, workspace_lol.shown_board(raw_)), ttl=LOL_SHOWN_S)   # a new board or switch: a new copy
                 return self.send_shared(("lolboard",), st_, body, keep=300)
             # ---- Sign in with Whop (paid product only). Off until the WHOP_* variables are set.
+            if u.path == "/auth/apple/status":
+                import apple_purchase
+                return self.send(200, apple_purchase.readiness(self.headers.get("Host")),
+                                 headers={"Cache-Control": "private, no-store"})
+            if u.path == "/auth/apple/check":
+                return self._apple_check()
             if u.path == "/auth/me":
                 sess = self.member()
                 return self.send(200, {"required": whop_auth.enabled(), "signed_in": bool(sess), "plans": plans.public_list(),
                                        "member": bool(sess and sess["ok"]), "name": (sess or {}).get("name"),
                                        "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
                                        **({"past_due": True} if sess and not sess["ok"] and whop_auth.past_due(sess.get("user")) else {}),
+                                       **({"billing": "apple"} if sess and sess.get("billing_provider") == "apple" else {}),
                                        **({"pp_open_link": True} if PP_OPEN_LINK else {})})
             if u.path == "/auth/login" and whop_auth.enabled():
+                import pay
                 if not studio_rate_ok(self.client_ip(), bucket=_LOGIN_HITS, limit=120):
                     return self.redirect("/?signin_error=failed")
                 # journey 2026-11-30: ?next= is a NEXT_PAGES key or one of the app's own pages (reviews.safe_next: path allow-list,
@@ -6491,6 +6575,9 @@ class Handler(BaseHTTPRequestHandler):
                 if canonical:
                     if target:
                         canonical += "?next=" + quote(q["next"] if q.get("next") in reviews.NEXT_PAGES else target, safe="")
+                    sent_by = pay.referral_login(self, q)[0]            # an affiliate's code goes along: the plan buttons after the sign-in are there
+                    if sent_by:
+                        canonical += ("&" if target else "?") + sent_by
                     note = whop_auth.find_on() and seo.canonical_host(self.headers.get("Host"))
                     return self.redirect(canonical, [whop_auth.home_note("1")] if note else ())
                 if whop_auth.stay_on() and (self.member() or {}).get("ok"):
@@ -6503,7 +6590,7 @@ class Handler(BaseHTTPRequestHandler):
                     cookies.append(f"{reviews.NEXT_COOKIE}={reviews.next_cookie_value(target)}; Max-Age=900; Path=/; HttpOnly; Secure; SameSite=Lax")
                 elif self.cookie(reviews.NEXT_COOKIE):
                     cookies.append(f"{reviews.NEXT_COOKIE}=; Max-Age=0; Path=/")
-                return self.redirect(url, cookies)
+                return self.redirect(url, cookies + pay.referral_login(self, q)[1])
             if u.path == "/auth/callback" and whop_auth.enabled():
                 if not studio_rate_ok(self.client_ip(), bucket=_CALLBACK_HITS, limit=120):
                     return self.redirect("/?signin_error=failed")
@@ -8138,15 +8225,39 @@ class Handler(BaseHTTPRequestHandler):
         with the note not to look again for a while. Both addresses are ours and fixed; `next` passes the sign-in's own allow-list."""
         target = reviews.safe_next(q.get("next") or "") or "/"
         host = self.headers.get("Host")
+        import iphone_welcome
+        app = bool(iphone_welcome.APP_UA.search(self.headers.get("User-Agent") or ""))
         if whop_auth.member_origin(host) is not None:
             if not self.cookie(whop_auth.HOME_NOTE):        # sent away with a note and back without one: this browser keeps no cookies, so the address says it, or it would be sent round for ever
                 target += ("&" if "?" in target else "?") + whop_auth.HOME_ASKED
-            return self.redirect(target, [whop_auth.home_note("0")])
+            return self.redirect(target, [whop_auth.home_note("0", app)])
         gone = self.signed_out()
+        if app:                                             # admin/health: how often the app opened the other address although it was signed in
+            key = "app_home_out" if gone else "app_home_found"
+            STATS[key] = STATS.get(key, 0) + 1
         away = [whop_auth.set_cookie("", 0)] if whop_auth.session_ended(self.cookie(whop_auth.COOKIE)) else []
         if not gone or seo.canonical_host(host) or not os.environ.get("PUBLIC_URL"):
             return self.redirect(target, away)
         return self.redirect(seo.base() + whop_auth.HOME_PATH + ("?next=" + quote(target, safe="") if target != "/" else ""), away)
+
+    def _apple_check(self):
+        """/auth/apple/check: may Apple's payment sheet open for this Whop account? 'clear' only with Whop's own answer of right now (never the
+        "no" kept for 30 s), so nobody who has just paid there pays a second time. No answer from Whop = not clear, and the page then
+        leaves the sign-in alone."""
+        import apple_purchase
+        value = self.cookie(whop_auth.COOKIE)
+        user, said = whop_auth.cookie_user(value), None
+        if apple_purchase.enabled():
+            if not user:
+                said = False                                # nobody is signed in: no account to lose
+            elif not whop_auth.cookie_refused(value) or value.startswith("apple."):
+                said = bool((self.member() or {}).get("ok"))
+            elif studio_rate_ok(user, bucket=_APPLE_CHECK_HITS, limit=20):
+                said = whop_auth.ask_now(user)
+        if said and user:
+            self.member()                                   # the board opens next: the cookie carries the new answer
+        return self.send(200, {"clear": said is not None, "member": said is True,
+                               **({"past_due": True} if said is False and user and whop_auth.past_due(user) else {})})
 
     def _app_first_page(self, u):
         """What the iPhone app opens with for someone without a board; True when it was sent. Only for '/' asked by the app's own web view
@@ -8167,6 +8278,8 @@ class Handler(BaseHTTPRequestHandler):
             if who.get("ok") is not False:
                 return False
             account = "due" if whop_auth.past_due(who.get("user")) else "none"      # a payment that failed, or no membership at all
+            if who.get("billing_provider") == "apple":      # subscribed in the app: Apple says it ended, or that it could not charge
+                account = "apple-due" if who.get("due") else "apple-ended"
 
         def tour():
             import tour_v2
@@ -8205,8 +8318,15 @@ class Handler(BaseHTTPRequestHandler):
         if not self._v3_on():
             return key, 200, body
         if ui_v3.for_app(name, self.headers.get("User-Agent")):
-            return key + ("v3", "app"), 200, ui_v3.page(body, name, app=True)
-        return key + ("v3",), 200, ui_v3.page(body, name)
+            key, body = key + ("v3", "app"), ui_v3.page(body, name, app=True)
+        else:
+            key, body = key + ("v3",), ui_v3.page(body, name)
+        key, body = asset_versions.page(sys.modules[__name__], key, body)    # speed-1222
+        return key, 200, body
+
+    def _long_lived(self, u, q, file):
+        """speed-1222 (SCOUT_ASSET_VERSIONS): the headers of a file asked for by the hash of its own bytes; None = as before."""
+        return asset_versions.headers(u.path, web_file(file) if isinstance(file, str) else file, q.get("v")) if q.get("v") else None
 
     def _v3_owner(self, q):
         """Who may turn the v3 preview on: the owner by the admin token (?token= / X-Admin-Token) or on the SPORTS_UI_ALLOW list, the
@@ -8257,7 +8377,7 @@ class Handler(BaseHTTPRequestHandler):
             cc = ("public, max-age=604800, immutable"
                   if u.path.startswith(("/v3/font/", "/v3/art/", "/v3/photo/"))
                   else "public, max-age=120, stale-while-revalidate=86400")
-            self.send_shared(key, 200, body, ctype, headers={"Cache-Control": cc}, keep=600)
+            self.send_shared(key, 200, body, ctype, self._long_lived(u, q, body) or {"Cache-Control": cc}, keep=600)
             return True
         if u.path == ui_v3.PREVIEW + "/landing" and self._v3_on():       # the signed-out page in v3, for the owner to look at
             self.send_shared(("page", "landing", "v3"), 200, landing_v3_page(), "text/html; charset=utf-8", keep=600)
@@ -8313,6 +8433,21 @@ class Handler(BaseHTTPRequestHandler):
         if n < 0:
             self.close_connection = True
             return self.send(400, {"error": "bad Content-Length"})
+        if u.path == "/auth/apple/purchase":
+            if smoke_ns.active() or self.load_test():
+                self.close_connection = True
+                return self.send(403, {"error": "unavailable"})
+            if not studio_rate_ok(self.client_ip(), bucket=_APPLE_PURCHASE_HITS, limit=300):   # a mobile network is one address: each subscription has its own limit (apple_purchase)
+                self.close_connection = True
+                return self.send(429, {"error": "busy"}, headers={"Retry-After": "60"})
+            import apple_purchase
+            return apple_purchase.handle_post(self, n)
+        if u.path == "/auth/apple/notify":              # Apple's own server: signed, and only ever makes us ask Apple again
+            if not studio_rate_ok(self.client_ip(), bucket=_APPLE_NOTICE_HITS, limit=600):
+                self.close_connection = True
+                return self.send(429, {"error": "busy"}, headers={"Retry-After": "60"})
+            import apple_purchase
+            return apple_purchase.handle_post(self, n, notice=True)
         if u.path.startswith("/api/slip_studio/"):
             return self.studio_post(u.path, n)
         if reviews.handles_post(u.path):                # before POST_MAX: the photo upload is larger; each route caps its own body,
@@ -8639,6 +8774,10 @@ if __name__ == "__main__":
     # One after another from here: the boards of the other sports, pictures, what members open next, then the server's own work.
     later.add("other boards", lambda: start_order.boards_with_games(sys.modules[__name__]), most=60)
     later.add("pictures", lambda: start_order.pictures(sys.modules[__name__]), most=30)
+    # board-instant 1222 (SCOUT_BOARD_WARM_BOOT): the small first pages come with the boards above; this makes the ones still missing (CS2, LoL,
+    # a sport whose board was not there yet), one at a time. No outside read, no picture download; "0" = the step ends at once.
+    later.add("first-pages", threading.Thread(target=__import__("board_first").warm_boot, args=(sys.modules[__name__], workspace_api._first_board),
+                                              daemon=True, name="board-first-warm"), most=20)
     # matchid tables, then the moneyline refreshers: their own thread, failures isolated
     later.add("research", threading.Thread(target=start_research, daemon=True, name="research"), most=45)
     later.add("player search", lambda: hltv.search_players("a"), most=5)      # loads the HLTV player-search index in the background

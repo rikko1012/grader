@@ -1252,7 +1252,7 @@ def test_pending_inventory_retains_only_still_open_tabs(ns, monkeypatch):
     def check(**kw):
         wn._SNAP["wnba"] = {**current, "at": t - wn.SNAP_TTL - 1, **kw}
         return wn.inventory(None, ["wnba"], budget=0)
-    assert check() == ({"wnba"}, True)
+    assert check() == ({"wnba"}, False)                    # listed at once, read again behind (SCOUT_ME_NOWAIT): nothing to ask for again
     assert check(rows=0) == (set(), True)
     assert check(open_until=t) == (set(), True)
     assert check(open_until=t, at=t) == (set(), False)

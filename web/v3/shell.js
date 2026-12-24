@@ -163,6 +163,9 @@
   if (!MEMBER[PAGE]) return;
   var B = base();
   document.body.classList.add('sc-v3', 'sc-v3-shell');
+  function modes() { root.classList.toggle('sc-modes', !!document.querySelector('body>.wrap>.modes')); }      /* speed-1222: see shell.css */
+  modes();
+  document.addEventListener('scout-classic-mount', modes);      /* the classic page may be built later (server.CLASSIC_MOUNT) */
   var nav = NAV.map(function (n) {
     return '<a class="sc-nav__a' + (OPTIONAL[n[0]] ? ' sc-nav__a--edge' : '') + '" href="' + B + n[3] + '" data-v3-nav="' + n[0] + '"' + (OPTIONAL[n[0]] ? ' hidden' : '') + '>' + n[1] +
       (n[0] === 'tools' ? '<span class="sc-nav__n" data-v3-count="alerts"></span>' : '') + '</a>';

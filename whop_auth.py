@@ -161,6 +161,8 @@ def sign_in_age(cookie_value):
 HOME_NOTE = "cs2s_home"
 HOME_PATH = "/auth/home"
 HOME_REST_S = 600
+HOME_REST_APP_S = 15           # the iPhone app: it signs in through the phone's own window, so this address never hears of it, and a member who
+                               # opened the app again within ten minutes of that sign-in stood before the page for strangers (owner, Dec 24)
 HOME_ASKED = "home=asked"      # on the way back for a browser that keeps no cookies
 
 
@@ -168,8 +170,8 @@ def find_on():
     return _env("SCOUT_FIND_SIGNIN", "1").lower() not in ("0", "false", "no", "off")
 
 
-def home_note(value):
-    age = STAY_DAYS * 86400 if value == "1" else HOME_REST_S
+def home_note(value, app=False):
+    age = STAY_DAYS * 86400 if value == "1" else HOME_REST_APP_S if app and value == "0" else HOME_REST_S
     return f"{HOME_NOTE}={value}; Max-Age={age}; Path=/; HttpOnly; Secure; SameSite=Lax"
 
 
@@ -177,6 +179,11 @@ def home_note(value):
 # them in again, for months now. So a sign-in has an id, and one that was signed out is neither renewed nor accepted.
 _ENDED_LIMIT = 16384
 _ENDED = {}
+
+
+def _content(cookie_value):
+    """What a signed cookie holds, a Whop member's or an Apple subscriber's. Only to name the sign-in: it never says that somebody may come in."""
+    return _unsign(cookie_value[6:] if isinstance(cookie_value, str) and cookie_value.startswith("apple.") else cookie_value)
 
 
 def _sid(s):
@@ -187,7 +194,7 @@ def _sid(s):
 
 def end_session(cookie_value):
     """Sign-out: this sign-in is over, also for a copy of its cookie that arrives late. Other devices keep theirs."""
-    s = _unsign(cookie_value)
+    s = _content(cookie_value)
     if not isinstance(s, dict) or not stay_on():
         return
     with _LOCK:
@@ -198,7 +205,7 @@ def end_session(cookie_value):
 
 def session_ended(cookie_value):
     """True for a cookie whose sign-in was signed out."""
-    s = _unsign(cookie_value) if _ENDED else None
+    s = _content(cookie_value) if _ENDED else None
     return isinstance(s, dict) and _sid(s) in _ENDED
 
 
@@ -479,6 +486,28 @@ def has_access(user_id, force=False, last_known=None):
         flight.set()
 
 
+_NOW = threading.BoundedSemaphore(WHOP_PARALLEL)
+
+
+def ask_now(user_id):
+    """Whop's answer of this very moment: True / False, or None when it gave no clear one (error, time-out, too many at once). For the one
+    place where a "no" of a few seconds ago can cost money: before Apple's payment sheet opens for someone who may have just paid on Whop."""
+    if not _NOW.acquire(blocking=False):
+        return None
+    try:
+        asked = time.time()
+        with _LOCK:
+            flight = _CHECKING.get(user_id)
+        if flight:
+            flight.wait(20)                   # it may have read the memberships before the payment: ask after it
+        has_access(user_id, force=True)       # its return value can be the last known answer, so the kept one is read with its time
+        with _LOCK:
+            hit = _ACCESS_CACHE.get(user_id)
+            return bool(hit[1]) if hit and hit[0] >= asked and user_id not in _UNCLEAR else None
+    finally:
+        _NOW.release()
+
+
 def _keep_unclear(user_id, hit, last_known):
     """No clear answer from Whop: the member keeps what we knew - for a few minutes (2026-10-13 audit: nothing was kept,
     so while Whop was slow every request of the member asked again, inside the request). A kept "no" is asked again after
@@ -504,20 +533,34 @@ def _note(msg):
     del LAST_ERRORS[:-10]
 
 
+def _apple(cookie_value):
+    """apple_purchase for the cookie of someone who subscribed with Apple, None for every other one (they never import it)."""
+    if not isinstance(cookie_value, str) or not cookie_value.startswith("apple."):
+        return None
+    import apple_purchase
+    return apple_purchase
+
+
 def cookie_valid(cookie_value):
     """True for a signed, unexpired session cookie - the same first check session() makes, with no Whop call (the
     server's signed-out landing page uses it)."""
+    if _apple(cookie_value):
+        return bool(_apple(cookie_value).user_of(cookie_value))
     return _open(cookie_value) is not None
 
 
 def cookie_user(cookie_value):
     """The user a signed, unexpired session cookie names, or None. No Whop call: it says who, never whether they have paid."""
+    if _apple(cookie_value):
+        return _apple(cookie_value).user_of(cookie_value)
     return (_open(cookie_value) or {}).get("u")
 
 
 def cookie_refused(cookie_value):
     """True for a signed, unexpired session cookie that carries Whop's own "no membership on this account". No Whop call: whoever
     needs the answer of right now asks session() after it."""
+    if _apple(cookie_value):
+        return _apple(cookie_value).refused(cookie_value)
     s = _open(cookie_value)
     return s is not None and not s.get("ok", False)
 
@@ -529,6 +572,8 @@ def session(cookie_value):
     that answer and its time (2026-10-13 audit: 'chk' was never refreshed, so after a restart a member signed in more than
     five minutes ago was re-checked with Whop on every request); the caller re-issues the cookie. A yes also moves the end of the sign-in
     to STAY_DAYS after that answer; a no leaves it where it was."""
+    if _apple(cookie_value):
+        return _apple(cookie_value).session(cookie_value)
     s = _open(cookie_value)
     if s is None:
         return None
