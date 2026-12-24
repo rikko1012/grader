@@ -498,6 +498,7 @@ def test_bundle_parts_follow_the_flags(monkeypatch):
         monkeypatch.setenv(f, "0")
     monkeypatch.setenv("SCOUT_BOOKS_ON_CARDS", "0")                            # bl-1222: its part comes last, behind its own switch
     monkeypatch.setenv("SCOUT_LIVE_LINES", "0")                        # live-1223: and so does the live-lines part
+    monkeypatch.setenv("SCOUT_MY_SPORTS", "0")                         # my-sports-1223: and its part
     monkeypatch.setenv("SCOUT_CARDS_1223", "0")                        # cards-1223: the phone card's sheet follows it as well
     monkeypatch.setenv("SCOUT_QOL_1223", "0")                          # qol-1223: so do the small helps
     monkeypatch.setenv("SCOUT_MY_SPORTS", "0")                         # my-sports-1223: and the sports sheet

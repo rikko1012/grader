@@ -270,6 +270,8 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                        "card_ready.py",
                        # et-1: the slip check and receipt of a member's own pick, and (gen-1) of a pick they generated in a newer sport
                        "every_track.py", "league_ready.py", "spent.py", "landing_multi2.py",
+                       # cards-1222: the open card's first copy, with the letter the board shows
+                       "card_ready.py",
                        # gen-1, on purpose: slips a member generates in the newer sports, and the check of those picks. Pick of the day,
                        # alerts and the default batches above still read the models' own grades
                        "gen_sports.py", "workspace_newsports.py",
