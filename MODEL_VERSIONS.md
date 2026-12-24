@@ -10,6 +10,18 @@
 - The final check, Track, the receipt and a shared slip read the same rule (`gen_sports.board_row`). Prop of the Day and price-based slips keep to the sports' own live letters.
 - Way back: `SCOUT_GEN_BOARD_LETTERS=0`.
 
+## 2026-12-24 - `lp-1`: football's longest plays have their own spread, and the card names the prices behind a chance
+
+- **Why:** longest reception, rush and completion were read with the count table (points, tackles), far too narrow for one long play: 181 letters on one NFL board, 168 of them Overs.
+- **Now:** an own spread (7 to 18 yards) and an own typical game (.85 of the average for receptions, .83 for rushes, .95 for completions: a few long plays lift the average). Fitted on 1,969 player games of NFL
+  weeks 4 to 14; college football uses the same table, its shape was compared but no college results were settled.
+- **Checked on 298 props of Dec 15-21 (17 games), one row a prop:** Over sides 71% -> 48%, printed 53.4% -> 51.7%, came in 48.3% -> 50.3% (both within chance of even), log loss .7215 -> .6960, average miss of the
+  projection 9.33 -> 9.16 yards. Letters 104 -> 19, and those 19 came in 7 times: this takes unearned letters away, it does not find better ones. The low end of the table was refitted once on the same training weeks
+  after a first look at these results.
+- **Dec 24 board:** 181 -> 34 letters, 125 Overs become Unders, one stake 1U -> 0.5U, 516 projections move (middle 2.2 yards). College: no letter, side or stake moves. Off: `SCOUT_LONGEST=0`.
+- **Words only:** an NBA chance that already holds book prices (`scout.validation.books`) says "Our model and 3 book prices on this prop, weighed together."; an NFL chance holds none and still says "Our model's chance
+  at this line."
+
 ## 2026-12-23 - `std-1`: the grade and the stake belong to the standard line, in every sport
 
 Owner: "make sure we are grading off standard line for all sports not demons, goblins or alt lines". A rule, not a gain: nothing here was tested to win more often.

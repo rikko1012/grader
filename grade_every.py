@@ -35,7 +35,9 @@ football. Each part has its own off switch.
 STD-1 (owner, Dec 23 2026: "make sure we are grading off standard line for all sports not demons, goblins or alt lines"). The letter and
 the stake belong to a prop's standard line (standard_line.py). Any other line of the prop keeps its own chance and names that grade
 ("Graded at 6.5 \u00b7 C"). In every sport a letter also counts what its side pays: Underdog's 0.62x Under is no "A+". Off:
-SCOUT_STD_LINE=0, SCOUT_LETTER_PAYS=0."""
+SCOUT_STD_LINE=0, SCOUT_LETTER_PAYS=0.
+
+LP-1 (Dec 24 2026): football's longest reception, rush and completion have their own spread and typical game. Off: SCOUT_LONGEST=0."""
 import collections
 import itertools
 import json
@@ -163,6 +165,10 @@ _COUNT = ((.3, .7), (.5, .8), (1.5, 1.4), (2.5, 1.8), (4., 2.3), (6.5, 3.1), (9.
 _YARDS = ((1.5, 10.), (4., 13.), (7., 16.), (12., 19.), (20., 25.), (32., 27.), (48., 31.), (73., 42.), (100., 50.), (180., 72.),
           (240., 73.), (320., 80.))
 _PASSES = ((13., 6.1), (20., 7.6), (33., 10.7), (49., 15.9), (71., 23.3), (100., 32.))
+# football's longest plays (one play, in yards): 1,969 player games of NFL weeks 4 to 14, 2026. The spread around the typical game, and the
+# share of a player's average their typical game reaches: a few long plays lift the average, and the apps set the line at the typical game
+_LONGEST = ((5., 7.), (8.5, 7.5), (11.5, 9.3), (15., 10.5), (20., 12.5), (25., 15.), (35., 18.), (45., 18.))
+LONGEST = {"longest_reception": .85, "longest_rush": .83, "longest_completion": .95}
 
 
 def enabled():
@@ -213,8 +219,15 @@ def _is_yards(stat, label=""):
     return "yd" in t or "yard" in t
 
 
+def _longest(stat):
+    """A longest play's typical game as a share of the average, None for any other stat. Off: SCOUT_LONGEST=0."""
+    return LONGEST.get(stat) if _on("SCOUT_LONGEST") else None
+
+
 def spread(sport, stat, size, label=""):
     """The standard deviation of one result around a line of this size."""
+    if _longest(stat):
+        return _interp(_LONGEST, size)
     if _is_yards(stat, label):
         return _interp(_YARDS, max(size, 1.5))
     if sport == "soccer" and "pass" in str(stat).lower() and size >= 10:
@@ -232,7 +245,7 @@ def _extra(sport, stat):
 
 def _counts(line, sport, stat, label):
     """This line is read with the count model: every line under 7, and NFL receptions at any line."""
-    return (line < 7 or _extra(sport, stat) != .09) and not _is_yards(stat, label)
+    return (line < 7 or _extra(sport, stat) != .09) and not _is_yards(stat, label) and not _longest(stat)
 
 
 def _over(mean, line, sport, stat, label):
@@ -252,6 +265,7 @@ def _over(mean, line, sport, stat, label):
             push = p / ((top + r) / (top + 1) * (1 - q)) if top >= 0 else 0.
             tot -= push
         return min(.995, max(.005, (1 - tot - push) / max(1e-9, 1 - push)))
+    mean *= _longest(stat) or 1.
     return _phi((mean - line) / spread(sport, stat, max(line, mean), label))
 
 
@@ -266,16 +280,17 @@ def _centre(p, line, sport, stat, label):
             else:
                 hi = m
         return (lo + hi) / 2
-    return line + _probit(p) * spread(sport, stat, line, label)
+    return (line + _probit(p) * spread(sport, stat, line, label)) / (_longest(stat) or 1.)
 
 
 _EVEN = {}
 
 
 def typical(mean, line, sport, stat, label):
-    """An average as a typical game (half above, half below): on low counts the average sits above it (0.6 assists a game is 0 in most)."""
+    """An average as a typical game (half above, half below): on low counts the average sits above it (0.6 assists a game is 0 in most), and
+    so does the average longest play."""
     if line <= 0 or not _counts(line, sport, stat, label):
-        return mean
+        return mean * (_longest(stat) or 1.)
     k = line, _extra(sport, stat)                            # the same spread as the chance, or the projection lands across the pick
     if k not in _EVEN:
         _EVEN[k] = line / _centre(.5, line, *(("", "", "") if k[1] == .09 else (sport, stat, label)))
@@ -486,8 +501,9 @@ class Read:
         mc = rec.get("market_chance")
         if isinstance(mc, dict) and _num(mc.get("p_over")) and _num(mc.get("p_under")) and mc["p_over"] + mc["p_under"] > 0:
             n = mc.get("sources") if type(mc.get("sources")) is int else 1
-            if n >= self.books.get(line, (0, 0))[1]:
-                self.books[line] = (_logit(mc["p_over"] / (mc["p_over"] + mc["p_under"])), n)
+            had, own = self.books.get(line, (0, 0, 0)), max(self.books.get(line, (0, 0, 0))[2], _weighed_in(sc.get("validation")))
+            x = (_logit(mc["p_over"] / (mc["p_over"] + mc["p_under"])), n) if n >= had[1] else had[:2]
+            self.books[line] = x + (own,)                    # own: the prices already weighed into the published chance here
         op = _own_price(rec)
         if op:
             self.own.setdefault(line, []).append((_logit(op[0]), op[1]))
@@ -594,14 +610,14 @@ def chance(rec, read):
     alone = width(sport) or alone                            # ap-3: a held chance is the same model, so the same width
     both = line in read.both or len(one) == 2                # another app offers both sides of this very line: read it as that one
     if model and model[1] and (model[2] == line or not price):
-        return soft(rec, _sig(model[0]), both, read), "model", {}
+        return soft(rec, _sig(model[0]), both, read), "model", {"weighed": read.books.get(model[2], (0, 0, 0))[2]}
     if price:
-        lo = wb * price[0] + (wm * model[0] if model else .05 * z(form[0]) if form else 0.)
+        lo = wb * price[0] + (wm * model[0] if model else .05 * z(form[0] * (_longest(stat) or 1.)) if form else 0.)
         po, mid = _crowded(sport, rec, _sig(lo)), read.centre()
         if both and abs(po - .5) < NEAR and sport not in NEAR_OFF and mid is not None and mid != line and (mid > line) != (po >= .5):
             po = 1 - po                                      # a price this even names no side: the projection does
         return po, "model+books" if model else "books", {
-            "books": price[1], "at": price[2], "against": bool(model) and model[0] * (po - .5) <= 0}
+            "books": price[1], "at": price[2], "book": price[2] in read.books, "against": bool(model) and model[0] * (po - .5) <= 0}
     if model:                                                # the model held this chance back: its own projection counts as much
         x, at = model[0], 0.
         if form and form[2] == 2:
@@ -673,13 +689,24 @@ def _fits(rec, sc):
     return round(t, 2) if (t > line) == (sc["side"] == "over") else None
 
 
+def _weighed_in(v):
+    """How many book prices the sport's own chance already holds (workspace_sports: NBA), 0 where it is our model alone."""
+    n = v.get("books") if isinstance(v, dict) else None
+    return n if type(n) is int and n > 0 else 0
+
+
+def _together(n, what="book price"):
+    """What a chance with our model in it was made from, the same words on every row."""
+    return f"Our model and {n} {what}{'s' if n != 1 else ''} on this prop, weighed together." if n else "Our model's chance at this line."
+
+
 def _basis(how, x, rec, side, p, one):
     app = (rec.get("offer") or {}).get("platform_label") or "This app"
     n = x.get("n") or 0
     if how == "model+books":
-        text = f"Our model and {x['books']} book price{'s' if x['books'] != 1 else ''} at this line, averaged."
+        text = _together(x["books"], "book price" if x.get("book") else "two-way price")      # an app's own payouts are not a book's price
     elif how == "model":
-        text = "Our model's chance at this line."
+        text = _together(x.get("weighed"))
     elif how == "books":
         text = f"From {x['books']} two-way price{'s' if x['books'] != 1 else ''} on this prop, fees taken out."
     elif how == "form":
@@ -895,7 +922,7 @@ def _said(v):
     text = v.get("detail") if isinstance(v, dict) else None
     if not isinstance(text, str) or not _NO_STAKE.search(text):
         return None
-    new = "Our model's chance at this line."
+    new = _together(_weighed_in(v))
     if "market prices this side" in text:
         new += " The books price this side at least as high."
     elif "pushes" in text:

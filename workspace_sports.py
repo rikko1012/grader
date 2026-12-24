@@ -891,6 +891,9 @@ def record_of(lg, doc, m, q, view):
                        **(_board_columns(v, line, opp) if workspace_h2h.board_enabled() else {})},
            "market_chance": {"p_over": mkc["po"], "p_under": mkc["pu"], "sources": mkc.get("n")} if mkc else None,
            "state": {"kind": "ok", "reason": None}}
+    if grade and mkc and (q.get("ca") or {}).get("mode") == "M" and not q["ca"].get("calfb"):
+        # the served chance is our model's and these book prices' together (sports/model/cal.py, NBA); the card says so. NFL chances hold no price
+        rec["scout"]["validation"]["books"] = mkc.get("n")
     if withdrawn:
         target = rec["scout"]
         target["read_rev"] = _starter_rev(target["read_rev"], target["projection"])
