@@ -121,7 +121,7 @@ def test_generate_builds_soccer_and_tennis_slips_from_lettered_two_sided_legs(ex
         assert r["scout"]["grade"] in sq.EXPANSION_GRADES                       # never a Lean
         assert r["offer"]["over"]["offered"] and r["offer"]["under"]["offered"]   # never a one-sided line
         assert l["side"] == r["scout"]["side"]
-        assert l["record"] == "No settled record for this band yet"            # no settled record: no number invented
+        assert l["no_record"] is True and "record" not in l                    # the page's note says so; no win rate is sent
         # research weight: a 74% statement ranks at 62%, never above its own chance
         assert l["rank_p"] == pytest.approx(0.5 + (l["p"] - 0.5) * sq.RESEARCH_WEIGHT, abs=1e-4)
     assert doc["pool"]["excluded"].get("grade") == 2 and doc["pool"]["excluded"].get("side") == 2
@@ -135,7 +135,7 @@ def test_soccer_tennis_rank_by_their_settled_band_when_the_record_is_up(exp):
     top = [l for s in doc["slips"] for l in s["legs"] if l["p"] >= 0.65]
     assert top, doc
     for l in top:
-        assert l["record"] == "Soccer picks stated 65%+: won 40.0% of 100 settled"
+        assert "record" not in l and "no_record" not in l                      # the band ranks the leg; its win rate stays off the page
         base = 0.5 + (l["p"] - 0.5) * sq.RESEARCH_WEIGHT
         assert l["rank_p"] == pytest.approx((100 * 0.4 + sq.PRIOR_K * base) / (100 + sq.PRIOR_K), abs=1e-4)
 

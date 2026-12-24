@@ -77,11 +77,11 @@
   var EDGE = [['ev', 'EV', 'ev'], ['arb', 'Arbitrage', 'arb'], ['moves', 'Line moves', 'moves'], ['differ', 'Lines differ', 'differ'], ['books', 'Sportsbooks', 'books'],
     ['moneylines', 'Moneylines', 'moneyline']];
   var EDGE_KEY = 'scout-v3-edge';
-  /* the More sheet without a hub (classic view): plain links to the hub's sections and the classic tools. With a hub the sheet is
+  /* the More sheet without a hub: plain links to the hub's sections. With a hub the sheet is
      built from the hub's own More list and sidebar instead, so it holds every item the hub has (flags included). */
-  var MORE_LINKS = [['Edge', [['moneyline', 'Moneylines', '/?view=classic#moneylines', 1]]],
-    ['Research', [['games', 'By game', '#/games', 0], ['tools', 'All tools', '#/tools', 0], ['alerts', 'Alerts', '#/alerts', 0], ['grader', 'Single prop grader', '/?view=classic#one', 1],
-      ['board', 'Match research', '/?view=classic#matches', 1]]]].concat(document.documentElement.hasAttribute('data-no-classic') ? [] : [['Grader', [['classic', 'Classic board', '/?view=classic', 1]]]]);
+  var MORE_LINKS = [['Edge', [['moneyline', 'Moneylines', '/#/tools?v3=moneylines', 1]]],
+    ['Research', [['games', 'By game', '#/games', 0], ['tools', 'All tools', '#/tools', 0], ['alerts', 'Alerts', '#/alerts', 0], ['grader', 'Single prop grader', '/#/tools?v3=grader', 1],
+      ['board', 'Match research', '/#/tools?v3=matches', 1]]]].concat(document.documentElement.hasAttribute('data-no-classic') ? [] : [['Grader', [['classic', 'Classic board', '/?view=classic', 1]]]]);
   /* legal-1210: Terms / Privacy / Contact at the foot of the More sheet in both builds (hub list and plain links): public pages */
   var LEGAL_LINKS = [['help', 'Terms of Service', '/terms'], ['help', 'Privacy Policy', '/privacy'], ['help', 'Contact', '/contact']];
   var ART = ['dust2', 'mirage', 'inferno', 'nuke', 'ancient', 'anubis', 'train', 'overpass', 'cache', 'nba', 'nba-home', 'nfl', 'soccer',
@@ -221,6 +221,7 @@
     }
     if (act === 'studio-open' || act === 'studio-tab') return ['slips', 'studio-' + id];
     if (act === 'view') return ['research', 'view-' + id];
+    if (/[?&]v3=(?:sheets|compare|grader|slate|matches)$/.test(href)) return ['research', href.slice(href.lastIndexOf('=') + 1)];
     if (/#one$/.test(href)) return ['research', 'grader'];
     if (/#matches$/.test(href)) return ['research', 'matches'];
     if (act === 'close') return ['scout', 'classic'];
@@ -299,8 +300,8 @@
   /* the More groups: Edge · Slips · Community · Research · Grader. A destination already in this surface's bar is left out (desktop: the header
      nav; phone: the bottom bar), so nothing is listed twice on one screen. */
   var GROUPS = [['edge', 'Edge'], ['slips', 'Slips'], ['community', 'Community'], ['research', 'Research'], ['scout', 'Grader']];
-  var MORE_ICON = {ev: 'ev', arb: 'arb', books: 'books', moneylines: 'moneyline', moves: 'moves', differ: 'differ', tools: 'tools', alerts: 'alerts', 'view-games': 'games',
-    'studio-build': 'slip', 'studio-tracked': 'picks', grader: 'grader', matches: 'board', record: 'record', classic: 'classic', community: 'chat'};
+  var MORE_ICON = {ev: 'ev', arb: 'arb', books: 'books', moneylines: 'moneyline', moves: 'moves', differ: 'differ', tools: 'tools', alerts: 'alerts', 'view-games': 'games', sheets: 'tools', compare: 'differ',
+    'studio-build': 'slip', 'studio-tracked': 'picks', grader: 'grader', matches: 'board', slate: 'picks', record: 'record', classic: 'classic', community: 'chat'};
   var MORE_TEXT = {tools: 'All tools'};
   function desk() { return matchMedia('(min-width:1024px)').matches; }
   function inBar(key) {
@@ -336,9 +337,10 @@
         return [g[1], list.map(row).join('')];
       });
     } else {
+      var on = root.hasAttribute('data-tools-new');
       groups = MORE_LINKS.map(function (g) {
         return [g[0], g[1].map(function (i) {
-          return '<a class="sc-more__a" href="' + (i[2].charAt(0) === '#' ? B + i[2] : i[2]) + '">' + ICON[i[0]] + '<span>' + i[1] + '</span>' + (i[3] ? ICON.ext : '') + '</a>';
+          return '<a class="sc-more__a" href="' + (i[2].charAt(0) === '#' ? B + i[2] : on ? i[2] : i[2].replace('/#/tools?v3=', '/?view=classic#').replace('grader', 'one')) + '">' + ICON[i[0]] + '<span>' + i[1] + '</span>' + (i[3] && !on ? ICON.ext : '') + '</a>';
         }).join('')];
       });
     }
@@ -451,11 +453,18 @@
     }
     var n = NAV.filter(function (x) { return x[0] === key; })[0];
     if (!n) return;
-    /* the Board tab over Line moves or Lines differ: the plain board again (views.js) */
-    if (key === 'board' && hub() && window.ScoutV3.views && window.ScoutV3.views.plain()) { if (e) e.preventDefault(); sync(); return; }
-    /* a second tap goes to the top (in the installed app: app-feel.js) */
-    var on = key === 'board' && hub() && document.getElementById('hub-board-section'), list = document.getElementById('hub-center');
-    if (on && !on.hidden && list && !root.hasAttribute('data-app-feel') && e && e.target.closest('.sc-v3-tabs')) list.scrollTo({top: 0, behavior: window.matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'});
+    if (key === 'board' && hub()) {
+      /* the Board tab over Line moves or Lines differ, an open card included: the plain board again (views.js) */
+      if (window.ScoutV3.views && window.ScoutV3.views.plain()) { if (e) e.preventDefault(); sync(); return; }
+      var on = document.getElementById('hub-board-section'), list = document.getElementById('hub-center'), shut = document.querySelector('#hub-card:not([hidden]) [data-hub="card-close"]');
+      if (shut) {                                             /* over an open card: the card goes, the list stays where it was */
+        shut.click();
+        if (on && !on.hidden) { if (e) e.preventDefault(); sync(); return; }      /* (a card out of My slip closes onto Slips: the board is still to come) */
+      } else if (on && !on.hidden) {                          /* a second tap: Props, from any other view of the board, at the top (the installed app's run up: app-feel.js) */
+        listLines();
+        if (list && !root.hasAttribute('data-app-feel') && e && e.target.closest('.sc-v3-tabs')) list.scrollTo({top: 0, behavior: window.matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'});
+      }
+    }
     var b = hub() && hubBtn(n[2]);
     if (b) { if (e) e.preventDefault(); b.click(); paintCurrent(); }
     /* no open hub: the link's own route (the hub's V2 hash) opens it, as any member link does */
@@ -475,6 +484,11 @@
   }
   bar.addEventListener('click', onClick);
   tabs.addEventListener('click', onClick);
+  /* the installed app closes the card itself when its lit tab is pressed (app-feel.js); one out of My slip closes onto Slips: the Board tab means the board */
+  window.addEventListener('click', function (e) {
+    if (!root.hasAttribute('data-app-feel') || !e.target.closest || !e.target.closest('.sc-v3-tabs [data-v3-nav="board"]') || !document.querySelector('#hub-card:not([hidden])')) return;
+    setTimeout(function () { var on = document.getElementById('hub-board-section'); if (hub() && on && on.hidden) go('board', null); }, 0);
+  }, true);
   tabs.addEventListener('keydown', function (e) {               /* the phone More tab is a link styled as a button: Space opens it too */
     var a = e.target.closest && e.target.closest('[data-v3="more"]');
     if (a && (e.key === ' ' || e.key === 'Spacebar')) { e.preventDefault(); openMore(a); }

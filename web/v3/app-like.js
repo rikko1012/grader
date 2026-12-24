@@ -152,7 +152,7 @@
     /* before the first picture of the rows (a MutationObserver runs before it); a page that still fills takes its place once it is long enough */
     function set() {
       var sec = page(), n;
-      if (!bringing || !sec || sec.id !== s.sec) return;
+      if (!bringing || !sec || sec.id !== s.sec || V.tools && V.tools.due && V.tools.due()) return;
       if (sec.id === 'hub-board-section' && !D.querySelector('#hub-rows>tr[data-record]')) return;
       if (sec.id === 'hub-board-section' && !rows && !(P.early && P.early())) { rows = true; clearTimeout(t); t = setTimeout(stop, 5000); }      /* what does not come with the lines does not come later */
       if (!typed) {
