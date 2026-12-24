@@ -437,3 +437,28 @@ def test_two_apps_are_apps_and_a_team_has_one_name(phone, env):
     p = phone("/#/board?sport=nba")
     said = p.evaluate("[...document.querySelectorAll('#hub-rows .pc-books strong')].map(e => e.textContent)")
     assert any(t.startswith("2 apps") for t in said) and not any(t.startswith("2 books") for t in said), said
+
+
+# ------------------------------------------------------------------------------------------------ 2.1a: the next page
+@pytest.mark.parametrize("w,h", [(402, 778), (320, 568)])
+def test_the_next_page_opens_with_the_head_in_view(phone, env, w, h):
+    many(env)
+    p = phone(size={"width": w, "height": h})
+    for step in (1, -1):
+        first = p.locator(ROW).first.get_attribute("data-record")
+        p.evaluate("(() => { const c = document.getElementById('hub-center'); c.scrollTop = c.scrollHeight; })()")
+        p.evaluate(f"document.querySelector('#hub-pagination [data-hub=page][data-id=\"{step}\"]').click()")
+        p.wait_for_function("k => document.querySelector('#hub-rows>tr[data-record]').dataset.record !== k", arg=first)
+        still(p, 400)
+        seen = p.evaluate(f"""() => {{ const c = document.getElementById('hub-center').getBoundingClientRect(), s = document.querySelector('#hub-board-section .rx-sport-list').getBoundingClientRect(),
+          r = document.querySelector('{ROW}').getBoundingClientRect(); return [s.top - c.top, r.top - c.top, c.height]; }}""")
+        assert seen[0] >= 0 and 0 < seen[1] < seen[2] - 120, seen
+
+
+def test_without_the_mark_the_next_page_starts_at_its_rows(phone, env, monkeypatch):
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "more")
+    many(env)
+    p = phone()
+    p.evaluate("document.querySelector('#hub-pagination [data-hub=page][data-id=\"1\"]').click()")
+    still(p, 400)
+    assert p.evaluate("document.getElementById('hub-center').scrollTop") > 40

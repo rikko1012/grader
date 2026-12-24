@@ -5632,7 +5632,7 @@ export function mount(C) {
     'qol-keep-search'(){const q=H.q;actions['clear-filters']();H.q=q;paintBoard();},
     'game-clear'(){H.game='all';H.page=0;paintBoard();$('hub-filters-toggle')?.focus({preventScroll:true});},
     game(id){H.game=H.game===id?'all':id;H.page=0;paintBoard();document.querySelector(`#hub-rows [data-hub="game"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});},
-    page(id){H.page+=Number(id);paintBoard();$('hub-table').scrollIntoView({block:'start'});},
+    page(id){H.page+=Number(id);paintBoard();if(launched('more'))scrollTop();else $('hub-table').scrollIntoView({block:'start'});},   /* launch 2.1a: the next page opens like the first, its head in view */
     'player-props'(id){const open=rec(H.expanded);if(openPlayers.has(id)){openPlayers.delete(id);if(cardOpen()&&open&&boardPlayerKey(open)===id)closeCard(false);}else openPlayers.add(id);paintBoard();},
     expand(id){if(cardOpen()&&H.expanded===id)closeCard();else openCard(id,'overview');},
     ladder(id){if(openLadders.has(id))openLadders.delete(id);else openLadders.add(id);paintBoard();},
