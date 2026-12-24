@@ -1,5 +1,5 @@
-/* The welcome is a local, read-only tour. The only cross-origin handoff is the
-   installed app's existing first-party login. No user state is persisted here. */
+/* Signed-out preview. StoreKit handles plans, pricing, purchase and restore in
+   the installed app. This page never reads receipts or grants access. */
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -161,11 +161,14 @@
       '<p>'+(delta?'The Under estimate shifts by <strong>'+delta+' points.</strong>':'Compare both lines and the last ten games.')+'</p></div>'+
       '<div class="feature-area" id="lead">'+homeCard(c)+'</div>'+
       '<div class="ticker" aria-hidden="true"><b>'+data.apps.length+' apps &amp; books</b><div><div><span>'+ribbon+'</span><span>'+ribbon+'</span></div></div></div>';
-    dock.innerHTML=button('start','Set up my board '+icon('right'),'primary')+
-      '<nav class="home-note" aria-label="Explore player research">'+
+    const shortcuts='<nav class="home-note" aria-label="Explore player research">'+
         (cards.nba?button('detail',icon('nba')+'NBA form','quiet','data-id="nba"'):'')+
         (cards.cs2?button('detail',icon('cs2')+'CS2 duels','quiet','data-id="cs2"'):'')+
         button('library','All '+data.sports.length+' sports '+icon('next'),'quiet')+'</nav>';
+    if(purchaseBridge()){
+      stage.insertAdjacentHTML('beforeend',shortcuts);
+      dock.innerHTML=appleActions(button('start','Set up my board','quiet'));
+    }else dock.innerHTML=button('start','Set up my board '+icon('right'),'primary')+shortcuts;
   }
   const more=(id,label,note)=>'<article class="pick '+id+'">'+button('detail',
     photo(cards[id])+'<span><small>'+labels[id]+' · '+esc(cards[id].stat)+'</small><strong>'+esc(label)+'</strong><span>'+esc(note)+'</span></span>'+icon('next'),
@@ -295,6 +298,30 @@
   }
 
 
+  function purchaseBridge(){
+    if(data.purchases!==true)return null;
+    const bridge=window.webkit?.messageHandlers?.pgPurchase;
+    return window.top===window && typeof bridge?.postMessage==='function'?bridge:null;
+  }
+  function appleActions(secondary){
+    return '<div class="apple-access">'+button('subscribe','Subscribe with Apple '+icon('right'),'primary')+
+      '<div class="access-links">'+secondary+button('restore','Restore purchases','quiet')+'</div>'+
+      '<div hidden role="alert" class="access-alert">Apple purchases are unavailable. Reopen the app and try again.</div></div>';
+  }
+  function openStore(action){
+    if(page!=='home' && page!=='ready')return;
+    const warning=dock.querySelector('.access-alert');
+    if(!warning)return;
+    warning.hidden=true;
+    try {
+      const bridge=purchaseBridge();
+      if(bridge){
+        bridge.postMessage({action,next:page==='ready'?boardTarget():'/#/board'});
+        return;
+      }
+    } catch(_) { /* An app navigation may have detached the native handler. */ }
+    warning.hidden=false;
+  }
   // Build 3 formerly inserted its control in the ordinary site's footer. This
   // page has its own navigation. Only show the tool inside the installed app.
   function nativeLab() {
@@ -530,9 +557,11 @@
     if(first)return first;
     return focus==='form'&&cards.nba?'nba':'nfl';
   }
+  function boardTarget() {
+    return '/#/board?welcome=1&sports='+sports.join(',')+'&apps='+apps.join(',')+'&focus='+focus;
+  }
   function passToBoard() {
-    const target='/#/board?welcome=1&sports='+sports.join(',')+'&apps='+apps.join(',')+'&focus='+focus;
-    return '/auth/login?next='+encodeURIComponent(target);
+    return '/auth/login?next='+encodeURIComponent(boardTarget());
   }
   function summaryRow(k,title,values){
     const picks=k==='apps'?apps:k==='sports'?sports:[];
@@ -580,6 +609,10 @@
       summaryRow('sports','Sports',sports.length?sports.map(x=>labels[x]).join(' · '):'All available sports')+
       summaryRow('apps','Apps',names.length?names.join(' · '):'All available apps')+'</div>'+
       '<p class="footnote">This order applies to your first visit only.</p>'+policies;
+    if(purchaseBridge()){
+      dock.innerHTML=appleActions('<a id="enter" class="quiet" href="'+passToBoard()+'">Whop sign-in</a>');
+      return;
+    }
     dock.innerHTML='<a id="enter" class="primary" href="'+passToBoard()+'">Sign in to open my board '+icon('right')+'</a>'+
       '<div class="home-note"><span>Use your Prop Grader account on Whop.</span></div>';
   }
@@ -736,6 +769,8 @@
     if(!el)return;
     const {do:key,id}=el.dataset;
     switch(key){
+    case 'subscribe':
+    case 'restore':if(e.isTrusted)openStore(key);break;
     case 'experiment':returnTop=stage.scrollTop;show('experiment');break;
     case 'lab':if(e.isTrusted && page==='home')openSavedLab(el);break;
     case 'preview':{
