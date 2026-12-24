@@ -594,6 +594,10 @@
     var mark = function (name) {
       if (!L3 || !name) return '';
       var words = String(name).trim().split(/\s+/).slice(0, 2);
+      if (part('crest')) {                         /* two letters for every side: "Everton FC" EV, "GSW" GS, "Aston Villa" AV */
+        words = String(name).trim().split(/\s+/).filter(function (w, i, all) { return all.length < 2 || !/^(a?fc|cf|sc|ac|as|ssc|fk|sv|cd|ud|rc)$/i.test(w); });
+        words = words.length > 1 ? words.slice(0, 2) : Array.from(words[0] || String(name).trim()).slice(0, 2);
+      }
       var initials = words.map(function (w) { return Array.from(w)[0] || ''; }).join('').toUpperCase();
       return '<span class="mp-club" aria-hidden="true">' + esc(initials) + '</span>';
     };
@@ -1988,6 +1992,8 @@
         factBar = '<div class="v3p-parlay-sig ' + sigCls + '" aria-label="Grader estimate and recent results at this line"><b>' + esc(sigTag) + '</b><span>'
           + esc('Grader ' + printed + ' vs L' + (h10 ? n10 : n5) + ' ' + form.txt
             + (projGap != null && Math.abs(projGap) >= 0.05 ? ' · ' + (projGap > 0 ? '+' : MINUS) + fx(Math.abs(projGap), 1) + ' proj cushion' : '')) + '</span></div>';
+        var said = part('why') ? whyText(r, doc, side) : '';
+        if (said) factBar = '<div class="v3p-parlay-sig is-why"><span>' + esc(said) + '</span></div>';
       }
     }
     /* Sport-specific supporting context (only verified real fields on file). Every tile covers the window on screen and says so. */
@@ -2179,7 +2185,9 @@
     if (num(proj) && ln != null && !mc) {
       sumr += ' · ' + (gap === 0 ? 'at the line' : esc(Math.abs(gap).toFixed(1)) + (gap > 0 ? ' above' : ' below'));
     }
-    return '<details class="v3p-fold3"' + (FOLD3 || !window.matchMedia || !window.matchMedia('(max-width:899px)').matches ? ' open' : '') + '><summary data-v3p-fold><span>' + sumr + '</span></summary>' + out + '</details>';
+    var say = part('why') ? whyText(r, doc, side) : '';
+    if (say) sumr = esc(say);
+    return '<details class="v3p-fold3' + (say ? ' is-why' : '') + '"' + (FOLD3 || !window.matchMedia || !window.matchMedia('(max-width:899px)').matches ? ' open' : '') + '><summary data-v3p-fold><span>' + sumr + '</span></summary>' + out + '</details>';
   }
 
   /* cl-8: the per-game layer of layout 3. Every sport gets research made of that game's own measures: a profile strip (CS2 sides and
@@ -2382,10 +2390,12 @@
       return '<div class="v3p-ev3__g ' + cls + '"><h5><i aria-hidden="true"></i>' + esc(title) + '</h5><ul>' + items.map(function (e) { return '<li><p>' + e.html + '</p>' + (e.smp || e.tag ? '<small>' + (e.smp ? '<span>' + esc(e.smp) + '</span>' : '') + (e.tag ? '<span class="v3p-tag3">' + esc(e.tag) + '</span>' : '') + '</small>' : '') + '</li>'; }).join('') + '</ul></div>';
     };
     var body = grp('is-for', 'Supports ' + S, sup) + grp('is-against', 'Works against ' + S, ag) + grp('is-ctx', 'Context', ctx);
-    if (!body) return '';
-    var used = num(sc.projection) && line != null && !sc.chance_withheld && (r.sport !== 'dota' || sc.side) ? sc.ap ? '<p class="v3p-ev3__used">Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line.</p>' : '<p class="v3p-ev3__used"><span class="v3p-tag3 is-g">' + (sc.workload_games ? 'Workload model' : sc.rotation ? 'Minutes model' : 'Used in the grade') + '</span> Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line. The items above are past results and research.</p>' : '';
+    var used = num(sc.projection) && line != null && !sc.chance_withheld && (r.sport !== 'dota' || sc.side) ? sc.ap ? '<p class="v3p-ev3__used">Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line.</p>' : '<p class="v3p-ev3__used"><span class="v3p-tag3 is-g">' + (sc.workload_games ? 'Workload model' : sc.rotation ? 'Minutes model' : 'Used in the grade') + '</span> Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line.' + (body ? ' The items ' + (!brief && part('evtop') ? 'below' : 'above') + ' are past results and research.' : '') + '</p>' : '';
+    if (!body && (brief || !part('evidence'))) return '';
+    if (!body && !used) body = '<p class="v3p-ev3__used">No past results for this prop yet.</p>';
+    if (!brief && part('evtop')) { body = used + body; used = ''; }
     return '<section class="v3p-ev3" aria-label="Evidence"><header><h4>Evidence</h4><p>' + (side ? 'What the record says about ' + esc(S + ' ' + line) + '.' : 'What the record says at this line.') + '</p></header>' + body + used
-      + (brief ? '<button type="button" class="v3p-more3" data-v3p-tab="evidence">All evidence and model inputs</button>' : '') + '</section>';
+      + (brief ? '<button type="button" class="v3p-more3" data-v3p-tab="evidence">All evidence and model inputs</button>' : publicRecord(r)) + '</section>';
   }
   /* the CS2 map tiles: the photo stays clear, the facts sit under it. Historical average and its sample, the veto estimate, a confirmed
      position and the member's own pick are five separate lines of plain words. */
@@ -2576,7 +2586,7 @@
           var extra = V.playerExtras({r: r, doc: doc, id: id, side: side, head: head,
             sample: study ? {rows: study.rows, comparable: study.comparable, shown: function () { return study.shown || []; }} : null,
             research: study && study.context, researchState: study ? study.researchState : 'empty'}) || {};
-          panels.matchup = extra.matchup; panels.history = extra.history; panels.markets = extra.markets;
+          panels.matchup = extra.matchup && matchRows3(r, doc, study, side) + extra.matchup; panels.history = extra.history; panels.markets = extra.markets;
           if (cur === 'role' && panels.role && panels.matchup && V.matchFocus && V.matchFocus.hasRole && V.matchFocus.hasRole(doc)) {
             panels.role = '<button type="button" class="v3p-rolejump3" data-v3p-role>View role &amp; results in Matchup'
               + '<svg aria-hidden="true" viewBox="0 0 18 18" width="18" height="18"><path d="M3 9h12m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' + panels.role;
@@ -2616,6 +2626,7 @@
     if (panels.markets) aboveTabs = put(box, 'v3p-market-links', panels.markets, aboveTabs);
     else drop(box, 'v3p-market-links');
     var tabs = put(box, 'v3p-tabs3', tabs3Html(box, r, cur, g, panels), aboveTabs);
+    last.chart = function () { return chart2Html(r, doc, st, id, study); };
     if (!study || study.researchState !== 'loading') { last.tabs = {}; EXTRA_TABS.forEach(function (t) { if (panels[t[0]]) last.tabs[t[0]] = panels[t[0] + 'Label'] || t[1]; }); }
     tabPicker3(tabs);
     if (cardsOn() && strip0 !== tabs.firstElementChild) {
@@ -2885,6 +2896,8 @@
     box.__v3pPainted = box.firstElementChild;
     last.id = id; last.tab = tab; last.doc = doc;
     if (head.__v3Card && head.__v3Card.restoreLine) head.__v3Card.restoreLine();
+    if (L3) letters(box, id);
+    if (L3 && part('slide')) setTimeout(function () { chartFit(box); }, 60);
   }
   /* where the card's tab row sits in the scrolled card. Layout 3 hides the hub's own row (its offsetTop reads 0, which threw a phone back
      to the top of the card on every tab press) and its own row is sticky, so it is measured unstuck. */
@@ -3032,6 +3045,7 @@
        focus after a tap. Remember what was used last; player3.css draws no ring after a touch. */
     document.addEventListener('pointerdown', function (e) { box.toggleAttribute('data-touch', e.pointerType === 'touch' || e.pointerType === 'pen'); }, {capture: true, passive: true});
     document.addEventListener('keydown', function () { box.removeAttribute('data-touch'); }, true);
+    box.setAttribute('data-touch', '');      /* a card opened by a link: no finger and no key yet, so no ring either. The first key brings it */
     box.addEventListener('scroll', function () { if (box.dataset.id === last.id) last.top = box.scrollTop; }, {passive: true});
     schedule();
   });
@@ -3043,4 +3057,157 @@
   }, sumTotals: sumTotals, rates: R, mapKey: mapKey, tmQualify: tmQualify, tmLeftOut: tmLeftOut};
   /* ar-1130: the sample the card prints for the doc on screen (the browser tests compare it with the doc) */
   V.player.sample = function () { var cur = current(); return cur && cur.doc ? sampleInfo(cur.doc.record, cur.doc) : null; };
+
+  /* ================================================================ launch-1224: ui_v3.py LAUNCH names the parts that are on */
+  function part(name) { return (' ' + (document.documentElement.dataset.launch || '') + ' ').indexOf(' ' + name + ' ') >= 0; }
+
+  /* "evidence": the letter (or Lean Over / Lean Under) of the open card is the question "why this letter", so it opens the card's own
+     Evidence tab at the projection. Its Public Record page stays a link at the foot of that tab. Taken on the window before anyone else
+     sees the click: a letter with a Public Record page is a link to a new tab (upgrade-hub.js gradeChip). */
+  function letterAt(t) {
+    return L3 && part('evidence') && t && t.closest ? t.closest('#hub-detail > #hub-decision > .h-dec-chance :is(.h-grade,.h-grade-text,.h-model-band)') : null;
+  }
+  function publicRecord(r) {
+    var a = part('evidence') && document.querySelector('#hub-detail > #hub-decision a.rx-grade-link');
+    return a ? '<a class="v3p-evrec" href="' + esc(a.getAttribute('href')) + '" target="_blank" rel="noopener noreferrer">' + esc((SPORT[r.sport] || r.sport) + ' Public Record') + '</a>' : '';
+  }
+  function letters(box, id) {
+    if (!part('evidence')) return;
+    box.querySelectorAll(':scope > #hub-decision > .h-dec-chance :is(.h-grade,.h-grade-text,.h-model-band)').forEach(function (n) {
+      if (n.tagName !== 'A') { n.setAttribute('role', 'button'); n.tabIndex = 0; }
+      n.setAttribute('aria-label', n.textContent.trim() + '. Show the evidence');
+      n.removeAttribute('title');
+    });
+    if (box.__v3pWhy === id && box.querySelector(':scope > .v3p-tabs3')) toEvidence(box, id);
+  }
+  function toEvidence(box, id) {
+    box.__v3pWhy = '';
+    var go = function () {
+      if (box.dataset.id !== id || box.dataset.v3tab !== 'evidence') return;
+      var used = box.querySelector(':scope > .v3p-evfull3 .is-proj, :scope > .v3p-evfull3 .v3p-ev3__used'), to = tabsTop(box);
+      if (used && used.getClientRects().length) to = Math.max(to, Math.round(used.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - box.clientHeight * 0.45));
+      box.scrollTop = to; last.top = box.scrollTop;
+      if (used && used.getBoundingClientRect().bottom > window.innerHeight) used.scrollIntoView({block: 'center'});       /* a wide window scrolls another box */
+    };
+    go(); requestAnimationFrame(go);
+    var tab = box.querySelector(':scope > .v3p-tabs3 [data-v3p-tab="evidence"]'); if (tab) tab.focus({preventScroll: true});
+  }
+  function whyLetter(e) {
+    if (e.type === 'keydown' ? e.key !== 'Enter' && e.key !== ' ' : e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var n = letterAt(e.target), box = n && document.getElementById('hub-detail'), id = box && box.dataset.id;
+    if (!id) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    var wait = box.hasAttribute('data-v3wait') && last.id;
+    T3[wait || id] = 'evidence'; box.__v3pWhy = id;           /* the results are still being read: the card opens on the tab when they are in */
+    if (wait) { pickTab3(box, 'evidence'); return; }
+    if (!box.querySelector(':scope > .v3p-tabs3')) return;
+    var hb = box.querySelector(':scope > .h-card-tabs [data-hub="card-tab"][data-id="overview"]');
+    if (hb && box.dataset.tab !== 'overview') hb.click();
+    paint();
+  }
+  window.addEventListener('click', whyLetter, true);
+  window.addEventListener('keydown', whyLetter, true);
+
+  /* "matchup": what the board card says about tonight's opponent (ScoutV3.matchFacts, the same numbers), the last meetings at this line,
+     the player's place among the players listed in the match, and his results without a teammate who is listed out. Plain rows above the
+     match price. A row nothing is known for is not there. */
+  function matchRows3(r, doc, study, side) {
+    if (!part('matchup') || !/^(nba|nfl|soccer)$/.test(r.sport)) return '';
+    var rows = [], line = lineNum(r.offer.line), stat = stat3(r), f = null, opp = oppOf(r);
+    var nth = function (n) { return n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'); };
+    var add = function (label, big, small) { rows.push('<div><dt>' + esc(label) + '</dt><dd><b class="sc-num">' + esc(big) + '</b><small>' + esc(small) + '</small></dd></div>'); };
+    var at = function (over, under) { return side === 'under' ? 'Under ' + line + ' in ' + under + ' of ' + (over + under) : 'Over ' + line + ' in ' + over + ' of ' + (over + under); };
+    try { f = V.matchFacts ? V.matchFacts(r) : null; } catch (e) { f = null; }
+    var a = f && f.allowed, m = f && f.match, hh = doc.h2h;
+    if (a && opp && num(a.rate) && num(a.mean) && num(a.rank) && num(a.total)) {
+      var most = a.rank <= a.total / 2, n = most ? a.rank : a.total - a.rank + 1;
+      add(opp + (/s$/i.test(opp) && opp.length > 4 || opp.length <= 4 ? ' allow' : ' allows') + (a.role ? ' to ' + a.role : ''), a.rate.toFixed(1) + ' per ' + a.unit,
+        (n === 1 ? '' : nth(n) + ' ') + (most ? 'most' : 'fewest') + ' of ' + a.total + ' teams, average ' + a.mean.toFixed(1));
+    }
+    if (hh && hh.opponent && line != null && num(hh.over) && num(hh.under) && hh.over + hh.under > 0)
+      add('Last ' + (hh.n === 1 ? 'meeting' : hh.n + ' meetings') + ' with ' + hh.opponent, at(hh.over, hh.under), (num(hh.avg) ? 'average ' + fx(hh.avg, 1) : '') + (hh.push ? (num(hh.avg) ? ', ' : '') + hh.push + (hh.push === 1 ? ' push' : ' pushes') + ' not counted' : ''));
+    if (m && num(m.rank) && m.total > 3)
+      add('Place in this match', '#' + m.rank + ' of ' + m.total, 'players listed for ' + stat + ', by ' + (m.basis === 'L10 avg' ? 'average of the last 10' : m.basis));
+    var out = (doc.context && doc.context.rows || []).filter(function (x) { return x && x.label === 'Teammates out' && Array.isArray(x.names); })[0];
+    if (out && study && study.comparable && line != null) out.names.some(function (name) {
+      var gs = study.rows.filter(function (g) { return (g.without_teammates || []).indexOf(name) >= 0 && num(g.value); }), t = gs.length >= 3 ? split(gs, line) : null;
+      if (!t || !t.dec) return false;
+      add('Without ' + name, at(t.over, t.under), gs.length + ' games, average ' + fx(gs.reduce(function (s, g) { return s + g.value; }, 0) / gs.length, 1));
+      return true;
+    });
+    return rows.length ? '<section class="v3p-mr3" aria-label="' + esc(stat + ' in this matchup') + '"><h4>' + esc(stat) + ' in this matchup</h4><dl>' + rows.join('') + '</dl></section>' : '';
+  }
+
+  /* "why" (waits for the owner's yes): the reason in one sentence, from numbers the card prints anyway - its projection and line, and the
+     last 10 (and 20) at this line as the tiles under the chart count them. A number that is missing drops its half. */
+  function whyText(r, doc, side) {
+    var p = r.scout && r.scout.projection, line = lineNum(r.offer.line), all = doc ? series(doc) : [], o = side === 'under' ? 'over' : 'under';
+    if (line == null || (side !== 'over' && side !== 'under')) return '';
+    var proj = num(p) ? 'Projected ' + p.toFixed(1) + ', line ' + line : '', n = Math.min(all.length > 5 ? 10 : 5, all.length), t = n > 2 ? split(all.slice(0, n), line) : null;
+    if (!t || !t.dec) return proj ? proj + '.' : '';
+    var say = function (s, x, k) { return cap1(s) + ' in ' + x[s] + ' of the last ' + k + (x.push ? ' (' + x.push + (x.push === 1 ? ' push)' : ' pushes)') : ''); };
+    if (t[side] * 2 >= t.dec) return (proj ? proj + '. ' : '') + say(side, t, n) + '.';
+    var n2 = Math.min(20, all.length), t2 = n2 > 10 ? split(all.slice(0, n2), line) : null;
+    if (t2 && t2[side] * 2 > t2.dec) return say(o, t, n) + ', but ' + say(side, t2, n2) + '.' + (proj ? ' Projected ' + p.toFixed(1) + '.' : '');
+    return (proj ? proj + ', but ' : '') + say(o, t, n) + '.';
+  }
+
+  /* "slide": a finger drawn sideways along the bars picks one after the other and the last one stays; up and down is the page's own
+     scroll. While it moves only the pressed bar and the line under the chart change: the finger stays on the bar it started on, and the
+     card is painted once, when it is lifted. A chart wider than the card keeps its own sideways swipe: there the finger rests on a bar
+     for a moment first, as on any phone chart. */
+  var HOLD_MS = 240, sliding = false;
+  function chartFit(box) {
+    var c = box.querySelector('.v3p-top2 .v3s-scroll');
+    if (!c) return;
+    c.classList.toggle('is-fit', c.scrollWidth <= c.clientWidth + 1);
+    /* there before the finger is: Safari decides at the touch whether a move may be taken from the scroll */
+    if (!c.__v3pSlide) { c.__v3pSlide = true; c.addEventListener('touchmove', function (e) { if (sliding && e.cancelable) e.preventDefault(); }, {passive: false}); }
+  }
+  function pickBar(box, i) {
+    CHSEL[box.dataset.id] = i;
+    box.querySelectorAll('.v3p-top2 [data-v3p-bar]').forEach(function (b) { b.setAttribute('aria-pressed', String(+b.getAttribute('data-v3p-bar') === i)); });
+    var now = box.querySelector('.v3p-top2 .v3p-c2__detail'), t = document.createElement('template');
+    t.innerHTML = last.chart ? last.chart() : '';
+    var next = t.content.querySelector('.v3p-c2__detail');
+    if (now && next) { now.className = next.className; now.innerHTML = next.innerHTML; }
+    if (observer) observer.takeRecords();
+  }
+  function slide(e) {
+    var n = e.target, plot = L3 && part('slide') && e.touches.length === 1 && n.closest && n.closest('#hub-detail .v3p-top2 .v3p-c2__plot');
+    if (!plot) return;
+    var box = document.getElementById('hub-detail'), id = box.dataset.id, x0 = e.touches[0].clientX, y0 = e.touches[0].clientY, on = false, at = -1;
+    var chart = plot.closest('.v3s-scroll'), wide = !!chart && chart.scrollWidth > chart.clientWidth + 1, rest = 0;
+    var bars = [].map.call(plot.querySelectorAll('[data-v3p-bar]'), function (b) { var q = b.getBoundingClientRect(); return [q.left + q.width / 2, +b.getAttribute('data-v3p-bar')]; });
+    if (bars.length < 2) return;
+    var pick = function (x) {
+      var i = bars.reduce(function (a, b) { return Math.abs(b[0] - x) < Math.abs(a[0] - x) ? b : a; })[1];
+      if (i !== at) { at = i; pickBar(box, i); }
+    };
+    var off = function () { clearTimeout(rest); sliding = false; n.removeEventListener('touchmove', move); n.removeEventListener('touchend', end); n.removeEventListener('touchcancel', end); };
+    var move = function (m) {
+      if (m.touches.length !== 1 || box.dataset.id !== id) return end();
+      var x = m.touches[0].clientX, dx = Math.abs(x - x0), dy = Math.abs(m.touches[0].clientY - y0);
+      if (!on) {
+        if (Math.max(dx, dy) < 8) return;
+        if (dy >= dx || wide) return off();
+        on = sliding = true; pick(x0);
+      }
+      if (m.cancelable) m.preventDefault();
+      pick(x);
+    };
+    var end = function () {
+      off();
+      if (!on || box.dataset.id !== id) return;
+      var y = plot.getBoundingClientRect().top;
+      paint();
+      var now = box.querySelector('.v3p-top2 .v3p-c2__plot'), d = now ? now.getBoundingClientRect().top - y : 0;
+      if (Math.abs(d) > 0.5) box.scrollTop += d;
+      last.top = box.scrollTop;
+    };
+    if (wide) rest = setTimeout(function () { if (box.dataset.id === id) { on = sliding = true; pick(x0); } }, HOLD_MS);
+    n.addEventListener('touchmove', move, {passive: false}); n.addEventListener('touchend', end); n.addEventListener('touchcancel', end);
+  }
+  document.addEventListener('touchstart', slide, {capture: true, passive: true});
+  window.addEventListener('resize', function () { var box = part('slide') && document.getElementById('hub-detail'); if (box) setTimeout(function () { chartFit(box); }, 120); });
 })();

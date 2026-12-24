@@ -161,3 +161,16 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match:has(.v3f-team.i
     box-shadow:0 -1px 0 var(--c-line), -24px 0 var(--c-raise), 24px 0 var(--c-raise)
   }
 }
+/* "crest" (ui_v3.py LAUNCH): a sport whose teams have crests shows one circle for each side at every moment: the club's two letters
+   first, its crest over the same place once it has loaded, the letters again where there is none. Nothing below moves in between. */
+html[data-launch~="crest"][data-ui-v3] #u-hub #hub-detail.v3p-l3:is([data-v3sport="nba"],[data-v3sport="nfl"],[data-v3sport="soccer"]) .sc-matchup.v3p-match .sc-matchup__team>.v3f-team:not(.is-in) {display:none}
+html[data-launch~="crest"][data-ui-v3] #u-hub #hub-detail.v3p-l3:is([data-v3sport="nba"],[data-v3sport="nfl"],[data-v3sport="soccer"]) .sc-matchup.v3p-match .sc-matchup__team:not(:has(>.v3f-team.is-in))>.mp-club {
+  display:grid;place-items:center;flex:none;margin:1px 0 3px;width:28px;height:28px;border-radius:50%;font:800 12px/1 var(--pg-title);
+  background:color-mix(in srgb,var(--club) 13%,var(--pg-stage));color:var(--club);
+  box-shadow:0 0 0 2px var(--pg-stage),0 0 0 3px var(--club)
+}
+@container v3card (min-width:600px) {
+  html[data-launch~="crest"][data-ui-v3] #u-hub #hub-detail.v3p-l3:is([data-v3sport="nba"],[data-v3sport="nfl"],[data-v3sport="soccer"]) .sc-matchup.v3p-match .sc-matchup__team:not(:has(>.v3f-team.is-in))>.mp-club {
+    width:38px;height:38px;margin:0;font-size:15px
+  }
+}

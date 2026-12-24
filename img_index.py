@@ -84,6 +84,12 @@ def _duo(sport, pid, links):
     return None, None
 
 
+# The books write NYK, SAS, GSW; ESPN writes NY, SA, GS. Kept apart, one team had two pictures, and a name with two pictures is left out
+# of the list ("tn"): those teams had no crest in the card's match strip (launch-1224).
+ESPN_ABBR = {"nba": {"nyk": "ny", "sas": "sa", "gsw": "gs", "nop": "no", "uta": "utah", "was": "wsh", "pho": "phx", "brk": "bkn", "cho": "cha"},
+             "nfl": {"was": "wsh", "jac": "jax", "la": "lar", "arz": "ari", "blt": "bal", "clv": "cle", "hst": "hou"}}
+
+
 def _candidates(sport, rec, extra):
     """-> (player key, [urls]), (team key, [urls], team text) for one record. Exact ids only."""
     pl = rec.get("player") or {}
@@ -121,7 +127,8 @@ def _candidates(sport, rec, extra):
                     purls = (purls or []) + links
         ab = str(pl.get("team_abbr") or "").lower()
         if re.fullmatch(r"[a-z]{2,4}", ab):
-            tkey, turls = ("t", sport, ab), [ic.espn_logo(sport, ab)]
+            own = ESPN_ABBR.get(sport, {}).get(ab, ab)     # one picture a team, whichever book's letters the record carries
+            tkey, turls = ("t", sport, own), [ic.espn_logo(sport, u) for u in dict.fromkeys((own, ab))]
     else:                                              # soccer / tennis
         if sport == "soccer" and (rec.get("market") or {}).get("stat") == "goalie_saves_combo":
             links = [url for source, url in (extra or {}).get(pid, ()) if source == pid]

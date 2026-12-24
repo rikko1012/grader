@@ -434,6 +434,16 @@
     });
   }
   /* the player card hero + its match strip */
+  /* "crest" (ui_v3.py LAUNCH): a crest that could not be loaded is asked for once more, after 3 to 8 seconds, then the club's two
+     letters stay (matchup-card.css). Without it every pass of the card asked again at once, for as long as the card was open. */
+  var CREST = (' ' + (root.dataset.launch || '') + ' ').indexOf(' crest ') >= 0, CRASH = {};
+  function resting(src) { return !!CRASH[src] && (CRASH[src].n > 1 || Date.now() < CRASH[src].at); }
+  function failed(src) {
+    var c = CRASH[src] || (CRASH[src] = {n: 0, at: 0}), ms = 3000 + Math.random() * 5000;
+    if (++c.n > 1) return;
+    c.at = Date.now() + ms;
+    setTimeout(schedule, ms + 20);
+  }
   function playerCard(scope) {
     var head = scope.querySelector('#u-hub #hub-detail .h-card-head');
     if (!head) return;
@@ -447,27 +457,32 @@
     scope.querySelectorAll('#u-hub #hub-detail .sc-matchup__team').forEach(function (t) {
       var b = t.querySelector(':scope > b'), team = b ? b.textContent.trim() : '', logo = teamLogo(sport, team);
       var have = t.querySelector(':scope > .v3f-team');
-      if (!logo) { if (have) have.remove(); return; }
+      if (!logo || (CREST && resting(logo))) { if (have) have.remove(); return; }
       if (have && have.getAttribute('data-src') === logo) return;
       if (have) have.remove();
       var im = D.createElement('img');
       im.className = 'v3f-team'; im.alt = ''; im.setAttribute('aria-hidden', 'true'); im.width = im.height = 128; im.decoding = 'async';
       im.setAttribute('data-src', logo);
       im.addEventListener('load', function () { im.classList.add('is-in'); });
-      im.addEventListener('error', function () { im.remove(); });
+      im.addEventListener('error', function () { if (CREST) failed(logo); im.remove(); });
       im.src = logo;
       if (im.complete && im.naturalWidth) im.classList.add('is-in');
       t.insertBefore(im, b);
     });
   }
   /* slip legs (studio, slip column, tray) and Auto-build cards */
+  /* a leg names its own board record (slip-card's id): that record's player id, so two Dota players of one nickname never share a photo */
+  function legPid(nm, sport, name) {
+    var recs = CREST && window.ScoutV3.boardRecs && window.ScoutV3.boardRecs(), r = recs && recs[nm.getAttribute('data-id') || ''];
+    return r && r.sport === sport && r.player && r.player.name === name ? String(r.player.id || '') : '';
+  }
   function legs(scope) {
     scope.querySelectorAll('.u-leg').forEach(function (leg) {
       var nm = leg.querySelector('.u-leg-name'); if (!nm) return;
       var tag = nm.querySelector(':scope > i'), sport = tag ? SPORT_OF[tag.textContent.trim()] || '' : '', name = ownText(nm);
       var box = leg.querySelector('.sb-face > .u-face, :scope > .sb-av, .u-leg-name > .u-face');
       if (!box || !name) return;
-      paint(box, face(sport, name, espnPid(box)));                /* a leg is a current board offer of its tagged sport */
+      paint(box, face(sport, name, espnPid(box) || legPid(nm, sport, name)));                /* a leg is a current board offer of its tagged sport */
     });
     /* Auto-build cards: every leg is a current board offer (the hub drops a leg whose board row it does not have); the leg's sport
        is its own tag (the first part of its line "<Sport> · <event>"), its id the NBA / NFL hotlink where the hub draws one */
