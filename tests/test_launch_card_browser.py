@@ -20,15 +20,14 @@ import img_index as ix
 import workspace_alerts
 from tests.test_img_cache import cache, png, _rec  # noqa: F401
 from tests.test_player_splits_browser import open_fixture, switches  # noqa: F401  (switches: the card's feature flags)
-from tests.test_ui_v3_card_layout3_browser import open3
-from tests.test_ui_v3_player_browser import DESK, PHONE, setup
+from tests.test_ui_v3_player_browser import DESK, PHONE, open_card, search, setup
 from tests.test_ui_v3_player_qa_browser import board_records, page_with
 from tests.test_upgrade_browser import browser, env, context, no_h_scroll  # noqa: F401
 from tests.test_expansion_main_board import expansion  # noqa: F401
 from tests.test_hub_shell_browser import deep_link
+from tests.test_player_splits_browser import WANT  # noqa: F401
 
 PHONE402 = {"width": 402, "height": 778}
-CARD = {"nba": "Karl", "nfl": "Sam"}
 LETTER = "#hub-decision .h-dec-chance :is(.h-grade,.h-grade-text,.h-model-band):visible"          # (Playwright's own :visible)
 PLAIN = LETTER.replace(":visible", "")
 SEEN = """() => { const b = document.getElementById('hub-detail'), u = b.querySelector('.v3p-evfull3 .v3p-ev3__used'), r = u && u.getBoundingClientRect();
@@ -85,7 +84,7 @@ def test_a_lean_opens_the_evidence_tab_too(browser, env, monkeypatch, key):   # 
             r["scout"].update(grade="Lean", units=0, hold=None, chance_withheld=False)
     c, p = page_with(browser, env, PHONE, "dark", [("**/api/upgrade/board?sport=nba*", lambda d: board_records(d, lean)), ("**/api/upgrade/line?sport=nba*", lambda d: lean(d["record"]))])
     try:
-        open3(p, "nba", CARD["nba"])
+        open_card(p, "nba", "Karl")
         n = p.locator(LETTER).first
         assert re.fullmatch("Lean (Over|Under)", n.inner_text().strip()) and n.get_attribute("role") == "button"
         if key:
@@ -119,15 +118,16 @@ def test_a_letter_tapped_before_the_answer_opens_evidence_when_it_is_in(browser,
     c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nfl")
     try:
         p.keyboard.press("Escape")
-        p.wait_for_function("!document.querySelector('#hub-detail .h-card-head') || document.querySelector('#hub-detail').getClientRects().length === 0")
         held = []
         p.route("**/api/upgrade/line?*", lambda r: held.append(r))
-        p.evaluate("ScoutV3.dropLineDocs && ScoutV3.dropLineDocs()")
-        p.locator("#hub-rows tr[data-record] .h-player").nth(1).click()
-        p.wait_for_selector("#hub-detail .h-card-head")
+        p.reload()                                                     # nothing in hand
+        p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
+        p.locator("#hub-sports [data-id=nfl]").click()
+        search(p, WANT["nfl"][0])
         p.wait_for_timeout(300)
-        if not held or p.locator("#hub-detail > .v3p-tabs3").count():
-            pytest.skip("this card's answer was already in hand")
+        p.locator("#hub-rows tr[data-record] .h-player").first.click()
+        p.wait_for_selector(PLAIN)
+        assert held and not p.locator("#hub-detail > .v3p-tabs3").count()
         p.locator(LETTER).first.click()
         assert not p.locator("#hub-detail > .v3p-tabs3").count()
         for r in held:
@@ -176,7 +176,7 @@ def test_a_finger_along_the_bars_shows_ten_games_in_order(browser, env, monkeypa
         view = p.evaluate("(() => { const s = document.querySelector('#hub-detail .v3p-top2 .v3s-scroll'); const r = s.getBoundingClientRect(); return [r.left, r.right, s.scrollWidth > s.clientWidth + 1, s.scrollLeft]; })()")
         bars = [b for b in p.evaluate(BARS) if view[0] + 14 < b[0] < view[1] - 4]
         bars = bars[-10:]
-        assert len(bars) >= (10 if n == "10" else 6)
+        assert len(bars) >= (10 if n == "10" else 6), (len(p.evaluate(BARS)), view, p.evaluate(BARS)[:2])
         assert view[2] == (n == "20")                                  # L20 is wider than a phone: it keeps its swipe, a rest starts the picking
         put("touchStart", bars[0][0], bars[0][1])
         if view[2]:
@@ -205,14 +205,15 @@ def test_up_and_down_over_the_bars_scrolls_and_picks_nothing(browser, env, monke
     try:
         show_chart(p, "10")
         put, b = finger(p), p.evaluate(BARS)[4]
-        top = p.evaluate("document.querySelector('#hub-detail').scrollTop")
+        top, was = p.evaluate("document.querySelector('#hub-detail').scrollTop"), p.evaluate(PICKED)
+        assert was[0] != b[2]
         put("touchStart", b[0], b[1])
         for i in range(1, 9):
             put("touchMove", b[0] + i, b[1] - 20 * i)
         put("touchEnd")
         p.wait_for_timeout(400)
         assert p.evaluate("document.querySelector('#hub-detail').scrollTop") > top + 80
-        assert p.evaluate(PICKED) == [None, None]
+        assert p.evaluate(PICKED) == was
     finally:
         c.close()
 
@@ -222,14 +223,15 @@ def test_a_wide_chart_still_swipes(browser, env, monkeypatch):   # noqa: F811
     try:
         show_chart(p, "20")
         put, q = finger(p), "document.querySelector('#hub-detail .v3p-top2 .v3s-scroll').scrollLeft"
-        left, b = p.evaluate(q), [b for b in p.evaluate(BARS) if 60 < b[0] < 340][0]
+        left, b, was = p.evaluate(q), [b for b in p.evaluate(BARS) if 60 < b[0] < 340][0], p.evaluate(PICKED)
+        assert was[0] != b[2]
         put("touchStart", b[0], b[1])
         for i in range(1, 9):
             put("touchMove", b[0] + 22 * i, b[1])
         put("touchEnd")
         p.wait_for_timeout(500)
         assert p.evaluate(q) < left - 60
-        assert p.evaluate(PICKED)[0] is None
+        assert p.evaluate(PICKED) == was
     finally:
         c.close()
 
