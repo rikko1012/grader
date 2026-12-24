@@ -136,6 +136,9 @@ html[data-ui-v3] #u-hub #hub-picks-section .u-st.push{color:var(--sc-muted)}
 html[data-ui-v3] #u-hub #hub-picks-section .u-st.void{color:var(--sc-faint)}
 html[data-ui-v3] #u-hub #hub-picks-section .u-st.pending{color:var(--sc-text)}
 html[data-ui-v3] #u-hub #hub-picks-section .u-st.pending::before{background:var(--sc-accent-fill)}
+/* sports.md #12: quiet settled rows so open/pending picks draw the eye first (contrast >=4.5:1 preserved) */
+html[data-ui-v3] #u-hub #hub-picks-section .u-pick.v3c-settled>button b{color:var(--sc-muted);font-weight:500}
+html[data-ui-v3] #u-hub #hub-picks-section .u-pick.v3c-settled>button[aria-expanded="true"] b{color:var(--sc-text);font-weight:600}
 html[data-ui-v3] #u-hub #hub-picks-section .v3c-saw{grid-area:saw;justify-self:end;color:var(--sc-faint);font-size:12px;line-height:16px;white-space:nowrap}
 /* the open receipt */
 html[data-ui-v3] #u-hub #hub-picks-section .u-pick-body{display:grid;gap:14px;padding:4px 16px 14px;background:var(--sc-s2)}

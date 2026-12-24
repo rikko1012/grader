@@ -107,7 +107,7 @@ def both(app, **how):
     return app(ua=SAFARI, **how), app(ua=APP, **how)
 
 
-@pytest.mark.parametrize("w,h,theme", [(402, 778, "dark"), (402, 778, "light"), (320, 568, "dark"), (430, 860, "dark")])
+@pytest.mark.parametrize("w,h,theme", [(402, 778, "dark"), (402, 778, "light"), (320, 568, "dark"), (430, 860, "dark"), (536, 1037, "dark"), (536, 1037, "light")])
 def test_the_board_is_the_sites_own(app, w, h, theme):
     site, p = both(app, w=w, h=h, theme=theme)
     assert p.evaluate("document.documentElement.hasAttribute('data-app-feel')") and not site.evaluate("document.documentElement.hasAttribute('data-app-feel')")

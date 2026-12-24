@@ -39,7 +39,7 @@ READY = "document.querySelector('#hub-studio-body .u-status b')?.textContent.inc
 TOAST = "document.getElementById('u-toast').textContent"
 LEGS = """() => [...document.querySelectorAll('#hub-studio-body .u-leg')].map(l => {
   const own = e => [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.nodeValue).join('').trim(), pick = l.querySelector('.u-leg-pick').cloneNode(true);
-  const kind = pick.querySelector('.u-lt')?.textContent || ''; pick.querySelector('.u-lt')?.remove();
+  const kind = pick.querySelector('.u-lt')?.textContent || ''; pick.querySelectorAll('.u-lt,.sb-lock').forEach(n => n.remove());
   return {name: own(l.querySelector('.u-leg-name')), pick: pick.textContent.replace(/\\s+/g, ' ').trim(), kind,
           read: l.querySelector('.sb-src').textContent.trim(), book: l.closest('.u-entry').querySelector('.u-entry-h > span').firstChild.nodeValue}; })"""
 

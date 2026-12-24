@@ -117,7 +117,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-hist{height:68px;display:flex;al
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-hist span{flex:1;min-width:0;background:var(--c-blue);border-radius:4px 4px 0 0}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-hist .is-out{background:var(--c-line2)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-bounds label{display:grid;grid-template-columns:36px minmax(60px,1fr) minmax(48px,auto);gap:10px;align-items:center;font-size:13px;color:var(--c-muted)}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-bounds input[type=range]{width:100%;margin:0;padding:0;accent-color:var(--c-blue);background:none;border:0;cursor:pointer;touch-action:pan-y}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-bounds input[type=range]{width:100%;margin:0;padding:0;accent-color:var(--c-blue);background:none!important;border:0;cursor:pointer;touch-action:pan-y}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-bounds output{font-weight:650;color:var(--c-text);text-align:right}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-content details{border-top:1px solid var(--c-line);padding:0;margin:0;background:none;border-radius:0}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-content summary{min-height:50px;display:flex;align-items:center;gap:8px;padding:0;font:600 15px/1.4 var(--c-body);color:var(--c-text);cursor:pointer}
@@ -134,7 +134,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-recipe label{font-size:15px;font
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-recipe>div{display:flex;gap:8px;margin:9px 0}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-recipe input{flex:1}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-recipe [data-save-status]{color:var(--c-blue);font-weight:600;margin-top:4px}
-@media(max-width:560px){
+@media(max-width:600px){
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3 dialog.v3s-modal{margin:auto auto 0;width:100vw;max-height:92dvh;max-height:calc(100dvh - max(14px,env(safe-area-inset-top)));border-radius:20px 20px 0 0;border-width:1px 0 0}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>:is(header,footer,.v3s-content){padding-left:16px;padding-right:16px}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-content .v3s-range{padding-left:12px;padding-right:12px}

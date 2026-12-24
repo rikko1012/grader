@@ -403,3 +403,54 @@ def test_v3_autobuild_presets_and_sport_bar(browser, env, monkeypatch, size):
         assert not p.errors, p.errors
     finally:
         c.close()
+
+
+def test_v3_my_slip_quick_check_and_lock_summary(browser, env, monkeypatch):
+    """My slip: 'Check a slip you have' finds open lines for typed names, reports unknown names honestly without
+    silently adding them, and 1-tap Add lands the pick in My slip."""
+    c, p = v3_page(browser, env, monkeypatch, "board", PHONE, "dark")
+    try:
+        p.wait_for_selector('#hub-rows tr[data-record]')
+        sample_name = p.locator('#hub-rows tr[data-record] .h-player b').first.inner_text().strip()
+        p.goto(env.url + '/#/slips?tab=slip')
+        p.wait_for_selector('[role=tab][data-hub=studio-tab][data-id=slip]')
+        p.locator('[role=tab][data-hub=studio-tab][data-id=slip]').click()
+        p.wait_for_selector('.sb-check > summary')
+        p.locator('.sb-check > summary').click()
+        p.locator('.sb-check__in').fill(f"{sample_name}, zzz_unknown_player_xyz")
+        p.locator('.sb-check__go').click()
+        p.wait_for_selector('.sb-check__add')
+        assert 'No open PrizePicks or Underdog line' in p.locator('.sb-check__out').inner_text()
+        p.locator('.sb-check__add').first.click()
+        p.wait_for_selector('#hub-studio-body .u-leg', timeout=20000)
+        no_h_scroll(p)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_v3_quick_check_never_mixes_two_players_and_prints_no_made_up_chance(browser, env, monkeypatch):
+    """a surname that is two people is two groups (a line on two players together comes last), an accent does not matter, and a line without a chance has none"""
+    c, p = v3_page(browser, env, monkeypatch, "board", PHONE, "dark")
+    try:
+        p.wait_for_selector('#hub-rows tr[data-record]')
+        p.goto(env.url + '/#/slips?tab=slip')
+        p.locator('[role=tab][data-hub=studio-tab][data-id=slip]').click()
+        p.wait_for_selector('.sb-check > summary')
+        p.evaluate("""() => { const line = (name, team, p, side = 'over') => ({sport: 'nba', player: {name, team}, event: {id: 'g'}, offer: {platform: 'prizepicks', line: 9.5},
+            market: {line_type: 'standard', stat: 'points', stat_label: 'Points', period_label: 'Full game'}, scout: {side, p_side: p, grade: 'B'}});
+          const all = {a: line('Dylan Harper + Josh Hart', '', .7), b: line('Dylan Harper', 'SAS', .55), c: line('Ron Harper', 'BOS', null), d: line('Luka Dončić', 'LAL', .6)};
+          window.ScoutV3.boardRecs = () => all; }""")
+        p.locator('.sb-check > summary').click()
+
+        def ask(what):
+            p.locator('.sb-check__in').fill(what)
+            p.locator('.sb-check__go').click()
+            return p.evaluate("[...document.querySelectorAll('.sb-check__grp')].map(g => [g.querySelector('strong').firstChild.textContent.trim(), g.querySelectorAll('li').length, (g.querySelector('small ~ small, li small') || {}).textContent])")
+        assert [g[:2] for g in ask("Harper")] == [["Dylan Harper", 1], ["Ron Harper", 1], ["Dylan Harper + Josh Hart", 1]]
+        assert "· 0.0%" not in p.locator('.sb-check__out').inner_text() and "NaN" not in p.locator('.sb-check__out').inner_text() and "55.0%" in p.locator('.sb-check__out').inner_text()
+        assert [g[0] for g in ask("ron harper")] == ["Ron Harper"] and [g[0] for g in ask("doncic")] == ["Luka Dončić"]
+        assert p.evaluate("typeof window.scoutNow()") == "number" and not p.errors
+        no_h_scroll(p)
+    finally:
+        c.close()

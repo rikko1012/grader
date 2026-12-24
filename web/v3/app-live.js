@@ -312,9 +312,11 @@
   /* the room it takes is added under the list or the sheet, and a field that is still under it is brought up. The search of the board is
      at the top and never moves (app-feel.js). */
   var eye = W.visualViewport;
+  /* what is seen of the page, in the page's own pixels, whatever size the app shows it at (ui_v3.app_scale) and with two fingers' zoom taken out */
+  function eyeTall() { return eye.height * (eye.width ? root.clientWidth / eye.width : 1); }
   function field() { var n = D.activeElement; return n && (n.nodeName === 'TEXTAREA' || n.nodeName === 'INPUT' && !/^(?:checkbox|radio|range|button|submit|file)$/.test(n.type)) ? n : null; }
   function room() {
-    var n = field(), h = n ? Math.round(root.clientHeight - eye.height * (eye.scale || 1)) : 0;
+    var n = field(), h = n ? Math.round(root.clientHeight - eyeTall()) : 0;
     if (h < 80) h = 0;
     if (root.hasAttribute('data-af-kb') !== !!h || h) { root.toggleAttribute('data-af-kb', !!h); root.style.setProperty('--af-kb', h + 'px'); }
     if (!h || n.id === 'hub-q') return;
@@ -335,7 +337,7 @@
   function typing() {
     if (W.innerWidth !== wide) { wide = W.innerWidth; tall = 0; }
     tall = Math.max(tall, W.innerHeight);
-    var away = small.matches && !!field() && tall - Math.min(W.innerHeight, eye ? eye.height * (eye.scale || 1) : W.innerHeight) >= 120;
+    var away = small.matches && !!field() && tall - Math.min(W.innerHeight, eye ? eyeTall() : W.innerHeight) >= 120;
     clearTimeout(after);
     if (away) root.setAttribute('data-af-typing', '');
     else if (root.hasAttribute('data-af-typing')) after = setTimeout(function () { root.removeAttribute('data-af-typing'); }, 120);

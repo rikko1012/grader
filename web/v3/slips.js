@@ -99,10 +99,36 @@
     legIx = {n: keys.length, map: map};
     return map;
   }
+  function nowMs() {
+    return window.scoutNow ? window.scoutNow() : Date.now();                /* the server's clock (upgrade.js), not the phone's */
+  }
+  function fmtLock(iso) {
+    var ms = iso ? Date.parse(iso) - nowMs() : NaN;
+    if (!isFinite(ms)) return null;
+    if (ms <= 0) return {text: 'Started', cls: 'is-started', ms: ms};
+    var mins = Math.round(ms / 60000);
+    if (mins > 24 * 60) return null;
+    if (mins < 60) return {text: 'Starts in ' + Math.max(1, mins) + 'm', cls: 'is-soon', ms: ms};
+    var h = Math.floor(mins / 60), m = mins % 60;
+    return {text: 'Starts in ' + h + 'h' + (m ? ' ' + m + 'm' : ''), cls: '', ms: ms};
+  }
   function legStake(leg) {
     var x = leg.querySelector('[data-u="leg-x"]'), read = leg.querySelector('.sb-read');
-    if (!x || !read || !V.stakeOf) return;
-    var r = legIndex()[x.getAttribute('data-id')], st = leg.dataset.stake || (r ? V.stakeOf(r, null) : null), have = read.querySelector('.sb-stake');
+    if (!x || !read) return;
+    var r = legIndex()[x.getAttribute('data-id')];
+    /* live lock countdown pill (PickFinder builder parity, peers.md #17) */
+    var lock = r && r.event ? fmtLock(r.event.lock_utc || r.event.start_utc) : null;
+    var lkEl = leg.querySelector('.sb-lock'), pick = leg.querySelector('.u-leg-pick');
+    if (lock && pick) {
+      if (!lkEl) { lkEl = document.createElement('span'); lkEl.className = 'sb-lock'; pick.appendChild(lkEl); }
+      var cls = 'sb-lock' + (lock.cls ? ' ' + lock.cls : '');
+      if (lkEl.className !== cls) lkEl.className = cls;
+      if (lkEl.textContent !== lock.text) lkEl.textContent = lock.text;
+    } else if (lkEl) {
+      lkEl.remove();
+    }
+    if (!V.stakeOf) return;
+    var st = leg.dataset.stake || (r ? V.stakeOf(r, null) : null), have = read.querySelector('.sb-stake');
     if (st == null) { if (have) have.remove(); return; }
     var html = 'Stake <b>' + esc(st) + 'U</b>';
     if (!have) { have = document.createElement('small'); have.className = 'sb-stake'; read.appendChild(have); }
@@ -136,12 +162,89 @@
       e.querySelectorAll('.u-slip-metrics b').forEach(function (b) { if (!pay && /×$/.test(b.textContent.trim())) pay = b.textContent.trim(); });
       rows.push([textOf(h) + (type ? ' · ' + type.textContent.trim() : ''), picks + (picks === 1 ? ' pick' : ' picks') + (pay ? ' · ' + pay : '')]);
     });
+    /* weakest-link callout + earliest lock across legs on screen */
+    var ix = legIndex(), lowest = null, startedN = 0, soonest = null;
+    sec.querySelectorAll('#hub-studio-body .u-leg').forEach(function (leg) {
+      var b = leg.querySelector('.sb-read > b'), nm = leg.querySelector('.u-leg-name');
+      var pct = b ? parseFloat(b.textContent) : NaN;
+      if (isFinite(pct) && (!lowest || pct < lowest.pct)) lowest = {pct: pct, name: textOf(nm) || 'Pick'};
+      var x = leg.querySelector('[data-u="leg-x"]'), r = x && ix[x.getAttribute('data-id')];
+      var lk = r && r.event ? fmtLock(r.event.lock_utc || r.event.start_utc) : null;
+      if (lk) {
+        if (lk.ms <= 0) startedN++;
+        else if (!soonest || lk.ms < soonest.ms) soonest = lk;
+      }
+    });
+    if (lowest && sec.querySelectorAll('#hub-studio-body .u-leg').length >= 2) {
+      rows.push(['Lowest chance', lowest.name + ' · ' + lowest.pct.toFixed(1) + '%']);
+    }
+    if (startedN > 0) rows.push(['First lock', startedN + (startedN === 1 ? ' pick started' : ' picks started')]);
+    else if (soonest) rows.push(['First lock', soonest.text.replace(/^Starts /, '')]);
     var st = sec.querySelector('#hub-studio-body .u-status p span');
     var at = st && /Checked (.+?)\.?$/.exec(st.textContent.trim());
     if (at) rows.push(['Checked', at[1]]);
     var html = '<h3>This slip</h3><dl>' + rows.map(function (r) { return '<div><dt>' + esc(r[0]) + '</dt><dd class="sc-num">' + esc(r[1]) + '</dd></div>'; }).join('') + '</dl>';
     if (card.innerHTML !== html) card.innerHTML = html;
     card.hidden = false;
+  }
+
+  /* ---------------------------------------------------------------- "Check a slip you have" (PLAN 6.7 / peers #11) */
+  function normName(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ø/gi, 'o').replace(/ł/gi, 'l').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  function buildQuickCheck(aside) {
+    if (!aside || aside.querySelector('.sb-check')) return;
+    var box = document.createElement('details');
+    box.className = 'sb-check';
+    box.innerHTML =
+      '<summary>Check a slip you have</summary>' +
+      '<div class="sb-check__body">' +
+        '<p class="sb-check__hint">Enter 1–6 player names (comma or new line) to find their open lines. Each line shows the Grader’s side.</p>' +
+        '<textarea class="sb-check__in" rows="2" placeholder="e.g. donk, m0NESY, LeBron" aria-label="Player names to check"></textarea>' +
+        '<div class="sb-check__acts">' +
+          '<button type="button" class="sb-check__go">Find props</button>' +
+          '<button type="button" class="sb-check__clr">Clear</button>' +
+        '</div>' +
+        '<div class="sb-check__out" aria-live="polite"></div>' +
+      '</div>';
+    aside.appendChild(box);
+    var inp = box.querySelector('.sb-check__in'), out = box.querySelector('.sb-check__out');
+    function search() {
+      var names = String(inp.value || '').split(/[\n,;]+/).map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 6);
+      if (!names.length) { out.innerHTML = ''; return; }
+      var recs = V.boardRecs ? V.boardRecs() : {}, keys = Object.keys(recs);
+      var rows = keys.map(function (k) { return {k: k, r: recs[k]}; }).filter(function (x) {
+        var r = x.r;
+        return r && r.player && r.offer && (r.offer.platform === 'prizepicks' || r.offer.platform === 'underdog') &&
+          r.market && r.market.line_type === 'standard' && r.scout && r.scout.side;
+      });
+      out.innerHTML = names.map(function (raw) {
+        var q = normName(raw);
+        var hits = q.length >= 2 ? rows.filter(function (x) { return normName(x.r.player.name).indexOf(q) >= 0; }) : [];
+        hits.sort(function (a, b) { return (b.r.scout.p_side || 0) - (a.r.scout.p_side || 0); });
+        if (!hits.length) return '<div class="sb-check__grp"><strong>' + esc(raw) + '</strong><p class="sb-check__none">No open PrizePicks or Underdog line on the loaded boards.</p></div>';
+        /* one group per player: a surname can be two people, and each line stands under the name it belongs to */
+        var who = [], at = {};
+        hits.forEach(function (x) {
+          var id = x.r.sport + '|' + normName(x.r.player.name) + '|' + ((x.r.event || {}).id || '');
+          if (!at[id]) who.push(at[id] = {name: x.r.player.name, team: (x.r.player || {}).team || '', hits: []});
+          at[id].hits.push(x);
+        });
+        var exact = who.filter(function (w) { return normName(w.name) === q; });
+        if (exact.length) who = exact;
+        var pair = function (w) { return w.name.indexOf(' + ') > 0 ? 1 : 0; };      /* the player before a line on two players together */
+        who.sort(function (a, b) { return pair(a) - pair(b); });
+        return who.slice(0, 4).map(function (w) {
+          return '<div class="sb-check__grp"><strong>' + esc(w.name) + (who.length > 1 && typeof w.team === 'string' && w.team ? ' <small>' + esc(w.team) + '</small>' : '') + '</strong><ul>' + w.hits.slice(0, 4).map(function (x) {
+            var r = x.r, side = r.scout.side === 'over' ? 'Over' : 'Under', c = r.scout.p_side, p = typeof c === 'number' && isFinite(c) ? ' · ' + (c * 100).toFixed(1) + '%' : '';
+            var plat = r.offer.platform === 'prizepicks' ? 'PrizePicks' : 'Underdog';
+            var g = r.scout.grade && !r.scout.letter_held ? '<span class="sc-grade sc-grade--sm">' + esc(r.scout.grade) + '</span>' : '';
+            return '<li><span class="sb-check__m"><b>' + esc(side + ' ' + r.offer.line + ' ' + (r.market.stat_label || r.market.stat)) + '</b><small>' + esc(plat + ' · ' + (r.market.period_label || r.market.period) + p) + '</small></span>' + g +
+              '<button type="button" class="sb-check__add" data-hub="add" data-id="' + esc(x.k) + '" aria-label="' + esc('Add ' + r.player.name + ' ' + side + ' ' + r.offer.line) + '">+ Add</button></li>';
+          }).join('') + '</ul></div>';
+        }).join('') + (who.length > 4 ? '<p class="sb-check__none">' + (who.length === 5 ? '1 more player matches “' : (who.length - 4) + ' more players match “') + esc(raw) + '”. Type the full name.</p>' : '');
+      }).join('');
+    }
+    box.querySelector('.sb-check__go').addEventListener('click', search);
+    box.querySelector('.sb-check__clr').addEventListener('click', function () { inp.value = ''; out.innerHTML = ''; inp.focus(); });
   }
 
   /* ---------------------------------------------------------------- Auto-build: quick presets, sport shortcuts & segmented controls */
@@ -500,6 +603,7 @@
     if (panel) {
       var aside = document.createElement('div'); aside.className = 'sb-aside';
       aside.innerHTML = '<div class="sb-sum sb-sum--slip" hidden></div>';
+      buildQuickCheck(aside);
       if (explain) aside.appendChild(explain);
       panel.appendChild(aside);
     }
@@ -533,6 +637,7 @@
       if (el) new MutationObserver(q).observe(el, {childList: true, subtree: true, characterData: true});
     });
     sec.querySelectorAll('[data-studio-panel]').forEach(function (p) { new MutationObserver(q).observe(p, {attributes: true, attributeFilter: ['hidden']}); });
+    setInterval(function () { if (!document.hidden && !sec.hidden) q(); }, 30000);      /* the countdowns go on by themselves */
     document.addEventListener('scout-v3-recs', function () { legIx.n = -1; q(); });   /* a new board answer: stakes re-read */
     run();
   }

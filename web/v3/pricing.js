@@ -775,7 +775,7 @@
       v.sheet.before(v.body);
       v.sheet.remove();
       v.sheet = null;
-    } else if (pane === 'ev' && !v.sheet && root.matchMedia?.('(max-width: 560px)').matches &&
+    } else if (pane === 'ev' && !v.sheet && root.matchMedia?.('(max-width: 600px)').matches &&
         typeof root.HTMLDialogElement?.prototype?.showModal === 'function') {
       v.sheet = document.createElement('dialog');
       v.sheet.className = 'pg-ev-sheet';

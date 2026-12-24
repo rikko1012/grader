@@ -31,6 +31,13 @@ SPY = """(() => { window.__moves = []; const o = Element.prototype.animate; Elem
   window.__felt = []; window.webkit = {messageHandlers: {propGraderResearch: {postMessage: m => window.__felt.push(m)}}}; })();"""
 
 
+
+@pytest.fixture(autouse=True)
+def one_pixel_is_one_pixel(monkeypatch):
+    """the numbers in this file are both the finger's and the page's; the size the app is shown at has its own file (test_app_size_1224_browser.py)"""
+    monkeypatch.setenv("SCOUT_APP_SCALE", "1")
+
+
 class Finger:
     def __init__(self, c, p):
         self.p, self.cdp = p, c.new_cdp_session(p)

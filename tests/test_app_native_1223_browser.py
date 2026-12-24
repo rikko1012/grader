@@ -217,7 +217,7 @@ SAME = {**BAR, ".a-no": ".rx-sport-list", ".a-ap": ".rx-book-list", ".a-vw b": '
 PLACES = """qs => qs.map(q => { const n = document.querySelector(q); if (!n) return q; const r = n.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(x => Math.round(x * 2) / 2); })"""
 
 
-@pytest.mark.parametrize("w,h", [(402, 778), (430, 860), (390, 763), (375, 667), (320, 568)])
+@pytest.mark.parametrize("w,h", [(402, 778), (430, 860), (390, 763), (375, 667), (320, 568), (536, 1037), (573, 1147), (500, 889), (427, 757)])
 def test_the_page_takes_over_without_a_move(phone, w, h):
     p = phone("/#/board?sport=nba", setup=hold, wait=None, until="commit", w=w, h=h)
     p.wait_for_function(PAINTED)

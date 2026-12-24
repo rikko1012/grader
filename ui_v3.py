@@ -256,6 +256,33 @@ def _script(part):
     return b"<script>" + js[js.index(b"*/") + 2:].strip().replace(b"</", b"<\\/") + b"</script>"
 
 
+APP_VIEW = re.compile(rb'<meta name="viewport"[^>]*>')
+
+
+def app_scale():
+    """app-size-1224 (owner 2026-12-24, with a picture of the site in Safari at 75 %: "Make the in app feel & look like this"): how large the
+    iPhone app shows its page. 0.75 = a page a third wider on the same glass, so more of the board and the phone layout of 536 px. Read per
+    request, no deploy: SCOUT_APP_SCALE=1 (or 0, off, no, false) is the size before, 0.74 to 1 in between (below that the largest iPhone, 440 wide, passes
+    600 px and leaves the phone layout). The site itself never changes."""
+    say = os.environ.get("SCOUT_APP_SCALE", "0.75").strip().lower()
+    if say in ("off", "no", "false"):
+        return 1.0
+    try:
+        v = round(float(say), 3)
+    except ValueError:
+        return 0.75
+    return v if 0.74 <= v <= 1 else 1.0
+
+
+def _app_size(out):
+    v = app_scale()
+    if v == 1:
+        return out
+    s = b"%g" % v
+    # shell.js and app-like.js leave a page alone that says both maximum-scale and user-scalable
+    return APP_VIEW.sub(b'<meta name="viewport" content="width=device-width, initial-scale=' + s + b', minimum-scale=' + s + b', maximum-scale=' + s + b', user-scalable=no">', out, count=1)
+
+
 def _app_copy(out):
     """The page as the iPhone app gets it. No style sheet holds up the first paint: each is fetched at once (preload) and switched on when it is
     in (the same place in the head, so the same order of rules); app-first.html stands in front until they and the scripts are ready."""
@@ -391,7 +418,7 @@ def page(body, name, app=False):
     """The v3 copy of a page's bytes (already upgraded or not). Memoised per body OBJECT, as upgrade_page is (and per sport list on
     the landing page, two env reads). app = the iPhone app's own copy (for_app)."""
     sp = sports_on() if name == "landing" else ""
-    key = (id(body), name, sp, card_layout(), cards_on(), switch_on(), launch_parts(), app_feel_on(), app and my_sports_on(), app and community_on(), app, tools_new_on())
+    key = (id(body), name, sp, card_layout(), cards_on(), switch_on(), launch_parts(), app_feel_on(), app and my_sports_on(), app and community_on(), app and app_scale(), tools_new_on())
     hit = _PAGE.get(key)
     if hit is not None and hit[0] is body:
         return hit[1]
@@ -403,7 +430,7 @@ def page(body, name, app=False):
         if sp:                               # the landing's sport list, on the <html> mark _build added
             out = out.replace(b'<html data-ui-v3="1"', b'<html data-v3-sports="' + sp.encode() + b'" data-ui-v3="1"', 1)
         if app:
-            out = _app_copy(out)
+            out = _app_size(_app_copy(out))
         if len(_PAGE) > 24:                  # a handful of pages x variants; old versions drop when a file changes
             _PAGE.clear()
         _PAGE[key] = (body, out)
