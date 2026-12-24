@@ -160,6 +160,102 @@
     });
   }
 
+  /* ---------------------------------------------------------------- 6. sideways flick / arrow step between open player cards (sports.md #6) */
+  function boardKeys() {
+    var rows = D.querySelectorAll('#hub-rows > tr[data-record]');
+    var out = [], seen = Object.create(null);
+    for (var i = 0; i < rows.length; i++) {
+      var k = rows[i].getAttribute('data-record');
+      if (k && !seen[k]) { seen[k] = 1; out.push(k); }
+    }
+    return out;
+  }
+  function activeCardKey() {
+    var head = D.querySelector('#hub-detail .h-card-head');
+    if (head && head.__v3Card && head.__v3Card.record && head.__v3Card.record.key) return head.__v3Card.record.key;
+    var add = D.querySelector('#hub-detail [data-hub="detail-add"][data-id], #hub-detail [data-id]');
+    return add ? add.getAttribute('data-id') : '';
+  }
+  function stepCard(dir) {
+    var card = $('hub-card');
+    if (!card || card.hidden) return false;
+    var keys = boardKeys();
+    if (keys.length < 2) return false;
+    var cur = activeCardKey(), idx = keys.indexOf(cur);
+    if (idx < 0) return false;
+    var next = keys[idx + dir];
+    if (!next) return false;
+    var bell = typeof W.GraderBell === 'function' ? W.GraderBell() : null;
+    if (bell && typeof bell.open === 'function') {
+      bell.open(next);
+    } else {
+      var btn = D.querySelector('#hub-rows > tr[data-record="' + next.replace(/"/g, '\\"') + '"] .h-player[data-id]');
+      if (btn) btn.click(); else return false;
+    }
+    var detail = $('hub-detail');
+    if (detail) {
+      detail.classList.remove('q-slide-l', 'q-slide-r');
+      void detail.offsetWidth;
+      detail.classList.add(dir > 0 ? 'q-slide-l' : 'q-slide-r');
+    }
+    return true;
+  }
+  function wireCardSwipe() {
+    var card = $('hub-card');
+    if (!card || card.__qSwipe) return;
+    card.__qSwipe = true;
+    var sx = 0, sy = 0, st = 0, skipSwipe = false;
+    var IGNORE = '.v3p-tabs3,.v3s-scroll,.h-player-markets,.v3p-c2__plot,.v3p-parlay-strip,.v3p-tablewrap,table,input,select,textarea,[role="slider"]';
+    card.addEventListener('touchstart', function (e) {
+      if (card.hidden || !e.touches || e.touches.length !== 1) { skipSwipe = true; return; }
+      if (e.target && e.target.closest && e.target.closest(IGNORE)) { skipSwipe = true; return; }
+      skipSwipe = false;
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now();
+    }, {passive: true});
+    card.addEventListener('touchend', function (e) {
+      if (skipSwipe || card.hidden || !e.changedTouches || !e.changedTouches.length) return;
+      var dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy, dt = Date.now() - st;
+      if (dt > 650 || Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+      stepCard(dx < 0 ? 1 : -1);
+    }, {passive: true});
+    W.addEventListener('keydown', function (e) {
+      if ((e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || top()) return;
+      if (card.hidden) return;
+      var at = D.activeElement;
+      if (at && at !== D.body && at.closest('input,select,textarea,[contenteditable],[role=tab],[role=slider]')) return;
+      if (stepCard(e.key === 'ArrowRight' ? 1 : -1)) e.preventDefault();
+    });
+  }
+
+  /* ---------------------------------------------------------------- 7. rolling digit transition when card line/chance/proj updates (craft.md #3) */
+  function wireDigitRoll() {
+    var detail = $('hub-detail');
+    if (!detail || detail.__qRoll) return;
+    detail.__qRoll = true;
+    var lastWho = '', prev = Object.create(null);
+    var parseVal = function (s) { var m = /-?\d+(?:\.\d+)?/.exec(String(s || '').replace(/,/g, '')); return m ? parseFloat(m[0]) : NaN; };
+    function check() {
+      var head = detail.querySelector('.h-card-head h3');
+      var who = head ? head.textContent.trim() : '';
+      if (!who) { lastWho = ''; prev = Object.create(null); return; }
+      var samePlayer = who === lastWho;
+      lastWho = who;
+      var sels = [['line', '#hub-decision .h-dec-line, .v3p-sel3 .v3p-big'], ['chance', '#hub-decision .h-dec-chance > b'], ['proj', '#hub-decision .h-dec-proj b']];
+      sels.forEach(function (pair) {
+        var k = pair[0], el = detail.querySelector(pair[1]);
+        if (!el) return;
+        var txt = el.textContent.trim(), v = parseVal(txt);
+        if (samePlayer && prev[k] && prev[k].txt !== txt && isFinite(v) && isFinite(prev[k].v)) {
+          el.classList.remove('q-roll-up', 'q-roll-dn');
+          void el.offsetWidth;
+          el.classList.add(v > prev[k].v ? 'q-roll-up' : 'q-roll-dn');
+        }
+        prev[k] = {txt: txt, v: v};
+      });
+    }
+    new MutationObserver(check).observe(detail, {childList: true, subtree: true, characterData: true});
+  }
+
   /* ---------------------------------------------------------------- wiring: once the hub is in the page */
   function wire() {
     var hub = $('u-hub');
@@ -169,6 +265,8 @@
     watch('hub-pagination', pager);
     watch('hub-picks-body', lastNight);
     watchSlipPop();
+    wireCardSwipe();
+    wireDigitRoll();
   }
   wire();
   if (!$('u-hub')) { var mo = new MutationObserver(function () { if ($('u-hub')) { mo.disconnect(); wire(); } }); mo.observe(D.body, {childList: true}); }

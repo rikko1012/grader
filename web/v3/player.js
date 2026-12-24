@@ -2104,11 +2104,11 @@
       + (study ? V.splits.controls(study, list) : '')
       + '<div class="v3p-c2__sum' + (parlayStrip && !(t && t.push) ? ' is-compact' : '') + '" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
       + factBar
-      + parlayStrip
       + (study && n > 20 ? '<div class="v3s-scroll" tabindex="0" role="region" aria-label="All results, scroll to view older games">' : '')
       + '<div class="v3p-c2__plot' + (years ? ' has-years' : '') + '"' + (line != null || n > 20 ? ' style="' + (line != null ? '--ln:' + (line / hi * 100).toFixed(1) + '%;' : '') + (n > 20 ? 'min-width:' + (n * 28 + 60) + 'px' : '') + '"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars' + (n > 12 ? ' is-many' : n > 6 ? ' is-some' : '') + '" data-n="' + n + '">' + bars + projBar + '</div></div>'
       + (study && n > 20 ? '</div>' : '')
       + '<p class="v3p-c2__cap">Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + ', oldest to newest' + (line != null ? ' · dashed line = ' + esc(line) : '') + (projBar ? ' · dashed bar = projection' : '') + (stacked ? ' · Maps stack from the bottom.' : '') + (marked ? ' · ● Long map or blowout' : '') + '</p>'
+      + parlayStrip
       + supportStrip
       + detail + (L3 && V.inspectLine && !(study && study.changed) ? V.inspectLine({r: r, doc: doc, line: line, side: side, list: list, sel: sel, stat: stat, period: per,
           grade: !r.extra && doc.grade_inputs && doc.grade_inputs.sport === r.sport && sameBlock(r, doc.grade_inputs) ? doc.grade_inputs : null}) : '')
