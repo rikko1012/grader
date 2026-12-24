@@ -325,6 +325,19 @@ def test_a_member_who_comes_back_keeps_what_is_new(full):
     assert not ad._ST["jobs"] and changes(new, everything(full.dir)) == ({}, {})
 
 
+def test_a_member_who_comes_back_starts_empty_in_the_same_process(full, monkeypatch):
+    monkeypatch.setenv("SCOUT_WORKSPACE_PREVIEW", "1")
+    wm, store = ad._member(A), wa.store()
+    store.submit(lambda con: con.execute("UPDATE member_state SET slip=NULL, prefs='{\"mine\":1}', views=NULL, watch=NULL, studio=NULL WHERE member=?", (wm,)))
+    assert store.rev(wm) and store.state_rev(wm)                     # remembered now, and gone from memory with the rows
+    was = ask(full, "GET", "/preview/workspace/api/state", held=cookie())
+    ask(full, "POST", ad.ROUTE, order(), cookie())
+    now = ask(full, "GET", "/preview/workspace/api/state", held=cookie(ago=-2))
+    new = ask(full, "GET", "/preview/workspace/api/state", held=w._sign({"u": "user_9", "n": "m", "ok": True, "at": NOW, "chk": NOW - 10, "exp": NOW + 9000}))
+    assert (was.code, now.code) == (200, 200) and not store.rev(wm) and not store.state_rev(wm)
+    assert now.json != was.json and (new.code != 200 or now.json == new.json)          # as somebody who was never here
+
+
 def test_a_result_written_late_goes_with_the_second_look(full):
     ask(full, "POST", ad.ROUTE, order(), cookie())
     wa.store().submit(lambda con: fill(con, "settlements", receipt_id="r1", revision=2, result="miss", supersedes=None))
@@ -368,6 +381,10 @@ def test_signed_out_everywhere_and_nobody_else(full):
     forget()                                                            # and after a restart too
     assert [bool(w.session(c)) for c in (phone, laptop, old, other)] == [False, False, False, True]
     assert not ask(full, "GET", "/auth/me", held=laptop).json["signed_in"] and ask(full, "GET", "/auth/me", held=other).json["member"] is True
+    for held in (phone, laptop, old):                                   # every reader of the cookie says the same
+        assert not w.cookie_valid(held) and w.cookie_user(held) is None and not w.cookie_refused(held)
+        assert ask(full, "GET", ad.PAGE, held=held).text == ask(full, "GET", ad.PAGE).text
+    assert w.cookie_valid(other) and w.cookie_user(other) == B
     later = cookie(ago=-2)                                              # signed in again: access follows the plan at Whop, as ever
     assert w.session(later)["ok"] is True
     full.whop.paid = {B}
@@ -449,7 +466,7 @@ def test_a_fresh_sign_in_is_really_a_new_one(site):
 
 def test_the_policy_page_says_it_only_while_it_is_true(site, monkeypatch):
     on = ask(site, "GET", "/privacy").text
-    assert legal.DELETE_WORDS in on
+    assert on.count(legal.DELETE_WORDS) == 1 and not any(legal.DELETE_WORDS in ask(site, "GET", p).text for p in ("/terms", "/contact"))
     monkeypatch.delenv("SCOUT_DELETE_ACCOUNT")
     off = ask(site, "GET", "/privacy").text
     assert legal.DELETE_WORDS not in off and on.replace(" " + legal.DELETE_WORDS, "") == off
@@ -473,6 +490,8 @@ def test_switched_off_nothing_is_there(full, monkeypatch):
     held, plain = cookie(), w._sign({"u": A, "n": "m", "ok": True, "chk": NOW - 9, "exp": NOW + 9000})
     monkeypatch.delenv("SCOUT_DELETE_ACCOUNT")
     before = everything(full.dir)
+    for path in ("/web/account/delete.html", "/account/delete.html", "/account/delete", "/v3/account-delete.js", "/v3/account-delete.css"):
+        assert b"account-delete" not in ask(full, "GET", path, held=held).raw and b"Delete my account data" not in ask(full, "GET", path, held=held).raw, path
     unknown, off = (ask(full, "POST", p, order(), held) for p in ("/api/account/unknown", ad.ROUTE))
     drop = ("Date",)
     assert (off.code, off.raw) == (unknown.code, unknown.raw)
@@ -522,6 +541,12 @@ def test_the_sports_service_is_told_who_by_a_token_alone(full, sports):
     job.web_at -= 2000
     ad._work(job, server)
     assert [c[2]["late"] for c in sports.calls] == [False, True] and not ad._ST["jobs"]
+
+
+def test_the_proxy_upstream_has_no_scheme(full, sports, monkeypatch):
+    monkeypatch.setenv("SPORTS_UPSTREAM", "sports-private:10000")
+    ask(full, "POST", ad.ROUTE, order(), cookie())
+    assert sports.calls[0][0] == "http://sports-private:10000"
 
 
 @pytest.mark.parametrize("answer", [{"done": False}, OSError("no route"), ad.urllib.error.HTTPError("u", 404, "not found", email.message.Message(), io.BytesIO())])

@@ -412,6 +412,7 @@ def _sports(srv, job, late):
         _say("no sports token")
         return False
     bases = [b for b in (workspace_sports.internal_base(), (doc.get("api_base") or "").rstrip("/") or (os.environ.get("SPORTS_UPSTREAM") or "").strip().rstrip("/")) if b]
+    bases = [b if "://" in b else "http://" + b for b in bases]          # the proxy's upstream is host:port
     if not bases:
         return True                         # sports runs inside this process (a developer's machine only)
     for i, base in enumerate(bases):
