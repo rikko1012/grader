@@ -20,6 +20,7 @@
   const isStr = (v) => typeof v === "string";
   const isNum = (v) => typeof v === "number" && Number.isFinite(v);
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const launched = (part) => ` ${document.documentElement.dataset.launch || ""} `.includes(` ${part} `);   /* launch parts that are on (ui_v3.LAUNCH) */
   const guard = (fn) => function () { try { return fn.apply(this, arguments); } catch (e) { if (window.console) console.warn("upgrade", e); return undefined; } };
   const idem = () => Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
   const debounce = (fn, ms) => { let t = null; return (...a) => { clearTimeout(t); t = setTimeout(() => { t = null; fn(...a); }, ms); }; };
@@ -860,13 +861,20 @@
     return null;
   }
   /* Facts about one leg against the rest of its entry, shown at once on the slip (the server's check stays the authority). */
-  function legNotes(l) {
-    const out = [];
+  function legNotes(l, once) {
+    const out = [], match = once ? T.legs.filter((o) => o.book === l.book && o.sport === l.sport && o.event_id === l.event_id) : null;
     T.legs.forEach((o) => {
       if (o.id === l.id || o.book !== l.book || o.sport !== l.sport) return;
       if (o.player_key === l.player_key) out.push(`${o.player} is on this entry twice. One leg per player.`);
+      else if (once) return;
       else if (o.event_id === l.event_id) out.push(`Same match as ${o.player}: results can move together.${l.book === "prizepicks" && o.team !== l.team && !R.me?.features?.build_modes?.pair_sports?.prizepicks?.includes(l.sport) ? " PrizePicks keeps its same-match limits in its app; Grader does not offer opposing players here." : ""}`);
     });
+    /* on the slip a match says it once, under its first pick, with every other name in it (launch 2.11) */
+    if (once && match[0].id === l.id) {
+      const mates = match.filter((o) => o.player_key !== l.player_key), names = [...new Set(mates.map((o) => o.player))];
+      const apart = l.book === "prizepicks" && new Set(match.map((o) => o.team)).size > 1 && !R.me?.features?.build_modes?.pair_sports?.prizepicks?.includes(l.sport);
+      if (names.length) out.push(`Same match as ${names.length > 1 ? names.slice(0, -1).join(", ") + " and " : ""}${names[names.length - 1]}: results can move together.${apart ? " PrizePicks keeps its same-match limits in its app; Grader does not offer opposing players here." : ""}`);
+    }
     return [...new Set(out)];
   }
   /* qol-1223: the small helps are on (SCOUT_QOL_1223), on the v3 pages only */
@@ -1350,6 +1358,7 @@
     } catch (err) { c = null; }
     T.copyBusy = false;
     paintTray();
+    if (launched("slip") && sig() !== before) { say("Your slip changed. Press Copy again."); return; }
     if (!c || !c.ok) { say(`The check did not pass. Nothing from the ${e.label} entry is on your clipboard.`); return; }
     try { await navigator.clipboard.writeText(entryText(e)); say(`Copied ${e.label} entry as text`); } catch (err) { say(`Copy failed. Nothing from the ${e.label} entry is on your clipboard.`); }
   }
@@ -1480,7 +1489,156 @@
          ex.length ? `Removed ${picksWord(ex.length, "expired")} (added more than 4 days ago): ${ex.map(l=>l.player).join(', ')}.` : ""].filter(Boolean).join(" "));
   }
 
+  /* ---- the slip as a picture (launch 2.12): the board's calm card, dark in either theme. Every word, letter and chance comes from the
+     functions that print the slip, so the picture cannot say more than the slip does: no payout, no combined chance, no result. ---- */
+  const PIC = { bg: "#0c0e11", card: "#15191f", hair: "rgba(255,255,255,.085)", ink: "#f2f5f9", soft: "#a7b1c1", disc: "#262d38",
+    chip: { A: ["#41cd8c", "#04170e"], B: ["#5fadf8", "#04111f"], C: ["#e2b453", "#1c1303"] }, plain: ["#3a4352", "#e3e8f0"] };
+  const picFont = (size, weight) => (weight === 600 ? `600 ${size}px PGBoardStrong,Inter,system-ui,sans-serif` : `${weight} ${size}px Inter,system-ui,sans-serif`);
+  const soonest = (p, ms) => Promise.race([p, new Promise((res) => setTimeout(() => res(null), ms))]).catch(() => null);   /* a sheet opens only shortly after the tap: nothing is waited for longer */
+  const picImage = (src) => (!src ? Promise.resolve(null) : new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src; }));
+  const picRecord = (l) => { const r = R.boards[l.sport]?.recs?.get(offerKey(l.book, l.row_id)); return r && r.event.id === l.event_id ? r : null; };
+  /* our own pictures only (an image from elsewhere would lock the canvas), by the player's exact id: a name alone never picks a face */
+  async function picFaces(legs) {
+    const lists = new Map();
+    await Promise.all([...new Set(legs.map((l) => l.sport))].map(async (sport) => {
+      const doc = await fetch(`/img/index/${sport}.json`, { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (isObj(doc?.p)) lists.set(sport, doc.p);
+    }));
+    return Promise.all(legs.map((l) => {
+      const n = espnIdOf(l.sport, null, l.player_key), id = picRecord(l)?.player.id || (n ? `${l.sport}:player:espn:${n}` : null), p = lists.get(l.sport);
+      const own1 = (u) => (isStr(u) && /^\/img\/[pt]\//.test(u) ? u : null), f = p && id != null && own(p, id) ? p[id] : null;
+      return Promise.all([picImage(own1(f?.[0])), picImage(own1(f?.[1]))]);
+    }));
+  }
+  function picLeg(l) {
+    const r = picRecord(l), label = legLabel(l), m = /^(?:([A-F][+-]?)|Lean) (?:Over|Under)$/.exec(label), kind = l.line_type || r?.market.line_type || "standard";
+    const against = /^(?:Grader|Scout) side/.test(label), p = against || legWithheld(l) ? null : legPrinted(l);
+    const lean = !!m && !m[1] || !!r && r.scout.side === l.side && window.ScoutV3?.leanOnly?.(r) === true;
+    const words = l.player.trim().split(/\s+/);
+    return { name: l.player, two: (words.length > 1 ? words[0][0] + words[words.length - 1][0] : words[0].slice(0, 2)).toUpperCase(),
+      bet: `${cap(l.side)} ${l.line}`, stat: l.stat_label, more: [/^full (?:game|match)$/i.test(l.period_label) ? "" : l.period_label, kind === "standard" ? "" : cap(kind)].filter(Boolean).join(" · "),
+      where: `${SPORTS[l.sport]} · ${l.event_label}`, chance: isNum(p) ? pct(p) : "", letter: m && m[1] && kind === "standard" ? m[1] : "", lean: lean ? `Lean ${cap(l.side)}` : "" };
+  }
+  /* what keeps a pick off a picture: the check refused it, or its line on the board is no longer the one on the slip */
+  function picStop() {
+    const c = freshCheck();
+    for (const l of T.legs) {
+      const x = c?.legs[l.id], r = picRecord(l), why = x && !x.ok ? x.problems[0]?.text || "This line changed." : r && r.offer.line !== l.line ? `The line is ${r.offer.line} now.` : "";
+      if (why) return `${l.player}: ${why} Update your slip first.`;
+    }
+    return "";
+  }
+  function drawSlip(groups, faces, mark, at) {
+    const canvas = document.createElement("canvas"), g = canvas.getContext("2d"), few = groups.reduce((n, e) => n + e.legs.length, 0) < 4;
+    const W = few ? 376 : 402, S = 1080 / W, side = 12, pad = 14, face = 46, todo = [];
+    let y = 0;
+    const wide = (t, font) => { g.font = font; return g.measureText(t).width; };
+    const put = (t, x, base, font, color, align = "left") => todo.push(() => { g.font = font; g.fillStyle = color; g.textAlign = align; g.fillText(t, x, base); });
+    const shape = (x, top, w, h, r, fill, line) => () => { g.beginPath(); g.moveTo(x + r, top); g.arcTo(x + w, top, x + w, top + h, r); g.arcTo(x + w, top + h, x, top + h, r); g.arcTo(x, top + h, x, top, r); g.arcTo(x, top, x + w, top, r); g.closePath(); g.fillStyle = fill; g.fill(); if (line) { g.lineWidth = 1; g.strokeStyle = line; g.stroke(); } };
+    /* words run on to the next line, a word wider than the line is broken: nothing is ever cut */
+    const flow = (runs, max) => {
+      const rows = [[]];
+      let x = 0;
+      for (const [text, font, color] of runs) for (const word of String(text).split(/\s+/).filter(Boolean)) {
+        let rest = word, w = wide(rest, font);
+        const gap = x ? wide(" ", font) : 0;
+        if (x && x + gap + w > max) { rows.push([]); x = 0; } else x += gap;
+        while (w > max && rest.length > 1) {
+          let n = rest.length - 1;
+          while (n > 1 && wide(rest.slice(0, n), font) > max) n--;
+          rows[rows.length - 1].push([rest.slice(0, n), 0, font, color]); rows.push([]); rest = rest.slice(n); w = wide(rest, font);
+        }
+        rows[rows.length - 1].push([rest, x, font, color]); x += w;
+      }
+      return rows;
+    };
+    const lines = (rows, x, top, lead) => { rows.forEach((row, i) => row.forEach(([t, dx, font, color]) => put(t, x + dx, top + i * lead, font, color))); return rows.length * lead; };
+    const round = (im, cx, cy, d, inside, fill) => todo.push(() => {
+      g.save(); g.beginPath(); g.arc(cx, cy, d / 2, 0, Math.PI * 2); g.fillStyle = fill; g.fill(); g.clip();
+      const iw = im.naturalWidth || 1, ih = im.naturalHeight || 1, k = inside ? inside / Math.max(iw, ih) : d / Math.min(iw, ih);
+      g.drawImage(im, cx - iw * k / 2, inside ? cy - ih * k / 2 : cy - d / 2, iw * k, ih * k); g.restore();
+    });
+    /* head: whose picture it is */
+    y = 18;
+    if (mark) todo.push(() => g.drawImage(mark, side + 4, 18, 28, 28));
+    put("Prop Grader", side + (mark ? 40 : 4), y + 20, picFont(18, 600), PIC.ink);
+    y += 28 + 14;
+    let n = 0;
+    for (const e of groups) {
+      put(e.label, side + 4, y + 17, picFont(17, 600), PIC.ink);
+      put(`${e.type} · ${plural(e.legs.length, "pick")}`, W - side - 4, y + 17, picFont(13, 500), PIC.soft, "right");
+      y += 28;
+      const top = y, box = todo.length;
+      todo.push(null);
+      e.legs.forEach((l, i) => {
+        const [shot, badge] = faces?.[n++] || [];
+        if (i) { const at0 = y; todo.push(() => { g.fillStyle = PIC.hair; g.fillRect(side + pad, at0, W - 2 * (side + pad), 1); }); }
+        const right = W - side - pad, x = side + pad + face + 12, col = l.chance || l.letter || l.lean ? Math.max(l.lean ? wide(l.lean, picFont(12, 600)) : 0, wide(l.chance, picFont(18, 600)), 34) : 0;
+        const max = right - x - (col ? col + 12 : 0);
+        let size = 17;
+        while (size > 14.5 && wide(l.name, picFont(size, 600)) > max) size -= .5;
+        const name = flow([[l.name, picFont(size, 600), PIC.ink]], max), bet = flow([[l.bet, picFont(15, 600), PIC.ink], [l.stat, picFont(14, 500), PIC.ink], [l.more, picFont(14, 400), PIC.soft]], max), where = flow([[l.where, picFont(12.5, 400), PIC.soft]], max);
+        const tall = name.length * 21 + bet.length * 20 + where.length * 17, high = Math.max(tall, 60) + 2 * 13, mid = y + high / 2;
+        let ty = mid - tall / 2;
+        ty += lines(name, x, ty + 16, 21); ty += lines(bet, x, ty + 14.5, 20); lines(where, x, ty + 12.5, 17);
+        const cx = side + pad + face / 2;
+        if (shot) round(shot, cx, mid, face, 0, PIC.disc);
+        else { todo.push(() => { g.beginPath(); g.arc(cx, mid, face / 2, 0, Math.PI * 2); g.fillStyle = PIC.disc; g.fill(); }); put(l.two, cx, mid + 5.5, picFont(15, 600), PIC.soft, "center"); }
+        if (badge) round(badge, cx + face / 2 - 7, mid + face / 2 - 7, 19, 14.5, "#f4f6f9");
+        if (l.letter) {
+          const [fill, ink] = PIC.chip[l.letter[0]] || PIC.plain, has = l.chance ? 24 : 0;
+          todo.push(shape(right - 34, mid - (34 + has) / 2, 34, 34, 9, fill)); put(l.letter, right - 17, mid - (34 + has) / 2 + 23, picFont(17, 600), ink, "center");
+          if (l.chance) put(l.chance, right, mid + (34 + has) / 2 - 1.5, picFont(17, 600), PIC.ink, "right");
+        } else {
+          if (l.chance) put(l.chance, right, mid + (l.lean ? -1 : 6), picFont(18, 600), PIC.ink, "right");
+          if (l.lean) put(l.lean, right, mid + (l.chance ? 16 : 4.5), picFont(12, 600), PIC.soft, "right");
+        }
+        y += high;
+      });
+      todo[box] = shape(side + .5, top + .5, W - 2 * side - 1, y - top - 1, 14, PIC.card, PIC.hair);          /* under its picks, once its height is known */
+      y += 16;
+    }
+    put("propsgrader.com", side + 4, y + 13, picFont(15, 600), PIC.ink);
+    put(`Model estimates · ${at}`, W - side - 4, y + 12.5, picFont(11.5, 400), PIC.soft, "right");
+    y += 13 + 20;
+    canvas.width = 1080; canvas.height = Math.round(y * S);
+    g.scale(S, S); g.fillStyle = PIC.bg; g.fillRect(0, 0, W, y + 1); g.textBaseline = "alphabetic"; g.imageSmoothingQuality = "high";
+    todo.forEach((f) => f());
+    return canvas;
+  }
+  let picBusy = false;
+  async function slipPicture() {
+    if (picBusy) return;
+    if (!T.legs.length) return say("Add a pick first, then share your slip as a picture.");
+    const stop = picStop();
+    if (stop) return say(stop);
+    picBusy = true;
+    try {
+      const groups = entries().map((e) => ({ label: e.label, type: (PLATFORMS[e.platform].types.find(([v]) => v === typeOf(e)) || [])[1] || cap(typeOf(e)), from: e.legs, legs: e.legs.map(picLeg) }));
+      const at = new Date(freshCheck()?.checked_at || serverNow()).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+      const [faces, mark] = await Promise.all([soonest(picFaces(groups.flatMap((e) => e.from)), 1500), soonest(picImage("/icon-192.png"), 1500),
+        soonest(Promise.all(['600 17px PGBoardStrong', '400 13px Inter', '500 13px Inter'].map((f) => document.fonts.load(f))), 1000)]);
+      const blob = await new Promise((res) => drawSlip(groups, faces, mark, at).toBlob(res, "image/png"));
+      if (!blob) throw new Error("no picture");
+      await givePicture(new File([blob], "prop-grader-slip.png", { type: "image/png" }));
+    } catch (e) { console.warn("upgrade", e); say("The picture could not be made. Try again."); }
+    finally { picBusy = false; }
+  }
+  /* a phone gets its own share sheet; a computer, or a phone without one, saves the file as before */
+  async function givePicture(file) {
+    const data = { files: [file] };
+    if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.(data)) {
+      try { await navigator.share(data); return; } catch (e) {
+        if (e?.name === "AbortError") return;                                    /* closed by the member: nothing went wrong */
+        if (e?.name === "NotAllowedError") return say("Your slip picture is ready.", () => givePicture(file), "Share");   /* it took longer than the tap allows: one more tap */
+      }
+    }
+    const url = URL.createObjectURL(file), a = document.createElement("a");
+    a.href = url; a.download = file.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
+    say("Slip picture saved.");
+  }
   async function shareSlip() {
+    if(launched('slippic'))return slipPicture();
     const check=freshCheck(), list=entries();
     if (!R.me?.features?.workspace_v2 || !check || T.pending || T.saving || T.saveFail || list.length!==1 || !check.entries[list[0].key]?.ok)
       return say('Save and recheck one platform entry before making its share card.');
@@ -1522,12 +1680,24 @@
 
   /* ---- account slip: drawing ---- */
   const det = (k) => `data-det="${esc(k)}"${T.open.has(k) ? " open" : ""}`;
+  /* why an entry is not ready, in the words its own card uses further down; the app is named when the slip has several entries */
+  function notReady() {
+    const list = entries(), c = T.check;
+    return list.map((e) => {
+      const x = c.entries[e.key];
+      if (!x || x.ok) return "";
+      const bad = e.legs.find((l) => c.legs[l.id] && !c.legs[l.id].ok), next = progressOf(e, x);
+      const said = next ? next.join(" · ") + "." : bad ? `${bad.player}: ${c.legs[bad.id].problems[0]?.text || "This line changed."}` : x.problems[0]?.text || "";
+      return said && list.length > 1 ? `${e.label}: ${said}` : said;
+    }).filter(Boolean).join(" ");
+  }
   function statusLine(phase) {
     if (phase === "empty") return "";
     if (phase === "running") return "<b>Checking</b>";
     if (phase === "down") return T.checkErr === "limit" ? "<b>Too many checks this minute.</b> Grader will check again shortly." : "<b>The check did not answer.</b> Track and Copy stay off.";
     const vals = Object.values(T.check.entries), ready = vals.filter((e) => e.ok).length;
-    return `<b>${ready} of ${vals.length} ${vals.length === 1 ? "entry" : "entries"} ready.</b> <span style="white-space:nowrap">Checked ${clock(T.check.checked_at)}.</span>`;   /* UI 2026-11-09: the time no longer splits "7:30 / AM." in the slip column */
+    const why = launched("slip") ? notReady() : "";
+    return `<b>${ready} of ${vals.length} ${vals.length === 1 ? "entry" : "entries"} ready.${why ? ` <i class="u-why" style="font-style:normal;font-weight:400;color:var(--sc-muted,inherit)">${esc(why)}</i>` : ""}</b> <span style="white-space:nowrap">Checked ${clock(T.check.checked_at)}.</span>`;   /* UI 2026-11-09: the time no longer splits "7:30 / AM." in the slip column */
   }
   /* SCOUT_SLIP_HEADER_V2 (server flag, default off): spec 4.3. The server sends every entry type of the platform at once, so the
      Power / Flex toggle repaints from the last answer for the same legs at once, before the recheck returns. */
@@ -1603,7 +1773,7 @@
     const label = legLabel(l), against = /^(?:Grader|Scout) side/.test(label), read = against || legWithheld(l) ? esc(label) : `${esc(label)} ${pct(legPrinted(l))}`;
     const seen = layerShown(l), stake = seen && !against && seen.units ? seen.units : null, plain = stake != null && !document.documentElement.dataset.uiV3 ? ` · Stake ${esc(stake)}U` : "";     /* the v3 slip draws the stake itself (slips.js legStake) */
     const noResult = c && c.ok && c.current && c.current.no_result ? `<div class="u-leg-notes"><p>${esc(c.current.no_result)}</p></div>` : "";
-    const notes = legNotes(l), adv = T.advice && T.advice.sig === sig() ? T.advice.legs[l.id] : null, rep = adv && adv.replacement;
+    const notes = legNotes(l, launched("slip")), adv = T.advice && T.advice.sig === sig() ? T.advice.legs[l.id] : null, rep = adv && adv.replacement;
     const noteHtml = notes.length ? `<div class="u-leg-notes">${notes.map((t) => `<p>${esc(t)}</p>`).join("")}</div>` : "";
     const advHtml = adv && (adv.band || rep) ? `<p class="u-leg-advice">${adv.band ? esc(adv.band) + "." : ""}${rep ? ` ${adv.in_pool ? "Ranks higher here" : "Best replacement"}: ${esc(rep.player)} ${cap(rep.side)} ${esc(rep.line)} ${esc(rep.stat_label)}, ${esc(rep.period_label)} · ${pct(rep.p)}<button class="u-btn" type="button" data-u="replace" data-id="${esc(l.id)}">Swap in</button>` : ""}</p>` : "";
     const lr = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)), lt = l.line_type || (lr && lr.market.line_type);
@@ -2197,7 +2367,8 @@
     'open-line':()=>openLine(P.rec,P.side),
     "genie-ask": (q) => genieAsk(q),
     'open-leg':id=>openBookLeg(T.legs.find(l=>l.id===id)),
-    'open-entry':key=>{const e=entries().find(x=>x.key===key);if(e)openGenerated({platform:e.platform,entry_type:typeOf(e),legs:e.legs}).catch(()=>{});},   /* the reason is already said */
+    'open-entry':key=>{const e=entries().find(x=>x.key===key);if(!e)return;const before=sig(),same=()=>sig()===before;
+      openGenerated({platform:e.platform,entry_type:typeOf(e),legs:e.legs},launched('slip')?same:undefined).then(()=>{if(launched('slip')&&!same())say('Your slip changed. Press Open again.');}).catch(()=>{});},   /* the reason is already said */
     pick(id) { T.openPick = T.openPick === id ? null : id; paintTray(); },
     ptab(id) { if (P.only && !P.only.includes(id)) { $("u-drawer").close(); return; } P.tab = id; paintDrawer(); $("u-drawer-body").scrollTop = 0; },
     pside(sd) { P.side = sd; paintDrawer(); },
