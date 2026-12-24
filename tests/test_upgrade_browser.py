@@ -52,6 +52,9 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(whop_auth, "enabled", lambda: True)
     monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": "Tester", "ok": True} if v and v.startswith("good-") else None)
     monkeypatch.setattr(whop_auth, "cookie_valid", lambda v: bool(v and v.startswith("good-")))
+    import workspace_ev
+    for name in ("_LAST", "_FIT"):                  # the last EV answers belong to one server run, like _RESULTS below
+        monkeypatch.setattr(workspace_ev, name, {})
     for name, val in (("_RESULTS", {}), ("_INFLIGHT", {}), ("_ENC_LOCKS", {}), ("_RES_BYTES", [0, 0.0]), ("_MAP1_STATUS", [0.0, None]), ("BOARD", {})):
         monkeypatch.setattr(server, name, val)
     fx = Fixture(tmp_path)
