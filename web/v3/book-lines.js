@@ -41,6 +41,16 @@
   }
   var alive = function (x, now) { var t = Date.parse(x.expires_at || ''); return !isFinite(t) || t > now; };
 
+  /* one-1: a line has one chance at every app; its letter also counts what the app pays. Where the letters differ each row names its own. */
+  function letters(rows) {
+    var mark = function (x) { return x.grade ? x.grade + ' ' + x.side : ''; }, all = new Set(rows.map(mark).filter(Boolean)), at = {};
+    rows.forEach(function (x) { if (x.grade) (at[x.line + ' ' + x.side] = at[x.line + ' ' + x.side] || new Set()).add(x.grade); });
+    return {show: all.size > 1, pay: function (line, side) { var s = at[line + ' ' + side]; return !!s && s.size > 1; }};
+  }
+  function letter(x, ctx) {
+    if (!ctx.letters || !x.grade) return '';
+    return '<small class="bl-gr"><span class="bl-sr">, grade </span>' + esc(x.grade) + (x.side === ctx.side ? '' : ' ' + word(x.side)) + '</small>';
+  }
   function rowHtml(x, i, ctx) {
     var on = x.id && x.id === ctx.id, open = !x.id && ctx.open === x.book + '|' + x.line, best = ctx.best[x.book + '|' + x.line];
     var tag = {goblin: 'Goblin', demon: 'Demon', 'over only': 'Over only', 'under only': 'Under only'}[x.line_type] || '';
@@ -52,7 +62,7 @@
     var body = '<span class="bl-bk">' + (ctx.logo(x.book) || '<i class="bl-nologo" aria-hidden="true">' + esc(x.book_label.charAt(0)) + '</i>')
       + '<span class="bl-nm"><b>' + esc(x.book_label) + '</b><small>' + (tag ? esc(tag) + ' · ' : '') + esc(ago(x, ctx.now)) + '</small></span></span>'
       + '<span class="bl-ln' + (best ? ' is-best' : '') + '"><span class="bl-sr">Line </span>' + esc(x.line) + '</span>'
-      + '<span class="bl-ch">' + (c ? '<span class="bl-sr">Chance, ' + word(ctx.side) + ' </span>' + c : '<span aria-hidden="true">—</span>') + '</span>'
+      + '<span class="bl-ch">' + (c ? '<span class="bl-sr">Chance, ' + word(ctx.side) + ' </span>' + c + letter(x, ctx) : '<span aria-hidden="true">—</span>') + '</span>'
       + (x.reported ? '<span class="bl-px is-word bl-rep">Line only</span>' : cell('over') + cell('under'));
     var act = x.id ? 'data-hub="card-line" data-id="' + esc(x.id) + '"' + (on ? ' aria-current="true"' : '')
       : 'data-bl-open="' + esc(x.book + '|' + x.line) + '" aria-expanded="' + (open ? 'true' : 'false') + '"';
@@ -77,12 +87,15 @@
     var v = doc[ctx.side].say, whole = mains.length === doc[ctx.side].order.length;
     ctx.best = {};
     if (v && v.kind === 'better' && v.books.length * 2 <= mains.length) v.books.forEach(function (b) { ctx.best[b + '|' + v.line] = true; });
+    var marks = letters(mains.concat(other)), why = marks.pay(ctx.here.line, ctx.side);
+    ctx.letters = marks.show;
     var shown = ctx.all ? mains : mains.slice(0, FIRST);
     if (!ctx.all && ctx.id) mains.slice(FIRST).forEach(function (x) { if (x.id === ctx.id) shown = shown.slice(0, FIRST - 1).concat([x]); });
     var n = mains.length, hidden = n - shown.length + other.length;
     var line = whole ? say(doc, ctx.side, ctx.here, ctx.odds, ctx.names || function () { return ''; }) : '';
     return '<section class="bl" aria-label="Lines at every book"><header><h4>Lines</h4><span>' + n + (n === 1 ? ' book' : ' books') + '</span></header>'
       + (line ? '<p class="bl-say">' + esc(line) + '</p>' : '')
+      + (why ? '<p class="bl-why">' + word(ctx.side) + ' ' + esc(ctx.here.line) + ' has one chance at every app. The letter also counts the payout: where this side pays less than a standard pick, the letter is lower.</p>' : '')
       + '<div class="bl-cols" aria-hidden="true"><span>Book</span><span>Line</span><span>Grader</span><span>Over</span><span>Under</span></div>'
       + '<ul>' + shown.map(function (x, i) { return rowHtml(x, i, ctx); }).join('') + '</ul>'
       + (ctx.all && other.length ? '<h5>Other lines</h5><ul>' + other.map(function (x, i) { return rowHtml(x, i, ctx); }).join('') + '</ul>' : '')
