@@ -169,6 +169,24 @@ def referral_cookie(handler):
     return _cookie(value)
 
 
+def asked_in_app(handler, path, q):
+    """'/pay' or '/pay/done' when the iPhone app asks for its own front address with ?pay=, else None. The app draws a bar of its own ("Back"
+    and a menu with "Sign out and clear website data") over every address but "/": the owner saw it over the payment form (Dec 24). So in the app
+    this page lives at /?pay=<plan>, and the page brings its own Back."""
+    if path != "/" or not q.get("pay") or not iphone_welcome.APP_UA.search(handler.headers.get("User-Agent") or ""):
+        return None
+    if q["pay"] == "done":
+        return "/pay/done"
+    q.setdefault("plan", q["pay"])                                  # a plan picked on the page is in the address too, and counts more
+    return "/pay"
+
+
+def _app_address(path, q) -> str:
+    done, plan = path == "/pay/done", plan_key(q.get("plan"))
+    rest = [(k, v) for k, v in q.items() if k not in ("pay", "plan")]
+    return "/?" + urlencode([("pay", "done"), ("plan", plan), *rest] if done else [("pay", plan), *rest])
+
+
 def plan_key(raw) -> str:
     """One of the three plans on sale. Anything else in the address is monthly."""
     key = str(raw or "").strip().lower()
@@ -339,7 +357,7 @@ def _pixel_on():
     return landing_v3.whop_pixel_on()
 
 
-def handle_get(handler, srv, path, q):
+def handle_get(handler, srv, path, q, at_front=False):
     where, plan = place(handler.headers.get("User-Agent"), q.get("from")), plan_key(q.get("plan"))
     framed = handler.headers.get("Sec-Fetch-Dest") in ("iframe", "frame")       # our site inside another page: a browser refuses this page there, and Whop's not
     if path == "/pay" and (framed or not open_to(handler.headers.get("User-Agent"))):      # switched off a moment ago, or no form in the app: nobody is left in front of a 404
@@ -347,6 +365,8 @@ def handle_get(handler, srv, path, q):
     ref = referral(handler, q) if path == "/pay" and where != "app" else None
     if path == "/pay" and (home := _elsewhere(handler.headers.get("Host"), plan, q, ref)):
         return handler.redirect(home)
+    if where == "app" and not at_front:                           # see asked_in_app; "#form" goes along by itself
+        return handler.redirect(_app_address(path, q))
     state = outcome(q.get("status"), q.get("payment")) if path == "/pay/done" else None
     if path == "/pay" and (who := handler.member()):              # the words alone, on the page that has no form and no script
         state = "member" if who.get("ok") else "due" if whop_auth.past_due(who.get("user")) else None

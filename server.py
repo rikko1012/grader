@@ -5385,6 +5385,9 @@ SITE_ICONS = {"/favicon.ico": ("favicon.ico", "image/x-icon"), "/favicon-48.png"
 # aasa-1220: the iPhone app's Associated Domains file (webcredentials for the sign-in callback; applinks only for a shared
 # prop line "/" carrying all six keys). Static, public, identical on every host, never redirected (Apple's CDN needs a 200).
 AASA_PATH = "/.well-known/apple-app-site-association"
+# Whop's own file, unchanged (whop.com/.well-known/apple-platform-integrator/...): with it Apple allows Apple Pay in the form on /pay, and Whop
+# shows Google Pay and PayPal there only after that. Whop's dashboard, Websites, says whether Apple found it.
+APPLE_PAY_PATH = "/.well-known/apple-developer-merchantid-domain-association"
 
 
 def web_file(name):
@@ -6376,6 +6379,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path in ("/pay", "/pay/done"):            # pay-1223: Whop's own checkout form in our look; SCOUT_PAY=0 (in the iPhone app SCOUT_PAY_APP=0) = handed on to Whop's page
                 import pay
                 return pay.handle_get(self, sys.modules[__name__], u.path, q)
+            if u.path == "/" and q.get("pay"):              # the same page inside the iPhone app, where only "/" stands without the app's own bar
+                import pay
+                in_app = pay.asked_in_app(self, u.path, q)
+                if in_app:
+                    return pay.handle_get(self, sys.modules[__name__], in_app, q, at_front=True)
             if u.path.startswith("/iphone/"):           # Exact public art/font allowlist. No account or example files.
                 import iphone_welcome as welcome
                 resource = u.path[len(welcome.PREFIX):]
@@ -6388,6 +6396,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == AASA_PATH:                         # aasa-1220: public on any host, before every gate
                 return self.send(200, web_file(".well-known/apple-app-site-association"), "application/json",
                                  {"Cache-Control": "public, max-age=3600"})
+            if u.path == APPLE_PAY_PATH:
+                return self.send(200, web_file(APPLE_PAY_PATH[1:]), "application/octet-stream", {"Cache-Control": "public, max-age=3600"})
             if u.path == "/landing/og.png":                 # the link-preview image (original art, no numbers): public, cached like the screenshots
                 return self.send(200, web_file("landing/og.png"), "image/png", {"Cache-Control": "public, max-age=86400"})
             if legal.handles(u.path):                       # legal-1210: /terms /privacy /contact, public on every host (no flag)
