@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import random
 import sys
 import time
@@ -824,8 +825,111 @@ def model_gate(league):
             "not_validated": board_view.NOT_VALIDATED_TEXT.format(LG=league.upper()) if contained else None}
 
 
+# jobs-1223: with nothing settled, forecast or shown since the last file, the run still assembled the whole season again
+# (live 2026-12-23: 213 of 420 s with 0 of 135 parts to read). Now the last file stays, its built_at / as_of included,
+# while everything it is made of is the same: every part of both leagues (their games' records and first-shown grades),
+# the code (every file of sports/ and gradecore/), the settings, the model's data files and the US Central day. The member
+# picks' totals and the players' names stand beside the season in the file: when only they changed, they are written into
+# it (_touch_up). At most KEEP_S old, so that what this cannot see (a moving 42-day window) is never older; a file whose
+# Auto-build comparison was not complete is made again after KEEP_FAILED_S. Any other difference, a missing
+# or edited file, or a point-in-time build -> built as before. SPORTS_RESULTS_KEEP=0: built every run.
+KEEP_S = 3 * 3600
+KEEP_FAILED_S = 3600
+# files other jobs write into the model folder on every run (model-forward's own copies, the lineup feeds, the time of the
+# last learning pass, the half-hourly "nothing to do" of grades-daily). Nothing on the Results page reads them; hashed with
+# the rest, each of those runs made "nothing changed" untrue and the season was assembled again every time (join-1223)
+RUN_FILES = ("snapshot_keep_", "snapshot_shown_", "forward_known_", "nba-rotation", "nba-starter-changes",
+             "learning_state", "sn1_auto_attempt", "daily_state", ".")
+# settings that name the running copy of the service and nothing on the page: other after every restart
+RUN_ENV = ("_", "RENDER_INSTANCE_ID", "RENDER_GIT_", "RENDER_DISCOVERY_SERVICE", "HOSTNAME", "PWD", "OLDPWD", "SHLVL")
+
+
+def _keep_path():
+    from . import config
+    return config.DATA_DIR / "results_public_inputs.json"
+
+
+def _inputs(fill, now):
+    """A fingerprint of everything the public Results file is made of, or None: it cannot be told."""
+    import hashlib
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    import gradecore
+
+    from . import config
+    if os.environ.get("SPORTS_RESULTS_KEEP", "1").strip().lower() in ("0", "false", "no", "off"):
+        return None
+    try:
+        parts = [(fill.get(lg) or {}).get("inputs") for lg in snapshots.LEAGUES]
+        if not all(parts):
+            return None
+        h = hashlib.sha256(json.dumps([VERSION, parts, datetime.fromisoformat(
+            now.replace("Z", "+00:00")).astimezone(ZoneInfo("America/Chicago")).date().isoformat(),
+            sorted((k, v) for k, v in os.environ.items() if not k.startswith(RUN_ENV))],
+            sort_keys=True, default=str).encode())
+        files = [f for d in (config.PKG_DIR, Path(gradecore.__file__).parent) for f in d.rglob("*")
+                 if f.suffix in (".py", ".json") and "tests" not in f.parts and "research" not in f.parts]
+        files += (f for f in (config.DATA_DIR / "model").glob("*.json") if not f.name.startswith(RUN_FILES))
+        for f in sorted(files):
+            h.update(f"|{f.name}|".encode() + hashlib.sha256(f.read_bytes()).digest())
+        return h.hexdigest()
+    except Exception:                                   # noqa: BLE001 - cannot be told: built as before
+        return None
+
+
+def _files_sha(base=None):
+    import hashlib
+    return [hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else None for p in (path(base), mv_preview_path(base))]
+
+
+def _unchanged(inputs, base=None):
+    """The files on disk are the ones made from exactly these inputs, not long ago."""
+    try:
+        d = json.loads(_keep_path().read_text(encoding="utf-8"))
+        return (d["inputs"] == inputs and path(base).exists() and d["files"] == _files_sha(base)
+                and 0 <= time.time() - d["at"] < (KEEP_S if d["whole"] else KEEP_FAILED_S))
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _keep(inputs, leagues, base=None, at=None):
+    whole = not any(((b.get("auto_build") or {}).get("audit") or {}).get("failure") for b in leagues.values())
+    p = _keep_path()
+    try:
+        tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps({"inputs": inputs, "at": at or time.time(), "whole": whole, "files": _files_sha(base)}),
+                       encoding="utf-8")
+        os.replace(tmp, p)
+    except OSError:
+        pass
+
+
+def _touch_up(con, inputs, now, base=None):
+    """The kept season with today's member-pick totals and player names, as a full build would write them: members save picks
+    all day, and the season does not depend on them. -> True: the file changed; False: it already said so; None: build."""
+    try:
+        doc = json.loads(path(base).read_text(encoding="utf-8"))
+        old = json.dumps(doc)
+        doc["picks"] = json.loads(json.dumps(tracked_picks(), default=str))
+        for lg in snapshots.LEAGUES:
+            rec = doc["leagues"][lg].get("recent") or []
+            names = snapshots.player_names(con, {r["player_id"] for r in rec if r.get("player_id")}, now)
+            for r in rec:
+                r["player"] = names.get(r["player_id"])
+        if json.dumps(doc) == old:
+            return False
+        at = json.loads(_keep_path().read_text(encoding="utf-8"))["at"]
+        snapshots._write(path(base), doc)
+        _keep(inputs, doc["leagues"], base, at)         # the season's age counts on from its own build
+        return True
+    except Exception:                                   # noqa: BLE001 - cannot be told: built as before
+        return None
+
+
 def build(con, now=None, base=None):
     t0 = time.time()
+    reuse = now is None
     started = time.monotonic()
     now = now or now_utc()
     from . import results_cache
@@ -835,6 +939,14 @@ def build(con, now=None, base=None):
         rc_state = {"results_cache": fill.get("results_cache")}     # partial / chunks done of total (admin ops)
         if not fill["complete"]:                        # cold cache: progress is kept, the last file stays as it is
             return {"ok": True, "partial": True, "build_s": round(time.time() - t0, 2), "cache": fill, **rc_state}
+        inputs = _inputs(fill, now) if reuse else None
+        if inputs and _unchanged(inputs, base):
+            touched = _touch_up(con, inputs, now, base)
+            if touched is not None:
+                return {"ok": True, "unchanged": True, **({"touched_up": True} if touched else {}),
+                        "build_s": round(time.time() - t0, 2), **rc_state}
+    else:
+        inputs = None
     leagues = {}
     mvp = None
     for lg in snapshots.LEAGUES:                        # one league at a time: its rows are freed before the next
@@ -862,6 +974,8 @@ def build(con, now=None, base=None):
                ("calibration", "chance of Over given no push in 10-point bands vs the observed Over share"))}}
     size = snapshots._write(path(base), doc)
     write_mv_record_preview(mvp, now, base)             # admin-only file beside it; never in results_public.json
+    if inputs:
+        _keep(inputs, leagues, base)
     return {"ok": True, "bytes": size, "build_s": round(time.time() - t0, 2),
             **{lg: leagues[lg]["gate"]["text"] for lg in leagues}, **rc_state}
 

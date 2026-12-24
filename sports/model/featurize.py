@@ -163,24 +163,33 @@ def _started_rest(tg, tgs, upcoming):
     tg["rest_days"] = rest
 
 
-def nba_frame(con, h_min=5, h_rate=20, upcoming=None, as_of=None, absences=None, with_lags=True):
-    """absences: {(game_id, team): [player_id, ...] | None} for UPCOMING games - the players the injury report lists
+NBA_RATE_COLS = ("min", "pts", "reb", "ast", "fg3m", "fg3a", "fga", "fta", "tov")
+
+
+def nba_frame(con, h_min=5, h_rate=20, upcoming=None, as_of=None, absences=None, with_lags=True, more_rates=(), tables=None):
+    """more_rates: further rate half-lives whose S_ columns are added as "S_<c>@<rate>" (forward_frames, sports-fast-1223:
+    nothing else of a frame depends on h_rate). tables: a dict that keeps the two history reads for the next build on
+    the same history. absences: {(game_id, team): [player_id, ...] | None} for UPCOMING games - the players the injury report lists
     as Out (forward source: ESPN injury report in the store). None / missing = no report -> unknown (NaN)."""
     lay = _layered(lambda u: nba_frame(con, h_min, h_rate, upcoming=u, as_of=as_of, absences=absences,
-                                       with_lags=with_lags), upcoming, with_lags)
+                                       with_lags=with_lags, more_rates=more_rates, tables=tables), upcoming, with_lags)
     if lay is not None:
         return lay
-    pg = Frame.from_sql(con, "SELECT p.*, g.start_utc, g.season, g.season_type, g.spread_home, g.total_line "
-                             "FROM nba_pg p JOIN games g ON g.league='nba' AND g.game_id = p.game_id "
-                             "WHERE g.status = 'final'")
-    pg["ts"] = epoch(pg["start_utc"])
+    tables = {} if tables is None else tables
+    if "pg" not in tables:
+        tables["pg"] = Frame.from_sql(con, "SELECT p.*, g.start_utc, g.season, g.season_type, g.spread_home, g.total_line "
+                                           "FROM nba_pg p JOIN games g ON g.league='nba' AND g.game_id = p.game_id "
+                                           "WHERE g.status = 'final'")
+        tables["pg"]["ts"] = epoch(tables["pg"]["start_utc"])
+        tables["tg"] = _team_frame(con, "nba_tg", "nba")
+    pg = Frame(tables["pg"].cols)                       # its own column dict: the kept read is never changed
     pg, up_keys = _with_upcoming(pg, "nba", as_of, upcoming)
     pg = pg.sort("player_id", "ts")
     pg["pos_g"] = np.array([_pos_nba(p) for p in pg["position"]], dtype=object)
     gs_all = group_starts(pg["player_id"])
     pg["ew_min_all"], _ = ew_prior(np.where(pg["played"] == 1, pg["min"], np.nan), gs_all, 10)
     # ---- team context --------------------------------------------------------------------------------------------
-    tg = _team_upcoming(_team_frame(con, "nba_tg", "nba"), "nba", as_of, up_keys, upcoming)
+    tg = _team_upcoming(Frame(tables["tg"].cols), "nba", as_of, up_keys, upcoming)
     tgs = group_starts(tg["team"])
     poss = tg["fga"] - tg["oreb"] + tg["tov"] + 0.44 * tg["fta"]
     min48 = np.maximum(tg["player_min"] / 5, 48)
@@ -219,11 +228,12 @@ def nba_frame(con, h_min=5, h_rate=20, upcoming=None, as_of=None, absences=None,
     _assert_pit(df, gs, "nba")
     df["prior_n"] = np.arange(len(df)) - gs
     df["ew_min"], df["w_min_n"] = ew_prior(df["min"], gs, h_min)
-    for c in ("min", "pts", "reb", "ast", "fg3m", "fg3a", "fga", "fta", "tov"):
-        m, w = ew_prior(df[c], gs, h_rate)
-        df[f"S_{c}"] = m * w
-    m, w = ew_prior(df["fga"] + 0.44 * df["fta"] + df["tov"], gs, h_rate)
-    df["S_usage"] = m * w
+    for rate, tag in ((h_rate, ""), *((r, f"@{r:g}") for r in more_rates)):
+        for c in NBA_RATE_COLS:
+            m, w = ew_prior(df[c], gs, rate)
+            df[f"S_{c}{tag}"] = m * w
+        m, w = ew_prior(df["fga"] + 0.44 * df["fta"] + df["tov"], gs, rate)
+        df[f"S_usage{tag}"] = m * w
     lag_min = lag_matrix(df["min"], gs, 10)
     with np.errstate(all="ignore"):
         df["l10_min"] = np.nanmean(lag_min, axis=1)

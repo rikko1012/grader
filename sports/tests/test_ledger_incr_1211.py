@@ -19,7 +19,7 @@ from dataclasses import replace
 
 import pytest
 
-from sports import config, scheduler, snapshots, store, worker
+from sports import config, event_marks, scheduler, snapshots, store, worker
 from sports.tests import season_world
 
 NOW = "2026-11-08T21:00:00Z"
@@ -199,6 +199,8 @@ def test_an_event_that_loses_every_settlement_leaves_the_ledger(world, tmp_path)
         gone = _events(con, "nfl")[1]
         con.execute("DELETE FROM records WHERE kind='settlement' AND event_id=?", (gone,))
         con.commit()
+        # no job deletes a settlement: em-1's kept counts see such a hand edit at their next full count (24 h at most)
+        event_marks.path().unlink()
         out = worker.cmd_results_ledger(_ns(), con)
         assert out["ledger"]["nfl"]["removed"] == 1 and out["ledger"]["nfl"]["processed"] == 0
         assert _live() == _full(con, tmp_path, "x")

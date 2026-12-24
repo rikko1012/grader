@@ -55,7 +55,8 @@ LIVE_1212B_ENV = dict(sim.LIVE_1211_ENV, SCOUT_NEW_SPORTS_IMPORT="1", SCOUT_NEW_
                       SCOUT_NEW_SPORTS_SOURCE_ARCHIVE="", SCOUT_EXISTING_HISTORY_IMPORT="",
                       SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB="", SPORTS_SCHED_LAUNCH_1210="1", SPORTS_COLLECTOR_LANE="1",
                       SPORTS_SCHED_YIELD_AGING="1", SPORTS_SCHED_STARVE_CARRY="1")
-CARRY_ON = {"SPORTS_SCHED_NEXT_CARRY": "1"}               # the next-start carry is opt-in (default off)
+# the next-start carry is opt-in (default off); looked at alone, without the table that took its place (turns-1223)
+CARRY_ON = {"SPORTS_SCHED_NEXT_CARRY": "1", "SPORTS_SCHED_TABLE": "0"}
 LIVE_1212B_CADENCE = {"gameday:nba": 300.0, "gameday:nfl": 600.0, "kalshi": 3600.0, "books": 60.0}
 # ops 2026-12-12 15:35Z (uptime 390 s): scheduler.jobs.*.starve_carry minus the boot (s) - the waits carried over
 LIVE_DUE_REL = {"prebuilt": -2998.6, "ui-snapshots-nfl": -1160.5, "sheets": -2672.2, "results-public": -2290.3,
@@ -267,7 +268,7 @@ def test_ref_reruns_model_forward_right_after_boot(mini):
 
 @pytest.mark.parametrize("case", ("cut", "failed", "flag_off", "garbage"))
 def test_next_carry_never_delays_a_run_that_did_not_finish_ok(mini, case):
-    flags = {"SPORTS_SCHED_NEXT_CARRY": "0"} if case == "flag_off" else CARRY_ON
+    flags = dict(CARRY_ON, SPORTS_SCHED_NEXT_CARRY="0") if case == "flag_off" else CARRY_ON
     rc = {"model-forward": 1} if case == "failed" else {}
     m = mini(scheduler, {"model-forward"}, {"model-forward": 600.0}, rc=rc, flags=flags)
     m.run_until(300 if case == "cut" else 700)              # cut: the restart comes mid-run

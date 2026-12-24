@@ -610,7 +610,7 @@
     'mex.1': 'Liga MX', 'uefa.champions': 'Champions League', 'uefa.europa': 'Europa League', 'ned.1': 'Eredivisie', 'por.1': 'Primeira Liga',
     'sco.1': 'Scottish Premiership', 'aus.1': 'A-League Men', 'bra.1': 'Brasileirão', 'ksa.1': 'Saudi Pro League'};
   function compText(r, comp) {
-    comp = String(comp || '').trim();
+    comp = String(comp || '').replace(/undefined$/, '').trim();        /* HLTV itself prints "European Pro League Series 10undefined" */
     if (!comp || comp.toLowerCase() === String(r.sport || '').toLowerCase()) return '';   /* qa-boards-1210 (boards-10): a raw sport key ('dota') is no competition name */
     if (r.sport === 'soccer' && LEAGUE[comp.toLowerCase()]) return LEAGUE[comp.toLowerCase()];
     if (/^(atp|wta|itf)/i.test(comp) && /^[a-z0-9_ ]+$/i.test(comp)) {
