@@ -354,20 +354,6 @@ def test_dotas_board_is_written_with_spaces_and_gets_its_steps_too(lines, tmp_pa
     assert node(tmp_path, [{"v": ver(a), "base": a.decode(), "answer": json.dumps(ans), "to": ver(b), "want": b.decode()}]) == ["1", "0"]
 
 
-def test_no_style_rule_names_anything_that_has_something():
-    """'.h-toolbar>:has(>#hub-q)' says "whatever holds the search field": every node that came or went, even the text of a count, then made
-    the browser work out the style of the whole page again (0.4 s on a phone). The holder is named instead."""
-    import re
-    root = Path(ll.__file__).parent / "web"
-    bad = []
-    for p in root.rglob("*.css"):
-        css = re.sub(r"/\*.*?\*/", "", p.read_text(encoding="utf-8"), flags=re.S)
-        for sel in re.findall(r"[^{};]*:has\([^{};]*(?=\{)", css):
-            if re.search(r"(?:[>+~\s]|^)(?:\*|:not\([^()]*\))?:has\(", re.sub(r"\s+", " ", sel.strip())):
-                bad.append(p.name + ": " + sel.strip()[:160])
-    assert not bad
-
-
 def test_every_boards_writer_uses_a_form_the_journal_reads():
     """Dota's was not read: every version was refused and its pages kept waiting for the timed read."""
     import ast

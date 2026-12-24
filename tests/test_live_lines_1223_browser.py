@@ -283,7 +283,9 @@ def test_a_bad_answer_keeps_the_board_and_the_ordinary_read_goes_on(engine, boar
 def test_only_the_rows_that_changed_are_made_and_they_are_the_whole_paints_rows(engine, board, size):
     """A moved line anywhere made the page paint everything (half a second and more on a phone, every 15 s). Now: that player's row, and it is
     the row a whole paint gives."""
-    look = "()=>Object.fromEntries([...document.querySelectorAll('#hub-rows>tr[data-record]')].map(t=>[t.dataset.record,t.outerHTML]))"
+    # a row as a list of its names, attributes (in any order) and texts; how old a price is may pass a minute on the way
+    look = """()=>{const of=n=>n.nodeType===3?n.data.replace(/\\b\\d+m( ago)?|\\bnow\\b|Just now/g,'~'):[n.nodeName,n.getAttributeNames().sort().map(a=>a+'='+n.getAttribute(a).replace(/\\b\\d+m( ago)?|\\bnow\\b|Just now/g,'~')),[...n.childNodes].map(of)];
+      return Object.fromEntries([...document.querySelectorAll('#hub-rows>tr[data-record]')].map(t=>[t.dataset.record,JSON.stringify(of(t))]))}"""
     with Page(engine, board, size) as g:
         p = g.p
         p.evaluate("()=>{const q=document.getElementById('hub-sort');q.value='chance';q.dispatchEvent(new Event('change',{bubbles:true}))}")
@@ -306,11 +308,14 @@ def test_only_the_rows_that_changed_are_made_and_they_are_the_whole_paints_rows(
         g.shows(rid, f"{float(line) + 1:g}")
         p.wait_for_timeout(2600)                                 # the mark on the moved line has gone
         assert p.evaluate("()=>__whole") == []
-        assert p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].filter(t=>!t.__was).length") in (1, 2)
+        assert p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].filter(t=>!t.__was).length") in ((0, 1) if size is PHONE else (1, 2))
+        if size is PHONE:                                        # the card's own nodes, with the new line in them
+            assert p.evaluate("k=>{const t=[...document.querySelectorAll('#hub-rows>tr')].find(t=>t.dataset.record===k);return t.__was===1&&t.matches('.pg-card')}", rid)
         assert not p.evaluate("k=>[...document.querySelectorAll('#hub-rows>tr')].some(t=>t.dataset.record===k)", dropped)
         light = p.evaluate(look)
-        p.evaluate("()=>{delete document.getElementById('hub-q').value;const b=document.getElementById('hub-watch');b.click();b.click()}")
+        p.evaluate("()=>{delete document.getElementById('hub-q').value;document.getElementById('hub-rows').__parts=[];const b=document.getElementById('hub-watch');b.click();b.click()}")
         p.wait_for_timeout(2500)
+        assert not p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].some(t=>t.__was)")      # every row made anew
         whole = p.evaluate(look)
         assert rid in whole and len(set(light) & set(whole)) >= 30
         assert {k: light[k] for k in light if k in whole} == {k: whole[k] for k in light if k in whole} and not g.errs

@@ -231,6 +231,29 @@ export function mount(C) {
     t.nodeValue=t.nodeValue.replace(a,' · '+now[0]);
     return true;
   }
+  /* live-1223: a phone card whose texts moved (line, price, chance, age) gets the new texts in the nodes it has. A card put in its place
+     makes the browser work out the style of the whole page again, about 0.4 s on a phone; a text changed where it stands costs nothing.
+     was / now = the card as the hub wrote it, then and now. null = another shape, or someone else changed that very spot: draw it anew. */
+  const cardOf=html=>{const t=document.createElement('template');t.innerHTML='<table><tbody>'+html+'</tbody></table>';const l=t.content.firstChild.tBodies[0].rows;return l.length===1&&l[0].classList.contains('pg-card')?l[0]:null;};
+  function cardChanges(node,was,now){
+    const todo=[],walk=(n,a,b)=>{
+      if(!n||a.nodeName!==b.nodeName)return false;
+      if(a.isEqualNode(b))return true;
+      if(n.nodeName!==a.nodeName)return false;
+      if(a.nodeType===3){if(n.data!==a.data)return false;todo.push(()=>{n.data=b.data;});return true;}
+      if(a.nodeType!==1||a.nodeName==='IMG')return false;
+      for(const x of new Set([...a.getAttributeNames(),...b.getAttributeNames()])){
+        const v=b.getAttribute(x);if(a.getAttribute(x)===v)continue;
+        if(n.getAttribute(x)!==a.getAttribute(x))return false;
+        todo.push(()=>v==null?n.removeAttribute(x):n.setAttribute(x,v));
+      }
+      const k=a.childNodes.length;
+      if(b.childNodes.length!==k||n.childNodes.length!==k)return false;
+      for(let i=0;i<k;i++)if(!walk(n.childNodes[i],a.childNodes[i],b.childNodes[i]))return false;
+      return true;
+    };
+    return walk(node,was,now)?todo:null;
+  }
   /* parts: [{html, sig}] in order, each one or more <tr>; the same sig keeps the same nodes (with the v3 look already on them) */
   function putRows(box,parts){
     if(!FAST){box.innerHTML=parts.map(p=>p.html).join('');return;}
@@ -248,7 +271,7 @@ export function mount(C) {
       if(p.keep){next.push(p.keep);continue;}                  /* paintRows: this one is as it is */
       let old=had.get(p.sig)?.shift();
       if(old&&p.ages&&String(p.ages)!==String(old.ages||'')){if(old.ages&&tickAge(old.nodes,old.ages,p.ages))aged.push(old.nodes[0]);else old=null;}
-      const q={sig:p.sig,nodes:old?old.nodes:[],ages:p.ages,who:p.who};if(!old)fresh.push([q,p.html]);next.push(q);}
+      const q={sig:p.sig,nodes:old?old.nodes:[],ages:p.ages,who:p.who,html:p.who&&p.html};if(!old)fresh.push([q,p.html]);next.push(q);}
     if(fresh.length){                                          /* one parse for every new row; a marker row ends each part */
       const t=document.createElement('template');t.innerHTML='<table><tbody>'+fresh.map(([,h])=>h+'<tr data-cut></tr>').join('')+'</tbody></table>';
       let i=0;for(const tr of [...t.content.firstChild.tBodies[0].rows]){if(tr.hasAttribute('data-cut'))i++;else fresh[i][0].nodes.push(tr);}
@@ -2606,19 +2629,25 @@ export function mount(C) {
       if(H.sortBy==='start'&&list.length!==old.length)return false;            /* the match's own row counts its lines */
       if(!list.length)continue;
       paintW=width;
+      const had=was.find(p=>p.who===k);
       try{made.set(k,[rowPart(list[0],()=>row(list[0],list)),...(openPlayers.has(k)?list.slice(1).map(x=>rowPart(x,()=>row(x))):[])]);}finally{paintW=null;}
+      const q=made.get(k)[0];if(had.html&&q.sig!==had.sig&&(q.old=cardOf(had.html))&&(q.card=cardOf(q.html)))q.from=had.html;
       if(++n%3===0){await breathe();if(!same())return true;}
     }
-    const next=[],done=new Set();
+    const next=[],done=new Set(),todo=[];
     for(const p of was){
       if(!here.has(p.who)){next.push({keep:p});continue;}
       if(done.has(p.who))continue;
-      done.add(p.who);next.push(...(made.get(p.who)||[]));
+      done.add(p.who);
+      const [q,...more]=made.get(p.who)||[],n=p.nodes[0];if(!q)continue;
+      const on=q.sig!==p.sig&&q.card&&p.nodes.length===1&&n.parentNode===box&&!n.__changed&&p.html===q.from?cardChanges(n,q.old,q.card):null;
+      if(on){todo.push(...on);next.push({keep:{sig:q.sig,nodes:p.nodes,ages:q.ages,who:q.who,html:q.html}});}else next.push(q);
+      next.push(...more);
     }
     if(!next.length)return false;
     for(const [k,l] of groups)if(l.length)H.groups.set(k,l);else H.groups.delete(k);
     const focus=focusAfter(box);
-    keepPlace(()=>putRows(box,next));focus();
+    keepPlace(()=>{todo.forEach(f=>f());putRows(box,next);});focus();
     return true;
   }
   async function showLive(sports,before){
