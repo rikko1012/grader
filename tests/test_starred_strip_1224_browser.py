@@ -76,11 +76,16 @@ def open_page(engine, env, monkeypatch):  # noqa: F811
         p.on("request", lambda q: p.reads.append(q.url.split("/api/upgrade/")[-1]) if "/api/upgrade/" in q.url else None)
         p.set_default_timeout(15000)
         nba = answers(p.sent)
-        p.free = lambda: [nba(r) for r in p.held]
+
+        def free():
+            p.freed = True
+            for r in p.held:
+                nba(r) if hold == "nba" else r.continue_()
+        p.freed, p.free = False, free
 
         def api(route):
             u = route.request.url.split("/api/upgrade/")[-1]
-            if hold and u.startswith("board") and (u + "&").startswith("board?sport=nba&") == (hold == "nba") and (hold == "nba" or "sport=" not in u):
+            if hold and not p.freed and u.startswith("board") and (u + "&").startswith("board?sport=nba&") == (hold == "nba") and (hold == "nba" or "sport=" not in u):
                 p.held.append(route)
             else:
                 nba(route)
