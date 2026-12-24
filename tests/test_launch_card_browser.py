@@ -336,6 +336,10 @@ def test_a_failed_crest_is_asked_for_once_more_and_the_letters_stand_meanwhile(b
         p.wait_for_timeout(900)
         first = p.evaluate(CIRCLES)
         assert all(re.fullmatch(r"[A-Z0-9]{2}", x[1]) for x in first), first          # two letters, never an empty circle
+        # one name on one line, the other on two: both circles still stand side by side
+        tops = p.evaluate("""() => { const b = document.querySelectorAll('#hub-detail .v3p-match .sc-matchup__team > b')[1], was = b.textContent; b.textContent = 'Sunderland AFC';
+            const y = [...document.querySelectorAll('#hub-detail .v3p-match .mp-club')].map(e => e.getBoundingClientRect().top), two = b.getClientRects()[0].height; b.textContent = was; return [y, two]; }""")
+        assert tops[1] > 30 and len(tops[0]) == 2 and abs(tops[0][0] - tops[0][1]) < 1, tops
         for _ in range(4):
             p.evaluate("document.querySelector('#hub-detail').appendChild(document.createElement('i')).remove()")
             p.wait_for_timeout(1200)

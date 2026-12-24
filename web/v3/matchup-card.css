@@ -170,7 +170,7 @@ html[data-launch~="crest"][data-ui-v3] #u-hub #hub-detail.v3p-l3:is([data-v3spor
   box-shadow:0 0 0 2px var(--pg-stage),0 0 0 3px var(--club)
 }
 @container v3card (max-width:599px) {       /* both circles on one line, also when one name needs two */
-  html[data-launch~="crest"][data-ui-v3] #u-hub #hub-detail.v3p-l3:is([data-v3sport="nba"],[data-v3sport="nfl"],[data-v3sport="soccer"]) .sc-matchup.v3p-match .sc-matchup__team {justify-content:flex-start}
+  html[data-launch~="crest"][data-ui-v3] #u-hub #hub-detail.v3p-l3:is([data-v3sport="nba"],[data-v3sport="nfl"],[data-v3sport="soccer"]) .sc-matchup.v3p-match .sc-matchup__team {align-self:stretch;justify-content:flex-start}
 }
 @container v3card (min-width:600px) {
   html[data-launch~="crest"][data-ui-v3] #u-hub #hub-detail.v3p-l3:is([data-v3sport="nba"],[data-v3sport="nfl"],[data-v3sport="soccer"]) .sc-matchup.v3p-match .sc-matchup__team:not(:has(>.v3f-team.is-in))>.mp-club {
