@@ -11,6 +11,8 @@ from types import SimpleNamespace as Record
 
 import pytest
 import requests
+
+pytest.importorskip("appstoreserverlibrary", reason="Apple's library (requirements.txt) is not on this machine")
 from appstoreserverlibrary.models.Status import Status
 from appstoreserverlibrary.signed_data_verifier import VerificationException, VerificationStatus
 
@@ -29,10 +31,12 @@ def apple(monkeypatch):
     monkeypatch.setenv("SCOUT_APPLE_IAP_KEY_ID", "test")
     monkeypatch.setenv("SCOUT_APPLE_IAP_ISSUER_ID", "test")
     monkeypatch.setattr(whop, "has_access", lambda *a, **k: pytest.fail("Apple lookup reached Whop"))
-    monkeypatch.setattr(server, "_APPLE_PURCHASE_HITS", {})
+    for name in ("_APPLE_PURCHASE_HITS", "_APPLE_NOTICE_HITS", "_APPLE_CHECK_HITS"):
+        monkeypatch.setattr(server, name, {})
+    monkeypatch.setattr(whop, "_ENDED", {})
     for name in ("_known", "_queue"):
         monkeypatch.setattr(ap, name, OrderedDict())
-    for name in ("_stale", "_quiet", "_flights"):
+    for name in ("_stale", "_quiet", "_flights", "_tries"):
         monkeypatch.setattr(ap, name, {})
     monkeypatch.setattr(ap, "_workers", [0])
     monkeypatch.setattr(ap, "_broken", [0.0, None])
@@ -174,7 +178,7 @@ def settled(want=True):
 def cookies(n, paid=600, age=0):
     """n members with a subscription of their own, as their phones hold it."""
     now = time.time()
-    return [ap._cookie(ap._config(), str(70000 + i), (now - age, "yes", now + paid)) for i in range(n)]
+    return [ap._cookie(ap._config(), str(70000 + i), (now - age, "yes", now + paid), f"phone{i}") for i in range(n)]
 
 
 def test_grace_period_and_a_phone_that_does_not_know_the_renewal_yet(apple):
@@ -325,6 +329,64 @@ def test_concurrent_requests_share_one_question(apple, monkeypatch):
     with ThreadPoolExecutor(max_workers=8) as pool:
         assert all(s["ok"] for s in pool.map(whop.session, [cookie] * 30))
     assert apple.calls == 2
+
+
+def test_signing_out_ends_this_phone_and_no_other(apple, http):
+    """An answer that was under way at the sign-out puts the cookie back: it does not sign them in again. The other phone and a restore do."""
+    client, url = http
+    (mine, _), (other, _) = ap.exchange("a.b.c"), ap.exchange("a.b.c")
+    jar = {"Cookie": "cs2s=" + mine}
+    assert client.get(url + "/auth/logout", headers=jar, allow_redirects=False).status_code == 302
+    assert whop.session_ended(mine) and not whop.session_ended(other)
+    assert whop.session(mine) is None and not whop.cookie_valid(mine) and not whop.cookie_user(mine) and not client.get(url + "/auth/me", headers=jar).json()["member"]
+    assert whop.session(other)["ok"] and whop.session(ap.exchange("a.b.c")[0])["ok"]
+    old = ap._cookie(ap._config(), "12345", (time.time() - 9000, "yes", time.time() + 60), "phone")
+    new, _ = whop.session(old)["renew"]
+    whop.end_session(old)                                   # the renewed copy is the same sign-in
+    assert whop.session(new) is None
+
+
+def test_a_crowd_of_app_starts_after_a_restart_is_let_in(apple, http, monkeypatch):
+    """60 phones behind one address send their record at once and Apple is slow: nobody is told "busy", nobody is asked about twice, and a no
+    from Apple still closes the door."""
+    client, url = http
+    asked, gate = [], threading.Event()
+    apple.verify_and_decode_transaction = lambda jws: Record(**{**vars(apple.tx), "originalTransactionId": jws.split(".")[1]})
+
+    def until(config, original):
+        asked.append(original)
+        gate.wait(10)
+        if original == "80007":
+            raise ap.Denied("ended")
+        return time.time() + 900
+
+    monkeypatch.setattr(ap, "_active_until", until)
+    post = lambda i: requests.post(url + "/auth/apple/purchase", json={"transaction": f"a.{80000 + i}.c"}, headers={"Host": "cs2-scout.onrender.com"}, timeout=30)      # noqa: E731
+    with ThreadPoolExecutor(max_workers=60) as pool:
+        waiting = [pool.submit(post, i) for i in range(20, 26)]                # six questions to Apple are under way ...
+        for _ in range(500):
+            if len(asked) >= 6:
+                break
+            threading.Event().wait(.01)
+        assert len(asked) == 6
+        got = [f.result() for f in [pool.submit(post, i) for i in range(20)]]     # ... and the next ones do not wait for them
+        gate.set()
+        got += [f.result() for f in waiting]
+    assert [r.status_code for r in got] == [200] * 26
+    settled()
+    assert sorted(asked) == [str(80000 + i) for i in range(26)]
+    state = [whop.session(r.headers["Set-Cookie"].split(";")[0].removeprefix("cs2s="))["ok"] for r in got[:20]]
+    assert state == [i != 7 for i in range(20)]
+
+
+def test_the_limit_is_per_subscription_not_per_address(apple, http):
+    client, url = http
+    apple.verify_and_decode_transaction = lambda jws: apple.latest if jws == "fresh" else Record(**{**vars(apple.tx), "originalTransactionId": jws.split(".")[1]})
+    ap._known.update({str(90000 + i): (time.time(), "yes", time.time() + 900) for i in range(60)})
+    send = lambda n: client.post(url + "/auth/apple/purchase", json={"transaction": f"a.{n}.c"}).status_code       # noqa: E731
+    assert {send(90000 + i) for i in range(60)} == {200}    # a phone network is one address
+    codes = [send(90000) for _ in range(2 * ap.TRIES + 1)]
+    assert 429 in codes and send(90001) == 200
 
 
 def test_offer_switch_keeps_the_members(apple, monkeypatch):

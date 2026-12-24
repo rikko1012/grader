@@ -179,6 +179,11 @@ _ENDED_LIMIT = 16384
 _ENDED = {}
 
 
+def _content(cookie_value):
+    """What a signed cookie holds, a Whop member's or an Apple subscriber's. Only to name the sign-in: it never says that somebody may come in."""
+    return _unsign(cookie_value[6:] if isinstance(cookie_value, str) and cookie_value.startswith("apple.") else cookie_value)
+
+
 def _sid(s):
     """The id of one sign-in, the same through all its renewals. A cookie from before 2026-12-23 has none: user and end name it (the end never
     moved then), so parallel first renewals of it agree."""
@@ -187,7 +192,7 @@ def _sid(s):
 
 def end_session(cookie_value):
     """Sign-out: this sign-in is over, also for a copy of its cookie that arrives late. Other devices keep theirs."""
-    s = _unsign(cookie_value)
+    s = _content(cookie_value)
     if not isinstance(s, dict) or not stay_on():
         return
     with _LOCK:
@@ -198,7 +203,7 @@ def end_session(cookie_value):
 
 def session_ended(cookie_value):
     """True for a cookie whose sign-in was signed out."""
-    s = _unsign(cookie_value) if _ENDED else None
+    s = _content(cookie_value) if _ENDED else None
     return isinstance(s, dict) and _sid(s) in _ENDED
 
 
@@ -477,6 +482,28 @@ def has_access(user_id, force=False, last_known=None):
         with _LOCK:
             _CHECKING.pop(user_id, None)
         flight.set()
+
+
+_NOW = threading.BoundedSemaphore(WHOP_PARALLEL)
+
+
+def ask_now(user_id):
+    """Whop's answer of this very moment: True / False, or None when it gave no clear one (error, time-out, too many at once). For the one
+    place where a "no" of a few seconds ago can cost money: before Apple's payment sheet opens for someone who may have just paid on Whop."""
+    if not _NOW.acquire(blocking=False):
+        return None
+    try:
+        asked = time.time()
+        with _LOCK:
+            flight = _CHECKING.get(user_id)
+        if flight:
+            flight.wait(20)                   # it may have read the memberships before the payment: ask after it
+        has_access(user_id, force=True)       # its return value can be the last known answer, so the kept one is read with its time
+        with _LOCK:
+            hit = _ACCESS_CACHE.get(user_id)
+            return bool(hit[1]) if hit and hit[0] >= asked and user_id not in _UNCLEAR else None
+    finally:
+        _NOW.release()
 
 
 def _keep_unclear(user_id, hit, last_known):

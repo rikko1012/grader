@@ -24,6 +24,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import threading
 import time
 from urllib.parse import urlsplit
@@ -41,19 +42,22 @@ NO_RECHECK_S = 30           # a no, for people who are renewing right now
 KEEP_S = 6 * 3600           # Apple does not answer: how long past the paid day the last yes still counts
 DOWN_S = 20                 # after no clear answer the same subscription is not asked again for this long
 WORKERS = 4                 # background questions to Apple at once
+TRIES = 20                  # purchase, restore and app start of one subscription a minute
 MAX_BODY = 32768
 MAX_NOTICE = 262144
 KEPT = 20000                # answers held (about 200 bytes each)
 # Public Apple Root CA G3 from https://www.apple.com/certificateauthority/
 ROOT_SHA = "63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179"
 _guard = threading.Lock()
-_buying = threading.BoundedSemaphore(6)      # purchases and restores at once
+_reading = threading.BoundedSemaphore(8)     # signatures being checked at once
+_buying = threading.BoundedSemaphore(6)      # purchases, restores and app starts that wait for Apple at once
 _asking = threading.BoundedSemaphore(8)      # questions inside a request at once
 _told = threading.BoundedSemaphore(4)        # notifications at once
 _known = OrderedDict()                       # subscription -> (time of Apple's answer, "yes" / "ended" / "due", paid until)
 _stale = {}                                  # subscription -> when Apple said that something changed: ask before the next answer
 _quiet = {}                                  # subscription -> no new question before this time
 _flights = {}                                # subscription -> Event of the question under way
+_tries = {}                                  # subscription -> [minute, how often it was sent in that minute]
 _queue = OrderedDict()                       # subscriptions waiting for a background question
 _workers = [0]
 _broken = [0.0, None]                        # a key or library that does not work is not tried again by every request
@@ -209,7 +213,7 @@ def _ask(config, original, fresh=False):
     while True:
         with _guard:
             flight, hit = _flights.get(original), _known.get(original)
-            if not fresh and flight is None and hit and time.time() - hit[0] < 20 and _stale.get(original, 0) <= hit[0]:
+            if not fresh and flight is None and hit and time.time() - hit[0] < 20 and _stale.get(original, 0) < hit[0]:
                 return hit                       # answered while this one was on its way here
             if flight is None:
                 flight = _flights[original] = threading.Event()
@@ -274,11 +278,11 @@ def _work():
 
 
 # ---------------------------------------------------------------- the cookie
-def _cookie(config, original, hit):
+def _cookie(config, original, hit, sid):
     now = int(time.time())
     # A separate shape prevents the signed suffix from becoming a Whop session.
     # chk is cut, never rounded up: the answer kept here must stay at least as new as the cookie made from it. paid 0 = Apple said no.
-    return PREFIX + whop_auth._sign({"apple": original, "env": config[0], "until": now + SESSION_S, "chk": int(hit[0] * 1000) / 1000, "paid": int(hit[2])})
+    return PREFIX + whop_auth._sign({"apple": original, "i": sid, "env": config[0], "until": now + SESSION_S, "chk": int(hit[0] * 1000) / 1000, "paid": int(hit[2])})
 
 
 def _read(value):
@@ -287,7 +291,7 @@ def _read(value):
         return None
     config = _config()
     s = whop_auth._unsign(value[len(PREFIX):]) if config else None
-    if not s or s.get("env") != config[0] or s.get("until", 0) <= time.time() or not s.get("apple") or not enabled():
+    if not s or s.get("env") != config[0] or s.get("until", 0) <= time.time() or not s.get("apple") or whop_auth.session_ended(value) or not enabled():
         return None
     return config, s
 
@@ -315,7 +319,8 @@ def refused(value):
 
 def _changed(original, hit):
     with _guard:
-        return _stale.get(original, 0) > hit[0]
+        told = _stale.get(original)
+    return told is not None and told >= hit[0]         # the same instant counts: a clock can tick coarsely
 
 
 def _user(s):
@@ -349,7 +354,7 @@ def session(value):
     if hit[1] == "due":
         out["due"] = True
     if hit[0] > s.get("chk", 0) + 1:
-        out["renew"] = (_cookie(config, original, hit), SESSION_S)
+        out["renew"] = (_cookie(config, original, hit, s.get("i")), SESSION_S)
     return out
 
 
@@ -360,21 +365,41 @@ def exchange(jws):
     config = _config()
     if not config or not enabled():
         raise RuntimeError("Disabled")
-    if not _buying.acquire(blocking=False):
+    if not _reading.acquire(timeout=10):         # some milliseconds each: a crowd passes, it is not sent away
         raise Busy
     try:
         _, verifier = _services(*config)
-        original = _transaction(verifier, jws, config[0]).originalTransactionId
-        with _guard:
-            hit = _known.get(original)
-        now = time.time()
-        if not (hit and hit[1] == "yes" and hit[2] > now and now - hit[0] < RECHECK_S) or _changed(original, hit):
-            hit = _ask(config, original, fresh=True)
-        if hit[1] != "yes":
-            raise Denied(hit[1])
-        return _cookie(config, original, hit), SESSION_S
+        tx = _transaction(verifier, jws, config[0])
     finally:
-        _buying.release()
+        _reading.release()
+    original, now, sid = tx.originalTransactionId, time.time(), secrets.token_hex(8)
+    with _guard:
+        if len(_tries) > KEPT:
+            _tries.clear()
+        row = _tries.setdefault(original, [0, 0])
+        if row[0] != now // 60:
+            row[:] = [now // 60, 0]
+        row[1] += 1
+        often, hit = row[1] > TRIES, _known.get(original)
+    if often:
+        raise Busy
+    if not (hit and hit[1] == "yes" and hit[2] > now and now - hit[0] < RECHECK_S) or _changed(original, hit):
+        if not _buying.acquire(blocking=False):
+            with _guard:
+                heard = hit is not None or original in _stale
+            if heard and (hit is None or hit[1] != "yes" or hit[2] <= now or _changed(original, hit)) or not heard and tx.expiresDate <= now * 1000:
+                raise Busy
+            # A crowd after a restart. Apple's own signature says this one is paid until then, and nobody has said otherwise: the phone gets
+            # its cookie now and Apple is asked behind it. "chk" 0 = every request keeps asking until there is an answer, and a no closes it.
+            _later(config, original)
+            return _cookie(config, original, hit or (0, "yes", tx.expiresDate / 1000), sid), SESSION_S
+        try:
+            hit = _ask(config, original, fresh=True)
+        finally:
+            _buying.release()
+    if hit[1] != "yes":
+        raise Denied(hit[1])
+    return _cookie(config, original, hit, sid), SESSION_S
 
 
 def notified(payload):
@@ -443,5 +468,5 @@ def handle_post(handler, n, notice=False):
     except Exception:                            # never the reason: it could quote what was sent
         return refuse(503)
     return handler.send(200, {"ok": True}, headers={
-        "Set-Cookie": f"{whop_auth.COOKIE}={value}; Max-Age={ttl}; Path=/; HttpOnly; Secure; SameSite=Lax",
+        "Set-Cookie": whop_auth.set_cookie(value, ttl),
         "Cache-Control": "private, no-store"})

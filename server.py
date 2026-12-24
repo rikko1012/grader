@@ -4040,7 +4040,7 @@ def settled_batches():
 
 
 _STUDIO_HITS, _STUDIO_EV_HITS, _STUDIO_GUARD = {}, {}, threading.Lock()
-_APPLE_PURCHASE_HITS = {}
+_APPLE_PURCHASE_HITS, _APPLE_NOTICE_HITS, _APPLE_CHECK_HITS = {}, {}, {}
 _LOGIN_HITS, _CALLBACK_HITS = {}, {}                 # separate from member activity and each other
 _SLIP_LOG_HITS = {}                                   # /api/slip_log: its own per-member bucket (studio_rate_ok)
 _MC_HITS = {}                                         # /api/match_compare: its own per-member bucket (audit 20)
@@ -6447,6 +6447,8 @@ class Handler(BaseHTTPRequestHandler):
                 import apple_purchase
                 return self.send(200, apple_purchase.readiness(self.headers.get("Host")),
                                  headers={"Cache-Control": "private, no-store"})
+            if u.path == "/auth/apple/check":
+                return self._apple_check()
             if u.path == "/auth/me":
                 sess = self.member()
                 return self.send(200, {"required": whop_auth.enabled(), "signed_in": bool(sess), "plans": plans.public_list(),
@@ -8124,6 +8126,25 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect(target, away)
         return self.redirect(seo.base() + whop_auth.HOME_PATH + ("?next=" + quote(target, safe="") if target != "/" else ""), away)
 
+    def _apple_check(self):
+        """/auth/apple/check: may Apple's payment sheet open for this Whop account? 'clear' only with Whop's own answer of right now (never the
+        "no" kept for 30 s), so nobody who has just paid there pays a second time. No answer from Whop = not clear, and the page then
+        leaves the sign-in alone."""
+        import apple_purchase
+        value = self.cookie(whop_auth.COOKIE)
+        user, said = whop_auth.cookie_user(value), None
+        if apple_purchase.enabled():
+            if not user:
+                said = False                                # nobody is signed in: no account to lose
+            elif not whop_auth.cookie_refused(value) or value.startswith("apple."):
+                said = bool((self.member() or {}).get("ok"))
+            elif studio_rate_ok(user, bucket=_APPLE_CHECK_HITS, limit=20):
+                said = whop_auth.ask_now(user)
+        if said and user:
+            self.member()                                   # the board opens next: the cookie carries the new answer
+        return self.send(200, {"clear": said is not None, "member": said is True,
+                               **({"past_due": True} if said is False and user and whop_auth.past_due(user) else {})})
+
     def _app_first_page(self, u):
         """What the iPhone app opens with for someone without a board; True when it was sent. Only for '/' asked by the app's own web view
         (iphone_welcome.eligible: a sign-in that came back with a code counts too).
@@ -8295,13 +8316,13 @@ class Handler(BaseHTTPRequestHandler):
             if smoke_ns.active() or self.load_test():
                 self.close_connection = True
                 return self.send(403, {"error": "unavailable"})
-            if not studio_rate_ok(self.client_ip(), bucket=_APPLE_PURCHASE_HITS, limit=20):
+            if not studio_rate_ok(self.client_ip(), bucket=_APPLE_PURCHASE_HITS, limit=300):   # a mobile network is one address: each subscription has its own limit (apple_purchase)
                 self.close_connection = True
                 return self.send(429, {"error": "busy"}, headers={"Retry-After": "60"})
             import apple_purchase
             return apple_purchase.handle_post(self, n)
         if u.path == "/auth/apple/notify":              # Apple's own server: signed, and only ever makes us ask Apple again
-            if not studio_rate_ok(self.client_ip(), bucket=_APPLE_PURCHASE_HITS, limit=600):
+            if not studio_rate_ok(self.client_ip(), bucket=_APPLE_NOTICE_HITS, limit=600):
                 self.close_connection = True
                 return self.send(429, {"error": "busy"}, headers={"Retry-After": "60"})
             import apple_purchase

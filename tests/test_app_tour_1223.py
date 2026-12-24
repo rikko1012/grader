@@ -25,7 +25,7 @@ SAFARI = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605
 CODES = ("expired", "whop", "no_account", "failed")
 SIZES = [(320, 568), (390, 763), (402, 778), (430, 839)]                  # what is left of the screen inside the app
 LANDING = b"<html><title>the landing</title></html>"
-REAL = whop_auth.session, whop_auth.cookie_valid                          # the shared fixture puts simple stand-ins in their place
+REAL = whop_auth.session, whop_auth.cookie_valid, whop_auth.has_access, whop_auth.cookie_user                          # the shared fixture puts simple stand-ins in their place
 F0 = {"step": 0, "calls": {}, "app": "", "k": 1, "mode": "", "sport": "all", "plan": "", "door": 0, "in": False}
 
 
@@ -42,7 +42,13 @@ def site(env, monkeypatch):
     monkeypatch.setattr(server, "landing_v3_page", lambda: LANDING)
     monkeypatch.setattr(whop_auth, "session", REAL[0])
     monkeypatch.setattr(whop_auth, "cookie_valid", REAL[1])
-    monkeypatch.setattr(whop_auth, "_ACCESS_CACHE", {})
+    monkeypatch.setattr(whop_auth, "cookie_user", REAL[3])
+    for name in ("_ACCESS_CACHE", "_UNCLEAR", "_ENDED", "_CHECKING"):
+        monkeypatch.setattr(whop_auth, name, {})
+    monkeypatch.setattr(whop_auth, "_DUE", set())
+    secure = whop_auth.set_cookie                          # this server speaks plain http: a renewed "Secure" cookie would not come back
+    monkeypatch.setattr(whop_auth, "set_cookie", lambda *a: secure(*a).replace("; Secure", ""))
+    monkeypatch.setattr(server, "_APPLE_CHECK_HITS", {})
     monkeypatch.setattr(whop_auth, "has_access", lambda user, force=False, last_known=None: env.asked.append(user) or env.access.get(user, False))
     monkeypatch.setattr(tour_v2, "_FAILED", {})
     return env
@@ -560,10 +566,35 @@ def test_the_plan_step_pays_here_first_and_suggests_whops_page_in_the_browser(ph
 def sells(monkeypatch):
     """The server says that Apple subscriptions can be bought (apple_purchase has tests of its own)."""
     import apple_purchase
+    monkeypatch.setattr(apple_purchase, "enabled", lambda: True)
     monkeypatch.setattr(apple_purchase, "offered", lambda: True)
     server._RESULTS.clear()
     yield
     server._RESULTS.clear()
+
+
+@pytest.fixture
+def whop(site, monkeypatch):
+    """Our real membership check with a Whop of our own behind it: .paid, .slow (seconds), .down, .asked."""
+    from types import SimpleNamespace
+    w = SimpleNamespace(paid=False, slow=0, down=False, asked=0)
+
+    def plan_access(user):
+        w.asked += 1
+        paid = w.paid                                      # read when the question arrives
+        time.sleep(w.slow)
+        if w.down:
+            raise RuntimeError("memberships HTTP 500")
+        return paid
+    monkeypatch.setattr(whop_auth, "has_access", REAL[2])
+    monkeypatch.setattr(whop_auth, "plan_access", plan_access)
+    monkeypatch.setattr(whop_auth, "products", lambda: [])
+    monkeypatch.setitem(whop_auth._DOWN, "until", 0.0)
+    return w
+
+
+def bought(p):
+    return [m for name, m in p.evaluate("__sent") if name == "buy" and m["action"] != "prices"]
 
 
 def dock(p):
@@ -576,16 +607,18 @@ def test_apple_only_when_the_server_and_the_app_both_have_it(phone, monkeypatch)
     html = lambda **k: show(make(state={"step": 4}, **k)).locator("#dock").inner_html()          # noqa: E731
     today = html()
     assert "Apple" not in today and html(shell="apple") == today                                # the shell alone is not enough
+    monkeypatch.setattr(apple_purchase, "enabled", lambda: True)
     monkeypatch.setattr(apple_purchase, "offered", lambda: True)
     server._RESULTS.clear()
     assert html() == today and html(shell="lab") == today                                       # nor is the server: the app on the phones of today
-    assert html(shell="priceless") == today                                                     # nor an app that does not say what the App Store asks
+    line = '<button type="button" class="have" data-act="restore">Subscribed through Apple? <b>Restore purchases</b></button>'
+    assert line in html(shell="priceless") and html(shell="priceless").replace(line, "") == today      # an app that does not say what the App Store asks: no offer
     p = show(make(state={"step": 4}, shell="apple"))
     p.wait_for_selector("[data-act='apple']")
     assert dock(p) == ["Subscribe with Apple", "Restore purchases", "Pay on Whop"]
     assert "$24.99 a month through Apple. Renews every month until you cancel" in p.locator("#dock .fine").inner_text()
     assert p.locator("#dock .links a").evaluate_all("l => l.map(a => a.getAttribute('href'))") == ["/privacy", "/terms", "/contact"]
-    p.locator("[data-act='apple']").tap(); p.locator("[data-act='restore']").tap()
+    p.locator("[data-act='apple']").tap(); p.locator("#dock [data-act='restore']").tap()
     p.locator("[data-act='plan'][data-id='yearly']").tap()
     assert "Renews every year" in p.locator("#dock .fine").inner_text()
     p.locator("[data-act='apple']").tap()
@@ -595,10 +628,12 @@ def test_apple_only_when_the_server_and_the_app_both_have_it(phone, monkeypatch)
     p.evaluate("document.querySelector(\"[data-act='apple']\").click()")                       # only a finger opens Apple's sheet
     assert len([1 for name, _ in p.evaluate("__sent") if name == "buy"]) == 4
     p.locator("[data-act='plan'][data-id='weekly']").tap()                                       # weekly is sold on Whop only
-    assert dock(p) == ["Pay on Whop in your browser", "Restore purchases"] and "Apple" not in p.locator("#dock .fine").inner_text()
+    today = ["Pay here in the app", "Suggested: pay on Whop in your browser"]
+    said = lambda: [" ".join(t.split()) for t in dock(p)]                                        # noqa: E731
+    assert said() == today and "Apple" not in p.locator("#dock .fine").inner_text()
     p.evaluate("delete webkit.messageHandlers.pgPurchase")
-    p.locator("[data-act='restore']").tap()                                                      # the app took it back: the step of today
-    assert dock(p) == ["Pay on Whop in your browser"]
+    p.locator("#dock [data-act='restore']").tap()                                                # the app took it back: the step of today
+    assert said() == today and p.locator("#dock [data-act='restore']").count() == 0
 
 
 def test_apples_prices_are_the_app_stores_own(phone, sells):
@@ -607,7 +642,7 @@ def test_apples_prices_are_the_app_stores_own(phone, sells):
     price = lambda key: p.locator(f".stop[data-id='{key}'] span").inner_text()                  # noqa: E731
     for bad in ("null", "'x'", "{monthly: '$24.99'}", "{monthly: 24.99, yearly: 249.99}", "{monthly: '<b>1</b> and much more text', yearly: '$1'}"):
         p.evaluate(f"pgPrices({bad})")
-        assert dock(p) == ["Pay on Whop in your browser"] and price("monthly") == "$24.99"
+        assert "Subscribe with Apple" not in dock(p) and price("monthly") == "$24.99"
     p.evaluate("pgPrices({monthly: '27,99 €', yearly: '279,99 €'})")
     assert (price("weekly"), price("monthly"), price("yearly")) == ("$9.99", "27,99 €", "279,99 €")
     assert p.locator(".knob").inner_text() == "27,99 € a month"
@@ -623,28 +658,177 @@ def test_someone_who_went_to_pay_on_whop_is_not_offered_a_second_plan(phone, sel
     p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     assert dock(p) == ["I paid, sign me in", "Pay on Whop in your browser"]
     assert "$24.99 a month" in p.locator("#dock .fine").inner_text()
+    p.locator("[data-act='plan'][data-id='yearly']").tap()                                       # nor for the other plan
+    assert "Subscribe with Apple" not in dock(p) and p.locator("#dock [data-act='restore']").count() == 1
 
 
-def test_a_whop_account_without_a_plan_steps_aside_for_the_purchase(phone, sells):
+@pytest.mark.parametrize("mark", ["pgTried", "pgPaid"])
+def test_someone_who_was_in_the_pay_form_is_not_offered_a_second_plan(phone, sells, mark):
     make, show = phone
-    ctx = make(state={"step": 4}, shell="apple", session=cookie(False))
-    p = show(ctx)
+    p = show(make(state={"step": 4}, shell="apple"))
     p.wait_for_selector("[data-act='apple']")
-    assert dock(p)[0] == "Subscribe with Apple" and ctx.cookies()
+    p.evaluate("k => { sessionStorage.setItem(k, Date.now()); dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true})); }", mark)      # web/pay/pay.js keeps it an hour
+    assert "Subscribe with Apple" not in dock(p)
+    p.evaluate("k => { sessionStorage.setItem(k, Date.now() - 37e5); dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true})); }", mark)
+    assert "Subscribe with Apple" in dock(p)
+
+
+@pytest.mark.parametrize("act", ["apple", "restore"])
+def test_a_whop_account_without_a_plan_steps_aside_for_the_purchase(phone, site, sells, whop, act):
+    make, show = phone
+    mine = cookie(False, "user_aside")
+    p = show(make(state={"step": 4}, shell="apple", session=mine))
+    p.wait_for_selector("[data-act='apple']")
+    assert dock(p)[0] == "Subscribe with Apple" and not whop_auth.session_ended(mine)
+    with p.expect_request("**/auth/logout"):
+        p.locator(f"#dock [data-act='{act}']").tap()
+    p.wait_for_function("__sent.some(([n, m]) => m.action !== 'prices' && n === 'buy')")
+    assert whop_auth.session_ended(mine)                   # the app refuses a purchase while another account is signed in
+    assert [m["action"] for m in bought(p)] == ["restore" if act == "restore" else "subscribe"]
+    assert p.evaluate("document.documentElement.dataset.account") is None and dock(p)[0] == "Subscribe with Apple"
+
+
+def test_a_whop_payment_that_just_came_through_opens_the_board(phone, site, sells, whop):
+    """The no of the page itself is seconds old and kept for 30: the payment came after it."""
+    make, show = phone
+    mine = cookie(False, "user_paid")
+    p = show(make(state={"step": 4}, shell="apple", session=mine))
+    p.wait_for_selector("[data-act='apple']")
+    p.wait_for_load_state("networkidle")
+    whop.paid = True
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")                         # back from the browser they paid in
+    p.wait_for_function("!document.documentElement.dataset.account")
+    assert p.locator("[data-act='apple']").count() == 0 and not whop_auth.session_ended(mine)
+
+
+def test_a_slow_whop_never_leads_to_a_second_plan(phone, site, sells, whop):
+    """Paid on Whop, and Whop takes its time to say so: the tap neither signs them out nor opens Apple's sheet."""
+    make, show = phone
+    mine = cookie(False, "user_slow")
+    p = show(make(state={"step": 4}, shell="apple", session=mine))
+    p.wait_for_selector("[data-act='apple']")
+    p.wait_for_load_state("networkidle")
+    whop.paid, whop.slow = True, 2.5
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    b = p.locator("[data-act='apple']")
+    b.tap()
+    assert b.inner_text() == "One moment" and b.is_disabled()
+    p.wait_for_selector("#dock p.have[role='alert']")
+    assert p.locator("#dock p.have").inner_text() == "Could not check your membership. Tap again." and b.inner_text() == "Subscribe with Apple"
+    clean(p)
+    b.tap()                                                # and again, still before the answer
+    p.wait_for_function("!document.documentElement.dataset.account")                            # Whop's yes: the board
+    assert not whop_auth.session_ended(mine)
+
+
+def test_without_whops_answer_nobody_is_signed_out(phone, site, sells, whop):
+    make, show = phone
+    mine = cookie(False, "user_down")
+    p = show(make(state={"step": 4}, shell="apple", session=mine))
+    p.wait_for_selector("[data-act='apple']")
+    p.wait_for_load_state("networkidle")
+    whop.down = True
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    p.locator("[data-act='apple']").tap()
+    p.wait_for_selector("#dock p.have[role='alert']")
+    assert bought(p) == [] and not whop_auth.session_ended(mine)
+    whop.down = False
     p.locator("[data-act='apple']").tap()
     p.wait_for_function("__sent.some(([n, m]) => m.action === 'subscribe')")
-    assert ctx.cookies() == []                             # the app refuses a purchase while another account is signed in
+    assert whop_auth.session_ended(mine)
 
 
-def test_a_whop_payment_that_just_came_through_opens_the_board(phone, site, sells):
+def test_the_check_before_apples_sheet_is_whops_answer_of_now(site, sells, whop, monkeypatch):
+    ask = lambda user, ok=False: json.loads(get(site, "/auth/apple/check", session=cookie(ok, user))[2])      # noqa: E731
+    assert ask("user_a") == {"clear": True, "member": False}
+    whop.paid = True                                       # one breath later: the kept no would say no for 30 seconds
+    assert json.loads(get(site, "/auth/me", session=cookie(False, "user_a"))[2])["member"] is False
+    status, h, body = get(site, "/auth/apple/check", session=cookie(False, "user_a"))
+    assert json.loads(body) == {"clear": True, "member": True} and h["Cache-Control"] == "no-store"
+    whop.down = True
+    assert ask("user_b") == {"clear": False, "member": False}
+    whop.down, whop.paid = False, False
+    monkeypatch.setattr(whop_auth, "past_due", lambda user: True)
+    assert ask("user_c") == {"clear": True, "member": False, "past_due": True}
+    asked = whop.asked
+    assert json.loads(get(site, "/auth/apple/check")[2]) == {"clear": True, "member": False} and whop.asked == asked      # nobody signed in: nothing to ask
+    import apple_purchase
+    monkeypatch.setattr(apple_purchase, "enabled", lambda: False)
+    assert ask("user_d") == {"clear": False, "member": False} and whop.asked == asked
+
+
+def test_the_check_costs_whop_little_even_in_a_crowd(site, sells, whop):
+    """700 taps of 700 accounts at once: at most WHOP_PARALLEL questions at a time, the others are told "not clear". One account: 20 a minute."""
+    from concurrent.futures import ThreadPoolExecutor
+    running, most, guard, real = [0], [0], threading.Lock(), whop_auth.plan_access
+
+    def watched(user):
+        with guard:
+            running[0] += 1
+            most[0] = max(most[0], running[0])
+        try:
+            time.sleep(.01)
+            return real(user)
+        finally:
+            with guard:
+                running[0] -= 1
+    whop_auth.plan_access = watched                        # the `whop` fixture puts the real one back
+    with ThreadPoolExecutor(max_workers=60) as pool:
+        said = list(pool.map(lambda i: whop_auth.ask_now(f"user_{i}"), range(700)))
+        assert set(said) <= {False, None} and False in said and 0 < most[0] <= whop_auth.WHOP_PARALLEL
+        whop.slow, before = .3, whop.asked
+        list(pool.map(lambda i: whop_auth.ask_now("user_one"), range(8)))
+        assert whop.asked - before <= 2                    # one person's questions share an answer
+    whop.slow = 0
+    said = [json.loads(get(site, "/auth/apple/check", session=cookie(False, "user_fast"))[2])["clear"] for _ in range(22)]
+    assert said == [True] * 20 + [False] * 2
+
+
+@pytest.mark.parametrize("size", [(320, 568), (402, 778)])
+@pytest.mark.parametrize("offer", [True, False])
+def test_an_apple_subscriber_finds_the_way_back_after_signing_out(phone, sells, monkeypatch, size, offer):
+    import apple_purchase
+    monkeypatch.setattr(apple_purchase, "offered", lambda: offer)                               # SCOUT_APPLE_OFFER=0: nothing new is sold, restoring stays
     make, show = phone
-    ctx = make(state={"step": 4}, shell="apple", session=cookie(False))
-    p = show(ctx)
-    p.wait_for_selector("[data-act='apple']")
-    site.access["user_1"] = True
-    p.locator("[data-act='apple']").tap()
-    p.wait_for_function("!document.documentElement.dataset.account")
-    assert ctx.cookies() and p.locator("[data-act='apple']").count() == 0
+    p = show(make(size, shell="apple"))
+    p.locator("#dock [data-login]").tap()
+    p.wait_for_function("document.documentElement.dataset.open === 'in'")
+    back = p.locator("#in [data-act='restore']")
+    assert " ".join(back.inner_text().split()) == "Subscribed through Apple? Restore purchases" and "Continue with Whop" == p.locator("#whop").inner_text()
+    clean(p)
+    back.tap()
+    assert [(m["action"], m["next"]) for m in bought(p)] == [("restore", "/#/board?welcome=1&sports=&apps=&focus=board")]
+    q = show(make(size, state={"step": 4}, shell="apple"))
+    if offer:
+        q.wait_for_selector("[data-act='apple']")
+    for plan in ("weekly", "yearly", "monthly"):
+        q.locator(f"[data-act='plan'][data-id='{plan}']").tap()
+        assert q.locator("#dock [data-act='restore']").count() == 1 and ("Subscribe with Apple" in dock(q)) == (offer and plan != "weekly")
+        clean(q)
+    q.locator("#dock [data-login]").tap()
+    q.wait_for_function("document.documentElement.dataset.open === 'in'")
+    assert q.locator("#in [data-act='restore']").is_visible()
+    old = show(make(size, shell="lab"))                    # an app without Apple's sheet reads nothing about it
+    old.locator("#dock [data-login]").tap()
+    assert old.locator("#in [data-act='restore']").is_hidden()
+
+
+@pytest.mark.parametrize("size", [(320, 568), (402, 778)])
+def test_the_way_back_fits_beside_a_message_and_on_every_account(phone, sells, size):
+    make, show = phone
+    for path in ("/?signin_error=no_account", "/?signin_error=expired"):
+        p = show(make(size, shell="apple"), path)
+        assert p.locator("#in [data-act='restore']").is_visible()
+        clean(p)
+    p = show(make(size, shell="apple", session=cookie(False)))
+    assert p.locator("#in [data-act='restore']").is_visible()
+    clean(p)
+
+
+def test_without_apple_the_sign_in_screen_says_nothing_of_it(site):
+    for session in (None, cookie(False)):
+        page = get(site, session=session)[2].decode("utf-8")
+        assert 'data-act="restore">Subscribed through Apple? <b>' not in page.split('<script type="application/json"')[0] and "restore" not in data_of(page.encode())
 
 
 def test_a_running_plan_never_sees_the_apple_offer(phone, site, sells, monkeypatch):
@@ -674,6 +858,9 @@ def test_an_apple_subscription_that_ended_or_was_not_paid(phone, sells, monkeypa
     if due:
         p.locator("[data-act='manage']").tap()
         assert [m for n, m in p.evaluate("__sent") if n == "buy"] == [{"action": "manage"}]     # no plan to buy twice
+        q = show(make(size, state={"step": 4}, shell="apple", session="apple.x.y"))              # nor on the plan step, which the tour leads to
+        assert dock(q) == ["Open my Apple subscription"] and "whop.com" not in q.locator("#dock").inner_html()
+        clean(q)
     else:
         p.locator("#in [data-act='offers']:visible").tap()
         p.wait_for_selector("[data-act='apple']")

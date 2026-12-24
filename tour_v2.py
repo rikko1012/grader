@@ -99,6 +99,15 @@ def apple_on(account=False) -> bool:
         return False
 
 
+def restore_on() -> bool:
+    """Someone who has subscribed with Apple can come back: also while nothing new is sold (SCOUT_APPLE_OFFER=0), and for every account."""
+    try:
+        import apple_purchase
+        return apple_purchase.enabled()
+    except Exception:
+        return False
+
+
 def _plans_payload():
     """The plans on sale, in the registry's own words (plans.py): never a price Whop does not show."""
     rows = [p for p in plans.visible() if p.key in plans.DEFAULT_SHOWN] or [plans.get(k) for k in plans.DEFAULT_SHOWN]
@@ -191,7 +200,8 @@ def _uri(data: bytes, kind: str) -> str:
 
 
 @lru_cache(maxsize=8)
-def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, app: bool, account, pay: bool, apple: bool = False) -> bytes:
+def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, app: bool, account, pay: bool, apple: bool = False,
+            restore: bool = False) -> bytes:
     source, files = json.loads(public), dict(files)
     day, approved = json.loads(files["tour/day.json"]), {a[0] for a in apps}
     if iphone_welcome.VERSION not in source["about"] or iphone_welcome.VERSION not in day["about"]:
@@ -221,6 +231,8 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         data.update(door=_door(board), pay=pay, pick=plans.FEATURED)
         if apple:
             data["purchases"] = True                        # web/tour/app.js offers it only if the installed app can sell as well
+        if restore:
+            data["restore"] = True
         data["face"][DOOR[0][1]] = _uri(files["tour/door-face.webp"], "image/webp")
         parts = dict(re.findall(r"<!--part:([a-z]+)-->\s*(.*?)\s*(?=<!--part:|\Z)", files["tour/app.html"].decode("utf-8"), re.S))
         icon = _uri(files["tour/door-mark.webp"], "image/webp")
@@ -237,6 +249,8 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         html = re.sub(r"<noscript>.*?</noscript>\s*", "", html, flags=re.S)
     if not str(account).startswith("apple-"):               # what only an Apple subscriber reads is on their page alone
         html = re.sub(r'[ \t]*<(button|p)\b[^>]*class="(?:cta )?a(?:end|due)"[^>]*>.*?</\1>\s*?\n|<span class="(?:aend|adue|ap)">.*?</span>', "", html)
+    if not restore:
+        html = re.sub(r'[ \t]*<button\b[^>]*class="have rest"[^>]*>.*?</button>\s*?\n', "", html)
     if account:                                             # someone signed in with a Whop account that has no membership, or a payment that failed
         html = html.replace('<html lang="en">', f'<html lang="en" data-account="{account if account in ACCOUNTS else "none"}">', 1)
     for mark, (name, kind) in INLINE.items():
@@ -263,7 +277,7 @@ def _build(web_file, app: bool, account=False) -> bytes:
     files = tuple((n, web_file(n)) for n in (*names, *(v[0] for v in INLINE.values())))
     face = web_file("iphone/" + iphone_welcome._PORTRAITS[("nfl", "LAC", "Ladd McConkey")])
     args = (sports, apps, files, web_file("v3/landing-multi3.json"), face, json.dumps(_plans_payload(), separators=(",", ":")),
-            app, account, app and pay_on(), app and apple_on(account))
+            app, account, app and pay_on(), app and apple_on(account), app and restore_on())
     with _LOCK:                                             # a crowd at a cold start waits for one build; after that this is a lookup
         if _FAILED.get(args, 0) > time.monotonic():         # and one that failed is not tried again by every visitor
             raise ValueError("the tour could not be built from these files a moment ago")

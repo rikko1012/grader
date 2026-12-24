@@ -96,6 +96,7 @@
 .go .cta{width:100%;height:52px;font-size:16.5px}
 .go .alt{width:100%;margin-top:9px}
 #in[data-from=tour] .have{display:none}
+.go .rest{display:none}[data-restore] #in .go .rest{display:flex}      /* only in an app that has Apple's own sheet, on a server that can check it */
 .go .links{margin-top:2px}
 
 /* ---------------------------------------------------------------- the app's plan step: two ways to pay, and the way in for who already did */
@@ -117,8 +118,8 @@
   [data-stage=door] #dock{padding-top:10px}[data-stage=door] .cta,.go .cta{height:48px}.have{height:44px}.links a{margin:-5px 0}.vd .g{min-width:50px;height:50px;border-radius:15px;font-size:28px}.vd b{font-size:29px;line-height:31px}.vd small{font-size:13.5px;line-height:18px}
   .hello h2{font-size:26px;line-height:30px}.hello p{font-size:14.5px;line-height:20px}#note{margin-top:14px;padding:11px 13px}[data-stage=door] .legend{font-size:13px}
 }
-@media (max-width:359px){[data-stage=door] h1{font-size:26px}.links a{padding:0 9px}[data-app][data-stage=field] .acts svg{display:none}[data-app][data-stage=last] #dock .fine{font-size:12px}[data-app][data-stage=last] .acts .have{font-size:13px}}
-@media (max-height:640px){[data-app][data-stage=last] #more :is(.names,.voice){display:none}#in:has(#note>*){--line:150px!important}}
+@media (max-width:359px){.have[data-act=restore]{font-size:13px}[data-stage=door] h1{font-size:26px}.links a{padding:0 9px}[data-app][data-stage=field] .acts svg{display:none}[data-app][data-stage=last] #dock .fine{font-size:12px}[data-app][data-stage=last] .acts .have{font-size:13px}}
+@media (max-height:640px){[data-app][data-stage=last] #more :is(.names,.voice){display:none}#in:has(#note>*),[data-restore][data-account] #in{--line:150px!important}[data-restore] #in:has(#note>*){--line:128px!important}}
 @media (min-width:900px){
   [data-stage=door] .frame{width:min(560px,100vw);grid-template-columns:minmax(0,1fr)!important}[data-stage=door] #field{grid-area:field;height:auto;margin-bottom:0!important}[data-stage=door] .sky{-webkit-mask:none;mask:none}[data-stage=door] .sky i{left:50%}
   .hello,.go,#note{width:min(480px,100%);margin-left:auto;margin-right:auto}
