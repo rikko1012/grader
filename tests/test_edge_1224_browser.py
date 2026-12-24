@@ -250,7 +250,9 @@ def test_the_board_tab_over_a_card_that_came_from_the_slip(phone, kind):
     tap(p, CARD + " .h-add")
     tap(p, ".sc-v3-tabs [data-v3-nav=slips]")
     p.wait_for_selector("#hub-studio-section:not([hidden])")
-    p.locator("#hub-studio-section [data-hub=slip-card]").first.scroll_into_view_if_needed()
+    p.wait_for_selector("#hub-studio-section [data-hub=slip-card]")
+    p.wait_for_timeout(900)                                                                    # the slip draws itself again once its picks are checked
+    p.evaluate("document.querySelector('#hub-studio-section [data-hub=slip-card]').scrollIntoView({block: 'center'})")
     tap(p, "#hub-studio-section [data-hub=slip-card]", wait=900)
     p.wait_for_selector(CARD_UP)
     tap(p, BOARD)                                                                             # its own Back leads to the slip, the Board tab to the board
