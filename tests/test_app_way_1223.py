@@ -95,7 +95,7 @@ def test_from_the_first_screen_to_paid_in_the_app_and_signed_in(way, size):
     assert w.names(ACTS) == TWO
     w.tap("#dock .cta")
     p = w.on("body[data-place='app'][data-state='form']")
-    assert p.url.endswith("/pay?plan=yearly&from=app") and p.locator("#price").inner_text() == "$249.99/yr"
+    assert p.url.endswith("/?pay=yearly&from=app") and p.locator("#price").inner_text() == "$249.99/yr"
     w.fits()
     form = p.evaluate("window.__whop.forms[0].sent")
     assert form["plan"] == plans.get("yearly").plan_id and form["returnUrl"] == w.base + "/pay/done?plan=yearly&from=app"
@@ -174,8 +174,8 @@ def test_back_leads_through_the_pay_page_to_the_same_plan_and_to_the_start(way):
     assert w.browser == [] and w.whop == []
 
 
-@pytest.mark.parametrize("status, first, then", [("failed", "Try again", "/pay?plan=weekly&from=app"), ("canceled", "Try again", "/pay?plan=weekly&from=app"),
-                                                 ("unknown", "Back to the form", "/pay?plan=weekly&from=app")])
+@pytest.mark.parametrize("status, first, then", [("failed", "Try again", "/?pay=weekly&from=app"), ("canceled", "Try again", "/?pay=weekly&from=app"),
+                                                 ("unknown", "Back to the form", "/?pay=weekly&from=app")])
 def test_a_payment_that_did_not_go_through_leads_back_to_the_form(way, status, first, then):
     w = way(state={"step": 4, "plan": "weekly"})
     w.page.goto(f"{w.base}/pay/done?plan=weekly&from=app&status={status}")
@@ -192,7 +192,7 @@ def test_a_form_that_does_not_open_offers_the_same_plan_outside(way):
     w.fits()
     assert p.locator("#finish").inner_text().strip() == "Finish in your browser"
     w.tap("#finish"); w.left(browser=[plans.checkout("yearly")])
-    assert p.url.endswith("/pay?plan=yearly&from=app")
+    assert p.url.endswith("/?pay=yearly&from=app")
     p.locator("header .link").tap(); w.left(browser=[plans.checkout("yearly")], whop=[LOGIN])
 
 
@@ -223,7 +223,7 @@ def test_an_account_without_a_membership_can_pay_in_the_app_and_gets_in(way, sit
 
 def test_with_both_switches_off_everything_is_as_it_was(way, site, monkeypatch):
     monkeypatch.setenv("SCOUT_PAY", "0")
-    assert [get(site, path)[0] for path in pay.PATHS] == [302, 200]      # the form is gone and leads on to Whop; whoever comes back from a bank still gets words
+    assert [get(site, path)[0] for path in ("/pay", "/?pay=done")] == [302, 200]      # the form is gone and leads on to Whop; whoever comes back from a bank still gets words
     w = way(state={"step": 4})                             # the pay page alone is off: the step offers Whop only, before and after
     assert w.names(ACTS) == ["Pay on Whop in your browser"] and w.names("#dock .have") == ["Already paid? Sign in"]
     w.fits()
