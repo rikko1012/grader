@@ -777,7 +777,7 @@ export function mount(C) {
     const on=[...st.querySelectorAll('button:not(.h-sport-rest)')];
     for(const b of on)b.classList.remove('h-sport-over');
     st.scrollLeft=0;
-    const edge=Math.min(st.getBoundingClientRect().right,document.documentElement.clientWidth)-6;
+    const edge=Math.min(st.getBoundingClientRect().right,document.documentElement.clientWidth)-1;
     while(on.length>1&&on[on.length-1].getBoundingClientRect().right>edge){
       const free=b=>b.getAttribute('aria-pressed')!=='true';
       let i=on.length-1;
