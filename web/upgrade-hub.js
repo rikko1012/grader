@@ -2963,11 +2963,12 @@ export function mount(C) {
       const historyArrived=current?.sport==='dota'&&current.history?.l5?.n&&H.awaitingHistory&&!shown?.history?.l5?.n;
       /* live-1223: the chance or projection of the open card's own line moved, which leaves the research's revision as it was: the same
          reading again, and what the card says from the row is said anew at once, together with the row */
-      const other=cardWas&&cardWas.id===H.detail&&cardWas.r&&current&&cardWas.r!==current, renewed=other&&shown&&want===activeRev&&SAID(cardWas.r)!==SAID(current);
+      const other=cardWas&&cardWas.id===H.detail&&cardWas.r&&current&&cardWas.r!==current, renewed=other&&want===activeRev&&SAID(cardWas.r)!==SAID(current);
       if(renewed||other&&want!==activeRev)late.players.add(boardPlayerKey(current));
-      if((shown||activeRev)&&(!current||want!==activeRev||historyArrived||renewed||H.detailDoc?.kept)){
+      if(renewed&&!shown)paintDetail();                                     /* its research is still on its way or did not come: the row's own numbers all the same */
+      if((shown||activeRev)&&(!current||want!==activeRev||historyArrived||renewed&&shown||H.detailDoc?.kept)){
         if(!current){clearPendingLine();H.detailDoc=null;H.detailRev=null;H.detailIssue='removed';H.detailState='error';H.detailReload=null;H.detailSeq++;paintDetail();}
-        else if(H.detailReload!==want||renewed){
+        else if(H.detailReload!==want||renewed&&shown){
           clearPendingLine();H.awaitingHistory=waitingHistory(current);H.detailReload=want;const seq=++H.detailSeq,id=H.detail;
           if(!shown)H.detailRev=want;
           paintDetail();

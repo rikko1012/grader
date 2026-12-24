@@ -71,6 +71,7 @@ def board(big, quick, monkeypatch):  # noqa: F811
         monkeypatch.setattr(workspace_api, "snapshot", lambda srv: snap)
     put(lambda recs: None)
     big.put = put
+    big.minute = lambda: monkeypatch.setattr(server.Handler, "date_time_string", lambda s, at=None: BaseHTTPRequestHandler.date_time_string(s, (at or time.time()) + 61))
     return big
 
 
@@ -460,7 +461,8 @@ def test_the_board_at_rest_is_the_same_page_with_the_switch_off(engine, board, m
 # from here on: the stack of every whole paint of the board (it writes the search field), and the next timed read is due now
 WHOLE = """()=>{const q=document.getElementById('hub-q'),d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');window.__whole=[];
   Object.defineProperty(q,'value',{configurable:true,get(){return d.get.call(q)},set(v){const s=new Error().stack;if(/paintBoard/.test(s))__whole.push(s);d.set.call(q,v)}})}"""
-MINUTE = """()=>{const d=Date.now;Date.now=()=>d.call(Date)+61000;window.dispatchEvent(new Event('online'))}"""
+MINUTE = """()=>{const d=Date.now;Date.now=()=>d.call(Date)+61000;__poll.forEach(f=>f())}"""                       # what the page's own half-minute clock does a minute from now
+CLOCK = """const si=window.setInterval;window.__poll=[];window.setInterval=(f,ms,...a)=>{if(ms===30000)__poll.push(f);return si(f,ms,...a)};"""
 AROUND = """()=>({count:document.getElementById('hub-count').textContent,quick:document.getElementById('hub-quick9')?.textContent,tabs:[...document.querySelectorAll('#hub-sports button[data-id]')].map(b=>b.textContent),
   menu:document.getElementById('hub-stat').innerHTML,books:[...document.querySelectorAll('#hub-platform button:not([hidden])')].map(b=>b.textContent),pages:document.getElementById('hub-pagination').textContent,notes:document.getElementById('hub-sources').textContent+document.getElementById('hub-health').textContent,
   rows:[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(t=>[t.dataset.record,t.textContent])})"""
@@ -476,7 +478,10 @@ def numbers(chance):
             p = chance.get(f"cs2|{r['offer']['platform']}|{r['offer']['offer_id']}")
             if p is not None:
                 s = r["scout"]
-                s.update(p_side=p, p_over=p if s["side"] == "over" else round(1 - p, 4), p_under=p if s["side"] == "under" else round(1 - p, 4), projection=round((s.get("projection") or 20) + .4, 1))
+                new = {"p_side": p, "p_over": p if s["side"] == "over" else round(1 - p, 4), "p_under": p if s["side"] == "under" else round(1 - p, 4)}
+                s.update({k: v for k, v in new.items() if s.get(k) is not None})          # a number that was not there stays away
+                if s.get("projection") is not None:
+                    s["projection"] = round(s["projection"] + .4, 1)
     return go
 
 
@@ -500,7 +505,7 @@ def timed(g):
 def test_the_timed_refresh_does_not_paint_a_board_that_steps_brought_up_to_date(engine, board, size):
     """Every two minutes the whole board was painted again (half a second and more on a phone) though live steps had brought it to the server's
     version. Now the ages, the counts and what ended change where they stand, and they read as after a whole paint."""
-    with Page(engine, board, size) as g:
+    with Page(engine, board, size, init=CLOCK) as g:
         p = g.p
         g.still()
         rows = p.evaluate(SHOWN)
@@ -517,22 +522,29 @@ def test_the_timed_refresh_does_not_paint_a_board_that_steps_brought_up_to_date(
         p.wait_for_timeout(2600)
         p.evaluate("()=>{document.querySelectorAll('#hub-rows>tr').forEach(t=>{t.__was=1});__whole.length=0}")
         downloads = len(g.full())
+        board.minute()                                       # the server's clock too: every price is a minute older
         timed(g)
         assert p.evaluate("()=>__whole") == [] and len(g.full()) == downloads
-        assert p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr')].every(t=>t.__was)")
+        assert p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr')].filter(t=>t.__was).length") >= 25      # a longer age may leave a card no room for one of its prices: that card is drawn anew
         quiet = p.evaluate(AROUND)
-        assert quiet["count"] != was["count"] and quiet["rows"][5] != was["rows"][5], (was["count"], quiet["count"])       # new counts, older prices
+        assert quiet["count"] != was["count"] and sum(v != dict(was["rows"]).get(k) for k, v in quiet["rows"]) > 5, (was["count"], quiet["count"])       # new counts, older prices
         p.evaluate(ANEW)
         p.wait_for_timeout(1500)
         assert len(p.evaluate("()=>__whole")) >= 2
         whole = p.evaluate(AROUND)
         assert {k: quiet[k] for k in quiet if k != "rows"} == {k: whole[k] for k in whole if k != "rows"}
-        assert dict(quiet["rows"]) == {k: dict(whole["rows"]).get(k, v) for k, v in quiet["rows"]} and len(set(dict(quiet["rows"])) & set(dict(whole["rows"]))) >= 30
+        a, b = dict(quiet["rows"]), dict(whole["rows"])
+        age = lambda x: [int(n) for n in re.findall(r"(\d+)(?=m\b|m[^\w]| min ago)", x)]
+        both = [k for k in a if k in b]
+        assert len(both) >= 30
+        for k in both:                                           # the clock went on between the two: a minute at most
+            assert re.sub(r"\bnow\b|\d+(?=m\b| min ago)", "#", a[k]).replace("#m", "#") == re.sub(r"\bnow\b|\d+(?=m\b| min ago)", "#", b[k]).replace("#m", "#"), (a[k], b[k])
+            assert len(age(a[k])) != len(age(b[k])) or all(0 <= y - x <= 1 for x, y in zip(age(a[k]), age(b[k]))), (a[k], b[k])
         assert not g.errs
 
 
 def test_the_timed_refresh_still_puts_the_board_in_order_and_drops_what_began(engine, board):
-    with Page(engine, board) as g:
+    with Page(engine, board, init=CLOCK) as g:
         p = g.p
         p.evaluate("()=>{const q=document.getElementById('hub-sort');q.value='chance';q.dispatchEvent(new Event('change',{bubbles:true}))}")
         p.wait_for_timeout(600)
@@ -557,7 +569,7 @@ def test_the_timed_refresh_still_puts_the_board_in_order_and_drops_what_began(en
 
 
 def test_a_refresh_that_failed_is_said_and_taken_back(engine, board):
-    with Page(engine, board) as g:
+    with Page(engine, board, init=CLOCK) as g:
         p = g.p
         p.route("**/api/upgrade/board*", lambda r: r.abort())
         p.route("**/api/upgrade/live?board*", lambda r: r.abort())
@@ -565,7 +577,7 @@ def test_a_refresh_that_failed_is_said_and_taken_back(engine, board):
         assert not p.evaluate("()=>document.getElementById('hub-sources').textContent.trim()")
         p.evaluate(MINUTE)
         p.wait_for_function("()=>document.getElementById('hub-sources').textContent.trim()", timeout=15000)
-        assert [k for k, _ in p.evaluate(SHOWN)] == [k for k, _ in rows]                          # the last lines stay
+        assert len(p.evaluate(SHOWN)) >= 20                      # the last lines stay (those read over five minutes ago do not)
         p.unroute("**/api/upgrade/board*")
         p.unroute("**/api/upgrade/live?board*")
         board.put(edit({rows[0][0]}))
@@ -605,11 +617,18 @@ def test_a_chance_that_waits_is_there_within_a_minute(engine, board):
         assert g.p.evaluate("()=>[__late,__whole.length]") == [1, 0] and not g.errs
 
 
-@pytest.mark.parametrize("size", [PHONE, DESK], ids=["phone", "desk"])
-def test_an_open_card_and_its_row_say_the_same_chance_at_every_moment(engine, board, size):
+@pytest.mark.parametrize("size,research", [(PHONE, True), (DESK, True), (PHONE, False)], ids=["phone", "desk", "phone-no-research"])
+def test_an_open_card_and_its_row_say_the_same_chance_at_every_moment(engine, board, size, research):
     with Page(engine, board, size) as g:
         p = g.p
         a = sided(g)[1]
+
+        def line(route):                                         # the card's research, always with the row the server has now
+            if not research:
+                return route.fulfill(status=404, body="{}")
+            r = next(r for r in json.loads(workspace_api.snapshot(server)["body"])["records"] if a.endswith("|" + r["offer"]["offer_id"]))
+            return route.fulfill(status=200, content_type="application/json", body=json.dumps({"record": r, "history": r.get("history")}))
+        p.route("**/api/upgrade/line?*", line)
         p.evaluate("""()=>{window.__odd=[];window.__seen=new Set();const of=(q,x)=>((x||document).querySelector(q)?.textContent.match(/[\\d.]+%/)||[''])[0];
           const f=()=>{const c=document.getElementById('hub-card'),d=document.getElementById('hub-detail'),t=c&&!c.hidden&&d&&document.querySelector(`#hub-rows>tr[data-record="${d.dataset.id}"]`);
             if(t){const x=of('.h-dec-chance',d),y=of('.h-c-scout',t);if(x){__seen.add(x);if(x!==y)__odd.push([x,y])}}requestAnimationFrame(f)};requestAnimationFrame(f)}""")
@@ -626,3 +645,4 @@ def test_an_open_card_and_its_row_say_the_same_chance_at_every_moment(engine, bo
             p.wait_for_timeout(500)
         assert p.evaluate("()=>[__odd,[...__seen]]") == [[], ["61.3%", "58.7%", "60.2%"]]
         assert not p.evaluate("()=>document.getElementById('hub-card').hidden") and not g.errs
+        assert [s for s, _ in g.asked("line")][-1:] == [200 if research else 404]
