@@ -197,3 +197,30 @@ def test_role_uses_only_verified_two_way_history(browser,env,monkeypatch,mode):
         fit(p)
     finally:
         ctx.close()
+
+
+@pytest.mark.parametrize("busy", [2, 3], ids=["then-answers", "stays-busy"])
+def test_a_busy_server_is_asked_again_before_a_button_shows(browser, env, monkeypatch, busy):
+    monkeypatch.setattr(focus, "enabled", lambda: True)
+    ctx, p = open_fixture(browser, env, monkeypatch, {"width": 390, "height": 850}, "dark")
+    try:
+        r = p.evaluate("document.querySelector('#hub-detail .h-card-head').__v3Card.doc.record")
+        anchor = focus._tag(r, dict(sport=r["sport"], book=r["offer"]["platform"], id=str(r["offer"]["offer_id"]), revision=r["offer"]["revision"]))
+        asked = []
+
+        def route(req):
+            asked.append(1)
+            if len(asked) <= busy:
+                return req.fulfill(status=503, json={"error": "research_unavailable"})
+            req.fulfill(json=dict(anchor=anchor, tab="similar", data=fake_source(anchor, "similar")))
+        p.route("**/research-focus?*", route)
+        tab3(p, "matchup")
+        el = p.locator(".rf-panel")
+        el.locator("[data-rf-opt=role], [data-rf=retry]").first.wait_for(timeout=9000)
+        assert el.locator("[data-rf=retry]").count() == (busy == 3) and len(asked) == 3
+        if busy == 3:
+            el.locator("[data-rf=retry]").click()
+            el.locator("[data-rf-opt=role]").wait_for()
+        assert not p.errors
+    finally:
+        ctx.close()

@@ -261,18 +261,26 @@
    const now=header.now?.()??Date.now();
    if(c&&c.expiry>now||s.waiting.has(k)){paint(s);return;}
    s.cache.delete(k);s.waiting.add(k);paint(s);
+   let again=0;                                             /* a busy server is asked again twice before the member sees a button */
    const args=new URLSearchParams({sport:r.sport,tab:k,id:r.offer.offer_id,book:r.offer.platform,revision:r.offer.revision});
    try{
      const doc=await header.api('research-focus?'+args);
      const expiry=k==='matchup'?Math.min(Date.parse(doc?.data?.price?.expires_at)||Infinity,Date.parse(r.event.lock_utc||r.event.start_utc)):Infinity;
      if(same(s,doc,k))s.cache.set(k,{data:doc.data,expiry:Math.min(now+120000,expiry)});
      else s.cache.set(k,{expiry:now+30000});
+     s.tries[k]=0;
      if(k==='matchup'&&expiry>now&&expiry-now<24*3600*1000){
        clearTimeout(s.timer);
        s.timer=setTimeout(()=>{if(s.tab===k&&visible(s))paint(s);},Math.max(20,expiry-(header.now?.()??Date.now())+25));
      }
-   }catch(err){s.cache.set(k,{retry:err?.status!==404,expiry:now+12000});}
-   finally{s.waiting.delete(k);if(visible(s)&&k===s.tab)paint(s);}
+   }catch(err){
+     if(err?.status===503&&(s.tries[k]||0)<2)again=1500*(s.tries[k]=(s.tries[k]||0)+1);
+     else{s.tries[k]=0;s.cache.set(k,{retry:err?.status!==404,expiry:now+12000});}
+   }
+   finally{
+     if(again)setTimeout(()=>{s.waiting.delete(k);if(k===s.tab)open(s);},again);
+     else{s.waiting.delete(k);if(visible(s)&&k===s.tab)paint(s);}
+   }
  }
  function build(ctx){
    const {doc,r,header}=ctx;
@@ -283,7 +291,7 @@
    if(!s||s.id!==id||s.member!==header.member){
      const names=r.sport==='dota'?['role']:['matchup','similar','role'];
      s={id,ctx,names,token:++sequence,tab:r.sport==='dota'?'role':'similar',member:header.member,
-       waiting:new Set(),cache:new Map(),count:15,filters:Object.create(null)};
+       waiting:new Set(),tries:Object.create(null),cache:new Map(),count:15,filters:Object.create(null)};
      states.set(doc,s);
    }
    s.ctx=ctx;
