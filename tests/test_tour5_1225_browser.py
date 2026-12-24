@@ -137,6 +137,24 @@ def test_a_row_without_a_letter_is_read_as_it_is(visit, chip):
     assert "is the grade" not in body and ("the chance of Grader’s side" in body or body.startswith("Each card shows")), body
 
 
+def test_the_open_step_waits_until_the_line_chance_and_stake_have_their_places(visit):
+    """The card's title is there first. Seen once in WebKit: the step stood before the pick below it was finished."""
+    p = visit(store={"scout-tour-v1": "seen"})
+    p.evaluate("window.scoutTour.start()")
+    p.wait_for_function(READY % "sports")
+    press(p, "next")
+    p.wait_for_function(READY % "read")
+    p.evaluate("document.querySelector('#hub-rows>tr[data-record] .h-player').click()")
+    p.wait_for_selector("#hub-detail>#hub-decision.v3p-line")
+    p.wait_for_timeout(600)
+    p.evaluate("document.querySelector('#hub-decision').classList.remove('v3p-line')")      # as it is before player.js has drawn it
+    press(p, "next")
+    p.wait_for_timeout(500)
+    assert not p.evaluate(READY % "open")
+    p.evaluate("document.querySelector('#hub-decision').classList.add('v3p-line')")
+    p.wait_for_function(READY % "open", timeout=900)
+
+
 def test_without_the_mark_it_is_the_tour_of_before(visit, monkeypatch):
     monkeypatch.delenv("SCOUT_LAUNCH_ON")
     p = visit()

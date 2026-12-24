@@ -95,9 +95,11 @@ html[data-ui-v3] #u-hub .v3-acct p{margin:2px 0 0}
 html[data-ui-v3] #u-hub .v3-acct a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:var(--sc-r-md);color:var(--sc-text);font:600 15px/1 var(--sc-font);
   text-decoration:none;box-shadow:var(--sc-ring)}
 html[data-ui-v3] #u-hub .v3-acct a:hover{background:var(--sc-s2)}
-/* launch-1225: "Change or cancel plan" stands before Sign out in one row, after it when the row is too short: Sign out stays where it is */
+/* launch-1225: "Change or cancel plan" stands before Sign out in one row, after it when the row is too short (account.js, the same width):
+   Sign out stays where it is */
 html[data-ui-v3] #u-hub .v3-acct .v3-plan{margin-left:auto}
-@media (max-width:760px){html[data-ui-v3] #u-hub .v3-acct .v3-plan{order:1;margin-left:0}}
+@media (max-width:920px){html[data-ui-v3] #u-hub .v3-acct .v3-plan{margin-left:0}}
+@media (min-width:761px) and (max-width:920px){html[data-ui-v3] #u-hub .v3-acct .v3-plan{margin-right:50%}}   /* a tablet held upright: always its own row, whatever the text beside Sign out measures */
 html[data-ui-v3] #u-hub .v3-acct button{min-height:44px;margin-top:10px;padding:0 16px;border:0;border-radius:var(--sc-r-md);background:none;color:var(--sc-text);font:600 15px/1 var(--sc-font);box-shadow:var(--sc-ring);cursor:pointer}
 /* while Tools or Alerts is open, the centre column and its title sit on the v3 ground too (light theme: the hub's own frame is dark-only
    in this design; scoped by :has to these two sections, so the board and every other section keep their own group's styling) */

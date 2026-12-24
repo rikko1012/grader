@@ -5840,6 +5840,19 @@ def classic_board_on():
     return os.environ.get("SCOUT_CLASSIC_BOARD", "").strip() == "1"
 
 
+# launch-1225, mark "app": an address the board's page has no page for (web/upgrade-hub.js route() knows the same names).
+_LOST_JS = br"""function lost(h){return h.length>1&&(P==='lol'&&/^#board/.test(h)||!/^#(?:all-sports$|\/?slips(?:\?|$)|board(?:\/(?:all|prizepicks|underdog))?$|scout\/(?:board|games|studio|picks|record|alerts|tools|books|ev|arb)(?:\?|$)|\/(?:board|games|results|record|tools|picks|alerts|books|ev|arb)(?:\?|$))/.test(h));}"""
+# Before the loading screen reads the address: a wrong or old one is the board's from the start, so it loads as the board does (the loading
+# screen, then the board). "All" by name: a plain "#/board" is the member's own first sport or, in the installed app, the last place. The old
+# tools' and boards' names stay for NO_CLASSIC_HEAD and TOOLS_NEW_HEAD.
+LOST_HEAD = br"""<script>(function(){
+var r=document.documentElement,P=r.getAttribute('data-upgrade'),L=location,q=new URLSearchParams(L.search),h=L.hash;
+""" + _LOST_JS + br"""
+if((' '+(r.getAttribute('data-launch')||'')+' ').indexOf(' app ')<0||(P!=='cs2'&&P!=='lol')||!lost(h))return;
+if(q.has('slip')||q.has('p')||q.has('player')||q.get('view')==='classic'||q.get('bv')==='1'||P==='cs2'&&/^#(?:one|matches|slate|results|moneylines|board)\b/.test(h))return;
+if(P==='lol')L.replace('/#/board?sport=lol');else history.replaceState(history.state,'','#/board?sport='+(/^#(?:\/|scout\/)/.test(h)?'all':'cs2'));
+})();</script>"""
+
 # First in the head, before the page asks for anything. Plain ES5: it must run wherever the page does.
 NO_CLASSIC_HEAD = br"""<script>(function(){
 var r=document.documentElement,P=r.getAttribute('data-upgrade'),L=location;
@@ -5872,6 +5885,7 @@ e.preventDefault();e.stopPropagation();
 var m=/[?&]lg=([a-z0-9]+)/.exec(b.getAttribute('href')||'')||/[?&]lg=([a-z0-9]+)/.exec(L.hash);
 L.assign(b.getAttribute('data-v')==='slips'?'/#/slips':'/#/board?sport='+(P==='sports'?(m?m[1]:'nba'):P));
 },true);
+""" + _LOST_JS + br"""
 var show=null;                                            // the page a failed start used to uncover
 window.scoutNoBoard=function(){
 var old=document.getElementById('u-boot-note');if(old||document.getElementById('u-no-board')||!document.body)return;
@@ -5887,9 +5901,9 @@ function stands(){return !!document.querySelector('#u-hub:not([hidden])');}
 Object.defineProperty(window,'scoutClassicMount',{configurable:true,get:function(){return function(){
 var h=L.hash,q=new URLSearchParams(L.search);
 if(P==='cs2'?(q.has('slip')||q.has('p')||/^#(?:one|matches|slate)(?:\/|$)/.test(h)):(P==='sports'&&h&&!/^#\/?(?:board(?:[?\/]|$)|$)/.test(h))){var n=document.getElementById('u-no-board');if(n&&app())n.remove();return show?show():false;}
-// The hub stands and knows no page for this address: the board, not the message (launch-1225, mark "app"). The board's own address is never
-// sent on, so a hub that is there and does not answer still gets the message below.
-if(app()&&P!=='sports'&&document.getElementById('u-hub')&&!/^(?:#\/board(?:\?.*)?)?$/.test(h))L.replace(P==='lol'?'/#/board?sport=lol':'#/board');
+// The hub stands and knows no page for this address: the board, not the message (launch-1225, mark "app"). The hub's own addresses are never
+// sent on: a hub that is there and does not answer still gets the message below, and "Try again" opens the page the member was on.
+if(app()&&P!=='sports'&&document.getElementById('u-hub')&&lost(h))L.replace(P==='lol'?'/#/board?sport=lol':'#/board');
 setTimeout(function(){if(!r.classList.contains('scout-boot')&&!document.querySelector('#u-hub:not([hidden])'))window.scoutNoBoard();},1500);return false;};},set:function(f){show=f;}});
 })();</script>"""
 
@@ -5969,6 +5983,7 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
         fast = MY_SPORTS_HEAD + fast                    # place goes in front of both: ui_v3._app_copy)
     if not classic and name != "sports-results":        # an old address leaves before anything else is asked for
         fast = NO_CLASSIC_HEAD + fast
+        head = LOST_HEAD + head
         if name != "cs2":                               # on /lol and /sports the old page lies under the board from the start: a slow start never uncovers it
             head = head.replace(b"setTimeout(window.scoutBootDone,8000)", b"setTimeout(function(){window.scoutBootDone();window.scoutClassicMount();},30000)", 1)
     if tools:                                           # tools-new-1224: an old tool's address leaves first too

@@ -358,7 +358,10 @@
       if (u && out.length) out.push(u + ' the stake');
       return say(out.length ? list(out) + '.' : 'Each card shows the player, the line and Grader\u2019s side.');
     }},
-    {id: 'open', title: 'Open it', low: true, has: STEPS[1].has, prep: function () { return openCard(); }, target: function () { return first(['#hub-detail>#hub-decision', '#hub-detail>.h-card-head']); }, body: function () {
+    {id: 'open', title: 'Open it', low: true, has: STEPS[1].has, prep: function () {
+      /* the card's title is there before its line, chance and stake have their final places (player.js paintLine): they are what is pointed at */
+      return openCard().then(function (ok) { return ok && wait(function () { return D.querySelector('#hub-detail>#hub-decision.v3p-line'); }, 1500); });
+    }, target: function () { return first(['#hub-detail>#hub-decision', '#hub-detail>.h-card-head']); }, body: function () {
       return say('Tap a player\u2019s name to see the whole pick: its line, chance and stake.');
     }},
     {id: 'slip', title: 'Build a slip', has: function () { return true; }, prep: function () { closeCard(); return Promise.resolve(true); },
