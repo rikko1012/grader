@@ -3,10 +3,13 @@ without prices are three different texts; "no prices" is only ever said after a 
 message at a time while a page waits; and the page never asks more often than before (two requests per feed and minute at most while a
 source is down). Words are at least 11 px and 4.5:1 in light and dark. Real Handler, every answer from a route the test controls."""
 import json
+import re
+from datetime import timedelta
 
 import pytest
 
 from tests.test_hub_shell_browser import market_doc
+from tests.test_pickem_ev_browser import ev_on  # noqa: F401 (fixture)
 from tests.test_ui_v3_moneylines_states_browser import DESK, NOW, PHONE, open_page as ml_page, payloads
 from tests.test_upgrade_browser import browser, context, env, no_h_scroll  # noqa: F401 (fixtures)
 
@@ -30,7 +33,7 @@ def test_moneylines_refusal_timeout_and_a_good_empty_answer_read_differently(bro
         p.clock.run_for(2500)
         p.wait_for_selector(".v3x-fail")
         refused = ml_text(p)
-        assert "Prices did not load" in refused and "did not answer" in refused and "No current" not in refused.split("Price availability")[0], refused
+        assert "Prices did not load" in refused and "answered with an error" in refused and "No current" not in refused.split("Price availability")[0], refused
         assert p.locator(".v3x-fail button").bounding_box()["height"] >= 44
         no_h_scroll(p)
         # Try again is the page's own Refresh: one more request per feed, and the good (empty) answer replaces the failure
@@ -70,6 +73,44 @@ def test_moneylines_name_the_sport_that_failed_beside_the_ones_that_loaded(brows
         p.keyboard.press("Enter")
         p.wait_for_selector(".v3x-division[aria-label=NBA] .v3x-ml", timeout=8000)
         assert p.locator(".v3x-fail").count() == 0 and not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("on", ["", "calmedge"])
+def test_a_search_beside_a_failed_sport_never_says_there_are_no_prices(browser, env, monkeypatch, on):  # noqa: F811
+    monkeypatch.setenv("SCOUT_LAUNCH_ON", on)
+    c, p, f = ml_page(browser, env, monkeypatch, PHONE, docs=payloads(), mode={"tennis": 503}, clock=True)
+    try:
+        p.clock.run_for(2500)
+        p.wait_for_selector(".v3x-division[aria-label=NBA] .v3x-ml")
+        p.wait_for_selector(".v3x-fail")
+        p.locator("#v3-ml-section input[type=search]").fill("zzzqq")
+        p.clock.run_for(400)
+        p.wait_for_function("!document.querySelector('#v3-ml-section [data-ml-game]')")
+        t = ml_text(p)
+        assert "No matching games." in t and "Tennis: prices did not load" in t and "No current" not in t, t
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_a_sport_without_its_first_prices_yet_is_not_told_as_empty(browser, env, monkeypatch):  # noqa: F811
+    d = empty_docs()
+    d["nfl"]["pending"] = True
+    c, p, f = ml_page(browser, env, monkeypatch, PHONE, docs=d, mode={"nba": 503}, clock=True)
+    try:
+        p.clock.run_for(2500)
+        p.wait_for_selector(".v3x-fail")
+        t = ml_text(p).split("Price availability")[0]
+        assert "NBA: prices did not load" in t and "Waiting for the first NFL prices." in t and "No current pre-game prices in the other sports." in t, t
+        for k in LEAGUES:
+            d[k]["pending"] = True
+        f.mode.clear()
+        p.locator(".v3x-fail button").click()
+        p.wait_for_function("!document.querySelector('.v3x-fail')", timeout=8000)
+        t = ml_text(p).split("Price availability")[0]
+        assert "Waiting for the first" in t and not t.startswith("No current"), t
     finally:
         c.close()
 
@@ -125,7 +166,7 @@ def test_ev_refusal_timeout_and_a_good_empty_answer_read_differently(browser, en
         body = p.locator("#hub-ev-body")
         p.wait_for_selector("#hub-ev-body .ev-fail", timeout=30000)
         refused = body.locator(".ev-fail").inner_text()
-        assert "Prices did not load" in refused and "did not answer" in refused
+        assert "Prices did not load" in refused and "answered with an error" in refused
         # nothing that cannot work: no generator, no second button beside Try again
         assert body.locator("button").count() == 1 and body.locator("button").bounding_box()["height"] >= 44
         no_h_scroll(p)
@@ -176,6 +217,100 @@ def test_arbitrage_failure_and_a_good_empty_sheet_read_differently(browser, env,
             d["state"] = "unavailable"
         p.locator("[data-hub=refresh-markets]").first.click()
         p.wait_for_selector("#hub-market-results .pg-failed", timeout=8000)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_arbitrage_says_when_the_answer_took_too_long(browser, env, monkeypatch):  # noqa: F811
+    c, p = edge_page(browser, env, monkeypatch, PHONE, "/#/arb", sheet="hang")
+    try:
+        p.wait_for_function("document.querySelector('#hub-market-tools')?.dataset.pgState === 'loading'", timeout=30000)
+        for _ in range(8):                                           # the read's own limit (30 s), and its retry if it has one
+            p.clock.run_for(8000)
+            p.wait_for_timeout(100)
+        p.wait_for_selector("#hub-market-results .pg-failed", timeout=8000)
+        assert "took too long" in p.locator("#hub-market-results .pg-failed").inner_text()
+        p.mode["sheet"] = 503                                        # the next one is refused at once: another text
+        p.get_by_role("button", name="Try again", exact=True).click()
+        p.wait_for_function("/could not be read/.test(document.querySelector('#hub-market-results .pg-failed')?.textContent || '')", timeout=8000)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_when_both_reads_fail_the_ev_page_has_one_box_and_its_button_asks_for_both(browser, env, monkeypatch):  # noqa: F811
+    c, p = edge_page(browser, env, monkeypatch, PHONE, "/#/ev", ev=503, sheet=503)
+    try:
+        p.wait_for_selector("#hub-ev-body .ev-fail", timeout=30000)
+        p.wait_for_function("document.querySelector('#hub-market-tools')?.dataset.pgState === 'failed'", timeout=30000)
+        p.wait_for_function("!document.querySelector('#hub-ev-body .ev-fail button').disabled")
+        assert p.locator("#hub-ev-section").inner_text().count("Prices did not load") == 1
+        shown = [b for b in p.locator("#hub-ev-section button").all() if b.is_visible()]
+        assert len(shown) == 1
+        n, p.mode["ev"], p.mode["sheet"] = dict(p.hits), "ok", "ok"
+        shown[0].click()
+        p.wait_for_selector("#hub-ev-body #ev-entry", timeout=30000)
+        p.wait_for_function("document.querySelector('#hub-market-tools').dataset.pgState === ''", timeout=30000)
+        assert {k: p.hits[k] - n[k] for k in n} == {"ev": 1, "sheet": 1}
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def aged_doc(p, seconds):
+    """The Handler's own Underdog answer, built `seconds` ago, two sportsbooks on every leg (42 s and 300 s old then) and a left-out one."""
+    d = p.evaluate("fetch('/api/upgrade/pickem-ev?app=underdog').then(r => r.json())")
+    d.update(as_of=(NOW() - timedelta(seconds=seconds)).isoformat(), sports=["nba", "nfl"])
+    assert d["rows"]
+    for r in d["rows"]:
+        s = r["sources"][0]
+        r.update(ev=0.05, sources=[dict(s, id=b, label=b, kind="sportsbook", age_s=a) for b, a in (("One", 42), ("Two", 300))],
+                 left_out=[{"label": "Three", "line": 1.5, "reason": "stale", "age_s": 30}])
+    return d
+
+
+def test_a_kept_first_answer_tells_its_own_age_and_its_prices_age_now(browser, env, ev_on, monkeypatch):  # noqa: F811
+    c, p = edge_page(browser, env, monkeypatch, PHONE, "/#/ev")
+    try:
+        p.wait_for_selector("#hub-ev-body #ev-entry", timeout=30000)
+        p.mode["ev"] = aged_doc(p, 540)
+        p.locator("[data-ev=refresh]").click()
+        p.wait_for_function("document.querySelector('[data-ev-at]').textContent === 'Checked 9 min ago'")
+        p.locator("[data-ev=books]").first.click()
+        src = p.locator(".ev-src").first.inner_text()
+        assert re.search(r"One\b.*\b10m\b", src) and re.search(r"Two\b.*\b14m\b", src) and "10m old" in src and "42s" not in src, src
+        assert " right now" not in p.locator("#hub-ev-body section[aria-label='Market priced legs']").inner_text()
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("field", ["#ev-q", "#ev-sport"])
+def test_the_age_goes_on_while_a_field_holds_the_minute_read_back(browser, env, ev_on, monkeypatch, field):  # noqa: F811
+    c, p = edge_page(browser, env, monkeypatch, PHONE, "/#/ev")
+    try:
+        p.wait_for_selector("#hub-ev-body #ev-entry", timeout=30000)
+        p.mode["ev"] = aged_doc(p, 0)
+        p.locator("[data-ev=refresh]").click()
+        p.wait_for_selector("#ev-sport")
+        p.locator("[data-ev=books]").first.click()
+        assert p.locator("[data-ev-at]").inner_text() == "Checked just now · updates every minute"
+        if field == "#ev-sport":
+            p.locator(field).select_option("nba")
+        p.locator(field).focus()
+        asked = []
+        p.route("**/api/**", lambda r: (asked.append(r.request.url), r.abort()))        # no answer resets the page's clock (its Date header)
+        p.evaluate("window.__row = document.querySelector('#hub-ev-body .ev-row')")
+        for _ in range(9):
+            p.clock.run_for(60000)
+        p.wait_for_timeout(200)
+        assert p.locator("[data-ev-at]").inner_text() == "Checked 9 min ago · paused while you search or filter"
+        src = p.locator(".ev-src").first.inner_text()
+        assert re.search(r"One\b.*\b10m\b", src) and re.search(r"Two\b.*\b14m\b", src), src
+        # written in place: no request, the list and the field are the same elements
+        assert not [u for u in asked if "pickem-ev" in u], asked
+        assert p.evaluate("window.__row.isConnected") and p.evaluate("document.activeElement.id") == field[1:]
         assert not p.errors, p.errors
     finally:
         c.close()

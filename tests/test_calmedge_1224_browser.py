@@ -117,6 +117,65 @@ def test_nothing_on_todays_cards_is_lost(browser, env, monkeypatch):  # noqa: F8
         assert got["calmedge"][k] == was, k
 
 
+def test_a_card_names_each_prices_own_book_and_the_older_age(browser, env, monkeypatch):  # noqa: F811
+    d = docs()
+    games, q = d["nba"]["games"][:4], copy.deepcopy(d["nba"]["games"][0]["quotes"][0])
+
+    def quote(book, prices, minutes, **k):
+        return {**q, "source": book, "prices": prices, "seen_at": (NOW() - timedelta(minutes=minutes)).isoformat(), **k}
+    for g, qs in zip(games, ([quote("DraftKings", [-150, 130], 1), quote("FanDuel", [-145, 120], 40), quote("BetMGM", [-155, 140], 65)],
+                             [quote("DraftKings", [-150, None], 1), quote("FanDuel", [None, 130], 50)],
+                             [quote("DraftKings", [-150, 130], 1), quote("FanDuel", [-150, 135], 50)],
+                             [quote("DraftKings", [-150, 130], 2), quote("Polymarket", [.6, .4], 50, kind="midpoint")])):
+        g.update(quotes=qs, seen_at=NOW().isoformat())
+    d["nba"]["games"] = games
+    c, p = open_ml(browser, env, monkeypatch, "402x778", feeds=d)
+    try:
+        p.locator("[data-v3x-sport=nba]").click()
+        want = [("Best of 3 books · 65 min ago", [["FanDuel", "-145"], ["BetMGM", "+140"]]), ("2 books · 50 min ago", [["DraftKings", "-150"], ["FanDuel", "+130"]]),
+                ("Best of 2 books · 50 min ago", [["DraftKings", "-150"], ["FanDuel", "+135"]]), ("DraftKings · 2 min ago", None)]
+        for i, (head, sides) in enumerate(want):
+            card = section(p, "NBA").locator(f".v3x-ml[data-ml-game*='espn:calm{i}']")
+            assert card.locator(".v3x-c__top").first.locator("span").last.inner_text() == head
+            rows = [li.inner_text().split("\n") for li in card.locator(".v3x-c__sides li").all()]
+            assert [r[-2:] for r in rows] == sides if sides else card.locator(".v3x-c__sides small").count() == 0, rows
+        # a long name beside its book stays on one line
+        assert section(p, "NBA").locator(".v3x-c__sides li").first.bounding_box()["height"] <= 32
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_the_apps_own_crests_stand_on_the_cards_and_letters_where_there_is_none(browser, env, monkeypatch):  # noqa: F811
+    import base64
+    dot = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+
+    def index(route):                      # the feed writes NY for New York and has no San Antonio
+        nba = "/index/nba.json" in route.request.url
+        route.fulfill(json={"p": {"x": ["", "", ""]}, "n": {"x": "x"}, "tn": {"NY": "/img/t/nba/ny.webp?v=1"} if nba else {}})
+    monkeypatch.setenv("SCOUT_LAUNCH_ON", "calmedge")
+    c, p, _ = ml_page(browser, env, monkeypatch, view("402x778"), docs=docs())
+    try:
+        p.route("**/img/index/*.json", index)
+        p.route("**/img/t/**", lambda r: r.fulfill(body=dot, content_type="image/png"))
+        p.reload()
+        p.wait_for_selector(".v3x-crest .has-picture img", timeout=30000)
+        got = p.evaluate("[...document.querySelectorAll('.v3x-division[aria-label=NBA] .v3x-crest')].slice(0, 2).map(e => [e.firstChild.data, !!e.querySelector('.has-picture')])")
+        assert got == [["SAS", False], ["NYK", True]], got
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_percentages_are_told_as_the_markets(browser, env, monkeypatch):  # noqa: F811
+    c, p = open_ml(browser, env, monkeypatch, "402x778")
+    try:
+        assert "market chances" in section(p, "CS2").locator("h2").inner_text()
+        assert "market chances" not in section(p, "NBA").locator("h2").inner_text()
+    finally:
+        c.close()
+
+
 def test_best_price_older_quote_and_pick_stand_on_the_closed_card(browser, env, monkeypatch):  # noqa: F811
     c, p = open_ml(browser, env, monkeypatch, "402x778")
     try:

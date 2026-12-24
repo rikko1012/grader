@@ -148,6 +148,27 @@ def test_700_members_opening_at_once_cost_one_build(monkeypatch, srv, cold):
     assert out == [200] * 700 and len(builds) == 1, len(builds)
 
 
+def test_a_fitted_size_other_than_the_default_costs_two_shared_builds_cold_and_one_warm(monkeypatch, srv):
+    board(monkeypatch, 8, 3)
+    builds, real, lock = [], we.build, threading.Lock()
+
+    def count(*a, **k):
+        with lock:
+            builds.append(1)
+        time.sleep(.05)
+        return real(*a, **k)
+    monkeypatch.setattr(we, "build", count)
+    for most in (2, 1):
+        builds.clear()
+        with ThreadPoolExecutor(max_workers=200) as ex:
+            out = list(ex.map(lambda i: we.shared(srv, dict(PP), ALL)[0], range(700)))
+        for t in threading.enumerate():
+            if t.name == "ev-open":
+                t.join(10)
+        assert out == [200] * 700 and len(builds) <= most, len(builds)
+        older(srv, 120)
+
+
 def test_kept_answers_are_few_and_small(monkeypatch, srv):
     big = json.dumps([{"player": f"Player {i}", "line": i % 40 + .5, "p": round(.4 + i % 97 / 500, 4), "key": f"nba|prizepicks|s-{i * 7919:x}"}
                       for i in range(7000)]).encode()

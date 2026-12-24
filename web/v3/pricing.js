@@ -881,18 +881,24 @@
 
   /* edgetrue-1224: before a first answer the sheet says one thing. Checking = one line; not loaded (no answer, or an answer in which
      no sport could be read) = "Prices did not load" and the hub's own Refresh as "Try again". The parts that need prices (the slip
-     generator, this worksheet, the head's own button) wait: pricing.css hides them by data-pg-state. ctx.why = 'timeout' when the
-     hub knows the answer was too slow. Asks for nothing itself. */
+     generator, this worksheet, the head's own button) wait: pricing.css hides them by data-pg-state. The hub does not say why a read failed;
+     one that failed after 20 s or more took too long (the hub gives this read 30 s), one the page did not see fail (it was in the
+     background) is only said not to have been read. Asks for nothing itself. */
+  let asked = 0;
+  const tooSlow = ms => ms >= 20000 && ms <= 90000;
   function priceState(anchor, ctx) {
     const tools = anchor?.closest?.('.h-market-tools');
     if (!tools) return '';
     const doc = ctx?.doc, all = Object.values(doc?.sports || {});
     const state = !doc ? (ctx?.loading ? 'loading' : ctx?.error ? 'failed' : '') : all.length && all.every(s => s?.state === 'unavailable') ? 'failed' : '';
+    if (state !== 'loading') { if (state !== 'failed') asked = 0; }
+    else if (!asked) { asked = Date.now(); tools.dataset.pgSlow = ''; }
+    if (state === 'failed' && !ctx.loading && asked) { tools.dataset.pgSlow = tooSlow(Date.now() - asked) ? '1' : ''; asked = 0; }
     if (tools.dataset.pgState !== state) tools.dataset.pgState = state;
     if (state === 'failed') {
       const box = document.createElement('div');
       box.className = 'pg-failed';
-      box.innerHTML = `<p><b>Prices did not load</b>${ctx.why === 'timeout' ? 'The answer took too long.' : 'The price service did not answer.'}</p>
+      box.innerHTML = `<p><b>Prices did not load</b>${tools.dataset.pgSlow ? 'The answer took too long.' : 'The prices could not be read.'}</p>
         <button type="button" data-hub="refresh-markets"${ctx.loading ? ' disabled' : ''}>${ctx.loading ? 'Trying…' : 'Try again'}</button>`;
       anchor.replaceChildren(box);
     }
@@ -966,6 +972,6 @@
     root.ScoutPricing = {mount, openMiddles, openValue, marketWidth};
     // The host may have painted its first wait before this file arrived, and paints again only with an answer.
     const tools = root.document?.querySelector('#hub-market-tools');
-    if (tools && !tools.dataset.pgState && tools.querySelector('[data-hub="refresh-markets"]')?.disabled) tools.dataset.pgState = 'loading';
+    if (tools && !tools.dataset.pgState && tools.querySelector('[data-hub="refresh-markets"]')?.disabled) { tools.dataset.pgState = 'loading'; asked = Date.now(); }
   }
 })(typeof window === 'undefined' ? null : window);

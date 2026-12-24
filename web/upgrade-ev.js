@@ -36,6 +36,29 @@ async function fetchAuto() {
   finally { if (n === A.seq) A.loading = false; }
   render();
 }
+/* edgetrue-1224: an answer grows older while it stands on the page - a kept first answer, or a field in use that holds the minute read
+   back. What tells its age is written again every 15 s, in place: no request, and nothing under the finger is redrawn. */
+const OLD_S = 120;
+const sinceDoc = d => Math.max(0, (nowMs() - Date.parse(d && d.as_of)) / 1000) || 0;
+function checkedText(d) {
+  return 'Checked ' + checkedAgo(d.as_of) + (sinceDoc(d) < OLD_S ? ' · updates every minute' : typing() ? ' · paused while you search or filter' : '');
+}
+/* "right now" is only true of a new answer (the ready slips carry their own time) */
+function pastWords(d) {
+  if (sinceDoc(d) < OLD_S) return;
+  const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) if (n.data.includes(' right now') && !n.parentElement.closest('.ev-ready,.ev-generated,option')) n.data = n.data.replaceAll(' right now', ' at that check');
+}
+function stamp() {
+  const d = S.doc;
+  if (!d || !onScreen()) return;
+  const put = (e, t) => { if (e && e.textContent !== t) e.textContent = t; };
+  put(box.querySelector('[data-ev-at]'), checkedText(d));
+  box.querySelectorAll('[data-ev-age]').forEach(e => put(e, age(Number(e.dataset.evAge) + sinceDoc(d))));
+  const none = box.querySelector('[data-ev-none]'), live = d.rows.filter(r => rowLive(r, d)), html = none && emptyRows(d, live, d.rows.length - live.length);
+  if (html && none._html !== html) none.innerHTML = none._html = html;
+  pastWords(d);
+}
 const onScreen = () => !!box && box.isConnected && !box.closest('[hidden]') && !document.hidden;
 const typing = () => { const a = document.activeElement; return !!a && box.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName); };
 function tick() {
@@ -102,7 +125,7 @@ async function fetchDoc() {
   }
   catch (e) {
     if (seq === S.seq) {
-      S.error = S.doc ? 'Prices could not be refreshed.' : e && e.name === 'AbortError' ? 'The answer took too long.' : 'The price service did not answer.';
+      S.error = S.doc ? 'Prices could not be refreshed.' : e && e.name === 'AbortError' ? 'The answer took too long.' : e && e.status ? 'The price service answered with an error.' : 'The price service did not answer.';
       // bug #54: the board on screen is the last good copy - its app / entry / filters stay the ones it was asked with
       if (S.doc && S.docP) S.p = JSON.parse(JSON.stringify(S.docP));
     }
@@ -158,6 +181,8 @@ function legOdds(r) {
 function addBtn(r) {
   return `<button class="ev-add" data-ev="add" data-id="${esc(r.key)}" data-side="${esc(r.side)}" aria-label="Add ${esc(r.player)} ${esc(side(r.side))} ${esc(r.line)} to slip">+ Slip</button>`;
 }
+/* a price's age today: its age when the answer was built, and the time since */
+const ageNow = s => typeof s !== 'number' ? age(s) : `<span data-ev-age="${s}">${age(s + sinceDoc(S.doc))}</span>`;
 function sourcesHtml(r) {
   const width = s => {
     const info = s.kind === 'sportsbook' && window.ScoutPricing?.marketWidth?.(s.over, s.under);
@@ -165,8 +190,8 @@ function sourcesHtml(r) {
   };
   const rows = r.sources.map(s => `<tr><td>${esc(s.label)}${s.kind === 'exchange' ? ' <small>exchange</small>' : ''}</td><td class="ev-num">${esc(s.line)}${s.shifted ? ` <small>read at ${esc(r.line)}</small>` : ''}</td>`
     + `<td class="ev-num">${pct(s.p)}</td><td class="ev-num">${s.width == null ? '—' : s.kind === 'exchange' ? (s.width * 100).toFixed(0) + '¢ buy-sell gap' : (s.width * 100).toFixed(1) + '% book cut'}${width(s)}</td>`
-    + `<td class="ev-num">${typeof s.liquidity === 'number' ? '$' + Math.round(s.liquidity).toLocaleString() : '—'}</td><td class="ev-num">${age(s.age_s)}</td><td class="ev-num">${esc(s.weight)}</td></tr>`).join('');
-  const out = (r.left_out || []).map(d => `<li>${esc(d.label)} ${esc(d.line)}: ${esc(reason(d.reason))}${typeof d.age_s === 'number' ? ' · ' + age(d.age_s) + ' old' : ''}</li>`).join('');
+    + `<td class="ev-num">${typeof s.liquidity === 'number' ? '$' + Math.round(s.liquidity).toLocaleString() : '—'}</td><td class="ev-num">${ageNow(s.age_s)}</td><td class="ev-num">${esc(s.weight)}</td></tr>`).join('');
+  const out = (r.left_out || []).map(d => `<li>${esc(d.label)} ${esc(d.line)}: ${esc(reason(d.reason))}${typeof d.age_s === 'number' ? ' · ' + ageNow(d.age_s) + ' old' : ''}</li>`).join('');
   return `<div class="ev-src"><table><thead><tr><th>Book</th><th>Line</th><th>${esc(side(r.side))} chance</th><th>Book cut</th><th>Money on it</th><th>Age</th><th>Counts as</th></tr></thead><tbody>${rows}</tbody></table>`
     + (out ? `<p class="ev-left">Left out (greyed, never priced):</p><ul class="ev-left-list">${out}</ul>` : '') + '</div>';
 }
@@ -508,7 +533,7 @@ function emptyRows(d, live, aged) {
     return freshHtml('stale', {at: sourceAt(d, ages.length ? Math.min(...ages) : null), source: 'book prices', detail: `${pl(aged, `${app} leg`)} had book prices that passed their age limit since the last check.`});
   }
   if (S.f.evOnly && !clientFiltered() && !live.some(r => typeof r.ev === 'number' && r.ev > 0))
-    return freshHtml('none', {at: sourceAt(d, f.newest_age_s), source: 'book prices', detail: `No leg beats the entry right now (${pl(live.length, 'priced leg')} checked).`});
+    return sinceDoc(d) >= OLD_S ? `No leg beat the entry at that check (${pl(live.length, 'priced leg')} checked).` : freshHtml('none', {at: sourceAt(d, f.newest_age_s), source: 'book prices', detail: `No leg beats the entry right now (${pl(live.length, 'priced leg')} checked).`});
   return null;
 }
 function generatorHtml() {
@@ -542,7 +567,7 @@ function paintBox() {
   const gone = (aged ? `<p class="ev-banner" role="status">${aged} ${aged === 1 ? 'leg is' : 'legs are'} hidden: ${aged === 1 ? 'its' : 'their'} book prices passed their age limit since the last check. Use Refresh for current prices.</p>` : '');
   const short = (rows.length && S.f.evOnly && !clientFiltered() ? (n => n ? `<p class="ev-banner ev-short-note">Not enough eligible legs for this entry: ${esc(n)}</p>` : '')(eligScope(d) ? eligShort(eligScope(d), d.n, 1, false, appName(d)) : shortNote(d)) : '');
   const list = (rows.length ? `<ol class="ev-list"><li class="ev-head" aria-hidden="true"><span>Play</span><span>App leg</span><span>To hit · need ${pct(d.break_even)}</span><span>Edge vs base</span><span>Grader</span><span>Market</span><span></span></li>${rows.slice(marketPage * PAGE_SIZE, (marketPage + 1) * PAGE_SIZE).map(r => rowHtml(r, sports)).join('')}</ol>${pager('market', marketPage, rows.length)}`
-      : (x => x ? `<p class="ev-state" role="status">${x}</p>` : '')(emptyRows(d, live, aged)) || `<p class="ev-state">${d.rows_total ? (S.f.evOnly ? (clientFiltered() ? 'No leg beats the entry right now with these filters.' : 'No leg beats the entry right now.') : 'No priced leg matches these filters.') : d.params.min_books > 1 ? `No pick'em leg has ${d.params.min_books} independent books on its exact line right now.` : 'No pick\'em leg has a current book price right now.'}${S.f.evOnly && d.rows_total ? ' <button class="ev-link" data-ev="evonly">Show every priced leg</button>' : ''}</p>`);
+      : (x => x ? `<p class="ev-state" role="status" data-ev-none>${x}</p>` : '')(emptyRows(d, live, aged)) || `<p class="ev-state">${d.rows_total ? (S.f.evOnly ? (clientFiltered() ? 'No leg beats the entry right now with these filters.' : 'No leg beats the entry right now.') : 'No priced leg matches these filters.') : d.params.min_books > 1 ? `No pick'em leg has ${d.params.min_books} independent books on its exact line right now.` : 'No pick\'em leg has a current book price right now.'}${S.f.evOnly && d.rows_total ? ' <button class="ev-link" data-ev="evonly">Show every priced leg</button>' : ''}</p>`);
   const rest = `<section aria-label="Model only legs" class="ev-model"><h3>No book price <small>${model.length} legs · no book price to use on this exact line, ranked by Grader's chance</small></h3>`
     + (model.length ? `<button class="ev-link" data-ev="model" aria-expanded="${S.showModel}">${S.showModel ? 'Hide' : 'Show'} legs with no book price</button>${S.showModel ? `<ol class="ev-list ev-list-model"><li class="ev-head" aria-hidden="true"><span>Play</span><span>App leg</span><span>Grader</span><span>Model edge vs base</span><span></span></li>${model.slice(modelPage * PAGE_SIZE, (modelPage + 1) * PAGE_SIZE).map(r => modelRowHtml(r, sports)).join('')}</ol>${pager('model', modelPage, model.length)}` : ''}` : '<p class="ev-state">None right now.</p>')
     + `</section><details class="ev-how"><summary>How this works</summary>${EVTOP ? `<p>${ABOUT()}</p>` : ''}<p>To hit is the books' chance for this side at the app's exact line, with each book's cut taken out (the least favorable of three ways, so the chance is never flattered). A book counts only when it prices this exact line and settles a player who sits out the way the app does; nothing is moved over from another line. Exchange prices count only when buy and sell are within ${Math.round(d.options.max_spread * 100)}¢. Prices older than ${Math.round(d.options.freshness_s.sportsbook / 60)} minutes (exchanges ${Math.round(d.options.freshness_s.exchange / 60)}) are left out. Books that share one price feed count once, and by default a leg needs two independent books. Lower Fewest independent books to 1 to see legs that rest on a single book; they are marked 1 book.</p>`
@@ -553,14 +578,15 @@ function paintBox() {
   box.innerHTML = head() + apps + bar + (EVTOP
     ? told + chipsHtml(d) + filtersHtml(d) + legs(title + list + gone + short + quick) + payout + banner + readyHtml(d) + generatorHtml() + generatedHtml()
     : readyHtml(d) + generatorHtml() + told + payout + filtersHtml(d) + chipsHtml(d) + banner + generatedHtml() + legs(quick + title + gone + short + list)) + rest;
+  pastWords(d);
 }
 const ABOUT = () => `Pick'em legs whose chance from the books beats what the entry needs. Pick'em entry EV is per pick on the selected entry${C.mtOn ? '; sportsbook EV (one straight bet, per $100) is listed separately below' : ''}.`;
 function head() {
   const d = S.doc;
-  if (EVTOP) return `<div class="ev-lean"><div><h2 tabindex="-1">Best prices</h2>${d ? `<small title="${esc(C.when(d.as_of))}">Checked ${esc(checkedAgo(d.as_of))} · updates every minute</small>` : ''}</div>`
+  if (EVTOP) return `<div class="ev-lean"><div><h2 tabindex="-1">Best prices</h2>${d ? `<small data-ev-at title="${esc(C.when(d.as_of))}">${esc(checkedText(d))}</small>` : ''}</div>`
     + (d ? `<button data-ev="refresh"${S.loading ? ' disabled' : ''}>${S.loading ? 'Checking…' : 'Refresh'}</button>` : '') + '</div>';
   return `<div class="h-section-head ev-headline"><div><span class="h-eyebrow">PICK'EM PRICES</span><h2 tabindex="-1">Best prices</h2><p>${ABOUT()}</p></div>`
-    + (d ? `<div class="ev-refresh"><button data-ev="refresh"${S.loading ? ' disabled' : ''}>${S.loading ? 'Checking…' : 'Refresh'}</button><small title="${esc(C.when(d.as_of))}">Checked ${esc(checkedAgo(d.as_of))} · updates every minute</small></div>` : '') + '</div>';
+    + (d ? `<div class="ev-refresh"><button data-ev="refresh"${S.loading ? ' disabled' : ''}>${S.loading ? 'Checking…' : 'Refresh'}</button><small data-ev-at title="${esc(C.when(d.as_of))}">${esc(checkedText(d))}</small></div>` : '') + '</div>';
 }
 
 const CSS = '#u-hub .ev-avail{flex:1 1 100%;margin:0}#u-hub .ev-avail p{margin:0 0 4px}#u-hub .ev-avail b{color:var(--u-text)}'
@@ -606,7 +632,7 @@ const CSS = '#u-hub .ev-avail{flex:1 1 100%;margin:0}#u-hub .ev-avail p{margin:0
   + '#u-hub .ev-src .ev-num{white-space:nowrap}#u-hub .ev-left{margin:8px 0 2px;font-size:12px;color:var(--u-muted)}#u-hub .ev-left-list{margin:0;padding-left:18px;font-size:12px;color:var(--u-muted)}'
   + '#u-hub .ev-state{color:var(--u-muted)}#u-hub .ev-fail{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 12px 12px 16px;border:1px solid var(--u-line);border-radius:12px;background:var(--u-panel)}'
   + '#u-hub .ev-fail p{margin:0;font-size:14px;line-height:1.4}#u-hub .ev-fail b{display:block;font-weight:600}#u-hub .ev-fail button{flex:none;min-height:44px;padding:0 16px}'
-  + '#u-hub #hub-ev-body[data-ev-state="loading"]+#hub-ev-priced .h-market-tools[data-pg-state="loading"]{display:none}'
+  + '#u-hub #hub-ev-body[data-ev-state="loading"]+#hub-ev-priced .h-market-tools[data-pg-state="loading"],#u-hub #hub-ev-body[data-ev-state="failed"]+#hub-ev-priced .h-market-tools:is([data-pg-state="loading"],[data-pg-state="failed"]){display:none}'
   + '#u-hub .ev-link{background:none;border:0;padding:0 4px;min-height:44px;color:var(--u-accent,#3b82f6);text-decoration:underline;cursor:pointer}'
   + '#u-hub .ev-how{margin:16px 0}#u-hub .ev-how summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600}#u-hub .ev-how p{color:var(--u-muted)}'
   + '#u-hub #hub-ev-body .h-eyebrow{font-size:11px;color:var(--u-muted)}#u-hub .ev-elig summary{display:flex;align-items:center}'
@@ -654,7 +680,11 @@ function onClick(e) {
   }
   if (a === 'fit') { const [en, n] = String(id).split('-'); S.p.entry = en; S.p.n = Number(n); generateMessage = ''; return fetchDoc(); }
   if (a === 'fit-count') { slipCount = Number(id); generateMessage = ''; return render(); }
-  if (a === 'refresh') return fetchDoc();
+  if (a === 'refresh') {
+    /* nothing loaded: one box and one button for both parts of the page, so the button asks for both (the hub's own Refresh, its guards) */
+    if (!S.doc) document.querySelector('#hub-ev-priced .h-market-tools[data-pg-state="failed"] [data-hub="refresh-markets"]')?.click();
+    return fetchDoc();
+  }
   if (a === 'app' && id !== S.p.app) { S.p.app = id; S.p.entry = ''; S.p.n = 0; return fetchDoc();   /* the server opens each app on the entry that needs the lowest chance */ }
   if (a === 'books') { S.open.has(id) ? S.open.delete(id) : S.open.add(id); return render(); }
   if (a === 'model') { S.showModel = !S.showModel; return render(); }
@@ -737,6 +767,7 @@ export function paint(el, ctx) {
   resumePrices();
   if (!autoTimer) {
     autoTimer = setInterval(tick, AUTO_MS);
-    document.addEventListener('visibilitychange', () => { if (!typing() && !generating && !draftBusy) resumePrices(); else if (unpainted) render(); });
+    setInterval(stamp, 15000);
+    document.addEventListener('visibilitychange', () => { if (!typing() && !generating && !draftBusy) resumePrices(); else if (unpainted) render(); else stamp(); });
   }
 }

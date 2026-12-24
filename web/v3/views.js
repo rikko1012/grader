@@ -322,31 +322,45 @@
     var all = CODES[sport], i = all ? ('|' + all).indexOf('|' + team + ':') : -1;
     return i < 0 ? '' : ('|' + all).slice(i + team.length + 2).split('|')[0];
   }
+  /* the pictures come from the list the app already reads: faces.js fills every [data-rx-club] slot it has a crest for, the letters below
+     stay where it has none. One that has come is kept, so the minute's repaint does not blink. */
+  var CRESTS = {nba: 1, nfl: 1, soccer: 1, cs2: 1}, LOGOS = {};
+  function slot(sport, club) {
+    var src = LOGOS[sport + '|' + club] || '';
+    return '<u data-rx-sport="' + esc(sport) + '" data-rx-club="' + esc(club) + '"' + (src ? ' class="has-picture" data-last="' + esc(src) + '"><img src="' + esc(src) + '" alt="" width="28" height="28" onerror="this.remove()">' : '>') + '</u>';
+  }
+  function keepLogos(list) {
+    list.querySelectorAll('.v3x-crest .has-picture').forEach(function (u) { if (u.firstChild) LOGOS[u.getAttribute('data-rx-sport') + '|' + u.getAttribute('data-rx-club')] = u.getAttribute('data-last') || ''; });
+  }
   function crest(sport, team) {
     if (team === 'Draw') return '<i class="v3x-crest is-draw" aria-hidden="true"></i>';       /* the space alone, so the names stay in one column */
-    var code = codeOf(sport, team), of = V.teamLogo, src = '';
-    if (of) src = of(sport, code || team) || (RAW[code] ? of(sport, RAW[code]) : '');
-    else if (sport === 'cs2' && V.duoPhoto) src = (V.duoPhoto('', team) || {}).logo || '';
+    var code = codeOf(sport, team);
     var all = String(team || '').trim().split(/\s+/), own = all.filter(function (x) { return !/^(the|team|esports|gaming)$/i.test(x); }), w = own.length ? own : all;
     var short = code || (w.length > 1 ? w[0].charAt(0) + w[w.length - 1].charAt(0) : (w[0] || '').slice(0, 2)).toUpperCase();
-    return '<i class="v3x-crest' + (short.length > 2 ? ' is-3' : '') + '" aria-hidden="true">' + esc(short) + (src ? '<img src="' + esc(src) + '" alt="" width="26" height="26" decoding="async" onerror="this.remove()">' : '') + '</i>';
+    return '<i class="v3x-crest' + (short.length > 2 ? ' is-3' : '') + '" aria-hidden="true">' + esc(short) + (CRESTS[sport] ? (RAW[code] ? slot(sport, RAW[code]) : '') + slot(sport, code || team) : '') + '</i>';
   }
-  /* o: key, exp, older, sport, title, when (html), sub, teams, rows (table()'s rows, each with `at` = how long ago), best, pick, none, more (html) */
+  /* o: key, exp, older, sport, title, when (html), sub, teams, rows (table()'s rows, each with `at` = how long ago, `sec` = the same in
+     seconds, `usd` = American odds), best, pick, none, more (html). The head names the book when both prices are its own; else each side
+     names its own, and the age is the older one's: a card never looks newer than a price on it. */
+  var CHANCES = CALM ? ' · market chances' : '';          /* where prices are percentages: whose they are */
   function calmCard(o) {
     var lead = o.teams.map(function (t, j) {
-      var b = (o.best && o.best[j]) || [], i = b.length ? b[0] : -1;
+      var b = (o.best && o.best[j]) || [], i = b.length ? b.reduce(function (x, y) { return o.rows[y].sec < o.rows[x].sec ? y : x; }) : -1;
       if (i < 0) o.rows.some(function (r, k) { if (r.values[j] == null) return false; i = k; return true; });
-      return i < 0 ? null : {v: o.rows[i].values[j], by: o.rows[i].source, how: o.rows[i].type === 'Margin removed' ? ', margin removed' : o.rows[i].type === 'Exchange midpoint' ? ' midpoint' : '', at: o.rows[i].at, best: b.length > 0};
+      return i < 0 ? null : {i: i, sec: o.rows[i].sec || 0, v: o.rows[i].values[j], by: o.rows[i].source, how: o.rows[i].type === 'Margin removed' ? ', margin removed' : o.rows[i].type === 'Exchange midpoint' ? ' midpoint' : '', at: o.rows[i].at, best: b.length > 0};
     });
-    var many = o.rows.length > 1, split = lead.some(function (x) { return x && x.best; }), one = lead.filter(Boolean)[0] || {by: '', how: '', at: ''};
-    var src = (o.older ? 'Older quote · ' : '') + (split ? 'Best of ' + o.rows.length + ' books' : one.by + one.how) + (one.at ? ' · ' + one.at : '');
+    var shown = lead.filter(Boolean), one = shown[0] || {by: '', how: '', at: ''}, many = o.rows.length > 1;
+    var split = shown.some(function (x) { return x.best; }), apart = split || shown.some(function (x) { return x.i !== one.i; });
+    var at = shown.reduce(function (a, x) { return x.sec > a.sec ? x : a; }, one).at, usd = o.rows.filter(function (r) { return r.usd; }).length;
+    var src = (o.older ? 'Older quote · ' : '') + (split ? 'Best of ' + usd + ' books' : apart ? shown.filter(function (x, k) { return shown.findIndex(function (y) { return y.i === x.i; }) === k; }).length + ' books' : one.by + one.how) + (at ? ' · ' + at : '');
+    var event = o.sub && !many && !o.pick && !o.none ? o.sub : '';        /* prices only: the competition names what the tap opens */
     var pick = pickOk(o.pick) ? '<span class="v3x-c__pick">' + (o.older ? 'Pick at that quote' : 'Grader pick') + ' <b>' + esc(o.pick.team) + '</b></span>'
-      : o.none || o.pick ? '<span class="v3x-c__pick">No Grader pick</span>' : '<span class="v3x-c__pick">' + (many ? 'All ' + o.rows.length + ' prices' : 'Price details') + '</span>';
+      : o.none || o.pick ? '<span class="v3x-c__pick">No Grader pick</span>' : '<span class="v3x-c__pick">' + (many ? 'All ' + o.rows.length + ' prices' : esc(event) || 'Price details') + '</span>';
     return '<article class="v3x-ml v3x-c' + (o.older ? ' is-older' : '') + '" tabindex="-1" data-ml-game="' + esc(o.key) + '" data-exp="' + o.exp + '">' +
-      '<h3 class="sc-sr v3x-ml__fix">' + esc(o.title) + '</h3><p class="v3x-c__top"><span>' + o.when + '</span><span>' + esc(src) + '</span></p>' + (o.sub ? '<p class="v3x-c__top v3x-c__sub">' + esc(o.sub) + '</p>' : '') +
+      '<h3 class="sc-sr v3x-ml__fix">' + esc(o.title) + '</h3><p class="v3x-c__top"><span>' + o.when + '</span><span>' + esc(src) + '</span></p>' + (o.sub && !event ? '<p class="v3x-c__top v3x-c__sub">' + esc(o.sub) + '</p>' : '') +
       '<ul class="v3x-c__sides">' + o.teams.map(function (t, j) {
         var x = lead[j];
-        return '<li>' + crest(o.sport, t) + '<b>' + esc(t) + '</b>' + (x && x.best ? '<small>' + esc(x.by) + '</small>' : '') +
+        return '<li>' + crest(o.sport, t) + '<b' + (apart && String(t).length > 18 ? ' class="is-long"' : '') + '>' + esc(t) + '</b>' + (x && apart ? '<small>' + esc(x.by) + '</small>' : '') +
           (x ? '<strong>' + esc(x.v) + '</strong>' : '<strong class="is-none" aria-label="Price unavailable">' + DASH + '</strong>') + '</li>';
       }).join('') + '</ul>' + (o.more ? '<details class="v3x-det v3x-c__more" data-k="more"><summary>' + pick + '<span class="sc-sr">Prices and reasons</span></summary><div>' + o.more + '</div></details>' : '') + '</article>';
   }
@@ -400,12 +414,13 @@
   /* edgetrue-1224: a feed that did not load is never told as "no prices". One sentence: which sports, why (no answer in time, or the
      server refused), and a button that is the page's own Refresh, with its guards. Asked again on its own only by the minute timer. */
   function listed(a) { return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
+  var WHY = {timeout: 'The answer took too long.', error: 'The price service answered with an error.', outage: 'The price service did not answer.'};
   function kindOf(k) { var f = FEEDS[k]; return k === 'cs2' ? ML.err : f && f.error; }
   function failNote(keys, whole) {
     if (!keys.length) return '';
-    var slow = keys.every(function (k) { return kindOf(k) === 'timeout'; }), busy = ST.loading;
+    var kind = kindOf(keys[0]), busy = ST.loading, why = keys.every(function (k) { return kindOf(k) === kind; }) && WHY[kind] || 'The prices could not be read.';
     return '<div class="v3x-fail" role="' + (whole ? 'alert' : 'note') + '"><p><b>' + (whole ? '' : esc(listed(keys.map(function (k) { return NAMES[k]; }))) + ': ') +
-      (whole ? 'Prices did not load' : 'prices did not load') + '</b>' + (whole || slow ? '<span>' + (slow ? 'The answer took too long.' : 'The price service did not answer.') + '</span>' : '') + '</p>' +
+      (whole ? 'Prices did not load' : 'prices did not load') + '</b>' + (whole || kind === 'timeout' && why === WHY.timeout ? '<span>' + why + '</span>' : '') + '</p>' +
       '<button type="button" class="sc-btn" data-k="retry" data-v3x="ml-retry"' + (busy ? ' aria-busy="true"' : '') + '>' + (busy ? 'Trying…' : 'Try again') + '</button></div>';
   }
   /* a failed refresh whose kept prices have all passed their limit: nothing is shown as a price */
@@ -459,7 +474,7 @@
       var qs = (g.quotes || []).filter(function (q) { return !c || fresh(qSeen(g, q), most(g)); });
       var rows = qs.map(function (q) {
         if (c) exp = Math.min(exp, most(g) - age(qSeen(g, q)) + 1);
-        return {at: ago(qSeen(g, q), now), source: q.source, type: q.description || (q.kind === 'midpoint' ? 'Exchange midpoint' : 'American odds via ESPN'),
+        return {at: ago(qSeen(g, q), now), sec: age(qSeen(g, q)) / 1000, usd: q.kind === 'american', source: q.source, type: q.description || (q.kind === 'midpoint' ? 'Exchange midpoint' : 'American odds via ESPN'),
           age: (c ? 'Read ' : 'Older quote · read ') + ago(qSeen(g, q), now) + clock(qSeen(g, q)),
           values: (q.prices || []).map(function (v) { return !num(v) ? null : q.kind === 'midpoint' ? (100 * v).toFixed(1) + '%' : (v > 0 ? '+' : '') + v; })};
       });
@@ -480,7 +495,7 @@
     var kept = doc && doc.error && doc.games && cards ? keptNote(NAMES[league], doc.observed_at, now) : '';
     /* header and count line count every listed game; the header adds how many of them stand at an older price */
     var nOld = shown.length - shownCur;
-    var small = SCOPE[league] + (shown.length ? ' · ' + shown.length : '') + (nOld ? ' · ' + nOld + ' older' : '');
+    var small = SCOPE[league] + (shown.length ? ' · ' + shown.length : '') + (nOld ? ' · ' + nOld + ' older' : '') + (exchange && shown.length ? CHANCES : '');
     var sub = expansion && cards ? '<p class="v3x-sub">' + (league === 'soccer' ? SOCCER_NOTE : TENNIS_NOTE) + PRICES_ONLY + '</p>' : '';
     return {n: shown.length, all: games.length, older: nOld, html: division(NAMES[league], small, kept + (cards ? cards + more : emptyHtml), sub)};
   }
@@ -509,7 +524,7 @@
     var emptyHtml = ML.err || term || (up0.length && !aged.length) ? emptyP(empty)
       : up0.length ? freshP('stale', {at: seen, source: 'Thunderpick', detail: empty})
       : freshP('no_games', {detail: empty});
-    return {n: cards.length, all: all, html: division('CS2', 'Series winner' + (cards.length ? ' · ' + cards.length : ''), kept +
+    return {n: cards.length, all: all, html: division('CS2', 'Series winner' + (cards.length ? ' · ' + cards.length + CHANCES : ''), kept +
       (cards.length ? cards.slice(0, cap).join('') + more : emptyHtml) +
       '<details class="v3x-det v3x-which" data-k="which"><summary>Which price is shown</summary><div><p><b>Thunderpick first.</b> Bookmaker odds with the margin removed, shown while they are current (retrieved within the last 75 minutes, before the match starts).</p>' +
       '<p><b>Exchanges.</b> Polymarket and Kalshi: each platform’s bid/ask midpoint for the first team, shown to 0.1%, when the quote is open, current and tight. A last trade is never used as a price.</p>' +
@@ -590,7 +605,7 @@
     var more = shown.length > cap ? '<button type="button" class="sc-btn v3x-more" data-v3x-more="' + sport + '">Show ' +
       (shown.length - cap) + ' more ' + (shown.length - cap === 1 ? 'game' : 'games') + '</button>' : '';
     var note = '<p class="v3x-sub">Exchange midpoints for reference only. Available trade prices can differ.</p>';
-    var html = cards ? division(NAMES[sport], scope + ' · ' + shown.length, '<div class="v3x-ref-grid">' + cards + '</div>' + more, note)
+    var html = cards ? division(NAMES[sport], scope + ' · ' + shown.length + CHANCES, '<div class="v3x-ref-grid">' + cards + '</div>' + more, note)
       : ST.sport === sport ? emptyP('No matching games.') : '';
     return {n: shown.length, all: rows.length, html: html};
   }
@@ -711,8 +726,12 @@
       var feeds = ['cs2'].concat(LEAGUES).filter(function (k) { return (ST.sport === 'all' || ST.sport === k) && !(FEEDS[k] && FEEDS[k].hidden); });
       var lost = feeds.filter(function (k) { return kindOf(k) && !active[k]; });       /* failed, and nothing of it is on the page */
       var wait = feeds.some(function (k) { return !kindOf(k) && (k === 'cs2' ? !ML.data : !FEEDS[k]); });
-      if (!hasCards) html = wait && ST.loading ? emptyP('Loading prices…') : lost.length ? failNote(lost, lost.length === feeds.length) + (lost.length === feeds.length ? '' : emptyP('No current pre-game prices in the other sports.'))
-        : emptyP(term ? 'No matching games.' : 'No current pre-game prices. Prices refresh automatically.');
+      /* "no prices" only of sports that gave a good answer: a search says that nothing matched, a sport without its first prices yet is named */
+      var due = feeds.filter(function (k) { return k !== 'cs2' && FEEDS[k] && FEEDS[k].pending && !active[k]; }), rest = feeds.length - lost.length;
+      if (!hasCards) html = wait && ST.loading ? emptyP('Loading prices…') : failNote(lost, !rest) + (
+        term && Object.keys(counts).length ? emptyP('No matching games.') : !rest ? ''
+        : due.length ? emptyP(due.length === rest ? 'Waiting for the first prices.' : 'Waiting for the first ' + listed(due.map(function (k) { return NAMES[k]; })) + ' prices. No current pre-game prices in the other sports.')
+        : emptyP(lost.length ? 'No current pre-game prices in the other sports.' : 'No current pre-game prices. Prices refresh automatically.'));
       else if (lost.length) html = failNote(lost, false) + html;
       if (quiet.length) html += '<details data-k="availability" class="v3x-availability"><summary>Price availability</summary>' + quiet.join('') + '</details>';
     }
@@ -732,6 +751,7 @@
       else if (fe.hasAttribute('data-v3x')) retry = true;
       else if (fe.hasAttribute('data-v3x-more')) moreKey = fe.getAttribute('data-v3x-more');
     }
+    if (CALM) keepLogos(list);
     var anchor = null, sp = scroller(list);
     var spTop = sp === document.scrollingElement || sp === document.documentElement ? 0 : sp.getBoundingClientRect().top;
     // A league can arrive before the one above it. Never nudge the page
@@ -814,7 +834,7 @@
       if (x.status === 401) { stopReferences(); AUTH = {signed_in: !!(x.doc && x.doc.signed_in), join: x.doc && x.doc.join, join_pay: x.doc && x.doc.join_pay, plans: x.doc && x.doc.plans}; failed(key, 'auth'); return; }
       if (x.status === 404 && key !== 'cs2') { FEEDS[key] = {hidden: true}; return; }
       var ok = x.status === 200 && x.doc && (key === 'cs2' ? Array.isArray(x.doc.matches) : x.doc.league === key && Array.isArray(x.doc.games));
-      if (!ok) { failed(key, 'outage'); return; }
+      if (!ok) { failed(key, 'error'); return; }
       AUTH = null;
       if (key === 'cs2') ML = {data: x.doc, at: Date.now(), served: x.served, err: null, failedAt: 0};
       else { x.doc._at = Date.now(); x.doc._served = x.served; FEEDS[key] = x.doc; }
@@ -950,7 +970,7 @@
     var pills = '<button type="button" class="sc-pill" data-v3x-sport="all" aria-pressed="true">All</button>' +
       (window.GraderMySports ? window.GraderMySports.order(ML_SPORTS) : ML_SPORTS).map(function (k) { return '<button type="button" class="sc-pill" data-v3x-sport="' + k + '" aria-pressed="false"' + (REFERENCES.includes(k) ? ' hidden' : '') + '>' + NAMES[k] + '</button>'; }).join('');
     sec.innerHTML = CALM ? '<div class="v3x-c-head"><h1 id="v3-ml-title" tabindex="-1">Moneylines</h1>' +
-      '<label class="v3x-search"><span class="sc-sr">Search moneylines</span><input type="search" placeholder="Team or event" aria-label="Search moneylines by team or event"></label>' +
+      '<label class="v3x-search"><span class="sc-sr">Search moneylines</span><input type="search" placeholder="' + (window.innerWidth <= 360 ? 'Search' : 'Team or event') + '" aria-label="Search moneylines by team or event"></label>' +
       '<button type="button" class="sc-btn v3x-refresh" data-v3x="ml-refresh" aria-label="Refresh"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16.2 3v3.4h-3.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>' +
       '<div class="v3x-ml-body"><div class="v3x-sport-row"><div class="v3x-pills" role="group" aria-label="Moneyline sport">' + pills + '</div>' +
       '<select hidden class="v3x-choose" aria-label="Choose a moneyline league or check prices"></select></div>' +
