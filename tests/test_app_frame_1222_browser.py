@@ -92,6 +92,8 @@ def same(a, b, what):
     """a: the site's phone page, b: the app's"""
     end = time.time() + 15                                      # prices, tickets and sizes come one after another, on each page in its own order
     while True:
+        for p in (a, b):
+            p.evaluate("() => { if (window.ScoutTickets && window.ScoutTickets.paint) window.ScoutTickets.paint(); }")      # Sportsbook picks: drawn with the hub's next event, sooner or later
         x, y = look(a), look(b)
         if x == y or time.time() > end:
             break
