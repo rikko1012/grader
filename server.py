@@ -6012,7 +6012,8 @@ def _health_diagnostics():
     # These diagnostics can wait on SQLite, Postgres or a directory scan.
     # Render liveness must not wait for them. Freshness is explicit in the response.
     return {"ok": True, "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:40], "faceit_key": bool(faceit_key()), "preload": PRELOAD_STATUS, "warm_start": WARM_START,
-                                       "whop_signin": {"on": whop_auth.enabled(), "recent_errors": whop_auth.LAST_ERRORS[-3:]},
+                                       "whop_signin": {"on": whop_auth.enabled(), "recent_errors": whop_auth.LAST_ERRORS[-3:],
+                                                       "app_home": [STATS.get("app_home_found", 0), STATS.get("app_home_out", 0)]},
                                        "memory_mb": memory_mb(), "threads": threading.active_count(),
                                        "hltv": _hltv_status(public=True),
                                        "bo3_access": bo3_bridge.status(),        # br-1205: refusals / stored copies served
@@ -8160,11 +8161,16 @@ class Handler(BaseHTTPRequestHandler):
         with the note not to look again for a while. Both addresses are ours and fixed; `next` passes the sign-in's own allow-list."""
         target = reviews.safe_next(q.get("next") or "") or "/"
         host = self.headers.get("Host")
+        import iphone_welcome
+        app = bool(iphone_welcome.APP_UA.search(self.headers.get("User-Agent") or ""))
         if whop_auth.member_origin(host) is not None:
             if not self.cookie(whop_auth.HOME_NOTE):        # sent away with a note and back without one: this browser keeps no cookies, so the address says it, or it would be sent round for ever
                 target += ("&" if "?" in target else "?") + whop_auth.HOME_ASKED
-            return self.redirect(target, [whop_auth.home_note("0")])
+            return self.redirect(target, [whop_auth.home_note("0", app)])
         gone = self.signed_out()
+        if app:                                             # admin/health: how often the app opened the other address although it was signed in
+            key = "app_home_out" if gone else "app_home_found"
+            STATS[key] = STATS.get(key, 0) + 1
         away = [whop_auth.set_cookie("", 0)] if whop_auth.session_ended(self.cookie(whop_auth.COOKIE)) else []
         if not gone or seo.canonical_host(host) or not os.environ.get("PUBLIC_URL"):
             return self.redirect(target, away)

@@ -161,6 +161,8 @@ def sign_in_age(cookie_value):
 HOME_NOTE = "cs2s_home"
 HOME_PATH = "/auth/home"
 HOME_REST_S = 600
+HOME_REST_APP_S = 15           # the iPhone app: it signs in through the phone's own window, so this address never hears of it, and a member who
+                               # opened the app again within ten minutes of that sign-in stood before the page for strangers (owner, Dec 24)
 HOME_ASKED = "home=asked"      # on the way back for a browser that keeps no cookies
 
 
@@ -168,8 +170,8 @@ def find_on():
     return _env("SCOUT_FIND_SIGNIN", "1").lower() not in ("0", "false", "no", "off")
 
 
-def home_note(value):
-    age = STAY_DAYS * 86400 if value == "1" else HOME_REST_S
+def home_note(value, app=False):
+    age = STAY_DAYS * 86400 if value == "1" else HOME_REST_APP_S if app and value == "0" else HOME_REST_S
     return f"{HOME_NOTE}={value}; Max-Age={age}; Path=/; HttpOnly; Secure; SameSite=Lax"
 
 
