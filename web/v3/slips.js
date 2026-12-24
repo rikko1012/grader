@@ -393,6 +393,12 @@
         setSelectValue(sSel, p.slips);
         syncAll(sec);
         mirrorSummary(sec);
+        var genBtn = document.getElementById('hub-generate');
+        if (genBtn) {
+          genBtn.classList.remove('sb-gen-ping');
+          void genBtn.offsetWidth;
+          genBtn.classList.add('sb-gen-ping');
+        }
         return;
       }
       var spBtn = e.target.closest('.sb-sport-btn');
@@ -401,10 +407,14 @@
         var wantAll = spBtn.getAttribute('data-sb-sports') === 'all';
         var sp = document.getElementById('hub-generation-sports');
         if (!sp) return;
+        var cbs = [].slice.call(sp.querySelectorAll('input[type="checkbox"]')).filter(function (cb) { return !cb.disabled; });
+        var hasOpen = wantAll && cbs.some(function (cb) { var n = cb.parentNode && cb.parentNode.querySelector('.h-gen-n'); return n && n.getAttribute('data-zero') !== 'true'; });
         var last = null;
-        sp.querySelectorAll('input[type="checkbox"]').forEach(function (cb) {
-          if (cb.disabled || cb.checked === wantAll) return;
-          cb.checked = wantAll;
+        cbs.forEach(function (cb) {
+          var n = cb.parentNode && cb.parentNode.querySelector('.h-gen-n');
+          var target = wantAll ? (!hasOpen || !n || n.getAttribute('data-zero') !== 'true') : false;
+          if (cb.checked === target) return;
+          cb.checked = target;
           last = cb;
         });
         if (last) last.dispatchEvent(new Event('change', {bubbles: true}));
