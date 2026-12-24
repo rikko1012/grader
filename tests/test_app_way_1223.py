@@ -235,4 +235,4 @@ def test_with_both_switches_off_everything_is_as_it_was(way, site, monkeypatch):
     welcome = iphone_welcome.page(server.web_file)
     assert get(site)[2] == welcome and b"/pay" not in welcome
     monkeypatch.delenv("SCOUT_PAY")                        # the tour alone is off: today's welcome, and it does not know the pay page
-    assert get(site)[2] == welcome and get(site, "/pay?plan=weekly&from=app")[0] == 200
+    assert get(site)[2] == welcome and get(site, "/?pay=weekly&from=app")[0] == 200
