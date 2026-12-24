@@ -67,14 +67,16 @@ def test_calm_cards_are_flat_readable_and_three_games_fit(browser, env, monkeypa
         nba = section(p, "NBA").locator(".v3x-c")
         assert nba.count() >= 3
         bar = p.evaluate("(() => { const t = document.querySelector('.sc-v3-tabs'); const r = t && t.getBoundingClientRect(); return r && r.height ? r.top : innerHeight; })()")
-        whole = [b for b in (n.bounding_box() for n in nba.all()) if b["y"] >= 0 and b["y"] + b["height"] <= bar]
+        # one read for all cards: a reference feed landing late swaps the list between two reads
+        boxes = p.evaluate("[...document.querySelectorAll('.v3x-division[aria-label=NBA] .v3x-c')].map(e => { const r = e.getBoundingClientRect(); return [r.top, r.bottom]; })")
+        whole = [b for b in boxes if b[0] >= 0 and b[1] <= bar]
         need = {"402x778": 3, "390x763": 3, "402x700": 2, "320x568": 1, "1440x900": 3}[size]
-        assert len(whole) >= need, (bar, [n.bounding_box() for n in nba.all()])
+        assert len(whole) >= need, (bar, boxes)
         assert p.evaluate(GRADIENTS, "#v3-ml-section") == []
         no_h_scroll(p)
         first = nba.first
-        b = first.locator(".v3x-c__sides b").first.bounding_box()
-        p.mouse.click(b["x"] + 5, b["y"] + b["height"] / 2)                 # anywhere on the card opens the reasons
+        x, y = p.evaluate("(() => { const r = document.querySelector('.v3x-division[aria-label=NBA] .v3x-c .v3x-c__sides b').getBoundingClientRect(); return [r.left + 5, (r.top + r.bottom) / 2]; })()")
+        p.mouse.click(x, y)                 # anywhere on the card opens the reasons
         assert first.locator("details[data-k=more]").evaluate("d => d.open")
         assert first.locator("tbody tr").count() == 2 and first.locator(".v3x-factors").is_visible()
         no_h_scroll(p)
