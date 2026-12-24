@@ -9,7 +9,7 @@ from tests.test_gen_sports_1223 import lines
 from tests.test_ui_v3_browser import v3_page, shot
 from tests.test_upgrade_browser import OWNER, browser, no_h_scroll  # noqa: F401
 from tests.test_upgrade_browser import env as page_env  # noqa: F401
-from tests.test_workspace_newsports_1211 import SW, ns, publish  # noqa: F401
+from tests.test_workspace_newsports_1211 import S, SW, ns, offer, publish  # noqa: F401
 
 SIZES = [(402, 700), (390, 763), (320, 568), (1440, 900)]
 BOX = '#hub-generation-sports input[value={}]'
@@ -76,14 +76,17 @@ def test_the_page_offers_every_sport_and_stays_calm(browser, gen, monkeypatch, w
         c.close()
 
 
-def test_every_newer_sport_at_once_does_not_crowd_the_page(browser, gen, monkeypatch):
+def test_every_newer_sport_at_once_does_not_crowd_the_page(browser, gen, monkeypatch, tmp_path):
+    for s in ("wnba", "mlb"):
+        publish(gen, monkeypatch, s, lines(s, 3), p_over=.7)
+    for s in ("valorant", "cod"):                                 # Underdog only, so the PrizePicks page counts none
+        publish(gen, monkeypatch, s, [offer(s, s + "1", stat="kills", scope="maps1_2", line=32.5, platform="underdog", sides=("over",))], p_over=.7, platform="underdog",
+                art=S.artifact(tmp_path, sport=s, stat="kills", scope="maps1_2", platform="underdog"))
     for s in SW:
-        if s not in ("nhl", "cfb", "cbb"):
-            publish(gen, monkeypatch, s, lines(s, 3), p_over=.7)
-            monkeypatch.setenv(SW[s], "1")
+        monkeypatch.setenv(SW[s], "1")
     c, p = v3_page(browser, gen, monkeypatch, "slips", {"width": 402, "height": 700}, "dark")
     try:
-        for w, h, rows in ((402, 700, 3), (320, 568, 4), (1440, 900, 2)):
+        for w, h, rows in ((402, 700, 4), (320, 568, 4), (1440, 900, 3)):
             p.set_viewport_size({"width": w, "height": h})
             studio(p, gen)
             for s in SW:
