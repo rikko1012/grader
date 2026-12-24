@@ -216,6 +216,7 @@ def test_back_from_edge_is_what_stood_there_before(phone, kind):
     state(p, moves=True, tab="edge")
     p.go_back()
     state(p, **PLAIN)
+    scrolled(p, 0)
     tap(p, ".rx-tabs [data-rid=form]")
     tap(p, EDGE)
     state(p, tab="edge", view="board", strip=True)
