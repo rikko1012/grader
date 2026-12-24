@@ -386,7 +386,7 @@ def build(srv, join_url, fetch=True):
     more = len(sp) - len(lead)
     sport_lead = (", ".join(lead) + f" and {more} more {'sports' if more > 1 else 'sport'}") if more > 0 else _list(lead)
     fill = {
-        "JOIN_URL": esc(join_url), "PRICE_M": esc(lv.PRICE_M), "PLAN_GRID": grid, "PLAN_WORDS": esc(plans.words()),
+        "JOIN_URL": esc(join_url), "DIRECT_URL": esc(plans.checkout("monthly")), "PRICE_M": esc(lv.PRICE_M), "PLAN_GRID": grid, "PLAN_WORDS": esc(plans.words()),
         "JOIN_M": esc(plans.price_text(plans.get("monthly"))), "JOIN_W": esc(plans.price_text(plans.get("weekly"))), "WEEKLY_URL": esc(weekly), "BASE": esc(base),
         "SPORT_N": str(len(sp)), "APP_N": str(len(ap)), "BOOK_N": str(len(bk)), "PROP_N": str(m2.prop_count(sp)),
         "SPORT_LONG": esc(_list([_name(s) for s in sp])), "SPORT_LEAD": esc(sport_lead), "SPORT_SHORT": esc(", ".join(m2.LABEL[s] for s in sp)),

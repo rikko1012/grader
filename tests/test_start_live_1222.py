@@ -196,7 +196,7 @@ def test_join_goes_to_the_real_plans_weekly_first_and_no_placeholder_is_left(mon
     joins = re.findall(r'<a [^>]*data-ev="join_click"[^>]*>[^<]*</a>', s)
     got = [(re.search(r'data-pos="(\w+)"', a).group(1), re.search(r'data-plan="(\w+)"', a).group(1), re.search(r'href="([^"]+)"', a).group(1),
             re.search(r">([^<]+)<", a).group(1)) for a in joins]
-    w, m = "https://whop.com/checkout/plan_4zOzRl7roBDFf", "https://whop.com/checkout/plan_8d2GVuU7671mD"
+    w, m = "/pay?plan=weekly", "/pay?plan=monthly"
     assert [(p, k, u.rstrip("/"), t) for p, k, u, t in got] == [
         ("hero", "weekly", w, "Join for $9.99 a week"), ("plans_weekly", "weekly", w, "Join for $9.99 a week"),
         ("plans_monthly", "monthly", m, "Join for $24.99 a month"), ("close", "weekly", w, "Join for $9.99 a week"),

@@ -6,7 +6,9 @@ default offered set and PLANS_SHOW / PLANS_HIDE, the LANDING_MONTHLY_URL / LANDI
 button), the plan cards on the landing pages (plain links, escaped, joined to the cache keys), the 'plans' list in /auth/me and the
 members-only 401 answers (no Whop call), the gates that draw it, and the admin-only /admin/plans.json Whop comparison (stubbed).
 
-Updated 2026-11-30 for the owner's "3 tops" decision: tests that pinned the seven-plan list and the trial wording now pin the three."""
+Updated 2026-11-30 for the owner's "3 tops" decision: tests that pinned the seven-plan list and the trial wording now pin the three.
+Updated 2026-12-23 (owner: "Make our life easier"): the plan BUTTONS lead to our pay page, /pay?plan=<key>; plans.checkout() stays Whop's own link.
+The links themselves, the switches and what must stay direct are covered in test_pay_links_1223.py."""
 import json
 import re
 import threading
@@ -31,8 +33,9 @@ VERIFIED = [  # key, plan id, cents, Whop's own words on the checkout page (2026
     ("yearly", "plan_G9ohvBxAxCheT", 24999, "$249.99 a year"),
     ("lifetime", "plan_ZSpLGB3mTmagK", 50000, "$500.00 one-time payment"),
 ]
-ENVS = ("PLANS_HIDE", "PLANS_SHOW", "LANDING_TRIAL_URL", "LANDING_WEEKLY_URL", "LANDING_MONTHLY_URL", "LANDING_JOIN_URL")
+ENVS = ("PLANS_HIDE", "PLANS_SHOW", "LANDING_TRIAL_URL", "LANDING_WEEKLY_URL", "LANDING_MONTHLY_URL", "LANDING_JOIN_URL", "SCOUT_PAY", "SCOUT_PAY_LINKS")
 THREE = [("weekly", "plan_4zOzRl7roBDFf"), ("monthly", "plan_8d2GVuU7671mD"), ("yearly", "plan_G9ohvBxAxCheT")]
+PAY = ["/pay?plan=" + k for k, _i in THREE]
 NOT_OFFERED = ("plan_llXQ8ebwMzfRd", "plan_fuM25oisxzQEH", "plan_0n9qau7Yt9G5r", "plan_ZSpLGB3mTmagK")
 
 
@@ -90,7 +93,7 @@ def test_default_offer_is_the_owners_three_plans():
     assert [(p["key"], p["checkout"].rsplit("/", 1)[1]) for p in plans.public_list()] == THREE
     assert plans.hidden() == {"trial", "3months", "6months", "lifetime"}
     g = plans.grid_html()
-    assert [h.rsplit("/", 1)[1] for h in re.findall(r'<a class="pk-c[^"]*" href="([^"]+)">', g)] == [i for _k, i in THREE]
+    assert re.findall(r'<a class="pk-c[^"]*" href="([^"]+)">', g) == PAY
     assert not any(x in g for x in NOT_OFFERED) and "free" not in g.lower() and "trial" not in g.lower()
     assert plans.words() == "Weekly ($9.99 a week), Monthly ($24.99 a month) or Yearly ($249.99 a year)"
     assert plans.join_url() == "https://whop.com/checkout/plan_8d2GVuU7671mD"
@@ -129,7 +132,7 @@ def test_monthly_and_weekly_overrides_keep_working_and_the_trial_url_drives_noth
     monkeypatch.setenv("LANDING_WEEKLY_URL", "https://evil.example/checkout/plan_4zOzRl7roBDFf")   # not a whop.com link: ignored
     monkeypatch.setenv("LANDING_TRIAL_URL", "https://whop.com/checkout/plan_llXQ8ebwMzfRd")
     assert server.landing_monthly_url() == plans.join_url() == plans.checkout("monthly") == "https://whop.com/checkout/plan_8d2GVuU7671mD/?x=1"
-    assert server.landing_weekly_url() == plans.checkout("weekly") == "https://whop.com/checkout/plan_4zOzRl7roBDFf"
+    assert plans.checkout("weekly") == "https://whop.com/checkout/plan_4zOzRl7roBDFf" and server.landing_weekly_url() == "/pay?plan=weekly"
     assert [p["checkout"] for p in plans.public_list()] == ["https://whop.com/checkout/plan_4zOzRl7roBDFf",
                                                              "https://whop.com/checkout/plan_8d2GVuU7671mD/?x=1",
                                                              "https://whop.com/checkout/plan_G9ohvBxAxCheT"]
@@ -161,12 +164,12 @@ def test_monthly_and_weekly_overrides_never_open_another_plan(monkeypatch, bad):
     the trial. Now anything but a whop.com link to that plan itself falls back to the registry checkout."""
     monkeypatch.setenv("LANDING_MONTHLY_URL", bad)
     monkeypatch.setenv("LANDING_WEEKLY_URL", bad)
-    assert plans.join_url() == plans.checkout("monthly") == server.landing_monthly_url() == MONTHLY
-    assert plans.checkout("weekly") == server.landing_weekly_url() == WEEKLY
+    assert plans.join_url() == plans.checkout("monthly") == MONTHLY and server.landing_monthly_url() == "/pay?plan=monthly"
+    assert plans.checkout("weekly") == WEEKLY and server.landing_weekly_url() == "/pay?plan=weekly"
     assert [p["checkout"] for p in plans.public_list()] == [WEEKLY, MONTHLY, "https://whop.com/checkout/plan_G9ohvBxAxCheT"]
     assert plans.offered_link(bad) == ""
     monkeypatch.setenv("LANDING_JOIN_URL", bad)
-    assert server.landing_join_url() == MONTHLY
+    assert server.landing_join_url() == "/pay?plan=monthly"
     # a Monthly link is not accepted as the Weekly override (and the reverse): each plan's link carries its own id
     monkeypatch.setenv("LANDING_MONTHLY_URL", WEEKLY)
     monkeypatch.setenv("LANDING_WEEKLY_URL", MONTHLY)
@@ -175,18 +178,18 @@ def test_monthly_and_weekly_overrides_never_open_another_plan(monkeypatch, bad):
 
 def test_classic_join_override_never_opens_the_trial(monkeypatch):
     monkeypatch.setenv("LANDING_JOIN_URL", "https://whop.com/checkout/plan_llXQ8ebwMzfRd")
-    assert server.landing_join_url() == "https://whop.com/checkout/plan_8d2GVuU7671mD"
+    assert server.landing_join_url() == "/pay?plan=monthly"
     monkeypatch.setenv("LANDING_JOIN_URL", "https://whop.com/checkout/plan_ZSpLGB3mTmagK")       # Lifetime: reproduced, now ignored
-    assert server.landing_join_url() == "https://whop.com/checkout/plan_8d2GVuU7671mD"
+    assert server.landing_join_url() == "/pay?plan=monthly"
     monkeypatch.setenv("LANDING_JOIN_URL", "https://whop.com/checkout/plan_G9ohvBxAxCheT/?y=1")  # an offered plan (Yearly) is accepted
     assert server.landing_join_url() == "https://whop.com/checkout/plan_G9ohvBxAxCheT/?y=1"
     monkeypatch.setenv("PLANS_HIDE", "yearly")                                                   # ... only while it is offered
-    assert server.landing_join_url() == "https://whop.com/checkout/plan_8d2GVuU7671mD"
+    assert server.landing_join_url() == "/pay?plan=monthly"
     monkeypatch.delenv("PLANS_HIDE")
     monkeypatch.setenv("LANDING_JOIN_URL", "https://whop.com/checkout/plan_8d2GVuU7671mD?d=2")
     assert server.landing_join_url() == "https://whop.com/checkout/plan_8d2GVuU7671mD?d=2"
     monkeypatch.delenv("LANDING_JOIN_URL")
-    assert server.landing_join_url() == "https://whop.com/checkout/plan_8d2GVuU7671mD"
+    assert server.landing_join_url() == "/pay?plan=monthly"
 
 
 def test_cards_are_escaped_plain_links(monkeypatch):
@@ -196,7 +199,7 @@ def test_cards_are_escaped_plain_links(monkeypatch):
     assert "<script" not in g
     assert 'href="https://whop.com/checkout/plan_4zOzRl7roBDFf?a=1&amp;b=&quot;&gt;&lt;script&gt;x&lt;/script&gt;"' in g
     hrefs = re.findall(r'<a class="pk-c[^"]*" href="([^"]+)">', g)
-    assert len(hrefs) == 3 and all(h.startswith("https://whop.com/") for h in hrefs)
+    assert len(hrefs) == 3 and hrefs[0].startswith("https://whop.com/") and hrefs[1:] == PAY[1:]       # only the plan with a link of its own keeps it
     assert re.findall(r'<a class="pk-c( ft)?"', g) == ["", " ft", ""]               # Monthly (the Join buttons' plan) is marked
     assert "onclick" not in g and "javascript:" not in g
 
@@ -205,11 +208,11 @@ def test_public_list_is_one_object_per_switch_state(monkeypatch):
     a = plans.public_list()
     assert plans.public_list() is a and a == [
         {"key": "weekly", "name": "Weekly", "price": "$9.99", "per": "/week", "note": "", "text": "$9.99 a week",
-         "checkout": "https://whop.com/checkout/plan_4zOzRl7roBDFf", "featured": False},
+         "checkout": "https://whop.com/checkout/plan_4zOzRl7roBDFf", "pay": "/pay?plan=weekly", "featured": False},
         {"key": "monthly", "name": "Monthly", "price": "$24.99", "per": "/month", "note": "", "text": "$24.99 a month",
-         "checkout": "https://whop.com/checkout/plan_8d2GVuU7671mD", "featured": True},
+         "checkout": "https://whop.com/checkout/plan_8d2GVuU7671mD", "pay": "/pay?plan=monthly", "featured": True},
         {"key": "yearly", "name": "Yearly", "price": "$249.99", "per": "/year", "note": "", "text": "$249.99 a year",
-         "checkout": "https://whop.com/checkout/plan_G9ohvBxAxCheT", "featured": False}]
+         "checkout": "https://whop.com/checkout/plan_G9ohvBxAxCheT", "pay": "/pay?plan=yearly", "featured": False}]
     monkeypatch.setenv("PLANS_HIDE", "weekly")
     assert plans.public_list() is not a and plans.public_list()[0]["key"] == "monthly"
     monkeypatch.delenv("PLANS_HIDE")
@@ -223,12 +226,12 @@ def test_classic_landing_lists_the_three_plans_and_rebuilds_on_a_switch(srv, mon
     s = a.decode("utf-8")
     block = s[s.index('<div class="plans" id="plans">'):]
     block = block[:block.index("</div>") + 6]
-    assert [h.rsplit("/", 1)[1] for h in re.findall(r'<a class="pk-c[^"]*" href="([^"]+)">', block)] == [i for _k, i in THREE]
+    assert re.findall(r'<a class="pk-c[^"]*" href="([^"]+)">', block) == PAY
     assert not any(x.encode() in a for x in NOT_OFFERED)
     assert landing() is a                                                       # one bytes object per version
     monkeypatch.setenv("PLANS_HIDE", "yearly")
     b = landing()
-    assert b is not a and b"plan_G9ohvBxAxCheT" not in b and b.count(b'class="pk-c') == 2
+    assert b is not a and b"/pay?plan=yearly" not in b and b.count(b'class="pk-c') == 2
     monkeypatch.setenv("PLANS_SHOW", "weekly,monthly,yearly,lifetime")
     monkeypatch.delenv("PLANS_HIDE")
     c = landing()
@@ -238,14 +241,14 @@ def test_classic_landing_lists_the_three_plans_and_rebuilds_on_a_switch(srv, mon
 
 
 def test_v3_landing_hiding_a_plan_never_moves_a_join_button(srv, monkeypatch):
-    """PLANS_HIDE only changes plan cards: every Join button keeps the Monthly checkout; the page is rebuilt (cache key)."""
+    """PLANS_HIDE only changes plan cards: every Join button keeps Monthly; the page is rebuilt (cache key)."""
     landing_v3.reset()
     join = server.landing_monthly_url()
     a = landing_v3.page(server, join)
-    assert join == "https://whop.com/checkout/plan_8d2GVuU7671mD" and not any(x.encode() in a for x in NOT_OFFERED)
+    assert join == "/pay?plan=monthly" and not any(x.encode() in a for x in NOT_OFFERED)
     monkeypatch.setenv("PLANS_HIDE", "weekly")
     b = landing_v3.page(server, join)
-    assert b is not a and b"plan_4zOzRl7roBDFf" not in b
+    assert b is not a and b"/pay?plan=weekly" in a and b"/pay?plan=weekly" not in b
     btn = lambda body: re.findall(r'<a class="btn[^"]*"[^>]*href="([^"]+)"', body.decode("utf-8"))
     assert btn(a) == btn(b) and set(btn(b)) == {join} and len(btn(b)) >= 4
     monkeypatch.setenv("PLANS_HIDE", ",".join(plans.KEYS))
@@ -270,7 +273,7 @@ def test_ad_page_prints_the_registry_plan_cards_only(srv, monkeypatch):
     monkeypatch.setenv("SCOUT_LANDING_AD", "1")
     landing_v3.reset()
     s = landing_v3.build(server, server.landing_monthly_url(), fetch=False).decode("utf-8")
-    assert 'class="pk"' in s and "plan_8d2GVuU7671mD" in s and "day free" not in s and not any(x in s for x in NOT_OFFERED)
+    assert 'class="pk"' in s and "/pay?plan=monthly" in s and "day free" not in s and not any(x in s for x in NOT_OFFERED)
     allowed = {plans.money(p.price_cents) for p in plans.visible()}
     assert set(re.findall(r"\$[\d,]+\.\d\d", s)) <= allowed
     landing_v3.reset()
