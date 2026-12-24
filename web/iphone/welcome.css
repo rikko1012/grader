@@ -823,3 +823,24 @@ table .brand{display:inline-flex;width:19px;height:19px;margin-right:6px;vertica
 }
 #welcome:is([data-page=goals],[data-page=sports],[data-page=apps],[data-page=ready]) #stage h1{font:800 clamp(32px,9.7vw,48px)/.98 Display,sans-serif;letter-spacing:.002em;text-transform:uppercase}
 #welcome:is([data-page=goals],[data-page=sports],[data-page=apps],[data-page=ready]) #stage h1 em{font:italic 700 1em/.98 Display,sans-serif;color:#86dbff}
+
+/* StoreKit-capable builds only. Billing and product terms live in the native sheet. */
+.apple-access{width:100%;min-width:0}
+#welcome #actions .apple-access .primary{color:#071526;background:linear-gradient(115deg,#fff,#d6efff);box-shadow:0 3px 24px #3194ff21}
+.access-links{display:flex;justify-content:center;align-items:center;gap:7px}
+.access-links:before{content:"";width:1px;height:14px;background:#8ab3d64d;order:1}
+.access-links .quiet{font-size:clamp(.72rem,3.3vw,.87rem);text-align:center;min-height:44px;line-height:1.3;padding:4px 6px;color:#c4d6e9}
+.access-links .quiet:first-child{color:#89d4ff}
+.access-links .quiet:last-child{order:2}
+.access-alert{color:#ffca97;text-align:center;font-size:.8rem;margin-bottom:6px}
+#welcome #actions:has(.apple-access){padding-block:6px 1px}
+#welcome:has(.apple-access) #stage .home-note{padding-top:0}
+@container phone (max-height:815px){
+ #welcome:has(.apple-access) .ticker{display:none}
+}
+
+@container phone (max-height:615px){
+ #welcome #actions .apple-access .primary{min-height:44px;padding-block:8px}
+ #welcome[data-page=home]:has(.apple-access) #stage{gap:0}
+}
+#welcome[data-page=ready]:has(.apple-access) .summary-row{padding-block:8px}
