@@ -946,13 +946,75 @@
   }
   function openView(k) {
     if (!$(VIEWS[k].btn)) return;
-    var bs = $('hub-board-section'), board = hubBtn('board');
-    if (bs && bs.hidden && board) board.click();
-    if (V.listLines) V.listLines();
-    setView(k, true);
+    var board = hubBtn('board'), s = history.state || {};
+    if (!onBoard() && board) board.click();
+    /* over the board: one step in the history, so Back returns to what stood there (from another page its own step does that) */
+    else if (!viewsOn() && !(s.edgeFrom && s.edgeFrom.hash === location.hash)) {
+      var from = {hash: location.hash, pane: pane(), page: pageNow(), top: list() ? list().scrollTop : 0};
+      try { history.replaceState(mark(''), '', location.href); history.pushState({edge: k, edgeFrom: from}, '', location.href); } catch (e) { /* history blocked: Back leaves as before */ }
+    }
+    only(k);
     paintNote();
-    var t = $('v3x-view-note'); if (t && t.scrollIntoView) t.scrollIntoView({block: 'nearest'});
+    if (list()) list().scrollTop = 0;
   }
+
+  /* edge-1224. Line moves and Lines differ belong to the Edge tab: they end with it. The Board tab, another view of the board (Form,
+     Community ...) and another page turn them off; the member's own filters (app, grade ...) stay as they are. What each step of the
+     history showed is kept in its own entry ({edge: 'differ' | ''}), so Back and Forward stand where they stood. */
+  var leaving = false, over = false, seen = null;
+  function onBoard() { var n = $('hub-board-section'); return !!n && !n.hidden; }
+  function pane() { var n = $('hub-board-section'); return n && n.getAttribute('data-rx-mode') || 'board'; }
+  function list() { return $('hub-center'); }
+  function viewsOn() { return ['moves', 'differ'].filter(viewOn).join(' '); }
+  function only(k) { if (k && V.listLines) V.listLines(); ['moves', 'differ'].forEach(function (x) { if (x !== k) setView(x, false); }); if (k) setView(k, true); }
+  function mark(v) { return Object.assign({}, history.state, {edge: v}); }
+  /* the entry of an open card or sheet says nothing about the board under it */
+  function covered(s) { return !!s && !!(s.hubCard || s.scV3Card || s.qSheet); }
+  function remember() {
+    var s = history.state, v = viewsOn();
+    seen = s; over = covered(s);
+    if (leaving || over || !onBoard() || !/^(?:#\/board(?:\?|$)|$)/.test(location.hash) || (s && s.edge || '') === v) return;
+    try { history.replaceState(mark(v), '', location.href); seen = history.state; } catch (e) { /* history blocked */ }
+  }
+  function pageNow() { var p = window.AppPlace; return p && p.page ? p.page() : 0; }
+  /* the Board tab. true = a view was on and the plain board stands there now */
+  function plain() {
+    if (!onBoard() || !viewsOn() || pane() !== 'board') return false;
+    var s = history.state;
+    only('');
+    if (list()) list().scrollTop = 0;
+    if (s && s.edgeFrom && s.edgeFrom.hash === location.hash && !covered(s)) { leaving = true; history.back(); }      /* no second step for the same board */
+    paintNote();
+    return true;
+  }
+  /* back over the step openView made: the board's view, page and place in the list */
+  function putBack(from) {
+    var b = from.pane !== pane() && document.querySelector('.rx-bar [data-rx="pane"][data-rid="' + from.pane + '"]'), p = window.AppPlace, tries = 0;
+    if (b) b.click();
+    if (from.page && p && p.go) p.go(from.page);
+    (function put() {
+      var n = list();
+      if (!n || viewsOn() || !onBoard()) return;
+      if (n.scrollHeight - n.clientHeight >= from.top || tries > 20) n.scrollTop = from.top; else { tries++; requestAnimationFrame(put); }
+    })();
+  }
+  window.addEventListener('popstate', function (e) {
+    var was = seen, card = over, s = e.state;
+    seen = s; over = covered(s);
+    if (leaving) { leaving = false; soon(); return; }
+    if (card || over) { soon(); return; }
+    if (!/^(?:#\/board(?:\?|$)|$)/.test(location.hash)) { if (viewsOn()) only(''); return; }
+    if (s && s.edge) { if (viewsOn() !== s.edge) only(s.edge); return; }
+    if (viewsOn() && (!was || was.edge)) only('');
+    if (was && was.edgeFrom && was.edgeFrom.hash === location.hash) setTimeout(function () { putBack(was.edgeFrom); }, 0);      /* after the hub's own route() */
+  }, true);
+  /* before the press does its work: nothing is drawn through the filter first */
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest && e.target.closest('[data-rx="pane"][data-rid],#u-hub [data-hub="section"],#u-hub [data-hub="view"]');
+    if (!t || !onBoard() || !viewsOn() || pane() !== 'board') return;
+    var to = t.getAttribute('data-rid') || t.getAttribute('data-id');
+    if (to !== 'board' && to !== 'list') only('');
+  }, true);
   /* Index the same validated rows as the board. Clear on replacement and only
      rebuild when the member actually opens Lines differ. */
   var PROPS = null;
@@ -975,7 +1037,7 @@
   });
   var SHORT = {prizepicks: 'PP', underdog: 'UD', sleeper: 'SL', dabble: 'DB', splash: 'SP', epick: 'EP', hotstreak: 'HS'};
   function fmtLine(x) { return x == null || x === '' ? DASH : String(x); }
-  function booksLine(r) {                     /* "Lines: UD 33.5 · PP 34.5": every platform's line(s) for this prop, this row's first */
+  function booksLine(r, short) {                     /* "Lines: UD 33.5 · PP 34.5": every platform's line(s) for this prop, this row's first */
     var sib = PROPS[propKey(r)] || [], by = {}, order = [];
     sib.concat([r]).forEach(function (x) {
       var p = x.offer.platform, full = x.offer.platform_label || p, lab = SHORT[p] ? '<abbr title="' + esc(full) + '">' + SHORT[p] + '</abbr>' : esc(full);
@@ -985,7 +1047,14 @@
     });
     if (order.length < 2) return '';
     order.sort(function (a, b) { return a === r.offer.platform ? -1 : b === r.offer.platform ? 1 : 0; });
-    return order.map(function (p) { return by[p].lab + ' <b>' + esc(by[p].lines.join(' / ')) + '</b>'; }).join(' · ');
+    var all = order.map(function (p) { return by[p].lab + ' <b>' + esc(by[p].lines.join(' / ')) + '</b>'; }).join(' · ');
+    if (!short) return all;
+    /* the phone card: "5.5 to 7.5 · 7 books"; which book has which line is one tap away, in the card's Lines block */
+    var nums = [];
+    order.forEach(function (p) { by[p].lines.forEach(function (l) { if (l !== DASH && isFinite(l)) nums.push(+l); }); });
+    if (!nums.length) return '';
+    var lo = Math.min.apply(null, nums), hi = Math.max.apply(null, nums);
+    return '<b>' + (lo === hi ? lo : lo + ' to ' + hi) + '</b> · ' + order.length + ' books';
   }
   function paintRows() {
     var diff = viewOn('differ');
@@ -993,19 +1062,21 @@
     document.querySelectorAll('#hub-rows tr[data-record]').forEach(function (tr) {
       var old = tr.querySelector('.v3x-lines');
       if (!diff) { if (old) old.remove(); return; }
-      var r = V.rowRecord && V.rowRecord(tr), cell = tr.querySelector('.h-c-line') || tr.querySelector('td:nth-child(2)');
+      var card = tr.classList.contains('pg-card');
+      var r = V.rowRecord && V.rowRecord(tr), cell = card ? tr.querySelector('.h-c-compare') : tr.querySelector('.h-c-line') || tr.querySelector('td:nth-child(2)');
       if (!r || !cell) { if (old) old.remove(); return; }
-      var h = booksLine(r);
+      var h = booksLine(r, card);
       if (!h) { if (old) old.remove(); return; }
       if (old && old.getAttribute('data-h') === h) return;
       if (old) old.remove();
       var s = document.createElement('span');
       s.className = 'v3x-lines'; s.setAttribute('data-h', h);
       s.innerHTML = '<span class="sc-sr">Lines now: </span>' + h;
-      cell.appendChild(s);
+      if (card) { s.setAttribute('data-hub', 'books'); s.setAttribute('data-id', tr.getAttribute('data-record')); cell.before(s); } else cell.appendChild(s);      /* a line of its own, over the books: the card's head keeps its height */
     });
   }
   function paintNote() {
+    remember();
     var bs = $('hub-board-section'), tt = bs && bs.querySelector('.h-table-title');
     if (!tt) return;
     var note = $('v3x-view-note');
@@ -1065,7 +1136,7 @@
     if (!m) return;
     var k = m[1];
     if (!$(VIEWS[k].btn)) return;
-    setView(k, true);
+    only(k);
     var clean = location.hash.replace(/([?&])v3=(?:moves|differ)(&|$)/, function (s, a, b) { return b ? a : ''; }).replace(/[?&]$/, '');
     try { history.replaceState(null, '', location.pathname + location.search + clean); } catch (e) { /* history blocked */ }
     soon();
@@ -1113,5 +1184,5 @@
   }, true);
   window.addEventListener('hashchange', route);
   window.addEventListener('popstate', route);
-  window.ScoutV3.views = {openMoneylines: openML, openView: openView};
+  window.ScoutV3.views = {openMoneylines: openML, openView: openView, plain: plain};
 })();

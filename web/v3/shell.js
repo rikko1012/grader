@@ -259,11 +259,11 @@
   function leavesV3(it) {
     return !!it && (!!it.ext || /(?:^|[?&])view=classic(?:&|#|$)/.test((it.el && it.el.getAttribute && it.el.getAttribute('href')) || ''));
   }
-  /* Line moves and Lines differ are lists of lines: from a board view that lists none (Community, Players, By game ...) the board goes back
-     to Props first. Props and Form both list lines and stay. (views.js opens them the same way.) */
+  /* Line moves and Lines differ are the board's own list with one filter: from any other view of it (Form, Community, By game ...) the board
+     goes back to Props first. (views.js opens them the same way.) */
   function listLines() {
     var on = document.querySelector('.rx-bar [data-rx="pane"][aria-pressed="true"]'), props = document.querySelector('.rx-bar [data-rx="pane"][data-rid="board"]');
-    if (on && props && !/^(?:board|form)$/.test(on.getAttribute('data-rid') || '')) props.click();
+    if (on && props && on.getAttribute('data-rid') !== 'board') props.click();
   }
   window.ScoutV3.listLines = listLines;
   function pressEdge(it) {
@@ -289,7 +289,7 @@
     var cur = h.querySelector('.h-sidebar [data-hub="section"][aria-current="page"]'), id = cur ? cur.getAttribute('data-id') : '';
     if (EDGE_IDS[id]) return id;
     var bs = document.getElementById('hub-board-section');
-    if (bs && !bs.hidden) {
+    if (bs && !bs.hidden && /^(?:board)?$/.test(bs.getAttribute('data-rx-mode') || '')) {
       var mv = document.getElementById('hub-movedOnly'), df = document.getElementById('hub-diff');
       if (mv && mv.getAttribute('aria-pressed') === 'true') return 'moves';
       if (df && df.getAttribute('aria-pressed') === 'true') return 'differ';
@@ -451,6 +451,8 @@
     }
     var n = NAV.filter(function (x) { return x[0] === key; })[0];
     if (!n) return;
+    /* the Board tab over Line moves or Lines differ: the plain board again (views.js) */
+    if (key === 'board' && hub() && window.ScoutV3.views && window.ScoutV3.views.plain()) { if (e) e.preventDefault(); sync(); return; }
     var b = hub() && hubBtn(n[2]);
     if (b) { if (e) e.preventDefault(); b.click(); paintCurrent(); }
     /* no open hub: the link's own route (the hub's V2 hash) opens it, as any member link does */
@@ -463,7 +465,7 @@
     if (act === 'more') { e.preventDefault(); openMore(a); return; }
     if (act === 'search') {
       var q = document.getElementById('hub-q');
-      if (hub() && q) { go('board', null); setTimeout(function () { q.focus(); }, 0); } else location.assign(B + '#/board');
+      if (hub() && q) { var bs = document.getElementById('hub-board-section'); if (!bs || bs.hidden) go('board', null);   /* a search on the board stays in its view */ setTimeout(function () { q.focus(); }, 0); } else location.assign(B + '#/board');
       return;
     }
     go(a.getAttribute('data-v3-nav'), e);
