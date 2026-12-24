@@ -35,7 +35,7 @@ def test_every_game_is_listed_and_only_a_recent_price_is_current(browser, env, m
         assert [g[:4] for g in got] == [["Nearread", False, 2, 1], ["Nearold", True, 0, 0], ["Farnew", False, 2, 1], ["Farread", True, 0, 0]], got
         assert "Read 39 min ago" in got[0][4] and "Older quote · read 5 h ago" in got[3][4], got
         assert "4 games with prices" in p.locator(".v3x-ml-count").inner_text()
-        assert section(p, "NBA").locator("h2 small").inner_text().endswith("· 2 · 2 older")
+        assert section(p, "NBA").locator("h2 small").inner_text().endswith("· 4 · 2 older")
         # the feed itself stopped: after 30 min without a new answer no price is current, the games stay with their age
         f.mode["nba"] = 503
         p.clock.fast_forward(31 * 60 * 1000)

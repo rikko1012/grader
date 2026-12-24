@@ -95,7 +95,7 @@ def test_best_current_price_favourite_pick_and_scope_per_sport(browser, env, mon
         assert level.locator(".v3x-ml-vs").count() == 0                       # one-sided quote: no favourite claimed
         # every quote row states its book and when it was read (age + clock time)
         for row in nba.locator("tbody th small").all_inner_texts():
-            assert re.search(r"Read \d+ (s|min|h) ago \(\d{1,2}:\d{2}", row), row
+            assert re.search(r"[Rr]ead \d+ (s|min|h) ago \(\d{1,2}:\d{2}", row), row
         no_h_scroll(p)
         shot(p, f"fixture-ml-nba-{size['width']}-{theme}-best-favourite-nopick")
         # a shared best price is bold on every book that offers it

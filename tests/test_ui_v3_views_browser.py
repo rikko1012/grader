@@ -114,7 +114,7 @@ def test_moneylines_v3_view_reads_the_real_answers(browser, env, monkeypatch, si
         parts = dict(re.findall(r"(CS2|NBA|NFL|LoL|Soccer|Tennis) (\d+)", m.group(2)))
         assert sum(map(int, parts.values())) == int(m.group(1)) and set(parts) >= {"CS2", "NBA"}, count
         for sp, n in parts.items():
-            assert re.search(rf"· {n}$", p.locator(f".v3x-division[aria-label={sp}] h2 small").inner_text()), (sp, n)
+            assert re.search(rf"· {n}(?: · \d+ older)?$", p.locator(f".v3x-division[aria-label={sp}] h2 small").inner_text()), (sp, n)
         assert p.locator("[data-v3x-sport=lol]").is_hidden()
         assert p.locator(".v3x-availability .v3x-division[aria-label=LoL]").count() == 1
         heads = p.locator(".v3x-ml-list > .v3x-division h2").all_inner_texts()

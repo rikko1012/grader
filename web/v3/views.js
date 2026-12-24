@@ -412,9 +412,9 @@
     }).join('');
     var more = shown.length > cap ? '<button type="button" class="sc-btn v3x-more" data-v3x-more="' + league + '">Show ' + (shown.length - cap) + ' more ' + (shown.length - cap === 1 ? 'game' : 'games') + '</button>' : '';
     var kept = doc && doc.error && doc.games && cards ? keptNote(NAMES[league], doc.observed_at, now) : '';
-    /* the count line counts every listed game; the header names how many of them stand at an older price */
+    /* header and count line count every listed game; the header adds how many of them stand at an older price */
     var nOld = shown.length - shownCur;
-    var small = SCOPE[league] + (shownCur ? ' · ' + shownCur : '') + (nOld ? ' · ' + nOld + ' older' : '');
+    var small = SCOPE[league] + (shown.length ? ' · ' + shown.length : '') + (nOld ? ' · ' + nOld + ' older' : '');
     var sub = expansion && cards ? '<p class="v3x-sub">' + (league === 'soccer' ? SOCCER_NOTE : TENNIS_NOTE) + PRICES_ONLY + '</p>' : '';
     return {n: shown.length, all: games.length, older: nOld, html: division(NAMES[league], small, kept + (cards ? cards + more : emptyHtml), sub)};
   }
