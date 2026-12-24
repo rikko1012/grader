@@ -121,6 +121,9 @@ def test_the_board_is_the_sites_own(app, w, h, theme):
 @pytest.mark.parametrize("path,ready", [("/#/slips", "#hub-studio-section"), ("/#/slips?tab=build", "#hub-build-modes .bm-b"), ("/#/slips?tab=tracked", "#hub-studio-section"), ("/#/ev", "#hub-ev-section"),
                                         ("/#/tools?v3=moneylines", "#v3-ml-title"), ("/#/board?v3=moves&sport=nba", ".sc-v3-edge"), ("/#/picks", "#hub-picks-section"), ("/#/record", "#hub-record-section"), ("/#/tools", "#hub-tools-body")])
 def test_every_other_page_is_the_sites_own(app, path, ready):
+    first = app(ua=SAFARI, path=path, wait=False)                # the server's very first answers hold a count more than all later ones, whoever asks
+    first.wait_for_selector(ready, state="visible", timeout=20000)
+    first.wait_for_timeout(3000)
     pages = both(app, path=path, wait=False)
     for p in pages:
         p.wait_for_selector(ready, state="visible", timeout=20000)
