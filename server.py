@@ -6470,7 +6470,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not raw_:
                     return self.send(503, {"error": "lol board not ready"})
                 import workspace_lol                       # std-1: the letters members read on the main board, made once per LOL_SHOWN_S
-                st_, body = shared(("lolboard_shown",), lambda: (200, workspace_lol.shown_board(lol_member_board() or raw_)), ttl=LOL_SHOWN_S)
+                st_, body = shared(("lolboard_shown", hash(raw_)), lambda: (200, workspace_lol.shown_board(raw_)), ttl=LOL_SHOWN_S)   # a new board or switch: a new copy
                 return self.send_shared(("lolboard",), st_, body, keep=300)
             # ---- Sign in with Whop (paid product only). Off until the WHOP_* variables are set.
             if u.path == "/auth/apple/status":

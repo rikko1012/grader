@@ -193,6 +193,16 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                     ('gradecore', ('new_sports_policy',)), ('gradecore', ('new_sports_protocol',))}
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
                 continue
+            if p.relative_to(ROOT).as_posix() == 'slip_quality.py':
+                # gen-1 (every sport in the slip generator): the order of a short batch's reserve legs reads the app's published
+                # 2-pick break-even (parity.break_even, a payout table). Never a grader, a stake, a chance table or capture.
+                tree = ast.parse(_src(p))
+                nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
+                assert [(n.module, [(a.name, a.asname) for a in n.names]) for n in nodes] == [('gradecore', [('parity', None)])]
+                assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
+                assert {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
+                        and n.value.id == 'parity'} == {'break_even'}
+                continue
             if p.relative_to(ROOT).as_posix() == 'workspace_game_books.py':
                 # The member Moneylines read path can select a research winner. It has no stake or letter imports.
                 tree = ast.parse(_src(p))

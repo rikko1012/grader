@@ -621,8 +621,14 @@ KEYS = """window.__eye = new (class extends EventTarget { constructor() { super(
 KEYBOARD = "h => { window.__eye.height = 778 - h; window.__eye.dispatchEvent(new Event('resize')); }"
 
 
-def test_the_keyboard_never_covers_the_field_it_types_into(phone):
+@pytest.mark.parametrize("offline_before", [False, True])
+def test_the_keyboard_never_covers_the_field_it_types_into(phone, offline_before):
     p = phone("/#/board?sport=nba", setup=lambda p: p.add_init_script(KEYS))
+    if offline_before:                                                        # the offline line once took the keyboard's own variable
+        p.context.set_offline(True)
+        p.wait_for_function("(document.querySelector('.af-off') || {}).textContent && !document.querySelector('.af-off').hidden")
+        p.context.set_offline(False)
+        p.wait_for_function("document.querySelector('.af-off').hidden")
     p.locator('.sc-v3-bar [data-v3="search"]').click()
     p.wait_for_function("document.activeElement.id === 'hub-q'")
     p.evaluate(KEYBOARD, 336)

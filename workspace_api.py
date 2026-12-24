@@ -353,7 +353,7 @@ def reset():
     for d in _HITS.values():
         d.clear()
     for name in ("workspace_lol", "workspace_sports", "workspace_expansion", "workspace_dota", "workspace_genie", "workspace_books", "review_ask", "workspace_newsports",
-                 "workspace_ready", "grade_every", "community_slips"):       # both serve the last board while the next one is made
+                 "workspace_ready", "league_ready", "grade_every", "community_slips"):       # these serve a kept board while the next one is made
         mod = sys.modules.get(name)
         if mod is not None:
             mod.reset()
