@@ -62,6 +62,18 @@ def test_headshots_count_only_maps_with_a_real_headshot_row():
     assert t["hs_kills"] == sum(r[3] for r in rs if r[5] is not None and not (r[5] == 0 and r[3] >= 12))
 
 
+def test_the_newest_map_with_a_headshot_count_is_told_apart_from_the_newest_map():
+    """Dec 21, 2026: match pages came, headshot pages did not. The card must know which day the counts reach."""
+    row = lambda day, k, hs: ("Nuke", day, 1, k, 15, hs, 13, 9, None, None, None)      # noqa: E731
+    build = lambda *rows: hltv_maps.build(list(rows), date(2026, 12, 24), 1)           # noqa: E731
+    d = build(row("2026-12-23", 20, None), row("2026-12-22", 14, 0), row(date(2026, 12, 20), 18, 9), row("2026-12-01", 18, 9))
+    assert (d["newest_map"], d["newest_hs_map"]) == ("2026-12-23", "2026-12-20")       # 0 of 14 kills is no count
+    d = build(row("2026-12-23", 5, 0))
+    assert d["newest_map"] == d["newest_hs_map"] == "2026-12-23"                       # 0 of 5 kills is one
+    d = build(row("2026-12-23", 20, None))
+    assert "newest_hs_map" in d and d["newest_hs_map"] is None
+
+
 def test_postgres_decimal_values_count():
     """psycopg2 hands numeric columns over as Decimal: rating / ADR / KAST must still count (never blank in production only)."""
     from decimal import Decimal

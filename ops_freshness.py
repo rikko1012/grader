@@ -386,8 +386,54 @@ def _read_specs(con, specs):
     return out
 
 
+# Headshot counts stand on HLTV's map-stats page only, and that page can stay shut while match pages still open (since Dec 21, 2026).
+# So: played maps whose match page has been on file for more than a day and which still have no headshot count. A day without matches
+# leaves nothing waiting. Measured Dec 24, 2026: over the 3,000 maps before Dec 21 not one waited a day (99% came within 7 minutes).
+# Match ids are not in the order of play, hence the 2,000 rows (about 6 ms, by index).
+HS_FLAG = "SCOUT_WATCH_HEADSHOTS"
+HS_WAIT_H = 24
+HS_LOOK, HS_WRONG = 3, 10
+HS_ROWS = 2000
+HS_SQL = f"""SELECT count(*), min(t.seen) FROM (
+  SELECT mm.mapstatsid, COALESCE(rp.earliest_known_at, rp.fetched_at) AS seen
+  FROM match_maps mm JOIN raw_pages rp ON rp.matchid = mm.matchid
+  WHERE mm.mapstatsid IS NOT NULL ORDER BY mm.matchid DESC LIMIT {HS_ROWS}) t
+WHERE t.seen < now() - interval '{HS_WAIT_H} hours'
+  AND NOT EXISTS (SELECT 1 FROM map_headshots h WHERE h.mapstatsid = t.mapstatsid)"""
+
+
+def headshots_on(env=None):
+    return ((os.environ if env is None else env).get(HS_FLAG) or "1").strip().lower() not in _OFF
+
+
+def _read_headshots(con):
+    try:
+        with con.cursor() as cur:
+            cur.execute(f"SET statement_timeout = {WM_TIMEOUT_MS}")
+            cur.execute(HS_SQL)
+            n, since = cur.fetchone()
+        return {"waiting": int(n), "since": _iso_any(since)}
+    except Exception as e:
+        return {"error": _err(e)}
+
+
 def read_hltv_watermarks(con):
-    return _read_specs(con, HLTV_SPECS)
+    out = _read_specs(con, HLTV_SPECS)
+    if headshots_on():
+        out["headshots"] = _read_headshots(con)
+    return out
+
+
+def headshots_check(got, on=True):
+    """got: {"waiting", "since"} | {"error"} | None (the database was not read)."""
+    src = "public.match_maps without public.map_headshots"
+    if not on or not headshots_on():
+        return dict(state="ok", enabled=False, source=src)
+    if not got or got.get("error"):
+        return dict(state="warn", error=(got or {}).get("error") or "not read", source=src)
+    n = got["waiting"]
+    return dict(state="warn" if n >= HS_LOOK else "ok", waiting=n, waiting_since=got.get("since"), after_h=HS_WAIT_H, look=HS_LOOK, wrong=HS_WRONG,
+                source=src)
 
 
 def read_dota_watermarks(con):
@@ -540,6 +586,7 @@ def collect(srv, now):
         hltv_on = _hltv_configured()
         dota_on = hltv_on and (env.get("SCOUT_DOTA_ENABLED") == "1" or env.get("SCOUT_DOTA_FORECAST_JOB") == "1")
         wm = collector_watermarks(now_ts, hltv_on=hltv_on, dota_on=dota_on)
-        return collector_checks(wm, now_ts, started, hltv_on=hltv_on, dota_on=dota_on)
+        return {**collector_checks(wm, now_ts, started, hltv_on=hltv_on, dota_on=dota_on),
+                "hltv_headshots": headshots_check((wm.get("hltv") or {}).get("headshots"), hltv_on)}
     _guard(out, "collector_watermarks", collectors)
     return out
