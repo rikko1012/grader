@@ -81,7 +81,7 @@
      built from the hub's own More list and sidebar instead, so it holds every item the hub has (flags included). */
   var MORE_LINKS = [['Edge', [['moneyline', 'Moneylines', '/?view=classic#moneylines', 1]]],
     ['Research', [['games', 'By game', '#/games', 0], ['tools', 'All tools', '#/tools', 0], ['alerts', 'Alerts', '#/alerts', 0], ['grader', 'Single prop grader', '/?view=classic#one', 1],
-      ['board', 'Match research', '/?view=classic#matches', 1]]], ['Grader', [['classic', 'Classic board', '/?view=classic', 1]]]];
+      ['board', 'Match research', '/?view=classic#matches', 1]]]].concat(document.documentElement.hasAttribute('data-no-classic') ? [] : [['Grader', [['classic', 'Classic board', '/?view=classic', 1]]]]);
   /* legal-1210: Terms / Privacy / Contact at the foot of the More sheet in both builds (hub list and plain links): public pages */
   var LEGAL_LINKS = [['help', 'Terms of Service', '/terms'], ['help', 'Privacy Policy', '/privacy'], ['help', 'Contact', '/contact']];
   var ART = ['dust2', 'mirage', 'inferno', 'nuke', 'ancient', 'anubis', 'train', 'overpass', 'cache', 'nba', 'nba-home', 'nfl', 'soccer',
@@ -178,7 +178,7 @@
     '<div class="sc-appbar__end"><button class="sc-iconbtn" type="button" data-v3="search" aria-label="Search players, teams and games">' + ICON.search + '</button>' +
     '<a class="sc-slip" href="' + B + '#/slips" data-v3-nav="slips">' + ICON.slip + 'Slip <b class="sc-num" data-v3-count="slip">0</b></a>' +
     '<button class="sc-iconbtn" type="button" data-v3="theme" aria-label="Switch theme">' + ICON.sun + '</button>' +
-    '<button class="sc-iconbtn" type="button" data-v3="more" aria-expanded="false" aria-label="More: prices, tools, classic board">' + ICON.more + '</button></div>';
+    '<button class="sc-iconbtn" type="button" data-v3="more" aria-expanded="false" aria-label="More: prices, tools">' + ICON.more + '</button></div>';
   var tabs = document.createElement('div');
   tabs.className = 'sc-tabbar sc-v3-tabs sc-app';
   tabs.setAttribute('role', 'navigation');

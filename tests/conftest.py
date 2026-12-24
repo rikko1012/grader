@@ -5,6 +5,7 @@ import os
 # explicitly enable startup around a controlled target.
 os.environ["SCOUT_IMG_WARM"] = "0"
 os.environ.setdefault("SCOUT_UI_V3", "0")   # tests pin the classic pages unless a test turns v3 on (live default is ON)
+os.environ.setdefault("SCOUT_CLASSIC_BOARD", "1")   # the older tests read the old board (live: gone since Dec 24 2026, tests/test_no_classic_1224.py)
 os.environ.setdefault("SCOUT_DOTA_FORECAST_SHOW", "0")   # tests pin Dota estimates off unless a test turns them on (live default is ON)
 import os
 import sys

@@ -5812,13 +5812,69 @@ history.replaceState(history.state,'','#/board?sport='+s);window.scoutOpenSport=
 })();</script>"""
 
 
+def classic_board_on():
+    """Owner, Dec 24 2026: "get rid of the classic board on the site we don't need it anymore", "site and app". Off (default) = no link to it
+    anywhere, its old addresses open the board, and a board that cannot start says so and offers another try. The tools that live on the
+    same old pages stay: Single prop grader, Match research, Slate, NBA / NFL Sheets, Compare and player pages, shared slips.
+    SCOUT_CLASSIC_BOARD=1 = the old board back, with its links."""
+    return os.environ.get("SCOUT_CLASSIC_BOARD", "").strip() == "1"
+
+
+# First in the head, before the page asks for anything. Plain ES5: it must run wherever the page does.
+NO_CLASSIC_HEAD = br"""<script>(function(){
+var r=document.documentElement,P=r.getAttribute('data-upgrade'),L=location;
+r.setAttribute('data-no-classic','1');
+function where(asked){                                    // the address that replaces an old board's address, or '' = this page stays
+var q=new URLSearchParams(L.search),h=L.hash,lg,m;
+if(P==='cs2'){
+if(q.has('slip')||(q.has('p')&&q.get('bv')!=='1')||/^#(?:one|matches|slate)(?:\/|$)/.test(h))return '';
+if(!asked&&q.get('view')!=='classic'&&q.get('bv')!=='1'&&!/^#(?:results|moneylines|board\/moneylines)/.test(h))return '';
+if(/^#(?:board\/)?moneylines/.test(h))return '/#/tools?v3=moneylines';
+if(/^#slips/.test(h))return '/#/slips';
+if(/^#results/.test(h))return '/#/results';
+return '/#/board?sport=cs2';}
+if(!asked&&q.get('view')!=='classic')return '';
+if(P==='lol')return '/#/board?sport=lol';
+if(P==='sports'){
+if(h&&!/^#\/?(?:board(?:[?\/]|$)|$)/.test(h))return '';
+m=/[?&](?:lg|sport)=([a-z0-9]+)/.exec(h);lg=m?m[1]:'nba';
+return '/#/board?sport='+lg;}
+return '';}
+function go(asked){var to=where(asked);if(to){L.replace(to);return true;}return false;}
+if(go(false))return;
+window.addEventListener('hashchange',function(){go(false);});
+document.addEventListener('click',function(e){
+if(e.button||e.ctrlKey||e.metaKey||e.shiftKey||!e.target.closest)return;
+var b=e.target.closest('#mode button[data-v="board"],#mode button[data-v="slips"],a[href^="#/board"],a[href="#board"]');
+if(!b||document.querySelector('#u-hub:not([hidden])'))return;
+if(b.tagName==='A'&&P!=='sports'&&b.getAttribute('href')!=='#board')return;
+e.preventDefault();e.stopPropagation();
+var m=/[?&]lg=([a-z0-9]+)/.exec(b.getAttribute('href')||'')||/[?&]lg=([a-z0-9]+)/.exec(L.hash);
+L.assign(b.getAttribute('data-v')==='slips'?'/#/slips':'/#/board?sport='+(P==='sports'?(m?m[1]:'nba'):P));
+},true);
+var show=null;                                            // the page a failed start used to uncover
+window.scoutNoBoard=function(){
+var old=document.getElementById('u-boot-note');if(old||document.getElementById('u-no-board')||!document.body)return;
+var light=r.getAttribute('data-theme')==='light',b=document.createElement('div');
+b.id='u-no-board';b.setAttribute('role','alert');
+b.style.cssText='position:fixed;inset:0;z-index:2147483600;visibility:visible;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;text-align:center;font:500 16px/1.45 Inter,system-ui,sans-serif;'+(light?'background:#f6f7f9;color:#0e1320':'background:#0b0f17;color:#e8edf4');
+b.innerHTML='<p style="margin:0;max-width:320px">The board did not load.</p><button type="button" style="min-height:44px;padding:0 22px;border:0;border-radius:12px;font:600 15px/1 Inter,system-ui,sans-serif;cursor:pointer;'+(light?'background:#0e1320;color:#fff':'background:#fff;color:#0e1320')+'">Try again</button>';
+b.querySelector('button').onclick=function(){L.reload();};
+document.body.appendChild(b);};
+Object.defineProperty(window,'scoutClassicMount',{configurable:true,get:function(){return function(){
+var h=L.hash,q=new URLSearchParams(L.search);
+if(P==='cs2'?(q.has('slip')||q.has('p')||/^#(?:one|matches|slate)(?:\/|$)/.test(h)):(P==='sports'&&h&&!/^#\/?(?:board(?:[?\/]|$)|$)/.test(h)))return show?show():false;
+setTimeout(function(){if(!r.classList.contains('scout-boot')&&!document.querySelector('#u-hub:not([hidden])'))window.scoutNoBoard();},1500);return false;};},set:function(f){show=f;}});
+})();</script>"""
+
+
 def upgrade_page(body, name):
     """The upgraded copy of a member page. Memoised per page OBJECT, as sports_nav is: send_shared caches the ETag + gzip by body
     identity, so a fresh copy per request would recompress the page every time."""
     tokens, lazy = ui_tokens_on(), name == "cs2" and classic_lazy_on()
     import ui_v3
     mine = name == "cs2" and ui_v3.my_sports_on()
-    tokens = (tokens, ui_next_default(), fast_pages_on(), head_first_on(), page_flags(), mine)   # the memo key carries every page switch
+    tokens = (tokens, ui_next_default(), fast_pages_on(), head_first_on(), page_flags(), mine, classic_board_on())   # the memo key carries every page switch
     hit = _UPGRADE_MEMO.get((id(body), name, tokens, lazy))
     if hit is not None and hit[0] is body:
         return hit[1]
@@ -5875,7 +5931,7 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
     tail = f'<script src="/upgrade/upgrade.js" data-page="{name}"></script>'.encode()
     mark = f'<html data-upgrade="{name}" '
     key = (id(body), name, tokens, lazy)
-    tokens, nxt, fast, early, flags, mine = tokens
+    tokens, nxt, fast, early, flags, mine, classic = tokens
     if nxt:                                             # UI_NEXT=1 only: the redesign is the default; one literal flips
         head = head.replace(b"(false/*UI_NEXT*/&&", b"(true/*UI_NEXT*/&&", 1)
     if tokens:                                          # flag on only: the token sheet joins the two hub sheets, nothing else moves
@@ -5885,6 +5941,10 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
     fast = fast_head(flags) if fast else b""
     if mine:                                            # before the asks, which ask for the board the address names (the app's own last
         fast = MY_SPORTS_HEAD + fast                    # place goes in front of both: ui_v3._app_copy)
+    if not classic and name != "sports-results":        # an old address leaves before anything else is asked for
+        fast = NO_CLASSIC_HEAD + fast
+        if name != "cs2":                               # on /lol and /sports the old page lies under the board from the start: a slow start never uncovers it
+            head = head.replace(b"setTimeout(window.scoutBootDone,8000)", b"setTimeout(function(){window.scoutBootDone();window.scoutClassicMount();},30000)", 1)
     i, j = body.rfind(b"</head>"), body.rfind(b"</body>")
     out = body
     v = _VIEWPORT.search(body, 0, max(i, 0)) if early else None
