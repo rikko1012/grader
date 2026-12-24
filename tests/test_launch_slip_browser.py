@@ -144,6 +144,28 @@ def my_slip(p, size=PHONE):
             "fetch('/api/upgrade/state').then(r => r.json()).then(d => d.slip.legs.map(l => [l.sport, l.player, l.book, l.start_utc]))")))
 
 
+def passes(shown=None):
+    """a check that lets every pick through; shown = {leg id: the grade, stake, side and chance the server prints}"""
+    def go(route):
+        doc = route.fetch().json()
+        for i in doc["legs"]:
+            doc["legs"][i] = {"ok": True, "problems": [], "current": {"shown": shown[i]} if i in (shown or {}) else {}}
+        for e in doc["entries"].values():
+            e.update(ok=True, trackable=True, problems=[])
+        route.fulfill(json=doc)
+    return go
+
+
+def gate(what):
+    """page script: every request whose address holds these words waits until __open() is called"""
+    return ("(() => { const real = window.fetch, wait = new Promise(r => { window.__open = r; }); window.fetch = (u, o) => String(u && u.url || u).includes('" + what +
+            "') ? wait.then(() => real(u, o)) : real(u, o); })()")
+
+
+def press(p):
+    p.evaluate(f"__drawn.length = 0; {TOAST.replace('.textContent', '')}.textContent = ''; document.querySelector('[data-hub=share-card]').click()")
+
+
 def shot(p, name):
     if SHOTS:
         Path(SHOTS).mkdir(parents=True, exist_ok=True)
@@ -293,6 +315,40 @@ def test_open_and_copy_drop_an_answer_for_picks_that_left_the_screen(slip, monke
         p.wait_for_timeout(2500)
 
 
+def test_the_apps_own_limit_is_not_repeated_under_the_pick(slip):
+    """two opponents on PrizePicks: the reason and the entry say it, the pick's note only that the match is shared"""
+    p = slip()
+    for n in ("vargo", "brandr"):
+        add(p, "cs2", n)
+    my_slip(p)
+    assert "same-match limits" in p.locator("#hub-studio-body .u-status b").inner_text()
+    notes = p.locator("#hub-studio-body .u-leg-notes p").all_inner_texts()
+    assert notes == ["Same match as brandr: results can move together."], notes
+
+
+def test_an_older_open_keeps_quiet_once_a_newer_one_runs(slip, monkeypatch):
+    import server
+    monkeypatch.setattr(server, "PP_OPEN_LINK", True)
+    p = slip()
+    for n in ("vargo", "orlo"):
+        add(p, "cs2", n)
+    my_slip(p)
+    p.wait_for_selector("#hub-studio-body [data-u=open-entry]", timeout=30000)
+    p.evaluate("""() => { const real = window.fetch; let held = 0; window.__said = []; window.__late = 0;
+      window.fetch = (u, o) => /upgrade.recheck/.test(u) && !held++ ? new Promise(r => { window.__open = r; }).then(() => real(u, o)).finally(() => { window.__late = 1; }) : real(u, o);
+      new MutationObserver(() => __said.push(document.getElementById('u-toast').textContent)).observe(document.getElementById('u-toast'), {childList: true, subtree: true, characterData: true});
+      document.querySelector('#hub-studio-body [data-u=open-entry]').click();
+      document.querySelectorAll('#hub-studio-body [data-u=etype]:not([aria-pressed=true])')[0].click(); }""")
+    p.wait_for_selector("#hub-studio-body [data-u=open-entry]", timeout=30000)
+    p.locator("#hub-studio-body [data-u=open-entry]").click()
+    p.wait_for_selector("#u-book-open[open]", timeout=20000)
+    p.evaluate("__open()")
+    p.wait_for_function("window.__late === 1", timeout=20000)
+    p.wait_for_timeout(500)
+    assert not [t for t in p.evaluate("__said") if "Your slip changed" in t], p.evaluate("__said")
+    assert p.locator("#u-book-open[open]").count() == 1
+
+
 def test_track_sends_the_picks_on_the_screen(slip):
     p = slip()
     for n in ("vargo", "orlo", "mika7"):
@@ -439,7 +495,7 @@ def test_the_picture_says_what_the_slip_says(slip, env, tmp_path, n):  # noqa: F
     for sport in {s for s, _ in SETS[n]}:
         assert f"{ {'cs2': 'CS2', 'nba': 'NBA', 'nfl': 'NFL', 'lol': 'LoL'}[sport]} · " in joined, (sport, joined)
     assert not re.search(r"\d:\d\d|\bDec\b", joined)                                         # no time, no date
-    assert "propsgrader.com" in words and "Prop Grader" in words and "…" not in joined
+    assert "propsgrader.com" in words and "Prop Grader" in words and "…" not in joined and "estimate" not in joined
     assert not re.search(r"undefined|NaN|\bnull\b|payout|×|--|chance all|\bEV\b|hit rate|won|return", joined, re.I), joined
     for d in drawn:                                                                          # nothing cut, nothing on top of something else
         assert d["l"] >= 20 and d["r"] <= 1060 and 0 < d["y"] <= d["H"] and d["px"] >= 29, d
@@ -460,13 +516,94 @@ def test_a_goblin_never_carries_a_letter_and_against_grader_no_chance(slip, env,
     legs = p.evaluate("""async () => { const st = await fetch('/api/upgrade/state').then(r => r.json()), [a, b] = st.slip.legs;
       Object.assign(a, {line_type: 'goblin'}); Object.assign(b, {side: b.side === 'over' ? 'under' : 'over'}); b.id = b.id + '|x'; return [a, b]; }""")
     p.route("**/api/upgrade/state", lambda r: r.fulfill(json={"rev": 99, "slip": {"legs": legs, "types": {}}}))
-    p.route("**/api/upgrade/recheck", lambda r: r.abort())
+    p.route("**/api/upgrade/recheck", passes())
     p.reload()
     p.wait_for_selector("#hub-studio-body .u-leg .sb-src", state="attached", timeout=30000)
     _, drawn = picture(p, tmp_path, "goblin")
     words = [d["t"] for d in drawn]
     assert not [t for t in words if re.fullmatch(r"[A-F][+-]?", t)], words
     assert len([t for t in words if t.endswith("%")]) == 1 and "Goblin" in " ".join(words), words
+
+
+@pytest.mark.parametrize("comes", ["late", "in time"])
+def test_no_picture_before_the_board_is_here(slip, comes):
+    """a start on Slips with the check back before the board: the slip cannot know yet that a pick is a demon"""
+    p = slip(touch=False)
+    for n in ("vargo", "orlo"):
+        add(p, "cs2", n)
+    my_slip(p)
+    p.wait_for_function("document.querySelector('#hub-studio-sync').textContent.startsWith('Saved')", timeout=20000)
+    grade = re.match(r"[A-F][+-]?", next(x["read"] for x in p.evaluate(LEGS) if x["name"] == "orlo")).group(0)
+    legs = p.evaluate("""async () => { const st = await fetch('/api/upgrade/state').then(r => r.json()), bd = await fetch('/api/upgrade/board').then(r => r.json());
+      const dem = bd.records.find(r => r.market.line_type === 'demon'), [a, b] = st.slip.legs;
+      return [Object.assign({}, a, {id: a.id + '|d', row_id: dem.offer.offer_id, key: dem.key, line: dem.offer.line, side: 'over', rev: dem.offer.revision, shown_p: .4455, shown_grade: 'D',
+        shown_units: .1, shown_side: 'over', shown_label: 'D Over'}), b]; }""")
+    p.route("**/api/upgrade/state", lambda r: r.fulfill(json={"rev": 99, "slip": {"legs": legs, "types": {}}}))
+    p.route("**/api/upgrade/recheck", passes({legs[0]["id"]: {"grade": "D", "units": .1, "side": "over", "p": .4455}}))
+    p.add_init_script(gate("upgrade/board"))
+    p.reload()
+    p.wait_for_function("document.querySelector('#hub-studio-body .u-status b')?.textContent === '1 of 1 entry ready.'", timeout=30000)
+    if comes == "late":
+        press(p)
+        p.wait_for_function(f"{TOAST} === 'Your picks are still loading. Press again in a moment.'", timeout=10000)
+        assert p.evaluate("__drawn.length") == 0
+        p.evaluate("__open()")
+        p.wait_for_selector("#hub-studio-body .u-leg .u-lt", state="attached", timeout=20000)
+        press(p)
+    else:                                                                                    # one press is enough when the board comes meanwhile
+        press(p)
+        p.wait_for_timeout(500)
+        assert p.evaluate("__drawn.length") == 0 and p.evaluate(TOAST) == ""
+        p.evaluate("__open()")
+    p.wait_for_function("__drawn.length > 0", timeout=10000)
+    p.wait_for_timeout(300)
+    words = [d["t"].replace("\u00a0", " ") for d in p.evaluate("__drawn")]
+    assert [t for t in words if re.fullmatch(r"[A-F][+-]?", t)] == [grade], words
+    assert "44.5%" in words and "Demon" in " ".join(words), words
+    assert words.count("·") == 2, words                                                      # the dot of a line's kind never stays behind alone at the end of a line
+
+
+@pytest.mark.parametrize("check", ["refuses", "slow", "down"])
+def test_no_picture_before_the_check_has_answered(slip, check):
+    p = slip(touch=False)
+    for n in ("vargo", "orlo"):
+        add(p, "cs2", n)
+    my_slip(p)
+
+    def refused(route):
+        doc = route.fetch().json()
+        leg = next(x["id"] for x in route.request.post_data_json["legs"] if x["player"] == "orlo")
+        doc["legs"][leg].update(ok=False, problems=[{"check": 1, "code": "moved", "text": "Line moved from 34.5 to 35.5.", "swap": True}])
+        route.fulfill(json=doc)
+    if check == "down":
+        p.route("**/api/upgrade/recheck", lambda r: r.abort())
+    else:
+        p.route("**/api/upgrade/recheck", refused)
+        p.evaluate(gate("upgrade/recheck"))
+    p.locator("#hub-studio-body [data-u=check]").first.click()
+    p.wait_for_function("!document.querySelector('#hub-studio-body .u-status b').textContent.includes('ready')", timeout=10000)
+    press(p)
+    if check == "refuses":                                                                   # the answer comes while the press waits for it
+        p.wait_for_timeout(500)
+        assert p.evaluate("__drawn.length") == 0
+        p.evaluate("__open()")
+    p.wait_for_function(f"{TOAST}.startsWith({json.dumps({'refuses': 'orlo: Line moved from 34.5 to 35.5.', 'slow': 'Your picks are still loading.', 'down': 'The check did not answer.'}[check])})", timeout=10000)
+    assert p.evaluate("__drawn.length") == 0
+    p.evaluate("window.__open && __open()")
+
+
+def test_a_slip_changed_while_the_picture_waits_is_not_drawn(slip):
+    p = slip(touch=False)
+    for n in ("vargo", "orlo", "mika7"):
+        add(p, "cs2", n)
+    my_slip(p)
+    p.evaluate(gate("img/index/cs2"))
+    press(p)
+    p.locator("#hub-studio-body [data-u=leg-x]").nth(1).click()
+    p.wait_for_function("document.querySelectorAll('#hub-studio-body .u-leg').length === 2")
+    p.evaluate("__open()")
+    p.wait_for_function(f"{TOAST} === 'Your slip changed. Press again for its picture.'", timeout=10000)
+    assert p.evaluate("__drawn.length") == 0
 
 
 @pytest.mark.parametrize("answer", ["ok", "AbortError", "NotAllowedError"])
@@ -532,6 +669,31 @@ def test_faces_come_from_our_own_pictures_by_exact_id(slip, env, tmp_path):  # n
     p.route("**/img/index/cs2.json", lambda r: r.fulfill(status=503))
     _, drawn = picture(p, tmp_path, "no-faces")
     assert {"VA", "OR", "MI"} <= {d["t"] for d in drawn}
+
+
+@pytest.mark.parametrize("slow", ["photo", "list"])
+def test_one_slow_photo_costs_only_itself(slip, slow):
+    """a photo, or one sport's list, that does not come in time: that pick has initials, every other face is drawn"""
+    p = slip(touch=False)
+    for n in ("vargo", "orlo", "mika7"):
+        add(p, "cs2", n)
+    if slow == "list":
+        add(p, "nba", "Karl Anders")
+    my_slip(p)
+    ids = p.evaluate("fetch('/api/upgrade/board').then(r => r.json()).then(d => Object.fromEntries(d.records.map(r => [r.player.name, String(r.player.id)])))")
+    png = (Path(__file__).resolve().parents[1] / "web" / "icons" / "icon-192.png").read_bytes()
+    p.route("**/img/index/cs2.json", lambda r: r.fulfill(json={"p": {ids[n]: [f"/img/p/cs2/{n}.webp", "", ""] for n in ("vargo", "orlo", "mika7")}, "n": {}, "tn": {}}))
+    p.route("**/img/p/**", lambda r: r.fulfill(body=png, content_type="image/png"))
+    if slow == "list":
+        p.evaluate(gate("img/index/nba"))                                                    # never opened: this list does not come
+    else:
+        p.evaluate("""() => { const d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+          Object.defineProperty(HTMLImageElement.prototype, 'src', {configurable: true, get() { return d.get.call(this); }, set(v) { if (!/mika7/.test(v)) d.set.call(this, v); }}); }""")
+    press(p)
+    p.wait_for_function("__drawn.length > 0", timeout=15000)
+    p.wait_for_timeout(300)
+    words = [d["t"] for d in p.evaluate("__drawn")]
+    assert [t for t in words if re.fullmatch(r"[A-Z]{2}", t)] == (["KA"] if slow == "list" else ["MI"]), words
 
 
 def test_the_picture_in_webkit(slip, webkit):
