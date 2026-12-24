@@ -151,7 +151,13 @@
     setHidden(rows, !!(filters && filters.hidden));
     pills($('hub-pick-sport'), rows, counts);
     pills($('hub-pick-status'), rows, null);
+    /* sports.md #12: mark settled receipts quietly so open/pending picks stand out at a glance */
     list.forEach(function (r) {
+      var rowEl = r.btn.closest('.u-pick');
+      if (rowEl) {
+        var settled = !!(r.status && r.status !== 'pending');
+        if (rowEl.classList.contains('v3c-settled') !== settled) rowEl.classList.toggle('v3c-settled', settled);
+      }
       if (!r.st || r.btn.querySelector('.v3c-saw')) return;
       var m = by[r.id];
       if (!m) return;
