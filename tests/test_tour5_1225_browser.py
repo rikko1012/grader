@@ -37,7 +37,6 @@ def visit(browser, env, monkeypatch):  # noqa: F811
     for flag in ("SCOUT_UI_V3", "SCOUT_WORKSPACE_V2", "SCOUT_RESEARCH_1220", "SCOUT_APP_FEEL", "SCOUT_TOUR", "SCOUT_WB_POLISH", "SCOUT_WB_ALERTS", "SCOUT_PUBLIC_RECORD", *PROD_FLAGS):
         monkeypatch.setenv(flag, "1")
     monkeypatch.setenv("SCOUT_CARD_LAYOUT", "3")
-    monkeypatch.setenv("SCOUT_LAUNCH_ON", "tour5")
     monkeypatch.delenv("SCOUT_LAUNCH_OFF", raising=False)
     opened, errors = [], []
 
@@ -157,7 +156,7 @@ def test_the_open_step_waits_until_the_line_chance_and_stake_have_their_places(v
 
 
 def test_without_the_mark_it_is_the_tour_of_before(visit, monkeypatch):
-    monkeypatch.delenv("SCOUT_LAUNCH_ON")
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "tour5")
     p = visit()
     p.wait_for_function(READY % "sports")
     assert int(p.locator("#sc-tour-n").inner_text().split()[-1]) > 7 and "Tabs appear when a sport has open lines." in p.locator(".sc-tour__b").inner_text()

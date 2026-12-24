@@ -43,7 +43,7 @@ def docs():
 
 
 def open_ml(browser, env, monkeypatch, size, theme="dark", on="calmedge", feeds=None):  # noqa: F811
-    monkeypatch.setenv("SCOUT_LAUNCH_ON", on)
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", ",".join({"calmedge", "evline", "evtop", "folding", "tour5", "why"} - set(on.split(","))))
     c, p, f = ml_page(browser, env, monkeypatch, view(size), theme=theme, docs=feeds or docs())
     p.wait_for_selector(".v3x-division[aria-label=NBA] .v3x-ml")
     p.wait_for_selector(".v3x-division[aria-label=CS2] .v3x-ml")
@@ -153,7 +153,7 @@ def test_the_apps_own_crests_stand_on_the_cards_and_letters_where_there_is_none(
     def index(route):                      # the feed writes NY for New York and has no San Antonio
         nba = "/index/nba.json" in route.request.url
         route.fulfill(json={"p": {"x": ["", "", ""]}, "n": {"x": "x"}, "tn": {"NY": "/img/t/nba/ny.webp?v=1"} if nba else {}})
-    monkeypatch.setenv("SCOUT_LAUNCH_ON", "calmedge")
+    monkeypatch.delenv("SCOUT_LAUNCH_OFF", raising=False)
     c, p, _ = ml_page(browser, env, monkeypatch, view("402x778"), docs=docs())
     try:
         p.route("**/img/index/*.json", index)
@@ -217,7 +217,7 @@ def test_best_price_older_quote_and_pick_stand_on_the_closed_card(browser, env, 
 def test_ev_and_arbitrage_stand_on_the_flat_page(browser, env, monkeypatch, path, root):  # noqa: F811
     from tests.test_edge_truth_1224_browser import edge_page
     for on in ("", "calmedge"):
-        monkeypatch.setenv("SCOUT_LAUNCH_ON", on)
+        monkeypatch.setenv("SCOUT_LAUNCH_OFF", ",".join({"calmedge", "evline", "evtop", "folding", "tour5", "why"} - set(on.split(","))))
         c, p = edge_page(browser, env, monkeypatch, view("402x778"), path)
         try:
             p.wait_for_selector(root + ":not([hidden])", timeout=30000)
@@ -238,7 +238,7 @@ def test_the_ev_page_opens_with_its_picks_when_evtop_is_on(browser, env, ev_on, 
     from tests.test_edge_truth_1224_browser import edge_page
     order = {}
     for on in ("", "evtop"):
-        monkeypatch.setenv("SCOUT_LAUNCH_ON", on)
+        monkeypatch.setenv("SCOUT_LAUNCH_OFF", ",".join({"calmedge", "evline", "evtop", "folding", "tour5", "why"} - set(on.split(","))))
         c, p = edge_page(browser, env, monkeypatch, view(size), "/#/ev")
         try:
             p.wait_for_selector("#hub-ev-body #ev-entry", timeout=30000)
