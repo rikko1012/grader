@@ -150,7 +150,7 @@ def _price_kind(book, o):
 
 def _board(sport, recs, s):
     feeds = (s or {}).get("feeds") or {}
-    for r in recs:
+    for r in recs:                               # `recs` is the whole board, so every prop of it has its read (std-1)
         o = r.get("offer") or {}
         book = o.get("platform")
         if (r.get("event") or {}).get("status") == "started" or (r.get("state") or {}).get("kind") not in OK_STATES:
@@ -334,15 +334,13 @@ def _extra_lines(srv, sport):
         if not hit or hit[0] is not body or hit[2] != made:
             doc, rows = json.loads(body), []
             if (doc.get("feed") or {}).get("state") == "ok":
-                for r in doc.get("records") or ():
-                    if (r.get("event") or {}).get("status") == "started":
-                        continue
+                recs = [r for r in doc.get("records") or () if (r.get("event") or {}).get("status") != "started"]
+                if pid in SAME_BOOK:
+                    recs = [dict(r, offer=_as_exchange(r.get("offer") or {}, SAME_BOOK[pid])) for r in recs]
+                for r, seen in zip(recs, grade_every.member_rows(sport, recs)):
                     o = r.get("offer") or {}
                     oid = o.get("offer_id")
-                    if pid in SAME_BOOK:
-                        o = _as_exchange(o, SAME_BOOK[pid])
-                        r = dict(r, offer=o)
-                    x = line_of(grade_every.member_row(sport, r), _price_kind(pid, o), open_id=f"{sport}|{pid}|{oid}", extra=True,
+                    x = line_of(seen, _price_kind(pid, o), open_id=f"{sport}|{pid}|{oid}", extra=True,
                                 main=(r.get("market") or {}).get("line_type") != "alternate")
                     if not x:
                         continue
@@ -519,6 +517,8 @@ def index(srv, sport):
         recs, s = wb.records(srv, sport)
         if recs is None:
             return 503, b""
+        import workspace_api
+        workspace_api.std_ready(srv, sport)
         built = collect(srv, sport, recs, s, now)
         with _LOCK:
             _IDX[sport] = (built, now)

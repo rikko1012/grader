@@ -1079,6 +1079,7 @@ def line_doc(srv, sport, pid, oid):
         return 200, book_tabs.card(rec)
     base = (rec.get("extra") or {}).get("base") or {}
     got = api._line_for(srv, sport, base.get("platform"), str(base.get("offer_id")))
+    api.std_ready(srv, sport)
     got = got if got is None else api._held_card(sport, base.get("platform"), str(base.get("offer_id")), got)   # sa-1221
     if got is None or got[0] != 200:
         return 404, {"error": "not found"}
