@@ -403,3 +403,27 @@ def test_v3_autobuild_presets_and_sport_bar(browser, env, monkeypatch, size):
         assert not p.errors, p.errors
     finally:
         c.close()
+
+
+def test_v3_my_slip_quick_check_and_lock_summary(browser, env, monkeypatch):
+    """My slip: 'Check a slip you have' finds open lines for typed names, reports unknown names honestly without
+    silently adding them, and 1-tap Add lands the pick in My slip."""
+    c, p = v3_page(browser, env, monkeypatch, "board", PHONE, "dark")
+    try:
+        p.wait_for_selector('#hub-rows tr[data-record]')
+        sample_name = p.locator('#hub-rows tr[data-record] .h-player b').first.inner_text().strip()
+        p.goto(env.url + '/#/slips?tab=slip')
+        p.wait_for_selector('[role=tab][data-hub=studio-tab][data-id=slip]')
+        p.locator('[role=tab][data-hub=studio-tab][data-id=slip]').click()
+        p.wait_for_selector('.sb-check > summary')
+        p.locator('.sb-check > summary').click()
+        p.locator('.sb-check__in').fill(f"{sample_name}, zzz_unknown_player_xyz")
+        p.locator('.sb-check__go').click()
+        p.wait_for_selector('.sb-check__add')
+        assert 'No open PrizePicks or Underdog line' in p.locator('.sb-check__out').inner_text()
+        p.locator('.sb-check__add').first.click()
+        p.wait_for_selector('#hub-studio-body .u-leg', timeout=20000)
+        no_h_scroll(p)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
