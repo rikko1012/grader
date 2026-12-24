@@ -2,11 +2,12 @@
 answers of Dec 24 2026, cut down (data/tools_nba/nba.json.gz), behind the real server and its own /me; the page's clock stands at their time."""
 import copy
 import gzip
+import hashlib
 import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
 
@@ -18,7 +19,6 @@ REAL = json.loads(gzip.decompress((Path(__file__).parent / "data" / "tools_nba" 
 PID = REAL["player"]["player_id"]
 PLAYER = f"/#/tools?v3=player&id={PID}&lg=nba&stat=points"
 CLOCK = "(()=>{const D=Date,off=%d-D.now();class X extends D{constructor(...a){a.length?super(...a):super(D.now()+off)}static now(){return D.now()+off}}window.Date=X})()" % int(NOW.timestamp() * 1000)
-STD = {"standard", "balanced", "main", "ladder_rung"}
 
 
 class Api:
@@ -134,6 +134,35 @@ def test_goblins_and_demons_never_carry_a_letter_or_a_stake(go):
     assert p.locator(".vt-sheet .vt-l").count() == 0 and not re.search(r"\d(\.\d)?U\b|Lean ", p.locator(".vt-sheet .c-pick").all_inner_texts().__str__())
     pick(p, "variant", "demon")
     assert p.locator(".vt-sheet .vt-l").count() == 0
+
+
+@pytest.mark.parametrize("kind", ["goblin", "demon", "alternate"])
+def test_no_other_line_carries_a_letter_even_if_an_answer_has_one(go, kind):
+    """The services' own answers put a letter on some goblins, and here the board does too: neither the player page nor Compare shows it."""
+    m = next(x for x in REAL["player"]["markets"] if x["stat"] == "points" and x["period"] == "full_game")
+    q = next(x for x in m["quotes"] + m["alternates"] if x["variant"] == kind)
+    p = go("/#/tools", DESK)
+    p.wait_for_selector("#hub-tools-body .h-tool-grid")
+    rec = copy.deepcopy(next(r for r in REAL["hub"]["records"] if r["scout"].get("grade") == "B" and r["offer"]["offer_id"].startswith("s-")))
+    rec["player"].update(id=PID, name="Jalen Brunson")
+    rec["market"].update(stat="points", line_type=kind)
+    rec["offer"].update(platform=q["platform"], line=q["line"], offer_id="s-" + hashlib.sha256(f"{q['platform']}|{q['offer_id']}".encode()).hexdigest()[:24])
+    p.api.docs["hub"]["records"].append(rec)
+    p.goto(p.url.split("#")[0] + PLAYER[1:] + "&q=" + quote(q["record_id"], safe=""))
+    p.reload()
+    p.wait_for_selector(".vt-block")
+    p.wait_for_function("!document.querySelector('.vt-block .vt-wait')")
+    block = p.locator(".vt-block").inner_text()
+    assert f"{q['line']:g} Points" in block, block
+    assert p.locator(".vt-block .vt-l").count() == 0 and not re.search(r"Stake|\dU\b|Lean ", block), block
+    p.evaluate("([k, o, l, r, id, e]) => SportsCompare.save('nba', [{p: k, o, l, r, k: null, pid: id, n: 'Jalen Brunson', st: 'points', e}])",
+               [q["platform"], q["offer_id"], q["line"], q["record_id"], PID, m["event_id"]])
+    p.goto(p.url.split("#")[0] + "#/tools?v3=compare&lg=nba")
+    p.reload()
+    p.wait_for_selector(".vt-x")
+    p.wait_for_function("!document.querySelector('.vt-compare .vt-wait')")
+    t = p.locator(".vt-compare").inner_text()
+    assert p.locator(".vt-compare .vt-l").count() == 0 and not re.search(r"Stake \d|Lean ", t), t
 
 
 def test_filters_search_order_and_reset_are_kept(go, env):
@@ -367,6 +396,28 @@ def test_a_player_without_lines_and_a_history_that_does_not_load(go):
 
 
 # ------------------------------------------------------------------------------------------------ the way in and out
+@pytest.mark.parametrize("path, own", [("/#/tools?v3=sheets&lg=nba", ["prizepicks"]), ("/#/tools?v3=compare&lg=nba", []), (PLAYER, ["history", "player"])])
+def test_a_page_reads_its_own_answers_once_and_one_board(go, path, own):
+    p = go(path)
+    p.wait_for_selector("[data-tool] .vt-body > *")
+    p.wait_for_timeout(4000)
+    hits = [h for h in p.api.hits if h != "token"]
+    assert sorted(h for h in hits if h != "hub") == own and hits.count("hub") == 1 and p.api.hits.count("token") <= 1, p.api.hits
+
+
+def test_from_a_card_to_the_player_page_and_back(go):
+    p = go("/#/board?sport=nba", DESK)
+    p.wait_for_selector("#hub-rows tr.h-row")
+    p.evaluate("window.__same = 1")
+    p.locator("#hub-rows tr.h-row").first.click()
+    p.locator(".h-full-research a").first.click()
+    p.wait_for_selector(".vt-id h1")
+    assert "v3=player" in p.url and p.evaluate("window.__same") == 1
+    p.locator("[data-vt=back]").click()
+    p.wait_for_selector("#hub-board-section:not([hidden])")
+    assert "#/board" in p.url and p.locator("#v3-tool-section").is_hidden() and p.evaluate("window.__same") == 1
+
+
 def test_more_and_tools_lead_there_without_leaving_the_page(go):
     p = go("/#/tools")
     p.wait_for_selector("#hub-tools-body .h-tool-grid")
@@ -398,4 +449,7 @@ def test_the_switch_brings_the_old_links_back(go, monkeypatch):
     monkeypatch.setenv("SCOUT_TOOLS_NEW", "0")
     p = go("/#/tools")
     p.wait_for_selector("#hub-tools-body .h-tool-grid")
-    assert p.locator("#hub-tools-body a[href='/sports?view=classic#/sheets?lg=nba']").count() == 1 and p.locator("a[href*='v3=sheets']").count() == 0
+    assert p.locator("#hub-tools-body a[href='/sports?view=classic#/sheets?lg=nba']").count() == 1 and p.locator("a[href*='v3=sheets'], a[href*='v3=compare']").count() == 0
+    p.locator("[data-v3=more]:visible").first.click()
+    more = p.locator("#sc-v3-more").inner_text()
+    assert "Sheets" not in more and "Compare props" not in more
