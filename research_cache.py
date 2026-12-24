@@ -40,6 +40,17 @@ def peek(key):
     return hit[1] if hit is not None and hit[2] else None
 
 
+def fresh(key):
+    """The kept good answer while it is young, else None."""
+    hit = _MEM.get(key)
+    return hit[1] if hit is not None and hit[2] and time.time() < hit[0] else None
+
+
+def keep_old(key, val):
+    """A good answer from elsewhere (a copy on disk): shown by peek(), read again by the next fetch()."""
+    _MEM.put(key, (0.0, val, True))
+
+
 def fetch(key, read, ttl, wait=WAIT):
     """read() once per key per ttl seconds, shared. -> the answer. Raises Unavailable / Busy (never a made-up answer)."""
     now = time.time()
