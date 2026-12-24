@@ -5,3 +5,11 @@ html[data-app-feel] :is(button,a,summary,label,select,[role="button"],[role="tab
 /* what is pressed on the start, sign-in and tour screens is a control too, not text to select */
 html[data-app-feel] :is(button,a,summary,label,[role="button"],[role="tab"]){-webkit-user-select:none;user-select:none}
 }
+/* our own page in a sheet: the sheet of the board (research.css), its head and the page under it */
+html[data-app-feel] body dialog.rx-sheet.al-page[open]{height:min(92dvh,980px)!important}
+html[data-app-feel] .al-page .al-head{flex:none;padding:19px 60px 7px 20px}
+html[data-app-feel] body dialog.al-page .al-head h2{margin:0;padding:0;min-height:27px;font:700 23px/1.18 Manrope,Inter,system-ui,sans-serif;letter-spacing:-.032em}
+html[data-app-feel] .al-page iframe{flex:1 1 0;min-height:0;width:100%;border:0;opacity:0;pointer-events:none}
+html[data-app-feel] .al-page iframe.is-in{opacity:1;pointer-events:auto}
+html[data-app-feel] .al-page .al-wait{position:absolute;inset:96px 24px auto;text-align:center}
+html[data-app-feel] .al-page .al-wait button{min-height:44px;margin-left:8px;padding:0 14px;border-radius:11px}

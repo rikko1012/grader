@@ -3,7 +3,9 @@
      1. loaded again where it was: an iPhone takes the page of an app in the background away and loads it again. The page, the row at the
         top of the list and the open card are back (sessionStorage "scout-app-spot": this phone, this visit)
      2. no zoom: not by a double tap, not by two fingers, not by a field that is pressed
-     3. our own pages open in the app, never in a browser beside it
+     3. Terms, Privacy, Contact, the Public Record and the reviews open as a sheet over the page that is there, without a new page being loaded; any
+        other page of ours opens in the app, never in a browser beside it
+     5. Props, Form and Community each stand where they were left
      4. a page the phone kept as it was (Terms and back) reads its lines again when they are old */
 (function () {
   'use strict';
@@ -17,10 +19,85 @@
   ['gesturestart', 'gesturechange'].forEach(function (t) { D.addEventListener(t, function (e) { if (e.cancelable) e.preventDefault(); }, {passive: false}); });
 
   /* ---------------------------------------------------------------- 3. our own pages */
+  var OWN = {'/terms': 'Terms of Service', '/privacy': 'Privacy Policy', '/contact': 'Contact', '/record': 'Public Record', '/reviews': 'Member reviews'}, box = null, came = 0;
   W.addEventListener('click', function (e) {
-    var a = e.target.closest && e.target.closest('a[target]');
-    if (a && a.origin === location.origin) a.removeAttribute('target');
+    var a = e.target.closest && e.target.closest('a[href]');
+    if (!a || a.origin !== location.origin || e.ctrlKey || e.metaKey) return;
+    if (a.target) a.removeAttribute('target');
+    if (!OWN[a.pathname] || !W.HTMLDialogElement || !hub || hub.hidden) return;
+    e.preventDefault();
+    var to = a.pathname + a.search + a.hash;
+    setTimeout(function () { sheet(to); }, 0);                /* after the page's own close of More */
   }, true);
+  function sheet(to) {
+    if (!box) {
+      box = D.createElement('dialog');
+      box.className = 'rx-sheet u-dialog al-page';
+      box.setAttribute('aria-labelledby', 'al-title');
+      box.innerHTML = '<div class="rx-x"><button type="button" data-rx="close" aria-label="Close"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>' +
+        '<div class="al-head"><h2 id="al-title"></h2></div><p class="al-wait" role="status"></p>';
+      box.addEventListener('click', function (e) {
+        if (e.target === box || e.target.closest('[data-rx="close"]')) box.close();
+        else if (e.target.closest('[data-al="again"]')) sheet(box.__to);
+      });
+      box.addEventListener('close', function () { clearTimeout(came); var f = box.querySelector('iframe'); if (f) f.remove(); });
+      D.body.appendChild(box);
+    }
+    var old = box.querySelector('iframe'), f = D.createElement('iframe'), name = OWN[to.split(/[?#]/)[0]];
+    if (old) old.remove();
+    box.__to = to;
+    f.title = name;
+    box.querySelector('h2').textContent = name;
+    word('Loading');
+    f.addEventListener('load', function () { ready(f); });
+    clearTimeout(came);
+    came = setTimeout(function () { if (!f.classList.contains('is-in')) lost(); }, 15000);
+    f.src = to;
+    box.appendChild(f);
+    if (!box.open) box.showModal();
+  }
+  function word(t) { box.querySelector('.al-wait').textContent = t; }
+  function lost() { box.querySelector('.al-wait').innerHTML = 'It did not load. <button type="button" data-al="again">Try again</button>'; }
+  function ready(f) {
+    var d = null, w = f.contentWindow;
+    try { d = f.contentDocument; } catch (e) { /* not a page of ours */ }
+    if (!d || !d.body || !OWN[w.location.pathname]) { if (w && d && w.location.href === 'about:blank') return; lost(); return; }
+    clearTimeout(came);
+    box.querySelector('h2').textContent = f.title = OWN[w.location.pathname];
+    /* the page's own head (its logo, "Sign in", its name) stands in the sheet's */
+    var s = d.createElement('style');
+    s.textContent = 'main>header,main>h1,.skip{display:none!important}html,body{overscroll-behavior:contain;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}main{padding-top:14px!important}';
+    d.head.appendChild(s);
+    w.confirm = function (t) { return W.confirm(t); };       /* the app answers only the main page's questions */
+    d.addEventListener('click', function (e) {
+      var a = e.target.closest && e.target.closest('a[href]');
+      if (!a || a.getAttribute('href').charAt(0) === '#') return;
+      if (a.origin !== location.origin) { a.target = '_blank'; return; }      /* opened outside, by the app */
+      if (OWN[a.pathname]) { a.removeAttribute('target'); return; }
+      e.preventDefault();
+      box.close();
+      if (a.pathname !== '/') location.assign(a.href);
+    }, true);
+    word('');
+    f.classList.add('is-in');
+  }
+
+  /* ---------------------------------------------------------------- 5. the views of the board */
+  var views = {}, mode = '';
+  function viewOf() { var s = $('hub-board-section'); return s && !s.hidden ? (s.getAttribute('data-rx-mode') || '') + '|' + (/[?&]sport=([a-z0-9]+)/.exec(location.hash) || [])[1] : ''; }
+  W.addEventListener('click', function (e) {
+    if (list && e.target.closest && e.target.closest('.rx-tabs [data-rid]')) { mode = viewOf(); if (mode) views[mode] = list.scrollTop; }
+  }, true);
+  function viewed() {
+    var now = viewOf(), y = views[now], tries = 0;
+    if (!mode || !now || now === mode) return;
+    mode = '';
+    if (!(y > 1)) return;
+    (function put() {
+      if (viewOf() !== now || tries && list.scrollTop > 1) return;            /* a finger was first */
+      if (list.scrollHeight - list.clientHeight >= y) list.scrollTop = y; else if (tries++ < 20) requestAnimationFrame(put);
+    })();
+  }
 
   /* ---------------------------------------------------------------- 1. loaded again where it was */
   var SPOT = 'scout-app-spot', OLD = 6 * 3600000, hub = null, list = null, bringing = false;
@@ -76,7 +153,12 @@
     t = setTimeout(stop, 12000);
     set();
   }
-  V.onHub(function (h) { hub = h; list = $('hub-center'); if (list) again(); });
+  V.onHub(function (h) {
+    hub = h; list = $('hub-center');
+    if (list) again();
+    var sec = $('hub-board-section');
+    if (sec && list) new MutationObserver(function () { requestAnimationFrame(viewed); }).observe(sec, {attributes: true, attributeFilter: ['data-rx-mode']});
+  });
 
   /* ---------------------------------------------------------------- 4. kept as it was */
   var left = 0;
