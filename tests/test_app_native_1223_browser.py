@@ -294,7 +294,7 @@ def test_a_part_that_does_not_arrive_is_asked_for_again_then_said(phone):
             def handler(route):
                 asked.append(1)
                 route.fulfill(status=503, body="") if len(asked) <= times else route.fallback()
-            p.route("**/v3/member.js", handler)
+            p.route("**/v3/member.js*", handler)
         return setup
     p = phone("/#/board?sport=nba", setup=lose(1), wait=None)                 # lost once: the app loads itself again and nobody notices
     p.wait_for_function("window.ScoutV3 && !document.getElementById('af-first')", timeout=20000)
