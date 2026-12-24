@@ -3094,7 +3094,7 @@
     var tab = box.querySelector(':scope > .v3p-tabs3 [data-v3p-tab="evidence"]'); if (tab) tab.focus({preventScroll: true});
   }
   function whyLetter(e) {
-    if (e.type === 'keydown' ? e.key !== 'Enter' && e.key !== ' ' : e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (e.type === 'keydown' ? e.key !== 'Enter' && e.key !== ' ' : e.button || e.metaKey || e.ctrlKey) return;
     var n = letterAt(e.target), box = n && document.getElementById('hub-detail'), id = box && box.dataset.id;
     if (!id) return;
     e.preventDefault(); e.stopImmediatePropagation();

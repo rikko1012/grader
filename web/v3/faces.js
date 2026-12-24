@@ -300,6 +300,16 @@
     var w = String(n || '').trim().split(/\s+/).filter(Boolean);
     return w.length ? (w.length > 1 ? w[0].charAt(0) + w[w.length - 1].charAt(0) : w[0].slice(0, 2)).toUpperCase() : '';
   }
+  /* "crest" (ui_v3.py LAUNCH): a crest that could not be loaded is asked for once more, after 3 to 8 seconds, then the club's two
+     letters stay (matchup-card.css). Without it every pass of the card asked again at once, for as long as the card was open. */
+  var CREST = (' ' + (root.dataset.launch || '') + ' ').indexOf(' crest ') >= 0, CRASH = {};
+  function resting(src) { return !!CRASH[src] && (CRASH[src].n > 1 || Date.now() < CRASH[src].at); }
+  function failed(src) {
+    var c = CRASH[src] || (CRASH[src] = {n: 0, at: 0}), ms = 3000 + Math.random() * 5000;
+    if (++c.n > 1) return;
+    c.at = Date.now() + ms;
+    setTimeout(schedule, ms + 20);
+  }
   function loaded(im) {
     var box = im.parentNode, face = im.classList.contains('v3f-img');
     if (!box || !box.classList.contains('v3f')) return;   /* a repaint superseded this request, or no row yet */
@@ -434,16 +444,6 @@
     });
   }
   /* the player card hero + its match strip */
-  /* "crest" (ui_v3.py LAUNCH): a crest that could not be loaded is asked for once more, after 3 to 8 seconds, then the club's two
-     letters stay (matchup-card.css). Without it every pass of the card asked again at once, for as long as the card was open. */
-  var CREST = (' ' + (root.dataset.launch || '') + ' ').indexOf(' crest ') >= 0, CRASH = {};
-  function resting(src) { return !!CRASH[src] && (CRASH[src].n > 1 || Date.now() < CRASH[src].at); }
-  function failed(src) {
-    var c = CRASH[src] || (CRASH[src] = {n: 0, at: 0}), ms = 3000 + Math.random() * 5000;
-    if (++c.n > 1) return;
-    c.at = Date.now() + ms;
-    setTimeout(schedule, ms + 20);
-  }
   function playerCard(scope) {
     var head = scope.querySelector('#u-hub #hub-detail .h-card-head');
     if (!head) return;
