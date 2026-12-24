@@ -197,7 +197,7 @@ def test_a_match_opens_its_card_and_the_address_keeps_the_view(member):
     p.wait_for_function("()=>{const c=document.getElementById('hub-detail');return !c||c.hidden||!c.offsetParent}")
     assert p.locator(".is-open .c2-props button").first.is_visible() and "v3=matches" in p.url
     p.fill("#c2-find", "zzzz")
-    p.wait_for_selector("text=No line fits these filters.")
+    p.wait_for_selector("text=No lines match these filters.")
     p.locator("#c2-out [data-c2=r-clear]").click()
     assert p.locator(".c2-game").count() >= 1 and not p.errors, p.errors
 

@@ -578,7 +578,7 @@
     if (!el) return;
     el.hidden = !more; b.setAttribute('aria-expanded', String(more)); b.textContent = n ? 'Filters ' + n : 'Filters';
     el.innerHTML = '<div class="c2-in2">' + pick('App', 'r.bk', R.bk, [['', 'Both apps'], ['underdog', 'Underdog'], ['prizepicks', 'PrizePicks']]) + pick('Stat', 'r.t', R.t, [['', 'Both stats'], ['kills', 'Kills'], ['hs', 'Headshots']]) + pick('Maps', 'r.m', R.m, [['', 'Any maps']].concat(MAPS)) + pick('Side', 'r.sd', R.sd, [['', 'Both sides'], ['over', 'Over'], ['under', 'Under']]) +
-      pick('Grade', 'r.g', R.g, [['', 'Any'], ['A-', 'A- or better'], ['B+', 'B+ or better'], ['B', 'B or better'], ['B-', 'B- or better'], ['60', '60% or better'], ['55', '55% or better'], ['u', 'With a stake']]) + pick('Show', 'r.x', R.x, [['', 'All lines'], ['moved', 'Line moved'], ['differ', 'Apps differ'], ['ready', 'Graded lines'], ['watch', 'Watched players']]) + pick('Order', 'r.o', R.o, [['start', 'Start time'], ['chance', 'Best chance'], ['lines', 'Most lines']]) + '</div><div class="c2-row">' + btn('r-link', 'Copy this view') + (DEF() ? '' : btn('r-clear', 'Clear filters', '', 'is-text')) + '</div>';
+      pick('Grade', 'r.g', R.g, [['', 'Any'], ['A-', 'A- or better'], ['B+', 'B+ or better'], ['B', 'B or better'], ['B-', 'B- or better'], ['60', '60% or better'], ['55', '55% or better'], ['u', 'With a stake']]) + pick('Show', 'r.x', R.x, [['', 'All lines'], ['moved', 'Line moved'], ['differ', 'Apps differ'], ['ready', 'Graded lines'], ['watch', 'Watched players']]) + pick('Order', 'r.o', R.o, [['start', 'Start time'], ['chance', 'Best chance'], ['lines', 'Most lines']]) + '</div><div class="c2-row">' + btn('r-link', 'Copy this view') + (DEF() ? '' : btn('r-clear', 'Reset filters', '', 'is-text')) + '</div>';
   }
   const RANK = ['A+', 'A', 'A-', 'B+', 'B', 'B-', 'C', 'D'];
   const prop = (r) => [r.event.id, r.player.key, r.market.stat, r.market.period].join('|');
@@ -603,7 +603,7 @@
         : '<div class="c2-note" role="status"><p><b>No CS2 matches have lines right now.</b></p><p>Lines go up as the apps post them. You can still grade any player.</p><a class="c2-btn" href="/#/tools?v3=grader">Grade a prop</a></div>';
       return;
     }
-    el.innerHTML = (board.failed ? '<p class="c2-hint">The newest lines did not load. ' + btn('r-again', 'Try again', '', 'is-text') + '</p>' : '') + (all.list.length ? '<div class="c2-cards c2-games">' + all.list.map(game).join('') + '</div>' : '<div class="c2-note" role="status"><p><b>No line fits these filters.</b></p>' + btn('r-clear', 'Clear filters') + '</div>');
+    el.innerHTML = (board.failed ? '<p class="c2-hint">The newest lines did not load. ' + btn('r-again', 'Try again', '', 'is-text') + '</p>' : '') + (all.list.length ? '<div class="c2-cards c2-games">' + all.list.map(game).join('') + '</div>' : '<div class="c2-note" role="status"><p><b>No lines match these filters.</b></p>' + btn('r-clear', 'Reset filters') + '</div>');
     pictures(); if (R.open) loadVeto(R.open);
   }
   function game(m) {

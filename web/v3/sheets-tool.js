@@ -306,7 +306,7 @@
       const n = Object.keys(X.filterDefaults(sheet)).filter(k => k !== 'q' && String(st[k] || '') !== String(X.filterDefaults(sheet)[k] || '')).length;
       $('.vt-fbtn').textContent = n ? `Filters · ${n}` : 'Filters';
       $('.vt-count b').textContent = `${S.int(rows.length)} of ${S.int(cons ? D.count : all.length)} lines`;
-      const note = $('.vt-sortnote'); note.hidden = !es.fallback; note.textContent = es.fallback ? 'Sorted by last 10: no line here has a book price yet.' : '';
+      const note = $('.vt-sortnote'); note.hidden = !es.fallback || !rows.length; note.textContent = es.fallback ? 'Sorted by last 10: no line here has a book price yet.' : '';
       const more = $('.vt-more'); more.hidden = rows.length <= max; more.textContent = `Show ${Math.min(PAGE, rows.length - max)} more`;
     }
     const share = (w, side) => `${side === 'under' ? w.u : w.o} of ${w.n}`;
