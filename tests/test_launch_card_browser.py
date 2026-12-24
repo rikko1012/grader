@@ -7,7 +7,7 @@
 - "crest": two letters for a side without a crest, a failed crest is asked for exactly once more;
 - "matchup": plain rows above the match price with the board card's own numbers, no row for what is not known, no request more;
 - a card opened by its link draws no ring until a key is pressed;
-- "why" (waits for the owner): one sentence of numbers the card prints anyway;
+- "why": one sentence of numbers the card prints anyway, once, at the top of the card;
 - light theme: the small coloured words of the card read at 4.5:1 or better.
 SCOUT_LAUNCH_OFF gives each part's old behaviour, so a test here cannot pass without the part."""
 import json
@@ -561,7 +561,7 @@ def test_every_word_of_the_light_card_can_be_read(browser, env, monkeypatch, spo
         c.close()
 
 
-# ------------------------------------------------------------------------------------------------ the reason in one sentence (waits)
+# ------------------------------------------------------------------------------------------------ the reason in one sentence
 def test_the_reason_is_one_sentence_of_the_cards_own_numbers(browser, env, monkeypatch):   # noqa: F811
     monkeypatch.setenv("SCOUT_LAUNCH_ON", "why")
     c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nba")
@@ -570,7 +570,7 @@ def test_the_reason_is_one_sentence_of_the_cards_own_numbers(browser, env, monke
         m = re.fullmatch(r"(?:Projected (\d+\.\d), line [\d.]+(?:\. |, but )?)?(?:(Over|Under) in (\d+) of the last (\d+)(?: \((\d+) push(?:es)?\))?(?:, but (?:Over|Under) in \d+ of the last \d+(?: \(\d+ push(?:es)?\))?)?\.)?(?: Projected \d+\.\d\.)?", say)
         assert m and say, say
         assert not re.search(r"because|sure|lock|record|rate", say, re.I)
-        assert p.locator("#hub-detail .v3p-parlay-sig.is-why").inner_text() == say
+        assert p.locator("#hub-detail .v3p-parlay-sig").count() == 0                    # not a second time over the chart
         cells = p.locator("#hub-detail .v3p-parlay-strip").inner_text()
         side = p.evaluate("document.querySelector('#hub-decision .h-side-toggle [aria-pressed=true]').dataset.id")
         if m.group(2) and m.group(2).lower() == side:
@@ -580,7 +580,8 @@ def test_the_reason_is_one_sentence_of_the_cards_own_numbers(browser, env, monke
         c.close()
 
 
-def test_without_the_owners_yes_the_two_figures_stay(browser, env, monkeypatch):   # noqa: F811
+def test_with_the_reason_off_the_two_figures_stay(browser, env, monkeypatch):   # noqa: F811
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "why")
     c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
     try:
         assert not p.locator("#hub-detail .is-why").count() and " projected" in p.locator("#hub-decision .v3p-fold3 > summary").inner_text()
@@ -589,16 +590,16 @@ def test_without_the_owners_yes_the_two_figures_stay(browser, env, monkeypatch):
         c.close()
 
 
-def test_the_projection_line_first_waits_too(browser, env, monkeypatch):   # noqa: F811
+def test_the_projection_line_stands_first_and_can_be_switched_off(browser, env, monkeypatch):   # noqa: F811
     first = "document.querySelector('#hub-detail .v3p-evfull3 .v3p-ev3 > header').nextElementSibling.classList.contains('v3p-ev3__used')"
-    for on in ("", "evline"):
-        monkeypatch.setenv("SCOUT_LAUNCH_ON", on)
+    for off in ("", "evline"):
+        monkeypatch.setenv("SCOUT_LAUNCH_OFF", off)
         c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nfl")
         try:
             p.locator(LETTER).first.click()
             p.wait_for_function("document.querySelector('#hub-detail').dataset.v3tab === 'evidence'")
             p.wait_for_timeout(250)
-            assert p.evaluate(first) is bool(on) and p.evaluate(SEEN)["seen"]
+            assert p.evaluate(first) is not bool(off) and p.evaluate(SEEN)["seen"]
         finally:
             c.close()
 

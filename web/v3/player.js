@@ -2027,8 +2027,8 @@
         factBar = '<div class="v3p-parlay-sig ' + sigCls + '" aria-label="Grader estimate and recent results at this line"><b>' + esc(sigTag) + '</b><span>'
           + esc('Grader ' + printed + ' vs L' + (h10 ? n10 : n5) + ' ' + form.txt
             + (projGap != null && Math.abs(projGap) >= 0.05 ? ' · ' + (projGap > 0 ? '+' : MINUS) + fx(Math.abs(projGap), 1) + ' proj cushion' : '')) + '</span></div>';
-        var said = part('why') ? whyText(r, doc, side) : '';
-        if (said) factBar = '<div class="v3p-parlay-sig is-why"><span>' + esc(said) + '</span></div>';
+        /* "why": the reason stands at the top of the card, and this chart shows its two numbers itself (the count over it, the projection's bar) */
+        if (part('why') && whyText(r, doc, side)) factBar = '';
       }
     }
     /* Sport-specific supporting context (only verified real fields on file). Every tile covers the window on screen and says so. */

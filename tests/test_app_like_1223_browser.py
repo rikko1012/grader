@@ -211,11 +211,13 @@ def test_slips_loaded_again_is_on_its_tab(app):  # noqa: F811
 
 def test_what_was_typed_on_another_page_is_back(app):  # noqa: F811
     p = app(path="/#/ev", wait=False)
+    p.locator("#hub-ev-body .ev-drawer > summary").click(timeout=20000)      # picks first: the search is one tap away, in "Search and filters"
     p.wait_for_selector("#ev-q", state="visible", timeout=20000)
     p.locator("#ev-q").fill("Karl")
     p.wait_for_timeout(300)
     p.reload()
     p.wait_for_function("(document.querySelector('#ev-q') || {}).value === 'Karl'", timeout=20000)
+    assert "Karl" in p.locator("#hub-ev-body .ev-chips").inner_text()        # and it is said in the open that the list is searched
     assert not p.errors
 
 

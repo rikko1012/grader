@@ -1,5 +1,5 @@
-"""launch-1225 4.2, waiting mark "tour5": the walkthrough in five steps. One sentence each, at most 20 words, nothing to scroll inside the
-card, and every bold word can be read in what the step points at. Off (the default) it is the longer walkthrough. Whoever finished that one
+"""launch-1225 4.2, mark "tour5" (on since Dec 24, 2026): the walkthrough in five steps. One sentence each, at most 20 words, nothing to scroll inside the
+card, and every bold word can be read in what the step points at. SCOUT_LAUNCH_OFF=tour5: the longer walkthrough. Whoever finished that one
 is not asked again. The site in a phone's browser and on a computer, and the installed app's page. TOUR_SHOTS=<folder> keeps pictures."""
 import os
 import re
@@ -37,7 +37,7 @@ def visit(browser, env, monkeypatch):  # noqa: F811
     for flag in ("SCOUT_UI_V3", "SCOUT_WORKSPACE_V2", "SCOUT_RESEARCH_1220", "SCOUT_APP_FEEL", "SCOUT_TOUR", "SCOUT_WB_POLISH", "SCOUT_WB_ALERTS", "SCOUT_PUBLIC_RECORD", *PROD_FLAGS):
         monkeypatch.setenv(flag, "1")
     monkeypatch.setenv("SCOUT_CARD_LAYOUT", "3")
-    monkeypatch.setenv("SCOUT_LAUNCH_ON", "tour5")
+    monkeypatch.delenv("SCOUT_LAUNCH_ON", raising=False)
     monkeypatch.delenv("SCOUT_LAUNCH_OFF", raising=False)
     opened, errors = [], []
 
@@ -96,11 +96,11 @@ def test_five_steps_one_sentence_each_and_every_named_word_is_there(visit, size,
         no_h_scroll(p)
         if step == "read":                                           # all three of them stand on the first row
             assert re.fullmatch(r"\S+ is the grade, \d+\.\d% the chance and [\d.]+U the stake\.", s["body"]), s
-        if step == "open":                                           # the line and the chance are in sight above the tour's card
+        if step == "open":                                           # the chance is in sight, not under the tour's card (which stands below the pick, or above it)
             seen = p.evaluate("() => { const r = document.querySelector('#hub-decision>.h-dec-chance>b').getBoundingClientRect(); return [r.top, r.bottom]; }")
             head = p.locator('#hub-decision').inner_text().lower()
             assert all(w in s['body'] and w in head for w in ('line', 'chance', 'stake')), (s, head)
-            assert size[0] > 900 or 0 < seen[0] < seen[1] <= s["box"][1], (seen, s)
+            assert size[0] > 900 or 0 < seen[0] < seen[1] <= tall and (seen[1] <= s["box"][1] or seen[0] >= s["box"][3]), (seen, s)
             assert p.locator("#hub-card:not([hidden])").count() == 1
         press(p, "next" if i < 4 else "finish")
     p.wait_for_selector(".sc-tour", state="hidden")
@@ -157,7 +157,7 @@ def test_the_open_step_waits_until_the_line_chance_and_stake_have_their_places(v
 
 
 def test_without_the_mark_it_is_the_tour_of_before(visit, monkeypatch):
-    monkeypatch.delenv("SCOUT_LAUNCH_ON")
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "tour5")
     p = visit()
     p.wait_for_function(READY % "sports")
     assert int(p.locator("#sc-tour-n").inner_text().split()[-1]) > 7 and "Tabs appear when a sport has open lines." in p.locator(".sc-tour__b").inner_text()
