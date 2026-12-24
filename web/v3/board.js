@@ -369,89 +369,115 @@
     for (var k = 0; k < all.length; k++) if (wide[k]) all[k].classList.add('sc-foot2');
   }
 
-  /* ---------------------------------------------------------------- phone search: the header's search button opens the hub's own box + last-5 recent searches */
+  /* ---------------------------------------------------------------- phone search: the header's search button opens the hub's own box.
+     recents-1224: with the box open and empty, this member's last five finished searches stand under it: one row that scrolls sideways on a
+     phone (its place in the board's head: cards-1223.css), a small drop-down over the page on a computer. A search is finished when it was
+     submitted, when a line under it was pressed, or when three letters or more stood for 1.5 s. Kept on this device per member, as the bell's. */
   function wireSearch(hub) {
     var sec = $('hub-board-section'), q = $('hub-q');
     if (!sec || !q) return;
-    var REC_KEY = 'pg_recent_q_v1', recTimer = 0;
+    var REC_KEY = 'pg_recent_q_v2:', member = '', standing = 0, down = false, late = null;
+    function key() {
+      try { member = member || window.GraderBell().member || ''; } catch (_) { /* the hub is not ready */ }
+      return member ? REC_KEY + member : '';
+    }
     function readRec() {
       try {
-        var raw = JSON.parse(localStorage.getItem(REC_KEY) || '[]');
-        if (!Array.isArray(raw)) return [];
-        return raw.filter(function (s) { return typeof s === 'string' && s.trim().length >= 2; }).slice(0, 5);
+        var k = key(), raw = k ? JSON.parse(localStorage.getItem(k) || '[]') : [];
+        return Array.isArray(raw) ? raw.filter(function (s) { return typeof s === 'string' && s.trim().length >= 2; }).slice(0, 5) : [];
       } catch (_) { return []; }
     }
-    function saveRec(val) {
-      var t = String(val || '').trim().slice(0, 40);
-      if (t.length < 2) return;
-      var low = t.toLowerCase();
-      var next = [t].concat(readRec().filter(function (x) { return x.toLowerCase() !== low; })).slice(0, 5);
-      try { localStorage.setItem(REC_KEY, JSON.stringify(next)); } catch (_) {}
+    function clearRec() { try { if (key()) localStorage.removeItem(key()); } catch (_) { /* storage blocked: nothing was kept */ } }
+    /* a longer search takes the place of the beginning of it; words that only stood there never put back a part of a kept one (half deleted) */
+    function saveRec(val, stood) {
+      var t = String(val || '').replace(/\s+/g, ' ').trim().slice(0, 40), low = t.toLowerCase(), had = readRec();
+      if (t.length < (stood ? 3 : 2) || !key()) return;
+      if (stood && had.some(function (x) { x = x.toLowerCase(); return x !== low && x.indexOf(low) === 0; })) return;
+      had = [t].concat(had.filter(function (x) { return low.indexOf(x.toLowerCase()) !== 0; })).slice(0, 5);
+      try { localStorage.setItem(key(), JSON.stringify(had)); } catch (_) { /* storage blocked or full */ }
     }
-    var host = q.closest('.h-search') || q.parentNode;
-    var tray = sec.querySelector('.sc-bd-recent');
+    var host = q.closest('.h-search') || q.parentNode, tray = sec.querySelector('.sc-bd-recent');
     if (!tray && host && host.parentNode) {
       tray = document.createElement('div');
       tray.className = 'sc-bd-recent';
-      tray.setAttribute('role', 'region');
+      tray.setAttribute('role', 'group');
       tray.setAttribute('aria-label', 'Recent searches');
       tray.hidden = true;
       host.insertAdjacentElement('afterend', tray);
     }
     function paintRec() {
       if (!tray) return;
-      var items = readRec();
-      var show = document.activeElement === q && !q.value.trim() && items.length > 0;
-      if (!show) { tray.hidden = true; return; }
-      tray.innerHTML = '<span class="sc-bd-recent-lbl">Recent</span>' +
+      var items = document.activeElement === q && !q.value.trim() ? readRec() : [];
+      if (!items.length) { tray.hidden = true; return; }
+      tray.innerHTML = '<span class="sc-bd-recent-lbl">Recent</span><div class="sc-bd-recent-row">' +
         items.map(function (s) {
-          return '<button type="button" class="sc-bd-recent-chip" data-rq="' + V.esc(s) + '">' + V.esc(s) + '</button>';
+          return '<button type="button" class="sc-bd-recent-chip" data-rq="' + V.esc(s) + '"><span>' + V.esc(s) + '</span></button>';
         }).join('') +
-        '<button type="button" class="sc-bd-recent-clr" data-rq-clear="1">Clear</button>';
+        '</div><button type="button" class="sc-bd-recent-clr" data-rq-clear="1" aria-label="Clear recent searches">Clear</button>';
+      tray.style.left = tray.style.top = '';
+      if (DESK && DESK.matches) { tray.style.left = host.offsetLeft + 'px'; tray.style.top = host.offsetTop + host.offsetHeight + 8 + 'px'; }
       tray.hidden = false;
     }
+    /* the field was left: the strip goes, and an empty field on a phone. Both hold their place until the press that left it is over,
+       so what is under the finger does not move away from it */
+    function shut() {
+      late = null;
+      var on = document.activeElement;
+      if (on === q || tray && tray.contains(on)) return;
+      if (tray) tray.hidden = true;
+      if (!q.value) sec.classList.remove('sc-bd-search');
+    }
+    function settle() { setTimeout(function () { if (late) late(); }, 0); }      /* (0: by then the focus is where it goes, and the click is over) */
+    function left() { late = shut; if (!down) settle(); }
+    window.addEventListener('mousedown', function () { down = true; }, true);
+    ['mouseup', 'dragend', 'blur'].forEach(function (k) {
+      window.addEventListener(k, function (e) {
+        if (k === 'blur' && e.target !== window) return;
+        down = false;
+        settle();
+      }, true);
+    });
     if (tray) {
       tray.addEventListener('mousedown', function (e) { e.preventDefault(); });
+      tray.addEventListener('focusout', left);
+      tray.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); q.focus(); }
+      });
       tray.addEventListener('click', function (e) {
-        var clr = e.target.closest('[data-rq-clear]');
-        if (clr) {
-          try { localStorage.removeItem(REC_KEY); } catch (_) {}
-          tray.hidden = true;
-          return;
-        }
+        if (e.target.closest('[data-rq-clear]')) { clearRec(); tray.hidden = true; q.focus(); return; }
         var chip = e.target.closest('[data-rq]');
         if (!chip) return;
-        var val = chip.getAttribute('data-rq') || '';
-        q.value = val;
-        saveRec(val);
+        q.value = chip.getAttribute('data-rq') || '';
+        saveRec(q.value);
         sec.classList.add('sc-bd-search');
         tray.hidden = true;
         q.dispatchEvent(new Event('input', {bubbles: true}));
+        if (DESK && DESK.matches) q.focus(); else q.blur();      /* a phone's keyboard goes: the lines are under it */
       });
     }
+    window.addEventListener('click', function (e) {
+      var t = e.target;
+      if (!t.closest) return;
+      if (q.value && t.closest('#hub-rows>tr[data-record]')) saveRec(q.value);
+      /* Sign out (account.js asks first in the app): this member's searches leave the device with it */
+      else if (t.closest('a[href="/auth/logout"]')) setTimeout(function () { if (!e.defaultPrevented) clearRec(); }, 0);
+    }, true);
     document.addEventListener('click', function (e) {
       if (!e.target.closest || !e.target.closest('.sc-v3-bar [data-v3="search"]')) return;
       var tools = sec.querySelector('.pg-board-tools[aria-expanded="true"]');
       if (tools) tools.click();                       /* the open tools stand under the head: the field came out below them, under the keyboard */
+      late = null;                                    /* pressed while the field was open: it stays */
       sec.classList.add('sc-bd-search');
-      setTimeout(paintRec, 0);
     }, true);
     q.addEventListener('focus', paintRec);
     q.addEventListener('input', function () {
       paintRec();
-      clearTimeout(recTimer);
-      var v = q.value.trim();
-      if (v.length >= 2) recTimer = setTimeout(function () { saveRec(q.value); }, 1200);
+      clearTimeout(standing);
+      var v = q.value;
+      if (v.trim().length >= 3) standing = setTimeout(function () { if (q.value === v) saveRec(v, true); }, 1500);
     });
-    q.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' && q.value.trim().length >= 2) { saveRec(q.value); if (tray) tray.hidden = true; }
-    });
-    q.addEventListener('blur', function () {
-      clearTimeout(recTimer);
-      if (q.value.trim().length >= 2) saveRec(q.value);
-      if (tray) tray.hidden = true;
-      if (!q.value) sec.classList.remove('sc-bd-search');
-    });
+    q.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) saveRec(q.value); });
+    q.addEventListener('blur', left);
   }
 
 
