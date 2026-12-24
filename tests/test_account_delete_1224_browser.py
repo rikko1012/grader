@@ -8,13 +8,56 @@ import pytest
 
 import account_delete as ad
 import whop_auth as w
-from tests.test_app_frame_1222_browser import app, webkit  # noqa: F401
+from tests.test_app_frame_1222_browser import app  # noqa: F401
 from tests.test_stay_signed_in_1223 import APP, REAL, whop  # noqa: F401
 from tests.test_ui_v3_board_browser import PROD_FLAGS
-from tests.test_upgrade_browser import browser, env  # noqa: F401
+from tests.test_upgrade_browser import env  # noqa: F401
+
+sync_api = pytest.importorskip("playwright.sync_api")
 
 SHOTS = os.environ.get("DELACCT_SHOTS")
 SIZES = [(402, 778), (320, 568)]
+
+
+@pytest.fixture(scope="module")
+def engines():
+    """Both from one driver: a second one cannot start beside it."""
+    with sync_api.sync_playwright() as pw:
+        opened = {}
+
+        def get(name):
+            if name not in opened:
+                try:
+                    opened[name] = getattr(pw, name).launch()
+                except sync_api.Error as e:
+                    pytest.skip(f"{name} missing: {e}")
+            return opened[name]
+        yield get
+        for b in opened.values():
+            b.close()
+
+
+@pytest.fixture(scope="module")
+def webkit(engines):
+    return engines("webkit")
+
+
+@pytest.fixture(scope="module")
+def browser(engines):
+    return engines("chromium")
+
+
+def until(p, expression):
+    """wait_for_function needs eval(), which these pages' own policy forbids."""
+    end = time.time() + 15
+    while True:
+        try:
+            if p.evaluate(expression):
+                return
+        except sync_api.Error:                          # between two pages
+            pass
+        assert time.time() < end, (expression, p.url, p.locator("body").inner_text()[:300])
+        p.wait_for_timeout(100)
 
 
 @pytest.fixture(autouse=True)
@@ -26,7 +69,7 @@ def switched_on(monkeypatch):
 
 
 @pytest.fixture
-def real(env, whop, monkeypatch):  # noqa: F811
+def real(env, whop, monkeypatch):
     """Really signed cookies instead of the stand-in of `env`; no sports service to call."""
     for n, f in REAL.items():
         monkeypatch.setattr(w, n, f)
@@ -42,7 +85,7 @@ def held(ago=5):
     return w._sign({"u": "user_1", "n": "Mia", "ok": True, "i": "one", "at": now - ago, "chk": now - 5, "exp": now + 86400})
 
 
-def open_at(browser, env, path, size=(402, 778), theme="dark", cookie=None, ua=APP):  # noqa: F811
+def open_at(browser, env, path, size=(402, 778), theme="dark", cookie=None, ua=APP):
     c = browser.new_context(viewport={"width": size[0], "height": size[1]}, user_agent=ua, has_touch=True, is_mobile=True, device_scale_factor=2, color_scheme=theme)
     c.route("https://**/*", lambda r: r.abort())
     if cookie:
@@ -98,7 +141,7 @@ def test_the_screen_fits_and_reads(request, real, engine, size, theme):
         c.close()
 
 
-def test_the_whole_way_with_the_keyboard(browser, real):  # noqa: F811
+def test_the_whole_way_with_the_keyboard(browser, real):
     c, p = open_at(browser, real, ad.PAGE, cookie=held())
     p.evaluate("""() => { localStorage.setItem('scout-theme', 'dark'); localStorage.setItem('scout-tour-v1', 'seen'); localStorage.setItem('scout-draft', 'mine'); sessionStorage.setItem('place', 'x'); }""")
     asked = []
@@ -127,30 +170,30 @@ def test_the_whole_way_with_the_keyboard(browser, real):  # noqa: F811
     assert p.evaluate("Object.keys(localStorage).sort()") == ["scout-theme", "scout-tour-v1"] and p.evaluate("sessionStorage.length") == 0
     assert w.COOKIE not in {k["name"] for k in c.cookies()} and p.evaluate(LOOK) == [] and p.errors == []
     shot(p, "last-402-dark")
-    p.go_back()
-    p.wait_for_function("document.body.innerText.includes('You are signed out.')")
+    p.goto(real.url + ad.PAGE)
+    assert "You are signed out." in p.locator("main").inner_text()
     c.close()
 
 
-def test_what_goes_wrong_is_said_and_can_be_tried_again(browser, real, monkeypatch):  # noqa: F811
+def test_what_goes_wrong_is_said_and_can_be_tried_again(browser, real, monkeypatch):
     c, p = open_at(browser, real, ad.PAGE, (320, 568), cookie=held())
     p.fill("#w", "DELETE")
     c.route("**" + ad.ROUTE, lambda r: r.abort())
     p.click("#go")
-    p.wait_for_function("document.getElementById('said').textContent.startsWith('No answer from the server')")
+    until(p, "document.getElementById('said').textContent.startsWith('No answer from the server')")
     assert p.locator("#go").is_enabled() and p.evaluate(LOOK) == []
     c.unroute("**" + ad.ROUTE)
     monkeypatch.setattr(ad, "delete", lambda *a: (_ for _ in ()).throw(OSError("disk")))
     p.click("#go")
-    p.wait_for_function("document.getElementById('said').textContent.startsWith('That did not work, and nothing was deleted')")
+    until(p, "document.getElementById('said').textContent.startsWith('That did not work, and nothing was deleted')")
     monkeypatch.setattr(ad, "_recent", lambda h: False)                 # the quarter of an hour ran out while the page was open
     p.click("#go")
-    p.wait_for_function("document.body.innerText.includes('Sign in again first')")
+    until(p, "document.body.innerText.includes('Sign in again first')")
     c.close()
 
 
 # ---------------------------------------------------------------------------------------- the row in the app
-def test_the_row_in_tools(app, monkeypatch):  # noqa: F811
+def test_the_row_in_tools(app, monkeypatch):
     for size, theme in (((402, 778), "dark"), ((320, 568), "light")):
         p = app(w=size[0], h=size[1], theme=theme)
         p.evaluate("location.hash = '#/tools'")
@@ -166,10 +209,10 @@ def test_the_row_in_tools(app, monkeypatch):  # noqa: F811
         assert out["y"] + out["height"] <= box["y"] + 4.5               # below Sign out, never over it
         shot(p, f"row-{size[0]}-{theme}")
         row.tap()
-        p.wait_for_function("document.querySelector('h1') && document.querySelector('h1').textContent === 'Delete account'")
+        until(p, "document.querySelector('h1') && document.querySelector('h1').textContent === 'Delete account'")
 
 
-def test_switched_off_there_is_no_row(app, monkeypatch):  # noqa: F811
+def test_switched_off_there_is_no_row(app, monkeypatch):
     monkeypatch.delenv("SCOUT_DELETE_ACCOUNT")
     p = app()
     p.evaluate("location.hash = '#/tools'")
@@ -178,7 +221,7 @@ def test_switched_off_there_is_no_row(app, monkeypatch):  # noqa: F811
     assert p.locator(".v3-del").count() == 0
 
 
-def test_somebody_without_a_plan_finds_it_under_the_gate(webkit, env, monkeypatch):  # noqa: F811
+def test_somebody_without_a_plan_finds_it_under_the_gate(webkit, env, monkeypatch):
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     monkeypatch.setattr(w, "session", lambda v: {"user": v[5:], "name": "Tester", "ok": False} if v and v.startswith("good-") else None)
     c, p = open_at(webkit, env, "/", cookie="good-user_9", ua="Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Version/26.0 Mobile/15E148 Safari/604.1")

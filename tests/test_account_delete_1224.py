@@ -140,7 +140,7 @@ def seed(user):
             fill(con, t, member=wm)
     with wg._DB_LOCK:
         for day in ("2026-12-01", wg.utc_day()):
-            wg._con(wa.data_dir()).execute("INSERT INTO quota VALUES(?,?,3)", (wm, day))
+            wg._con(wa.data_dir()).execute("INSERT OR IGNORE INTO quota VALUES(?,?,3)", (wm, day))
         wg._con(wa.data_dir()).commit()
     with sb._db(write=True) as con:
         fill(con, "batches", batch_id="b" + n, owner=owner)
@@ -367,7 +367,7 @@ def test_signed_out_everywhere_and_nobody_else(full):
     assert A not in jar["pg_deleted"] and "HttpOnly" in jar["pg_deleted"]
     forget()                                                            # and after a restart too
     assert [bool(w.session(c)) for c in (phone, laptop, old, other)] == [False, False, False, True]
-    assert ask(full, "GET", "/auth/me", held=laptop).json["ok"] is False and ask(full, "GET", "/auth/me", held=other).json["ok"] is True
+    assert not ask(full, "GET", "/auth/me", held=laptop).json["signed_in"] and ask(full, "GET", "/auth/me", held=other).json["member"] is True
     later = cookie(ago=-2)                                              # signed in again: access follows the plan at Whop, as ever
     assert w.session(later)["ok"] is True
     full.whop.paid = {B}
@@ -485,7 +485,7 @@ def test_switched_off_nothing_is_there(full, monkeypatch):
     monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "1")
     for name, body in off.items():                                      # the earlier bytes, and one more part while it is on
         part = (ui_v3.V3 / ("account-delete" + name[6:])).read_bytes()
-        assert b"v3-del" not in body and part in ui_v3.bundle(name) and len(ui_v3.bundle(name)) > len(body) + len(part)
+        assert part not in body and b"account-delete" not in body and part in ui_v3.bundle(name) and len(ui_v3.bundle(name)) > len(body) + len(part)
     assert changes(before, everything(full.dir)) == ({}, {}) and not (full.dir / "account_deleted.db").exists()
 
 
