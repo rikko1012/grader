@@ -55,8 +55,13 @@
      the leagues), measured on the server's clock (X-Served-At), never in a calculation once expired. */
   var DEADLINE_MS = 12000, RETRY_WAIT_MS = 800, EX_MAX_AGE_S = 180;
   var LIMIT_S = {soccer: 300, tennis: 300, lol: 600, nba: 1800, nfl: 1800};
+  /* mlgames-1224: NBA / NFL games are read every 30 min once they start within 36 h and every 6 h before that (sports/games/collect.py
+     CONTEXT_NEAR_*, CONTEXT_FAR_*), and a near read lands 5 to 9 min after it is due. The flat 30 min limit hid most games most of the
+     time (1 of 16 NFL games on 2026-12-24 10:52Z). Now a near game's price is current for 75 min (team_odds.GAME_NEAR_S), and a game
+     whose last price is older is still listed, as an older quote: with its age, never as the best price or the market favourite. */
+  var NEAR = {leagues: ['nba', 'nfl'], start: 36 * 3600e3, limit: 75 * 60e3};
   var ML = {data: null, at: 0, served: null, err: null, failedAt: 0}, FEEDS = {}, AUTH = null, INFLIGHT = {};
-  var ST = {sport: 'all', older: false, q: '', more: {}, loading: false, checked: 0};
+  var ST = {sport: 'all', q: '', more: {}, loading: false, checked: 0};
   var sec = null, list = null, mlOn = false, opening = false;
   var refs = {}, refExpiry = null, refChoice = '', refNote = '', refIndex = null;
   var refTimer = null, refQueue = [], refJobs = 0, refBlocked = false;
@@ -355,7 +360,9 @@
     var doc = FEEDS[league], exchange = league === 'lol', expansion = league === 'soccer' || league === 'tennis';
     var limit = LIMIT_S[league] * 1000, now = feedNow(doc);
     var age = function (t) { return now - Date.parse(t); };
-    var fresh = function (t) { var a = age(t); return a >= -60000 && a <= limit; };
+    var fresh = function (t, most) { var a = age(t); return a >= -60000 && a <= (most || limit); };
+    var keeps = NEAR.leagues.indexOf(league) >= 0;
+    var most = function (g) { return keeps && Date.parse(g.start) - now <= NEAR.start ? NEAR.limit : limit; };
     var upcoming = ((doc && doc.games) || []).filter(function (g) {
       return g && Date.parse(g.start) > now && Array.isArray(g.teams) && g.teams.length === (league === 'soccer' ? 3 : 2) &&
         Array.isArray(g.quotes) && !g.started && !g.suspended && !g.closed;
@@ -368,12 +375,10 @@
     }).filter(function (g) { return g.quotes.length; });
     var qSeen = function (g, q) { return q.seen_at || g.seen_at; };
     /* current = the feed and at least one of the game's quotes within the limit; only those quotes are listed */
-    var current = function (g) { return fresh(doc.observed_at) && (g.quotes || []).some(function (q) { return fresh(qSeen(g, q)); }); };
-    var showOlder = !expansion && !exchange && ST.older;
-    var older = function (g) { var a = age(g.seen_at); return showOlder && a >= 0 && a <= 86400000; };
+    var current = function (g) { return fresh(doc.observed_at) && (g.quotes || []).some(function (q) { return fresh(qSeen(g, q), most(g)); }); };
+    var older = function (g) { var a = age(g.seen_at); return keeps && a >= 0 && a <= 86400000; };
     var games = upcoming.filter(function (g) { return current(g) || older(g); });
     if (inventoryOnly) return games.length > 0;
-    var nCur = games.filter(current).length;
     var hay = function (g) { return [g.label, g.competition].concat(g.teams || [], (g.quotes || []).map(function (x) { return x.source; })); };
     var shown = games.filter(function (g) { return !term || hay(g).some(function (s) { return s && fold(s).indexOf(term) >= 0; }); });
     var shownCur = shown.filter(current).length;
@@ -389,9 +394,9 @@
     var cap = ST.sport === 'all' && !ST.more[league] ? 3 : Infinity;
     var cards = shown.slice(0, cap).map(function (g) {
       var c = current(g), teams = g.teams || [], exp = c ? limit - age(doc.observed_at) + 1 : 86400000 - age(g.seen_at) + 1;
-      var qs = (g.quotes || []).filter(function (q) { return !c || fresh(qSeen(g, q)); });
+      var qs = (g.quotes || []).filter(function (q) { return !c || fresh(qSeen(g, q), most(g)); });
       var rows = qs.map(function (q) {
-        if (c) exp = Math.min(exp, limit - age(qSeen(g, q)) + 1);
+        if (c) exp = Math.min(exp, most(g) - age(qSeen(g, q)) + 1);
         return {source: q.source, type: q.description || (q.kind === 'midpoint' ? 'Exchange midpoint' : 'American odds via ESPN'),
           age: (c ? 'Read ' : 'Older quote · read ') + ago(qSeen(g, q), now) + clock(qSeen(g, q)),
           values: (q.prices || []).map(function (v) { return !num(v) ? null : q.kind === 'midpoint' ? (100 * v).toFixed(1) + '%' : (v > 0 ? '+' : '') + v; })};
@@ -407,11 +412,11 @@
     }).join('');
     var more = shown.length > cap ? '<button type="button" class="sc-btn v3x-more" data-v3x-more="' + league + '">Show ' + (shown.length - cap) + ' more ' + (shown.length - cap === 1 ? 'game' : 'games') + '</button>' : '';
     var kept = doc && doc.error && doc.games && cards ? keptNote(NAMES[league], doc.observed_at, now) : '';
-    /* the header counts what the count line counts (current games); older odds, when asked for, are counted apart */
+    /* header and count line count every listed game; the header adds how many of them stand at an older price */
     var nOld = shown.length - shownCur;
-    var small = SCOPE[league] + (shownCur ? ' · ' + shownCur : '') + (nOld ? ' · ' + nOld + ' older' : '');
+    var small = SCOPE[league] + (shown.length ? ' · ' + shown.length : '') + (nOld ? ' · ' + nOld + ' older' : '');
     var sub = expansion && cards ? '<p class="v3x-sub">' + (league === 'soccer' ? SOCCER_NOTE : TENNIS_NOTE) + PRICES_ONLY + '</p>' : '';
-    return {n: shownCur, all: nCur, older: nOld, html: division(NAMES[league], small, kept + (cards ? cards + more : emptyHtml), sub)};
+    return {n: shown.length, all: games.length, older: nOld, html: division(NAMES[league], small, kept + (cards ? cards + more : emptyHtml), sub)};
   }
   function cs2Section(term) {
     var d = ML.data;
@@ -611,8 +616,6 @@
       b.setAttribute('aria-pressed', String(ST.sport === k));
     });
     sportEdges();
-    var older = sec.querySelector('.v3x-older');
-    older.hidden = !(ST.sport === 'all' || ST.sport === 'nba' || ST.sport === 'nfl') || !!(FEEDS.nba && FEEDS.nba.hidden && FEEDS.nfl && FEEDS.nfl.hidden);
     var term = fold(ST.q.trim()), counts = {}, html = '';
     if (AUTH) html = authHtml();
     else {
@@ -874,8 +877,7 @@
       '<button type="button" class="sc-btn v3x-refresh" data-v3x="ml-refresh">Refresh</button></div></div>' +
       '<div class="v3x-ml-body"><div class="v3x-sport-row"><div class="v3x-pills" role="group" aria-label="Moneyline sport">' + pills + '</div>' +
       '<select hidden class="v3x-choose" aria-label="Choose a moneyline league or check prices"></select></div>' +
-      '<div class="v3x-bar"><label class="v3x-search"><span class="sc-sr">Search moneylines</span><input type="search" placeholder="Search by team or event" aria-label="Search moneylines by team or event"></label>' +
-      '<label class="v3x-older"><input type="checkbox"> Include older game odds</label></div>' +
+      '<div class="v3x-bar"><label class="v3x-search"><span class="sc-sr">Search moneylines</span><input type="search" placeholder="Search by team or event" aria-label="Search moneylines by team or event"></label></div>' +
       '<p class="v3x-ml-count" role="status"></p><div class="v3x-ml-list"></div></div>';
     center.appendChild(sec);
     list = sec.querySelector('.v3x-ml-list');
@@ -903,7 +905,6 @@
     });
     var input = sec.querySelector('input[type=search]'), t = null;
     input.addEventListener('input', function () { clearTimeout(t); t = setTimeout(function () { ST.q = input.value; paintML(); }, 120); });
-    sec.querySelector('.v3x-older input').addEventListener('change', function (e) { ST.older = e.target.checked; paintML(); });
   }
   function toolsSec() { return $('hub-tools-section'); }
   function showML(on, focus) {

@@ -136,7 +136,7 @@ def test_all_fourteen_and_each_reference(browser, env, monkeypatch, width, theme
             p.locator(PICK).select_option(sport)
             assert p.locator(pill(sport)).get_attribute("aria-pressed") == "true"
             assert p.locator(".v3x-division").count() == 1
-            assert not p.locator(".v3x-older").is_visible()
+            assert p.locator(".v3x-older").count() == 0
             assert not p.locator(".v3x-ml-pick, .v3x-ml-vs, .v3x-mlt .is-best").count()
             assert "reference only" in p.locator(".v3x-division .v3x-sub").inner_text()
             scope = "Series winner" if sport in ("dota", "valorant", "cod") else "Game winner"
@@ -160,7 +160,6 @@ def test_all_fourteen_and_each_reference(browser, env, monkeypatch, width, theme
         assert "1 of 4" in p.locator(".v3x-ml-count").inner_text()
         p.locator(pill("nba")).click()
         assert p.locator(pill("nba")).get_attribute("aria-pressed") == "true"
-        assert p.locator(".v3x-older").is_visible()
         assert not p.errors and not data.hits
     finally:
         c.close()
