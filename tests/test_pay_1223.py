@@ -420,7 +420,7 @@ FITS = """() => { const bad = [], W = document.documentElement.clientWidth;
   if (innerWidth !== W) bad.push('zoomed out ' + innerWidth);
   for (const e of [document.documentElement, document.body]) if (e.scrollWidth > W) bad.push(e.tagName + ' is ' + e.scrollWidth + ' wide');
   for (const e of document.querySelectorAll('body *')) {
-    if (!e.checkVisibility({visibilityProperty: true}) || e.closest('.sr,.grain,#whop')) continue;
+    if (!e.checkVisibility({visibilityProperty: true}) || e.closest('.sr,.grain,#whops-form')) continue;
     const r = e.getBoundingClientRect(), text = [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()), what = e.textContent.trim().slice(0, 30);
     if (text && parseFloat(getComputedStyle(e).fontSize) < 11) bad.push('small: ' + what);
     if (text && (r.left < -.5 || r.right > W + .5)) bad.push('cut: ' + what);
@@ -500,9 +500,9 @@ def test_the_form_opens_for_the_picked_plan_with_our_look_and_the_ads_own_tags(b
     assert p.evaluate("Object.keys(window.__whop.global).sort().join()") == "appearance,skipPixel"
     link = plans.checkout("weekly") + "?utm_source=meta&utm_campaign=x%26y"
     assert p.eval_on_selector_all("[data-whop]", "a => a.map(x => x.href)") == [link, link]
-    assert p.locator("#whop iframe").bounding_box()["width"] == p.locator("#card").bounding_box()["width"]
+    assert p.locator("#whops-form iframe").bounding_box()["width"] == p.locator("#card").bounding_box()["width"]
     assert p.evaluate("window.__whop.global.appearance.classes['whop-CheckoutCollection'].padding") == "8px 16px 18px"
-    v.until("getComputedStyle(document.querySelector('#whop')).opacity === '1'")
+    v.until("getComputedStyle(document.querySelector('#whops-form')).opacity === '1'")
     assert p.locator("#stuck").is_hidden() and p.locator(".outline").is_hidden() and p.locator("#side a").is_visible()
     assert p.evaluate("""['https://cdn.whop.com', 'https://evil.example'].map(o => document.featurePolicy.allowsFeature('payment', o))""") == [True, False]
     v.quiet()
@@ -533,7 +533,7 @@ def test_a_form_that_cannot_open_becomes_a_button_to_the_same_plan(browser, env,
     assert button.is_visible() and button.inner_text().strip() == "Finish on Whop"
     assert button.get_attribute("href") == plans.checkout("yearly") + "?utm_source=meta"
     assert "The form did not open. Finish on Whop" in p.locator("#say").inner_text()
-    assert p.locator("#whop iframe").count() in (0, 1) and p.locator(".outline").is_hidden()
+    assert p.locator("#whops-form iframe").count() in (0, 1) and p.locator(".outline").is_hidden()
     assert p.evaluate(FITS) == []
     p.evaluate("window.__refuse = window.__hold = false")                                     # and once whatever was in the way is gone, the form still opens
     v.how = "ok"
@@ -571,7 +571,7 @@ def test_the_switch_closes_one_form_and_opens_one_other(browser, env):
     v.state("form")
     made = v.forms()
     assert [(f["plan"], f["closed"]) for f in made] == [(ELSEWHERE["monthly"], True), (ELSEWHERE["yearly"], False)]
-    assert made[1]["returnUrl"].endswith("/pay/done?plan=yearly") and p.locator("#whop iframe").count() == 1
+    assert made[1]["returnUrl"].endswith("/pay/done?plan=yearly") and p.locator("#whops-form iframe").count() == 1
     assert p.url == env.base + "/pay?plan=yearly&utm_source=meta&from=site"
     assert set(p.eval_on_selector_all("[data-whop]", "a => a.map(x => x.href)")) == {plans.checkout("yearly") + "?utm_source=meta"}
     p.evaluate("f => { f.on.onError({message: 'late'}); f.done({result: 'payment', paymentId: 'pay_x'}); f.on.onReady(); }", first)
@@ -657,7 +657,7 @@ def test_leaving_in_the_middle_of_paying_asks_before_it_shows_a_form_again(brows
     p = v.state("form")
     p.reload()                                                                                # nobody touched the form: it simply opens again
     v.state("form")
-    p.locator("#whop iframe").click(position={"x": 30, "y": 30})                              # a buyer in Whop's fields, and whatever follows there
+    p.locator("#whops-form iframe").click(position={"x": 30, "y": 30})                              # a buyer in Whop's fields, and whatever follows there
     v.until("!!(history.state && history.state.pgTried)")
     p.reload()
     v.state("done")
@@ -673,7 +673,7 @@ def test_leaving_in_the_middle_of_paying_asks_before_it_shows_a_form_again(brows
 def test_after_join_no_plan_and_no_address_brings_a_silent_second_form(browser, env):
     v = Visit(browser, env, "/pay?plan=weekly&utm_source=meta")
     p = v.state("form")
-    p.locator("#whop iframe").click(position={"x": 30, "y": 30})                              # "Join" is pressed in there; nobody tells us what follows
+    p.locator("#whops-form iframe").click(position={"x": 30, "y": 30})                              # "Join" is pressed in there; nobody tells us what follows
     v.until("!!sessionStorage.pgTried")
     p.locator("#plans a", has_text="Yearly").tap()
     v.until("location.search.includes('yearly') && document.body.dataset.state === 'form'")
@@ -695,7 +695,7 @@ def test_after_join_no_plan_and_no_address_brings_a_silent_second_form(browser, 
 def test_a_browser_that_lets_us_store_nothing_still_asks_after_a_reload(browser, env):
     v = Visit(browser, env, "/pay?plan=weekly", before="Object.defineProperty(window, 'sessionStorage', {get() { throw new Error('refused'); }});")
     p = v.state("form")
-    p.locator("#whop iframe").click(position={"x": 30, "y": 30})
+    p.locator("#whops-form iframe").click(position={"x": 30, "y": 30})
     v.until("!!(history.state && history.state.pgTried)")
     p.reload()
     v.state("done")

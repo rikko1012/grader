@@ -254,6 +254,7 @@ def test_a_tap_takes_the_pixels_visitor_to_the_form_and_out_of_the_address(visit
     v.page.wait_for_selector("body[data-state='form']")
     assert "wuid" not in v.page.url and "utm_source=ig" in v.page.url
     assert v.page.evaluate("window.__whop.global.skipPixel") is False
+    assert v.page.evaluate("window.whop === undefined")                                    # an element with that id would be taken for the pixel, and none would load
     assert v.page.evaluate("localStorage.getItem('_wuid')") == "wuid_Visitor-1"
     form = v.page.evaluate("window.__whop.forms[0].sent")
     assert form["plan"] == plans.get("monthly").plan_id and form["attribution"]["utmSource"] == "ig"

@@ -41,7 +41,8 @@
   };
   /* Which ad brought a buyer is known by the Whop Pixel's visitor id. On our own address that id lives in the pixel's cookie; this page is on
      another address, so our plan button sent it along (landing_v3.PIXEL_PAY). It goes where the pixel looks for it and out of the address bar.
-     Nobody is followed who asks not to be, and never in the app. */
+     Nobody is followed who asks not to be, and never in the app. (No element of this page may have the id "whop": a browser then answers
+     window.whop with it, and Whop's script takes that for its pixel and loads none.) */
   const quiet = Boolean(navigator.globalPrivacyControl || navigator.doNotTrack === '1' || window.doNotTrack === '1'), pixel = D.pixel === true && !quiet;
   const here = new URL(location.href), visitor = here.searchParams.get('wuid');
   if (visitor !== null) {
@@ -71,7 +72,7 @@
     clearTimeout(timer); clearTimeout(pause);
     try { checkout && checkout.destroy(); } catch { /* a form that broke has nothing left to close */ }
     checkout = null;
-    $('#whop').replaceChildren();
+    $('#whops-form').replaceChildren();
   }
   function stuck(slow) {
     clearTimeout(timer);
@@ -101,7 +102,7 @@
       for (const [k, v] of tags) from[UTM[k]] = v;
       whop = whop || window.WhopElements({appearance: LOOK, skipPixel: !pixel});
       checkout = whop.checkout.create({plan: plan.plan, returnUrl: back.href, attribution: from, onComplete: r => now() && done(r)});
-      const box = $('#whop').appendChild(document.createElement('div'));
+      const box = $('#whops-form').appendChild(document.createElement('div'));
       checkout.create('checkout', {
         onReady: () => { if (now() && document.body.dataset.state !== 'done') { clearTimeout(timer); state('form'); say('Payment form ready.'); } },
         onError: () => { if (now() && document.body.dataset.state !== 'done') stuck(false); },
@@ -174,7 +175,7 @@
   /* Every load of this page is a new checkout at Whop, and Whop has no sign for "a payment is running". So once a buyer has been in the form,
      leaving it (a reload, the phone closing the page, a bank's page and Back) brings the question first, never a silent second form. */
   addEventListener('blur', () => setTimeout(() => {
-    if (document.body.dataset.state === 'form' && $('#whop').contains(document.activeElement)) note('pgTried');
+    if (document.body.dataset.state === 'form' && $('#whops-form').contains(document.activeElement)) note('pgTried');
   }));
   $('#ask .alt').addEventListener('click', e => {
     e.preventDefault();
