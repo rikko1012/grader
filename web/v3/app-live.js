@@ -312,9 +312,8 @@
   /* the room it takes is added under the list or the sheet, and a field that is still under it is brought up. The search of the board is
      at the top and never moves (app-feel.js). */
   var eye = W.visualViewport;
-  /* the app may show its page smaller than 1 (ui_v3.app_scale): that size, not 1, is "nothing zoomed" */
-  var rest0 = Math.min(1, parseFloat((/initial-scale=([\d.]+)/.exec((D.querySelector('meta[name=viewport]') || {}).content || '') || [])[1]) || 1);
-  function eyeTall() { return eye.height * (eye.scale || rest0) / rest0; }
+  /* what is seen of the page, in the page's own pixels, whatever size the app shows it at (ui_v3.app_scale) and with two fingers' zoom taken out */
+  function eyeTall() { return eye.height * (eye.width ? root.clientWidth / eye.width : 1); }
   function field() { var n = D.activeElement; return n && (n.nodeName === 'TEXTAREA' || n.nodeName === 'INPUT' && !/^(?:checkbox|radio|range|button|submit|file)$/.test(n.type)) ? n : null; }
   function room() {
     var n = field(), h = n ? Math.round(root.clientHeight - eyeTall()) : 0;
