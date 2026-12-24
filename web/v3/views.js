@@ -955,7 +955,7 @@
     }
     only(k);
     paintNote();
-    if (middle()) middle().scrollTop = 0;
+    toTop();
   }
 
   /* edge-1224. Line moves and Lines differ belong to the Edge tab: they end with it. The Board tab, another view of the board (Form,
@@ -965,6 +965,15 @@
   function onBoard() { var n = $('hub-board-section'); return !!n && !n.hidden; }
   function pane() { var n = $('hub-board-section'); return n && n.getAttribute('data-rx-mode') || 'board'; }
   function middle() { return $('hub-center'); }
+  /* the list at its top, also over the first pictures of a page that is put back where it was left (upgrade-hub.js section(), app-feel.js) */
+  function toTop() {
+    var n = middle(), left = 8, is = viewsOn();
+    function stop() { left = 0; }
+    if (!n) return;
+    n.addEventListener('touchstart', stop, {passive: true, once: true}); n.addEventListener('wheel', stop, {passive: true, once: true});
+    window.addEventListener('popstate', stop, {once: true});
+    (function set() { if (!left || !onBoard() || viewsOn() !== is) return; left--; if (n.scrollTop) n.scrollTop = 0; requestAnimationFrame(set); })();
+  }
   function viewsOn() { return ['moves', 'differ'].filter(viewOn).join(' '); }
   function only(k) { if (k && V.listLines) V.listLines(); var on = k.split(' '); ['moves', 'differ'].forEach(function (x) { setView(x, on.indexOf(x) > -1); }); }
   function mark(v) { return Object.assign({}, history.state, {edge: v}); }
@@ -983,7 +992,7 @@
     if (!onBoard() || !viewsOn() || pane() !== 'board') return false;
     var s = history.state;
     only('');
-    if (middle()) middle().scrollTop = 0;
+    toTop();
     if (s && s.edgeFrom && s.edgeFrom.hash === location.hash && !covered(s)) { leaving = true; history.back(); }      /* no second step for the same board */
     paintNote();
     return true;

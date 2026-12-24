@@ -453,6 +453,9 @@
     if (!n) return;
     /* the Board tab over Line moves or Lines differ: the plain board again (views.js) */
     if (key === 'board' && hub() && window.ScoutV3.views && window.ScoutV3.views.plain()) { if (e) e.preventDefault(); sync(); return; }
+    /* a second tap goes to the top (in the installed app: app-feel.js) */
+    var on = key === 'board' && hub() && document.getElementById('hub-board-section'), list = document.getElementById('hub-center');
+    if (on && !on.hidden && list && !root.hasAttribute('data-app-feel') && e && e.target.closest('.sc-v3-tabs')) list.scrollTo({top: 0, behavior: window.matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'});
     var b = hub() && hubBtn(n[2]);
     if (b) { if (e) e.preventDefault(); b.click(); paintCurrent(); }
     /* no open hub: the link's own route (the hub's V2 hash) opens it, as any member link does */

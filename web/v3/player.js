@@ -3037,9 +3037,14 @@
   });
   /* edge-1224: the books of a board row open the card at its Lines block (it opened at the top, a screen above them). The block, and what
      stands over it, arrive with the detail: the place is kept until that has settled, or until a finger, a wheel or a key is there first. */
+  var byBooks = '';
   document.addEventListener('click', function (e) {
     var t = e.target.closest && e.target.closest('#hub-rows [data-hub]');
-    if (!t || t.getAttribute('data-hub') !== 'books') return;
+    if (!t) return;
+    if (byBooks && last.id === byBooks) last.top = 0;          /* the same card opened by its name: at its top, not where its books were */
+    byBooks = '';
+    if (t.getAttribute('data-hub') !== 'books') return;
+    byBooks = t.getAttribute('data-id');
     var id = t.getAttribute('data-id'), end = Date.now() + 8000, at = null, since = 0, own = ['touchstart', 'pointerdown', 'wheel', 'keydown', 'popstate'];
     function stop() { end = 0; own.forEach(function (k) { window.removeEventListener(k, stop, true); }); }
     own.forEach(function (k) { window.addEventListener(k, stop, {capture: true, passive: true}); });

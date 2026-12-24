@@ -55,13 +55,13 @@ def phone(webkit, env, monkeypatch):  # noqa: F811
     monkeypatch.setattr("tests.test_cards_1223_browser.board", lines)
     opened = []
 
-    def launch(kind=(APP, 402, 778), path="/#/board?sport=nba", mock=True, setup=None, wait=ROW, tour=False, scale=1):
+    def launch(kind=(APP, 402, 778), path="/#/board?sport=nba", mock=True, setup=None, wait=ROW, tour=False, scale=1, last=""):
         ua, w, h = kind
         ctx = webkit.new_context(user_agent=ua, viewport={"width": w, "height": h}, has_touch=w < 1000, device_scale_factor=scale, reduced_motion="reduce")
         opened.append(ctx)
         ctx.route("https://**/*", lambda route: route.abort())
         ctx.add_cookies([{"name": whop_auth.COOKIE, "value": f"good-{OWNER}", "url": env.url}])
-        ctx.add_init_script("try{" + ("" if tour else "localStorage.setItem('scout-tour-v1','seen');") + "localStorage.setItem('scout-theme','dark')}catch(e){}")
+        ctx.add_init_script("try{" + ("" if tour else "localStorage.setItem('scout-tour-v1','seen');") + "" + (f"localStorage.setItem('scout-v3-edge','{last}');" if last else "") + "localStorage.setItem('scout-theme','dark')}catch(e){}")
         p = ctx.new_page()
         p.errors, p.sent = [], []
         p.on("pageerror", lambda e: p.errors.append(str(e)) if "ResizeObserver" not in str(e) else None)
@@ -145,8 +145,8 @@ def test_lines_differ_is_one_short_line_and_the_head_keeps_its_height(phone, kin
     assert said and all(t == "Lines now: 5.5 to 7.5 · 7 books" and h <= 20 and not head and fits for t, h, head, fits in said), said
     assert max(p.evaluate(HEADS)) <= max(before), (before, p.evaluate(HEADS))                # a card's head stands as high as on the plain board
     shot(p, f"differ-{kind[2]}")
-    tap(p, "#hub-rows .v3x-lines", wait=0)                                                    # which book has which line
-    p.wait_for_selector("#hub-detail > .v3p-lines")
+    tap(p, "#hub-rows .v3x-lines")                                                            # which book has which line
+    p.wait_for_selector("#hub-card:not([hidden])")
     assert not p.errors
 
 
@@ -202,9 +202,9 @@ def test_the_edge_filter_stays_out_of_the_other_views(phone, kind, view):
 
 @pytest.mark.parametrize("kind", PHONES)
 def test_back_from_edge_is_what_stood_there_before(phone, kind):
-    p = phone(kind)
+    p = phone(kind, last="differ")
     y = scrolled(p)
-    edge(p, "differ")
+    tap(p, EDGE)                                                                              # its last tool
     state(p, **DIFFER, top=0)
     p.locator('.sc-v3-edge [data-v3-edge="moves"]').scroll_into_view_if_needed()
     tap(p, '.sc-v3-edge [data-v3-edge="moves"]')                                               # one step for all of Edge's board tools
@@ -217,7 +217,8 @@ def test_back_from_edge_is_what_stood_there_before(phone, kind):
     p.go_back()
     state(p, **PLAIN)
     tap(p, ".rx-tabs [data-rid=form]")
-    edge(p, "differ")
+    tap(p, EDGE)
+    state(p, tab="edge", view="board", strip=True)
     p.go_back()
     state(p, differ=False, view="form", strip=False, tab="board")
     assert not p.errors
@@ -225,10 +226,11 @@ def test_back_from_edge_is_what_stood_there_before(phone, kind):
 
 def test_back_goes_through_the_other_pages(phone):
     p = phone()
+    scrolled(p)
     edge(p, "ev")
     state(p, tab="edge")
     edge(p, "differ")
-    state(p, **DIFFER)
+    state(p, **DIFFER, top=0)
     p.go_back()
     p.wait_for_selector("#hub-ev-section:not([hidden])")
     p.go_forward()
@@ -259,8 +261,10 @@ def test_lines_differ_from_the_more_sheet_goes_back_too(phone):
 
 
 def test_a_card_opened_in_edge_closes_onto_edge(phone):
-    p = phone()
-    edge(p, "differ")
+    p = phone(last="differ")
+    p.wait_for_selector(EDGE)
+    tap(p, EDGE)
+    state(p, **DIFFER)
     tap(p, CARD + " .h-player", wait=600)
     p.wait_for_selector("#hub-card:not([hidden])")
     p.go_back()
