@@ -79,7 +79,8 @@ def open_page(engine, env, monkeypatch):  # noqa: F811
         p.free = lambda: [nba(r) for r in p.held]
 
         def api(route):
-            if hold and "/board?sport=nba" in route.request.url:
+            u = route.request.url.split("/api/upgrade/")[-1]
+            if hold and u.startswith("board") and (u + "&").startswith("board?sport=nba&") == (hold == "nba") and (hold == "nba" or "sport=" not in u):
                 p.held.append(route)
             else:
                 nba(route)
@@ -126,7 +127,7 @@ def silent(p):
 
 @pytest.mark.parametrize("kind", PAGES)
 def test_cold_start_draws_nothing_until_the_board_is_in(open_page, kind):
-    p = open_page([line(1, "Marlon Reyes", "a", p=.602)], ["nba|player1", "nba|player77"], kind, hold=True)
+    p = open_page([line(1, "Marlon Reyes", "a", p=.602)], ["nba|player1", "nba|player77"], kind, hold="nba")
     p.wait_for_selector("#hub-picks-body .h-empty")
     p.wait_for_timeout(900)
     assert p.held, "the NBA board was asked for and has not answered"
@@ -140,17 +141,22 @@ def test_cold_start_draws_nothing_until_the_board_is_in(open_page, kind):
 
 
 def test_a_sport_not_read_yet_shows_nothing_and_comes_with_its_board(open_page, env):  # noqa: F811
-    p = open_page([line(1, "Marlon Reyes", "a", p=.602)], ["cs2|vargo"], path="/#/board?sport=nba")
+    p = open_page([line(1, "Marlon Reyes", "a", p=.602)], ["cs2|vargo"], path="/#/board?sport=nba", hold="cs2")
     p.wait_for_selector("#hub-rows>tr[data-record]")
     p.wait_for_timeout(600)
     to(p, "picks")
     read(p)
-    assert not p.evaluate("GraderBell().records.some(r => r.sport === 'cs2')"), "CS2 is not read by this visit"
+    assert not p.evaluate("GraderBell().records.some(r => r.sport === 'cs2')"), "CS2 has not answered this visit"
     silent(p)
     to(p, "board")
     p.evaluate("document.querySelector('#hub-sports [data-hub=sport][data-id=cs2]').click()")
-    p.wait_for_function("GraderBell().records.some(r => r.sport === 'cs2')")
+    p.wait_for_timeout(300)
+    assert p.held
     to(p, "picks")
+    silent(p)
+    p.free()                                                                       # the page stands on My picks while the board comes in
+    p.wait_for_selector(STRIP)
+    p.wait_for_function("GraderBell().records.some(r => r.sport === 'cs2')")
     chips = p.evaluate(CHIPS)
     row = p.evaluate("""() => { const k = document.querySelector('.v3c-star-chip').dataset.star, r = GraderBell().records.find(r => GraderBell().key(r) === k);
       return [r.player.key, r.scout.side, r.offer.line, r.offer.platform_label, r.market.line_type, !!r.scout.hold]; }""")
