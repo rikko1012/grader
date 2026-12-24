@@ -288,7 +288,7 @@ def test_only_the_rows_that_changed_are_made_and_they_are_the_whole_paints_rows(
     """A moved line anywhere made the page paint everything (half a second and more on a phone, every 15 s). Now: that player's row, and it is
     the row a whole paint gives."""
     # a row as a list of its names, attributes (in any order) and texts; how old a price is may pass a minute on the way
-    look = """()=>{const of=n=>n.nodeType===3?n.data.replace(/\\b\\d+m( ago)?|\\bnow\\b|Just now/g,'~'):[n.nodeName,n.getAttributeNames().sort().map(a=>a+'='+n.getAttribute(a).replace(/\\b\\d+m( ago)?|\\bnow\\b|Just now/g,'~')),[...n.childNodes].map(of)];
+    look = """()=>{const of=n=>n.nodeType===3?n.data.replace(/\\b\\d+ ?m(in)?( ago)?|\\bnow\\b|just now/gi,'~'):[n.nodeName,n.getAttributeNames().sort().map(a=>a+'='+n.getAttribute(a).replace(/\\b\\d+ ?m(in)?( ago)?|\\bnow\\b|just now/gi,'~')),[...n.childNodes].map(of)];
       return Object.fromEntries([...document.querySelectorAll('#hub-rows>tr[data-record]')].map(t=>[t.dataset.record,JSON.stringify(of(t))]))}"""
     with Page(engine, board, size) as g:
         p = g.p
