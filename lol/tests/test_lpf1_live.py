@@ -241,6 +241,10 @@ def test_the_child_waits_for_another_helper_job_instead_of_giving_no_answer(tmp_
     assert len(ran) == 2
 
 
+def test_its_turn_is_the_one_the_worst_case_was_worked_out_for():
+    assert (C.PEAK_MB, C.TURN_WAIT_S, C.TURN_LATE_S) == (300, 300, 600)          # tests/test_one_job_1223.py, eight hours
+
+
 def test_shipped_artifact_loads_and_has_the_accepted_configuration():
     art = L.load_artifact()
     assert art is not None and art["version"] == C.VERSION and art["variant"] == "W" and art["offset_live"] is True

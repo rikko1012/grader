@@ -259,13 +259,15 @@ class Day:
         return False
 
 
+LPF1_MB, LPF1_WAIT_S, LPF1_LATE_S = 300, 300, 600       # = lol/lpf1_client.py (lol/tests/test_lpf1_live.py checks them)
+
+
 @pytest.mark.parametrize("web", [2000, 3050])
 def test_dota_and_lol_stay_fresh_over_eight_hours_in_the_worst_case(monkeypatch, web):
     import dota_forecast_worker as dota
     import esports_stale
     import learning
     import server
-    from lol import lpf1_client
     monkeypatch.setattr(dota, "PASS_RESERVE_MB", 350)
     d = Day(monkeypatch, web)
     t0 = d.t
@@ -292,7 +294,7 @@ def test_dota_and_lol_stay_fresh_over_eight_hours_in_the_worst_case(monkeypatch,
             lol_at, lol_due = d.t, d.t + 600
         if not any(k.startswith("lol-") for k in d.run):
             if "lol-lpf1" in mb._WAITS or (minute and d.t >= lol_due):
-                d.start("lol-lpf1", 60, lpf1_client.PEAK_MB, max_wait_s=lpf1_client.TURN_WAIT_S, urgent=True, late_s=lpf1_client.TURN_LATE_S)
+                d.start("lol-lpf1", 60, LPF1_MB, max_wait_s=LPF1_WAIT_S, urgent=True, late_s=LPF1_LATE_S)
             elif minute and d.t >= build_due and d.start("lol-build", 137, 400, max_wait_s=1800):
                 build_due, export = d.t + 1800, True
             elif minute and export and "lol-build" not in d.run and d.start("lol-export", 259, 400, max_wait_s=1800):

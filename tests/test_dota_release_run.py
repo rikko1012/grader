@@ -1,4 +1,5 @@
 """dr-1209: owner-only trigger for the DOTA-REL-1 release check (export -> gradecore dota-release) on the server."""
+import contextlib
 import os
 import subprocess
 import sys
@@ -80,6 +81,42 @@ def test_one_run_at_a_time_and_refused_under_memory_pressure(fresh):
     drr._S["running"] = False
     r = drr.start(run=lambda *a, **k: None, admission=lambda: {"allowed": False, "reason": "memory pressure"})
     assert r["started"] is False and "memory" in r["reason"] and drr._S["running"] is False
+
+
+@pytest.mark.parametrize("which", ["release", "legs"])
+def test_the_children_wait_for_the_running_helper_job(fresh, monkeypatch, which):
+    """Dec 23, 2026: this 600 MB export was the last large child that started on top of another one."""
+    import dota_cal_run as dcr
+    import membudget
+    monkeypatch.setattr(membudget, "worker_headroom", lambda *a, **k: dict(OK))
+    monkeypatch.setattr(dcr, "_S", dict(drr._S, tail={}))
+    m, polled, seen = (drr if which == "release" else dcr), [], []
+    first = membudget.take_turn("learning", 578)
+    assert first.how == "turn"
+
+    def pause(s):
+        polled.append((m._S["step"], len(seen)))
+        if len(polled) == 3:
+            first.release()
+    monkeypatch.setattr(membudget.job.__wrapped__, "__defaults__", (600, None, 5, pause, time.time))
+
+    def run(cmd, **kw):
+        seen.append(membudget.jobs()["dota-export"]["state"])
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+    try:
+        assert m.start(run=run, admission=lambda: OK)["started"] is True
+        for _ in range(300):
+            if not m._S["running"]:
+                break
+            time.sleep(0.01)
+    finally:
+        first.release()
+    assert polled == [("waiting for its turn", 0)] * 3 and seen == ["running"] * 2 and m._S["result"] == "ok"
+    # no turn for an hour: nothing runs, and the page says why
+    monkeypatch.setattr(membudget, "job", lambda *a, **k: contextlib.nullcontext(None))
+    m._S.update(running=True)
+    m._run(run)
+    assert len(seen) == 2 and "no room" in m._S["result"] and m._S["running"] is False
 
 
 def test_endpoints_are_admin_only(site, fresh, monkeypatch):
