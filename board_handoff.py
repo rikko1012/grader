@@ -8,7 +8,7 @@ A carried answer is sent only while every one of these holds, else the start is 
   - the board under it is at most workspace_ready.BOARD_S old (110 s; a slip check refuses a board at 120 s), and no price deadline in
     it ended longer ago than workspace_ready allows for its own answers (GRACE_S);
   - no game in it has reached its lock or start since the answer was made;
-  - the code that makes the board, every switch and the self-audit holds are the same as when it was made;
+  - the program and its tables (code()), every switch and the self-audit holds are the same as when it was made;
   - this process has no board of that sport yet.
 The file is read once and deleted at that moment; a copy in memory leaves with its first own board or at its age limit.
 
@@ -30,11 +30,9 @@ FIRST_WAIT_S = 9.0                   # the page gives up on a board read after 1
 RETRY_S = 2
 ASKED_S = 1800                       # a sport asked for this recently is made first by the next process
 HERE = Path(__file__).resolve().parent
-# what an answer is made by: another version of any of these = the answer is not carried over
-FILES = ("board_handoff.py", "workspace_sports.py", "workspace_listings.py", "workspace_ready.py", "workspace_expansion.py",
-         "workspace_newsports.py", "grade_every.py", "standard_line.py", "supplemental_quotes.py", "supplemental_books.py", "market_column.py",
-         "league_ready.py", "prop_lines_all.py", "quote_identity.py", "novig_quotes.py", "pickem_extra.py", "sleeper_extra.py", "self_audit.py", "units_all.py", "offer_sides.py", "grade_display.py")
-STEPS = ("_ready_board", "_league_snapshot", "_league_board", "_with_comparison", "_comparison_body", "_priced_body", "_held_body", "_member_body")   # of workspace_api
+# what an answer is made by: every program file and every table that ships with it (Dec 24, 2026: a hand-kept list of 21 files left out
+# modules that decide a chance, a letter or a stake). Pages, styles and tests are not in it: a release of only those carries the boards on.
+KINDS = (".py", ".json", ".csv", ".gz")
 SWITCHES = re.compile(r"^(SCOUT|SPORTS|EXPANSION|NEWSPORTS?|NBA|NFL|SOCCER|TENNIS|UI|PICKEM|KALSHI|AUTOBUILD)_|^RENDER$")
 _TIMES = re.compile(rb'"(?:lock_utc|start_utc)"\s*:\s*"([^"]{10,40})"')
 _LOCK = threading.Lock()
@@ -57,23 +55,32 @@ def reset():
             d.clear()
         _DONE.clear()
         del FIRST[:]
-        _CODE[0] = None
         STATS.update(saved=None, loaded=None, sent=0, asked_again=0, refused={})
 
 
 def code():
-    """One number for the program text that makes the answers."""
+    """One number for the program text that makes the answers (1,500 files, 45 MB: 0.3 s, once per process, one file in memory at a time)."""
     if _CODE[0] is None:
-        import inspect
-
-        import workspace_api
         h = hashlib.sha256()
-        for name in FILES:
-            h.update(name.encode() + b"\0" + (HERE / name).read_bytes().replace(b"\r\n", b"\n") + b"\0")
-        for name in STEPS:
-            h.update(inspect.getsource(getattr(workspace_api, name)).encode("utf-8") + b"\0")
+        for folder, below, names in os.walk(HERE):
+            below[:] = sorted(d for d in below if d not in ("tests", "__pycache__", "node_modules") and not d.startswith("."))
+            for name in sorted(names):
+                if name.endswith(KINDS) or name == "requirements.txt":
+                    path = Path(folder) / name
+                    text = path.read_bytes()
+                    if not name.endswith(".gz"):
+                        text = text.replace(b"\r\n", b"\n")
+                    h.update(f"{path.relative_to(HERE).as_posix()}\0{len(text)}\0".encode("utf-8", "replace") + text)
         _CODE[0] = h.hexdigest()
     return _CODE[0]
+
+
+def _code_early():
+    """Worked out soon after the start, so that save() has it at once when the process is asked to stop."""
+    try:
+        code()
+    except OSError:                                      # save() tries again; without it nothing is carried over
+        pass
 
 
 def state_of(sport):
@@ -193,6 +200,8 @@ def load(folder, now=None):
         return _load(folder, now)
     finally:
         _READ.set()
+        if on() and _CODE[0] is None:                    # there was no file to compare with
+            threading.Thread(target=_code_early, name="handoff-code", daemon=True).start()
 
 
 def _load(folder, now=None):

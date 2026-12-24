@@ -145,6 +145,116 @@ def test_a_broken_state_folder_never_stops_a_job(anon, monkeypatch, tmp_path):
     turn.release()
 
 
+# ------------------------------------------------------------------------------------------ odd state files (they outlive a restart)
+ODD = ['{"name": "dota-pass", "pid": 472, "born": 1812, "child": 472, "child_born": 1812}',            # what a full disk left behind
+       '{"name": "dota-pass", "state": "resting"}', '{"name": "dota-pass", "state": ["running"]}', '{"name": 5, "state": "idle"}',
+       '{"name": ["x"], "state": "running", "pid": "a", "since": {}}', '[1]', '', '\x00\x00', '[' * 100000,
+       '{"name": "dota-pass", "state": "waiting", "urgent": true, "beat": "now", "since": "abc", "max_wait_s": [], "pid": %PID%, "born": %BORN%}',
+       '{"name": "dota-pass", "state": "running", "reason": ["beside"], "since": "abc", "peak_mb": "350", "pid": %PID%, "born": %BORN%}',
+       '{"name": "dota-pass", "state": "running", "reason": "turn", "since": NaN, "peak_mb": Infinity, "pid": 1e999, "born": 1}',
+       '{"name": "dota-pass", "state": "idle", "runs": "3", "longest_s": "x", "longest_wait_s": {}, "last": 7}']
+
+
+@pytest.mark.parametrize("text", ODD)
+def test_an_odd_state_file_stops_no_job_and_is_replaced_by_the_next_write(anon, text):
+    folder = mb.jobs_dir()
+    folder.mkdir(parents=True)
+    text = text.replace("%PID%", str(os.getpid())).replace("%BORN%", str(mb._born(os.getpid())))
+    (folder / "dota-pass.json").write_text(text, encoding="utf-8")
+    t = time.time()
+    mb.jobs(t), mb.urgent_overdue(t)
+    a = mb.take_turn("learning", 500, now=t)
+    assert a is not None and a.how == "turn"                            # the lock is free: whatever the file says, nobody runs
+    a.release()
+    b = mb.take_turn("dota-pass", 350, urgent=True, now=t)              # the job whose own file it is
+    assert b.how == "turn"
+    b.child(os.getpid())
+    assert mb.jobs()["dota-pass"]["state"] == "running"
+    b.release()
+    st = mb.jobs()["dota-pass"]
+    assert st["state"] == "idle" and st["runs"] == 1 and st["last"]["how"] == "turn"
+    assert mb.take_turn("veto-table", 200, now=t).how == "turn"          # and the turn was given back
+
+
+def test_states_that_cannot_be_read_at_all_leave_the_decision_to_the_lock(anon, monkeypatch):
+    monkeypatch.setattr(mb, "jobs", lambda now=None: 1 / 0)
+    a = mb.take_turn("learning", 500)
+    assert a.how == "turn" and mb.take_turn("dota-pass", 350) is None
+    a.release()
+
+
+class Disk:
+    """A data disk that is full while `full`: nothing can be written, files can still be deleted."""
+    def __init__(self, monkeypatch):
+        self.full, real = False, Path.write_text
+
+        def write(path, *a, **k):
+            if self.full and "jobs" in str(path):
+                path.touch()
+                raise OSError(28, "No space left on device")
+            return real(path, *a, **k)
+        monkeypatch.setattr(Path, "write_text", write)
+
+
+def test_a_disk_full_at_the_start_of_a_job_leaves_a_whole_state_once_the_child_is_noted(anon, monkeypatch):
+    disk = Disk(monkeypatch)
+    disk.full = True
+    t = time.time()
+    turn = mb.take_turn("dota-pass", 350, urgent=True, now=t)
+    assert turn.how == "turn" and list(mb.jobs_dir().glob("*.tmp")) == []
+    disk.full = False
+    turn.child(os.getpid())
+    st = mb.jobs(t + 5)["dota-pass"]
+    assert (st["state"], st["reason"], st["peak_mb"], st["for_s"]) == ("running", "turn", 350, 5)
+    turn.release()
+    turn.child(os.getpid())                                           # a late note never brings an ended job back
+    assert mb.jobs()["dota-pass"]["state"] == "idle"
+
+
+@pytest.mark.parametrize("how", ["turn", "beside"])
+def test_a_disk_full_at_the_end_of_a_job_leaves_nothing_that_says_it_runs(anon, monkeypatch, how):
+    disk, t = Disk(monkeypatch), time.time()
+    first = mb.take_turn("learning", 500, now=t) if how == "beside" else None
+    if first:
+        assert mb.take_turn("lol-build", 400, max_wait_s=5, now=t) is None
+    turn = mb.take_turn("lol-build", 400, max_wait_s=5, now=t + 6)
+    assert turn.how == how
+    disk.full = True
+    turn.release()
+    if first:
+        first.release()
+    disk.full = False
+    assert "lol-build" not in mb.jobs() and list(mb.jobs_dir().glob("*.tmp")) == []
+    assert mb.take_turn("lol-lpf1", 300, urgent=True, now=t + 7).how == "turn"
+
+
+def test_a_job_that_ran_with_the_turn_is_over_when_the_turn_is_free(anon):
+    t = time.time()
+    mb._write_job("lol-build", state="running", since=t, reason="turn", peak_mb=400)      # this process lives, so it reads as running
+    assert mb.jobs()["lol-build"]["state"] == "running"
+    a = mb.take_turn("lol-lpf1", 300, urgent=True, now=t)
+    assert a.how == "turn"
+    a.release()
+    mb._write_job("lol-build", state="running", since=t, reason="beside", peak_mb=400)    # this one never had the lock: it counts
+    assert mb.take_turn("lol-lpf1", 300, urgent=True, now=t) is None
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="process states are read from /proc")
+def test_an_ended_job_nobody_collected_is_not_running(anon):
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    try:
+        end = time.time() + 20
+        stat = lambda: Path(f"/proc/{p.pid}/stat").read_text().rsplit(")", 1)[1].split()
+        while stat()[0] != "Z" and time.time() < end:
+            time.sleep(.05)
+        assert stat()[0] == "Z" and mb._born(p.pid) is None
+        mb._write_job("dota-c2-fit", state="running", since=time.time(), reason="beside", peak_mb=600, child=p.pid, child_born=int(stat()[19]))
+        assert mb.jobs()["dota-c2-fit"]["state"] == "ended"
+        assert mb.take_turn("dota-pass", 350, urgent=True).how == "turn"
+    finally:
+        p.wait()
+
+
 HOLD = ("import os, sys, time; sys.path.insert(0, sys.argv[1]); import membudget as mb; t = mb.take_turn(sys.argv[2], 400); "
         "print('held' if t else 'no', flush=True); time.sleep(60)")
 

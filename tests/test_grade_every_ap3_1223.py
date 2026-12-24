@@ -8,7 +8,7 @@ import pytest
 import grade_every as g
 from tests.test_grade_every_1223 import NOW, body, hist, on, read, row  # noqa: F401 (`on` is the module's own fixture)
 
-SWITCHES = ("SCOUT_NEWSPORT_HONEST", "SCOUT_CBB_WIDTH", "SCOUT_NEWSPORT_PAID", "SCOUT_CFB_HALF", "SCOUT_NFL_REC_SPREAD")
+SWITCHES = ("SCOUT_NEWSPORT_HONEST", "SCOUT_CBB_WIDTH", "SCOUT_NEWSPORT_PAID", "SCOUT_CFB_HALF", "SCOUT_NFL_REC_SPREAD", "SCOUT_CBB_ORDER")
 
 
 @pytest.fixture(autouse=True)
@@ -231,3 +231,38 @@ def test_the_lower_line_is_never_less_likely_to_go_over(held):
     out = scout(row(1, sport="cbb", app="underdog", line=18.5, over=.7, under=None, scout=high),
                 row(2, sport="cbb", app="prizepicks", line=17.5, scout=own(.62, "A-")), sport="cbb")
     assert out["o1"]["p_over"] <= out["o2"]["p_over"] + 1e-6
+
+
+def test_the_order_of_lines_can_raise_a_one_sided_pick_and_has_its_own_way_back(monkeypatch):
+    """Meant: 17.5 is offered both ways and read Over 51.3%, so Over 16.5 is not a D. By itself the same line is one (44.6%). With std-1 on
+    16.5 is not the standard line: its chance follows, and it has no letter or stake either way."""
+    rows = [row(1, sport="cbb", app="underdog", line=16.5, under=None, scout=own(.62, "A-")),
+            row(2, sport="cbb", app="prizepicks", line=17.5, scout=own(.60, "B+"))]
+    s = scout(*rows, sport="cbb")["o1"]
+    assert (s["side"], s["grade"], s["units"], s["p_side"]) == ("over", None, None, pytest.approx(.513175, abs=1e-6))
+    monkeypatch.setenv("SCOUT_STD_LINE", "0")
+    g.reset()
+    s = scout(*rows, sport="cbb")["o1"]
+    assert (s["side"], s["grade"], s["units"], s["p_side"]) == ("over", "Lean", .5, pytest.approx(.513175, abs=1e-6))
+    monkeypatch.setenv("SCOUT_CBB_ORDER", "0")
+    g.reset()
+    s = scout(*rows, sport="cbb")["o1"]
+    assert (s["side"], s["grade"], s["units"], s["p_side"]) == ("over", "D", .1, pytest.approx(.445919, abs=1e-6))
+
+
+@pytest.mark.parametrize("sport", ["cbb", "nhl", "cfb"])
+@pytest.mark.parametrize("app", ["prizepicks", "underdog", "sleeper", "dabble", "fanduel", "polymarket", "draftkings"])
+@pytest.mark.parametrize("stat", ["points", "never_seen_stat"])
+def test_any_app_and_a_stat_nobody_knows_keep_the_side_and_never_gain_a_letter(sport, app, stat):
+    before = g.STATS["errors"]                                             # counts the whole test session
+    for player in ("p1", "p1+p2"):                                         # two players on one line
+        for side in g.SIDES:
+            for over, under in ((None, 1.7), (1.7, None), (1.7, 1.7), (.6, 1.4)):
+                g.reset()
+                r = row(1, sport=sport, app=app, stat=stat, player=player, over=over, under=under, scout=own(.68, "A", side))
+                if not r["offer"][side]["offered"]:
+                    continue
+                s = scout(r, sport=sport)["o1"]
+                assert s["side"] == side and g.RANK.index(s["grade"]) >= g.RANK.index("A") and s["units"] > 0
+                assert s["p_side"] == s["p_" + side] and s["p_over"] + s["p_under"] == pytest.approx(1, abs=2e-6)
+    assert g.STATS["errors"] == before
