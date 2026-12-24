@@ -165,7 +165,8 @@
     return new ApiError(401, { error: "account_changed" });
   }
   const sessionError = () => {                                            /* a sentence, never "api 401", wherever a caller prints e.message */
-    const text = SESSION.ended && SESSION.ended.signedIn ? "Your Whop membership no longer includes Grader. The notice at the top has the way back."
+    const text = SESSION.ended && SESSION.ended.apple ? "Your Apple subscription is not running. The notice at the top has the way back."
+      : SESSION.ended && SESSION.ended.signedIn ? "Your Whop membership no longer includes Grader. The notice at the top has the way back."
       : "Your sign-in has ended. The notice at the top has the way back.";
     /* ar-r2 glue: the EV / Arbitrage callers (upgrade-ev.js, the hub's price-check dialog) print e.doc.error before e.message, so the
        doc carries the same sentence; the machine code stays in doc.code */
@@ -185,7 +186,7 @@
         const r = await fetch("/auth/me", { credentials: "same-origin", cache: "no-store", signal: ac.signal });
         const me = r.ok ? await r.json() : null;
         if (isObj(me) && me.required && !me.member) {
-          SESSION.ended = { signedIn: !!me.signed_in, upgrade: isStr(me.upgrade) && /^https:\/\/whop\.com\//.test(me.upgrade) ? me.upgrade : "" };
+          SESSION.ended = { signedIn: !!me.signed_in, apple: me.billing === "apple", upgrade: isStr(me.upgrade) && /^https:\/\/whop\.com\//.test(me.upgrade) ? me.upgrade : "" };
           sessionBanner();
         }
       } catch (e) { /* offline, busy or past 8 s: nothing is decided, the next failure asks again */ }
@@ -209,7 +210,10 @@
     const box = document.createElement("div");
     box.id = "u-session"; box.className = "u-session"; box.setAttribute("role", "alert");
     const go = esc(signInHref());
-    box.innerHTML = s.signedIn
+    box.innerHTML = s.apple                                              /* bought in the iPhone app: its first page has the plans and Apple's own settings */
+      ? `<p><b>Your Apple subscription is not running.</b> The next page has the way back. Your slip is kept on this phone.</p>` +
+        `<div class="u-session-act"><a class="u-session-go" href="/">Open it</a></div>`
+      : s.signedIn
       ? `<p><b>Your Whop membership no longer includes Grader.</b> Renew it on Whop, then press Check again to come back${IN_APP ? "" : " to this page"}. Your slip is kept on this ${IN_APP ? "phone" : "browser"}.</p>` +
         `<div class="u-session-act">${s.upgrade ? `<a class="u-session-go" href="${esc(s.upgrade)}">Renew on Whop</a>` : ""}<a href="${go}">Check again</a></div>`
       : `<p><b>Your sign-in has ended.</b> Sign in with Whop to come back${IN_APP ? "" : " to this page"}. Your slip is kept on this ${IN_APP ? "phone" : "browser"}.</p>` +

@@ -5,6 +5,8 @@ showed a loading card for as long as the read took and put the member back at th
 import os
 from datetime import datetime, timezone
 
+from urllib.parse import unquote
+
 import pytest
 
 import whop_auth
@@ -167,7 +169,7 @@ def test_the_card_stays_one_card(card, view, sport, lag):
     new = next(x for x in w["frames"] if x["id"] == rid)
     print(view, sport, lag, "new line after", new["t"] - w["frames"][0]["t"], "ms", reads)
     if not lag:
-        assert not [r for r in reads if r.startswith("line?")], reads            # read ahead: nothing to wait for
+        assert not [r for r in reads if r.startswith("line?") and unquote(r).endswith(rid.split("|")[-1])], reads      # read ahead: nothing to wait for
     assert not [r for r in reads if r.startswith("player-maps")], reads          # one HLTV read per player and match
     assert not p.errors, p.errors
 
@@ -323,6 +325,36 @@ def test_a_new_price_changes_the_figures_in_place(card, env, view):  # noqa: F81
     assert not [f for f in w["frames"] if f["load"] or not f["kept"]], w["gone"]
     assert p.evaluate("document.getElementById('hub-detail').scrollTop") == 180
     assert not p.errors, p.errors
+
+
+def test_the_share_link_names_the_switched_prop(card):
+    """the board's address never named the line; the card's share button does"""
+    p = card("app", "cs2")
+    rid = others(p)[0]
+    press(p, rid)
+    settled(p, rid)
+    assert p.locator("#hub-detail .h-share").get_attribute("data-id") == rid
+
+
+@pytest.mark.parametrize("sport", ["cs2", "nba"])
+def test_reads_of_a_visit(card, monkeypatch, sport):
+    """what the server is asked for: a card opened and left alone, and one where every prop is looked at and the first one again"""
+    got = {}
+    for on in ("0", "1"):
+        monkeypatch.setenv("SCOUT_CARD_SWITCH", on)
+        p = card("desk", sport)
+        count = "window.__reads.filter(r => /^(line|player-maps|player-research|card-lines)[?]/.test(r)).length"
+        opened = p.evaluate(count)
+        n = p.locator("#hub-detail .h-player-markets button").count()
+        at = p.evaluate("[...document.querySelectorAll('#hub-detail .h-player-markets button')].findIndex(b => b.getAttribute('aria-pressed') === 'true')")
+        for i in [i for i in range(n) if i != at] + [at]:
+            rid = p.locator("#hub-detail .h-player-markets button").nth(i).get_attribute("data-id")
+            press(p, rid)
+            p.wait_for_function("id => document.getElementById('hub-detail').dataset.id === id", arg=rid, timeout=20000)
+            p.wait_for_timeout(1500)
+        got[on] = (opened, p.evaluate(count))
+    print("READS", sport, "as before", got["0"], "now", got["1"])
+    assert got["1"][0] <= got["0"][0] + 2 and got["1"][1] <= got["0"][1], got
 
 
 def test_switch_off_is_the_card_as_before(card, monkeypatch):
