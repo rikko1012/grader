@@ -937,6 +937,7 @@
     if (!$(VIEWS[k].btn)) return;
     var bs = $('hub-board-section'), board = hubBtn('board');
     if (bs && bs.hidden && board) board.click();
+    if (V.listLines) V.listLines();
     setView(k, true);
     paintNote();
     var t = $('v3x-view-note'); if (t && t.scrollIntoView) t.scrollIntoView({block: 'nearest'});
