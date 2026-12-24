@@ -57,7 +57,7 @@
     network: 'This did not load. Check your connection.', busy: 'This did not load.'};
   function error(el, e, retry) {
     if (!(e && e.kind)) console.error(e);
-    if (e && e.kind === 'auth') el.innerHTML = '<p class="vt-say" role="alert">Your session has ended. <a href="/auth/login">Sign in with Whop</a></p>';
+    if (e && e.kind === 'auth') el.innerHTML = '<div class="sc-errbox" role="alert">' + V.ICON.alert + '<p>Your session has ended.</p><a class="sc-btn" href="/auth/login">Sign in with Whop</a></div>';
     else V.state(el, 'error', {text: WHY[e && e.kind] || WHY.busy, retry});
   }
   const kept = v => v.kept ? `<p class="vt-say" role="status">${v.kept === 'offline' ? 'You are offline.' : 'The update did not load.'} This is from ${esc(age(new Date(v.at).toISOString()))}. <button type="button" class="vt-link" data-vt="again">Try again</button></p>` : '';

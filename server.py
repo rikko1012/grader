@@ -5822,12 +5822,12 @@ go();window.addEventListener('hashchange',go);
 })();</script>""",
                   "cs2": br"""<script>(function(){
 if(!document.documentElement.hasAttribute('data-ui-v3'))return;
-function go(){var q=new URLSearchParams(location.search),m=/^#(one|slate|matches)(?:\/([a-z]+))?$/.exec(location.hash),n;
-if(q.has('slip')||(!m&&(!q.has('p')||/^#\//.test(location.hash)||q.get('bv')==='1')))return;
-n=new URLSearchParams();n.set('v3',m?m[1].replace('one','grader'):'grader');
-if(m&&m[1]==='matches'){if(m[2])n.set('bk',m[2]);}
-else if(!m||m[1]==='one')['p','l','t','lt','sc','bk','tm','vs','st'].forEach(function(k){if(q.get(k))n.set(k,q.get(k));});
-location.replace('/#/tools?'+n);}
+function go(){var h=location.hash,q=new URLSearchParams(location.search),m=/^#(one|slate|matches)(?:\/([a-z]+))?$/.exec(h),n='';
+if(q.has('slip')||!m&&(!q.has('p')||/^#\//.test(h)||q.get('bv')==='1'))return;
+m=m||[h,'one'];
+q.delete('view');
+if(m[1]==='one')n=q+''&&'&'+q;else if(m[2])n='&bk='+m[2];
+location.replace('/#/tools?v3='+m[1].replace('one','grader')+n);}
 go();window.addEventListener('hashchange',go);
 })();</script>"""}
 

@@ -45,7 +45,7 @@
     }
     if (signal && signal.aborted) return {gone: true};
     if (x.status === 200 && x.doc) return {doc: x.doc};
-    if (x.status === 401) return x.doc && x.doc.signed_in || await signedIn() ? {error: 'This did not load. Try again.', retry: true} : {error: 'Your session has ended. Sign in again to go on.', signin: true};
+    if (x.status === 401) return x.doc && x.doc.signed_in || await signedIn() ? {error: 'This did not load. Try again.', retry: true} : {error: 'Your session has ended.', signin: true};
     if (x.status === 429) return {error: 'That was a lot at once. Wait a minute, then try again.', retry: true};
     if (x.status === 400 || x.status === 404) return {error: say(x.doc && x.doc.error) || 'Check the name and the line.', names: x.doc && x.doc.suggestions || [], final: true};
     return {error: 'This did not load. Check your connection and try again.', retry: true};
@@ -152,12 +152,12 @@
   const fact = (k, v) => (v || v === 0 ? '<div><dt>' + k + '</dt><dd>' + v + '</dd></div>' : '');
   const facts = (h) => (h ? '<dl class="c2-facts">' + h + '</dl>' : '');
   function problem(e, act) {
-    return '<div class="c2-note" role="alert"><p>' + esc(e.error) + '</p>' + (e.signin ? '<a class="c2-btn" href="/auth/login">Sign in</a>' : e.retry ? btn(act, 'Try again') : '') +
-      (e.names && e.names.length ? '<p class="c2-sub">Did you mean</p><div class="c2-row">' + e.names.slice(0, 5).map((n) => btn('name', esc(n), ' data-v="' + esc(n) + '"', 'is-small')).join('') + '</div>' : '') + '</div>';
+    return '<div class="sc-errbox" role="alert">' + V.ICON.alert + '<p>' + esc(e.error) + '</p>' + (e.signin ? '<a class="sc-btn" href="/auth/login">Sign in with Whop</a>' : e.retry ? '<button type="button" class="sc-btn" data-c2="' + act + '">Try again</button>' : '') + '</div>' +
+      (e.names && e.names.length ? '<p class="c2-sub">Did you mean</p><div class="c2-row">' + e.names.slice(0, 5).map((n) => btn('name', esc(n), ' data-v="' + esc(n) + '"', 'is-small')).join('') + '</div>' : '');
   }
-  const TABS = [['grader', 'One prop'], ['slate', 'Slate'], ['matches', 'Matches']], TITLE = {grader: 'Prop grader', slate: 'Slate', matches: 'Match research'};
+  const TABS = [['grader', 'One prop'], ['slate', 'Slate'], ['matches', 'Matches']], TITLE = {grader: 'Prop grader', slate: 'Slate', matches: 'Match research'}, SUB = {grader: 'Any CS2 player, any line', slate: 'Up to 15 props at once', matches: 'Every open line, match by match'};
   function frame(body) {
-    return '<div class="c2"><h1 tabindex="-1">' + TITLE[tool] + '</h1><nav class="c2-tabs" aria-label="CS2 tools">' +
+    return '<div class="c2"><header class="c2-head"><div><h1 tabindex="-1">' + TITLE[tool] + '</h1><p>' + SUB[tool] + '</p></div></header><nav class="c2-tabs" aria-label="CS2 tools">' +
       TABS.map(([k, t]) => '<a href="/#/tools?v3=' + k + '"' + (k === tool ? ' aria-current="page"' : '') + '>' + t + '</a>').join('') + '</nav>' + body + '</div>';
   }
   const on = () => box && !box.hidden && box.querySelector('.c2');
@@ -234,7 +234,7 @@
     el.innerHTML = tray + (h.length ? '<section class="c2-part"><h3>Recent ' + btn('forget', 'Clear', '', 'is-text') + '</h3><div class="c2-list">' + h.map((x, i) => '<button type="button" class="c2-line" data-c2="recent" data-i="' + i + '"><b>' + esc(x.p) + '</b><span>' + (x.g === 'LEAN' || x.g === 'SCOUT' ? 'Lean ' : '') +
       (x.s === 'More' ? 'Over ' : 'Under ') + esc(x.l) + ' ' + STAT[x.t === 'hs' ? 'hs' : 'kills'] + '</span><em>' + pc(x.pc) + '</em></button>').join('') + '</div></section>'
       : G.a || G.busy ? '' : '<section class="c2-part"><h3>Try one</h3><div class="c2-row">' + TRY.map((x, i) => btn('try', x[0] + ' ' + x[1] + ' ' + STAT[x[2]], ' data-i="' + i + '"', 'is-small')).join('') + '</div></section>') +
-      '<details class="c2-how"><summary>How grades work</summary><p>The projection is the total Grader expects, from the player’s official maps on HLTV: kills per round with recent months counting most, headshots per kill, the opponent, and LAN or online.</p>' +
+      '<details class="c2-how"><summary class="t-more">How grades work</summary><p>The projection is the total Grader expects, from the player’s official maps on HLTV: kills per round with recent months counting most, headshots per kill, the opponent, and LAN or online.</p>' +
       '<p>The chance compares that projection with your line. On a whole number, landing on it is a push. Kills chances stop at 78%.</p><p>Letters: A+ from 80%, A 74%, A- 68%, B+ 63%, B 57%, B- 55%. Under that it reads Lean Over or Lean Under. Letters are for the standard line only.</p>' +
       '<p>Stakes: A+ 3U, A 2U, A- 1.5U, B+ 1U, B and B- 0.5U. A stand-in, few recent maps or a weak price can lower the stake, never the chance.</p><p>Every chance is the model’s estimate.</p></details>';
   }

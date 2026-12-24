@@ -77,11 +77,11 @@
   var EDGE = [['ev', 'EV', 'ev'], ['arb', 'Arbitrage', 'arb'], ['moves', 'Line moves', 'moves'], ['differ', 'Lines differ', 'differ'], ['books', 'Sportsbooks', 'books'],
     ['moneylines', 'Moneylines', 'moneyline']];
   var EDGE_KEY = 'scout-v3-edge';
-  /* the More sheet without a hub (classic view): plain links to the hub's sections and the classic tools. With a hub the sheet is
+  /* the More sheet without a hub: plain links to the hub's sections. With a hub the sheet is
      built from the hub's own More list and sidebar instead, so it holds every item the hub has (flags included). */
-  var MORE_LINKS = [['Edge', [['moneyline', 'Moneylines', '/?view=classic#moneylines', 1]]],
-    ['Research', [['games', 'By game', '#/games', 0], ['tools', 'All tools', '#/tools', 0], ['alerts', 'Alerts', '#/alerts', 0], ['grader', 'Single prop grader', '/?view=classic#one', 1],
-      ['board', 'Match research', '/?view=classic#matches', 1]]]].concat(document.documentElement.hasAttribute('data-no-classic') ? [] : [['Grader', [['classic', 'Classic board', '/?view=classic', 1]]]]);
+  var MORE_LINKS = [['Edge', [['moneyline', 'Moneylines', '/#/tools?v3=moneylines', 0]]],
+    ['Research', [['games', 'By game', '#/games', 0], ['tools', 'All tools', '#/tools', 0], ['alerts', 'Alerts', '#/alerts', 0], ['grader', 'Single prop grader', '/#/tools?v3=grader', 0],
+      ['board', 'Match research', '/#/tools?v3=matches', 0]]]].concat(document.documentElement.hasAttribute('data-no-classic') ? [] : [['Grader', [['classic', 'Classic board', '/?view=classic', 1]]]]);
   /* legal-1210: Terms / Privacy / Contact at the foot of the More sheet in both builds (hub list and plain links): public pages */
   var LEGAL_LINKS = [['help', 'Terms of Service', '/terms'], ['help', 'Privacy Policy', '/privacy'], ['help', 'Contact', '/contact']];
   var ART = ['dust2', 'mirage', 'inferno', 'nuke', 'ancient', 'anubis', 'train', 'overpass', 'cache', 'nba', 'nba-home', 'nfl', 'soccer',
@@ -339,7 +339,7 @@
     } else {
       groups = MORE_LINKS.map(function (g) {
         return [g[0], g[1].map(function (i) {
-          return '<a class="sc-more__a" href="' + (i[2].charAt(0) === '#' ? B + i[2] : i[2]) + '">' + ICON[i[0]] + '<span>' + i[1] + '</span>' + (i[3] ? ICON.ext : '') + '</a>';
+          return '<a class="sc-more__a" href="' + (i[2].charAt(0) === '#' ? B + i[2] : root.hasAttribute('data-tools-new') ? i[2] : i[2].replace('/#/tools?v3=', '/?view=classic#').replace('grader', 'one')) + '">' + ICON[i[0]] + '<span>' + i[1] + '</span>' + (i[3] ? ICON.ext : '') + '</a>';
         }).join('')];
       });
     }

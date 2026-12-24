@@ -31,11 +31,11 @@ BUNDLES = {
     "record.css": ("tokens.css", "typography.css", "components.css", "shell.css", "record.css", "matchup.css", "matchup-record.css"),
     "record.js": ("shell.js", "record.js"),
     # tools-new-1224: Sheets, Compare and the player page (NBA / NFL). Asked for by tools-new.js when one is opened, never with the board
-    "nba-tools.css": ("sheets-tool.css",),
+    "nba-tools.css": ("tools-base.css", "sheets-tool.css"),
     "nba-tools.js": ("../sports/stats.js", "../sports/labels.js", "../sports/table.js", "../sports/sheets.js", "../sports/compare.js", "../sports/without.js",
                      "sheets-tool.js", "compare-tool.js", "player-tool.js"),
     # tools-new-1224: the CS2 prop grader, slate and matches. Asked for by tools-new.js when one is opened, never with the board
-    "cs2-tools.css": ("cs2-tools.css",),
+    "cs2-tools.css": ("tools-base.css", "cs2-tools.css"),
     "cs2-tools.js": ("cs2-tools.js",),
     "landing.css": ("tokens.css", "components.css", "shell.css", "landing.css"),
     "landing.js": ("shell.js", "landing.js"),
@@ -365,7 +365,7 @@ def page(body, name, app=False):
     """The v3 copy of a page's bytes (already upgraded or not). Memoised per body OBJECT, as upgrade_page is (and per sport list on
     the landing page, two env reads). app = the iPhone app's own copy (for_app)."""
     sp = sports_on() if name == "landing" else ""
-    key = (id(body), name, sp, card_layout(), cards_on(), switch_on(), app_feel_on(), app and my_sports_on(), app and community_on(), app)
+    key = (id(body), name, sp, card_layout(), cards_on(), switch_on(), app_feel_on(), app and my_sports_on(), app and community_on(), app, tools_new_on())
     hit = _PAGE.get(key)
     if hit is not None and hit[0] is body:
         return hit[1]
@@ -394,7 +394,7 @@ def _build(body, name):
     tail = b'<script src="/v3/' + stem.encode() + b'.js" defer></script>'
     out = body[:i] + h + body[i:j] + tail + body[j:]
     out = out.replace(NEXT_SWITCH, b"const ck=document.cookie,NEXT=false,_v3next=", 1)
-    mark = b'<html data-ui-v3="1" data-v3-page="' + name.encode() + b'" data-sc-sport="' + sport.encode() + b'"'
+    mark = b'<html data-ui-v3="1" data-v3-page="' + name.encode() + b'" data-sc-sport="' + sport.encode() + b'"' + (b' data-tools-new="1"' if stem != "landing" and tools_new_on() else b"")   # shell.js: More without a hub
     k = out.find(b"<html")
     if k >= 0 and out[k + 5:k + 6] in (b" ", b">"):
         out = out[:k] + mark + out[k + 5:]
