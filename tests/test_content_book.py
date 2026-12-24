@@ -51,7 +51,7 @@ def test_live_scripts_use_only_the_saved_forecast_and_the_boards_facts():
 
 def test_page_is_gated_and_renders_the_live_lines(env, monkeypatch):  # noqa: F811
     monkeypatch.setenv("CONTENT_BOOK_KEY", "creator-key-test")
-    monkeypatch.setattr(posts, "drafts", lambda rows, bk, db, min_grade="B-": {"drafts": [_draft(platform=bk)] if bk == "prizepicks" else [],
+    monkeypatch.setattr(posts, "drafts", lambda rows, bk, db, min_grade="B-", lines=None: {"drafts": [_draft(platform=bk)] if bk == "prizepicks" else [],
                                                                                "skipped": []})
     monkeypatch.setattr(server, "results_payload", lambda: {"picks": {"picks": 10, "matches": 4, "printed": 0.61, "observed": 0.5}, "as_of": "x"})
     assert call(env, "GET", "/content-book")[0] == 404
