@@ -55,6 +55,11 @@
      the leagues), measured on the server's clock (X-Served-At), never in a calculation once expired. */
   var DEADLINE_MS = 12000, RETRY_WAIT_MS = 800, EX_MAX_AGE_S = 180;
   var LIMIT_S = {soccer: 300, tennis: 300, lol: 600, nba: 1800, nfl: 1800};
+  /* mlgames-1224: NBA / NFL games are read every 30 min once they start within 36 h and every 6 h before that (sports/games/collect.py
+     CONTEXT_NEAR_*, CONTEXT_FAR_*), and a read lands some minutes after it is due. A flat 30 min hid most games most of the time
+     (1 of 16 NFL games on 2026-12-24 10:52Z). A game's price now stays for its own reading step plus that delay, always with its
+     age; LIMIT_S still ends the whole list when the feed itself stops. */
+  var READ_S = {near: 75 * 60, far: 6.5 * 3600, farFrom: 35 * 3600};
   var ML = {data: null, at: 0, served: null, err: null, failedAt: 0}, FEEDS = {}, AUTH = null, INFLIGHT = {};
   var ST = {sport: 'all', older: false, q: '', more: {}, loading: false, checked: 0};
   var sec = null, list = null, mlOn = false, opening = false;
@@ -355,7 +360,8 @@
     var doc = FEEDS[league], exchange = league === 'lol', expansion = league === 'soccer' || league === 'tennis';
     var limit = LIMIT_S[league] * 1000, now = feedNow(doc);
     var age = function (t) { return now - Date.parse(t); };
-    var fresh = function (t) { var a = age(t); return a >= -60000 && a <= limit; };
+    var fresh = function (t, most) { var a = age(t); return a >= -60000 && a <= (most || limit); };
+    var most = function (g) { return league !== 'nba' && league !== 'nfl' ? limit : 1000 * (Date.parse(g.start) - now >= 1000 * READ_S.farFrom ? READ_S.far : READ_S.near); };
     var upcoming = ((doc && doc.games) || []).filter(function (g) {
       return g && Date.parse(g.start) > now && Array.isArray(g.teams) && g.teams.length === (league === 'soccer' ? 3 : 2) &&
         Array.isArray(g.quotes) && !g.started && !g.suspended && !g.closed;
@@ -368,7 +374,7 @@
     }).filter(function (g) { return g.quotes.length; });
     var qSeen = function (g, q) { return q.seen_at || g.seen_at; };
     /* current = the feed and at least one of the game's quotes within the limit; only those quotes are listed */
-    var current = function (g) { return fresh(doc.observed_at) && (g.quotes || []).some(function (q) { return fresh(qSeen(g, q)); }); };
+    var current = function (g) { return fresh(doc.observed_at) && (g.quotes || []).some(function (q) { return fresh(qSeen(g, q), most(g)); }); };
     var showOlder = !expansion && !exchange && ST.older;
     var older = function (g) { var a = age(g.seen_at); return showOlder && a >= 0 && a <= 86400000; };
     var games = upcoming.filter(function (g) { return current(g) || older(g); });
@@ -389,15 +395,15 @@
     var cap = ST.sport === 'all' && !ST.more[league] ? 3 : Infinity;
     var cards = shown.slice(0, cap).map(function (g) {
       var c = current(g), teams = g.teams || [], exp = c ? limit - age(doc.observed_at) + 1 : 86400000 - age(g.seen_at) + 1;
-      var qs = (g.quotes || []).filter(function (q) { return !c || fresh(qSeen(g, q)); });
+      var qs = (g.quotes || []).filter(function (q) { return !c || fresh(qSeen(g, q), most(g)); });
       var rows = qs.map(function (q) {
-        if (c) exp = Math.min(exp, limit - age(qSeen(g, q)) + 1);
+        if (c) exp = Math.min(exp, most(g) - age(qSeen(g, q)) + 1);
         return {source: q.source, type: q.description || (q.kind === 'midpoint' ? 'Exchange midpoint' : 'American odds via ESPN'),
           age: (c ? 'Read ' : 'Older quote · read ') + ago(qSeen(g, q), now) + clock(qSeen(g, q)),
           values: (q.prices || []).map(function (v) { return !num(v) ? null : q.kind === 'midpoint' ? (100 * v).toFixed(1) + '%' : (v > 0 ? '+' : '') + v; })};
       });
       /* best price and the market favourite only from current quotes: an older quote is history, never a price to compare */
-      var best = c ? bestCols(qs, teams.length) : [], fav = c ? marketFav(teams, qs) : null;
+      var best = c && qs.every(function (q) { return fresh(qSeen(g, q)); }) ? bestCols(qs, teams.length) : [], fav = c ? marketFav(teams, qs) : null;
       exp = Math.min(exp, Date.parse(g.start) - now);
       var key = JSON.stringify([league, g.id || [teams, g.start]]);
       return '<article class="v3x-ml' + (c ? '' : ' is-older') + '" tabindex="-1" data-ml-game="' + esc(key) + '" data-exp="' + Math.round(Date.now() + Math.max(0, Math.min(exp, 864e5))) + '"><div class="v3x-ml__top"><div class="v3x-ml__id"><h3 class="v3x-ml__fix">' +
