@@ -153,7 +153,7 @@
         n = $(s.q[0]);
         if (!n) return;
         typed = true;
-        if (!n.value) { n.value = s.q[1]; n.dispatchEvent(new Event('input', {bubbles: true})); }
+        if (!n.value) { n.value = s.q[1]; n.dispatchEvent(new Event('input', {bubbles: true})); n = $(s.q[0]); if (n) n.blur(); }
       }
       if (!paged) {                                             /* asked again only when the board has more or fewer lines than the last time */
         n = $('hub-pagination').textContent;
