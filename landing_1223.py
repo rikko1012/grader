@@ -2,7 +2,7 @@
 
 Two parts, both text swaps on landing_multi3's finished template (landing-multi3.html / .css / .js are not edited):
 
-facts(text)   sentences that stopped being true. Every line on the board has a grade now (grade_every), so "never a letter grade", "Also on
+facts(text)   sentences that stopped being true. Every prop on the board has a grade now (grade_every; std-1), so "never a letter grade", "Also on
               the board" and the question about the boards without letters go. Printed whenever that is so, with no switch of its own:
               SCOUT_GRADE_EVERY=0 brings the careful sentences back together with the boards they describe.
 apply(text)   what helps a visitor decide: the free tour (/tour) one tap from the hero, its phone and the last button; the weekly price
@@ -33,11 +33,11 @@ STORE_NOTE = "Rating and count are for the whole 1Time Esports store on Whop, re
 _A = lambda n: rf'(?s)(<div class="ap" id="a{n}"><p>).*?(</p></div>)'          # noqa: E731
 FACTS = (
     (r'(<meta name="description" content=")[^"]*(">)',
-     "{{SPORT_LEAD}}: player props from {{APP_N}} pick’em apps on one board, every line with a side, a chance and a grade."),
+     "{{SPORT_LEAD}}: player props from {{APP_N}} pick’em apps on one board, every prop with a side, a chance and a grade."),
     (r'(aria-controls="a1">)[^<]*(<i)', "Which sports are covered?"),
     (_A(1), "{{SPORT_LONG}}. Lines come from {{APP_N}} pick’em apps<!--if:BOOKS-->, with sportsbook prices beside the props those books post"
             "<!--/if:BOOKS-->. {{COVER}}"),
-    (_A(2), "All of them. Every line on the board carries a side, a model estimate and a letter grade or Lean. "
+    (_A(2), "All of them. Every prop on the board carries a side, a model estimate and a letter grade or Lean. "
             "The Sports section lists the main props on each board."),
     (_A(5), "From our own projection, sportsbook prices with the fees taken out, past results or what the line pays. The card says which ones "
             "a line uses. Together they give the chance of that side at the exact line, and the letter sums it up. It is a chance, not a promise."),
@@ -234,7 +234,7 @@ def apply(text, every=True):
         # the strip's third cell
         if every:
             t, _old = _cut(t, r"<li><b>1</b><em>graded board</em>.*?</li>")
-            t = _put(t, "side by side</small></li>\n</ul>", "side by side</small></li><li><b>Every</b><em>line has a grade</em><small>A letter or Lean, with its chance beside it</small></li>\n</ul>")
+            t = _put(t, "side by side</small></li>\n</ul>", "side by side</small></li><li><b>Every</b><em>prop has a grade</em><small>A letter or Lean, with its chance beside it</small></li>\n</ul>")
         # reviews and plans right after the first look
         t, rv = _cut(t, r"(?s)<!--if:RVCARDS-->.*?<!--/if:RVCARDS-->\n*")
         rv, bar = _cut(rv, r'(?s)<div class="rv-m">.*?</div></div>(?=\{\{WHOP_SRC\}\})')

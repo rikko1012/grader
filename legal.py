@@ -4,8 +4,10 @@ the signed-out landing gate (like /reviews and /record). They are compliance pag
 do not depend on SCOUT_SEO (seo.py only adds them to the sitemap and lets the canonical host index them).
 
 Facts the privacy page states were checked in the code on 2026-12-10: Whop sign-in asks for scope "openid profile"
-(whop_auth.py) and the session cookie (cs2s) keeps the Whop user id, display name and membership check for 7 days, renewed
-while the member uses the site (server.py); the other cookies are cs2s_pkce and the reviews return-page cookie (15 minutes,
+(whop_auth.py) and the session cookie (cs2s) keeps the Whop user id, display name and membership check for 180 days after Whop's
+last yes (7 days with SCOUT_STAY_SIGNED_IN=0; the policy prints the number in use), renewed while the member uses the site
+(server.py); cs2s_home holds only 1, 2 or 0 on propsgrader.com, so that it can bring a member to their board (SCOUT_FIND_SIGNIN);
+the other cookies are cs2s_pkce and the reviews return-page cookie (15 minutes,
 sign-in only) and scout_design (90 days, only when a member switches the design); alert delivery is opt-in Whop push keyed by
 the Whop user id (workspace_alerts.py: no email, phone or webhook); reviews and review photos are public and photos are
 re-encoded with all metadata dropped (reviews.py); no member page carries an analytics or advertising script; since 2026-12-18
@@ -14,8 +16,9 @@ Do Not Track) and the optional Google / Bing site-verification meta tags (seo.VE
 classic / sports views and the POTD tab, ESPN's image host a.espncdn.com (web/sports/table.js, web/upgrade.js,
 web/upgrade-potd.js); v3 card pictures (HLTV, ESPN, PrizePicks) are fetched by the server and served from /img (img_cache.py).
 There is no support email address anywhere in the product, so contact goes through Whop.
-Since 2026-12-23 one page of ours, /pay (pay.py), shows Whop's own payment form: frames and one script from cdn.whop.com, without
-the Whop Pixel (skipPixel), and nothing a buyer types there reaches this server. With SCOUT_PAY=0 there is no such page and with
+Since 2026-12-23 one page of ours, /pay (pay.py), shows Whop's own payment form: frames and one script from cdn.whop.com, and nothing a
+buyer types there reaches this server. The plan buttons lead there, so in a browser the form loads the Whop Pixel too, with the visitor
+id the button carries over (never in the app, never with Global Privacy Control / Do Not Track). With SCOUT_PAY=0 there is no such page and with
 SCOUT_APP_TOUR=0 the iPhone app keeps no note of the sign-in, so the policy names each only while it is on; both off = the text and
 date of before.
 Since 2026-12-22 the offer page (/start, start_v2.py) counts its own page views and button taps (landing_funnel.py): daily
@@ -134,7 +137,8 @@ PRIVACY = [
         "that, never a phone number or email address.",
         "<b>Reviews and photos.</b> Reviews, ratings and photos you post, with the display name on the review. Photos are "
         "re-encoded on upload and all metadata (including location data) is removed.",
-        "<b>Cookies and local storage.</b> A sign-in cookie that keeps you signed in (each visit renews it for up to 7 days); "
+        "<b>Cookies and local storage.</b> A sign-in cookie that keeps you signed in (each visit renews it for up to {days} days); "
+        "one on propsgrader.com that remembers for up to 180 days that a sign-in was started there, without your name, so that we can bring you to your board; "
         "two short-lived cookies (15 minutes) used only during Whop sign-in, to secure it and to bring you back to the page you "
         "came from; and, only if you switch the site's design, a cookie that remembers that choice for 90 days. Your browser's "
         "local storage keeps display choices such as the theme. Our iPhone app also keeps, on that phone only, that the sign-in "
@@ -148,7 +152,7 @@ PRIVACY = [
         "pages, Reviews, Terms, Privacy and Contact) "
         "load the Whop Pixel, a script from Whop, the company that handles our sign-in and billing. It tells Whop that the "
         "page was viewed and lets Whop connect a later purchase to the ad that brought the visitor, so we can measure our "
-        "ads; for that it adds a visitor identifier to the Join links that open Whop's checkout. Whop receives your IP address, browser details and the page address, and the script can store an identifier "
+        "ads; for that it adds a visitor identifier to the Join links that open Whop's checkout or our pay page. Whop receives your IP address, browser details and the page address, and the script can store an identifier "
         "in your browser. It is not loaded when your browser sends a Global Privacy Control or Do Not Track signal, and the "
         "member pages (the board, cards, slips and your account) never load it. Prop Grader runs no other advertising "
         "trackers and no third-party analytics scripts. Our offer page counts page views and button taps as anonymous daily "
@@ -157,8 +161,8 @@ PRIVACY = [
         "<b>Whop's payment form.</b> Our pay page loads Whop's payment form from Whop (cdn.whop.com) and from the payment and "
         "security companies Whop uses. They receive your IP address and browser details, and can store data in your browser, for "
         "example to remember you for a faster checkout. With the form we tell Whop whether you came from our site or our app, and "
-        "the ad tags in the page's address if there are any. No other page of ours loads this form, and the pay page does not load "
-        "the Whop Pixel.",
+        "the ad tags in the page's address if there are any. No other page of ours loads this form. In a browser the pay page also loads "
+        "the Whop Pixel described above; inside our iPhone app, or with a Global Privacy Control or Do Not Track signal, it does not.",
         "The home page can carry Google and Bing "
         "site-verification tags, which only prove we own the site and do not track visitors. Some pages load fonts from Google "
         "Fonts, and some NBA and NFL views load player photos and team logos from ESPN's image server (a.espncdn.com); those "
@@ -218,6 +222,9 @@ PAY_WORDS = ("Checkout and billing are run by Whop. On our pay page you type int
              "are not offered the form twice by mistake, your browser tab remembers for up to an hour when you used it and whether you paid, nothing else.",
              "Checkout and billing happen on Whop. We never receive or store your card or bank details.")
 PAY_PARAGRAPH = "<b>Whop's payment form.</b>"
+PIXEL_WORDS = ("Whop's checkout or our pay page. ", "Whop's checkout. ")
+HOME_WORDS = ("one on propsgrader.com that remembers for up to 180 days that a sign-in was started there, without your name, so that we can bring "
+              "you to your board; ", "")
 APP_WORDS = ("Our iPhone app also keeps, on that phone only, that the sign-in was used there and on which day, without a name or an email "
              "address, so that it opens on the sign-in screen the next time. ", "")
 
@@ -253,21 +260,28 @@ def _with_apple(heading, paras):
     return [p.replace(*APPLE_NAMES) for p in paras]
 
 
-def _named(sections, pay_on, app_on, *, apple_on=False):
+def _signin_words():
+    """(how many days a sign-in lasts, is there a note on propsgrader.com): the sign-in's own two switches."""
+    import whop_auth
+    return whop_auth.member_days(), whop_auth.find_on()
+
+
+def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False):
     out = []
     for h, paras in sections:
         paras = [p for p in paras if pay_on or not p.startswith(PAY_PARAGRAPH)]
-        for on, words in ((pay_on, PAY_WORDS), (app_on, APP_WORDS)):
+        for on, words in ((pay_on, PAY_WORDS), (pay_on, PIXEL_WORDS), (app_on, APP_WORDS), (home_on, HOME_WORDS)):
             paras = paras if on else [p.replace(*words) for p in paras]
+        paras = [p.replace("{days}", str(days)) for p in paras]
         if apple_on:
             paras = _with_apple(h, paras)
         out.append((h, paras))
     return out
 
 
-def _body(path, origin, pay_on=True, app_on=True, *, apple_on=False):
+def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, apple_on=False):
     title, desc, sections = PAGES[path]
-    sections = sections and _named(sections, pay_on, app_on, apple_on=apple_on)
+    sections = sections and _named(sections, pay_on, app_on, days, home_on, apple_on=apple_on)
     esc = html.escape
     out = []
     if sections is None:
@@ -304,7 +318,7 @@ def page(path, *, iphone=False):
     import landing_v3
     apple = apple_purchase.enabled()
     pixel = not iphone and landing_v3.whop_pixel_on()
-    key = (path, _origin(), iphone, pixel, apple, *_switches())
+    key = (path, _origin(), iphone, pixel, apple, *_switches(), *_signin_words())
     hit = _CACHE.get(key)
     if hit is None:
         with _LOCK:

@@ -69,7 +69,8 @@ def test_terms_cover_the_required_points():
 def test_privacy_states_the_checked_facts():
     t = _text(legal.page("/privacy"))
     assert "Last updated December 23, 2026" in t
-    assert whop_auth.SESSION_DAYS == 7 and "up to 7 days" in t           # the session cookie's real lifetime
+    assert whop_auth.member_days() == 180 and "each visit renews it for up to 180 days" in t           # the session cookie's real lifetime
+    assert "one on propsgrader.com that remembers for up to 180 days that a sign-in was started there, without your name" in t
     for need in ("Whop user id", "username or display name", "membership is active", "never receive or store your card",
                  "Picks and slips you track", "Reviews, ratings and photos", "metadata", "no advertising or analytics cookies of our own",
                  "no third-party analytics scripts", "anonymous daily totals: no IP address, cookie or per-visit record is saved", "Whop Pixel", "Global Privacy Control", "never load it", "the sport pages, Reviews, Terms, Privacy and Contact", "site-verification", "Google Fonts", "a.espncdn.com", "15 minutes", "90 days", "the sign-in was used there and on which day, without a name or an email address",
@@ -97,7 +98,10 @@ def test_privacy_claims_match_the_served_code():
     asks = {f.relative_to(ROOT).as_posix() for f in (ROOT / "web").rglob("*") if f.suffix in (".html", ".js", ".css") and f.is_file()
             and "cdn.whop.com" in f.read_text(encoding="utf-8", errors="ignore")}
     assert asks == {"web/pay/pay.html", "web/pay/pay.js"}                  # "No other page of ours loads this form"
-    assert "skipPixel: true" in (ROOT / "web/pay/pay.js").read_text(encoding="utf-8")       # "the pay page does not load the Whop Pixel"
+    script = (ROOT / "web/pay/pay.js").read_text(encoding="utf-8")       # "in a browser the pay page also loads the Whop Pixel ... inside our app, or with a signal, it does not"
+    assert "skipPixel: !pixel" in script and "pixel = D.pixel === true && !quiet" in script
+    assert "In a browser the pay page also loads the Whop Pixel described above; inside our iPhone app, or with a Global Privacy Control or Do Not Track signal, it does not." in policy
+    assert "to the Join links that open Whop's checkout or our pay page." in policy
     trackers = re.compile(r"googletagmanager|google-analytics|gtag\(|plausible|posthog|hotjar|clarity\.ms|fbq\(|mixpanel|umami", re.I)
     for rel in ("web/landing.html", "web/v3/landing-story.html", "web/v3/landing.html", "web/v3/landing-demo.html",
                 "web/v3/landing-multi.html", "web/seo/sport.html", "web/reviews.html", "web/record.html"):
@@ -145,6 +149,14 @@ def test_served_landing_footer_has_the_links(live):
 
 def test_pages_are_built_once():
     assert legal.page("/terms") is legal.page("/terms")
+
+
+def test_the_policy_prints_the_sign_in_time_in_use(monkeypatch):
+    """signin-1223: SCOUT_STAY_SIGNED_IN=0 and SCOUT_FIND_SIGNIN=0 give back the 7 days and one cookie less."""
+    monkeypatch.setenv("SCOUT_STAY_SIGNED_IN", "0")
+    monkeypatch.setenv("SCOUT_FIND_SIGNIN", "0")
+    t = _text(legal.page("/privacy"))
+    assert "(each visit renews it for up to 7 days); two short-lived cookies (15 minutes)" in t and "180" not in t and "{days}" not in t
 
 
 def test_the_policy_names_a_feature_only_while_it_is_switched_on(monkeypatch):

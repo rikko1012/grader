@@ -934,7 +934,7 @@ def _members_only(h):
     import plans
     import whop_auth
     return _refuse(h, 401, {"error": "members_only", "signed_in": bool(h.member()), "upgrade": whop_auth.upgrade_url(),
-                            "join": plans.join_url()})
+                            "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED)})
 
 
 def cached_summary(srv):
@@ -1011,7 +1011,7 @@ def me(h):
     out = {"signed_in": bool(user), "member": bool(w), "write_on": writable, "photos_on": photos_on(),
            "can_write": bool(w) and writable and not blocked, "can_delete": writable and mine is not None,
            "publishing_blocked": blocked, "max_photos": MAX_PHOTOS, "body_min": BODY_MIN, "body_max": BODY_MAX,
-           "title_max": TITLE_MAX, "sign_in": "/auth/login?next=reviews", "join": plans.join_url(), "review": mine}
+           "title_max": TITLE_MAX, "sign_in": "/auth/login?next=reviews", "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED), "review": mine}
     if sess and not w:                 # a signed-in visitor without access: the plan options under Join (plans.py, no Whop call)
         out["plans"] = plans.public_list()
     if w:

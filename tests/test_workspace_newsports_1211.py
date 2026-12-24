@@ -661,14 +661,17 @@ def test_unjoined_offer_groups_with_its_joined_game_and_player(ns, monkeypatch, 
     assert (b["event"]["id"], b["player"]["key"]) == (a["event"]["id"], a["player"]["key"]) and b["event"]["id"].startswith("wnba:espn:")
 
 
-def test_no_new_sport_row_is_ever_a_generated_slip_leg(ns, monkeypatch, tmp_path):
-    """Auto-build's pool (slip_quality.exclusion): new sports are not slip-pool sports, and every no-letter row (Model estimate,
-    No forecast) is held on its own as well - a side alone never makes a leg."""
+def test_no_new_sport_row_without_a_letter_is_ever_a_generated_slip_leg(ns, monkeypatch, tmp_path):
+    """Auto-build's pool (slip_quality.exclusion): every no-letter row (Model estimate, No forecast) is held - a side alone never makes
+    a leg. gen-1: a new sport is a slip-pool sport; with the switch off it is not, as before."""
     import slip_quality as sq
     o1, o2 = offer(oid="p1", player="Model Est"), offer(oid="p2", player="No Fc", stat="rebounds", line=6.5)
     _job(ns, monkeypatch, "wnba", [o1, o2], [(o1, 0.7)])
     got = list(recs(ns, "wnba").values())
     assert len(got) == 2 and {r["scout"]["hold"]["short"] for r in got} == {"Model estimate", "No forecast"}
+    legs, why = sq.pool(got, research_ok=True)
+    assert legs == [] and why == {"held": 2}
+    monkeypatch.setenv("SCOUT_GEN_ALL_SPORTS", "0")
     legs, why = sq.pool(got, research_ok=True)
     assert legs == [] and why == {"sport": 2}
     for r in got:

@@ -266,14 +266,23 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
     assert readers <= {"server.py", "workspace_api.py", "workspace_ready.py", "book_tabs.py", "card_books.py",
                        # what members read (a shared slip, the side a market edge belongs to), the kept copies of it, one line of page text
                        "community_slips.py", "workspace_market_edge.py",
-                       # et-1: the slip check and receipt of a member's own pick (an automated leg never reaches it)
-                       "every_track.py", "league_ready.py", "spent.py", "landing_multi2.py"}, readers
+                       # et-1: the slip check and receipt of a member's own pick, and (gen-1) of a pick they generated in a newer sport
+                       "every_track.py", "league_ready.py", "spent.py", "landing_multi2.py",
+                       # gen-1, on purpose: slips a member generates in the newer sports, and the check of those picks. Pick of the day,
+                       # alerts and the default batches above still read the models' own grades
+                       "gen_sports.py", "workspace_newsports.py",
+                       # std-1 (for_slips, which only takes letters away): alerts, the bell, the slip explanation, the classic pages, the
+                       # sheet, the public page and the softest-defenses list read the same letters as the board; never a new one
+                       "workspace_alerts.py", "bell_feed.py", "distinct_api.py", "letter_containment.py", "workspace_lol.py", "workspace_markets.py",
+                       "landing_v3.py", "research_api.py"}, readers
     tree = ast.parse((ROOT / "workspace_api.py").read_text(encoding="utf-8"))
     users = {f.name for f in tree.body if isinstance(f, ast.FunctionDef)
              and any(isinstance(n, ast.Name) and n.id in ("grade_every", "_member_body", "_league_board") for n in ast.walk(f))}
     # board, tab and card answers, the /me switch, and the stake a pressed Track keeps beside the model's own
-    # std-1: _slip_pool_of only takes letters away (a side line, a side that pays less); it never adds one
-    assert users == {"_member_tab", "get_board", "_league_board", "_priced_body", "_member_body", "_held_card", "get_me", "post_track", "_slip_pool_of", "_ready_board"}, users
+    # std-1: _slip_pool_of only takes letters away (a side line, a side that pays less); it never adds one. gen-1: _pool_matches reads the
+    # number of the board's grades, so a pool never outlives them
+    assert users == {"_member_tab", "get_board", "_league_board", "_priced_body", "_member_body", "_held_card", "get_me", "post_track", "_slip_pool_of", "_pool_matches", "_ready_board",
+                     "shown_letters"}, users
 
 
 # ------------------------------------------------------------------------------------------------ (3) units 0, (4) unoffered side
@@ -395,9 +404,12 @@ def test_client_automated_and_alert_paths_read_the_guard():
     assert "ga:r=>!!(C.gaBlocked&&C.gaBlocked(r))" in hub
     # the card keeps its Add button on a manual_track row (NBA / NFL ga, #499 manual tracking); NHL / CBB stay "View only"
     assert "${r.research_only&&!r.slip_ok&&r.manual_track!==true&&!layerLeg(r)?`<div class=\"h-dec-act h-dec-view\">" in hub
-    assert "r.slip_ok===false||(C.gaBlocked&&C.gaBlocked(r))||" in build
+    # gen-1: the newer sports' board grades may be generated (C.autoBlocked); every other automated leg reads gaBlocked, with the switch off all do
+    assert "const blocked=r=>(r.slip_ok===false&&!newer(r))||!!(C.autoBlocked||C.gaBlocked)?.(r);" in build and "||blocked(r)||" in build
+    assert "const autoBlocked = (r) => gaBlocked(r) && !(newerGen(r) && layerLeg(r));" in UPG
+    assert "R.me?.features?.gen_all === true && !!R.me.features.new_sports?.[r && r.sport]" in UPG
     assert bell.count("(H.ga && H.ga(r))") == 3          # saved-view notices, starred players, board-drop matches / best
-    assert "gaRow, gaBlocked, checkGenerated" in UPG
+    assert "gaRow, gaBlocked, autoBlocked, checkGenerated" in UPG
 
 
 def test_me_feature_and_rollback(monkeypatch):

@@ -16,6 +16,10 @@ Switches, read per call (no deploy needed):
                                segments, e.g. https://whop.com/checkout/plan_8d2GVuU7671mD?d2c=true) replaces that plan's checkout.
                                Anything else - another host, or a link to the trial, 3 months, 6 months, Lifetime or any other
                                Whop pricing option - is ignored (review 2026-11-30: an override must not undo the 3-plan decision).
+  SCOUT_PAY_LINKS=0            every plan button leads straight to Whop's own checkout again (owner 2026-12-23, "Make our life easier": unset, the
+                               Weekly, Monthly and Yearly buttons lead to our pay page, /pay?plan=<key>, which holds Whop's form and keeps the
+                               Whop link under it). SCOUT_PAY=0 (no pay page) does the same. A plan with an override above keeps that very link:
+                               it can carry an affiliate or promo code, which only Whop's own page reads.
   LANDING_TRIAL_URL            kept as config but unused while the trial is not offered: it changes the trial card's link only,
                                and that card shows only when PLANS_SHOW names 'trial'. No landing button reads it.
 
@@ -89,6 +93,25 @@ def checkout(key):
     return default_checkout(p)
 
 
+def pay_links_on():
+    """Do the plan buttons lead to our pay page? SCOUT_PAY_LINKS=0 or no pay page (SCOUT_PAY=0, the rule of pay.on()): straight to Whop."""
+    return os.environ.get("SCOUT_PAY_LINKS", "1").strip() != "0" and os.environ.get("SCOUT_PAY", "1") != "0"
+
+
+def pay_url(key):
+    """/pay?plan=<key>, or "" when this plan's button goes to Whop: the links are off, pay.py does not sell the plan, or the owner put
+    another link there."""
+    if pay_links_on() and key in DEFAULT_SHOWN and checkout(key) == default_checkout(_BY_KEY[key]):
+        return "/pay?plan=" + key
+    return ""
+
+
+def button_url(key):
+    """Where a plan button on the site leads: our pay page, else the plan's checkout link on Whop. checkout() itself stays Whop's own page:
+    the way out under our form, the price data for search engines and the app's "in your browser" need exactly that."""
+    return pay_url(key) or checkout(key)
+
+
 def offered_link(url):
     """url when it is a whop.com link to one of the offered plans (visible()), else '' (a link to a plan that is not offered, or
     to anything else, never reaches a button)."""
@@ -118,7 +141,8 @@ def visible():
 
 
 def join_url():
-    """The landing pages' Join buttons: the featured plan's checkout (Monthly; LANDING_MONTHLY_URL overrides it). Never the trial."""
+    """The featured plan's checkout on Whop (Monthly; LANDING_MONTHLY_URL overrides it). Never the trial. The members-only answers carry it
+    beside pay_url(FEATURED); a page's own Join button is button_url(FEATURED)."""
     return checkout(FEATURED)
 
 
@@ -165,7 +189,7 @@ def terms(p):
 
 def cache_key():
     """Everything a plan list depends on: joins the cache key of every cached body that prints one."""
-    return (tuple(sorted(hidden())),) + tuple(checkout(k) for k in sorted(URL_ENV))
+    return (tuple(sorted(hidden())), pay_links_on()) + tuple(checkout(k) for k in sorted(URL_ENV))
 
 
 _PUBLIC = {"key": None, "list": None}
@@ -182,7 +206,7 @@ def public_list():
             out.append({"key": p.key, "name": p.label,
                         "price": f"{p.trial_days} day{'s' if p.trial_days != 1 else ''} free" if trial else money(p.price_cents),
                         "per": "" if trial else per_word(p), "note": terms(p) if trial else per_month_text(p),
-                        "text": price_text(p), "checkout": checkout(p.key), "featured": trial or p.key == FEATURED})
+                        "text": price_text(p), "checkout": checkout(p.key), "pay": pay_url(p.key), "featured": trial or p.key == FEATURED})
         _PUBLIC.update(key=k, list=out)
     return _PUBLIC["list"]
 
@@ -194,7 +218,7 @@ def _esc(v):
 def card_html(p, url=None, button=False):
     """One plan as a plain link card (works with scripts off): name, price, period, a per-month line where useful, terms.
     button: the card also shows the words a tap on it means, drawn as a button (the card stays one link)."""
-    url = url or checkout(p.key)
+    url = url or button_url(p.key)
     pm = per_month_text(p)
     if p.trial_days:                                   # the featured free trial: the free days are the headline, the price follows
         head = f'<span class="pk-p"><b>{p.trial_days}&nbsp;day{"s" if p.trial_days != 1 else ""} free</b></span>'

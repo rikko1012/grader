@@ -33,6 +33,7 @@ from urllib.parse import parse_qs, urlparse
 
 import board_parity
 import every_track
+import gen_sports
 import grade_every
 import payout_modifiers
 import smoke_ns
@@ -68,6 +69,11 @@ def read_sports():
 
 def slip_sports():
     return SLIP_SPORTS + _new_on()
+
+
+def gen_sports_list():
+    """gen-1: the sports the slip generator reads now: the released ones and every newer one whose member switch is on."""
+    return SLIP_SPORTS + (_new_on() if gen_sports.on() else ())
 LEAGUES = ("nba", "nfl")
 BOOKS = ("underdog", "prizepicks")
 SCOPE = {"1": ("map1", "Map 1"), "12": ("maps12", "Maps 1-2"), "123": ("maps13", "Maps 1-3")}
@@ -628,6 +634,38 @@ def record_of(x):
                       "reason": x.get("unavailable") if isinstance(x.get("unavailable"), str) else None}}), x)   # os-3: grader values untouched
 
 
+def shown_letters(rows, beside=()):
+    """std-1: {id(row): the scout block members read} for the CS2 board rows (in their own shape; beside: the other app's rows, which
+    help to name a prop's standard line and are not answered for; a function is only asked where a graded line has one side) whose letter is not the one on the row: none on another line than the prop's standard one, a lower one where its side pays less than a standard pick. Only props
+    where that can happen are read again. The rows, their saved forecasts and the pick log keep the model's letter."""
+    if not grade_every.enabled() or not grade_every.reread("cs2"):
+        return {}
+    by, out, mine = {}, {}, {(_book(x), x.get("id")) for x in rows or ()}
+    key = lambda x: (x.get("player_id") or _nick(x), x.get("prop"), x.get("scope") or "12")     # for_slips splits it by match
+    for x in rows or ():
+        by.setdefault(key(x), []).append(x)
+    more = {}
+    if callable(beside):
+        beside = beside() if any(x.get("grade") in lc.LETTERS and not (_offered(x, "over") and _offered(x, "under")) for xs in by.values() for x in xs) else ()
+    for x in beside or ():
+        if (_book(x), x.get("id")) not in mine and key(x) in by:
+            more.setdefault(key(x), []).append(x)
+    for k, xs in by.items():
+        plain = len(xs) == 1 and line_type_of(xs[0]) == "standard" and _offered(xs[0], "over") and _offered(xs[0], "under") and not any(
+            _book(y) == _book(xs[0]) for y in more.get(k, ())) and not any(
+            isinstance(xs[0].get(k), (int, float)) and xs[0][k] < grade_every.SHORT for k in ("higher", "lower"))
+        if plain or not any(x.get("grade") in lc.LETTERS for x in xs):
+            continue
+        recs = [record_of(x) for x in xs + more.get(k, [])]
+        for x, was, now in zip(xs, recs, grade_every.for_slips("cs2", recs)):
+            sc, side = now["scout"], now["scout"].get("side")
+            if x.get("grade") not in lc.LETTERS or sc.get("grade") == was["scout"].get("grade"):
+                continue
+            u = grade_every.stake("cs2", sc["grade"], grade_every.ratio(now, side)) if sc.get("grade") else 0.0
+            out[id(x)] = dict(sc, units=min(u, x["units"]) if isinstance(x.get("units"), (int, float)) else u)
+    return out
+
+
 ROLE_CHANGE_SHORT = "Role change"
 
 
@@ -1083,10 +1121,12 @@ def _open_link(srv, platform, entry_legs, results):
     return {"url": srv.pplink.UD_HOME, "label": "Open Underdog", "legs": links if any(links) else None}
 
 
-def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False):
+def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False, generated=False):
     """One leg by its sport. A sport this member cannot see answers like a line that is not on the board.
     automated (ga-guards-1221): the leg was chosen by Grader (POTD, generated slips), not by the member - an NBA / NFL ga letter
-    is refused (workspace_sports.check_leg); a member's own tracking passes False (#499: 0U, no EV)."""
+    is refused (workspace_sports.check_leg); a member's own tracking passes False (#499: 0U, no EV).
+    generated (gen-1): this automated leg came from the slip generator, which in the newer sports picks from the board's own grades. Prop of
+    the Day never passes it, and for every other sport it changes nothing."""
     if allowed is not None and not allowed.get(l["sport"]):
         return {"ok": False, "problems": [_pr(1, "gone", "This line is no longer on the board.")], "current": None}
     if automated:
@@ -1107,6 +1147,10 @@ def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False):
         got = every_track.check(srv, l, now)
         if got is not None:
             return got
+    if automated and generated and gen_sports.is_newer(l["sport"]):
+        got = every_track.picked(srv, l, now)
+        if got is not None:
+            return got
     if automated and l["sport"] in ("nba", "nfl"):
         return _adapter(l["sport"]).check_leg(srv, l, l["sport"], now, automated=True)
     return _adapter(l["sport"]).check_leg(srv, l, l["sport"], now)
@@ -1123,7 +1167,7 @@ def run_check(srv, member, legs, entry_types, now=None, allowed=None, *, automat
     for l in legs:
         # A mixed draft can include unrelated manual legs from a second platform.
         if automated is True or (automated and l["id"] in automated):
-            results[l["id"]] = _check_one(srv, l, snap, feeds, now, allowed, automated=True)
+            results[l["id"]] = _check_one(srv, l, snap, feeds, now, allowed, automated=True, **({"generated": True} if l["sport"] in NEW_SPORTS else {}))
         else:
             results[l["id"]] = _check_one(srv, l, snap, feeds, now, allowed)
     _dup_checks(legs, results, st, member)
@@ -1742,6 +1786,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"ui_tokens": True} if os.getenv('SCOUT_UI_TOKENS', '').strip() == '1' else {}),
                                      **({"genie": True} if os.environ.get("SCOUT_GENIE") == "1" else {}),
                                      **({"qol": True} if __import__("ui_v3").qol_on() else {}),   # qol-1223: rollback SCOUT_QOL_1223=0
+                                     **({"my_sports": True} if __import__("ui_v3").my_sports_on() else {}), **({"my_sports_ask": True} if __import__("ui_v3").my_sports_ask_on() else {}),   # my-sports-1223: rollback SCOUT_MY_SPORTS=0
                                      **({"tour": True} if _tour_on() else {}),   # tour-1220: absent when SCOUT_TOUR=0, so /me is as before
                                      **({"slip_rules": sq.page_rules()} if sq.quality_v2_on() else {}),   # V2: "Build around this" follows the server's cut
                                      **({"ga_guards": True} if ga_client_guard_on() else {}),   # ga-guards-1221: rollback SCOUT_GA_CLIENT_GUARD=0
@@ -1753,12 +1798,13 @@ def get_me(h, srv, q, member, scratch, name):
                                         and os.getenv("SCOUT_RESEARCH_1220") != "0" and _v3_request(h)
                                         and not scratch and not smoke_ns.active() and not h.load_test() else {}),
                                      **({"community_slips": True} if community_slips.enabled() and _v3_request(h) else {}),   # community-1223
-                                     **({"view_build": [s for s in SLIP_SPORTS if sports.get(s)]}
+                                     **({"view_build": [s for s in gen_sports_list() if sports.get(s)]}
                                         if research_pool.enabled() and _v3_request(h) else {}),
                                      **({"pickem_ev": True} if os.getenv("SCOUT_PICKEM_EV", "").strip() == "1" else {}),
                                      **(workspace_market_edge.features() if workspace_market_edge.enabled() else {}),
                                      **(card_books.features() if card_books.on() else {}),   # bl-1222: rollback SCOUT_BOOKS_ON_CARDS=0
                                      **({"grade_every": True} if grade_every.enabled() else {}),     # ap-1: rollback SCOUT_GRADE_EVERY=0
+                                     **({"gen_all": True} if gen_sports.on() else {}),               # gen-1: rollback SCOUT_GEN_ALL_SPORTS=0
                                      **({"every_track": True} if every_track.on() else {}),          # et-1: rollback SCOUT_EVERY_TRACK=0
                                      **({"board_h2h": _board_columns(srv)} if workspace_h2h.board_enabled() else {})}})
 
@@ -3158,7 +3204,7 @@ EXCLUDE_MAX = 60
 SLIP_SCOPE = {"map1": "1", "maps12": "12", "maps13": "123"}
 _SLIP_POOL = {}
 _SLIP_RESERVE = {}      # sport: (the pool's own leg list, the NBA / NFL legs left out only by a rule that may give way): slip_quality.pool's reserve
-_SLIP_LOCKS = {s: threading.Lock() for s in SLIP_SPORTS}
+_SLIP_LOCKS = {s: threading.Lock() for s in SLIP_SPORTS + NEW_SPORTS}
 LOL_SETTLED_SQL = (
     "SELECT f.stat, f.p_over, f.p_under, f.model_side, f.sid, f.series_start, s.over_hit, f.platform, f.sides FROM lol_forecasts f "
     "JOIN (SELECT platform, market_key, line, MAX(id) AS id FROM lol_forecasts WHERE forecast_at < series_start "
@@ -3323,11 +3369,13 @@ def _slip_pool(srv, sport, table, snap_at=None, stages=None, sources=None, *, vi
     if snap_at is not None and isinstance(snap.get("at"), (int, float)):
         snap_at[sport] = _iso(snap["at"])
     books, aged = {}, {}
-    got = _slip_pool_of(snap, sport, table, books)
+    got = _slip_pool_of(snap, sport, table, books, srv)
     if sport in AGED_SPORTS and aged_out_on():
         got = _aged_out(snap, sport, *got, by_book=aged)
     elif sport in AGED_MORE and pool_age_more_on():
         got = _aged_out(snap, sport, *got, max_age=AGED_MORE[sport], code="stale", by_book=aged)
+    elif sport in NEW_SPORTS:
+        got = _aged_out(snap, sport, *got, max_age=gen_sports.MAX_AGE_S, by_book=aged)
     if sport == "lol" and pool_age_lol_on():
         got = _stale_quotes(snap, *got, by_book=aged)
     if stages is not None:
@@ -3456,6 +3504,8 @@ def _slugless_canon(index, canon):
 def _pool_matches(hit, snap, sport):
     if not hit or hit[0] is not snap["body"]:
         return False
+    if sport in NEW_SPORTS:                         # gen-1: made from the board as members read it, so also from these very grades
+        return len(hit) > 5 and hit[5] == grade_every.mark(sport)
     # Private version proofs may change while the displayed bytes are reused.
     return sport not in ("nba", "nfl") or (len(hit) > 5 and hit[5] is snap.get("index"))
 
@@ -3469,7 +3519,7 @@ def _leg_record(sport, x):
         return None
 
 
-def _slip_pool_of(snap, sport, table, books_out=None):
+def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
     """The cached pool of one snapshot build. books_out receives the per-platform counts of that same build."""
     body = snap["body"]
     with _SLIP_LOCKS[sport]:
@@ -3481,6 +3531,7 @@ def _slip_pool_of(snap, sport, table, books_out=None):
         recs, books = [], {}
         index = snap.get("index") or {}
         canon = _cs2_canon(index) if sport == "cs2" and cs2_canon_on() else {}
+        made = gen_sports.board_mark(srv, sport, snap) if sport in NEW_SPORTS else None
         empty = lambda: {"source": 0, "invalid": 0, "why": {}, "untrack": {}}       # noqa: E731
         for (book, _rid), x in list(index.items()):
             if book not in sq.PLATFORMS:
@@ -3488,7 +3539,8 @@ def _slip_pool_of(snap, sport, table, books_out=None):
             b = books.setdefault(book, empty())
             b["source"] += 1
             try:
-                rec = record_of(x) if sport == "cs2" else x if sport == "dota" else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
+                rec = (gen_sports.row_of(sport, x) if sport in NEW_SPORTS else record_of(x) if sport == "cs2" else x if sport == "dota"
+                       else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"]))
                 if sport in ("nba", "nfl") and x.get("ab_profile"):
                     rec = dict(rec, _ab_profile=x["ab_profile"])
                 if canon:
@@ -3501,7 +3553,8 @@ def _slip_pool_of(snap, sport, table, books_out=None):
                 continue
         per = {}
         spare = []
-        recs = grade_every.for_slips(sport, recs)          # std-1: the letters members read on the board
+        if sport not in NEW_SPORTS:                        # row_of read them from the board itself
+            recs = grade_every.for_slips(sport, recs)      # std-1: the letters members read on the board
         legs, why = sq.pool(recs, feeds={sport: snap.get("feeds") or {}}, research_ok=True, table=table, by_book=per, reserve=spare)
         if sport == "cs2":
             import entry_comparison
@@ -3525,7 +3578,7 @@ def _slip_pool_of(snap, sport, table, books_out=None):
                     if source_event != leg["event"] and canon.get(source_event) == leg["event"]:
                         leg["source_event"] = source_event
         _SLIP_RESERVE[sport] = (legs, spare)
-        _SLIP_POOL[sport] = (body, table, legs, why, books, snap.get("index") if sport in ("nba", "nfl") else None)
+        _SLIP_POOL[sport] = (body, table, legs, why, books, snap.get("index") if sport in ("nba", "nfl") else made)
         if books_out is not None:
             books_out.update(books)
         return _held_legs(sport, legs), why
@@ -3540,6 +3593,16 @@ def _reserve_legs(sources):
             continue
         got = _held_legs(sport, spare[1])
         out += _aged_out(snap, sport, got, {})[0] if aged_out_on() else got
+    return out
+
+
+def _fill_legs(sources):
+    """gen-1: the reserve of the newer sports behind a batch (slip_quality.pool), under the pool's own holds and age rule."""
+    out = []
+    for sport in NEW_SPORTS:
+        snap, hit, spare = sources.get(sport), _SLIP_POOL.get(sport), _SLIP_RESERVE.get(sport)
+        if snap is not None and spare and _pool_matches(hit, snap, sport) and hit[2] is spare[0]:
+            out += _aged_out(snap, sport, _held_legs(sport, spare[1]), {}, max_age=gen_sports.MAX_AGE_S)[0]
     return out
 
 
@@ -3578,9 +3641,10 @@ def _gen_opts(q, allowed):
     if platform == "prizepicks" and et == "flex" and size < 3:
         return None, "PrizePicks Flex needs at least 3 picks."            # Flex 2-pick: help center only, not in the app
     asked = [s for s in (q.get("sports") or "cs2").split(",") if s]
-    if not asked or len(asked) > len(SLIP_SPORTS) or any(s not in SLIP_SPORTS for s in asked):
+    known = gen_sports_list()
+    if not asked or len(asked) > len(known) or any(s not in known for s in asked):
         return None, "Choose at least one sport."
-    sports = tuple(s for s in SLIP_SPORTS if s in asked and allowed.get(s))
+    sports = tuple(s for s in known if s in asked and allowed.get(s))
     if not sports:
         return None, "Choose at least one sport."
     mix, games, repeats = q.get("mix") or "any", q.get("games") or "spread", q.get("repeats") or "allow"
@@ -3593,6 +3657,7 @@ def _gen_opts(q, allowed):
         return None, "Choose supported generator settings."
     if mix not in ("any", "mixed", "single") or games not in ("spread", "stacks") or repeats not in ("allow", "none", "players") or lines not in sq.LINE_RULES:
         return None, "Choose supported generator settings."
+    lines = gen_sports.lines_of(lines)                   # gen-1: standard lines only, whatever an older page still sends
     if mix == "mixed" and platform == "underdog":
         return None, "Underdog does not publish mixed-sport entries. Choose PrizePicks or one sport."
     if mix == "mixed" and len(sports) < 2:
@@ -3605,13 +3670,13 @@ def _gen_opts(q, allowed):
     # 2026-11-30 member market filter: "<sport>:<stat>" tokens (none = every market). A member filter, not a ranking change: the
     # chosen markets' legs rank and combine exactly as before; the rest are left out and counted ('market').
     stats = tuple(sorted({x for x in (q.get("stats") or "").split(",") if x}))
-    if len(stats) > STATS_MAX or any(not _STAT_TOKEN_RE.match(x) or x.split(":", 1)[0] not in SLIP_SPORTS for x in stats):
+    if len(stats) > STATS_MAX or any(not _STAT_TOKEN_RE.match(x) or x.split(":", 1)[0] not in known for x in stats):
         return None, "Choose supported markets."
     if stats and not any(x.split(":", 1)[0] in sports for x in stats):
         return None, "Choose at least one market of a ticked sport."
     # owner 2026-11-12 ("sports should be able to go in slips now"): NBA / NFL letters are released (ct-1b, 2026-11-08), so a ticked
     # NBA or NFL box puts its A-C legs in the pool by default - no separate opt-in. The research param is still read for old pages.
-    research = any(s in sq.RESEARCH_SPORTS for s in sports)
+    research = any(s in sq.RESEARCH_SPORTS + NEW_SPORTS for s in sports)
     return {"platform": platform, "entry_type": et, "count": count, "size": size, "sports": sports, "mix": mix, "same_match": games == "stacks",
             "no_repeat": repeats != "allow", **({"no_repeat_players": True} if repeats == "players" else {}), "lines": lines, "research": research, "exclude": exclude, "side": side, "awp_hs": awp_hs,
             "stats": stats}, None
@@ -3674,6 +3739,7 @@ def _stages(o, stages, _filtered_by_book, before_ev, legs, ev):
     filters = {k: v for k, v in (_filtered_by_book.get(p) or {}).items() if v}
     rule = sum(1 for l in mine if not sq.line_ok(l, o.get("lines", "all")))
     out, kept = [], src
+    labels = dict(STAGE_LABEL, line_rule="Standard lines") if gen_sports.on() else STAGE_LABEL
     rows = [("source", {}), ("readable", {"invalid": inv} if inv else {}), ("eligible", why), ("trackable", untrack), ("fresh", aged),
             ("filters", filters)]
     if ev:
@@ -3681,12 +3747,13 @@ def _stages(o, stages, _filtered_by_book, before_ev, legs, ev):
     rows.append(("line_rule", {"line_rule": rule} if rule else {}))
     for key, dropped in rows:
         kept -= sum(dropped.values())
-        out.append({"key": key, "label": STAGE_LABEL[key].format(p=rules.LABEL.get(p, p)), "kept": kept, "dropped": dropped})
+        out.append({"key": key, "label": labels[key].format(p=rules.LABEL.get(p, p)), "kept": kept, "dropped": dropped})
     if kept_after_pool < 0:                  # never expected: a count that does not add up is not shown as if it did
         return []
     return out
 
 
+LEAN_NOTE = "Too few of Grader's first-choice picks fit this build right now, so it also uses Leans."
 RESERVE_NOTE = "Too few of Grader's first-choice picks fit this build right now, so it also uses C letters or picks with a closer sportsbook price."
 
 
@@ -3781,6 +3848,14 @@ def _settle_of(l, sources=None):
         o = r["offer"]
         return {"key": f"dota|{est['forecast_id']}|{o['platform']}|{side}|{o['line']}", "start": r["event"].get("lock_utc") or r["event"].get("start_utc"),
                 "ref": wd.settle_ref(r, est, side)}
+    if sport in NEW_SPORTS:
+        import workspace_newsports as wn
+        x = index(wn._SNAP.get(sport)).get(key)
+        s = every_track.settle_of(x["rec"], {"x": x, "listing": False}, side) if x else None
+        if not s or not s["kind"]:
+            return None
+        ev = x["rec"]["event"]
+        return {"key": s["key"], "ref": s["ref"], "start": ev.get("lock_utc") or ev.get("start_utc")}
     return None
 
 
@@ -3855,7 +3930,8 @@ def _why_not_leg(snap, sport, book, rid):
     if x is None:
         return "gone"
     try:
-        rec = record_of(x) if sport == "cs2" else x if sport == "dota" else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
+        rec = (gen_sports.row_of(sport, x) if sport in NEW_SPORTS else record_of(x) if sport == "cs2" else x if sport == "dota"
+               else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"]))
         code = sq.exclusion(rec, datetime.now(timezone.utc), feeds=snap.get("feeds") or {}, research_ok=True)
     except (KeyError, TypeError, ValueError, AttributeError):
         return "invalid"
@@ -3870,7 +3946,7 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
     table = _slip_table(srv)
     legs, why, missing, filtered, snaps, stages, sources = [], {}, [], {}, {}, {}, {}
     stats = set(o.get("stats") or ())
-    filtered_by_book, anchor_out = {}, None
+    filtered_by_book, filtered_by_sport, anchor_out = {}, {}, None
     if view is not None:
         import research_pool
     anchor = mode.get("around") if mode else None
@@ -3917,6 +3993,8 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
                 filtered[r] = filtered.get(r, 0) + (l["book"] == o["platform"])
             fb = filtered_by_book.setdefault(l["book"], {})
             fb[r] = fb.get(r, 0) + 1
+            if l["book"] == o["platform"]:
+                filtered_by_sport.setdefault(sport, set()).add(r)
         for k, v in got[1].items():
             why[k] = why.get(k, 0) + v
         if anchor and sport == anchor[0] and anchor_out is None and not any((l["sport"], l["book"], l["row_id"]) == anchor for l in got[0]):
@@ -3940,7 +4018,22 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
                 before_ev += len(spare)
                 stages = _with_reserve(stages, spare)
                 for s in b["slips"]:
-                    s["why"] = f'{s["why"]} {RESERVE_NOTE}'
+                    s["why"] = f'{s["why"]} {LEAN_NOTE if any(l.get("fill") in ("over", "near") for l in s["legs"]) else RESERVE_NOTE}'
+    if len(b["slips"]) < o["count"] and ev_doc is None and not b.get("blocked") and any(s in NEW_SPORTS for s in o["sports"]):
+        # gen-1: a newer sport with too few picks of B or better fills up step by step (gen_sports.steps); a step that makes no more
+        # slips is not used
+        fill, spare, with_ = [l for l in _fill_legs(sources) if l["book"] == o["platform"] and left_out(l) is None], [], legs
+        for _step, more in gen_sports.steps(fill):
+            spare = spare + more
+            again = build(_ranked(legs + spare))
+            if len(again["slips"]) > len(b["slips"]):
+                b, with_, used = again, _ranked(legs + spare), spare
+            if len(b["slips"]) >= o["count"]:
+                break
+        if with_ is not legs:
+            legs = with_
+            before_ev += len(used)
+            stages = _with_reserve(stages, used)
     mine = [l for l in legs if l["book"] == o["platform"]]
     ev_scope = None
     if ev_doc is not None:
@@ -3951,6 +4044,14 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
         ev_scope = ev_eligibility(o["platform"], rows, mine, o["size"], ())["all"]
         if b["shortage"] and not o.get("no_repeat_players"):
             b["shortage"] = ee.shortage(ev_scope, o["size"], o["count"], o["no_repeat"], rules.LABEL.get(o["platform"], o["platform"])) or b["shortage"]
+    empty = []                                    # gen-1: the reserve in use, and a ticked newer sport that is on none of the slips
+    if ev_doc is None and view is None and not b.get("blocked"):
+        have = {l["sport"] for l in mine}
+        gone = [s for s in o["sports"] if s in NEW_SPORTS and s not in have and not filtered_by_sport.get(s)]
+        spare = {l["sport"] for l in _fill_legs(sources) if l["book"] == o["platform"] and left_out(l) is None} if gone and b["slips"] else ()
+        empty = [x for x in [gen_sports.note_of(b["slips"])] if x] + [
+            gen_sports.nothing_of(s, o["platform"], rules.LABEL.get(o["platform"], o["platform"]), (stages.get(s) or {}).get("books"), s not in missing, s in spare)
+            for s in gone]
     markets = {}
     for leg in mine:
         if not sq.line_ok(leg, o.get("lines", "all")):
@@ -3966,6 +4067,7 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
                     **({"ev": ev_scope} if ev_scope is not None else {}),
                     "markets": sorted(markets.values(), key=lambda x: (x["sport"], -x["legs"], x["stat"]))},
            "slips": [_wire_slip(s, srv, now) for s in b["slips"]], "shortage": b["shortage"], "search": b["search"],
+           **({"note": " ".join(empty)} if empty else {}),
            **({"mode": build_modes.public(mode, b.get("blocked"), b.get("other_app"))} if mode else {})}
     if view is not None:
         doc["view"] = {"requested": len(view), "eligible": len(mine)}
@@ -4263,7 +4365,7 @@ def post_slip_advice(h, srv, q, member, scratch, name, n):
         return None
     allowed, table, now = access(h, srv, q), _slip_table(srv), datetime.now(timezone.utc)
     pool_legs = []
-    for sport in [s for s in SLIP_SPORTS if allowed.get(s) and any(l["sport"] == s for l in legs)]:
+    for sport in [s for s in gen_sports_list() if allowed.get(s) and any(l["sport"] == s for l in legs)]:
         got = _slip_pool(srv, sport, table)
         if got:
             # NBA / NFL legs (research=True) join too: their letters are released and Auto-build ranks them whenever the sport is on
@@ -4281,6 +4383,7 @@ def post_slip_advice(h, srv, q, member, scratch, name, n):
     lines = d.get("lines") if d.get("lines") is not None else sq.LINE_RULE_DEFAULT
     if lines not in sq.LINE_RULES:
         return h.send(400, {"error": "Choose supported generator settings."})
+    lines = gen_sports.lines_of(lines)
     awp_hs = d.get("awp_hs") if d.get("awp_hs") is not None else AWP_HS_DEFAULT
     if awp_hs not in AWP_HS_RULES:
         return h.send(400, {"error": "Choose supported generator settings."})
@@ -4448,7 +4551,7 @@ def _studio_times_ok(studio):
     if not _iso_ok(studio.get("built_at")) or not _iso_ok(studio.get("created_at")):
         return False
     snaps = studio.get("snapshots")
-    if snaps is not None and (not isinstance(snaps, dict) or len(snaps) > 8
+    if snaps is not None and (not isinstance(snaps, dict) or len(snaps) > len(SLIP_SPORTS + NEW_SPORTS)
                               or any(not isinstance(k, str) or len(k) > 16 or not _iso_ok(v) for k, v in snaps.items())):
         return False
     return all(isinstance(l, dict) and _iso_ok(l.get("start_utc")) for s in studio["slips"] for l in s["legs"])

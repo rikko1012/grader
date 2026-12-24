@@ -262,8 +262,9 @@ def test_the_plan_step_asks_the_pay_page_itself(site, monkeypatch):
     monkeypatch.setattr(tour_v2, "_has_pay", lambda: False)
     assert tour_v2.pay_on() is False and data_of(get(site)[2])["pay"] is False
     monkeypatch.setattr(tour_v2, "_has_pay", lambda: True)
-    assert tour_v2.pay_on() is False and data_of(get(site)[2])["pay"] is False               # the form inside the app waits for its own switch
-    monkeypatch.setenv("SCOUT_PAY_APP", "1")
+    monkeypatch.setenv("SCOUT_PAY_APP", "0")
+    assert tour_v2.pay_on() is False and data_of(get(site)[2])["pay"] is False               # the form inside the app has a switch of its own (Apple's review)
+    monkeypatch.delenv("SCOUT_PAY_APP")
     assert tour_v2.pay_on() is True and data_of(get(site)[2])["pay"] is True
     for answer in (True, False):
         monkeypatch.setitem(sys.modules, "pay", SimpleNamespace(on_in_app=lambda: answer))
@@ -528,17 +529,17 @@ def test_the_phone_keeps_a_yes_and_a_day_and_nothing_else(phone):
         assert show(ctx).evaluate("document.documentElement.dataset.open") == "", value
 
 
-def test_the_plan_step_opens_the_plans_own_page_on_whop_first(phone, monkeypatch):
+def test_the_plan_step_pays_here_first_and_suggests_whops_page_in_the_browser(phone, monkeypatch):
     monkeypatch.setattr(tour_v2, "pay_on", lambda: True)
     make, show = phone
     p = show(make(state={"step": 4}))
-    names = lambda: p.locator("#dock .acts > *").all_inner_texts()
+    names = lambda: [" ".join(t.split()) for t in p.locator("#dock .acts > *").all_inner_texts()]
     links = lambda: p.locator("#dock .acts a").evaluate_all("l => l.map(a => a.getAttribute('href'))")
-    assert names() == ["Pay on Whop in your browser", "Pay here in the app"]
-    assert links() == [plans.checkout("monthly"), "/pay?plan=monthly&from=app"]
+    assert names() == ["Pay here in the app", "Suggested: pay on Whop in your browser"]
+    assert links() == ["/pay?plan=monthly&from=app", plans.checkout("monthly")]
     for key, text in (("weekly", "$9.99 a week"), ("monthly", "$24.99 a month"), ("yearly", "$249.99 a year")):
         p.locator(f"[data-act='plan'][data-id='{key}']").tap()
-        assert links() == [plans.checkout(key), f"/pay?plan={key}&from=app"]
+        assert links() == [f"/pay?plan={key}&from=app", plans.checkout(key)]
         assert p.locator(".stop[aria-checked='true']").count() == 1 and text in p.locator("#dock .fine").inner_text()
         assert plans.terms(plans.get(key)) in p.locator("#dock .fine").inner_text() and text in p.locator(".knob").inner_text()
     assert p.evaluate("getComputedStyle(document.querySelector('#dock .cta')).backgroundImage") != "none"      # the first one is the loud one
@@ -549,7 +550,7 @@ def test_the_plan_step_opens_the_plans_own_page_on_whop_first(phone, monkeypatch
     p.wait_for_function("document.documentElement.dataset.open === ''")
     assert "$249.99 a year" in p.locator(".knob").inner_text()
     p.reload(); p.wait_for_selector("#tour[data-scene='4']")                                   # the plan stays through a pull to refresh
-    assert links()[1] == "/pay?plan=yearly&from=app"
+    assert links()[0] == "/pay?plan=yearly&from=app"
     monkeypatch.setattr(tour_v2, "pay_on", lambda: False)
     q = show(make(state={"step": 4}))
     assert q.locator("#dock .acts > *").all_inner_texts() == ["Pay on Whop in your browser"] and "/pay" not in q.locator("#dock").inner_html()
@@ -741,7 +742,7 @@ def test_no_membership_leads_to_the_plans_or_another_account(phone, site):
     assert p.locator("#in").get_by_text("New to Prop Grader?").is_hidden()
     p.locator("[data-act='offers']").tap()
     p.wait_for_selector("#tour[data-scene='4']")
-    assert "Pay on Whop in your browser" in p.locator("#dock").inner_text()
+    assert "Pay here in the app" in p.locator("#dock").inner_text() and "pay on Whop in your browser" in p.locator("#dock").inner_text()
     p.locator("[data-act='back']").first.tap()             # back is back to where the plans were asked for
     p.wait_for_function("document.documentElement.dataset.open === 'in'")
     p.locator("#whop").tap()

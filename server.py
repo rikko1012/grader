@@ -982,7 +982,7 @@ def match_compare(team_slug, opp_slug, team, opponent, start, scope="12", book="
     # one platform's graded lines (2026-10-10: PrizePicks like Underdog); the table shows each player's STANDARD line -
     # PrizePicks goblin / demon markets stay on the board, never mixed into this table. A promo line is a standard Over /
     # Under line graded as standard (2026-10-13 audit: it was left out here and re-added from the feed as 'grading...')
-    rows = [r for r in letter_containment.cs2_rows(board_payload(book)["rows"])          # lc-1: held letters read Lean, 0U
+    rows = [r for r in letter_containment.cs2_rows(board_payload(book)["rows"], beside=_beside)          # lc-1: held letters read Lean, 0U
             if (r.get("line_type") or r.get("odds_type") or "standard") in ("standard", "promo")]
     same = [r for r in rows if (r.get("scope") or "12") == scope and same_match(r, match_slug, st)
             and ({comparison._team_same(r.get("team_name") or r.get("team"), team), comparison._team_same(r.get("team_name") or r.get("team"), opponent)} & {True})]
@@ -1620,7 +1620,7 @@ def content_book_page():
         try:
             b = board_payload(bk)["rows"]
             rows += b
-            d = posts.drafts(b, bk, picklog.DB, min_grade="B-")
+            d = posts.drafts(b, bk, picklog.DB, min_grade="B-", lines=_beside)
             drafts += d["drafts"]
             skipped += len(d["skipped"])
         except Exception:
@@ -2819,6 +2819,7 @@ def lol_member_board():
         return _lol_member_rebuild(path, mt)
 
 
+LOL_SHOWN_S = 5                                   # /api/lol/board's member letters (workspace_lol.shown_board): one build for everybody
 LOL_PLATFORM = {"underdog": "Underdog", "prizepicks": "PrizePicks"}
 LOL_STAT = {"kills": "Kills", "assists": "Assists", "deaths": "Deaths", "fantasy_points": "Fantasy points"}
 LOL_SCOPE_GAMES = {"Map 1": "game 1 only", "Maps 1-2": "games 1 and 2 added", "Maps 1-3": "games 1, 2 and 3 added"}
@@ -3122,6 +3123,26 @@ _STARTED_AT = time.time()
 
 def quiet_start():
     return os.environ.get("SCOUT_QUIET_START", "1") != "0"
+
+
+def veto_build_in_turn(build):
+    """The map-veto table build waits for the other helper jobs, on its own thread; without a turn the last table stays and it is
+    asked again. Here and not in veto_serve.py: the text of that file is part of the version of the CS2 comparison on the cards
+    (cs2_veto_marginals.version), so any edit there takes the comparison off every card."""
+    if getattr(build, "in_turn", False):
+        return build
+
+    def run(*a, **k):
+        import membudget
+        with membudget.job("veto-table", VETO_BUILD_MB, max_wait_s=VETO_WAIT_S, give_up_s=2 * VETO_WAIT_S) as turn:
+            if turn is None:
+                raise RuntimeError("no room for the build yet")
+            return build(*a, **k)
+    run.in_turn = True
+    return run
+
+
+VETO_BUILD_MB, VETO_WAIT_S = 200, 1800
 
 
 def after_start(done, at_most_s):
@@ -3471,6 +3492,7 @@ def start_research():
     try:                                   # map veto (veto_serve, veto-1): DISPLAY + LOGGING only - its own background thread
         import veto_serve                  # builds the table in a child process, predicts board matches once per input
         veto_serve.BUSY = members_busy     # change; members only read the stored answer; it steps aside for a crowd
+        veto_serve.run_build = veto_build_in_turn(veto_serve.run_build)
         RESEARCH["veto_started"] = veto_serve.start()
     except Exception as e:
         RESEARCH["errors"].append(f"veto: {type(e).__name__}: {str(e)[:160]}")
@@ -3898,6 +3920,15 @@ _GB = {}                                                      # book -> (built_a
 _GB_LOCKS = {"underdog": threading.Lock(), "prizepicks": threading.Lock()}
 
 
+def _beside():
+    """std-1: both apps' rows, only to name a prop's standard line; none on a failed read (each app's own rows then decide)."""
+    try:
+        return _bs_rows()
+    except Exception:
+        traceback.print_exc()
+        return []
+
+
 def graded_board(book, max_age=5.0):
     """board_payload(book), rebuilt by ONE thread at most every `max_age` seconds; everyone else gets that copy (700
     Build presses = one board rebuild, not 700)."""
@@ -3912,6 +3943,21 @@ def graded_board(book, max_age=5.0):
             hit = _GB[book] = (time.time(), board_payload(book), ua)
             _closing_observe(book, hit[1])
     return hit[1]
+
+
+def studio_board(book, max_age=5.0):
+    """graded_board as members read its letters (letter_containment.cs2_board), made once per copy and kept beside it."""
+    doc = graded_board(book, max_age)
+    hit = _GB.get(book)
+    if hit and hit[1] is doc and len(hit) > 3:
+        return hit[3]
+    with _GB_LOCKS[book]:
+        hit = _GB.get(book)
+        if not (hit and hit[1] is doc):
+            return letter_containment.cs2_board(doc, _beside)
+        if len(hit) < 4:
+            hit = _GB[book] = hit[:3] + (letter_containment.cs2_board(doc, _beside),)
+        return hit[3]
 
 
 def line_usual_rows(now=None):
@@ -5394,10 +5440,10 @@ LANDING_CHECKOUT_URL = LANDING_MONTHLY_URL
 
 
 def landing_join_url():
-    """The flag-off landing (web/landing.html)'s Join buttons: the Monthly checkout (plans.join_url). LANDING_JOIN_URL overrides it
+    """The flag-off landing (web/landing.html)'s Join buttons: Monthly (plans.button_url: our pay page, or Whop). LANDING_JOIN_URL overrides it
     without a deploy only with a whop.com link to an offered plan (plans.offered_link: Weekly, Monthly or Yearly by default); a link
     to the trial, 3 months, 6 months, Lifetime or anything else is ignored (owner 2026-11-30 "3 tops"; review 2026-11-30)."""
-    return plans.offered_link((os.environ.get("LANDING_JOIN_URL") or "").strip()) or plans.join_url()
+    return plans.offered_link((os.environ.get("LANDING_JOIN_URL") or "").strip()) or plans.button_url(plans.FEATURED)
 
 
 def _whop_url(name, default):
@@ -5406,14 +5452,14 @@ def _whop_url(name, default):
 
 
 def landing_monthly_url():
-    """The v3 landing's Join buttons: the Monthly checkout. LANDING_MONTHLY_URL (a whop.com link) overrides it without a deploy
-    (plans.join_url). The free trial is offered nowhere (owner 2026-11-30); LANDING_TRIAL_URL drives no button."""
-    return plans.join_url()
+    """The v3 landing's Join buttons: Monthly, on our pay page (plans.button_url; SCOUT_PAY_LINKS=0 = Whop's checkout). LANDING_MONTHLY_URL (a
+    whop.com link) overrides it without a deploy. The free trial is offered nowhere (owner 2026-11-30); LANDING_TRIAL_URL drives no button."""
+    return plans.button_url(plans.FEATURED)
 
 
 def landing_weekly_url():
-    """The Weekly plan's checkout. LANDING_WEEKLY_URL (a whop.com link) overrides it without a deploy."""
-    return plans.checkout("weekly")
+    """The Weekly plan's button, as landing_monthly_url. LANDING_WEEKLY_URL (a whop.com link) overrides it without a deploy."""
+    return plans.button_url("weekly")
 
 
 _PLAN_CHECK = {"at": None, "result": None}
@@ -5699,11 +5745,24 @@ window.scoutEarly=function(p){var x=e[p];delete e[p];return x&&Date.now()<x.end?
 })();</script>"""
 
 
+# my-sports-1223 (ui_v3.my_sports_on): the page opened plainly ("/" or "/#/board") goes to the member's own first sport before anything reads the
+# address, so its board is the first one asked for and nothing on screen moves. Back within half an hour: the sport they were reading. The
+# device's copy (web/upgrade-hub.js H.my) says which; an address that names a sport, a prop, a tab or a view keeps its own.
+MY_SPORTS_HEAD = br"""<script>(function(){
+if(location.pathname!=='/'||location.search||!/^(?:#\/board)?$/.test(location.hash)||!document.documentElement.classList.contains('scout-boot'))return;
+window.scoutPlainOpen=true;
+try{var p=JSON.parse(localStorage.getItem('scout-my-sports')||'null'),v=p&&p.v,ago=p&&Date.now()-p.t,s=v&&v.length?(p.last&&ago>=0&&ago<1800000?p.last:v[0]):'';
+if(!/^[a-z0-9]{2,12}$/.test(s))return;
+history.replaceState(history.state,'','#/board?sport='+s);window.scoutOpenSport=s;}catch(e){}
+})();</script>"""
+
+
 def upgrade_page(body, name):
     """The upgraded copy of a member page. Memoised per page OBJECT, as sports_nav is: send_shared caches the ETag + gzip by body
     identity, so a fresh copy per request would recompress the page every time."""
     tokens, lazy = ui_tokens_on(), name == "cs2" and classic_lazy_on()
-    tokens = (tokens, ui_next_default(), fast_pages_on())   # the memo key carries the design switches and SCOUT_FAST_PAGES
+    import ui_v3
+    tokens = (tokens, ui_next_default(), fast_pages_on(), name == "cs2" and ui_v3.my_sports_on())   # the memo key carries the design switches and SCOUT_FAST_PAGES
     hit = _UPGRADE_MEMO.get((id(body), name, tokens, lazy))
     if hit is not None and hit[0] is body:
         return hit[1]
@@ -5742,14 +5801,16 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
 </script>'''
     tail = f'<script src="/upgrade/upgrade.js" data-page="{name}"></script>'.encode()
     mark = f'<html data-upgrade="{name}" '
-    tokens, nxt, fast = (tuple(tokens) + (False, False))[:3] if isinstance(tokens, tuple) else (tokens, False, False)
-    key = (id(body), name, (tokens, nxt, fast), lazy)
+    tokens, nxt, fast, mine = (tuple(tokens) + (False, False, False))[:4] if isinstance(tokens, tuple) else (tokens, False, False, False)
+    key = (id(body), name, (tokens, nxt, fast, mine), lazy)
     if nxt:                                             # UI_NEXT=1 only: the redesign is the default; one literal flips
         head = head.replace(b"(false/*UI_NEXT*/&&", b"(true/*UI_NEXT*/&&", 1)
     if tokens:                                          # flag on only: the token sheet joins the two hub sheets, nothing else moves
         head = head.replace(b"html.scout-boot{background:#101215}", b"html.scout-boot{background:#080808}", 1)
         head = head.replace(b"['/upgrade/upgrade.css','/upgrade/hub.css']", b"['/upgrade/upgrade.css','/upgrade/hub.css','" + UI_TOKENS_ROUTE.encode() + b"']", 1)
         mark += 'data-ui-tokens="1" '
+    if mine:                                            # before FAST_HEAD, which asks for the board the address names
+        head += MY_SPORTS_HEAD
     if fast:
         head += FAST_HEAD
     i, j = body.rfind(b"</head>"), body.rfind(b"</body>")
@@ -5989,6 +6050,8 @@ class Handler(BaseHTTPRequestHandler):
         STATS["ms_total"] += (time.time() - getattr(self, "_t0", time.time())) * 1000
         if hasattr(self, "_c0"):
             cpumap.answer(getattr(self, "command", None), self.path, code, self._t0, (time.thread_time() - self._c0) * 1000)
+        if self.path.startswith("/api/"):
+            self._note_person(code)
         if self.path.startswith("/api/search"):        # server-side seconds: request received -> response sent
             SEARCH_TIMES.append(round(time.time() - getattr(self, "_t0", time.time()), 3))
         if code >= 500:
@@ -6000,6 +6063,15 @@ class Handler(BaseHTTPRequestHandler):
         except CLIENT_GONE:
             self.close_connection = True
             STATS["client_gone"] = STATS.get("client_gone", 0) + 1
+
+    def _note_person(self, code):
+        """sw-1: are people who signed in being turned away? The watch counts people, not requests, and never keeps the cookie."""
+        try:
+            who = self.cookie(whop_auth.COOKIE)
+            if who:
+                __import__("site_watch").answered(who, code)
+        except Exception:                              # noqa: BLE001 - counting never breaks an answer
+            pass
 
     def _write_response(self, code, data, ctype, headers):
         headers = dict(headers or {})
@@ -6017,7 +6089,8 @@ class Handler(BaseHTTPRequestHandler):
         if code != 304:                                # a 304 carries no body (and no length of one)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", headers.pop("Cache-Control", "no-store"))   # no-store unless a member route says so
+        cache = headers.pop("Cache-Control", "no-store")   # no-store unless a member route says so
+        self.send_header("Cache-Control", cache)
         # audit 2026-10-26: no type sniffing; the admin ?token= never travels in a Referer to another site. No frame
         # header on purpose: Whop shows the member pages inside its app frame.
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -6037,8 +6110,8 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in headers.items():
             self.send_header(k, v)
         renew, self._renew = getattr(self, "_renew", None), None
-        if renew:                                      # Whop just confirmed access: the cookie carries that check (B3)
-            self.send_header("Set-Cookie", f"{whop_auth.COOKIE}={renew[0]}; Max-Age={renew[1]}; Path=/; HttpOnly; Secure; SameSite=Lax")
+        if renew and self._may_renew(renew, cache):    # Whop just confirmed access: the cookie carries that check (B3)
+            self.send_header("Set-Cookie", whop_auth.set_cookie(*renew))
         self.end_headers()
         if code != 304 and not getattr(self, "_head", False):   # HEAD (qa-1210 tools-14, every page): the same headers, no body
             self.wfile.write(data)
@@ -6047,6 +6120,14 @@ class Handler(BaseHTTPRequestHandler):
                 ai_shield.record_status(self.client_ip(), urlparse(self.path).path, code)
             except Exception:
                 pass
+
+    def _may_renew(self, renew, cache):
+        """signin-1223: a member's cookie never travels on an answer that is kept for others or for later (the page's scripts are 'public' and
+        pass a shared cache), and an answer that was under way when the member signed out never signs them in again. Skipping loses
+        nothing: the next answer carries the renewal."""
+        if not whop_auth.stay_on():
+            return True
+        return ("no-store" in cache or "no-cache" in cache) and (not renew[0] or not whop_auth.session_ended(self.cookie(whop_auth.COOKIE)))
 
     def _br_body(self):
         """speed-1217: the bodies that travel as brotli - the member workspace's scripts, styles and shared API answers. The pages
@@ -6100,10 +6181,14 @@ class Handler(BaseHTTPRequestHandler):
     def signed_out(self):
         """Signed-out landing (2026-10-24): Whop sign-in is on and the request carries no valid session cookie (never
         signed in, signed out, expired). Decided from the signed cookie alone - no Whop call, no cookie written. A
-        signed-in visitor (member or not) and the owner's load tests get the pages exactly as before."""
+        signed-in visitor (member or not) and the owner's load tests get the pages exactly as before. Asked for pages only."""
         if not whop_auth.enabled() or self.load_test():
             return False
-        return not whop_auth.cookie_valid(self.cookie(whop_auth.COOKIE))
+        if whop_auth.cookie_valid(self.cookie(whop_auth.COOKIE)):
+            return False
+        if whop_auth.session_ended(self.cookie(whop_auth.COOKIE)):
+            self._renew = ("", 0)                      # a signed-out cookie a late answer put back: this page takes it away
+        return True
 
     def allowed(self):
         """Grading/search/board: paid Whop members (and the owner's load tests) only. On Railway the data
@@ -6197,10 +6282,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/tour":
                 import tour_v2
                 return tour_v2.handle_get(self, sys.modules[__name__])
-            if u.path in ("/pay", "/pay/done"):            # pay-1223: Whop's own checkout form in our look; SCOUT_PAY=0 = no /pay (404), SCOUT_PAY_APP=1 = in the iPhone app too
+            if u.path in ("/pay", "/pay/done"):            # pay-1223: Whop's own checkout form in our look; SCOUT_PAY=0 (in the iPhone app SCOUT_PAY_APP=0) = handed on to Whop's page
                 import pay
-                if u.path == "/pay/done" or pay.open_to(self.headers.get("User-Agent")):      # the way back from a bank answers whatever the switch says: a payment may be running
-                    return pay.handle_get(self, sys.modules[__name__], u.path, q)
+                return pay.handle_get(self, sys.modules[__name__], u.path, q)
             if u.path.startswith("/iphone/"):           # Exact public art/font allowlist. No account or example files.
                 import iphone_welcome as welcome
                 resource = u.path[len(welcome.PREFIX):]
@@ -6278,10 +6362,17 @@ class Handler(BaseHTTPRequestHandler):
                                        "offer_controls": live_offer_controls.status(),
                                        "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:40],
                                        **({"sports_transport": ws_.transport_status()} if ws_ and hasattr(ws_, "transport_status") else {})})
+            if u.path == "/health/watch":                # sw-1: what is wrong right now, in fixed words, from memory (site_watch.public);
+                import site_watch                        # the GitHub look reads it. SCOUT_SITE_WATCH=0 = {"on": false}
+                if q.get("from") == "outside":
+                    site_watch.note_outside()
+                return self.send(200, site_watch.public(time.time() - STATS["since"]), headers={"Cache-Control": "no-store"})
             if u.path.rstrip("/") in OFFER_PATHS:        # the win-back link: the landing's own bytes for every visitor
                 if self._v3_on():
                     return self.send_shared(("page", "landing", "v3"), 200, landing_v3_page(), "text/html; charset=utf-8", keep=600)
                 return self.send_shared(("page", "landing", ui_next_default()), 200, landing_page(), "text/html; charset=utf-8", keep=600)
+            if u.path == "/" and self._find_signin(u):      # our other address, opened by somebody who may be signed in on the member one
+                return
             if u.path == "/" and self._app_first_page(u):   # the iPhone app, opened by someone without a board
                 return
             if u.path in LANDING_PATHS and landing_route(u.path) and self.signed_out():     # signed-out visitors only
@@ -6343,10 +6434,14 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/lol/board" and lol_public():
                 if not self.allowed():
                     sess = self.member()
-                    return self.send(401, {"error": "members_only", "signed_in": bool(sess), "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(),
+                    return self.send(401, {"error": "members_only", "signed_in": bool(sess), "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED),
                                            "plans": plans.public_list()})
-                body = lol_member_board()
-                return self.send_shared(("lolboard",), 200, body, keep=300) if body else self.send(503, {"error": "lol board not ready"})
+                raw_ = lol_member_board()
+                if not raw_:
+                    return self.send(503, {"error": "lol board not ready"})
+                import workspace_lol                       # std-1: the letters members read on the main board, made once per LOL_SHOWN_S
+                st_, body = shared(("lolboard_shown",), lambda: (200, workspace_lol.shown_board(lol_member_board() or raw_)), ttl=LOL_SHOWN_S)
+                return self.send_shared(("lolboard",), st_, body, keep=300)
             # ---- Sign in with Whop (paid product only). Off until the WHOP_* variables are set.
             if u.path == "/auth/apple/status":
                 import apple_purchase
@@ -6356,7 +6451,7 @@ class Handler(BaseHTTPRequestHandler):
                 sess = self.member()
                 return self.send(200, {"required": whop_auth.enabled(), "signed_in": bool(sess), "plans": plans.public_list(),
                                        "member": bool(sess and sess["ok"]), "name": (sess or {}).get("name"),
-                                       "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
+                                       "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
                                        **({"past_due": True} if sess and not sess["ok"] and whop_auth.past_due(sess.get("user")) else {}),
                                        **({"billing": "apple"} if sess and sess.get("billing_provider") == "apple" else {}),
                                        **({"pp_open_link": True} if PP_OPEN_LINK else {})})
@@ -6372,7 +6467,12 @@ class Handler(BaseHTTPRequestHandler):
                 if canonical:
                     if target:
                         canonical += "?next=" + quote(q["next"] if q.get("next") in reviews.NEXT_PAGES else target, safe="")
-                    return self.redirect(canonical)
+                    note = whop_auth.find_on() and seo.canonical_host(self.headers.get("Host"))
+                    return self.redirect(canonical, [whop_auth.home_note("1")] if note else ())
+                if whop_auth.stay_on() and (self.member() or {}).get("ok"):
+                    # signed in here already, coming from our other address (the cookie is host-only) or an old tab: no second Whop sign-in.
+                    # Without a membership the way stays through Whop ("Check again", another account).
+                    return self.redirect(target or "/", [whop_auth.set_cookie(*self._renew)] if self._renew else ())
                 url, pkce = whop_auth.start_login()
                 cookies = [f"{whop_auth.PKCE_COOKIE}={pkce}; Max-Age=900; Path=/; HttpOnly; Secure; SameSite=Lax"]
                 if target:      # a NEXT_PAGES key as it is, a page target base64url-encoded - re-checked when the callback reads it
@@ -6391,18 +6491,20 @@ class Handler(BaseHTTPRequestHandler):
                         path, hash_, frag = back.partition("#")
                         return self.redirect(path + ("&" if "?" in path else "?") + "signin_error=" + whop_auth.error_code(msg) + hash_ + frag)
                     return self.redirect("/?signin_error=" + whop_auth.error_code(msg))
-                return self.redirect(back, [f"{whop_auth.COOKIE}={value}; Max-Age={whop_auth.SESSION_DAYS * 86400}; "
-                                            f"Path=/; HttpOnly; Secure; SameSite=Lax",
+                return self.redirect(back, [whop_auth.set_cookie(value, whop_auth.sign_in_age(value)),
                                             f"{whop_auth.PKCE_COOKIE}=; Max-Age=0; Path=/",
                                             f"{reviews.NEXT_COOKIE}=; Max-Age=0; Path=/"])
+            if u.path == whop_auth.HOME_PATH and whop_auth.enabled() and whop_auth.find_on():
+                return self._signin_home(q)
             if u.path == "/auth/logout":
-                return self.redirect("/", [f"{whop_auth.COOKIE}=; Max-Age=0; Path=/"])
+                whop_auth.end_session(self.cookie(whop_auth.COOKIE))
+                return self.redirect("/", [whop_auth.set_cookie("", 0)])
             if u.path in ("/api/search", "/api/grade", "/api/board", "/api/line_check", "/api/match_compare", "/api/moneylines", "/api/moneyline-games", "/api/veto",
                           "/api/slip_studio/batch", "/api/slip_studio/capacity", "/api/slip_studio/history", "/api/slip_studio/tails",
                           "/api/results") and not self.allowed():
                 sess = self.member()
                 return self.send(401, {"error": "members_only", "signed_in": bool(sess),
-                                       "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "plans": plans.public_list()})
+                                       "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED), "plans": plans.public_list()})
             if u.path == "/api/search":
                 return self.search(q.get("q", "").strip())
             if u.path.startswith("/api/") and u.path not in ("/api/board", "/api/moneylines", "/api/moneyline-games", "/api/slip_studio/batch",
@@ -6510,7 +6612,7 @@ class Handler(BaseHTTPRequestHandler):
                 # lc-1 (letter_containment): a held market shows Lean, 0U and the banner - display only, BOARD untouched
                 bkey_ = ("board", bk_, units_all.key())            # ua-1 changes the stakes in this body
                 st_, body_ = shared(bkey_, lambda: (200, json.dumps(letter_containment.cs2_board(
-                    with_ud_links(board_payload(bk_)) if PP_OPEN_LINK and bk_ == "underdog" else board_payload(bk_)),
+                    with_ud_links(board_payload(bk_)) if PP_OPEN_LINK and bk_ == "underdog" else board_payload(bk_), _beside),
                     default=str).encode()), ttl=BOARD_TTL)
                 return self.send_shared(bkey_, st_, body_)
             if u.path == "/admin":
@@ -6638,6 +6740,12 @@ class Handler(BaseHTTPRequestHandler):
                                            leagues_ready=__import__("league_ready").state(),
                                            start=__import__("start_order").state()),
                                  headers={"Cache-Control": "no-store"})
+            if u.path in ("/admin/watch", "/admin/watch.json") and self.authed(q.get("token")):   # sw-1: the owner's status page
+                import site_watch
+                doc_ = site_watch.status(time.time() - STATS["since"])
+                if u.path.endswith(".json"):
+                    return self.send(200, doc_, headers={"Cache-Control": "no-store"})
+                return self.send(200, __import__("site_watch_page").page(doc_), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             if u.path == "/admin/diagnostics" and self.authed(q.get("token")):
                 return self.send(200, (WEB / "diagnostics.html").read_bytes(), "text/html; charset=utf-8")
             if u.path in ("/admin/coverage", "/admin/coverage.json") and self.authed(q.get("token")):
@@ -6806,7 +6914,7 @@ class Handler(BaseHTTPRequestHandler):
                 # publication drafts built ONLY from saved board forecasts of lines offered now (posts.py, owner 2026-10-16)
                 import posts
                 bk_ = "prizepicks" if q.get("book") == "prizepicks" else "underdog"
-                out = posts.drafts(board_payload(bk_)["rows"], bk_, picklog.DB, min_grade=q.get("min") or "B-")
+                out = posts.drafts(board_payload(bk_)["rows"], bk_, picklog.DB, min_grade=q.get("min") or "B-", lines=_beside)
                 try:                                            # the grader's own record at real offered lines (P1)
                     import learning
                     pr_ = ((learning.dashboard().get("scorecard") or {}).get("product") or {})
@@ -7537,7 +7645,7 @@ class Handler(BaseHTTPRequestHandler):
         key = ("studio_cap",) + tuple(st[k] for k in ("book", "side", "stat", "scope", "market"))
 
         def compute():
-            gb = letter_containment.cs2_board(graded_board(st["book"]))      # lc-1: a held leg has no rating
+            gb = studio_board(st["book"])                                    # lc-1: a held leg has no rating
             out = slip_builder.capacity(gb.get("rows") or [], st, model=gb.get("version"))
             out["board"] = {"book": st["book"], "updated": gb.get("updated"), "graded_rows": len(gb.get("rows") or [])}
             return 200, json.dumps(out, default=str).encode()
@@ -7553,7 +7661,7 @@ class Handler(BaseHTTPRequestHandler):
         if not SLIP_STUDIO or path not in ("/api/slip_studio/build", "/api/slip_studio/verify", "/api/slip_studio/event"):
             return self.send(404, {"error": "not found"})
         if not self.allowed():
-            return self.send(401, {"error": "members_only", "signed_in": bool(self.member()), "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(),
+            return self.send(401, {"error": "members_only", "signed_in": bool(self.member()), "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED),
                                    "plans": plans.public_list()})
         sid = self.studio_member()
         if not sid:
@@ -7611,7 +7719,7 @@ class Handler(BaseHTTPRequestHandler):
             batch = bid
         else:
             batch = sb.current_batch(sid)
-        gb = letter_containment.cs2_board(graded_board(st["book"]))          # lc-1: a held leg has no rating
+        gb = studio_board(st["book"])                                        # lc-1: a held leg has no rating
         try:
             res = sb.build(gb["rows"], st, batch=batch, key=idem, model=gb.get("version"), replace=rep)
         except ValueError as e:
@@ -7660,7 +7768,7 @@ class Handler(BaseHTTPRequestHandler):
                                    "legs": [], "slip_id": rec["slip_id"], "batch_id": rec["batch_id"], "book": book,
                                    "copy_text": None})
         feed = prizepicks.board() if book == "prizepicks" else underdog.board()
-        graded = letter_containment.cs2_board(graded_board(book, max_age=2))   # lc-1: a held grade reads Lean
+        graded = studio_board(book, max_age=2)                                 # lc-1: a held grade reads Lean
         v = sb.verify_before_copy(rec, {book: {"feed": feed, "graded": graded}}, model=graded.get("version"))
         # one stored row per request id - or per slip per 30 s without one (the answer is still computed every time)
         key = "v:" + (idem or f"{rec['slip_id']}:{int(time.time() // 30)}")
@@ -7871,6 +7979,10 @@ class Handler(BaseHTTPRequestHandler):
             res["map_chances"] = card_map_chances(res)   # HLTV map chances (display only, weight 0; after the pick log)
             res = letter_containment.cs2_card(res)       # lc-1: after the pick log - a held market reads Lean, 0U (display only)
             res = units_all.cs2_card(res)                # ua-1: last - the card's stake as the board shows it (display only)
+            try:                                         # std-1: a letter only at the prop's standard line (display only)
+                res = letter_containment.std_card(res, _bs_rows(), line, lt, book)
+            except Exception:
+                traceback.print_exc()
             t0 = time.time()
             body = card_body(res)
             tm["json"] = round(time.time() - t0, 2)
@@ -7975,6 +8087,42 @@ class Handler(BaseHTTPRequestHandler):
         if code == 200 and u.path in ("/sports", "/sports/", "/sports/results") and isinstance(body, bytes) and self._v3_on():
             body = ui_v3.page(body, "sports-results" if u.path == "/sports/results" else "sports")      # v3: styling only
         return self.send(code, body, ctype, hdrs)
+
+    def _find_signin(self, u):
+        """signin-1223: '/' on propsgrader.com while the sign-in lives on the member address (whop_auth.HOME_NOTE has the why). True = sent
+        there to look. Only for the iPhone app and a browser that started a sign-in here; everybody else, other pages, crawlers and a
+        sign-in that just failed get this page at once. The page's own part after # stays with the browser through both steps."""
+        if getattr(self, "_head", False) or not (whop_auth.enabled() and whop_auth.find_on()) or not seo.canonical_host(self.headers.get("Host")):
+            return False
+        note = self.cookie(whop_auth.HOME_NOTE)
+        if note == "0" or "signin_error" in u.query or whop_auth.HOME_ASKED in u.query:
+            return False
+        if note != "1":
+            import iphone_welcome
+            if not iphone_welcome.APP_UA.search(self.headers.get("User-Agent") or ""):
+                return False
+        home = whop_auth.member_origin(self.headers.get("Host"))
+        here = "/" + ("?" + u.query if u.query else "")
+        if not home or reviews.safe_next(here) != here:     # an address the sign-in could not bring back exactly is left alone
+            return False
+        self.redirect(home + whop_auth.HOME_PATH + ("?next=" + quote(here, safe="") if u.query else ""),
+                      [whop_auth.home_note("1" if note == "1" else "2")])
+        return True
+
+    def _signin_home(self, q):
+        """/auth/home. On the member address: the page asked for when this browser is signed in, else back to propsgrader.com. There: the page,
+        with the note not to look again for a while. Both addresses are ours and fixed; `next` passes the sign-in's own allow-list."""
+        target = reviews.safe_next(q.get("next") or "") or "/"
+        host = self.headers.get("Host")
+        if whop_auth.member_origin(host) is not None:
+            if not self.cookie(whop_auth.HOME_NOTE):        # sent away with a note and back without one: this browser keeps no cookies, so the address says it, or it would be sent round for ever
+                target += ("&" if "?" in target else "?") + whop_auth.HOME_ASKED
+            return self.redirect(target, [whop_auth.home_note("0")])
+        gone = self.signed_out()
+        away = [whop_auth.set_cookie("", 0)] if whop_auth.session_ended(self.cookie(whop_auth.COOKIE)) else []
+        if not gone or seo.canonical_host(host) or not os.environ.get("PUBLIC_URL"):
+            return self.redirect(target, away)
+        return self.redirect(seo.base() + whop_auth.HOME_PATH + ("?next=" + quote(target, safe="") if target != "/" else ""), away)
 
     def _app_first_page(self, u):
         """What the iPhone app opens with for someone without a board; True when it was sent. Only for '/' asked by the app's own web view
@@ -8446,6 +8594,13 @@ if __name__ == "__main__":
     threading.Thread(target=_serve, daemon=True, name="http").start()
     print(f"cs2_scout running on {HOST}:{PORT} - open http://localhost:{PORT}  (Ctrl+C to stop)", flush=True)
     board_handoff.load(DATA_DIR)                      # the boards of the process before this one, while they are honest
+    # sw-1 (SCOUT_SITE_WATCH, on unless "0"): the watch over both services: judges what they report about themselves every 5 minutes,
+    # repairs a hung LoL / Dota worker or a missed settling run (SCOUT_SITE_WATCH_REPAIR), keeps what is wrong in site_watch.json.
+    # Not one of the steps in `later`: it writes this start down now, and a site that keeps restarting never gets to the end of them
+    try:
+        __import__("site_watch").start(sys.modules[__name__], ready=lambda: WARM_START["finished"])
+    except Exception:                                 # the watch never keeps the site from starting
+        traceback.print_exc()
 
     # At once: what a member's first screen or its prices need. Everything else waits its turn in `later` (start_order.Queue).
     later = start_order.Queue()
