@@ -124,27 +124,49 @@ def referral(handler, q=None):
     kept = handler.cookie(REF_COOKIE) or ""
     if kept.startswith("a:") and _CODE.fullmatch(kept[2:]):
         return kept[2:]
-    return "" if kept == "whop" else None
+    return "" if kept == "whop" or _from_whop(handler, q) else None
+
+
+def _from_whop(handler, q) -> bool:
+    """Does this request come from a page on whop.com? Coming back from Whop's sign-in does too, and is not being sent by Whop: then the sign-in
+    cookie is there, or the address says why it failed."""
+    return bool(_WHOP.match(handler.headers.get("Referer") or "")) and not handler.cookie(whop_auth.COOKIE) and "signin_error" not in q
+
+
+def _along(ref) -> list:
+    """Who sent them, for our other address: a cookie stays on its own."""
+    return [] if ref is None else [("a", ref)] if ref else [("via", "whop")]
+
+
+def referral_login(handler, q):
+    """(what the way to the member address's sign-in carries, the cookies it writes there): the buttons a visitor sees after signing in are on that address."""
+    ref = referral(handler, q) if on() else None
+    value = None if ref is None else "a:" + ref if ref else "whop"
+    return urlencode(_along(ref)), [_cookie(value)] if value and handler.cookie(REF_COOKIE) != value else []
+
+
+def _cookie(value) -> str:
+    return f"{REF_COOKIE}={value}; Path=/; Max-Age={REF_DAYS * 86400}; HttpOnly; SameSite=Lax" + ("; Secure" if os.environ.get("PUBLIC_URL", "").startswith("https://") else "")
 
 
 def referral_cookie(handler):
-    """The Set-Cookie that remembers it, or None when there is nothing new. Coming back from Whop's sign-in is not being sent by Whop: by then
-    the sign-in cookie is there."""
+    """The Set-Cookie that remembers it, or None when there is nothing new."""
     if not on():
         return None
     u = urlsplit(handler.path)
     if u.path.startswith(("/api/", "/admin", "/auth/", "/pay")):
         return None
-    code = (parse_qs(u.query).get("a") or [""])[0]
+    q = {k: v[0] for k, v in parse_qs(u.query).items()}
+    code = q.get("a") or ""
     if _CODE.fullmatch(code):
         value = "a:" + code
-    elif _WHOP.match(handler.headers.get("Referer") or "") and not handler.cookie(whop_auth.COOKIE) and referral(handler) is None:
+    elif _from_whop(handler, q) and not (handler.cookie(REF_COOKIE) or "").startswith("a:"):      # a name says more
         value = "whop"
     else:
         return None
     if handler.cookie(REF_COOKIE) == value:
         return None
-    return f"{REF_COOKIE}={value}; Path=/; Max-Age={REF_DAYS * 86400}; HttpOnly; SameSite=Lax" + ("; Secure" if os.environ.get("PUBLIC_URL", "").startswith("https://") else "")
+    return _cookie(value)
 
 
 def plan_key(raw) -> str:
@@ -301,7 +323,7 @@ def _elsewhere(host, plan, q, ref=None):
     if home:
         return home + "/pay?" + urlencode([("plan", plan), *([("from", "app")] if q.get("from") == "app" else []), *((k, q[k]) for k in TAGS if q.get(k)),
                                           *([("wuid", q["wuid"])] if _VISITOR.match(q.get("wuid") or "") else []),
-                                          *([] if ref is None else [("a", ref)] if ref else [("via", "whop")])])
+                                          *_along(ref)])
 
 
 def _whops_own(plan, q, ref=None):
@@ -319,7 +341,8 @@ def _pixel_on():
 
 def handle_get(handler, srv, path, q):
     where, plan = place(handler.headers.get("User-Agent"), q.get("from")), plan_key(q.get("plan"))
-    if path == "/pay" and not open_to(handler.headers.get("User-Agent")):      # switched off a moment ago, or no form in the app: nobody is left in front of a 404
+    framed = handler.headers.get("Sec-Fetch-Dest") in ("iframe", "frame")       # our site inside another page: a browser refuses this page there, and Whop's not
+    if path == "/pay" and (framed or not open_to(handler.headers.get("User-Agent"))):      # switched off a moment ago, or no form in the app: nobody is left in front of a 404
         return handler.redirect(_whops_own(plan, q, referral(handler, q)))
     ref = referral(handler, q) if path == "/pay" and where != "app" else None
     if path == "/pay" and (home := _elsewhere(handler.headers.get("Host"), plan, q, ref)):
