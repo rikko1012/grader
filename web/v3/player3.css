@@ -1781,8 +1781,8 @@ html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 .ns-study h3{color:
 /* the two smallest words of the Lines tab, both themes */
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 #hub-card-body .h-odds-best,
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 #hub-card-body .h-odds-seen-m{font-size:11px}
-/* evtop (built, off): the projection line stands first in Evidence */
-html[data-launch~="evtop"][data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-evfull3 header+.v3p-ev3__used{margin-bottom:14px}
+/* evline (built, off): the projection line stands first in Evidence */
+html[data-launch~="evline"][data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-evfull3 header+.v3p-ev3__used{margin-bottom:14px}
 /* folding (built, off): the row that stays when the big chance has left the screen. The tabs stop under it */
 html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar{position:absolute;z-index:6;top:0;left:0;box-sizing:border-box;display:flex;align-items:center;gap:4px;height:52px;padding:0 var(--c-gut,16px) 0 4px;visibility:hidden;background:var(--c-bg);border-bottom:1px solid var(--c-line);color:var(--c-text);font-family:var(--c-body)}
 html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar.is-on{visibility:visible}

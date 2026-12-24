@@ -140,6 +140,7 @@
     if (sport) want(sport);
     return d && d.tn && team ? d.tn[String(team).trim()] || '' : '';
   }
+  window.ScoutV3.teamLogo = teamLogo;                                   /* the Moneylines cards (views.js) */
   /* Reuse the existing first-party index. Never match a CS2 photo by nickname. */
   if (window.ScoutV3.duos) window.ScoutV3.duoPhoto = function (pid, team) {
     var f = pid && face('cs2', '', pid);

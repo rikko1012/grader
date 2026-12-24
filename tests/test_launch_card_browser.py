@@ -591,7 +591,7 @@ def test_without_the_owners_yes_the_two_figures_stay(browser, env, monkeypatch):
 
 def test_the_projection_line_first_waits_too(browser, env, monkeypatch):   # noqa: F811
     first = "document.querySelector('#hub-detail .v3p-evfull3 .v3p-ev3 > header').nextElementSibling.classList.contains('v3p-ev3__used')"
-    for on in ("", "evtop"):
+    for on in ("", "evline"):
         monkeypatch.setenv("SCOUT_LAUNCH_ON", on)
         c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nfl")
         try:

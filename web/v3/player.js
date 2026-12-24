@@ -2413,10 +2413,10 @@
       return '<div class="v3p-ev3__g ' + cls + '"><h5><i aria-hidden="true"></i>' + esc(title) + '</h5><ul>' + items.map(function (e) { return '<li><p>' + e.html + '</p>' + (e.smp || e.tag ? '<small>' + (e.smp ? '<span>' + esc(e.smp) + '</span>' : '') + (e.tag ? '<span class="v3p-tag3">' + esc(e.tag) + '</span>' : '') + '</small>' : '') + '</li>'; }).join('') + '</ul></div>';
     };
     var body = grp('is-for', 'Supports ' + S, sup) + grp('is-against', 'Works against ' + S, ag) + grp('is-ctx', 'Context', ctx);
-    var used = num(sc.projection) && line != null && !sc.chance_withheld && (r.sport !== 'dota' || sc.side) ? sc.ap ? '<p class="v3p-ev3__used">Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line.</p>' : '<p class="v3p-ev3__used"><span class="v3p-tag3 is-g">' + (sc.workload_games ? 'Workload model' : sc.rotation ? 'Minutes model' : 'Used in the grade') + '</span> Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line.' + (body ? ' The items ' + (!brief && part('evtop') ? 'below' : 'above') + ' are past results and research.' : '') + '</p>' : '';
+    var used = num(sc.projection) && line != null && !sc.chance_withheld && (r.sport !== 'dota' || sc.side) ? sc.ap ? '<p class="v3p-ev3__used">Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line.</p>' : '<p class="v3p-ev3__used"><span class="v3p-tag3 is-g">' + (sc.workload_games ? 'Workload model' : sc.rotation ? 'Minutes model' : 'Used in the grade') + '</span> Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line.' + (body ? ' The items ' + (!brief && part('evline') ? 'below' : 'above') + ' are past results and research.' : '') + '</p>' : '';
     if (!body && (brief || !part('evidence'))) return '';
     if (!body && !used) body = '<p class="v3p-ev3__used">No past results for this prop yet.</p>';
-    if (!brief && part('evtop')) { body = used + body; used = ''; }
+    if (!brief && part('evline')) { body = used + body; used = ''; }
     return '<section class="v3p-ev3" aria-label="Evidence"><header><h4>Evidence</h4><p>' + (side ? 'What the record says about ' + esc(S + ' ' + line) + '.' : 'What the record says at this line.') + '</p></header>' + body + used
       + (brief ? '<button type="button" class="v3p-more3" data-v3p-tab="evidence">All evidence and model inputs</button>' : publicRecord(r)) + '</section>';
   }
