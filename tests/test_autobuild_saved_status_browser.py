@@ -101,8 +101,11 @@ def test_research_decision_and_build_time_note_survive_reload(browser, env, monk
             if reload_page:
                 reopen(p, env)
             generated = p.locator("#hub-generated")
-            text = generated.inner_text()                                    # the pick prints the board's stake, so the sentence above it says whose it is
-            assert re.search(r"Stake [\d.]+U", text) and "Each stake is for that pick, not for the whole slip." in text
+            text = generated.inner_text()
+            if reload_page:                                                  # the boards are not read yet: no stake is printed and none is denied
+                assert generated.locator(".h-gen-stake").count() == 0 and "Check the final payout in your app." in text and "Each stake is" not in text
+            else:                                                            # the picks print the board's stakes, so the sentence says whose they are
+                assert re.search(r"Stake [\d.]+U", text) and "Each stake is for that pick, not for the whole slip." in text
             assert "Research drafts" not in text and "No stake is recommended" not in text
             metrics = generated.locator(".h-batch-range").inner_text()
             assert "Base payout" in metrics and "All-hit payout" not in metrics
@@ -116,24 +119,21 @@ def test_research_decision_and_build_time_note_survive_reload(browser, env, monk
 
 
 def test_a_batch_whose_picks_print_no_stake_says_so(browser, env, monkeypatch):
+    def no_stakes(route):
+        r = route.fetch(headers={k: v for k, v in route.request.headers.items() if k != "if-none-match"})
+        d = r.json()
+        for x in d.get("records") or []:
+            x["scout"]["units"] = 0
+        route.fulfill(response=r, json=d)
     c, p = v3_page(browser, env, monkeypatch, "slips", PHONE, "dark")
     try:
+        p.route("**/api/upgrade/board**", no_stakes)
         assert generate(p, env, slips=1)["slips"][0]["decision"]["kind"] == "research"
-        p.route("**/api/upgrade/board**", lambda r: _no_stakes(r))
-        reopen(p, env)
-        p.wait_for_function("()=>!/Stake [\\d.]+U/.test(document.querySelector('#hub-generated').innerText)", timeout=20000)
+        assert set(p.locator("#hub-generated .h-gen-stake").all_inner_texts()) <= {"Stake 0U"}
         text = p.locator("#hub-generated").inner_text()
         assert "Research drafts \u00b7 0U. Check the final payout in your app. No stake is recommended." in text and "Each stake is for" not in text
     finally:
         c.close()
-
-
-def _no_stakes(route):
-    r = route.fetch()
-    d = r.json()
-    for x in d.get("records") or []:
-        x["scout"]["units"] = 0
-    route.fulfill(response=r, json=d)
 
 
 @pytest.mark.parametrize("theme", ["dark", "light"])
