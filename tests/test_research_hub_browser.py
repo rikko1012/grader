@@ -872,7 +872,7 @@ def test_classic_keeps_tools_and_does_not_reopen_workspace(ctx, env, path, size)
 
 def test_failed_workspace_script_restores_classic(ctx, env):
     p = ctx.new_page()
-    p.route('**/upgrade/upgrade.js', lambda r: r.abort())
+    p.route('**/upgrade/upgrade.js*', lambda r: r.abort())
     p.goto(env.url + '/')
     p.wait_for_function("!document.documentElement.classList.contains('scout-boot')", timeout=12000)
     assert p.locator('body').evaluate("el=>getComputedStyle(el).visibility") == 'visible'

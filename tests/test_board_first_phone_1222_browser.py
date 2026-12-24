@@ -647,8 +647,8 @@ def test_late_settings_do_not_hold_the_full_board(chrome, members):
 
 
 PICKS = """()=>{const s=document.head.appendChild(document.createElement('style'));s.textContent='#hub-rows>tr[data-record]{content-visibility:visible!important}';      /* as ROWS */
- const out=[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>[tr.dataset.record,...['proj','scout'].map(c=>
-  tr.querySelector('.h-c-'+c).innerText.replace(/\\s+/g,' ').replace(/ ?Stake [\\d.]+U/,'').trim())]);s.remove();return out}"""
+ const out=[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(tr=>[tr.dataset.record,...['proj','scout'].map(c=>tr.querySelector('.h-c-'+c)).filter(Boolean).map(c=>     /* the phone card prints the projection in the scout cell */
+  c.innerText.replace(/\\s+/g,' ').replace(/ ?Stake [\\d.]+U/,'').trim())]);s.remove();return out}"""
 
 
 def test_a_failed_full_read_changes_no_grade(chrome, members):
