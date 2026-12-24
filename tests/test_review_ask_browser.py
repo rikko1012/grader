@@ -349,6 +349,31 @@ def test_board_end_scrolls_clear_of_the_card(browser, asked, monkeypatch, v3, si
         c.close()
 
 
+@pytest.mark.parametrize("agent,drawn", [("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 PropGraderApp/1.0", False),
+                                         ("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 Version/19.0 Mobile/15E148 Safari/604.1", True)], ids=["app", "safari"])
+def test_the_iphone_app_never_draws_it_and_never_spends_the_ask(browser, asked, monkeypatch, agent, drawn):
+    """launch-1225 4.5: Apple allows only its own prompt. The app asks the server nothing, so the site still gets this member's one ask."""
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    c = browser.new_context(viewport=PHONE, user_agent=agent)
+    c.route("https://fonts.*/**", lambda r: r.abort())
+    c.add_cookies([{"name": whop_auth.COOKIE, "value": f"good-{USER}", "url": asked.url}])
+    p, calls, errors = c.new_page(), [], []
+    p.on("request", lambda r: calls.append(r.method) if "/api/upgrade/review-ask" in r.url else None)
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        p.goto(asked.url + "/#/board")
+        p.wait_for_selector("#u-hub:not([hidden])", state="attached", timeout=25000)
+        if drawn:
+            p.wait_for_selector("#pg-ra:not([hidden])", timeout=15000)
+        else:
+            p.wait_for_function("window.scoutReviewAsk === true")
+            p.wait_for_timeout(8000)
+        assert p.locator("#pg-ra").count() == int(drawn) and bool(calls) == drawn, calls
+        assert not errors, errors
+    finally:
+        c.close()
+
+
 def test_switch_off_no_script_no_card(browser, env, monkeypatch):     # noqa: F811
     monkeypatch.delenv("SCOUT_REVIEW_ASK", raising=False)
     monkeypatch.setenv("SCOUT_UI_V3", "1")
