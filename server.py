@@ -5879,10 +5879,8 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
         head = head.replace(b"['/upgrade/upgrade.css','/upgrade/hub.css']", b"['/upgrade/upgrade.css','/upgrade/hub.css','" + UI_TOKENS_ROUTE.encode() + b"']", 1)
         mark += 'data-ui-tokens="1" '
     fast = fast_head(flags) if fast else b""
-    if mine and fast:                                   # before the asks, which ask for the board the address names; after the first link,
-        fast = fast.replace(b"><script>", b">" + MY_SPORTS_HEAD + b"<script>", 1)      # where ui_v3._app_copy puts the app's own last place
-    elif mine:
-        head += MY_SPORTS_HEAD
+    if mine:                                            # before the asks, which ask for the board the address names (the app's own last
+        fast = MY_SPORTS_HEAD + fast                    # place goes in front of both: ui_v3._app_copy)
     i, j = body.rfind(b"</head>"), body.rfind(b"</body>")
     out = body
     v = _VIEWPORT.search(body, 0, max(i, 0)) if early else None

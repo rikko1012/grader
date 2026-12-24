@@ -4,6 +4,7 @@ import re
 import threading
 
 import iphone_welcome
+import server
 import ui_v3
 from tests.test_ui_v3_gate import env, get, v3env  # noqa: F401
 
@@ -59,6 +60,9 @@ def test_no_style_sheet_script_or_answer_holds_up_the_apps_first_paint(v3env, mo
     late = re.search(rb"link\.href=\((\{[^)]*\})\)\[href\]", app)            # each sheet is fetched ahead by the very name it is then loaded by
     assert {a.decode() for a in asked} == set(ours) | set(json.loads(late.group(1)).values())
     assert not re.search(rb"<script[^>]+src=", top)                          # no script file before the first frame either
+    # the app's last place, then the member's first sport, then the asks: each reads the address the one before it wrote
+    order = [app.index(x) for x in (b"scout-app-place", server.MY_SPORTS_HEAD, b"window.scoutEarly=")]
+    assert order == sorted(order) and app.count(server.MY_SPORTS_HEAD) == 1 and ui_v3.PLAIN_OPEN in server.MY_SPORTS_HEAD
     # the order of the rules is the page's own
     order = lambda b: re.findall(rb'rel="stylesheet"[^>]*href="([^"]+)"|href="([^"]+)"[^>]*rel="stylesheet"', b[:b.index(b"</head>")])  # noqa: E731
     assert order(app) == order(tab)
