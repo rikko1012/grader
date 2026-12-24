@@ -41,6 +41,19 @@
   }
   var alive = function (x, now) { var t = Date.parse(x.expires_at || ''); return !isFinite(t) || t > now; };
 
+  /* one-1: a line has one chance at every app; its letter also counts what the app pays. Where the letters differ each row names its own. */
+  function letters(rows) {
+    var mark = function (x) { return x.grade ? x.grade + ' ' + x.side : ''; }, all = new Set(rows.map(mark).filter(Boolean)), at = {};
+    rows.forEach(function (x) { if (x.grade) (at[x.line + ' ' + x.side] = at[x.line + ' ' + x.side] || new Set()).add(x.grade); });
+    return {show: all.size > 1, pay: function (line, side) {      /* the sentence about one chance stands only over rows that show one */
+      var s = at[line + ' ' + side], p = new Set(rows.filter(function (x) { return x.line === line; }).map(function (x) { return chance(x, side); }).filter(Boolean));
+      return !!s && s.size > 1 && p.size === 1;
+    }};
+  }
+  function letter(x, ctx) {
+    if (!ctx.letters || !x.grade) return '';
+    return '<small class="bl-gr"><span class="bl-sr">, grade </span>' + esc(x.grade) + (x.side === ctx.side ? '' : ' ' + word(x.side)) + '</small>';
+  }
   function rowHtml(x, i, ctx) {
     var on = x.id && x.id === ctx.id, open = !x.id && ctx.open === x.book + '|' + x.line, best = ctx.best[x.book + '|' + x.line];
     var tag = {goblin: 'Goblin', demon: 'Demon', 'over only': 'Over only', 'under only': 'Under only'}[x.line_type] || '';
@@ -52,7 +65,7 @@
     var body = '<span class="bl-bk">' + (ctx.logo(x.book) || '<i class="bl-nologo" aria-hidden="true">' + esc(x.book_label.charAt(0)) + '</i>')
       + '<span class="bl-nm"><b>' + esc(x.book_label) + '</b><small>' + (tag ? esc(tag) + ' · ' : '') + esc(ago(x, ctx.now)) + '</small></span></span>'
       + '<span class="bl-ln' + (best ? ' is-best' : '') + '"><span class="bl-sr">Line </span>' + esc(x.line) + '</span>'
-      + '<span class="bl-ch">' + (c ? '<span class="bl-sr">Chance, ' + word(ctx.side) + ' </span>' + c : '<span aria-hidden="true">—</span>') + '</span>'
+      + '<span class="bl-ch">' + (c ? '<span class="bl-sr">Chance, ' + word(ctx.side) + ' </span>' + c + letter(x, ctx) : '<span aria-hidden="true">—</span>') + '</span>'
       + (x.reported ? '<span class="bl-px is-word bl-rep">Line only</span>' : cell('over') + cell('under'));
     var act = x.id ? 'data-hub="card-line" data-id="' + esc(x.id) + '"' + (on ? ' aria-current="true"' : '')
       : 'data-bl-open="' + esc(x.book + '|' + x.line) + '" aria-expanded="' + (open ? 'true' : 'false') + '"';
@@ -77,12 +90,15 @@
     var v = doc[ctx.side].say, whole = mains.length === doc[ctx.side].order.length;
     ctx.best = {};
     if (v && v.kind === 'better' && v.books.length * 2 <= mains.length) v.books.forEach(function (b) { ctx.best[b + '|' + v.line] = true; });
+    var marks = letters(mains.concat(other)), why = marks.pay(ctx.here.line, ctx.side);
+    ctx.letters = marks.show;
     var shown = ctx.all ? mains : mains.slice(0, FIRST);
     if (!ctx.all && ctx.id) mains.slice(FIRST).forEach(function (x) { if (x.id === ctx.id) shown = shown.slice(0, FIRST - 1).concat([x]); });
     var n = mains.length, hidden = n - shown.length + other.length;
     var line = whole ? say(doc, ctx.side, ctx.here, ctx.odds, ctx.names || function () { return ''; }) : '';
     return '<section class="bl" aria-label="Lines at every book"><header><h4>Lines</h4><span>' + n + (n === 1 ? ' book' : ' books') + '</span></header>'
       + (line ? '<p class="bl-say">' + esc(line) + '</p>' : '')
+      + (why ? '<p class="bl-why">' + word(ctx.side) + ' ' + esc(ctx.here.line) + ' has one chance at every app. The letter also counts the payout: where this side pays less than a standard pick, the letter is lower.</p>' : '')
       + '<div class="bl-cols" aria-hidden="true"><span>Book</span><span>Line</span><span>Grader</span><span>Over</span><span>Under</span></div>'
       + '<ul>' + shown.map(function (x, i) { return rowHtml(x, i, ctx); }).join('') + '</ul>'
       + (ctx.all && other.length ? '<h5>Other lines</h5><ul>' + other.map(function (x, i) { return rowHtml(x, i, ctx); }).join('') + '</ul>' : '')
@@ -90,12 +106,45 @@
         + (ctx.all ? 'Show fewer' : n > shown.length ? 'Show all ' + n + ' books' : 'Show ' + other.length + ' other ' + (other.length === 1 ? 'line' : 'lines')) + '</button>' : '')
       + '</section>';
   }
+  /* The Lines tab's own tables from the same answer: the same books, times and prices as the block above the tabs (Dec 24, 2026: the tab
+     read the card's older copy: PrizePicks twice, 19 minutes against 3, a book missing, "Best" on both sides of one number). */
+  function bestAt(doc, x, side) {
+    var v = doc[side] && doc[side].say;
+    if (!v || x.line !== v.line) return false;
+    return v.price ? v.price.book === x.book : v.kind === 'better' && v.books.length * 2 <= doc[side].order.length && v.books.indexOf(x.book) >= 0;      /* the block's own rule: a line most books have is not marked */
+  }
+  function tabRows(doc, ctx) {
+    var ids = doc[ctx.side].order.concat(doc.other || []);
+    return ids.map(function (i) { return doc.lines[i]; }).filter(function (x) { return x && alive(x, ctx.now); });
+  }
+  function tabHtml(doc, ctx) {
+    var rows = tabRows(doc, ctx), whole = rows.length === doc[ctx.side].order.length + (doc.other || []).length;
+    var cell = function (x, sd) {
+      if (x.reported) return sd === 'over' ? '<td>Line only</td>' : '<td class="h-odds-na"></td>';
+      var t = price(x, sd, ctx.odds), b = whole && bestAt(doc, x, sd);
+      return t === '—' ? '<td class="h-odds-na"></td>' : '<td class="' + (b ? 'is-best' : '') + '">' + esc(t) + (b ? ' <span class="h-odds-best">Best</span>' : '') + '</td>';
+    };
+    return rows.map(function (x) {
+      var tag = {goblin: 'Goblin', demon: 'Demon', 'over only': 'Over only', 'under only': 'Under only'}[x.line_type] || '', at = ago(x, ctx.now);
+      at = at ? 'checked ' + at.charAt(0).toLowerCase() + at.slice(1) : '';
+      return '<tr class="' + (x.id && x.id === ctx.id ? 'is-selected' : '') + '"><th scope="row">' + esc(x.book_label) + (tag ? ' <small>' + tag + '</small>' : '')
+        + (at ? '<small class="h-odds-seen-m">' + esc(at) + '</small>' : '') + '</th><td>' + (x.line === ctx.here.line ? '<b>' + esc(x.line) + '</b>' : esc(x.line)) + '</td>'
+        + cell(x, 'over') + cell(x, 'under') + '<td class="h-odds-seen">' + (x.seen_at ? '<time datetime="' + esc(x.seen_at) + '">' + esc(at) + '</time>' : '') + '</td></tr>';
+    }).join('');
+  }
+  /* the side's best line in one row, or null when the answer names none */
+  function tabBest(doc, side, odds) {
+    var v = doc[side] && doc[side].say;
+    if (!v) return null;
+    return {line: v.line, who: v.price ? v.price.label : v.kind === 'better' ? v.label + (v.books.length > 1 ? ' and ' + (v.books.length - 1) + ' more' : '') : v.kind === 'only' ? v.label + ' only' : 'Same at every book',
+      price: v.price ? price({over: v.price, under: v.price, price_kind: v.price.price_kind, book: v.price.book}, side, odds) : '', books: v.books, book: v.price ? v.price.book : v.book, kind: v.price ? 'price' : v.kind};
+  }
   var waiting = function (n) {
     var rows = '';
     for (var i = 0; i < Math.max(1, Math.min(FIRST, n || 1)); i++) rows += '<li><span class="bl-row bl-wait"></span></li>';
     return '<section class="bl" aria-label="Lines at every book" aria-busy="true"><header><h4>Lines</h4></header><p class="bl-say bl-wait-say">Reading every book</p><ul>' + rows + '</ul></section>';
   };
-  if (typeof module === 'object' && module.exports) { module.exports = {price: price, ago: ago, say: say, html: html}; return; }
+  if (typeof module === 'object' && module.exports) { module.exports = {price: price, ago: ago, say: say, html: html, tabHtml: tabHtml, tabBest: tabBest}; return; }
 
   /* ---------------------------------------------------------------- the card */
   var V = window.ScoutV3;
@@ -155,6 +204,36 @@
       return mine.some(function (m) { return m.platform === x.book && m.nick === r.player.key && m.prop === r.market.stat && m.line === x.line && m.side.toLowerCase() === sd && m.match_slug === r.event.id && m.scope === r.market.period; });
     }, id: [r.sport, r.offer.platform, r.offer.offer_id].join('|'), here: {book: r.offer.platform === 'kalshi_props' ? 'kalshi' : r.offer.platform, line: r.offer.line},
       now: model.now ? model.now() : Date.now(), all: !!ui.all, open: ui.open, odds: function (v) { return odds('decimal', v); }, logo: V.bookLogo || function () { return ''; }});
+  };
+  /* The open card's Lines tab, printed from the block's own answer. Nothing is touched before that answer is there. */
+  V.bookLinesTab = function (body, r, odds) {
+    var e = shown && r && propOf(r) === propOf(shown) && r.sport === shown.sport && DOCS[r.sport + '|' + propOf(r)], d = e && e.doc, px = function (v) { return odds('decimal', v); };
+    if (!d || !card) return false;
+    var set = function (n, h) { if (n && (n.__bl !== h || n.__got !== n.innerHTML)) { n.innerHTML = h; n.__bl = h; n.__got = n.innerHTML; } };
+    var now = card.now ? card.now() : Date.now(), ctx = {side: sideOn, id: [r.sport, r.offer.platform, r.offer.offer_id].join('|'), here: {line: r.offer.line}, now: now, odds: px};
+    var rows = tabRows(d, ctx), sec = body.querySelector('.h-odds'), n = rows.length, m = new Set(rows.map(function (x) { return x.book; })).size;
+    if (sec && n) {
+      set(sec.querySelector('.h-odds-table tbody'), tabHtml(d, ctx));
+      set(sec.querySelector('.h-sec-head small'), n + (n === 1 ? ' line' : ' lines') + ' · ' + m + (m === 1 ? ' book' : ' books'));
+      set(sec.querySelector('.h-history-note'), 'Best marks a line another book does not have: the Over’s lowest, the Under’s highest, or the better sportsbook price at that line. Odds are shown for comparison: they never move Grader’s grade.');
+    }
+    var best = body.querySelector('.h-best-lines table tbody');
+    if (best) ['over', 'under'].forEach(function (sd, i) {
+      var b = tabBest(d, sd, px), tr = best.rows[i];
+      if (!b || !tr || tr.cells.length < 4) return;
+      var had = tr.__had || (tr.__had = {text: tr.cells[1].textContent, price: tr.cells[2].textContent, needs: tr.cells[3].textContent});
+      var same = b.kind === 'better' && had.text.indexOf(String(b.line)) === 0 && had.text.indexOf(d[sd].say.label) > 0;
+      set(tr.cells[1], '<b>' + esc(b.line) + '</b> <small>' + esc(b.who) + '</small>');
+      set(tr.cells[2], esc(b.price || (same ? had.price : '—')));
+      set(tr.cells[3], esc(same ? had.needs : '—'));
+    });
+    var at = {};
+    d.lines.forEach(function (x) { if (x.id) at[x.id] = x; });
+    body.querySelectorAll('.h-line-shop [data-hub="detail-line"]').forEach(function (b) {      /* its rows open a line; their time is the same check */
+      var x = at[b.dataset.id], tr = b.closest('tr'), td = tr && tr.lastElementChild;
+      if (x && x.seen_at && td && !td.children.length) { var t = ago(x, now); t = t.charAt(0).toLowerCase() + t.slice(1); if (td.textContent !== t) td.textContent = t; }
+    });
+    return true;
   };
   function track(t) {
     var r = shown, key = r.sport + '|' + propOf(r), ui = UI[key] || (UI[key] = {}), id = t.getAttribute('data-bl-track'), p = id.split('|');

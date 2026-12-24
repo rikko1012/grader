@@ -338,15 +338,12 @@ def test_better_line_answer_names_every_book():
     assert "The easiest Under line listed is 30.5 on Dabble" in " ".join(out["sentences"])
 
 
-def test_should_i_take_the_over_states_the_letters_settled_record():
+def test_no_answer_quotes_a_letters_settled_record():
+    """Owner Dec 24, 2026: a win rate stands on the public record page only, never in a member answer."""
     tier = {"name": "B-", "wins": 61, "losses": 49, "decided": 110, "observed": 0.5545}
     out = genie.answer(_ask_doc(tier_record=tier), "Should I take the over?", "over")
-    assert "Settled B- picks have won 61 of 110 (55.5%)." in out["sentences"]
-    assert not any(w in " ".join(out["sentences"]).lower() for w in ("unvalidated", "beta", "estimate"))
-    out = genie.answer(_ask_doc(tier_record=None), "Should I take the over?", "over")
-    assert not any("Settled" in s for s in out["sentences"])        # no record data: no sentence, never a guess
-    out = genie.answer(_ask_doc(tier_record=dict(tier, name="A")), "Should I take the over?", "over")
-    assert not any("Settled" in s for s in out["sentences"])        # another letter's record is never quoted
+    text = " ".join(out["sentences"])
+    assert out["matched"] and "Settled" not in text and " won " not in text and "55.5" not in text
 
 
 class _Srv:
@@ -358,19 +355,6 @@ class _Srv:
             self.calls += 1
             self.store[key] = compute()
         return self.store[key]
-
-
-def test_tier_record_reads_the_record_page_rows_once_for_everyone(monkeypatch):
-    srv = _Srv()
-    rows = {"letters": [{"name": "B-", "wins": 61, "losses": 49, "observed": 0.5545}, {"name": "A", "wins": 0, "losses": 0, "observed": None}]}
-    monkeypatch.setattr(ws, "results", lambda s, lg: rows)
-    rec = _ask_doc()["record"]
-    for _ in range(50):
-        t = genie.tier_record(srv, "nba", rec)
-    assert t == {"name": "B-", "wins": 61, "losses": 49, "decided": 110, "observed": 0.5545} and srv.calls == 1
-    srv2 = _Srv()
-    monkeypatch.setattr(ws, "results", lambda s, lg: (_ for _ in ()).throw(ws.Down("results")))
-    assert genie.tier_record(srv2, "nba", rec) is None
 
 
 def test_extra_book_lines_are_read_from_their_shared_board(monkeypatch):

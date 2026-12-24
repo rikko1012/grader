@@ -341,6 +341,7 @@ def ranked_chance(sport, stat, side, p, p_push, research, table):
 
 
 def band_text(rec, sport, line_type="standard"):
+    """What the band has won so far, for the admin's slip audit only: no member page and no member answer carries a win rate (Dec 24, 2026)."""
     if not rec or not rec.get("n"):
         return "No settled record for this band yet"
     if rec.get("matched"):
@@ -1098,7 +1099,7 @@ def why_line(legs, pool_size, first, reused, spread=False, exact=True, matched=F
     if matched or research or matches < len(legs) or not exact:
         games = "match" if matches == 1 else "matches"
         return f"{head}. {matches} {games}, {one}. Selected legs rank {ranks} of {pool_size}{tail}."
-    return f"{head}: {matches} matches, {one}; legs rank {ranks} of {pool_size} by share of settled picks won{tail}."
+    return f"{head}: {matches} matches, {one}; legs rank {ranks} of {pool_size}{tail}."
 
 
 def build(legs, opts):
@@ -1253,13 +1254,12 @@ def _shortage(legs, cands, slips, opts, platform, size, lines, mix, same_match, 
 
 def _brief(l):
     return {"key": l["key"], "sport": l["sport"], "book": l["book"], "row_id": l["row_id"], "side": l["side"], "player": l["player"],
-            "line": l["line"], "stat_label": l["stat_label"], "period_label": l["period_label"], "p": l["p"], "rank": l["rank"],
-            "band": band_text(l.get("selection_evidence") or l["band"], l["sport"], l["line_type"])}
+            "line": l["line"], "stat_label": l["stat_label"], "period_label": l["period_label"], "p": l["p"], "rank": l["rank"]}
 
 
 def advise(slip, legs_by_key, ranked, entry_type=None, lines="all"):
     """slip: [{sport, book, row_id, side, player, team, event, stat, period}] in the member's order (never reordered).
-    legs_by_key: every pool leg by key (all platforms); ranked: pool legs best first. -> [{key, notes, in_pool, rank?, band?,
+    legs_by_key: every pool leg by key (all platforms); ranked: pool legs best first. -> [{key, notes, in_pool, rank?,
     replacement?}] one per leg, same order. lines: the member's goblin rule for what Grader suggests; a leg the member chose is never
     flagged for its line type. Each slip leg may carry line_type (the route reads it from the board), so a goblin the member added
     that is not in the pool still counts toward "at most 1 goblin"."""
@@ -1283,7 +1283,7 @@ def advise(slip, legs_by_key, ranked, entry_type=None, lines="all"):
                               + ("" if allowed else " PrizePicks same-match limits are in its app; Grader does not offer this.")})
         row = {"key": key, "notes": notes, "in_pool": me is not None}
         if me is not None:
-            row.update(rank=me["rank"], band=_brief(me)["band"], rank_p=round(me["rank_p"], 4))
+            row.update(rank=me["rank"], rank_p=round(me["rank_p"], 4))
         others = [legs_by_key.get(leg_key(o.get("book"), o.get("row_id"), o.get("side"))) or _loose(o) for j, o in enumerate(slip) if j != i]
         others = [o for o in others if o and o.get("book") == s.get("book")]
         shown = me["rank_p"] if me is not None else s.get("shown")     # et-1: outside the pool, the chance the board shows for this leg

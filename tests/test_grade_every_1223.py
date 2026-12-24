@@ -65,6 +65,9 @@ def test_every_line_a_member_can_take_has_a_grade_and_a_stake():
     assert len(out) == len(OPEN) and g.STATS["errors"] == 0
     for r in out.values():
         s = r["scout"]
+        if r["offer"]["offer_id"] == "o6":                      # one-1: a demon of a prop without a standard line shows its chance only
+            assert s["grade"] is None and s["units"] is None and 0 < s["p_side"] < 1 and s["hold"]
+            continue
         assert s["side"] in ("over", "under") and r["offer"][s["side"]]["offered"], r["offer"]["offer_id"]
         assert 0 < s["p_side"] < 1 and s["units"] > 0 and not s.get("hold") and s["stake_reason"]
         assert s["grade"] or r["sport"] == "cs2"

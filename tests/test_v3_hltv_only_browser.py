@@ -248,7 +248,8 @@ def test_real_stadodo_docs_show_no_bo3_value_on_any_tab(browser, env, monkeypatc
             assert f["Kills per round, official maps"].startswith(want["kpr3"]) and "HLTV" in f["Kills per round, official maps"], f
             assert want["kpr12"] in f["Kills per round, official maps"] and f"{want['maps3']} maps" in f["Kills per round, official maps"], f
             assert f["Maps in the player’s sample"].startswith(str(want["maps12"])) and "HLTV" in f["Maps in the player’s sample"], f
-            assert f["Days since last map"].startswith("8 ") and want["newest"] in f["Days since last map"], f   # as_of 11-20 - 11-12
+            assert f["Days since last map"].startswith("8 ") and "last map Nov 12" in f["Days since last map"], f   # as_of 11-20 - 11-12, said as a date
+            assert want["newest"] == "2026-11-12"
             if label == "Headshots":
                 assert f["Headshot rate"].startswith(want["hs3"]), f
             assert not any(k in f for k in ("Opening kills", "Trade kills", "Recent kills per round")), f

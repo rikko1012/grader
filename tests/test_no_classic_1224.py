@@ -14,6 +14,7 @@ PHONE, DESK = {"width": 402, "height": 778}, {"width": 1440, "height": 900}
 def gone(monkeypatch):
     monkeypatch.setenv("SCOUT_CLASSIC_BOARD", "0")
     monkeypatch.setenv("SCOUT_UI_V3", "1")
+    monkeypatch.setenv("SCOUT_TOOLS_NEW", "0")            # these read the old tool pages; tests/test_cs2_tools_1224_browser.py has the new ones
 
 
 def _open(browser, env, size, path):
