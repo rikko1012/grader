@@ -151,6 +151,23 @@ def test_lines_differ_is_one_short_line_and_the_head_keeps_its_height(phone, kin
     assert not p.errors
 
 
+def test_the_short_line_counts_no_goblin_or_demon(phone, monkeypatch):
+    """PrizePicks 22.5 with its goblin 15.5 and demon 30.5, Underdog 23.5: the two books stand a point apart, not fifteen"""
+    def more():
+        out = []
+        for i, (book, said, line, kind) in enumerate((("prizepicks", "PrizePicks", 22.5, "standard"), ("prizepicks", "PrizePicks", 15.5, "goblin"), ("prizepicks", "PrizePicks", 30.5, "demon"), ("underdog", "Underdog", 23.5, "standard"))):
+            r = record(40, "Abel Tran", market={"line_type": kind})
+            r["offer"].update(platform=book, platform_label=said, offer_id=f"o40-{i}", revision=f"d40-{i}", line=line)
+            out.append(r)
+        return out + lines()
+    monkeypatch.setattr("tests.test_cards_1223_browser.board", more)
+    p = phone()
+    edge(p, "differ")
+    state(p, **DIFFER)
+    said = p.evaluate("[...document.querySelectorAll('#hub-rows>tr[data-record]')].filter(n => n.textContent.includes('Abel Tran')).map(n => n.querySelector('.v3x-lines').textContent)")
+    assert said and set(said) == {"Lines now: 22.5 to 23.5 · 2 books"} and not p.errors, said
+
+
 # ---------------------------------------------------------------- 2. the Board tab
 @pytest.mark.parametrize("kind", PHONES)
 @pytest.mark.parametrize("tool", ["differ", "moves"])
@@ -180,6 +197,93 @@ def test_the_board_tab_keeps_the_sport_chosen_in_edge(phone, env):  # noqa: F811
     state(p, sport="nfl", differ=True, tab="edge")
     tap(p, BOARD)
     state(p, **{**PLAIN, "sport": "nfl"})
+    assert not p.errors
+
+
+CARD_UP = "#hub-card:not([hidden])"
+
+
+@pytest.mark.parametrize("kind", PHONES)
+@pytest.mark.parametrize("by", [CARD + " .h-player", "#hub-rows .v3x-lines"], ids=["name", "books"])
+def test_the_board_tab_over_a_card_opened_in_edge(phone, kind, by):
+    p = phone(kind, last="differ")
+    tap(p, ".sc-v3-tabs [data-v3-nav=picks]")
+    p.wait_for_selector("#hub-picks-section:not([hidden])")
+    tap(p, BOARD)
+    scrolled(p)
+    tap(p, EDGE)
+    state(p, **DIFFER)
+    tap(p, by, wait=900)
+    p.wait_for_selector(CARD_UP)
+    tap(p, BOARD)                                                                             # one tap: no card, no filter, the board at its top
+    state(p, **PLAIN, card=False, chips=[], top=0)
+    p.wait_for_timeout(1200)
+    state(p, **PLAIN, card=False, chips=[], top=0)
+    shot(p, f"board-tab-over-card-{kind[2]}")
+    p.go_back()                                                                               # neither the card nor Edge left a step behind
+    p.wait_for_selector("#hub-picks-section:not([hidden])")
+    assert not p.errors
+
+
+@pytest.mark.parametrize("kind", PHONES)
+def test_the_board_tab_over_a_card_keeps_the_place(phone, kind):
+    p = phone(kind)
+    y = scrolled(p)
+    tap(p, CARD + " .h-player", wait=900)
+    p.wait_for_selector(CARD_UP)
+    tap(p, BOARD)
+    state(p, **PLAIN, card=False, top=y)
+    p.wait_for_timeout(900)
+    state(p, **PLAIN, card=False, top=y)
+    tap(p, CARD + " .h-player", wait=900)                                                      # the next card has a Back of its own again
+    p.wait_for_selector(CARD_UP)
+    p.go_back()
+    state(p, **PLAIN, card=False, top=y)
+    tap(p, BOARD)
+    state(p, **PLAIN, card=False, top=0)
+    assert not p.errors
+
+
+@pytest.mark.parametrize("kind", PHONES)
+def test_the_board_tab_over_a_card_that_came_from_the_slip(phone, kind):
+    p = phone(kind)
+    tap(p, CARD + " .h-add")
+    tap(p, ".sc-v3-tabs [data-v3-nav=slips]")
+    p.wait_for_selector("#hub-studio-section:not([hidden])")
+    p.locator("#hub-studio-section [data-hub=slip-card]").first.scroll_into_view_if_needed()
+    tap(p, "#hub-studio-section [data-hub=slip-card]", wait=900)
+    p.wait_for_selector(CARD_UP)
+    tap(p, BOARD)                                                                             # its own Back leads to the slip, the Board tab to the board
+    state(p, **PLAIN, card=False)
+    p.wait_for_timeout(600)
+    state(p, **PLAIN, card=False)
+    p.wait_for_selector("#hub-board-section:not([hidden])")
+    assert not p.errors
+
+
+@pytest.mark.parametrize("kind", PHONES)
+@pytest.mark.parametrize("view", ["community", "form"])
+def test_the_board_tab_opens_the_props_from_the_boards_other_views(phone, kind, view):
+    p = phone(kind)
+    tap(p, f".rx-tabs [data-rid={view}]")
+    state(p, view=view, tab="board")
+    tap(p, BOARD)
+    state(p, **PLAIN, top=0)
+    assert not p.errors
+
+
+@pytest.mark.parametrize("kind", PHONES)
+def test_the_edge_tab_over_a_card(phone, kind):
+    p = phone(kind, last="differ")
+    y = scrolled(p)
+    tap(p, CARD + " .h-player", wait=900)
+    p.wait_for_selector(CARD_UP)
+    tap(p, EDGE)
+    state(p, **DIFFER, card=False, top=0)
+    p.wait_for_timeout(900)
+    state(p, **DIFFER, card=False, top=0)
+    p.go_back()
+    state(p, **PLAIN, card=False, top=y)
     assert not p.errors
 
 
@@ -401,6 +505,21 @@ def test_while_it_loads_the_cards_place_is_card_shaped(phone, kind):
     assert p.locator("#sc-bd-skel").count() == 0 and not p.errors
 
 
+def test_a_search_while_it_loads_stands_over_the_same_places(phone):
+    """walk/app-main/03-search3.png"""
+    def hold(p):
+        p.route("**/api/upgrade/board-first?*", lambda r: r.fulfill(status=404, json={}))
+        p.route("**/api/upgrade/board?*", lambda r: None)
+    p = phone(path="/#/board", wait=None, setup=hold)
+    p.wait_for_selector("#sc-bd-skel")
+    tap(p, ".sc-v3-bar [data-v3=search]")
+    p.keyboard.type("zzqx")
+    p.wait_for_timeout(700)
+    shot(p, "loading-search")
+    assert p.locator(".sc-skrow").count() == 0 and p.locator(".sc-bd-cards .k").count() == 6
+    assert 0 <= p.evaluate("document.querySelector('.sc-bd-cards .k').getBoundingClientRect().top - document.querySelector('#hub-q').getBoundingClientRect().bottom") <= 30 and not p.errors
+
+
 # ---------------------------------------------------------------- 8. the player's other props
 @pytest.mark.parametrize("kind", PHONES)
 def test_the_open_props_say_hide_props(phone, kind):
@@ -433,4 +552,29 @@ def test_a_wide_window(phone):
     more = p.locator(ROW + " .h-prop-toggle").first
     more.click()
     p.wait_for_function("document.querySelector('#hub-rows .h-prop-toggle[aria-expanded=true]')?.innerText === 'Hide props'")
+    assert not p.errors
+
+
+def test_a_card_on_a_wide_window_and_the_board_link(phone):
+    p = phone((SAFARI.replace("iPhone; CPU iPhone OS 18_0 like Mac OS X", "Macintosh; Intel Mac OS X 10_15_7").replace("Mobile/15E148 ", ""), 1440, 900))
+
+    def differ():
+        p.evaluate("document.querySelector('.sc-v3-bar [data-v3=more]').click()")
+        p.locator(".sc-v3-more .sc-more__a", has_text="Lines differ").click()
+        state(p, differ=True, strip=True, card=False)
+        p.locator(ROW + " .h-player").first.click()
+        p.wait_for_selector(CARD_UP)
+        p.wait_for_timeout(700)
+    differ()
+    p.locator(".sc-v3-bar .sc-nav [data-v3-nav=board]").click()
+    state(p, differ=False, strip=False, note=False, view="board", chips=[], card=False)
+    p.wait_for_timeout(700)
+    differ()
+    p.locator('#hub-card [data-hub="card-close"]').first.click()                               # closed by its own button, Back still leaves Edge
+    state(p, differ=True, strip=True, card=False)
+    p.wait_for_timeout(700)
+    p.go_back()
+    state(p, differ=False, strip=False, note=False, card=False, view="board")
+    p.wait_for_timeout(500)
+    state(p, differ=False, strip=False, note=False, card=False, view="board")
     assert not p.errors

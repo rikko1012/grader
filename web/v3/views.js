@@ -945,8 +945,9 @@
     if (viewOn(k) !== on) b.click();          /* the hub's own quick filter: its own paint, chips, page reset and saved views */
     return true;
   }
-  function openView(k) {
+  function openView(k, again) {
     if (!$(VIEWS[k].btn)) return;
+    if (!again && shutCard()) { uncovered(function () { openView(k, true); }); return; }      /* the list opens instead of the card, not under it */
     var board = hubBtn('board'), s = history.state || {};
     if (!onBoard() && board) board.click();
     /* over the board: one step in the history, so Back returns to what stood there (from another page its own step does that) */
@@ -981,9 +982,15 @@
   function elsewhere() { return /^#(?:scout)?\/(?!(?:board|games)\b)/.test(location.hash); }
   /* the entry of an open card or sheet: what is pressed there is written down once the board's own entry is back */
   function covered(s) { return !!s && !!(s.hubCard || s.scV3Card || s.qSheet); }
+  /* an open card goes by its own Back. Its step leaves the history a moment later: what is done to the board's own entry waits for that */
+  function shutCard() { var b = document.querySelector('#hub-card:not([hidden]) [data-hub="card-close"]'); if (b) b.click(); return !!b; }
+  function uncovered(then) { var n = 0; (function look() { if (!covered(history.state) || ++n > 60) then(); else setTimeout(look, 16); })(); }
+  var waiting = false;
   function remember() {
     var s = history.state, v = viewsOn();
     seen = s; over = covered(s);
+    /* a card that is closed already, its step not gone yet (on a wide window no popstate says when: board.js) */
+    if (over && !s.qSheet && !waiting && $('hub-card') && $('hub-card').hidden) { waiting = true; uncovered(function () { waiting = false; if (!covered(history.state)) remember(); }); }
     if (leaving || over || !onBoard() || elsewhere() || (s && s.edge || '') === v) return;
     try { history.replaceState(mark(v), '', location.href); seen = history.state; } catch (e) { /* history blocked */ }
   }
@@ -991,10 +998,13 @@
   /* the Board tab. true = a view was on and the plain board stands there now */
   function plain() {
     if (!onBoard() || !viewsOn() || pane() !== 'board') return false;
-    var s = history.state;
     only('');
     toTop();
-    if (s && s.edgeFrom && s.edgeFrom.hash === location.hash && !covered(s)) { leaving = true; history.back(); }      /* no second step for the same board */
+    shutCard();
+    uncovered(function () {
+      var s = history.state;
+      if (onBoard() && !viewsOn() && s && s.edgeFrom && s.edgeFrom.hash === location.hash && !covered(s)) { leaving = true; history.back(); }      /* no second step for the same board */
+    });
     paintNote();
     return true;
   }
@@ -1046,15 +1056,18 @@
   document.addEventListener('scout:session-ended', function () {
     stopReferences(); paintML();
   });
-  /* "5.5 to 7.5 · 7 books" (seven books under each other tore the row apart); which book has which line: a tap, the card's Lines block */
+  /* "5.5 to 7.5 · 7 books" (seven books under each other tore the row apart); which book has which line: a tap, the card's Lines block.
+     The books' standard lines: an app's goblin and demon stand far off for their payout. Only where those agree every line counts. */
   function booksLine(r) {
-    var books = {}, nums = [];
-    (PROPS[propKey(r)] || []).concat([r]).forEach(function (x) {
-      books[x.offer.platform] = 1;
-      if (x.offer.line != null && x.offer.line !== '' && isFinite(x.offer.line)) nums.push(+x.offer.line);
-    });
-    var n = Object.keys(books).length, lo = Math.min.apply(null, nums), hi = Math.max.apply(null, nums);
-    return n < 2 || !nums.length ? '' : '<b>' + (lo === hi ? lo : lo + ' to ' + hi) + '</b> · ' + n + ' books';
+    var all = (PROPS[propKey(r)] || []).concat([r]);
+    function span(rows) {
+      var books = {}, nums = [];
+      rows.forEach(function (x) { if (x.offer.line != null && x.offer.line !== '' && isFinite(x.offer.line)) { books[x.offer.platform] = 1; nums.push(+x.offer.line); } });
+      return {n: Object.keys(books).length, lo: Math.min.apply(null, nums), hi: Math.max.apply(null, nums)};
+    }
+    var s = span(all.filter(function (x) { return x.market.line_type === 'standard'; }));
+    if (s.n < 2 || s.lo === s.hi) s = span(all);
+    return s.n < 2 ? '' : '<b>' + (s.lo === s.hi ? s.lo : s.lo + ' to ' + s.hi) + '</b> · ' + s.n + ' books';
   }
   function paintRows() {
     var diff = viewOn('differ');

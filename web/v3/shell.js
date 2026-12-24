@@ -453,11 +453,18 @@
     }
     var n = NAV.filter(function (x) { return x[0] === key; })[0];
     if (!n) return;
-    /* the Board tab over Line moves or Lines differ: the plain board again (views.js) */
-    if (key === 'board' && hub() && window.ScoutV3.views && window.ScoutV3.views.plain()) { if (e) e.preventDefault(); sync(); return; }
-    /* a second tap goes to the top (in the installed app: app-feel.js) */
-    var on = key === 'board' && hub() && document.getElementById('hub-board-section'), list = document.getElementById('hub-center');
-    if (on && !on.hidden && list && !root.hasAttribute('data-app-feel') && e && e.target.closest('.sc-v3-tabs')) list.scrollTo({top: 0, behavior: window.matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'});
+    if (key === 'board' && hub()) {
+      /* the Board tab over Line moves or Lines differ, an open card included: the plain board again (views.js) */
+      if (window.ScoutV3.views && window.ScoutV3.views.plain()) { if (e) e.preventDefault(); sync(); return; }
+      var on = document.getElementById('hub-board-section'), list = document.getElementById('hub-center'), shut = document.querySelector('#hub-card:not([hidden]) [data-hub="card-close"]');
+      if (shut) {                                             /* over an open card: the card goes, the list stays where it was */
+        shut.click();
+        if (on && !on.hidden) { if (e) e.preventDefault(); sync(); return; }      /* (a card out of My slip closes onto Slips: the board is still to come) */
+      } else if (on && !on.hidden) {                          /* a second tap: Props, from any other view of the board, at the top (the installed app's run up: app-feel.js) */
+        listLines();
+        if (list && !root.hasAttribute('data-app-feel') && e && e.target.closest('.sc-v3-tabs')) list.scrollTo({top: 0, behavior: window.matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'});
+      }
+    }
     var b = hub() && hubBtn(n[2]);
     if (b) { if (e) e.preventDefault(); b.click(); paintCurrent(); }
     /* no open hub: the link's own route (the hub's V2 hash) opens it, as any member link does */
@@ -477,6 +484,11 @@
   }
   bar.addEventListener('click', onClick);
   tabs.addEventListener('click', onClick);
+  /* the installed app closes the card itself when its lit tab is pressed (app-feel.js); one out of My slip closes onto Slips: the Board tab means the board */
+  window.addEventListener('click', function (e) {
+    if (!root.hasAttribute('data-app-feel') || !e.target.closest || !e.target.closest('.sc-v3-tabs [data-v3-nav="board"]') || !document.querySelector('#hub-card:not([hidden])')) return;
+    setTimeout(function () { var on = document.getElementById('hub-board-section'); if (hub() && on && on.hidden) go('board', null); }, 0);
+  }, true);
   tabs.addEventListener('keydown', function (e) {               /* the phone More tab is a link styled as a button: Space opens it too */
     var a = e.target.closest && e.target.closest('[data-v3="more"]');
     if (a && (e.key === ' ' || e.key === 'Spacebar')) { e.preventDefault(); openMore(a); }
