@@ -440,6 +440,9 @@ def test_without_a_connection_the_last_board_stays_and_it_comes_back_by_itself(p
     p.wait_for_function(f"{LINE} === 'Offline'")                             # the time belongs to the board's lines
     off, bar = p.locator(".af-off").bounding_box(), p.locator(".sc-v3-tabs").bounding_box()
     assert off["y"] > 600 and 4 <= bar["y"] - off["y"] - off["height"] <= 12 and p.evaluate("getComputedStyle(document.querySelector('.af-off')).pointerEvents") == "none"
+    # a short message stands above that line, not on it
+    toast = """(() => { const t = document.createElement('div'); t.className = 'u-toast'; document.body.append(t); const y = parseFloat(getComputedStyle(t).bottom); t.remove(); return y; })()"""
+    assert abs(p.evaluate(toast) - p.evaluate("parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--af-low'))") - 38) < 0.6
     p.locator('.sc-v3-tabs [data-v3-nav="board"]').click()
     p.wait_for_function("!document.querySelector('#hub-board-section').hidden")
     p.wait_for_timeout(400)
