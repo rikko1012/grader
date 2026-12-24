@@ -16,7 +16,7 @@ from tests.test_upgrade_browser import env, sync_api, OWNER  # noqa: F401
 
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 PropGraderApp/1.0"
 MORE = {"mlb": "MLB", "nhl": "NHL", "wnba": "WNBA", "cbb": "CBB", "cfb": "CFB", "valorant": "Valorant"}
-ME = workspace_api.member_key(OWNER)
+ME = workspace_api.member_key("whop:" + OWNER)
 SEEN = """() => [...document.querySelectorAll('#hub-sports button[data-id]')].filter(b => b.getClientRects().length).map(b => b.dataset.id)"""
 ALL = "() => [...document.querySelectorAll('#hub-sports button[data-id]')].map(b => b.dataset.id)"
 ON = "() => document.querySelector('#hub-sports [aria-pressed=\"true\"]')?.dataset.id"
