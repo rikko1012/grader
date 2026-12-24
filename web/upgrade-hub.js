@@ -4004,7 +4004,7 @@ export function mount(C) {
     const el=$('hub-studio-sync');if(!el)return;
     const offline=launched('slip')&&navigator.onLine===false;
     setText(el,offline?`Saved on this ${matchMedia('(max-width: 700px)').matches?'phone':'device'} · syncs when you are back online`:T.saveFail?'Sync failed. Your changes are saved on this device.':T.pending||T.saving?'Saving your changes…':'Saved to your account · available on your other devices');
-    if(launched('slip'))el.toggleAttribute('data-wait',offline||T.saveFail);
+    if(launched('slip'))el.toggleAttribute('data-wait',offline||!!T.saveFail);
   }
   for(const k of ['online','offline'])window.addEventListener(k,paintSync);
   function generationOptions(sports){
