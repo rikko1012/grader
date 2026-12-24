@@ -308,8 +308,7 @@ def std_card(res, rows, line, line_type="standard", book=None):
     mine = [x for x in mine if v.get("match_id") and x.get("match_id") == v["match_id"]] or mine
     apps = (book,) if isinstance(book, str) else tuple(book or ("prizepicks", "underdog"))
     lines = standard_line.Lines([standard_line.entry(wa.record_of(x)) for x in mine])
-    numbers, got = lines.numbers(), wa.shown_letters(mine)
-    lower = {float(x["line"]): got[id(x)] for x in mine if wa._book(x) in apps and id(x) in got and got[id(x)].get("grade") in LETTERS}
+    numbers = lines.numbers()
     kind = str(line_type or "standard").lower() in ("goblin", "demon")
 
     def side_line(n):
@@ -320,18 +319,35 @@ def std_card(res, rows, line, line_type="standard", book=None):
 
     def bare(x):
         return dict(_cs2_lean(x), units=0.0, stake_reason=why)
+
+    def paid(x, n):
+        """The pick or chip with its letter read against what the app's row at this line pays, as on the board; itself where nothing falls.
+        No app named: the letter falls only where every app that lists the line pays less."""
+        if not _cs2_maskable(x) or n is None or x.get("grade") not in LETTERS or not isinstance(x.get("p"), (int, float)):
+            return x
+        here = [dict(r, side=x["side"], p=x["p"], grade=x["grade"], model_grade=x["grade"], units=x.get("units") or 0.0) for r in mine
+                if wa._book(r) in apps and r.get("line") is not None and float(r["line"]) == float(n)]
+        got = [wa.shown_letters([r]).get(id(r)) for r in here]
+        if not got or None in got:
+            return x
+        sc = min(got, key=lambda s: LETTERS.index(s["grade"]) if s.get("grade") in LETTERS else len(LETTERS))
+        if sc.get("grade") not in LETTERS:
+            return _cs2_lean(x)
+        return dict(x, grade=sc["grade"], model_grade=sc["grade"], units=min(sc["units"], x.get("units") or 0.0))
     out = dict(res)
     if line is not None and side_line(line):
         if _cs2_maskable(v):
             out["verdict"] = bare(v)
         g2 = {k: 0.0 if k in ("units", "units_less") else x for k, x in g.items() if k not in ("units_free", "units_free_less")}
         out["grade"] = dict(g2, **{k: "LEAN" for k in ("grade", "grade_less") if g2.get(k) in LETTERS + ("C",)})
-    elif line is not None and _cs2_maskable(v) and float(line) in lower and v.get("grade") in LETTERS:
-        sc = lower[float(line)]
-        if LETTERS.index(sc["grade"]) > LETTERS.index(v["grade"]):
-            out["verdict"] = dict(v, grade=sc["grade"], model_grade=sc["grade"], units=min(sc["units"], v.get("units") or 0.0))
+    elif (now := paid(v, line)) is not v:
+        out["verdict"] = now
+        k, u = ("grade_less", "units_less") if v.get("side") == "Less" else ("grade", "units")          # the grade block's half of this side
+        if g.get(k) in LETTERS:
+            out["grade"] = dict({n: x for n, x in g.items() if n != u.replace("units", "units_free")}, **{k: now["grade"]}, **({u: now["units"]} if u in g else {}))
     if isinstance(res.get("ladder"), list):
-        out["ladder"] = [bare(x) if _cs2_maskable(x) and x.get("line") is not None and side_line(x["line"]) else x for x in res["ladder"]]
+        out["ladder"] = [bare(x) if _cs2_maskable(x) and x.get("line") is not None and side_line(x["line"]) else paid(x, x.get("line"))
+                         if isinstance(x, dict) else x for x in res["ladder"]]
     return out
 
 

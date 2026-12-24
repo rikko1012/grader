@@ -1097,7 +1097,7 @@ def test_saving_during_the_initial_account_read_keeps_both_views(ctx, env):
       const fn = window.fetch;
       window.fetch = async function(url,opt) {
         if (!window.releasePrefs && String(url).endsWith('/api/upgrade/state') &&
-            (!opt || !opt.method || opt.method==='GET') && new Error().stack.includes('loadPreferences')) {
+            (!opt || !opt.method || opt.method==='GET') && /loadPreferences|askPrefs/.test(new Error().stack)) {
           const res = await fn.call(window,url,opt), data=await res.json();
           data.prefs={researchHub:{views:[{id:'prior',name:'Earlier view',filters:{}}]}};
           await new Promise(resolve => { window.releasePrefs=resolve; });

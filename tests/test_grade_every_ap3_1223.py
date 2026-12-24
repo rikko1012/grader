@@ -144,7 +144,8 @@ def test_the_track_route_hands_over_the_new_sports_record():
     assert '_leg_record(l["sport"], x)' in inspect.getsource(workspace_api.post_track)
     rec = {"sport": "nba"}
     assert workspace_api._leg_record("nba", {"rec": rec}) is rec and workspace_api._leg_record("nba", {"rec": '{"sport": "nba"}'}) == rec
-    assert workspace_api._leg_record("cs2", {"line": 3}) is None and workspace_api._leg_record("nba", {"rec": "{"}) is None
+    assert workspace_api._leg_record("cs2", {"line": 3})["offer"]["line"] == 3                   # std-2: a CS2 leg is the board's row itself
+    assert workspace_api._leg_record("dota", {"line": 3}) is None and workspace_api._leg_record("nba", {"rec": "{"}) is None
 
 
 # ------------------------------------------------------------------------------------------------------------ college football

@@ -15,6 +15,7 @@ from tests.test_ui_v3_board_browser import PROD_FLAGS, ROW
 from tests.test_upgrade_browser import env, sync_api, OWNER  # noqa: F401
 
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 PropGraderApp/1.0"
+SAFARI = IPHONE.replace(" PropGraderApp/1.0", " Version/18.0 Safari/604.1")
 MORE = {"mlb": "MLB", "nhl": "NHL", "wnba": "WNBA", "cbb": "CBB", "cfb": "CFB", "valorant": "Valorant"}
 ME = workspace_api.member_key("whop:" + OWNER)
 SEEN = """() => [...document.querySelectorAll('#hub-sports button[data-id]')].filter(b => b.getClientRects().length).map(b => b.dataset.id)"""
@@ -42,17 +43,17 @@ def phone(engine, env, monkeypatch):  # noqa: F811
     for flag in ("SCOUT_UI_V3", "SCOUT_WORKSPACE_V2", "SCOUT_RESEARCH_1220", "SCOUT_WB_POLISH", *PROD_FLAGS):
         monkeypatch.setenv(flag, "1")
     monkeypatch.setenv("SCOUT_CARD_LAYOUT", "3")
-    monkeypatch.setenv("SCOUT_APP_FEEL", "0")                                # as the live service runs
+    monkeypatch.setenv("SCOUT_APP_FEEL", "1")                                # as the live service runs: the app opens where it was left (app-open.js)
     opened = []
 
-    def launch(path="/", kept=None, mine=None, w=402, h=778, empty=(), more=True, ago=0, wait=ROW, **stored):
+    def launch(path="/", kept=None, mine=None, w=402, h=778, empty=(), broken=(), more=True, ago=0, wait=ROW, ua=IPHONE, **stored):
         state = kept or {"cookies": [], "origins": []}
         if mine is not None:
             at = "Date.now()-%d" % ago
-            stored_js = f"if(!sessionStorage.getItem('t'))localStorage.setItem('scout-my-sports', JSON.stringify(Object.assign({json.dumps(dict(m=ME, v=mine, at=5, **stored))}, {{t: {at}}})));sessionStorage.setItem('t','1');"
+            stored_js = f"if(!sessionStorage.getItem('t'))localStorage.setItem('scout-my-sports', JSON.stringify(Object.assign({json.dumps({"m": ME, "v": mine, "at": 5, **stored})}, {{t: {at}}})));sessionStorage.setItem('t','1');"
         else:
             stored_js = ""
-        ctx = engine.new_context(user_agent=IPHONE, viewport={"width": w, "height": h}, has_touch=True, storage_state=state)
+        ctx = engine.new_context(user_agent=ua, viewport={"width": w, "height": h}, has_touch=True, storage_state=state)
         opened.append(ctx)
         ctx.route("https://**/*", lambda route: route.abort())
         ctx.add_cookies([{"name": whop_auth.COOKIE, "value": f"good-{OWNER}", "url": env.url}])
@@ -74,6 +75,8 @@ def phone(engine, env, monkeypatch):  # noqa: F811
 
         def board(route):
             sport = route.request.url.split("sport=")[1].split("&")[0]
+            if sport in broken:
+                return route.fulfill(status=404, json={"error": "not found"})
             if sport in empty:
                 r = route.fetch()
                 d = r.json()
@@ -160,8 +163,9 @@ def test_a_member_picks_sports_and_the_row_shows_only_those(phone):
     assert not p.errors
 
 
-def test_the_page_opens_on_the_first_sport_at_once(phone):
-    p = phone(mine=["nba", "cs2"], ago=0)
+@pytest.mark.parametrize("ua", [IPHONE, SAFARI], ids=["app", "safari"])
+def test_the_page_opens_on_the_first_sport_at_once(phone, ua):
+    p = phone(mine=["nba", "cs2"], ago=0, ua=ua)
     assert p.evaluate(ON) == "nba" and p.evaluate("location.hash") == "#/board?sport=nba"
     assert [a for a in p.asked if a.startswith("board")][0] in ("board?sport=nba", "board-first?sport=nba")       # board-first: the first page of it, then all of it
     assert p.evaluate(SEEN) == ["all", "nba", "cs2"] and not p.errors
@@ -263,6 +267,62 @@ def test_off_is_the_page_as_it_was(phone, monkeypatch):
     p.locator(".rx-sport-list").click()
     p.wait_for_timeout(300)
     assert p.locator(".my-open").count() == 0 and p.evaluate("window.GraderMySports === undefined") and not p.errors
+
+
+# ---------------------------------------------------------------- the iPhone app of a member who used it before
+def place(env, **more):  # noqa: F811
+    """what their phone keeps of the last visit (app-live.js)"""
+    keys = {"scout-app-place": json.dumps({"at": "board", "sport": "lol", "book": "all", **more.pop("place", {})}), **more}
+    return {"cookies": [], "origins": [{"origin": env.url, "localStorage": [{"name": k, "value": v} for k, v in keys.items()]}]}
+
+
+def test_a_choice_made_elsewhere_leads_the_apps_next_opening(phone, env):  # noqa: F811
+    p = phone(ua=SAFARI)
+    choose(p, "nfl", "nba")
+    p.locator('dialog.my-sheet [data-my="save"]').click()
+    saved(p, ["nfl", "nba"])
+    q = phone(kept=place(env))
+    q.wait_for_function(f"({ON})() === 'nfl'")
+    q.wait_for_function(f"JSON.stringify(({SEEN})()) === JSON.stringify(['all','nfl','nba'])")
+    r = phone(kept=place(env, place={"at": "slips", "sub": "build"}), wait="#hub-studio-section:not([hidden])")      # they left it on Slips: Slips it is
+    r.wait_for_function(f"{KEPT}?.v?.length === 2")
+    r.wait_for_timeout(500)
+    assert r.locator("#hub-studio-section").is_visible() and not p.errors + q.errors + r.errors
+
+
+def test_off_in_the_app_is_the_last_sport_again(phone, env, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("SCOUT_MY_SPORTS", "0")
+    p = phone(kept=place(env, place={"sport": "nfl"}), mine=["nba", "cs2"])
+    assert p.evaluate(ON) == "nfl" and not p.errors
+
+
+@pytest.mark.parametrize("ua", [IPHONE, SAFARI], ids=["app", "safari"])
+def test_another_members_choice_on_this_phone_is_not_theirs(phone, env, monkeypatch, ua):  # noqa: F811
+    monkeypatch.setenv("SCOUT_MY_SPORTS_ASK", "1")
+    p = phone(kept=place(env, **{"scout-my-sports-asked:somebody": "1"}), mine=["nba", "nfl"], m="somebody", ua=ua)
+    p.wait_for_function(f"({ON})() === 'cs2'")                               # the page as it opens for everybody
+    assert p.evaluate("location.hash").find("nba") < 0 and p.evaluate(KEPT) is None
+    p.wait_for_function(f"({ALL})().length >= 9")
+    p.wait_for_selector(".my-ask", timeout=20000)                            # and they are asked themselves
+    assert account(p) is None and not p.errors
+
+
+def test_a_short_message_and_the_question_never_lie_over_each_other(phone, monkeypatch):
+    monkeypatch.setenv("SCOUT_MY_SPORTS_ASK", "1")
+    p = phone()
+    p.wait_for_selector(".my-ask", timeout=20000)
+    p.evaluate("GraderMySports.say('Added to your slip')")
+    p.wait_for_selector("#u-toast.on")
+    assert not p.locator(".my-ask").is_visible()
+    p.wait_for_selector(".my-ask", timeout=9000)                             # back when the message is gone
+    assert p.locator("#u-toast.on").count() == 0 and not p.errors
+
+
+def test_the_open_first_sport_stays_lit_when_its_board_fails(phone):
+    p = phone(mine=["mlb", "nba"], broken=("mlb",), wait="#u-hub")
+    p.wait_for_function(f"({SEEN})().includes('nba')")
+    p.wait_for_timeout(2500)
+    assert p.evaluate(ON) == "mlb" and p.evaluate(SEEN)[:3] == ["all", "mlb", "nba"] and not p.errors
 
 
 def test_the_switch_is_on_by_default_and_the_head_follows_it(monkeypatch):

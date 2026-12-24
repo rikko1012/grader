@@ -245,7 +245,8 @@ def record_of(x, raw, values):
             "event": {"id": sid, "id_kind": "canonical" if link.get("sid") else "derived", "label": x.get("match") or " vs ".join(t for t in teams if t), "teams": teams, "competition": x.get("event") or "",
                       "best_of": x.get("best_of"), "start_utc": x.get("start"), "lock_utc": x.get("start"), "status": "scheduled"},
             "player": {"id": pkey, "key": pkey, "name": who, "team": x.get("team") or "", "opponent": x.get("opponent") or "", "role": x.get("role") or ""},
-            "market": {"stat": x.get("stat"), "stat_label": x.get("stat_name") or x.get("stat"), "period": period, "period_label": period_label, "line_type": lt},
+            "market": {"stat": x.get("stat"), "stat_label": x.get("stat_name") or x.get("stat"), "period": period, "period_label": period_label, "line_type": lt,
+                       **({"promo": True} if x.get("line_type") == "Promo" else {})},         # std-1: a side line beside a standard one
             "offer": {"platform": x.get("platform"), "platform_label": x.get("platform_label") or x.get("platform"), "offer_id": x.get("key"), "revision": offer_rev(x, raw), "revision_kind": "derived", "line": x.get("line"),
                       "seen_at": x.get("line_checked") or x.get("line_seen"), "over": {"offered": _offered(x.get("sides"), "Over"), "payout": _payout(x.get("sides"), "Over"), "price": None},
                       "under": {"offered": _offered(x.get("sides"), "Under"), "payout": _payout(x.get("sides"), "Under"), "price": None}, "moved_from": None, "moved_at": None},
@@ -284,15 +285,17 @@ def _shown_board(body, grade_every):
 
     def read(xs):
         recs = [record_of(x, {}, []) for x in xs]
-        return [now["scout"] if now is not was else None for was, now in zip(recs, grade_every.for_slips("lol", recs))]
-    for x, sc in zip(rows, read(rows)):
-        if sc is None:
+        return [now if now is not was else None for was, now in zip(recs, grade_every.for_slips("lol", recs))]
+    for x, rec in zip(rows, read(rows)):
+        if rec is None:
             continue
-        hit = True
+        hit, sc = True, rec["scout"]
         x["grade"] = sc.get("grade")
         if sc.get("std"):
             x.pop("units_model", None)
             x.update(units=None, stake_reason=sc["hold"]["reason"])
+        elif x.get("units"):                                   # a lower letter: its own stake, as on the main board
+            x["units"], x["stake_reason"] = grade_every.lowered(rec, x["units"])
     bare = {x.get("key") for x in rows if x.get("grade") is None}
     for d in (doc.get("slips") or {}).values() if hit else ():
         d["recommended"] = [s for s in d.get("recommended") or [] if not any(lg.get("key") in bare for lg in s.get("legs") or [])]
@@ -300,9 +303,9 @@ def _shown_board(body, grade_every):
         for m in t.get("markets") or []:
             ls = m.get("lines") or []
             who = {"player": m.get("player"), "team": m.get("team"), "stat": m.get("stat_name"), "scope": m.get("scope")}
-            for ln, sc in zip(ls, read([dict(ln, **who, platform=str(ln.get("platform") or "").lower(), key=str(i)) for i, ln in enumerate(ls)])):
-                if sc is not None:
-                    hit, ln["grade"] = True, sc.get("grade")
+            for ln, rec in zip(ls, read([dict(ln, **who, platform=str(ln.get("platform") or "").lower(), key=str(i)) for i, ln in enumerate(ls)])):
+                if rec is not None:
+                    hit, ln["grade"] = True, rec["scout"].get("grade")
     return json.dumps(doc).encode() if hit else body
 
 
