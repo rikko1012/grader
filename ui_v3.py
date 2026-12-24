@@ -203,6 +203,7 @@ _ON = b"this.onload=this.onerror=null;this.media='all'"
 # the three sheets server.upgrade_page's script adds to the head: they wait beside the page too, and still answer scoutStylesReady
 UPGRADE_LINK = b"link.onload=link.onerror=resolve;"
 UPGRADE_LATE = b"link.media='print';link.dataset.afCss='';link.onload=link.onerror=()=>{link.onload=link.onerror=null;link.media='all';resolve();};"
+PLAIN_OPEN = b"<script>(function(){\nif(location.pathname!=='/'||location.search||"           # how server.MY_SPORTS_HEAD begins
 UPGRADE_SHEETS = (b"/upgrade/upgrade.css", b"/upgrade/hub.css", b"/upgrade/hub-plus.css")
 
 
@@ -237,6 +238,8 @@ def _app_copy(out):
     """The page as the iPhone app gets it. No style sheet holds up the first paint: each is fetched at once (preload) and switched on when it is
     in (the same place in the head, so the same order of rules); app-first.html stands in front until they and the scripts are ready."""
     i, j = out.find(b"<link"), out.find(b"</head>")
+    mine = out.find(PLAIN_OPEN, 0, max(i, 0))                    # server.MY_SPORTS_HEAD comes after the app's own last place, which looks at the address first
+    i = mine if mine > 0 else i
     k = out.find(b">", out.find(b"<body", j)) + 1
     if not 0 < i < j < k:
         return out

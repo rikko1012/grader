@@ -182,12 +182,17 @@
      for(const x of [o,m,t,r.state,...offered.map(sd=>o[sd])])if(x.expires_at!=null)end=Math.min(end,Date.parse(x.expires_at));
      if(now<end)return end;
    }
+   // cards-1222: on a phone the open card covers the whole board. A price that runs out behind it is taken off the board as the card
+   // closes, before the board is drawn again, not underneath the member's card. The card checks its own line itself.
+   const covered=()=>W.scoutFast===true&&W.scoutCardsReady!==false&&env.cardOpen?.()===true&&!matchMedia('(min-width:1101px)').matches;
+   if(W.scoutFast===true&&$('hub-card')&&typeof MutationObserver!=='undefined')
+     new MutationObserver(()=>{if(resumeExchange&&!covered())refreshQuotes();}).observe($('hub-card'),{attributes:true,attributeFilter:['hidden']});
    function expireExchanges(until,now){
      env.noteDeadline?.(until);
      if(until>=nextExchange)return;
      nextExchange=until;clearTimeout(exchangeTimer);
      exchangeTimer=setTimeout(()=>{
-       nextExchange=Infinity;resumeExchange=document.hidden;
+       nextExchange=Infinity;resumeExchange=document.hidden||covered();
        if(!resumeExchange&&H.section==='board')refresh();
      },Math.max(250,until-now+1));
    }
@@ -536,15 +541,24 @@
      }
      return start?'<span class="rx-inline rx-inline-date"><span>'+text(start,'Starts')+'</span></span>':'';
    }
-   function fitTiles(){
+   function fitTilesNow(){
      const t=$('hub-table'),sample=t?.querySelector('tr[data-record] td.h-c-player');
      if(!sample)return;
      const width=sample.getBoundingClientRect().width;
      const mode=width>=390?'wide':width>=312?'pair':'';
      if(t.dataset.quotes!==mode)t.dataset.quotes=mode;
    }
+   /* speed-1222 (SCOUT_FAST_PAGES): the width is read once in the next frame, before it is drawn, not inside every board paint
+      (each read there laid the whole page out again: 11 times per open). Same rule, same result on screen. */
+   let fitQ=0;
+   function fitTiles(){
+     if(W.scoutFast!==true||typeof requestAnimationFrame!=='function'){fitTilesNow();return;}
+     if(fitQ)return;
+     fitQ=requestAnimationFrame(()=>{fitQ=0;fitTilesNow();});
+     setTimeout(()=>{if(fitQ){cancelAnimationFrame(fitQ);fitQ=0;fitTilesNow();}},400);     /* a hidden tab draws no frame */
+   }
    const observeTable=$('hub-table');
-   if(observeTable&&typeof ResizeObserver!=='undefined')new ResizeObserver(()=>fitTiles()).observe(observeTable);
+   if(observeTable&&typeof ResizeObserver!=='undefined')new ResizeObserver(()=>fitTilesNow()).observe(observeTable);
    const category=r=>(classify||(classify=M.lineTypes(pool)))(r);
    const buildFrom=W.ScoutResearchBuild?.create({env,dlg,button,openSheet,e,unavailable,spName,category,preference:id=>savedPreference(id)});
    let tickets;
@@ -943,7 +957,24 @@
       shared documents are read once per sport on screen, never per card; an index is built once per document or board revision. */
    const CARD_ODDS_MS=240000, CARD_INDEX_MS=1800000, cardSports=new Set(), allowedBy=new WeakMap(), placeBy=new WeakMap();
    const matchKey=r=>r.event?.id+'|'+r.market?.stat+'|'+r.market?.period;
+   /* board-first-1222: on a first page the place comes with it, counted by the server over the whole board (board_first._places): the few
+      rows here would give another number. CS2 keeps it until its hit rates are read, which the place goes by */
+   const PLACE_BASIS=['L10 avg','projection','line'], placeFirst=new WeakMap();
+   let placeKept=null;
+   function placeOnFirst(r){
+     const b=R.boards[r.sport], p=b?.early?b.first:r.sport==='cs2'&&!R.hitsComplete&&placeKept&&Date.now()-placeKept.landed<120000?placeKept:null;
+     if(!p)return undefined;
+     if(b.early&&r.sport==='cs2')placeKept=p;
+     let by=placeFirst.get(p);
+     if(!by){
+       by=new Map();let i=0;
+       for(const q of p.recs.values()){const x=p.f.place?.[i++];if(Array.isArray(x))by.set(matchKey(q)+'|'+playerKey(q),{rank:x[0],total:x[1],share:x[2],basis:PLACE_BASIS[x[3]]});}
+       placeFirst.set(p,by);
+     }
+     return by.get(matchKey(r)+'|'+playerKey(r))||(b.early?null:undefined);
+   }
    function placeOf(r){
+     const first=placeOnFirst(r);if(first!==undefined)return first;
      const recs=R.boards[r.sport]?.recs;if(!recs)return null;
      let at=placeBy.get(recs);
      if(!at||at.size!==pool.length||at.hits!==R.hitsAt){
@@ -1745,7 +1776,8 @@
    // Holding the page open cannot keep quoting an expired price. Never refresh a hidden tab.
    function refreshQuotes(){
      if(document.hidden||H.section!=='board')return;
-     if(resumeExchange||nextExchange<=C.serverNow()){
+     if(covered()&&nextExchange<=C.serverNow())resumeExchange=true;
+     if(!covered()&&(resumeExchange||nextExchange<=C.serverNow())){
        clearTimeout(exchangeTimer);nextExchange=Infinity;resumeExchange=false;refresh();return;
      }
      if(['players','defense'].includes(pane)&&H.view!=='games'){
@@ -1754,14 +1786,14 @@
        return;
      }
      if((pane==='board'&&quickExpiry<=C.serverNow()+16)||H.view==='games'||f.team||f.match||f.book||f.model||f.agree||['book','team','residual'].includes(f.order)||
-        ['form','gaps','community','signals'].includes(pane))refresh();
+        ['form','gaps','community','signals'].includes(pane)){if(covered())resumeExchange=true;else refresh();}
    }
    document.addEventListener('visibilitychange',refreshQuotes);
    setInterval(refreshQuotes,15000);
    return {matches,prepare,sorted,paint,home,sport,route,clear,resetOrder,exchange,bookLogo,clean:M.clean,resetUI:removeExtras,active:()=>active,
      snapshot:()=>M.clean(f),restore:x=>{update(x);page=0;},apps:()=>({order,hide,density,inlineLook}),desktopTile,
      tileLabel:()=>inlineLook==='none'?'':'<span class="rx-inline-title">'+(inlineLook==='form'?'Recent form':'Lines · Start')+'</span>',
-     setApps,ordered,preference,gradeLink,card,startBoard,sportPriority,awaitingDiscovery:()=>discovery&&entry.pending};
+     setApps,ordered,preference,gradeLink,card,startBoard,sportPriority,awaitingDiscovery:()=>discovery&&entry.pending,pane:()=>pane};
  }
  // Register the optional mark with the shared shell. Its base board also ships without research.
  if (W.ScoutV3) W.ScoutV3.bookLogo=bookLogo;

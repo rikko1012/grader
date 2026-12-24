@@ -99,6 +99,7 @@
     }
     if (line.textContent !== t) line.textContent = t;
     line.hidden = !t;
+    root.classList.toggle('af-says', !!t);                      /* a class, not html:has(...): one page-wide :has() makes Chromium restyle the whole page at every small change */
     clearInterval(tick); tick = 0;
     if (t) { low(); tick = setInterval(low, 500); }
   }

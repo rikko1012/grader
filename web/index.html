@@ -889,20 +889,20 @@ body.mode-matches .research-strip,body.mode-moneylines .research-strip,body.mode
    it (on a 390px phone the "open slip" button was hidden behind it and the sheet's last line was cut off). --u-tray-lift is the
    section nav's height, measured by upgrade.js; the tray bar is 46px. */
 @media(max-width:640px){
-  html:has(#u-tray-btn:not([hidden])) #slipbtn{bottom:calc(var(--u-tray-lift,0px) + 56px + env(safe-area-inset-bottom))!important}
-  html:has(#u-tray-btn:not([hidden])) .ctbtn{bottom:calc(var(--u-tray-lift,0px) + 56px + env(safe-area-inset-bottom))}
-  html:has(#u-tray-btn:not([hidden])) .slip{bottom:calc(var(--u-tray-lift,0px) + 54px + env(safe-area-inset-bottom))!important;max-height:calc(100dvh - var(--u-tray-lift,0px) - 150px)!important}
+  html.sc-tray-on:not(#_) #slipbtn{bottom:calc(var(--u-tray-lift,0px) + 56px + env(safe-area-inset-bottom))!important}
+  html.sc-tray-on:not(#_) .ctbtn{bottom:calc(var(--u-tray-lift,0px) + 56px + env(safe-area-inset-bottom))}
+  html.sc-tray-on:not(#_) .slip{bottom:calc(var(--u-tray-lift,0px) + 54px + env(safe-area-inset-bottom))!important;max-height:calc(100dvh - var(--u-tray-lift,0px) - 150px)!important}
   /* the card covers the section nav: the nav steps aside so the tray bar sits at the very bottom, and the card's own action bar
      stays above the tray bar */
   body.popopen .modes{display:none!important}
-  html:has(#u-tray-btn:not([hidden])) body.popopen #popbody{padding-bottom:46px}}
+  html.sc-tray-on:not(#_) body.popopen #popbody{padding-bottom:46px}}
 @media(min-width:641px) and (max-width:760px){
   #u-tray-btn:not(.u-docked){bottom:calc(var(--u-tray-lift,0px) + 12px)}
-  html:has(#u-tray-btn:not([hidden])) #slipbtn{bottom:calc(var(--u-tray-lift,0px) + 66px)!important}
-  html:has(#u-tray-btn:not([hidden])) .slip{bottom:calc(var(--u-tray-lift,0px) + 64px)!important;max-height:calc(100dvh - var(--u-tray-lift,0px) - 150px)!important}}
+  html.sc-tray-on:not(#_) #slipbtn{bottom:calc(var(--u-tray-lift,0px) + 66px)!important}
+  html.sc-tray-on:not(#_) .slip{bottom:calc(var(--u-tray-lift,0px) + 64px)!important;max-height:calc(100dvh - var(--u-tray-lift,0px) - 150px)!important}}
 @media(min-width:761px) and (max-width:1024px){
-  html:has(#u-tray-btn:not([hidden])) #slipbtn{bottom:70px}
-  html:has(#u-tray-btn:not([hidden])) #slip{bottom:70px;border-radius:16px}}
+  html.sc-tray-on:not(#_) #slipbtn{bottom:70px}
+  html.sc-tray-on:not(#_) #slip{bottom:70px;border-radius:16px}}
 /* QoL 2026-11-07: phone tap targets of 40px or more on the board's row and Top plays buttons, the star and the filters toggle */
 @media(max-width:760px){
   #boardout .crow .c-act button,#boardout .crow .c-act a,#boardout .crow .u-alt-btn,#ot-board-overview .tplay button{min-height:40px!important}
@@ -1173,7 +1173,7 @@ function showGate(state) {
        <div class="perk"><b>Slate</b><span>Paste up to 15 props and grade them all at once, then build a 2–6 pick slip and check every line before you copy.</span></div>
        <div class="perk"><b>Prop Board</b><span>Every Underdog and PrizePicks CS2 line graded ahead of time, best first – or compare both platforms' lines side by side.</span></div></div>
      <div class="small muted" style="margin-top:8px">Projections from HLTV match data – recent form, LAN or online, the opponent; lines from Underdog and PrizePicks.</div>`;
-  $("#f").style.display = "none"; $("#out").innerHTML = ""; g.hidden = false;
+  $("#f").style.display = "none"; $("#out").innerHTML = ""; g.hidden = false; document.documentElement.classList.add("sc-gate-on");
   const errCode = new URLSearchParams(location.search).get("signin_error");    // a fixed code (whop_auth.error_code): our own words only
   const ERR = {expired: "Sign-in expired - please try again", whop: "Whop sign-in did not complete - please try again",
                no_account: "Whop didn't return your account - please try again"};
@@ -1212,7 +1212,7 @@ function showGate(state) {
     try { if (matchMedia("(pointer: fine)").matches && !$("#player").value) $("#player").focus(); } catch {}
     $("#who").hidden = false;
     $("#who").innerHTML = `Signed in${s.name ? " as " + esc(s.name) : ""} · <a href="/auth/logout">Sign out</a>`;
-  } catch { document.body.classList.remove("locked"); }   // the server still refuses every grade to non-members
+  } catch { document.body.classList.remove("locked"); document.documentElement.classList.remove("sc-gate-on"); }   // the server still refuses every grade to non-members
 })();
 
 async function fetchRetry(url, tries = 4) {

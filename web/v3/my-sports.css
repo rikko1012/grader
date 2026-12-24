@@ -27,7 +27,8 @@ html[data-ui-v3] #u-hub .my-ask p>:is(b,span){display:block;color:var(--sc-text)
 html[data-ui-v3] #u-hub .my-ask p>span{color:var(--sc-muted);font-size:13px;font-weight:400}
 html[data-ui-v3] #u-hub .my-ask button{flex:none;min-height:44px;margin:0;padding:0 14px;border:0;border-radius:11px;background:none;color:var(--sc-muted);font:600 14px/1 var(--sc-font);cursor:pointer}
 html[data-ui-v3] #u-hub .my-ask [data-a=go]{background:var(--sc-cta-bg);color:var(--sc-cta-ink)}
-#u-hub:not(.h-board-mode) .my-ask,html:has(#hub-card:not([hidden])) .my-ask{display:none}
-/* a short message, or the line that says there is no connection, stands in the same place: the question waits until it is gone */
-html:has(.u-toast.on) .my-ask,html:has(body>.af-off:not([hidden])) .my-ask{visibility:hidden}
+#u-hub:not(.h-board-mode) .my-ask,#u-hub.h-card-open .my-ask{display:none}
+/* a short message, or the line that says there is no connection, stands in the same place: the question waits until it is gone. (No html:has(...):
+   it makes Chromium restyle the whole page at every small change; the message stands before #u-hub in the page, af-says is set by app-live.js) */
+#u-toast.on~#u-hub .my-ask,html.af-says .my-ask{visibility:hidden}
 @media (max-width:1023px){.my-ask{left:8px;right:8px;bottom:calc(var(--sc-tab-h,56px) + env(safe-area-inset-bottom) + 8px)}}

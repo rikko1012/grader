@@ -266,6 +266,8 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
     assert readers <= {"server.py", "workspace_api.py", "workspace_ready.py", "book_tabs.py", "card_books.py",
                        # what members read (a shared slip, the side a market edge belongs to), the kept copies of it, one line of page text
                        "community_slips.py", "workspace_market_edge.py",
+                       # cards-1222: the finished copies of the cards members open
+                       "card_ready.py",
                        # et-1: the slip check and receipt of a member's own pick, and (gen-1) of a pick they generated in a newer sport
                        "every_track.py", "league_ready.py", "spent.py", "landing_multi2.py",
                        # gen-1, on purpose: slips a member generates in the newer sports, and the check of those picks. Pick of the day,
@@ -278,12 +280,12 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
     tree = ast.parse((ROOT / "workspace_api.py").read_text(encoding="utf-8"))
     users = {f.name for f in tree.body if isinstance(f, ast.FunctionDef)
              and any(isinstance(n, ast.Name) and n.id in ("grade_every", "_member_body", "_league_board") for n in ast.walk(f))}
-    # board, tab and card answers, the /me switch, and the stake a pressed Track keeps beside the model's own
+    # board (its small first page too: _first_board), tab and card answers, the /me switch, and the stake a pressed Track keeps beside the model's own
     # std-1: _slip_pool_of only takes letters away (a side line, a side that pays less); it never adds one. gen-1: _pool_matches reads the
     # number of the board's grades, so a pool never outlives them. std-2: _frozen is post_track's own step; std_ready only makes the
     # board's copy before the first card or tracked pick reads it
     assert users == {"_member_tab", "get_board", "_league_board", "_priced_body", "_member_body", "_held_card", "get_me", "_slip_pool_of", "_pool_matches", "_ready_board",
-                     "shown_letters", "_frozen", "std_ready"}, users
+                     "shown_letters", "_frozen", "std_ready", "_first_board"}, users
 
 
 # ------------------------------------------------------------------------------------------------ (3) units 0, (4) unoffered side

@@ -242,9 +242,24 @@ def _keep(srv, sport, body, snap, src):
         _READY[sport] = e
     import board_handoff
     board_handoff.drop(sport)                                       # this process has its own answer now
+    _first_page(srv, sport, body, snap, src, hard)
     _DUE.discard(sport)
     _trim()
     return e
+
+
+def _first_page(srv, sport, body, snap, src, hard):
+    """board-instant 1222: the small first page is cut from these same bytes (board_first, its own switch and its own thread). body None =
+    the kept answer stands for a board read just now: its text is unpacked only when that page is about to end."""
+    try:
+        import board_first
+        if body is None:
+            if not board_first.wants(sport):
+                return
+            body = _text(srv, _READY[sport])
+        board_first.note(srv, sport, body, snap, src, hard if hard < float("inf") else None)
+    except Exception:                                               # noqa: BLE001 - never the board's problem
+        STATS["errors"] += 1
 
 
 def _weight(e):
@@ -332,6 +347,7 @@ def refresh(srv, sport, make, snapshot):
             now, e = time.time(), _READY.get(sport)
             if e and now < e["until"] - wr.LEAD_S and e["src"] == hash(snap["body"]) and _sources(sport, now) == (e["same"], e["have"], e["prices"]):
                 e.update(at=now, snap_at=snap["at"], hard=_hard(sport, snap))
+                _first_page(srv, sport, None, snap, (e["same"], e["have"]), e["hard"])
                 STATS["unchanged"] += 1
             elif _make(srv, sport, make) is None:
                 raise ValueError("no board")

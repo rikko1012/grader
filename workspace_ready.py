@@ -206,6 +206,11 @@ def keep(srv, sport, body, snap, listing, src):
              "have": have, "prices": prices}
         if old is None or (old["gen"], old["at"]) <= (e["gen"], now):   # a slower pass never replaces a newer board
             _READY[sport] = e
+    try:                                                # board-instant 1222: the small first page is cut from these same bytes
+        import board_first
+        board_first.note(srv, sport, body, snap, src, until)
+    except Exception:                                   # noqa: BLE001 - never the board's problem
+        STATS["errors"] += 1
     import board_handoff
     board_handoff.drop(sport)
     return e

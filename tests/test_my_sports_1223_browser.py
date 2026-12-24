@@ -167,7 +167,7 @@ def test_a_member_picks_sports_and_the_row_shows_only_those(phone):
 def test_the_page_opens_on_the_first_sport_at_once(phone, ua):
     p = phone(mine=["nba", "cs2"], ago=0, ua=ua)
     assert p.evaluate(ON) == "nba" and p.evaluate("location.hash") == "#/board?sport=nba"
-    assert [a for a in p.asked if a.startswith("board")][0] == "board?sport=nba"
+    assert [a for a in p.asked if a.startswith("board")][0] in ("board?sport=nba", "board-first?sport=nba")       # board-first: the first page of it, then all of it
     assert p.evaluate(SEEN) == ["all", "nba", "cs2"] and not p.errors
 
 

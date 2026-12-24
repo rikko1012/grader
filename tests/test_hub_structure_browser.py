@@ -285,7 +285,7 @@ def test_only_the_visible_sport_is_read_and_reads_revalidate(ctx, env):
     p.errors = []
     p.on('pageerror', lambda e: p.errors.append(str(e)))
     reads = []
-    p.on('request', lambda r: reads.append(r) if '/api/upgrade/board' in r.url else None)
+    p.on('request', lambda r: reads.append(r) if '/api/upgrade/board' in r.url and '/board-first' not in r.url else None)      # (the small first page of the same sport goes ahead)
     p.goto(env.url + '/#/board?sport=cs2')
     p.wait_for_selector('#hub-rows tr[data-record]', timeout=30000)
     p.wait_for_timeout(800)

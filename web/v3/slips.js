@@ -194,7 +194,7 @@
     if (!gen || !controls || gen.querySelector('.sb-bcols')) return;
     var cols = document.createElement('div'); cols.className = 'sb-bcols';
     var build = document.createElement('div'); build.className = 'sb-build';
-    var rail = document.createElement('div'); rail.className = 'sb-rail';
+    var rail = document.createElement('div'); rail.className = 'sb-rail'; document.documentElement.classList.add('sc-rail');   /* shell.css */
     cols.appendChild(build); cols.appendChild(rail);
     var panels = [], cur = null;
     var sports = document.getElementById('hub-generation-sports');

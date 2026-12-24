@@ -103,6 +103,7 @@ def test_app_marker_never_grants_access_or_replaces_an_account(request_page, mon
     get = request_page
     for feel in ("1", "0"):
         monkeypatch.setenv("SCOUT_APP_FEEL", feel)
+        monkeypatch.setenv("SCOUT_ASSET_VERSIONS", "0" if feel == "1" else "1")      # the versioned names in the app's copy: tests/test_app_native_1223.py
         for cookie in ("good-paid", "lapsed-old"):
             status, headers, body = get(cookie=cookie)
             tab = get(ua=SAFARI, cookie=cookie)[2]
