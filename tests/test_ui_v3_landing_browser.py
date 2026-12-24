@@ -503,7 +503,7 @@ def test_plan_and_cancelling_are_two_taps_after_more(browser, env, monkeypatch, 
                 c.route("https://whop.com/**", lambda r: r.fulfill(status=200, body="whop"))
                 with c.expect_page() as pop:                                          # the second tap
                     a.click()
-                assert pop.value.url == pay.MEMBERSHIPS and "#/tools" in p.url
+                assert pop.value.url == pay.MEMBERSHIPS and p.url.endswith("tools")
                 no_h_scroll(p)
             snap(p, f"cancel-{'off' if off else 'on'}-{size['width']}-{theme}", full=False)
             assert not p.errors, p.errors
