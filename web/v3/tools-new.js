@@ -28,16 +28,18 @@
     D.head.append(l, s);
   }
   function open(href, swap) {
-    if (box().hidden) hub.querySelector('.h-sidebar [data-id="tools"]').click();
-    var bare = location.hash === '#/tools', other = hub.matches('.v3x-ml-on,.potd-on');
+    var far = box().hidden;                                  /* from another section: its Tools step is replaced; from the Tools page: Back returns there */
+    if (far) hub.querySelector('.h-sidebar [data-id="tools"]').click();
+    var bare = far && location.hash === '#/tools', other = hub.matches('.v3x-ml-on,.potd-on');
     history[swap || bare ? 'replaceState' : 'pushState'](null, '', href.replace(/^[^#]*/, location.pathname + location.search));
+    T.went = 1;
     if (other) W.dispatchEvent(new HashChangeEvent('hashchange'));
     sync();
   }
   function soon() { setTimeout(sync, 0); }
   D.addEventListener('click', function (e) {
     var a = e.target.closest && e.target.closest('a[href]'), h = a && a.getAttribute('href');
-    if (hub && h && at(h) && !(e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) { e.preventDefault(); open(h); } else if (now) soon();
+    if (hub && h && at(h) && !(e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) { e.preventDefault(); open(h, a.hasAttribute('data-swap')); } else if (now) soon();
   }, true);
   W.addEventListener('hashchange', soon);
   W.addEventListener('popstate', soon);
