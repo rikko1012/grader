@@ -731,4 +731,4 @@ html[data-ui-v3] #u-hub .sb-check__grp li{display:flex;align-items:center;gap:8p
 html[data-ui-v3] #u-hub .sb-check__m{flex:1 1 0;min-width:0}
 html[data-ui-v3] #u-hub .sb-check__m b{display:block;font:600 13.5px/1.25 var(--sc-font);color:var(--sc-text)}
 html[data-ui-v3] #u-hub .sb-check__m small{display:block;margin-top:2px;font:400 12px/1.25 var(--sc-font);color:var(--sc-muted)}
-html[data-ui-v3] #u-hub .sb-check__add{flex:none;min-height:36px;padding:0 11px;border:0;border-radius:var(--sc-r-sm);background:var(--sc-cta-bg);color:var(--sc-cta-ink);font:600 13px/1 var(--sc-font);cursor:pointer;white-space:nowrap}
+html[data-ui-v3] #u-hub .sb-check__add{flex:none;min-height:44px;padding:0 11px;border:0;border-radius:var(--sc-r-sm);background:var(--sc-cta-bg);color:var(--sc-cta-ink);font:600 13px/1 var(--sc-font);cursor:pointer;white-space:nowrap}

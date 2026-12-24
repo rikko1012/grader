@@ -100,9 +100,7 @@
     return map;
   }
   function nowMs() {
-    if (V.serverNow) return V.serverNow();
-    if (window.ScoutHub && window.ScoutHub.serverNow) return window.ScoutHub.serverNow();
-    return Date.now();
+    return window.scoutNow ? window.scoutNow() : Date.now();                /* the server's clock (upgrade.js), not the phone's */
   }
   function fmtLock(iso) {
     var ms = iso ? Date.parse(iso) - nowMs() : NaN;
@@ -191,7 +189,7 @@
   }
 
   /* ---------------------------------------------------------------- "Check a slip you have" (PLAN 6.7 / peers #11) */
-  function normName(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  function normName(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ø/gi, 'o').replace(/ł/gi, 'l').toLowerCase().replace(/[^a-z0-9]/g, ''); }
   function buildQuickCheck(aside) {
     if (!aside || aside.querySelector('.sb-check')) return;
     var box = document.createElement('details');
@@ -199,7 +197,7 @@
     box.innerHTML =
       '<summary>Check a slip you have</summary>' +
       '<div class="sb-check__body">' +
-        '<p class="sb-check__hint">Enter 1–6 player names (comma or new line) to confirm exact lines and add them to My slip.</p>' +
+        '<p class="sb-check__hint">Enter 1–6 player names (comma or new line) to find their open lines. Each line shows the Grader’s side.</p>' +
         '<textarea class="sb-check__in" rows="2" placeholder="e.g. donk, m0NESY, LeBron" aria-label="Player names to check"></textarea>' +
         '<div class="sb-check__acts">' +
           '<button type="button" class="sb-check__go">Find props</button>' +
@@ -223,13 +221,26 @@
         var hits = q.length >= 2 ? rows.filter(function (x) { return normName(x.r.player.name).indexOf(q) >= 0; }) : [];
         hits.sort(function (a, b) { return (b.r.scout.p_side || 0) - (a.r.scout.p_side || 0); });
         if (!hits.length) return '<div class="sb-check__grp"><strong>' + esc(raw) + '</strong><p class="sb-check__none">No open PrizePicks or Underdog line on the loaded boards.</p></div>';
-        return '<div class="sb-check__grp"><strong>' + esc(hits[0].r.player.name) + '</strong><ul>' + hits.slice(0, 4).map(function (x) {
-          var r = x.r, side = r.scout.side === 'over' ? 'Over' : 'Under', p = isFinite(r.scout.p_side) ? (r.scout.p_side * 100).toFixed(1) + '%' : '—';
-          var plat = r.offer.platform === 'prizepicks' ? 'PP' : 'UD';
-          var g = r.scout.grade && !r.scout.letter_held ? '<span class="sc-grade sc-grade--sm">' + esc(r.scout.grade) + '</span>' : '';
-          return '<li><span class="sb-check__m"><b>' + esc(side + ' ' + r.offer.line + ' ' + (r.market.stat_label || r.market.stat)) + '</b><small>' + esc(plat + ' · ' + (r.market.period_label || r.market.period) + ' · ' + p) + '</small></span>' + g +
-            '<button type="button" class="sb-check__add" data-hub="add" data-id="' + esc(x.k) + '">+ Add</button></li>';
-        }).join('') + '</ul></div>';
+        /* one group per player: a surname can be two people, and each line stands under the name it belongs to */
+        var who = [], at = {};
+        hits.forEach(function (x) {
+          var id = x.r.sport + '|' + normName(x.r.player.name) + '|' + ((x.r.event || {}).id || '');
+          if (!at[id]) who.push(at[id] = {name: x.r.player.name, team: (x.r.player || {}).team || '', hits: []});
+          at[id].hits.push(x);
+        });
+        var exact = who.filter(function (w) { return normName(w.name) === q; });
+        if (exact.length) who = exact;
+        var pair = function (w) { return w.name.indexOf(' + ') > 0 ? 1 : 0; };      /* the player before a line on two players together */
+        who.sort(function (a, b) { return pair(a) - pair(b); });
+        return who.slice(0, 4).map(function (w) {
+          return '<div class="sb-check__grp"><strong>' + esc(w.name) + (who.length > 1 && typeof w.team === 'string' && w.team ? ' <small>' + esc(w.team) + '</small>' : '') + '</strong><ul>' + w.hits.slice(0, 4).map(function (x) {
+            var r = x.r, side = r.scout.side === 'over' ? 'Over' : 'Under', c = r.scout.p_side, p = typeof c === 'number' && isFinite(c) ? ' · ' + (c * 100).toFixed(1) + '%' : '';
+            var plat = r.offer.platform === 'prizepicks' ? 'PrizePicks' : 'Underdog';
+            var g = r.scout.grade && !r.scout.letter_held ? '<span class="sc-grade sc-grade--sm">' + esc(r.scout.grade) + '</span>' : '';
+            return '<li><span class="sb-check__m"><b>' + esc(side + ' ' + r.offer.line + ' ' + (r.market.stat_label || r.market.stat)) + '</b><small>' + esc(plat + ' · ' + (r.market.period_label || r.market.period) + p) + '</small></span>' + g +
+              '<button type="button" class="sb-check__add" data-hub="add" data-id="' + esc(x.k) + '" aria-label="' + esc('Add ' + r.player.name + ' ' + side + ' ' + r.offer.line) + '">+ Add</button></li>';
+          }).join('') + '</ul></div>';
+        }).join('') + (who.length > 4 ? '<p class="sb-check__none">' + (who.length - 4) + ' more players match “' + esc(raw) + '”. Type the full name.</p>' : '');
       }).join('');
     }
     box.querySelector('.sb-check__go').addEventListener('click', search);
