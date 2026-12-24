@@ -1247,3 +1247,6 @@ html[data-ui-v3] #u-hub #hub-board-section #hub-empty button[aria-disabled=true]
 /* launch 2.7: light: the counts in the sport row and the x of a filter chip are read, not guessed */
 html[data-ui-v3] #u-hub #hub-chips .h-chip b{color:var(--sc-muted)}
 html[data-ui-v3][data-theme=light] #u-hub #hub-sports>button span:not(.h-n-wait){color:var(--sc-muted)!important}
+/* launch 2.9: the four questions of the Ask tab are quiet chips; the one blue button is Ask */
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask .h-ask-sugg{gap:8px}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask .h-ask-sugg button{min-height:44px;padding:0 14px;background:var(--sc-s2);color:var(--sc-text);font-weight:500;box-shadow:inset 0 0 0 1px var(--sc-hair)}

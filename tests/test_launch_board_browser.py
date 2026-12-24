@@ -500,3 +500,55 @@ def test_share_copies_the_link_where_there_is_no_sheet(phone, env, monkeypatch, 
     b.click()
     p.wait_for_function("/Link copied/.test(document.getElementById('u-toast').textContent)")
     assert len(p.evaluate("window.__copied")) == 1 and not p.evaluate("window.__shared || []")
+
+
+# ------------------------------------------------------------------------------------------------ 2.9: Ask
+EMOJI = "s => /\\p{Extended_Pictographic}/u.test(document.querySelector(s).textContent)"
+ANSWER = "document.querySelector('#hub-ask-out').textContent"
+
+
+def ask_tab(phone, monkeypatch, persona="1", **kw):
+    monkeypatch.setenv("SCOUT_GENIE", "1")
+    monkeypatch.setenv("SCOUT_GENIE_PERSONA", persona)
+    p = phone(**kw)
+    p.locator(f"{ROW} .h-player").first.click()
+    p.wait_for_selector("#hub-detail [data-hub=card-tab][data-id=ask]", state="attached", timeout=20000)
+    p.evaluate("document.querySelector('#hub-detail [data-hub=card-tab][data-id=ask]').click()")
+    p.wait_for_selector("#hub-ask")
+    return p
+
+
+def ask(p, words):
+    p.locator("#hub-ask-q").fill(words)
+    p.evaluate("document.querySelector('#hub-ask [type=submit]').click()")
+    p.wait_for_function(f"{ANSWER} && !/Checking/.test({ANSWER})", timeout=20000)
+    return p.evaluate(ANSWER)
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_the_ask_tab_is_plain_and_its_questions_are_quiet(phone, env, monkeypatch, theme):
+    p = ask_tab(phone, monkeypatch, theme=theme)
+    text = p.locator("#hub-ask").evaluate("e => e.closest('#hub-card-body').textContent")
+    assert "wish" not in text.lower() and "genie" not in text.lower() and not p.evaluate(EMOJI, "#hub-card-body")
+    q = p.locator("#hub-ask-q")
+    assert q.get_attribute("placeholder") == q.get_attribute("aria-label") == "Ask about this line"
+    chips = p.locator("#hub-ask .h-ask-sugg button")
+    assert chips.all_inner_texts() == ["What is the projection?", "How often did this line hit?", "What is the head-to-head?", "Is there a better line elsewhere?"]
+    for i in range(4):
+        assert chips.nth(i).bounding_box()["height"] >= 44
+    assert min(p.evaluate(CONTRAST, "#hub-ask .h-ask-sugg button")) >= 4.5
+    blue = p.evaluate("getComputedStyle(document.querySelector('#hub-ask [type=submit]')).backgroundColor")
+    assert p.evaluate("getComputedStyle(document.querySelector('#hub-ask .h-ask-sugg button')).backgroundColor") != blue
+    said, help_ = ask(p, "What is the projection?"), ask(p, "zzz")
+    assert "projection" in said and help_.startswith("I answer from this line's saved data only") and not p.evaluate(EMOJI, "#hub-card-body")
+    no_h_scroll(p)
+
+
+def test_the_answers_are_the_ones_without_the_mark(phone, env, monkeypatch):
+    new = ask(ask_tab(phone, monkeypatch), "What is the projection?")
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "ask")
+    p = ask_tab(phone, monkeypatch)
+    assert "Make a wish about this line" in p.locator("#hub-ask").inner_text()
+    p.locator("#hub-ask-q").fill("What is the projection?")
+    old = ask(p, "What is the projection?")
+    assert old.endswith(new) and len(old) > len(new)                                                  # only the opening line is gone
