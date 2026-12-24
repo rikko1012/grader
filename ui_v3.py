@@ -290,6 +290,8 @@ def bundle(name):
             parts += ("qol-1223" + name[6:],)
         if my_sports_on():
             parts += ("my-sports" + name[6:],)
+        import live_lines                               # live-1223 (SCOUT_LIVE_LINES): moved lines on open pages in seconds
+        parts = parts + (("live-lines" + name[6:],) if live_lines.on() else ())
     if name == "member.css" and cards_on():            # cards-1223
         parts = tuple(parts) + (CARDS_PART,)
     # --- changelog-bell-1220 (SCOUT_WB_POLISH, server DEFAULT_ON): bell + What's new + Share to Discord + page tours, last ---
