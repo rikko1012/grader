@@ -1401,3 +1401,34 @@ html[data-ui-v3] #u-hub #hub-table .h-comparison-offer .h-quote-sides{display:no
     font:680 16px/1.25 var(--sc-font);font-variant-numeric:tabular-nums;color:var(--sc-text)
   }
 }
+
+/* ---- track6-ui-polish-1224: light-theme sheet words (>=4.5:1; boxes and the chosen row keep their own colours), card spacing & 320px/44px polish ---- */
+/* 6.1: High-contrast light theme for Filter, Build, Apps, and Sports sheets (fixes 1.08:1 white-on-white headings & 1.88:1 labels) */
+html[data-ui-v3][data-theme="light"] body dialog.rx-sheet :is(h2,h3,strong,summary,.rx-pool-preset b,.rx-pool-apps button,.rx-checks label,.rx-switches label,.rx-applist label){color:#0e1320}
+html[data-ui-v3][data-theme="light"] body dialog.rx-sheet :is(p,label,small,summary span,.rx-pool-preset small){color:#475467}
+@media (prefers-color-scheme:light){
+  html[data-ui-v3]:not([data-theme]) body dialog.rx-sheet :is(h2,h3,strong,summary,.rx-pool-preset b,.rx-pool-apps button,.rx-checks label,.rx-switches label,.rx-applist label){color:#0e1320}
+  html[data-ui-v3]:not([data-theme]) body dialog.rx-sheet :is(p,label,small,summary span,.rx-pool-preset small){color:#475467}
+}
+/* 6.4 & 6.6: Generous, non-squished card spacing on phone & PC + uniform Form tile grid + 44px taps + 320px zero overflow */
+html[data-ui-v3] body dialog.rx-sheet :is(.rx-checks,.rx-switches,.rx-applist) label{min-height:44px}
+html[data-ui-v3] #u-hub .rx-body .rx-pager button{min-height:44px;min-width:44px}
+@media(min-width:721px){
+  html[data-ui-v3] #u-hub .rx-body :is(.rx-gaps,.rx-signals,.rx-games){gap:16px}
+  html[data-ui-v3] #u-hub .rx-body :is(.rx-signals,.rx-games,.rx-gaps)>article{padding:18px;gap:15px}
+}
+@media(max-width:720px){
+  html[data-ui-v3] #u-hub .rx-body .rx-form tbody{display:grid;gap:14px}
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr{padding:15px 14px 16px;column-gap:8px;row-gap:4px}
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td:nth-child(n+11):nth-child(-n+16),
+  html[data-ui-v3] #u-hub .rx-body .rx-form tr>td:is(:nth-child(5),:nth-child(6),:nth-child(17),:nth-child(18),:nth-child(19)){margin-right:0}
+  html[data-ui-v3] #u-hub .rx-body :is(.rx-gaps,.rx-signals,.rx-games){gap:14px}
+}
+@media(max-width:360px){
+  html[data-ui-v3] body dialog.rx-sheet .rx-inner{padding-inline:14px}
+  html[data-ui-v3] body dialog.rx-sheet .rx-fields,
+  html[data-ui-v3] body dialog.rx-sheet .rx-pool-opts{grid-template-columns:minmax(0,1fr);gap:10px}
+  html[data-ui-v3] body dialog.rx-sheet [data-range]{grid-template-columns:72px 46px minmax(24px,1fr) 46px;gap:6px;font-size:12px}
+  html[data-ui-v3] #u-hub .rx-bar{gap:6px;max-width:100%}
+  html[data-ui-v3] #u-hub .rx-body{max-width:100%;overflow-x:clip}
+}

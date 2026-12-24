@@ -24,6 +24,7 @@ from pathlib import Path
 
 import cs2_policy_hold
 import cs2_settlement_evidence as evidence
+import cs2_late_scores
 import platform_rules
 
 DB = Path(os.environ.get("CS2_DATA_DIR") or Path(__file__).resolve().parent) / "picks.db"
@@ -1974,6 +1975,8 @@ def scope_result(r, same_day_only=False):
             if link is not None and not rows and evidence.has_overview(cur, link):
                 return {"status": "wait", "reason": "HLTV match found without player stats for this scope"}
             mids = {x["hltv_match"] for x in on}
+            if len(mids) == 1 and r["prop"] == "hs" and link is not None:
+                on = cs2_late_scores.fill(cur, ids, on)
             forfeits = _forfeited(cur, next(iter(mids))) if len(mids) == 1 else None
             plat = platform_rules.platform_of(_col(r, "book"))
             # the match's map rows (played / scraped numbers, series score): which map a forfeit was, and whether he
@@ -2049,6 +2052,8 @@ def scope_result(r, same_day_only=False):
         return {"status": "error", "known_match": True, "reason": used}
     return {"status": "ok", "total": total, "maps_used": used, "maps": [x["map"] for x in ms if x["number"] in used],
             "per_map": [[x["kills"], x["headshots"]] for x in ms], "rounds": [x["rounds"] for x in ms],
+            **({"headshot_sources": [x.get("headshot_source", "hltv") for x in ms]}
+               if any(x.get("headshot_source") for x in ms) else {}),
             "won": [x["won"] for x in ms], "hltv_match": ms[0]["hltv_match"],
             # which identity the match was read under (stored with the settlement - evaluation keys on verified ones)
             "identity": "hltv id" if own is not None else (how or "canonical match") if link is not None else "date window (matchid not loaded)",
@@ -2085,7 +2090,7 @@ def _bo2_backed(state):
 
 def _ident(res):
     """The settlement's identity label, for the stored result (absent when the lookup did not say)."""
-    return {key: res[key] for key in ("identity", "bracket") if res.get(key)}
+    return {key: res[key] for key in ("identity", "bracket", "headshot_sources") if res.get(key)}
 
 
 def _settle_scope(r, now, start):
@@ -2356,6 +2361,7 @@ def _settle_hltv(r, now, start):
         tot = dict(tot, transient=True)
     previous = cs2_policy_hold.pending(r)
     actual = tot.get("headshots" if r["prop"] == "hs" else "kills") if tot.get("found") and not tot.get("partial") else None
+    late_evidence = {}
     if actual is None and tot.get("transient"):
         return None                                   # HLTV unreachable: never a void on that (2026-10-11 audit)
     try:                                              # a forfeited map voids the pick (2026-10-08) - per platform since
@@ -2363,6 +2369,10 @@ def _settle_hltv(r, now, start):
         try:
             with con.cursor() as cur:
                 mid = int(r["match_slug"].split("-", 1)[1])
+                if actual is None and r["prop"] == "hs" and tot.get("found") and not tot.get("partial"):
+                    ids, refused = _player_identity(cur, r)
+                    if not refused:
+                        actual = cs2_late_scores.pair(cur, ids, mid, tot, late_evidence)
                 if actual is not None:                # the match's UTC date (start evidence, 2026-10-23 reschedule rule)
                     mdate = _match_date(cur, mid)
                 ff = _forfeited(cur, mid)
@@ -2408,7 +2418,15 @@ def _settle_hltv(r, now, start):
         upd = ("settled", maps, actual, int(hit))
     mid = int(r["match_slug"].split("-", 1)[1])
     lo, hi, src = _hltv_start_evidence(mid, mdate)
-    return _timed(r, upd, None, lo, hi, src)          # 2026-10-23: the platform's reschedule window (its own HLTV id)
+    detail = None
+    if late_evidence:
+        try:
+            saved = json.loads(_col(r, "result") or "{}")
+        except (TypeError, ValueError):
+            saved = {}
+        detail = dict(saved if isinstance(saved, dict) else {}, hltv_match=mid, **late_evidence)
+        detail.pop("rule_pending", None)
+    return _timed(r, upd, detail, lo, hi, src)        # 2026-10-23: the platform's reschedule window (its own HLTV id)
 
 
 def set_closing(pick_id, closing):
