@@ -397,7 +397,7 @@ def test_sign_in_keeps_the_real_first_word_apart_from_the_username(monkeypatch, 
 def test_with_community_off_the_session_cookie_is_the_one_of_before(monkeypatch, off):
     monkeypatch.setenv(off, "0")
     s = whop_auth._unsign(sign_in(monkeypatch, {"preferred_username": "vargofan", "name": "Jordan Smith"}))
-    assert list(s) == ["u", "n", "exp", "chk", "ok"] and s["n"] == "vargofan"
+    assert list(s) == ["u", "n", "i", "exp", "chk", "ok"] and s["n"] == "vargofan"      # i = the id of this sign-in (signin-1223), no first word
 
 
 def test_the_default_name_is_a_kept_random_number(fx):
