@@ -72,6 +72,28 @@ def test_the_mark_travels_with_the_compact_quote_and_an_error_changes_nothing(mo
         assert "std_lines.stamp(" in (ROOT / "sports" / name).read_text(encoding="utf-8")
 
 
+def test_the_sports_service_starts_with_it_on():
+    import scout_flags
+    env = {}
+    scout_flags.apply(scout_flags.SPORTS, env)
+    assert env["SCOUT_GRADE_EVERY"] == "1"                             # without it grade_every.for_slips answers every row unchanged
+
+
+def test_the_classic_slip_pool_reads_the_same_mark(monkeypatch):
+    from sports import grade_rules
+    from sports.slips import pool
+    rows = [{"quotes": [{"record_id": "a", "x": {"gr": "A", "ln": "over"}, "std": {"n": 22.5}}, {"record_id": "b", "x": {"gr": "A", "ln": "over"}, "std": {"g": "C"}},
+                        {"record_id": "c", "x": {"gr": "A", "ln": "over"}}, {"record_id": "d", "x": {"mr": 1, "gr": "Lean", "ln": "over"}, "std": {"n": 22.5}}]}]
+    marks = grade_rules.marks_of(rows)
+    assert marks == {"a": {"std": {"n": 22.5}}, "b": {"std": {"g": "C"}}, "d": {"gr": "Lean", "mr": 1, "ln": "over", "std": {"n": 22.5}}}
+    monkeypatch.setattr(grade_rules, "marks", lambda lg: marks)
+    assert [grade_rules.standard("nba", r) for r in ("a", "b", "c", None)] == [{"n": 22.5}, {"g": "C"}, {}, {}]
+    assert [grade_rules.letter_for("nba", r, "over", "A") for r in "abc"] == ["A", "A", "A"]     # a tracked pick keeps the saved letter
+    assert [pool._std_letter(grade_rules.standard("nba", r), "A") for r in "abc"] == [None, "C", "A"]
+    assert pool._std_letter({"g": "C"}, "Lean") == "Lean" and pool._std_letter({"g": "C"}, None) is None
+    assert "another line than the prop's standard one" in Path(pool.__file__).read_text(encoding="utf-8")
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 def test_the_classic_pages_read_it_once():
     src = (ROOT / "web/sports/app.js").read_text(encoding="utf-8")

@@ -495,13 +495,15 @@ def marks_of(rows):
             if q.get("record_id") and x.get("ga") and isinstance(x.get("ga0"), dict):
                 # ga-1: an opened letter - the readers (slip pool, tracked picks) get the BASE quote's marks (held / Lean)
                 out[q["record_id"]] = {**{k: v for k, v in x["ga0"].items() if k in ("gr", "b", "ln", "cr", "mr", "pe", "n4", "pb")},
-                                       "ga": x["ga"]}
+                                       "ga": x["ga"], **({"std": q["std"]} if q.get("std") else {})}
                 continue
             if q.get("record_id") and (x.get("mr") or x.get("bp") or x.get("b") == "side" or x.get("cr")
                                        or x.get("pe") is False or x.get("pb")):
                 keys = ("gr", "bp", "mr", "b", "ln", "cr") + (("pe", "n4", "pb") if x.get("pe") is False or x.get("pb")
                                                              else ())    # n4s-1 / pb-1 tags only on the rows they mark
                 out[q["record_id"]] = {k: x[k] for k in keys if k in x}
+            if q.get("record_id") and q.get("std"):       # std-1: read by the slip pool only (standard); letter_for keeps the saved letter
+                out[q["record_id"]] = dict(out.get(q["record_id"]) or {}, std=q["std"])
     return out
 
 
@@ -742,6 +744,12 @@ def letter_for(league, rid, side, letter):
     if (m.get("pe") is False or m.get("pb")) and m.get("ln") == side and letter in _LETTER_RANK:
         return "Lean"                            # n4s-1: no positive edge / pb-1: grade only excluding pushes -> Lean, 0U
     return letter
+
+
+def standard(league, rid):
+    """std-1 (sports/std_lines.py): {"n": the prop's standard number} on another line of the prop, {"g": letter} where the side pays less
+    than a standard pick, {} otherwise."""
+    return ((marks(league).get(rid) or {}).get("std") or {}) if rid else {}
 
 
 def cal_unfitted(league, rid, side):

@@ -197,11 +197,18 @@ def test_the_classic_cs2_card_and_its_nearby_lines(monkeypatch):
     res = {"grade": {"prop": "kills", "scope": "12", "grade": "A+", "grade_less": "LEAN", "units": 3.0}, "player_block": {"player": {"nick": "Tester"}},
            "verdict": {"side": "More", "grade": "A+", "model_grade": "A+", "units": 3.0, "p": .8, "match_id": "m1"},
            "ladder": [{"line": n, "side": "More", "grade": "A", "model_grade": "A", "units": 1.0, "p": .7} for n in (29.5, 30.5, 31.5)]}
-    side = lc.std_card(res, rows, 36.5, "demon")
+    side = lc.std_card(res, rows, 36.5, "demon", "prizepicks")
     assert side["verdict"]["grade"] == "LEAN" and side["verdict"]["units"] == 0.0 and side["verdict"]["p"] == .8 and side["grade"]["grade"] == "LEAN"
-    main = lc.std_card(res, rows, 30.5, "standard")
+    main = lc.std_card(res, rows, 30.5, "standard", "prizepicks")
     assert main["verdict"] is res["verdict"] and [x["grade"] for x in main["ladder"]] == ["LEAN", "A", "LEAN"]
     assert lc.std_card(res, [], 30.5, "standard") == res               # a line no board lists: as before
+    # each app by its own standard number, as on the board: Underdog's 28.5 stands beside PrizePicks' 30.5, and a promo is a standard line
+    both = [*rows, raw(3, 28.5, "A", .66, "underdog", higher=1.0, lower=1.0)]
+    grade = lambda *a: lc.std_card(res, both, *a)["verdict"]["grade"]  # noqa: E731
+    assert (grade(28.5, "standard", "underdog"), grade(28.5, "standard", "prizepicks"), grade(30.5, "standard", "underdog")) == ("A+", "LEAN", "LEAN")
+    assert (grade(28.5, "standard", None), grade(30.5, "standard", None), grade(33.5, "standard", None)) == ("A+", "A+", "LEAN")
+    promo = [raw(1, 30.5, kind="promo")]
+    assert lc.std_card(res, promo, 30.5, "standard", "prizepicks")["verdict"] is res["verdict"]
     off(monkeypatch)
     assert lc.std_card(res, rows, 36.5, "demon") is res
 
@@ -258,10 +265,11 @@ def test_the_genie_and_the_receipt_say_the_same_as_the_board():
 
 
 def test_best_prop_goes_when_its_letter_does():
-    std, _demon, low = prop()
-    for r in (std, low):
+    std, demon, low = prop()
+    for r in (std, low, demon):
         r["scout"]["featured"] = True
-    a, b = g.for_slips("nba", [std, low])
+    a, b, c = g.for_slips("nba", [std, low, demon])
+    assert "featured" not in c["scout"] and c["scout"]["std"]
     assert a is std and a["scout"]["featured"] and b["scout"]["grade"] == "Lean" and "featured" not in b["scout"] and low["scout"]["featured"]
 
 

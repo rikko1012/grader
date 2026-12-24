@@ -7895,7 +7895,7 @@ class Handler(BaseHTTPRequestHandler):
             res = letter_containment.cs2_card(res)       # lc-1: after the pick log - a held market reads Lean, 0U (display only)
             res = units_all.cs2_card(res)                # ua-1: last - the card's stake as the board shows it (display only)
             try:                                         # std-1: a letter only at the prop's standard line (display only)
-                res = letter_containment.std_card(res, _bs_rows(), line, lt)
+                res = letter_containment.std_card(res, _bs_rows(), line, lt, book)
             except Exception:
                 traceback.print_exc()
             t0 = time.time()

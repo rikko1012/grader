@@ -291,7 +291,7 @@ def cs2_card(res):
 STD_REASON = "Grader grades the standard line{at}. This is another line for the same prop, so it shows its own chance only."
 
 
-def std_card(res, rows, line, line_type="standard"):
+def std_card(res, rows, line, line_type="standard", book=None):
     """std-1 for the classic card (/api/grade), after every other display step: the letter and the stake only at one of the prop's
     standard numbers, for the pick itself and for each "Nearby lines" chip, and the lower letter where the listed side pays less than a
     standard pick. rows: both apps' board rows. The answer itself where nothing changes; the pick log row was built before this."""
@@ -306,22 +306,22 @@ def std_card(res, rows, line, line_type="standard"):
     mine = [x for x in rows or () if nick and str(x.get("nick") or x.get("player") or "").lower() == nick and x.get("prop") == g["prop"]
             and (x.get("scope") or "12") == (g.get("scope") or "12")]
     mine = [x for x in mine if v.get("match_id") and x.get("match_id") == v["match_id"]] or mine
-    numbers, lower = set(), {}
-    if mine:
-        lines = standard_line.Lines([standard_line.entry(wa.record_of(x)) for x in mine])
-        numbers = lines.numbers()
-        got = wa.shown_letters(mine)
-        lower = {float(x["line"]): got[id(x)] for x in mine if id(x) in got and got[id(x)].get("grade") in LETTERS}
-    named = str(line_type or "standard").lower() in standard_line.NAMED
+    apps = (book,) if isinstance(book, str) else tuple(book or ("prizepicks", "underdog"))
+    lines = standard_line.Lines([standard_line.entry(wa.record_of(x)) for x in mine])
+    numbers, got = lines.numbers(), wa.shown_letters(mine)
+    lower = {float(x["line"]): got[id(x)] for x in mine if wa._book(x) in apps and id(x) in got and got[id(x)].get("grade") in LETTERS}
+    kind = str(line_type or "standard").lower() in ("goblin", "demon")
 
     def side_line(n):
-        return standard_line.on() and bool(numbers) and float(n) not in numbers
+        """The board's own rule for this app's line; a line typed without an app is a side line only where it is one at both."""
+        return standard_line.on() and all(lines.side((a, float(n), kind, True, None)) for a in apps)
+
     why = STD_REASON.format(at="".join(f", {n:g}" for n in sorted(numbers)[:1]) if len(numbers) == 1 else "")
 
     def bare(x):
         return dict(_cs2_lean(x), units=0.0, stake_reason=why)
     out = dict(res)
-    if standard_line.on() and named or line is not None and side_line(line):
+    if line is not None and side_line(line):
         if _cs2_maskable(v):
             out["verdict"] = bare(v)
         g2 = {k: 0.0 if k in ("units", "units_less") else x for k, x in g.items() if k not in ("units_free", "units_free_less")}
@@ -331,8 +331,7 @@ def std_card(res, rows, line, line_type="standard"):
         if LETTERS.index(sc["grade"]) > LETTERS.index(v["grade"]):
             out["verdict"] = dict(v, grade=sc["grade"], model_grade=sc["grade"], units=min(sc["units"], v.get("units") or 0.0))
     if isinstance(res.get("ladder"), list):
-        out["ladder"] = [bare(x) if _cs2_maskable(x) and x.get("line") is not None
-                         and (standard_line.on() and named or side_line(x["line"])) else x for x in res["ladder"]]
+        out["ladder"] = [bare(x) if _cs2_maskable(x) and x.get("line") is not None and side_line(x["line"]) else x for x in res["ladder"]]
     return out
 
 
