@@ -155,7 +155,8 @@ function on(c,yes){f.classList.toggle(c,!!yes);}
 q('.a-h').textContent=x[0];
 on('a-hub',hub);on('a-x',P||!hub);on('a-t',x[0]);on('a-e',x[2]);on('a-s',x[1]==='slips');on('a-all',s==='all');
 function lit(a,key){[].forEach.call(f.querySelectorAll('['+a+']'),function(e){e.classList.toggle('a-on',e.getAttribute(a)===key);});}
-lit('data-k',x[1]);lit('data-e',x[2]||'');lit('data-s',/^(slip|build|tracked)$/.test(u.get('tab'))?u.get('tab'):place&&place.sub||'build');
+lit('data-k',x[1]);lit('data-e',x[2]||'');/* Slips with nothing on the slip opens on Auto-build (slips.js, leadWithBuild): My slip is lit only when it was lit last time */
+var s2=u.get('tab');lit('data-s',s2==='build'||s2==='tracked'?s2:place&&place.sub==='slip'?'slip':'build');
 fit();
 }
 /* the lit Edge tool is in sight, again when its letters are in */

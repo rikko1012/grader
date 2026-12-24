@@ -960,7 +960,7 @@ html[data-ui-v3] #u-hub #hub-table .h-add:not(.h-add-info):not(.h-add-alt):not(.
      grid-row:1!important;grid-column:1/-1!important;justify-self:end!important;align-self:start!important;
      margin-top:3px!important;max-width:var(--side-space)!important;flex-wrap:wrap!important;justify-content:end;row-gap:4px!important}
  }
- html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record]:not(.h-comparison-offer):has(td.h-c-edge .h-edge):is(:not(.h-nohits),html[data-pg-iphone] tr){
+ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record]:not(.h-comparison-offer):has(td.h-c-edge .h-edge):not(.h-nohits){
    & .h-c-edge{grid-row:2!important;grid-column:1/-1!important;margin:0!important;width:auto!important;max-width:128px;align-self:center!important;justify-self:end!important}
    & .h-c-edge .h-below{white-space:nowrap!important;font-size:10.5px!important;line-height:1.25!important;margin-top:2px!important}
    & .h-c-market .h-mcell>div:first-child{grid-row:2!important;grid-column:1/-1!important;margin-right:134px!important;min-width:0!important}
@@ -1113,8 +1113,6 @@ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] 
   }
 }
 
-/* applike-1223: the signed-in iPhone launch had a head of its own here (a dark blue band, white letters). The app's board is the site's phone
-   board (owner 2026-12-23: "keep this header and style"), so nothing of it is left: its white letters still coloured parts of the light board. */
 @media(min-width:301px) and (max-width:640px){
  /* a view-only quote row (Sleeper, Novig, ...) prints its price in this cell: it stays */
  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record].h-nohits:not(.h-comparison-offer) td.h-c-hits{

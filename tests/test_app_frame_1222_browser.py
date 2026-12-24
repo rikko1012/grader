@@ -3,6 +3,7 @@ cluttered"): the same brand bar, two-row head, Slips page, sheets, card and bott
 moves (app-feel.*), where it opens and what it says without a connection (app-open.js, app-live.*). WebKit with the iPhone app's user agent,
 the real page over the local fixture; nothing leaves this computer."""
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -89,11 +90,11 @@ def look(p):
 
 def same(a, b, what):
     """a: the site's phone page, b: the app's"""
-    for _ in range(6):                                          # what a later answer still brings comes to both, not in the same moment
+    end = time.time() + 15                                      # prices, tickets and sizes come one after another, on each page in its own order
+    while True:
         x, y = look(a), look(b)
-        if x == y:
+        if x == y or time.time() > end:
             break
-        a.wait_for_timeout(700)
     assert len(x) > 25, (what, len(x))
     assert x == y, (what, [k for k in x if k not in y][:6], [k for k in y if k not in x][:6])
 

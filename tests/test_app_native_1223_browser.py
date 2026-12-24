@@ -66,8 +66,8 @@ def remembers(env, **place):  # noqa: F811
 def test_the_last_sport_and_app_are_back_and_asked_for_first(phone):
     p = phone("/#/board?sport=nfl")
     assert p.evaluate(ON, SPORT) == "nfl"
-    p.locator(".pg-board-tools").tap()                                        # the apps stand under the tools button of the two-row head
-    p.locator('#hub-platform [data-id="prizepicks"]').click()
+    p.locator(".rx-book-list").click()   # Apps, as on the site
+    p.locator('dialog[open] .rx-book-menu [data-rid="prizepicks"]').click()
     p.wait_for_function("document.querySelector('#hub-platform [data-id=\"prizepicks\"]').getAttribute('aria-pressed') === 'true'")
     kept = close_app(p, ("book", "prizepicks"))
 
@@ -229,10 +229,15 @@ def test_the_page_takes_over_without_a_move(phone, w, h):
     p.wait_for_function("window.__ready && !document.getElementById('af-first')")
     still(p)
     page = p.evaluate(PLACES, list(SAME.values()))
-    off = {k: (a, b) for k, a, b in zip(SAME, first, page) if isinstance(b, str) or any(abs(x - y) > 1 for x, y in zip(a, b))}
+    far = lambda a, b: isinstance(b, str) or any(abs(x - y) > 1 for x, y in zip(a, b))  # noqa: E731
+    # the fixture's board names its sports only with its first answer: the sports button is measured then
+    off = {k: (a, b) for k, a, b in zip(SAME, first, page) if k != ".a-no" and far(a, b)}
     assert not off, off
     p.let()
     p.wait_for_selector(ROW)
+    p.wait_for_selector(".rx-sport-list", state="visible")
+    menu = p.evaluate(PLACES, [".rx-sport-list"])[0]
+    assert not far(first[list(SAME).index(".a-no")][:2], menu[:2]) and menu[3] == 34, menu
     assert p.evaluate("document.querySelector('#hub-rows').contains(document.elementFromPoint(200, 300))") and not p.errors
 
 
