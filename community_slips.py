@@ -359,6 +359,18 @@ def _started_text(sport):
     return "the match has started." if sport in ("cs2", "lol", "dota", "tennis", "soccer") else "the game has started."
 
 
+def _on_a_slip(rec):
+    """A line the every-line layer graded and the slip builder takes (layerLeg in web/upgrade.js, read on the server): the newer sports'
+    generated slips are made of these. Read as members see the row, so a goblin, demon or alternate line is none."""
+    import every_track
+    import workspace_api as wa
+    if not every_track.on() or not (rec.get("scout") or {}).get("ga") or (rec.get("offer") or {}).get("platform") not in wa.BOOKS or rec.get("extra"):
+        return False
+    s = (grade_every.member_row(rec.get("sport"), rec) or rec).get("scout") or {}
+    return (core.num(s.get("units")) and s["units"] > 0 and not s.get("hold") and not s.get("std")
+            and (bool(s.get("ap")) or rec.get("sport") not in ("nba", "nfl", "cs2", "lol", "dota")))
+
+
 def _why_not(rec, side, now):
     """(code, text) when the slip builder would refuse this line (web/upgrade.js addRefusal, read on the server), else None."""
     import workspace_api as wa
@@ -371,11 +383,12 @@ def _why_not(rec, side, now):
     if lock is None:
         return "no_start", "there is no start time for this game yet."
     own_track = rec.get("manual_track") is True
-    if (app not in wa.BOOKS or rec.get("inventory_only") or rec.get("comparison_only")
+    view_only = (app not in wa.BOOKS or rec.get("inventory_only") or rec.get("comparison_only")
             or (s.get("ga") and rec.get("slip_ok") is False and not own_track)
             or (rec.get("research_only") and not rec.get("slip_ok") and not own_track)
             or (s.get("chance_withheld") and sport in ("soccer", "tennis")) or (s.get("reliability") and hold.get("reason"))
-            or (grade_every.enabled() and not grade_every.graded(rec) and not grade_every.closed(rec, now))):   # ap-1 rows: no slip leg
+            or (grade_every.enabled() and not grade_every.graded(rec) and not grade_every.closed(rec, now)))
+    if view_only and not _on_a_slip(rec):                                    # ap-1 rows: no slip leg, unless the slip builder takes them (et-1)
         return "view_only", "this line is for viewing only and cannot go on a slip."
     sides = [bool((of.get(k) or {}).get("offered")) for k in ("over", "under")]
     if hold.get("label") in ("Over only", "Under only") or (sport == "soccer" and app == "underdog" and not all(sides)):
