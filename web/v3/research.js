@@ -194,7 +194,7 @@
      exchangeTimer=setTimeout(()=>{
        nextExchange=Infinity;resumeExchange=document.hidden||covered();
        /* the hub's own price clock rings for the same quote: its paint a moment ago has left it out already */
-       if(!resumeExchange&&H.section==='board'&&!env.drawnSince?.(until))refresh();
+       if(!resumeExchange&&H.section==='board'&&!env.drawnSince?.(until))(env.news||refresh)();
      },Math.max(250,until-now+1));
    }
    // Additional strikes are quotes only. They have no card in the ordinary

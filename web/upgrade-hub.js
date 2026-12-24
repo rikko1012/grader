@@ -370,7 +370,7 @@ export function mount(C) {
   function noteDeadline(until){
     if(!Number.isFinite(until)||until<=C.serverNow()||until>=nextPriceExpiry)return;
     nextPriceExpiry=until;clearTimeout(expiryTimer);
-    expiryTimer=setTimeout(expirePrices,Math.max(100,Math.min(2147483600,until-C.serverNow()+2)));
+    expiryTimer=setTimeout(()=>expirePrices(LINES_ON()),Math.max(100,Math.min(2147483600,until-C.serverNow()+2)));
   }
   function expiredOffer(r){
     const o=r?.offer;
@@ -380,7 +380,7 @@ export function mount(C) {
     if(!Number.isFinite(end)||!(seen<=C.serverNow()&&C.serverNow()<end))return true;
     noteDeadline(end);return false;
   }
-  function expirePrices(){
+  function expirePrices(quiet=false){                          /* quiet: the page is on screen and only this price ended: its row leaves, the others stay as they are */
     if(document.hidden)return;
     const t=C.serverNow();
     if(t<nextPriceExpiry){const target=nextPriceExpiry;nextPriceExpiry=Infinity;noteDeadline(target);return;}
@@ -395,7 +395,7 @@ export function mount(C) {
       if(until>t){noteDeadline(until);continue;}
       if(H.bookFresh?.delete('dabble|'+s))reread=true;
     }
-    if(H.section==='board')paintBoard();
+    if(H.section==='board')quiet?boardNews(paintBoard):paintBoard();
     if(H.section==='books')paintBookStrip();
     if(cardOpen())paintDetail();
     if(reread&&['board','books'].includes(H.section))loadBookLines(true);
@@ -2801,7 +2801,7 @@ export function mount(C) {
     if(H.soonOnly||H.freshOnly||!aroundWas||around.some((x,i)=>x!==aroundWas[i])){await breathe();if(over())return true;part(()=>{syncFields(true);hubTitle();});}
     for(;;){
       await breathe();if(over())return true;
-      live.clear();lateDone();
+      live.clear();lateDone();paintedAt=C.serverNow();
       const list=part(()=>holdOrder(rows()));
       if(!rowsOnly()||!list.length||JSON.stringify(filters())!==filter)return false;
       const at=boardPage(list), did=await rowsNow(null,null,{list,page:at.page,...part(()=>boardHead(list))});
