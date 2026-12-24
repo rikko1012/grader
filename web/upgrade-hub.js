@@ -72,7 +72,17 @@ export function mount(C) {
   const cleanMy=v=>v&&typeof v==='object'&&Array.isArray(v.v)&&Number.isFinite(v.at)&&v.at>0?{v:[...new Set(v.v.filter(s=>typeof s==='string'&&/^[a-z0-9]{2,12}$/.test(s)))].slice(0,24),at:v.at}:null;
   const MY_ON=()=>R.me.features?.my_sports===true&&V3UI();
   H.my={v:[],at:0};H.mySport=null;
-  if(R.me.features?.my_sports===true)try{const v=JSON.parse(localStorage.getItem(MY_LS)||'null');if(v&&v.m===(R.me.member||'me'))H.my=cleanMy(v)||H.my;}catch(e){/* no copy on this device */}
+  if(R.me.features?.my_sports===true)try{const v=JSON.parse(localStorage.getItem(MY_LS)||'null');if(v&&v.m===(R.me.member||'me'))H.my=cleanMy(v)||H.my;else if(v)notMine();}catch(e){/* no copy on this device */}
+  /* two members on one phone: the page head cannot know who is signed in. A copy that is somebody else's goes, and so does the sport it put
+     into the address: the board opens as it does for a member who has chosen nothing, until their own choice is read. */
+  function notMine(){
+    localStorage.removeItem(MY_LS);
+    const s=window.scoutOpenSport,[path,query]=location.hash.split('?'),q=new URLSearchParams(query);
+    window.scoutOpenSport=null;
+    if(!s||q.get('sport')!==s)return;
+    q.delete('sport');
+    history.replaceState(history.state,'',path==='#/board'&&!q.size?location.pathname:path+(q.size?'?'+q:''));
+  }
   const mySports=()=>MY_ON()?H.my.v:[];
   const mineFirst=(list,of=x=>x)=>{const m=mySports();return m.length?[...m.flatMap(s=>list.filter(x=>of(x)===s)),...list.filter(x=>!m.includes(of(x)))]:list;};
   /* last + t: the sport the member was reading. A phone drops the page of an app it put away: back within half an hour is the same visit. */
@@ -751,6 +761,8 @@ export function mount(C) {
       if(firstOf(s))return b.first.f.counts.lines>0;            /* the tab of lines on screen; its count still waits for the full board */
       /* the sport the member has just opened keeps its place and its light while its lines are on the way (it left the row until they came) */
       if(s===H.sport&&!b?.at&&!b?.error)return true;
+      /* my-sports-1223: their own sport, open, and its board did not come: it is still the one that is open */
+      if(s===H.sport&&b?.error&&mySports().includes(s))return true;
       if(!b?.at||b.error)return false;
       for(const r of b.recs.values()){
         if((H.book==='all'||H.book===r.offer.platform)&&!C.started(r)&&!unavailableReason(r))return true;
@@ -2182,7 +2194,7 @@ export function mount(C) {
     else if(isOpen()&&H.section==='board')syncSportTabs();
   }
   if(R.me.features?.my_sports===true)window.GraderMySports=Object.freeze({
-    on:MY_ON, ask:R.me.features.my_sports_ask===true, get:()=>({v:H.my.v.slice(),at:H.my.at}), order:(list,of)=>mineFirst(list,of), all:()=>[...new Set([...allowed(),...H.my.v])], label:s=>SPORTS[s]||'',
+    on:MY_ON, member:R.me.member||'me', ask:R.me.features.my_sports_ask===true, get:()=>({v:H.my.v.slice(),at:H.my.at}), order:(list,of)=>mineFirst(list,of), all:()=>[...new Set([...allowed(),...H.my.v])], label:s=>SPORTS[s]||'',
     quiet:s=>H.book==='all'&&noLines(s), say:t=>C.say(t),
     ready:()=>preferencesReady&&R.me.scratch===false&&!!R.me.member, openedPlain:()=>window.scoutPlainOpen===true, busy:()=>cardOpen()||H.section!=='board'||!isOpen()||!!H.pendingOpen||!!H.pendingShare,
     save(v){

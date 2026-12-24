@@ -621,7 +621,8 @@ def record_of(x):
                        "opponent": x.get("opp_name") or x.get("opponent") or "", "role": _role(x), **({"awper": True} if _awper(x) else {}),
                        **({"role_change": True} if str(x.get("awp_src") or "").startswith("Role change") else {}),
                        **({"aka": aka} if (aka := _team_aka(x, (x.get("team_name") or x.get("team"), x.get("opp_name") or x.get("opponent")))) else {})},
-            "market": {"stat": prop, "stat_label": STAT.get(prop, prop), "period": period, "period_label": period_label, "line_type": lt},
+            "market": {"stat": prop, "stat_label": STAT.get(prop, prop), "period": period, "period_label": period_label, "line_type": lt,
+                       **({"promo": True} if book == "prizepicks" and x.get("odds_type") == "promo" else {})},      # std-1: a side line beside a standard one
             "offer": {"platform": book, "platform_label": LABEL.get(book, book), "offer_id": str(x.get("id")), "revision": offer_rev(x), "revision_kind": "derived",
                       "line": x.get("line"), "seen_at": _iso(x.get("seen_at") or x.get("updated_at")),
                       "over": {"offered": _offered(x, "over"), "payout": x.get("higher" if book == "underdog" else "mod_higher"), "price": x.get("price_higher")},
@@ -2418,6 +2419,32 @@ def _ready_board(srv, sport):
                                  wait=True), snap
 
 
+_STD_READY = {}                                      # one lock per sport
+
+
+def std_ready(srv, sport, newest=False):
+    """std-1: which line of a prop is its standard one is known from the graded board. After a restart, before anybody read this sport's
+    board, a card or a tracked pick makes that copy first: the same one, once for all, that the board's own readers get. newest: the
+    copy of the board of this moment. No board = nothing happens, and grade_every goes by the app's own word."""
+    if not grade_every.enabled() or not grade_every.standard_line.on() or (grade_every.mark(sport) is not None and not newest):
+        return
+    try:
+        with _STD_READY.setdefault(sport, threading.Lock()):                                           # 700 cards after a restart: one of them makes it, the others find it made
+            if grade_every.mark(sport) is not None and not newest:
+                return
+            snap = _league_snapshot(srv, sport)
+            listing = None
+            if sport in ("nba", "nfl"):
+                import workspace_listings
+                listing = workspace_listings.view(srv, sport, snap)
+            elif snap:
+                snap = dict(snap)
+            if listing or snap:
+                grade_every.board_body(sport, _held_body(sport, (listing or snap)["body"], snap), wait=True)
+    except Exception as e:                                   # noqa: BLE001 - a board blip: the card opens without it
+        print("[std-line]", sport, "board not graded for a card:", type(e).__name__, str(e)[:120], flush=True)
+
+
 def _league_board(srv, sport):
     """(board body, its snapshot, its listing view) of NBA / NFL as a v3 member reads it; (None, None, None) with no board. The same
     steps, in the same order, as get_board's own path; it runs behind the readers, so each grading step is waited for here."""
@@ -2471,6 +2498,8 @@ def _line_shared(h, srv, q):
 def _line_answer(srv, sport, book, rid):
     """GET line's answer for one card, the same for every member (cards-1222: card_ready makes its early copies through this)."""
     got = _line_for(srv, sport, book, rid)
+    if got is not None:
+        std_ready(srv, sport)
     return got if got is None else _held_card(sport, book, rid, got)
 
 
@@ -3654,7 +3683,9 @@ def _pool_matches(hit, snap, sport):
 
 
 def _leg_record(sport, x):
-    """The board's own record of a checked leg, or None (CS2 and Dota rows are the record's source themselves)."""
+    """The board's own record of a checked leg, or None. A CS2 leg is the board's row itself: its record is made here."""
+    if sport == "cs2" and isinstance(x, dict):
+        return record_of(x)
     rec = x.get("rec") if isinstance(x, dict) else None
     try:
         return rec if isinstance(rec, dict) else json.loads(rec) if isinstance(rec, (str, bytes)) else None
@@ -4676,6 +4707,17 @@ def _own_fields(x, l, r, e):
     return f
 
 
+def _frozen(srv, sport, payload, rec):
+    """The receipt's numbers as the board shows them (grade_every.receipt). A pick that reads as another line than the standard one is read
+    from the board of now, not of a moment ago: its line may have moved since, and a receipt stays as it is written."""
+    std_ready(srv, sport)
+    out = grade_every.receipt(sport, payload, rec)
+    if out is not payload and out.get("std") and not payload.get("std"):
+        std_ready(srv, sport, newest=True)
+        out = grade_every.receipt(sport, payload, rec)
+    return out
+
+
 def post_track(h, srv, q, member, scratch, name, n):
     d = _read_json(h, srv, n)
     legs = _legs_of(d) if d else None
@@ -4714,7 +4756,7 @@ def post_track(h, srv, q, member, scratch, name, n):
         else:
             f = _own_fields(x, l, r, e)
         # ap-1: the stake the member saw. An et-1 receipt has the shown numbers already: read again they would be reckoned twice
-        f["payload"] = grade_every.receipt(l["sport"], f["payload"], None if "_every" in r else _leg_record(l["sport"], x))
+        f["payload"] = _frozen(srv, l["sport"], f["payload"], None if "_every" in r else _leg_record(l["sport"], x))
         rid = "rc-" + hashlib.sha256(f"{member}|{key}|{l['row_id']}|{f['line']}|{l['side']}|{f['offer_rev']}".encode()).hexdigest()[:20]
         receipts.append(dict(f, receipt_id=rid, member=member, slip_id=slip_id, leg_no=i, tracked_at=now, platform=key, scratch=scratch))
     slip = {"slip_id": slip_id, "member": member, "tracked_at": now, "platform": key, "entry_type": e.get("entry_type"), "sports": e.get("sports"),

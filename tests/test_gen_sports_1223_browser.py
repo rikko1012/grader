@@ -98,7 +98,11 @@ def test_every_newer_sport_at_once_does_not_crowd_the_page(browser, gen, monkeyp
             p.set_viewport_size({"width": w, "height": h})
             studio(p, gen)
             for s in SW:
-                p.wait_for_function("s=>/\\d+ open$/.test(document.querySelector(`#hub-generation-sports input[value=${s}]`).parentElement.textContent)", arg=s, timeout=20000)
+                try:
+                    p.wait_for_function("s=>/\\d+ open$/.test(document.querySelector(`#hub-generation-sports input[value=${s}]`).parentElement.textContent)", arg=s, timeout=20000)
+                except Exception as e:
+                    raise AssertionError((w, s, p.locator("#hub-generation-sports").inner_text(), p.errors, p.evaluate(
+                        "async s=>{const r=await fetch('/api/upgrade/board?sport='+s);return [r.status,(await r.text()).slice(0,300)]}", s))) from e
             tops = {round(p.locator(BOX.format(s)).evaluate("e=>e.parentElement.getBoundingClientRect().top+scrollY")) for s in SW}
             assert len(tops) <= rows, (w, len(tops))
             no_h_scroll(p)

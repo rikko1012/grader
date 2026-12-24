@@ -257,7 +257,8 @@ def _app_copy(out):
     first = _file(V3 / "app-first.html")
     if community_on():                       # the row of views the page will draw has Community in it
         first = first.replace(b'<div class="a-vw">', b'<div class="a-vw a-cm">', 1)
-    return (out[:i] + _script("app-open.js") + b"".join(b'<link rel="preload" href="' + h + b'" as="style">' for h in own)
+    # my-sports-1223: app-open.js runs before anything else here, server.MY_SPORTS_HEAD included, so it is told the switch
+    return (out[:i] + (b"<script>window.scoutMySports=true</script>" if my_sports_on() else b"") + _script("app-open.js") + b"".join(b'<link rel="preload" href="' + h + b'" as="style">' for h in own)
             + b'<link rel="preload" href="/v3/font/board-display.woff2" as="font" type="font/woff2" crossorigin>'
             + head + out[j:k] + first[first.index(b"-->") + 3:].strip() + out[k:])
 
@@ -350,7 +351,7 @@ def page(body, name, app=False):
     """The v3 copy of a page's bytes (already upgraded or not). Memoised per body OBJECT, as upgrade_page is (and per sport list on
     the landing page, two env reads). app = the iPhone app's own copy (for_app)."""
     sp = sports_on() if name == "landing" else ""
-    key = (id(body), name, sp, card_layout(), cards_on(), switch_on(), app_feel_on(), app and community_on(), app)
+    key = (id(body), name, sp, card_layout(), cards_on(), switch_on(), app_feel_on(), app and my_sports_on(), app and community_on(), app)
     hit = _PAGE.get(key)
     if hit is not None and hit[0] is body:
         return hit[1]
