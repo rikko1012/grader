@@ -113,6 +113,24 @@ def test_every_newer_sport_at_once_does_not_crowd_the_page(browser, gen, monkeyp
         c.close()
 
 
+def test_a_sport_whose_board_comes_late_gets_its_count_without_a_tap(browser, gen, monkeypatch):
+    c, p = v3_page(browser, gen, monkeypatch, "slips", {"width": 402, "height": 700}, "dark")
+    held = []
+    try:
+        p.route("**/api/upgrade/board?*sport=cbb*", lambda r: held.append(r))
+        studio(p, gen)
+        text = "s=>document.querySelector(`#hub-generation-sports input[value=${s}]`).parentElement.textContent"
+        p.wait_for_function(f"()=>/\\d+ open$/.test(({text})('nhl'))", timeout=20000)
+        assert held and "open" not in p.evaluate(text, "cbb")
+        p.unroute("**/api/upgrade/board?*sport=cbb*")
+        for r in held:
+            r.continue_()
+        p.wait_for_function(f"()=>/\\d+ open$/.test(({text})('cbb'))", timeout=10000)
+        assert not p.errors
+    finally:
+        c.close()
+
+
 def test_a_made_slip_is_shared_from_its_card(browser, gen, monkeypatch):
     import community_slips as cs
     monkeypatch.delenv("SCOUT_COMMUNITY_SLIPS", raising=False)
