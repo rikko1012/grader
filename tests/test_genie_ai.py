@@ -18,7 +18,7 @@ import workspace_api
 import workspace_genie as genie
 from scripts import genie_ai_check
 from tests.genie_stub import KEY, Stub, http_bytes, said, topics, wait_free
-from tests.test_workspace_api import ADMIN, API, call, env, post  # noqa: F401  (env is the shared HTTP fixture)
+from tests.test_workspace_api import ADMIN, API, call, env, post, records  # noqa: F401  (env is the shared HTTP fixture)
 from tests.test_workspace_genie import DOC
 
 ROOT = Path(genie_ai.__file__).parent
@@ -468,6 +468,29 @@ def test_the_memory_is_bounded(stub, monkeypatch):
     for i in range(6):
         genie_ai.route(f"q{i}")
     assert len(genie_ai._CACHE) == 3 and not genie_ai._FLIGHTS
+
+
+def test_the_easiest_line_on_the_real_route(env, monkeypatch):  # noqa: F811
+    """No stand-in for the line: the board's own rows must say which sides their app takes, in the form _offers reads."""
+    monkeypatch.setenv("SCOUT_GENIE", "1")
+    genie.reset()
+    o = next(r["offer"] for r in records(env).values() if (r["offer"]["platform"], r["offer"]["line"]) == ("underdog", 33.5))
+
+    def ask():
+        return post(env, "genie", {"book": "underdog", "id": o["offer_id"], "side": "under", "question": "Is there a better line elsewhere?"})[1]["sentences"][1]
+    real = workspace_api._offered
+    try:
+        assert ask() == "The easiest Under line listed is 34.5 on PrizePicks, against 33.5 on Underdog."
+        monkeypatch.setattr(workspace_api, "_offered", lambda x, side: real(x, side) and not (side == "under" and x.get("line") == 34.5))
+        workspace_api.reset()
+        records(env)
+        assert ask() == "No other book lists an easier Under line than 33.5 on Underdog."
+        monkeypatch.setattr(workspace_api, "_offered", lambda x, side: real(x, side) and not (side == "under" and x.get("line") == 33.5))
+        workspace_api.reset()
+        records(env)
+        assert ask() == "The easiest Under line listed is 34.5 on PrizePicks."
+    finally:
+        genie.reset()
 
 
 # ------------------------------------------------------------------------------------------- the member's permission
