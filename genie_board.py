@@ -37,6 +37,9 @@ def chance_of(s, side):
     return _num(src.get("p_" + side)) if side in ("over", "under") else None
 
 
+_SAYS_PART = re.compile(r"^[12]H |^[1-4]Q | on maps? \d", re.I)              # "Kills on Maps 1+2", "1H Pass Yards": the part is in the name already
+
+
 def _row(r, sport, now):
     """One member row as the few facts an answer names, or None for one nobody can take."""
     offer, s, mk, pl, ev = (r.get(k) or {} for k in ("offer", "scout", "market", "player", "event"))
@@ -51,7 +54,7 @@ def _row(r, sport, now):
         side = None
     x.sport, x.name, x.team, x.both = sport, name, str(pl.get("team") or "").strip(), " + " in name
     x.who = grade_every._name(sport, name) or name.lower()
-    x.stat = " ".join(w for w in ("" if per.lower() in ("full game", "full match") or label.lower().startswith(per.lower()) else per, label) if w)
+    x.stat = " ".join(w for w in ("" if per.lower() in ("full game", "full match") or label.lower().startswith(per.lower()) or _SAYS_PART.search(label) else per, label) if w)
     x.skey = (str(mk.get("stat") or label).strip().lower(), str(mk.get("period") or per).strip().lower())
     x.label, x.period = label, genie.period_of(per) or genie.period_of(label)
     x.line, x.oid = offer["line"], str(offer.get("offer_id"))
@@ -183,7 +186,7 @@ class Board:
                 join(d, b if here > cross else a)
         for n in seen:                                                    # a name no event lists as a side ("Bristol C")
             x, y = _fit(first[0], n), _fit(first[1], n)
-            if at(n) not in (a, b) and x != y:
+            if at(n) not in (a, b) and x != y and not any(n in p for p in pairs):
                 join(n, a if x > y else b)
 
     def of(self, rec):
@@ -388,12 +391,14 @@ def _board_top(srv, sport, ask, ctx, allowed, fits, unread, now):
     def best(until, since=None):
         lists = [(x for x in b.top if ok(x) and (until is None or x.start is not None and x.start < until and (since is None or x.start >= since))) for b, ok in kept]
         return _first(heapq.merge(*lists, key=lambda x: x.rank, reverse=True), 4, key, now)
-    if ask["tomorrow"] and not ask["tonight"]:
-        top = best(_day_end(end + 1), end)
-        ctx["board_scope"] += " for tomorrow"
+    days = (ask["weekday"] - datetime.fromtimestamp(end - 86400, _ET).weekday()) % 7 if ask["weekday"] is not None else 1 if ask["tomorrow"] else 0
+    if days and not ask["tonight"]:
+        since = end + (days - 1) * 86400
+        top = best(since + 86400, since)
+        ctx["board_scope"] += " for tomorrow" if ask["weekday"] is None else f" for {_day(since + 3600)}"
         ctx["board_top"] = [_said(x) for x in top]
         return
-    top = best(end if ask["tonight"] else None)
+    top = best(end if ask["tonight"] or ask["weekday"] is not None else None)
     if not top and ask["tonight"]:
         later = min((x.start for b, ok in kept for x in b.top if x.start is not None and x.start >= end and ok(x)), default=None)
         if later is not None:

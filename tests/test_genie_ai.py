@@ -767,8 +767,9 @@ def test_the_tour_makes_no_call(stub, monkeypatch):
 
 # sha256 of every answer to the 92 questions, both sides, without and with the persona. First pinned on main 16e524605; pinned again on
 # 2026-12-25, when the pushes are said only when there are any and the stat list only when it was asked for; and with twelve more questions, when
-# "in this game" and "on the board" stopped adding a list to a question about this line, and a board nobody read stopped being an empty one.
-MAIN = {"graded": "3ced5fe6cd35558c105e56fda63f75e3e1650882e4daf350ac3ad1cc64044063", "withheld": "9fa8afbaf9bbb6f27da0690b3564989f27c49a1be92c8b738183b0bbf5a981a1"}
+# "in this game" and "on the board" stopped adding a list to a question about this line, and a board nobody read stopped being an empty one;
+# and with nine more questions (the other lines of this prop, 3-pointers): the answers to the ones before did not change.
+MAIN = {"graded": "bfb7fafb069c22848d6281e48de9f32f3cd24e835a601dee4c33b4c9e20d814b", "withheld": "c473d4c347ab6a939c6f02f6eaa7cfe87f1a53fd443f0467386e8a0dec177b28"}
 
 
 # What is said differently since, on purpose, and main's words for it (checked on 519e2e265: a member could read the stake as the one for
@@ -915,7 +916,7 @@ def test_the_question_list_and_its_score(stub, monkeypatch):
     assert len(rows) >= 60 and all(len(r["q"]) <= genie.QUESTION_MAX and len(r["topics"]) <= 3 for r in rows)
     assert {t for r in rows for t in r["topics"] + r["also"]} == set(genie_ai.ABOUT) and {r["side"] for r in rows} == {None, "over", "under"}
     s = genie_ai_check.score(genie_ai_check.by_rules(rows))
-    assert (s["right"], s["asked"]) == (49, 108)          # today's keyword rules, the number the model is compared with
+    assert (s["right"], s["asked"]) == (58, 117)          # today's keyword rules, the number the model is compared with
     perfect = {r["q"]: topics(*(r["topics"] or ["off_topic"]), side=r["side"]) for r in rows}
     stub.reply = lambda c, r: c.sendall(http_bytes(perfect[json.loads(r["body"]["contents"][0]["parts"][0]["text"].removeprefix("Question: "))]))
     s = genie_ai_check.score(genie_ai_check.by_model(rows[:20] + rows[-12:], 0))

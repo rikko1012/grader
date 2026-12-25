@@ -138,7 +138,11 @@ def test_the_stat_in_the_question_is_the_stat_of_the_answer(boards):
 @pytest.mark.parametrize("q, label, same", [("best threes prop", "3-pointers made", True), ("best passing yards prop", "Pass Yards", True), ("best points prop", "Pts+Rebs+Asts", False),
                                             ("best pra prop", "Pts+Rebs+Asts", True), ("top shots props", "Shots Attempted", True), ("top shots props", "Shots on Target", False),
                                             ("best rushing yards prop", "Rush+Rec yards", False), ("top three picks", "3-pointers made", False), ("best goals prop", "1H Goals", True), ("who has the most kills", "Kills on Maps 1+2", True), ("best 3 point props", "3-pointers made", True), ("best 3 point props", "Points", False),
-                                            ("best three point props", "Points", False), ("best headshots prop", "Kills", False)])
+                                            ("best three point props", "Points", False), ("best headshots prop", "Kills", False),
+                                            ("best shots prop", "Shots on Goal", True), ("best shots on goal prop", "Shots On Goal", True), ("best plus minus prop", "Plus/Minus", True), ("best goalscorer props", "Anytime Goalscorer", True),
+                                            ("best interceptions prop", "INTs Thrown", True), ("best interceptions prop", "Defensive INTs", True), ("best interceptions prop", "Interceptions thrown", True),
+                                            ("best field goals prop", "FG Made", True), ("best goals prop", "FG Made", False), ("best kicking points prop", "Kicking Points", True), ("best points prop", "Kicking Points", False),
+                                            ("best points prop", "Power Play Points", False), ("best carries props", "Rush attempts", True), ("best passes props", "Passes Attempted", True), ("best receptions prop", "Longest Reception", False)])
 def test_a_stat_by_any_of_its_names(q, label, same):
     assert genie.names_stat(genie.board_ask(q, "nba")["parts"], label) is same
 
@@ -205,7 +209,10 @@ def test_the_standard_line_speaks_for_a_player_not_the_highest_rung(boards):
     ("how often does he go over in the last 10 on this team", ["history"]), ("is he the best player to bet on tonight", ["pick"]), ("does he own this matchup", ["h2h"]),
     ("is there a better line on the board", ["books"]), ("is the under a better play in this game", ["pick"]), ("why is this the top pick", ["pick", "grade"]), ("any other lines for him", ["books"]),
     ("any other lines for this", ["books"]), ("which book pays best right now", ["books"]), ("highest line for the under", ["books"]), ("what's the top line on any app tonight", ["books"]),
-    ("who else offers this tonight", ["books"]), ("who else has it lower right now", ["books"]), ("who pays the most for this tonight", ["books"]), ("should I take the best over", ["pick"]),
+    ("who else offers this tonight", ["books"]),
+    ("which book has the best over", ["books"]), ("which app has the best under", ["books"]), ("where can I get the best over", ["books"]), ("lowest over line", ["books"]),
+    ("who has the highest line on this team", ["team"]), ("which teammate has the highest line", ["team"]), ("who has the highest line in this game", ["match"]), ("which app has the best props tonight", ["board_top"]),
+    ("best props for Sunday", ["board_top"]), ("best anytime td props", ["board_top"]), ("who else has it lower right now", ["books"]), ("who pays the most for this tonight", ["books"]), ("should I take the best over", ["pick"]),
     ("which is better over or under", ["pick"]), ("what is the better play, over or under", ["pick"]), ("is over or under the better bet", ["pick"]), ("what is the best play over or under", ["pick"]),
     ("is over the best play", ["pick"]), ("any better lines out there", ["books"]), ("which book has a better line out there", ["books"]), ("which one is better tonight", []),
     # nothing saved answers these
@@ -338,6 +345,20 @@ def test_tomorrow_is_not_tonight(boards):
     rows = [row("Now"), row("Next", start="2026-12-25T01:00:00Z", ev="e2", team="DET", opp="NSH"), row("Later", start=DAY3, ev="e3", team="LAL", opp="DEN")]
     boards(nba=rows)
     assert [x["player"] for x in ctx(rows[0], "best props tomorrow")["board_top"]] == ["Next"]
+    assert [x["player"] for x in ctx(rows[0], "best props for Saturday")["board_top"]] == ["Later"]         # Dec 26, 7 pm in New York
+    assert "for Sat, Dec 26" in said(rows[0], "best props for Saturday")
+    assert [x["player"] for x in ctx(rows[0], "best Wednesday props")["board_top"]] == ["Now"]
+    assert said(rows[0], "best props for Sunday") == "No open graded props are on the NBA board for Sun, Dec 27 right now."
+
+
+def test_two_schools_with_one_name_stay_two(boards):
+    s = dict(sport="cfb", ev="e", start="2026-12-23T21:00:00Z", stat="rush_yds", label="Rush Yards")
+    rows = [row("A", team="MICH", opp="MSU", app="prizepicks", teams=["MICH", "MSU"], **s), row("B", team="MSU", opp="MICH", app="prizepicks", teams=["MICH", "MSU"], **s),
+            row("C", team="Michigan", opp="Michigan State", app="underdog", teams=["Michigan", "Michigan State"], **s), row("D", team="Michigan State", opp="Michigan", app="underdog", teams=["Michigan", "Michigan State"], **s)]
+    boards(cfb=rows)
+    for r in rows:
+        mates = {x["player"] for x in ctx(r, "best player on this team")["team_players"]}
+        assert not {"C", "D"} <= mates and not {"A", "B"} <= mates and not {"A", "D"} <= mates and not {"B", "C"} <= mates
 
 
 def test_a_suffix_makes_no_second_player_and_a_combo_is_no_team(boards):
