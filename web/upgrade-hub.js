@@ -571,11 +571,15 @@ export function mount(C) {
      - afterFrame: reads that need a finished layout wait until the frame is drawn instead of forcing a layout in the middle of one */
   const FAST=window.scoutFast===true;
   const BF=FAST&&!!R.first?.on?.(), waitFields=new Map();        /* board-first-1222: on for this visit; toolbar fields a press left waiting */
-  let LIVE=null;
+  let paintedAt=0;                                               /* the board's clock when the last whole paint began */
+  let LIVE=null,paintW=null,paints=0;                             /* paints: whole-board paints so far (paintRows gives way to one) */
   const openLines=src=>src.filter(r=>!C.started(r)&&!unavailableReason(r));
   const liveOf=src=>{if(!LIVE)return openLines(src);let l=LIVE.get(src);if(!l){l=openLines(src);LIVE.set(src,l);}return l;};
   function setHtml(el,html){if(FAST&&el.__h===html)return;el.innerHTML=html;el.__h=html;}
   function setText(el,t){if(!FAST||el.textContent!==t)el.textContent=t;}
+  /* live-1223: the counts that move with every live step (the board's, the play buttons') change in the text node they have: a new one costs the
+     page as much as a new row. Whoever watches them hears a changed text too. */
+  function setCount(el,t){const n=el.firstChild;if(LINES_ON()&&n?.nodeType===3&&!n.nextSibling&&t){if(n.data!==t)n.data=t;}else setText(el,t);}
   const laterJobs=new Map();let laterQ=false;
   function afterFrame(name,fn){
     laterJobs.set(name,fn);if(laterQ)return;laterQ=true;
@@ -588,6 +592,12 @@ export function mount(C) {
      asks for ONE repaint after the next frame instead of painting the whole board each (one open painted it 11 times, a timed
      refresh 4). A member's own action and the board read itself still paint at once, and any such paint retires the queued one. */
   function paintBoardSoon(){if(!FAST){paintBoard();return;}afterFrame('board',()=>paintBoard());}
+  /* live-1223: an answer that came by itself (the books' counts, the market edge, a team's odds) on a board that live steps keep up to date */
+  function boardNews(whole=paintBoardSoon){
+    if(!LINES_ON()||!rowsOnly()){whole();return;}
+    afterFrame('news',()=>paintQuiet().then(ok=>{if(!ok)wholeAgain();}));
+  }
+  const wholeAgain=()=>{if(orderHeld)keepPlace(paintBoard);else paintBoard();};
   const slipKeys=()=>T.legs.map(l=>l.sport+'|'+l.key+'|'+l.book).join('\n');
   let boardShown={rows:0,slip:null};
   // v3 prints the stake beside the hub's cells. A new stake or offer revision always means a new row.
@@ -606,7 +616,7 @@ export function mount(C) {
     ageCut=[];let cut,ages;
     try{cut=html();}finally{ages=ageCut;ageCut=null;}
     let i=0;const p=boardPart(cut.split(AGE_CUT).map((x,j)=>j?esc(ages[i++])+x:x).join(''),r);
-    p.sig=cut+(r?'\u0000'+r.scout.units+'|'+r.offer.revision:'');p.ages=ages;
+    p.sig=cut+(r?'\u0000'+r.scout.units+'|'+r.offer.revision:'');p.ages=ages;p.who=boardPlayerKey(r);
     return p;
   }
   /* the kept row's own "BOOK · age" text (the line cell's first small; v3 keeps it as the accessible copy), or the end of the phone card's
@@ -624,6 +634,38 @@ export function mount(C) {
     t.nodeValue=t.nodeValue.replace(a,' · '+now[0]);
     return true;
   }
+  /* live-1223: a phone card whose texts moved (line, price, chance, age) gets the new texts in the nodes it has. A card put in its place
+     makes the browser work out the style of the whole page again, about 0.4 s on a phone; a text changed where it stands costs nothing.
+     was / now = the card as the hub wrote it, then and now. null = another shape, or someone else changed that very spot: draw it anew. */
+  const cardOf=html=>{const t=document.createElement('template');t.innerHTML='<table><tbody>'+html+'</tbody></table>';const l=t.content.firstChild.tBodies[0].rows;return l.length===1&&l[0].classList.contains('pg-card')?l[0]:null;};
+  function cardChanges(node,was,now){
+    const todo=[],walk=(n,a,b)=>{
+      if(!n||a.nodeName!==b.nodeName)return false;
+      if(a.isEqualNode(b))return true;
+      if(n.nodeName!==a.nodeName)return false;
+      if(a.nodeType===3){if(n.data!==a.data)return false;todo.push(()=>{n.data=b.data;});return true;}
+      if(a.nodeType!==1||a.nodeName==='IMG')return false;
+      for(const x of new Set([...a.getAttributeNames(),...b.getAttributeNames()])){
+        const v=b.getAttribute(x);if(a.getAttribute(x)===v)continue;
+        if(n.getAttribute(x)!==a.getAttribute(x))return false;
+        todo.push(()=>v==null?n.removeAttribute(x):n.setAttribute(x,v));
+      }
+      const k=a.childNodes.length;
+      if(b.childNodes.length!==k||n.childNodes.length!==k)return false;
+      for(let i=0;i<k;i++)if(!walk(n.childNodes[i],a.childNodes[i],b.childNodes[i]))return false;
+      return true;
+    };
+    return walk(node,was,now)?todo:null;
+  }
+  /* el.innerHTML = html, but where only digits or words differ (a tab's count) they change in place: any new node, a text too, costs the same 0.4 s */
+  function putHtml(el,was,html){
+    if(window.ScoutLive&&was!=null){
+      const of=h=>{const x=document.createElement('template');x.innerHTML=h;return [...x.content.childNodes];},a=of(was),b=of(html);
+      const todo=a.length===b.length&&a.map((x,i)=>el.childNodes[i]?cardChanges(el.childNodes[i],x,b[i]):null);      /* what v3 added stands behind them */
+      if(todo&&todo.every(Boolean)){todo.flat().forEach(f=>f());return;}
+    }
+    el.innerHTML=html;
+  }
   /* parts: [{html, sig}] in order, each one or more <tr>; the same sig keeps the same nodes (with the v3 look already on them) */
   function putRows(box,parts){
     if(!FAST){box.innerHTML=parts.map(p=>p.html).join('');return;}
@@ -637,9 +679,11 @@ export function mount(C) {
       const l=had.get(p.sig);if(l)l.push(p);else had.set(p.sig,[p]);
     }
     const next=[],fresh=[],aged=[];
-    for(const p of parts){let old=had.get(p.sig)?.shift();
+    for(const p of parts){
+      if(p.keep){next.push(p.keep);continue;}                  /* paintRows: this one is as it is */
+      let old=had.get(p.sig)?.shift();
       if(old&&p.ages&&String(p.ages)!==String(old.ages||'')){if(old.ages&&tickAge(old.nodes,old.ages,p.ages))aged.push(old.nodes[0]);else old=null;}
-      const q={sig:p.sig,nodes:old?old.nodes:[],ages:p.ages};if(!old)fresh.push([q,p.html]);next.push(q);}
+      const q={sig:p.sig,nodes:old?old.nodes:[],ages:p.ages,who:p.who,html:p.who&&p.html};if(!old)fresh.push([q,p.html]);next.push(q);}
     if(fresh.length){                                          /* one parse for every new row; a marker row ends each part */
       const t=document.createElement('template');t.innerHTML='<table><tbody>'+fresh.map(([,h])=>h+'<tr data-cut></tr>').join('')+'</tbody></table>';
       let i=0;for(const tr of [...t.content.firstChild.tBodies[0].rows]){if(tr.hasAttribute('data-cut'))i++;else fresh[i][0].nodes.push(tr);}
@@ -714,7 +758,7 @@ export function mount(C) {
   function noteDeadline(until){
     if(!Number.isFinite(until)||until<=C.serverNow()||until>=nextPriceExpiry)return;
     nextPriceExpiry=until;clearTimeout(expiryTimer);
-    expiryTimer=setTimeout(expirePrices,Math.max(100,Math.min(2147483600,until-C.serverNow()+2)));
+    expiryTimer=setTimeout(()=>expirePrices(LINES_ON()),Math.max(100,Math.min(2147483600,until-C.serverNow()+2)));
   }
   function expiredOffer(r){
     const o=r?.offer;
@@ -724,7 +768,7 @@ export function mount(C) {
     if(!Number.isFinite(end)||!(seen<=C.serverNow()&&C.serverNow()<end))return true;
     noteDeadline(end);return false;
   }
-  function expirePrices(){
+  function expirePrices(quiet=false){                          /* quiet: the page is on screen and only this price ended: its row leaves, the others stay as they are */
     if(document.hidden)return;
     const t=C.serverNow();
     if(t<nextPriceExpiry){const target=nextPriceExpiry;nextPriceExpiry=Infinity;noteDeadline(target);return;}
@@ -739,7 +783,7 @@ export function mount(C) {
       if(until>t){noteDeadline(until);continue;}
       if(H.bookFresh?.delete('dabble|'+s))reread=true;
     }
-    if(H.section==='board')paintBoard();
+    if(H.section==='board'&&quiet){aroundWas=null;boardNews(paintBoard);}else if(H.section==='board')paintBoard();      /* null: the menus are counted again too */
     if(H.section==='books')paintBookStrip();
     if(cardOpen())paintDetail();
     if(reread&&['board','books'].includes(H.section))loadBookLines(true);
@@ -981,7 +1025,7 @@ export function mount(C) {
         if(d.feeds&&typeof d.feeds==='object')H.bookFeeds=d.feeds;
         if(d.about&&typeof d.about==='object')H.bookAbout=d.about;}
     }catch(e){H.bookLinesAt=0;/* keep the last good copy; try again on the next board refresh */}
-    if(H.section==='board')paintBoardSoon();else syncBooks();
+    if(H.section==='board')boardNews();else syncBooks();
     if(H.section==='books')paintBookStrip();
   }
   // A direct link loads only one board. Request book names for the others.
@@ -1229,7 +1273,7 @@ export function mount(C) {
     const ours=my.length>0, turned=!!strip.__mine!==ours;
     strip.__mine=ours;strip.classList.toggle('h-sports-mine',ours);
     if(strip.__tabs!==markup||turned){
-      strip.innerHTML=markup;
+      if(turned)strip.innerHTML=markup;else putHtml(strip,strip.__tabs,markup);
       strip.__tabs=markup;
       if(ours)fitMine();
       if(focused)Array.from(strip.querySelectorAll('button[data-id]')).find(b=>b.dataset.id===focused)?.focus({preventScroll:true});
@@ -1438,7 +1482,7 @@ export function mount(C) {
       const n=playsCount(b.dataset.id);let chip=b.querySelector('.h-plays');
       if(n==null){chip?.remove();b.setAttribute('aria-label',b.dataset.base);return;}
       if(!chip){chip=document.createElement('span');chip.className='h-plays';chip.setAttribute('aria-hidden','true');b.appendChild(chip);}
-      setText(chip,String(n));b.setAttribute('aria-label',`${b.dataset.base}, ${n} ${n===1?'play':'plays'}`);
+      setCount(chip,String(n));b.setAttribute('aria-label',`${b.dataset.base}, ${n} ${n===1?'play':'plays'}`);
     });
   }
   /* start countdown on the game header row and the card; the ticker below keeps it current between board refreshes */
@@ -1683,25 +1727,25 @@ export function mount(C) {
   /* bandwidth 2026-11-13: the market-edge docs (NBA / NFL ~63 KB each) are read only while something on screen shows them: the board
      section or an open card. Coming back to the board reads them again when they are older than a minute. */
   const edgeVisible = () => H.section==='board'||cardOpen();
-  function edgeIfStale(sports=visibleSports()) {
+  function edgeIfStale(sports=visibleSports(),live=false) {
     if(!MX||!edgeVisible())return;
     const old=sports.filter(s=>Date.now()-(H.mxAt[s]||0)>60000&&!(FAST&&boardRequests.has(s)&&!R.boards[s]?.at));   /* speed-1217: a first board read asks for it when its lines land (load), so the lines come first */
-    if(old.length)loadMarketEdge(old);
+    if(old.length)loadMarketEdge(old,live);
   }
   /* speed-1217: one read per sport at a time. A read asked for while an older one is still on its way (the board just changed) is not
      dropped: it goes out the moment that one lands, so the books' lines are never left at the older copy */
   const mxBusy=new Set(), mxNext=new Set();
-  async function loadMarketEdge(sports) {
+  async function loadMarketEdge(sports,live=false) {      /* live: only the rows on screen show it now, the order stays */
     if(!MX)return;
     sports=sports.filter(s=>{if(['soccer','tennis'].includes(s)&&!R.me?.features?.card_lines)return false;if(FAST&&mxBusy.has(s)){mxNext.add(s);return false;}return true;});
     if(FAST&&!sports.length)return;
     sports.forEach(s=>{H.mxAt[s]=Date.now();mxBusy.add(s);});
     const res=await Promise.allSettled(sports.map(s=>api('market-edge?sport='+encodeURIComponent(s)).then(d=>[s,d]).finally(()=>mxBusy.delete(s))));
-    const next=sports.filter(s=>mxNext.delete(s));if(next.length&&edgeVisible())queueMicrotask(()=>loadMarketEdge(next));
+    const next=sports.filter(s=>mxNext.delete(s));if(next.length&&edgeVisible())queueMicrotask(()=>loadMarketEdge(next,live));
     let got=false;const miss=[];
     const tries=H.mxTries||(H.mxTries={});
     res.forEach((x,i)=>{if(x.status==='fulfilled'&&x.value[1]&&typeof x.value[1]==='object'){H.mx[x.value[0]]=x.value[1];tries[x.value[0]]=0;got=true;}else miss.push(sports[i]);});
-    if(got){if(H.section==='board')paintBoardSoon();if(cardOpen()&&H.cardTab==='lines')paintDetail();}
+    if(got){if(H.section==='board'){if(live)paintRows(null).then(ok=>{if(!ok)paintBoardSoon();});else boardNews();}if(cardOpen()&&H.cardTab==='lines')paintDetail();}
     /* 2026-11-30: a failed read (a 503 while the server's board rebuilds, or the 15 s abort) with no copy yet left the Market edge
        cells waiting until the next board load; read those sports again while the board or a card shows them, after 5, 10 then 20 s
        (three tries, then the next board load reads them as before: a lasting outage never becomes a 5 s poll from every member).
@@ -2078,7 +2122,7 @@ export function mount(C) {
      line is named. Which one is best is the server's answer (props[key][side]) and nothing here re-ranks it; a line on the row's own number
      shows no second number. */
   /* the footer's room for books: the card's inner width less the props link, the star and the add button */
-  const cardRoom=(more,sub,open)=>{const w=Math.min(innerWidth,1100);return (w>=700?(w-30)/2:w-20)-(w<390?16:20)-(more?emOf(open?'Hide props':`+${more} props`)*12.5+8:0)-(sub?24:40)-44;};
+  const cardRoom=(more,sub,open)=>{const w=Math.min(paintW??innerWidth,1100);return (w>=700?(w-30)/2:w-20)-(w<390?16:20)-(more?emOf(open?'Hide props':`+${more} props`)*12.5+8:0)-(sub?24:40)-44;};
   function cardBooks(r,room=212) {
     const cmp=compareCell(r), tag=/^<button [^>]*>/.exec(cmp)[0].replace('class="h-compare','class="pc-books h-compare'), count=/<b[^>]*>([^<]*)<\/b>/.exec(cmp)?.[1]||'';
     const own=r.offer.platform, L=Number(r.offer.line), b=bestOf(r), sd=r.scout.side?nfSide(r):null, list=[], seen=new Set();
@@ -2436,57 +2480,33 @@ export function mount(C) {
   // Match the unfiltered tab inventory. A stale or expired record cannot
   // keep a missing tab selected. Search, book and member filters still can.
   const someOpen=recs=>{for(const r of recs.values())if(!C.started(r)&&!unavailableReason(r))return true;return false;};
-  function paintBoard() {
-    if(FAST&&!LIVE){LIVE=new Map();try{return paintBoard();}finally{LIVE=null;}}
-    laterJobs.delete('board');                                 /* speed-1222: this paint is the queued one */
-    publishExtra();
-    if(!isOpen()||H.section!=='board') return;
-    if(!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!R.boards[H.sport].refreshFailed&&
-       !(slateHints.get(H.sport)?.at>R.boards[H.sport].at&&slateHints.get(H.sport).books.length)&&
-       !isExtra(H.book)&&!isExchange(H.book)&&!keepsEmpty()&&!someOpen(R.boards[H.sport].recs)){
-      /* my-sports-1223: the page opened on the member's first sport and it has no lines today: their next one */
-      const next=H.mySport===H.sport&&!H.detail&&!H.pendingOpen?mySports().slice(mySports().indexOf(H.sport)+1).find(s=>allowed().includes(s)&&!noLines(s)):null;
-      if(next){openMine(next);return;}
-      Object.assign(H,{sport:'all',stat:'all',league:'all',game:'all',page:0});
-      if(!H.detail&&!H.pending&&location.hash.includes('sport=')){
-        const [prefix,query]=location.hash.split('?'),params=new URLSearchParams(query);
-        params.delete('sport');
-        history.replaceState(history.state,'',prefix+(params.size?'?'+params:''));
-      }
-      if(allowed().some(s=>!R.boards[s]?.at))queueMicrotask(()=>{if(H.sport==='all'&&!H.loading)load(false);});
-    }
-    const restoreFocus=focusAfter($('hub-board-section'));
-    restoreLater();
-    syncFields(true);
-    hubTitle();
-    let list=rows();
-    /* board-first-1222: rows from the short first copy stay only while they are provably this tab's own first page; else as if it never came */
-    if(H.shown&&onFirst()&&!firstProof(list)){R.first.drop(visibleSports());collectBoards();syncFields(true);list=rows();}
+  /* a paint of the board in parts: the players and their page, what stands above the rows, what stands around them. paintBoard does all of
+     it at once; paintQuiet (live-1223) does the same parts one after the other and leaves the rows that did not change alone. */
+  function boardPage(list){
     const grouped=new Map(), firsts=onFirst();
     boardShown={rows:list.length,slip:slipKeys()};             /* speed-1222: what this paint showed (load's first paint, refreshSlip) */
-    /* the default sort fell back to start time: the menu names the order on screen (the saved choice is unchanged) */
-    if(H.sortFallback&&!H.sortChosen)$('hub-sort').value='start';
     if(!NEXT)for(const r of list){const k=boardPlayerKey(r);if(!grouped.has(k))grouped.set(k,[]);grouped.get(k).push(r);}
     H.groups=grouped;
     const players=[...grouped.values()],size=40,total=firsts?firstSum(c=>c.players,s=>players.filter(g=>g[0].sport===s).length):players.length,
       lines=firsts?firstSum(c=>c.lines,s=>list.filter(r=>r.sport===s).length):list.length,pages=Math.max(1,Math.ceil(total/size));
     if(!NEXT)H.page=Math.min(H.page,pages-1);
     const page=players.slice(H.page*size,(H.page+1)*size);
+    return {players,size,total,lines,pages,page};
+  }
+  function boardHead(list){
+    /* the default sort fell back to start time: the menu names the order on screen (the saved choice is unchanged) */
+    if(H.sortFallback&&!H.sortChosen)$('hub-sort').value='start';
     H.showEdge=HAS_EDGE;   /* B5: the same columns on every sport tab; a line with no published per-pick payout shows — */
     H.mxOff=!!MX&&isExtra(H.book)&&!list.some(r=>mxValue(r)!=null);   /* books-12 */
     setHtml($('hub-table').tHead,headHtml(H.showEdge));$('hub-table').classList.toggle('h-has-edge',H.showEdge);$('hub-table').classList.toggle('h-has-medge',MXC());
-    const cols=9+(H.showEdge?1:0)+(MXC()?1:0), headers=H.sortBy==='start';
     /* the default Edge sort falls back to start time quietly; a sort the member chose says why it fell back */
     const sortNote=H.sortFallback&&H.sortChosen?(H.sort==='hit'?'No line on screen has past results and a published payout, so the board is sorted by start time.':H.sort==='edge'?'No line on screen has an edge, so the board is sorted by start time.':H.sort==='medge'?'No line on screen has a market edge, so the board is sorted by start time.':`No line on screen has ${({l5:'L5',l10:'L10',l20:'L20',h2h:'H2H',season:'Season'})[H.sort]||sortName(H.sort)} results, so the board is sorted by start time.`)
       :H.sortBy==='hit'?'Lines whose past results on Grader’s side are below their break-even are listed last.':'';
     setText($('hub-sort-note'),sortNote);
-    let last=null,nx=null;
-    if(NEXT)nx=paintRowsNext(list,cols,headers);
-    else{const parts=[],part=(html,r)=>parts.push(boardPart(html,r));
-      for(const group of page){const r=group[0],g=gameKey(r);if(headers&&g!==last)part(gameRow(r,list,cols));last=g;
-        parts.push(rowPart(r,()=>row(r,group)));if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))parts.push(rowPart(x,()=>row(x)));}
-      putRows($('hub-rows'),parts);if(firsts)R.first.painted(visibleSports());}
-    if(!NEXT||H.loading&&!list.length)setText($('hub-count'),H.loading&&!list.length?'Loading lines…':`${total.toLocaleString()} ${total===1?'player':'players'} · ${lines.toLocaleString()} ${lines===1?'line':'lines'}`);
+    return {cols:9+(H.showEdge?1:0)+(MXC()?1:0),headers:H.sortBy==='start'};
+  }
+  function boardRest(list,{players,size,total,lines,pages},nx=null){
+    if(!NEXT||H.loading&&!list.length)setCount($('hub-count'),H.loading&&!list.length?'Loading lines…':`${total.toLocaleString()} ${total===1?'player':'players'} · ${lines.toLocaleString()} ${lines===1?'line':'lines'}`);
     $('hub-clear').hidden=askOn()||!activeFilters()&&(H.book==='all'||QOL())&&!H.q&&!H.research?.active();
     setHtml($('hub-chips'),filterChips());paintAsk();
     try{quick1209();}catch(e){/* the toolbar keeps its own controls */}
@@ -2522,6 +2542,47 @@ export function mount(C) {
     setHtml($('hub-views'),`<option value="">${H.views.length?'Choose a saved view':'No saved views yet'}</option>`+H.views.map((v,i)=>`<option value="${i}">${esc(v.name)}</option>`).join(''));
     if(FAST&&$('hub-views').value!=='')$('hub-views').value='';     /* as a rebuilt list: nothing chosen */
     $('hub-views').disabled=!H.views.length;
+  }
+  function paintBoard() {
+    /* innerWidth lays out whatever has changed since: read before the paint changes anything, once */
+    if(FAST&&!LIVE){LIVE=new Map();paintW=innerWidth;try{return paintBoard();}finally{LIVE=null;paintW=null;}}
+    laterJobs.delete('board');                                 /* speed-1222: this paint is the queued one */
+    laterJobs.delete('news');
+    paints++;paintedAt=C.serverNow();
+    publishExtra();
+    if(!isOpen()||H.section!=='board') return;
+    lateDone();                                                /* live-1223: every row is drawn from what is known now */
+    if(!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!R.boards[H.sport].refreshFailed&&
+       !(slateHints.get(H.sport)?.at>R.boards[H.sport].at&&slateHints.get(H.sport).books.length)&&
+       !isExtra(H.book)&&!isExchange(H.book)&&!keepsEmpty()&&!someOpen(R.boards[H.sport].recs)){
+      /* my-sports-1223: the page opened on the member's first sport and it has no lines today: their next one */
+      const next=H.mySport===H.sport&&!H.detail&&!H.pendingOpen?mySports().slice(mySports().indexOf(H.sport)+1).find(s=>allowed().includes(s)&&!noLines(s)):null;
+      if(next){openMine(next);return;}
+      Object.assign(H,{sport:'all',stat:'all',league:'all',game:'all',page:0});
+      if(!H.detail&&!H.pending&&location.hash.includes('sport=')){
+        const [prefix,query]=location.hash.split('?'),params=new URLSearchParams(query);
+        params.delete('sport');
+        history.replaceState(history.state,'',prefix+(params.size?'?'+params:''));
+      }
+      if(allowed().some(s=>!R.boards[s]?.at))queueMicrotask(()=>{if(H.sport==='all'&&!H.loading)load(false);});
+    }
+    const restoreFocus=focusAfter($('hub-board-section'));
+    restoreLater();
+    syncFields(true);
+    hubTitle();
+    let list=rows();
+    /* board-first-1222: rows from the short first copy stay only while they are provably this tab's own first page; else as if it never came */
+    if(H.shown&&onFirst()&&!firstProof(list)){R.first.drop(visibleSports());collectBoards();syncFields(true);list=rows();}
+    list=holdOrder(list);
+    const at=boardPage(list), {page}=at, firsts=onFirst(), {cols,headers}=boardHead(list);
+    let last=null,nx=null;
+    if(NEXT)nx=paintRowsNext(list,cols,headers);
+    else{const parts=[],part=(html,r)=>parts.push(boardPart(html,r));
+      for(const group of page){const r=group[0],g=gameKey(r);if(headers&&g!==last)part(gameRow(r,list,cols));last=g;
+        parts.push(rowPart(r,()=>row(r,group)));if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))parts.push(rowPart(x,()=>row(x)));}
+      putRows($('hub-rows'),parts);if(firsts)R.first.painted(visibleSports());}
+    boardRest(list,at,nx);
+    if(LINES_ON())aroundWas=aroundNow();
     paintStrip();
     fitGameRows();
     keepBoard();
@@ -2588,8 +2649,8 @@ export function mount(C) {
       /* board-first-1222: a count the first copy does not carry keeps its room, never a 0 */
       if(!on&&c==null)return `<button type="button" class="h-q9" data-hub="quick9" data-id="${id}" aria-pressed="false" aria-label="${esc(label)}"><span>${esc(label)}</span><small aria-hidden="true">&nbsp;</small></button>`;
       return `<button type="button" class="h-q9" data-hub="quick9" data-id="${id}" aria-pressed="${on}"${c===0?' data-zero="true"':''} aria-label="${esc(label+(c==null?', on':`, ${c} ${c===1?'line':'lines'}`))}"><span>${esc(label)}</span>${c==null?'<b aria-hidden="true">✕</b>':`<small aria-hidden="true">${c.toLocaleString()}</small>`}</button>`;}).join('');
-    if(box.innerHTML!==html)box.innerHTML=html;
-    box.hidden=!items.length;
+    if(LINES_ON()?box.__h!==html:box.innerHTML!==html)putHtml(box,box.__h,html);
+    box.__h=html;box.hidden=!items.length;
   }
   /* my-sports-1223 */
   /* launch 2.4: a sport the member asked for, by its tab or by an address, stays the open one when it has no lines, and says so. A page that
@@ -2723,9 +2784,10 @@ export function mount(C) {
     moreAt[sp]=Date.now();
     let d;try{d=await api('more-props?sport='+encodeURIComponent(sp));}catch(e){return;}
     if(H.book!=='all'||H.sport!==sp||!Array.isArray(d?.records)||!d.records.length&&!H.extraRecs.length)return;
-    H.extraRecs=d.records;paintBoard();
+    const again=H.extraRecs.some(isMore);
+    H.extraRecs=d.records;if(again)boardNews(paintBoard);else paintBoard();
   }
-  async function loadExtra() {
+  async function loadExtra(live=false) {
     const b=H.book;if(!isExtra(b))return;
     /* a sport the server counted 0 for is skipped; a sport with no count yet is still read (a feed blip never drops the member to All) */
     /* health-6 (qa-1210): only the sport tab on screen (All = every sport this member has). A DraftKings click on the NFL tab read the
@@ -2738,7 +2800,7 @@ export function mount(C) {
       paintBoard();return;
     }   // counted empty here: back to All, never an error
     if(H.extraState?.book!==b||H.extraState?.want!==want){H.extraState={book:b,want,state:'loading'};H.extraRecs=[];paintBoard();}
-    const res=await Promise.allSettled(sports.map(s=>api('book-board?sport='+encodeURIComponent(s)+'&book='+encodeURIComponent(b))));
+    const res=await Promise.allSettled(sports.map(s=>{const path='book-board?sport='+encodeURIComponent(s)+'&book='+encodeURIComponent(b);return C.bookRead?C.bookRead(s+':'+b,path):api(path);}));
     if(H.book!==b||H.extraState?.want!==want)return;   // the member moved to another book or sport tab: this read is not what is on screen
     const docs=res.filter(x=>x.status==='fulfilled').map(x=>x.value),states=docs.map(d=>d.feed?.state);
     /* audit-nbacap-1210: the NBA / NFL board's row cap leaves some of this book's lines off the main board; the tab says how many
@@ -2755,9 +2817,10 @@ export function mount(C) {
     }
     if(H.book!==b||H.extraState?.want!==want)return;
     H.extraCut=cut;
+    const lines=live&&new Map(H.extraRecs.map(r=>[key(r),r.offer.line]));
     H.extraRecs=dedupeOffers(docs.flatMap(d=>Array.isArray(d.records)?d.records:[]).concat(paged));
     H.extraState={book:b,want,state:!docs.length?'error':states.includes('ok')?'ok':states.find(x=>x&&x!=='not_offered')||'empty',at:docs.map(d=>d.feed?.at).filter(Boolean).sort().pop()||null,...(docs.some(d=>d.platforms?.[b]?.graded)?{graded:true}:{})};   /* dfs-1 */
-    paintBoard();
+    if(live){keepPlace(paintBoard);light(new Set(H.extraRecs.filter(r=>lines.has(key(r))&&lines.get(key(r))!==r.offer.line).map(key)));}else paintBoard();
   }
   const cutPath=(b,sp,cur)=>'book-board?sport='+encodeURIComponent(sp)+'&book='+encodeURIComponent(b)+'&cursor='+encodeURIComponent(cur);
   const dedupeOffers=list=>{const seen=new Set();return list.filter(r=>{const k=r.offer?.platform+'|'+r.offer?.offer_id;if(seen.has(k))return false;seen.add(k);return true;});};
@@ -2972,12 +3035,235 @@ export function mount(C) {
     },Math.min(2147480000,Math.max(wait[n],(b.retryAt||0)-Date.now(),!b.refreshFailed&&b.coverage?.quote_only?20500:0))+Math.random()*(b.refreshFailed?wait[n]*.4:950));
     retryBoards.set(s,{n,timer});
   }
-  function requestBoard(s,force){
-    if(boardRequests.has(s))return boardRequests.get(s);
+  /* ---- live-1223 (SCOUT_LIVE_LINES, live-lines.js asks): a line an app moved is on screen seconds after the server knows it. Only the
+     rows that changed are drawn again, each where it stands: the order on screen holds until the member sorts, filters, refreshes or is back
+     at the top of the list, and what is being read keeps its place on the screen. ---- */
+  let boardOrder=null,orderHeld=false,pressedAt=-1e6,scrolledAt=-1e6,movedAt=-1e6;
+  const LINES_ON=()=>!!window.ScoutLive;
+  for(const t of ['pointerdown','keydown'])document.addEventListener(t,()=>{pressedAt=movedAt=performance.now();},{passive:true,capture:true});
+  for(const t of ['wheel','touchmove'])document.addEventListener(t,()=>{movedAt=performance.now();},{passive:true,capture:true});
+  document.addEventListener('scroll',()=>{scrolledAt=performance.now();},{passive:true,capture:true});
+  const scroller=()=>{const c=$('hub-center');return c&&c.scrollHeight>c.clientHeight+2&&getComputedStyle(c).overflowY!=='visible'?c:document.scrollingElement;};
+  function holdOrder(list){
+    if(!LINES_ON())return list;
+    const sig=JSON.stringify(filters())+'|'+H.view+'|'+H.sortBy,was=boardOrder;
+    if(!was||was.sig!==sig)orderHeld=false;
+    if(orderHeld&&H.sortBy!=='start'){
+      const at=new Map(was.list.map((r,i)=>[key(r),i])),prop=r=>key(r).split('|',2).join('|')+'|'+C.propKey(r),place=r=>at.get(key(r))??left.get(prop(r)),left=new Map();
+      if(list.some(r=>!at.has(key(r)))){const here=new Set(list.map(key));was.list.forEach((r,i)=>{if(!here.has(key(r))&&!left.has(prop(r)))left.set(prop(r),i);});}
+      const known=list.filter(r=>place(r)!=null).sort((a,b)=>place(a)-place(b));let i=0;
+      list=list.map(r=>place(r)!=null?known[i++]:r);
+    }
+    boardOrder={sig,list};
+    return list;
+  }
+  /* where the rows on screen stand now -> what puts them back there after the list was drawn again */
+  function placeNow(){
+    const c=scroller();
+    if(!c||c.scrollTop<=0)return ()=>{};
+    const top=Math.max(0,c===document.scrollingElement?0:c.getBoundingClientRect().top),marks=[];
+    for(const n of document.querySelectorAll('#hub-rows>tr[data-record]')){const b=n.getBoundingClientRect();if(b.height&&b.bottom>top+1)marks.push([n.dataset.record,b.top]);if(marks.length>11)break;}
+    const fix=()=>{for(const [id,y] of marks){const n=document.querySelector(`#hub-rows>tr[data-record="${CSS.escape(id)}"]`);if(!n)continue;
+      const d=n.getBoundingClientRect().top-y;if(Math.abs(d)>.5)c.scrollTop+=d;return;}};
+    return ()=>{
+      fix();
+      /* v3 finishes its rows, and Safari measures the ones off screen, a few frames later: held until then, never against the member's own
+         finger, and never against a list that still glides (a glide sends no touch: the list is simply not where it was left) */
+      const from=performance.now();let at=c.scrollTop,over=false;
+      const again=()=>{over=over||movedAt>=from||Math.abs(c.scrollTop-at)>1;if(over)return;fix();at=c.scrollTop;};
+      requestAnimationFrame(again);for(const ms of [60,150,300])setTimeout(again,ms);
+    };
+  }
+  const keepPlace=draw=>{const back=placeNow();draw();back();};
+  const light=moved=>{for(const n of document.querySelectorAll('#hub-rows>tr[data-record]'))if(moved.has(n.dataset.record)){
+    n.classList.add('sc-live');setTimeout(()=>n.classList.remove('sc-live'),1900);}};
+  /* the rows on screen of these players (null = of every player), made again in small pieces with room for a finger between them, and put
+     in place together. Everything around them (counts, filters, menus, the other rows) stays for the next whole paint: that one lays the
+     whole page out and looks through every line of every app, half a second and more on a phone, and it came with every line that moved
+     anywhere. A player keeps their place, a new line goes behind the ones they have. false = this page needs the whole paint. */
+  const breathe=()=>new Promise(r=>{const c=new MessageChannel();c.port1.onmessage=()=>{c.port1.close();r();};c.port2.postMessage(0);});
+  const rowsOnly=()=>FAST&&!NEXT&&!onFirst()&&H.view!=='games'&&(H.research?.pane?.()||'board')==='board'&&!isExchange(H.book)&&
+    $('hub-rows').__sport===H.sport&&!!$('hub-rows').__parts?.some(p=>p.who);
+  let rowsLast=Promise.resolve();                                 /* one after the other: the second would start from rows the first replaces */
+  const paintRows=(players,places)=>rowsLast=rowsLast.then(async()=>{for(;;){const did=await rowsNow(players,places);if(did!=='again')return did;}}).catch(()=>false);
+  /* four of five changes are only another chance or projection. Each cost the page the same as a moved line, so on their own they wait and go
+     in together: with the next moved line, price or new row, at the latest after LATE_MS. The open card's player never waits, and a card
+     that opens on a waiting player brings that row up to date in the same moment (lateWith): a card and its row say the same number. */
+  const LATE_MS=55000,late={players:new Set(),places:new Set(),timer:0};
+  function lateDone(){late.players.clear();late.places.clear();clearTimeout(late.timer);late.timer=0;}
+  function lateSoon(){
+    if(late.timer||!late.players.size&&!late.places.size)return;
+    late.timer=setTimeout(async()=>{
+      await atRest();late.timer=0;
+      if(isOpen()&&H.section==='board'&&(late.players.size||late.places.size)&&!await paintRows(new Set(),new Set()))keepPlace(paintBoard);
+    },LATE_MS);
+  }
+  function lateWith(r){
+    const k=boardPlayerKey(r);
+    if(!late.players.has(k)&&!(late.places.size&&H.groups?.get(k)?.some(x=>late.places.has(placeKey(x)))))return;
+    late.players.delete(k);
+    if(H.section==='board'&&rowsOnly())rowsNow(new Set([k]),null,null,true).catch(()=>{});      /* runs through at once */
+  }
+  /* the numbers our own model moves by themselves. Anything else that differs (line, price, side, letter, stake, state, match) is no soft change,
+     and neither is a number that came or went */
+  const SOFT=['p_side','p_over','p_under','p_push','projection','range80','ap','forecast_at','read_rev'];
+  function bare(r){
+    const n=v=>v==null?null:0,of=(o,ks)=>{if(!o||typeof o!=='object')return o;const c={...o};for(const k of ks)if(k in c)c[k]=n(c[k]);return c;},s=of(r.scout,SOFT);
+    if(s.shown)s.shown=of(s.shown,SOFT);
+    if(s.validation)s.validation=of(s.validation,['detail']);
+    return JSON.stringify({...r,scout:s,offer:of(r.offer,['seen_at','expires_at']),inventory_until:n(r.inventory_until),point_estimate:of(r.point_estimate,['projection']),pair_form:of(r.pair_form,['valid_until'])});
+  }
+  const onlyNumbers=(a,b)=>bare(a)===bare(b);
+  /* a card also says its player's place among those listed for this stat in this match: who came or went there moves everyone's */
+  const placeKey=r=>[r.sport,r.event.id,r.market.stat,r.market.period].join('|');
+  /* plan (paintQuiet): the players of this page as a whole paint would list them, their match rows between them */
+  async function rowsNow(players,places,plan=null,now=false){
+    const box=$('hub-rows'),was=box.__parts,seq=paints,same=()=>seq===paints&&box.__parts===was&&isOpen()&&H.section==='board'&&rowsOnly();
+    if(!rowsOnly())return false;
+    if(!now&&!plan){                                           /* what waited goes in with this */
+      if(players){players=new Set([...players,...late.players]);places=new Set([...places||[],...late.places]);}
+      lateDone();
+    }
+    const width=innerWidth,made=new Map(),groups=plan?new Map(plan.page.map(g=>[boardPlayerKey(g[0]),g])):new Map();let n=0;
+    const here=plan?new Set(groups.keys()):new Set(was.map(p=>p.who).filter(k=>k&&(!players||players.has(k)||places?.size&&H.groups.get(k)?.some(r=>places.has(placeKey(r))))));
+    if(!here.size)return true;
+    /* a whole paint has drawn them all; an opened card has drawn its one row only: once more */
+    const undo=()=>{if(seq!==paints||box.__parts===was)return true;if(!now&&players)for(const k of here)late.players.add(k);return 'again';};
+    if(!plan){
+      const src=boardSource(),lines=new Map([...here].map(k=>[k,[]]));
+      for(const r of src){lines.get(boardPlayerKey(r))?.push(r);if(++n%2500===0&&!now){await breathe();if(!same())return undo();}}
+      const f=boardFilter();
+      H.research?.prepare(openLines(src));
+      if(!now){await breathe();if(!same())return undo();}
+      for(const [k,all] of lines){
+        const list=openLines(all).filter(r=>matches(r,f)&&(!H.research||H.research.matches(r))),old=H.groups.get(k)||[];
+        const at=new Map(old.map((r,i)=>[key(r),i])),now=new Set(list.map(key)),left=new Map(),prop=r=>key(r).split('|',2).join('|')+'|'+C.propKey(r);
+        old.forEach((r,i)=>{if(!now.has(key(r))&&!left.has(prop(r)))left.set(prop(r),i);});
+        const place=r=>at.get(key(r))??left.get(prop(r))??1e9;
+        list.sort((a,b)=>place(a)-place(b));groups.set(k,list);
+        if(H.sortBy==='start'&&list.length!==old.length)return false;          /* the match's own row counts its lines */
+      }
+    }
+    n=0;
+    for(const [k,list] of groups){
+      if(!list.length)continue;
+      paintW=width;
+      const had=was.find(p=>p.who===k);
+      try{made.set(k,[rowPart(list[0],()=>row(list[0],list)),...(openPlayers.has(k)?list.slice(1).map(x=>rowPart(x,()=>row(x))):[])]);}finally{paintW=null;}
+      const q=made.get(k)[0];if(had?.html&&q.sig!==had.sig&&(q.old=cardOf(had.html))&&(q.card=cardOf(q.html)))q.from=had.html;
+      if(++n%3===0&&!now){await breathe();if(!same())return undo();}
+    }
+    const next=[],done=new Set(),todo=[],put=(k,p)=>{
+      if(done.has(k))return;
+      done.add(k);
+      const [q,...more]=made.get(k)||[],n=p?.nodes[0];if(!q)return;
+      const on=p&&q.sig!==p.sig&&q.card&&p.nodes.length===1&&n.parentNode===box&&!n.__changed&&p.html===q.from?cardChanges(n,q.old,q.card):null;
+      if(on){todo.push(...on);next.push({keep:{sig:q.sig,nodes:p.nodes,ages:q.ages,who:q.who,html:q.html}});}else next.push(q);
+      next.push(...more);
+    };
+    if(plan){
+      let last=null;
+      for(const [r] of plan.page){
+        const k=boardPlayerKey(r),g=gameKey(r);
+        if(plan.headers&&g!==last)next.push(boardPart(gameRow(r,plan.list,plan.cols)));
+        last=g;put(k,was.find(p=>p.who===k));
+      }
+    }else for(const p of was)if(here.has(p.who))put(p.who,p);else next.push({keep:p});
+    if(!next.length)return false;
+    for(const [k,l] of groups)if(l.length)H.groups.set(k,l);else H.groups.delete(k);
+    const focus=focusAfter(box),draw=()=>{todo.forEach(f=>f());putRows(box,next);};
+    if(plan&&!orderHeld)draw();else keepPlace(draw);             /* put in order anew at the top of the list: nobody follows a row */
+    focus();
+    return true;
+  }
+  /* the timed refresh found the version this page has already drawn, step by step. The board is not painted again: this goes through the same
+     parts as a paint, a breath between them, and touches only what reads differently now: ages, counts, menus, notes, order, lines whose
+     price or match ended. false = not certain: the whole paint. */
+  const aroundNow=()=>[JSON.stringify(filters()),H.view,H.my?.v,H.bookLines,H.extraRecs,R.me.sports,H.loading,liveOf(H.records).length,...allowed().map(s=>R.boards[s]?.recs)];
+  let aroundWas=null;
+  const paintQuiet=()=>rowsLast=rowsLast.then(quietNow).catch(()=>false);
+  async function quietNow(){
+    if(!isOpen()||H.section!=='board')return true;             /* the whole paint would not draw it either */
+    if(!LINES_ON()||!rowsOnly()||H.later||isExtra(H.book)||H.sport!=='all'&&!someOpen(R.boards[H.sport].recs)||visibleSports().some(s=>R.boards[s]?.error||R.boards[s]?.refreshFailed))return false;
+    const seq=paints,began=C.serverNow(),filter=JSON.stringify(filters()),over=()=>seq!==paints||!isOpen()||H.section!=='board',live=new Map(),width=innerWidth;
+    const part=fn=>{const focus=focusAfter($('hub-board-section'));LIVE=live;paintW=width;try{return fn();}finally{LIVE=null;paintW=null;focus();}};
+    publishExtra();
+    const around=part(aroundNow);
+    if(H.soonOnly||H.freshOnly||!aroundWas||around.some((x,i)=>x!==aroundWas[i])){await breathe();if(over())return true;part(()=>{syncFields(true);hubTitle();});}
+    for(;;){
+      await breathe();if(over())return true;
+      live.clear();lateDone();paintedAt=began;
+      const list=part(()=>holdOrder(rows()));
+      if(!rowsOnly()||!list.length||JSON.stringify(filters())!==filter)return false;
+      const at=boardPage(list), did=await rowsNow(null,null,{list,page:at.page,...part(()=>boardHead(list))});
+      if(did==='again')continue;
+      if(!did)return false;
+      if(over())return true;
+      part(()=>boardRest(list,at));                            /* in the same moment as the rows: the page is laid out once */
+      break;
+    }
+    if(cardOpen()){const r=rec(H.detail),el=$('hub-decision');if(r&&el&&el.__h!==decisionHtml(r))paintStrip();}
+    if(H.sortBy==='start')fitGameRows();
+    keepBoard();aroundWas=around;
+    return true;
+  }
+  async function showLive(sports,before){
+    const moved=new Set(),props=new Set(),players=new Set(),places=new Set(),others=[];let changed=false;
+    const shown=new Set(($('hub-rows').__parts||[]).map(p=>p.who)),own=cardOpen()&&rec(H.detail),mine=own?boardPlayerKey(own):null;
+    for(const s of sports){
+      const b=R.boards[s],old=before.get(s);
+      if(!old||b.recs===old.recs)continue;
+      if(b.changed!==0)changed=true;
+      for(const [id,r] of b.recs){
+        let was=old.recs.get(id);
+        if(was&&(was===r||was.scout===r.scout&&was.market===r.market))continue;            /* the same row with a newer read time */
+        const who=boardPlayerKey(r);props.add(s+'|'+C.propKey(r));
+        if(!H.groups?.has(who))others.push(r);
+        if(!was){const same=(old.props.get(C.propKey(r))||[]).filter(x=>x.offer.platform===r.offer.platform&&!b.recs.has(x.offer.platform+'|'+x.offer.offer_id));if(same.length===1)was=same[0];}
+        if(was&&was.offer.line!==r.offer.line)moved.add(key(r));
+        const soft=was&&who!==mine&&shown.has(who)&&H.groups?.has(who)&&onlyNumbers(was,r);
+        (soft?late.players:players).add(who);
+        if(!was||!num(r.scout.projection)||was.scout.projection!==r.scout.projection)(was&&(soft||!shown.has(who))?late.places:places).add(placeKey(r));
+      }
+      for(const [id,r] of old.recs)if(!b.recs.has(id)){props.add(s+'|'+C.propKey(r));players.add(boardPlayerKey(r));places.add(placeKey(r));}
+    }
+    if(!changed)return;                                        /* only read times moved: the next timed paint prints them */
+    orderHeld=true;
+    await breathe();
+    /* the list fits one page and a player who was not on it fits its filters now: the page is made whole */
+    const f=boardFilter(), more=()=>H.groups?.size<40&&others.some(r=>matches(r,f)&&(!H.research||H.research.matches(r)));
+    /* rows whose line, price, letter or player moved now; those with only another number wait for them */
+    const now=more()||[...shown].some(k=>k&&(players.has(k)||places.size&&H.groups?.get(k)?.some(r=>places.has(placeKey(r)))));
+    if(!isOpen()||H.section!=='board'||more()||now&&!await paintRows(players,places))keepPlace(paintBoard);
+    if(!now)lateSoon();
+    light(moved);
+    document.dispatchEvent(new CustomEvent('scout-live-moved',{detail:{props}}));
+    checkAlerts();
+    edgeIfStale(sports,true);
+  }
+  /* never under a moving finger: the change waits until the list rests (at most 4 s) */
+  const atRest=async()=>{const t=performance.now();while(performance.now()-scrolledAt<250&&performance.now()-t<4000)await new Promise(r=>setTimeout(r,120));};
+  const tabBooks=()=>{const p=isExtra(H.book)&&H.section==='board'&&EXTRA.find(x=>x.id===H.book);return p?visibleSports().filter(s=>p.sports.includes(s)).map(s=>s+':'+H.book):[];};
+  window.scoutLiveHooks={api,say:C.say,now:C.serverNow,held:C.heldVersion,wait:C.liveWaits,stop:C.liveStop,label:p=>C.PLATFORMS[p]?.label||EXTRA?.find(x=>x.id===p)?.label||p,
+    on:()=>isOpen()&&(H.section==='board'||cardOpen()),
+    books:()=>['prizepicks','underdog',H.book],
+    keys:()=>{const open=cardOpen()&&H.detail?String(H.detail).split('|')[0]:null;
+      return [...new Set([...(H.section==='board'?visibleSports():[]),...(open&&allowed().includes(open)?[open]:[]),...tabBooks()])];},
+    async take(keys){
+      await atRest();
+      const sports=keys.filter(k=>!k.includes(':')&&!boardRequests.has(k));
+      if(sports.length)await load(true,sports,false,true,true);
+      if(keys.some(k=>k.includes(':'))&&isExtra(H.book)){orderHeld=true;await loadExtra(true);}
+    }};
+  window.ScoutLive?.start(window.scoutLiveHooks);
+  function requestBoard(s,force,live){
+    const going=boardRequests.get(s);
+    if(going)return going.live&&!live?going.then(()=>requestBoard(s,force)):going;       /* a small question on its way never stands in for a read */
     const b=R.boards[s],hint=slateHints.get(s);
     const freshInventory=hint&&hint.at>b.at&&Date.now()-hint.at<120000;
-    const task=Promise.resolve().then(()=>C.loadBoard(s,force||freshInventory)).finally(()=>{
+    const task=Promise.resolve().then(()=>C.loadBoard(s,force||freshInventory,live)).finally(()=>{
       boardRequests.delete(s);
+      if(live){H.loading=visibleSports().some(x=>boardRequests.has(x));return;}
       H.polledAt[s]=Date.now();
       observeWarmup(s,!b.retry&&!b.error&&Object.values(b.feeds||{}).some(f=>f?.state==='loading'||(s==='dota'&&f?.history_pending)));
       retryBoard(s);
@@ -2996,6 +3282,7 @@ export function mount(C) {
         },95);
       }
     });
+    task.live=!!live;
     boardRequests.set(s,task);
     return task;
   }
@@ -3021,29 +3308,42 @@ export function mount(C) {
     if(kept.sports_card){kept.sports_card={...kept.sports_card};for(const k of ['forecast','detail','quotes','kalshi','engine'])delete kept.sports_card[k];}
     H.detailDoc=kept;H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();return true;
   }
-  async function load(force=false, sports=visibleSports(),tabPainted=false,painted=false) {
+  /* the numbers of a row that the open card says too */
+  const SAID=r=>JSON.stringify([r.scout,r.state,r.dota_estimate??null,r.point_estimate??null].map(x=>x&&typeof x==='object'?{...x,forecast_at:0}:x));
+  /* the second reading of the same research did not come: the first one stays, under the row's numbers */
+  function sameRead(r,want){
+    const d=H.detailDoc;
+    if(!LINES_ON()||!d?.record||key(d.record)!==key(r)||detailRev(d.record)!==want)return false;
+    H.detailDoc={...d,record:r};H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();return true;
+  }
+  async function load(force=false, sports=visibleSports(),tabPainted=false,painted=false,live=false) {
     // One flight per sport. Switching to another tab is never queued behind
     // unrelated requests, including a timed-out all-sports refresh.
     sports=[...new Set(sports.filter(s=>allowed().includes(s)))];
     const reuse=tabPainted&&!force&&!isExtra(H.book)&&sports.every(s=>R.boards[s]?.at&&!R.boards[s].error);
-    const tasks=sports.map(s=>requestBoard(s,force));
+    const sound=s=>{const b=R.boards[s];return !!b.at&&!b.error&&!b.refreshFailed&&!b.early;};
+    const before=new Map(sports.map(s=>[s,{recs:R.boards[s].recs,props:R.boards[s].props,sound:sound(s)}]));
+    const cardWas=LINES_ON()&&cardOpen()&&H.detail?{id:H.detail,r:rec(H.detail)}:null;
+    const tasks=sports.map(s=>requestBoard(s,force,live));
     // Give the selected request first place, without queueing every other
     // tab behind a multi-megabyte board or its timeout.
-    if(H.sport!=='all')setTimeout(refreshHints,100);
-    setBoardBusy();
+    if(H.sport!=='all'&&!live)setTimeout(refreshHints,100);
+    if(!live)setBoardBusy();
     try{
       /* speed-1222: `painted` = the caller's board is already on screen as it is (the route's own paint, a timed refresh): with
          rows showing, the paint before the read printed the same board again. An empty board still says it is loading. */
-      if(!reuse&&!(FAST&&(painted||onFirst())&&boardShown.rows>0))paintBoard();
+      if(!live&&!reuse&&!(FAST&&(painted||onFirst())&&boardShown.rows>0))paintBoard();
       await Promise.allSettled(tasks);
     }finally{
-      setBoardBusy();
-      if(!H.loading)H.askedAgain=false;
+      if(!live){setBoardBusy();if(!H.loading)H.askedAgain=false;}
     }
     H.lastLoad=Date.now();
-    const changed=collectBoards(), unchanged=reuse&&!changed;
+    const changed=collectBoards(), unchanged=live||reuse&&!changed;               /* live: showLive draws, below */
     if(BF)firstIdle();
     if(!isOpen())return;
+    /* live-1223: every board of this timed read is the one on screen, or came to it in steps: nothing to paint anew */
+    const calm=!unchanged&&painted&&!live&&LINES_ON()&&sports.every(s=>before.get(s).sound&&sound(s)&&(R.boards[s].recs===before.get(s).recs||R.boards[s].changed!=null));
+    const back=!unchanged&&!calm&&orderHeld?placeNow():null;                /* live-1223 */
     // An old completion cannot close or reload an unrelated open card.
     const detailSport=H.detailDoc?.record?.sport||rec(H.detail)?.sport||(H.detail?String(H.detail).split('|')[0]:null);
     if(H.detail&&(!detailSport||(!R.boards[detailSport]?.error&&!boardRequests.has(detailSport)))){
@@ -3052,9 +3352,14 @@ export function mount(C) {
       /* H4: the open card's line moved (or its research was re-read) during a refresh: research for the new revision loads in place,
          the old one stays on screen until it lands (same tab and scroll). Only a line that left the board says it changed. */
       const historyArrived=current?.sport==='dota'&&current.history?.l5?.n&&H.awaitingHistory&&!shown?.history?.l5?.n;
-      if((shown||activeRev)&&(!current||want!==activeRev||historyArrived||H.detailDoc?.kept)){
+      /* live-1223: the chance or projection of the open card's own line moved, which leaves the research's revision as it was: the same
+         reading again, and what the card says from the row is said anew at once, together with the row */
+      const other=cardWas&&cardWas.id===H.detail&&cardWas.r&&current&&cardWas.r!==current, renewed=other&&want===activeRev&&SAID(cardWas.r)!==SAID(current);
+      if(renewed||other&&want!==activeRev)late.players.add(boardPlayerKey(current));
+      if(renewed&&!shown)paintDetail();                                     /* its research is still on its way or did not come: the row's own numbers all the same */
+      if((shown||activeRev)&&(!current||want!==activeRev||historyArrived||renewed&&shown||H.detailDoc?.kept)){
         if(!current){clearPendingLine();H.detailDoc=null;H.detailRev=null;H.detailIssue='removed';H.detailState='error';H.detailReload=null;H.detailSeq++;paintDetail();}
-        else if(H.detailReload!==want){
+        else if(H.detailReload!==want||renewed&&shown){
           clearPendingLine();H.awaitingHistory=waitingHistory(current);H.detailReload=want;const seq=++H.detailSeq,id=H.detail;
           if(!shown)H.detailRev=want;
           paintDetail();
@@ -3062,13 +3367,13 @@ export function mount(C) {
             const fresh=rec(id);
             if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want)return;
             if(!doc?.record||key(doc.record)!==id||detailRev(doc.record)!==want){
-              if(keepPast(fresh,want))return;
+              if(sameRead(fresh,want)||keepPast(fresh,want))return;
               H.detailDoc=null;H.detailRev=want;H.detailIssue='changed';H.detailState='error';H.detailReload=null;paintDetail();return;
             }
             H.detailDoc=doc;H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();
           },e=>{
             const fresh=rec(id);
-            if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want||keepPast(fresh,want))return;
+            if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want||sameRead(fresh,want)||keepPast(fresh,want))return;
             H.detailDoc=null;H.detailRev=want;H.detailIssue=researchIssue(e);H.detailState='error';H.detailReload=null;paintDetail();
           });
         }
@@ -3077,16 +3382,23 @@ export function mount(C) {
       }
     }
     if(H.cardLive){H.cardLive=false;if(cardOpen()&&!H.detailReload)paintDetail();}
-    if(!unchanged)paintBoard();
+    let quiet=false;
+    if(calm){quiet=await paintQuiet();if(!quiet)wholeAgain();}
+    else if(!unchanged)paintBoard();
+    back?.();
+    if(live){
+      if(LINES_ON()&&sports.some(s=>!before.get(s).sound&&sound(s))){orderHeld=true;keepPlace(paintBoard);}       /* "did not refresh" is over */
+      await showLive(sports,before);return;
+    }
     refreshHints();checkAlerts();
     if(isExtra(H.book))loadExtra();else loadMore();
     loadBookLines();
     if(edgeVisible())loadMarketEdge(sports);
     openPending();
     if(sports.includes('cs2')){
-      const before=R.hits,complete=R.hitsComplete;
+      const before=R.hits,complete=R.hitsComplete,read=R.hitsAt;
       await C.loadHits();
-      if(before!==R.hits||complete!==R.hitsComplete)paintBoard();else if(!unchanged)paintBoardSoon();
+      if(before!==R.hits||complete!==R.hitsComplete)quiet?boardNews(paintBoard):paintBoard();else if(!unchanged&&!(quiet&&read===R.hitsAt))boardNews();
       pollHits();
     }
   }
@@ -4298,6 +4610,7 @@ export function mount(C) {
       return;
     }
     if(expiredOffer(r)){closeCard();return;}
+    lateWith(r);
     if(H.detailState!=='loading')H.cardWait=false;
     const restoreFocus=focusAfter(box), body=$('hub-card-body'), top=body?body.scrollTop:0, outer=box.scrollTop, wasTab=box.dataset.tab, wasId=box.dataset.id;
     const lineRef=wasTab==='lines'&&H.cardTab==='lines'&&wasId===H.detail?(box.querySelector('.h-line-shop [data-hub="detail-line"][aria-busy="true"]')||box.querySelector('.h-line-shop [data-hub="detail-line"][aria-pressed="true"]')):null;
@@ -6160,7 +6473,8 @@ export function mount(C) {
       try{navigator.share({title,url}).catch(e=>{if(e?.name!=='AbortError'&&!(again&&e?.name==='InvalidStateError'))copy();});}catch(e){copy();}},
     watch(id){const r=rec(id)||H.research?.exchange?.localQuote?.(id);if(!r)return;const k=playerKey(r);H.watch=H.watch.includes(k)?H.watch.filter(x=>x!==k):[...H.watch,k].slice(-100);savePreferences();paintBoard();if(cardOpen())paintDetail();},
     diff(){H.onlyDiff=!H.onlyDiff;H.page=0;paintBoard();}, watched(){H.watched=!H.watched;H.page=0;paintBoard();},
-    refresh(){H.bookLinesAt=0;discoverSports(true);if(launched('failed')&&unread().length)H.askedAgain=true;load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;hubLayer(false);try{location.assign(u.href);}catch(e){hubLayer(true);throw e;}},
+    /* live-1223: what the server has is said first (one tiny answer, at most a quarter second), then the board is read and drawn as ever. A board that did not load is asked for at once: its button says "Trying…" */
+    async refresh(){H.bookLinesAt=0;orderHeld=false;if(launched('failed')&&unread().length)H.askedAgain=true;else try{const said=window.ScoutLive?.tell?.();if(said)await Promise.race([said.then(()=>new Promise(r=>requestAnimationFrame(()=>setTimeout(r)))),new Promise(r=>setTimeout(r,250))]);}catch(e){/* the sentence never holds up the read */}discoverSports(true);load('sure');},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;hubLayer(false);try{location.assign(u.href);}catch(e){hubLayer(true);throw e;}},
     'save-view'(){togglePop(null);openSave('view');}, 'save-alert'(){togglePop(null);openSave('alert');}, 'save-retry':savePreferences,
     'pick-older'(){C.loadOlderMine?.().then(paintPicks);},
     'pick-clear'(){H.pickSport='all';H.pickStatus='all';$('hub-pick-sport').value='all';$('hub-pick-status').value='all';paintPicks();},
@@ -6659,7 +6973,7 @@ export function mount(C) {
     return active.filter(s=>!boardRequests.has(s)&&(warmingSports.get(s)?.due||
       now-(H.polledAt[s]||0)>=(POLL_MS[s]||POLL_DEFAULT)-1500));
   }
-  function pollBoards(){if(!isOpen()||document.hidden||H.section!=='board')return;const due=pollDue();if(due.length)load(true,due,false,true);}
+  function pollBoards(){if(!isOpen()||document.hidden||H.section!=='board')return;if(!cardOpen()&&!(scroller()?.scrollTop>40))orderHeld=false;const due=pollDue();if(due.length)load(true,due,false,true);}
   setInterval(pollBoards,30000);
   function resumeBoards(){
     if(!isOpen()||document.hidden||H.section!=='board')return;
@@ -6729,7 +7043,7 @@ export function mount(C) {
     H.research=window.ScoutResearch.create({H,R,C,SPORTS,api,esc,when,allowed:()=>mineFirst(allowed()),gradeOrder,SORT_KEYS,EXTRA,key,boardFilter,matches,ready:()=>preferencesReady,
       welcome:welcome||(MY_ON()?{member:R.me.member,get sports(){return H.my.v;},apps:[],focus:'board',pending:false,finish(){}}:undefined),exchanges,noteDeadline,openBoardLines:()=>liveOf(boardSource()),
       checkingSport:s=>!!(discovering||discoveryTimer||discoveryDeferred)&&waitForSport(s),
-      gameKey,playerKey,mxRow,section,unavailableReason,refresh:paintBoard,filters,savePreferences,openCard,actions,cardOpen,
+      gameKey,playerKey,mxRow,section,unavailableReason,refresh:()=>{if(performance.now()-pressedAt<2000)orderHeld=false;paintBoard();},drawnSince:until=>LINES_ON()&&paintedAt>=until,news:()=>{aroundWas=null;boardNews(()=>{if(performance.now()-pressedAt<2000)orderHeld=false;paintBoard();});},filters,savePreferences,openCard,actions,cardOpen,
       async buildView(rows,options,progress,present,label){
         if(bmBusy())return;
         H.generating=true;bmBusyMark(true);

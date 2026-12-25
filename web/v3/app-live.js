@@ -81,7 +81,7 @@
      of its own. The page hears that answer as it is and says what it says for any read that failed. This file adds no question to a server that is behind: one more after a lost answer (twice: not again until that board has come),
      one after "Connected again", later each time no board came of it (tries), and none while the last board was slow (slow). */
   var ask = W.fetch, off = 0, born = D.querySelector('#hub-rows [data-record]') ? Date.now() : 0, last = {}, behind = {}, gone = {}, HOLD = 240000, asked = {}, next = 0, gap = 0, voice = null, twice = {}, tries = 0, slow = 0, pause = 0, old = 0;
-  var BOARD = /^\/api\/upgrade\/board(?:\?(?:.*&)?sport=([a-z0-9]+)|\?|$)/;
+  var BOARD = /^\/api\/upgrade\/board(?:\?(?:.*&)?sport=([a-z0-9]+)|\?|$)/, SMALL = /^\/api\/upgrade\/live\?board=([a-z0-9]+)&/;      /* live-1223: what changed on a board, asked instead of the whole */
   function wait(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
   /* what the proxy says in place of a server that is not there is no answer either (the server's own words are always JSON) */
   function real(p) { return p.then(function (r) { if (r.status > 501 && !/json/.test(r.headers.get('Content-Type') || '')) throw r; return r; }); }
@@ -191,7 +191,8 @@
   W.fetch = function (url, how) {
     var p = ask.apply(W, arguments), path = typeof url === 'string' ? url.replace(location.origin, '') : '';
     if (path.charAt(0) !== '/' || path.charAt(1) === '/') return p;
-    var board = BOARD.exec(path), key = board && (board[1] || 'cs2'), from = Date.now(), page = how && how.signal;
+    var board = BOARD.exec(path), key = board && (board[1] || 'cs2'), from = Date.now(), page = how && how.signal, small = SMALL.exec(path);
+    if (small) asked[small[1]] = from;
     if (board) { asked[key] = from; if (last[key] && !(how && how.headers && how.headers['If-None-Match'])) gone[key] = true; }
     function ok(r) {
       var came = !!board && (r.ok || r.status === 304);       /* the server's own "no" is an answer, but no board */
@@ -232,6 +233,12 @@
     });
   };
   D.addEventListener('scout-board-committed', function (e) { var d = e.detail; if (d && d.records && !last[d.sport]) last[d.sport] = Date.now(); });      /* the page's first read is under way before this file */
+  /* a small answer that brought a board up to date, or said that nothing changed, is a real answer for its lines */
+  D.addEventListener('scout-board-live', function (e) {
+    var k = e.detail.sport;
+    last[k] = Date.now(); twice[k] = behind[k] = gone[k] = false; tries = slow = 0;
+    if (!off) aged();
+  });
   W.addEventListener('offline', down);
   W.addEventListener('online', function () { if (off) up(); });
   if (navigator.onLine === false) down();

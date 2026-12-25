@@ -341,6 +341,8 @@ def bundle(name):
             parts += ("qol-1223" + name[6:],)
         if my_sports_on():
             parts += ("my-sports" + name[6:],)
+        import live_lines                               # live-1223 (SCOUT_LIVE_LINES): moved lines on open pages in seconds
+        parts = parts + (("live-lines" + name[6:],) if live_lines.on() else ())
         if tools_new_on():
             parts += ("tools-new" + name[6:],)
         if delete_on():

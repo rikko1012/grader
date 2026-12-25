@@ -150,7 +150,7 @@ def test_the_ended_sign_in_speaks_of_the_phone_not_of_a_browser(app):  # noqa: F
     for ua, word in ((APP, "phone"), (SAFARI, "browser")):
         p = app(ua=ua)
         p.route("**/auth/me", lambda route: route.fulfill(json={"required": True, "signed_in": False, "member": None}))
-        p.route("**/api/upgrade/board**", lambda route: route.fulfill(status=401, json={"error": "sign_in"}))
+        p.route(re.compile(r"/api/upgrade/(board|live)"), lambda route: route.fulfill(status=401, json={"error": "sign_in"}))
         p.evaluate("""document.querySelector('#u-hub .h-refresh[data-hub="refresh"]').click()""")
         p.locator("#u-session").wait_for(state="visible")
         assert f"kept on this {word}." in p.locator("#u-session").inner_text() and ("this page" in p.locator("#u-session").inner_text()) == (word == "browser")

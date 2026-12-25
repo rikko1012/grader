@@ -6401,6 +6401,8 @@ class Handler(BaseHTTPRequestHandler):
         else:
             etag, gz = encoded(key, body, keep)
             coding = "gzip"
+        if key[:1] in (("ws_board",), ("ws_book_board",)):            # live-1223 (SCOUT_LIVE_LINES): the changed-rows journal
+            __import__("live_lines").sent(self, key, body, etag)
         use_gz = gz is not None and (coding == "br" or accepts_gzip(accept))
         h = {"Cache-Control": MEMBER_CACHE, "Vary": "Accept-Encoding",
              "ETag": etag[:-1] + ('-br"' if coding == "br" else '-gz"') if use_gz else etag}
