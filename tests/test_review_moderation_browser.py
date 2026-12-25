@@ -117,7 +117,7 @@ def test_lapsed_delete_only_own_and_other_review_untouched(browser, srv):
     reviews.upsert(viewer, "Former member", {"stars": 4, "title": "Past review", "body": "A prior member wrote this before access ended."})
     p = page_for(browser, srv, viewer)
     p.wait_for_selector("#rv-delete")
-    assert p.locator("#write-body a[href='/contact']").is_visible()
+    assert p.locator("#write-body a[href='/?account=delete']").is_visible()          # SCOUT_DELETE_ACCOUNT=0: /contact, tests/test_account_delete_1224_browser.py
     assert p.locator("#review-form,#rv-post,#rv-file").count() == 0
     assert p.locator(".rv-hide").count() == 1
     assert p.locator(".rv-plan").count() > 0
