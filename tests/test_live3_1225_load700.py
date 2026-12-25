@@ -42,7 +42,7 @@ def move(n, by):
     doc = s.boards["nba"][0]
     for i in range(n):
         for q in doc["markets"][i]["q"]:
-            q["l"] += 1; q["r"] += "m"; doc["fc"][q["f"]]["ln"] = q["l"]
+            q["l"] += 1; q["r"] = q["r"].replace(":r1:", ":r2:"); doc["fc"][q["f"]]["ln"] = q["l"]
     grade(range(n), by)
 def tick():
     while True:
