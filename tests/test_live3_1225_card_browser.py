@@ -239,7 +239,17 @@ def test_what_the_member_set_on_the_card_stays_when_a_number_moves(engine, env, 
         p.wait_for_timeout(1500)
         of_one_moment(n, p.evaluate(SEE), behind=None)
         assert n.lines and p.evaluate(f"()=>document.querySelector('{test}').value") == mine
-        assert not [u for _, u in g.reads[seen:] if u.startswith("player-research")] and not g.errs
+        assert not [u for _, u in g.reads[seen:] if u.startswith("player-research")]
+        # half an hour later it is old: read once more, at a moment of its own, and what the member set stays also then
+        p.evaluate("()=>{Math.random=()=>.02;__later=1800000}")
+        n.put(p=.6413, projection=30.2)
+        says(p, "64.1%")
+        end = time.time() + 12
+        again = lambda: [u for _, u in g.reads[seen:] if u.startswith("player-research")]  # noqa: E731
+        while not again() and time.time() < end:
+            p.wait_for_timeout(100)
+        p.wait_for_timeout(1000)
+        assert len(again()) == 1 and p.evaluate(f"()=>document.querySelector('{test}').value") == mine and not g.errs, again()
 
 
 def test_cs2_says_one_thing_too(engine, board):  # noqa: F811
@@ -265,7 +275,7 @@ def test_cs2_says_one_thing_too(engine, board):  # noqa: F811
 
 
 def test_many_moved_lines_are_read_over_a_longer_time(engine, board):  # noqa: F811
-    """One moved line: its card reads within two seconds. Eighty in one step: their cards within eight (and never more than thirty)."""
+    """One moved line: its card reads within two seconds. Eighty in one step: their cards within eight (and never more than a minute)."""
     with Page(engine, board, PHONE) as g:
         p = g.p
         a = sided(g)[1]

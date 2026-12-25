@@ -3352,14 +3352,12 @@ export function mount(C) {
     }
     return kept;
   }
-  /* only our numbers moved and the past games are the same ones: what the member set on the card and the research beside it stay, for ten minutes.
-     A regrade is then one read for an open card, not two. */
-  const usedSince=new WeakMap();
+  /* only our numbers moved and the past games are the same ones: what the member set on the card and the research beside it stay.
+     A regrade is then one read for an open card, not two. Research that is old by then is read again at a moment of its own (the splits script). */
   function stillOn(old,doc){
     const on=old&&(old.same||old);
     if(!on||old.waits||!LINES_ON()||old.record.offer.revision!==doc.record.offer.revision||JSON.stringify(on.history?.series)!==JSON.stringify(doc.history?.series))return doc;
-    if(!usedSince.has(on))usedSince.set(on,Date.now());
-    return Date.now()-usedSince.get(on)<600000?{...doc,same:on}:doc;
+    return {...doc,same:on};
   }
   function keepPast(r,want){
     const d=H.detailDoc;

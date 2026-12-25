@@ -235,6 +235,7 @@
     c.chartResize?.disconnect();
     c.logResize?.disconnect();
     clearTimeout(c.timer);
+    clearTimeout(c.again);
     clearTimeout(c.expiry);
     cancelEstimate(c);
     clearTimeout(c.estimateExpiry);
@@ -292,19 +293,19 @@
     asked = null;
     return a;
   }
-  async function load(c) {
+  async function load(c, again) {                               /* again: the same games' research a second time; what is shown stays until, and unless, it comes */
     if (c.researchState === 'loading' || !selected(c)) return;
     const expected = identity(c.r);
     const slot = JSON.stringify([c.head.__v3Card?.member, expected]), had = SWITCH && kept.get(slot);
-    if (had && Date.now() - had.at < KEEP_MS) {
-      c.research = had.data; c.timeOffset = had.offset; c.researchState = had.state; populate(c);
+    if (!again && had && Date.now() - had.at < KEEP_MS) {
+      c.readAt = had.at; c.research = had.data; c.timeOffset = had.offset; c.researchState = had.state; populate(c);
       return;
     }
     if (!c.fetch || !Object.values(expected).every(v => v != null && v !== '')) return;
     const query = researchQuery(expected), early = taken(query);
     const controller = early ? early.controller : new AbortController();
     c.controller = controller;
-    c.researchState = 'loading';
+    if (!again) c.researchState = 'loading';
     c.timer = setTimeout(() => controller.abort(), 15000);
     try {
       const res = early ? await early.answer : await c.fetch.call(window, '/api/upgrade/player-research?' + query, {
@@ -322,11 +323,12 @@
         throw new Error('wrong research');
       }
       c.research = data;
+      c.readAt = Date.now();
       c.researchState = isList(data.series) || keyCount(data.matchup || {}) || keyCount(data.details || {}) || data.past ? 'ready' : 'empty';
       if (SWITCH) { kept.delete(slot); kept.set(slot, {data, at: Date.now(), offset: c.timeOffset, state: c.researchState}); while (kept.size > 12) kept.delete(kept.keys().next().value); }
       populate(c);
     } catch (_) {
-      if (!selected(c)) return;
+      if (again || !selected(c)) return;
       c.research = null;
       c.researchState = 'error';
       populate(c);
@@ -367,6 +369,9 @@
     c.doc = opts.doc;
     c.r = opts.r;
     if (newer && c.researchState === 'error') load(c);          /* research that did not come is asked for again with the card's own reading */
+    /* A regrade gives every open card a new reading at once. Research older than ten minutes is read again beside it, each card at its own
+       moment of the two minutes after, as when pages read on their own clocks. */
+    else if (newer && !c.again && c.readAt && Date.now() - c.readAt > 600000) c.again = setTimeout(() => { c.again = 0; load(c, true); }, Math.random() * 120000);
     c.side = opts.side;
     c.head = opts.head;
     c.redraw = opts.redraw;
