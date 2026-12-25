@@ -735,7 +735,7 @@ html[data-ui-v3] #u-hub #hub-detail .h-ans+.h-ans{margin-top:10px}
 html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out .h-ans-big{margin:0;font:700 38px/1.08 var(--sc-font);letter-spacing:-.03em;color:var(--sc-text);font-variant-numeric:tabular-nums}
 html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out .h-ans-small{margin:4px 0 0;font-size:16px;line-height:1.35;color:var(--sc-muted)}
 html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-bars{display:flex;align-items:flex-end;gap:5px;margin-top:16px}
-html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-bars span{flex:1;min-width:0;max-width:44px;display:grid;justify-items:center;gap:4px}
+html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-bars span{flex:1;min-width:0;max-width:64px;display:grid;justify-items:center;gap:4px}
 html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-bars b{font-size:15px;line-height:1;font-weight:600;color:var(--sc-text);font-variant-numeric:tabular-nums}
 html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-bars i{display:block;width:100%;border-radius:4px;background:var(--sc-muted)}
 html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-bars .is-hit i{background:var(--sc-good)}

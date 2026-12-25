@@ -372,3 +372,14 @@ def test_h2h_with_another_name_is_not_answered_here(q):
 @pytest.mark.parametrize("q", ["h2h", "h2h vs the knicks", "head to head", "matchup against new york", "h2h vs them"])
 def test_h2h_with_this_opponent_is(q):
     assert genie.sure(q, "Points", 25.5, "nba", "NYK") == (["h2h"], None)
+
+
+def test_the_cards_own_book_is_not_a_better_line():
+    """live 2026-12-25: a Polymarket 1.5 card was told "best Over line listed: 0.5 on Polymarket", its own next rung"""
+    both = {"over": -110, "under": -110}
+    own = DOC["record"]["offer"]["platform"]
+    row = lambda plat, x, i: {"platform": plat, "platform_label": plat.title(), "row_id": f"z{i}", "line": x, "line_type": "standard", **both}
+    doc = dict(DOC, books=[row(own, 36.5, 1), row(own, 40.5, 2), row("betrivers", 38.5, 3)], market_books={}, extra_books=[])
+    out = genie.answer(doc, "x", "over", ["books"])
+    assert out["cards"][0]["small"] == "already the best Over line listed" and [r[0] for r in out["cards"][0]["rows"]] == ["Betrivers"]
+    assert "easiest Over line listed" not in " ".join(out["sentences"])

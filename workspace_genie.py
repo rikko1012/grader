@@ -390,6 +390,16 @@ def _other_books(doc):
             + list(doc.get("extra_books") or []))
 
 
+def _elsewhere(doc, side):
+    """The rows this card's line is measured against. A standard line that takes the side is its own book's line: the 0.5 and 2.5 that
+    Polymarket lists beside its 1.5 are other rungs, not a better line."""
+    rec = doc.get("record") or {}
+    offer = rec.get("offer") or {}
+    kind = (rec.get("market") or {}).get("line_type") or offer.get("line_type")
+    mine = kind in (None, "", "standard") and _offers(offer, side) is not False and offer.get("platform")
+    return [b for b in _other_books(doc) if not mine or b.get("platform") != mine]
+
+
 def _standard(rows, side):
     return [(b.get("platform_label") or b.get("platform"), b["line"], _offers(b, side)) for b in rows
             if _num(b.get("line")) and b.get("line_type") in (None, "standard") and (b.get("platform_label") or b.get("platform"))]
@@ -438,7 +448,7 @@ def _card(topic, doc, side, q):
         return {"big": f"{(hh.get('under') if side == 'under' else hh.get('over')) or 0} of {hh['n']}", "small": f"went {sd} {line} against {hh['opponent']}",
                 "rows": ([["Average", _tenth(hh["avg"])]] if _num(hh.get("avg")) else []) + ([["Pushed", str(hh["push"])]] if hh.get("push") else [])}
     if topic == "books":
-        std = [v for v in _main_lines(_standard(_other_books(doc), side), line, side) if v[2]]
+        std = [v for v in _main_lines(_standard(_elsewhere(doc, side), side), line, side) if v[2]]
         if not std or not _num(line) or side not in ("over", "under"):
             return None
         std.sort(key=lambda v: v[1] if side == "over" else -v[1])
@@ -565,7 +575,8 @@ def _say(topic, doc, side, q):
         if not by:
             return ["No other book lists this exact player, stat and period right now."]
         out = ["; ".join(f"{lab} lists {', '.join(v[:4])}" for lab, v in by.items()) + "."]
-        std = _main_lines(_standard(rows, side), line, side)
+        far = _standard(_elsewhere(doc, side), side)
+        std = _main_lines(far, line, side)
         if _num(line) and side in ("over", "under") and std:
             # only a line whose app takes the side asked about is named; a row that does not say which sides it has is neither named nor denied
             here = _offers(offer, side) is not False
@@ -576,7 +587,7 @@ def _say(topic, doc, side, q):
             elif not here:
                 out.append(f"{book} does not offer the {_cap(side)} on {line}.")
             elif not any(v[2] is None and (v[1] < line if side == "over" else v[1] > line) for v in std):
-                rung = any(v[2] is not False and (v[1] < line if side == "over" else v[1] > line) for v in _standard(rows, side))
+                rung = any(v[2] is not False and (v[1] < line if side == "over" else v[1] > line) for v in far)
                 out.append(f"No other book's main line is easier for the {_cap(side)} than {line} on {book}." if rung
                            else f"No other book lists an easier {_cap(side)} line than {line} on {book}.")
         out.append("A different line or payout type is a different pick with its own forecast.")
