@@ -237,6 +237,8 @@ def test_after_a_crash_with_it_the_next_starts_leave_it_alone_for_a_day(there, t
         assert calls == [] and wa.STATE == {"on": False, "why": "it crashed with it less than a day ago"} and env == {"CS2_DATA_DIR": str(tmp_path)}
         assert "Segmentation fault" in capsys.readouterr().out
     with pytest.raises(Again):
+        wa.start(dict(env, SCOUT_JEMALLOC_REST="0"), run, execve)
+    with pytest.raises(Again):
         wa.start(note(tmp_path, "Fatal Python error: Segmentation fault\n", wa.REST_S + 60), run, execve)
 
 

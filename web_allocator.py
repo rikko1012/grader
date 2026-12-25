@@ -11,7 +11,7 @@ environment again at once: the helper processes (LoL, Dota, learning) keep the m
 
 A short trial process tries the library first, and without a good answer the site starts as before. Should the process crash later on
 while it runs with the library, the crash is written down at that moment (faulthandler, CRASH) and the next starts leave the library alone
-for a day: nobody has to turn the switch for the site to come back. Only a crash inside the program writes that note. A stop by Render and
+for a day (SCOUT_JEMALLOC_REST=0 = the note is not looked at): nobody has to turn a switch for the site to come back. Only a crash inside the program writes that note. A stop by Render and
 a process the system ends because memory ran out leave none, so they never switch the library off. No data, grade or answer changes."""
 import ctypes
 import faulthandler
@@ -36,8 +36,8 @@ STATE = {"on": False, "why": "not asked"}
 _KEPT = []                                      # the open note: faulthandler writes to its number, so it must stay open
 
 
-def wanted(env=None):
-    return (os.environ if env is None else env).get("SCOUT_JEMALLOC", "1").strip().lower() not in ("0", "false", "off", "no")
+def wanted(env=None, switch="SCOUT_JEMALLOC"):
+    return (os.environ if env is None else env).get(switch, "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def library():
@@ -61,7 +61,7 @@ def _note(env):
 def crashed(env, now=None):
     """What the last crash with the library left behind, None = there was none within a day."""
     try:
-        path = _note(env)
+        path = _note(env) if wanted(env, "SCOUT_JEMALLOC_REST") else None
         if path is None or abs((time.time() if now is None else now) - os.path.getmtime(path)) >= REST_S:
             return None
         with open(path, encoding="utf-8", errors="replace") as f:
