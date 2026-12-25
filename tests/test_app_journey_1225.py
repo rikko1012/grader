@@ -343,11 +343,11 @@ def test_the_moment_after_paying(plan, size, moving):
 
 def test_the_board_opens_by_itself_when_the_sign_in_is_there(plan, site):
     p = plan(once=QUICK)
-    tapped(p); say(p, "opening")
     p.route("**/auth/me", lambda r: r.fulfill(content_type="application/json", body=json.dumps({"member": True})))
-    with p.expect_navigation():
-        p.wait_for_selector("#opened .cta")
-    assert p.url.endswith(BOARD)
+    tapped(p)
+    with p.expect_event("load"):                           # a real reload: nothing of the page is waited for, it is gone at once
+        say(p, "opening")
+    assert p.url.endswith(BOARD) and p.locator("#opened").count() == 0
 
 
 def test_whoever_paid_and_is_still_here_sees_no_price(plan):
