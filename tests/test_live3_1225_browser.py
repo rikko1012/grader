@@ -37,7 +37,7 @@ def test_open_cards_say_the_new_chance_at_once_and_read_it_at_a_moment_of_their_
         p.evaluate(OPEN, a)
         p.wait_for_function(READY, timeout=20000)
         p.wait_for_timeout(1200)
-        p.evaluate("()=>{__read.length=0;window.__r=Math.random;Math.random=()=>.6;window.__said=[];new MutationObserver(()=>{const m=(document.querySelector('#hub-detail .h-dec-chance')||{textContent:''}).textContent.match(/[\\d.]+%/);if(m&&__said.at(-1)?.[0]!==m[0])__said.push([m[0],performance.now()])}).observe(document.getElementById('hub-detail'),{childList:true,subtree:true,characterData:true})}")
+        p.evaluate("()=>{__read.length=0;window.__r=Math.random;Math.random=()=>.16;window.__said=[];new MutationObserver(()=>{const m=(document.querySelector('#hub-detail .h-dec-chance')||{textContent:''}).textContent.match(/[\\d.]+%/);if(m&&__said.at(-1)?.[0]!==m[0])__said.push([m[0],performance.now()])}).observe(document.getElementById('hub-detail'),{childList:true,subtree:true,characterData:true})}")
         board.put(numbers({a: .613}))
         p.wait_for_function("()=>__said.some(x=>x[0]==='61.3%')", timeout=9000)
         assert p.evaluate(CHANCE, a) == "61.3%" and p.evaluate("()=>__read.filter(x=>x[0]==='line').length") == 0
@@ -48,7 +48,7 @@ def test_open_cards_say_the_new_chance_at_once_and_read_it_at_a_moment_of_their_
         p.wait_for_timeout(1500)
         read, first = p.evaluate("()=>[__read,__said.find(x=>x[0]==='61.3%')[1]]")
         assert [k for k, _ in read] == ["line"], read            # one read for both changes; his past games and research are the same as before
-        assert 3500 < read[0][1] - first < 6500, (read, first)   # .6 of eight seconds after the first of them
+        assert 3500 < read[0][1] - first < 6500, (read, first)   # .16 of thirty seconds after the first of them
         assert p.evaluate(CARD) == "58.7%" and not p.evaluate("()=>document.getElementById('hub-card').hidden") and not g.errs
 
 
@@ -60,7 +60,7 @@ def test_a_card_that_is_closed_while_it_waits_reads_nothing(engine, board):
         p.evaluate(OPEN, a)
         p.wait_for_function(READY, timeout=20000)
         p.wait_for_timeout(1200)
-        p.evaluate("()=>{__read.length=0;Math.random=()=>.4}")
+        p.evaluate("()=>{__read.length=0;Math.random=()=>.107}")
         board.put(numbers({a: .613}))
         p.wait_for_function(f"()=>({CARD})()==='61.3%'", timeout=9000)
         p.keyboard.press("Escape")

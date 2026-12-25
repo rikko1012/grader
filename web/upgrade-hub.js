@@ -3321,7 +3321,7 @@ export function mount(C) {
   }
   /* live-1225: a regrade moves the number on hundreds of open cards in the same second. A card says its row's new numbers at once and reads
      its document again at a moment of its own; one that already waits keeps its moment when more news comes. */
-  const READ_MS=8000,LINE_MS=2000;let cardDue=null;
+  const READ_MS=30000,LINE_MS=2000;let cardDue=null;      /* 350 cards of 50 ms are 18 processor seconds: over 8 s a read took 11 s, over 30 s a tenth (test_live3_1225_dear_load700) */
   function cardMoment(id,most){
     const now=performance.now();
     if(cardDue?.id===id&&cardDue.at>now)cardDue.at=Math.min(cardDue.at,now+most);

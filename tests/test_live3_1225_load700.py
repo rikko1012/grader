@@ -144,7 +144,7 @@ def table(rows):
     return out
 
 
-def run(on, spread=8, cost=COST_S, share=.4, restart=True, tmp=None, quiet=20, regrade=45, back=50):
+def run(on, spread=30, cost=COST_S, share=.4, restart=True, tmp=None, quiet=20, regrade=60, back=50):
     """-> what 700 members saw in three windows: nothing new but the usual few numbers, a regrade of `share` of the board (every open card is
     in it), and after a restart."""
     site = Site(on, share, cost)
