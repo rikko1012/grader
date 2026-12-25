@@ -1,0 +1,150 @@
+"""Small faults of the Genie (2026-12-25), without a browser: wording, lines as offered, how many results are saved, what a unit is, and every stat
+name the boards print. The pages themselves: tests/test_small_genie_1225_browser.py."""
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+import prop_lines_all
+import workspace_genie as genie
+import workspace_genie_ask as ask
+from sports import expansion_offers, listed, markets, nba_observed
+from sports.new_sports import offers
+from tests.test_workspace_genie import DOC
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def doc(sport="cs2", history=None, books=None, **offer):
+    rec = dict(DOC["record"], sport=sport, offer=dict(DOC["record"]["offer"], **offer))
+    return dict(DOC, record=rec, history=history or DOC["history"], books=DOC["books"] if books is None else books)
+
+
+def said(d, q, side="over", topics=None):
+    out = genie.answer(d, q, side, topics)
+    assert out["matched"] and not out["removed_numbers"], (q, out)
+    return " ".join(out["sentences"]), out["cards"]
+
+
+@pytest.mark.parametrize("sport", ["nba", "nfl", "cs2"])
+def test_a_grade_is_called_a_grade(sport):
+    for q in ("Should I take it?", "Why this grade and stake?", "what is the chance"):
+        text, cards = said(doc(sport), q)
+        assert "research" not in (text + json.dumps(cards)).lower(), text
+    assert "B+ Over" in said(doc(sport), "Should I take it?")[0]
+
+
+# ---------------------------------------------------------------- a line as offered
+
+BOOK = {"platform": "betrivers", "platform_label": "BetRivers", "row_id": "9", "line": 2.25, "line_type": "standard", "over": {"offered": True}, "under": {"offered": True}}
+
+
+def test_a_quarter_line_keeps_both_decimals():
+    text, cards = said(doc(line=2.75, books=[BOOK]), "Is there a better line elsewhere?")
+    assert "BetRivers lists 2.25" in text and "easiest Over line listed is 2.25 on BetRivers, against 2.75" in text and not re.search(r"2\.[28]\b", text), text
+    assert cards[0]["big"] == "Over 2.25" and ["BetRivers", "2.25"] in cards[0]["rows"]
+    assert said(doc(line=2.75, moved_from=2.25), "Did the line move?")[0] == "The Underdog line moved from 2.25 to 2.75."
+    assert said(doc(line=3.0, moved_from=2.75), "Did the line move?")[1][0]["big"] == "2.75 → 3"
+    assert genie.sure("how often did it go over 2.75", "Shots", 2.75, "soccer", "") == (["history"], "over")
+    assert genie.sure("how often did it go over 2.8", "Shots", 2.75, "soccer", "") is None        # another line is no question about this one
+
+
+# ---------------------------------------------------------------- fewer games saved than asked for
+
+def test_fewer_results_than_asked_are_counted_and_said():
+    ser = [{"value": v} for v in (40, 30, 42, 31, 44, 45, 30, 31, 32, 38.5, 50, 51)]
+    d = doc(history={"tally": {"over": 4, "under": 5, "push": 1, "n": 10}, "avg": 36.4, "series": ser})
+    for q in ("how often in the past 15", "last 20 games"):
+        text, cards = said(d, q, topics=["history"])
+        assert "6 of the last 12 results went Over 38.5" in text and "Only 12 results are saved on this card." in text and not re.search(r"\b(?:15|20)\b", text), text
+        assert cards[0]["big"] == "6 of 12" and "Only 12 results are saved on this card" in cards[0]["small"] and len(cards[0]["bars"]) == 12
+    for q in ("last 12 games", "last 5", "how often did it hit"):
+        text, cards = said(d, q, topics=["history"])
+        assert "saved on this card" not in text + cards[0]["small"], text
+    one = doc(history={"tally": {"over": 1, "under": 0, "push": 0, "n": 1}, "avg": 40, "series": ser[:1]})
+    assert "Only 1 result is saved on this card." in said(one, "last 5", topics=["history"])[0]
+
+
+# ---------------------------------------------------------------- what a unit is
+
+@pytest.mark.parametrize("q", ["what is a unit", "What's a unit?", "whats a unit", "what is 1 unit", "what is 1u", "how much is a unit", "explain a unit", "what does unit mean", "what are units",
+                               "what does 1U mean?", "define unit", "how do units work", "can you explain what a unit is"])
+def test_what_a_unit_is(q):
+    assert genie.sure(q, "Kills", 38.5, "cs2", "B") == (["unit"], None)
+    for topics in (None, ["grade"]):                                             # also when the question came sorted by someone else
+        text, cards = said(DOC, q, topics=topics)
+        assert "A unit is a fixed share of the money someone has set aside for picks." in text and cards == []             # said, no card of numbers
+        assert not re.search(r"\d|%|should|recommend|bet\b", text), text            # no size, no advice, no number of this line
+
+
+@pytest.mark.parametrize("q", ["how many units", "why 1 unit", "how many units on this", "explain the units"])
+def test_a_question_about_this_stake_stays_one(q):
+    known = genie.sure(q, "Kills", 38.5, "cs2", "B")
+    assert (known is None or known[0] == ["grade"]) and "A unit is" not in " ".join(genie.answer(DOC, q, "over", ["grade"])["sentences"])
+
+
+# ---------------------------------------------------------------- every stat name the boards print
+
+def printed():
+    """{(sport, label, stat key)} of our own tables: what the feeds call a market and what the boards print"""
+    out = set()
+    for table in (markets.PP, offers.PP_MARKETS, expansion_offers.PP_MARKETS):
+        out |= {({"basketball": "nba", "football": "nfl"}.get(s, s), label, key) for s, d in table.items() for label, key in d.items()}
+    out |= {("nfl", label, key) for label, key in listed.PP_EXTRA.items()}
+    out |= {("nba", label, key) for key, label in nba_observed.LABELS.items()}
+    out |= {(s, label, key) for s, d in prop_lines_all.LABELS.items() for key, label in d.items()}
+    # as the live boards of 2026-12-25 print them, from the feeds' own words
+    out |= {("nfl", label, "pp_x") for label in ("INT (Combo)", "FG Made (Combo)", "Longest FG Made Yds (Combo)", "Qtrs w/ 30+ Pass Yds", "Qtrs w/20+ Pass Yds", "Qtrs w/50+ Pass Yds", "Yards on 1st Rush",
+                                                 "Punt Touchbacks (Combo)", "First FG Distance (Combo)", "Last FG Distance (Combo)", "Field Goal Yards (Combo)", "Shortest FG Made Yds (Combo)")}
+    return sorted(out)
+
+
+def test_the_card_knows_the_name_of_its_own_stat():
+    names = printed()
+    assert {"3-PT Made", "Shots On Target", "Pts+Rebs+Asts", "INT", "Goalie Saves"} <= {x[1] for x in names} and len(names) > 150
+    asks = (("how often does {} go over", (["history"], "over")), ("what is the projection for {}", (["projection"], None)))
+    bad = [(s, label, q) for s, label, _ in names for q, want in asks if genie.sure(q.format(label), label, 24.5, s, "") != want]
+    assert not bad, bad
+
+
+@pytest.mark.parametrize("q, stat", [("how many points does he average", "Rebounds"), ("how often does he go over in shots on target", "Shots"), ("projection for receiving yards", "Rush+Rec Yards"),
+                                     ("projection for rebounds", "3-PT Made"), ("how often over 3 threes", "3-PT Made")])
+def test_another_stat_or_number_is_still_not_this_card(q, stat):
+    assert genie.sure(q, stat, 2.5, "nba", "") is None
+
+
+def test_board_and_auto_build_read_every_printed_name():
+    bad = []
+    for sport, label, _ in printed():
+        for surface in ask.SURFACES:
+            r = ask.read(f"{label} overs", surface)
+            if not r["sure"] or r["names"] or not (r["command"] or {}).get("stats") or r["command"].get("side") != "over":
+                bad.append((sport, label, surface, r))
+    assert not bad, bad
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node")
+def test_the_page_finds_the_market_of_every_printed_name():
+    rows = [(key, label, ask.read(f"{label} overs")["command"]["stats"]) for _, label, key in printed()]
+    hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
+    js = "const fold=s=>String(s).toLowerCase();\n" + hub[hub.index("  const STAT_WORD={"):hub.index("  const statTest=stats=>")]
+    js += f"console.log(JSON.stringify({json.dumps(rows)}.filter(([k,l,c])=>!c.some(w=>statFits({{sport:'x',market:{{stat:k,stat_label:l}}}},w)))))"
+    assert json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout) == []
+
+
+# ---------------------------------------------------------------- a start in the member's own time
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node")
+@pytest.mark.parametrize("zone, want", [("America/Chicago", "Wed 12:00 PM"), ("Asia/Tokyo", "Thu 3:00 AM")])
+def test_a_start_in_a_sentence_becomes_local_words(zone, want):
+    import os
+    up = (ROOT / "web" / "upgrade.js").read_text(encoding="utf-8")
+    fn = next(x for x in up.splitlines() if x.lstrip().startswith("const localSay = "))
+    text = [said(DOC, "When does it start?")[0], "s1mple at 38.5 Over 61.2%."]
+    js = fn + f"\nconsole.log(JSON.stringify({json.dumps(text)}.map(localSay)))"
+    run = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True, env={**os.environ, "TZ": zone, "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"})
+    got = [x.replace("\u202f", " ") for x in json.loads(run.stdout)]
+    assert got == [f"A vs B starts {want}.", text[1]]

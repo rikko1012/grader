@@ -163,6 +163,14 @@ def _tenth(v):
     return str(int(r)) if r == int(r) else str(r)
 
 
+def _line(v):
+    """A line as its app offers it: 2.25 stays 2.25, 3.0 is 3."""
+    if not _num(v):
+        return str(v)
+    r = round(float(v), 4)
+    return str(int(r)) if r == int(r) else str(r)
+
+
 def _cap(s):
     return s[:1].upper() + s[1:] if s else s
 
@@ -191,7 +199,7 @@ def _verdict(rec, side):
     if s.get("line_chance"):                     # another book's line, read from the saved distribution: no letter
         return f"Grader's chance at this line: {_cap(sd)}"
     if s.get("grade"):
-        return f"{s['grade']} {_cap(sd)}" + (" · Research grade" if rec.get("sport") in ("nba", "nfl") else "")
+        return f"{s['grade']} {_cap(sd)}"
     return f"Lean {_cap(sd)}"
 
 
@@ -220,7 +228,7 @@ def _read(rec, side, where=""):
 
 
 def _where(offer):
-    return f" on {offer.get('platform_label') or offer.get('platform') or 'this book'} {offer.get('line')}"
+    return f" on {offer.get('platform_label') or offer.get('platform') or 'this book'} {_line(offer.get('line'))}"
 
 
 def _offers(row, side):
@@ -272,15 +280,21 @@ i me you he she they we him her them his their hes he's shes she's they're be be
 player prop pick play bet line lines number over under more less many much times time ever usually typically often
 recent recently lately streak form LAST LINE VS ELSEWHERE
 clear cleared clears hit hits cash cashed cashes cover covered covers went gone go going gonna get gets make makes take taking worth good safe
-better best book app sportsbook there odds price chance chances probability likely likelihood percent percentage percentages average averages averaged averaging avg
+better best book app sportsbook there odds STAT price chance chances probability likely likelihood percent percentage percentages average averages averaged averaging avg
 project projected projection projections forecast predict prediction predicted expected expect tonight today
 grade graded grades letter stake unit units put side start starts begin tipoff tip-off kickoff kick-off h2h
 move moved movement change changed opened since""".split())
 _STAT = {w: root for root, ws in {"point": "points point pts", "rebound": "rebounds rebound rebs reb boards", "assist": "assists assist asts ast",
-                                  "3": "threes three triples 3s 3pt 3-pointers 3-pointer", "steal": "steals steal", "block": "blocks block", "turnover": "turnovers turnover",
+                                  "3": "threes three triples 3s 3pt 3-pt 3pm 3-pointers 3-pointer", "steal": "steals steal stls stl", "block": "blocks block blks blk", "turnover": "turnovers turnover",
                                   "kill": "kills kill", "headshot": "headshots headshot", "death": "deaths death", "reception": "receptions reception catches catch rec",
                                   "yard": "yards yard yds", "rush": "rushing rush", "receive": "receiving", "pass": "passing pass", "touchdown": "touchdowns touchdown tds td",
-                                  "shot": "shots shot", "save": "saves save", "goal": "goals goal", "ace": "aces ace"}.items() for w in ws.split()}
+                                  "shot": "shots shot", "save": "saves save", "goal": "goals goal", "ace": "aces ace", "fantasy": "fantasy", "tackle": "tackles tackle", "target": "targets target", "attempt": "attempts attempt",
+                                  "completion": "completions completion", "sack": "sacks sack", "strikeout": "strikeouts strikeout", "foul": "fouls foul",
+                                  "interception": "interceptions interception ints int"}.items() for w in ws.split()}
+# one name for the ways a stat is written, in a question and on the card alike
+_WRITTEN = tuple((re.compile(rx), to) for rx, to in (
+    (r"(?<=[a-z]) ?[+/&] ?(?=[a-z])", " "), (r"\bblocked shots?\b", "blocks"), (r"\bpra\b", "points rebounds assists"), (r"\bfantasy (?:score|points?|pts)\b", "fantasy"),
+    (r"(?<![\w.])(?:3[ -]?ptm?|3pm|3[ -]?pointers?|threes|3s)(?: made)?(?![\w-])", "threes"), (r"\brec (?=(?:yards?|yds?|tds?|touchdowns?|targets?)\b)", "receiving ")))
 _COUNT = {"five": 5, "ten": 10, "twenty": 20}
 _LAST = re.compile(r"\b(?:over |in |for |from )?(?:(?:the|his|her|their) )?(?:(?:last|past) (few|\d{1,2}|five|ten|twenty)(?: (?:games?|maps?|match(?:es)?|results?))?|l(5|10|20)|(?:recent|past) (?:games|maps|matches|results|form)|hit history|over time)(?= |$)")
 _ELSE = re.compile(r"\b(?:elsewhere|anywhere else|(?:on |at |from )?(?:any )?other (?:books?|sportsbooks?|lines?|apps?))\b")
@@ -307,14 +321,39 @@ def asked_last(question):
     return n if n and 2 <= n <= 50 else None
 
 
+# "what is a unit" asks for the word itself. "How many units", "why 1 unit" and "the units" are about this pick's stake.
+_A_UNIT = r"(?:(?:an?|one|\d+(?:\.\d+)?) ?)?(?:units?|u)"
+_UNIT = re.compile(rf"(?:(?:so|ok|hey|please|and|can|could|you|tell me|explain|i|dont|don't|know) )*(?:what(?:'?s| is| are)? (?:exactly )?(?:meant by )?{_A_UNIT}(?: (?:mean|means|worth|is|are|exactly))*"
+                   rf"|what (?:does|do|did) {_A_UNIT} (?:mean|stand for)|how much is {_A_UNIT}(?: worth)?|how (?:does|do) {_A_UNIT} work|(?:explain|define) {_A_UNIT}(?: to me)?"
+                   rf"|(?:the )?meaning of {_A_UNIT}|units? (?:meaning|definition))")
+
+
+def _plain(question):
+    return " ".join(re.sub(r"[?!.,]+(?= |$)", " ", question.lower().replace("\u2019", "'")).split())
+
+
+def _written(s):
+    for rx, to in _WRITTEN:
+        s = rx.sub(to, s)
+    return s
+
+
+def _own_name(q, stat):
+    """This card's own stat, named as the board prints it ("Shots On Target", "INT", "Rush Attempts"), is this card's: the word STAT."""
+    parts = re.findall(r"[a-z0-9]+", stat.lower())
+    if all(w in _STAT for w in re.split(r"[^a-z0-9-]+", _written(stat.lower())) if w):
+        return q                                     # every word of it is known already
+    return re.sub(r"(?<![\w.])" + r"[ +/&().-]*".join(re.escape(re.sub("s$", "", w) or w) + "s?" for w in parts) + r"\)?(?![\w-])", "STAT", q)
+
+
 def _of_card(words, stat):
     """Do the stats a question names belong to this card? All of a combined stat, or "yards" on Rushing Yards."""
     named = {_STAT[w] for w in words if w in _STAT}
     if not named:
         return True
-    label = [w for w in re.split(r"[^a-z0-9-]+", stat.lower()) if w and w not in ("made", "total", "player")]
-    own = {_STAT.get(w, w) for w in label}
-    return named <= own and own - named <= {"rush", "receive", "pass"}
+    label = [w for w in re.split(r"[^a-z0-9-]+", _written(stat.lower())) if w and w not in ("made", "total", "player", "goalie", "outfield", "pitcher", "anytime")]
+    own, how = {_STAT.get(w, w) for w in label}, {"rush", "receive", "pass"}
+    return named <= own and own - named <= (set() if named & how else how)           # "receiving yards" is not Rush+Rec Yards
 
 
 def _team_words(sport, opponent):
@@ -329,7 +368,10 @@ def sure(question, stat="", line=None, sport="", opponent=""):
     """(topics, side or None) for a question these rules know in full, else None (the caller may ask Google, or use topics_of).
     stat, line, sport, opponent: this card's own; a question about another stat, number or team is not about this card.
     "Cleared the line" is always the Over; more is the Over and less the Under; "over the last ten" names no side."""
-    q = " ".join(re.sub(r"[?!.,]+(?= |$)", " ", question.lower().replace("\u2019", "'")).split())
+    q = _plain(question)
+    if _UNIT.fullmatch(q):
+        return ["unit"], None
+    q = _written(_own_name(q, stat))
     m = _VS.search(q)
     if m:
         if m.group(1) != "them" and not set(m.group(1).split()) - {"the"} <= _team_words(sport, opponent):
@@ -338,10 +380,11 @@ def sure(question, stat="", line=None, sport="", opponent=""):
     q = _H2H.sub("VS", q)                            # after the name was checked: "h2h vs alcaraz" is not about tonight's opponent
     q = _ELSE.sub("ELSEWHERE", _LAST.sub(" LAST", q))
     if _num(line):
-        q = re.sub(rf"(?<![\w.]){re.escape(_tenth(line))}(?![\w.])", "LINE", q)
+        q = re.sub(rf"(?<![\w.]){re.escape(_line(line))}(?![\w.])", "LINE", q)
     q = re.sub(r"\b(when|what time)\b(.*) (game|match)\b", r"\1\2", q)
     q = re.sub(r"\btip off\b", "tipoff", re.sub(r"\bkick off\b", "kickoff", q))
     words = q.split()
+    words = [w for i, w in enumerate(words) if w != "and" or not (0 < i < len(words) - 1 and words[i - 1] in _STAT and words[i + 1] in _STAT)]      # "points and rebounds"
     if not words or any(w not in _PLAIN and w not in _STAT for w in words) or not _of_card(words, stat):
         return None
     if re.search(r"\b(likely|expected|expect|projected|predicted|going|gonna) (to )?(play|start|begin|get|make)\b(?!.*\b(kill|point|assist)s?\b)", q):
@@ -411,6 +454,7 @@ def _card(topic, doc, side, q):
     rec = doc.get("record") or {}
     s, offer, mk = rec.get("scout") or {}, rec.get("offer") or {}, rec.get("market") or {}
     line, own, sd = offer.get("line"), s.get("side"), _cap(side or "")
+    at = _line(line)
     odd = s.get("hold") or s.get("chance_withheld") or (s.get("offer_fact") or {}).get("actionable") is False
     if topic in ("pick", "grade", "chance") and (odd or not own or not s.get("grade")):
         return None
@@ -422,20 +466,20 @@ def _card(topic, doc, side, q):
             rows.append(["Projection", _tenth(s["projection"])])
         if _num(s.get("units")):
             rows.append(["Stake", f"{_tenth(s['units'])}U"])
-        return {"big": f"{s['grade']} {_cap(own)} {line}", "small": f"Grader’s side is the {_cap(own)}, not the {sd}" if side and side != own else "Grader’s pick", "rows": rows}
+        return {"big": f"{s['grade']} {_cap(own)} {at}", "small": f"Grader’s side is the {_cap(own)}, not the {sd}" if side and side != own else "Grader’s pick", "rows": rows}
     if topic == "chance":
         p = _chance(rec, side)
-        return {"big": _pct(p), "small": f"chance of {sd} {line}"} if _num(p) else None
+        return {"big": _pct(p), "small": f"chance of {sd} {at}"} if _num(p) else None
     if topic == "projection":
         if not _num(s.get("projection")):
             return None
-        return {"big": _tenth(s["projection"]), "small": f"projected {'' if (mk.get('period_label') or '').lower() == 'full game' else mk.get('period_label') or ''} {mk.get('stat_label') or ''}".replace("  ", " ").strip(), "rows": [["Line", str(line)]]}
+        return {"big": _tenth(s["projection"]), "small": f"projected {'' if (mk.get('period_label') or '').lower() == 'full game' else mk.get('period_label') or ''} {mk.get('stat_label') or ''}".replace("  ", " ").strip(), "rows": [["Line", at]]}
     if topic == "history":
         h = doc.get("history") or {}
         t = h.get("tally") or (rec.get("history") or {}).get("l10")
         if not t or not t.get("n") or not _num(line):
             return None
-        out = {"big": f"{(t.get('under') if side == 'under' else t.get('over')) or 0} of {t['n']}", "small": f"latest results went {sd} {line}",
+        out = {"big": f"{(t.get('under') if side == 'under' else t.get('over')) or 0} of {t['n']}", "small": f"latest results went {sd} {at}" + (f". {_few(t['n'])}" if h.get("few") else ""),
                "rows": ([["Average", _tenth(h["avg"])]] if _num(h.get("avg")) else []) + ([["Pushed", str(t["push"])]] if t.get("push") else [])}
         vals = [g.get("value") for g in (h.get("series") or [])[:t["n"]] if isinstance(g, dict)]
         if len(vals) == t["n"] and all(map(_num, vals)) and sum(v > line for v in vals) == t.get("over") and sum(v < line for v in vals) == t.get("under"):
@@ -445,7 +489,7 @@ def _card(topic, doc, side, q):
         hh = doc.get("h2h") or {}
         if not hh.get("opponent") or not hh.get("n"):
             return None
-        return {"big": f"{(hh.get('under') if side == 'under' else hh.get('over')) or 0} of {hh['n']}", "small": f"went {sd} {line} against {hh['opponent']}",
+        return {"big": f"{(hh.get('under') if side == 'under' else hh.get('over')) or 0} of {hh['n']}", "small": f"went {sd} {at} against {hh['opponent']}",
                 "rows": ([["Average", _tenth(hh["avg"])]] if _num(hh.get("avg")) else []) + ([["Pushed", str(hh["push"])]] if hh.get("push") else [])}
     if topic == "books":
         std = [v for v in _main_lines(_standard(_elsewhere(doc, side), side), line, side) if v[2]]
@@ -457,10 +501,10 @@ def _card(topic, doc, side, q):
         if own_kind not in (None, "", "standard"):    # a goblin or demon is not measured against standard lines
             return None
         better = _offers(offer, side) is False or (ln < line if side == "over" else ln > line)
-        return {"big": f"{sd} {_tenth(ln if better else line)}", "small": f"best {sd} line listed, on {lab}" if better else f"already the best {sd} line listed",
-                "rows": [[v[0], _tenth(v[1])] for v in std[:5]]}
+        return {"big": f"{sd} {_line(ln if better else line)}", "small": f"best {sd} line listed, on {lab}" if better else f"already the best {sd} line listed",
+                "rows": [[v[0], _line(v[1])] for v in std[:5]]}
     if topic == "move" and offer.get("moved_from") is not None:
-        return {"big": f"{offer['moved_from']} → {line}", "small": f"{offer.get('platform_label') or 'line'} since it opened"}
+        return {"big": f"{_line(offer['moved_from'])} → {at}", "small": f"{offer.get('platform_label') or 'line'} since it opened"}
     if topic == "stats":
         rows = [[str(r["label"]), str(r["value"])] for r in _stat_rows(doc, q)]
         return {"rows": rows} if rows else None
@@ -491,14 +535,25 @@ def _cards(topics, doc, side, q, allowed):
     return out if any("say" not in c for c in out) else []
 
 
+def _few(n):
+    return f"Only {n} {'result is' if n == 1 else 'results are'} saved on this card."
+
+
 def _window(doc, n):
-    """The same payload with its past results cut to the newest n, when that many are saved: "last 5" gets the last 5."""
+    """The same payload with its past results cut to the newest n: "last 5" gets the last 5. With fewer on the card, all of them, and "few": the
+    answer says how many there are."""
     h, line = doc.get("history") or {}, ((doc.get("record") or {}).get("offer") or {}).get("line")
     vals = [g.get("value") if isinstance(g, dict) else None for g in (h.get("series") or [])[:n or 0]]
-    if not n or len(vals) < n or not all(map(_num, vals)) or not _num(line):
+    if not n or not vals or not all(map(_num, vals)) or not _num(line) or len(vals) < min(n, (h.get("tally") or {}).get("n") or 0):
         return doc
+    few, n = len(vals) < n, len(vals)
     tally = {"n": n, "over": sum(v > line for v in vals), "under": sum(v < line for v in vals), "push": sum(v == line for v in vals)}
-    return dict(doc, history=dict(h, tally=tally, avg=round(sum(vals) / n, 1), series=h["series"][:n]))
+    return dict(doc, history=dict(h, tally=tally, avg=round(sum(vals) / n, 1), series=h["series"][:n], few=few))
+
+
+# what a unit is, never how large one should be. No digits: they would have to be this line's
+UNIT = ("A unit is a fixed share of the money someone has set aside for picks.",
+        "Stakes are counted in units, so a stake reads the same whatever that amount is.")
 
 
 def _say(topic, doc, side, q):
@@ -506,26 +561,28 @@ def _say(topic, doc, side, q):
     s, offer, mk, pl = rec.get("scout") or {}, rec.get("offer") or {}, rec.get("market") or {}, rec.get("player") or {}
     name, line, stat = pl.get("name") or "This player", offer.get("line"), f"{mk.get('period_label') or ''} {mk.get('stat_label') or ''}".strip()
     book = offer.get("platform_label") or offer.get("platform") or "this book"
-    p = _chance(rec, side)
+    p, at = _chance(rec, side), _line(line)
+    if topic == "unit":
+        return list(UNIT)
     if topic == "pick":
         out = [_read(rec, side, _where(offer))]
         if _num(p):
-            out.append(f"The saved chance for {_cap(side)} {line} is {_pct(p)}.")
+            out.append(f"The saved chance for {_cap(side)} {at} is {_pct(p)}.")
         return out
     if topic == "projection":
         if not _num(s.get("projection")):
             return [f"No projection was saved for {name} {stat}."]
-        return [f"{name} has a saved projection of {_tenth(s['projection'])} {stat} against a line of {line}."]
+        return [f"{name} has a saved projection of {_tenth(s['projection'])} {stat} against a line of {at}."]
     if topic == "chance":
         if s.get("chance_withheld"):                   # cw-1204: the line is held and its chance is not shown
             why = _why(s)
             return ["Grader shows no chance on this line."] + ([why] if why else [])
         own = s.get("side")
         if not _num(p) and _num(_chance(rec, own)):    # CS2 saves the chance of Grader's side only
-            return [f"Grader saved a chance for its own side only: {_cap(own)} {line} at {_pct(_chance(rec, own))}."]
+            return [f"Grader saved a chance for its own side only: {_cap(own)} {at} at {_pct(_chance(rec, own))}."]
         if not _num(p):
-            return [f"No chance was saved for {_cap(side)} {line}."]
-        out = [f"The saved chance for {_cap(side)} {line} is {_pct(p)}."]
+            return [f"No chance was saved for {_cap(side)} {at}."]
+        out = [f"The saved chance for {_cap(side)} {at} is {_pct(p)}."]
         if _num(s.get("p_push")) and s["p_push"] > 0:
             shown = s.get("shown") or {}
             out.append(f"That leaves out pushes; the saved push chance is {_pct(shown['p_push'])}." if shown.get("basis") == "excl_push" and _num(shown.get("p_push"))
@@ -546,10 +603,12 @@ def _say(topic, doc, side, q):
         if not t or not t.get("n"):
             return ["Past results at this line are not available."]
         hits = t.get("under") if side == "under" else t.get("over")
-        out = [f"{hits} of the last {t['n']} results went {_cap(side)} {line}" + (f"; {t['push']} pushed." if t.get("push") else ".")]
+        out = [f"{hits} of the last {t['n']} results went {_cap(side)} {at}" + (f"; {t['push']} pushed." if t.get("push") else ".")]
         avg = (doc.get("history") or {}).get("avg")
         if _num(avg):
             out.append(f"The average over those results is {_tenth(avg)}.")
+        if (doc.get("history") or {}).get("few"):
+            out.append(_few(t["n"]))
         out.append("This is a past count, not a forecast.")
         return out
     if topic == "h2h":
@@ -558,7 +617,7 @@ def _say(topic, doc, side, q):
             return ["No head-to-head data is saved for this line."]
         if not hh.get("n"):
             return [f"No past meetings with {hh['opponent']} are in this player's saved results."]
-        out = [f"Against {hh['opponent']}: {hh.get('over')} of {hh['n']} went Over {line} and {hh.get('under')} of {hh['n']} went Under."]
+        out = [f"Against {hh['opponent']}: {hh.get('over')} of {hh['n']} went Over {at} and {hh.get('under')} of {hh['n']} went Under."]
         if _num(hh.get("avg")):
             out.append(f"The average in those meetings is {_tenth(hh['avg'])}.")
         return out
@@ -571,7 +630,7 @@ def _say(topic, doc, side, q):
             if not lab or not _num(ln) or (lab, ln, lt) in seen:
                 continue
             seen.add((lab, ln, lt))
-            by.setdefault(lab, []).append(_tenth(ln) + (f" ({lt})" if lt != "standard" else ""))
+            by.setdefault(lab, []).append(_line(ln) + (f" ({lt})" if lt != "standard" else ""))
         if not by:
             return ["No other book lists this exact player, stat and period right now."]
         out = ["; ".join(f"{lab} lists {', '.join(v[:4])}" for lab, v in by.items()) + "."]
@@ -583,13 +642,13 @@ def _say(topic, doc, side, q):
             can = [v for v in std if v[2] and (not here or (v[1] < line if side == "over" else v[1] > line))]
             if can:
                 lab, ln, _ = (min if side == "over" else max)(can, key=lambda v: v[1])
-                out.append(f"The easiest {_cap(side)} line listed is {_tenth(ln)} on {lab}" + (f", against {line} on {book}." if here else "."))
+                out.append(f"The easiest {_cap(side)} line listed is {_line(ln)} on {lab}" + (f", against {at} on {book}." if here else "."))
             elif not here:
-                out.append(f"{book} does not offer the {_cap(side)} on {line}.")
+                out.append(f"{book} does not offer the {_cap(side)} on {at}.")
             elif not any(v[2] is None and (v[1] < line if side == "over" else v[1] > line) for v in std):
                 rung = any(v[2] is not False and (v[1] < line if side == "over" else v[1] > line) for v in far)
-                out.append(f"No other book's main line is easier for the {_cap(side)} than {line} on {book}." if rung
-                           else f"No other book lists an easier {_cap(side)} line than {line} on {book}.")
+                out.append(f"No other book's main line is easier for the {_cap(side)} than {at} on {book}." if rung
+                           else f"No other book lists an easier {_cap(side)} line than {at} on {book}.")
         out.append("A different line or payout type is a different pick with its own forecast.")
         return out
     if topic == "market":
@@ -600,7 +659,7 @@ def _say(topic, doc, side, q):
     if topic == "move":
         if offer.get("moved_from") is None:
             return [f"The {book} line has not moved from where it opened."]
-        return [f"The {book} line moved from {offer['moved_from']} to {line}."]
+        return [f"The {book} line moved from {_line(offer['moved_from'])} to {at}."]
     if topic == "stats":
         rows = _stat_rows(doc, q)
         return ["; ".join(f"{r['label']}: {r['value']}" for r in rows) + "."] if rows else ["No saved stats are on file for this line."]
@@ -622,7 +681,7 @@ PERSONA_OPEN = {"pick": "🧞 Your wish: Grader's read on this line.", "projecti
                 "history": "🧞 I looked back through the saved results.", "h2h": "🧞 The head-to-head, from the saved meetings.",
                 "books": "🧞 I checked the other books for you.", "market": "🧞 The market prices on file.",
                 "move": "🧞 The line's travels so far.", "stats": "🧞 The saved stats, as recorded.",
-                "start": "🧞 When the lamp says go."}
+                "start": "🧞 When the lamp says go.", "unit": "🧞 What the word means."}
 
 
 def persona_on():
@@ -632,7 +691,7 @@ def persona_on():
 def answer(doc, question, side, topics=None):
     """{"sentences", "topics", "matched", "removed_numbers"}: composed from `doc` only and checked against it. `topics`: which of
     TOPICS to write about when the caller already knows (workspace_api.post_genie); None = the keyword rules, [] = the help text."""
-    topics = topics_of(question) if topics is None else list(topics)
+    topics = ["unit"] if _UNIT.fullmatch(_plain(question)) else topics_of(question) if topics is None else list(topics)
     if "history" in topics:
         doc = _window(doc, asked_last(question))
     asked = topics
