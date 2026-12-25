@@ -37,6 +37,15 @@ How often Apple is asked: once per subscription and RECHECK_S, in the background
 Apple gives no clear answer a member keeps what Apple last said, at most KEEP_S past the day it is paid until. Apple's own notifications
 (POST /auth/apple/notify) make the next request ask at once, so a refund or an ended plan closes access within seconds.
 No receipt, key or subscription number is ever written to a log.
+
+Proof without a purchase: Apple can be asked to send one signed TEST notification to our own address. If it arrives and passes the check above,
+key, bundle, root certificate and address are right. Only the owner's GET /admin/apple_check.json does that (check()), never by itself.
+What it does not say:
+- Until the app's first release in the App Store only ask=Sandbox proves anything (it needs SCOUT_APPLE_TESTERS=1, which also opens the product
+  to test purchases). Developers report that until then the live store answers 401 to every call, whatever the key. So a 401 for Production
+  beside an accepted Sandbox is no reason to replace the key.
+- Apple sends TEST in the version 2 format whatever is chosen in App Store Connect. Real notices come in it only if "Version 2" is chosen
+  there, for the Production and for the Sandbox address: look at it by eye. Notices in the old format are refused here (400).
 """
 import base64
 from collections import OrderedDict
@@ -75,6 +84,8 @@ SEATS = 25                  # test subscriptions open at once
 TEST_KEPT = 200             # answers held
 TEST_KEEP_S = 1800          # KEEP_S of the test store: a month there lasts minutes or a day, and a seat is free again this long after the paid time
 TEST_LATE_S = 300           # Apple does answer, but with the period that is just over: how long past it a test plan waits for its renewal
+CHECK_S = 300               # one test notification per store in this time
+CHECK_STATUS_S = 10         # and one question about its delivery
 
 
 class _Lane:
@@ -128,6 +139,8 @@ def _small():
 
 _main = _live()             # the store this server is for: the live one, or the test store on a separate test server
 _tests = _small()           # the test store beside the live one
+_proof = {"Production": {}, "Sandbox": {}}       # store -> what we know of its test notification (memory only)
+_checking = threading.Lock()                     # one question of check() at a time; purchases and notices never take it
 
 
 class Denied(Exception):
@@ -588,8 +601,11 @@ def notified(payload):
         _, verifier = _services(*config)
         note = _decoded(verifier.verify_and_decode_notification, payload)
         signed = getattr(note.data, "signedTransactionInfo", None) if note.data else None
-        if not signed:
-            return False                         # a test message or a summary
+        if not signed:                           # a test message or a summary
+            if (getattr(note, "notificationType", None) == "TEST" and note.data and note.data.environment == config[0]
+                    and note.data.bundleId == BUNDLE):
+                _proof[config[0]]["came"] = time.time()
+            return False
         tx = _decoded(verifier.verify_and_decode_transaction, signed)
     finally:
         lane.told.release()
@@ -602,6 +618,73 @@ def notified(payload):
         lane.stale[original] = time.time()
         lane.quiet.pop(original, None)
     return True
+
+
+# ---------------------------------------------------------------- the owner's proof that Apple's messages arrive and are read
+def check(ask=None, status=None):
+    """GET /admin/apple_check.json -> (HTTP status, answer). Without a question: what is remembered, nobody is asked. ask=<store>: Apple sends one
+    test notification for it. status=<store>: what Apple says about its delivery. Never Apple's token, a payload or a reason in Apple's words."""
+    env, config = ask or status, _config()
+    if env is not None and env not in _proof or ask and status:
+        return 400, {"error": "invalid_request"}
+    stores = {c[0]: c for c in (config, _testers(config)) if c}
+    out = {"on": bool(config), "stores": {name: _facts(name) for name in stores}}
+    if env is None:
+        return 200, out
+    out["asked_now"] = False
+    if env not in stores:
+        return 200, dict(out, why="store_off")
+    if not _checking.acquire(blocking=False):
+        return 200, dict(out, why="busy")
+    try:
+        now, row = time.time(), _proof[env]
+        wait = row.get("asked", 0) + CHECK_S - now if ask else row.get("status_asked", 0) + CHECK_STATUS_S - now
+        if status and not row.get("token"):
+            out["why"] = "nothing_to_ask_about"
+        elif wait > 0:
+            out.update(why="too_soon", again_in_s=int(wait) + 1)
+        elif not _works(stores[env]):
+            out["why"] = "not_ready"             # the key or Apple's library does not work
+        else:
+            _call(_services(*stores[env])[0], row, now, bool(ask))
+            out["asked_now"] = True
+    finally:
+        _checking.release()
+    out["stores"][env] = _facts(env)
+    return 200, out
+
+
+def _call(client, row, now, ask):
+    """One question to Apple; what it said goes into row. The time counts from before the question: a refusal uses it up too."""
+    if ask:
+        for old in ("token", "answer", "attempts", "status_asked", "status"):
+            row.pop(old, None)
+        row["asked"] = now
+    else:
+        for old in ("attempts", "status"):       # an answer that fails never stands beside an older list
+            row.pop(old, None)
+        row["status_asked"] = now
+    try:
+        if ask:
+            token = client.request_test_notification().testNotificationToken
+            row["token"], row["answer"] = token, {"accepted": bool(token)}
+        else:
+            tries = client.get_test_notification_status(row["token"]).sendAttempts or []
+            row["attempts"] = [(getattr(t.sendAttemptResult, "value", None) or "unknown", (t.attemptDate or 0) / 1000) for t in tries]
+            row["status"] = {"ok": True}
+    except Exception as exc:                     # never its words: they can quote the address with Apple's token in it
+        http, code = getattr(exc, "http_status_code", None), getattr(exc, "raw_api_error", None)
+        said = {"http_status": http, "apple_error": code if isinstance(code, int) else None} if isinstance(http, int) else {"error": "no_clear_answer"}
+        row["answer" if ask else "status"] = {"accepted" if ask else "ok": False, **said}
+
+
+def _facts(env):
+    row = dict(_proof[env])
+    when = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)) if t else None        # noqa: E731
+    asked, came = row.get("asked"), row.get("came")
+    return {"asked": when(asked), "request": row.get("answer"), "arrived": bool(asked and came and came >= asked), "last_test_notice": when(came),
+            "delivery": {"asked": when(row.get("status_asked")), "answer": row.get("status"),
+                         "attempts": [{"result": word, "at": when(at)} for word, at in row.get("attempts", ())]}}
 
 
 def handle_post(handler, n, notice=False):
