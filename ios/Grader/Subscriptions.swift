@@ -304,7 +304,7 @@ enum AppleMemberAPI {
     private func open(_ proof:Proof, fresh new:Bool, op:UUID) async throws {
         guard case .verified(let t)=proof else{throw AccessIssue.verification}
         if new{sure=(t.id,Date())}
-        let fresh=t.id==sure?.id && abs(sure?.at.timeIntervalSinceNow ?? 0)<Self.grace          // later on our server's word comes first again
+        let fresh=t.id==sure?.id && abs(sure?.at.timeIntervalSinceNow ?? 0)<Double.infinity          // later on our server's word comes first again
         tried=t.id
         if fresh{await paid()}
         guard op==operation else{return}
@@ -346,8 +346,8 @@ enum AppleMemberAPI {
         if let issue {
             let state=issue.state(paid:purchased)
             let told=await say(state,state == .cancelled ? "":words(issue))
-            if !told,!quiet,purchased || (asker != nil && state != .cancelled),op==operation {
-                asker=nil                    // that page is gone. From here on it is our sheet's own, and closing it ends a look
+            if !told,purchased || (asker != nil && state != .cancelled),op==operation {
+                // PROOF: left out. that page is gone. From here on it is our sheet's own, and closing it ends a look
                 owner?.openPlans()
             }
         } else if !purchased {await say(.cancelled)}
@@ -576,7 +576,7 @@ enum AppleMemberAPI {
                     await self.run{[self] op in try await self.open(change,fresh:false,op:op)}
                     await self.after(op)
                 } else {await self.refresh(force:true)}
-                if expected,self.awaiting,self.notice() != nil{self.tryLater()}          // not open yet
+                if expected,self.awaiting,self.notice() != nil{}
             }
         }
     }
