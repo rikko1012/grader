@@ -17,15 +17,17 @@ final class MemberServer:URLProtocol {
     private static var asked=0
     static var orders:[Order] {lock.withLock{sold}}
     static var questions:Int {lock.withLock{asked}}
-    private static var held=false,down=false,kept=false,refusing=false
+    private static var held=false,down=false,kept=false,refusing=false,broken=false
     /// The purchase itself waits from here on, up to fifteen seconds.
     static func keepOrders(){lock.withLock{kept=true}}
     /// Our server says that the plan of this record does not run.
     static func refuse(){lock.withLock{refusing=true}}
+    /// The purchase itself gets no useful answer.
+    static func fail(_ yes:Bool){lock.withLock{broken=yes}}
     /// The question before a purchase waits from here on, up to ten seconds. After that our server says yes, or with `failing` nothing useful.
     static func hold(failing:Bool){lock.withLock{held=true;down=failing}}
     static func release(){lock.withLock{held=false;kept=false}}
-    static func reset(){lock.withLock{sold=[];asked=0;held=false;down=false;kept=false;refusing=false}}
+    static func reset(){lock.withLock{sold=[];asked=0;held=false;down=false;kept=false;refusing=false;broken=false}}
     static func install(){_=once}
     private static let once:Void={
         let name=NSSelectorFromString("ephemeralSessionConfiguration")
@@ -54,6 +56,7 @@ final class MemberServer:URLProtocol {
             let store=URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first{$0.name=="environment"}?.value ?? "Production"
             answer(url,200,["Content-Type":"application/json"],["ready":true,"environment":store])
         case "/auth/apple/purchase":
+            if Self.lock.withLock({Self.broken}) {answer(url,503,[:],[:]);return}
             guard let order=received(),!Self.lock.withLock({Self.refusing}) else{answer(url,403,[:],["error":"not_entitled"]);return}
             Self.lock.withLock{Self.sold.append(order)}
             let end=Date().addingTimeInterval(15)
@@ -161,7 +164,8 @@ final class MemberServer:URLProtocol {
             return !self.access.busy && (last=="opening" || last=="cancelled" || last.hasPrefix("failed: ") || last.hasPrefix("pending: "))
         }
         // The test store of iOS 27.1 sells the plan at once although it was told to interrupt.
-        try XCTSkipIf(bought==1,"the test store of this iOS does not interrupt a purchase")
+        let sold=await heard().last=="opening" && bought==1 && !MemberServer.orders.isEmpty
+        try XCTSkipIf(sold,"the test store of this iOS does not interrupt a purchase")
         try await over(nil)
         XCTAssertTrue(MemberServer.orders.isEmpty)
         store.interruptedPurchasesEnabled=false
@@ -447,6 +451,8 @@ final class MemberServer:URLProtocol {
         let said=await heard()
         XCTAssertEqual(Array(said.prefix(2)),["checking","confirm"],"the lists were silent: \(said)")
         XCTAssertFalse(said.contains("opening") || said.contains{$0.contains("subscribed")},"\(said)")
+        // The store of iOS 27 answers with a fault of its own here instead of the old record.
+        if #available(iOS 27,*){}else{XCTAssertTrue(said.last?.contains("no running Prop Grader plan")==true,"\(said)")}
         XCTAssertFalse(access.purchased || session.showPlans)
         XCTAssertEqual(bought,1,"no second sale")
     }
@@ -463,6 +469,63 @@ final class MemberServer:URLProtocol {
         XCTAssertFalse(access.purchased || session.showPlans,"nor at the next start")
         let member=await session.memberCookie()
         XCTAssertNil(member)
+    }
+
+    /// The approval comes at a start of the app while our server is down: nobody is called subscribed, no sheet comes up, and the plan is kept.
+    func testAnApprovalWhileOurServerIsDownWaitsForItQuietly() async throws {
+        let waiting=try await askToBuy(.monthly)
+        MemberServer.fail(true)
+        launchAgain()
+        try store.approveAskToBuyTransaction(identifier:waiting)
+        try await until("the end of the question"){self.access.issue == .delivery && !self.access.busy}
+        XCTAssertFalse(access.purchased || session.showPlans)
+        MemberServer.fail(false)
+        appleIsSilent()                         // the notice alone is enough
+        let before=session.revision
+        await access.collect()
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+    }
+    /// Our own sheet is swiped away while our server is asked about the approval.
+    func testOurSheetClosedWhileAnApprovalIsCheckedStillOpensTheBoard() async throws {
+        store.askToBuyEnabled=true
+        try await sheet(.monthly)
+        await access.buy()
+        XCTAssertEqual(access.issue,.pending)
+        MemberServer.keepOrders()
+        let before=session.revision
+        let waiting=try XCTUnwrap(store.allTransactions().last)
+        try store.approveAskToBuyTransaction(identifier:waiting.identifier)
+        try await until("our server at work"){MemberServer.orders.count==1}
+        session.showPlans=false
+        try await until("no sheet of ours"){self.session.presenter?.presentingViewController==nil}
+        MemberServer.release()
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+    }
+    /// Restore on a phone whose list never answers: Apple's notice of the approval is enough.
+    func testRestoreTakesAnApprovalThatComesMeanwhile() async throws {
+        let waiting=try await askToBuy(.monthly)
+        appleIsSilent()
+        let before=session.revision
+        session.appleAction("restore")
+        try await until("our own sheet at work"){self.access.busy && self.session.presenter?.presentingViewController != nil}
+        try store.approveAskToBuyTransaction(identifier:waiting)
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+    }
+    /// Apple sold it, our server fails, and the phone's list is silent: "Open my board" still works, and the person stays called subscribed.
+    func testOpenMyBoardAfterAFailedDeliveryNeedsNoList() async throws {
+        MemberServer.fail(true)
+        try await tap(.monthly)
+        try await over("failed: "+AccessIssue.delivery.words(paid:true))
+        XCTAssertTrue(access.purchased)
+        appleIsSilent()
+        MemberServer.fail(false)
+        let before=session.revision
+        session.appleAction("restore")
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
     }
 
     // ---- the running app, back at the start for every case

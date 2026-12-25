@@ -93,7 +93,7 @@ for ios in $wanted; do
   df -h / | tail -1
   echo "::endgroup::"
   if [[ "$ended" == 0 && "$passed" == "$cases" ]]; then note "iOS $ios ($build): all $passed purchase cases passed"
-  elif [[ "$ended" == 0 && "$passed" -ge 22 && $((passed+skipped)) == "$cases" ]]; then note "iOS $ios ($build): $passed purchase cases passed, $skipped left out: Apple's test store cannot do them on this version"
+  elif [[ "$ios" == 27.* && "$ended" == 0 && "$skipped" -le 6 && $((passed+skipped)) == "$cases" ]]; then note "iOS $ios ($build): $passed purchase cases passed, $skipped left out: Apple's test store cannot do them on this version"
   else bad=1; note "iOS $ios ($build): $passed of $cases purchase cases passed"; echo "::error::Purchase cases failed on iOS $ios"; fi
 done
 echo; cat "$out/summary.txt"
