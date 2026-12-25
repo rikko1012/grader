@@ -16,7 +16,7 @@
       var n = i.parentNode.querySelector('span');
       return n && n.firstChild && n.firstChild.nodeType === 3 ? n.firstChild.nodeValue.trim() : '';      /* not the count of open lines behind it */
     }).filter(Boolean), a = s[0] || '', b = s[1] || a;
-    return ['3-pick ' + a + ' Flex, unders only', 'Highest chance 2-pick ' + a, '4-pick ' + b + ' slip on Underdog'];
+    return ['3-pick ' + a + ' Flex, unders only', 'Highest chance 2-pick ' + a, '4-pick ' + b + ' slip on Underdog'].map(function (t) { return t.replace(/ +/g, ' ').trim(); });
   }
   function chips(first) {
     return '<div class="gb-chips" role="group" aria-label="Examples">' + (first || '') + examples().map(function (t) {
