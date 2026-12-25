@@ -370,8 +370,8 @@
     c.r = opts.r;
     if (newer && c.researchState === 'error') load(c);          /* research that did not come is asked for again with the card's own reading */
     /* A regrade gives every open card a new reading at once. Research older than ten minutes is read again beside it, each card at its own
-       moment of the two minutes after, as when pages read on their own clocks. */
-    else if (newer && !c.again && c.readAt && Date.now() - c.readAt > 600000) c.again = setTimeout(() => { c.again = 0; load(c, true); }, Math.random() * 120000);
+       moment of the five minutes after. */
+    else if (newer && !c.again && c.readAt && Date.now() - c.readAt > 600000) c.again = setTimeout(() => { c.again = 0; load(c, true); }, Math.random() * 300000);
     c.side = opts.side;
     c.head = opts.head;
     c.redraw = opts.redraw;

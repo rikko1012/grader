@@ -11,13 +11,13 @@ from tests.test_live3_1225_load700 import MEMBERS, fine, run, show
 @pytest.mark.parametrize("spread", [30])
 def test_dear_cards_on(tmp_path, spread):
     pytest.importorskip("brotli")
-    got = run(True, spread=spread, cost=.05, restart=False, regrade=60, tmp=tmp_path)
+    got = run(True, spread=spread, cost=.05, restart=False, tmp=tmp_path)
     show(got)
     assert got["regrade"]["cards that say it"] == MEMBERS and fine(got["regrade"]), got
 
 
 def test_dear_cards_off(tmp_path):
     pytest.importorskip("brotli")
-    got = run(False, cost=.05, restart=False, regrade=60, tmp=tmp_path)
+    got = run(False, cost=.05, restart=False, tmp=tmp_path)
     show(got)
     assert fine(got["regrade"]), got

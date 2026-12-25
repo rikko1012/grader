@@ -53,11 +53,11 @@ def member(n, plan, rows, seen):
             body = gzip.decompress(body) if code == "gzip" else brotli.decompress(body)
         return st, body, tag
 
-    def news():
-        """the board on this page is a newer one: once it is after the regrade, the open card's number has moved"""
+    def news(mine=True):
+        """the board on this page is a newer one; mine: the open card's own row is among those that changed, and its document is read again"""
         if on and now() - read["edge"] > 60:                             # edgeIfStale, with news on the board
             later(now(), "edge")
-        if now() > plan["regrade"] and not told:
+        if mine and now() > plan["regrade"] and not told:
             nonlocal due
             if due <= now():                                             # one moment for one card (cardMoment), whatever comes until then
                 due = now() + rng.random() * plan["spread"] * on
@@ -86,7 +86,7 @@ def member(n, plan, rows, seen):
                 elif b'"same"' not in body[:60]:
                     v = b["v"]                                           # (a version newer than the stamp's is found at the next question)
                     etag = f'"{v}"'
-                    news()
+                    news(card["line"].split("id=")[1].encode() in body)
             later(now() + (min(60, 5 * 2 ** fails) * (1 + rng.random() * .3)), "ask")
         elif what == "board":
             st, body, tag = get("board", "/api/upgrade/board?sport=nba", **{"If-None-Match": etag})
@@ -107,9 +107,9 @@ def member(n, plan, rows, seen):
                     told = True
                     seen.append(round(now(), 2))
                 # beside the document, as in the release before and for a moved line; with live lines a new number's research is the same (stillOn), and
-                # is read again only when it is older than ten minutes, at a moment of the next two: here every card is open that long
+                # is read again only when it is older than ten minutes, at a moment of the next five: here every card is open that long
                 if on and plan["what"] != "lines":
-                    later(now() + rng.random() * 120, "research", rec["offer"]["revision"])
+                    later(now() + rng.random() * 300, "research", rec["offer"]["revision"])
                 else:
                     get("research", f"/api/upgrade/player-research?sport=nba&book={card['line'].split('book=')[1].split('&')[0]}&id={card['line'].split('id=')[1]}&rev={quote(rec['offer']['revision'])}")
             elif a[0] < 4 and st in (502, 503, 504, "TimeoutError", "ConnectionRefusedError", "ConnectionResetError", "RemoteDisconnected"):

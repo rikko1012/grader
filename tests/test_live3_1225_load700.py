@@ -151,8 +151,8 @@ def table(rows):
     return out
 
 
-def run(on, spread=30, cost=COST_S, share=.4, restart=True, tmp=None, quiet=20, regrade=60, back=50, how="numbers"):
-    """-> what 700 members saw in three windows: nothing new but the usual few numbers, a regrade of `share` of the board (every open card is
+def run(on, spread=30, cost=COST_S, share=.4, restart=True, tmp=None, quiet=20, regrade=80, back=50, how="numbers"):
+    """-> what 700 members saw in three windows: nothing new but the usual few numbers, a regrade of `share` of the board (seen by the pages up to half a minute later; every open card is
     in it), and after a restart."""
     site = Site(on, share, cost)
     try:
@@ -263,7 +263,7 @@ def test_the_line_of_every_open_card_moves_at_once(tmp_path, spread):
     """350 markets move their line in one step. 60: the page gives that many cards up to a minute between them (upgrade-hub.js lineMoment);
     2: what a single moved line gets, for comparison. A moved line's past games are new for the server too."""
     pytest.importorskip("brotli")
-    got = run(True, spread=spread, restart=False, how="lines", regrade=90, tmp=tmp_path)
+    got = run(True, spread=spread, restart=False, how="lines", regrade=110, tmp=tmp_path)
     show(got)
     assert got["regrade"]["line"]["n"], got
     if spread == 60:

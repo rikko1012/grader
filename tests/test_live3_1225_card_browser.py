@@ -241,7 +241,7 @@ def test_what_the_member_set_on_the_card_stays_when_a_number_moves(engine, env, 
         assert n.lines and p.evaluate(f"()=>document.querySelector('{test}').value") == mine
         assert not [u for _, u in g.reads[seen:] if u.startswith("player-research")]
         # half an hour later it is old: read once more, at a moment of its own, and what the member set stays also then
-        p.evaluate("()=>{Math.random=()=>.02;__later=1800000}")
+        p.evaluate("()=>{Math.random=()=>.01;__later=1800000}")
         n.put(p=.6413, projection=30.2)
         says(p, "64.1%")
         end = time.time() + 12
