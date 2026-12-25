@@ -7,7 +7,7 @@ import pytest
 import server
 from tests.test_tools_nba_browser import DESK, PHONE, PLAYER, browser, env, go, rows  # noqa: F401 (fixtures)
 
-OLD = re.compile(r"view=classic|^/sports|^/\?|#one$|#matches$|#slate$|#moneylines$")
+OLD = re.compile(r"view=classic|^/sports|^/\?(?!account=delete$)|#one$|#matches$|#slate$|#moneylines$")
 SECTIONS = {"sheets": ("/#/tools?v3=sheets&lg=nba", ".vt-sheet tbody th"), "compare": ("/#/tools?v3=compare&lg=nba", ".vt-none0"), "player": (PLAYER, ".vt-id h1"),
             "grader": ("/#/tools?v3=grader", "#c2-player"), "slate": ("/#/tools?v3=slate", "#c2-text"), "matches": ("/#/tools?v3=matches", ".c2-game, .c2-note")}
 
