@@ -6339,7 +6339,7 @@ export function mount(C) {
       if(to){e.preventDefault();to.querySelector('.h-player')?.focus();to.scrollIntoView({block:'nearest'});}
     });
   }
-  function generationSummary(){
+  function generationSummary(counted){
     const n=$('hub-generation-slips').value,size=$('hub-generation-count').value;
     const own=BM()&&{game:H.bm.game,around:H.bm.around}[H.bm.id],one=own?String(own).split('|')[0]:'';      /* these two build from one sport, ticked or not */
     /* a ticked sport whose box is put away (no open lines on this app now, .sb-sport-empty) is not named: the chip at the top counts these */
@@ -6351,12 +6351,12 @@ export function mount(C) {
     const ticked=[...$('hub-generation-sports').querySelectorAll('input:checked')].map(x=>x.value), off=marketList(ticked).filter(m=>H.genMarketsOff.has(m.k)).length;
     const active=(sideText?1:0)+(off?1:0);
     $('hub-generation-filter-count').textContent=active?`${active} active`:'';
-    try{paintGenCounts();}catch(e){/* the sport boxes keep their names */}
+    if(!counted)try{paintGenCounts();}catch(e){/* the sport boxes keep their names */}
     const known=ticked.filter(s=>typeof H.genOpen?.[s]==='number'),open=known.reduce((a,s)=>a+H.genOpen[s],0);
     const avail=!own&&known.length&&known.length===ticked.length?` · ${open.toLocaleString()} open ${open===1?'line':'lines'} for this request`:'';
     $('hub-generation-summary').textContent=sports.length?`${n} ${n==1?'slip':'slips'} × ${size} ${size==1?'pick':'picks'} · ${book} · ${sports.join(' + ')}${avail}${sideText?' · '+sideText:''}${off?` · ${off} ${off===1?'market':'markets'} left out`:''}${BM()&&H.bm.id!=='top'?' · '+bmTitle(bmOptions()).replace(/ · /g,' '):''}`:boxes.every(away)?'No open lines on this platform right now.':'Select at least one sport to build your batch.';
   }
-  $('hub-generation-sports').addEventListener('scout-sports',()=>generationSummary());      /* slips.js put a box away or brought one back */
+  $('hub-generation-sports').addEventListener('scout-sports',()=>generationSummary(true));      /* slips.js put a box away or brought one back */
   $('hub-generation-markets-list')?.addEventListener('change',e=>{const x=e.target.closest('input[type=checkbox]');if(!x)return;
     if(x.checked)H.genMarketsOff.delete(x.value);else H.genMarketsOff.add(x.value);generationSummary();});
   /* the list follows the ticked sports and is read when More filters opens (the boards load through the page's shared cache) */
