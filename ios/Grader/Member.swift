@@ -151,7 +151,7 @@ import UniformTypeIdentifiers
                 followEdge()
                 return
             }
-            load(Site.memberDestination(Site.board(route=="edge" ? "board":route),host:member.domain));return
+            load(Site.board(route=="edge" ? "board":route));return
         }
         if Site.shortcuts[route] != nil {
             if web.url==nil{load(Site.publicRoot)}
@@ -413,7 +413,7 @@ import UniformTypeIdentifiers
                 abandonAuth();generation=UUID();retryLine=nil;lastSiteURL=nil;pending=nil;lastGesture=nil
                 signingOut=true;logoutNeeded=true;loading=true
                 edgeTask?.cancel();dismissSiteDialog();discardExport();study=nil
-                logoutRoot=Site.sandboxEnabled && w.url?.host==Site.sandboxRoot.host ? Site.sandboxRoot:Site.memberRoot
+                logoutRoot=Site.memberRoot
                 if u.host != logoutRoot.host {
                     decisionHandler(.cancel)
                     load(logoutRoot.appendingPathComponent("auth/logout"))
@@ -599,7 +599,7 @@ extension GraderSession {
             web.navigationDelegate=nil;web.uiDelegate=nil
             replaceBrowser()
             loading=true
-            load(Site.memberDestination(destination,host:cookie.domain))
+            load(destination)
         }
     }
     func expireApple(_ prior:HTTPCookie, operation:UUID) async {

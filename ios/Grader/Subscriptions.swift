@@ -29,7 +29,11 @@ private enum AppleMemberAPI {
     static func readyForPurchase() async -> Bool {
         guard let result=try? await AppTransaction.shared,case .verified(let app)=result,
               let base=Site.purchaseRoot(environment:Self.environment(app.environment)) else{return false}
-        let origin=base.appendingPathComponent("auth/apple/status")
+        // Whether test purchases are taken is asked for the test store alone. An older server ignores the
+        // question and answers Production, which the comparison below then refuses.
+        let mine=Self.environment(app.environment)
+        var origin=base.appendingPathComponent("auth/apple/status")
+        if mine=="Sandbox" {origin.append(queryItems:[URLQueryItem(name:"environment",value:mine)])}
         let config=URLSessionConfiguration.ephemeral
         config.urlCache=nil;config.urlCredentialStorage=nil
         config.httpCookieStorage=nil;config.httpShouldSetCookies=false
@@ -41,7 +45,7 @@ private enum AppleMemberAPI {
             let (data,response)=try await session.data(from:origin)
             guard let http=response as? HTTPURLResponse,http.url==origin,http.statusCode==200,
                   let state=try? JSONDecoder().decode(Status.self,from:data),state.ready else{return false}
-            return state.environment==Self.environment(app.environment)
+            return state.environment==mine
         } catch {return false}
     }
     static func exchange(_ transaction:String, environment:String) async throws -> HTTPCookie {

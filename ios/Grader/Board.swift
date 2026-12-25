@@ -121,12 +121,8 @@ enum PhoneBridge {
     }
     """#
     static func start(on c:WKUserContentController) {
-        func configured(_ source:String)->String {
-            guard Site.sandboxEnabled else{return source}
-            return source.replacingOccurrences(of:"cs2-scout.onrender.com",with:"cs2-scout.onrender.com','sandbox.propsgrader.com")
-        }
-        c.addUserScript(WKUserScript(source:configured(privacy),injectionTime:.atDocumentStart,forMainFrameOnly:true))
-        var script=configured(install)
+        c.addUserScript(WKUserScript(source:privacy,injectionTime:.atDocumentStart,forMainFrameOnly:true))
+        var script=install
 #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--fixture"){
             script=script.replacingOccurrences(of:"if (!e.isTrusted) return;",with:"if (!e.isTrusted && location.origin!=='http://127.0.0.1:8764') return;")
