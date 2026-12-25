@@ -171,6 +171,7 @@ def test_the_boards_requests(site, engine, theme, w):
     assert "Golden State Warriors" in said, said
     said = ask(p, "raptors overs")                                            # a team we know, without a line: no question, no guess
     assert "No Toronto Raptors lines on the board right now." in said, said
+    assert p.locator("#hub-q").is_visible() and p.locator("#hub-q").input_value() == "raptors overs"      # the words stay, to be corrected
     assert len({r[1] for r in lines(p)}) > 2                                  # and the Warriors' lines do not stand under it
     shot(p, "board-none")
     p.locator(".h-gq-b").first.click()
@@ -250,6 +251,20 @@ def test_the_slips_questions(site, engine, theme, w):
         fits(p, f"{SLIP} .dx-ask")
         p.locator(f"{SLIP} .dx-ask").scroll_into_view_if_needed()
         shot(p, "slip-" + words.split()[-1])
+
+
+def test_a_team_word_of_another_league_is_not_guessed_and_a_day_is_said(site, monkeypatch):
+    monkeypatch.setattr(genie_ai, "active", lambda: False)                   # Google off: our own rules alone
+    p = site("/#/slips?tab=build")
+    p.wait_for_selector("#gb-ask")
+    p.locator("#gb-q").fill("2-pick cs2 slip on underdog, no falcons")
+    p.locator("#gb-go").click()
+    p.wait_for_function("document.querySelector('#gb-out [data-gb-rest]')")
+    said = p.locator("#gb-out").inner_text()
+    assert "falcons" in said and "Atlanta" not in said and not p.built, said
+    said = tell(p, "2-pick nba slip tonight, no knicks")                      # and the batch with those words is saved
+    got = slips(p)
+    assert "every day on the board" in said and got and "NYK" not in {x[1] for s in got for x in s}, (said, got)
 
 
 def test_the_lakers_do_not_play_today(site, env):  # noqa: F811

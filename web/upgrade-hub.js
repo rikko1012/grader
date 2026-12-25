@@ -248,12 +248,11 @@ export function mount(C) {
     if(named.length>4)return null;
     return {label:listOf([...new Set(named.map(p=>p.show))]),sports:[...new Set(P0.map(p=>p.s))],test:r=>{const n=plainWords(r.player.name);return named.some(p=>r.sport===p.s&&within(n,p.full));}};
   }
-  /* a team of these leagues without a line up right now: known all the same, so nobody has to ask what the word means */
+  /* a team without a line up right now, in the sports of the request only ("cs2, no falcons" is not Atlanta): known all the same */
   function idleTeam(text,sports) {
-    const q=plainWords(text), all=[];if(q.length<3)return null;
-    for(const s of Object.keys(TEAMS))for(const x of TEAMS[s].split('|')){const [full,,more]=x.split(':'),w=full.split(' ');
-      if(q===full||q===w[w.length-1]||q===w.slice(0,-1).join(' ')||(more||'').split(',').includes(q))all.push({s,show:full.replace(/(^| )\p{L}/gu,c=>c.toUpperCase())});}
-    const own=all.filter(h=>sports.includes(h.s)), hit=own.length?own:all;
+    const q=plainWords(text), hit=[];if(q.length<3)return null;
+    for(const s of sports)for(const x of (TEAMS[s]||'').split('|')){const [full,,more]=x.split(':'),w=full.split(' ');
+      if(q===full||q===w[w.length-1]||q===w.slice(0,-1).join(' ')||(more||'').split(',').includes(q))hit.push({s,show:full.replace(/(^| )\p{L}/gu,c=>c.toUpperCase())});}
     return hit.length?{idle:true,label:listOf([...new Set(hit.map(h=>h.show))]),sports:[...new Set(hit.map(h=>h.s))],test:()=>false}:null;
   }
   /* -> {found, missing, idle}: idle = the names of wanted teams we know that have no line up (they are in missing too); a left-out one is
@@ -465,7 +464,7 @@ export function mount(C) {
     A.busy=false;
     if(d.ask){A.perm=true;const box=$('hub-genie');box.hidden=false;geniePermission(box,yes=>{A.perm=false;askBoard(t,yes);});return;}
     if(d.error){A.said=d.error;return paintAsk();}
-    const none=said=>{if(askOn())askUndo(true);A.said=said;paintAsk();};           /* the last request's lines never stand under this one's "no lines" */
+    const none=said=>{A.said=said;if(askOn())askUndo(true);paintAsk();};           /* the last request's lines never stand under this one's "no lines" */
     if(d.missing.length&&d.missing.length===d.idle.length)return none(`No ${listOf(d.idle)} lines on the board right now.`);
     if(d.missing.length)return none(`Not on the board right now: ${listOf(d.missing.map(x=>`“${x}”`))}. Check the spelling, or try one of these.`);
     if(!d.known&&!d.found.length)return none('Not sure what to show for that. Try one of these.');
@@ -513,7 +512,7 @@ export function mount(C) {
   }
   function askUndo(quiet) {
     const b=H.ask?.back;if(!b)return;
-    H.ask=null;H.asking='';A.offer='';Object.assign(H,b,{page:0});askedSport=H.sport;
+    H.ask=null;H.asking=quiet===true?A.text:'';A.offer='';Object.assign(H,b,{page:0},H.asking?{q:''}:{});askedSport=H.sport;
     section('board');scrollTop();load(false,visibleSports(),true);paintAsk();if(quiet!==true)$('hub-count')?.closest('.h-table-title')?.scrollIntoView({block:'nearest'});
   }
   const allowed = () => Object.keys(SPORTS).filter(s => R.me.sports && R.me.sports[s]);
