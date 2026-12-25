@@ -112,7 +112,7 @@ struct SessionView:View {
             // .inactive too meant a black screen behind every system window: the sign-in sheet, a notification pulled down, an Apple prompt.
             if phase == .background{Ink.base.ignoresSafeArea().accessibilityHidden(true)}
         }
-        .sheet(isPresented:$live.showPlans){SubscriptionSheet(access:live.subscriptions)}
+        .sheet(isPresented:$live.showPlans,onDismiss:{live.subscriptions.left()}){SubscriptionSheet(access:live.subscriptions)}
         .sheet(item:$live.study){study in ResearchSheet(study:study)}
         .sheet(isPresented:Binding(get:{live.share != nil},set:{if !$0{live.share=nil}}),onDismiss:{
             if let file=fileToRemove {try? FileManager.default.removeItem(at:file);fileToRemove=nil}

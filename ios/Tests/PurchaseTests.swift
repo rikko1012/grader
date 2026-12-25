@@ -54,7 +54,7 @@ final class MemberServer:URLProtocol {
             let store=URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first{$0.name=="environment"}?.value ?? "Production"
             answer(url,200,["Content-Type":"application/json"],["ready":true,"environment":store])
         case "/auth/apple/purchase":
-            guard let order=received(),!Self.lock.withLock({Self.refusing}) else{answer(url,403,[:],["ok":false]);return}
+            guard let order=received(),!Self.lock.withLock({Self.refusing}) else{answer(url,403,[:],["error":"not_entitled"]);return}
             Self.lock.withLock{Self.sold.append(order)}
             let end=Date().addingTimeInterval(15)
             while Self.lock.withLock({Self.kept}),Date()<end {Thread.sleep(forTimeInterval:0.05)}
@@ -174,6 +174,19 @@ final class MemberServer:URLProtocol {
         let waiting=try XCTUnwrap(store.allTransactions().last)
         try store.approveAskToBuyTransaction(identifier:waiting.identifier)
         try await board(Self.yearly,after:before)
+        XCTAssertEqual(bought,1)
+    }
+    /// The same without Apple's notice of the sale: the look the app takes at the end of its start.
+    func testAskToBuyApprovedWhileTheAppWasClosedWithoutANotice() async throws {
+        let waiting=try await askToBuy(.monthly)
+        session.subscriptions=SubscriptionAccess(owner:session)
+        try store.approveAskToBuyTransaction(identifier:waiting)
+        try await until("the approval"){self.bought==1}
+        try await Task.sleep(for:.seconds(1))
+        XCTAssertTrue(MemberServer.orders.isEmpty)
+        let before=session.revision
+        await access.collect()
+        try await board(Self.monthly,after:before)
         XCTAssertEqual(bought,1)
     }
     func testAskToBuyApprovedAfterTheSignInWasOnlyOpened() async throws {
@@ -373,12 +386,10 @@ final class MemberServer:URLProtocol {
         try await until("our server at work"){MemberServer.orders.count==1}
         session.noteGesture()
         await post("restore")
-        try await until("our own screen says that the board is on its way"){
-            let said=await self.heard()
-            return self.session.showPlans && self.access.purchased && self.access.issue==nil && said.count>3
-        }
+        try await until("an answer to the tap"){await self.heard().count>3}
         let said=await heard()
         XCTAssertEqual(said,["checking","confirm","opening","opening"])
+        XCTAssertTrue(access.busy && access.purchased && !session.showPlans,"no screen of ours over the page")
         MemberServer.release()
         try await board(Self.monthly,after:before)
         XCTAssertEqual(bought,1)

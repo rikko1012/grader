@@ -24,7 +24,7 @@ import JavaScriptCore
         precondition(share("0","USD")==nil)
 
         let faults:[AccessIssue]=[.interrupted,.conflict,.unavailable,.verification,.missing,.pending,.delivery,.disabled,.unreachable,
-                                  .offline,.notAllowed,.notSold,.billing,.restoring,.refused(7),.closed]
+                                  .offline,.notAllowed,.notSold,.billing,.restoring,.refused(7),.closed,.ended]
         // Only these four always come before Apple's payment sheet. All others may follow it, and Apple can sell a plan after its sheet has
         // closed: they never say that nothing was bought or charged. Nor does any, once this person has been to that sheet.
         let before:[AccessIssue]=[.unavailable,.disabled,.unreachable,.billing]
@@ -42,9 +42,17 @@ import JavaScriptCore
                 precondition(words.contains("Restore purchases")==[.verification,.delivery].contains(fault),words)
                 precondition(words.contains("last payment")==(fault == .billing),words)
             }
-            if fault == .pending {precondition(after==open && fault.state == .pending);continue}
+            if fault == .pending {precondition(after==open && fault.state(paid:false) == .pending && fault.state(paid:true) == .pending);continue}
+            // No plan runs: never "you're subscribed", whatever the phone's own record said before, and Apple's own page is the way on.
+            if fault == .ended {
+                precondition(after==open && !open.contains("subscribed") && open.contains("no running"),open)
+                precondition(fault.wayOn(paid:true) == .manage && fault.state(paid:true) == .failed && fault.state(paid:false) == .failed)
+                continue
+            }
             // Paid: never again a word that sends somebody back to buying, and always the way to the board.
-            precondition(fault.state == .failed && after.hasPrefix("You’re subscribed") && after.contains("never charges you"),after)
+            let unpaid:PurchaseState=fault == .closed ? .cancelled:.failed
+            precondition(fault.state(paid:true) == .failed && fault.state(paid:false)==unpaid,open)
+            precondition(after.hasPrefix("You’re subscribed") && after.contains("never charges you"),after)
             precondition(!after.contains("Nothing was bought") && [.board,.close].contains(fault.wayOn(paid:true)),after)
         }
         precondition(AccessIssue.refused(7).words(paid:false).contains("(code 7)"))
@@ -58,7 +66,7 @@ import JavaScriptCore
         precondition(PurchaseState.stillExpected(session:nil) && PurchaseState.stillExpected(session:"apple.x.y"))
         for whop in ["user_1.x.y","apple","","whop.apple.x"] {precondition(!PurchaseState.stillExpected(session:whop))}
         precondition(AccessIssue.closed.wayOn(paid:false) == .again)
-        precondition(AccessIssue.billing.wayOn(paid:false) == .manage && AccessIssue.unavailable.wayOn(paid:false) == .reload)
+        precondition(AccessIssue.ended.wayOn(paid:false) == .manage && AccessIssue.billing.wayOn(paid:false) == .manage && AccessIssue.unavailable.wayOn(paid:false) == .reload)
         precondition(AccessIssue.conflict.wayOn(paid:false) == .close && AccessIssue.unreachable.wayOn(paid:false) == .again)
 
         // The real scripts, run: only our own pages learn about the direct purchase, and only a page that listens is told.

@@ -43,8 +43,10 @@ enum AccessIssue:Error,Equatable {
     case interrupted, conflict, unavailable, verification, missing, pending, delivery, disabled, unreachable
     case offline, notAllowed, notSold, billing, restoring, refused(Int)
     /// Over without a word about a purchase. The person closed it, or it was turned down: Apple answers both alike, so the words fit both.
-    /// The page hears "failed" with these words. "cancelled" would leave its screen as it was, without a word.
+    /// Our own sheet shows them. The page hears "cancelled" and has the same sentence itself.
     case closed
+    /// The phone's record names a plan, and Apple's answer to our server a moment ago was that none runs for it: ended, refunded or not paid.
+    case ended
 
     /// Plain words. "Nothing was bought" only where the app knows it: the fault came before Apple's payment sheet, and this person has not been
     /// to that sheet before (`sent`), because Apple can sell a plan after its sheet has closed. Everything else says what is known: no payment
@@ -53,7 +55,7 @@ enum AccessIssue:Error,Equatable {
         if paid && self == .conflict {
             return "You’re subscribed, but another membership is signed in on this phone. Sign out first, then tap Restore purchases. That never charges you."
         }
-        if paid && self != .pending {
+        if paid && self != .pending && self != .ended {
             return "You’re subscribed, but your board didn’t open yet. Opening it again never charges you."
         }
         let none=sent ? "":" Nothing was bought."
@@ -72,6 +74,7 @@ enum AccessIssue:Error,Equatable {
         case .offline:return "The connection to Apple dropped. Apple hasn’t confirmed a payment. You can try again, or tap Restore if you already paid."
         case .interrupted:return "This stopped because your session changed. You can try again, or tap Restore if you already paid."
         case .closed:return "Apple hasn’t confirmed a payment. You can try again, or tap Restore if you already paid."
+        case .ended:return "Apple reports no running Prop Grader plan for this purchase. Check it with Apple, or subscribe again."
         case .pending:return "Waiting for approval. Your board opens here once Apple confirms it. Nothing is charged before that."
         case .verification,.delivery:return "Apple took the order, but its record couldn’t be checked. Tap Restore purchases. That never charges you."
         case .missing:return "Apple shows no active Prop Grader plan for this Apple Account. Restoring never charges you."
@@ -79,17 +82,23 @@ enum AccessIssue:Error,Equatable {
         }
     }
     func wayOn(paid:Bool)->WayOn {
-        if paid && self != .pending && self != .conflict{return .board}
+        if paid && ![.pending,.conflict,.ended].contains(self){return .board}
         switch self {
         case .unavailable:return .reload
-        case .billing:return .manage
+        case .billing,.ended:return .manage
         case .conflict:return .close
         case .verification,.delivery,.restoring:return .restore
         default:return .again
         }
     }
     /// The state the page hears about this fault.
-    var state:PurchaseState {self == .pending ? .pending:.failed}
+    func state(paid:Bool)->PurchaseState {
+        switch self {
+        case .pending:return .pending
+        case .closed:return paid ? .failed:.cancelled
+        default:return .failed
+        }
+    }
 }
 
 /// The two pieces of JavaScript of a direct purchase. Neither ever carries a transaction, a cookie or an account.

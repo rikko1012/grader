@@ -50,6 +50,8 @@ struct SubscriptionSheet:View {
     private var item:Product? {access.products.first{$0.id==access.plan.product}}
     /// Paid, and only the board is missing.
     private var paid:Bool {access.purchased && access.issue != nil}
+    /// Apple still tries to take an earlier payment: nothing is on sale until that is settled.
+    private var due:Bool {access.issue == .billing && !paid}
 
     var body:some View {
         NavigationStack {
@@ -59,12 +61,12 @@ struct SubscriptionSheet:View {
             .navigationTitle("Prop Grader Pro").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction){
-                    Button("Close"){dismiss()}.disabled(access.busy)
+                    Button("Close"){dismiss()}.disabled(access.stage == .confirm)          // never locked behind our own checking
                 }
             }
         }
         .tint(Ink.blue)
-        .interactiveDismissDisabled(access.busy)
+        .interactiveDismissDisabled(access.stage == .confirm)
         .task {await access.start()}
         .onChange(of:access.issue){_,issue in
             if let issue {UIAccessibility.post(notification:.announcement,argument:access.words(issue))}
@@ -74,40 +76,50 @@ struct SubscriptionSheet:View {
     private var offer:some View {
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
-                Text(paid ? "You’re subscribed.":"Get today’s board.")
+                Text(paid ? "You’re subscribed.":(due ? "Your payment is due.":"Get today’s board."))
                     .font(.largeTitle.weight(.heavy)).tracking(-0.9)
                     .accessibilityAddTraits(.isHeader)
                 if paid {
                     Text("Your plan through Apple is active. One more tap opens your board.")
                         .font(.body).foregroundStyle(.white)
+                } else if due {
+                    Text("Update your payment method with Apple. Then tap Restore purchases to open your board.")
+                        .font(.body).foregroundStyle(.white)
                 } else {
-                    VStack(alignment:.leading,spacing:8) {
-                        gain("Grades with our projection and chance")
-                        gain("The same line on other apps")
-                        gain("Ask Genie why")
-                        gain("Auto-build slips")
-                    }
-                    VStack(spacing:10) {
-                        ForEach(access.products,id:\.id){product in
-                            if let plan=AccessPlan(product:product.id){row(product,plan)}
-                        }
-                    }.padding(.top,2)
-                    if type.isAccessibilitySize {terms}
+                    // With very large type the plans and their terms come first: they are what the button under them is about.
+                    if type.isAccessibilitySize {plans;terms;gains} else {gains;plans.padding(.top,2)}
                     Text("Apple’s plan is Prop Grader. Pay on Whop outside the app and you get the 1Time Esports plays too.")
                         .font(.footnote).foregroundStyle(.white)
                     Text("Already a member through Whop? Close this and sign in, so you don’t pay twice.")
                         .font(.footnote).foregroundStyle(Ink.muted)
                 }
-                Button{access.manage()} label:{
-                    Text("Manage Apple subscription").font(.footnote.weight(.semibold))
-                        .frame(minHeight:44).contentShape(Rectangle())
-                }.disabled(access.busy)
+                if !due {
+                    Button{access.manage()} label:{
+                        Text("Manage Apple subscription").font(.footnote.weight(.semibold))
+                            .frame(minHeight:44).contentShape(Rectangle())
+                    }.disabled(access.busy)
+                }
             }
             .frame(maxWidth:.infinity,alignment:.leading)
             .padding(.horizontal,22).padding(.top,8).padding(.bottom,12)
         }
         .safeAreaInset(edge:.bottom,spacing:0){bar}
         .background{Glow()}
+    }
+    private var gains:some View {
+        VStack(alignment:.leading,spacing:8) {
+            gain("Grades with our projection and chance")
+            gain("The same line on other apps")
+            gain("Ask Genie why")
+            gain("Auto-build slips")
+        }
+    }
+    private var plans:some View {
+        VStack(spacing:10) {
+            ForEach(access.products,id:\.id){product in
+                if let plan=AccessPlan(product:product.id){row(product,plan)}
+            }
+        }
     }
     private func gain(_ words:String)->some View {
         HStack(alignment:.firstTextBaseline,spacing:10) {
@@ -177,11 +189,11 @@ struct SubscriptionSheet:View {
                 .contentShape(RoundedRectangle(cornerRadius:16))
             }
             .buttonStyle(.plain).disabled(working)
-            if !type.isAccessibilitySize && !paid {terms.multilineTextAlignment(.center)}
+            if !type.isAccessibilitySize && !paid && !due {terms.multilineTextAlignment(.center)}
             ViewThatFits(in:.horizontal) {
                 HStack(spacing:24){links}
                 VStack(spacing:0){links}
-            }
+            }.dynamicTypeSize(...DynamicTypeSize.xLarge)          // in one row beside each other; held down, a word is shown large
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .frame(maxWidth:.infinity)
@@ -203,6 +215,7 @@ struct SubscriptionSheet:View {
     }
     private func small(_ words:String)->some View {
         Text(words).font(.footnote.weight(.medium)).fixedSize().frame(minHeight:44).contentShape(Rectangle())
+            .accessibilityShowsLargeContentViewer{Text(words)}
     }
     private func fault(_ issue:AccessIssue)->some View {
         VStack(alignment:.leading,spacing:0) {
@@ -213,7 +226,11 @@ struct SubscriptionSheet:View {
                     .fixedSize(horizontal:false,vertical:true)
             }
             switch issue.wayOn(paid:access.purchased) {
-            case .manage:way("Open my Apple subscription"){access.manage()}
+            case .manage:
+                if !due {                                   // a payment that is due has the big button for it
+                    way("Open my Apple subscription"){access.manage()}
+                    way("Contact support"){UIApplication.shared.open(Site.publicRoot.appendingPathComponent("contact"))}
+                }
             case .close:way("Go back and sign out"){dismiss()}
             case .restore:way("Restore purchases"){Task{await access.restore()}}
             case .again,.reload,.board:EmptyView()          // the button right under it
@@ -232,12 +249,14 @@ struct SubscriptionSheet:View {
         if access.busy {return access.stage == .confirm ? "Confirm with Apple":"Checking"}
         if access.loadingPlans {return "Loading plans"}
         if paid {return "Open my board"}
+        if due {return "Open my Apple subscription"}
         guard let item else{return "Load the plans again"}
         return "Subscribe for "+access.plan.price(item.displayPrice)
     }
     private func act() {
         Task {
             if paid {await access.restore()}
+            else if due {access.manage()}
             else if item==nil {await access.load()}
             else {await access.buy()}
         }

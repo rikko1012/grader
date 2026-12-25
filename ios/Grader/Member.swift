@@ -143,6 +143,7 @@ struct PageTicket {
         if let line=inbound{inbound=nil;openShared(line);return}
         await quickAction(launchRoute)
         await refreshApple()
+        await subscriptions.collect()            // a plan Apple sold while the app was closed, also if its own notice does not come
     }
     private func hasMemberSession()async ->Bool {
         // Only check existence. WebKit owns the secure cookie and performs every authenticated request.
@@ -592,7 +593,8 @@ extension GraderSession {
     }
     func appleAction(_ action:String, intent:String?=nil, plan:String?=nil, page asker:PageTicket?=nil) {
         guard !showPlans,!subscriptions.busy else{
-            if let asker,action=="subscribe"{Task{await subscriptions.answer(asker)}}
+            // Also "Open my board" while the board is on its way: that is the page's button for "restore".
+            if let asker,action=="subscribe" || action=="restore"{Task{await subscriptions.answer(asker)}}
             return
         }
         // From a page only with a real tap of the last two seconds. A page that is turned away hears it, so its button comes back.
