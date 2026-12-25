@@ -1782,9 +1782,10 @@ html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 #hub-card-body .h-d
 html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 #hub-card-body .h-dota-eff.down{color:var(--c-muted)}
 html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 .ns-study h3{color:var(--c-text)}
 }
-/* the two smallest words of the Lines tab, both themes */
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 #hub-card-body .h-odds-best,
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 #hub-card-body .h-odds-seen-m{font-size:11px}
+/* the smallest words of the card, both themes */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 #hub-card-body :is(.h-odds-best,.h-odds-seen-m,.h-mr-tab small),
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 #hub-card-body :is(:is(table,.h-tile,.h-odds-table,.h-stat-groups) small,.h-lh-chart text){font-size:11px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .h-dec-chance .h-below{font-size:11px!important}
 /* evline (built, off): the projection line stands first in Evidence */
 html[data-launch~="evline"][data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-evfull3 header+.v3p-ev3__used{margin-bottom:14px}
 /* folding (built, off): the row that stays when the big chance has left the screen. The tabs stop under it */
@@ -1798,7 +1799,7 @@ html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>.h-star[aria-pressed=true]{color:
 html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p{flex:1;min-width:0;margin:0;font:400 13px/1.35 var(--c-body)}
 html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p :is(b,span){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p b{font-weight:600;font-size:14px;color:var(--c-text)}
-html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p i{font-style:normal;margin-right:8px;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p i{font-style:normal;margin-right:4px;color:var(--c-muted)}   /* and the space between two parts, for a screen reader: 8 px together */
 html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p i+i{font-weight:600;color:var(--c-text)}
 html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p i.is-a{color:var(--c-over)}
 html[data-ui-v3] #u-hub #hub-card>.v3p-foldbar>p i.is-b{color:var(--c-blue)}
@@ -1812,3 +1813,11 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__proj{position:absolute;top:0
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__proj b{position:relative;z-index:2;padding:2px 1px;margin-bottom:2px;border-radius:4px;background:var(--c-bg);font:700 11.5px/1 var(--c-body);letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__proj i{flex:none;box-sizing:border-box;width:100%;height:calc((100% - 26px) * var(--h) / 100%);min-height:3px;border:1.5px dashed currentColor;border-radius:7px 7px 2px 2px;background:color-mix(in srgb,currentColor 12%,transparent)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__proj small{flex:none;height:26px;font:600 12px/26px var(--c-body);white-space:nowrap}
+/* the iPhone app shows the page at 75 %: the labels around the big chance at 15 px there, on the lines they had */
+@media (min-width:500px) and (max-width:640px){
+html[data-ui-v3][data-pg-iphone] #u-hub #hub-detail.v3p-l3 .h-dec-chance .h-below{font-size:15px!important;line-height:15px!important}
+html[data-ui-v3][data-pg-iphone] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-sel3__eb{font-size:15px!important;line-height:16.8px!important}
+html[data-ui-v3][data-pg-iphone] #u-hub #hub-detail.v3p-l3>#hub-decision :is(.v3p-cl,.v3p-me,.v3p-sk>span){font-size:15px!important;line-height:18.2px!important}
+html[data-ui-v3][data-pg-iphone] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-gl{font-size:15px!important;line-height:16.9px!important}
+html[data-ui-v3][data-pg-iphone] #u-hub #hub-detail.v3p-l3 .v3p-match .sc-matchup__clock{font-size:15px!important;line-height:16.2px!important}
+}

@@ -36,6 +36,8 @@
     return '<span class="d-' + kind + '" aria-hidden="true" data-face="' + esc(p.id) + '" data-kind="' + kind + '">' +
       (kind === 'logo' ? '' : '<span>' + esc(p.name.substring(0,2).toUpperCase()) + '</span>') + '</span>';
   }
+  var MISSED = {};                                          /* address -> failures: a picture is asked for once more, later, then its letters stay */
+  window.addEventListener('online', function () { MISSED = {}; });
   function photos(ctx) {
     if (!V.duoPhoto || !active(ctx) || !ctx.match) return;
     var roster = [ctx.match.player].concat(ctx.match.rivals.map(function (r) { return r.player; }));
@@ -50,7 +52,9 @@
         n.classList.remove('d-ready');
       }
       if (!url || !/^\/img\/[pt]\/cs2\/[1-9][0-9]{0,8}\.webp(?:\?v=[a-f0-9]{1,16})?$/i.test(url)) return;
-      if (n.dataset.missing === url && Date.now() < n.__retryAt) return;
+      var miss = MISSED[url];
+      if (miss && (miss.n > 1 || Date.now() < miss.at)) return;
+      var before = miss ? miss.n : 0;
       var im = document.createElement('img');
       im.alt = ''; im.decoding = 'async';
       im.onload = function () {
@@ -61,7 +65,8 @@
       im.onerror = function () {
         if (im.parentNode !== n) return;
         n.dataset.missing = url;
-        n.__retryAt = Date.now()+15000;
+        var m = MISSED[url] || (MISSED[url] = {n: 0, at: 0});
+        if (before === m.n) { m.n++; m.at = Date.now()+15000; }
         im.remove();
       };
       n.appendChild(im); im.src = url;

@@ -314,7 +314,7 @@
     var sp = document.getElementById('hub-generation-sports');
     var bar = sp && sp.querySelector('.sb-sport-bar');
     var bc = boardCounts();
-    var visible = [];
+    var visible = [], changed = false;
     if (sp) {
       [].slice.call(sp.querySelectorAll(':scope > label')).forEach(function (lab) {
         var cb = lab.querySelector('input[type="checkbox"]');
@@ -323,7 +323,7 @@
         var zeroN = !!(n && n.getAttribute('data-zero') === 'true');
         var noBoard = !n && bc.ready && bc.map[cb.value] !== null && !(bc.map[cb.value] > 0);
         var hide = zeroN || noBoard;
-        if (lab.classList.contains('sb-sport-empty') !== hide) lab.classList.toggle('sb-sport-empty', hide);
+        if (lab.classList.contains('sb-sport-empty') !== hide) { lab.classList.toggle('sb-sport-empty', hide); changed = true; }
         if (!hide && !cb.disabled) visible.push(cb);
       });
       var noneEl = sp.querySelector('.sb-sport-none');
@@ -347,8 +347,13 @@
       if (allB && allB.disabled !== wantAllDis) allB.disabled = wantAllDis;
       if (clrB && clrB.disabled !== wantClrDis) clrB.disabled = wantClrDis;
     }
-    var jump = sec.querySelector('.sb-qs-jump-n');
-    var jTxt = on + (on === 1 ? ' sport' : ' sports');
+    if (changed) sp.dispatchEvent(new CustomEvent('scout-sports'));      /* the hub names the same sports in the summary */
+    syncJump(sec);
+  }
+  /* the chip counts the sports the summary at the foot of the page names */
+  function syncJump(sec) {
+    var jump = sec.querySelector('.sb-qs-jump-n'), p = document.getElementById('hub-generation-summary'), n = +(p && p.dataset.sports) || 0;
+    var jTxt = n + (n === 1 ? ' sport' : ' sports');
     if (jump && jump.textContent !== jTxt) jump.textContent = jTxt;
   }
 
@@ -379,6 +384,7 @@
   function mirrorSummary(sec) {
     var p = document.getElementById('hub-generation-summary'), big = sec.querySelector('.sb-big'), dl = sec.querySelector('.sb-rail .sb-sum');
     if (!p || !big || !dl) return;
+    syncJump(sec);
     var parts = p.textContent.split(' · '), type = document.getElementById('hub-generation-type');
     var typeText = type && type.selectedOptions[0] ? type.selectedOptions[0].textContent.trim() : '';
     if (parts.length < 3) {                                  /* "Select at least one sport ..." */

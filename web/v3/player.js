@@ -3309,9 +3309,9 @@
     var said = line.textContent.replace(/\s+/g, ' ').trim(), letter = g ? g.textContent.trim() : '', lean = /^Lean /.test(letter);
     if (!lean && !/^[A-F][+-]?$/.test(letter)) letter = '';
     if (!bar) { bar = el('v3p-foldbar', ''); bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', 'This card'); box.after(bar); }
-    var html = btn('.h-back') + '<p><b>' + esc(h3.firstChild.data.trim()) + '</b><span><i>' + esc(lean ? 'Lean ' + said.replace(/^Lean /, '') : said) + '</i>'
-      + (letter && !lean ? '<i class="is-' + esc(letter.charAt(0).toLowerCase()) + '">' + esc(letter) + '</i>' : '')
-      + (n && /\d/.test(n.textContent) ? '<i class="sc-num">' + esc(n.textContent.trim()) + '</i>' : '') + '</span></p>' + btn('.h-share') + btn('.h-star');
+    var html = btn('.h-back') + '<p><b>' + esc(h3.firstChild.data.trim()) + '</b> <span><i>' + esc(lean ? 'Lean ' + said.replace(/^Lean /, '') : said) + '</i>'
+      + (letter && !lean ? ' <i class="is-' + esc(letter.charAt(0).toLowerCase()) + '">' + esc(letter) + '</i>' : '')
+      + (n && /\d/.test(n.textContent) ? ' <i class="sc-num">' + esc(n.textContent.trim()) + '</i>' : '') + '</span></p>' + btn('.h-share') + btn('.h-star');
     if (bar.__html !== html) { bar.innerHTML = html; bar.__html = html; }
     if (!box.__v3pFold) { box.__v3pFold = true; box.addEventListener('scroll', function () { folded(box); }, {passive: true}); window.addEventListener('resize', function () { folded(box); }); }
     folded(box);

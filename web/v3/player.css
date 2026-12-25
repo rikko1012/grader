@@ -33,7 +33,7 @@ html[data-ui-v3] #u-hub #hub-detail .h-card-head>.h-card-id:first-child,html[dat
 html[data-ui-v3] #u-hub #hub-detail .h-card-head h3{margin:0;font:600 30px/1.05 var(--sc-font);letter-spacing:-.025em;color:var(--sc-text)}
 html[data-ui-v3] #u-hub #hub-detail .h-card-head h3 span{display:block;margin:6px 0 0;font:500 15px/1.3 var(--sc-font);letter-spacing:0;color:var(--sc-muted)}
 html[data-ui-v3] #u-hub #hub-detail .h-card-head p{margin:6px 0 0;font-size:13px;line-height:1.45;color:var(--sc-muted)}
-html[data-ui-v3] #u-hub #hub-detail .h-card-head .h-role{font-style:normal;padding:1px 6px;border-radius:var(--sc-r-xs);color:var(--sc-text);background:color-mix(in srgb,var(--sc-text) 7%,transparent);border:0}
+html[data-ui-v3] #u-hub #hub-detail .h-card-head .h-role{font-style:normal;font-size:11px;padding:1px 6px;border-radius:var(--sc-r-xs);color:var(--sc-text);background:color-mix(in srgb,var(--sc-text) 7%,transparent);border:0}
 html[data-ui-v3] #u-hub #hub-detail .h-countdown{font:500 12px/18px var(--sc-font);padding:0 6px;border-radius:var(--sc-r-xs);border:0;background:color-mix(in srgb,var(--sc-text) 6%,transparent);color:var(--sc-text)}
 html[data-ui-v3] #u-hub #hub-detail .v3p-match .h-countdown{padding:0;background:none;font:inherit;color:inherit}
 html[data-ui-v3] #u-hub #hub-detail .h-card-head>.h-star{grid-column:3;grid-row:2;align-self:start;width:40px;height:40px;border-radius:var(--sc-r-md);box-shadow:var(--sc-ring);background:transparent;color:var(--sc-muted);font-size:18px}

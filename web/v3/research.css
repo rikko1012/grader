@@ -612,7 +612,8 @@ html[data-ui-v3] #u-hub .rx-body .rx-name.rx-person .h-face:has(.v3f-badge){over
 #hub-detail .rf-panel table{width:100%;border-collapse:collapse;border-spacing:0}
 #hub-detail .rf-panel table :is(td,th){padding:9px 10px;white-space:nowrap;text-align:right;font-size:13px}
 #hub-detail .rf-panel table th{color:var(--sc-muted);font-weight:550}
-#hub-detail .rf-panel table :is(th,td):first-child{position:sticky;left:0;background:var(--sc-s1);text-align:left;box-shadow:1px 0 0 var(--sc-edge);max-width:140px;white-space:normal;overflow-wrap:anywhere}
+#hub-detail .rf-panel table :is(td,th){overflow-wrap:normal}   /* whole words: a table wider than the phone slides in its own box (.rx-scroll) */
+#hub-detail .rf-panel table :is(th,td):first-child{position:sticky;left:0;background:var(--sc-s1);text-align:left;box-shadow:1px 0 0 var(--sc-edge);max-width:140px;white-space:normal}
 #hub-detail .rf-panel table td{border-top:1px solid var(--sc-edge)}
 #hub-detail .rf-panel table tr:hover td{background-color:var(--sc-s2)}
 #hub-detail .rf-paths{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:14px 0}
