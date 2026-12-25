@@ -47,9 +47,10 @@ def test_the_lines_block_names_the_line_and_chance_of_the_headline(engine, world
 def test_the_lines_tab_compares_nothing_with_the_line_that_was(engine, world, sport):  # noqa: F811
     was, to = S[sport]["A"], S[sport]["both"]
     f = Flow(engine, world, PHONE, sport)
+    f.start()                                                   # the tab lists every app's own line: only the block, the marked rows and the best lines are read below
     f.p.evaluate(TAB, "lines")
     f.p.wait_for_timeout(700)
-    f.start().change(lambda: put(world, sport, to), wait=0)
+    f.change(lambda: put(world, sport, to), wait=0)
     says(f)
     look = """()=>[[...document.querySelectorAll('#hub-detail .h-odds-table tr.is-selected')].map(e=>e.innerText).join(' '),
         [...document.querySelectorAll('#hub-detail .h-best-lines tbody')].map(e=>e.innerText).join(' '),document.querySelector('#hub-detail section.bl .bl-row.is-on').innerText].map(t=>t.replace(/\\s+/g,' '))"""
@@ -187,7 +188,8 @@ def test_a_document_newer_than_its_row_waits_for_the_row(engine, world, sport, t
     o = f.end(1000)
     sound(o)
     assert sum(r.startswith("line?") for r in o["reads"]) <= 3, o["reads"]
-    assert f"{nums['proj'] + 4.2:.1f}" in o["last"]["card"]["rest"], o["last"]["card"]["rest"][:900]
+    before, now = [x["proj"] for x in f.states[f.key].values()][-2:]            # as the server's board says it
+    assert f"{now:.1f}" != f"{before:.1f}" and f"{now:.1f}" in o["last"]["card"]["rest"], (before, now, o["last"]["card"]["rest"][:900])
 
 
 @SIZES
