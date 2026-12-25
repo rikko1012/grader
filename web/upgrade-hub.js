@@ -3794,12 +3794,14 @@ export function mount(C) {
     const box=$('hub-ask-q'), q=(text||(box?box.value:'')||'').trim();
     G.q=q;
     if(!q){G.err='Type a question about this line first.';G.perm=null;paintBody();return;}
+    if(allow===undefined&&G.perm?.q===q)return permShow(G.at);                         /* this question waits for its answer already */
+    if(allow===undefined)G.at=$('hub-ask')?.querySelector('[type=submit]').getBoundingClientRect();
     const tok=++G.seq;
     Object.assign(G,{busy:true,err:null,ans:null,perm:null});paintBody();
     try {
       const d=await api('genie',{sport:r.sport,book:r.offer.platform,id:r.offer.offer_id,revision:r.offer.revision,side:H.histSide,question:q,...(allow===undefined?{ask_first:true}:{ai_permission:allow})});
       if(R.me.features)R.me.features.genie_ai=d.ai_permission;
-      if(G.seq!==tok)return;
+      if(G.seq!==tok)return void(!G.busy&&!G.perm&&H.cardTab==='ask'&&paintBody());   /* another side or line by now: only the switch is new */
       if(d.ai_permission==='ask'&&!d.sentences){G.perm={q};return;}
       G.ans=Array.isArray(d.sentences)?d.sentences:[];G.quota=d.quota||null;G.intro=typeof d.intro==='string'?d.intro:null;
     } catch(e) {
@@ -3808,9 +3810,10 @@ export function mount(C) {
       if(c===429&&e.doc?.quota)G.quota=e.doc.quota;
       G.err=c===429?(e.doc?.error==='daily_limit_reached'?(R.me.features?.genie_persona&&!launched('ask')?"\u{1F9DE} Your wishes are spent for today. They reset at midnight UTC.":"You have used today's questions. They reset at midnight UTC."):'Too many questions in a minute. Try again shortly.')
         :c===409?'This line changed. Reopen it to ask about the current offer.':c===413?'Keep the question under 300 characters.':launched('ask')?'Answers are not available right now. Try again.':'The Genie is unavailable right now.';
-    } finally {if(G.seq===tok){G.busy=false;paintBody();if(G.perm)permShow();}}
+    } finally {if(G.seq===tok){G.busy=false;paintBody();if(G.perm)permShow(G.at);}}
   }
-  function permShow(){const el=$('hub-ask-perm');if(el){el.focus({preventScroll:true});el.scrollIntoView({block:'center'});}}   /* centre: clear of the card's own bar at the bottom */
+  /* at: the button just pressed. A second tap on that point must not land on an answer, and a press in the first moments is none (genie-ok) */
+  function permShow(at){const el=$('hub-ask-perm');if(!el||!G.perm)return;el.focus({preventScroll:true});C.showClear(el,at);G.perm.at=performance.now();}
   /* Allow / Not now (Escape = Not now): the choice goes with the question that waited for it, or alone from the switch under the answer */
   async function genieAllow(yes) {
     const p=G.perm;if(!p||G.busy)return;
@@ -5703,8 +5706,8 @@ export function mount(C) {
     'card-close'(){closeCard();},
     'card-tab'(id){if(!CARD_TABS.some(t=>t[0]===id))return;if(id!=='lines')clearPendingLine();H.cardTab=id;paintDetail();$('hub-card-body').scrollTop=0;$('hub-tab-'+id)?.focus({preventScroll:true});},
     'genie-ask'(q){genieAsk(q);},
-    'genie-ok'(yes){genieAllow(yes==='1');},
-    'genie-ai'(){if(R.me.features?.genie_ai==='yes')return void genieSwitch(false);if(G.busy)return;G.perm={q:null};paintBody();permShow();},
+    'genie-ok'(yes){if(performance.now()-G.perm?.at<700){G.perm.at=performance.now();return;}genieAllow(yes==='1');},   /* the finger that pressed Ask, not an answer; Escape does not come this way */
+    'genie-ai'(){if(R.me.features?.genie_ai==='yes')return void genieSwitch(false);if(G.busy)return;const at=$('hub-ask-ai')?.getBoundingClientRect();G.perm={q:null};paintBody();permShow(at);},
     'detail-line':chooseCardLine,'detail-retry'(){selectDetail(H.detail);},'history-side'(id){H.histSide=id==='under'?'under':'over';paintDetail();},'history-window'(id){H.histN=Number(id);paintDetail();},'dota-games'(){H.dotaAll=!H.dotaAll;paintBody();},
     'detail-add-other'(){const r=rec(H.detail);if(!r||r.extra||C.oneSided(r)||!r.scout.side||notOffered(r))return;const o=r.scout.side==='over'?'under':'over';
       if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[o]?.offered||r.offer[r.scout.side]?.offered)return;C.addLeg(r,o);refreshSlip();},

@@ -2088,12 +2088,14 @@
     if (!rec || G.busy) return;
     G.q = q;
     if (!q) { G.err = "Type a question about this line first."; G.perm = null; paintDrawer(); return; }
+    if (allow === undefined && G.perm?.q === q) return permShow(G.at);                 /* this question waits for its answer already */
+    if (allow === undefined) G.at = $("u-ask")?.querySelector("[type=submit]").getBoundingClientRect();
     const tok = ++G.seq;
     Object.assign(G, { busy: true, err: null, ans: null, perm: null }); paintDrawer();
     try {
       const d = await api("genie", { sport: rec.sport, book: rec.offer.platform, id: rec.offer.offer_id, revision: rec.offer.revision, side: P.side, question: q, ...(allow === undefined ? { ask_first: true } : { ai_permission: allow }) });
       if (R.me?.features) R.me.features.genie_ai = d.ai_permission;
-      if (G.seq !== tok) return;
+      if (G.seq !== tok) return void (!G.busy && !G.perm && P.tab === "genie" && paintDrawer());   /* another side or line by now: only the switch is new */
       if (d.ai_permission === "ask" && !d.sentences) { G.perm = { q }; return; }
       G.ans = d.sentences; G.quota = d.quota; G.intro = d.intro || null;
     } catch (e) {
@@ -2102,9 +2104,33 @@
       if (c === 429 && e.doc && e.doc.quota) G.quota = e.doc.quota;
       G.err = c === 429 ? (e.doc && e.doc.error === "daily_limit_reached" ? (R.me?.features?.genie_persona ? "\u{1F9DE} Your wishes are spent for today. They reset at midnight UTC." : "You have used today's questions. They reset at midnight UTC.") : "Too many questions in a minute. Try again shortly.")
         : c === 409 ? "This line changed. Reopen it to ask about the current offer." : c === 413 ? "Keep the question under 300 characters." : "The Genie is unavailable right now.";
-    } finally { if (G.seq === tok) { G.busy = false; paintDrawer(); if (G.perm) permShow(); } }
+    } finally { if (G.seq === tok) { G.busy = false; paintDrawer(); if (G.perm) permShow(G.at); } }
   }
-  function permShow() { const el = $("u-ask-perm"); if (el) { el.focus({ preventScroll: true }); el.scrollIntoView({ block: "center" }); } }
+  /* genie-ai: brings the panel of permission whole into sight with none of its buttons or links on `at`, the place (a rect) of the button just
+     pressed: a second tap on that point must not give the answer. Moves the list as little as that needs, not at all when it is so already. */
+  function showClear(el, at) {
+    let c = el.parentElement;
+    while (c && !(c.scrollHeight > c.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(c).overflowY))) c = c.parentElement;
+    c = c || document.scrollingElement;
+    el.scrollIntoView({ block: "nearest" });
+    const from = c.scrollTop, title = el.querySelector("h4"), taps = [...el.querySelectorAll("button, a")], all = [title, ...taps];
+    /* the bar at the bottom of the card may come up only after this */
+    const foot = c.getBoundingClientRect().bottom - Math.max(0, ...[...c.children].filter((n) => { const s = getComputedStyle(n); return s.position === "sticky" && s.bottom === "0px"; }).map((n) => n.offsetHeight));
+    const clear = (n) => { const r = n.getBoundingClientRect(); return !at || r.right + 28 <= at.left || r.left - 28 >= at.right || r.bottom + 28 <= at.top || r.top - 28 >= at.bottom; };   /* 28: a phone gives a tap beside a button to the button */
+    const seen = (n) => { const r = n.getBoundingClientRect(), x = (r.left + r.right) / 2; return r.bottom <= foot && [r.top + 1, r.bottom - 1].every((y) => n.contains(document.elementFromPoint(x, y))); };
+    /* a list that ends too soon gets some room under the panel; on a low screen the policy's link, then the buttons, may be a scroll away */
+    for (const [must, room] of [[all, ""], [all, "200px"], [all.filter((n) => n.tagName !== "A"), "200px"], [[title], "200px"]]) {
+      el.style.marginBottom = room;
+      for (let d = 0; d < c.clientHeight; d += 8) for (const to of d ? [from + d, from - d] : [from]) {
+        if (to < 0 || to > c.scrollHeight - c.clientHeight + 1) continue;
+        c.scrollTop = to;
+        if (taps.every(clear) && must.every(seen)) return;
+      }
+    }
+    el.scrollIntoView({ block: "center" });
+  }
+  /* at: the button just pressed. A press in the first moments is no answer (genie-ok) */
+  function permShow(at) { const el = $("u-ask-perm"); if (!el || !G.perm) return; el.focus({ preventScroll: true }); showClear(el, at); G.perm.at = performance.now(); }
   /* Allow / Not now (Escape = Not now): the choice goes with the question that waited for it, or alone from the switch under the answer */
   async function genieAllow(yes) {
     const p = G.perm;
@@ -2425,8 +2451,8 @@
     copy: copyEntry,
     'open-line':()=>openLine(P.rec,P.side),
     "genie-ask": (q) => genieAsk(q),
-    "genie-ok": (yes) => genieAllow(yes === "1"),
-    "genie-ai": () => { if (R.me?.features?.genie_ai === "yes") return genieSwitch(false); if (G.busy) return; G.perm = { q: null }; paintDrawer(); permShow(); },
+    "genie-ok": (yes) => { if (performance.now() - G.perm?.at < 700) { G.perm.at = performance.now(); return; } return genieAllow(yes === "1"); },   /* the finger that pressed Ask, not an answer; Escape does not come this way */
+    "genie-ai": () => { if (R.me?.features?.genie_ai === "yes") return genieSwitch(false); if (G.busy) return; const at = $("u-ask-ai")?.getBoundingClientRect(); G.perm = { q: null }; paintDrawer(); permShow(at); },
     'open-leg':id=>openBookLeg(T.legs.find(l=>l.id===id)),
     'open-entry':key=>{const e=entries().find(x=>x.key===key);if(!e)return;const before=sig(),same=()=>sig()===before;
       const going=openGenerated({platform:e.platform,entry_type:typeOf(e),legs:e.legs},launched('slip')?same:undefined),run=T.openLast;   /* a newer Open speaks for itself */
@@ -2905,7 +2931,7 @@
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        research, researchDoc, cachedResearch, keptResearch, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        showClear, research, researchDoc, cachedResearch, keptResearch, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load

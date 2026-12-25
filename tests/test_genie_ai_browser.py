@@ -50,7 +50,7 @@ def card(engines, env, google, monkeypatch):  # noqa: F811
     made = []
 
     def open_(engine="chromium", w=402, h=778, theme="dark", app=True, ask=True):
-        phone = w < 700
+        phone = w < 900
         c = engines(engine).new_context(viewport={"width": w, "height": h}, color_scheme=theme, device_scale_factor=2 if phone else 1,
                                         **({"has_touch": True, "is_mobile": True} if phone else {}), **({"user_agent": APP} if app else {}))
         c.route("https://**/*", lambda r: r.abort())
@@ -79,11 +79,19 @@ def ask_tab(p):
     p.wait_for_selector("#hub-detail [data-hub=card-tab][data-id=ask]", state="attached")
     p.evaluate("document.querySelector('#hub-detail [data-hub=card-tab][data-id=ask]').click()")
     p.wait_for_selector("#hub-ask")
+    p.wait_for_function("document.querySelector('#hub-card').getBoundingClientRect().left <= 0 && !document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.contains?.(document.querySelector('#hub-ask')))")     # the app slides the card in
 
 
 def typed(p, words=ASK):
     p.locator("#hub-ask-q").fill(words)
     p.locator("#hub-ask-q").press("Enter")
+
+
+def press(p, word, panel=PANEL):
+    """a member who has read the panel: a tap in its first moments is the finger that pressed Ask, and is no answer"""
+    p.wait_for_selector(panel)
+    p.wait_for_timeout(800)
+    p.locator(f"{panel} button", has_text=word).click()
 
 
 def answer(p, out=OUT):
@@ -139,7 +147,7 @@ def test_the_card_asks_once_and_allow_sends_the_question(card, google, env, engi
       return [r.top + 3, r.bottom - 3].every(y => { const n = document.elementFromPoint(x, y); return n === e || e.contains(n); }); })""", f"{PANEL} :is(button, a)")     # in sight, nothing over it
     assert p.evaluate("s => getComputedStyle(document.querySelector(s)).outlineStyle", PANEL) == "none"
     shot(p, f"ask-{engine}-{w}-{theme}-{'app' if app else 'site'}")
-    p.locator(f"{PANEL} button", has_text="Allow").click()
+    press(p, "Allow")
     said = answer(p)
     assert "saved projection" in said and p.evaluate("document.activeElement.id") == "hub-ask-out" and p.locator("#hub-ask-q").input_value() == ASK
     assert len(google.requests) == 1 and saved(env) == [1] and "24 of 25 questions left today" in p.locator("#hub-ask").inner_text()       # charged once
@@ -181,12 +189,12 @@ def test_the_choice_can_be_changed_in_the_same_sheet(card, google, env):  # noqa
     p = card()
     typed(p, "the projection please")
     p.wait_for_selector(PANEL)
-    p.locator(f"{PANEL} button", has_text="Not now").click()
+    press(p, "Not now")
     answer(p)
     p.locator("#hub-ask-ai", has_text="Change").click()
     p.wait_for_selector(PANEL)
     shot(p, "change-402-dark-app")
-    p.locator(f"{PANEL} button", has_text="Allow").click()
+    press(p, "Allow")
     p.wait_for_function("document.querySelector('#hub-ask-ai')?.innerText === 'Turn off'")
     assert saved(env) == [1] and p.evaluate("document.activeElement.id") == "hub-ask-ai" and not google.requests           # no question was waiting
     typed(p)
@@ -230,7 +238,7 @@ def test_a_choice_that_was_not_saved_says_so(card, google, env):  # noqa: F811
     p = card(app=False)
     typed(p)
     p.wait_for_selector(PANEL)
-    p.locator(f"{PANEL} button", has_text="Allow").click()
+    press(p, "Allow")
     answer(p)
     p.route("**/api/upgrade/genie", lambda r: r.fulfill(status=503, body='{"error": "busy"}', content_type="application/json"))
     p.locator("#hub-ask-ai").click()
@@ -243,6 +251,116 @@ def test_the_four_buttons_need_no_permission(card, google, env):  # noqa: F811
     p.locator("#hub-ask .h-ask-sugg button").first.click()
     assert "saved projection" in answer(p) and not google.requests and not saved(env)
     assert p.locator(PANEL).count() == 0 and p.locator(".h-gem-line").count() == 0
+
+
+# where the finger still is when the panel opens: the panel's button or link in that place or so near that a phone would press it, and whether all of the panel is in sight
+# (on a low screen the link to the policy, on its side the buttons too, may be a scroll away)
+FINGER = """([q, at]) => { const b = [...document.querySelectorAll(q + ' :is(button, a)')], box = n => n.getBoundingClientRect();
+  return {under: b.filter(n => { const r = box(n); return r.left - 24 < at[2] && r.right + 24 > at[0] && r.top - 24 < at[3] && r.bottom + 24 > at[1]; }).map(n => n.innerText).join(),
+    seen: [document.querySelector(q + ' h4'), ...b.filter(n => innerHeight > 700 || innerHeight > 500 && n.tagName === 'BUTTON')].every(n => { const r = box(n), x = (r.left + r.right) / 2; return [r.top + 3, r.bottom - 3].every(y => n.contains(document.elementFromPoint(x, y))); })}; }"""
+# seven places on the screen, first to last, where the whole button can be pressed
+PLACES = """([s, box]) => { const b = document.querySelector(s), c = document.querySelector(box), was = c.scrollTop, ok = [],
+  dock = c.querySelector('.v3p-dock'), [head, foot] = [c.getBoundingClientRect().top + (dock ? 140 : 0), c.getBoundingClientRect().bottom - (dock?.offsetHeight || 0)];     // clear of the bars that come up
+  for (let y = 0; y <= c.scrollHeight - c.clientHeight; y += 6) { c.scrollTop = y; const r = b.getBoundingClientRect(), x = (r.left + r.right) / 2;
+    if (r.top >= head && r.bottom <= foot && [r.top + 2, r.bottom - 2].every(y => b.contains(document.elementFromPoint(x, y)))) ok.push(y); }
+  c.scrollTop = was; return ok.length ? [...new Set([0, 1, 2, 3, 4, 5, 6].map(i => ok[Math.round(i * (ok.length - 1) / 6)]))] : []; }"""
+
+
+def second_taps(p, button, panel, box, scale, finger, again, unanswered):
+    """at every place the button can have: one tap opens the panel, more taps on the same point answer nothing, however late they come"""
+    tap = (lambda x, y: p.touchscreen.tap(x * scale, y * scale)) if finger else p.mouse.click
+    p.wait_for_timeout(700)                                                                               # the card has come to rest
+    places = p.evaluate(PLACES, [button, box])
+    assert places
+    bad = []
+    for i, y in enumerate(places):
+        again()
+        p.evaluate("([box, y]) => { document.querySelector(box).scrollTop = y; }", [box, y])
+        p.wait_for_timeout(120)
+        at = p.evaluate("s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }", button)
+        x, y = (at[0] + at[2]) / 2, (at[1] + at[3]) / 2
+        tap(x, y)
+        p.wait_for_selector(panel)
+        where = p.evaluate(FINGER, [panel, at])
+        for wait in [(20,), (150, 250), (350,), (900,)][i % 4]:
+            p.wait_for_timeout(wait)
+            tap(x, y)
+        p.wait_for_timeout(300)
+        if where != {"under": "", "seen": True} or not p.locator(panel).count() or not unanswered():
+            bad.append((round(y), where, p.locator(panel).count(), unanswered()))
+        if not unanswered():
+            break
+    assert not bad, (len(places), bad)
+
+
+@pytest.mark.parametrize("engine, w, h, app", [("chromium", 402, 778, True), ("webkit", 402, 778, True), ("chromium", 375, 667, True), ("webkit", 375, 667, True),
+                                               ("webkit", 375, 667, False), ("chromium", 844, 390, False), ("chromium", 1280, 800, False)])
+def test_a_second_tap_on_ask_is_not_an_answer(card, google, env, engine, w, h, app):  # noqa: F811
+    p = card(engine, w, h, "dark", app)
+
+    def again():                                                                                          # the panel away, a new question typed
+        p.evaluate("[...document.querySelectorAll('#hub-decision button[data-hub]')].find(b => /Under|Over/.test(b.innerText) && b.getAttribute('aria-pressed') !== 'true').click()") if p.locator(PANEL).count() else None
+        p.locator("#hub-ask-q").fill(ASK)
+        p.evaluate("document.activeElement.blur()")
+    second_taps(p, "#hub-ask button[type=submit]", PANEL, "#hub-detail", .75 if app and engine == "webkit" else 1, w < 900, again, lambda: not saved(env) and not google.requests)
+
+
+@pytest.mark.parametrize("engine, w, h, app", [("webkit", 375, 667, True), ("chromium", 402, 778, True)])
+def test_a_second_tap_on_change_is_not_an_answer(card, google, env, engine, w, h, app):  # noqa: F811
+    p = card(engine, w, h, "dark", app)
+    typed(p, "so what is the projection here")
+    press(p, "Not now")
+    answer(p)
+
+    def again():
+        if p.locator(PANEL).count():
+            p.keyboard.press("Escape")
+        p.wait_for_selector("#hub-ask-ai")
+    second_taps(p, "#hub-ask-ai", PANEL, "#hub-detail", .75 if engine == "webkit" else 1, True, again, lambda: saved(env) == [0] and not google.requests)
+
+
+def too_soon(p, panel):
+    """both buttons pressed as the panel opens, and again and again without a pause: no answer; the panel stays"""
+    p.wait_for_selector(panel)
+    for word in ("1", "0", "1", "0"):
+        p.evaluate("([s, w]) => document.querySelector(`${s} [data-id=\"${w}\"]`).click()", [panel, word])
+        p.wait_for_timeout(250)
+    assert p.locator(panel).count() == 1
+
+
+def test_a_press_in_the_first_moments_is_not_an_answer(card, google, env):  # noqa: F811
+    p = card()
+    typed(p)
+    too_soon(p, PANEL)
+    assert not saved(env) and not google.requests and len(p.sent) == 1
+    press(p, "Allow")
+    answer(p)
+    assert saved(env) == [1] and len(google.requests) == 1
+
+
+def test_a_question_that_waits_is_not_asked_twice(card, google, env):  # noqa: F811
+    p = card()
+    typed(p)
+    p.wait_for_selector(PANEL)
+    p.locator("#hub-ask-q").press("Enter")
+    p.wait_for_timeout(300)
+    assert len(p.sent) == 1 and p.locator(PANEL).count() == 1 and p.evaluate("document.activeElement.id") == "hub-ask-perm"
+    typed(p, "another one")                                                                               # other words: the new question waits
+    p.wait_for_timeout(300)
+    press(p, "Allow")
+    answer(p)
+    assert [x["question"] for x in p.sent] == [ASK, "another one", "another one"] and len(google.requests) == 1
+
+
+def test_the_switch_is_shown_when_the_side_changed_before_the_answer(card, google, env):  # noqa: F811
+    p = card()
+    typed(p)
+    p.wait_for_selector(PANEL)
+    p.route("**/api/upgrade/genie", lambda r: (p.wait_for_timeout(700), r.continue_()))
+    press(p, "Allow")
+    p.evaluate("[...document.querySelectorAll('#hub-decision button[data-hub]')].find(b => /Under/.test(b.innerText)).click()")
+    p.wait_for_function("document.querySelector('#hub-ask-ai')?.innerText === 'Turn off'")
+    assert saved(env) == [1] and not p.locator(OUT).inner_text().strip()                                   # the answer to the other side is not shown
 
 
 @pytest.mark.parametrize("off", ["no key", "switch"])
@@ -279,7 +397,7 @@ def test_the_research_sheet_asks_too(engines, env, google, engine, w, h, theme):
         assert "saved projection" in answer(p, "#u-ask-out") and p.evaluate("document.querySelector('#u-drawer').open")
         assert not google.requests and saved(env) == [0] and p.evaluate("document.activeElement.id") == "u-ask-out"
         p.locator("#u-ask-ai", has_text="Change").click()
-        p.locator("#u-ask-perm button", has_text="Allow").click()
+        press(p, "Allow", "#u-ask-perm")
         p.wait_for_function("document.querySelector('#u-ask-ai')?.innerText === 'Turn off'")
         p.locator("#u-ask-q").fill(ASK)
         p.locator("#u-ask button[type=submit]").click()
@@ -289,6 +407,33 @@ def test_the_research_sheet_asks_too(engines, env, google, engine, w, h, theme):
         p.locator("#u-ask-ai").click()
         p.wait_for_function("document.querySelector('#u-ask-ai')?.innerText === 'Change'")
         assert saved(env) == [0] and not errors, errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("engine, w, h", [("chromium", 402, 778), ("webkit", 375, 667), ("chromium", 1280, 800)])
+def test_a_second_tap_in_the_research_sheet_is_not_an_answer(engines, env, google, engine, w, h):  # noqa: F811
+    c = engines(engine).new_context(viewport={"width": w, "height": h}, color_scheme="dark", has_touch=w < 700)
+    c.route("https://**/*", lambda r: r.abort())
+    c.add_cookies([{"name": whop_auth.COOKIE, "value": f"good-{OWNER}", "url": env.url}])
+    p = c.new_page()
+    p.set_default_timeout(25000)
+    try:
+        p.goto(env.url + "/?view=classic#board")
+        p.wait_for_selector("#boardout .brow2.crow .u-hits")
+        open_genie(p)
+
+        def again():
+            if p.locator("#u-ask-perm").count():
+                p.evaluate("document.querySelector('#u-drawer .u-tabs [data-id=books]').click()")
+                p.evaluate("document.querySelector('#u-drawer .u-tabs [data-id=genie]').click()")
+            p.locator("#u-ask-q").fill(ASK)
+            p.evaluate("document.activeElement.blur()")
+        second_taps(p, "#u-ask button[type=submit]", "#u-ask-perm", "#u-drawer-body", 1, w < 700, again, lambda: not saved(env) and not google.requests)
+        again()
+        p.locator("#u-ask-q").press("Enter")
+        too_soon(p, "#u-ask-perm")
+        assert not saved(env) and not google.requests
     finally:
         c.close()
 
