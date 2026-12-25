@@ -46,6 +46,8 @@ BOARD = [
     ("nba points and assists", cmd(sports="nba", stats=["points", "assists"]), []),
     ("points + assists", cmd(stats=["pts+asts"]), []),
     ("pts/reb/ast", cmd(stats=["pts+rebs+asts"]), []),
+    ("rush+rec yards unders", cmd(side="under", stats=["rush+receiving yards"]), []),
+    ("fantasy score overs", cmd(side="over", stats=["fantasy"]), []),
     ("PRA overs", cmd(side="over", stats=["pts+rebs+asts"]), []),
     # grades
     ("a+ nba", cmd(sports="nba", min_grade="A+"), []),

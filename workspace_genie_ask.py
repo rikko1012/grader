@@ -62,7 +62,7 @@ rebs+asts
 blks+stls: stocks
 double double: double doubles, double-double, double-doubles
 triple double: triple doubles, triple-double, triple-doubles
-fantasy score: fantasy points, fantasy pts, fantasy scores, fantasy, fpts, fs
+fantasy: fantasy score, fantasy points, fantasy pts, fantasy scores, fpts, fs
 kills: kill, killz
 headshots: headshot, head shots, head shot, hs, heads, hses
 deaths: death
@@ -70,7 +70,7 @@ yards: yard, yds, yd, yardage
 passing yards: pass yards, pass yds, passing yds, pass yard
 rushing yards: rush yards, rush yds, rushing yds, ground yards
 receiving yards: receiving yds, rec yards, rec yds, receiver yards
-rush+rec yards: rushing and receiving yards, rushing and receiving yds, rush and rec yards, rush and rec yds, rush+rec yds, rush+rec, rushing+receiving yards, rushing+receiving yds
+rush+receiving yards: rush+rec yards, rushing and receiving yards, rushing and receiving yds, rush and rec yards, rush and rec yds, rush+rec yds, rush+rec, rushing+receiving yards, rushing+receiving yds
 pass+rush yards: passing and rushing yards, pass and rush yards, pass+rush yds, pass+rush, passing+rushing yards
 receptions: reception, recs, catches, catch
 touchdowns: touchdown, tds, td, anytime td, anytime touchdown
