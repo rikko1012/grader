@@ -220,8 +220,9 @@ def show(got):
 
 
 def fine(part, back=False):
-    """No answer lost, and nobody waits long. back: just after a restart nothing is kept yet, and the server makes past games for three members at
-    a time (workspace_api._RESEARCH_READERS); it tells the others at once that it is busy (503), and their cards offer to try again."""
+    """No answer lost, and nobody waits long. back: the server makes past games for three members at a time (workspace_api._RESEARCH_READERS) and
+    tells the others at once that it is busy (503). A few may hear it just after a restart, when nothing is kept (their cards offer to try again),
+    and when a regraded card reads its old research a second time (what it shows stays)."""
     few = lambda k, v: back and k == "research" and set(v["bad"]) <= {"503"} and v["bad"].get("503", 0) <= max(10, v["n"] // 10)      # noqa: E731
     return all((not v["bad"] or few(k, v)) and v["max"] < 15000 for k, v in part.items() if isinstance(v, dict))
 
@@ -231,7 +232,7 @@ def test_live_lines_on(tmp_path):
     got = run(True, tmp=tmp_path)
     show(got)
     assert got["quiet"]["stamp"]["p95"] < 1000 and fine(got["quiet"]), got
-    assert got["regrade"]["cards that say it"] == MEMBERS and fine(got["regrade"]) and got["regrade"]["line"]["p95"] < 5000, got
+    assert got["regrade"]["cards that say it"] == MEMBERS and fine(got["regrade"], True) and got["regrade"]["line"]["p95"] < 5000, got
     assert got["restart"]["members back"] == MEMBERS and fine(got["restart"], True), got
 
 
