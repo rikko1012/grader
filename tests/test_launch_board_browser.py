@@ -683,4 +683,4 @@ def test_the_answers_are_the_ones_without_the_mark(phone, env, monkeypatch):
     assert "Make a wish about this line" in p.locator("#hub-ask").inner_text()
     p.locator("#hub-ask-q").fill("What is the projection?")
     old = ask(p, "What is the projection?")
-    assert new.split()[0] in old and "projected" in new and len(old) > len(new)                       # the same number, drawn
+    assert re.match(r"[\d.]+", new).group() in re.findall(r"\d+(?:\.\d+)?", old) and "projected" in new and len(old) > len(new)                       # the same number, drawn
