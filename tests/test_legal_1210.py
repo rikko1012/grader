@@ -40,6 +40,14 @@ def test_pages_answer_on_both_hosts_signed_out(live, host, path):
     assert st == 200 and body == b""
 
 
+def test_support_leads_to_the_contact_page_which_names_our_site(live):
+    st, h, _b = req(live, "/support", host=BRAND)
+    assert st == 302 and h["location"] == "/contact"
+    st, _h, body = req(live, "/contact", host=BRAND)
+    assert b'href="https://1timeesports.com/"' in body and b"mailto:" not in body.replace(b"mailto:" + legal.SUPPORT_EMAIL.encode() if legal.SUPPORT_EMAIL else b"~", b"")
+    assert "We do not read or keep your email address." in _text(legal.page("/privacy"))
+
+
 def test_pages_do_not_depend_on_the_seo_flag(live, monkeypatch):
     monkeypatch.setenv("SCOUT_SEO", "0")
     for p in PAGES:
@@ -91,7 +99,7 @@ def test_privacy_claims_match_the_served_code():
         if f.suffix in (".html", ".js", ".css") and f.is_file():
             hosts |= set(re.findall(r"https://([a-z0-9.-]+\.[a-z]{2,})", f.read_text(encoding="utf-8", errors="ignore")))
     loaded = hosts - {"app.underdogsports.com", "app.prizepicks.com", "www.prizepicks.com", "underdogfantasy.onelink.me", "discord.gg", "whop.com"}   # links (discord.gg: the free Discord invite, owner 2026-12-19; whop.com: the buyer's own card and account there)
-    assert "fonts.googleapis.com" in loaded and loaded <= {"fonts.googleapis.com", "fonts.gstatic.com", "a.espncdn.com", "cdn.whop.com"}, loaded
+    assert "fonts.googleapis.com" in loaded and loaded <= {"fonts.googleapis.com", "fonts.gstatic.com", "a.espncdn.com", "cdn.whop.com", "apps.apple.com"}, loaded      # Apple: a link an Apple subscriber taps, nothing is loaded from there
     policy = _text(legal.page("/privacy"))
     assert "Our pay page loads Whop's payment form from Whop (cdn.whop.com)" in policy and "not through our servers" in policy
     assert "we tell Whop whether you came from our site or our app, and the ad tags in the page's address if there are any" in policy     # `from` in pay.js

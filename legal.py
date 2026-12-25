@@ -57,7 +57,10 @@ CSS = (":root{color-scheme:dark;font-family:Arial,Helvetica,sans-serif;backgroun
 AGE_LINE = ('Not affiliated with PrizePicks or Underdog. 18+ only (21+ where local law requires). Gambling problem? Call '
             '<a href="tel:18004262537">1-800-GAMBLER</a>.')
 
-CONTACT_HTML = (f'<p>Prop Grader is sold through Whop. To reach us about your account, billing, a review or your data, message '
+SUPPORT_EMAIL = ""            # the owner's public support address; the line appears with it (Apple asks for a way to reach us without Whop)
+CONTACT_HTML = ((f'<p>Email us at <a href="mailto:{SUPPORT_EMAIL}">{SUPPORT_EMAIL}</a>.</p>' if SUPPORT_EMAIL else "") +
+                '<p>Prop Grader is made by 1Time Esports: <a href="https://1timeesports.com/" rel="noopener">1timeesports.com</a>.</p>'
+                f'<p>Prop Grader is sold through Whop. To reach us about your account, billing, a review or your data, message '
                 f'1Time Esports through Whop: open your Whop account, or the <a href="{WHOP_STORE}" rel="noopener">1Time Esports '
                 f'store on Whop</a>, and send us a message there. Billing questions can also go to Whop support from your Whop '
                 f'account.</p>')
@@ -126,7 +129,7 @@ PRIVACY = [
         "collects about you, how it is used and the choices you have."]),
     ("What we collect", [
         "<b>Whop sign-in.</b> When you sign in with Whop, we ask Whop only for your basic profile: your Whop user id and "
-        "username or display name. If Whop includes your email address in that profile, it is used only to run your account. "
+        "username or display name. We do not read or keep your email address. "
         "We also check with Whop whether your membership is active.",
         "<b>Payments.</b> Checkout and billing are run by Whop. On our pay page you type into Whop's own payment form, and what "
         "you type goes straight to Whop and the payment companies it uses, not through our servers. We never receive or store "
