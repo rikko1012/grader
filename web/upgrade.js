@@ -940,15 +940,21 @@
      refuses ends the batch with the slips that passed and the reason the rest are missing. tracked(leg): whether the member already
      tracks that prop (hub: C.trackedProps); recheck refuses it, so it is left out before one is spent. */
   const GEN_ROUNDS = 3, GEN_CHECKS = 16;
+  /* why the builder refuses these settings, in one sentence, or null: said before any control is set too (hub: genieBuild) */
+  function entryIssue({platform, count, size, entryType, mix, games}) {
+    if (!PLATFORMS[platform] || !Number.isInteger(count) || count < 1 || count > 12 || !Number.isInteger(size) || size < 2 || size > 6)
+      return ("Choose 1–12 slips and 2–6 picks per slip.");
+    if (platform === "underdog" && entryType === "flex" && size < 3) return ("Underdog Flex needs at least 3 picks.");
+    if (platform === "prizepicks" && entryType === "flex" && size < 3) return ("PrizePicks Flex needs at least 3 picks.");   /* W9: the server refuses it too */
+    if (platform === "underdog" && mix === "mixed") return ("Underdog does not publish mixed-sport entries. Choose PrizePicks or one sport.");
+    if (platform === "prizepicks" && games === "stacks") return ("PrizePicks keeps its same-match limits in its app. Same-match legs are built on Underdog only.");
+    if (!PLATFORMS[platform].types.some((t) => t[0] === entryType)) return ("Choose a supported entry type.");
+    return null;
+  }
   async function generateBatch(_records, opts, progress, tracked, viewRows=null) {
     const {platform, count, size, entryType, mix, games} = opts;
-    if (!PLATFORMS[platform] || !Number.isInteger(count) || count < 1 || count > 12 || !Number.isInteger(size) || size < 2 || size > 6)
-      throw new Error("Choose 1–12 slips and 2–6 picks per slip.");
-    if (platform === "underdog" && entryType === "flex" && size < 3) throw new Error("Underdog Flex needs at least 3 picks.");
-    if (platform === "prizepicks" && entryType === "flex" && size < 3) throw new Error("PrizePicks Flex needs at least 3 picks.");   /* W9: the server refuses it too */
-    if (platform === "underdog" && mix === "mixed") throw new Error("Underdog does not publish mixed-sport entries. Choose PrizePicks or one sport.");
-    if (platform === "prizepicks" && games === "stacks") throw new Error("PrizePicks keeps its same-match limits in its app. Same-match legs are built on Underdog only.");
-    if (!PLATFORMS[platform].types.some((t) => t[0] === entryType)) throw new Error("Choose a supported entry type.");
+    const issue = entryIssue(opts);
+    if (issue) throw new Error(issue);
     /* audit 2026-11-28: a leg the page could not map (its board copy is older than the server pool) or one that failed only because the
        page's copy was out of date (moved / display_mismatch: the swap codes) is re-asked once after the board reloads instead of being
        left out for the whole batch; it is left out only if it fails again on the reloaded board. */
@@ -2931,7 +2937,7 @@
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        showClear, research, researchDoc, cachedResearch, keptResearch, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        showClear, research, researchDoc, cachedResearch, keptResearch, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load

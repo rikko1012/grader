@@ -298,7 +298,12 @@ def post_slip_explain(h, srv, q, member, scratch, name, n):
 
 def post_genie_slip(h, srv, q, member, scratch, name, n):
     """K6 `slip`: one question about the member's slip, answered from slip_facts only; charged to the Genie's daily cap only when
-    answered (workspace_genie.reserve), never in the smoke-test namespace."""
+    answered (workspace_genie.reserve), never in the smoke-test namespace.
+
+    Our own words for a topic come first. Only a question with none of them can go to Google (genie_ai.pick), with this member's saved
+    permission, asked and saved as in workspace_api.post_genie ("ask_first", "ai_permission"). It gets the typed question and answers with names
+    from core.GENIE_ABOUT; the slip never leaves, and every sentence is genie_slip's."""
+    import genie_ai
     import smoke_ns
     import workspace_api as wa
     import workspace_genie as genie
@@ -311,7 +316,9 @@ def post_genie_slip(h, srv, q, member, scratch, name, n):
     d = wa._read_json(h, srv, n)
     if not d:
         return h.send(400, {"error": "body must be a JSON object"})
-    question = d.get("question")
+    question, choice = d.get("question"), d.get("ai_permission")
+    if choice is not None and not isinstance(choice, bool):
+        return h.send(400, {"error": "ai_permission must be true or false"})
     if not isinstance(question, str) or not question.strip():
         return h.send(400, {"error": "question must be text"})
     if len(question) > genie.QUESTION_MAX:
@@ -321,7 +328,33 @@ def post_genie_slip(h, srv, q, member, scratch, name, n):
         return h.send(400, {"error": "bad slip"})
     if _limited(h, srv, wa._HITS["genie"], member, genie.PER_MIN):     # the line Genie's own per-minute bucket: one 10 a minute
         return None
-    try:
+    question, asks = question.strip(), wa.genie_all_on() and wa._genie_asks_google(h)
+    if choice is not None and asks:
+        try:
+            genie_ai.set_permission(wa.data_dir(), member, choice)
+        except genie.sqlite3.Error:                 # not saved: our own words answer, and the page asks again next time
+            pass
+    allowed = genie_ai.permission(wa.data_dir(), member) if asks else None
+    if choice is False and allowed == "yes":        # a "Not now" that could not be saved over an older "Allow" still holds for this question
+        allowed = "ask"
+    topics = core.genie_topics(question)
+    ask_first = allowed == "ask" and choice is None and d.get("ask_first") is True
+    if not topics and (allowed == "yes" or ask_first):
+        try:
+            quota = genie.quota(wa.data_dir(), member)
+        except genie.sqlite3.Error:
+            return _busy(h)
+        if quota["remaining_questions"] <= 0:       # nothing left today: no paid call
+            return h.send(429, {"error": "daily_limit_reached", "quota": quota})
+        if ask_first:
+            return h.send(200, {"ai_permission": "ask"})
+        try:                                        # the permission is read again right before a call: it may just have been taken back
+            got = genie_ai.pick(question, core.GENIE_ABOUT, lambda: genie_ai.permission(wa.data_dir(), member) == "yes"
+                                and genie_ai.reserve(wa.data_dir(), member), "slip")
+        except Exception:                           # noqa: BLE001 - the help text answers
+            got = None
+        topics = got if isinstance(got, list) else []
+    try:                                            # the slip is read after the wait, and no slot is held during it
         _slot()
     except Busy:
         return _busy(h)
@@ -329,7 +362,7 @@ def post_genie_slip(h, srv, q, member, scratch, name, n):
         facts, _ = _facts(srv, legs)
     finally:
         _SLOTS.release()
-    out = core.genie_slip(facts, question.strip(), persona=genie.persona_on())
+    out = core.genie_slip(facts, question, persona=genie.persona_on(), topics=topics)
     if out["matched"]:
         try:
             ok, quota = genie.reserve(wa.data_dir(), member)
@@ -339,7 +372,7 @@ def post_genie_slip(h, srv, q, member, scratch, name, n):
             return h.send(429, {"error": "daily_limit_reached", "quota": quota})
     else:
         quota = genie.quota(wa.data_dir(), member)
-    return h.send(200, dict(out, quota=quota))
+    return h.send(200, dict(out, quota=quota, **({"ai_permission": allowed} if asks else {})))
 
 
 # ---------------------------------------------------------------------------------------------------------------- receipts
