@@ -78,6 +78,8 @@ def test_tools_on_demand(browser, env, monkeypatch, width, delayed_clock):
         assert el.locator(".rf-range-keys .is-weighted b").inner_text() == "27"
         assert el.locator(".rf-range .rf-point.is-weighted").count() == 1
         assert el.locator(".rf-range-keys .is-line b").inner_text() == str(r["offer"]["line"])
+        if width == 1280:                                              # a computer shows the projection in the pick, so it stands here too (a phone keeps it folded)
+            assert el.locator(".rf-range-keys .is-official b").inner_text() == f"{r['scout']['projection']:.1f}"
         assert el.locator(".rf-range").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
         assert el.locator(".rf-range + .rx-scroll").evaluate("""e=>e.scrollWidth<=e.clientWidth+1 &&
             [...e.querySelectorAll('th,td:first-child b')].every(t=>{

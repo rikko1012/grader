@@ -25,7 +25,7 @@ from tests.test_img_cache import cache, png, _rec  # noqa: F401
 from tests.test_player_splits_browser import open_fixture, switches  # noqa: F401  (switches: the card's feature flags)
 from tests.test_ui_v3_card_layout3_browser import open3
 from tests.test_ui_v3_player_browser import DESK, PHONE, search, setup
-from tests.test_ui_v3_player_qa_browser import board_records, page_with
+from tests.test_ui_v3_player_qa_browser import board_records, page_with, reshape
 from tests.test_upgrade_browser import browser, env, context, no_h_scroll  # noqa: F401
 from tests.test_expansion_main_board import expansion  # noqa: F401
 from tests.test_hub_shell_browser import deep_link
@@ -589,6 +589,36 @@ def test_on_a_computer_the_reason_stands_in_the_pick_itself(browser, env, monkey
         assert "Projected" not in say and p.locator("#hub-decision .v3p-scale3:visible").count() == 1       # the bar under it shows projection and line: once
         assert p.locator("#hub-detail .v3p-parlay-sig").count() == 0
         no_h_scroll(p)
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("size", [PHONE402, DESK], ids=["402", "computer"])
+def test_without_a_projection_and_a_book_price_the_last_games_are_still_told(browser, env, monkeypatch, size):   # noqa: F811
+    def bare(d):
+        d["record"]["scout"]["projection"] = None
+        d["books"] = [b for b in d.get("books") or [] if b.get("platform") in ("prizepicks", "underdog")]
+    orig = splits.context
+
+    def ctx(b, e, s, user="the-owner"):
+        c = orig(b, e, s)
+        page = c.new_page
+
+        def new_page():
+            p = page()
+            reshape(p, "**/api/upgrade/line?*", bare)
+            return p
+        c.new_page = new_page
+        return c
+    monkeypatch.setattr(splits, "context", ctx)
+    c, p = open_fixture(browser, env, monkeypatch, size, "dark", "lol")
+    try:
+        say = p.locator("#hub-decision .v3p-cmp3")
+        assert re.fullmatch(r"(Over|Under) in \d+ of the last \d+.*\.", say.inner_text().strip()), say.inner_text()
+        assert say.locator(":scope > .v3p-cmp3__t").is_visible() and not say.locator("summary").count()        # nothing to fold out, so no "Details"
+        assert p.locator("#hub-detail .v3p-parlay-sig").count() == 0                    # once, at the top
+        no_h_scroll(p)
+        assert p.errors == []
     finally:
         c.close()
 
