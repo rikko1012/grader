@@ -540,7 +540,7 @@
   new ResizeObserver(() => { if (width !== innerWidth) { width = innerWidth; still = true; place(); still = calm; draw(); } else place(); }).observe(field);
 
   Last.start({S, D, F, P, LAST, HERO, saved, root, field, rails, more, dock, who, h1, sub, beads, esc, icon, logo, appName, Side, one, letter, talk, foot, person, mode, stage, place, clean, setKnob, pluck,
-    to, look, settle, store, go, show, buzz, speak, sides, legend, calm, SPORT});
+    to, look, settle, store, go, show, buzz, speak, sides, legend, calm, SPORT, row, COLS});
   history.replaceState({pgTour: JSON.parse(JSON.stringify(S)), inside: Boolean(history.state && history.state.inside)}, '');
   show(true);                                              // the first picture is the finished one; on a first visit the line is then drawn out from its middle
   if (!saved && !calm) { const all = [F.x0, F.x1, ...beads.map(b => b.x)]; all.forEach(s => { s.x = F.W / 2; moving.add(s); }); draw(); wake(); }

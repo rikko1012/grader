@@ -362,9 +362,18 @@
     line();
     if (!neat()) return;
     T.rails.querySelectorAll('.stop').forEach(b => { b.style.left = ''; if (shown && !APPLE.includes(b.dataset.id) && b.dataset.id !== S.plan) b.remove(); });
-    T.more.innerHTML = '<ul class="gets">' + [D.sports.length + ' sports, ' + D.apps.length + ' apps and books', 'Auto-build slips, ' + D.modes.length + ' ways', 'Ask Genie why a pick got its grade']
+    T.more.innerHTML = peek() + '<ul class="gets">' + [D.sports.length + ' sports, ' + D.apps.length + ' apps and books', 'Auto-build slips, ' + D.modes.length + ' ways', 'Ask Genie why a pick got its grade']
       .map(t => '<li>' + T.icon('ok') + '<span>' + T.esc(t) + '</span></li>').join('') + '</ul>';
     fit(); T.place();
+  }
+  // The product itself over the three gains: a few rows of the tour's saved board, one for each sport, drawn as the board draws them.
+  function peek() {
+    const rows = [], line = p => p.lines.find(x => x.app === p.app) || {};
+    for (const [sport, side] of [['nba', 'under'], ['nfl', 'over'], ['nhl', 'over']]) {      // an ordinary mix of sides and letters: never the board's highest chances in a row
+      const mine = (D.board || []).filter(p => p.sport === sport && /^[AB]/.test(line(p).g) && line(p).p < 70 && (D.faces.includes(sport + ':' + p.name) || D.face[p.name])), p = mine.find(x => line(x).side === side) || mine[0];
+      if (p) rows.push(T.row(p, line(p)));
+    }
+    return rows.length ? '<div class="peek" role="img" aria-label="Saved examples from the board"><div class="phead"><b>Replay</b>' + T.COLS + '</div><div class="rows">' + rows.join('') + '</div></div>' : '';
   }
   const alone = () => paid() || due() || whopDue() || held();      // nothing to choose here: a plan that is paid, or one that waits for its payment or an approval
   function lay() {
@@ -424,6 +433,7 @@
     if (F.big || S.step !== T.LAST) return;
     const cards = neat();
     const rows = [...more.querySelectorAll('.gets li')], blocks = [more.querySelector('.voice'), more.querySelector('.logos'), more.querySelector('.names')].filter(Boolean);
+    if (cards) { const peeks = [...more.querySelectorAll('.peek .row')]; blocks.push(peeks[2], peeks[1] && more.querySelector('.peek')); while (blocks.includes(undefined)) blocks.splice(blocks.indexOf(undefined), 1); }      // the third row first, then the whole piece: one row alone is no board
     for (let i = rows.length - 1 - (rows.length + 1) % 2; i >= 0; i -= 2) blocks.push(rows.slice(i, i + 2));
     [...more.children, ...blocks.flat()].forEach(e => { e.style.display = ''; });
     const full = () => [...more.children].reduce((sum, e) => sum + (e.offsetHeight ? e.offsetHeight + 6 : 0), 0) > more.clientHeight - parseFloat(getComputedStyle(more).paddingTop);

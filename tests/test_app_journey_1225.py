@@ -3,6 +3,8 @@ tap, a button that says price, period and Apple, Apple's payment sheet without a
 answer of it, and the moment after paying. Fixture data, a real Handler, WebKit where it is there. No network, no payment."""
 import json
 
+import re
+
 import pytest
 
 import plans
@@ -169,6 +171,9 @@ def test_the_plan_step_says_price_period_apple_and_how_to_leave(plan, size):
         clean(p)
         assert p.evaluate(HALF) == 0
     page = p.locator(".frame").inner_text().lower()
+    peek = p.locator(".peek")
+    if peek.count():
+        page = page.replace(peek.inner_text().lower(), "")      # a pick's own chance has a percent sign; an offer may not
     for wrong in ("save", "free", "trial", "off", "%", "alerts", "only today", "best value"):
         assert wrong not in page, wrong
 
@@ -724,3 +729,19 @@ def test_the_headline_can_be_seen_and_the_list_stands_inside_its_box(plan, size)
       return [Math.min(...r.map(x => x.top)) - b.top, b.bottom - Math.max(...r.map(x => x.bottom))]; }""")
     boxed = p.evaluate("() => { const c = getComputedStyle(document.querySelector('.gets')); return c.backgroundImage !== 'none' || c.boxShadow !== 'none' || c.backgroundColor !== 'rgba(0, 0, 0, 0)'; }")
     assert min(gap) >= (6 if boxed else 0), gap
+
+
+@pytest.mark.parametrize("size,want", [((430, 839), 3), ((402, 778), 2), ((320, 568), 0)])
+def test_a_piece_of_the_board_stands_over_the_gains_where_there_is_room(plan, size, want):
+    """owner, 2026-12-25: "This looks terrible". Saved examples, called a replay, an ordinary mix; whole rows or none."""
+    p = plan(size=size)
+    p.wait_for_timeout(300)
+    rows = p.evaluate("""() => [...document.querySelectorAll('.peek .row')].filter(e => e.getClientRects().length).map(e => {
+      const r = e.getBoundingClientRect(), b = document.querySelector('.peek').getBoundingClientRect(), g = document.querySelector('.gets').getBoundingClientRect(), h = document.querySelector('#head').getBoundingClientRect();
+      return {t: e.innerText, in: r.top >= b.top && r.bottom <= b.bottom + 1 && b.bottom <= g.top && b.top >= h.bottom}; })""")
+    assert len(rows) == want and all(x["in"] for x in rows), rows
+    assert p.locator(".gets li:visible").count() == 3
+    if want:
+        assert "Replay" in p.locator(".peek .phead").inner_text()
+        assert {"Under", "Over"} <= set(re.findall("Under|Over", " ".join(x["t"] for x in rows)))
+        assert all(float(n) < 70 for x in rows for n in re.findall(r"([\d.]+)%", x["t"]))
