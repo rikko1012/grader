@@ -236,6 +236,7 @@
     c.logResize?.disconnect();
     clearTimeout(c.timer);
     clearTimeout(c.again);
+    clearTimeout(c.later);
     clearTimeout(c.expiry);
     cancelEstimate(c);
     clearTimeout(c.estimateExpiry);
@@ -311,7 +312,7 @@
       const res = early ? await early.answer : await c.fetch.call(window, '/api/upgrade/player-research?' + query, {
         credentials: 'same-origin', cache: 'no-store', signal: controller.signal
       });
-      if (!res.ok) throw new Error('unavailable');
+      if (!res.ok) throw new Error(res.status === 503 && /"busy"/.test(await res.text().catch(() => '')) ? 'busy' : 'unavailable');
       const served = Date.parse(res.headers.get('X-Served-At') || '');
       if (num(served)) c.timeOffset = served - (early?.received || Date.now());
       const data = await res.json();
@@ -323,12 +324,20 @@
         throw new Error('wrong research');
       }
       c.research = data;
+      c.busy = 0;
       c.readAt = Date.now();
       c.researchState = isList(data.series) || keyCount(data.matchup || {}) || keyCount(data.details || {}) || data.past ? 'ready' : 'empty';
       if (SWITCH) { kept.delete(slot); kept.set(slot, {data, at: Date.now(), offset: c.timeOffset, state: c.researchState}); while (kept.size > 12) kept.delete(kept.keys().next().value); }
       populate(c);
-    } catch (_) {
+    } catch (e) {
       if (again || !selected(c)) return;
+      /* live4-1225: the server reads three players' games at a time and answers the others "busy" at once: a line that moves on many open
+         cards. Asked again four times, each card at its own moment (2-4, 4-8, 8-16, 16-32 s); until then it is still being read. */
+      if (e?.message === 'busy' && (c.busy = (c.busy || 0) + 1) <= 4) {
+        const wait = 1000 * 2 ** c.busy;
+        c.later = setTimeout(() => { if (active === c && selected(c)) { c.researchState = 'empty'; load(c); } }, wait * (1 + Math.random()));
+        return;
+      }
       c.research = null;
       c.researchState = 'error';
       populate(c);
@@ -1197,7 +1206,7 @@
       c.metric = key;
       return openDialog(c, t);
     }
-    if (action === 'retry') { load(c); c.redraw(); return; }
+    if (action === 'retry') { c.busy = 0; load(c); c.redraw(); return; }
     if (action === 'performer') {
       const value = t.dataset.value;
       if (!['champion', 'hero'].includes(key) || !c.fields.get(key)?.values.includes(value)) return;

@@ -325,3 +325,39 @@ def test_the_words_and_the_rows():
     assert out["gone"] == "" and out["px"] == ["\u2014", "Offered", "61\u00a2"]
     for w in ("hit rate", "win ", "profit", "no bet", "0.00"):
         assert w not in h.lower()
+
+
+SEEN = r"""
+const B=require(process.argv[1]);
+const rec=(book,id,line,po,g,x)=>({sport:'cs2',market:{line_type:'standard'},offer:{platform:book,offer_id:id,line,seen_at:'2026-12-23T02:00:00Z',over:{offered:true,price:2.1},under:{offered:true,price:1.7}},scout:Object.assign({side:'over',p_over:po,p_under:+(1-po).toFixed(4),grade:g},x)});
+const L=(book,line,id,p)=>({book,book_label:book,line,line_type:'standard',price_kind:'decimal',over:{offered:true,price:1.92},under:{offered:true,price:1.88},id,p_over:p,p_under:1-p,side:'over',grade:'B',track:true,main:true});
+const say={kind:'same',line:38.5,book:'underdog',label:'Underdog',books:['underdog']};
+const doc={lines:[L('underdog',38.5,'cs2|underdog|1',.6123),L('prizepicks',38.5,'cs2|prizepicks|7',.6123),{book:'sleeper',book_label:'S',line:38.5,line_type:'standard',price_kind:'decimal',over:null,under:null,p_over:.6123,p_under:.3877}],other:[],over:{order:[0,1,2],say},under:{order:[0,1,2],say}};
+const kept=JSON.stringify(doc),of=(...rows)=>{const at={};rows.forEach(r=>at[['cs2',r.offer.platform,r.offer.offer_id].join('|')]=r);return B.onScreen(doc,rows[0],id=>at[id],rows)};
+const short=d=>[!!d.moved,d.over.say&&d.over.say.kind,d.lines.map(x=>[x.book,x.line,x.p_over??null,x.grade??null,x.over&&x.over.price,x.id??null,!!x.track])];
+process.stdout.write(JSON.stringify({
+ still:short(of(rec('underdog','1',38.5,.6123,'B'),rec('prizepicks','7',38.5,.6123,'B'))),
+ nums:short(of(rec('underdog','1',38.5,.6471,'B+'),rec('prizepicks','7',38.5,.6471,'B+'))),
+ line:short(of(rec('underdog','1',49.5,.3329,'A-'),rec('prizepicks','7',38.5,.6123,'B'))),
+ all:short(of(rec('underdog','1',49.5,.3329,'A-'),rec('prizepicks','7',49.5,.3329,'A-'))),
+ newid:short(of(rec('underdog','2',40.5,.57,'B'),rec('prizepicks','7',38.5,.6123,'B'))),
+ held:short(of(rec('underdog','1',38.5,.6123,'B',{chance_withheld:true}),rec('prizepicks','7',38.5,.6123,'B',{chance_withheld:true}))),
+ push:short(of(rec('underdog','1',38.5,.5,'B',{shown:{basis:'excl_push',p_push:.1,p_over:.55,p_under:.45}}),rec('prizepicks','7',38.5,.5,'B'))),
+ same:JSON.stringify(doc)===kept}));
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node missing")
+def test_the_block_says_what_the_rows_on_screen_say():
+    """live4-1225: the answer is up to a minute old, the rows are of now."""
+    o = json.loads(subprocess.run(["node", "-e", SEEN, str(ROOT / "web/v3/book-lines.js")], capture_output=True, check=True, encoding="utf-8").stdout)
+    ud, pp = "cs2|underdog|1", "cs2|prizepicks|7"
+    assert o["same"]                                                              # the answer itself is never changed
+    assert o["still"] == [False, "same", [["underdog", 38.5, .6123, "B", 1.92, ud, True], ["prizepicks", 38.5, .6123, "B", 1.92, pp, True], ["sleeper", 38.5, .6123, None, None, None, False]]]
+    assert o["nums"][:2] == [False, "same"] and [x[2:4] for x in o["nums"][2]] == [[.6471, "B+"], [.6471, "B+"], [.6471, None]]
+    # one line moved: its own price, no saved pick of the line that was; nothing compared is said. The other book's line keeps its chance.
+    assert o["line"] == [True, None, [["underdog", 49.5, .3329, "A-", 2.1, ud, False], ["prizepicks", 38.5, .6123, "B", 1.92, pp, True], ["sleeper", 38.5, .6123, None, None, None, False]]]
+    assert o["all"][2][2] == ["sleeper", 38.5, None, None, None, None, False]     # no row has that number any more: no chance is known at it
+    assert o["newid"][0] and o["newid"][2][0][:6] == ["underdog", 40.5, .57, "B", 2.1, "cs2|underdog|2"]
+    assert [x[2] for x in o["held"][2]] == [None, None, None]
+    assert o["push"][2][0][2] == .55

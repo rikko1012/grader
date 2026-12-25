@@ -112,6 +112,14 @@
     var h = Math.floor(mins / 60), m = mins % 60;
     return {text: 'Starts in ' + h + 'h' + (m ? ' ' + m + 'm' : ''), cls: '', ms: ms};
   }
+  /* live4-1225: the chance and the letter of a leg are those it was added with; the row beside it may have moved on. Its stake is the row's only
+     while the row still says that chance and letter (data-read, upgrade.js legHtml); after that it stays the one that went with them. */
+  var STAKES = {};
+  function ofLeg(r, id, read, st) {
+    var s = r.scout, p = s.side === 'under' ? s.p_under : s.p_over, was = read.split('|'), same = p == null ? was[0] === '' : was[0] !== '' && Math.abs(p - was[0]) < 1e-9;
+    if (same && (!s.hold && /^[A-F][+-]?$/.test(s.grade || '') ? s.grade : '') === was[1]) { STAKES[id + '|' + read] = st; return st; }
+    return STAKES[id + '|' + read] == null ? null : STAKES[id + '|' + read];
+  }
   function legStake(leg) {
     var x = leg.querySelector('[data-u="leg-x"]'), read = leg.querySelector('.sb-read');
     if (!x || !read) return;
@@ -128,7 +136,13 @@
       lkEl.remove();
     }
     if (!V.stakeOf) return;
-    var st = leg.dataset.stake || (r ? V.stakeOf(r, null) : null), have = read.querySelector('.sb-stake');
+    var st = leg.dataset.stake || (r ? V.stakeOf(r, null) : null);
+    if (r && leg.dataset.read != null) {
+      var old = st;
+      st = ofLeg(r, x.getAttribute('data-id'), leg.dataset.read, st);
+      if (st !== old) r = null;
+    }
+    var have = read.querySelector('.sb-stake');
     if (st == null) { if (have) have.remove(); return; }
     var html = 'Stake <b>' + esc(st) + 'U</b>';
     if (!have) { have = document.createElement('small'); have.className = 'sb-stake'; read.appendChild(have); }

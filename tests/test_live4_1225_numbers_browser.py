@@ -39,14 +39,26 @@ def test_the_lines_block_names_the_line_and_chance_of_the_headline(engine, world
     block = f.p.evaluate("()=>document.querySelector('#hub-detail section.bl').innerText")
     if what == "both":
         assert not re.search(r"Same line everywhere|Best line for|Line is better|Best sportsbook price", block), block      # said about the old line
-        f.p.evaluate("()=>{Element.prototype.scrollIntoView=()=>{}}")
-        f.p.evaluate(TAB, "lines")
-        f.p.wait_for_timeout(500)
-        tab = f.p.evaluate("()=>[...document.querySelectorAll('#hub-detail .h-odds-table tr.is-selected,#hub-detail .h-best-lines tbody')].map(e=>e.innerText.replace(/\\s+/g,' '))")
-        old, new = f"{S[sport]['A']['line']:g}", f"{S[sport]['both']['line']:g}"
-        assert tab and new in tab[0] and old not in tab[0], tab
-        assert not any("Same at every book" in t or "No book lists" in t for t in tab), tab
     sound(f.end(9000))
+
+
+@SPORTS
+def test_the_lines_tab_compares_nothing_with_the_line_that_was(engine, world, sport):  # noqa: F811
+    was, to = S[sport]["A"], S[sport]["both"]
+    f = Flow(engine, world, PHONE, sport)
+    f.p.evaluate(TAB, "lines")
+    f.p.wait_for_timeout(700)
+    put(world, sport, to)
+    says(f.p, sport, "both")
+    look = """()=>[[...document.querySelectorAll('#hub-detail .h-odds-table tr.is-selected')].map(e=>e.innerText).join(' '),
+        [...document.querySelectorAll('#hub-detail .h-best-lines tbody')].map(e=>e.innerText).join(' '),document.querySelector('#hub-detail section.bl .bl-row.is-on').innerText].map(t=>t.replace(/\\s+/g,' '))"""
+    for _ in range(8):
+        f.p.wait_for_timeout(500)
+        own, best, block = f.p.evaluate(look)
+        assert f"{to['line']:g}" in own and f"{to['line']:g}" in block and f"{was['line']:g}" not in own + block, (own, block)
+        assert not re.search("Same at every book|No book lists", best), best
+    assert not f.g.errs
+    f.g.c.close()
 
 
 @SIZES

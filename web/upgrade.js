@@ -1853,11 +1853,14 @@
     const r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id));
     return !!(r && r.event.id === l.event_id && r.scout && r.scout.chance_withheld);
   }
+  const movedRead = (r, l) => { const s = r.scout, now = chanceOf(r, l.side); return s.side === l.side && !s.hold && !s.chance_withheld && s.offer_fact?.actionable !== false && isNum(now) && isNum(l.shown_p) && Math.abs(now - l.shown_p) >= 1e-9; };
   function legLabel(l) {
     const seen = layerShown(l);
     if (seen) return seen.side !== l.side ? `Grader side is ${cap(seen.side)}` : seen.grade && seen.grade !== "Lean" ? `${seen.grade} ${cap(l.side)}` : `Lean ${cap(l.side)}`;
     const r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id));
-    if (r && r.event.id === l.event_id) return verdictText(r, l.side);
+    /* live4-1225: the row's chance moved after the pick was added: the pick keeps the letter that goes with its own chance (and its stake:
+       data-read, slips.js). Another side, a held or withheld read is still said from the row. */
+    if (r && r.event.id === l.event_id) return movedRead(r, l) ? l.shown_label : verdictText(r, l.side);
     return /^[A-F][+-]? /.test(l.shown_label) ? cap(l.side) : l.shown_label;
   }
   function legHtml(l, phase, link, position, legEv, leg2) {
@@ -1872,7 +1875,7 @@
     const noteHtml = notes.length ? `<div class="u-leg-notes">${notes.map((t) => `<p>${esc(t)}</p>`).join("")}</div>` : "";
     const advHtml = rep ? `<p class="u-leg-advice">${rep ? `${adv.in_pool ? "Ranks higher here" : "Best replacement"}: ${esc(rep.player)} ${cap(rep.side)} ${esc(rep.line)} ${esc(rep.stat_label)}, ${esc(rep.period_label)} · ${pct(rep.p)}<button class="u-btn" type="button" data-u="replace" data-id="${esc(l.id)}">Swap in</button>` : ""}</p>` : "";
     const lr = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)), lt = l.line_type || (lr && lr.market.line_type);
-    return `<div class="u-leg${c && !c.ok ? " bad" : ""}${below ? " u-leg-below" : ""}${FACE_LG[l.sport] ? " u-leg-face" : ""}"${stake != null ? ` data-stake="${esc(stake)}"` : ""}><span class="u-leg-index" aria-hidden="true">${String(position).padStart(2,'0')}</span><span class="u-leg-name"${HUB && qol() ? ` role="button" tabindex="0" data-hub="slip-card" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}" aria-label="Open the card for ${esc(l.player)}"` : ""}>${legFace(l, 28)}${esc(l.player)}<i>${esc(SPORTS[l.sport])}</i></span>
+    return `<div class="u-leg${c && !c.ok ? " bad" : ""}${below ? " u-leg-below" : ""}${FACE_LG[l.sport] ? " u-leg-face" : ""}"${stake != null ? ` data-stake="${esc(stake)}"` : seen ? "" : ` data-read="${esc([l.shown_p ?? "", /^[A-F][+-]?(?= )/.exec(label)?.[0] || ""].join("|"))}"`}><span class="u-leg-index" aria-hidden="true">${String(position).padStart(2,'0')}</span><span class="u-leg-name"${HUB && qol() ? ` role="button" tabindex="0" data-hub="slip-card" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}" aria-label="Open the card for ${esc(l.player)}"` : ""}>${legFace(l, 28)}${esc(l.player)}<i>${esc(SPORTS[l.sport])}</i></span>
       <span class="u-leg-pick">${cap(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineKindHtml(l.book, lt)}</span>
       <span class="u-leg-meta">${read}${plain}${evText}${safeBookLink(link,l.book) ? ` · <button class="u-btn" data-u="open-leg" data-id="${esc(l.id)}">Open this line</button>` : ""}${R.me?.features?.build_modes && document.getElementById("hub-studio-section") && lr && lr.scout?.side === l.side && !legWithheld(l) && !started(lr) && buildable(lr) ? ` · <button class="u-btn" type="button" data-hub="build-around" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}">Build around this</button>` : ""}</span>
       <button class="u-x" type="button" aria-label="Remove ${esc(l.player)} ${cap(l.side)} ${esc(l.line)}" data-u="leg-x" data-id="${esc(l.id)}">${X_ICON}</button>${need2}${noteHtml}${noResult}${advHtml}${problems}</div>`;

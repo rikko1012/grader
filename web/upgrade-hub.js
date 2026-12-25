@@ -1645,7 +1645,13 @@ export function mount(C) {
     return {bk,n:R.me?.features?.card_lines?Math.max(0,prop.n-gone):left.size,ls:(prop.ls||[]).filter(([,line,book])=>has(book,line)),
       over:choose('over',3),under:choose('under',4)};
   }
-  const mxRow = r => unpricedPP(r)?{why:'No published break-even for this pick’s payout.'}:mxDoc(r)?.rows?.[r.offer.platform+'|'+r.offer.offer_id]||null;
+  const mxRow = r => unpricedPP(r)?{why:'No published break-even for this pick’s payout.'}:mxMoved(r)?{why:'This line just moved. Its books are read again within a minute.'}:mxDoc(r)?.rows?.[r.offer.platform+'|'+r.offer.offer_id]||null;
+  /* live4-1225: the books' number is of the line this app had when they were read, not of the one it has now */
+  const mxMoved = r => {
+    if(r.market.line_type!=='standard'||!mxDoc(r)?.rows?.[r.offer.platform+'|'+r.offer.offer_id]?.fav)return false;
+    const own=(mxDoc(r).props?.[propKeyOf(r)]?.bk||[]).filter(x=>x[2]===r.offer.platform);
+    return own.length>0&&!own.some(x=>Number(x[1])===Number(r.offer.line));
+  };
   const mxValue = r => {const v=mxRow(r)?.fav;return v&&num(v.edge)?v.edge*100:null;};
   /* the Edge sort's tie-break: the books' edge on GRADER'S side only. The column's own number is the side the books favour, which can be
      the other side: ranking by it moved a pick up because the books like the opposite of it */
@@ -1688,7 +1694,25 @@ export function mount(C) {
   }
   /* best line and price per side across every book (Over: the lowest line, then the payout needing the lowest chance; Under: the highest) */
   const propKeyOf = r => [r.event.id,r.player.key,r.market.stat,r.market.period].join('|');
-  const bestOf = r => currentBest(mxDoc(r)?.props?.[propKeyOf(r)]);
+  const bestOf = r => ofNow(currentBest(mxDoc(r)?.props?.[propKeyOf(r)]),r);
+  /* live4-1225: this answer is read once a minute, the rows change within seconds. A pick'em app whose rows no longer have the line it is
+     listed at here has left it: its rows' own lines stand in its place, and which line is best is not said until the next answer
+     (moved). One line looked at twice is the same object. */
+  function ofNow(b,r){
+    if(!b?.bk||R.boards[r.sport]?.early)return b;
+    const rows=C.siblings(r), at=(book,line)=>rows.some(q=>q.offer.platform===book&&Number(q.offer.line)===Number(line)), here=book=>PICKEM.includes(book)&&rows.some(q=>q.offer.platform===book);
+    const left=new Set(b.bk.filter(([,line,book])=>here(book)&&!at(book,line)).map(x=>x[2]));
+    if(!left.size)return b;
+    const bk=b.bk.filter(([,line,book])=>!left.has(book)||at(book,line)), ls=(b.ls||[]).filter(([,line,book])=>!left.has(book)||at(book,line));
+    for(const q of rows){
+      const o=q.offer, had=x=>x[2]===o.platform&&Number(x[1])===Number(o.line), px=v=>!v?.offered?null:num(v.price)?String(v.price):num(v.payout)&&Math.abs(v.payout-1)>1e-9?v.payout.toFixed(2)+'x':'';
+      if(!left.has(o.platform)||q.market.line_type!=='standard'||bk.some(had))continue;
+      bk.push([o.platform_label,o.line,o.platform,px(o.over),px(o.under)]);
+      if(!ls.some(had))ls.push([o.platform_label,o.line,o.platform]);
+    }
+    const {over,under,after_expiry,...rest}=b;
+    return {...rest,bk,ls,moved:true};
+  }
   const bestText = (x,sd) => `${sd==='over'?'O':'U'}\u2009${x.line} ${x.short}${x.price?'\u2009'+x.price:''}`;   /* thin spaces: the price fits the 90px button */
   const bestSay = (x,sd) => `Best ${sideWord(sd)}: ${x.label} ${x.line}${x.price?` at ${x.price}`:''}${num(x.needs)?` (needs ${pct(x.needs)} a pick)`:''}`;
   /* line discrepancy (owner 2026-10-19, CS2 chip ca84528, now every sport): another book's standard line for the same player, stat and
@@ -3323,7 +3347,7 @@ export function mount(C) {
      new row brings its own chance, grade and prices; what was worked out for the old line goes. The next board read asks again. */
   function pastOnly(d,r){
     const kept={...d,record:r,kept:true};
-    for(const k of ['forecast','books','market_books','market','grade_inputs','matchup_estimate','map_projection','h2h'])delete kept[k];
+    for(const k of ['ahead','forecast','books','market_books','market','grade_inputs','matchup_estimate','map_projection','h2h'])delete kept[k];
     if(kept.sports_card){kept.sports_card={...kept.sports_card};for(const k of ['forecast','detail','quotes','kalshi','engine'])delete kept.sports_card[k];}
     return kept;
   }
@@ -3334,7 +3358,7 @@ export function mount(C) {
   function onRow(d,r,waits=false){
     const was=d.record,same=was.offer.revision===r.offer.revision,held=waits&&(!same||!!d.waits),s=r.scout;
     const kept=same?{...d,record:r,kept:true}:pastOnly(d,r);
-    delete kept.same;delete kept.waits;
+    delete kept.same;delete kept.waits;delete kept.ahead;
     if(held)kept.waits=true;
     const e=d.dota?.estimate, now=r.dota_estimate;                                                   /* Dota's estimate: the row carries its numbers, the document what is behind them */
     if(e&&(!same||!now))delete kept.dota;
@@ -3352,6 +3376,18 @@ export function mount(C) {
     }
     return kept;
   }
+  /* live4-1225: a card's document can be of a newer board than the row the page holds, or of an older one: its revision and read_rev do not
+     change with the projection. The card then stands on the row's numbers, as it does while its reading is still to come, and on the document
+     itself (ahead) as soon as the row says those numbers. alike: the numbers of ours a card prints. */
+  const alike=(a,b)=>['side','p_side','p_over','p_under','projection','grade'].every(k=>{const x=a.scout[k]??null,y=b.scout[k]??null;return x===y||num(x)&&num(y)&&Math.abs(x-y)<5e-5;});
+  const asRow=(doc,r)=>{
+    if(!LINES_ON()||!doc?.record||!r||key(doc.record)!==key(r)||detailRev(doc.record)!==detailRev(r)||alike(doc.record,r))return doc;
+    const at=[key(r),r.scout.projection,r.scout.p_side].join('|'), n=H.unlike?.at===at?H.unlike.n+1:0;
+    H.unlike={at,n};
+    const kept={...onRow(doc,r),ahead:doc};if(n>1)delete kept.kept;       /* asked for again with the next board, twice at most for the same numbers */
+    return kept;
+  };
+  const caughtUp=(d,r)=>LINES_ON()&&d?.ahead&&detailRev(d.ahead.record)===detailRev(r)&&alike(d.ahead.record,r);
   /* only our numbers moved and the past games are the same ones: what the member set on the card and the research beside it stay.
      A regrade is then one read for an open card, not two. Research that is old by then is read again at a moment of its own (the splits script). */
   function stillOn(old,doc){
@@ -3430,6 +3466,9 @@ export function mount(C) {
       if(renewed&&!shown)paintDetail();                                     /* its research is still on its way or did not come: the row's own numbers all the same */
       if((shown||activeRev)&&(!current||want!==activeRev||historyArrived||renewed&&shown||H.detailDoc?.kept)){
         if(!current){clearPendingLine();H.detailDoc=null;H.detailRev=null;H.detailIssue='removed';H.detailState='error';H.detailReload=null;H.detailSeq++;paintDetail();}
+        else if(caughtUp(H.detailDoc,current)){                  /* the row says now what the card's document said before it: nothing to read */
+          clearPendingLine();H.detailDoc={...H.detailDoc.ahead,record:current,same:H.detailDoc.same};H.detailRev=want;H.detailReload=null;H.detailSeq++;paintDetail();
+        }
         else if(H.detailReload!==want||renewed&&shown){
           clearPendingLine();H.awaitingHistory=waitingHistory(current);H.detailReload=want;const seq=++H.detailSeq,id=H.detail;
           const same=shown&&shown.offer.revision===current.offer.revision;      /* only our numbers moved: its past games and research are the same */
@@ -3444,7 +3483,7 @@ export function mount(C) {
               if(sameRead(fresh,want)||keepPast(fresh,want))return;
               H.detailDoc=null;H.detailRev=want;H.detailIssue='changed';H.detailState='error';H.detailReload=null;paintDetail();return;
             }
-            H.detailDoc=stillOn(H.detailDoc,doc);H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();
+            H.detailDoc=asRow(stillOn(H.detailDoc,doc),fresh);H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();
           },e=>{
             const fresh=rec(id);
             if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want||sameRead(fresh,want)||keepPast(fresh,want))return;
@@ -3722,7 +3761,7 @@ export function mount(C) {
         }
         H.dotaAll=false;
       }
-      H.awaitingHistory=waitingHistory(r);H.detail=id;H.detailDoc=doc;H.detailRev=want;H.detailIssue=issue||null;H.detailState=state;H.detailReload=null;
+      H.awaitingHistory=waitingHistory(r);H.detail=id;H.detailDoc=asRow(doc,rec(id));H.detailRev=want;H.detailIssue=issue||null;H.detailState=state;H.detailReload=null;
       H.cardWait=state==='loading';
       if(!H.cardWait){clearTimeout(go.slow);H.going=null;H.detailSeq++;ahead.keen=true;}
       if(!markOpen())paintBoard();
@@ -3732,7 +3771,7 @@ export function mount(C) {
       take(kept.doc,'ready');
       if(Date.now()-kept.at>60000){   /* shown from what was read before: look again quietly, the figures change in place */
         const at=H.detailSeq;
-        C.researchDoc(r).then(doc=>{const now=rec(id);if(at!==H.detailSeq||H.detail!==id||!cardOpen()||!now||detailRev(now)!==want||!doc?.record||key(doc.record)!==id||detailRev(doc.record)!==want)return;H.detailDoc=doc;paintDetail();},()=>{});
+        C.researchDoc(r).then(doc=>{const now=rec(id);if(at!==H.detailSeq||H.detail!==id||!cardOpen()||!now||detailRev(now)!==want||!doc?.record||key(doc.record)!==id||detailRev(doc.record)!==want)return;H.detailDoc=asRow(doc,now);paintDetail();},()=>{});
       }
       return;
     }
@@ -3842,7 +3881,7 @@ export function mount(C) {
     const y=liveBtn.getBoundingClientRect().top, left=liveBtn.closest('.h-scroll-x')?.scrollLeft||0;
     const focus=document.activeElement===liveBtn;
     const accepted=++H.detailSeq;
-    H.awaitingHistory=waitingHistory(r);H.detail=id;H.detailDoc=doc;H.detailRev=want;H.detailIssue=doc?null:issue;H.detailState=doc?'ready':'error';H.detailReload=null;
+    H.awaitingHistory=waitingHistory(r);H.detail=id;H.detailDoc=asRow(doc,fresh);H.detailRev=want;H.detailIssue=doc?null:issue;H.detailState=doc?'ready':'error';H.detailReload=null;
     if(!markOpen())paintBoard();
     paintDetail();
     // The enhanced card builds its header in a mutation observer. Restore
@@ -3886,7 +3925,7 @@ export function mount(C) {
       if(!doc?.record||key(doc.record)!==id||detailRev(doc.record)!==want){
         H.detailDoc=null;H.detailIssue='changed';H.detailState='error';
       } else {
-        H.detailDoc=doc;H.detailRev=want;H.detailIssue=null;H.detailState='ready';
+        H.detailDoc=asRow(doc,fresh);H.detailRev=want;H.detailIssue=null;H.detailState='ready';
       }
     } catch(e){
       const fresh=rec(id);
@@ -4493,7 +4532,7 @@ export function mount(C) {
   function bestLinesHtml(r) {
     const b=bestOf(r), x=mxRow(r);
     if(!mxDoc(r))return '';
-    const cell=(sd)=>{const v=b?.[sd];if(!v)return `<tr><th scope="row">${sideWord(sd)}</th><td colspan="3">No book lists this side now</td></tr>`;
+    const cell=(sd)=>{const v=b?.[sd];if(!v)return `<tr><th scope="row">${sideWord(sd)}</th>${b?.moved?'<td>—</td><td>—</td><td>—</td>':'<td colspan="3">No book lists this side now</td>'}</tr>`;
       return `<tr><th scope="row">${sideWord(sd)}</th><td><b>${esc(v.line)}</b> <small>${globalThis.ScoutResearch?.bookLogo?.(v.book)||''}${esc(v.label)}</small></td><td>${esc(v.price||(!num(v.needs)?'—':v.book==='underdog'?'Standard':v.book==='prizepicks'?'Power 2-pick':'—'))}</td><td>${num(v.needs)?pct(v.needs):'—'}</td></tr>`;};
     const edges=[x?.fav,x?.scout].filter(v=>v&&num(v.p));
     const edgeLine=v=>`<li><b class="h-medge${num(v.edge)&&v.edge>0?' positive':''}">${sideWord(v.side)} ${num(v.edge)?ptsText(v.edge)+' pts':'—'}</b> <span>${esc(mxSay(v))}${v===x?.scout?' (Grader’s side)':''}.</span></li>`;
