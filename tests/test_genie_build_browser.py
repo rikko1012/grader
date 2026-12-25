@@ -9,8 +9,10 @@ import pytest
 sync_api = pytest.importorskip("playwright.sync_api")
 
 import distinct_api
+import genie_ai
 import whop_auth
 import workspace_genie as genie
+from tests.genie_stub import Stub, http_bytes, topics, wait_free
 from tests.test_app_feel_1222_browser import APP
 from tests.test_build_modes_browser import fx  # noqa: F401
 from tests.test_distinct_1220_browser import BANNED
@@ -235,3 +237,52 @@ def test_the_switch_takes_the_field_away(member, fx, monkeypatch):  # noqa: F811
     p.wait_for_selector("#hub-generate")
     p.wait_for_timeout(600)
     assert not p.locator("#gb-ask").count() and not p.evaluate("!!window.GraderGenie")
+
+
+# ---------------------------------------------------------------------------------------------------------------- Google, only after Allow
+
+@pytest.fixture
+def google(env, monkeypatch):  # noqa: F811
+    s = Stub().install(monkeypatch)
+    s.reply = lambda c, r: c.sendall(http_bytes(topics("weakest")))
+    yield s
+    s.close()
+    wait_free()
+    genie_ai.reset()
+
+
+def answer_panel(p, panel, word):
+    p.wait_for_selector(panel)
+    assert "Let Google\u2019s Gemini read your questions?" in p.locator(panel).inner_text()
+    p.wait_for_timeout(800)                                                   # a tap in the first moments is the finger that sent it
+    p.locator(f"{panel} button", has_text=word).tap()
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_not_now_sends_nothing_and_builds_nothing(member, fx, google, theme):  # noqa: F811
+    p = member(BUILD, theme)
+    p.wait_for_selector("#gb-ask")
+    p.locator("#gb-q").fill("3-pick cs2 slip, no Zzyzxqa")
+    p.locator("#gb-go").tap()
+    p.wait_for_selector("#gb-out .h-gem")
+    big_enough(p, "#gb-out .h-gem :is(h4,p,button,a)", "#gb-out .h-gem :is(button,a)")
+    assert min(p.evaluate(CONTRAST, "#gb-out .h-gem :is(h4,p,button,a)")) >= 4.5
+    shot(p, f"build-panel-{theme}")
+    answer_panel(p, "#gb-out .h-gem", "Not now")
+    assert "zzyzxqa" in result(p).lower() and not google.requests and not built(p)
+
+
+def test_allow_on_the_slip_asks_google_with_the_question_only(member, google):  # noqa: F811
+    p = member("/#/board?sport=all")
+    two_picks(p)
+    p.evaluate("location.hash = '#/slips'")
+    p.locator(f"{SLIP} [data-dx=explain]").tap()
+    said = ask(p, "wich one shud i ditch")
+    assert "Gemini" in said and not google.requests
+    big_enough(p, f"{SLIP} .dx-gem :is(h4,p,button,a)", f"{SLIP} .dx-gem :is(button,a)")
+    shot(p, "slip-panel")
+    answer_panel(p, f"{SLIP} .dx-gem", "Allow")
+    p.wait_for_selector(f"{SLIP} .dx-genie-a")
+    assert "Lowest-chance leg here" in p.locator(f"{SLIP} .dx-genie-a").inner_text()
+    sent = json.dumps([r["body"] for r in google.requests])
+    assert len(google.requests) == 1 and "wich one shud i ditch" in sent and "brandr" not in sent and "vargo" not in sent
