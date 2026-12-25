@@ -42,7 +42,7 @@ _SOFT = _words("onyyf ahgf nff gvgf nffubyr")
 _CURSE = _words("shpx shx spx")
 _GROUPS = _words("wrjf wrj zhfyvzf tnlf vzzvtenagf zrkvpnaf nenof nfvnaf genaavrf snttbgf puevfgvnaf yngvabf uvfcnavpf nsevpnaf yrfovnaf")
 _GROUP = _words("wrj wrjf wrjvfu zhfyvz zhfyvzf zrkvpna zrkvpnaf neno nenof nfvna nfvnaf nsevpna nsevpnaf vzzvtenag vzzvtenagf tnl tnlf yngvab yngvabf")
-_MEAN = _LED[:4] + _LED[6:7]                                # of _LED, the ones that are slurs and not only swearing
+_MEAN = _LED[:6]                                            # of _LED, the ones that are slurs and not only swearing
 _RUDE = _words("qvpx pbpx nffubyr qvpxf nffubyrf")
 _SAFE = frozenset(("fagg",))                                # a surname that only the stretching would catch
 
@@ -92,7 +92,7 @@ _AIMED = [re.compile(r"\b(?:" + p + r")\b") for p in (
     r"|shoot (?:" + _YOU + r"|the " + _STAFF + r")(?! " + _SENT + r"\b)"
     r"|put (?:a|some|two) (?:bullets?|knife) (?:in|through|into) (?:" + _YOU + "|" + _YOURS + r"\w+)"
     r"|beat (?:you|u|ya) up|" + _any(_CURSE) + r" (?:you|u|ya) up|(?:burn|bomb|shoot up) (?:your|ur) (?:house|home|office|place)(?! with (?:threes|3s|3|points|buckets))|slit (?:your|ur) throat)",
-    r"(?<!don t )(?<!dont )(?<!do not )(?<!never )(?<!not )(?:kill|hang|shoot) (?:yourself|urself|yourselves|your self|ur self)",
+    r"(?<!don t )(?<!dont )(?<!do not )(?<!never )(?:kill|hang|shoot) (?:yourself|urself|yourselves|your self|ur self)",
     r"(?:hope|wish) (?:you|u|yall|(?:your|ur) " + _KIN + r")(?: all| both)? (?:dies?(?! (?:laughing|happy|smiling)\b)|gets? (?:cancer|shot|killed|stabbed|aids|(?:hit|run over) by (?:an? |the )?(?:car|bus|truck|train|bullet)))",
     r"(?:you|u|yall)(?: all)? (?:should|deserve to|need to|ought to|must)(?: all| just)? (?:die(?! (?:laughing|on|happy|hard|for)\b)|be shot|be killed|get shot(?! (?:attempts?|props?|on|up|volume|clock)\b)|get killed"
     r"|hang(?! (?:out|around|with|in|on|here|there|tight|your|up)\b))",

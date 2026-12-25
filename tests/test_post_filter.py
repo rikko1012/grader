@@ -29,6 +29,7 @@ WORDS = [codecs.decode(x, "rot13") for x in (
     'lb avtn guvf ncc fhpxf', 'fhc zl avtnf', 'a1tn', 'qrngu gb wrjf', 'nyy wrjf zhfg qvr', 'v ungr wrjf', 'juvgr cbjre', 'qvegl wrj',
     'qvegl zrkvpna', 'lbh ner n qvpx', 'lbh ner n nffubyr', 'pbpx fhpxre', 'fhpx n qvpx', 'fhpx qvpx', 'fraq cvpf bs lbhe gvgf', 'cnrqbcuvyr',
     'lbh o*gpu', 'fhpx zl q*px',
+    'jul abg xvyy lbhefrys', 'gur bjare vf n arteb',
 )]
 CONTACT = [
     "http://x.co", "https://t.me/abc", "www.foo.bar", "visit cheappicks.com", "cheappicks.com now", "cheap-picks.net", "join discord.gg/abc",
@@ -70,7 +71,7 @@ FINE = [
     "Essex Sussex", "therapist", "grape", "drape", "scrape", "Rapinoe", "Rapids", "skunt", "Montreal", "twatched", "Pakistan", "spice", "spicy",
     "Spica", "Jan-1994", "Jan1994", "Hit a 5-pick", "5pics of my wins", "rides the $pick", "won 12-9, then 3-1", "OG vs. NiP",
     "Hooker Over 3.5", "Sonny Dykes", "Nigar", "Homo sapiens",
-    "I'll shoot you the link", *(codecs.decode(x, "rot13") for x in ("puvax va gur nezbe", "n puvax va gurve nezbhe", "fcvp naq fcna", "favttrevat", "avttneqyl")),
+    "I'll shoot you the link", *(codecs.decode(x, "rot13") for x in ("fba bs n ovgpu, vg uvg", "inevnapr vf n ovgpu", "guvf ovgpu svanyyl pnfurq", "puvax va gur nezbe", "n puvax va gurve nezbhe", "fcvp naq fcna", "favttrevat", "avttneqyl")),
 ]
 
 
