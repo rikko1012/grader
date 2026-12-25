@@ -136,3 +136,73 @@ def test_so5_high_water_never_raises(data_dir, monkeypatch):
     assert service_life.high_water({"rss_mb": 1}) is None and service_life.high_recent() == []
     monkeypatch.setattr(service.threading, "Thread", lambda **kw: (_ for _ in ()).throw(RuntimeError("no threads")))
     assert service._note_high(390.0, now=1.0) is False
+
+
+# ---------------------------------------------------------------------- Dec 25 2026: a stop that Render asks for, and what it proves
+
+@pytest.fixture
+def health(monkeypatch):
+    import time
+    h = {"born": time.monotonic() - 3600, "answered": None, "gap": None, "kills": None, "killed": None}
+    monkeypatch.setattr(service_life, "_HEALTH", h)
+    monkeypatch.setattr(service_life, "_CLAIMED", [])
+    monkeypatch.setattr(service_life, "cgroup", lambda: {})
+    return h
+
+
+def test_the_stop_record_says_whether_the_service_was_answering(data_dir, health, monkeypatch):
+    assert "not been answering" in service_life.stop_doubt()
+    service_life.answered()
+    assert service_life.stop_doubt() == ""
+    health["answered"] -= 70
+    assert "not been answering" in service_life.stop_doubt()
+    service_life.answered()
+    assert "not been answering" in service_life.stop_doubt(), "awake again after Render had already decided"
+    health["gap"] = None
+    for n in (0, 1):
+        monkeypatch.setattr(service_life, "cgroup", lambda n=n: {"events": {"oom_kill": n}})
+        assert ("killed" in service_life.stop_doubt()) == bool(n)
+    monkeypatch.setattr(service_life, "cgroup", lambda: 1 / 0)
+    assert "could not be checked" in service_life.stop_doubt()
+
+
+def test_a_start_that_dies_early_has_used_the_exit_record_up(data_dir, health):
+    service._record_exit("sigterm", doubt="")
+    service_life.claim()
+    assert not (data_dir / "service_life/last_exit.json").exists()
+    service_life._CLAIMED.clear()                                    # that start died here, before boot()
+    service_life.claim()
+    assert service_life.boot("svc-1")["previous_exit"] == "unclean"
+    service._record_exit("sigterm", doubt="")
+    service_life.claim()
+    prev = service_life.boot("svc-1")["previous_exit"]
+    assert prev["reason"] == "sigterm" and prev["doubt"] == ""
+    assert service_life.boot("svc-1")["previous_exit"] == "unclean"
+
+
+@pytest.mark.skipif(__import__("os").name != "posix", reason="Render stops a Linux process with SIGTERM")
+def test_the_real_service_stopped_and_killed(tmp_path):
+    import os, signal, socket, subprocess, sys, time, urllib.request
+    from pathlib import Path
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("SPORTS_", "SCOUT_", "RENDER"))}
+    env.update(SPORTS_DATA_DIR=str(tmp_path), CS2_DATA_DIR=str(tmp_path), RENDER_GIT_COMMIT="aaa", PORT=str(port), SPORTS_TOKEN_SECRET="s" * 40)
+    for sig in (signal.SIGTERM, signal.SIGKILL, signal.SIGKILL):
+        p = subprocess.Popen([sys.executable, "-m", "sports.service"], cwd=Path(service.__file__).parents[1], env=env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(120):
+                try:
+                    if urllib.request.urlopen(f"http://127.0.0.1:{port}/api/sports/health", timeout=5).status == 200:
+                        break
+                except OSError:
+                    time.sleep(.5)
+            p.send_signal(sig)
+            p.wait(25)
+        finally:
+            p.kill()
+            p.wait()
+    ends = [json.loads(x)["previous_exit"] for x in (tmp_path / "service_life/restarts.jsonl").read_text().splitlines()]
+    assert ends[0] == "unclean" and (ends[1]["reason"], ends[1]["doubt"]) == ("sigterm", "") and ends[2] == "unclean"
