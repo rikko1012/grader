@@ -14,12 +14,12 @@
   function examples() {
     var s = [].slice.call(document.querySelectorAll('#hub-generation-sports > label:not(.sb-sport-empty) input')).map(function (i) {
       var n = i.parentNode.querySelector('span');
-      return n ? n.textContent.trim() : '';
+      return n && n.firstChild && n.firstChild.nodeType === 3 ? n.firstChild.nodeValue.trim() : '';      /* not the count of open lines behind it */
     }).filter(Boolean), a = s[0] || '', b = s[1] || a;
     return ['3-pick ' + a + ' Flex, unders only', 'Highest chance 2-pick ' + a, '4-pick ' + b + ' slip on Underdog'];
   }
-  function chips() {
-    return '<div class="gb-chips" role="group" aria-label="Examples">' + examples().map(function (t) {
+  function chips(first) {
+    return '<div class="gb-chips" role="group" aria-label="Examples">' + (first || '') + examples().map(function (t) {
       return '<button type="button" class="gb-chip" data-gb="' + esc(t) + '">' + esc(t) + '</button>';
     }).join('') + '</div>';
   }
@@ -27,12 +27,28 @@
   function show(line, withChips, more) {
     var box = $('gb-out');
     if (!box) return;
-    box.innerHTML = '<div role="status" aria-live="polite">' + (line ? '<p class="gb-line">' + esc(line) + '</p>' : '') + (more ? '<p class="gb-more">' + esc(more) + '</p>' : '') + '</div>' + (withChips ? chips() : '');
+    box.innerHTML = '<div role="status" aria-live="polite">' + (line ? '<p class="gb-line">' + esc(line) + '</p>' : '') + (more ? '<p class="gb-more">' + esc(more) + '</p>' : '') + '</div>' + (withChips ? chips(withChips === true ? '' : withChips) : '');
   }
   function busy(yes) {
     var b = $('gb-go');
     S.busy = yes;
     if (yes) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
+  }
+  /* "no Lakers" on a day without them: nothing to leave out. Said first; the member's tap builds the rest */
+  function onlyLeftOut(t, missing) {
+    var low = t.toLowerCase();
+    return missing.every(function (m) { return new RegExp('\\b(no|not|without|except|minus)( (the|any))? ' + m.toLowerCase().replace(/[^a-z0-9 ]/g, '.') + '(?![a-z0-9])').test(low); });
+  }
+  function build(d, tok) {
+    var G = window.GraderGenie, line = G.words(d.command, d.found) || 'With the settings below';
+    S.building = true; S.rest = null;
+    show(line, false, 'Building\u2026');
+    return Promise.resolve(G.build(d.command, d.found)).then(function (x) {
+      if (tok === S.seq) show(line, false, x && x.said);
+    });
+  }
+  function settle(work, tok) {
+    work.catch(function () { if (tok === S.seq) show('Answers are not available right now. Try again.', true); }).then(function () { if (tok === S.seq) { S.building = false; busy(false); } });
   }
   function run(text, allow) {
     var G = window.GraderGenie, box = $('gb-q'), t = String(text || '').trim();
@@ -42,24 +58,22 @@
     var tok = ++S.seq;
     busy(true);
     show('Reading your request\u2026', false);
-    var fail = function () { if (tok === S.seq) show('Answers are not available right now. Try again.', true); };
-    Promise.resolve(G.read('build', t, allow)).then(function (d) {
+    settle(Promise.resolve(G.read('build', t, allow)).then(function (d) {
       if (tok !== S.seq) return;
       if (d.error) return show(d.error, true);
       if (d.ask) {
         var out = $('gb-out');
         return G.permission(out, function (yes) { out.innerHTML = ''; run(t, yes); });
       }
+      if (d.missing.length && !d.unknown.length && d.known && onlyLeftOut(t, d.missing)) {
+        S.rest = d;
+        return show(quoted(d.missing) + (d.missing.length === 1 ? ' is' : ' are') + ' not on the board right now, so there is nothing to leave out.', '<button type="button" class="gb-chip" data-gb-rest>Build the rest</button>');
+      }
       if (d.missing.length) return show('Not on the board right now: ' + quoted(d.missing) + '. Check the spelling, or try one of these.', true);
       if (d.unknown.length) return show('Auto-build cannot do ' + quoted(d.unknown) + ' from here, so nothing was built. Try one of these.', true);
       if (!d.known && !d.found.length) return show('Not sure what to build for that. Try one of these.', true);
-      var line = G.words(d.command, d.found) || 'With the settings below';
-      S.building = true;
-      show(line, false, 'Building\u2026');
-      return Promise.resolve(G.build(d.command, d.found)).then(function (x) {
-        if (tok === S.seq) show(line, false, x && x.said);
-      });
-    }).catch(fail).then(function () { if (tok === S.seq) { S.building = false; busy(false); } });
+      return build(d, tok);
+    }), tok);
   }
   function mount() {
     var gen = document.querySelector('#hub-studio-section .h-generator');
@@ -73,22 +87,24 @@
     show('', true);
     f.addEventListener('submit', function (e) { e.preventDefault(); run($('gb-q').value); });
     f.addEventListener('click', function (e) {
-      var b = e.target.closest('[data-gb]');
-      if (!b || S.busy) return;
+      var rest = e.target.closest('[data-gb-rest]'), b = e.target.closest('[data-gb]');
+      if (S.busy) return;
+      if (rest && S.rest) { busy(true); settle(build(S.rest, ++S.seq), S.seq); return; }
+      if (!b) return;
       $('gb-q').value = b.getAttribute('data-gb');
       run($('gb-q').value);
     });
     f.addEventListener('input', function () {                    /* other words: an answer still on its way is not theirs; a build that runs goes on */
       if (S.building) return;
       S.seq++; busy(false);
-      if (!$('gb-out').querySelector('.gb-chips')) show('', true);
+      if ($('gb-out').querySelector('.gb-line') || !$('gb-out').querySelector('.gb-chips')) { S.rest = null; show('', true); }
     });
     f.addEventListener('change', function (e) { e.stopPropagation(); });       /* the form below takes a change here for one of its settings */
     /* sports can join the board after the page is drawn */
     var box = $('hub-generation-sports');
     if (box && window.MutationObserver) new MutationObserver(function (list) {
       var c = document.querySelector('#gb-out .gb-chips');
-      if (c && !S.busy && list.some(function (m) { return m.addedNodes.length && m.target === box; })) c.outerHTML = chips();
+      if (c && !S.busy && !c.querySelector('[data-gb-rest]') && list.some(function (m) { return m.addedNodes.length && m.target === box; })) c.outerHTML = chips();
     }).observe(box, {childList: true});
     return true;
   }

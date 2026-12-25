@@ -2,6 +2,7 @@
 Every request that leaves this machine is refused. GENIE_SHOTS=<folder> keeps pictures."""
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -142,6 +143,7 @@ def tell(p, words, tap=True):
 
 
 def result(p):
+    p.wait_for_function("document.querySelector('#gb-out p')")                  # the last answer went when the words changed
     p.wait_for_function("!document.querySelector('#gb-go').hasAttribute('aria-disabled') && document.querySelector('#gb-out p')", timeout=40000)
     return p.locator("#gb-out").inner_text()
 
@@ -187,7 +189,8 @@ def test_a_request_sets_the_forms_own_controls_and_builds(member, fx, theme):  #
 def test_leaving_a_team_out_narrows_the_pool_and_says_so(member, fx):  # noqa: F811
     p = member(BUILD)
     p.wait_for_selector("#gb-ask")
-    tell(p, "2-pick cs2 slips on Underdog")
+    said = tell(p, "2-pick cs2 slips on Underdog")
+    assert "rechecked" in said, said
     teams = sorted({l[3] for s in teams_on_batch(p) for l in s if l[3]})
     assert teams, teams_on_batch(p)
     out = teams[0]
@@ -207,8 +210,9 @@ def test_a_refusal_is_the_builders_own_and_an_unknown_name_builds_nothing(member
     p.on("request", lambda r: asked.append(r.url) if "/api/upgrade/generate" in r.url else None)
     before = [val(p, k) for k in ("book", "count", "type", "side")]
     assert "Flex needs at least 3 picks." in tell(p, "2 pick flex cs2")
-    said = tell(p, "3-pick cs2 slip, no Zzyzxqa")
-    assert "Zzyzxqa".lower() in said.lower() and p.locator("#gb-out .gb-chip").count() == 3, said
+    said = tell(p, "3-pick cs2 slip with Zzyzxqa")
+    assert "Not on the board right now" in said and "zzyzxqa" in said.lower() and p.locator("#gb-out .gb-chip").count() == 3, said
+    assert not re.search(r"\d+ open|on the board \u00b7", " ".join(p.locator("#gb-out .gb-chip").all_inner_texts()))      # a sport's name, not its count
     said = tell(p, "same game cs2 slip on underdog")
     assert "nothing was built" in said, said
     assert not asked and [val(p, k) for k in ("book", "count", "type", "side")] == before
@@ -217,6 +221,16 @@ def test_a_refusal_is_the_builders_own_and_an_unknown_name_builds_nothing(member
     said = result(p)
     assert "highest chance first" in said.lower() and "safest" not in said.lower(), said
     assert asked and val(p, "count") == "2"
+
+
+def test_a_team_that_does_not_play_today_is_said_and_one_tap_builds_the_rest(member, fx):  # noqa: F811
+    p = member(BUILD)
+    p.wait_for_selector("#gb-ask")
+    said = tell(p, "build me a 2-pick CS2 slip on Underdog, no Lakers")
+    assert "nothing to leave out" in said and not built(p) and val(p, "book") == "prizepicks", said
+    p.locator("#gb-out [data-gb-rest]").tap()
+    said = result(p)
+    assert "slips generated and rechecked" in said and "Left out" not in said and (val(p, "book"), val(p, "count"), ticked(p)) == ("underdog", "2", ["cs2"]), said
 
 
 def test_the_example_builds_and_the_desktop_shows_the_same_field(member, fx):  # noqa: F811
