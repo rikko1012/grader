@@ -21,8 +21,8 @@ enum AccessPlan:String,CaseIterable {
     func price(_ shown:String)->String {shown+" a "+term}
     /// Length, price, renewal and how to cancel, in one place beside the button (App Review Guideline 3.1.2).
     func terms(_ shown:String)->String {
-        price(shown)+", charged to your Apple Account when you confirm. Renews every "+term+
-            " until you cancel. Cancel in Settings, your name, Subscriptions, at least 24 hours before it renews."
+        price(shown)+", charged to your Apple Account when you confirm. Renews every "+term
+            + " until you cancel. Cancel in Settings, your name, Subscriptions, at least 24 hours before it renews."
     }
     /// A year's price spread over its months, in the price's own currency. Rounded up, so it never says less than what is paid.
     static func perMonth(ofYear price:Decimal,style:Decimal.FormatStyle.Currency)->String? {
@@ -84,8 +84,8 @@ enum AccessIssue:Error,Equatable {
 /// The two pieces of JavaScript of a direct purchase. Neither ever carries a transaction, a cookie or an account.
 enum PurchasePage {
     /// Runs before the page's own scripts: this copy of the app goes straight from the page to Apple's payment sheet.
-    static let flag="if (window === window.top && ["+Site.hosts.sorted().map{"'https://"+$0+"'"}.joined(separator:",")+
-        "].includes(location.origin)) window.pgDirect = 1;"
+    static let flag="if (window === window.top && ["+Site.hosts.sorted().map{"'https://"+$0+"'"}.joined(separator:",")
+        + "].includes(location.origin)) window.pgDirect = 1;"
     /// Body of a function of (state, text). False when the page has nothing to hear it with.
     static let tell="if (typeof window.pgPurchase !== 'function') return false; window.pgPurchase({state: state, text: text}); return true;"
 }
