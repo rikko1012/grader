@@ -318,6 +318,8 @@ enum AppleMemberAPI {
                 if ended {
                     refused=t.id;sure=nil
                     if case .verified(let last)?=arrived,last.id==t.id{arrived=nil}
+                    // Finish expired/refunded transactions so they never remain stuck in StoreKit.Transaction.unfinished
+                    let _:Bool?=await within(4){await t.finish();return true}
                 }
                 throw error
             }
@@ -375,11 +377,44 @@ enum AppleMemberAPI {
         }
     }
 
-    // Apple's sheet belongs to the screen the tap was on. iOS 18.2 and later want its view controller, before that the scene.
+    /// Drains StoreKit.Transaction.unfinished so stale/expired/revoked sandbox or interrupted transactions
+    /// cannot clog the queue and trigger repeated Apple Account password prompts. Returns any active unfinished proof.
+    private func drainUnfinished() async -> Proof? {
+        let passed = refused
+        let skew = behind
+        let productIDs = Self.ids
+        return await within(4) {
+            var active: Proof?
+            for await item in StoreKit.Transaction.unfinished {
+                switch item {
+                case .verified(let t):
+                    guard productIDs.contains(t.productID) else { continue }
+                    let live = t.revocationDate == nil && !t.isUpgraded && (t.expirationDate ?? .distantFuture) > Date().addingTimeInterval(skew)
+                    if live && t.id != passed {
+                        if active == nil { active = item }
+                    } else {
+                        await t.finish()
+                    }
+                case .unverified(let t, _):
+                    guard productIDs.contains(t.productID) else { continue }
+                    if (t.expirationDate ?? .distantFuture) <= Date().addingTimeInterval(skew) || t.revocationDate != nil {
+                        await t.finish()
+                    }
+                }
+            }
+            return active
+        }
+    }
+
+    // Apple's sheet belongs to the screen the tap was on. Use the active UIWindowScene across all iOS versions
+    // (17.4 through 27.2) when purchasing directly from the WebView page to avoid UIHostingController presenter
+    // conflicts on newer iOS releases; use the presented modal controller only when our native sheet is open.
     private func confirm(_ item:Product) async throws -> Product.PurchaseResult {
-        if #available(iOS 18.2,*),let top=owner?.presenter {return try await item.purchase(confirmIn:top)}
+        if #available(iOS 18.2,*),owner?.showPlans == true,let top=owner?.presenter {return try await item.purchase(confirmIn:top)}
         let open=UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}
-        if let scene=owner?.web.window?.windowScene ?? open.first {return try await item.purchase(confirmIn:scene)}
+        let activeScene = open.first{$0.activationState == .foregroundActive} ?? open.first
+        if let scene=owner?.web.window?.windowScene ?? activeScene {return try await item.purchase(confirmIn:scene)}
+        if #available(iOS 18.2,*),let top=owner?.presenter {return try await item.purchase(confirmIn:top)}
         return try await item.purchase()
     }
     private static func fault(_ error:Error)->AccessIssue? {
@@ -401,6 +436,11 @@ enum AppleMemberAPI {
         return .refused((error as NSError).code)
     }
     private func purchase(_ item:Product,op:UUID) async throws {
+        if let stuck=await drainUnfinished() {
+            if op==operation{try await open(stuck,fresh:false,op:op)}
+            return
+        }
+        guard op==operation else{return}
         if let existing=try await standing(item) {
             if op==operation{try await open(existing,fresh:false,op:op)}
             return
@@ -563,6 +603,7 @@ enum AppleMemberAPI {
     func observe(){
         guard observing==nil else{return}
         observing=Task{[weak self] in
+            if let self { _ = await self.drainUnfinished() }
             for await change in StoreKit.Transaction.updates {
                 guard let self,!Task.isCancelled else{return}
                 guard case .verified(let t)=change,Self.ids.contains(t.productID) else{continue}
