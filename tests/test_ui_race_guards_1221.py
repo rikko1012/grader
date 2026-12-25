@@ -62,7 +62,7 @@ let openFlag = true, paints = 0, says = [], rafs = [];
 const cardOpen = () => openFlag;
 const markOpen = () => true;
 const paintBoard = () => {};
-const live = false, cardWas = null, late = { players: new Set() }, boardPlayerKey = () => 'p', SAID = r => JSON.stringify(r?.scout ?? null), LINES_ON = () => false;      // a timed read of the whole board
+const live = false, cardWas = null, late = { players: new Set() }, boardPlayerKey = () => 'p', SAID = r => JSON.stringify(r?.scout ?? null), LINES_ON = () => false, stillOn = (old, doc) => doc;      // a timed read of the whole board
 const paintDetail = () => { paints++; };
 const requestAnimationFrame = fn => { rafs.push(fn); };
 const document = { activeElement: null };
