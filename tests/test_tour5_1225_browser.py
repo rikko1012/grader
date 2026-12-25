@@ -160,3 +160,19 @@ def test_without_the_mark_it_is_the_tour_of_before(visit, monkeypatch):
     p = visit()
     p.wait_for_function(READY % "sports")
     assert int(p.locator("#sc-tour-n").inner_text().split()[-1]) > 7 and "Tabs appear when a sport has open lines." in p.locator(".sc-tour__b").inner_text()
+
+
+@pytest.mark.parametrize("ua", [SAFARI, APP], ids=["site", "app"])
+def test_another_page_under_the_open_tour_closes_it(visit, ua):
+    """A link, an alert or Back moved the page on while the first step stood there: the step pointed at nothing, over the wrong page."""
+    p = visit(ua=ua)
+    p.wait_for_function(READY % "sports")
+    p.evaluate("location.hash = '#/slips?tab=build'")
+    p.wait_for_selector(".sc-tour", state="hidden")
+    p.wait_for_selector("#hub-generation-count", state="attached")
+    p.wait_for_function("document.querySelector('#hub-board-section').hidden")
+    assert p.evaluate("location.hash").startswith("#/slips") and not p.evaluate("document.documentElement.classList.contains('sc-tour-on')")
+    p.go_back()                                                      # and Back is the board, without the tour coming back
+    p.wait_for_selector("#hub-board-section:not([hidden])")
+    p.wait_for_timeout(2500)
+    assert p.locator(".sc-tour:not([hidden])").count() == 0
