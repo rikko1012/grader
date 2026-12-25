@@ -5,7 +5,7 @@ import pytest
 from tests.test_live3_1225_load700 import MEMBERS, fine, run, show
 
 
-@pytest.mark.parametrize("spread", [8, 20])
+@pytest.mark.parametrize("spread", [20, 30])
 def test_dear_cards_on(tmp_path, spread):
     pytest.importorskip("brotli")
     got = run(True, spread=spread, cost=.05, restart=False, regrade=60, tmp=tmp_path)
