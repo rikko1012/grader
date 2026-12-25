@@ -15,7 +15,7 @@ private final class FirstAnswer<Answer:Sendable>:@unchecked Sendable {
     }
 }
 /// Apple's answer, or nothing after this many seconds. Some of its calls can wait for a network that is not there.
-private func within<Answer:Sendable>(_ seconds:Int,_ ask:@escaping @Sendable () async -> Answer?) async -> Answer? {
+func within<Answer:Sendable>(_ seconds:Int,_ ask:@escaping @Sendable () async -> Answer?) async -> Answer? {
     await withCheckedContinuation{(waiting:CheckedContinuation<Answer?,Never>) in
         let once=FirstAnswer(waiting)
         Task{once.give(await ask())}
@@ -366,19 +366,21 @@ private enum AppleMemberAPI {
         await say(.confirm)
         guard op==operation else{return}
         awaiting=true
+        let asked=Date()
         var outcome:Product.PurchaseResult?
         var fault:AccessIssue?
         do {outcome=try await confirm(item)}
         catch {fault=Self.fault(error)}
-        // Apple also says yes by handing back a plan it holds already. One our server has just turned down is not a new sale.
-        var held=false
+        // Apple also says yes by handing back a plan it holds already. One our server has just turned down is not a new sale, and neither is
+        // one from before this tap, when the phone's own look for it came to nothing: our server is asked before anybody is called subscribed.
+        var fresh=false
         if case .success(.verified(let t))?=outcome {
-            held=t.id==refused
-            if !held{sold=op}
+            fresh=t.id != refused && t.purchaseDate>=asked.addingTimeInterval(-2)        // two clocks: Apple's and the phone's
+            if t.id != refused{sold=op}
         }
         guard op==operation else{return}
         switch outcome {
-        case .success(let proof)?:try await open(proof,fresh:!held,op:op)
+        case .success(let proof)?:try await open(proof,fresh:fresh,op:op)
         case .pending?:throw AccessIssue.pending
         default:
             // Closed or refused. A bank's check can send the person out of the app, and Apple then answers "cancelled" for a plan it did sell.

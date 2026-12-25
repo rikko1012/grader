@@ -400,8 +400,8 @@ final class MemberServer:URLProtocol {
         try await tap(.monthly)
         try await over(nil)
         let said=await heard()
-        XCTAssertEqual(said.count,2,"\(said)")
-        XCTAssertTrue(said.first=="checking" && said.last?.contains("no running Prop Grader plan")==true,"\(said)")
+        // On a slow phone the look for the plan can end without an answer; Apple then hands the old record back. The end is the same.
+        XCTAssertTrue(said.first=="checking" && !said.contains("opening") && said.last?.contains("no running Prop Grader plan")==true,"\(said)")
         XCTAssertFalse(access.purchased)
         // The next tap goes on to Apple, who never sells a running plan twice: closed, or handed the same record back. Still not called paid.
         try await store.setSimulatedError(.generic(.userCancelled),forAPI:.purchase)
@@ -437,6 +437,12 @@ final class MemberServer:URLProtocol {
         }
         session.showPlans=false
         access.cancel()
+        try await until("no plan left over from the case before",seconds:60){
+            let list=SubscriptionAccess.listed
+            let left:Bool?=await within(6){await list(nil) != nil}
+            if left==true{self.store.clearTransactions()}
+            return left != true
+        }
         launchAgain()
         try await until("the two test plans at their prices",seconds:60){
             let plans=(try? await Product.products(for:[Self.monthly,Self.yearly])) ?? []
