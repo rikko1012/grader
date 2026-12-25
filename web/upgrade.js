@@ -2213,7 +2213,7 @@
     Object.assign(G, { busy: true, err: null, ans: null }); paintDrawer();
     try { const d = await api("genie", { ai_permission: yes }); if (R.me?.features) R.me.features.genie_ai = d.ai_permission; }
     catch (e) { if (G.seq === tok) G.err = "Your choice was not saved. Try again."; }
-    finally { if (G.seq === tok) { G.busy = false; paintDrawer(); $("u-ask-ai")?.focus({ preventScroll: true }); } }
+    finally { if (G.seq === tok) { G.busy = false; paintDrawer(); $("u-ask-ai")?.focus({ preventScroll: true }); } else if (!G.busy && !G.perm && P.tab === "genie") paintDrawer(); }   /* another line by now: only the switch is new */
   }
   function genieHtml(rec) {
     const doc=P.doc, s=rec.scout, side=P.side, t=tallyOf(rec,10), list=siblings(rec), other=list.filter(r=>r.offer.platform!==rec.offer.platform);

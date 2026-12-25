@@ -4597,7 +4597,7 @@ export function mount(C) {
     Object.assign(G,{busy:true,err:null,ans:null});paintBody();
     try {const d=await api('genie',{ai_permission:yes});if(R.me.features)R.me.features.genie_ai=d.ai_permission;}
     catch(e){if(G.seq===tok)G.err='Your choice was not saved. Try again.';}
-    finally {if(G.seq===tok){G.busy=false;paintBody();$('hub-ask-ai')?.focus({preventScroll:true});}}
+    finally {if(G.seq===tok){G.busy=false;paintBody();$('hub-ask-ai')?.focus({preventScroll:true});}else if(!G.busy&&!G.perm&&H.cardTab==='ask')paintBody();}   /* another side or line by now: only the switch is new */
   }
   function tabHtml(r) {
     const warn=H.detailState==='error'?`<p class="h-warning">${researchMessage(H.detailIssue)} <button data-hub="detail-retry">Retry research</button> <button data-hub="refresh">Refresh board</button></p>`:'';

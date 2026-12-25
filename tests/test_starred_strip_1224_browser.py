@@ -187,6 +187,47 @@ def test_the_standard_line_of_the_board_row_never_a_side_line(open_page):
     assert p.errors == []
 
 
+@pytest.mark.parametrize("kind", PAGES)
+def test_the_chip_is_the_players_best_letter_and_its_card_is_that_same_line(open_page, kind):
+    """small-next-1225. The board's first row of a player follows the sort the member chose (the edge, the chance, the start); the chip does not:
+    the best letter, then the higher chance (upgrade-hub.js starLines). So the two can name different props, and the opened card is the chip's."""
+    rows = [line(1, "Marlon Reyes", "pts", p=.581, grade="Lean"), line(1, "Marlon Reyes", "reb", line=6.5, p=.556, grade="B", side="under", stat="rebounds", label="Rebounds"),
+            line(1, "Marlon Reyes", "ast", app="underdog", line=4.5, p=.552, grade="B-", stat="assists", label="Assists"),
+            line(2, "Teo Lindqvist", "tpts", p=.571, grade="Lean"), line(2, "Teo Lindqvist", "treb", app="underdog", line=8.5, p=.61, grade="B", stat="rebounds", label="Rebounds")]
+    p = open_page(rows, ["nba|player1", "nba|player2"], kind, path="/#/board?sport=nba")
+    p.wait_for_selector("#hub-rows>tr[data-record]")
+    p.wait_for_timeout(500)
+    first = lambda: p.evaluate("""() => { const G = GraderBell(), k = [...document.querySelectorAll('#hub-rows>tr[data-record]')].map(t => t.dataset.id), r = k.map(x => G.records.find(r => G.key(r) === x)).find(r => r.player.name === 'Marlon Reyes');
+      return r.market.stat; }""")
+    lead = {}
+    for sort in ("chance", "grade"):
+        p.evaluate("s => { const e = document.querySelector('#hub-sort'); e.value = s; e.dispatchEvent(new Event('change', {bubbles: true})); }", sort)
+        p.wait_for_timeout(400)
+        lead[sort] = first()
+        to(p, "picks")
+        p.wait_for_selector(STRIP)
+        assert p.evaluate(CHIPS) == [["Marlon Reyes", "B", "55.6%", "Under 6.5 Rebounds \u00b7 PrizePicks"], ["Teo Lindqvist", "B", "61.0%", "Over 8.5 Rebounds \u00b7 Underdog"]], sort
+        for n, (name, prop, side, pct, app) in enumerate([("Marlon Reyes", "Rebounds", "Under 6.5", "55.6%", "PrizePicks"), ("Teo Lindqvist", "Rebounds", "Over 8.5", "61.0%", "Underdog")]):
+            chip = p.locator(STRIP + " button").nth(n)
+            key = chip.get_attribute("data-star")
+            chip.click()
+            p.wait_for_selector("#hub-detail>#hub-decision.v3p-line")
+            head, pick = p.locator("#hub-card-title").inner_text(), p.locator("#hub-decision").inner_text()
+            assert p.evaluate("document.querySelector('#hub-detail').dataset.id") == key
+            assert name in head and prop in head and side in pick and pct in pick and app in pick, (sort, head, pick)
+            if n == 0 and sort == "chance" and os.environ.get("STAR_SHOTS"):
+                Path(os.environ["STAR_SHOTS"]).mkdir(parents=True, exist_ok=True)
+                p.wait_for_timeout(600)
+                p.screenshot(path=str(Path(os.environ["STAR_SHOTS"]) / f"5-card-of-the-chip-{kind[1]}.png"))
+            p.evaluate("document.querySelector('#hub-detail [data-hub=card-close]').click()")
+            p.wait_for_function("document.querySelector('#hub-card').hidden")
+            p.wait_for_timeout(300)
+            if n == 0 and sort == "chance" and os.environ.get("STAR_SHOTS"):
+                p.screenshot(path=str(Path(os.environ["STAR_SHOTS"]) / f"5-chips-{kind[1]}.png"))
+        to(p, "board")
+    assert lead == {"chance": "points", "grade": "rebounds"} and p.errors == []
+
+
 def test_held_started_withheld_not_offered_and_hidden_lines_make_no_row(open_page):
     out = {"hold": {"short": "Ruled out", "reason": "Ruled out"}}
     rows = [line(1, "Marlon Reyes", "held", scout=out), line(2, "Teo Lindqvist", "none", scout={"chance_withheld": True}),
