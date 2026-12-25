@@ -301,20 +301,24 @@
     var w = String(n || '').trim().split(/\s+/).filter(Boolean);
     return w.length ? (w.length > 1 ? w[0].charAt(0) + w[w.length - 1].charAt(0) : w[0].slice(0, 2)).toUpperCase() : '';
   }
-  /* A picture that could not be loaded is asked for once more, after 3 to 8 seconds, then the letters stay until the page is loaded
-     again or the network is back. Without it a face was asked for on every pass, for as long as its row was on the page, and a badge
-     never again. The match strip's crests do so under "crest" (ui_v3.py LAUNCH; matchup-card.css has the club's two letters). */
+  /* A picture that could not be loaded is asked for again after 3 to 8 seconds, then after 18 to 48, then every 2 to 5 minutes, so the
+     pictures come back by themselves after a restart of the server; its letters stand meanwhile. Back on the page or on the network the
+     count starts again. Without it a face was asked for on every pass, for as long as its row was on the page, and a badge never again.
+     The match strip's crests do so under "crest" (ui_v3.py LAUNCH; matchup-card.css has the club's two letters), the photos of the
+     two-player card (duo-card.js) through ScoutV3.pictureTries. */
   var CREST = (' ' + (root.dataset.launch || '') + ' ').indexOf(' crest ') >= 0, CRASH = {};
-  function resting(src) { return !!CRASH[src] && (CRASH[src].n > 1 || Date.now() < CRASH[src].at); }
+  function resting(src) { return !!CRASH[src] && Date.now() < CRASH[src].at; }
   function tries(src) { return CRASH[src] ? CRASH[src].n : 0; }
   /* `before` = the failures known when this picture was asked for: an opening card draws its strip twice, and two pictures that waited for
      the same answer are one failed try */
   function failed(src, before) {
-    var c = CRASH[src] || (CRASH[src] = {n: 0, at: 0}), ms = 3000 + Math.random() * 5000;
-    if (before < c.n || ++c.n > 1) return;
+    var c = CRASH[src] || (CRASH[src] = {n: 0, at: 0});
+    if (before < c.n) return;
+    var ms = [5, 30, 180][Math.min(c.n++, 2)] * (600 + Math.random() * 1000);
     c.at = Date.now() + ms;
     setTimeout(schedule, ms + 20);
   }
+  window.ScoutV3.pictureTries = {resting: resting, tries: tries, failed: failed};
   window.addEventListener('online', function () { CRASH = {}; schedule(); });
   function loaded(im) {
     var box = im.parentNode, face = im.classList.contains('v3f-img');
@@ -547,6 +551,7 @@
     try { playerCard(D); } catch (e) { /* " */ }
     try { legs(D); } catch (e) { /* " */ }
     try { picks(D); } catch (e) { /* " */ }
+    try { if (window.ScoutV3.duos) window.ScoutV3.duos.photosReady(); } catch (e) { /* " */ }
   }
   var timer = 0;
   function schedule() { if (!timer) timer = (window.requestAnimationFrame || setTimeout)(pass); }
@@ -561,7 +566,7 @@
       }
     }).observe(D.documentElement, {childList: true, subtree: true});
   }
-  D.addEventListener('visibilitychange', function () { if (!D.hidden) { schedule(); if (FIRST) idleNext(); } });
+  D.addEventListener('visibilitychange', function () { if (!D.hidden) { CRASH = {}; schedule(); if (FIRST) idleNext(); } });
   window.scoutFacesSettled = Promise.resolve();            /* nothing to wait for until a first board brings pictures */
   if (FIRST) {
     if (window.scoutFirstPics) Object.keys(window.scoutFirstPics).forEach(function (s) { takeFirst(s, true); });

@@ -413,7 +413,7 @@ def test_a_failed_crest_is_asked_for_once_more_and_the_letters_stand_meanwhile(b
             p.wait_for_timeout(1200)
         p.wait_for_timeout(1500)
         by = {u: asked.count(u) for u in set(asked)}
-        assert by and set(by.values()) == {2}, by                      # once, and once more: never a third time
+        assert by and set(by.values()) == {2}, by                      # once, and once more: the third try is far later
         assert p.evaluate(CIRCLES) == first
     finally:
         c.close()
