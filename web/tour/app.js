@@ -27,19 +27,27 @@
   const APPLE = ['monthly', 'yearly'], sheet = () => window.top === window && Boolean(shell('pgPurchase')), apple = () => D.purchases === true && sheet(), restores = () => D.restore === true && sheet();
   const HOUR = 36e5, noted = name => { try { return Date.now() - sessionStorage.getItem(name) < HOUR; } catch (e) { return false; } };      // kept by our pay page (web/pay/pay.js)
   const paying = () => Boolean(S.out) || noted('pgTried') || noted('pgPaid');          // on their way to pay for some plan already: no second offer
-  let priced = false;                                       // the App Store's own prices are on the line
-  function prices(said) {                                   // the shell's answer to {action: 'prices'}: {monthly: '$24.99', yearly: '$249.99'}, as the App Store writes them
+  let priced = false;                                       // the App Store has said its own prices
+  // Apple sells Prop Grader alone, for less; a plan on Whop holds the 1Time Esports plays too (owner, Dec 25). So the line shows Apple's price
+  // only while Apple's button is under it, and Whop's own button always names Whop's price.
+  const selling = () => apple() && priced && !paying();
+  function tags() {
+    const on = selling(); let moved = false;
+    D.plans.forEach(p => { if (!p.apple) return; const [text, price] = on ? p.apple : [p.whop, p.asks]; moved = moved || p.price !== price; p.text = text; p.price = price; });
+    return moved;
+  }
+  function prices(said) {                                   // the shell's answer to {action: 'prices'}: {monthly: '$…', yearly: '$…'}, as the App Store writes them
     if (!said || typeof said !== 'object' || !apple()) return;
     const good = v => typeof v === 'string' && /[0-9]/.test(v) && v.length <= 16;
     if (!APPLE.every(k => good(said[k]) || !D.plans.some(p => p.key === k))) return;
-    D.plans.forEach(p => { if (APPLE.includes(p.key)) { p.whop = p.whop || p.text; p.text = p.text.replace(p.price, () => said[p.key]); p.price = said[p.key]; } });
-    priced = true;
+    D.plans.forEach(p => { if (APPLE.includes(p.key)) { p.whop = p.whop || p.text; p.asks = p.asks || p.price; p.apple = [p.whop.replace(p.asks, () => said[p.key]), said[p.key]]; } });
+    priced = true; tags();
     if (S.step === T.LAST) Last.show();
   }
   // Signed in with a Whop account that has no plan: the app takes a purchase only without that sign-in. It is given up after Whop's own "no" of
   // this moment and never on a guess: they may have paid there a second ago. So the answer is fetched ahead, while the plans are on the
   // screen, and again after every way out of it. The app forgets a tap after two seconds, so nothing is sent later than that.
-  const GOOD = 30000, LIMIT = 1600, none = () => page.dataset.account === 'none', offering = () => none() && S.step === T.LAST && apple() && priced && !paying();
+  const GOOD = 30000, LIMIT = 1600, none = () => page.dataset.account === 'none', offering = () => none() && S.step === T.LAST && selling();
   let sure = 0, turn = 0, asking = null, leaving = null, busy = false;
   function check() {
     if (asking && asking.turn === turn) return asking;
@@ -203,9 +211,10 @@
 
   // ---- the plan step
   function dock() {
-    const {esc} = T, p = Last.plan(), here = '/pay?plan=' + encodeURIComponent(p.key) + '&amp;from=app', been = S.out === p.key, sells = apple() && priced && !paying();
+    if (tags()) return Last.show();                         // Apple's offer came or went: the prices on the line go with it, and show() ends here again
+    const {esc} = T, p = Last.plan(), here = '/pay?plan=' + encodeURIComponent(p.key) + '&amp;from=app', been = S.out === p.key, sells = selling();
     const whop = look => '<a class="' + look + '" data-out href="' + esc(Last.checkout(p)) + '">Pay on Whop in your browser' + OUT + '</a>';
-    const restore = '<button type="button" class="alt" data-act="restore">Restore purchases</button>', has = '<a class="have" data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>',
+    const restore = '<button type="button" data-act="restore">Restore purchases</button>', has = '<a class="have" data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>',
       links = '<nav class="links" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Support</a></nav>';
     if (page.dataset.account === 'apple-due') {              // Apple is still trying their card: no plan to buy twice
       T.dock.innerHTML = '<div class="acts"><button type="button" class="cta" data-act="manage">Open my Apple subscription</button></div>' + has +
@@ -214,10 +223,10 @@
     }
     if (sells && APPLE.includes(p.key)) {
       if (offering() && !sure && !asking) check();
-      T.dock.innerHTML = '<div class="acts"><button type="button" class="cta" data-act="apple">Subscribe with Apple</button><div class="pair">' + restore +
-        '<a class="alt" data-out href="' + esc(Last.checkout(p)) + '">Pay on Whop' + OUT + '</a></div></div>' + has +
-        '<p class="fine">' + esc(p.text) + ' through Apple. Renews every ' + (p.key === 'yearly' ? 'year' : 'month') +
-        ' until you cancel, at least 24 hours before it ends, in Settings, your name, Subscriptions.</p>' + links;
+      T.dock.innerHTML = '<div class="acts"><button type="button" class="cta" data-act="apple">Subscribe with Apple</button>' +
+        '<a class="alt plus" data-out href="' + esc(Last.checkout(p)) + '"><span><b>Pay on Whop, get the 1Time Esports plays too</b><small>' + esc(p.whop) + ', outside the app</small></span>' + OUT + '</a></div>' + has +
+        '<p class="fine">' + esc(p.text) + ' through Apple for Prop Grader. Renews every ' + (p.key === 'yearly' ? 'year' : 'month') +
+        ' until you cancel, at least 24 hours before it ends, in Settings, your name, Subscriptions.</p>' + links.replace('</nav>', restore + '</nav>');
       return;
     }
     T.dock.innerHTML = '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + whop('alt') : D.pay ? '<a class="cta" href="' + here + '">Pay here in the app</a>' +
@@ -226,7 +235,9 @@
       '<p class="fine">' + esc(p.whop || p.text) + '. ' + esc(p.terms) + '</p>' + links;
   }
 
+  const whole = Last.gives;
   Object.assign(Last, {
+    gives: () => selling() ? ['Pay outside the app and you get the 1Time Esports plays too.', '1Time plays, on Whop', false] : [...whole().slice(0, 2), !apple()],      // the rating is the Whop store's, not Apple's plan's
     door, dock, tick, modes: {door: rest}, pulls: {door: next},
     start(t) {
       T = t; ({S, D} = t); site.start(t);

@@ -239,7 +239,8 @@ APPLE_ADDS = {
         "You can also subscribe in our iPhone app through Apple. Apple shows the price and the billing period before you confirm and "
         "charges your Apple Account. The subscription renews automatically until you cancel, at least 24 hours before the period ends, in your "
         "iPhone's Settings: tap your name, then Subscriptions. Apple decides on refunds for its own purchases. A plan on Whop and a "
-        "subscription through Apple are separate: with one of them you already have everything, so you never need both.",)),
+        "subscription through Apple are separate. Either one opens all of Prop Grader, so you never need both for it. The 1Time Esports plays come "
+        "only with a plan on Whop, and the two can have different prices.",)),
     "What we collect": ("<b>Payments.</b>", (
         "<b>Apple subscriptions.</b> When you subscribe in the iPhone app, Apple handles the payment and we never see your card, your "
         "name or your Apple Account. We receive Apple's signed record of the subscription and ask Apple whether it is still running. "

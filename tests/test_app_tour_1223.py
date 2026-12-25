@@ -642,6 +642,9 @@ def bought(p):
     return [m for name, m in p.evaluate("__sent") if name == "buy" and m["action"] != "prices"]
 
 
+PLUS = "Pay on Whop, get the 1Time Esports plays too\n{}, outside the app"
+
+
 def dock(p):
     return p.locator("#dock .acts").locator("a, button").all_inner_texts()
 
@@ -660,9 +663,10 @@ def test_apple_only_when_the_server_and_the_app_both_have_it(phone, monkeypatch)
     assert line in html(shell="priceless") and html(shell="priceless").replace(line, "") == today      # an app that does not say what the App Store asks: no offer
     p = show(make(state={"step": 4}, shell="apple"))
     p.wait_for_selector("[data-act='apple']")
-    assert dock(p) == ["Subscribe with Apple", "Restore purchases", "Pay on Whop"]
-    assert "$24.99 a month through Apple. Renews every month until you cancel" in p.locator("#dock .fine").inner_text()
+    assert dock(p) == ["Subscribe with Apple", PLUS.format("$24.99 a month")]
+    assert "$24.99 a month through Apple for Prop Grader. Renews every month until you cancel" in p.locator("#dock .fine").inner_text()
     assert p.locator("#dock .links a").evaluate_all("l => l.map(a => a.getAttribute('href'))") == ["/privacy", "/terms", "/contact"]
+    assert p.locator("#dock [data-act='restore']").inner_text() == "Restore purchases"
     p.locator("[data-act='apple']").tap(); p.locator("#dock [data-act='restore']").tap()
     p.locator("[data-act='plan'][data-id='yearly']").tap()
     assert "Renews every year" in p.locator("#dock .fine").inner_text()
@@ -691,7 +695,29 @@ def test_apples_prices_are_the_app_stores_own(phone, sells):
     p.evaluate("pgPrices({monthly: '27,99 €', yearly: '279,99 €'})")
     assert (price("weekly"), price("monthly"), price("yearly")) == ("$9.99", "27,99 €", "279,99 €")
     assert p.locator(".knob").inner_text() == "27,99 € a month"
-    assert "27,99 € a month through Apple. Renews every month until you cancel, at least 24 hours before it ends" in p.locator("#dock .fine").inner_text()
+    assert "27,99 € a month through Apple for Prop Grader. Renews every month until you cancel, at least 24 hours before it ends" in p.locator("#dock .fine").inner_text()
+    clean(p)
+
+
+def test_apple_is_prop_grader_alone_for_less_and_whop_has_the_plays_too(phone, sells):
+    """Owner, Dec 25: paying outside the app brings the 1Time Esports plays, Apple's plan is Prop Grader only at a lower price."""
+    make, show = phone
+    p = show(make(state={"step": 4}, shell="priceless"))
+    price = lambda key: p.locator(f".stop[data-id='{key}'] span").inner_text()                  # noqa: E731
+    page = lambda: " ".join(p.locator("body").inner_text().split())                              # noqa: E731
+    assert "Prop Grader plus the 1Time Esports plays." in page() and "reviews on Whop" not in page()       # Apple's app: the store's rating is not this plan's
+    p.evaluate("pgPrices({monthly: '$14.99', yearly: '$149.99'})")
+    assert price("monthly") == "$14.99" and p.locator(".knob").inner_text() == "$14.99 a month"
+    assert "Pay outside the app and you get the 1Time Esports plays too." in page() and "Prop Grader plus" not in page()
+    assert dock(p)[:2] == ["Subscribe with Apple", PLUS.format("$24.99 a month")]
+    p.locator("[data-act='plan'][data-id='yearly']").tap()
+    assert p.locator(".knob").inner_text() == "$149.99 a year" and dock(p)[1] == PLUS.format("$249.99 a year")
+    assert p.locator("#dock [data-out]").get_attribute("href") == plans.checkout("yearly")
+    p.locator("[data-act='plan'][data-id='monthly']").tap()
+    p.locator("#dock [data-out]").tap()                                                          # on their way to Whop: Whop's own price from here on, everywhere
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    assert (price("monthly"), price("yearly")) == ("$24.99", "$249.99") and p.locator(".knob").inner_text() == "$24.99 a month"
+    assert "14.99" not in page() and "Prop Grader plus the 1Time Esports plays." in page() and dock(p)[0] == "I paid, sign me in"
     clean(p)
 
 

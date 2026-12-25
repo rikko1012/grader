@@ -31,8 +31,8 @@
 .law{color:var(--dim);font:400 11px/15px var(--body);text-align:center;text-wrap:balance}
 .law a{color:var(--mut);white-space:nowrap;padding:15px 6px;margin:-15px -6px}
 .links{display:flex;justify-content:center;gap:2px}
-.links a{height:44px;margin:-2px 0;padding:0 11px;display:inline-flex;align-items:center;color:var(--mut);font:500 12.5px/1 var(--body);white-space:nowrap}
-:is(.have,.links a,.law a,.fine button):active{opacity:.55}
+.links :is(a,button){height:44px;margin:-2px 0;padding:0 11px;display:inline-flex;align-items:center;color:var(--mut);font:500 12.5px/1 var(--body);white-space:nowrap}
+:is(.have,.links a,.links button,.law a,.fine button):active{opacity:.55}
 .again,.vd,.pull{display:none}
 [data-stage=door] .again{display:block;position:absolute;inset:0;z-index:3;cursor:grab;touch-action:none}
 [data-stage=door] .pull{display:block;position:absolute;left:0;right:0;bottom:0;text-align:center;color:var(--mut);font:400 12.5px/17px var(--body)}
@@ -102,8 +102,9 @@
 /* ---------------------------------------------------------------- the app's plan step: two ways to pay, and the way in for who already did */
 [data-app][data-stage=last] .acts{flex-direction:column;gap:9px}
 [data-app][data-stage=last] :is(.cta,.alt){width:100%;flex:none}
-[data-app][data-stage=last] .pair{display:grid;grid-template-columns:1fr 1fr;gap:9px}
-[data-app][data-stage=last] .pair .alt{padding:0 8px;white-space:nowrap}
+[data-app][data-stage=last] .plus{height:58px;padding:0 12px}      /* beside Apple's plan: what paying outside the app brings on top */
+.plus span{display:grid;gap:5px;text-align:center}
+.plus b{font:700 14.5px/1.1 var(--body)}.plus svg{flex:none;width:16px;height:16px}.plus small{color:var(--mut);font:500 13px/1.1 var(--body)}
 [data-app][data-stage=last] #dock{padding:10px 16px 0}
 [data-app][data-stage=last] .have{height:44px}
 [data-app][data-stage=last] #dock .fine{margin-top:0;color:var(--mut);font-size:12.5px}
@@ -115,11 +116,11 @@
 /* ---------------------------------------------------------------- other phones */
 @media (max-width:899px) and (max-height:690px){
   [data-stage=door] #who{margin-top:2px;--f:40px}[data-stage=door] h1{font-size:27px;line-height:31px}[data-stage=door] #head p{margin-top:3px;font-size:14px;line-height:19px}
-  [data-stage=door] #dock{padding-top:10px}[data-stage=door] .cta,.go .cta{height:48px}.have{height:44px}.links a{margin:-5px 0}.vd .g{min-width:50px;height:50px;border-radius:15px;font-size:28px}.vd b{font-size:29px;line-height:31px}.vd small{font-size:13.5px;line-height:18px}
+  [data-stage=door] #dock{padding-top:10px}[data-stage=door] .cta,.go .cta{height:48px}.have{height:44px}.links :is(a,button){margin:-5px 0}.vd .g{min-width:50px;height:50px;border-radius:15px;font-size:28px}.vd b{font-size:29px;line-height:31px}.vd small{font-size:13.5px;line-height:18px}
   .hello h2{font-size:26px;line-height:30px}.hello p{font-size:14.5px;line-height:20px}#note{margin-top:14px;padding:11px 13px}[data-stage=door] .legend{font-size:13px}
 }
-@media (max-width:359px){.have[data-act=restore]{font-size:13px}[data-stage=door] h1{font-size:26px}.links a{padding:0 9px}[data-app][data-stage=field] .acts svg{display:none}[data-app][data-stage=last] #dock .fine{font-size:12px}[data-app][data-stage=last] .acts .have{font-size:13px}}
-@media (max-height:580px){[data-app][data-stage=last] .frame:has(#dock [data-act=restore]) .gets li:nth-child(n+5){display:none}}      /* two whole rows, not two and a half */
+@media (max-width:359px){.plus b{font-size:12.5px}[data-app][data-stage=last] .plus{padding:0 6px}.plus svg{display:none}.have[data-act=restore]{font-size:13px}[data-stage=door] h1{font-size:26px}.links :is(a,button){padding:0 7px}[data-app][data-stage=field] .acts svg{display:none}[data-app][data-stage=last] #dock .fine{font-size:12px}[data-app][data-stage=last] .acts .have{font-size:13px}}
+@media (max-height:580px){[data-app][data-stage=last] .frame:has(#dock [data-act=restore]) .gets li:nth-child(n+3){display:none}}      /* one whole row, not one and a half */
 @media (max-height:640px){[data-app][data-stage=last] #more :is(.names,.voice){display:none}#in:has(#note>*),[data-restore][data-account] #in{--line:150px!important}[data-restore] #in:has(#note>*){--line:128px!important}}
 @media (min-width:900px){
   [data-stage=door] .frame{width:min(560px,100vw);grid-template-columns:minmax(0,1fr)!important}[data-stage=door] #field{grid-area:field;height:auto;margin-bottom:0!important}[data-stage=door] .sky{-webkit-mask:none;mask:none}[data-stage=door] .sky i{left:50%}
