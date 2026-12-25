@@ -249,6 +249,12 @@ APPLE_NAMES = ("(Whop for sign-in, billing and ad measurement, and our hosting p
                "(Whop for sign-in, billing and ad measurement, Apple for subscriptions bought in the iPhone app, and our hosting provider)")
 
 
+# The Genie's question reader (genie_ai.py): said only while questions really go to Google. It follows the list of who we share with.
+SHARING_END = "protect the service and its members. "
+GENIE_WORDS = ("A question you type to the Genie is also sent to Google's Gemini service to understand it, without your name, email or account, "
+               "and should not contain personal details. ")
+
+
 def _switches():
     """(is there a pay page, does the app keep its note): the two switches this policy depends on, beside Apple (apple_purchase.enabled)."""
     import pay
@@ -270,7 +276,7 @@ def _signin_words():
     return whop_auth.member_days(), whop_auth.find_on()
 
 
-def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False):
+def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False, genie_on=False):
     out = []
     for h, paras in sections:
         paras = [p for p in paras if pay_on or not p.startswith(PAY_PARAGRAPH)]
@@ -279,13 +285,15 @@ def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False):
         paras = [p.replace("{days}", str(days)) for p in paras]
         if apple_on:
             paras = _with_apple(h, paras)
+        if genie_on:
+            paras = [p.replace(SHARING_END, SHARING_END + GENIE_WORDS) for p in paras]
         out.append((h, paras))
     return out
 
 
-def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, apple_on=False):
+def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, apple_on=False, genie_on=False):
     title, desc, sections = PAGES[path]
-    sections = sections and _named(sections, pay_on, app_on, days, home_on, apple_on=apple_on)
+    sections = sections and _named(sections, pay_on, app_on, days, home_on, apple_on=apple_on, genie_on=genie_on)
     esc = html.escape
     out = []
     if sections is None:
@@ -294,7 +302,7 @@ def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, app
                        "Subscribed through Apple? Open your iPhone's Settings, tap your name, then Subscriptions. " if apple_on else "") + 'See also our <a href="/terms">Terms of '
                    'Service</a> and <a href="/privacy">Privacy Policy</a>.</p>')
     else:
-        out.append(f'<h1>{esc(title)}</h1><p class="upd">Last updated {UPDATED if pay_on or app_on else UPDATED_BEFORE}</p>')
+        out.append(f'<h1>{esc(title)}</h1><p class="upd">Last updated {UPDATED if pay_on or app_on or genie_on else UPDATED_BEFORE}</p>')
         if path == "/terms":
             out.append('<p class="box">Prop Grader gives information and model estimates, not betting advice, and no outcome is '
                        'guaranteed. 18+ only (21+ where local law requires).</p>')
@@ -319,10 +327,11 @@ def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, app
 def page(path, *, iphone=False):
     """Keep the disclosure and all links identical across the two presentations."""
     import apple_purchase
+    import genie_ai
     import landing_v3
-    apple = apple_purchase.enabled()
+    apple, asks_google = apple_purchase.enabled(), path == "/privacy" and genie_ai.active()
     pixel = not iphone and landing_v3.whop_pixel_on()
-    key = (path, _origin(), iphone, pixel, apple, *_switches(), *_signin_words())
+    key = (path, _origin(), iphone, pixel, (apple, asks_google), *_switches(), *_signin_words())
     hit = _CACHE.get(key)
     if hit is None:
         with _LOCK:
@@ -330,7 +339,7 @@ def page(path, *, iphone=False):
             if hit is None:
                 if len(_CACHE) > 16:
                     _CACHE.clear()
-                body = _body(path, key[1], *key[5:], apple_on=apple)
+                body = _body(path, key[1], *key[5:], apple_on=apple, genie_on=asks_google)
                 hit = _CACHE[key] = landing_v3.pixel_page(body) if pixel else body
     return hit
 

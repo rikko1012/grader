@@ -7053,6 +7053,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(status, doc, headers={"Cache-Control":"no-store"})
             if u.path == "/admin/switches.json" and self.authed(None):      # this service's default switches, on / off only
                 return self.send(200, scout_flags.effective(scout_flags.WEB), headers={"Cache-Control": "no-store"})
+            if u.path == "/admin/genie_ai.json" and self.authed(q.get("token")):    # is the Genie's question reader working; ?probe=1 asks once
+                import genie_ai
+                import workspace_api
+                return self.send(200, genie_ai.admin(workspace_api.data_dir(), probe=q.get("probe") == "1"), headers={"Cache-Control": "no-store"})
             if u.path == "/admin/grading-runtime.json" and self.authed(None):
                 import grading_runtime
                 return self.send(200, grading_runtime.inspect(dota_release_status, LOL_CENTER), headers={"Cache-Control":"no-store"})
