@@ -24,7 +24,7 @@ from tests.test_player_splits_browser import open_fixture, switches, tab3  # noq
 from tests.test_recents_1224_browser import FIVE, STRIP, kept, search, tab  # noqa: F401
 from tests.test_research_focus_browser import fake_source
 from tests.test_ui_qol_1216_browser import member_flags, ROW  # noqa: F401
-from tests.test_ui_v3_faces_browser import nba_index, seed_pictures
+from tests.test_ui_v3_faces_browser import ic, ix, nba_index, seed_pictures
 from tests.test_upgrade_browser import add_two_on_underdog, cs2_board, ctx, env, no_h_scroll, OWNER  # noqa: F401
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -256,9 +256,17 @@ def test_players_who_faced_keeps_its_words_whole(browser, env, monkeypatch, w, k
 
 
 # ------------------------------------------------------------------------------------------------ pictures
-def test_a_picture_that_failed_is_asked_for_once_more_and_never_a_third_time(browser, env, monkeypatch, tmp_path):  # noqa: F811
-    monkeypatch.setenv("SCOUT_UI_V3", "1")
+@pytest.fixture
+def pictures(monkeypatch, tmp_path):
+    """the fixture's players with pictures, and the shared index empty again afterwards: the next test in this process has none"""
     seed_pictures(monkeypatch, tmp_path)
+    yield
+    ic.reset()
+    ix.reset()
+
+
+def test_a_picture_that_failed_is_asked_for_once_more_and_never_a_third_time(browser, env, monkeypatch, pictures):  # noqa: F811
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
     idx = nba_index()
     urls = [u for v in idx["p"].values() for u in v[:2] if u]
     faces = [u for u in urls if u.startswith("/img/p/")]
