@@ -5124,6 +5124,8 @@ def post_genie_ask(h, srv, q, member, scratch, name, n):
     text = text.strip()
     got = reader.read(text, surface)
     out = {"command": got.get("command"), "names": got.get("names") or [], "unknown": got.get("unknown") or [], "by": "rules"}
+    if got.get("skipped"):                          # "tonight": understood, and no control does it; the page says so
+        out["skipped"] = got["skipped"]
     asks = _genie_asks_google(h)
     allowed = genie_ai.permission(data_dir(), member) if asks else None
     if choice is False and allowed == "yes":        # as in post_genie: a "Not now" that could not be saved still holds for this request

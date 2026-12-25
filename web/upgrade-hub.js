@@ -248,8 +248,18 @@ export function mount(C) {
     if(named.length>4)return null;
     return {label:listOf([...new Set(named.map(p=>p.show))]),sports:[...new Set(P0.map(p=>p.s))],test:r=>{const n=plainWords(r.player.name);return named.some(p=>r.sport===p.s&&within(n,p.full));}};
   }
+  /* a team of these leagues without a line up right now: known all the same, so nobody has to ask what the word means */
+  function idleTeam(text,sports) {
+    const q=plainWords(text), all=[];if(q.length<3)return null;
+    for(const s of Object.keys(TEAMS))for(const x of TEAMS[s].split('|')){const [full,,more]=x.split(':'),w=full.split(' ');
+      if(q===full||q===w[w.length-1]||q===w.slice(0,-1).join(' ')||(more||'').split(',').includes(q))all.push({s,show:full.replace(/(^| )\p{L}/gu,c=>c.toUpperCase())});}
+    const own=all.filter(h=>sports.includes(h.s)), hit=own.length?own:all;
+    return hit.length?{idle:true,label:listOf([...new Set(hit.map(h=>h.show))]),sports:[...new Set(hit.map(h=>h.s))],test:()=>false}:null;
+  }
+  /* -> {found, missing, idle}: idle = the names of wanted teams we know that have no line up (they are in missing too); a left-out one is
+     found, with nothing to leave out */
   function genieNames(list,sports) {
-    const on=(Array.isArray(sports)&&sports.length?sports:allowed()).filter(s=>R.boards[s]), found=[], missing=[];
+    const on=(Array.isArray(sports)&&sports.length?sports:allowed()).filter(s=>R.boards[s]), found=[], missing=[], idle=[];
     for(const x of Array.isArray(list)?list:[]){
       const text=String(x?.text||'').trim(), out=x?.out===true;if(!text)continue;
       const whole=findName(text,on);
@@ -257,9 +267,13 @@ export function mount(C) {
       const w=text.split(/\s+/), parts=[];                                   /* "brunson knicks": two names in one run of words */
       for(let i=0;i<w.length;){let n=w.length;for(;n>i;n--){const part=w.slice(i,n).join(' '),hit=findName(part,on);if(hit){parts.push({text:part,out,...hit});break;}}
         if(n===i){parts.length=0;break;}i=n;}
-      if(parts.length)found.push(...parts);else missing.push(text);
+      if(parts.length){found.push(...parts);continue;}
+      const known=idleTeam(text,on);
+      if(known&&out){found.push({text,out,...known});continue;}
+      if(known)idle.push(known.label);
+      missing.push(text);
     }
-    return {found,missing};
+    return {found,missing,idle};
   }
   const genieTest=found=>{const yes=found.filter(f=>!f.out),no=found.filter(f=>f.out);return r=>(!yes.length||yes.some(f=>f.test(r)))&&!no.some(f=>f.test(r));};
   /* a stat word of the command against a market as the boards print it. "points" is never Pts+Rebs+Asts unless that is what was asked */
@@ -267,17 +281,18 @@ export function mount(C) {
     '3s':'threes','3pt':'threes','3pm':'threes','3ptm':'threes',pointers:'threes',pointer:'threes',three:'threes',hs:'headshots',headshot:'headshots',kill:'kills',death:'deaths',ks:'strikeouts',strikeout:'strikeouts',steal:'steals',block:'blocks',blk:'blocks',blks:'blocks',stl:'steals',stls:'steals',tos:'turnovers',turnover:'turnovers',
     passing:'pass',rushing:'rush',receiving:'receiving',ace:'aces',shot:'shots',goal:'goals',tackle:'tackles',save:'saves',game:'games',attempt:'attempts',att:'attempts',completion:'completions',cmp:'completions',target:'targets',made:'',fg:'',total:'',player:''};
   const STAT_SET={pra:'points rebounds assists',pr:'points rebounds',pa:'points assists',ra:'rebounds assists',stocks:'blocks steals',pass_yds:'pass yards',rush_yds:'rush yards',rec_yds:'receiving yards',rush_rec_yds:'rush receiving yards',pass_rush_yds:'pass rush yards'};
-  const statWords=s=>{const t=fold(s).replace(/3[- ]?(?:pt|pointers?|point)s?(?: field goals?)?/g,'threes');
+  const statWords=s=>{const t=fold(s).replace(/3[- ]?(?:pt|pointers?|point)s?(?: field goals?)?/g,'threes').replace(/blocked shots?/g,'blocks').replace(/\brec (?=y(?:ar)?ds)/g,'receiving ');
     return new Set((STAT_SET[t.replace(/[ +]/g,'_')]||t).split(/[^a-z0-9]+/).map(w=>STAT_WORD[w]??w).filter(Boolean));};
-  const MIXES=['points','rebounds','assists','steals','blocks','kills'];
+  /* words of a market's name that make it no other market, and the wider asks: "yards" is every yards market, "touchdowns" every kind but the first */
+  const STAT_NOISE=/^(?:\d.*|maps?|on|in|the|combo|pitchers?|goalies?|goalkeepers?|half|quarter|period)$/;
+  const STAT_WIDE={yards:['pass','rush','receiving','receptions'],touchdowns:['pass','rush','receiving','receptions','anytime','scorer'],shots:['goals'],fantasy:['points','score'],int:['pass','thrown'],runs:['scored'],'earned runs':['allowed']};
   const STAT_SEEN=new Map();
   function statFits(r,word) {
     const id=r.sport+'|'+r.market.stat+'|'+r.market.stat_label;
     let have=STAT_SEEN.get(id);
-    if(!have){const l=statWords(r.market.stat_label||''), k=statWords(STAT_SET[r.market.stat]||String(r.market.stat).replace(/_/g,' '));
-      have={all:new Set([...l,...k]),mix:MIXES.filter(m=>l.has(m)||k.has(m)).length>1||/fantasy|\+/.test(fold(r.market.stat_label))};STAT_SEEN.set(id,have);}
-    const w=[...statWords(word)];
-    return !!w.length&&w.every(x=>have.all.has(x))&&(!have.mix||w.length>1||have.all.has('fantasy')&&w[0]==='fantasy');
+    if(!have){have=[r.market.stat_label||'',STAT_SET[r.market.stat]||String(r.market.stat).replace(/_/g,' ')].map(statWords);STAT_SEEN.set(id,have);}
+    const w=statWords(word), wide=STAT_WIDE[word]||[];
+    return !!w.size&&have.some(h=>[...w].every(x=>h.has(x))&&[...h].every(x=>w.has(x)||wide.includes(x)||STAT_NOISE.test(x)));
   }
   const statTest=stats=>r=>stats.some(w=>statFits(r,w));
   const gradeAsked=g=>gradeAll.includes(g)?g:/^[DF]/.test(g||'')?'C-':null;
@@ -290,7 +305,7 @@ export function mount(C) {
     c=c||{};
     return [c.slips?`${c.slips} ${c.slips===1?'slip':'slips'}`:'',c.picks?`${c.picks} picks`:'',c.entry?(c.entry==='flex'?'Flex':c.book==='underdog'?'Standard':'Power'):'',
       (c.sports||[]).map(s=>SPORTS[s]||s).join(' + '),...nameSaid(found),listOf((c.stats||[]).map(s=>s.length<4?s.toUpperCase():s)),c.side==='over'?'Over':c.side==='under'?'Under':'',c.book?appSaid(c.book):'',
-      gradeAsked(c.min_grade)?gradeSaid(gradeAsked(c.min_grade)):'',c.soon?'starting within the hour':'',c.chance_first||c.sort==='chance'?'highest chance first':c.sort==='grade'?'best grades first':c.sort==='start'?'soonest first':'']
+      gradeAsked(c.min_grade)?gradeSaid(gradeAsked(c.min_grade)):'',c.soon?'starting within the hour':'',c.chance_first||c.sort==='chance'?'highest chance first':c.sort==='grade'?'best grades first':c.sort==='start'?'soonest first':'',c.any_day&&!c.soon?'every day on the board':'']
       .filter(Boolean).join(' · ').replace(/^\p{Ll}/u,x=>x.toUpperCase());
   }
   async function genieRequest(surface,text,extra) {
@@ -309,11 +324,12 @@ export function mount(C) {
     let d=null,f=null;
     const look=async()=>{if(d.names?.length){const s=d.command?.sports?.length?d.command.sports.filter(x=>allowed().includes(x)):allowed();await Promise.allSettled(s.map(x=>C.loadBoard(x)));}
       f=genieNames(d.names,d.command?.sports);};
-    const out=()=>({command:d.command||{},known:!!d.command,by:d.by,found:f.found,missing:f.missing,unknown:Array.isArray(d.unknown)?d.unknown:[]});
+    const day=()=>Array.isArray(d.skipped)&&d.skipped.some(w=>/day|night/.test(w));                 /* no control picks a day: the line says so */
+    const out=()=>({command:{...(d.command||{}),...(d.command&&day()?{any_day:true}:{})},known:!!d.command,by:d.by,found:f.found,missing:f.missing,idle:f.idle,unknown:Array.isArray(d.unknown)?d.unknown:[]});
     if(allow===undefined){
       d=await genieRequest(surface,text);if(d.error)return d;
       await look();
-      if(!f.missing.length&&!d.unknown?.length&&(d.command||f.found.length))return out();
+      if(f.missing.length===f.idle.length&&!d.unknown?.length&&(d.command||f.found.length||f.idle.length))return out();
     }
     d=await genieRequest(surface,text,{names_ok:false,...(allow===undefined?{ask_first:true}:{ai_permission:allow})});if(d.error)return d;
     if(d.ai_permission==='ask'&&!('command' in d))return {ask:true};
@@ -351,7 +367,8 @@ export function mount(C) {
     const count=c.slips||Number($('hub-generation-slips').value);
     const issue=C.entryIssue({platform:book,count,size,entryType:type,mix:mixed?'mixed':'any',games:'spread'});
     if(issue)return no(issue);
-    const min=gradeAsked(c.min_grade), narrow=!!(found.length||c.chance_first||c.sort==='chance'||min||c.soon), view=VIEW_SPORTS();
+    const real=found.filter(f=>!f.idle), idle=found.filter(f=>f.idle).map(f=>f.label);          /* idle: left out, and without a line anyway. The narrowed build keeps that true */
+    const min=gradeAsked(c.min_grade), narrow=!!(real.length||idle.length&&sports.every(s=>VIEW_SPORTS().includes(s))||c.chance_first||c.sort==='chance'||min||c.soon), view=VIEW_SPORTS();
     if(narrow){const off=sports.filter(s=>!view.includes(s)), on=sports.filter(s=>view.includes(s)), said=listOf(off.map(s=>SPORTS[s]||s));
       if(off.length&&(c.sports?.length||!on.length))return no(`Grader cannot narrow a ${said} build that way yet. Set it with the choices below.`);
       if(off.length){sports=on;note=`${note} ${said} left out: Grader cannot narrow it that way yet.`.trim();}}
@@ -372,8 +389,8 @@ export function mount(C) {
     if(!set)return no('These choices do not go together. Change one below.');
     H.genMarketsOff=off;paintGenMarkets();generationSummary();
     const tests=[found.length?genieTest(found):null,min?r=>gradeMatches(r,min):null,c.soon?inHour:null].filter(Boolean);
-    const left=found.filter(f=>f.out).map(f=>f.label), only=want.map(f=>f.label), top=c.chance_first||c.sort==='chance';
-    const told=[note,left.length?`Left out: ${listOf(left)}.`:'',only.length?`Only ${listOf(only)}.`:'',min?`Only ${gradeSaid(min)}.`:'',c.soon?'Only games starting within the hour.':'',top?'Highest chance first.':''].filter(Boolean).join(' ');
+    const left=real.filter(f=>f.out).map(f=>f.label), only=want.map(f=>f.label), top=c.chance_first||c.sort==='chance';
+    const told=[note,left.length?`Left out: ${listOf(left)}.`:'',idle.length?`No ${listOf(idle)} lines on the board right now, so nothing had to be left out.`:'',only.length?`Only ${listOf(only)}.`:'',min?`Only ${gradeSaid(min)}.`:'',c.soon?'Only games starting within the hour.':'',top?'Highest chance first.':''].filter(Boolean).join(' ');
     return generate(narrow?{test:r=>tests.every(t=>t(r)),top,said:told,ask:{command:c,names:found.map(f=>({text:f.text,out:f.out}))}}:{said:told});
   }
   function slipCount(n) {const el=$('hub-generation-slips');if(!Number.isInteger(n)||n<1||n>12||[...el.options].some(o=>o.value===String(n)))return;
@@ -415,7 +432,7 @@ export function mount(C) {
   const askTest=sport=>H.ask?.test&&H.ask.sport===H.sport&&sport===H.sport?H.ask.test:null;
   function askSortBack(){if(!H.ask?.sorted)return;const b=H.ask.back;if(H.sort===H.ask.sort)Object.assign(H,{sort:b.sort,sortDir:b.sortDir,sortChosen:b.sortChosen});H.ask.sorted=false;}
   function askDrop(){if(!H.ask&&!H.asking&&!A.said&&!A.perm)return;askSortBack();H.ask=null;H.asking='';A.seq++;Object.assign(A,{busy:false,perm:false,said:'',build:null});paintAsk();}
-  const askExamples=()=>{const on=mineFirst(allowed()),word=s=>/^[A-Z][a-z]+$/.test(SPORTS[s])?SPORTS[s].toLowerCase():SPORTS[s];return [`best ${word(on[0])} unders`,`${word(on[1]||on[0])} overs B or better`,'what starts in the next hour'];};
+  const askExamples=()=>{const on=[...new Set([H.sport,...mineFirst(allowed())])].filter(s=>allowed().includes(s)),word=s=>/^[A-Z][a-z]+$/.test(SPORTS[s])?SPORTS[s].toLowerCase():SPORTS[s];return [`best ${word(on[0])} unders`,`${word(on[1]||on[0])} overs B or better`,'what starts in the next hour'];};
   function paintAsk() {
     const box=$('hub-genie');if(!box||A.perm)return;
     const live=askOn(), offer=!A.busy&&!A.said&&(H.asking||A.offer)||'';
@@ -448,13 +465,15 @@ export function mount(C) {
     A.busy=false;
     if(d.ask){A.perm=true;const box=$('hub-genie');box.hidden=false;geniePermission(box,yes=>{A.perm=false;askBoard(t,yes);});return;}
     if(d.error){A.said=d.error;return paintAsk();}
-    if(d.missing.length){A.said=`Not on the board right now: ${listOf(d.missing.map(x=>`“${x}”`))}. Check the spelling, or try one of these.`;return paintAsk();}
-    if(!d.known&&!d.found.length){A.said='Not sure what to show for that. Try one of these.';return paintAsk();}
+    const none=said=>{if(askOn())askUndo(true);A.said=said;paintAsk();};           /* the last request's lines never stand under this one's "no lines" */
+    if(d.missing.length&&d.missing.length===d.idle.length)return none(`No ${listOf(d.idle)} lines on the board right now.`);
+    if(d.missing.length)return none(`Not on the board right now: ${listOf(d.missing.map(x=>`“${x}”`))}. Check the spelling, or try one of these.`);
+    if(!d.known&&!d.found.length)return none('Not sure what to show for that. Try one of these.');
     if(slipLike(t)||d.command.picks||d.command.slips||d.command.entry){
       if(d.unknown.length){A.said=`Auto-build cannot do ${listOf(d.unknown.map(x=>`“${x}”`))} from here. Try one of these.`;return paintAsk();}
      A.build={command:d.command,found:d.found};A.said=`${genieWords(d.command,d.found)}.`;return paintAsk();}
     const issue=askApply(d.command,d.found,d.unknown);
-    if(issue){A.said=issue;paintAsk();}
+    if(issue)none(issue);
   }
   function askApply(c,found,unknown=[]) {
     const mine=allowed(), yes=found.filter(f=>!f.out), was=H.ask;           /* the next request starts from the tab and app the member chose, not the last request's */
@@ -492,10 +511,10 @@ export function mount(C) {
     $('hub-q').value='';section('board');scrollTop();load(false,visibleSports(),true);paintAsk();
     return '';
   }
-  function askUndo() {
+  function askUndo(quiet) {
     const b=H.ask?.back;if(!b)return;
     H.ask=null;H.asking='';A.offer='';Object.assign(H,b,{page:0});askedSport=H.sport;
-    section('board');scrollTop();load(false,visibleSports(),true);paintAsk();$('hub-count')?.closest('.h-table-title')?.scrollIntoView({block:'nearest'});
+    section('board');scrollTop();load(false,visibleSports(),true);paintAsk();if(quiet!==true)$('hub-count')?.closest('.h-table-title')?.scrollIntoView({block:'nearest'});
   }
   const allowed = () => Object.keys(SPORTS).filter(s => R.me.sports && R.me.sports[s]);
   /* dota-grades-on-1211: the Generator lists Dota only once its board has a slip leg (letters on); otherwise as before (no Dota box) */

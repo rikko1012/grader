@@ -226,8 +226,15 @@ def test_a_refusal_is_the_builders_own_and_an_unknown_name_builds_nothing(member
 def test_a_team_that_does_not_play_today_is_said_and_one_tap_builds_the_rest(member, fx):  # noqa: F811
     p = member(BUILD)
     p.wait_for_selector("#gb-ask")
-    said = tell(p, "build me a 2-pick CS2 slip on Underdog, no Lakers")
-    assert "nothing to leave out" in said and not built(p) and val(p, "book") == "prizepicks", said
+    said = tell(p, "build me a 2-pick CS2 slip on Underdog, no Lakers")      # a team we know: built at once, and said
+    assert "No Los Angeles Lakers lines on the board right now, so nothing had to be left out." in said and "slips generated and rechecked" in said, said
+    assert (val(p, "book"), val(p, "count"), ticked(p)) == ("underdog", "2", ["cs2"])
+    n = len(built(p))
+    said = tell(p, "3-pick CS2 slip with the Lakers")
+    assert "No Los Angeles Lakers lines on the board right now, so nothing was built." in said and len(built(p)) == n, said
+    p.evaluate("() => { const s = document.getElementById('hub-generation-book'); s.value = 'prizepicks'; s.dispatchEvent(new Event('change', {bubbles: true})); }")
+    said = tell(p, "build me a 2-pick CS2 slip on Underdog, no Arsenal")     # a word we do not know
+    assert "nothing to leave out" in said and len(built(p)) == n and val(p, "book") == "prizepicks", said
     p.locator("#gb-out [data-gb-rest]").tap()
     said = result(p)
     assert "slips generated and rechecked" in said and "Left out" not in said and (val(p, "book"), val(p, "count"), ticked(p)) == ("underdog", "2", ["cs2"]), said

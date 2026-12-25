@@ -24,10 +24,10 @@
     }).join('') + '</div>';
   }
   /* what stands under the field: a line of words, the examples, or both */
-  function show(line, withChips, more) {
+  function show(line, withChips, more, alone) {
     var box = $('gb-out');
     if (!box) return;
-    box.innerHTML = '<div role="status" aria-live="polite">' + (line ? '<p class="gb-line">' + esc(line) + '</p>' : '') + (more ? '<p class="gb-more">' + esc(more) + '</p>' : '') + '</div>' + (withChips ? chips(withChips === true ? '' : withChips) : '');
+    box.innerHTML = '<div role="status" aria-live="polite">' + (line ? '<p class="gb-line">' + esc(line) + '</p>' : '') + (more ? '<p class="gb-more">' + esc(more) + '</p>' : '') + '</div>' + (withChips ? alone ? '<div class="gb-chips">' + withChips + '</div>' : chips(withChips === true ? '' : withChips) : '');
   }
   function busy(yes) {
     var b = $('gb-go');
@@ -44,7 +44,7 @@
     S.building = true; S.rest = null;
     show(line, false, 'Building\u2026');
     return Promise.resolve(G.build(d.command, d.found)).then(function (x) {
-      if (tok === S.seq) show(line, false, x && x.said);
+      if (tok === S.seq) show(line, x && x.ok ? '<button type="button" class="gb-chip" data-gb-see>See the slips</button>' : false, x && x.said, true);
     });
   }
   function settle(work, tok) {
@@ -69,6 +69,7 @@
         S.rest = d;
         return show(quoted(d.missing) + (d.missing.length === 1 ? ' is' : ' are') + ' not on the board right now, so there is nothing to leave out.', '<button type="button" class="gb-chip" data-gb-rest>Build the rest</button>');
       }
+      if (d.missing.length && d.idle && d.idle.length === d.missing.length) return show('No ' + d.idle.join(' or ') + ' lines on the board right now, so nothing was built.', true);
       if (d.missing.length) return show('Not on the board right now: ' + quoted(d.missing) + '. Check the spelling, or try one of these.', true);
       if (d.unknown.length) return show('Auto-build cannot do ' + quoted(d.unknown) + ' from here, so nothing was built. Try one of these.', true);
       if (!d.known && !d.found.length) return show('Not sure what to build for that. Try one of these.', true);
@@ -89,6 +90,11 @@
     f.addEventListener('click', function (e) {
       var rest = e.target.closest('[data-gb-rest]'), b = e.target.closest('[data-gb]');
       if (S.busy) return;
+      if (e.target.closest('[data-gb-see]')) {
+        var first = document.querySelector('#hub-generated .h-batch-head') || $('hub-generated');
+        if (first) first.scrollIntoView({block: 'start'});
+        return;
+      }
       if (rest && S.rest) { busy(true); settle(build(S.rest, ++S.seq), S.seq); return; }
       if (!b) return;
       $('gb-q').value = b.getAttribute('data-gb');
@@ -104,7 +110,7 @@
     var box = $('hub-generation-sports');
     if (box && window.MutationObserver) new MutationObserver(function (list) {
       var c = document.querySelector('#gb-out .gb-chips');
-      if (c && !S.busy && !c.querySelector('[data-gb-rest]') && list.some(function (m) { return m.addedNodes.length && m.target === box; })) c.outerHTML = chips();
+      if (c && !S.busy && !c.querySelector('[data-gb-rest],[data-gb-see]') && list.some(function (m) { return m.addedNodes.length && m.target === box; })) c.outerHTML = chips();
     }).observe(box, {childList: true});
     return true;
   }
