@@ -468,7 +468,7 @@ def test_the_policy_page_says_it_only_while_it_is_true(site, monkeypatch):
     assert on.count(legal.DELETE_WORDS) == on.count(legal.DELETE_KEEPS) == 1 and not any(legal.DELETE_WORDS in ask(site, "GET", p).text for p in ("/terms", "/contact"))
     monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "0")
     off = ask(site, "GET", "/privacy").text
-    for new, old in ((f"<p>{legal.DELETE_WORDS}</p>", ""), (f"<p>{legal.DELETE_KEEPS}</p>", ""), legal.DELETE_HELP[::-1], (legal.UPDATED_DELETE, legal.UPDATED)):
+    for new, old in ((f"<p>{legal.DELETE_WORDS}</p>", ""), (f"<p>{legal.DELETE_KEEPS}</p>", ""), legal.DELETE_HELP[::-1]):
         assert on.count(new) == 1 and new not in off
         on = on.replace(new, old)
     assert on == off

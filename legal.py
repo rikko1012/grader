@@ -31,8 +31,7 @@ Display only: nothing here is read by the grader, stakes, forecasts or settlemen
 import html
 import threading
 
-UPDATED = "December 24, 2026"
-UPDATED_DELETE = "December 25, 2026"                    # the policy, while members can delete the account data themselves: the day that is released
+UPDATED = "December 25, 2026"                           # both pages: the day of the release that changes them
 UPDATED_BEFORE = "December 22, 2026"                    # while neither the pay page nor the app's own first screens are switched on
 WHOP_STORE = "https://whop.com/1timeesports/"
 PATHS = ("/terms", "/privacy", "/contact")
@@ -50,7 +49,7 @@ CSS = (":root{color-scheme:dark;font-family:Arial,Helvetica,sans-serif;backgroun
        ".upd{color:#8d9bb0;font-size:14px;margin:0 0 24px}.box{border:1px solid #2a3c55;border-left:4px solid #2471ed;"
        "background:#121b28;border-radius:7px;padding:14px 18px;margin:20px 0}"
        "footer{margin-top:48px;border-top:1px solid #29313d;padding-top:20px;color:#a8b5c8;font-size:13px}"
-       "footer nav{display:flex;gap:4px 18px;flex-wrap:wrap;margin-bottom:10px}footer a{min-height:32px;display:inline-flex;align-items:center}"
+       "footer nav{display:flex;gap:4px 18px;flex-wrap:wrap;margin-bottom:10px}footer a{min-height:44px;display:inline-flex;align-items:center}"
        "a:focus-visible{outline:3px solid #8bb8ff;outline-offset:3px}"
        "a.skip{position:absolute;left:-9999px;top:8px;background:#2471ed;color:#fff;padding:12px 16px;border-radius:7px;z-index:9}"
        "a.skip:focus{left:16px}@media(max-width:640px){main{padding:24px 16px 48px}h1{margin-top:32px}}")
@@ -314,7 +313,7 @@ def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, app
                        "Subscribed through Apple? Open your iPhone's Settings, tap your name, then Subscriptions. " if apple_on else "") + 'See also our <a href="/terms">Terms of '
                    'Service</a> and <a href="/privacy">Privacy Policy</a>.</p>')
     else:
-        day = UPDATED_DELETE if delete_on and path == "/privacy" else UPDATED if pay_on or app_on else UPDATED_BEFORE
+        day = UPDATED if pay_on or app_on or (delete_on and path == "/privacy") else UPDATED_BEFORE
         out.append(f'<h1>{esc(title)}</h1><p class="upd">Last updated {day}</p>')
         if path == "/terms":
             out.append('<p class="box">Prop Grader gives information and model estimates, not betting advice, and no outcome is '

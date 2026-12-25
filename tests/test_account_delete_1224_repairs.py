@@ -303,11 +303,11 @@ def test_the_policy_says_what_a_deletion_leaves(monkeypatch):
     assert f"for about {ad.KEEP_S // 86400} days" in keep
     for word in ("sharing or reviews", "daily limits", "backups", "server logs", "choice to hide you", "does not close your Whop account"):
         assert word in keep, word
-    assert legal.UPDATED_DELETE in on and legal.UPDATED_DELETE not in terms
+    assert legal.UPDATED in on and legal.UPDATED in terms                # both pages changed in the release that brings Delete account
     monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "0")
     off = text()
     assert "To ask for a copy of your data, or to have your account data deleted, contact us" in off and "yourself" not in part(off, "Your choices")
-    assert "When you delete" not in off and legal.UPDATED_DELETE not in off and text("/terms") == terms
+    assert "When you delete" not in off and text("/terms") == terms
 
 
 def test_a_deletion_whose_answer_was_lost_is_told_all_the_same(full):  # noqa: F811
