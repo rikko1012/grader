@@ -55,7 +55,8 @@ def catalog():
     have = set(first.sports(ui_v3.sports_on().split())) | set(workspace_newsports.enabled())
     sports = tuple(s for s in SPORT_ORDER if s in have)
     approved = {}
-    for kind, items in (("pickem", first.apps()), ("sportsbook", first.books())):
+    # An app whose feed is dead or refuses us has no lines to choose: the landing pages' own list (landing_multi.DEAD_FEEDS).
+    for kind, items in (("pickem", first.named_apps()), ("sportsbook", first.books())):
         for key, title in items:
             if re.fullmatch("[a-z0-9_]{1,28}", key) and title and key not in approved:
                 approved[key] = (key, title, kind)
@@ -63,9 +64,6 @@ def catalog():
     # the board, even when the marketing page highlights a smaller selection.
     import book_providers as books
     import market_column
-    # EPICK confirmed legacy withdrawals only on 2026-12-22. Do not
-    # invite a selection while the old integration remains configured.
-    approved.pop("epick", None)
     for key in ("hardrockbet", "thunderpick"):
         if books.enabled(key) and set(books.providers()[key]["sports"]).intersection(sports):
             approved[key] = (key, books.providers()[key]["label"], "sportsbook")

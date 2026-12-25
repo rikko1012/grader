@@ -110,6 +110,43 @@ def test_five_steps_one_sentence_each_and_every_named_word_is_there(visit, size,
     assert p.locator(".sc-tour:not([hidden])").count() == 0
 
 
+@pytest.mark.parametrize("size,theme", [((844, 390), "dark"), ((844, 330), "light"), ((740, 360), "dark"), ((667, 375), "light"), ((932, 430), "dark"), ((568, 320), "dark")])
+def test_sideways_the_card_covers_nothing_of_what_is_lit(visit, size, theme):
+    """afterreview-1225: on a phone turned sideways the tour's card lay over the pick it was talking about"""
+    p = visit((402, 778), theme)
+    p.wait_for_function(READY % "sports")
+    p.set_viewport_size({"width": size[0], "height": size[1]})       # turned while the tour is open
+    for i, step in enumerate(STEPS):
+        p.wait_for_function(READY % step)
+        p.wait_for_timeout(500)
+        s = p.evaluate(SEE)
+        shot(p, f"side-{size[0]}x{size[1]}-{theme}-{i + 1}-{step}")
+        (l, t, r, b), (x, y, w, h) = s["box"], s["spot"]
+        assert min(r, x + w) - max(l, x) <= 0 or min(b, y + h) - max(t, y) <= 0, (step, s)
+        assert l >= 0 and t >= 0 and r <= size[0] and b <= size[1] and w > 8 and h > 8 and x >= 0 and y >= 0 and x + w <= size[0] and y + h <= size[1], (step, s)
+        assert not s["lost"] and s["inner"] <= 0 and not s["small"] and not s["cut"] and s["rows"] == 1, (step, s)
+        if step == "read":                                           # what the sentence names stands in the light
+            lit = p.evaluate("([x, y, w, h]) => { const box = document.querySelector('#hub-rows tr[data-record]'), all = [...box.querySelectorAll('*')].filter(e => !e.children.length && /^(B|61\\.2%|0\\.5U)$/.test(e.textContent.trim()) && e.offsetHeight); return [all.length >= 3, all.every(e => { const r = e.getBoundingClientRect(); return r.top >= y && r.bottom <= y + h; })]; }", s["spot"])
+            assert lit == [True, True], s
+        if step == "open":                                           # the line, and wherever there is room the chance and the stake, stand in the light
+            lit = p.evaluate("([x, y, w, h]) => ['.v3p-sel3', '.h-dec-chance'].map(q => { const r = document.querySelector('#hub-decision>' + q).getBoundingClientRect(); return r.top >= y - 1 && r.bottom <= y + h + 1; })", s["spot"])
+            assert lit == [True, size[1] >= 360], (lit, s)
+        no_h_scroll(p)
+        press(p, "next" if i < 4 else "finish")
+    p.wait_for_selector(".sc-tour", state="hidden")
+
+
+def test_turned_back_upright_the_card_is_the_one_of_before(visit):
+    p = visit()
+    p.wait_for_function(READY % "sports")
+    p.wait_for_timeout(300)
+    was = p.evaluate(SEE)["box"]
+    for w, h in ((778, 402), (402, 778)):
+        p.set_viewport_size({"width": w, "height": h})
+        p.wait_for_timeout(500)
+    assert p.evaluate(SEE)["box"] == was and p.locator(".sc-tour__card[data-low]").count() == 0
+
+
 def test_a_member_who_finished_the_longer_tour_is_not_asked_again(visit):
     p = visit(store={"scout-tour-v1": "seen"})
     p.wait_for_function("!!window.scoutTour && window.scoutTour.key === 'scout-tour-v1'")

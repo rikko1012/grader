@@ -1288,7 +1288,7 @@
      const sp=activeSp(), st=catalogState(), c=archive();
      defenseMatches=new Map();
      const pool=(c?.defense||[]).filter(x=>D.comparable(x,c));
-     let hint=c?.at?'Per player per '+c.unit+' over 120 days · '+c.source+' · through '+new Date(c.at*1000).toLocaleDateString():'Per-player production allowed in completed games.';
+     let hint=c?.at?'Per player per '+c.unit+' over 120 days · '+c.source+' · through '+new Date(c.at*1000).toLocaleDateString():'Per-player production allowed in completed '+(digital.has(sp)?'maps':'games')+'.';
      const title=headerSport('Defense',hint);
      if(!pool.length)return title+empty(st==='loading'?'Loading opponent results…':'No comparable teams in this sample','Only complete samples from the same sport, competition and stat can be ranked.',st!=='loading'?button('retryIndex','Check again'):'');
      const opts=a=>[...new Set(a)].sort();

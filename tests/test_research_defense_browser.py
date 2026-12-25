@@ -50,6 +50,21 @@ def test_open_ranked_props_and_use_radar(browser, env, monkeypatch, width):
         ctx.close()
 
 
+def test_the_hint_counts_maps_for_an_esport(browser, env, monkeypatch):
+    """afterreview-1225: before the rankings are there the line under "Defense" said "in completed games" for CS2 as well"""
+    ctx, page = open_games(browser, env, monkeypatch, 1280)
+    try:
+        for sport, said in (("cs2", "Per-player production allowed in completed maps."), ("nba", "Per-player production allowed in completed games.")):
+            page.evaluate("s => { location.hash = '#/board?sport=' + s; }", sport)
+            page.wait_for_function("s => document.querySelector('#hub-rows tr[data-record]')?.dataset.record.startsWith(s)", arg=sport)
+            select_view(page, "defense")
+            page.wait_for_function("t => document.querySelector('.rx-head')?.innerText.includes('Per-player')")
+            assert said in page.locator(".rx-head").first.inner_text()
+        assert not page.errors
+    finally:
+        ctx.close()
+
+
 @pytest.mark.parametrize("width", [390,1280])
 def test_filter_but_never_remove_an_unpriced_game(browser, env, monkeypatch, width):
     ctx, page = open_games(browser, env, monkeypatch, width)

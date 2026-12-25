@@ -158,13 +158,13 @@ def apps():
 
 
 # Apps whose feed is gone or refuses us although their switch is still on: never named or counted for a visitor. One list for the landing
-# pages and the tour. epick: its feed answered HTTP 410 on 2026-12-22. dabble: every read refused (HTTP 403) since 2026-12-21, no line of
+# pages, the tour and the iPhone app's welcome page. epick: its feed answered HTTP 410 on 2026-12-22. dabble: every read refused (HTTP 403) since 2026-12-21, no line of
 # theirs on any board; take it out of the list when its lines are back.
 DEAD_FEEDS = ("epick", "dabble")
 
 
 def named_apps():
-    """apps() without DEAD_FEEDS: what the public pages name and count (apps() itself also feeds the app picker of the iPhone app)."""
+    """apps() without DEAD_FEEDS: what the public pages name and count, and what the iPhone app's welcome page offers to choose."""
     return [a for a in apps() if a[0] not in DEAD_FEEDS]
 
 

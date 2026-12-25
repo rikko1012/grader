@@ -166,7 +166,7 @@ def test_every_sentence_about_one_side_names_it():
                 assert re.search(r"\b(Over|Under)\b", s) or s.startswith(about_no_side), s
     for f in ("web/upgrade.js", "web/upgrade-hub.js"):
         src = (ROOT / f).read_text(encoding="utf-8")
-        body = src[src.index("async function genieAsk"):][:1600]
+        body = src[src.index("async function genieAsk"):][:1900]
         assert "d.sentences" in body and "d.side" not in body, f
 
 

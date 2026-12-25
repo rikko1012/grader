@@ -61,7 +61,7 @@ def facts(now, up_s=5 * H):
             "apps": [{"id": k, "enabled": True, "last_ok": ago(), "state": "ok"} for k in sw.OTHER_APPS],
             "jobs": {"member_alerts": (True, now - 30), "potd": (True, now - 30)},
             "counts": {k: {"since": 1, "requests": n, "errors": 0} for k in ("site", "sports", "pace")},
-            "failing": "", "audit": {"on": True, "at": ago(600), "held": 2, "unread": [[], []]}, "memory": memory(now, *[1700] * 12),
+            "failing": "", "audit": {"on": True, "at": ago(600), "held": 2, "unread": [[], []]}, "reports": (0, None), "memory": memory(now, *[1700] * 12),
             "pulses": pulses(now, *[.02] * 5), "people": {"all": 40, "away": 2}}
 
 
@@ -188,6 +188,7 @@ BROKEN = {                                   # row id -> (how it becomes "look" 
     "site_slow": (lambda f, now: f.update(pulses=pulses(now, *[2.5] * 5)), lambda f, now: f.update(pulses=pulses(now, *[9] * 5))),
     "web_refused": (lambda f, now: f.update(people={"all": 40, "away": 18}), lambda f, now: f.update(people={"all": 40, "away": 38})),
     "site_memory": (lambda f, now: f.update(memory=memory(now, *[3500] * 12)), lambda f, now: f.update(memory=memory(now, *[3700] * 12))),
+    "reported_review": (None, lambda f, now: f.update(reports=(1, now - 60))),
     "books_lease": (lambda f, now: f["ops"]["feeds"]["books_worker"]["lease"].update(expires_in_s=-20 * M), None),
 }
 
@@ -1765,6 +1766,43 @@ def test_the_key_never_follows_a_redirect_and_a_huge_answer_is_refused(monkeypat
 
 
 # -------------------------------------------------------------------------------------------------------- what others and the owner see
+
+def test_a_reported_review_reaches_the_owner_until_it_was_looked_at(watch, monkeypatch, tmp_path):
+    """afterreview-1225: a member reported a review and nobody was told. The real reviews.db, through the real look()."""
+    import reviews
+    monkeypatch.setattr(reviews, "data_dir", lambda: tmp_path)
+    watch.broken = lambda f, now: f.update(reports=sw._reports())
+    assert reviews.waiting_reports() == (0, None) and not list(tmp_path.glob("reviews.db*")), "a look makes no database"
+    for who, body in (("user_AUTHORSECRET", "The board loads fast and the grades are easy to read. ZQXTEXT"), ("user_OTHER", "Another review with enough words in it.")):
+        reviews.upsert(who, "Nametag Secret", {"stars": 4, "title": "", "body": body, "photos": []})
+    watch.look(2)
+    assert watch.told() == [] and sw.public()["state"] == "ok"
+    first, second = [r["report_id"] for r in reviews.public_page()["reviews"]]
+    reviews.report_review("user_REPORTER", {"report_id": first, "reason": "abuse"})
+    reviews.report_review("user_REPORTER2", {"report_id": first, "reason": "spam"})
+    reviews.report_review("user_REPORTER", {"report_id": second, "reason": "spam"})
+    assert reviews.waiting_reports()[0] == 2
+    watch.look(3)
+    assert [k for k, i, _ in watch.told() if i == "reported_review"] == ["wrong"]
+    pub = sw.public(now=watch.now)
+    assert [(w["id"], w["text"]) for w in pub["wrong"]] == [("reported_review", "A review that a member reported is waiting for the owner")]
+    said = json.dumps([pub, sw.status(now=watch.now), sw.state()["log"]])
+    assert not re.search(r"SECRET|Secret|ZQXTEXT|REPORTER|abuse|spam", said), "never the review, a name or the reason, not even on the owner's page"
+    ids = {r["report_id"]: r["id"] for r in reviews.admin_list()["reviews"]}
+    reviews.admin_action({"action": "resolve_reports", "id": ids[first]})
+    assert reviews.waiting_reports()[0] == 1, "one is still waiting"
+    reviews.admin_action({"action": "hide", "id": ids[second], "reason": "spam"})
+    assert reviews.waiting_reports()[0] == 0, "a hidden review was looked at"
+    watch.look(4)
+    assert [k for k, i, _ in watch.told() if i == "reported_review"] == ["wrong", "over"] and sw.public()["wrong"] == []
+
+
+def test_reviews_that_cannot_be_read_neither_start_nor_end_it(tmp_path, monkeypatch):
+    import reviews
+    monkeypatch.setattr(reviews, "data_dir", lambda: tmp_path)
+    (tmp_path / "reviews.db").write_bytes(b"not a database at all, but long enough to be one" * 40)
+    assert sw._quiet(sw._reports) is None and judged({**facts(T0), "reports": None})["reported_review"].level == "unknown"
+
 
 def test_the_public_answer_holds_fixed_words_only(watch):
     def bad(f, now):

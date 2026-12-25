@@ -3,6 +3,7 @@ stand-in of tests/genie_stub.py: what it received is counted, so "nothing was se
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -387,6 +388,120 @@ def test_the_switch_itself_is_repainted_when_the_side_changed_before_its_answer(
     assert ("does not read" if on else "Gemini reads") in p.locator("#hub-ask-ai-s").inner_text()
     assert p.evaluate("[document.activeElement.id, document.activeElement.value]") == ["hub-ask-q", "half a quest"]       # what is being typed stays, and so does the keyboard
     assert not p.locator(OUT).inner_text().strip() and len(google.requests) == asked
+
+
+def lost(p, line):
+    """the line that says a choice was not saved, and its button"""
+    p.wait_for_function("s => /Your choice about Google.s Gemini was not saved/.test(document.querySelector(s)?.innerText || '')", arg=line)
+    assert p.locator(line).count() == 1 and p.locator(f"{line} button").inner_text() == "Try again" and p.locator(line).get_attribute("role") == "alert"
+
+
+LOST = "#hub-ask .h-gem-line[role=alert]"
+UNDER = "[...document.querySelectorAll('#hub-decision button[data-hub]')].find(b => /Under/.test(b.innerText)).click()"
+
+
+@pytest.mark.parametrize("what", ["allow", "not now", "turn off"])
+def test_a_choice_that_was_not_saved_says_so_after_a_change_of_side(card, google, env, what):  # noqa: F811
+    """afterreview-1225: the other side stood there as if nothing had happened, and the choice was gone"""
+    p, yes = card(), what == "allow"
+    typed(p)
+    if what == "turn off":
+        press(p, "Allow")
+        answer(p)
+    else:
+        p.wait_for_selector(PANEL)               # the question is answered: nobody writes in genie.db while it is read here
+    before, asked = saved(env), len(google.requests)
+    p.route("**/api/upgrade/genie", lambda r: (p.wait_for_timeout(900), r.fulfill(status=503, body='{"error": "busy"}', content_type="application/json")))
+    p.locator("#hub-ask-ai").click() if what == "turn off" else press(p, "Allow" if yes else "Not now")
+    with p.expect_response("**/api/upgrade/genie"):
+        p.evaluate(UNDER)
+        p.locator("#hub-ask-q").fill("half a quest")
+    lost(p, LOST)
+    shot(p, f"lost-{what}")
+    fits(p, LOST, .75)
+    assert p.evaluate("[document.activeElement.id, document.activeElement.value]") == ["hub-ask-q", "half a quest"] and saved(env) == before
+    p.locator(f"{LOST} button").click()                                                              # it fails once more: still there to tap again
+    p.wait_for_function("/not saved/.test(document.querySelector('#hub-ask').innerText) && !document.querySelector('#hub-ask [aria-busy]')")
+    assert p.locator(LOST).count() == 1 and saved(env) == before
+    p.unroute("**/api/upgrade/genie")
+    p.locator(f"{LOST} button").click()
+    p.wait_for_function("w => document.querySelector('#hub-ask-ai')?.innerText === w", arg="Turn off" if yes else "Change")
+    assert saved(env) == [int(yes)] and "not saved" not in p.locator("#hub-ask").inner_text() and p.locator("#hub-ask-q").input_value() == "half a quest"
+    assert len(google.requests) == asked
+
+
+def test_a_choice_the_server_answered_but_could_not_keep_is_told_too(card, google, env, monkeypatch):  # noqa: F811
+    """with a question the server answers 200 and "ask" when the choice was not written down"""
+    def full(*a):
+        time.sleep(.9)
+        raise genie_ai.genie.sqlite3.OperationalError("database or disk is full")
+    p = card()
+    typed(p)
+    p.wait_for_selector(PANEL)
+    monkeypatch.setattr(genie_ai, "set_permission", full)
+    press(p, "Allow")
+    with p.expect_response("**/api/upgrade/genie") as r:
+        p.evaluate(UNDER)
+    assert r.value.status == 200 and r.value.json()["ai_permission"] == "ask"
+    lost(p, LOST)
+    assert saved(env) == []
+
+
+def test_an_older_choice_that_fails_late_does_not_cover_the_newer_one(card, google, env):  # noqa: F811
+    p = card()
+    typed(p)
+    p.wait_for_selector(PANEL)
+    slow = []
+    p.route("**/api/upgrade/genie", lambda r: slow.append(r) if not slow else r.continue_())
+    press(p, "Not now")
+    p.evaluate(UNDER)
+    typed(p)
+    p.wait_for_selector(PANEL)
+    press(p, "Allow")
+    p.wait_for_function("document.querySelector('#hub-ask-ai')?.innerText === 'Turn off'")
+    slow[0].fulfill(status=503, body='{"error": "busy"}', content_type="application/json")
+    p.wait_for_timeout(400)
+    assert saved(env) == [1] and p.locator(LOST).count() == 0
+
+
+def test_a_choice_that_was_saved_is_never_called_lost(card, google, env):  # noqa: F811
+    """the server keeps the choice before it looks at the line: a line that moved is no lost choice"""
+    p = card()
+    typed(p)
+    p.wait_for_selector(PANEL)
+    p.route("**/api/upgrade/genie", lambda r: (p.wait_for_timeout(700), r.fulfill(status=409, body='{"error": "offer_changed"}', content_type="application/json")))
+    press(p, "Allow")
+    with p.expect_response("**/api/upgrade/genie"):
+        p.evaluate(UNDER)
+    p.wait_for_timeout(400)
+    assert "not saved" not in p.locator("#hub-ask").inner_text()
+
+
+def test_the_research_sheet_says_it_too_when_the_line_changed(engines, env, google):  # noqa: F811
+    c = engines("chromium").new_context(viewport={"width": 402, "height": 778}, color_scheme="dark")
+    c.route("https://**/*", lambda r: r.abort())
+    c.add_cookies([{"name": whop_auth.COOKIE, "value": f"good-{OWNER}", "url": env.url}])
+    p, line = c.new_page(), "#u-ask .u-gem-line[role=alert]"
+    p.set_default_timeout(25000)
+    try:
+        p.goto(env.url + "/?view=classic#board")
+        p.wait_for_selector("#boardout .brow2.crow .u-hits")
+        open_genie(p)
+        p.locator("#u-ask-q").fill(ASK)
+        p.locator("#u-ask-q").press("Enter")
+        p.wait_for_selector("#u-ask-perm")
+        p.route("**/api/upgrade/genie", lambda r: (p.wait_for_timeout(900), r.fulfill(status=503, body='{"error": "busy"}', content_type="application/json")))
+        press(p, "Allow", "#u-ask-perm")
+        with p.expect_response("**/api/upgrade/genie"):
+            p.evaluate("document.querySelector('#u-drawer [data-u=pline][aria-pressed=false]').click()")
+        lost(p, line)
+        assert saved(env) == []
+        p.unroute("**/api/upgrade/genie")
+        p.locator(f"{line} button").click()
+        p.wait_for_function("document.querySelector('#u-ask-ai')?.innerText === 'Turn off'")
+        assert saved(env) == [1] and p.locator(line).count() == 0
+    finally:
+        c.close()
 
 
 @pytest.mark.parametrize("off", ["no key", "switch"])

@@ -27,6 +27,9 @@ that keeps restarting is told too, every time; not told, only in the log: a rest
 which is what a saved setting, a restart by hand and Render's own maintenance are, see orderly_stop.py), and memory above MEM_WRONG of the
 limit in more than half of the last ten one-minute readings (it swings by hundreds of MB as the site cleans up, so ten high readings in a row hardly ever happen).
 
+Told although nothing is broken: a member reported a review and nobody has looked at it yet (the row "reported_review"; the list and "Reports
+looked at" are on /admin/reviews). Only that it is so: never the review, the reason or a name.
+
 What it does not see: a grade that is wrong, and a page that looks wrong on a phone.
 
 What it may repair (due_repairs): end a LoL or Dota worker that hangs, so its own supervisor starts a fresh one, and ask again for
@@ -167,6 +170,7 @@ RULES = (
     Rule("sports_jobs", SITE, "Sports job runner", "The sports service stopped starting its jobs", side=_S),
     Rule("jobs_behind", SITE, "Sports background jobs", "The sports service is far behind on its work", wait_s=9 * M, side=_S),
     Rule("member_alerts", SITE, "Phone alerts to members", "Phone alerts to members have stopped", 30 * M, 2 * H),
+    Rule("reported_review", SITE, "Reviews that members reported", "A review that a member reported is waiting for the owner"),
     # ---- boards and the lines on them
     Rule("cs2_underdog", BOARDS, "CS2 lines from Underdog", "CS2 lines from Underdog are old or missing", 10 * M, 30 * M),
     Rule("cs2_prizepicks", BOARDS, "CS2 lines from PrizePicks", "CS2 lines from PrizePicks are old or missing", 10 * M, 30 * M),
@@ -567,6 +571,16 @@ def read_audit(doc, now):
     return Seen("look", seen.age_s, f"Could not read {name(now_)} at the last run") if now_ and seen.level == "good" else seen
 
 
+def read_reports(doc, now):
+    """Reported reviews nobody has looked at (reviews.waiting_reports). doc: [how many, when the oldest report came], None = not read."""
+    if doc is None:
+        return UNKNOWN
+    n, t = int(doc[0]), _past(doc[1], now)
+    if not n:
+        return Seen("good")
+    return Seen("wrong", None if t is None else max(0.0, now - t), f"{n} review{'s' * (n != 1)}, see /admin/reviews")
+
+
 def _since_last(prev, cur):
     """(answers, those that count) since the last look, or None: a restart in between starts the count over.
     prev / cur: {"since", "requests", "errors"}."""
@@ -877,6 +891,7 @@ def judge(facts, state, now):
     seen["web_refused"] = _part(read_away, facts.get("people"), mem, now)
     seen["site_slow"] = _part(read_pace, {"pulses": facts.get("pulses"), "before": prev.get("pace_before"), "after": cur.get("pace")}, now)
     seen["self_check"] = _part(read_audit, facts.get("audit"), now)
+    seen["reported_review"] = _part(read_reports, facts.get("reports"), now)
     o = _past(state.get("outside_at"), now)
     seen["outside_look"] = by_age("outside_look", max(0.0, now - o), "Anybody can read it, so this is no proof that GitHub did") if o \
         else Seen("unknown" if up_s < GRACE_S else "look", None, "Not seen yet")
@@ -1429,6 +1444,11 @@ def _audit():
             "unread": [list(_d(h).get("unread") or ()) for h in reversed((st.get("history") or [])[-2:])]}
 
 
+def _reports():
+    import reviews
+    return reviews.waiting_reports()
+
+
 def _routes():
     import cpumap
     return cpumap.ROUTES
@@ -1489,7 +1509,7 @@ def gather(srv, now):
         return book_providers.health(now)
     return {"up_s": max(0.0, now - (_num(stats.get("since")) or now)), "checks": checks, "checks_new": checks is not before, "sports": sports, "ops": ops,
             "sports_up": up, "apps": _quiet(apps), "jobs": _quiet(_site_jobs, {}), "counts": _counts(stats, ops, now, _quiet(_routes)),
-            "failing": _quiet(lambda: _failing(srv, now - LOOK_S), ""), "audit": _quiet(_audit), "memory": _quiet(_memory),
+            "failing": _quiet(lambda: _failing(srv, now - LOOK_S), ""), "audit": _quiet(_audit), "reports": _quiet(_reports), "memory": _quiet(_memory),
             "pulses": list(_MEM["pulses"]), "people": _people()}
 
 

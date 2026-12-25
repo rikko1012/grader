@@ -441,13 +441,16 @@
   /* the pick this step points at. On a phone that has no room for all of it beside the tour's card: its rows from the top (line, chance and
      stake stand first), as many as stay in sight, so the card covers nothing of what is lit */
   function pickRows() {
-    var d = first(['#hub-detail>#hub-decision']), b = bars(), room = b.bottom - b.top - (T.card ? T.card.offsetHeight : 0) - 40;
-    if (!d || innerWidth >= 640 || d.offsetHeight <= room) return d;
+    var d = first(['#hub-detail>#hub-decision']), b = bars(), low = sideways(), room = (low ? innerHeight + 14 : b.bottom) - b.top - (T.card ? T.card.offsetHeight : 0) - 40;
+    if (!d || !low && innerWidth >= 640 || d.offsetHeight <= room) return d;
     var rows = [].filter.call(d.children, function (e) { return e.offsetHeight > 8; }).map(function (e) { return {el: e, r: e.getBoundingClientRect()}; })
       .sort(function (x, y) { return x.r.top - y.r.top; });
     var fit = rows.filter(function (x) { return x.r.bottom - rows[0].r.top <= room; }).map(function (x) { return x.el; });
     return fit.length ? fit : d;
   }
+  /* a phone turned sideways: the five steps' card is one low strip (tour.css data-low). It stands above or below what is lit, over the bar at the
+     top or at the bottom when that is not lit itself, because between the two there is no room for both */
+  function sideways() { return FIVE && !T.page && innerWidth >= 560 && innerWidth > innerHeight && innerHeight <= 480; }
   function inBars(t) {
     var els = Array.isArray(t) ? t : [t];
     return els.some(function (el) { return el && el.closest && el.closest('.sc-v3-bar, .sc-v3-tabs'); });
@@ -465,7 +468,7 @@
     if (!r) return;
     /* unless it already has room above, below (or, wide, beside) it: on a phone the target goes just under the header and the card
        below it; wider, the target goes to the foot of the screen and the card above it (the board's own sticky head sits at the top) */
-    var phone = innerWidth < 640, ch = (phone ? Math.min(T.card.offsetHeight || 420, innerHeight * 0.52) : (T.card.offsetHeight || 420)) + 14;
+    var phone = innerWidth < 640 || sideways(), ch = (phone ? Math.min(T.card.offsetHeight || 420, innerHeight * 0.52) : (T.card.offsetHeight || 420)) + 14;
     var cw = Math.min(400, innerWidth - 24) + 30, side = !phone && (innerWidth - r.right >= cw || r.left >= cw);
     if (r.top >= b.top + 8 && r.bottom <= b.bottom - 8 && (b.bottom - r.bottom >= ch || r.top - b.top >= ch || side)) return;
     if (phone || r.bottom - r.top + ch <= b.bottom - b.top - 20) {
@@ -499,7 +502,8 @@
       T.spot.hidden = B <= Tp || R <= L;
       T.spot.style.cssText = 'left:' + L + 'px;top:' + Tp + 'px;width:' + Math.max(0, R - L) + 'px;height:' + Math.max(0, B - Tp) + 'px';
     } else T.spot.hidden = true;
-    var c = T.card, cw = Math.min(400, vw - 24), b = bars();
+    var low = sideways(), c = T.card, cw = low ? Math.min(760, vw - 32) : Math.min(400, vw - 24), b = bars();
+    c.toggleAttribute('data-low', low);
     /* The first row usually spans the whole board. Lay its key across the available width,
        then keep only the explanations scrollable when a short viewport has less room. */
     var isKey = vw >= 640 && step && step.id === 'row' && !!r;
@@ -507,14 +511,16 @@
     c.style.maxHeight = isKey ? Math.max(238, Math.floor(Math.max(vh - r.bottom, r.top) - 32)) + 'px' : '';
     c.style.width = cw + 'px';
     var ch = c.offsetHeight, left, top;
-    if (vw < 640) {
+    if (vw < 640 || low) {
       left = (vw - cw) / 2;
-      var lo = b.top + 8, hi = b.bottom - 8 - ch;
+      var over = low && !inBars(t), lo = over ? 8 : b.top + 8, hi = (over ? vh : b.bottom) - 8 - ch;
       if (!r) top = hi;
       else if (r.top - 12 - ch >= lo && (r.top + r.bottom) / 2 > vh / 2) top = r.top - 12 - ch;
       else if (r.bottom + 12 <= hi) top = r.bottom + 12;
       else if (r.top - 12 - ch >= lo) top = r.top - 12 - ch;
-      else top = !step.low && (r.top + r.bottom) / 2 > vh / 2 ? lo : hi;
+      else top = !step.low && !low && (r.top + r.bottom) / 2 > vh / 2 ? lo : hi;
+      /* a pick taller than the room above the strip: the light ends where the strip begins; line, grade, chance and stake stand in its upper half */
+      if (low && r && top > r.top && B > top - 6) T.spot.style.height = Math.max(0, top - 6 - Tp) + 'px';
     } else if (!r) { left = vw - cw - 24; top = vh - ch - 24; }
     else {
       /* below, above, right or left of it; a long step that fits nowhere at 400 px tries a wider, shorter card first */
@@ -595,7 +601,8 @@
       follow(step);
       T.card.querySelector('.sc-tour__acts').innerHTML = acts(step, k, n);
       T.card.style.maxHeight = '';
-      T.card.style.width = '';
+      T.card.style.width = sideways() ? Math.min(760, innerWidth - 32) + 'px' : '';
+      T.card.toggleAttribute('data-low', sideways());
       T.card.querySelector('.sc-tour__b').scrollTop = 0;
       reveal(step.target() || t);                            /* after the body is drawn: the card's real height decides the room */
       T.card.setAttribute('data-step', step.id);
