@@ -12,10 +12,15 @@ the last question. Only an answered question counts; an unmatched question or a 
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sqlite3
 import threading
+import time
+import urllib.error
+import urllib.request
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -28,9 +33,70 @@ _NUM_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+)?")
 _DB = {"path": None, "con": None, "pruned": None}
 _DB_LOCK = threading.Lock()
 
+# SCOUT_GENIE_AI (Layer 1, default off): Gemini API answers grounded strictly in the line payload,
+# with bounded LRU cache, single-flight dedupe, concurrency cap, hard timeout, and silent fallback.
+AI_DEFAULT_MODEL = "gemini-2.5-flash"
+AI_DEFAULT_TIMEOUT = 4.5
+AI_DEFAULT_CONCURRENCY = 4
+AI_CACHE_MAX = 256
+AI_CACHE_TTL = 600.0
+_AI_LOCK = threading.Lock()
+_AI_CACHE: "OrderedDict[tuple, tuple[float, dict]]" = OrderedDict()
+_AI_INFLIGHT: "dict[tuple, dict]" = {}
+_AI_SEM_LOCK = threading.Lock()
+_AI_SEM = {"limit": 0, "sem": None}
+_BANNED_RE = re.compile(
+    r"\b(?:financial advice|not betting|bet placement|place a bet|no bet|guaranteed|free money|lock of|"
+    r"roi|profit|profitable|return on investment|can't lose|cannot lose)\b|/record|#/record",
+    re.IGNORECASE,
+)
+_SENT_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])")
+_AI_SYSTEM = (
+    "You are Prop Grader's line research assistant. Answer the member's question using ONLY the JSON line data provided. "
+    "Rules: (1) Write 1 to 3 concise, plain sentences with no markdown, bullets, or headers. "
+    "(2) Every number you write MUST appear in the JSON data (or as a 1-decimal percentage of a 0-1 probability in the JSON). Never invent or estimate numbers. "
+    "(3) Match the card's exact wording: use grader_read, Over, Under, Lean, or Model estimate. Never say 'No bet'. "
+    "(4) Never make win, profit, ROI, guarantee, or financial advice claims, and never link to /record. "
+    "(5) If the question is unrelated to this player prop or cannot be answered from the JSON, reply with exactly: UNMATCHED"
+)
+
 
 def enabled():
     return os.environ.get("SCOUT_GENIE") == "1"
+
+
+def ai_enabled():
+    return os.environ.get("SCOUT_GENIE_AI") == "1"
+
+
+def _ai_key():
+    return (os.environ.get("GEMINI_API_KEY") or "").strip()
+
+
+def _ai_model():
+    raw = (os.environ.get("GEMINI_MODEL") or AI_DEFAULT_MODEL).strip()
+    return raw if re.fullmatch(r"[A-Za-z0-9._-]{3,64}", raw) else AI_DEFAULT_MODEL
+
+
+def _ai_timeout():
+    try:
+        v = float(os.environ.get("SCOUT_GENIE_AI_TIMEOUT") or AI_DEFAULT_TIMEOUT)
+    except ValueError:
+        v = AI_DEFAULT_TIMEOUT
+    return max(1.0, min(v, 8.0))
+
+
+def _ai_semaphore():
+    try:
+        lim = int(os.environ.get("SCOUT_GENIE_AI_CONCURRENCY") or AI_DEFAULT_CONCURRENCY)
+    except ValueError:
+        lim = AI_DEFAULT_CONCURRENCY
+    lim = max(1, min(lim, 8))
+    with _AI_SEM_LOCK:
+        if _AI_SEM["sem"] is None or _AI_SEM["limit"] != lim:
+            _AI_SEM["sem"] = threading.BoundedSemaphore(lim)
+            _AI_SEM["limit"] = lim
+        return _AI_SEM["sem"]
 
 
 def daily_limit():
@@ -65,6 +131,11 @@ def reset():
         if _DB["con"] is not None:
             _DB["con"].close()
         _DB.update(path=None, con=None, pruned=None)
+    with _AI_LOCK:
+        _AI_CACHE.clear()
+        _AI_INFLIGHT.clear()
+    with _AI_SEM_LOCK:
+        _AI_SEM.update(limit=0, sem=None)
 
 
 def _doc(used, limit, day):
@@ -349,8 +420,187 @@ def persona_on():
     return os.environ.get("SCOUT_GENIE_PERSONA") == "1"
 
 
-def answer(doc, question, side):
-    """{"sentences", "topics", "matched", "removed_numbers"}: composed from `doc` only and checked against it."""
+def _norm_question(question):
+    return " ".join(str(question or "").strip().lower().split())
+
+
+def _compact_payload(doc, side):
+    """Minimal, non-PII line payload sent to Gemini: line facts only, never any member identity."""
+    rec = doc.get("record") or {}
+    pl = rec.get("player") or {}
+    mk = rec.get("market") or {}
+    offer = rec.get("offer") or {}
+    sc = rec.get("scout") or {}
+    ev = rec.get("event") or {}
+    hist = doc.get("history") or {}
+    tally = hist.get("tally") or (rec.get("history") or {}).get("l10")
+    books = []
+    seen = set()
+    mb = doc.get("market_books") or {}
+    raw_books = list(doc.get("books") or []) + list(mb.get("same") or []) + list(mb.get("other") or []) + list(doc.get("extra_books") or [])
+    for b in raw_books:
+        if not isinstance(b, dict):
+            continue
+        lab, ln, lt = b.get("platform_label") or b.get("platform"), b.get("line"), b.get("line_type")
+        if not lab or not _num(ln) or (lab, ln, lt) in seen:
+            continue
+        seen.add((lab, ln, lt))
+        books.append({"book": lab, "line": ln, "type": lt or "standard"})
+        if len(books) >= 10:
+            break
+    ctx = [
+        {"label": r["label"], "value": r["value"]}
+        for r in ((doc.get("context") or {}).get("rows") or [])
+        if isinstance(r, dict) and r.get("label") and r.get("value") is not None
+    ][:10]
+    m = doc.get("market") or {}
+    fc = doc.get("forecast") or {}
+    return {
+        "sport": rec.get("sport"),
+        "player": {"name": pl.get("name"), "team": pl.get("team"), "opponent": pl.get("opponent")},
+        "market": {"stat": mk.get("stat_label"), "period": mk.get("period_label"), "line_type": mk.get("line_type")},
+        "offer": {"book": offer.get("platform_label") or offer.get("platform"), "line": offer.get("line"), "moved_from": offer.get("moved_from")},
+        "requested_side": side,
+        "grader_read": _verdict(rec, side),
+        "scout": {
+            "side": sc.get("side"),
+            "p_over": sc.get("p_over"),
+            "p_under": sc.get("p_under"),
+            "p_push": sc.get("p_push"),
+            "projection": sc.get("projection"),
+            "grade": sc.get("grade"),
+            "units": sc.get("units"),
+            "stake_reason": sc.get("stake_reason"),
+            "hold": sc.get("hold"),
+            "chance_withheld": bool(sc.get("chance_withheld")),
+            "offer_fact": sc.get("offer_fact"),
+            "model_version": fc.get("model_version") or sc.get("model_version"),
+        },
+        "event": {"label": ev.get("label"), "start_utc": ev.get("start_utc")},
+        "history": {"tally": tally, "avg": hist.get("avg")},
+        "h2h": doc.get("h2h"),
+        "books": books,
+        "market_prices": {"available": bool(m.get("available")), "p_over": m.get("p_over"), "p_under": m.get("p_under"), "source": m.get("source")} if m else None,
+        "context": ctx,
+    }
+
+
+def _ai_cache_key(doc, question, side):
+    rec = doc.get("record") or {}
+    offer = rec.get("offer") or {}
+    return (
+        rec.get("sport") or "",
+        rec.get("key") or str(offer.get("offer_id") or ""),
+        offer.get("platform") or "",
+        str(offer.get("revision") if offer.get("revision") is not None else offer.get("line")),
+        side or "",
+        _norm_question(question),
+    )
+
+
+def _split_sentences(text):
+    clean = re.sub(r"[*_`#]+", "", str(text or ""))
+    clean = " ".join(clean.split())
+    if not clean or clean.upper().startswith("UNMATCHED"):
+        return []
+    parts = [s.strip() for s in _SENT_SPLIT_RE.split(clean) if s.strip()]
+    out = []
+    for s in parts[:4]:
+        if _BANNED_RE.search(s):
+            continue
+        if s[-1] not in ".!?":
+            s += "."
+        out.append(s)
+    return out
+
+
+def _call_gemini(payload_json, question, timeout):
+    """Pure stdlib HTTPS call to Gemini API. Key is passed only in request header, never in URL or logs."""
+    key = _ai_key()
+    if not key:
+        return None
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{_ai_model()}:generateContent"
+    body = json.dumps({
+        "system_instruction": {"parts": [{"text": _AI_SYSTEM}]},
+        "contents": [{"role": "user", "parts": [{"text": f"Line data JSON:\n{payload_json}\n\nMember question: {question}"}]}],
+        "generationConfig": {"temperature": 0.15, "maxOutputTokens": 220},
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": "application/json", "x-goog-api-key": key},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read(65536)
+    data = json.loads(raw.decode("utf-8", errors="replace"))
+    cands = data.get("candidates") or []
+    if not cands:
+        return None
+    parts = ((cands[0].get("content") or {}).get("parts")) or []
+    return " ".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip() or None
+
+
+def _ai_answer(doc, question, side):
+    """Gemini-backed Layer 1 answer with LRU cache, single-flight dedupe, concurrency cap, and strict number verification.
+    Returns an answer dict on verified hit, or None so the caller falls back silently to fixed-rule Genie."""
+    if not ai_enabled() or not _ai_key():
+        return None
+    ck = _ai_cache_key(doc, question, side)
+    now = time.monotonic()
+    with _AI_LOCK:
+        hit = _AI_CACHE.get(ck)
+        if hit is not None:
+            ts, cached = hit
+            if now - ts <= AI_CACHE_TTL:
+                _AI_CACHE.move_to_end(ck)
+                return dict(cached, sentences=list(cached["sentences"]))
+            _AI_CACHE.pop(ck, None)
+        flight = _AI_INFLIGHT.get(ck)
+        owner = flight is None
+        if owner:
+            flight = {"ev": threading.Event(), "res": None}
+            _AI_INFLIGHT[ck] = flight
+    if not owner:
+        flight["ev"].wait(timeout=_ai_timeout() + 0.5)
+        res = flight["res"]
+        return dict(res, sentences=list(res["sentences"])) if res else None
+
+    sem = _ai_semaphore()
+    acquired = sem.acquire(blocking=False)
+    res = None
+    try:
+        if acquired:
+            payload_json = json.dumps(_compact_payload(doc, side), separators=(",", ":"), ensure_ascii=True)
+            text = _call_gemini(payload_json, str(question or "").strip()[:QUESTION_MAX], _ai_timeout())
+            if text:
+                raw_sents = _split_sentences(text)
+                if raw_sents:
+                    kept, removed = verify(raw_sents, allowed_numbers(doc))
+                    if kept:
+                        topics = topics_of(question)
+                        res = {"sentences": kept, "topics": topics, "matched": True, "removed_numbers": removed, "source": "ai"}
+                        if persona_on():
+                            res["intro"] = PERSONA_OPEN.get(topics[0]) if topics else PERSONA_INTRO
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError):
+        res = None
+    finally:
+        if acquired:
+            sem.release()
+        with _AI_LOCK:
+            if res is not None:
+                _AI_CACHE[ck] = (time.monotonic(), dict(res, sentences=list(res["sentences"])))
+                _AI_CACHE.move_to_end(ck)
+                while len(_AI_CACHE) > AI_CACHE_MAX:
+                    _AI_CACHE.popitem(last=False)
+            flight["res"] = res
+            flight["ev"].set()
+            _AI_INFLIGHT.pop(ck, None)
+    return dict(res, sentences=list(res["sentences"])) if res else None
+
+
+def _rule_answer(doc, question, side):
+    """Fixed-rule fallback composer: composed from `doc` only and checked against it."""
     topics = topics_of(question)
     persona = persona_on()
     help_text = PERSONA_HELP if persona else HELP
@@ -366,3 +616,11 @@ def answer(doc, question, side):
     if persona:
         out["intro"] = PERSONA_OPEN.get(topics[0])
     return out
+
+
+def answer(doc, question, side):
+    """{"sentences", "topics", "matched", "removed_numbers"}: AI Genie when SCOUT_GENIE_AI=1, else fixed-rule Genie."""
+    ai = _ai_answer(doc, question, side)
+    if ai is not None:
+        return ai
+    return _rule_answer(doc, question, side)
