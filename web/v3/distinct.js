@@ -126,7 +126,7 @@
     } else {
       out = '<div class="dx-chips" role="group" aria-label="Suggested questions">' + ASKS.map(function (q) {
         return '<button type="button" class="dx-chip" data-dx="genie" data-q="' + esc(q[0]) + '" aria-pressed="' + (S.asked === q[0] && !!g) + '"' + (S.genieBusy ? ' aria-disabled="true"' : '') + '>' + esc(q[1]) + '</button>';
-      }).join('') + '</div><div class="dx-ask-out" role="status" aria-live="polite">' + (S.genieBusy ? '<div class="dx-genie-a"><p>Checking this slip\u2026</p></div>' :
+      }).join('') + '</div><div class="dx-ask-out" role="status" aria-live="polite">' + (S.genieBusy ? '<div class="dx-genie-w"><p>Checking this slip\u2026</p></div>' :
         g ? '<div class="dx-genie-a">' + (g.sentences || []).map(function (t) { return '<p>' + esc(plain(t)) + '</p>'; }).join('') +
           (g.quota && num(g.quota.remaining_questions) ? '<small>' + esc(String(g.quota.remaining_questions)) + ' Genie questions left today</small>' : '') + '</div>' : '') + '</div>';
     }
