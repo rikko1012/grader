@@ -27,6 +27,7 @@ import landing_multi2
 import landing_multi3
 import legal
 import plans
+import scout_flags
 import seo
 import start_v2
 
@@ -103,6 +104,12 @@ def apple_on(account=False) -> bool:
         return apple_purchase.offered()
     except Exception:
         return False
+
+
+def direct_on() -> bool:
+    """The app's plan step takes the answers of an app that goes straight to Apple's payment sheet (window.pgPurchase, web/tour/app.js).
+    SCOUT_APPLE_DIRECT=0: that function is not on the page, and the app opens its own purchase sheet first, as builds 6 and 7 do."""
+    return scout_flags.unless_off("SCOUT_APPLE_DIRECT")
 
 
 def restore_on() -> bool:
@@ -208,7 +215,7 @@ def _uri(data: bytes, kind: str) -> str:
 
 @lru_cache(maxsize=8)
 def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, app: bool, account, pay: bool, apple: bool = False,
-            restore: bool = False, more: bool = True) -> bytes:
+            restore: bool = False, more: bool = True, direct: bool = False) -> bytes:
     source, files = json.loads(public), dict(files)
     day, approved = json.loads(files["tour/day.json"]), {a[0] for a in apps}
     if iphone_welcome.VERSION not in source["about"] or iphone_welcome.VERSION not in day["about"]:
@@ -244,6 +251,8 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
             data["purchases"] = True                        # web/tour/app.js offers it only if the installed app can sell as well
         if restore:
             data["restore"] = True
+        if direct:
+            data["direct"] = True
         data["face"][DOOR[0][1]] = _uri(files["tour/door-face.webp"], "image/webp")
         parts = dict(re.findall(r"<!--part:([a-z]+)-->\s*(.*?)\s*(?=<!--part:|\Z)", files["tour/app.html"].decode("utf-8"), re.S))
         icon = _uri(files["tour/door-mark.webp"], "image/webp")
@@ -290,7 +299,7 @@ def _build(web_file, app: bool, account=False) -> bytes:
     files = tuple((n, web_file(n)) for n in (*names, *(v[0] for v in INLINE.values())))
     face = web_file("iphone/" + iphone_welcome._PORTRAITS[("nfl", "LAC", "Ladd McConkey")])
     args = (sports, apps, files, web_file("v3/landing-multi3.json"), face, json.dumps(_plans_payload(), separators=(",", ":")),
-            app, account, app and pay_on(), app and apple_on(account), app and restore_on(), more_boards())
+            app, account, app and pay_on(), app and apple_on(account), app and restore_on(), more_boards(), app and restore_on() and direct_on())
     with _LOCK:                                             # a crowd at a cold start waits for one build; after that this is a lookup
         if _FAILED.get(args, 0) > time.monotonic():         # and one that failed is not tried again by every visitor
             raise ValueError("the tour could not be built from these files a moment ago")

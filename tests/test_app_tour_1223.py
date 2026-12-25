@@ -313,7 +313,7 @@ def phone(kit, site):
     """open(path, size, state, shell, moving, session): the app's web view. `p.away` is every address it tried to leave for."""
     contexts, errors = [], []
 
-    def make(size=(402, 778), session=None, moving=False, shell=None, state=None, once=""):
+    def make(size=(402, 778), session=None, moving=False, shell=None, state=None, once="", direct=False):
         ctx = kit.new_context(user_agent=APP, viewport={"width": size[0], "height": size[1]}, is_mobile=True, has_touch=True,
                               reduced_motion="no-preference" if moving else "reduce")
         ctx.set_default_timeout(8000)
@@ -331,6 +331,8 @@ def phone(kit, site):
         ctx.route("**/*", route)
         if shell is not None:
             ctx.add_init_script(SHELL % (", pgPurchase: take('buy')" if shell in ("apple", "priceless") else ""))
+            if direct:                                     # an app that opens Apple's payment sheet itself: the test says what that answers (pgPurchase)
+                ctx.add_init_script("window.pgDirect = 1")
             if shell == "apple":                           # what the App Store sheet of the app answers: its own prices
                 ctx.add_init_script("""webkit.messageHandlers.pgPurchase.postMessage = m => { __sent.push(['buy', JSON.parse(JSON.stringify(m))]);
                   if (m.action === 'prices') setTimeout(() => window.pgPrices({monthly: '$24.99', yearly: '$249.99'})); };""")
@@ -638,6 +640,15 @@ def whop(site, monkeypatch):
     return w
 
 
+MONTH, YEAR = "Subscribe for $24.99 a month\nThrough Apple. You confirm next.", "Subscribe for $249.99 a year\nThrough Apple. You confirm next."
+WAIT = "Getting Apple’s price\nOne moment"
+
+
+def late(p):
+    """The App Store has not answered: the step waits a few seconds, then it is the one without Apple's plans, with a line that leads to Apple's own sheet."""
+    p.wait_for_selector("#dock button.have[data-act='apple']", timeout=9000)
+
+
 def bought(p):
     return [m for name, m in p.evaluate("__sent") if name == "buy" and m["action"] != "prices"]
 
@@ -659,12 +670,15 @@ def test_apple_only_when_the_server_and_the_app_both_have_it(phone, monkeypatch)
     monkeypatch.setattr(apple_purchase, "offered", lambda: True)
     server._RESULTS.clear()
     assert html() == today and html(shell="lab") == today                                       # nor is the server: the app on the phones of today
-    line = '<button type="button" class="have" data-act="restore">Subscribed through Apple? <b>Restore purchases</b></button>'
-    assert line in html(shell="priceless") and html(shell="priceless").replace(line, "") == today      # an app that does not say what the App Store asks: no offer
+    q = show(make(state={"step": 4}, shell="priceless"))                                         # the App Store does not say its prices: after a moment the step of today
+    assert dock(q) == [WAIT, PLUS.format("$24.99 a month")] and "$24.99" not in q.locator("#field").inner_text()
+    late(q)
+    assert [" ".join(t.split()) for t in dock(q)] == ["Pay here in the app", "Suggested: pay on Whop in your browser"]
+    assert " ".join(q.locator("#dock > .have").first.inner_text().split()) == "Or subscribe with Apple" and q.locator("#dock [data-act='restore']").count() == 1
     p = show(make(state={"step": 4}, shell="apple"))
     p.wait_for_selector("[data-act='apple']")
-    assert dock(p) == ["Subscribe with Apple", PLUS.format("$24.99 a month")]
-    assert "$24.99 a month through Apple for Prop Grader. Renews every month until you cancel" in p.locator("#dock .fine").inner_text()
+    assert dock(p) == [MONTH, PLUS.format("$24.99 a month")]
+    assert "Prop Grader Pro, $24.99 a month through Apple. Renews every month until you cancel. Cancel in Settings, your name, Subscriptions, at least 24 hours before it renews." in p.locator("#dock .fine").inner_text()
     assert p.locator("#dock .links a").evaluate_all("l => l.map(a => a.getAttribute('href'))") == ["/privacy", "/terms", "/contact"]
     assert p.locator("#dock [data-act='restore']").inner_text() == "Restore purchases"
     p.locator("[data-act='apple']").tap(); p.locator("#dock [data-act='restore']").tap()
@@ -689,13 +703,15 @@ def test_apples_prices_are_the_app_stores_own(phone, sells):
     make, show = phone
     p = show(make(state={"step": 4}, shell="priceless"))
     price = lambda key: p.locator(f".stop[data-id='{key}'] span").inner_text()                  # noqa: E731
+    late(p)
     for bad in ("null", "'x'", "{monthly: '$24.99'}", "{monthly: 24.99, yearly: 249.99}", "{monthly: '<b>1</b> and much more text', yearly: '$1'}"):
         p.evaluate(f"pgPrices({bad})")
-        assert "Subscribe with Apple" not in dock(p) and price("monthly") == "$24.99"
+        assert not any("Subscribe for" in t for t in dock(p)) and price("monthly") == "$24.99" and p.locator(".stop em").count() == 0
     p.evaluate("pgPrices({monthly: '27,99 €', yearly: '279,99 €'})")
     assert (price("weekly"), price("monthly"), price("yearly")) == ("$9.99", "27,99 €", "279,99 €")
     assert p.locator(".knob").inner_text() == "27,99 € a month"
-    assert "27,99 € a month through Apple for Prop Grader. Renews every month until you cancel, at least 24 hours before it ends" in p.locator("#dock .fine").inner_text()
+    assert "27,99 € a month through Apple. Renews every month until you cancel." in p.locator("#dock .fine").inner_text() and "Subscribe for 27,99 € a month" in dock(p)[0]
+    assert p.locator(".stop[data-id='yearly'] em").inner_text() == "23,34 € a month"             # 279,99 over twelve months, rounded up
     clean(p)
 
 
@@ -706,9 +722,9 @@ def test_a_late_price_answer_leaves_the_focus_on_the_plan(phone, sells):
     p.locator("[data-act='plan'][data-id='yearly']").tap()
     p.locator("[data-act='plan'][data-id='yearly']").focus()
     p.evaluate("pgPrices({monthly: '$19.99', yearly: '$199.99'})")
-    assert "Subscribe with Apple" in dock(p) and focused() == ["plan", "yearly"]
+    assert "Subscribe for $199.99 a year" in dock(p)[0] and focused() == ["plan", "yearly"]
     p.evaluate("sessionStorage.setItem('pgTried', Date.now()); dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")      # and when the offer goes again
-    assert "Subscribe with Apple" not in dock(p) and focused() == ["plan", "yearly"]
+    assert "Apple" not in " ".join(dock(p)) and focused() == ["plan", "yearly"]
     q = show(make(state={"step": 4}, shell="priceless"))
     q.evaluate("pgPrices({monthly: '$19.99', yearly: '$199.99'})")
     assert q.evaluate("document.activeElement === document.body")                                # nobody was there: it is not taken there
@@ -719,9 +735,11 @@ def test_beside_apples_button_the_list_is_true_for_apples_plan(phone, sells):
     make, show = phone
     p = show(make(state={"step": 4}, shell="priceless"))
     said = lambda: p.locator(".gets li").all_inner_texts()                                       # noqa: E731
-    assert "Line-move alerts" in said()
+    assert "Line moves" in said() and "Track your picks" in said()                               # also while Apple's price is on its way
+    late(p)
+    assert "Line-move alerts" in said() and "1Time Esports plays" in said()
     p.evaluate("pgPrices({monthly: '$19.99', yearly: '$199.99'})")
-    assert "Line moves" in said() and "Line-move alerts" not in said()
+    assert "Line moves" in said() and "Line-move alerts" not in said() and not any("1Time" in t for t in said())
     clean(p)
 
 
@@ -737,7 +755,7 @@ def test_one_lost_price_answer_does_not_hide_apples_button(phone, sells):
     later(); back(); back()
     assert asked() == 2
     p.evaluate("pgPrices({monthly: '$19.99', yearly: '$199.99'})")
-    assert "Subscribe with Apple" in dock(p)
+    assert "Subscribe for $19.99 a month" in dock(p)[0]
     later(); back()
     assert asked() == 2                                    # answered: nothing more to ask
     clean(p)
@@ -749,11 +767,12 @@ def test_apple_is_prop_grader_alone_for_less_and_whop_has_the_plays_too(phone, s
     p = show(make(state={"step": 4}, shell="priceless"))
     price = lambda key: p.locator(f".stop[data-id='{key}'] span").inner_text()                  # noqa: E731
     page = lambda: " ".join(p.locator("body").inner_text().split())                              # noqa: E731
+    late(p)
     assert "Prop Grader plus the 1Time Esports plays." in page() and "reviews on Whop" not in page()       # Apple's app: the store's rating is not this plan's
     p.evaluate("pgPrices({monthly: '$14.99', yearly: '$149.99'})")
     assert price("monthly") == "$14.99" and p.locator(".knob").inner_text() == "$14.99 a month"
-    assert "Pay outside the app and you get the 1Time Esports plays too." in page() and "Prop Grader plus" not in page()
-    assert dock(p)[:2] == ["Subscribe with Apple", PLUS.format("$24.99 a month")]
+    assert page().count("1Time Esports plays") == 1 and "Prop Grader plus" not in page()         # said once: at the button that brings them
+    assert dock(p)[:2] == [MONTH.replace("24", "14"), PLUS.format("$24.99 a month")]
     p.locator("[data-act='plan'][data-id='yearly']").tap()
     assert p.locator(".knob").inner_text() == "$149.99 a year" and dock(p)[1] == PLUS.format("$249.99 a year")
     assert p.locator("#dock [data-out]").get_attribute("href") == plans.checkout("yearly")
@@ -761,7 +780,7 @@ def test_apple_is_prop_grader_alone_for_less_and_whop_has_the_plays_too(phone, s
     p.locator("#dock [data-out]").tap()                                                          # to Whop and back: Apple's button is there again, so its price is too
     p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     assert (price("monthly"), price("yearly")) == ("$14.99", "$149.99") and p.locator(".knob").inner_text() == "$14.99 a month"
-    assert dock(p) == ["I paid, sign me in", "Subscribe with Apple"]
+    assert dock(p) == ["I paid, sign me in", MONTH.replace("24", "14")]
     assert " ".join(p.locator("#dock [data-out]").inner_text().split()) == "Or pay on Whop for $24.99 a month"
     clean(p)
 
@@ -772,20 +791,20 @@ def test_apples_button_is_back_after_a_look_at_whops_page(phone, sells, whop, se
     make, show = phone
     p = show(make(state={"step": 4}, shell="apple", session=session and cookie(False, "user_look")))
     back = lambda: p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")          # noqa: E731
-    again = ["I paid, sign me in", "Subscribe with Apple"]
+    again = ["I paid, sign me in", MONTH]
     p.wait_for_selector("[data-act='apple']")
     p.locator("#dock [data-out]").tap()
-    assert dock(p)[0] == "Subscribe with Apple"                                                  # nothing moves under the finger
+    assert dock(p)[0] == MONTH                                                                  # nothing moves under the finger
     back()
     assert dock(p) == again and p.locator("#dock [data-out]").get_attribute("href") == plans.checkout("monthly")
     assert p.locator("#dock .acts > *").first.get_attribute("data-login") is not None and p.locator("#dock [data-act='restore']").count() == 1
     clean(p)
     p.locator("[data-act='plan'][data-id='yearly']").tap()                                       # nobody went out for that one: the plain offer
-    assert dock(p) == ["Subscribe with Apple", PLUS.format("$249.99 a year")]
+    assert dock(p) == [YEAR, PLUS.format("$249.99 a year")]
     p.locator("[data-act='plan'][data-id='monthly']").tap()
     p.locator("#top [data-act='back']").tap(); p.wait_for_selector("#tour[data-scene='3']")      # a step back and forward again
     p.evaluate("document.querySelector('#dock .cta').click()"); p.wait_for_selector("#tour[data-scene='4']")
-    assert "Subscribe with Apple" in dock(p)
+    assert MONTH in dock(p)
     p.evaluate("dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
     assert dock(p) == again
     p.reload(); p.wait_for_selector("#tour[data-scene='4'] [data-act='apple']")                    # the phone closed the page meanwhile
@@ -811,7 +830,7 @@ def test_the_apple_step_after_whops_page_fits_every_phone(phone, sells, size):
     for key in ("yearly", "monthly"):
         p = show(make(size, state={"step": 4, "plan": key, "out": key}, shell="apple"))
         p.wait_for_selector("[data-act='apple']")
-        assert dock(p) == ["I paid, sign me in", "Subscribe with Apple"]
+        assert dock(p) == ["I paid, sign me in", YEAR if key == "yearly" else MONTH]
         clean(p)
         assert p.evaluate(HALF) == 0, key
 
@@ -822,9 +841,9 @@ def test_someone_who_was_in_the_pay_form_is_not_offered_a_second_plan(phone, sel
     p = show(make(state={"step": 4}, shell="apple"))
     p.wait_for_selector("[data-act='apple']")
     p.evaluate("k => { sessionStorage.setItem(k, Date.now()); dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true})); }", mark)      # web/pay/pay.js keeps it an hour
-    assert "Subscribe with Apple" not in dock(p)
+    assert MONTH not in dock(p)
     p.evaluate("k => { sessionStorage.setItem(k, Date.now() - 37e5); dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true})); }", mark)
-    assert "Subscribe with Apple" in dock(p)
+    assert MONTH in dock(p)
 
 
 @pytest.mark.parametrize("act", ["apple", "restore"])
@@ -833,13 +852,13 @@ def test_a_whop_account_without_a_plan_steps_aside_for_the_purchase(phone, site,
     mine = cookie(False, "user_aside")
     p = show(make(state={"step": 4}, shell="apple", session=mine))
     p.wait_for_selector("[data-act='apple']")
-    assert dock(p)[0] == "Subscribe with Apple" and not whop_auth.session_ended(mine)
+    assert dock(p)[0] == MONTH and not whop_auth.session_ended(mine)
     with p.expect_request("**/auth/logout"):
         p.locator(f"#dock [data-act='{act}']").tap()
     p.wait_for_function("__sent.some(([n, m]) => m.action !== 'prices' && n === 'buy')")
     assert whop_auth.session_ended(mine)                   # the app refuses a purchase while another account is signed in
     assert [m["action"] for m in bought(p)] == ["restore" if act == "restore" else "subscribe"]
-    assert p.evaluate("document.documentElement.dataset.account") is None and dock(p)[0] == "Subscribe with Apple"
+    assert p.evaluate("document.documentElement.dataset.account") is None and dock(p)[0] == MONTH
 
 
 def test_a_whop_payment_that_just_came_through_opens_the_board(phone, site, sells, whop):
@@ -868,7 +887,7 @@ def test_a_slow_whop_never_leads_to_a_second_plan(phone, site, sells, whop):
     b.tap()
     assert b.inner_text() == "One moment" and b.is_disabled()
     p.wait_for_selector("#dock p.have[role='alert']")
-    assert p.locator("#dock p.have").inner_text() == "Could not check your membership. Tap again." and b.inner_text() == "Subscribe with Apple"
+    assert p.locator("#dock p.have").inner_text() == "Could not check your membership. Tap again." and b.inner_text() == MONTH
     clean(p)
     b.tap()                                                # and again, still before the answer
     p.wait_for_function("!document.documentElement.dataset.account")                            # Whop's yes: the board
@@ -887,7 +906,7 @@ def test_without_whops_answer_nobody_is_signed_out(phone, site, sells, whop):
     p.wait_for_selector("#dock p.have[role='alert']")
     assert bought(p) == [] and not whop_auth.session_ended(mine)
     p.wait_for_selector("#dock p.have[role='alert']", state="detached", timeout=9000)           # the line it stood on, a way to sign in, comes back
-    assert p.locator("#dock > a.have").count() == 1
+    assert p.locator("#dock > .have a[data-login]").count() == 1
     whop.down = False
     p.locator("[data-act='apple']").tap()
     p.wait_for_function("__sent.some(([n, m]) => m.action === 'subscribe')")
@@ -959,7 +978,7 @@ def test_an_apple_subscriber_finds_the_way_back_after_signing_out(phone, sells, 
         q.wait_for_selector("[data-act='apple']")
     for plan in ("weekly", "yearly", "monthly"):
         q.locator(f"[data-act='plan'][data-id='{plan}']").tap()
-        assert q.locator("#dock [data-act='restore']").count() == 1 and ("Subscribe with Apple" in dock(q)) == (offer and plan != "weekly")
+        assert q.locator("#dock [data-act='restore']").count() == 1 and any("Subscribe for" in t for t in dock(q)) == (offer and plan != "weekly")
         clean(q)
         assert q.evaluate(HALF) == 0, plan
     q.locator("#dock [data-login]").tap()
@@ -1033,7 +1052,7 @@ def test_an_apple_subscription_that_ended_or_was_not_paid(phone, sells, monkeypa
     else:
         p.locator("#in [data-act='offers']:visible").tap()
         p.wait_for_selector("[data-act='apple']")
-        assert dock(p)[0] == "Subscribe with Apple"
+        assert dock(p)[0] == MONTH
         assert ctx.cookies()                               # their own Apple sign-in stays: the app renews that very one
 
 

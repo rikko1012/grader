@@ -1,8 +1,10 @@
 /* What the iPhone app adds to the tour. It comes after plans.js, before tour.js, and only into the app's page (tour_v2.app_page).
    - the opening screen (step -1): the same line; every pull on its tag brings the next saved prop, which then takes its grade;
    - the way in: one button that leaves for Whop. Nothing here gives anybody a session, and no name or address is kept on the phone;
-   - the plan step: /pay if the server says that page is there, with Whop's page in the phone's browser as the suggested way under it (alone without /pay), then Apple if the server and the shell
-     both have it. The shell keeps every link to propsgrader.com inside the app, so a link to our own site could not open the browser: Whop's
+   - the plan step: Apple's plan first if the server and the shell both have it, at the App Store's own price, with Whop's page in the phone's browser under it. Without
+     Apple: /pay if the server says that page is there, and Whop's page as the suggested way under it.
+   - paying with Apple: an app that sets window.pgDirect opens Apple's payment sheet itself and tells window.pgPurchase how that goes. The button says it,
+     and a paid plan gets the screen that opens the board. Any other app opens its own purchase sheet over this page, which stays as it is. The shell keeps every link to propsgrader.com inside the app, so a link to our own site could not open the browser: Whop's
      can. Whoever comes back from it finds the sign-in on top;
    - the shell's own calls (haptics, Line Lab, Apple). Each goes out only if its handler is there, so the page never waits for one. */
 (() => {
@@ -33,26 +35,43 @@
   let priced = false;                                       // the App Store has said its own prices
   // Apple sells Prop Grader alone, for less; a plan on Whop holds the 1Time Esports plays too (owner, Dec 25). So the line shows Apple's price
   // only while Apple's button is under it, and Whop's own button always names Whop's price.
-  const selling = () => apple() && priced && !paying();
+  // While the App Store's answer is on its way (WAIT from the first look at the plans) Apple's plans stand there without a price: Whop's price is
+  // never seen as Apple's. After that it is the step without Apple, with a way to Apple's own sheet that names no price, until the answer comes.
+  const WAIT = 5000; let late = false, waits = 0, shown = '';
+  const offer = () => !apple() || paying() || paid() || due() ? '' : priced ? 'price' : late && !open() ? '' : 'wait';
   function tags() {
-    const on = selling(); let moved = false;
-    D.plans.forEach(p => { if (!p.apple) return; const [text, price] = on ? p.apple : [p.whop, p.asks]; moved = moved || p.price !== price; p.text = text; p.price = price; });
+    const on = offer(), moved = on !== shown;
+    shown = on;
+    D.plans.forEach(p => {
+      const own = APPLE.includes(p.key);
+      [p.text, p.price] = on && own ? on === 'price' ? p.apple : [p.label, ''] : [p.whop, p.asks];
+      p.note = on === 'price' && p.key === 'yearly' ? spread(p.price) : on && !own ? 'on Whop' : '';
+    });
     return moved;
+  }
+  // The App Store's price of a year over its twelve months, written as the App Store writes it: rounded up to the cent, and only if that writing
+  // leaves no doubt. The year's own price stays the big one. Never for a price of Whop's (plans.py per_month_text).
+  function spread(price) {
+    const m = /^(\D*)(\d{1,3}(?:[.,\s\u2019']?\d{3})*)([.,])(\d\d)(\D*)$/.exec(price);
+    if (!m) return '';
+    const cents = Math.ceil((Number(m[2].replace(/\D/g, '')) * 100 + Number(m[4])) / 12);
+    return m[1] + Math.floor(cents / 100) + m[3] + String(cents % 100).padStart(2, '0') + m[5] + ' a month';
   }
   // One slow or failed answer must not leave the screen without Apple's button: asked again on the plan step, on coming back and a few times
   // in between. Never sooner than six seconds, because the app drops the question under way when a new one comes.
   let quoted = -1e9;
-  function quote() {
+  function quote(now) {
     const at = performance.now();
-    if (priced || !apple() || at - quoted < 6000) return;
+    if (priced || !apple() || at - quoted < 6000 && now !== true) return;
     quoted = at; send('pgPurchase', {action: 'prices'});
   }
   function prices(said) {                                   // the shell's answer to {action: 'prices'}: {monthly: '$…', yearly: '$…'}, as the App Store writes them
     if (!said || typeof said !== 'object' || !apple()) return;
     const good = v => typeof v === 'string' && /[0-9]/.test(v) && v.length <= 16;
     if (!APPLE.every(k => good(said[k]) || !D.plans.some(p => p.key === k))) return;
-    D.plans.forEach(p => { if (APPLE.includes(p.key)) { p.whop = p.whop || p.text; p.asks = p.asks || p.price; p.apple = [p.whop.replace(p.asks, () => said[p.key]), said[p.key]]; } });
+    D.plans.forEach(p => { if (APPLE.includes(p.key)) p.apple = [p.whop.replace(p.asks, () => said[p.key]), said[p.key]]; });
     priced = true; tags();
+    hear.splice(0).forEach(f => f());
     if (S.step === T.LAST) redraw();
   }
   function redraw() {                                       // new prices under somebody who is choosing with a keyboard: they stay on the plan they were on
@@ -63,7 +82,7 @@
   // Signed in with a Whop account that has no plan: the app takes a purchase only without that sign-in. It is given up after Whop's own "no" of
   // this moment and never on a guess: they may have paid there a second ago. So the answer is fetched ahead, while the plans are on the
   // screen, and again after every way out of it. The app forgets a tap after two seconds, so nothing is sent later than that.
-  const GOOD = 30000, LIMIT = 1600, none = () => page.dataset.account === 'none', offering = () => none() && S.step === T.LAST && selling();
+  const GOOD = 30000, LIMIT = 1600, none = () => page.dataset.account === 'none', offering = () => none() && S.step === T.LAST && apple() && !paying() && !paid();
   let sure = 0, turn = 0, asking = null, leaving = null, busy = false;
   function check() {
     if (asking && asking.turn === turn) return asking;
@@ -95,9 +114,17 @@
     back = setTimeout(() => { const said = T.dock.querySelector(':scope > .have[role="alert"]'); if (said) said.outerHTML = line0; }, 6000);
   }
   async function buy(action, b) {                           // the app's own sheet does the rest: price, period, terms, Apple's confirmation, then the board
-    if (busy) return;
+    const t0 = performance.now(), words = b.innerHTML, within = (ms, ask) => Promise.race([ask, new Promise(r => setTimeout(r, Math.max(0, t0 + ms - performance.now())))]);
+    if (busy || t0 < deaf || action === 'subscribe' && (phase in SAYS || shown === 'wait')) return;
+    if (action === 'subscribe' && !priced) {               // the line without a price: asked once more, and if the answer comes, it is read before anything is bought
+      busy = b.disabled = true; b.textContent = 'One moment';
+      const come = new Promise(r => hear.push(() => r(true)));
+      quote(true);
+      const told = await within(900, come);
+      busy = b.disabled = false; b.innerHTML = words;
+      if (told) return;
+    }
     if (none()) {
-      const t0 = performance.now(), words = b.innerHTML, within = (ms, ask) => Promise.race([ask, new Promise(r => setTimeout(r, Math.max(0, t0 + ms - performance.now())))]);
       let said = '';
       busy = b.disabled = true; b.textContent = 'One moment';
       if (!sure || t0 - sure > GOOD) { sure = 0; const a = await within(1000, check()); if (a && (a.member || a.past_due)) return; }
@@ -107,7 +134,70 @@
       if (said) { tell(said); return; }
     }
     if (S.in) $('note').innerHTML = '';
-    if (!send('pgPurchase', {action, plan: Last.plan().key, next: BOARD})) { delete page.dataset.restore; if (S.step === T.LAST) dock(); }
+    if (!send('pgPurchase', {action, plan: APPLE.includes(S.plan) ? S.plan : 'monthly', next: BOARD})) { delete page.dataset.restore; if (S.step === T.LAST) dock(); return; }
+    if (action === 'subscribe' && direct()) { fault = ''; turnTo('asked'); }
+  }
+
+  // ---- Apple's payment sheet, opened by the app itself. It says how that goes: 'checking', 'confirm' (its sheet is up), 'opening' (paid),
+  // 'pending' (someone has to approve it), 'cancelled' (closed by the person) and 'failed' with one sentence. Whatever is missed, the page finds back by itself.
+  const direct = () => D.direct === true && window.pgDirect === 1;
+  const SAYS = {asked: ['Checking with Apple', 'One moment'], checking: ['Checking with Apple', 'One moment'], confirm: ['Confirm with Apple', 'On Apple’s own sheet'], pending: ['Waiting for approval', 'Nothing is charged before that']};
+  const AGAIN = {asked: 5000, checking: 25000, pending: 60000};      // no further word by then: the button is there again. Apple refuses to sell a running plan twice
+  // Kept an hour with this view: whoever paid is shown the way to the board, and whoever waits for an approval no second way to pay.
+  const paid = () => noted('pgApplePaid'), open = () => noted('pgAppleOpen');
+  const keep = (name, on) => { try { if (on) sessionStorage.setItem(name, String(Date.now())); else sessionStorage.removeItem(name); } catch (e) { /* storage is blocked: the screen says it all the same */ } };
+  let phase = '', since = 0, guard = 0, fault = '', deaf = 0, hear = [];
+  function turnTo(to) {
+    clearTimeout(guard); phase = to; since = performance.now();
+    if (AGAIN[to]) guard = setTimeout(() => { turnTo(''); if (to !== 'pending') tell('Nothing opened? Tap again.'); }, AGAIN[to]);
+    if (S.step === T.LAST) dock();
+  }
+  function purchase(m) {
+    const to = m && typeof m === 'object' ? m.state : '', was = phase;
+    if (!['checking', 'confirm', 'opening', 'pending', 'cancelled', 'failed'].includes(to)) return;
+    if (to !== 'checking' && to !== 'confirm') keep('pgAppleOpen', to === 'pending');
+    if (to === 'opening') { keep('pgApplePaid', true); fault = ''; turnTo(to); enter(); return; }
+    shutIn();
+    fault = to === 'failed' ? String(typeof m.text === 'string' && m.text.trim() || 'Apple did not finish this. If you were charged, tap Restore purchases.').slice(0, 220) : '';
+    turnTo(to in SAYS ? to : '');
+    if (fault) { tick('light'); if (S.step !== T.LAST) T.speak(fault); }
+    else if (to === 'cancelled' && was) T.speak('Closed. Nothing was bought.');
+    else if (to in SAYS) T.speak(SAYS[to].join('. '));
+  }
+  // Apple's sheet lies over this page: a finger that reaches the page says that it is gone, also if nobody told us.
+  function touch() { if (phase === 'confirm' && performance.now() - since > 1200) { deaf = performance.now() + 500; turnTo(''); } }
+  const two = ([a, b]) => '<span><b>' + T.esc(a) + '</b><small>' + T.esc(b) + '</small></span>';
+  function buys(look) {                                     // Apple's button: the price and its period, or what is going on
+    const p = Last.plan(), wait = shown === 'wait', on = SAYS[phase] || wait && ['Getting Apple’s price', 'One moment'];
+    return '<button type="button" class="' + look + ' two" data-act="apple"' + (on ? ' aria-disabled="true" data-on="' + (phase || 'wait') + '"' : '') + '>' +
+      two(on || [(fault ? 'Try again for ' : 'Subscribe for ') + p.text, 'Through Apple. You confirm next.']) + '</button>';
+  }
+
+  // ---- paid: the tag lands on the line, and the board opens. The app puts the board over this screen; if that takes long, there is a button
+  let slow = 0;
+  function enter() {
+    if ($('opened')) return;
+    const box = document.createElement('section'), {root, icon} = T;
+    box.id = 'opened'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-labelledby', 'opened-t');
+    box.innerHTML = '<div class="light" aria-hidden="true"><i></i><i></i></div><div class="wire" aria-hidden="true"><svg><path/></svg><p>' + '<i></i>'.repeat(10) + '</p><span class="tag"><span class="g A">' + icon('ok') + '</span></span></div>' +
+      '<div class="hello"><h2 id="opened-t" tabindex="-1">You’re in.</h2><p>Opening today’s board.</p></div><div class="go"></div>';
+    root.append(box); root.querySelector('.frame').inert = $('in').inert = true;
+    twang(box.querySelector('.wire path'), box.querySelector('.tag'), () => box.isConnected);
+    $('opened-t').focus({preventScroll: true}); tick('medium', [0, 220]);
+    slow = setTimeout(() => {
+      box.querySelector('p:not(.wire p)').textContent = 'Your plan is active. The board needs a little longer.';
+      box.querySelector('.go').innerHTML = '<button type="button" class="cta" data-act="restore">Open my board</button><p class="fine">This does not charge you again.</p>';
+      look();
+    }, 8000);
+  }
+  function look() {                                         // the sign-in may be here without the app having said so
+    if (!$('opened')) return;
+    fetch('/auth/me', {cache: 'no-store'}).then(r => r.json()).then(s => { if (s.member && $('opened')) { history.replaceState(null, '', BOARD); location.reload(); } else slow = setTimeout(look, 5000); }).catch(() => { slow = setTimeout(look, 5000); });
+  }
+  function shutIn() {
+    clearTimeout(slow);
+    if (!$('opened')) return;
+    $('opened').remove(); T.root.querySelector('.frame').inert = S.in; $('in').inert = !S.in;
   }
 
   // ---- the opening screen
@@ -176,11 +266,10 @@
     if (on) box.style.setProperty('--line', Math.round(T.F.T + T.F.y.to) + 'px');       // both screens have their line at one height, so it runs on from one to the other
     page.dataset.open = on ? 'in' : ''; box.inert = !on; T.root.querySelector('.frame').inert = on; box.dataset.from = S.step < 0 ? 'door' : 'tour';
     if (quick) { box.offsetWidth; requestAnimationFrame(() => requestAnimationFrame(() => { delete page.dataset.quick; })); }
-    if (on) { calmDown(); touched = true; twang(); }
+    if (on) { calmDown(); touched = true; twang(box.querySelector('.wire path'), box.querySelector('.wire img'), () => S.in); }
     else $('note').innerHTML = '';
   }
-  function twang() {                                       // our own mark sits on the line like a tag: it is put down once, and the line gives
-    const path = $('in').querySelector('.wire path'), icon = $('in').querySelector('.wire img');
+  function twang(path, icon, on) {                         // what sits on the line like a tag is put down once, and the line gives
     let x = T.calm ? 0 : 46, v = 0, t0 = performance.now();
     (function f(t) {
       for (let dt = Math.min(.04, Math.max(0, (t - t0) / 1000)); dt > 0; dt -= .004) { v += (-520 * x - 13 * v) * .004; x += v * .004; }
@@ -188,7 +277,7 @@
       if (Math.abs(x) < .15 && Math.abs(v) < 2) x = 0;
       const W = innerWidth, m = W / 2, b = Math.round(x * 100) / 100, q = W / 6;
       path.setAttribute('d', 'M0 0C' + q + ' 0 ' + (m - q) + ' ' + b + ' ' + m + ' ' + b + 'S' + (W - q) + ' 0 ' + W + ' 0'); icon.style.transform = 'translate3d(0,' + b + 'px,0)';
-      if (x && S.in) requestAnimationFrame(f);
+      if (x && on()) requestAnimationFrame(f);
     })(t0);
   }
   function openIn() {
@@ -232,41 +321,66 @@
 
   // ---- the plan step
   function dock() {
-    quote(); if (tags()) return redraw();                         // Apple's offer came or went: the prices on the line go with it, and show() ends here again
-    const {esc} = T, p = Last.plan(), here = '/pay?plan=' + encodeURIComponent(p.key) + '&amp;from=app', been = S.out === p.key, sells = selling();
+    quote(); if (tags() || shown && !open() && !T.rails.firstChild) return redraw();      // Apple's offer came or went, or the plans may be chosen again: show() draws the line anew and ends here
+    if (shown === 'wait' && !waits) waits = setTimeout(() => { late = true; if (S.step === T.LAST && !(phase in SAYS)) dock(); }, WAIT);
+    const at = document.activeElement, held = T.dock.contains(at) && at.dataset.act === 'apple';
+    lay();
+    const on = ['asked', 'checking', 'confirm'].includes(phase);          // one purchase at a time: nothing else on this step is to be tapped meanwhile
+    T.rails.inert = on; T.dock.querySelectorAll('.plus, .have, .two:not([data-act]), .links').forEach(x => { x.inert = on; });
+    T.place();                                             // a word more or less at the buttons moves the line, and the light goes with it
+    if (held) { const b = T.dock.querySelector('[data-act=apple]'); if (b) b.focus({preventScroll: true}); }
+  }
+  function lay() {
+    const {esc} = T, p = Last.plan(), here = '/pay?plan=' + encodeURIComponent(p.key) + '&amp;from=app', been = S.out === p.key, sells = Boolean(shown);
     const whop = look => '<a class="' + look + '" data-out href="' + esc(Last.checkout(p)) + '">Pay on Whop in your browser' + OUT + '</a>';
     const restore = '<button type="button" data-act="restore">Restore purchases</button>', has = '<a class="have" data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>',
-      links = '<nav class="links" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Support</a></nav>';
+      links = '<nav class="links" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Support</a></nav>',
+      row = restores() ? '<div class="have pair"><a data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>' + restore + '</div>' : has;
+    const note = fault || open() ? '<div class="told"' + (fault ? ' role="alert"' : '') + '>' + MARK + '<p>' + esc(fault || 'Someone has to approve this purchase first. Your board opens here by itself after that.') + '</p></div>' : '';
+    if (paid()) {                                          // paid with Apple a moment ago and still here: the board, and nothing to buy
+      T.rails.innerHTML = ''; T.F.stops = 1; T.F.stop = 0; T.setKnob('', 'Prop Grader'); T.place();
+      T.dock.innerHTML = note + '<div class="acts"><button type="button" class="cta" data-act="restore">Open my board</button></div><p class="fine">Your plan is paid through Apple. This opens your board and does not charge you again.</p>' + links;
+      return;
+    }
     if (due()) {                                           // Apple is still trying their card: no plan to buy twice, so none to choose and no price of Whop's
       T.rails.innerHTML = ''; T.F.stops = 1; T.F.stop = 0; T.setKnob('', 'Prop Grader'); T.place();
       T.dock.innerHTML = '<div class="acts"><button type="button" class="cta" data-act="manage">Open my Apple subscription</button></div>' + has +
         '<p class="fine">Apple could not take your last payment. Check your payment method in Settings, your name, Subscriptions. Your board opens here by itself once the payment is through.</p>' + links;
       return;
     }
+    if (open() && APPLE.includes(p.key)) { T.rails.innerHTML = ''; T.F.stops = 1; T.F.stop = 0; T.place(); }       // this one plan waits: no other beside it, and no way to pay on Whop as well
     if (sells && APPLE.includes(p.key)) {
       if (offering() && !sure && !asking) check();
-      const buys = look => '<button type="button" class="' + look + '" data-act="apple">Subscribe with Apple</button>';
-      T.dock.innerHTML = (been ? '<div class="acts"><a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + buys('alt') + '</div>' +       // back from Whop: the sign-in on top, Apple's button under it
-        '<a class="have" data-out href="' + esc(Last.checkout(p)) + '">Or <b>pay on Whop</b> for ' + esc(p.whop) + OUT + '</a>' : '<div class="acts">' + buys('cta') +
-        '<a class="alt plus" data-out href="' + esc(Last.checkout(p)) + '"><span><b>Pay on Whop, get the 1Time Esports plays too</b><small>' + esc(p.whop) + ', outside the app</small></span>' + OUT + '</a></div>' + has) +
-        '<p class="fine">' + esc(p.text) + ' through Apple for Prop Grader. Renews every ' + (p.key === 'yearly' ? 'year' : 'month') +
-        ' until you cancel, at least 24 hours before it ends, in Settings, your name, Subscriptions.</p>' + links.replace('</nav>', restore + '</nav>');
+      T.dock.innerHTML = note + (been && !open() ? '<div class="acts"><a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + buys('alt') + '</div>' +       // back from Whop: the sign-in on top, Apple's button under it
+        '<a class="have" data-out href="' + esc(Last.checkout(p)) + '">Or <b>pay on Whop</b> for ' + esc(p.whop) + OUT + '</a>' : '<div class="acts">' + buys('cta') + (open() ? '' :
+        '<a class="alt plus" data-out href="' + esc(Last.checkout(p)) + '"><span><b>Pay on Whop, get the 1Time Esports plays too</b><small>' + esc(p.whop) + ', outside the app</small></span>' + OUT + '</a>') + '</div>' + row) +
+        '<p class="fine">Prop Grader Pro, ' + (p.price ? esc(p.text) + ' ' : '') + 'through Apple. Renews every ' + (p.key === 'yearly' ? 'year' : 'month') +
+        ' until you cancel. Cancel in Settings, your name, Subscriptions, at least 24 hours before it renews.</p>' + (been ? links.replace('</nav>', restore + '</nav>') : links);
       return;
     }
-    T.dock.innerHTML = '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + whop('alt') : D.pay ? '<a class="cta" href="' + here + '">Pay here in the app</a>' +
-      '<a class="have" data-out href="' + esc(Last.checkout(p)) + '">Suggested: <b>pay on Whop in your browser</b>' + OUT + '</a>' : whop('cta')) +
-      '</div>' + (!been ? has + (restores() ? '<button type="button" class="have" data-act="restore">Subscribed through Apple? <b>Restore purchases</b></button>' : '') : D.pay ? '<a class="have" href="' + here + '">Not yet? <b>Pay here in the app</b></a>' : '') +
+    const other = D.plans.find(x => x.key === 'monthly' && APPLE.includes(x.key)) || D.plans.find(x => APPLE.includes(x.key));
+    const hint = been || !other ? '' : sells ? '<button type="button" class="have" data-act="plan" data-id="' + other.key + '">Or <b>' + esc(other.label) + ' through Apple' + (other.price ? ' for ' + esc(other.price) : '') + '</b></button>' :
+      late && apple() && !paying() ? '<button type="button" class="have" data-act="apple">' + (SAYS[phase] ? SAYS[phase][0] : 'Or <b>subscribe with Apple</b>') + '</button>' : '';
+    T.dock.innerHTML = note + '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + whop('alt') : D.pay ? '<a class="cta" href="' + here + '">Pay here in the app</a>' +
+      '<a class="have" data-out href="' + esc(Last.checkout(p)) + '">Suggested: <b>pay on Whop in your browser</b>' + OUT + '</a>' : sells ? '<a class="cta two" data-out href="' + esc(Last.checkout(p)) + '">' + two(['Pay on Whop for ' + p.whop, 'In your browser, with the 1Time Esports plays']) + OUT + '</a>' : whop('cta')) +
+      '</div>' + (!been ? hint + row : D.pay ? '<a class="have" href="' + here + '">Not yet? <b>Pay here in the app</b></a>' : '') +
       '<p class="fine">' + esc(p.whop || p.text) + '. ' + esc(p.terms) + '</p>' + links;
   }
 
-  const whole = Last.gives, MOVES = 'Line moves', due = () => page.dataset.account === 'apple-due';       // no "alerts" beside Apple's plan: its members get no notifications
+  const pick = Last.acts.plan, whole = Last.gives, MOVES = 'Line moves', due = () => page.dataset.account === 'apple-due';       // no "alerts" beside Apple's plan: its members get no notifications
   Object.assign(Last, {
-    gives: () => due() ? ['Your plan through Apple is Prop Grader.', '', false, MOVES] : selling() ? ['Pay outside the app and you get the 1Time Esports plays too.', '1Time plays, on Whop', false, MOVES] : [...whole().slice(0, 2), !apple()],      // the rating is the Whop store's, not Apple's plan's
+    gives: () => due() || paid() ? ['Your plan through Apple is Prop Grader.', '', false, MOVES] : shown ? ['The side, the chance and the letter.', 'Track your picks', false, MOVES] : [...whole().slice(0, 2), !apple()],      // the rating is the Whop store's, not Apple's plan's
+    title: () => paid() ? ['You’re in.', 'Open today’s board.'] : [Object.keys(S.calls).length || due() ? 'That was a replay.' : 'Player props, graded.', 'Get today’s board.'],      // straight from the opening screen there was no replay
+    enter: 'Get today’s board',
     door, dock, tick, modes: {door: rest}, pulls: {door: next},
     start(t) {
       T = t; ({S, D} = t); site.start(t);
       words = [T.h1.innerHTML, T.sub.innerHTML, T.dock.innerHTML];
       if (restores()) page.dataset.restore = '';
+      D.plans.forEach(p => { p.whop = p.text; p.asks = p.price; });
+      if (direct()) window.pgPurchase = purchase;
+      if (!T.saved && apple() && !APPLE.includes(S.plan)) S.plan = (D.plans.find(p => APPLE.includes(p.key)) || Last.plan()).key;      // it opens on a plan with Apple's button
+      tags();
       quote(); [10, 25, 60].forEach(s => setTimeout(quote, s * 1000));     // the offer waits for the answer: no price from the App Store, no offer
       const code = (/^\?signin_error=([a-z_]+)$/.exec(location.search) || [])[1], say = Object.prototype.hasOwnProperty.call(NOTE, code) ? NOTE[code] : null;
       if (!T.saved) S.in = 'account' in page.dataset || known() || Boolean(code);
@@ -284,7 +398,7 @@
       document.addEventListener('visibilitychange', back);
       addEventListener('pageshow', e => { if (e.persisted) back(); });       // from our pay page, which this same view shows
       $('whop').addEventListener('click', e => { e.preventDefault(); tick('light'); signIn($('whop')); });
-      addEventListener('pointerdown', forget, true);
+      addEventListener('pointerdown', forget, true); addEventListener('pointerdown', touch, true);
       addEventListener('keydown', e => { if (e.key === 'Escape' && S.in) leave(); });
       if ('account' in page.dataset) {                     // they may be paying right now: the board opens as soon as Whop says so (today's gate does the same)
         const ask = () => { if (document.hidden || !('account' in page.dataset)) return; if (offering()) check(); else fetch('/auth/me', {cache: 'no-store'}).then(r => r.json()).then(s => { if (s.member) location.reload(); }).catch(() => {}); };
@@ -314,6 +428,7 @@
       if (!send('propGraderResearch', {action: 'lab', study: {title: HERO.name + ' · ' + HERO.stat, subtitle: appName(F.app) + ' ' + one(F.line) + ' · ' + HERO.team + ' vs ' + HERO.opp, target: F.line,
         samples: HERO.vals.map((value, i) => ({label: HERO.days[i], value})), historyNote: 'Line replay'}})) b.remove();
     },
+    plan(id) { if (!(phase in SAYS)) fault = ''; pick(id); },
     apple(_, b, e) { if (e.isTrusted) buy('subscribe', b); },
     restore(_, b, e) { if (e.isTrusted) buy('restore', b); },
     manage(_, b, e) { if (e.isTrusted && !send('pgPurchase', {action: 'manage'})) b.remove(); }});

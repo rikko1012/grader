@@ -15,7 +15,11 @@
 [data-stage=door] .frame{grid-template-rows:auto auto minmax(0,1fr) auto auto;grid-template-areas:"top" "who" "field" "head" "dock"}
 [data-stage=door] :is(#slip,#more){display:none}
 #tour[data-scene=door] #top{grid-template-columns:minmax(0,1fr);justify-items:center;padding:0 var(--pad)}
-#tour[data-scene=door] #top :is(.mid,nav,.back){display:none}
+#tour[data-scene=door] #top :is(.mid,.back){display:none}
+#tour[data-scene=door] #top nav{position:absolute;right:14px;top:calc(env(safe-area-inset-top) + 2px)}      /* "Plans", where it stands on every step after this one; not for a plan on Whop that only waits for its payment */
+[data-account=due] #tour[data-scene=door] #skip{display:none}
+#tour[data-app]:is([data-scene=door],[data-scene="4"]) #signin{display:none}                    /* both say it at their buttons */
+#tour[data-app][data-scene="4"] #when{visibility:hidden}                                        /* the plans are no replay */
 #tour[data-scene=door] .brand{display:flex}
 [data-stage=door] #who{margin-top:8px;--f:46px}
 [data-stage=door] #who :is(.who-t,.who-r,.face){animation:in .34s var(--e) both}
@@ -65,13 +69,13 @@
 #in header{position:relative;flex:none;height:48px;padding:0 14px 0 var(--pad)}
 #in .back{display:grid}
 #in{--line:215px}
-#in .light{position:absolute;inset:0;z-index:-1;pointer-events:none}
-#in .light::after{content:"";position:absolute;inset:0;background:linear-gradient(#0b0c10,rgba(11,12,16,0) 112px)}
-#in .light i{position:absolute;left:0;right:0}
-#in .light i:first-child{top:0;height:var(--line);background:radial-gradient(110% 82% at 50% 100%,rgba(255,138,48,.46),rgba(240,112,32,.2) 52%,transparent 84%),linear-gradient(to top,rgba(240,112,32,.3),rgba(226,96,28,.1) 46%,transparent 84%)}
-#in .light i:last-of-type{top:var(--line);height:420px;background:radial-gradient(110% 66% at 50% 0,rgba(48,156,255,.56),rgba(28,122,246,.2) 52%,transparent 84%),linear-gradient(to bottom,rgba(28,122,246,.42),rgba(24,96,220,.16) 42%,transparent 82%)}
+:is(#in,#opened) .light{position:absolute;inset:0;z-index:-1;pointer-events:none}
+:is(#in,#opened) .light::after{content:"";position:absolute;inset:0;background:linear-gradient(#0b0c10,rgba(11,12,16,0) 112px)}
+:is(#in,#opened) .light i{position:absolute;left:0;right:0}
+:is(#in,#opened) .light i:first-child{top:0;height:var(--line);background:radial-gradient(110% 82% at 50% 100%,rgba(255,138,48,.46),rgba(240,112,32,.2) 52%,transparent 84%),linear-gradient(to top,rgba(240,112,32,.3),rgba(226,96,28,.1) 46%,transparent 84%)}
+:is(#in,#opened) .light i:last-of-type{top:var(--line);height:420px;background:radial-gradient(110% 66% at 50% 0,rgba(48,156,255,.56),rgba(28,122,246,.2) 52%,transparent 84%),linear-gradient(to bottom,rgba(28,122,246,.42),rgba(24,96,220,.16) 42%,transparent 82%)}
 .wire{position:absolute;left:0;right:0;top:var(--line);height:0;pointer-events:none}
-.wire svg{position:absolute;left:0;top:0;width:100%;height:1px;overflow:visible;stroke:#f4f8ff;stroke-width:2.5}
+.wire>svg{position:absolute;left:0;top:0;width:100%;height:1px;overflow:visible;stroke:#f4f8ff;stroke-width:2.5}
 .wire img{position:absolute;left:50%;top:-32px;margin-left:-32px;border-radius:16px;box-shadow:0 0 0 4px #0b0c10,0 14px 34px rgba(0,0,0,.55)}
 .hello{position:relative;margin-top:calc(var(--line) + 4px);padding:0 calc(var(--pad) + 6px);text-align:center}
 .hello h2{font:800 30px/35px var(--head);letter-spacing:-.03em;text-wrap:balance}
@@ -103,25 +107,69 @@
 /* ---------------------------------------------------------------- the app's plan step: two ways to pay, and the way in for who already did */
 [data-app][data-stage=last] .acts{flex-direction:column;gap:9px}
 [data-app][data-stage=last] :is(.cta,.alt){width:100%;flex:none}
-[data-app][data-stage=last] .plus{height:58px;padding:0 12px}      /* beside Apple's plan: what paying outside the app brings on top */
-.plus span{display:grid;gap:5px;text-align:center}
+[data-app][data-stage=last] :is(.plus,.two){height:58px;padding:0 12px}      /* beside Apple's plan: what paying outside the app brings on top */
+:is(.plus,.two) span{display:grid;gap:5px;text-align:center}
+.two b{font:700 16.5px/1.1 var(--body)}.two small{font:500 12.5px/1.1 var(--body);opacity:.78}.two svg{flex:none;width:16px;height:16px}
+.alt.two b{font-size:15px}
+/* one moment: the button is a piece of the line, and a white tag runs along it */
+.two[data-on]{position:relative;overflow:hidden;color:var(--text);background:var(--s2);box-shadow:inset 0 0 0 1px var(--hair)}
+.two[data-on]:active{transform:none;filter:none}
+.two[data-on]::before,.two[data-on]::after{content:"";position:absolute;left:0;bottom:0;height:3px}
+.two[data-on]::before{width:100%;background:rgba(114,198,255,.28)}
+.two[data-on]::after{width:26%;border-radius:2px;background:#f4f8ff;animation:run 1.5s cubic-bezier(.45,0,.55,1) infinite alternate}
+.two[data-on=pending]::before,.two[data-on=pending]::after{display:none}
+@keyframes run{from{transform:translateX(0)}to{transform:translateX(285%)}}
+.pair{justify-content:space-between!important;padding:0 6px}
+.pair :is(a,button){height:44px;display:inline-flex;align-items:center;gap:5px}
+.pair button{color:var(--text);font-weight:700}
+.told{display:flex;align-items:center;gap:10px;margin-bottom:9px;padding:10px 13px;border-radius:14px;background:var(--s1);box-shadow:inset 0 0 0 1px var(--hair)}
+.told svg{flex:none;width:20px;height:20px;color:var(--under)}
+.told p{font:500 14px/19px var(--body);text-wrap:pretty}
+/* under each plan: what a year comes to a month, and what Apple does not sell */
+@media (max-width:899px){[data-app] .stop span{top:80px}[data-app] .stop small{top:98px}}
+.stop em{position:absolute;left:0;right:0;top:114px;font:500 12px/16px var(--body);color:#b9c6d6;font-style:normal;transition:transform .3s var(--e)}
+[data-app] .stop[aria-checked=true] em{transform:translateY(-31px);color:var(--text)}
+.stop span:empty::before{content:"";display:inline-block;width:48px;height:8px;border-radius:4px;background:rgba(255,255,255,.2)}
 .plus b{font:700 14.5px/1.1 var(--body)}.plus svg{flex:none;width:16px;height:16px}.plus small{color:var(--mut);font:500 13px/1.1 var(--body)}
 [data-app][data-stage=last] #dock{padding:10px 16px 0}
 [data-app][data-stage=last] .have{height:44px}
-[data-app][data-stage=last] #dock .fine{margin-top:0;color:var(--mut);font-size:12.5px}
+[data-app][data-stage=last] #dock .acts+.fine{margin-top:12px}[data-app][data-stage=last] #dock .fine{margin-top:0;color:var(--mut);font-size:12.5px}
 [data-app][data-stage=last] .fine button{color:var(--text);font-weight:600;padding:10px 4px;margin:-10px 0}
 [data-app][data-stage=last] #more .voice{padding:11px 14px!important}
 @media (max-height:829px){[data-app][data-stage=last] #more .voice :is(blockquote,figcaption){display:none}[data-app][data-stage=last] #more .voice figcaption+p{margin:0;padding:0;border:0}}
 @media (max-height:745px){[data-app][data-stage=last] #more .logos{display:none}}
 
+/* ---------------------------------------------------------------- paid: the tag lands on the line, the ten games run out along it, the board opens */
+#opened{--line:44%;position:absolute;inset:0;z-index:7;overflow:hidden;background:#0b0c10;animation:lit .3s both}
+@keyframes lit{from{opacity:0}}
+#opened .light i:first-child{background:radial-gradient(110% 82% at 50% 100%,rgba(255,138,48,.62),rgba(240,112,32,.26) 52%,transparent 84%),linear-gradient(to top,rgba(240,112,32,.4),rgba(226,96,28,.12) 46%,transparent 84%)}
+#opened .tag{position:absolute;left:50%;top:0}
+#opened .g{position:absolute;left:-43px;top:-43px;width:86px;height:86px;padding:0;border-radius:25px;background:#0e2a1d;box-shadow:inset 0 0 0 1.5px rgba(30,232,130,.7),0 0 0 5px #0b0c10,0 16px 50px rgba(30,232,130,.34);animation:stamp .5s var(--pop) both}
+#opened .g svg{width:48px;height:48px;stroke-width:2.8}
+#opened .wire p{position:absolute;left:0;right:0;top:-8px;height:16px;margin:0}
+#opened .wire p i{--k:0;position:absolute;top:0;width:16px;height:16px;border-radius:50%;background:#dbe6f5;box-shadow:0 0 0 3px #0b0c10;animation:game 1.6s var(--e) calc(.35s + var(--k)*.11s) infinite both}
+#opened .wire p i:nth-child(-n+5){right:calc(50% + 62px + var(--k)*(50vw - 92px)/4)}
+#opened .wire p i:nth-child(n+6){left:calc(50% + 62px + var(--k)*(50vw - 92px)/4)}
+#opened .wire p i:is(:nth-child(2),:nth-child(7)){--k:1}#opened .wire p i:is(:nth-child(3),:nth-child(8)){--k:2}#opened .wire p i:is(:nth-child(4),:nth-child(9)){--k:3}#opened .wire p i:is(:nth-child(5),:nth-child(10)){--k:4}
+@keyframes game{0%,100%{background:#dbe6f5;transform:none}30%{background:var(--good);transform:scale(1.18)}62%{background:#dbe6f5;transform:none}}
+#opened .hello{position:absolute;left:0;right:0;top:calc(var(--line) + 70px);margin:0}
+#opened h2{font-size:38px;line-height:44px}
+#opened .hello p{font-size:17px;line-height:24px}
+#opened .hello>*{animation:in .5s var(--e) .28s both}
+#opened .go{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 14px)}
+#opened .fine{margin-top:10px;text-align:center;color:var(--mut);font:400 13px/18px var(--body)}
+@media (prefers-reduced-motion:reduce){#opened,#opened :is(.g,.hello>*,.wire p i),.two[data-on]::after{animation:none}#opened .wire p i{background:var(--good)}.two[data-on]::after{width:100%;background:rgba(114,198,255,.5)}}
+
 /* ---------------------------------------------------------------- other phones */
 @media (max-width:899px) and (max-height:690px){
   [data-stage=door] #who{margin-top:2px;--f:40px}[data-stage=door] h1{font-size:27px;line-height:31px}[data-stage=door] #head p{margin-top:3px;font-size:14px;line-height:19px}
-  [data-stage=door] #dock{padding-top:10px}[data-stage=door] .cta,.go .cta{height:48px}.have{height:44px}.links :is(a,button){margin:-5px 0}.vd .g{min-width:50px;height:50px;border-radius:15px;font-size:28px}.vd b{font-size:29px;line-height:31px}.vd small{font-size:13.5px;line-height:18px}
+  [data-stage=door] #dock{padding-top:10px}[data-stage=door] .cta,.go .cta{height:48px}#opened .g{left:-36px;top:-36px;width:72px;height:72px;border-radius:21px}#opened h2{font-size:32px;line-height:38px}#opened .hello p{font-size:15.5px;line-height:22px}.have{height:44px}.links :is(a,button){margin:-5px 0}.vd .g{min-width:50px;height:50px;border-radius:15px;font-size:28px}.vd b{font-size:29px;line-height:31px}.vd small{font-size:13.5px;line-height:18px}
   .hello h2{font-size:26px;line-height:30px}.hello p{font-size:14.5px;line-height:20px}#note{margin-top:14px;padding:11px 13px}[data-stage=door] .legend{font-size:13px}
 }
-@media (max-width:359px){.plus b{font-size:12.5px}[data-app][data-stage=last] .plus{padding:0 6px}.plus svg{display:none}.have[data-act=restore]{font-size:13px}[data-stage=door] h1{font-size:26px}.links :is(a,button){padding:0 7px}[data-app][data-stage=field] .acts svg{display:none}[data-app][data-stage=last] #dock .fine{font-size:12px}[data-app][data-stage=last] .acts .have{font-size:13px}}
-@media (max-height:580px){[data-app][data-stage=last] .frame:has(#dock [data-act=restore]) .gets li:nth-child(n+3){display:none}}      /* one whole row, not one and a half */
+@media (max-width:359px){#opened .wire p{top:-6px}#opened .wire p i{width:12px;height:12px;box-shadow:0 0 0 2px #0b0c10}.plus b{font-size:12.5px}[data-app][data-stage=last] .plus{padding:0 6px}.plus svg{display:none}.pair{font-size:13px;padding:0 2px}.two b{font-size:15.5px}.two small{font-size:12px}.have[data-act=restore]{font-size:13px}[data-stage=door] h1{font-size:26px}.links :is(a,button){padding:0 7px}[data-app][data-stage=field] .acts svg{display:none}[data-app][data-stage=last] #dock .fine{font-size:12px}[data-app][data-stage=last] .acts .have{font-size:13px}}
+/* a small phone with something to say: the words at the buttons take the room of the headline */
+@media (max-height:640px){[data-app][data-stage=last] .frame:has(#dock .told) #head{display:none}.told{padding:8px 12px;margin-bottom:8px}.told p{font-size:13px;line-height:17px}}
+@media (max-height:580px){[data-app][data-stage=last] :is(.plus,.two){height:50px}:is(.plus,.two) span{gap:3px}[data-app][data-stage=last] .acts{gap:7px}[data-app][data-stage=last] .frame:has(#dock [data-act=restore]) .gets li:nth-child(n+3){display:none}}      /* one whole row, not one and a half */
 @media (max-height:640px){[data-app][data-stage=last] #more :is(.names,.voice){display:none}#in:has(#note>*),[data-restore][data-account] #in{--line:150px!important}[data-restore] #in:has(#note>*){--line:128px!important}}
 @media (min-width:900px){
   [data-stage=door] .frame{width:min(560px,100vw);grid-template-columns:minmax(0,1fr)!important}[data-stage=door] #field{grid-area:field;height:auto;margin-bottom:0!important}[data-stage=door] .sky{-webkit-mask:none;mask:none}[data-stage=door] .sky i{left:50%}

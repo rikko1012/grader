@@ -13,6 +13,7 @@ const Last = (() => {
   return {
     enter: 'Get the live board',
     plan, checkout,
+    title: () => ['That was a replay.', 'Get today’s board.'],
     gives: () => ['Prop Grader plus the 1Time Esports plays.', '1Time Esports plays', true],       // what a plan on Whop holds; app.js has its own words beside Apple's offer
     start(t) {
       T = t;
@@ -23,9 +24,9 @@ const Last = (() => {
     },
     show() {
       const {D, S, F, esc, icon, logo} = T, q = D.quote, [score, reviews, read] = D.store, n = D.plans.length, [sub, plays, rated, moves = 'Line-move alerts'] = Last.gives();
-      T.talk('That was a replay.', 'Get today’s board.', sub);
+      T.talk(...Last.title(), sub);
       F.stops = n; F.stop = D.plans.findIndex(p => p.key === S.plan);
-      T.rails.innerHTML = '<div role="radiogroup" aria-label="Membership plans">' + D.plans.map((p, i) => '<button type="button" class="stop" role="radio" data-act="plan" data-id="' + esc(p.key) + '" aria-checked="' + (p.key === S.plan) + '" aria-label="' + esc(p.label + ', ' + p.text) + '" style="left:' + (i * 100 / n).toFixed(2) + '%"><b>' + esc(p.label) + '</b><span>' + esc(p.price) + '</span><small>' + esc(per(p)) + '</small></button>').join('') + '</div>';
+      T.rails.innerHTML = '<div role="radiogroup" aria-label="Membership plans">' + D.plans.map((p, i) => '<button type="button" class="stop" role="radio" data-act="plan" data-id="' + esc(p.key) + '" aria-checked="' + (p.key === S.plan) + '" aria-label="' + esc([p.label, p.text === p.label ? '' : p.text, p.note].filter(Boolean).join(', ')) + '" style="left:' + (i * 100 / n).toFixed(2) + '%"><b>' + esc(p.label) + '</b><span>' + esc(p.price) + '</span><small>' + (p.price ? esc(per(p)) : '') + '</small>' + (p.note ? '<em>' + esc(p.note) + '</em>' : '') + '</button>').join('') + '</div>';
       tag();
       T.mode('plan');
       T.more.innerHTML = '<ul class="gets">' + [D.sports.length + ' sports', D.apps.length + ' apps and books', 'Auto-build, ' + D.modes.length + ' ways', moves, 'Ask Genie why', plays].filter(Boolean).map((t, i) => '<li class="in" style="--i:' + (2 + i) + '">' + icon('ok') + '<span>' + esc(t) + '</span></li>').join('') + '</ul>' +

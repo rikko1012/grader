@@ -474,7 +474,9 @@
     show();
     h1.focus({preventScroll: true});
   }
-  addEventListener('popstate', e => { const s = e.state && e.state.pgTour, was = {...S}; if (s) Object.assign(S, s); else { S.step = FIRST; S.in = false; } if (!Last.back || !Last.back(was)) show(true); });
+  addEventListener('popstate', e => { const s = e.state && e.state.pgTour, was = {...S}; if (s) Object.assign(S, s); else { S.step = FIRST; S.in = false; }
+    if (was.plan) { S.plan = was.plan; S.out = was.out; store(); }      // an older entry knows an older plan: the one chosen last stays, on every step
+    if (!Last.back || !Last.back(was)) show(true); });
 
   // ---- Genie: the member app's own answers about this line
   let opener = null;
