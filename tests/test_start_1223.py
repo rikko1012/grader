@@ -113,7 +113,7 @@ def test_the_first_readers_get_the_last_board_byte_for_byte_until_the_own_one_is
     assert all(g["body"] == body and g["etag"] == etag and g["br"] == br for g in got)
     gate.set()
     t0 = time.time()
-    while "nba" not in wr._READY and time.time() - t0 < 10:
+    while ("nba" not in wr._READY or bh.state()["kept"]) and time.time() - t0 < 10:      # the kept one goes a moment after the new one is there
         time.sleep(.01)
     assert wr.answer(Srv, "nba", make)["body"].startswith(b'{"own":1}') and bh.state()["kept"] == []
 
