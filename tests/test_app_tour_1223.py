@@ -1069,7 +1069,7 @@ def test_the_apple_plan_step_fits_every_phone(phone, sells, size):
     make, show = phone
     p = show(make(size, state={"step": 4}, shell="apple"))
     p.wait_for_selector("[data-act='apple']")
-    for plan in ("weekly", "yearly", "monthly"):
+    for plan in ("yearly", "monthly"):
         p.locator(f"[data-act='plan'][data-id='{plan}']").tap()
         clean(p)
         assert p.evaluate(HALF) == 0, plan

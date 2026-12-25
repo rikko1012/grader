@@ -284,7 +284,7 @@ def test_each_sport_shows_its_own_rows_and_day_and_nothing_jumps(browser, env, m
         assert p.locator(".knob").text_content().endswith(" graded") and chip["x"] >= 0 and chip["x"] + chip["width"] <= size[0]
         p.locator("#dock .cta").click()
         p.wait_for_selector("#tour[data-scene='4']")
-        assert "That was a replay." in p.locator("h1").inner_text() and p.locator("#when").text_content() == "Replay"
+        assert ("Get today’s board." if path == "app" else "That was a replay.") in p.locator("h1").inner_text() and p.locator("#when").text_content() == "Replay"
     finally:
         ctx.close()
     assert not errors, errors
