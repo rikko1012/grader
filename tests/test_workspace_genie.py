@@ -388,6 +388,11 @@ def test_the_cards_own_book_is_not_a_better_line():
 def test_board_wide_questions_answer_from_verified_board_context():
     bc = {
         "team": "NAVI",
+        "team_stat": "Maps 1-2 Kills",
+        "team_players": [
+            {"player": "b1t", "team": "NAVI", "sport": "CS2", "stat": "Maps 1-2 Kills", "side": "Under", "line": 31.5, "projection": 42.1, "avg": 41.0, "grade": "B", "chance": 0.594},
+            {"player": "s1mple", "team": "NAVI", "sport": "CS2", "stat": "Maps 1-2 Kills", "side": "Over", "line": 38.5, "projection": 40.2, "avg": 39.5, "grade": "B+", "chance": 0.612},
+        ],
         "team_top": [
             {"player": "s1mple", "team": "NAVI", "sport": "CS2", "stat": "Maps 1-2 Kills", "side": "Over", "line": 38.5, "grade": "B+", "chance": 0.612},
             {"player": "b1t", "team": "NAVI", "sport": "CS2", "stat": "Maps 1-2 Kills", "side": "Under", "line": 31.5, "grade": "B", "chance": 0.594},
@@ -407,10 +412,14 @@ def test_board_wide_questions_answer_from_verified_board_context():
         ],
     }
     doc = dict(DOC, board_context=bc)
-    team = genie.answer(doc, "Who's the best player on this team?", "over")
+    team = genie.answer(doc, "Who's the best player on the team?", "over", topics=["team", "board_top"])
     assert team["matched"] and team["removed_numbers"] == 0 and team["topics"] == ["team"]
-    assert "s1mple" in team["sentences"][0] and "61.2%" in team["sentences"][0] and "b1t" in team["sentences"][1]
-    assert team["cards"][0]["big"] == "s1mple"
+    assert len(team["cards"]) == 1 and team["cards"][0]["big"] == "b1t"
+    assert "b1t leads NAVI" in team["sentences"][0] and "42.1" in team["sentences"][0]
+    assert "Highest graded prop on NAVI: s1mple" in team["sentences"][-1]
+
+    team_prop = genie.answer(doc, "Who has the best prop on this team?", "over", topics=["team"])
+    assert team_prop["matched"] and team_prop["cards"][0]["big"] == "s1mple"
 
     match = genie.answer(doc, "Who else plays well in this match?", "over")
     assert match["matched"] and match["removed_numbers"] == 0 and "ropz" in match["sentences"][0] and "64.8%" in match["sentences"][0]
@@ -425,9 +434,9 @@ def test_board_wide_questions_answer_from_verified_board_context():
 def test_http_genie_reads_live_board_for_team_and_board_questions(genv, monkeypatch):
     monkeypatch.setenv("SCOUT_GENIE", "1")
     _, d = body(genv)
-    st, out = post(genv, "genie", dict(d, question="Who's the best player on this team?"))
+    st, out = post(genv, "genie", dict(d, question="Who's the best player on the team?"))
     assert st == 200 and out["matched"] and out["removed_numbers"] == 0 and out["topics"] == ["team"]
-    assert "Highest graded on" in out["sentences"][0] or "No open graded props" in out["sentences"][0]
+    assert "leads" in out["sentences"][0] or "Highest graded on" in out["sentences"][0] or "No open graded props" in out["sentences"][0]
     st, out2 = post(genv, "genie", dict(d, question="What are the best props on the board tonight?"))
     assert st == 200 and out2["matched"] and out2["removed_numbers"] == 0 and out2["topics"] == ["board_top"]
     assert "Top graded props on" in out2["sentences"][0] or "No open graded props" in out2["sentences"][0]

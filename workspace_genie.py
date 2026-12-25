@@ -261,7 +261,7 @@ TOPICS = (
     ("move", ("move", "moved", "open", "bump", "changed")),
     ("stats", ("kpr", "rating", "adr", "kast", "headshot rate", "stat", "per round", "per map", "maps played", "context", "input")),
     ("start", ("when", "start", "time", "kick", "begin", "lock")),
-    ("team", ("best player", "on this team", "teammate", "same team", "this roster", "other players", "who else on")),
+    ("team", ("best player", "top player", "on this team", "on the team", "teammate", "same team", "this roster", "other players", "who else on", "leads the team", "leads this team")),
     ("match", ("this match", "this game", "in this game", "in this match", "both teams", "who else plays")),
     ("player_props", ("other prop", "other stats", "what else does", "all props", "more props", "another prop", "other lines for")),
     ("board_top", ("best prop", "top prop", "best pick", "top pick", "best plays", "top plays", "on the board", "highest grade",
@@ -532,12 +532,18 @@ def _card(topic, doc, side, q):
         return {"when": rec["event"]["start_utc"], "small": rec["event"].get("label") or "Start time"}
     bc = doc.get("board_context") or {}
     if topic == "team":
-        rows = bc.get("team_top") or []
-        if not rows:
-            return None
         team_name = bc.get("team") or (rec.get("player") or {}).get("team") or "this team"
-        return {"big": str(rows[0]["player"]), "small": f"Highest graded on {team_name}",
-                "rows": [[str(r["player"]), _fmt_board_val(r)] for r in rows[:4]]}
+        players = bc.get("team_players") or []
+        graded = bc.get("team_top") or []
+        if _wants_best_player(q) and players:
+            st = bc.get("team_stat") or ""
+            metric = "projected " + st if any(_num(r.get("projection")) for r in players) else (st or "output")
+            return {"big": str(players[0]["player"]), "small": f"Leads {team_name} in {metric}".strip(),
+                    "rows": [[str(r["player"]), _fmt_player_val(r)] for r in players[:5]]}
+        if not graded:
+            return None
+        return {"big": str(graded[0]["player"]), "small": f"Highest graded prop on {team_name}",
+                "rows": [[str(r["player"]), _fmt_board_val(r)] for r in graded[:4]]}
     if topic == "match":
         rows = bc.get("match_top") or []
         if not rows:
@@ -561,6 +567,26 @@ def _card(topic, doc, side, q):
         return {"big": str(rows[0]["player"]), "small": f"Top graded on {scope}",
                 "rows": [[f"{r['player']} ({r['sport']})" if multi and r.get("sport") else str(r["player"]), _fmt_board_val(r)] for r in rows[:4]]}
     return None
+
+
+def _wants_best_player(q):
+    ql = (q or "").lower()
+    if any(w in ql for w in ("best prop", "best pick", "best bet", "highest grade", "best grade", "top grade")):
+        return False
+    return any(w in ql for w in ("best player", "top player", "strongest", "star", "leads ", "most ", "highest proj"))
+
+
+def _fmt_player_val(r):
+    parts = []
+    if _num(r.get("projection")):
+        parts.append(f"Proj {_tenth(r['projection'])}")
+    if _num(r.get("avg")):
+        parts.append(f"L10 {_tenth(r['avg'])}")
+    if _num(r.get("line")):
+        parts.append(f"Line {_line(r['line'])}")
+    if r.get("grade") and r.get("side") and _num(r.get("chance")):
+        parts.append(f"{r['grade']} {r['side']} {_pct(r['chance'])}")
+    return " · ".join(parts)
 
 
 def _fmt_board_val(r, with_stat=True):
@@ -751,8 +777,18 @@ def _say(topic, doc, side, q):
         return [f"{ev.get('label') or 'The match'} starts at {ev['start_utc']} UTC."]
     bc = doc.get("board_context") or {}
     if topic == "team":
-        rows = bc.get("team_top") or []
         team_name = bc.get("team") or pl.get("team") or "this team"
+        players = bc.get("team_players") or []
+        rows = bc.get("team_top") or []
+        if _wants_best_player(q) and players:
+            st = bc.get("team_stat") or stat or "output"
+            lead = players[0]
+            out = [f"{lead['player']} leads {team_name} in {st} ({_fmt_player_val(lead)})."]
+            if len(players) > 1:
+                out.append("Teammates: " + "; ".join(f"{r['player']} ({_fmt_player_val(r)})" for r in players[1:5]) + ".")
+            if rows and rows[0]["player"] != lead["player"]:
+                out.append(f"Highest graded prop on {team_name}: {_fmt_board_row(rows[0])}.")
+            return out
         if not rows:
             return [f"No open graded props for {team_name} are on the board right now."]
         out = [f"Highest graded on {team_name} right now: {_fmt_board_row(rows[0])}."]
@@ -814,6 +850,11 @@ def answer(doc, question, side, topics=None):
     if "history" in topics:
         doc = _window(doc, asked_last(question))
     asked = topics
+    if ("team" in topics or "match" in topics) and "board_top" in topics:
+        ql = question.lower()
+        if not any(w in ql for w in ("board", "all sports", "across", "tonight", "overall", "slate")):
+            topics = [t for t in topics if t != "board_top"]
+            asked = topics
     if len(topics) > 1 and "stats" in topics and not _stat_words(doc, question):     # the whole stat list was not asked for
         topics = [t for t in topics if t != "stats"]
     persona = persona_on()

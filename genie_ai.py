@@ -74,10 +74,10 @@ ABOUT = {                                         # one line per workspace_genie
     "move": "whether this line moved since it opened",
     "stats": "the player's saved stats: rates and averages per map, round or game, rating, maps or games played",
     "start": "when the match or game starts",
-    "team": "other players or teammates on this team, such as who is the best or highest-graded player on this team",
+    "team": "other players or teammates on this team, such as who is the best or highest-projected player or best prop on this team",
     "match": "other players or top-graded props in this same game or match across both teams",
     "player_props": "other props, stats or lines open on the board for this same player",
-    "board_top": "the best, top-graded or highest-chance props across this sport's board or all sports tonight",
+    "board_top": "the best, top-graded or highest-chance props across the whole sport board or all sports tonight (only when asking about the whole board or another sport, not just one team or match)",
 }
 SYSTEM = (
     "You sort questions for a sports prop site. A member is looking at one prop: one player, one stat, one line, Over or Under, "
