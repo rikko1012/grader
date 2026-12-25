@@ -587,6 +587,7 @@ def test_bundle_parts_follow_the_flags(monkeypatch):
     monkeypatch.setenv("SCOUT_TOOLS_NEW", "0")                         # tools-new-1224: and the door to Sheets and Compare
     monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "0")                    # delacct-1224: and the row "Delete account"
     monkeypatch.setenv("SCOUT_APP_FEEL", "0")                                  # app-feel-1222: the installed app's parts too
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "genieall")                 # genieall-1225: and the typed requests
     off_js, off_css = ui_v3.bundle("member.js"), ui_v3.bundle("member.css")
     assert b"web/v3/distinct." not in off_js and b"web/v3/distinct." not in off_css
     parts = [p for p in ui_v3.BUNDLES["member.js"] if not (p in ui_v3.TOUR_PARTS and not ui_v3.tour_on())] if hasattr(ui_v3, "TOUR_PARTS") else ui_v3.BUNDLES["member.js"]
