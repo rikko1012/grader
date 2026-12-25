@@ -674,7 +674,7 @@ def test_apple_only_when_the_server_and_the_app_both_have_it(phone, monkeypatch)
     assert dock(q) == [WAIT, PLUS.format("$24.99 a month")] and "$24.99" not in q.locator("#field").inner_text()
     late(q)
     assert [" ".join(t.split()) for t in dock(q)] == ["Pay here in the app", "Suggested: pay on Whop in your browser"]
-    assert " ".join(q.locator("#dock > .have").first.inner_text().split()) == "Or subscribe with Apple" and q.locator("#dock [data-act='restore']").count() == 1
+    assert " ".join(q.locator("#dock > .have").first.inner_text().split()) == "Or Prop Grader alone, through Apple" and q.locator("#dock [data-act='restore']").count() == 1
     p = show(make(state={"step": 4}, shell="apple"))
     p.wait_for_selector("[data-act='apple']")
     assert dock(p) == [MONTH, PLUS.format("$24.99 a month")]

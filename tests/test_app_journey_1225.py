@@ -95,7 +95,20 @@ def test_back_never_loses_the_chosen_plan(phone, sells):
     assert chosen() == "yearly"
 
 
-def test_it_opens_on_a_plan_with_apples_button_and_a_tapped_one_stays(plan):
+def test_back_keeps_the_plan_on_the_websites_tour_as_well(phone, sells):
+    make, show = phone
+    p = show(make(state={"step": 3}))
+    p.evaluate("s => { history.replaceState(s, '', '/tour'); location.reload(); }", p.evaluate("history.state"))
+    p.wait_for_url("**/tour"); p.wait_for_selector("#tour[data-scene='3']")
+    assert p.evaluate("document.documentElement.dataset.app") is None
+    p.locator("#skip").tap(); p.wait_for_selector("#tour[data-scene='4']")
+    p.locator("[data-act='plan'][data-id='yearly']").tap()
+    p.go_back(); p.wait_for_selector("#tour:not([data-scene='4'])")
+    p.locator("#skip").tap(); p.wait_for_selector("#tour[data-scene='4']")
+    assert p.locator(".stop[aria-checked='true']").get_attribute("data-id") == "yearly" and p.locator("#dock [data-act='apple']").count() == 0
+
+
+def test_a_plan_that_was_tapped_stays(plan):
     assert plan().locator(".stop[aria-checked='true']").get_attribute("data-id") == "monthly"
     assert plan(state={"plan": "weekly"}).locator(".stop[aria-checked='true']").get_attribute("data-id") == "weekly"
 
@@ -199,15 +212,30 @@ def test_when_no_price_comes_there_are_still_two_ways_to_pay(plan, direct):
     assert bought(q) == [{"action": "subscribe", "plan": "monthly", "next": BOARD}]
 
 
-def test_a_fault_without_a_price_is_said_as_well(plan, monkeypatch):
+def test_without_apples_price_on_the_screen_the_app_opens_its_own_sheet(plan, monkeypatch):
+    """Apple's payment sheet never comes from a screen that names Whop's price and terms: an app that finds nobody to answer to opens its own sheet, with Apple's."""
     monkeypatch.setenv("SCOUT_PAY_APP", "0")
     p = plan(prices=False, once=QUICK, size=(320, 568))
     late(p)
-    tapped(p)
-    assert p.locator("#dock button.have[data-act='apple']").inner_text() == "Checking with Apple"
-    say(p, "failed", "Apple couldn't load plans. Check your connection and try again. Nothing was bought.")
-    assert "couldn't load plans" in p.locator("#dock [role='alert']").inner_text() and " ".join(p.locator(PAY).inner_text().split()) == "Or subscribe with Apple"
+    line = p.locator("#dock button.have[data-act='apple']")
+    assert " ".join(line.inner_text().split()) == "Or Prop Grader alone, through Apple"          # the page speaks of the 1Time plays here: not for this one
     clean(p)
+    tapped(p)
+    assert p.evaluate("typeof window.pgPurchase") == "undefined" and line.count() == 1 and p.locator("#dock [role='alert']").count() == 0
+    p.evaluate(PRICES)                                     # the sheet was closed, and Apple's price is there now
+    tapped_again = len(bought(p))
+    p.locator(PAY).tap()
+    assert len(bought(p)) == tapped_again + 1 and p.evaluate("typeof window.pgPurchase") == "function" and dock(p)[0].startswith("Checking with Apple")
+
+
+def test_an_order_apple_took_is_looked_up_before_anything_else_is_paid(plan):
+    for size in ((320, 568), (402, 778)):
+        p = plan(size=size)
+        tapped(p); say(p, "confirm"); say(p, "failed", "Apple took the order, but its record couldn't be checked. Tap Restore purchases. That never charges you.")
+        assert p.locator("#dock .cta").inner_text() == "Restore purchases" and p.locator("#dock [data-out]").count() == 0 and p.locator("#dock [data-act='restore']").count() == 1
+        clean(p)
+        p.locator("#dock .cta").tap()
+        assert bought(p)[-1]["action"] == "restore"
 
 
 # ---------------------------------------------------------------- Apple's payment sheet, straight from the button
@@ -245,7 +273,7 @@ def test_a_fault_says_the_sentence_and_the_way_on_works(plan, size):
     p.locator(PAY).tap()
     assert [m["action"] for m in bought(p)] == ["subscribe", "restore", "subscribe"] and p.locator("#dock [role='alert']").count() == 0
     say(p, "failed")                                       # without a sentence: we do not know, so we do not say that nothing was bought
-    assert "If you were charged, tap Restore purchases." in note.inner_text()
+    assert "If you were charged, tap Restore purchases." in note.inner_text() and p.locator("#dock .cta").inner_text() == "Restore purchases"
     p.locator(".stop[data-id='yearly']").tap()
     assert note.count() == 0 and dock(p)[0] == SUB["yearly"]
 
@@ -302,9 +330,12 @@ def test_the_moment_after_paying(plan, size, moving):
     assert p.locator("#opened").count() == 1 and p.locator("#opened .hello").inner_text().split("\n")[0] == "You’re in." and "Opening today’s board." in p.locator("#opened").inner_text()
     assert p.evaluate("[document.activeElement.id, document.querySelector('.frame').inert]") == ["opened-t", True]
     assert any(m.get("kind") == "medium" for n, m in p.evaluate("new Promise(r => setTimeout(() => r(__sent), 400))"))
+    if not moving:                                         # reduced motion: the tag simply is there
+        assert p.evaluate("document.querySelector('#opened').getAnimations({subtree: true}).filter(a => a.playState === 'running').length") == 0
     lost = """[...document.querySelectorAll('#opened :is(h2, .hello p, .g, .cta, .fine)')].map(e => e.getBoundingClientRect()).filter(r => r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight).length"""
     p.wait_for_selector("#opened .cta")                    # a slow board: never a dead screen
     p.wait_for_timeout(300)
+    assert p.locator("#opened .cta").bounding_box()["height"] >= 44 and p.evaluate("Math.min(...[...document.querySelectorAll('#opened :is(p, button)')].filter(e => e.textContent).map(e => parseFloat(getComputedStyle(e).fontSize)))") >= 11
     assert p.evaluate(lost) == 0 and "Your plan is active." in p.locator("#opened").inner_text() and "This does not charge you again." in p.locator("#opened").inner_text()
     p.locator("#opened .cta").tap()
     assert [m["action"] for m in bought(p)] == ["subscribe", "restore"]

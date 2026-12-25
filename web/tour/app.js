@@ -134,15 +134,19 @@
       if (said) { tell(said); return; }
     }
     if (S.in) $('note').innerHTML = '';
+    // Apple's payment sheet opens straight from here only where Apple's price and terms stand beside the button. Without them the app finds nobody
+    // to answer to, and opens its own sheet, which has both.
+    const straight = action === 'subscribe' && direct() && shown === 'price';
+    if (action === 'subscribe' && direct()) window.pgPurchase = straight ? purchase : undefined;
     if (!send('pgPurchase', {action, plan: APPLE.includes(S.plan) ? S.plan : 'monthly', next: BOARD})) { delete page.dataset.restore; if (S.step === T.LAST) dock(); return; }
-    if (action === 'subscribe' && direct()) { fault = ''; turnTo('asked'); }
+    if (straight) { fault = ''; turnTo('asked'); }
   }
 
   // ---- Apple's payment sheet, opened by the app itself. It says how that goes: 'checking', 'confirm' (its sheet is up), 'opening' (paid),
   // 'pending' (someone has to approve it), 'cancelled' (closed by the person) and 'failed' with one sentence. Whatever is missed, the page finds back by itself.
   const direct = () => D.direct === true && window.pgDirect === 1;
   const SAYS = {asked: ['Checking with Apple', 'One moment'], checking: ['Checking with Apple', 'One moment'], confirm: ['Confirm with Apple', 'On Apple’s own sheet'], pending: ['Waiting for approval', 'Nothing is charged before that']};
-  const AGAIN = {asked: 5000, checking: 25000, pending: 60000};      // no further word by then: the button is there again. Apple refuses to sell a running plan twice
+  const AGAIN = {asked: 5000, checking: 32000, pending: 60000};      // no further word by then: the button is there again. Apple refuses to sell a running plan twice
   // Kept an hour with this view: whoever paid is shown the way to the board, and whoever waits for an approval no second way to pay.
   const paid = () => noted('pgApplePaid'), open = () => noted('pgAppleOpen');
   const keep = (name, on) => { try { if (on) sessionStorage.setItem(name, String(Date.now())); else sessionStorage.removeItem(name); } catch (e) { /* storage is blocked: the screen says it all the same */ } };
@@ -161,7 +165,7 @@
     fault = to === 'failed' ? String(typeof m.text === 'string' && m.text.trim() || 'Apple did not finish this. If you were charged, tap Restore purchases.').slice(0, 220) : '';
     turnTo(to in SAYS ? to : '');
     if (fault) { tick('light'); if (S.step !== T.LAST) T.speak(fault); }
-    else if (to === 'cancelled' && was) T.speak('Closed. Nothing was bought.');
+    else if (to === 'cancelled' && was === 'confirm') T.speak('Closed. Nothing was bought.');
     else if (to in SAYS) T.speak(SAYS[to].join('. '));
   }
   // Apple's sheet lies over this page: a finger that reaches the page says that it is gone, also if nobody told us.
@@ -336,10 +340,11 @@
     const restore = '<button type="button" data-act="restore">Restore purchases</button>', has = '<a class="have" data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>',
       links = '<nav class="links" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Support</a></nav>',
       row = restores() ? '<div class="have pair"><a data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>' + restore + '</div>' : has;
-    const note = fault || open() ? '<div class="told"' + (fault ? ' role="alert"' : '') + '>' + MARK + '<p>' + esc(fault || 'Someone has to approve this purchase first. Your board opens here by itself after that.') + '</p></div>' : '';
+    const note = fault || open() ? '<div class="told"' + (fault ? ' role="alert"' : '') + '>' + MARK + '<p>' + esc(fault || 'Someone has to approve this purchase first. Your board opens here by itself after that.') + '</p></div>' : '',
+      took = /Restore purchases/.test(fault);                // Apple may have taken the order: look it up first, and no way to pay on Whop as well
     if (paid()) {                                          // paid with Apple a moment ago and still here: the board, and nothing to buy
       T.rails.innerHTML = ''; T.F.stops = 1; T.F.stop = 0; T.setKnob('', 'Prop Grader'); T.place();
-      T.dock.innerHTML = note + '<div class="acts"><button type="button" class="cta" data-act="restore">Open my board</button></div><p class="fine">Your plan is paid through Apple. This opens your board and does not charge you again.</p>' + links;
+      T.dock.innerHTML = note + '<div class="acts"><button type="button" class="cta" data-act="restore">' + (took ? 'Restore purchases' : 'Open my board') + '</button></div><p class="fine">Your plan is paid through Apple. This opens your board and does not charge you again.</p>' + links;
       return;
     }
     if (due()) {                                           // Apple is still trying their card: no plan to buy twice, so none to choose and no price of Whop's
@@ -352,16 +357,16 @@
     if (sells && APPLE.includes(p.key)) {
       if (offering() && !sure && !asking) check();
       T.dock.innerHTML = note + (been && !open() ? '<div class="acts"><a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + buys('alt') + '</div>' +       // back from Whop: the sign-in on top, Apple's button under it
-        '<a class="have" data-out href="' + esc(Last.checkout(p)) + '">Or <b>pay on Whop</b> for ' + esc(p.whop) + OUT + '</a>' : '<div class="acts">' + buys('cta') + (open() ? '' :
-        '<a class="alt plus" data-out href="' + esc(Last.checkout(p)) + '"><span><b>Pay on Whop, get the 1Time Esports plays too</b><small>' + esc(p.whop) + ', outside the app</small></span>' + OUT + '</a>') + '</div>' + row) +
+        '<a class="have" data-out href="' + esc(Last.checkout(p)) + '">Or <b>pay on Whop</b> for ' + esc(p.whop) + OUT + '</a>' : '<div class="acts">' + (took ? '<button type="button" class="cta" data-act="restore">Restore purchases</button>' + buys('alt') : buys('cta')) + (open() || took ? '' :
+        '<a class="alt plus" data-out href="' + esc(Last.checkout(p)) + '"><span><b>Pay on Whop, get the 1Time Esports plays too</b><small>' + esc(p.whop) + ', outside the app</small></span>' + OUT + '</a>') + '</div>' + (took ? has : row)) +
         '<p class="fine">Prop Grader Pro, ' + (p.price ? esc(p.text) + ' ' : '') + 'through Apple. Renews every ' + (p.key === 'yearly' ? 'year' : 'month') +
         ' until you cancel. Cancel in Settings, your name, Subscriptions, at least 24 hours before it renews.</p>' + (been ? links.replace('</nav>', restore + '</nav>') : links);
       return;
     }
     const other = D.plans.find(x => x.key === 'monthly' && APPLE.includes(x.key)) || D.plans.find(x => APPLE.includes(x.key));
     const hint = been || !other ? '' : sells ? '<button type="button" class="have" data-act="plan" data-id="' + other.key + '">Or <b>' + esc(other.label) + ' through Apple' + (other.price ? ' for ' + esc(other.price) : '') + '</b></button>' :
-      late && apple() && !paying() ? '<button type="button" class="have" data-act="apple">' + (SAYS[phase] ? SAYS[phase][0] : 'Or <b>subscribe with Apple</b>') + '</button>' : '';
-    T.dock.innerHTML = note + '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + whop('alt') : D.pay ? '<a class="cta" href="' + here + '">Pay here in the app</a>' +
+      late && apple() && !paying() ? '<button type="button" class="have" data-act="apple">Or <b>Prop Grader alone, through Apple</b></button>' : '';
+    T.dock.innerHTML = '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + whop('alt') : D.pay ? '<a class="cta" href="' + here + '">Pay here in the app</a>' +
       '<a class="have" data-out href="' + esc(Last.checkout(p)) + '">Suggested: <b>pay on Whop in your browser</b>' + OUT + '</a>' : sells ? '<a class="cta two" data-out href="' + esc(Last.checkout(p)) + '">' + two(['Pay on Whop for ' + p.whop, 'In your browser, with the 1Time Esports plays']) + OUT + '</a>' : whop('cta')) +
       '</div>' + (!been ? hint + row : D.pay ? '<a class="have" href="' + here + '">Not yet? <b>Pay here in the app</b></a>' : '') +
       '<p class="fine">' + esc(p.whop || p.text) + '. ' + esc(p.terms) + '</p>' + links;
