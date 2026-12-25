@@ -76,7 +76,7 @@ def test_underdog_copy_answer_gets_the_home_link(con, monkeypatch):
 
 
 def test_token_answer_says_the_flag_only_when_on(monkeypatch):
-    monkeypatch.setattr(gateway.authtoken, "mint", lambda u, role: {"token": "t", "exp": 1, "ttl_s": 1})
+    monkeypatch.setattr(gateway.authtoken, "mint", lambda u, role, delete=None: {"token": "t", "exp": 1, "ttl_s": 1})
     args = (lambda: "m", lambda: True, lambda: False, {})
     monkeypatch.delenv("PP_OPEN_LINK", raising=False)
     assert json.loads(gateway._token(*args)[1])["pp_open_link"] is True                 # default on (unpark-1220)
