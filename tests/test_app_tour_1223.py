@@ -869,6 +869,8 @@ def test_a_slow_whop_never_leads_to_a_second_plan(phone, site, sells, whop):
     assert b.inner_text() == "One moment" and b.is_disabled()
     p.wait_for_selector("#dock p.have[role='alert']")
     assert p.locator("#dock p.have").inner_text() == "Could not check your membership. Tap again." and b.inner_text() == "Subscribe with Apple"
+    p.wait_for_selector("#dock p.have[role='alert']", state="detached", timeout=9000)           # the line it stood on (sign in, or Whop) comes back
+    assert p.locator("#dock > a.have").count() == 1
     clean(p)
     b.tap()                                                # and again, still before the answer
     p.wait_for_function("!document.documentElement.dataset.account")                            # Whop's yes: the board

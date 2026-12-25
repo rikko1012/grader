@@ -55,9 +55,12 @@
     if (hide) hidden.add(id); else hidden.delete(id);
     redraw(r, node);
   }
+  /* A list drawn again meanwhile (another sort, "more") holds a new card of the same review, made from a new object: that one is updated. */
+  var drawn = new Map(), gone = new Set();
   function redraw(r, node) {
     var saved = true;
     try { localStorage.setItem(HIDDEN, JSON.stringify(Array.from(hidden))); } catch (_) { saved = false; }
+    if (!node.isConnected && drawn.has(r.report_id)) node = drawn.get(r.report_id);
     var next = card(r);
     node.replaceWith(next);
     if (!saved) next.appendChild(el("p", { role: "status", text: "This preference only applies until you reload the page." }));
@@ -149,6 +152,7 @@
      hidden on this device, with Undo. */
   function settle(state) {
     var r = state.review;
+    state.held.forEach(function (id) { gone.add(id); });          // also for a list that was on its way when the photo went
     r.photos = (r.photos || []).filter(function (p) { return state.held.indexOf(p.id) < 0; });
     if (state.photo && photoNow === state.photo) closePhoto();
     if (!state.photo) hidden.add(r.report_id);
@@ -177,6 +181,7 @@
   }
 
   function card(r) {
+    if (!own(r)) r.photos = (r.photos || []).filter(function (p) { return !gone.has(p.id); });
     if (hidden.has(r.report_id) && !own(r)) return hiddenCard(r);
     var when = el("span", { class: "when", text: day(r.created) + (r.edited ? " · edited " + day(r.edited) : "") });
     var head = el("header", null, [stars(r.stars), el("span", { class: "who", text: r.name }),
@@ -200,6 +205,7 @@
     var node = el("article", { class: "review", "aria-label": r.stars + " star review by " + r.name }, kids);
     if (meReady) reviewControls(r, node);
     else pendingControls.push(function () { if (node.isConnected) reviewControls(r, node); });
+    drawn.set(r.report_id, node);
     return node;
   }
 

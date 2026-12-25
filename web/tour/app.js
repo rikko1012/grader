@@ -27,7 +27,8 @@
   const APPLE = ['monthly', 'yearly'], sheet = () => window.top === window && Boolean(shell('pgPurchase')), apple = () => D.purchases === true && sheet(), restores = () => D.restore === true && sheet();
   const HOUR = 36e5, noted = name => { try { return Date.now() - sessionStorage.getItem(name) < HOUR; } catch (e) { return false; } };      // kept by our pay page (web/pay/pay.js)
   // In our own pay form a moment ago, or paid in it: no second offer. Whoever only went out to Whop's page (S.out) keeps Apple's button beside the
-  // sign-in: most of them come back without paying, and a Whop account that did pay is asked about again before Apple's sheet opens (buy).
+  // sign-in: most of them come back without paying, and a signed-in Whop account that did pay is asked about again before Apple's sheet opens
+  // (buy). Somebody who is not signed in cannot be asked about: only the order of the buttons, sign-in first, keeps them from paying twice.
   const paying = () => noted('pgTried') || noted('pgPaid');
   let priced = false;                                       // the App Store has said its own prices
   // Apple sells Prop Grader alone, for less; a plan on Whop holds the 1Time Esports plays too (owner, Dec 25). So the line shows Apple's price
@@ -83,10 +84,15 @@
       return gone;
     }));
   }
-  function tell(words) {                                    // one line, where a line stands already
+  let line0 = '', back = 0;
+  function tell(words) {                                    // one line, where a line stands already. That line (a way to pay or to sign in) comes back
     if (S.in) { $('note').innerHTML = MARK + '<div><b>' + words + '</b></div>'; return; }
     const line = T.dock.querySelector(':scope > .have');
-    if (line) line.outerHTML = '<p class="have" role="alert">' + words + '</p>';
+    if (!line) return;
+    if (line.getAttribute('role') !== 'alert') line0 = line.outerHTML;
+    line.outerHTML = '<p class="have" role="alert">' + words + '</p>';
+    clearTimeout(back);
+    back = setTimeout(() => { const said = T.dock.querySelector(':scope > .have[role="alert"]'); if (said) said.outerHTML = line0; }, 6000);
   }
   async function buy(action, b) {                           // the app's own sheet does the rest: price, period, terms, Apple's confirmation, then the board
     if (busy) return;

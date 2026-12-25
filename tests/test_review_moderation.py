@@ -12,7 +12,8 @@ import whop_auth
 from tests.test_reviews import TOKEN, jpeg, post_review, req, srv, unread, upload  # noqa: F401
 
 AUTHOR = "fixture_PRIVATE_author"
-READER = "free_PRIVATE_reader"
+READER = "free_PRIVATE_reader"                # signed in without a plan: may report, takes nothing off the page
+MEMBER = "fixture_PRIVATE_member"
 SECOND = "fixture_PRIVATE_other"
 API = "/api/reviews"
 REPORT = API + "/report"
@@ -307,7 +308,7 @@ def test_the_first_report_of_a_photo_takes_it_off_the_page_until_the_owner_looke
     one, two = photos(srv, (10, 20, 30), (200, 20, 30))
     item = post_review(srv, AUTHOR, photos=[one["id"], two["id"]])["json"]["review"]
     assert shown(srv) == [one["id"], two["id"]]
-    first = req(srv, "POST", REPORT, {"report_id": item["report_id"], "reason": "abuse", "photo": one["id"]}, user=READER)
+    first = req(srv, "POST", REPORT, {"report_id": item["report_id"], "reason": "abuse", "photo": one["id"]}, user=MEMBER)
     assert first["json"] == {"ok": True, "duplicate": False, "held": [one["id"]]}
     entry, = req(srv, "GET", API)["json"]["reviews"]
     assert [p["id"] for p in entry["photos"]] == [two["id"]] and entry["body"] == item["body"] and "held" not in entry["photos"][0]
@@ -317,7 +318,7 @@ def test_the_first_report_of_a_photo_takes_it_off_the_page_until_the_owner_looke
     assert req(srv, "GET", two["full"])["status"] == 200
     assert req(srv, "GET", API + "/summary")["json"]["summary"]["count"] == 1
     # the second photo, by the same reader: held as well, not lost as a repeat
-    again = req(srv, "POST", REPORT, {"report_id": item["report_id"], "reason": "spam", "photo": two["id"]}, user=READER)
+    again = req(srv, "POST", REPORT, {"report_id": item["report_id"], "reason": "spam", "photo": two["id"]}, user=MEMBER)
     assert again["json"] == {"ok": True, "duplicate": False, "held": [two["id"]]} and shown(srv) == []
     # the owner sees both, with the token header only, and puts one back
     row = admin(srv)["reviews"][0]
@@ -342,15 +343,15 @@ def test_a_report_that_names_no_photo_holds_every_photo_of_that_review(srv):
     """The button on the review says "review or photo", so the reader may have meant any of them."""
     pics = [p["id"] for p in photos(srv, (1, 2, 3), (90, 2, 3))]
     item = post_review(srv, AUTHOR, photos=pics)["json"]["review"]
-    assert report(srv, item)["json"] == {"ok": True, "duplicate": False, "held": pics} and shown(srv) == []
-    assert report(srv, item)["json"] == {"ok": True, "duplicate": True, "held": pics}
+    assert report(srv, item, MEMBER)["json"] == {"ok": True, "duplicate": False, "held": pics} and shown(srv) == []
+    assert report(srv, item, MEMBER)["json"] == {"ok": True, "duplicate": True, "held": pics}
     assert req(srv, "GET", API)["json"]["reviews"][0]["body"] == item["body"]
 
 
 def test_the_author_keeps_a_held_photo_and_cannot_bring_it_back(srv):
     pic, = photos(srv, (40, 50, 60))
     item = post_review(srv, AUTHOR, photos=[pic["id"]])["json"]["review"]
-    report(srv, item)
+    report(srv, item, MEMBER)
     mine = me(srv, AUTHOR)["review"]
     assert mine["photos"] == [{**reviews.photo_urls(pic["id"]), "held": True}]
     edited = post_review(srv, AUTHOR, body="An edited text, same photo.", photos=[pic["id"]])          # the form sends back what it was given
@@ -360,6 +361,75 @@ def test_the_author_keeps_a_held_photo_and_cannot_bring_it_back(srv):
     assert same["id"] == pic["id"] and post_review(srv, AUTHOR, photos=[same["id"]])["status"] == 201
     assert shown(srv) == [] and req(srv, "GET", same["full"])["status"] == 404
     assert act(srv, admin(srv)["reviews"][0]["id"], "show_photo", photo=same["id"])["status"] == 200 and shown(srv) == [same["id"]]
+
+
+def test_a_free_account_reports_and_takes_no_photo_off_the_page(srv):
+    pic, = photos(srv, (7, 8, 9))
+    item = post_review(srv, AUTHOR, photos=[pic["id"]])["json"]["review"]
+    for body in ({}, {"photo": pic["id"]}):
+        r = req(srv, "POST", REPORT, {"report_id": item["report_id"], "reason": "abuse", **body}, user=READER)
+        assert r["status"] == 200 and "held" not in r["json"]
+    assert shown(srv) == [pic["id"]] and admin(srv)["reviews"][0]["reports"][0]["count"] == 1
+    assert report(srv, item, MEMBER)["json"]["held"] == [pic["id"]] and shown(srv) == []
+
+
+def test_one_member_takes_only_so_many_photos_off_in_a_day(srv, monkeypatch):
+    monkeypatch.setattr(reviews, "HOLDS_PER_DAY", 1)
+    pics = [p["id"] for p in photos(srv, (1, 2, 3), (90, 2, 3))]
+    item = post_review(srv, AUTHOR, photos=pics)["json"]["review"]
+    assert report(srv, item, MEMBER)["json"]["held"] == pics[:1] and shown(srv) == pics[1:]
+    assert report(srv, item, MEMBER)["json"]["held"] == pics[:1] and shown(srv) == pics[1:]        # a repeat uses nothing and gets nothing
+    assert report(srv, item, SECOND)["json"]["held"] == pics and shown(srv) == []
+
+
+def test_a_photo_comes_off_when_the_review_has_all_the_reports_it_can_hold(srv, monkeypatch):
+    monkeypatch.setattr(reviews, "MAX_PENDING_PER_REVIEW", 1)
+    pic, = photos(srv, (3, 3, 3))
+    item = post_review(srv, AUTHOR, photos=[pic["id"]])["json"]["review"]
+    assert report(srv, item)["status"] == 200 and shown(srv) == [pic["id"]]
+    assert report(srv, item, MEMBER)["json"]["held"] == [pic["id"]] and shown(srv) == []
+    assert report(srv, item, SECOND)["status"] == 429
+
+
+def test_a_report_during_the_read_of_the_held_photos_is_not_lost(srv, monkeypatch):
+    pic, = photos(srv, (4, 4, 4))
+    item = post_review(srv, AUTHOR, photos=[pic["id"]])["json"]["review"]
+    held, once = reviews._held, []
+
+    def slow(con):
+        ids = held(con)
+        if not once:
+            once.append(1)
+            assert reviews.report_review(MEMBER, {"report_id": item["report_id"], "reason": "abuse"})["held"] == [pic["id"]]
+        return ids
+    monkeypatch.setattr(reviews, "_held", slow)
+    reviews.photo_bytes(pic["id"], False)                   # this one was under way
+    assert once and reviews.photo_bytes(pic["id"], False) is None
+
+
+def test_the_owner_opens_a_held_photo_in_full_size(srv):
+    big = upload(srv, AUTHOR, jpeg((1200, 900), color=(9, 9, 9)))["json"]["photo"]
+    item = post_review(srv, AUTHOR, photos=[big["id"]])["json"]["review"]
+    report(srv, item, MEMBER)
+    at = "/admin/reviews/photo?id=" + big["id"]
+    assert req(srv, "GET", at + "&size=full", headers=OWNER)["raw"] == reviews._photo_files(big["id"])[0].read_bytes()
+    assert req(srv, "GET", at, headers=OWNER)["raw"] == reviews._photo_files(big["id"])[1].read_bytes()
+    assert req(srv, "GET", at + "&size=full", user=MEMBER)["status"] == 403
+
+
+def test_delete_account_forgets_photos_that_were_removed_before(srv):
+    import account_delete
+    pic, other = photos(srv, (5, 6, 7))[0], photos(srv, (6, 6, 7), user=SECOND)[0]
+    item = post_review(srv, AUTHOR, photos=[pic["id"]])["json"]["review"]
+    theirs = post_review(srv, SECOND, photos=[other["id"]])["json"]["review"]
+    for x in (item, theirs):
+        report(srv, x, MEMBER)
+    assert act(srv, item["id"], "remove_photo", photo=pic["id"])["status"] == 200
+    account_delete._reviews(AUTHOR)
+    con = reviews._connect()
+    left = [r["photo"] for r in con.execute("SELECT photo FROM photo_checks")]
+    con.close()
+    assert left == [other["id"]]
 
 
 def test_a_report_names_only_a_photo_of_that_review(srv):
@@ -449,6 +519,8 @@ def test_a_name_that_cannot_be_posted_is_left_out(srv, monkeypatch):
     plain = {"short": "Prop Grader member", "full": "Prop Grader member"}
     assert reviews.names(slur) == reviews.names(slur + " " + slur) == reviews.names("cheap-picks.com") == plain
     assert reviews.names("Sam " + slur) == {"short": "Sam F.", "full": "Prop Grader member"}
+    for name in ("Prop Grader Support", "Admin", "Apple Review"):
+        assert reviews.names(name) == plain
     for name in ("Dick Vitale", "Alex Cockburn", "Assane Diao", "Dikembe Mutombo", "Kike Hernandez"):
         assert reviews.names(name)["full"] == name
     monkeypatch.setenv("SCOUT_POST_FILTER", "0")

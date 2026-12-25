@@ -137,6 +137,24 @@ def test_a_reported_review_leaves_the_readers_page_at_once(browser, srv):
     p.context.close()
 
 
+def test_a_report_answered_late_still_hides_the_review_in_a_list_sorted_meanwhile(browser, srv):
+    _, r = seed(srv)
+    p = page_for(browser, srv, "user_reporter")
+    p.evaluate("""() => { const real = window.fetch; window.fetch = (u, o) => String(u).includes('/report') ?
+        new Promise(ok => { window.answer = () => real(u, o).then(ok); }) : real(u, o); }""")
+    p.locator(".review-tools button").first.tap()
+    p.locator("[name=reason][value=abuse]").check()
+    p.locator("#report-send").tap()
+    p.locator("#report-cancel").tap()
+    p.evaluate("document.querySelector('.review').dataset.old = '1'")
+    p.get_by_text("Lowest", exact=False).first.tap()
+    p.wait_for_function("document.querySelector('.review') && !document.querySelector('[data-old]')")
+    p.evaluate("window.answer()")
+    p.locator("#list .local-hide").wait_for()
+    assert not p.locator("#list .body,#list img").count() and kept(p) == [r["report_id"]]
+    p.context.close()
+
+
 def test_an_apple_tester_reports_and_hides_but_cannot_write(browser, srv, monkeypatch):
     """App Review signs in with a purchase of Apple's test store."""
     session = whop_auth.session
@@ -204,6 +222,10 @@ def test_the_owner_sees_a_held_photo_and_puts_it_back(browser, srv, monkeypatch)
     assert card.locator("img").get_attribute("src").startswith("data:image/jpeg") and TOKEN not in p.content()
     assert p.get_by_text("The word check would refuse this today (review: contact)", exact=False).count() == 1
     layout(p)
+    card.locator(".look").tap()                            # whole and in full size, for the owner only
+    p.wait_for_function("document.querySelector('#big[open] img') && document.querySelector('#big img').naturalWidth > 0")
+    layout(p)
+    p.locator("#big-close").tap()
     card.get_by_text("Show photo again").tap()
     p.get_by_text("Saved.").wait_for()
     p.wait_for_function("id => !document.querySelector('#review-' + id + ' .thumbs .flag')", arg=r["id"])
