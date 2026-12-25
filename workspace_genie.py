@@ -273,10 +273,10 @@ _BOARD_TOPIC_NAMES = frozenset(("team", "match", "player_props", "board_top"))
 # ---- questions about other players, this game or a whole board. Each needs a word for the others or for "the best"; "in this game" alone
 # is still about this line.
 _BY_US = re.compile(r"\b(?:his|her|their|our|my) (team(?:mates?)?|own team)\b")
-_NOT_HELD = re.compile(r"\b(?:injur\w*|hurt|line-?ups?|starting|worst|bench(?:ed)?|(?<!stand )(?<!stands )out|inactive|questionable|who starts)\b")
+_NOT_HELD = re.compile(r"\b(?:injur\w*|hurt|line-?ups?|starting|worst|bench(?:ed)?|(?<!stand )(?<!stands )out(?! there)|inactive|questionable|who starts)\b")
 _OTHERS = re.compile(r"\b(?:who|which|any|anyone|players?|teammates?|roster|team)\b")
 _LINE_ASK = re.compile(r"\b(?:better|best|easier|higher|lower) (?:(?:over|under|prop|main) )?(?:lines?|price|odds|number|app|book|sportsbook|place|time|way|side)\b|\b(?:here|which (?:side|way)|this (?:line|prop|player|card|one|pick))\b")
-_THIS_ONE = re.compile(r"^(?:is|are|was|will|does|do|did|should|can|could|would) (?:this|it|that|he|she|they|the (?:over|under))\b|\b(?:he|she|him|his|her)\b|\b(?:this|it) (?:is )?(?:a|the|one of)\b")
+_THIS_ONE = re.compile(r"^(?:is|are|was|will|does|do|did|should|can|could|would) (?:this|it|that|he|she|they|(?:the )?(?:over|under))\b|\b(?:over or (?:the )?under|under or (?:the )?over)\b|^which (?:one )?is\b|\b(?:he|she|him|his|her)\b|\b(?:this|it) (?:is )?(?:a|the|one of)\b")
 _SOMEBODY = re.compile(r"\b(?:who(?:'s)?|teammates?|else|besides)\b")
 _NOUN = r"(?:props?|picks?|plays?|bets?|overs?|unders?|graded)"
 _BEST = r"(?:best|top|highest|strongest|better|leading|safest)"
@@ -986,8 +986,9 @@ def answer(doc, question, side, topics=None):
     """{"sentences", "topics", "matched", "removed_numbers"}: composed from `doc` only and checked against it. `topics`: which of
     TOPICS to write about when the caller already knows (workspace_api.post_genie); None = the keyword rules, [] = the help text."""
     topics = ["unit"] if _UNIT.fullmatch(_plain(question)) else topics_of(question) if topics is None else list(topics)
-    if _others(question)[0] == "none":           # who is out, who starts: not in the saved data, whoever sorted the question
-        topics = [t for t in topics if t not in _BOARD_TOPIC_NAMES]
+    others, line = _others(question)[0], [t for t in topics if t not in _BOARD_TOPIC_NAMES]
+    if others == "none" or others is None and line:      # who is out or starts is not in the saved data, and "when is this match" asks for
+        topics = line                                    # no list - whoever sorted the question
     if "history" in topics:
         doc = _window(doc, asked_last(question))
     asked = topics

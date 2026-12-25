@@ -203,6 +203,8 @@ def test_the_standard_line_speaks_for_a_player_not_the_highest_rung(boards):
     ("does he have a good chance in this game", ["chance"]), ("what are the odds in this game", ["market"]), ("does the line move before this game", ["move"]),
     ("how often does he go over in the last 10 on this team", ["history"]), ("is he the best player to bet on tonight", ["pick"]), ("does he own this matchup", ["h2h"]),
     ("is there a better line on the board", ["books"]), ("is the under a better play in this game", ["pick"]), ("why is this the top pick", ["pick", "grade"]), ("any other lines for him", ["books"]),
+    ("which is better over or under", ["pick"]), ("what is the better play, over or under", ["pick"]), ("is over or under the better bet", ["pick"]), ("what is the best play over or under", ["pick"]),
+    ("is over the best play", ["pick"]), ("any better lines out there", ["books"]), ("which book has a better line out there", ["books"]), ("which one is better tonight", []),
     # nothing saved answers these
     ("are any teammates out", []), ("which teammates are injured", []), ("who is out on this team", []), ("worst player on this team", []), ("who starts on this team", []),
     ("what is the starting lineup of this team", []), ("who is the best player", [])])
@@ -217,6 +219,12 @@ def test_what_a_question_is_about(q, want):
 def test_no_list_for_who_is_out_whoever_sorted_the_question():
     out = genie.answer({"record": row("Any"), "board_context": {"team": "ATL", "team_top": [{"player": "X", "grade": "A"}]}}, "are any teammates out", "over", ["team"])
     assert not out["matched"] and out["topics"] == []
+
+
+def test_no_list_beside_an_answer_about_this_line_whoever_sorted_the_question():
+    doc = {"record": row("Any"), "board_context": {"match": "ATL at BOS", "match_top": [{"player": "X", "grade": "A"}]}}
+    assert genie.answer(doc, "when is this match", "over", ["start", "match"])["topics"] == ["start"]
+    assert genie.answer(doc, "best pick in this game", "over", ["match"])["topics"] == ["match"]
 
 
 @pytest.mark.parametrize("q, own, sport", [

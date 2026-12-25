@@ -94,7 +94,7 @@ def records(srv, sport):
     seen = _PARSED.get(sport)
     if _is_of(seen, s, g):
         return seen[1], s
-    with _PARSE_LOCKS.setdefault(sport, threading.Lock()):
+    with _PARSE_LOCKS.setdefault(sport, threading.RLock()):
         c = _PARSED.get(sport)
         if c is not seen:                         # parsed while this caller waited: by now its own board may be the older one
             s = snap(srv, sport) or s
