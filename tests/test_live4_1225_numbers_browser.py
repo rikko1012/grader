@@ -124,6 +124,33 @@ def test_the_books_cell_gets_its_best_line_back(engine, world):  # noqa: F811
     f.g.c.close()
 
 
+def test_the_books_edge_of_the_line_that_was_goes_with_it(engine, world):  # noqa: F811
+    """"Books +7.1" is of the line the app had when the books were read; quiet it stays, and it goes when the line moves"""
+    f = Flow(engine, world, DESK, "nba", open_=False)
+    app, oid = f.key.split("|")[1:]
+
+    def edge(route):
+        d = route.fetch().json()
+        d["rows"][f"{app}|{oid}"] = {"fav": {"side": "over", "p": .612, "edge": .0712, "be": .5408, "books": ["FanDuel", "DraftKings"], "entry": "PrizePicks"}}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(d))
+    f.p.route("**/api/upgrade/market-edge?*", edge)
+    row = lambda: f.p.evaluate("k=>document.querySelector(`#hub-rows>tr[data-record=\"${k}\"]`).innerText.replace(/\\s+/g,' ')", f.key)      # noqa: E731
+    f.start()
+    f.p.evaluate("()=>{const r=Date.now;Date.now=()=>r()+61000}")
+    f.change(lambda: put(world, "nba", {**S["nba"]["A"], "proj": S["nba"]["A"]["proj"] + 2}), wait=0)
+    for _ in range(80):
+        if "7.1" in row():
+            break
+        f.p.wait_for_timeout(250)
+    f.p.wait_for_timeout(1500)
+    assert "7.1" in row(), row()
+    f.change(lambda: put(world, "nba", S["nba"]["both"]), wait=0)
+    f.p.wait_for_function("([k,l])=>document.querySelector(`#hub-rows>tr[data-record=\"${k}\"]`).innerText.includes(l)", arg=[f.key, f"{list(f.states[f.key].values())[-1]['line']:g}"], timeout=20000)
+    f.p.wait_for_timeout(150)
+    assert "7.1" not in row(), row()
+    f.g.c.close()
+
+
 LEG = """()=>[...document.querySelectorAll('#hub-slip-content .u-leg, #hub-studio-body .u-leg')].filter(e=>e.getClientRects().length).map(e=>e.innerText.replace(/\\s+/g,' ')).join(' ## ')"""
 
 

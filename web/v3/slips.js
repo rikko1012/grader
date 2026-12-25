@@ -116,8 +116,8 @@
      while the row still says that chance and letter (data-read, upgrade.js legHtml); after that it stays the one that went with them. */
   var STAKES = {};
   function ofLeg(r, id, read, st) {
-    var s = r.scout, p = s.side === 'under' ? s.p_under : s.p_over, was = read.split('|'), same = p == null ? was[0] === '' : was[0] !== '' && Math.abs(p - was[0]) < 1e-9;
-    if (same && (!s.hold && /^[A-F][+-]?$/.test(s.grade || '') ? s.grade : '') === was[1]) { STAKES[id + '|' + read] = st; return st; }
+    var s = r.scout, side = id.split('|').slice(-2)[0], p = side === 'under' ? s.p_under : s.p_over, was = read.split('|'), same = p == null ? was[0] === '' : was[0] !== '' && Math.abs(p - was[0]) < 1e-9;
+    if (same && (side !== s.side ? '' : !s.hold && /^[A-F][+-]?$/.test(s.grade || '') ? s.grade : '') === was[1]) { STAKES[id + '|' + read] = st; return st; }
     return STAKES[id + '|' + read] == null ? null : STAKES[id + '|' + read];
   }
   function legStake(leg) {

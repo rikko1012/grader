@@ -1645,7 +1645,7 @@ export function mount(C) {
     return {bk,n:R.me?.features?.card_lines?Math.max(0,prop.n-gone):left.size,ls:(prop.ls||[]).filter(([,line,book])=>has(book,line)),
       over:choose('over',3),under:choose('under',4)};
   }
-  const mxRow = r => unpricedPP(r)?{why:'No published break-even for this pick’s payout.'}:mxMoved(r)?{why:'This line just moved. Its books are read again within a minute.'}:mxDoc(r)?.rows?.[r.offer.platform+'|'+r.offer.offer_id]||null;
+  const mxRow = r => unpricedPP(r)?{why:'No published break-even for this pick’s payout.'}:mxMoved(r)?null:mxDoc(r)?.rows?.[r.offer.platform+'|'+r.offer.offer_id]||null;
   /* live4-1225: the books' number is of the line this app had when they were read, not of the one it has now */
   const mxMoved = r => {
     if(r.market.line_type!=='standard'||!mxDoc(r)?.rows?.[r.offer.platform+'|'+r.offer.offer_id]?.fav)return false;
@@ -1697,13 +1697,16 @@ export function mount(C) {
   const bestOf = r => ofNow(currentBest(mxDoc(r)?.props?.[propKeyOf(r)]),r);
   /* live4-1225: this answer is read once a minute, the rows change within seconds. A pick'em app whose rows no longer have the line it is
      listed at here has left it: its rows' own lines stand in its place, and which line is best is not said until the next answer
-     (moved). Neither is a best line said that an app's row on the board beats: the answer's list can be newer than what it compared. */
+     (moved). The server compares from an index it keeps for up to five minutes: for that long after a move this page saw, no best line is
+     said that an app's row on the board beats. On a prop that did not move the answer is never touched. */
+  const leftLineAt=new Map();
   function ofNow(b,r){
     if(!b?.bk||R.boards[r.sport]?.early)return b;
     const rows=C.siblings(r), at=(book,line)=>rows.some(q=>q.offer.platform===book&&Number(q.offer.line)===Number(line)), here=book=>PICKEM.includes(book)&&rows.some(q=>q.offer.platform===book);
     const left=new Set(b.bk.filter(([,line,book])=>here(book)&&!at(book,line)).map(x=>x[2]));
+    const pk=r.sport+'|'+propKeyOf(r);if(left.size)leftLineAt.set(pk,Date.now());
     const even=o=>{const x=o.over?.payout,y=o.under?.payout;return num(o.over?.price)||!(x>0&&y>0)||Math.abs(x-y)/Math.max(x,y)<=.4;};      /* the server's own rule (card_books usable): a lopsided payout is another pick */
-    const beaten=['over','under'].some(sd=>b[sd]&&rows.some(q=>PICKEM.includes(q.offer.platform)&&q.market.line_type==='standard'&&q.offer[sd]?.offered&&even(q.offer)&&(sd==='over'?q.offer.line<b[sd].line:q.offer.line>b[sd].line)));
+    const beaten=Date.now()-(leftLineAt.get(pk)||0)<3e5&&['over','under'].some(sd=>b[sd]&&rows.some(q=>PICKEM.includes(q.offer.platform)&&q.market.line_type==='standard'&&q.offer[sd]?.offered&&even(q.offer)&&(sd==='over'?q.offer.line<b[sd].line:q.offer.line>b[sd].line)));
     if(!left.size&&!beaten)return b;
     const bk=b.bk.filter(([,line,book])=>!left.has(book)||at(book,line)), ls=(b.ls||[]).filter(([,line,book])=>!left.has(book)||at(book,line));
     for(const q of rows){
@@ -3380,10 +3383,10 @@ export function mount(C) {
   }
   /* live4-1225: a card's document can be of a newer board than the row the page holds, or of an older one: its revision and read_rev do not
      change with the projection. The card then stands on the row's numbers, as it does while its reading is still to come, and on the document
-     itself (ahead) as soon as the row says those numbers. alike: the numbers of ours a card prints. */
-  const alike=(a,b)=>['side','p_side','p_over','p_under','projection','grade'].every(k=>{const x=a.scout[k]??null,y=b.scout[k]??null;return x===y||num(x)&&num(y)&&Math.abs(x-y)<5e-5;});
+     itself (ahead) as soon as the row says those numbers. (The letter is part of read_rev. An extra book's card has a record of its own.) */
+  const alike=(a,b)=>['side','p_side','p_over','p_under','projection'].every(k=>{const x=a.scout[k]??null,y=b.scout[k]??null;return x===y||num(x)&&num(y)&&Math.abs(x-y)<5e-5;});
   const asRow=(doc,r)=>{
-    if(!LINES_ON()||!doc?.record||!r||key(doc.record)!==key(r)||detailRev(doc.record)!==detailRev(r)||alike(doc.record,r))return doc;
+    if(!LINES_ON()||!doc?.record||!r||r.extra||r.exchange_only||key(doc.record)!==key(r)||detailRev(doc.record)!==detailRev(r)||alike(doc.record,r))return doc;
     const at=[key(r),r.scout.projection,r.scout.p_side].join('|'), n=H.unlike?.at===at?H.unlike.n+1:0;
     H.unlike={at,n};
     const kept={...onRow(doc,r),ahead:doc};if(n>1)delete kept.kept;       /* asked for again with the next board, twice at most for the same numbers */
