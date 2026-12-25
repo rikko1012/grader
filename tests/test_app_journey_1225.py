@@ -709,3 +709,18 @@ def test_the_switch_takes_the_direct_way_away(site, plan, monkeypatch):
 
 def test_without_apple_the_page_knows_nothing_of_it(site):
     assert not {"direct", "purchases", "restore"} & set(data_of(get(site)[2]))
+
+
+@pytest.mark.parametrize("size", [(402, 778), (320, 568), (375, 647), (430, 839)])
+def test_the_headline_can_be_seen_and_the_list_stands_inside_its_box(plan, size):
+    """live 2026-12-25 (d2eb4bd0): the headline was see-through and the ticks lay on the edge of their box"""
+    p = plan(size=size)
+    p.wait_for_timeout(300)
+    assert p.locator("h1").inner_text().strip() == "Get today’s board."
+    seen = p.evaluate("""() => [...document.querySelectorAll('h1, h1 *')].filter(e => e.getClientRects().length).map(e => { const c = getComputedStyle(e);
+      return [c.color, c.webkitTextFillColor, c.backgroundClip]; })""")
+    assert all("rgba(0, 0, 0, 0)" not in x[:2] and x[2] != "text" for x in seen), seen
+    gap = p.evaluate("""() => { const b = document.querySelector('.gets').getBoundingClientRect(), r = [...document.querySelectorAll('.gets li, .gets svg')].map(e => e.getBoundingClientRect());
+      return [Math.min(...r.map(x => x.top)) - b.top, b.bottom - Math.max(...r.map(x => x.bottom))]; }""")
+    boxed = p.evaluate("() => { const c = getComputedStyle(document.querySelector('.gets')); return c.backgroundImage !== 'none' || c.boxShadow !== 'none' || c.backgroundColor !== 'rgba(0, 0, 0, 0)'; }")
+    assert min(gap) >= (6 if boxed else 0), gap
