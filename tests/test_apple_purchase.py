@@ -38,6 +38,7 @@ def apple(monkeypatch):
     monkeypatch.setattr(whop, "_ENDED", {})
     monkeypatch.setattr(ap, "_main", ap._live())
     monkeypatch.setattr(ap, "_tests", ap._small())
+    monkeypatch.setattr(ap, "_proof", {"Production": {}, "Sandbox": {}})
     for name in ("SCOUT_APPLE_OFFER", "SCOUT_APPLE_TESTERS"):
         monkeypatch.delenv(name, raising=False)
     now = int(time.time()*1000)
@@ -427,6 +428,9 @@ if off == 'library': sys.modules['appstoreserverlibrary'] = None
 import apple_purchase as ap, iphone_welcome, tour_v2, whop_auth
 assert not ap.enabled() and not ap.offered() and not tour_v2.apple_on() and not iphone_welcome.purchases_ready()
 assert ap.readiness('propsgrader.com') == ap.readiness('propsgrader.com', 'environment=Sandbox') == {'ready': False} and not ap.testers_on()
+assert ap.check() == (200, {'on': False, 'stores': {}})
+for store in ('Sandbox', 'Production'):
+    for asked in (ap.check(store), ap.check(None, store)): assert not asked[1]['asked_now'] and asked[1]['why'] in ('store_off', 'not_ready')
 assert whop_auth.session('apple.x.y') is None and not whop_auth.cookie_valid('apple.x.y') and not whop_auth.cookie_refused('apple.x.y')
 assert whop_auth.session(whop_auth._sign({'u': 'user_1', 'n': '', 'ok': True, 'chk': 9e9, 'exp': 9e9}))['ok']
 assert not [m for m in sys.modules if m.startswith(('appstoreserverlibrary.', 'OpenSSL', 'jwt'))], 'imported'
@@ -1143,3 +1147,212 @@ def test_apples_own_library_keeps_the_stores_apart(both, monkeypatch):
     with pytest.raises(ap.Denied):
         ap.exchange(test)
     assert whop.session(a) is None and whop.session(b)["ok"]
+
+
+# ---------------------------------------------------------------- the owner's proof: Apple's signed TEST notification
+TOKEN = "11111111-2222-3333-4444-555555555555_1700000000000"
+
+
+@pytest.fixture
+def proof(both, http, monkeypatch):
+    """The live server with both stores of Apple able to send a test notification. -> .look(query, **headers), .tell(jws), .sent (every question)."""
+    client, url = http
+    monkeypatch.setattr(server, "ADMIN_TOKEN", "A" * 40)
+    out = Record(sent=[], fail=None, tries=[], hook=None, live=both.live, test=both.test)
+
+    def said(env, what, answer):
+        out.sent.append((env, what))
+        if out.hook:
+            out.hook()
+        if out.fail:
+            raise out.fail
+        return answer
+    for store in (both.live, both.test):
+        store.request_test_notification = lambda env=store.env: said(env, "ask", Record(testNotificationToken=TOKEN))
+        store.get_test_notification_status = lambda token, env=store.env: said(env, token, Record(sendAttempts=out.tries, signedPayload="secret.pay.load"))
+        read = store.verify_and_decode_notification
+
+        def typed(jws, read=read):
+            note = read(jws)
+            note.notificationType = json.loads(base64.urlsafe_b64decode(jws.split(".")[1] + "==")).get("notificationType")
+            note.data = Record(**{"signedTransactionInfo": None, "bundleId": None, **vars(note.data)})
+            return note
+        store.verify_and_decode_notification = typed
+
+    def look(query="", **headers):
+        r = client.get(url + "/admin/apple_check.json" + query, headers=headers or {"X-Admin-Token": "A" * 40})
+        assert not any(w in r.text + str(r.headers) for w in (TOKEN, TOKEN[:36], "secret", "pay.load", "not-a-key", "Apple said"))
+        return r
+    out.look = look
+    out.tell = lambda jws: client.post(url + "/auth/apple/notify", json={"signedPayload": jws})
+    return out
+
+
+def a_test_notice(env, **data):
+    return signed(notificationType="TEST", data={"environment": env, "bundleId": ap.BUNDLE, **data})
+
+
+def test_the_proof_from_the_question_to_the_delivery(proof):
+    first = proof.look()
+    assert first.status_code == 200 and "no-store" in first.headers["Cache-Control"] and not proof.sent
+    assert first.json()["on"] and set(first.json()["stores"]) == {"Production", "Sandbox"} and "asked_now" not in first.json()
+    for env, other in (("Sandbox", "Production"), ("Production", "Sandbox")):
+        before = proof.look().json()["stores"][other]
+        doc = proof.look("?ask=" + env).json()
+        mine = doc["stores"][env]
+        assert doc["asked_now"] and mine["request"] == {"accepted": True} and mine["asked"] and not mine["arrived"] and not mine["last_test_notice"]
+        r = proof.tell(a_test_notice(env))
+        assert r.status_code == 200 and r.json() == {"ok": True} and "Set-Cookie" not in r.headers
+        got = proof.look().json()["stores"]
+        assert got[env]["arrived"] and got[env]["last_test_notice"] and got[other] == before
+        proof.tries = [Record(sendAttemptResult=Record(value="TIMED_OUT"), attemptDate=1700000000000), Record(sendAttemptResult=None, attemptDate=None)]
+        told = proof.look("?status=" + env).json()
+        assert told["asked_now"] and told["stores"][env]["delivery"]["answer"] == {"ok": True}
+        assert told["stores"][env]["delivery"]["attempts"] == [{"result": "TIMED_OUT", "at": "2023-11-14T22:13:20Z"}, {"result": "unknown", "at": None}]
+        assert proof.look("?status=" + env).json()["why"] == "too_soon"
+    assert proof.sent == [("Sandbox", "ask"), ("Sandbox", TOKEN), ("Production", "ask"), ("Production", TOKEN)]
+    assert not any((lane.stale, lane.known, lane.tries, lane.queue) != ({}, {}, {}, {}) for lane in (ap._main, ap._tests))
+
+
+def test_the_proof_is_the_owners_alone(proof, monkeypatch):
+    for headers in ({"X-Nothing": "1"}, {"X-Admin-Token": "B" * 40}, {"X-Load-Test": "A" * 40},
+                    {"X-Load-Test": "A" * 40, "X-Admin-Token": "A" * 40}, {"X-Load-Test": "A" * 40, "X-Test-Member": "t1", "X-Admin-Token": "A" * 40}):
+        for query in ("", "?ask=Production", "?status=Production"):
+            r = proof.look(query, **headers)
+            assert r.status_code in (403, 404) and "stores" not in r.text
+    for query in ("?ask=sandbox", "?ask=Xcode", "?status=x", "?ask=Sandbox&status=Sandbox"):
+        assert proof.look(query).status_code == 400
+    monkeypatch.setenv("SCOUT_APPLE_TESTERS", "0")                 # the test store only while testers are on
+    doc = proof.look("?ask=Sandbox").json()
+    assert doc["why"] == "store_off" and not doc["asked_now"] and set(doc["stores"]) == {"Production"}
+    assert proof.look("?status=Production").json()["why"] == "nothing_to_ask_about"
+    monkeypatch.setenv("SCOUT_APPLE_IAP", "0")
+    monkeypatch.setattr(ap, "_services", lambda *a: pytest.fail("built while off"))
+    assert proof.look().json() == {"on": False, "stores": {}} and proof.look("?ask=Production").json()["why"] == "store_off"
+    assert not proof.sent
+
+
+def test_one_test_notification_in_five_minutes_and_one_at_a_time(proof, monkeypatch):
+    at = clock(monkeypatch)
+    proof.fail = TimeoutError("no")                                # a question without an answer uses the time up too
+    assert proof.look("?ask=Production").json()["stores"]["Production"]["request"] == {"accepted": False, "error": "no_clear_answer"}
+    proof.fail = None
+    doc = proof.look("?ask=Production").json()
+    assert doc["why"] == "too_soon" and not doc["asked_now"] and 0 < doc["again_in_s"] <= ap.CHECK_S
+    assert proof.look("?ask=Sandbox").json()["asked_now"]          # each store has its own five minutes
+    at(ap.CHECK_S - 5)
+    assert not proof.look("?ask=Production").json()["asked_now"]
+    at(ap.CHECK_S + 1)
+    gate, there = threading.Event(), threading.Event()
+    proof.hook = lambda: (there.set(), gate.wait(20))
+    with ThreadPoolExecutor(1) as pool:
+        slow = pool.submit(ap.check, "Production")
+        assert there.wait(10)
+        try:                                                       # Apple takes its time: the owner reads, members buy, notices come in
+            assert proof.look("?ask=Sandbox").json()["why"] == "busy" and proof.look().json()["stores"]["Production"]["request"] is None
+            began = time.monotonic()
+            assert ap.exchange(proof.live.record("888"))[0] and ap.notified(proof.live.notice("888")) is True
+            assert proof.tell(a_test_notice("Production")).status_code == 200 and time.monotonic() - began < 5
+        finally:
+            gate.set()
+        doc = slow.result(20)[1]["stores"]["Production"]
+    assert doc["request"] == {"accepted": True} and doc["arrived"]                       # it came before Apple's answer to the question did
+    at(2 * ap.CHECK_S + 5)
+    proof.hook = None
+    doc = proof.look("?ask=Production").json()["stores"]["Production"]
+    assert not doc["arrived"] and doc["last_test_notice"]          # the old one is no answer to a new question
+
+
+def test_apple_says_no(proof, capfd):
+    from appstoreserverlibrary.api_client import APIException
+    proof.fail = APIException(404, 4040007, "Apple said")
+    doc = proof.look("?ask=Production").json()["stores"]["Production"]
+    assert doc["request"] == {"accepted": False, "http_status": 404, "apple_error": 4040007} and not doc["arrived"]
+    assert proof.look("?status=Production").json()["why"] == "nothing_to_ask_about"
+    proof.fail = APIException(401)
+    assert proof.look("?ask=Sandbox").json()["stores"]["Sandbox"]["request"] == {"accepted": False, "http_status": 401, "apple_error": None}
+    ap._proof["Sandbox"]["token"] = TOKEN
+    proof.fail = requests.ConnectionError("https://apple.example/test/" + TOKEN)
+    assert proof.look("?status=Sandbox").json()["stores"]["Sandbox"]["delivery"]["answer"] == {"ok": False, "error": "no_clear_answer"}
+    assert TOKEN[:36] not in "".join(capfd.readouterr())
+
+
+def test_only_a_signed_test_notice_counts_as_arrived(proof, monkeypatch):
+    real = a_test_notice("Sandbox")
+    proof.look("?ask=Sandbox"), proof.look("?ask=Production")
+    for forged in ("x.y.z", altered(real, data={"environment": "Production", "bundleId": ap.BUNDLE}), real[:-3] + "abc",
+                   altered(proof.live.notice("5"), notificationType="TEST")):
+        assert proof.tell(forged).status_code in (403, 503)
+    for other in (proof.live.notice("5"), a_test_notice("Production", bundleId="other"),
+                  signed(notificationType="REFUND", data={"environment": "Production", "bundleId": ap.BUNDLE})):
+        assert proof.tell(other).status_code == 200                # signed, but not a test notification of our app
+    monkeypatch.setenv("SCOUT_APPLE_TESTERS", "0")
+    assert proof.tell(real).status_code == 403                     # testers off: the live store's verifier refuses it
+    monkeypatch.setenv("SCOUT_APPLE_TESTERS", "1")
+    assert not any(s["arrived"] or s["last_test_notice"] for s in proof.look().json()["stores"].values())
+    assert proof.tell(real).status_code == 200 and [s["arrived"] for s in map(proof.look().json()["stores"].get, ("Sandbox", "Production"))] == [True, False]
+
+
+def test_apples_own_library_reads_a_a_test_notice(both, monkeypatch):
+    """Real signatures through the library's own verifiers: bundle, app number and store are checked for this type too."""
+    from appstoreserverlibrary.models.Environment import Environment
+    from appstoreserverlibrary.signed_data_verifier import SignedDataVerifier
+    root, sign = chain()
+    check = {env: SignedDataVerifier([root], False, Environment(env), ap.BUNDLE, ap.APPLE_ID) for env in ("Production", "Sandbox")}
+    monkeypatch.setattr(ap, "_services", lambda env, *keys: (None, check[env]))
+
+    def note(env, by=sign, kind="TEST", **data):
+        data = {"environment": env, "bundleId": ap.BUNDLE, "appAppleId": ap.APPLE_ID, **data}
+        return by({"notificationType": kind, "notificationUUID": "1", "version": "2.0", "signedDate": int(time.time() * 1000),
+                   "data": {k: v for k, v in data.items() if v is not None}})
+    for forged in (note("Production", bundleId="other"), note("Sandbox", bundleId="other"), note("Production", appAppleId=1), note("Production", appAppleId=None),
+                   note("Xcode"), note("Production", chain()[1]), note("Sandbox", chain()[1]),
+                   altered(note("Production"), data={"environment": "Sandbox", "bundleId": ap.BUNDLE}),
+                   altered(note("Sandbox"), data={"environment": "Production", "bundleId": ap.BUNDLE, "appAppleId": ap.APPLE_ID}),
+                   sign({"notificationType": "TEST", "notificationUUID": "1", "version": "2.0", "signedDate": int(time.time() * 1000)})):
+        with pytest.raises(ap.Denied):
+            ap.notified(forged)
+    assert ap.notified(note("Production", kind="PRICE_INCREASE")) is False
+    assert ap._proof == {"Production": {}, "Sandbox": {}}
+    assert ap.notified(note("Sandbox")) is False and list(ap._proof["Sandbox"]) == ["came"] and not ap._proof["Production"]
+    assert ap.notified(note("Production")) is False and list(ap._proof["Production"]) == ["came"]
+    assert not ap._main.stale and not ap._tests.stale
+    monkeypatch.setenv("SCOUT_APPLE_TESTERS", "0")
+    with pytest.raises(ap.Denied):
+        ap.notified(note("Sandbox"))
+
+
+def test_the_library_asks_apple_the_way_check_expects(monkeypatch):
+    """The real client with our time limits, and no network: what goes out, and Apple's yes, no and delivery words as check() reads them."""
+    from cryptography.hazmat.primitives.asymmetric.ec import SECP256R1, generate_private_key
+    from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+    key = generate_private_key(SECP256R1()).private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode()
+    for name, value in (("IAP", "1"), ("TESTERS", "1"), ("IAP_KEY", key), ("IAP_KEY_ID", "keyname"), ("IAP_ISSUER_ID", "issuername")):
+        monkeypatch.setenv("SCOUT_APPLE_" + name, value)
+    monkeypatch.setattr(whop, "enabled", lambda: True)
+    monkeypatch.setattr(ap, "_proof", {"Production": {}, "Sandbox": {}})
+    monkeypatch.setattr(ap, "_main", ap._live())
+    monkeypatch.setattr(ap, "_tests", ap._small())
+    ap._services.cache_clear()
+    out, answers = [], [(200, {"testNotificationToken": TOKEN}), (200, {"signedPayload": "secret.pay.load", "sendAttempts": [
+        {"attemptDate": 1700000000000, "sendAttemptResult": "SUCCESS"}, {"attemptDate": 1700000000000, "sendAttemptResult": "NEW_WORD"}]}),
+        (404, {"errorCode": 4040007, "errorMessage": "Apple said"})]
+
+    def request(method, url, **more):
+        out.append((method, url, more["timeout"], more["allow_redirects"]))
+        status, doc = answers.pop(0)
+        r = requests.Response()
+        r.status_code, r._content, r.headers["Content-Type"] = status, json.dumps(doc).encode(), "application/json"
+        return r
+    monkeypatch.setattr(requests, "request", request)
+    try:
+        docs = [ap.check("Sandbox")[1], ap.check(None, "Sandbox")[1], ap.check("Production")[1]]
+    finally:
+        ap._services.cache_clear()
+    assert [(m, u.split("/inApps")[1], t, r) for m, u, t, r in out] == [
+        ("POST", "/v1/notifications/test", (3, 6), False), ("GET", "/v1/notifications/test/" + TOKEN, (3, 6), False), ("POST", "/v1/notifications/test", (3, 6), False)]
+    assert ["sandbox" in u for _, u, _, _ in out] == [True, True, False]
+    assert docs[0]["stores"]["Sandbox"]["request"] == {"accepted": True}
+    assert [a["result"] for a in docs[1]["stores"]["Sandbox"]["delivery"]["attempts"]] == ["SUCCESS", "unknown"]
+    assert docs[2]["stores"]["Production"]["request"] == {"accepted": False, "http_status": 404, "apple_error": 4040007}
+    assert not any(w in str(docs) for w in (TOKEN, "secret", "keyname", "issuername", "Apple said", "PRIVATE"))
