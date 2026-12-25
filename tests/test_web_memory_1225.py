@@ -218,3 +218,84 @@ def test_a_real_start_has_it_and_its_children_do_not(tmp_path):
     p = subprocess.Popen([sys.executable, str(tmp_path / "main.py"), "a b", "-c"], stdout=subprocess.PIPE, text=True, env={k: v for k, v in os.environ.items() if k not in wa.OURS})
     out = p.communicate(timeout=60)[0].split("\n")
     assert out[0] == f"{p.pid} ['a b', '-c'] True True []" and out[1] == "False"
+
+
+# ---------------------------------------------------------------------------------------------- a crash with the library, later on
+def note(tmp_path, text, age=0.0):
+    p = tmp_path / ".cache" / wa.CRASH
+    p.parent.mkdir(exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+    os.utime(p, (time.time() - age,) * 2)
+    return {"CS2_DATA_DIR": str(tmp_path)}
+
+
+def test_after_a_crash_with_it_the_next_starts_leave_it_alone_for_a_day(there, tmp_path, capsys):
+    calls, run, execve = there
+    env = note(tmp_path, "Fatal Python error: Segmentation fault\n", 3600)
+    for _ in range(2):                                         # every start of that day, not only the next one
+        wa.start(env, run, execve)
+        assert calls == [] and wa.STATE == {"on": False, "why": "it crashed with it less than a day ago"} and env == {"CS2_DATA_DIR": str(tmp_path)}
+        assert "Segmentation fault" in capsys.readouterr().out
+    with pytest.raises(Again):
+        wa.start(dict(env, SCOUT_JEMALLOC_REST="0"), run, execve)
+    with pytest.raises(Again):
+        wa.start(note(tmp_path, "Fatal Python error: Segmentation fault\n", wa.REST_S + 60), run, execve)
+
+
+@pytest.mark.parametrize("env", [{}, {"CS2_DATA_DIR": "/not/there"}, None])
+def test_no_note_or_an_empty_one_is_no_crash(there, tmp_path, env):
+    with pytest.raises(Again):                                 # empty: that process was stopped, or killed because memory ran out
+        wa.start(note(tmp_path, "") if env is None else env, *there[1:])
+
+
+NATIVE = pytest.mark.skipif(wa.library() is None, reason="needs Debian's libjemalloc2 (it is in the image)")
+
+
+@NATIVE
+def test_a_real_crash_is_written_down_and_a_kill_is_not(tmp_path):
+    (tmp_path / "main.py").write_text(
+        "import sys; sys.path.insert(0, %r)\nimport web_allocator as wa; wa.start()\nimport ctypes, os, signal, threading\nprint('on', wa.STATE['on'], flush=True)\n"
+        "t = threading.Thread(target={'crash': lambda: ctypes.string_at(0), 'abort': os.abort, 'kill': lambda: os.kill(os.getpid(), signal.SIGKILL), 'end': lambda: None}[sys.argv[1]])\n"
+        "t.start(); t.join()" % str(ROOT))
+    env = dict({k: v for k, v in os.environ.items() if k not in wa.OURS}, CS2_DATA_DIR=str(tmp_path))
+    path = tmp_path / ".cache" / wa.CRASH
+
+    def go(how):
+        r = subprocess.run([sys.executable, str(tmp_path / "main.py"), how], env=env, capture_output=True, text=True, timeout=60)
+        return r.returncode, "on True" in r.stdout, r.stdout
+    assert go("kill")[:2] == (-9, True) and path.read_text() == ""
+    assert go("end")[:2] == (0, True)
+    for how, code in (("crash", -11), ("abort", -6)):
+        assert go(how)[:2] == (code, True) and "Fatal Python error" in path.read_text()
+        code, on, said = go("end")
+        assert (code, on) == (0, False) and "started as before for a day" in said and "Fatal Python error" in said
+        os.utime(path, (time.time() - wa.REST_S - 60,) * 2)    # a day later it is tried again
+    assert go("end")[:2] == (0, True) and path.read_text() == ""
+
+
+@NATIVE
+def test_a_connection_that_waits_holds_little(tmp_path):
+    """200 threads that each made one answer of 180 KB and wait. With the library's own setting: over 50 MB."""
+    (tmp_path / "main.py").write_text(
+        "import sys; sys.path.insert(0, %r)\nimport web_allocator as wa; wa.start()\nimport ctypes, json, threading\n"
+        "v, n = ctypes.c_size_t(), ctypes.c_size_t(8)\nassert ctypes.CDLL(None).mallctl(b'opt.tcache_max', ctypes.byref(v), ctypes.byref(n), None, ctypes.c_size_t(0)) == 0\n"
+        "rows = [{'id': i, 'name': f'player {i}', 'books': [{'b': f'book{k}', 'o': 1.8 + k / 100} for k in range(6)]} for i in range(600)]\n"
+        "done, go = threading.Barrier(201), threading.Event()\n"
+        "def visit():\n    json.dumps(json.loads(json.dumps(rows))).encode()\n    done.wait()\n    go.wait()\n"
+        "was = wa.stats()['in_use_mb']\nts = [threading.Thread(target=visit) for _ in range(200)]\n[t.start() for t in ts]\ndone.wait()\n"
+        "print(v.value, wa.stats()['in_use_mb'] - was)\ngo.set()" % str(ROOT))
+    r = subprocess.run([sys.executable, str(tmp_path / "main.py")], env={k: v for k, v in os.environ.items() if k not in wa.OURS}, capture_output=True, text=True, timeout=60)
+    most, mb = r.stdout.split()
+    assert most == "1024" and float(mb) < 30 and "conf" not in r.stderr.lower(), (r.stdout, r.stderr)
+
+
+# ------------------------------------------------------------------------------------------------------------- the memory map page
+def test_the_map_page_tells_the_librarys_own_account_and_no_zeros_of_the_others(monkeypatch):
+    monkeypatch.setattr(wa, "stats", lambda: {"in_use_mb": 1167.7, "pages_mb": 1300.0, "held_mb": 1584.0, "own_mb": 46.5})
+    monkeypatch.setattr(wa, "STATE", {"on": True, "why": "started with it"})
+    a = memmap.allocator()
+    assert (a["told_by"], a["in_use_mb"], a["free_mb"], a["jemalloc"]["on"], a["jemalloc"]["held_mb"]) == ("jemalloc", 1167.7, 416.3, True, 1584.0)
+    assert not {"python_blocks", "heap_mb", "large_mb"} & set(a)
+    monkeypatch.setattr(wa, "stats", lambda: None)
+    b = memmap.allocator()
+    assert b["told_by"] == "glibc" and b["python_blocks"] > 1000 and b["jemalloc"] == {"on": True, "why": "started with it"}
