@@ -369,7 +369,7 @@
 
   const pick = Last.acts.plan, whole = Last.gives, MOVES = 'Line moves', due = () => page.dataset.account === 'apple-due';       // no "alerts" beside Apple's plan: its members get no notifications
   Object.assign(Last, {
-    gives: () => due() || paid() ? ['Your plan through Apple is Prop Grader.', '', false, MOVES] : shown ? ['The side, the chance and the letter.', 'Track your picks', false, MOVES] : [...whole().slice(0, 2), !apple()],      // the rating is the Whop store's, not Apple's plan's
+    gives: () => due() || paid() ? ['Your plan through Apple is Prop Grader.', paid() ? 'Track your picks' : '', false, MOVES] : shown ? ['The side, the chance and the letter.', 'Track your picks', false, MOVES] : [...whole().slice(0, 2), !apple()],      // the rating is the Whop store's, not Apple's plan's
     title: () => paid() ? ['You’re in.', 'Open today’s board.'] : [Object.keys(S.calls).length || due() ? 'That was a replay.' : 'Player props, graded.', 'Get today’s board.'],      // straight from the opening screen there was no replay
     enter: 'Get today’s board',
     door, dock, tick, modes: {door: rest}, pulls: {door: next},
