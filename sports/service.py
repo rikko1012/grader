@@ -45,6 +45,10 @@ from urllib.parse import parse_qs, urlparse
 
 import scout_flags
 
+if __name__ == "__main__" and len(sys.argv) == 1:       # the service itself, not one of its jobs: see service_life.claim
+    from . import service_life
+    service_life.claim()
+
 from . import authtoken, flags, research_recorders, service_life, web
 
 VERSION = "svc-1"
@@ -1267,6 +1271,7 @@ class Handler(BaseHTTPRequestHandler):
                 STATS["forbidden_origin"] += 1
             return self._send(403, {"error": "origin_not_allowed"})
         if u.path == "/api/sports/health":
+            service_life.answered()
             return self._send(200, {"ok": not _STATE["draining"], "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:40], "version": VERSION,
                                     "store_ready": web.store.db_path().exists()}, headers=cors)
         claims, why = None, "missing"
@@ -1494,10 +1499,10 @@ def _exit_detail(mb):
     return d
 
 
-def _record_exit(reason, mb=None, wait_s=3.0):
+def _record_exit(reason, mb=None, wait_s=3.0, **more):
     """Write the exit record from a daemon thread and wait at most wait_s: a lock held by a request thread or a slow
     disk never stops the process from exiting."""
-    t = threading.Thread(target=lambda: service_life.exit_record(reason, **_exit_detail(mb if mb is not None else rss_mb())),
+    t = threading.Thread(target=lambda: service_life.exit_record(reason, **{**_exit_detail(mb if mb is not None else rss_mb()), **more}),
                          daemon=True, name="sports-exit-record")
     t.start()
     t.join(wait_s)
@@ -1505,10 +1510,11 @@ def _record_exit(reason, mb=None, wait_s=3.0):
 
 def _on_sigterm(signum, frame):
     """Render stops (deploys, restarts it starts) arrive as SIGTERM: record them so the next boot can tell them from an
-    OOM kill / crash ("unclean"), then terminate exactly as before."""
+    OOM kill / crash ("unclean"), then terminate exactly as before. doubt: Render asks a service that stopped answering in the same way."""
     import signal
+    doubt = "it was already ending itself" if _STATE["draining"] else service_life.stop_doubt()
     _STATE["draining"] = True
-    _record_exit("sigterm", wait_s=2.0)
+    _record_exit("sigterm", wait_s=2.0, doubt=doubt)
     _stop_children()
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
     os.kill(os.getpid(), signal.SIGTERM)

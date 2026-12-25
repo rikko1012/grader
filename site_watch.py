@@ -23,8 +23,9 @@ That answer and those issues are public, so what would tell a stranger how close
 storage) is one neutral sentence there (NEUTRAL). The detail is on /admin/watch only.
 
 Told although every page may still work: a service restarted without a release (boot(), noted by the new process as it starts, so a site
-that keeps restarting is told too, every time), and memory above MEM_WRONG of the limit in more than half of the last ten one-minute
-readings (it swings by hundreds of MB as the site cleans up, so ten high readings in a row hardly ever happen).
+that keeps restarting is told too, every time; not told, only in the log: a restart that Render asked for while the service was answering,
+which is what a saved setting, a restart by hand and Render's own maintenance are, see orderly_stop.py), and memory above MEM_WRONG of the
+limit in more than half of the last ten one-minute readings (it swings by hundreds of MB as the site cleans up, so ten high readings in a row hardly ever happen).
 
 What it does not see: a grade that is wrong, and a page that looks wrong on a phone.
 
@@ -37,7 +38,7 @@ provider asked for, whoever looks. Two things need no repair from here: a dead s
 (sports/books/store.take_lease), and every board keeps its last good copy when a read fails.
 
 Off switches: SCOUT_SITE_WATCH=0 = no thread, no reads, no writes, no messages. SCOUT_SITE_WATCH_REPAIR=0 = it looks and tells, and
-repairs nothing."""
+repairs nothing. SCOUT_ORDERLY_STOP=0 = every restart without a release is told, an orderly one as well."""
 import gzip
 import http.client
 import json
@@ -55,8 +56,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
+import orderly_stop
+
 VERSION = "sw-1"
-FLAG, REPAIR_FLAG = "SCOUT_SITE_WATCH", "SCOUT_SITE_WATCH_REPAIR"
+FLAG, REPAIR_FLAG, ORDERLY_FLAG = "SCOUT_SITE_WATCH", "SCOUT_SITE_WATCH_REPAIR", "SCOUT_ORDERLY_STOP"
 M, H = 60, 3600
 DAY = 24 * H
 
@@ -505,9 +508,14 @@ def read_restarts(state, now):
 
 
 def _own_restarts(boots, now):
-    """The sports service's starts with the release of the start before them. boots: the last ones it wrote down on its disk, oldest first."""
+    """The sports service's starts with the release of the start before them. boots: the last ones it wrote down on its disk, oldest first.
+    Left out: a start after a stop that was asked for and has no doubt in it (sports/service_life.stop_doubt)."""
     boots = [b for b in boots or () if isinstance(b, dict) and b.get("commit")]
-    return _happened([b.get("at") for a, b in zip(boots, boots[1:]) if a["commit"] == b["commit"]], now) if boots else UNKNOWN
+
+    def orderly(b):
+        end = _d(b.get("previous_exit"))
+        return end.get("reason") == "sigterm" and end.get("doubt") == "" and _on(ORDERLY_FLAG, None)
+    return _happened([b.get("at") for a, b in zip(boots, boots[1:]) if a["commit"] == b["commit"] and not orderly(b)], now) if boots else UNKNOWN
 
 
 def read_pace(doc, now):
@@ -1220,14 +1228,21 @@ def note(kind, rid, text, now=None):
 
 def _publish():
     """What public() answers from, made once a look: (last look, {row id: its words, since when, last told, every time it was told},
-    ids that are watched, how rows ended that are not fine again). The rows of one neutral sentence are one thing here."""
-    st, wrong, watching = _MEM["state"], {}, []
+    ids that are watched, how rows ended that are not fine again). The rows of one neutral sentence are one thing here. It has lasted since
+    the first row that is wrong right now. A row that was read as fine again and only waits to be over, and something that happened once,
+    last no longer: when there is nothing else, the newest of them counts (Dec 25: a restart was told as "for 23 min", the age of a memory
+    alarm that had been fine for four minutes)."""
+    st, wrong, watching, going, past = _MEM["state"], {}, [], {}, {}
     for r in RULES:
         p, rid = _d(st["open"].get(r.id)), OUTSIDE.get(r.id, r.id)
         if p and p.get("told"):
-            text, since, told, _ = wrong.get(rid) or (NEUTRAL.get(rid) or r.wrong, p["since"], 0, ())
             times = sorted(t for k in BEHIND.get(rid, (r.id,)) for t in st["told"].get(k) or [])
-            wrong[rid] = (text, min(since, p["since"]), max(told, p["told"]), times)
+            if r.once:
+                past.setdefault(rid, []).append(max(st["told"].get(r.id) or [p["since"]]))
+            else:
+                (past if p.get("good") else going).setdefault(rid, []).append(p["since"])
+            since = min(going[rid]) if rid in going else max(past[rid])
+            wrong[rid] = (NEUTRAL.get(rid) or r.wrong, since, max(wrong[rid][2] if rid in wrong else 0, p["told"]), times)
         elif p and r.wrong and rid not in watching:
             watching.append(rid)
     _MEM["public"] = (st["looked_at"], wrong, tuple(watching), {k: v[0] for k, v in st["ended"].items() if k not in OUTSIDE})
@@ -1431,7 +1446,10 @@ def pulse(srv):
             pass
         except (OSError, http.client.HTTPException):
             return
-        _MEM["pulses"].append((time.time(), min(time.monotonic() - t0, PULSE_WAIT_S)))
+        took = time.monotonic() - t0
+        _MEM["pulses"].append((time.time(), min(took, PULSE_WAIT_S)))
+        if took > orderly_stop.ASK_S:
+            orderly_stop.stumbled()
 
 
 def _site_jobs():
@@ -1471,9 +1489,14 @@ def gather(srv, now):
             "pulses": list(_MEM["pulses"]), "people": _people()}
 
 
+CALM = ("The site was asked to stop, was answering until then, and started again with the same release: a saved setting, a restart by hand or "
+        "Render's own maintenance. No message")
+
+
 def boot(srv, now=None):
     """Once per process, as it starts: a new process with the release number of the one before it is a restart without a release.
-    Told from here and not from a look, because a site that keeps restarting never gets as far as its first look."""
+    Told from here and not from a look, because a site that keeps restarting never gets as far as its first look. The one before it left a
+    note that proves an orderly stop (orderly_stop.py): one line in the log and nothing else, whatever is open stays as it was."""
     since, commit = _num(_d(getattr(srv, "STATS", None)).get("since")), (os.environ.get("RENDER_GIT_COMMIT") or "").strip()
     if not enabled() or since is None or not commit:
         return False
@@ -1481,21 +1504,26 @@ def boot(srv, now=None):
     now, due = time.time() if now is None else now, False
     with _LOCK:
         st = state()
-        before, st["boot"] = st["boot"], {"since": since, "commit": commit}
+        before, st["boot"] = st["boot"], {"since": since, "commit": commit, "id": orderly_stop.ID}
         again = before.get("commit") == commit and before.get("since") != since
-        if again:
+        doubt = orderly_stop.doubt_about(before.get("id"))
+        calm = again and doubt == "" and _on(ORDERLY_FLAG, None)
+        if again and not calm:
             st["restarts"] = [t for t in st["restarts"] if since - t < DAY] + [since]
             seen = read_restarts(st, now)
             due = ("wrong", "site_restarted") in update(st, {"site_restarted": seen}, now)
             memory = (st["seen"].get("site_memory") or [None, None, ""])[2]
             st["seen"]["site_restarted"] = list(seen)
             _publish()
-    if again:
-        note("restart", "site_restarted", BY_ID["site_restarted"].wrong + (f". Memory at the last look before it: {memory}" if memory else ""), now)
+    if calm:
+        note("restart", "site_restarted", CALM, now)
+    elif again:
+        end = "Nobody had asked it to stop" if doubt is None else f"It was asked to stop, but {doubt}" if doubt else "It was asked to stop"
+        note("restart", "site_restarted", f"{BY_ID['site_restarted'].wrong}. {end}" + (f". Memory at the last look before it: {memory}" if memory else ""), now)
         if due:
             note("wrong", "site_restarted", _said("wrong", "site_restarted"), now)
     save()
-    return again
+    return again and not calm
 
 
 def _said(kind, rid):
@@ -1575,6 +1603,7 @@ def forever(srv, ready=lambda: True, sleep=time.sleep, clock=time.time):
                 break
             sleep(min(PULSE_S, left))
             _quiet(lambda: pulse(srv))
+            _quiet(orderly_stop.look)
 
 
 def start(srv, ready=lambda: True):

@@ -9,7 +9,8 @@ Nothing is kept between runs except those issues: a comment nobody sees in each 
 told. This repository is public, so an issue says what is wrong and for how long and nothing else.
 
 One issue per problem
-  The same problem back within a day = the same issue again, with a comment that says how many times it has happened.
+  Once more while its issue is open = a comment there. Back within a day after it was closed = a new issue; both say how many times it
+  has happened. A closed issue is never opened again: the comment and the opening were two mails about one thing (Dec 25, #521).
   URGENT rows are always told on the first run that sees them, whatever else went out that day.
   Small things: PER_DAY mails a day in issues of their own. What is over that, or three and more at once, goes into ONE collecting
   issue: its list always shows what is wrong now, a row that ended leaves it, and one that comes back is told again.
@@ -287,7 +288,7 @@ class Desk:
         return good
 
     def _open(self, rows, mails, many):
-        doc = {**self._words(rows, mails, many, seen=None if many else self._fired(next(iter(rows)))), "labels": [LABEL]}
+        doc = {**self._words(rows, mails, many, seen=None if many else self._fired(next(iter(rows)))), "labels": [LABEL]}     # the only mail
         if not self.issues:
             gh._req("POST", "/labels", {"name": LABEL, "color": "d73a4a", "description": "Opened and closed by the site watch"})
         owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
@@ -300,9 +301,21 @@ class Desk:
         code, _ = gh._req("PATCH", f"/issues/{i['number']}", change)
         return self._say(code, code == 200, "Changed", words)
 
-    def _comment(self, i, words):
-        code, _ = gh._req("POST", f"/issues/{i['number']}/comments", {"body": words})
+    def _comment(self, i, words, rows):
+        mark = " ".join(f"{r} {round(self.now)}" for r in rows)
+        code, _ = gh._req("POST", f"/issues/{i['number']}/comments", {"body": f"{words}\n\n<!-- site-watch: {mark} -->"})
         return code
+
+    def _went_out(self, i):
+        """{row id: when} of the comments that went out although the issue does not know it: GitHub took the comment and then not the new
+        text of the issue, or its answer was lost. They are not sent again."""
+        code, got = gh._req("GET", f"/issues/{i['number']}/comments?since={time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(i['mails'][-1]))}&per_page=100")
+        out = {}
+        for c in got if code == 200 and isinstance(got, list) else ():
+            mark = MARK.search(str(c.get("body") or ""))
+            if mark and (c.get("user") or {}).get("login") == BOT:
+                out.update({r: t[-1] for r, t in _marks(mark[1]).items() if t and t[-1] > i["mails"][-1]})
+        return out
 
     # ---- the words
     def _words(self, rows, mails, many, fine=None, seen=None):
@@ -343,7 +356,9 @@ class Desk:
         """Did the site have to tell it once more since the last mail about it? A restart while the memory alarm is open is such a case."""
         fired = self._fired(rid)
         if fired is None:
-            return False
+            return bool(i["fine"])                      # it was fine in between, as far as this job can see
+        if i["seen"] is None and i["fine"]:
+            return True
         if i["seen"] is None:                           # this job saw it before the site did: the same thing, now with the site's own time
             self._edit(i, f"the time of it, {rid}", body=self._words(i["rows"], i["mails"], False, i["fine"], fired)["body"])
             return False
@@ -351,22 +366,33 @@ class Desk:
 
     # ---- a problem of its own
     def again(self, i, rid):
-        """The same problem once more: a comment, which is a mail, and then the issue open with the new count."""
+        """The same problem once more. Its issue is open: a comment, which is the mail, and then the new count in its text. It is closed: a new
+        issue that goes on counting, which is one mail as well."""
         if not self._may(i):
             return False
         mails = [*self._today(i["mails"]), self.now]
+        if not i["open"]:
+            return self._open({rid: mails}, mails, False)
+        sent, fired = self._went_out(i).get(rid), self._fired(rid)
+        if sent and (fired is None or fired <= sent + SAME_S):
+            mails[-1] = sent
+            return self._edit(i, f"told before, {rid}", **self._words({rid: mails}, mails, False, seen=fired or i["seen"]))
         times = max(len(mails), (self.alarms[rid] or {}).get("times") or 0)
         words = ("Again" + (f", the {_nth(times)} time in 24 hours" if times > 1 else "")) + f": {_line(rid, self.alarms[rid], self.now)}"
-        code = self._comment(i, words)
+        code = self._comment(i, words, [rid])
         if code in (403, 404, 410, 422):                # deleted or locked by a person: a new issue instead
             return self._open({rid: mails}, mails, False)
         if not self._say(code, code == 201, "Told", words):
             return False
-        return self._edit(i, f"open, {rid}", state="open", **self._words({rid: mails}, mails, False, seen=self._fired(rid) or i["seen"]))
+        return self._edit(i, f"told once more, {rid}", **self._words({rid: mails}, mails, False, seen=self._fired(rid) or i["seen"]))
 
     def one(self, rid):
-        old = next((i for i in self.issues if not i["open"] and not i["many"] and list(i["rows"]) == [rid] and rid != "drill"
-                    and self.now - max(i["closed"] or 0, i["mails"][-1]) < DAY), None)
+        old = max((i for i in self.issues if not i["open"] and not i["many"] and list(i["rows"]) == [rid] and rid != "drill"
+                   and self.now - max(i["closed"] or 0, i["mails"][-1]) < DAY), key=lambda i: i["mails"][-1], default=None)
+        fired = self._fired(rid)
+        if old and fired is not None and old["seen"] is not None and fired <= old["seen"] + SAME_S:
+            self.log(f"Not told again: {rid}. The closed issue #{old['number']} was about this very time")     # a record read back from before its end
+            return True
         return self.again(old, rid) if old else self._open({rid: [self.now]}, [self.now], False)
 
     def end(self, i, how):
@@ -386,21 +412,24 @@ class Desk:
         rows = {**left, **{r: [self.now] for r in new}}
         if i is None:
             return self._open(rows, [self.now], True)
+        if not i["open"]:                               # as in again(): a new list that goes on counting, never the old one once more
+            return self._may({**i, "rows": rows}) and self._open(rows, [*self._today(i["mails"]), self.now], True)
         late = [r for r, t in rows.items() if not t or t[-1] > i["mails"][-1]]      # on the list, but no mail has named them yet
-        mails, back = i["mails"], {} if i["open"] else {"state": "open"}
+        mails, sent = i["mails"], self._went_out(i) if late else {}
+        if sent:
+            rows.update({r: [sent[r]] for r in late if r in sent})
+            late, mails = [r for r in late if r not in sent], sorted({*mails, *sent.values()})
         if late:
             if self._may({**i, "rows": dict.fromkeys(late)}):
                 words = "Also wrong now:\n" + "\n".join(f"- {_line(r, self.alarms.get(r), self.now)}" for r in late)
-                code = self._comment(i, words)
+                code = self._comment(i, words, late)
                 if code in (403, 404, 410, 422):
                     return self._open(rows, [self.now], True)
                 if not self._say(code, code == 201, "Told", "also wrong now: " + ", ".join(late)):
                     return False
                 mails = [*mails, self.now]
-            elif back:
-                return False                            # opening it again would be a mail as well
         if new or len(left) < len(i["rows"]) or mails is not i["mails"]:
-            return self._edit(i, f"the list is now {', '.join(rows)}", **back, **self._words(rows, mails, True))
+            return self._edit(i, f"the list is now {', '.join(rows)}", **self._words(rows, mails, True))
         return True
 
 
@@ -418,7 +447,7 @@ def sync(alarms, over, issues, now, log):
                 known.update(i["rows"])
         else:
             rid = next(iter(left))
-            if not i["many"] and rid not in known and rid in alarms and (i["fine"] or desk._newer(i, rid)):
+            if not i["many"] and rid not in known and rid in alarms and desk._newer(i, rid):
                 desk.again(i, rid)
             known.update(i["rows"])
     for i in issues:                                    # closed by a person while it goes on: the owner knows
@@ -433,7 +462,7 @@ def sync(alarms, over, issues, now, log):
                 known.add(r)
     new = [r for r in alarms if r not in known]
     small = [r for r in new if r not in URGENT]
-    spent = sum(len(desk._today(i["mails"])) for i in issues if not i["many"] and not URGENT.intersection(i["rows"]))
+    spent = len({(r, round(t)) for i in issues if not i["many"] and not URGENT.intersection(i["rows"]) for r in i["rows"] for t in desk._today(i["mails"])})
     alone = [r for r in new if r in URGENT] + (small if len(small) <= 2 and spent + len(small) <= PER_DAY else [])
     for rid in alone:
         desk.one(rid)
@@ -441,7 +470,7 @@ def sync(alarms, over, issues, now, log):
     if many and not many[1] and not small:
         desk.end(many[0], "over")
     elif many or small:
-        i, left = many or (next((i for i in issues if i["many"] and i["closed"] and now - i["closed"] < DAY), None), {})
+        i, left = many or (max((i for i in issues if i["many"] and i["closed"] and now - i["closed"] < DAY), key=lambda i: i["mails"][-1], default=None), {})
         desk.collect(i, left, small)
     return desk.ok
 

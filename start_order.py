@@ -8,13 +8,16 @@ when each step began and how long it was waited for; memprof.json?action=cpu sho
 
 The stop. Python is the container's first process, and Linux ignores SIGTERM for a first process that has no handler: every release
 waited until Render killed it, and nothing could be saved. on_signal() asks for the stop, stop() writes what the next process can use
-(board_handoff) within SAVE_S, lets answers that are being sent finish, and the process ends."""
+(board_handoff) within SAVE_S, lets answers that are being sent finish, and the process ends. The very first thing written is the note
+that the stop was asked for (orderly_stop): without it the next process tells the owner about a restart without a release."""
 import os
 import queue
 import signal
 import threading
 import time
 import traceback
+
+import orderly_stop
 
 SAVE_S = 4.0                 # a slow disk never holds the restart up: after this the process ends without the file
 LAST_ANSWERS_S = 1.0
@@ -126,7 +129,10 @@ def state():
 
 def on_signal():
     """From the main thread only (Python allows nothing else)."""
-    signal.signal(signal.SIGTERM, lambda *_: ASKED.put("stop"))
+    def asked(*_):
+        ASKED.put("stop")
+        orderly_stop.asked()                             # only for the signal: a web server loop that ends by itself is no orderly stop
+    signal.signal(signal.SIGTERM, asked)
 
 
 def wait_for_stop():
@@ -158,4 +164,5 @@ def stop(srv, folder, end=os._exit, nap=time.sleep):
     except BaseException:                                # noqa: BLE001 - no thread: end without the file
         pass
     nap(LAST_ANSWERS_S)
+    orderly_stop.wait(t0 + SAVE_S + LAST_ANSWERS_S - time.monotonic())
     end(0)
