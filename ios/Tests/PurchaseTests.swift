@@ -605,7 +605,8 @@ final class MemberServer:URLProtocol {
     }
     /// The test store of iOS 27.0 and 27.1 answers a simulated error with one of its own (ASDServerErrorDomain 907). Asked here without the app.
     private func storeSimulatesErrors() async throws -> Bool {
-        let item=try XCTUnwrap(try await Product.products(for:[Self.monthly]).first)
+        let plans=try await Product.products(for:[Self.monthly])
+        let item=try XCTUnwrap(plans.first)
         try await store.setSimulatedError(.generic(.userCancelled),forAPI:.purchase)
         var honoured=false
         do {if case .userCancelled=try await item.purchase(){honoured=true}}
