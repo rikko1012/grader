@@ -251,6 +251,8 @@
   /* ---- time ---- */
   const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  /* a start inside one of Genie's sentences comes as the server's UTC text: the member reads it in their own time zone, as on the card */
+  const localSay = (x) => String(x).replace(/(?:\bat )?\b(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?)(?:Z|\+00:00)?(?: UTC)?/g, (all, at) => { const t = new Date(at + "Z"); return isNaN(t) ? all : t.toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }); });
   function when(iso) {
     if (!iso) return "";
     const d = new Date(iso), now = new Date(), next = new Date(now.getTime() + 86400000);
@@ -2103,7 +2105,7 @@
       if (R.me?.features) R.me.features.genie_ai = d.ai_permission;
       if (G.seq !== tok) return void (!G.busy && !G.perm && P.tab === "genie" && paintDrawer());   /* another side or line by now: only the switch is new */
       if (d.ai_permission === "ask" && !d.sentences) { G.perm = { q }; return; }
-      G.ans = d.sentences; G.quota = d.quota; G.intro = d.intro || null;
+      G.ans = d.sentences.map(localSay); G.quota = d.quota; G.intro = d.intro || null;
     } catch (e) {
       if (G.seq !== tok) return;
       const c = e instanceof ApiError ? e.status : 0;
@@ -2936,7 +2938,7 @@
         catch (e) { if (!n) window.scoutBuild?.assetFailed?.(); throw e; }
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
-      HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
+      HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
         showClear, research, researchDoc, cachedResearch, keptResearch, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();

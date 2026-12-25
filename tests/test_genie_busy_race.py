@@ -23,7 +23,7 @@ const esc = s => String(s == null ? '' : s), num = x => typeof x === 'number' &&
 const sideWord = s => s, countOf = () => 0, when = s => String(s), $ = () => null;
 const R = {me: {features: {genie: true}}}, H = {histSide: 'over', detail: 'A'};
 const C = {tallies: () => ({l10: null}), siblings: () => [], chanceOf: () => null,
-           printedChanceOf: () => null, chanceNote: () => ''};   // pb-2 print helpers upgrade.js passes to mount (hub falls back if absent)
+           printedChanceOf: () => null, chanceNote: () => '', localSay: x => String(x)};   // pb-2 print helpers upgrade.js passes to mount (hub falls back if absent)
 const matchMedia = () => ({matches: false});                 // a mouse, not a finger
 const launched = () => false;                                // the launch parts (Dec 24): off here
 const RECS = {A: {sport: 'nba', scout: {projection: null}, player: {name: 'P'}, market: {period_label: 'G', stat_label: 'pts'},
@@ -34,7 +34,7 @@ let paints = 0; const paintBody = () => { paints++; };
 """
 
 DRAWER_STUBS = r"""
-const esc = s => String(s == null ? '' : s), $ = () => null;
+const esc = s => String(s == null ? '' : s), $ = () => null, localSay = x => String(x);
 class ApiError extends Error {}
 const R = {me: {features: {genie: true}}};
 const P = {side: 'over', rec: {key: 'recA', sport: 'nba', offer: {platform: 'pp', offer_id: 'o1', revision: 1}}};

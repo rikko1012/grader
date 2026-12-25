@@ -92,7 +92,11 @@ def test_old_lines_cannot_be_added(phone, how):
     assert rows and p.locator(ADD).first.is_enabled()
     b.mode = how
     minutes(p, 2.5)
-    assert p.evaluate(ROWS) == rows and p.locator(ADD).first.is_enabled()     # a short loss: nothing goes away
+    assert p.evaluate(ROWS) == rows                                           # a short loss: nothing goes away
+    if how == "lost":
+        assert p.locator(ADD).first.is_enabled()
+    else:                                                                     # the proxy's page is a failed read (Dec 25), as on the site: it is said, and nothing is added until a board comes
+        assert "NBA did not refresh. You see the last lines we have." in " ".join(p.locator("#hub-sources").inner_text().split()) and p.locator(ADD).first.is_disabled()
     for _ in range(40):                                                       # four minutes after the last real answer, at the page's next question
         seconds(p, 6)
         n = p.locator(ADD)

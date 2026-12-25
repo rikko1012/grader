@@ -6,7 +6,7 @@
   'use strict';
   if (!window.ScoutV3) return;
   var V = window.ScoutV3, esc = V.esc;
-  var S = {seq: 0, busy: false, building: false, told: false};                    /* told: what the words still hold was said */
+  var S = {seq: 0, busy: false, building: false, told: false, own: '', put: ''};  /* told: what the words still hold was said. own: the member's number of slips before the words set it to put */
   function on() { return / genieall /.test(' ' + (document.documentElement.getAttribute('data-launch') || '') + ' '); }
   function $(id) { return document.getElementById(id); }
   function quoted(list) { return list.map(function (x) { return '\u201c' + x + '\u201d'; }).join(', '); }
@@ -42,12 +42,17 @@
     if (yes) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
   }
   function build(d, tok) {
-    var G = window.GraderGenie, c = d.command || {}, line = G.words(c, d.found) || 'With the settings below';
+    var G = window.GraderGenie, c = Object.assign({}, d.command), form = $('hub-generation-slips');
+    var own = S.own && form.value === S.put ? S.own : form.value, rest = G.words(Object.assign({}, c, {slips: 0}), d.found);
+    c.slips = c.slips || Number(own);                                                /* "slips" without a number: the member's own, not that of the request before */
+    var line = G.words(c, d.found) + (rest ? '' : ' \u00b7 With the settings below');
     S.building = true; S.rest = null;
     show(line, false, 'Building\u2026');
     return Promise.resolve(G.build(c, d.found, d.lost, true)).then(function (x) {
       if ($('gb-q').value.trim() !== S.text) G.drop();                                /* other words by now */
-      if (tok === S.seq) show(line, x && x.ok ? '<button type="button" class="gb-chip" data-gb-see>See the slips</button>' : false, x && x.said, true);
+      S.own = form.value !== own ? own : ''; S.put = form.value;
+      if (tok === S.seq) show(line, (x && x.ok ? '<button type="button" class="gb-chip" data-gb-see>See the slips</button>' : '') +
+        (S.own ? '<button type="button" class="gb-chip" data-gb-undo>Undo: back to ' + esc(S.own) + (S.own === '1' ? ' slip' : ' slips') + '</button>' : ''), x && x.said, true);
     });
   }
   function settle(work, tok) {
@@ -55,7 +60,8 @@
   }
   /* a setting below was changed by hand: the last answer's line is not about it any more. What no control shows (names, a letter, an hour) stays in
      for Generate slips while the words stand in the field, and is said */
-  function formUsed() {
+  function formUsed(e) {
+    if (!S.building && e && e.target && e.target.id === 'hub-generation-slips') S.own = '';                    /* the member's own choice now */
     if (S.busy || S.told || !document.querySelector('#gb-out .gb-line')) return;
     var held = window.GraderGenie.held();
     S.rest = null; S.seq++; S.told = !!held;
@@ -108,6 +114,13 @@
         if (first) first.scrollIntoView({block: 'start'});
         return;
       }
+      if (e.target.closest('[data-gb-undo]')) {                                      /* the number of slips as it stood in the form; what was built stays */
+        var n = $('hub-generation-slips');
+        if (!S.own || !n) return;
+        n.value = S.own; n.dispatchEvent(new Event('change', {bubbles: true}));
+        $('gb-out').tabIndex = -1; $('gb-out').style.outline = 'none'; $('gb-out').focus({preventScroll: true});
+        return;
+      }
       if (rest && S.rest) { busy(true); settle(build(S.rest, ++S.seq), S.seq); return; }
       if (!b) return;
       $('gb-q').value = b.getAttribute('data-gb');
@@ -125,7 +138,7 @@
     var box = $('hub-generation-sports');
     if (box && window.MutationObserver) new MutationObserver(function (list) {
       var c = document.querySelector('#gb-out .gb-chips');
-      if (c && !S.busy && !c.querySelector('[data-gb-rest],[data-gb-see]') && list.some(function (m) { return m.addedNodes.length && m.target === box; })) c.outerHTML = chips();
+      if (c && !S.busy && !c.querySelector('[data-gb-rest],[data-gb-see],[data-gb-undo]') && list.some(function (m) { return m.addedNodes.length && m.target === box; })) c.outerHTML = chips();
     }).observe(box, {childList: true});
     return true;
   }

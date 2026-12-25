@@ -230,7 +230,7 @@ def test_a_team_that_does_not_play_today_is_said_and_one_tap_builds_the_rest(mem
     assert "nothing would be left out" in said and "Check the spelling" in said and "not on the board" not in said and not built(p) and val(p, "book") == "prizepicks", said
     p.locator("#gb-out [data-gb-rest]").tap()
     said = result(p)
-    assert "slips generated and rechecked" in said and "Nothing was left out for \u201clakers\u201d" in said and "Left out" not in said and (val(p, "book"), val(p, "count"), ticked(p)) == ("underdog", "2", ["cs2"]), said
+    assert "1 of 1 slip generated and rechecked" in said and "Nothing was left out for \u201clakers\u201d" in said and "Left out" not in said and (val(p, "book"), val(p, "count"), ticked(p)) == ("underdog", "2", ["cs2"]), said
 
 
 def test_the_example_builds_and_the_desktop_shows_the_same_field(member, fx):  # noqa: F811

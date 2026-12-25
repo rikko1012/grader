@@ -77,7 +77,8 @@
      happened: its own rule takes over, no line of that sport can be added any more, and the rows go if it lasts.
      A slow server is no lost connection. The page stops a read by itself after 15 s: that one is not asked again and nobody is told
      "No connection"; the line above the bottom bar says from when the lines are once that is some minutes ago (on All it names the sport), and the page
-     asks at its own next time. Neither is a server that says something, whatever it is: during a release the proxy answers in its place. This file adds no question to a server that is behind: one more after a lost answer (twice: not again until that board has come),
+     asks at its own next time. Neither is a server that says something, whatever it is: during a release the proxy answers in its place, with a page
+     of its own. The page hears that answer as it is and says what it says for any read that failed. This file adds no question to a server that is behind: one more after a lost answer (twice: not again until that board has come),
      one after "Connected again", later each time no board came of it (tries), and none while the last board was slow (slow). */
   var ask = W.fetch, off = 0, born = D.querySelector('#hub-rows [data-record]') ? Date.now() : 0, last = {}, behind = {}, gone = {}, HOLD = 240000, asked = {}, next = 0, gap = 0, voice = null, twice = {}, tries = 0, slow = 0, pause = 0, old = 0;
   var BOARD = /^\/api\/upgrade\/board(?:\?(?:.*&)?sport=([a-z0-9]+)|\?|$)/;
@@ -209,7 +210,6 @@
     function same(e) {
       if (!age(key)) last[key] = from;
       if (Date.now() - age(key) < HOLD) return new Response(null, {status: 304});
-      if (e instanceof Response) return e;
       throw e || new TypeError('No answer');
     }
     /* one small question tells whether the server is there. Anything answers: only the boards do not come, it is behind and not gone */
@@ -219,7 +219,7 @@
     }
     return real(off ? Promise.race([p, wait(4000).then(function () { throw 0; })]) : p).then(ok, function (e) {
       if (stopped()) return same(e);
-      if (e instanceof Response) { proxy(); return same(e); }
+      if (e instanceof Response) { proxy(); return e; }
       if (off || navigator.onLine === false || twice[key]) return lost(e);
       /* one lost answer is no lost connection (a phone that wakes up loses what was under way): once more, then it is */
       twice[key] = true;
@@ -227,7 +227,7 @@
         if (stopped()) return same(e);
         var stop = new AbortController(), t = setTimeout(function () { stop.abort(); }, 8000);
         if (page) page.addEventListener('abort', function () { stop.abort(); }, {once: true});
-        return real(ask.call(W, url, Object.assign({}, how, {signal: stop.signal}))).then(function (r) { clearTimeout(t); return ok(r); }, function (x) { if (x instanceof Response) { proxy(); return same(x); } if (!stop.signal.aborted) return lost(x); late(); return same(x); });
+        return real(ask.call(W, url, Object.assign({}, how, {signal: stop.signal}))).then(function (r) { clearTimeout(t); return ok(r); }, function (x) { if (x instanceof Response) { proxy(); return x; } if (!stop.signal.aborted) return lost(x); late(); return same(x); });
       });
     });
   };

@@ -5,7 +5,8 @@ controls from the answer.
 
 read(text, surface) -> {"command", "names", "unknown", "sure", "skipped"}     surface: "board" or "build"
   command  only what was asked, in our own closed lists below; None when nothing was, as for a plain player or team name on the board. {} is a request
-           that sets no control: "build me a slip", or only names ("no lakers"). Keys: sports, side, stats, book, min_grade, soon, and on the board sort; in Auto-build picks, slips, entry,
+           that sets no control: "nba slips" without the nba, or only names ("no lakers"). In Auto-build "a slip" is one slip and "slips" without a
+           number keeps the form's own number. Keys: sports, side, stats, book, min_grade, soon, and on the board sort; in Auto-build picks, slips, entry,
            chance_first.
   names    [{"text": "lakers", "out": True}]: runs of words we do not know, in order, for the page to look up among its players and teams.
            "out" after no / without / except / not. "vs": True when it is the opponent ("overs vs lakers"), with "beside": True straight after
@@ -52,7 +53,7 @@ _STAT = _table("""
 points: point, pts, pt, buckets, points scored
 rebounds: rebound, rebs, reb, boards
 assists: assist, asts, ast, dimes
-threes: three pointers, three pointer, 3 pointers, 3 pointer, 3pointers, 3s, 3pt, 3pts, 3 pt, 3pm, 3ptm, 3 pt made, three point, treys, made threes, threes made, threees
+threes: three pointers, three pointer, 3 pointers, 3 pointer, 3pointers, 3s, 3pt, 3pts, 3 pt, 3pm, 3ptm, 3 pt made, three point, treys, made threes, threes made, threees, 3 pointers made, 3-pointers made, three pointers made
 steals: steal, stls
 blocks: block, blks, blk, blocked shots
 turnovers: turnover, tos
@@ -61,8 +62,8 @@ pts+rebs
 pts+asts
 rebs+asts
 blks+stls: stocks
-double double: double doubles, double-double, double-doubles
-triple double: triple doubles, triple-double, triple-doubles
+double double: to record a double double, record a double double, double doubles, double-double, double-doubles
+triple double: to record a triple double, record a triple double, triple doubles, triple-double, triple-doubles
 fantasy: fantasy score, fantasy points, fantasy pts, fantasy scores, fpts, fs
 kills: kill, killz
 headshots: headshot, head shots, head shot, hs, heads, hses
@@ -74,13 +75,13 @@ receiving yards: receiving yds, rec yards, rec yds, receiver yards
 rush+receiving yards: rush+rec yards, rushing and receiving yards, rushing and receiving yds, rush and rec yards, rush and rec yds, rush+rec yds, rush+rec, rushing+receiving yards, rushing+receiving yds
 pass+rush yards: passing and rushing yards, pass and rush yards, pass+rush yds, pass+rush, passing+rushing yards
 receptions: reception, recs, catches, catch
-touchdowns: touchdown, tds, td, anytime td, anytime touchdown
+touchdowns: touchdown, tds, td, anytime td, anytime touchdown, anytime tds, anytime touchdowns
 passing touchdowns: passing tds, pass tds, passing td, pass td
 pass attempts: passing attempts
 completions: pass completions
 int: ints, interception, interceptions, interceptions thrown, passing interceptions, picks thrown
 rush attempts: rushing attempts, carries
-field goals: field goals made, fgs
+field goals: field goals made, fgs, fg made, fgm
 kicking points: kicker points
 sacks: sack
 goals: goal
@@ -109,6 +110,81 @@ double faults: double fault
 games won: total games won
 sets won
 break points won: break points, breakpoints won, breakpoints
+fta: free throws attempted, free throw attempts, free throws att
+ftm: free throws made, free throws, free throw
+fg attempted: fga, field goals attempted, field goal attempts
+3pta: 3 pt attempted, 3-pt attempted, 3 pt attempts, threes attempted, three pointers attempted, 3 pointers attempted, 3 pt att, 3-pt att
+2-pt att: 2 pt att, 2 pt attempted, two pointers attempted, 2 pointers attempted
+2-pt made: 2 pt made, two pointers made, 2 pointers made, two pointers
+offensive rebounds: offensive rebs, oreb, orebs
+defensive rebounds: defensive rebs, dreb, drebs
+personal fouls
+dunks
+defensive ints: defensive int, defensive interceptions
+rushing touchdowns: rushing tds, rush tds, rushing td, rush td
+receiving touchdowns: receiving tds, rec tds, receiving td, rec td
+rush+receiving touchdowns: rush+rec tds, rushing+receiving tds, rushing+receiving touchdowns, rushing and receiving touchdowns, rushing and receiving tds, rush and rec tds
+pass+rush+rec tds: passing+rushing+receiving touchdowns
+first td scorer: first touchdown scorer
+longest completion: longest pass, longest pass completion
+longest reception: longest rec, longest catch
+longest rush: longest run
+longest fg made yds: longest fg, longest field goal, longest fg made
+shortest fg made yds: shortest fg, shortest field goal, shortest fg made
+first fg distance
+last fg distance
+field goal yards
+pat made: pats made
+xp made
+fumbles lost: fumbles
+passer rating
+completion percentage: completion pct
+consecutive pass completions: consecutive completions
+comp in 1st 10 pass att
+completions in first 10 pass attempts
+halves with 100+ pass yards: halves with 100+ pass yds
+halves with 25+ receiving yards: halves with 25+ rec yds
+halves with 25+ rush yards: halves with 25+ rush yds
+qtrs with 20+ pass yds
+qtrs with 25+ pass yds
+qtrs with 30+ pass yds
+qtrs with 50+ pass yds
+quarters with 25+ pass yards
+quarters with 1+ reception
+quarters with 5+ rush yards
+punts
+punts inside 20
+punt touchbacks: touchbacks
+targets: receiving targets, rec targets
+rush yards per carry: yards per carry
+rush yards in first 5 attempts
+yards on 1st rec: yards on first rec, yards on 1st reception
+yards on first reception: first reception yards
+yards on 1st rush: yards on first rush, first rush yards
+sacks taken
+solo tackles
+tackles+assists: tackles+ast, tackles+asts, tackles and assists combined
+anytime goalscorer: anytime goal scorer
+first goalscorer: first goal scorer
+plus minus: plus and minus
+time on ice: toi
+1h goals: first half goals, 1st half goals
+attempted dribbles: dribbles
+clearances
+crosses
+fouls
+goalie fantasy score: goalkeeper fantasy score
+outfield fantasy score
+shots assisted
+shots attempted
+hits+runs+rbis: h+r+rbi, h+r+rbis, hrr
+damage
+total games
+1st set total games: first set total games, 1st set games
+2nd set total games: second set total games, 2nd set games
+1st set total games won: first set total games won, 1st set games won
+total sets
+total tie breaks: tie breaks, tiebreaks, tie breakers, tiebreakers
 """)
 STATS = tuple(dict.fromkeys(_STAT.values()))
 _COMBO = {frozenset(k): v for k, v in ((("points", "rebounds", "assists"), "pts+rebs+asts"), (("points", "rebounds"), "pts+rebs"),
@@ -171,7 +247,7 @@ _say("sort", "best", "higher grade, higher grades, higher graded, higher rated, 
 _say("entry", "power", "power, power play, powerplay, power plays, power slip")
 _say("entry", "flex", "flex, flex play, flexplay, flex plays, flexes, flexed")
 _say("pick", None, "pick, picks, leg, legs, man, men, legger, leggers, picker, team parlay, teamer, pic, pics, pik, piks, player slip")
-_say("slip", 1, "slip, parlay, entry, lineup, ticket, card, parley, slp")
+_say("slip", 1, "slip, single slip, parlay, single parlay, entry, lineup, ticket, card, parley, slp")
 _say("slip", 2, "slips, parlays, entries, lineups, tickets, cards, parleys, slps")
 _say("neg", None, "no, without, except, except for, not, excluding, exclude, skip, avoid, minus, leave out, leaving out, anyone but, anybody but, anything but, everyone but, "
      "everybody but, everything but, all but, besides, other than, apart from, aside from, don't want, dont want, do not want, don't include, dont include, do not include, don't use, "
@@ -182,7 +258,7 @@ _say("and", None, "and")
 _say("only", None, "only, just, strictly, purely, exclusively, all, nothing but")
 _say("day", None, "today, tonight, tonight's, tonights, today's, todays")
 # known, and no control does it: never looked up as a name, never passed over in silence
-_say("bad", None, "first touchdown, first touchdowns, first td, first tds, first td scorer, first touchdown scorer, 1st td, 1st touchdown, last touchdown, last td, first goal, first goal scorer, "
+_say("bad", None, "first touchdown, first touchdowns, first td, first tds, 1st td, 1st touchdown, last touchdown, last td, first goal, "
      "first basket, first blood, first kill, first kills, young players, young player, young guys, rookie, rookies, women, womens, women's, woman, wta, atp, mens, men's, starters, bench, "
      "bench players, quarterbacks, qbs, running backs, wide receivers, tight ends, centers, guards, forwards, awpers, lower graded, lower rated, "
      "not only, not just, tomorrow, tomorrow's, yesterday, weekend, week, worse, worst, below, above, exactly, average, alt, alts, alternate, "
@@ -239,6 +315,7 @@ def _grade(s):
 def _tokens(text):
     """Lower-case words, with "," for every stop between two parts of the request. Grades and counts are one token each: "=B+", "#4"."""
     t = " ".join(str(text)[:TEXT_MAX].lower().replace("=", " ").replace("\u2019", "'").replace("\u2018", "'").replace("\u2013", "-").replace("\u2014", " , ").split())
+    t = re.sub(r" ?\(combo\)", "", t)                 # "INT (Combo)" is the INT of two players: that stat's rows
     t = re.sub(r"\bw/o\b", "without ", t)
     t = re.sub(r"\bw/", "with ", t)
     t = re.sub(r"\bo/u\b", "over and under", t)
@@ -421,6 +498,18 @@ def _numbers_in_names(items):
             if after == "name" and w.isdigit() and (len(w) > 1 or not i) or before == "name" and w[0] == "0":
                 out[i] = ("name", None, w)
     return out
+
+
+_ONE_SLIP = ("player slip", "team parlay", "power slip")
+
+
+def _one_slip(items):
+    """They said slip, parlay or ticket, one of it: "a slip", "a 4-pick nba slip". "Slips" anywhere, or "3 picks a slip", leaves the number open."""
+    words = [w for _, _, w in items]
+    if any(k == "slip" and v == 2 or k == "bad" and re.search(r"\b(?:slips?|parlays?|entr(?:y|ies)|lineups?|tickets?)$", w) for k, v, w in items):
+        return False
+    one = [i for i, (k, v, w) in enumerate(items) if k == "slip" and v == 1 or w in _ONE_SLIP]
+    return any(not (i and words[i - 1] in ("each", "every") or i > 1 and words[i - 1] in ("a", "the") and words[i - 2] in ("picks", "legs")) for i in one)
 
 
 _HOLDS = ("sport", "side", "stat", "book", "grade", "letter", "soon", "sort", "entry", "picks", "slips", "both")      # words that set something
@@ -620,6 +709,8 @@ def read(text, surface="board"):
         c["sort"] = "start"
     if not build and "sort" in c and "start" in how and c["sort"] != "start" and not c.get("soon"):
         unknown += [w for v, w in sorts if v == "start"]
+    if build and "slips" not in twice and _one_slip(items):
+        c["slips"] = 1
     keys = BUILD_KEYS if build else BOARD_KEYS
     command = {k: c[k] for k in keys if k in c} or ({} if any(n["out"] for n in names) or build and (made or how or names) else None)
     unknown = list(dict.fromkeys(unknown))
@@ -638,7 +729,7 @@ _FIELDS = {
     "soon": "true only when asked for what starts within the next hour",
     "sort": '"chance" for safest or most likely first, "grade" for best first, "start" for what starts first',
     "picks": f"how many picks in one slip, {PICKS[0]} to {PICKS[1]}",
-    "slips": f"how many slips to build, {SLIPS[0]} to {SLIPS[1]}",
+    "slips": f"how many slips to build, {SLIPS[0]} to {SLIPS[1]}: 1 for \"a slip\", left out for \"slips\" without a number",
     "entry": '"power" or "flex"',
     "chance_first": "true when asked for the safest or most likely picks",
 }
