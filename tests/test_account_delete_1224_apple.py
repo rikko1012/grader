@@ -1,7 +1,10 @@
 """delacct-1224: a member who subscribed in the iPhone app. Real cookies of apple_purchase.py, Apple itself is a stand-in."""
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+import requests
 
 pytest.importorskip("appstoreserverlibrary", reason="Apple's library (requirements.txt) is not on this machine")
 from appstoreserverlibrary.models.Status import Status
@@ -96,6 +99,90 @@ def test_somebody_whose_apple_plan_ended_or_was_not_paid_can_delete(bought, appl
     r = post("DELETE")
     assert (r.status_code, r.json()["done"]) == (200, True), r.text
     assert w.session(held) is None and "Your account data is deleted." in get(ad.PAGE)
+
+
+# ------------------------------------------------------------------ "not known right now" is not "ended" (two checkers, Dec 25)
+def last_month(value):
+    """The cookie as another browser kept it: signed in 45 days ago, paid for the 30 days after that. The plan itself has renewed since."""
+    s, now = w._unsign(value[len(ap.PREFIX):]), int(time.time())
+    return ap.PREFIX + w._sign(dict(s, at=now - 45 * 86400, chk=now - 45 * 86400, paid=now - 15 * 86400))
+
+
+def restart():
+    for held in (ap._known, ap._quiet, ap._stale, ap._flights):
+        held.clear()
+
+
+def order(client, url, held):
+    return client.post(url + ad.ROUTE, json={"word": "DELETE", "member": ad._member(ap._user({"env": "Production", "apple": "12345"}))},
+                       headers={"Cookie": f"{w.COOKIE}={held}", "Origin": "https://cs2-scout.onrender.com"})
+
+
+def test_an_old_sign_in_deletes_nothing_while_apple_does_not_answer(bought, apple):  # noqa: F811
+    client, url, buy = bought
+    fresh = buy()
+    held = last_month(fresh)
+    restart()
+    assert order(client, url, held).json() == {"error": "sign_in_again"}      # Apple answers: the plan runs
+    restart()
+    apple.down = True
+    for _ in range(2):                                                        # and again while nobody asks Apple in the background
+        r = order(client, url, held)
+        assert (r.status_code, r.json()) == (503, {"error": "in_a_minute"}), r.text
+    assert w.session(fresh)["ok"] and not ad._ST["jobs"] and not ad._path().exists()
+    apple.down = False
+    apple.row.status = Status.EXPIRED                                         # Apple's own word: now it is ended
+    assert order(client, url, held).json()["done"] is True
+
+
+def test_a_crowd_of_page_reads_does_not_make_a_plan_look_ended(bought, apple, monkeypatch):  # noqa: F811
+    """Every slot for questions to Apple is taken by the same old sign-in at the very moment it orders the deletion."""
+    client, url, buy = bought
+    fresh = buy()
+    held, real = last_month(fresh), apple.get_all_subscription_statuses
+    restart()
+
+    def slow(original):
+        time.sleep(1)
+        return real(original)
+    monkeypatch.setattr(apple, "get_all_subscription_statuses", slow)
+    read = lambda i: requests.get(url + "/auth/me", headers={"Host": "cs2-scout.onrender.com", "Cookie": f"{w.COOKIE}={held}"}, timeout=30).status_code      # noqa: E731
+    with ThreadPoolExecutor(9) as pool:
+        reads = [pool.submit(read, i) for i in range(9)]
+        time.sleep(.3)
+        r = order(client, url, held)
+        assert [f.result() for f in reads] == [200] * 9
+    assert (r.status_code, r.json()) == (409, {"error": "sign_in_again"}) and w.session(fresh)["ok"] and not ad._ST["jobs"]
+
+
+def test_a_payment_that_came_through_is_not_a_failed_one(bought, apple):  # noqa: F811
+    client, url, buy = bought
+    fresh = buy()
+    held = aged(fresh, 40 * 86400)
+    apple.row.status = Status.BILLING_RETRY
+    ap._stale["12345"] = time.time()
+    assert ap.session(held)["due"]
+    apple.row.status = Status.ACTIVE
+    time.sleep(.05)
+    ap._stale["12345"] = time.time()                                          # Apple's notice is here, its answer is not
+    apple.down = True
+    r = order(client, url, held)
+    assert (r.status_code, r.json()) == (503, {"error": "in_a_minute"}), r.text
+    apple.down = False
+    assert order(client, url, held).json() == {"error": "sign_in_again"} and not ad._ST["jobs"]
+
+
+def test_no_room_to_ask_apple_is_no_answer(bought, apple, monkeypatch):  # noqa: F811
+    client, url, buy = bought
+    held = aged(buy(), 40 * 86400)
+    apple.row.status = Status.EXPIRED
+    ap._stale["12345"] = time.time()
+    assert ap.session(held)["ok"] is False
+    full = threading.BoundedSemaphore(1)
+    full.acquire()
+    monkeypatch.setattr(ap, "_buying", full)
+    r = order(client, url, held)
+    assert (r.status_code, r.json()) == (503, {"error": "in_a_minute"}) and not ad._ST["jobs"]
 
 
 def test_the_words_for_an_apple_subscriber(bought):

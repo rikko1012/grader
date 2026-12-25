@@ -321,3 +321,62 @@ def test_a_deletion_whose_answer_was_lost_is_told_all_the_same(full):  # noqa: F
     assert ask(full, "GET", ad.PAGE, held=cookie(B)).text.count('id="w"') == 1
     assert w.session(cookie(ago=-2))                                     # back again: from here on nothing says "deleted"
     assert ask(full, "GET", ad.PAGE, held=held).text == ask(full, "GET", ad.PAGE, Cookie=note_of(r)).text == signed_out
+
+
+# ---------------------------------------------------------------------------------------------- the last page is for the one who deleted (Dec 25)
+DROPS = ad.DONE_COOKIE + "=; Max-Age=0"
+
+
+def test_the_next_member_on_this_browser_is_not_told_that_their_data_is_deleted(full):  # noqa: F811
+    note = note_of(ask(full, "POST", ad.ROUTE, order(), cookie()))
+    held = cookie(B)
+    both = lambda c: {"Cookie": f"{w.COOKIE}={c}; {note}"}                                            # noqa: E731
+    assert 'id="w"' in ask(full, "GET", ad.PAGE, **both(held)).text                                  # signed in: their own form
+    last = ask(full, "GET", ad.LAST, **both(held))
+    assert (last.code, last.headers["Location"]) == (302, "/") and any(c.startswith(DROPS) for c in last.cookies) and w.session(held)
+    signed_out = ask(full, "GET", ad.PAGE).text
+    w.end_session(held)                                                                              # signed out in another tab, or run out
+    assert ask(full, "POST", ad.ROUTE, order(B), **both(held)).code == 401
+    for c in (held, cookie(B, exp=NOW - 5)):
+        assert ask(full, "GET", ad.PAGE, **both(c)).text == signed_out and ask(full, "GET", ad.LAST, **both(c)).code == 302
+    assert rows(full.dir, "SELECT COUNT(*) FROM receipts WHERE member=?", ad._member(B), db="workspace.db") == [(1,)]
+    assert "Your account data is deleted." in ask(full, "GET", ad.LAST, Cookie=note).text             # and the one who did it still reads it
+
+
+def test_the_note_goes_with_the_next_sign_in_and_with_a_sign_out(full, monkeypatch):  # noqa: F811
+    note = note_of(ask(full, "POST", ad.ROUTE, order(), cookie()))
+    out = ask(full, "GET", "/auth/logout", Cookie=f"{w.COOKIE}={cookie(B)}; {note}")
+    assert out.code == 302 and any(c.startswith(DROPS) for c in out.cookies)
+    monkeypatch.setattr(w, "finish_login", lambda *a: (cookie(B), "ok"))
+    back = ask(full, "GET", "/auth/callback?code=c&state=s", Cookie=note)
+    assert back.code == 302 and any(c.startswith(w.COOKIE + "=") for c in back.cookies) and any(c.startswith(DROPS) for c in back.cookies)
+    for path in ("/auth/logout", "/auth/callback?code=c&state=s"):                                   # nobody else hears of it
+        assert not any(ad.DONE_COOKIE in c for c in ask(full, "GET", path, held=cookie(B)).cookies)
+
+
+def test_the_last_page_is_not_for_somebody_who_is_signed_in_again(full):  # noqa: F811
+    note = note_of(ask(full, "POST", ad.ROUTE, order(), cookie()))
+    new = cookie(ago=-2)
+    r = ask(full, "GET", ad.LAST, Cookie=f"{w.COOKIE}={new}; {note}")
+    assert (r.code, r.headers["Location"]) == (302, "/") and "localStorage" not in r.text and w.session(new)
+
+
+@pytest.mark.parametrize("why", ["locked", "damaged"])
+def test_a_record_that_cannot_be_read_never_says_that_all_is_deleted(full, monkeypatch, why):  # noqa: F811
+    monkeypatch.setitem(ad.STEPS, "reviews", lambda user: (_ for _ in ()).throw(sqlite3.OperationalError("database is locked")))
+    r = ask(full, "POST", ad.ROUTE, order(), cookie())
+    assert r.json["done"] is False
+    forget()
+    path = full.dir / "account_deleted.db"
+    if why == "locked":
+        lock = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+        lock.execute("BEGIN EXCLUSIVE")
+    else:
+        path.write_bytes(b"garbage" * 2000)
+    for page in (ad.LAST, ad.PAGE):
+        said = ask(full, "GET", page, Cookie=note_of(r)).text
+        assert "We are still deleting your account data." in said and "Check again" in said and "Your account data is deleted." not in said
+    assert rows(full.dir, "SELECT COUNT(*) FROM reviews WHERE user_id=?", A, db="reviews.db") == [(1,)]
+    if why == "locked":
+        lock.execute("ROLLBACK")
+        lock.close()
