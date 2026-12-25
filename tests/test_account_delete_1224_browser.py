@@ -249,26 +249,33 @@ def test_an_answer_from_somewhere_else_says_nothing_about_the_data(browser, real
     c.close()
 
 
+@pytest.mark.parametrize("arrived", ["nothing", "its cookies"])
 @pytest.mark.parametrize("engine", ["webkit", "browser"])
-def test_an_answer_that_gets_lost(request, real, engine):
+def test_an_answer_that_gets_lost(request, real, engine, arrived):
     """The server deleted everything, and its answer never reached the page. The next tap has to end on the last page, not before a new sign-in."""
     c, p = open_at(request.getfixturevalue(engine), real, ad.PAGE, (320, 568), cookie=held())
     p.evaluate("localStorage.setItem('scout-draft', 'mine')")
     p.fill("#w", "DELETE")
 
     def lost(route):
-        assert route.fetch().status == 200
+        before = c.cookies()
+        assert route.fetch().status == 200                              # this keeps the answer's cookies: the old sign-in goes, the note comes
+        if arrived == "nothing":                                        # a connection that broke first leaves the browser as it was
+            c.clear_cookies()
+            c.add_cookies(before)
         route.abort()
     c.route("**" + ad.ROUTE, lost)
     p.click("#go")
     until(p, "document.getElementById('said').textContent.startsWith('No answer from the server')")
     c.unroute("**" + ad.ROUTE)
+    names = {k["name"] for k in c.cookies()}
+    assert (w.COOKIE in names, ad.DONE_COOKIE in names) == ((True, False) if arrived == "nothing" else (False, True))
     p.click("#go")
     until(p, "document.querySelector('h1').textContent !== 'Delete account' || document.body.innerText.includes('You are signed out.')")
     said = p.locator("main").inner_text()
     assert "Your account data is deleted." in said and "Your plan was not cancelled." in said and "Sign in with Whop" not in said
     assert p.evaluate("localStorage.getItem('scout-draft')") is None and p.evaluate(LOOK) == [] and p.errors == []
-    if engine == "webkit":
+    if engine == "webkit" and arrived == "nothing":
         shot(p, "answer-lost-320-dark")
     c.close()
 
