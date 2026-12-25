@@ -226,15 +226,20 @@ def _hosts():
 
 def readiness(host, query=""):
     """GET /auth/apple/status: the app asks this right before Apple's payment sheet opens. Without a question the answer is about this
-    server's own store. ?environment=Sandbox asks for the test store: ready only where a test purchase opens something. Every other value
-    of "environment" is not ready."""
+    server's own store. ?environment=Sandbox asks for the test store: ready only where a test purchase opens something, so not while every
+    seat is taken. Every other value of "environment" is not ready."""
     asked = parse_qs(query or "", keep_blank_values=True).get("environment")
     if (host or "").lower() not in _hosts() or not offered():
         return {"ready": False}
     env = _environment()
-    if asked is not None and (asked != ["Sandbox"] or env != "Sandbox" and not testers_on()):
+    if asked is not None and (asked != ["Sandbox"] or env != "Sandbox" and not (testers_on() and _seat_free())):
         return {"ready": False}
     return {"ready": True, "environment": asked[0] if asked else env}
+
+
+def _seat_free():
+    with _tests.guard:
+        return _tests.seat(None)
 
 
 def _pick(jws, notice=False):

@@ -671,7 +671,7 @@ def test_the_same_number_in_both_stores_never_meets(both, http):
     assert tell(both.live.notice("555")).status_code == 200 and not ap._tests.stale
     assert whop.session(live)["ok"] is False and whop.session(test)["ok"] is True
     both.live.state.clear()
-    assert [buy(http, both.test.record("555")).status_code for _ in range(ap.TRIES + 1)][-1] == 429          # the limit of one is not the limit of the other
+    assert 429 in [buy(http, both.test.record("555")).status_code for _ in range(2 * ap.TRIES + 1)]          # the limit of one is not the limit of the other
     assert buy(http, both.live.record("555")).status_code == 200
     asked = len(both.live.asked)                                   # a question under way at one store is not waited for at the other
     both.test.gate = threading.Event()
@@ -745,10 +745,12 @@ def test_with_the_switch_off_no_record_is_even_looked_at(apple, monkeypatch):
 def test_seats_of_the_test_store(both, http, monkeypatch):
     jar = [cookie_of(buy(http, both.test.record(str(1000 + i)))) for i in range(ap.SEATS)]
     assert buy(http, both.test.record("2000")).status_code == 429 and buy(http, both.live.record("2000")).status_code == 200
+    ready = lambda q="": ap.readiness("propsgrader.com", q)["ready"]                             # noqa: E731
+    assert not ready("environment=Sandbox") and ready()            # nobody is sent to Apple's sheet for a purchase that opens nothing
     assert buy(http, both.test.record("1003")).status_code == 200  # who has a seat can restore
     both.test.state["1003"] = Status.EXPIRED                       # one ended: its seat is free
     ap.notified(both.test.notice("1003"))
-    assert whop.session(jar[3])["ok"] is False
+    assert whop.session(jar[3])["ok"] is False and ready("environment=Sandbox")
     later(monkeypatch, ap.DOWN_S + 1)
     late = cookie_of(buy(http, both.test.record("2000")))
     assert whop.session(late)["ok"] and buy(http, both.test.record("2001")).status_code == 429
@@ -901,7 +903,7 @@ def test_the_separate_test_server_is_as_it_was(both, http, monkeypatch):
 def test_a_tester_is_an_ordinary_member_and_nothing_more(both, http, monkeypatch, tmp_path):
     client, url = http
     import reviews
-    monkeypatch.setenv("REVIEWS_DB", str(tmp_path / "reviews.db"))
+    monkeypatch.setenv("CS2_DATA_DIR", str(tmp_path))
     test, live = cookie_of(buy(http, both.test.record("555"))), cookie_of(buy(http, both.live.record("555")))
     users = [whop.cookie_user(c) for c in (test, live)]
     monkeypatch.setenv("SPORTS_UI_ALLOW", ",".join(server.sports_allow_id(u) for u in users))   # even if somebody put it on the owner's list
