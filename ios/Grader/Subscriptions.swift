@@ -205,14 +205,17 @@ private enum AppleMemberAPI {
     }
 #endif
 
-    private typealias Proof=VerificationResult<StoreKit.Transaction>
-    private func latest() async -> Proof? {
+    typealias Proof=VerificationResult<StoreKit.Transaction>
+    /// The plan Apple lists for this account, without the one transaction that is passed over. On some phones Apple never ends this list.
+    static let listed:@Sendable (UInt64?) async -> Proof? = {passed in
         for await proof in StoreKit.Transaction.currentEntitlements {
-            if case .verified(let t)=proof,Self.ids.contains(t.productID),
-               !t.isUpgraded,t.revocationDate==nil {return proof}
+            if case .verified(let t)=proof,AccessPlan(product:t.productID) != nil,
+               !t.isUpgraded,t.revocationDate==nil,t.id != passed {return proof}
         }
         return nil
     }
+    static var entitlement=listed            // the purchase tests put a list in its place that never answers
+    private func latest() async -> Proof? {await Self.entitlement(nil)}
     /// The plan this Apple Account already has. Asked before every purchase: nobody is sold a second one, also not while Apple still tries
     /// the card for the first.
     private func standing(_ item:Product) async throws -> Proof? {

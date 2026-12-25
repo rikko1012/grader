@@ -17,11 +17,15 @@ final class MemberServer:URLProtocol {
     private static var asked=0
     static var orders:[Order] {lock.withLock{sold}}
     static var questions:Int {lock.withLock{asked}}
-    private static var held=false,down=false
+    private static var held=false,down=false,kept=false,refusing=false
+    /// The purchase itself waits from here on, up to fifteen seconds.
+    static func keepOrders(){lock.withLock{kept=true}}
+    /// Our server says that the plan of this record does not run.
+    static func refuse(){lock.withLock{refusing=true}}
     /// The question before a purchase waits from here on, up to ten seconds. After that our server says yes, or with `failing` nothing useful.
     static func hold(failing:Bool){lock.withLock{held=true;down=failing}}
-    static func release(){lock.withLock{held=false}}
-    static func reset(){lock.withLock{sold=[];asked=0;held=false;down=false}}
+    static func release(){lock.withLock{held=false;kept=false}}
+    static func reset(){lock.withLock{sold=[];asked=0;held=false;down=false;kept=false;refusing=false}}
     static func install(){_=once}
     private static let once:Void={
         let name=NSSelectorFromString("ephemeralSessionConfiguration")
@@ -50,8 +54,10 @@ final class MemberServer:URLProtocol {
             let store=URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first{$0.name=="environment"}?.value ?? "Production"
             answer(url,200,["Content-Type":"application/json"],["ready":true,"environment":store])
         case "/auth/apple/purchase":
-            guard let order=received() else{answer(url,403,[:],["ok":false]);return}
+            guard let order=received(),!Self.lock.withLock({Self.refusing}) else{answer(url,403,[:],["ok":false]);return}
             Self.lock.withLock{Self.sold.append(order)}
+            let end=Date().addingTimeInterval(15)
+            while Self.lock.withLock({Self.kept}),Date()<end {Thread.sleep(forTimeInterval:0.05)}
             answer(url,200,["Content-Type":"application/json",
                             "Set-Cookie":"cs2s=apple.test-\(UUID().uuidString); Path=/; Max-Age=3600; Secure; HttpOnly"],["ok":true])
         default:answer(url,404,[:],[:])
@@ -89,9 +95,9 @@ final class MemberServer:URLProtocol {
 
 @MainActor final class PurchaseTests:XCTestCase {
     private struct TooSlow:Error {let what:String}
-    private static let closed=AccessIssue.closed.words(paid:false)
     private static let monthly=AccessPlan.monthly.product,yearly=AccessPlan.yearly.product
     private static var offTheBoard=false
+    private var looked=false
     private var store:SKTestSession!
     private var session:GraderSession!
     private var page:WKWebView!
@@ -118,10 +124,10 @@ final class MemberServer:URLProtocol {
         XCTAssertEqual(bought,1)
         try await until("Apple hears that the plan was delivered"){await Self.unfinished()==0}
     }
-    func testCancelOnThePageHasWordsAndTheNextTapBuys() async throws {
+    func testCancelOnThePageIsToldAsCancelledAndTheNextTapBuys() async throws {
         try await store.setSimulatedError(.generic(.userCancelled),forAPI:.purchase)
         try await tap(.monthly)
-        try await over("failed: "+Self.closed)
+        try await over("cancelled")
         XCTAssertTrue(MemberServer.orders.isEmpty)
         try await store.setSimulatedError(nil,forAPI:.purchase)
         let before=session.revision
@@ -310,6 +316,91 @@ final class MemberServer:URLProtocol {
         XCTAssertTrue(Set(said)==["checking","confirm","opening"],"\(said)")
     }
 
+    // ---- Apple never answers which plan this account has (reported for real phones). Nothing may hang, and nothing may be made of the silence.
+
+    func testRestoreEndsWithoutAnAnswerFromApple() async throws {
+        appleIsSilent()
+        session.appleAction("restore")
+        try await until("an end of Restore"){self.access.issue != nil && !self.access.busy}
+        XCTAssertEqual(access.issue,.restoring,"no answer is not the same as no plan")
+        XCTAssertTrue(session.showPlans)
+    }
+    func testAppleSheetClosedWithoutAnAnswerLeavesTheButton() async throws {
+        appleIsSilent()
+        try await store.setSimulatedError(.generic(.userCancelled),forAPI:.purchase)
+        try await tap(.monthly)
+        try await over("cancelled")
+        try await store.setSimulatedError(nil,forAPI:.purchase)
+        SubscriptionAccess.entitlement=SubscriptionAccess.listed
+        let before=session.revision
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+    }
+    func testAppleSilenceNeverSignsAMemberOut() async throws {
+        let before=session.revision
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+        appleIsSilent()
+        looked=false
+        Task{
+            await self.access.refresh(force:true)
+            self.looked=true
+        }
+        try await until("the end of the look"){self.looked}
+        let member=await session.memberCookie()
+        XCTAssertEqual(member?.value.hasPrefix("apple.test-"),true)
+    }
+    func testClosingOurOwnSheetEndsTheLookForAPlan() async throws {
+        appleIsSilent()
+        session.appleAction("restore")
+        try await until("our own sheet at work"){self.access.busy && self.session.presenter?.presentingViewController != nil}
+        session.showPlans=false                 // what Close and a swipe do
+        try await until("the app is free again",seconds:4){!self.access.busy}
+        SubscriptionAccess.entitlement=SubscriptionAccess.listed
+        try await until("no sheet of ours"){self.session.presenter?.presentingViewController==nil}
+        let before=session.revision
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+    }
+
+    // ---- after paying
+
+    func testOpenMyBoardIsAnsweredWhileTheBoardIsOnItsWay() async throws {
+        MemberServer.keepOrders()
+        let before=session.revision
+        try await tap(.monthly)
+        try await until("Apple's yes on the page"){await self.heard().last=="opening"}
+        try await until("our server at work"){MemberServer.orders.count==1}
+        session.noteGesture()
+        await post("restore")
+        try await until("our own screen says that the board is on its way"){
+            let said=await self.heard()
+            return self.session.showPlans && self.access.purchased && self.access.issue==nil && said.count>3
+        }
+        let said=await heard()
+        XCTAssertEqual(said,["checking","confirm","opening","opening"])
+        MemberServer.release()
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+        XCTAssertEqual(MemberServer.orders.count,1)
+    }
+    func testAPlanOurServerCallsEndedIsNotCalledPaid() async throws {
+        try await boughtBefore(.monthly)
+        MemberServer.refuse()
+        try await tap(.monthly)
+        try await over(nil)
+        let said=await heard()
+        XCTAssertEqual(said.count,2,"\(said)")
+        XCTAssertTrue(said.first=="checking" && said.last?.contains("no running Prop Grader plan")==true,"\(said)")
+        XCTAssertFalse(access.purchased)
+        // And no circle: the next tap goes on to Apple, who never sells a running plan twice.
+        try await store.setSimulatedError(.generic(.userCancelled),forAPI:.purchase)
+        try await tap(.monthly)
+        try await over("cancelled")
+        let next=await heard()
+        XCTAssertEqual(next,["checking","confirm","cancelled"])
+    }
+
     // ---- the running app, back at the start for every case
 
     override func setUp() async throws {
@@ -347,6 +438,7 @@ final class MemberServer:URLProtocol {
     override func tearDown() async throws {
         let said=await heard()
         print("PURCHASE iOS \(UIDevice.current.systemVersion) \(name) page \(said) orders \(MemberServer.orders.map{$0.plan+" "+$0.store}) issue \(String(describing:session?.subscriptions.issue))")
+        SubscriptionAccess.entitlement=SubscriptionAccess.listed
         session?.showPlans=false
         session?.cancelLogin()
         session?.subscriptions.cancel()
@@ -431,6 +523,15 @@ final class MemberServer:URLProtocol {
         session.noteGesture()
         await post(plan,times:times)
     }
+    private func appleIsSilent(){
+        SubscriptionAccess.entitlement={_ in
+            try? await Task.sleep(for:.seconds(3600))
+            return nil
+        }
+    }
+    private func post(_ action:String) async {
+        _=await js("window.webkit.messageHandlers.pgPurchase.postMessage({action:action,next:'/#/board?welcome=1&sports=&apps=&focus=board'}); return ''",["action":action])
+    }
     private func post(_ plan:AccessPlan,times:Int=1) async {
         _=await js("for (let i=0;i<times;i++) window.webkit.messageHandlers.pgPurchase.postMessage({action:'subscribe',plan:plan,next:'/#/board?welcome=1&sports=&apps=&focus=board'}); return ''",
                    ["plan":plan.rawValue,"times":times])
@@ -448,11 +549,11 @@ final class MemberServer:URLProtocol {
     private func over(_ words:String?) async throws {
         try await until("words at the end"){
             let last=await self.heard().last ?? ""
-            return (last.hasPrefix("failed: ") || last.hasPrefix("pending: ")) && !self.access.busy
+            return (last=="cancelled" || last.hasPrefix("failed: ") || last.hasPrefix("pending: ")) && !self.access.busy
         }
         let last=await heard().last ?? ""
         if let words{XCTAssertEqual(last,words)}
-        XCTAssertGreaterThan(last.count,30)
+        if last != "cancelled"{XCTAssertGreaterThan(last.count,30)}          // closed by the person: the page has its own words for that
         let member=await session.memberCookie()
         XCTAssertNil(member)
     }
