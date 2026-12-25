@@ -5123,6 +5123,10 @@ def _genie_row_item(r, sp_label, allow_ungraded=False):
     grade = s.get("grade") if not held else None
     if not allow_ungraded and not grade:         # "top graded" names lines with a letter only
         return None
+    proj = s.get("projection")
+    proj = float(proj) if isinstance(proj, (int, float)) and not isinstance(proj, bool) else None
+    avg = (r.get("history") or {}).get("avg")
+    avg = float(avg) if isinstance(avg, (int, float)) and not isinstance(avg, bool) else None
     return {
         "player": name,
         "team": str(pl.get("team") or "").strip(),
@@ -5130,9 +5134,12 @@ def _genie_row_item(r, sp_label, allow_ungraded=False):
         "stat": stat,
         "side": own.capitalize() if own in ("over", "under") else None,
         "line": line,
+        "projection": proj,
+        "avg": avg,
         "grade": grade,
         "chance": p,
         "_rank": (_GENIE_GRADE_RANK.get(grade or "", 0), p or 0.0),
+        "_out": (proj if proj is not None else -1.0, avg if avg is not None else -1.0, float(line)),
         "_pkey": str(pl.get("key") or name).strip().lower(),
         "_skey": (str(mk.get("stat") or st_lbl).strip().lower(), str(mk.get("period") or per).strip().lower()),
     }
@@ -5166,8 +5173,8 @@ def _genie_board_context(srv, sport, rec, question, need):
     cur_label = _GENIE_SPORT_LABELS.get(sport, sport.upper())
 
     if "team" in need and cur_team_l:
-        rows = [it for r in cur_recs if str((r.get("player") or {}).get("team") or "").strip().lower() == cur_team_l
-                for it in (_genie_row_item(r, cur_label),) if it]
+        team_recs = [r for r in cur_recs if str((r.get("player") or {}).get("team") or "").strip().lower() == cur_team_l]
+        rows = [it for r in team_recs for it in (_genie_row_item(r, cur_label),) if it]
         rows.sort(key=lambda x: x["_rank"], reverse=True)
         seen, top = set(), []
         for x in rows:
@@ -5176,7 +5183,21 @@ def _genie_board_context(srv, sport, rec, question, need):
                 top.append(x)
                 if len(top) >= 4:
                     break
+        # Rank teammates by actual player output (projection -> L10 avg -> line) on the card's stat first
+        all_pl = [it for r in team_recs for it in (_genie_row_item(r, cur_label, allow_ungraded=True),) if it]
+        same_stat = [x for x in all_pl if x["_skey"] == cur_skey]
+        pool = same_stat if len({x["_pkey"] for x in same_stat}) >= 2 else all_pl
+        pool.sort(key=lambda x: (x["_out"], x["_rank"]), reverse=True)
+        p_seen, players = set(), []
+        for x in pool:
+            if x["_pkey"] not in p_seen:
+                p_seen.add(x["_pkey"])
+                players.append(x)
+                if len(players) >= 5:
+                    break
         ctx["team"] = cur_team
+        ctx["team_stat"] = (same_stat[0]["stat"] if same_stat else (players[0]["stat"] if players else ""))
+        ctx["team_players"] = _genie_clean(players)
         ctx["team_top"] = _genie_clean(top)
 
     if "match" in need and (cur_ev_id or cur_ev_lbl):
