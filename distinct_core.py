@@ -340,17 +340,37 @@ def slip_facts(legs, boards, table, now=None, feeds_ok=None):
 
 GENIE_TOPICS = (
     ("pairs", ("together", "go together", "pair", "correl", "why these", "link", "same game", "same match")),
-    ("risk", ("risk", "sink", "wrong", "worry", "lose", "exposure", "balance", "danger", "weak")),
+    ("risk", ("risk", "sink", "wrong", "worry", "lose", "exposure", "balance", "danger")),
+    ("weakest", ("weakest", "weak", "worst", "drop", "cut", "swap", "replace", "remove", "lowest", "riskiest")),
     ("changed", ("change", "changed", "moved", "move", "still", "recheck", "since", "line now")),
     ("strongest", ("strongest", "best", "like most", "favorite", "favourite", "top leg", "confident", "safest")),
+    ("overview", ("overview", "summary", "breakdown", "overall", "check this slip", "grade this slip", "how does this slip", "rate this slip")),
 )
-GENIE_SUGGESTIONS = ("Why do these legs go together?", "What could sink this slip?", "What changed since I added them?",
+GENIE_SUGGESTIONS = ("Why do these legs go together?", "What could sink this slip?", "Which leg is weakest?",
                      "Which leg does Grader like most?")
 GENIE_HELP = ("I answer about this slip from Grader's saved board data only: how the legs go together, where the slip leans, "
-              "what changed since you added them, and Grader's strongest leg.")
+              "what changed since you added them, and Grader's strongest or weakest leg.")
 GENIE_PERSONA_HELP = "🧞 That wish is outside my lamp. " + GENIE_HELP
-GENIE_OPEN = {"pairs": "🧞 How these legs go together.", "risk": "🧞 Where this slip leans.", "changed": "🧞 What the board says now.",
-              "strongest": "🧞 Grader's favourite leg on this slip."}
+GENIE_OPEN = {"pairs": "🧞 How these legs go together.", "risk": "🧞 Where this slip leans.", "weakest": "🧞 The lowest-chance leg on this slip.",
+              "changed": "🧞 What the board says now.", "strongest": "🧞 Grader's favourite leg on this slip.",
+              "overview": "🧞 The full read on this slip."}
+
+
+def weakest_leg(facts):
+    """Lowest-chance or off-side live leg on the slip, only when every leg was read."""
+    legs = facts.get("legs") or []
+    if len(legs) < 2 or facts.get("unresolved"):
+        return None
+    off = [f for f in legs if f.get("grader_side") and not f.get("on_side") and f.get("state") in ("same", "moved")]
+    if off:
+        w = min(off, key=lambda f: f.get("chance") if f.get("chance") is not None else 1.0)
+    else:
+        graded = [f for f in legs if f.get("chance") is not None and f.get("state") in ("same", "moved")]
+        if not graded:
+            return None
+        w = min(graded, key=lambda f: f["chance"])
+    ln = line_txt(w["line_now"] if w.get("state") == "moved" else w.get("line"))
+    return {"leg": w["i"], "text": f"Lowest-chance leg here: {w['player']} {SIDE.get(w.get('side'), '')} {ln} {w['stat_label']} · {w['read']}."}
 
 
 def genie_topics(question):
@@ -381,10 +401,24 @@ def genie_slip(facts, question, persona=False):
         elif t == "risk":
             said += [b["text"] for b in facts["balance"]] or (["No two legs share a side in one match, a team or a player."] if sure else [])
             said += [p["text"] for p in facts["pairs"] if p["kind"] == "against"]
+        elif t == "weakest":
+            w = weakest_leg(facts)
+            if w:
+                said.append(w["text"])
+            elif sure:
+                said.append("No graded leg on this slip has a printed chance to rank as lowest.")
         elif t == "changed":
             said += [r["text"] for r in facts["rechecks"]] or ([s for s in facts["summary"][1:]] if sure else [])
         elif t == "strongest":
             said += [facts["strongest"]["text"]] if facts.get("strongest") else (["No leg on this slip is on Grader's side with a printed chance."] if sure else [])
+        elif t == "overview":
+            said += list(facts.get("summary") or [])[:2]
+            if facts.get("strongest"):
+                said.append(facts["strongest"]["text"])
+            w = weakest_leg(facts)
+            if w and (not facts.get("strongest") or w["leg"] != facts["strongest"]["leg"]):
+                said.append(w["text"])
+            said += [b["text"] for b in (facts.get("balance") or [])[:1]]
     allowed = genie.allowed_numbers(facts)
     kept, removed = genie.verify(said, allowed)
     if not kept:
