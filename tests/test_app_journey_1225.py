@@ -600,6 +600,19 @@ def test_whoever_paid_and_is_still_here_sees_no_price(plan):
     assert [m["action"] for m in bought(p)] == ["restore"]
 
 
+def test_a_plan_that_has_ended_since_can_be_bought_again(phone, sells, monkeypatch):
+    """Paid minutes ago and over already, as in Apple's review: the server's word goes before what this phone remembers."""
+    import apple_purchase
+    monkeypatch.setattr(apple_purchase, "user_of", lambda value: "apple_x")
+    monkeypatch.setattr(apple_purchase, "refused", lambda value: True)
+    monkeypatch.setattr(apple_purchase, "session", lambda value: {"ok": False, "user": "apple_x", "name": "Apple member", "billing_provider": "apple"})
+    make, show = phone
+    p = show(make(shell="priceless", direct=True, session="apple.x.y", once="localStorage.setItem('pgApplePaid', Date.now())"))
+    p.evaluate(PRICES)
+    p.locator("#in [data-act='offers']:visible").tap(); p.wait_for_selector("#tour[data-scene='4']")
+    assert dock(p)[0] == SUB["monthly"] and p.locator(".stop").count() == 3
+
+
 # ---------------------------------------------------------------- the apps on the phones of today, and the switch
 def test_an_app_with_its_own_purchase_sheet_behaves_as_before(plan):
     p = plan(direct=False)

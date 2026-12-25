@@ -148,14 +148,15 @@
   const direct = () => D.direct === true && window.pgDirect === 1;
   const SAYS = {asked: ['Checking with Apple', 'One moment'], checking: ['Checking with Apple', 'One moment'], confirm: ['Confirm with Apple', 'On Apple’s own sheet'], pending: ['Waiting for approval', 'Nothing is charged before that']};
   const AGAIN = {asked: 5000, checking: 32000};             // no further word by then: the button is there again. Apple refuses to sell a running plan twice
-  // What Apple said last about an order, for a day and across a new start of the app: 'Paid' = the way to the board; 'Open' = someone has to approve
+  // What Apple said last about an order, kept across a new start of the app: 'Paid' = the way to the board, for an hour and
+  // not once the server knows that this plan has ended. For a day: 'Open' = someone has to approve
   // it (Apple keeps such a request for 24 hours); 'Took' = Apple took it, but its record could not be read; 'Due' = Apple is still trying to take an
-  // earlier payment. With the last three there is no way to pay on Whop as well, whatever plan is on and also while Apple's offer is off: that
+  // earlier payment. With these three there is no way to pay on Whop as well, whatever plan is on and also while Apple's offer is off: that
   // could be a second payment. Only "paid" ends them, never the end of another try. The phone keeps the time and nothing else.
   const MARKS = {}, DAY = 26 * HOUR;
-  const has = name => { let at = MARKS[name] || 0; try { at = Math.max(at, Number(localStorage.getItem('pgApple' + name)) || 0); } catch (e) { /* storage is blocked: this page still knows */ } return Math.abs(Date.now() - at) < DAY; };
+  const has = (name, long = DAY) => { let at = MARKS[name] || 0; try { at = Math.max(at, Number(localStorage.getItem('pgApple' + name)) || 0); } catch (e) { /* storage is blocked: this page still knows */ } return Math.abs(Date.now() - at) < long; };
   const keep = (name, on) => { MARKS[name] = on ? Date.now() : 0; try { if (on) localStorage.setItem('pgApple' + name, String(MARKS[name])); else localStorage.removeItem('pgApple' + name); } catch (e) { /* the same */ } };
-  const paid = () => has('Paid'), held = () => ['Took', 'Due', 'Open'].find(has) || '';
+  const paid = () => page.dataset.account !== 'apple-ended' && has('Paid', HOUR), held = () => ['Took', 'Due', 'Open'].find(k => has(k)) || '';
   let phase = '', since = 0, guard = 0, fault = '', shut = false, up = false, ordered = '', deaf = 0, hear = [];
   const quiet = () => { fault = hint = ''; shut = false; };
   function turnTo(to) {
