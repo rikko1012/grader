@@ -220,33 +220,44 @@ export function mount(C) {
   const NAME_INDEX=new WeakMap();
   function nameIndex(sport,recs) {
     let ix=NAME_INDEX.get(recs);if(ix)return ix;
-    const teams=new Map(), players=new Map(), of=new Map();
+    const teams=new Map(), players=new Map(), of=new Map(), facing=new Map(), to=new Map();
     for(const r of recs.values()){
       if(r.market?.stat==null)continue;
+      const o=r.player.opponent;
+      if(o&&!to.has(o)){to.set(o,teamNames(sport,{player:{team:o,name:''}}));for(const t of to.get(o))if(!facing.has(t.full))facing.set(t.full,t);}
       const id=`${r.player.team}|${r.player.team_abbr}`;
       if(!of.has(id))of.set(id,teamNames(sport,r));
       for(const t of of.get(id)){const had=teams.get(t.full);if(had)had.names=[...new Set([...had.names,...t.names])];else teams.set(t.full,t);}
       const p=plainWords(r.player.name);if(p&&!players.has(p))players.set(p,{full:p,show:r.player.name});
     }
-    ix={teams:[...teams.values()],players:[...players.values()],of};NAME_INDEX.set(recs,ix);return ix;
+    ix={teams:[...teams.values()],players:[...players.values()],of,facing:[...facing.values()],to};NAME_INDEX.set(recs,ix);return ix;
   }
   const teamsOf=r=>{const recs=R.boards[r.sport]?.recs,ix=recs&&nameIndex(r.sport,recs);return ix?.of.get(`${r.player.team}|${r.player.team_abbr}`)||teamNames(r.sport,r);};
-  /* one name: the whole name of a team or player first, then a team's or player's last name, then part of a name. Every match of the best
-     kind counts and is named in the answer; words that fit more than four of them are no name */
-  function findName(text,sports) {
+  const facingOf=r=>{const recs=R.boards[r.sport]?.recs;return recs&&nameIndex(r.sport,recs).to.get(r.player.opponent)||[];};
+  const bareName=full=>full.split(' ').filter(w=>!GENERIC.has(w)).join(' ');                 /* "team falcons" is Falcons */
+  /* one name: the whole name of a team or player first, then a team's or player's last name ("luka d": his last initial), then part of a name.
+     Every match of the best kind counts and is named in the answer; {many:true}: it fits more than four of them. A name left out takes every
+     team or player it can be with it. vs: the ones whose opponent it is; the opponent of a player is the opponent of his team */
+  function findName(text,sports,out=false,vs=false) {
     const q=plainWords(text);if(!q)return null;
-    const teams=[], players=[];
+    const teams=[], players=[], short=/^(.+) (\p{L})$/u.exec(q), initial=p=>short&&p.full.startsWith(short[1]+' ')&&p.full[short[1].length+1]===short[2];
     for(const s of sports){const recs=R.boards[s]?.recs;if(!recs?.size)continue;const ix=nameIndex(s,recs);
-      for(const t of ix.teams){const k=t.names.includes(q)?(t.full===q?0:1):t.city===q?2:q.length>2&&!GENERIC.has(q)&&within(t.full,q)?2:9;if(k<9)teams.push({s,k,...t});}
-      if(q.length>1)for(const p of ix.players){const k=p.full===q?0:p.full.endsWith(' '+q)?1:q.length>2&&within(p.full,q)?2:9;if(k<9)players.push({s,k,...p});}
+      for(const t of vs?ix.facing:ix.teams){const k=t.names.includes(q)?(t.full===q?0:1):out&&bareName(t.full)===q||vs&&t.full.endsWith(' '+q)?1:t.city===q?2:q.length>2&&!GENERIC.has(q)&&within(t.full,q)?2:9;if(k<9)teams.push({s,k,...t});}
+      if(q.length>1&&!vs)for(const p of ix.players){const k=p.full===q?0:p.full.endsWith(' '+q)||initial(p)?1:q.length>2&&within(p.full,q)?2:9;if(k<9)players.push({s,k,...p});}
     }
-    const best=Math.min(9,...teams.map(t=>t.k),...players.map(p=>p.k));if(best===9)return null;
-    const T0=teams.filter(t=>t.k===best);
-    if(T0.length){if(T0.length>4)return null;const by=new Set(T0.map(t=>t.s+'|'+t.full));
-      return {label:listOf([...new Set(T0.map(t=>t.show))]),sports:[...new Set(T0.map(t=>t.s))],test:r=>teamsOf(r).some(t=>by.has(r.sport+'|'+t.full))};}
-    const P0=players.filter(p=>p.k===best), solo=P0.filter(p=>!/ \+ /.test(p.show)), named=solo.length?solo:P0;
-    if(named.length>4)return null;
-    return {label:listOf([...new Set(named.map(p=>p.show))]),sports:[...new Set(P0.map(p=>p.s))],test:r=>{const n=plainWords(r.player.name);return named.some(p=>r.sport===p.s&&within(n,p.full));}};
+    const best=Math.min(9,...teams.map(t=>t.k),...players.map(p=>p.k));
+    if(best===9){
+      const p=vs&&findName(text,sports);if(!p||p.many)return p||null;
+      const own=new Set(p.sports.flatMap(s=>[...R.boards[s].recs.values()].filter(p.test).flatMap(r=>teamsOf(r).map(t=>s+'|'+t.full))));
+      return own.size?{label:p.label,sports:p.sports,test:r=>facingOf(r).some(t=>own.has(r.sport+'|'+t.full))}:null;
+    }
+    const same=x=>out&&best<2?x.k<2:x.k===best, every=q.replace(/(^| )\p{L}/gu,c=>c.toUpperCase());
+    const T0=teams.some(t=>t.k===best)?teams.filter(same):[];
+    if(T0.length){if(T0.length>4&&!out)return {many:true};const by=new Set(T0.map(t=>t.s+'|'+t.full)), show=[...new Set(T0.map(t=>t.show))], of=vs?facingOf:teamsOf;
+      return {team:true,label:show.length>4?`every ${every} team`:listOf(show),sports:[...new Set(T0.map(t=>t.s))],test:r=>of(r).some(t=>by.has(r.sport+'|'+t.full))};}
+    const P0=players.filter(same), solo=P0.filter(p=>!/ \+ /.test(p.show)), named=solo.length?solo:P0, show=[...new Set(named.map(p=>p.show))];
+    if(named.length>4&&!out)return {many:true};
+    return {label:show.length>4?`every ${every}`:listOf(show),sports:[...new Set(P0.map(p=>p.s))],test:r=>{const n=plainWords(r.player.name);return named.some(p=>r.sport===p.s&&within(n,p.full));}};
   }
   /* a team without a line up right now, in the sports of the request only ("cs2, no falcons" is not Atlanta): known all the same */
   function idleTeam(text,sports) {
@@ -255,26 +266,33 @@ export function mount(C) {
       if(q===full||q===w[w.length-1]||q===w.slice(0,-1).join(' ')||(more||'').split(',').includes(q))hit.push({s,show:full.replace(/(^| )\p{L}/gu,c=>c.toUpperCase())});}
     return hit.length?{idle:true,label:listOf([...new Set(hit.map(h=>h.show))]),sports:[...new Set(hit.map(h=>h.s))],test:()=>false}:null;
   }
-  /* -> {found, missing, idle}: idle = the names of wanted teams we know that have no line up (they are in missing too); a left-out one is
+  /* -> {found, missing, idle, many, lost}: many = names that fit more than four; lost = the missing ones that were to be left out; idle = the names of wanted teams we know that have no line up (they are in missing too); a left-out one is
      found, with nothing to leave out */
   function genieNames(list,sports) {
-    const on=(Array.isArray(sports)&&sports.length?sports:allowed()).filter(s=>R.boards[s]), found=[], missing=[], idle=[];
+    const on=(Array.isArray(sports)&&sports.length?sports:allowed()).filter(s=>R.boards[s]), found=[], missing=[], idle=[], many=[], lost=[];
+    let team=false;                                                /* "lakers vs celtics" is their match; "lebron vs celtics" is LeBron, against them */
     for(const x of Array.isArray(list)?list:[]){
-      const text=String(x?.text||'').trim(), out=x?.out===true;if(!text)continue;
-      const whole=findName(text,on);
-      if(whole){found.push({text,out,...whole});continue;}
+      const text=String(x?.text||'').trim(), out=x?.out===true, vs=x?.vs===true&&!(x.beside===true&&team);if(!text)continue;
+      let fits='';
+      const look=t=>{const hit=findName(t,on,out,vs);if(hit?.many){fits=fits||t;return null;}return hit&&{text:t,out,...(vs?{vs}:{}),...hit,...(vs&&out?{label:'players against '+hit.label}:{})};};
+      const whole=look(text);team=!!whole?.team;
+      if(whole){found.push(whole);continue;}
+      if(fits){many.push(text);continue;}
       const w=text.split(/\s+/), parts=[];                                   /* "brunson knicks": two names in one run of words */
-      for(let i=0;i<w.length;){let n=w.length;for(;n>i;n--){const part=w.slice(i,n).join(' '),hit=findName(part,on);if(hit){parts.push({text:part,out,...hit});break;}}
+      for(let i=0;i<w.length;){let n=w.length;for(;n>i;n--){const part=w.slice(i,n).join(' '),hit=look(part);if(hit){parts.push(hit);break;}}
         if(n===i){parts.length=0;break;}i=n;}
       if(parts.length){found.push(...parts);continue;}
+      if(fits){many.push(fits);continue;}
       const known=idleTeam(text,on);
       if(known&&out){found.push({text,out,...known});continue;}
       if(known)idle.push(known.label);
-      missing.push(text);
+      missing.push(text);if(out)lost.push(text);
     }
-    return {found,missing,idle};
+    return {found,missing,idle,many,lost};
   }
-  const genieTest=found=>{const yes=found.filter(f=>!f.out),no=found.filter(f=>f.out);return r=>(!yes.length||yes.some(f=>f.test(r)))&&!no.some(f=>f.test(r));};
+  const genieTest=found=>{const yes=found.filter(f=>!f.out&&!f.vs),against=found.filter(f=>!f.out&&f.vs),no=found.filter(f=>f.out);
+    return r=>(!yes.length||yes.some(f=>f.test(r)))&&(!against.length||against.some(f=>f.test(r)))&&!no.some(f=>f.test(r));};
+  const manySaid=many=>`${listOf(many.map(x=>`“${x}”`))} ${many.length===1?'fits':'fit'} too many players or teams. Type the full name.`;
   /* a stat word of the command against a market as the boards print it. "points" is never Pts+Rebs+Asts unless that is what was asked */
   const STAT_WORD={pts:'points',point:'points',rebs:'rebounds',reb:'rebounds',rebound:'rebounds',boards:'rebounds',asts:'assists',ast:'assists',assist:'assists',yds:'yards',yard:'yards',rec:'receptions',reception:'receptions',tds:'touchdowns',td:'touchdowns',touchdown:'touchdowns',
     '3s':'threes','3pt':'threes','3pm':'threes','3ptm':'threes',pointers:'threes',pointer:'threes',three:'threes',hs:'headshots',headshot:'headshots',kill:'kills',death:'deaths',ks:'strikeouts',strikeout:'strikeouts',steal:'steals',block:'blocks',blk:'blocks',blks:'blocks',stl:'steals',stls:'steals',tos:'turnovers',turnover:'turnovers',
@@ -298,7 +316,7 @@ export function mount(C) {
   const gradeSaid=g=>`${g} or better`;
   const inHour=r=>{const t=Date.parse(r.event.start_utc)-C.serverNow();return t>0&&t<=3600000;};
   const appSaid=id=>C.PLATFORMS[id]?.label||EXTRA?.find(x=>x.id===id)?.label||H.research?.exchange?.bookName?.(id)||String(id);
-  const nameSaid=found=>{const yes=found.filter(f=>!f.out).map(f=>f.label),no=found.filter(f=>f.out).map(f=>f.label);return [yes.length?listOf(yes):'',no.length?'without '+listOf(no):''].filter(Boolean);};
+  const nameSaid=found=>{const yes=found.filter(f=>!f.out&&!f.vs).map(f=>f.label),against=found.filter(f=>!f.out&&f.vs).map(f=>f.label),no=found.filter(f=>f.out).map(f=>f.label);return [yes.length?listOf(yes):'',against.length?'against '+listOf(against):'',no.length?'without '+listOf(no):''].filter(Boolean);};
   /* the one short line: what was understood, in the page's own words */
   function genieWords(c,found=[]) {
     c=c||{};
@@ -324,11 +342,12 @@ export function mount(C) {
     const look=async()=>{if(d.names?.length){const s=d.command?.sports?.length?d.command.sports.filter(x=>allowed().includes(x)):allowed();await Promise.allSettled(s.map(x=>C.loadBoard(x)));}
       f=genieNames(d.names,d.command?.sports);};
     const day=()=>Array.isArray(d.skipped)&&d.skipped.some(w=>/day|night/.test(w));                 /* no control picks a day: the line says so */
-    const out=()=>({command:{...(d.command||{}),...(d.command&&day()?{any_day:true}:{})},known:!!d.command,by:d.by,found:f.found,missing:f.missing,idle:f.idle,unknown:Array.isArray(d.unknown)?d.unknown:[]});
+    const out=()=>({command:{...(d.command||{}),...(d.command&&day()?{any_day:true}:{})},known:!!d.command,by:d.by,found:f.found,missing:f.missing,idle:f.idle,many:f.many,lost:f.lost,unknown:Array.isArray(d.unknown)?d.unknown:[]});
     if(allow===undefined){
       d=await genieRequest(surface,text);if(d.error)return d;
       await look();
-      if(f.missing.length===f.idle.length&&!d.unknown?.length&&(d.command||f.found.length||f.idle.length))return out();
+      /* nobody else reads a name that fits too many, or a word we know and no control does, any better */
+      if(f.many.length||f.missing.length===f.idle.length&&(d.command||d.unknown?.length||f.found.length||f.idle.length))return out();
     }
     d=await genieRequest(surface,text,{names_ok:false,...(allow===undefined?{ask_first:true}:{ai_permission:allow})});if(d.error)return d;
     if(d.ai_permission==='ask'&&!('command' in d))return {ask:true};
@@ -339,7 +358,7 @@ export function mount(C) {
     const n='gp'+(geniePermission.n=(geniePermission.n||0)+1);
     box.innerHTML=permHtml().replaceAll('hub-ask-perm',n).replaceAll('data-hub="genie-ok" data-id=','data-genie-perm=');
     const el=box.firstElementChild,at=performance.now();let done=false;
-    const say=yes=>{if(done)return;done=true;box.innerHTML='';onAnswer(yes);};
+    const say=yes=>{if(done)return;done=true;box.innerHTML='';onAnswer(yes);box.tabIndex=-1;box.style.outline='none';box.focus({preventScroll:true});};      /* the keyboard goes on from here */
     el.addEventListener('click',e=>{const b=e.target.closest('[data-genie-perm]');if(b&&performance.now()-at>=700)say(b.dataset.geniePerm==='1');});   /* the finger that sent it is no answer */
     el.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();say(false);}});
     el.focus({preventScroll:true});C.showClear?.(el);
@@ -347,7 +366,7 @@ export function mount(C) {
   /* Auto-build from a request: the form's own controls are set where the member sees them, then the form's own Generate runs.
      Side, markets and names are the request's; app, entry and number of slips stay as they stand unless it names them. */
   const VIEW_SPORTS=()=>Array.isArray(R.me.features?.view_build)?R.me.features.view_build:[];
-  async function genieBuild(command,found=[]) {
+  async function genieBuild(command,found=[],lost=[]) {
     const c=command||{}, no=said=>({ok:false,said});
     if(bmBusy()||H.generating)return no('A build is running. Wait for it to finish.');
     const boxes=[...document.querySelectorAll('#hub-generation-sports input')], have=boxes.map(x=>x.value), now=boxes.filter(x=>x.checked).map(x=>x.value);
@@ -388,18 +407,22 @@ export function mount(C) {
     if(!set)return no('These choices do not go together. Change one below.');
     H.genMarketsOff=off;paintGenMarkets();generationSummary();
     const tests=[found.length?genieTest(found):null,min?r=>gradeMatches(r,min):null,c.soon?inHour:null].filter(Boolean);
-    const left=real.filter(f=>f.out).map(f=>f.label), only=want.map(f=>f.label), top=c.chance_first||c.sort==='chance';
-    const told=[note,left.length?`Left out: ${listOf(left)}.`:'',idle.length?`No ${listOf(idle)} lines on the board right now, so nothing had to be left out.`:'',only.length?`Only ${listOf(only)}.`:'',min?`Only ${gradeSaid(min)}.`:'',c.soon?'Only games starting within the hour.':'',top?'Highest chance first.':''].filter(Boolean).join(' ');
-    return generate(narrow?{test:r=>tests.every(t=>t(r)),top,said:told,ask:{command:c,names:found.map(f=>({text:f.text,out:f.out}))}}:{said:told});
+    const left=real.filter(f=>f.out).map(f=>f.label), only=want.filter(f=>!f.vs).map(f=>f.label), against=want.filter(f=>f.vs).map(f=>f.label), top=c.chance_first||c.sort==='chance';
+    const told=[note,left.length?`Left out: ${listOf(left)}.`:'',idle.length?`No ${listOf(idle)} lines on the board right now, so nothing had to be left out.`:'',lost.length?`Nothing was left out for ${listOf(lost.map(x=>`“${x}”`))}: no player or team by that name was found.`:'',only.length?`Only ${listOf(only)}.`:'',against.length?`Only players against ${listOf(against)}.`:'',min?`Only ${gradeSaid(min)}.`:'',c.soon?'Only games starting within the hour.':'',top?'Highest chance first.':''].filter(Boolean).join(' ');
+    return generate(narrow?{test:r=>tests.every(t=>t(r)),top,said:told,ask:{command:c,names:found.map(f=>({text:f.text,out:f.out,...(f.vs?{vs:true}:{})}))}}:{said:told});
   }
   function slipCount(n) {const el=$('hub-generation-slips');if(!Number.isInteger(n)||n<1||n>12||[...el.options].some(o=>o.value===String(n)))return;
     el.insertBefore(new Option(n+' slips',String(n)),[...el.options].find(x=>Number(x.value)>n)||null);}
+  /* a line Auto-build could take on that app, as this page knows it */
+  const slipLine=(r,platform,side='any')=>{const s=r.scout,o=r.offer,newer=()=>genAll()&&!!R.me.features.new_sports?.[r.sport]&&C.layerLeg?.(r);
+    return o.platform===platform&&r.market.line_type==='standard'&&(s.side==='over'||s.side==='under')&&o[s.side]?.offered===true&&(side==='any'||s.side===side)
+      &&!s.hold&&!s.chance_withheld&&!s.letter_held&&s.offer_fact?.actionable!==false&&!(r.slip_ok===false&&!newer()&&!C.boardGen?.(r))&&!C.autoBlocked(r)&&s.read_rev&&o.revision&&num(o.line)&&num(C.printedChanceOf(r,s.side));};
+  /* how many matches of that sport have such a line now: the examples in Auto-build are ones that can be filled */
+  const genieRoom=(sport,platform,side)=>new Set([...(R.boards[sport]?.recs.values()||[])].filter(r=>r.market?.stat!=null&&!C.started(r)&&!unavailableReason(r)&&slipLine(r,platform,side)).map(gameKey)).size;
   /* the lines of a narrowed build: only identifiers of what the board shows, checked again by the server (research_pool.py) */
   function genieRows(pool,options,narrow,wide) {
-    const newer=r=>genAll()&&!!R.me.features.new_sports?.[r.sport]&&C.layerLeg?.(r), want=options.stats?new Set(options.stats):null, rank=r=>gradeAll.indexOf(r.scout.grade), chance=r=>C.printedChanceOf(r,r.scout.side);
-    const list=pool.filter(r=>{const s=r.scout,o=r.offer;return o.platform===options.platform&&r.market.line_type==='standard'&&(s.side==='over'||s.side==='under')&&o[s.side]?.offered===true&&(options.side==='any'||s.side===options.side)
-      &&!s.hold&&!s.chance_withheld&&!s.letter_held&&s.offer_fact?.actionable!==false&&!(r.slip_ok===false&&!newer(r)&&!C.boardGen?.(r))&&!C.autoBlocked(r)&&s.read_rev&&o.revision&&num(o.line)&&num(chance(r))
-      &&(!want||want.has(`${r.sport}:${r.market.stat}`))&&narrow.test(r);});
+    const want=options.stats?new Set(options.stats):null, rank=r=>gradeAll.indexOf(r.scout.grade), chance=r=>C.printedChanceOf(r,r.scout.side);
+    const list=pool.filter(r=>slipLine(r,options.platform,options.side)&&(!want||want.has(`${r.sport}:${r.market.stat}`))&&narrow.test(r));
     list.sort((a,b)=>narrow.top?chance(b)-chance(a)||rank(b)-rank(a):rank(b)-rank(a)||chance(b)-chance(a));
     let use=list;
     if(narrow.top&&wide<2){                                       /* highest chance first: the best line of each match, as many matches as the batch needs */
@@ -465,9 +488,10 @@ export function mount(C) {
     if(d.ask){A.perm=true;const box=$('hub-genie');box.hidden=false;geniePermission(box,yes=>{A.perm=false;askBoard(t,yes);});return;}
     if(d.error){A.said=d.error;return paintAsk();}
     const none=said=>{A.said=said;if(askOn())askUndo(true);paintAsk();};           /* the last request's lines never stand under this one's "no lines" */
+    if(d.many.length)return none(manySaid(d.many));
     if(d.missing.length&&d.missing.length===d.idle.length)return none(`No ${listOf(d.idle)} lines on the board right now.`);
     if(d.missing.length)return none(`Not on the board right now: ${listOf(d.missing.map(x=>`“${x}”`))}. Check the spelling, or try one of these.`);
-    if(!d.known&&!d.found.length)return none('Not sure what to show for that. Try one of these.');
+    if(!d.known&&!d.found.length)return none(d.unknown.length?`The board cannot do ${listOf(d.unknown.map(x=>`“${x}”`))}. Try one of these.`:'Not sure what to show for that. Try one of these.');
     if(slipLike(t)||d.command.picks||d.command.slips||d.command.entry){
       if(d.unknown.length){A.said=`Auto-build cannot do ${listOf(d.unknown.map(x=>`“${x}”`))} from here. Try one of these.`;return paintAsk();}
      A.build={command:d.command,found:d.found};A.said=`${genieWords(d.command,d.found)}.`;return paintAsk();}
@@ -492,7 +516,7 @@ export function mount(C) {
     const min=gradeAsked(c.min_grade), letters=!min||(sports.length?sports:mine).some(s=>rowsOf(s).some(graded)||rowsOf(s).some(r=>gradeMatches(r,min)));
     if(!letters)return `No letter grades on ${sport==='all'?'the board':`the ${SPORTS[sport]} board`} right now.`;
     collectBoards();                                              /* a sport read just now is on the board before its app and market are set */
-    const back=H.ask?H.ask.back:{...filters(),q:H.asking||A.offer?'':H.q,sortChosen:H.sortChosen,view:H.view};
+    const back=H.ask?H.ask.back:{...filters(),q:H.asking||A.offer?'':H.q,sortChosen:H.sortChosen,view:H.view,rx:H.research?.snapshot()};
     askSortBack();H.ask=null;
     H.research?.home();if(H.research?.active())H.research.clear();
     H.mySport=null;askedSport=sport;waitingSport=H.pendingOpen=H.pendingShare=null;
@@ -511,9 +535,13 @@ export function mount(C) {
     return '';
   }
   function askUndo(quiet) {
-    const b=H.ask?.back;if(!b)return;
-    H.ask=null;H.asking=quiet===true?A.text:'';A.offer='';Object.assign(H,b,{page:0},H.asking?{q:''}:{});askedSport=H.sport;
-    section('board');scrollTop();load(false,visibleSports(),true);paintAsk();if(quiet!==true)$('hub-count')?.closest('.h-table-title')?.scrollIntoView({block:'nearest'});
+    if(!H.ask?.back)return;
+    const {rx,...b}=H.ask.back;                                   /* rx = the member's own Refine choices, kept by the board's tools */
+    H.ask=null;H.asking=quiet===true?A.text:'';A.offer='';Object.assign(H,b,{page:0},H.asking?{q:''}:{});askedSport=H.sport;H.research?.restore(rx||{});
+    section('board');scrollTop();load(false,visibleSports(),true);paintAsk();if(quiet===true)return;
+    $('hub-count')?.closest('.h-table-title')?.scrollIntoView({block:'nearest'});
+    const at=matchMedia('(pointer: coarse)').matches?$('hub-count'):$('hub-q');if(!at)return;       /* the button is gone: the keyboard goes on from the field, a phone's stays down */
+    if(at.id==='hub-count'){at.tabIndex=-1;at.style.outline='none';}at.focus({preventScroll:true});
   }
   const allowed = () => Object.keys(SPORTS).filter(s => R.me.sports && R.me.sports[s]);
   /* dota-grades-on-1211: the Generator lists Dota only once its board has a slip leg (letters on); otherwise as before (no Dota box) */
@@ -4407,6 +4435,7 @@ export function mount(C) {
   async function generate(narrow) {
     if(!narrow||typeof narrow!=='object')narrow=null;
     if(H.generating)return {ok:false,said:'A build is running. Wait for it to finish.'};
+    if(!narrow&&GENIE())window.dispatchEvent(new Event('grader:own-build'));       /* the form's own Generate: what was typed above it is not part of it */
     H.generating=true;H.bmOther='';
     const button=$('hub-generate'), status=$('hub-generation-status');
     button.disabled=true;button.textContent='Checking live lines…';status.textContent='';$('hub-generation-why').innerHTML='';bmBusyMark(true);
@@ -4837,6 +4866,7 @@ export function mount(C) {
     if(o?.genie&&GENIE()){                                       /* the request that narrowed it is read again on today's board, never dropped quietly */
       await Promise.allSettled((o.sports||[]).map(s=>C.loadBoard(s)));
       const g=o.genie,f=genieNames(g.names,g.command?.sports),gone=f.missing.filter(t=>g.names.some(n=>n.text===t&&!n.out));
+      if(f.many.length){$('hub-generation-status').textContent=`${manySaid(f.many)} Nothing was built.`;return;}
       if(gone.length){$('hub-generation-status').textContent=`Not on the board right now: ${listOf(gone)}. Nothing was built.`;return;}
       const x=await genieBuild({...g.command,book:o.platform,picks:o.size,slips:o.count,entry:o.entryType==='flex'?'flex':'power'},f.found);
       if(!x.ok)$('hub-generation-status').textContent=x.said;
@@ -6655,7 +6685,7 @@ export function mount(C) {
   if(GENIE()){
     $('hub-board-section').querySelector('.h-toolbar').insertAdjacentHTML('afterend','<div id="hub-genie" class="h-gq" hidden></div>');
     $('hub-q').maxLength=300;
-    window.GraderGenie=Object.freeze({ask:genieRequest,names:genieNames,permission:geniePermission,build:genieBuild,words:genieWords,read:genieRead});
+    window.GraderGenie=Object.freeze({ask:genieRequest,names:genieNames,permission:geniePermission,build:genieBuild,words:genieWords,read:genieRead,many:manySaid,room:genieRoom});
   }
   const welcome=takeWelcome();
   /* applike-1223: the board's page, for app-like.js. go() answers whether the board has that page yet; a board that is still filling stays where it is */

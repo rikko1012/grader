@@ -6,17 +6,24 @@
   'use strict';
   if (!window.ScoutV3) return;
   var V = window.ScoutV3, esc = V.esc;
-  var S = {seq: 0, busy: false, building: false};
+  var S = {seq: 0, busy: false, building: false, held: '', told: false};      /* held: what the last build kept that no control below shows; told: and that was said */
   function on() { return / genieall /.test(' ' + (document.documentElement.getAttribute('data-launch') || '') + ' '); }
   function $(id) { return document.getElementById(id); }
   function quoted(list) { return list.map(function (x) { return '\u201c' + x + '\u201d'; }).join(', '); }
-  /* three requests that work on this member's own boards */
+  /* three requests that work on this member's own boards: each names the sport with the most matches that can fill it on its app */
   function examples() {
+    var G = window.GraderGenie, form = $('hub-generation-book'), app = form && form.value || 'prizepicks';
     var s = [].slice.call(document.querySelectorAll('#hub-generation-sports > label:not(.sb-sport-empty) input')).map(function (i) {
       var n = i.parentNode.querySelector('span');
-      return n && n.firstChild && n.firstChild.nodeType === 3 ? n.firstChild.nodeValue.trim() : '';      /* not the count of open lines behind it */
-    }).filter(Boolean), a = s[0] || '', b = s[1] || a;
-    return ['3-pick ' + a + ' Flex, unders only', 'Highest chance 2-pick ' + a, '4-pick ' + b + ' slip on Underdog'].map(function (t) { return t.replace(/ +/g, ' ').trim(); });
+      return {id: i.value, name: n && n.firstChild && n.firstChild.nodeType === 3 ? n.firstChild.nodeValue.trim() : ''};      /* not the count of open lines behind it */
+    }).filter(function (x) { return x.name; });
+    function best(platform, side, other) {
+      var list = s.map(function (x) { return {name: x.name, n: G.room(x.id, platform, side)}; }).sort(function (x, y) { return y.n - x.n; });
+      var next = list.filter(function (x) { return x.name !== other && x.n >= 6; })[0];                                 /* another sport for variety, when it has plenty */
+      return ((other && next) || list[0] || {name: ''}).name;
+    }
+    var a = best(app, 'under'), c = best(app, 'any'), b = best('underdog', 'any', a);
+    return ['3-pick ' + a + ' Flex, unders only', 'Highest chance 2-pick ' + c, '4-pick ' + b + ' slip on Underdog'].map(function (t) { return t.replace(/ +/g, ' ').trim(); });
   }
   function chips(first) {
     return '<div class="gb-chips" role="group" aria-label="Examples">' + (first || '') + examples().map(function (t) {
@@ -34,30 +41,34 @@
     S.busy = yes;
     if (yes) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
   }
-  /* "no Lakers" on a day without them: nothing to leave out. Said first; the member's tap builds the rest */
-  function onlyLeftOut(t, missing) {
-    var low = t.toLowerCase();
-    return missing.every(function (m) { return new RegExp('\\b(no|not|without|except|minus)( (the|any))? ' + m.toLowerCase().replace(/[^a-z0-9 ]/g, '.') + '(?![a-z0-9])').test(low); });
-  }
   function build(d, tok) {
-    var G = window.GraderGenie, line = G.words(d.command, d.found) || 'With the settings below';
+    var G = window.GraderGenie, c = d.command || {}, line = G.words(c, d.found) || 'With the settings below';
     S.building = true; S.rest = null;
+    S.held = G.words({min_grade: c.min_grade, soon: c.soon, chance_first: c.chance_first}, d.found);
     show(line, false, 'Building\u2026');
-    return Promise.resolve(G.build(d.command, d.found)).then(function (x) {
+    return Promise.resolve(G.build(c, d.found, d.lost)).then(function (x) {
       if (tok === S.seq) show(line, x && x.ok ? '<button type="button" class="gb-chip" data-gb-see>See the slips</button>' : false, x && x.said, true);
     });
   }
   function settle(work, tok) {
     work.catch(function () { if (tok === S.seq) show('Answers are not available right now. Try again.', true); }).then(function () { if (tok === S.seq) { S.building = false; busy(false); } });
   }
+  /* the form below was changed or used by itself: the last answer is not about it any more, and what only the words held is not in it */
+  function formUsed() {
+    if (S.busy || S.told || !document.querySelector('#gb-out .gb-line')) return;
+    var held = S.held;
+    S.held = ''; S.rest = null; S.seq++; S.told = !!held;
+    show(held ? 'Generate slips uses only the settings below, so this is not in it: ' + held.replace(/^(Without|Against|Starting|Highest)/, function (x) { return x.toLowerCase(); }) + '. Tap Build to use your words again.' : '', true);
+  }
   function run(text, allow) {
     var G = window.GraderGenie, box = $('gb-q'), t = String(text || '').trim();
     if (!G || S.busy) return;
     if (!t) { show('Say what to build first, or try one of these.', true); return; }
     if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) box.blur();          /* the keyboard would lie over the answer */
-    var tok = ++S.seq;
-    busy(true);
+    var tok = ++S.seq, at = $('gb-out').contains(document.activeElement);
+    busy(true); S.held = ''; S.told = false;
     show('Reading your request\u2026', false);
+    if (at) { $('gb-out').tabIndex = -1; $('gb-out').style.outline = 'none'; $('gb-out').focus({preventScroll: true}); }      /* the example just pressed is gone: the keyboard goes on from here */
     settle(Promise.resolve(G.read('build', t, allow)).then(function (d) {
       if (tok !== S.seq) return;
       if (d.error) return show(d.error, true);
@@ -65,9 +76,10 @@
         var out = $('gb-out');
         return G.permission(out, function (yes) { out.innerHTML = ''; run(t, yes); });
       }
-      if (d.missing.length && !d.unknown.length && d.known && onlyLeftOut(t, d.missing)) {
+      if (d.many.length) return show(G.many(d.many) + ' Nothing was built.', true);
+      if (d.missing.length && !d.unknown.length && d.known && d.lost.length === d.missing.length) {      /* a left-out name we cannot find: said first; the member's tap builds without it */
         S.rest = d;
-        return show(quoted(d.missing) + (d.missing.length === 1 ? ' is' : ' are') + ' not on the board right now, so there is nothing to leave out.', '<button type="button" class="gb-chip" data-gb-rest>Build the rest</button>');
+        return show('No player or team called ' + quoted(d.missing) + ' was found, so nothing would be left out. Check the spelling, or build without that part.', '<button type="button" class="gb-chip" data-gb-rest>Build anyway</button>');
       }
       if (d.missing.length && d.idle && d.idle.length === d.missing.length) return show('No ' + d.idle.join(' or ') + ' lines on the board right now, so nothing was built.', true);
       if (d.missing.length) return show('Not on the board right now: ' + quoted(d.missing) + '. Check the spelling, or try one of these.', true);
@@ -102,10 +114,12 @@
     });
     f.addEventListener('input', function () {                    /* other words: an answer still on its way is not theirs; a build that runs goes on */
       if (S.building) return;
-      S.seq++; busy(false);
+      S.seq++; busy(false); S.held = ''; S.told = false;
       if ($('gb-out').querySelector('.gb-line') || !$('gb-out').querySelector('.gb-chips')) { S.rest = null; show('', true); }
     });
     f.addEventListener('change', function (e) { e.stopPropagation(); });       /* the form below takes a change here for one of its settings */
+    gen.addEventListener('change', formUsed);
+    window.addEventListener('grader:own-build', formUsed);
     /* sports can join the board after the page is drawn */
     var box = $('hub-generation-sports');
     if (box && window.MutationObserver) new MutationObserver(function (list) {

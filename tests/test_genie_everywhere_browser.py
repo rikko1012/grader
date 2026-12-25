@@ -276,6 +276,61 @@ def test_the_lakers_do_not_play_today(site, env):  # noqa: F811
     shot(p, "build-no-lakers-today")
 
 
+def test_the_forms_own_generate_says_that_the_typed_names_are_not_in_it(site):
+    p = site("/#/slips?tab=build")
+    p.wait_for_selector("#gb-ask")
+    tell(p, "build me a 4-pick NBA slip on Underdog, no Lakers")
+    assert "LAL" not in {x[1] for s in slips(p) for x in s}
+    p.locator("#hub-generate").click()
+    p.wait_for_function("/so this is not in it/.test(document.querySelector('#gb-out').innerText)")
+    said = fits(p, "#gb-ask")
+    assert "without Los Angeles Lakers" in said and "Left out" not in said, said
+    p.evaluate("document.querySelector('#gb-ask').scrollIntoView({block: 'start'})")
+    shot(p, "build-own-generate")
+    p.wait_for_function("!document.querySelector('#hub-generate').disabled")
+    tell(p, "build me a 4-pick NBA slip on Underdog, no Lakers")               # Build again: they are used again
+    assert "LAL" not in {x[1] for s in slips(p) for x in s}
+    p.evaluate("() => { const e = document.querySelector('#hub-generation-book'); e.value = 'prizepicks'; e.dispatchEvent(new Event('change', {bubbles: true})); }")
+    said = p.locator("#gb-out").inner_text()                                  # and a setting changed by hand never stands under the old line
+    assert "Underdog" not in said.split("Tap Build")[0] and "so this is not in it" in said, said
+
+
+def test_undo_brings_the_members_own_refine_choice_back(site):
+    p = site("/#/board?sport=nba", "chromium", "light", 1280)
+    p.wait_for_selector(ROW, timeout=30000)
+    p.wait_for_function("document.querySelector('.rx-actions button')")
+    p.evaluate("[...document.querySelectorAll('.rx-actions button')].find(e => /refine|filter/i.test(e.innerText + e.getAttribute('aria-label'))).click()")
+    p.wait_for_selector("[data-rx=apply]")
+    p.evaluate("[...document.querySelectorAll('dialog input[type=checkbox]')].filter(x => /BOS/i.test(x.value + x.parentNode.textContent)).pop().click()")
+    p.locator("[data-rx=apply]").click()
+    p.wait_for_function("document.querySelector('.rx-clear')")
+    before = p.locator("#hub-count").inner_text()
+    ask(p, "nba overs")
+    assert not p.locator(".rx-clear").count() and p.locator("#hub-count").inner_text() != before
+    p.locator(".h-gq-undo").click()
+    p.wait_for_function("t => document.querySelector('.rx-clear') && document.querySelector('#hub-count').innerText === t", arg=before)
+    assert p.evaluate("document.activeElement.id") == "hub-q"
+
+
+def test_the_keyboard_goes_on_where_the_question_stood(site, monkeypatch):
+    p = site("/#/board?sport=nba", "chromium", "light", 1280)
+    p.wait_for_selector(ROW, timeout=30000)
+    find(p, "knickz overs")
+    p.locator("#hub-q").press("Enter")
+    p.wait_for_selector("#hub-genie .h-gem")
+    p.keyboard.press("Escape")
+    p.wait_for_function("/Not on the board/.test(document.querySelector('#hub-genie').innerText)")
+    assert p.evaluate("document.activeElement.id") == "hub-genie"
+    p.evaluate("location.hash = '#/slips?tab=build'")
+    p.wait_for_selector("#gb-ask")
+    p.locator("#gb-q").fill("3 pick nba no lakrs")
+    p.locator("#gb-q").press("Enter")
+    p.wait_for_function("document.querySelector('#gb-out [data-gb-rest]')")
+    said = fits(p, "#gb-ask")
+    assert "Check the spelling" in said and not p.built, said
+    shot(p, "build-typo")
+
+
 # ---------------------------------------------------------------------------------------------------------------- a stat word is that market only
 
 MARKETS = [("points", "Points"), ("points", "Points (Combo)"), ("pra", "Pts+Rebs+Asts"), ("pr", "Pts+Rebs"), ("threes", "3-PT Made"), ("blocks", "Blocked Shots"), ("stocks", "Blks+Stls"), ("double_double", "Double Double"),
