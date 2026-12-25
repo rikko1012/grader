@@ -109,7 +109,7 @@
 [data-app][data-stage=last] :is(.cta,.alt){width:100%;flex:none}
 [data-app][data-stage=last] :is(.plus,.two){height:58px;padding:0 12px}      /* beside Apple's plan: what paying outside the app brings on top */
 :is(.plus,.two) span{display:grid;gap:5px;text-align:center}
-.two b{font:700 16.5px/1.1 var(--body)}.two small{font:500 12.5px/1.1 var(--body);opacity:.78}.two svg{flex:none;width:16px;height:16px}
+.two b{white-space:nowrap;font:700 16.5px/1.1 var(--body)}.two small{font:500 12.5px/1.1 var(--body);opacity:.78}.two svg{flex:none;width:16px;height:16px}
 .alt.two b{font-size:15px}
 /* one moment: the button is a piece of the line, and a white tag runs along it */
 .two[data-on]{position:relative;overflow:hidden;color:var(--text);background:var(--s2);box-shadow:inset 0 0 0 1px var(--hair)}
@@ -127,6 +127,7 @@
 .told p{font:500 14px/19px var(--body);text-wrap:pretty}
 /* under each plan: what a year comes to a month, and what Apple does not sell */
 @media (max-width:899px){[data-app] .stop span{top:80px}[data-app] .stop small{top:98px}}
+.stop :is(span,em){white-space:nowrap}
 .stop em{position:absolute;left:0;right:0;top:114px;font:500 12px/16px var(--body);color:#b9c6d6;font-style:normal;transition:transform .3s var(--e)}
 [data-app] .stop[aria-checked=true] em{transform:translateY(-31px);color:var(--text)}
 .stop span:empty::before{content:"";display:inline-block;width:48px;height:8px;border-radius:4px;background:rgba(255,255,255,.2)}
@@ -135,6 +136,7 @@
 [data-app][data-stage=last] .have{height:44px}
 [data-app][data-stage=last] #dock .acts+.fine{margin-top:12px}[data-app][data-stage=last] #dock .fine{margin-top:0;color:var(--mut);font-size:12.5px}
 [data-app][data-stage=last] .fine button{color:var(--text);font-weight:600;padding:10px 4px;margin:-10px 0}
+@media (max-width:899px){[data-app][data-stage=last] #more{padding-top:10px}}      /* the third line under the plans reaches this far */
 [data-app][data-stage=last] #more .voice{padding:11px 14px!important}
 @media (max-height:829px){[data-app][data-stage=last] #more .voice :is(blockquote,figcaption){display:none}[data-app][data-stage=last] #more .voice figcaption+p{margin:0;padding:0;border:0}}
 @media (max-height:745px){[data-app][data-stage=last] #more .logos{display:none}}
@@ -169,7 +171,7 @@
 @media (max-width:359px){#opened .wire p{top:-6px}#opened .wire p i{width:12px;height:12px;box-shadow:0 0 0 2px #0b0c10}.plus b{font-size:12.5px}[data-app][data-stage=last] .plus{padding:0 6px}.plus svg{display:none}.pair{font-size:13px;padding:0 2px}.two b{font-size:15.5px}.two small{font-size:12px}.have[data-act=restore]{font-size:13px}[data-stage=door] h1{font-size:26px}.links :is(a,button){padding:0 7px}[data-app][data-stage=field] .acts svg{display:none}[data-app][data-stage=last] #dock .fine{font-size:12px}[data-app][data-stage=last] .acts .have{font-size:13px}}
 /* a small phone with something to say: the words at the buttons take the room of the headline */
 @media (max-height:640px){[data-app][data-stage=last] .frame:has(#dock .told) #head{display:none}.told{padding:8px 12px;margin-bottom:8px}.told p{font-size:13px;line-height:17px}}
-@media (max-height:580px){[data-app][data-stage=last] :is(.plus,.two){height:50px}:is(.plus,.two) span{gap:3px}[data-app][data-stage=last] .acts{gap:7px}[data-app][data-stage=last] .frame:has(#dock [data-act=restore]) .gets li:nth-child(n+3){display:none}}      /* one whole row, not one and a half */
+@media (max-height:580px){[data-app][data-stage=last] :is(.plus,.two){height:50px}:is(.plus,.two) span{gap:3px}[data-app][data-stage=last] .acts{gap:7px}}
 @media (max-height:640px){[data-app][data-stage=last] #more :is(.names,.voice){display:none}#in:has(#note>*),[data-restore][data-account] #in{--line:150px!important}[data-restore] #in:has(#note>*){--line:128px!important}}
 @media (min-width:900px){
   [data-stage=door] .frame{width:min(560px,100vw);grid-template-columns:minmax(0,1fr)!important}[data-stage=door] #field{grid-area:field;height:auto;margin-bottom:0!important}[data-stage=door] .sky{-webkit-mask:none;mask:none}[data-stage=door] .sky i{left:50%}

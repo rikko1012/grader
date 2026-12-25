@@ -640,7 +640,7 @@ def whop(site, monkeypatch):
     return w
 
 
-MONTH, YEAR = "Subscribe for $24.99 a month\nThrough Apple. You confirm next.", "Subscribe for $249.99 a year\nThrough Apple. You confirm next."
+MONTH, YEAR = "Subscribe for $24.99 a month\nThrough Apple.", "Subscribe for $249.99 a year\nThrough Apple."
 WAIT = "Getting Apple’s price\nOne moment"
 
 
@@ -780,8 +780,7 @@ def test_apple_is_prop_grader_alone_for_less_and_whop_has_the_plays_too(phone, s
     p.locator("#dock [data-out]").tap()                                                          # to Whop and back: Apple's button is there again, so its price is too
     p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     assert (price("monthly"), price("yearly")) == ("$14.99", "$149.99") and p.locator(".knob").inner_text() == "$14.99 a month"
-    assert dock(p) == ["I paid, sign me in", MONTH.replace("24", "14")]
-    assert " ".join(p.locator("#dock [data-out]").inner_text().split()) == "Or pay on Whop for $24.99 a month"
+    assert dock(p) == ["I paid, sign me in", MONTH.replace("24", "14"), PLUS.format("$24.99 a month")]
     clean(p)
 
 
@@ -791,7 +790,7 @@ def test_apples_button_is_back_after_a_look_at_whops_page(phone, sells, whop, se
     make, show = phone
     p = show(make(state={"step": 4}, shell="apple", session=session and cookie(False, "user_look")))
     back = lambda: p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")          # noqa: E731
-    again = ["I paid, sign me in", MONTH]
+    again = ["I paid, sign me in", MONTH, PLUS.format("$24.99 a month")]
     p.wait_for_selector("[data-act='apple']")
     p.locator("#dock [data-out]").tap()
     assert dock(p)[0] == MONTH                                                                  # nothing moves under the finger
@@ -830,7 +829,7 @@ def test_the_apple_step_after_whops_page_fits_every_phone(phone, sells, size):
     for key in ("yearly", "monthly"):
         p = show(make(size, state={"step": 4, "plan": key, "out": key}, shell="apple"))
         p.wait_for_selector("[data-act='apple']")
-        assert dock(p) == ["I paid, sign me in", YEAR if key == "yearly" else MONTH]
+        assert dock(p) == ["I paid, sign me in", YEAR if key == "yearly" else MONTH, PLUS.format("$249.99 a year" if key == "yearly" else "$24.99 a month")]
         clean(p)
         assert p.evaluate(HALF) == 0, key
 
@@ -886,8 +885,8 @@ def test_a_slow_whop_never_leads_to_a_second_plan(phone, site, sells, whop):
     b = p.locator("[data-act='apple']")
     b.tap()
     assert b.inner_text() == "One moment" and b.is_disabled()
-    p.wait_for_selector("#dock p.have[role='alert']")
-    assert p.locator("#dock p.have").inner_text() == "Could not check your membership. Tap again." and b.inner_text() == MONTH
+    p.wait_for_selector("#dock .told[role='alert']")
+    assert p.locator("#dock .told").inner_text().strip() == "Could not check your membership. Tap again." and b.inner_text() == MONTH
     clean(p)
     b.tap()                                                # and again, still before the answer
     p.wait_for_function("!document.documentElement.dataset.account")                            # Whop's yes: the board
@@ -903,9 +902,10 @@ def test_without_whops_answer_nobody_is_signed_out(phone, site, sells, whop):
     whop.down = True
     p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     p.locator("[data-act='apple']").tap()
-    p.wait_for_selector("#dock p.have[role='alert']")
+    p.wait_for_selector("#dock .told[role='alert']")
+    assert p.locator("#dock > .have a[data-login]").count() == 1                                 # the sign-in stays beside it
     assert bought(p) == [] and not whop_auth.session_ended(mine)
-    p.wait_for_selector("#dock p.have[role='alert']", state="detached", timeout=9000)           # the line it stood on, a way to sign in, comes back
+    p.wait_for_selector("#dock .told", state="detached", timeout=9000)
     assert p.locator("#dock > .have a[data-login]").count() == 1
     whop.down = False
     p.locator("[data-act='apple']").tap()
