@@ -118,6 +118,8 @@ ROUTES = {
         "/api/sports/newsports/validate": ("sports.api_newsports:validate", MEMBER, ("GET",)),    # SCOUT_NEWSPORT_MEMBER_*
         "/api/sports/newsports/settle": ("sports.api_newsports:settle", MEMBER, ("GET",))}       # switch is on (else unknown)
        if __import__("sports.new_sports.member", fromlist=["routes_on"]).routes_on() else {}),
+    # delacct-1224: called by the web service for a member who deletes the account data; unknown with SCOUT_DELETE_ACCOUNT=0 here
+    **({"/api/sports/account/delete": ("sports.member_delete:route", MEMBER, ("POST",))} if __import__("sports.member_delete", fromlist=["on"]).on() else {}),
 }
 # ---------------------------------------------------------------------------------------------------- end of table
 
@@ -171,6 +173,7 @@ class Request:
     member: str | None = None
     role: str | None = None
     rest: str = ""
+    delete: dict | None = None              # the order signed into the token of a deletion (member_delete.py)
 
     def json(self):
         if not self.body:

@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>Delete account · Prop Grader</title>
+<link rel="icon" href="/favicon-96.png">
+<script>(function(){var t=null;try{t=localStorage.getItem('scout-theme')}catch(e){}if(t==='light'||t==='dark')document.documentElement.dataset.theme=t})();</script>
+<style>
+/* The colours, faces and measures of the member pages (web/v3/matchup.css) and of their account card (web/v3/account.css). */
+@font-face{font-family:"Inter";font-weight:400 700;font-display:swap;src:url(/v3/font/inter-latin.woff2) format("woff2")}
+@font-face{font-family:"Manrope";font-weight:500 800;font-display:swap;src:url(/v3/font/manrope-latin.woff2) format("woff2")}
+:root{color-scheme:dark;--bg:#0c0e11;--s1:#15181d;--s2:#1d2127;--text:#f3f5f7;--mut:#aab3bf;--hair:rgba(255,255,255,.085);--edge:rgba(255,255,255,.34);--link:#8bceff;--off:#8f9aa8}
+:root[data-theme=light]{color-scheme:light;--bg:#f6f7f9;--s1:#fff;--s2:#edf1f6;--text:#0e1320;--mut:#485260;--hair:rgba(12,16,22,.09);--edge:rgba(12,16,22,.45);--link:#0667a9;--off:#5f6a78}
+@media (prefers-color-scheme:light){:root:not([data-theme]){color-scheme:light;--bg:#f6f7f9;--s1:#fff;--s2:#edf1f6;--text:#0e1320;--mut:#485260;--hair:rgba(12,16,22,.09);--edge:rgba(12,16,22,.45);--link:#0667a9;--off:#5f6a78}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{background:var(--bg);-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:400 15px/1.5 "Inter",system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere;touch-action:manipulation;
+  padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
+main{max-width:600px;margin:0 auto;padding:4px 16px 40px}
+h1,h2,p,ul{margin:0;padding:0}
+h1{font:800 26px/1.2 "Manrope","Inter",system-ui,sans-serif;letter-spacing:-.025em}
+h2{font:600 15px/1.4 "Inter",system-ui,sans-serif}
+.back{display:inline-flex;align-items:center;gap:4px;min-height:44px;margin-left:-6px;padding:0 10px 0 0;color:var(--text);font-weight:600;text-decoration:none}
+.back svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.who{margin-top:4px;color:var(--mut);font-size:14px}
+section{margin-top:14px;padding:16px;border-radius:16px;background:var(--s1);box-shadow:inset 0 0 0 1px var(--hair)}
+section h2+*{margin-top:6px}
+section p+p{margin-top:8px}
+ul{padding-left:18px;color:var(--mut)}
+li+li{margin-top:5px}
+section p{color:var(--mut)}
+section a{display:inline-flex;align-items:center;min-height:44px;color:var(--link);font-weight:600;text-underline-offset:3px}
+label{display:block;font-weight:600}
+input{display:block;width:100%;height:48px;margin-top:8px;padding:0 14px;border:0;border-radius:11px;background:var(--bg);box-shadow:inset 0 0 0 1px var(--edge);color:var(--text);font:600 16px/1 "Inter",system-ui,sans-serif;letter-spacing:.04em}
+.btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;margin-top:12px;padding:0 18px;border:0;border-radius:11px;background:var(--s2);box-shadow:inset 0 0 0 1px var(--edge);color:var(--text);
+  font:600 15px/1.2 "Inter",system-ui,sans-serif;text-decoration:none;cursor:pointer}
+section a.btn{color:var(--text);display:flex}
+.btn:disabled{color:var(--off);box-shadow:inset 0 0 0 1px var(--hair);cursor:default}
+#said:empty{display:none}
+#said{margin-top:12px;color:var(--text);scroll-margin-bottom:16px}
+:focus{outline:0}
+:focus-visible:not(h1){outline:2px solid var(--link);outline-offset:2px}
+@media (max-width:359px){h1{font-size:23px}section{padding:14px}}
+@media (min-width:700px){main{padding-top:28px}h1{font-size:30px}section{padding:20px 22px}}
+</style>
+</head>
+<body>
+<main>
+<!--[form-whop form-apple again-whop again-apple out]-->
+<a class="back" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Back</a>
+<h1>Delete account</h1>
+<!--[/]-->
+<!--[form-whop form-apple again-whop again-apple]-->
+<p class="who">{{NAME}}</p>
+<section>
+<h2>Deleting does not cancel your plan</h2>
+<p>If your plan renews, you are still charged. Cancel it first.</p>
+<!--[/]-->
+<!--[form-whop again-whop]-->
+<p><a href="{{MEMBERSHIPS}}" target="_blank" rel="noopener">Cancel on Whop</a></p>
+<p>Bought it with Apple? Cancel in your iPhone’s Settings: tap your name, then Subscriptions.</p>
+<!--[/]-->
+<!--[form-apple again-apple]-->
+<p>In your iPhone’s Settings, tap your name, then Subscriptions.</p>
+<p><a href="{{APPLE_PLANS}}" target="_blank" rel="noopener">Open my Apple subscriptions</a></p>
+<!--[/]-->
+<!--[form-whop form-apple again-whop again-apple]-->
+</section>
+<section>
+<h2>What is deleted</h2>
+<ul>
+<li>Your tracked picks, their results and your slips</li>
+<li>Your settings, watchlists, saved views and alerts</li>
+<li>Slips you shared in Community, your likes and your reports</li>
+<li>Your review and its photos</li>
+<li>Your questions to the assistant</li>
+</ul>
+</section>
+<section>
+<h2>What stays, and why</h2>
+<ul>
+<li>A code made from your account id, without your name, for about {{KEEP}} days. It keeps old sign-ins closed.</li>
+<li>A limit on your sharing or reviews, if we set one, so that starting again does not lift it.</li>
+<li>Other members’ choice to hide you in Community. It is theirs, so starting again does not lift it.</li>
+<li>The counts behind our daily limits, such as assistant questions and shared slips. They are removed later.</li>
+<li>Slips you built or copied, in our own records without a link to you. We use them to check our picks.</li>
+<li>Line problems you reported, without your name or your note. We need them to fix the lines.</li>
+<li>An unfinished slip on another phone or computer. It stays on that device, and signing in there can bring it back.</li>
+<!--[/]-->
+<!--[form-whop again-whop]-->
+<li>Your Whop account, your plan and your payments. Whop keeps those. You can close your Whop account in Whop’s settings. <a href="{{WHOP_ACCOUNT}}" target="_blank" rel="noopener">Open Whop’s settings</a></li>
+<!--[/]-->
+<!--[form-apple again-apple]-->
+<li>Your plan and payments. Apple keeps those.</li>
+<!--[/]-->
+<!--[form-whop form-apple again-whop again-apple]-->
+<li>Older copies in backups and server logs, until they expire. We cannot take one person out of those.</li>
+</ul>
+</section>
+<!--[/]-->
+<!--[form-whop form-apple]-->
+<section>
+<form id="f" novalidate>
+<p><b>This cannot be undone.</b> You will be signed out on every device. If you sign in again later, your account starts empty.</p>
+<p><label for="w">Type {{WORD}} to confirm</label></p>
+<input id="w" name="w" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done" maxlength="20">
+<button class="btn" id="go" type="submit" disabled>Delete my account data</button>
+<p id="said" role="alert"></p>
+</form>
+</section>
+<script>
+(function () {
+  var f = document.getElementById('f'), w = document.getElementById('w'), go = document.getElementById('go'), said = document.getElementById('said'), busy = false;
+  function ready() { return w.value.trim() === '{{WORD}}'; }
+  function look() { go.disabled = busy || !ready(); }
+  function stop(words) { busy = false; w.disabled = false; go.textContent = 'Delete my account data'; said.textContent = words; look(); said.scrollIntoView({block: 'nearest'}); }
+  w.addEventListener('input', function () { said.textContent = ''; look(); });
+  f.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (busy) return;
+    if (!ready()) { said.textContent = 'Type {{WORD}} in capital letters first.'; return; }
+    busy = true; w.disabled = true; go.textContent = 'Deleting'; said.textContent = ''; look();
+    fetch('{{ROUTE}}', {method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({word: '{{WORD}}', member: '{{MEMBER}}'})}).then(function (r) {
+      if (r.ok) { location.replace('{{LAST}}'); return; }
+      if (r.status === 409 || r.status === 401) { location.reload(); return; }
+      if (r.status === 429) { stop('Too many tries. Wait a minute, then try again.'); return; }
+      return r.json().catch(function () { return {}; }).then(function (d) {      /* only our own word for it says that nothing was deleted */
+        if (d && d.error === 'in_a_minute') { stop('This is not possible right now. Nothing was deleted. Try again in a minute.'); return; }
+        stop(r.status < 500 || (d && d.error === 'nothing_deleted') ? 'That did not work, and nothing was deleted. Try again.' : 'No clear answer from the server. Wait a moment, then try again.');
+      });
+    }).catch(function () { stop('No answer from the server. Check your connection, then try again.'); });
+  });
+  window.addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
+  look();
+})();
+</script>
+<!--[/]-->
+<!--[again-whop]-->
+<section>
+<h2>Sign in again first</h2>
+<p>To delete an account, your sign-in must be less than {{RECENT}} minutes old. You come back here afterwards.
+<!--[/]-->
+<!--[way-plan]-->
+If you land on the board, open Tools (on a phone: More, All tools) and tap Delete account again.</p>
+<!--[/]-->
+<!--[way-none]-->
+If you land on another page, tap Delete account there again.</p>
+<!--[/]-->
+<!--[again-whop]-->
+<a class="btn" href="{{AGAIN}}">Sign in with Whop</a>
+</section>
+<!--[/]-->
+<!--[again-apple]-->
+<section>
+<h2>Open the app again first</h2>
+<p>To delete an account, your sign-in must be less than {{RECENT}} minutes old. Close the app completely, open it again, then open More, All tools, and tap Delete account again.</p>
+</section>
+<!--[/]-->
+<!--[out]-->
+<section>
+<p>You are signed out. Sign in, and you come back here.</p>
+<a class="btn" href="{{AGAIN}}">Sign in with Whop</a>
+</section>
+<!--[/]-->
+<!--[done finishing]-->
+<div style="height:44px"></div>
+<!--[/]-->
+<!--[done]-->
+<h1 id="t" tabindex="-1">Your account data is deleted.</h1>
+<section>
+<p>You are signed out on every device. If you sign in again later, your account starts empty.</p>
+<!--[/]-->
+<!--[finishing]-->
+<h1 id="t" tabindex="-1">We are still deleting your account data.</h1>
+<section>
+<p>You are signed out on every device. The rest finishes by itself, and you can close this page.</p>
+<a class="btn" href="{{LAST}}">Check again</a>
+<!--[/]-->
+<!--[done finishing]-->
+</section>
+<section>
+<p>Your plan was not cancelled. If you still have one, cancel it where you bought it.</p>
+<p><a href="{{MEMBERSHIPS}}" target="_blank" rel="noopener">Whop memberships</a></p>
+<p>Bought with Apple? In your iPhone’s Settings, tap your name, then Subscriptions.</p>
+<p>Signed in with Whop? Your Whop account stays. You can close it in Whop’s settings.</p>
+<p><a href="{{WHOP_ACCOUNT}}" target="_blank" rel="noopener">Open Whop’s settings</a></p>
+</section>
+<p><a class="btn" href="/">Go to the start page</a></p>
+<script>
+/* What this browser kept for the member goes too: drafts, places, filters. The look of the page and "the tour was seen" say nothing about anyone. */
+(function () {
+  var stay = {'scout-theme': 1, 'scout-card-layout': 1, 'scout-tour-v1': 1, 'scout-page-tours-v1': 1, 'pgDoor': 1};
+  function clear() {
+    try { Object.keys(localStorage).forEach(function (k) { if (!stay[k]) localStorage.removeItem(k); }); } catch (e) { /* storage is off */ }
+    try { sessionStorage.clear(); } catch (e) { /* storage is off */ }
+  }
+  clear();
+  window.addEventListener('pagehide', clear);
+  document.getElementById('t').focus();
+})();
+</script>
+<!--[/]-->
+</main>
+</body>
+</html>

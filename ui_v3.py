@@ -19,6 +19,8 @@ import re
 import threading
 from pathlib import Path
 
+import scout_flags
+
 WEB = Path(__file__).resolve().parent / "web"
 V3 = WEB / "v3"
 COOKIE = "scout_v3"
@@ -228,6 +230,12 @@ def tools_new_on():
     return os.environ.get("SCOUT_TOOLS_NEW", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+def delete_on():
+    """delacct-1224 (account_delete.py): the row "Delete account" on the account card and under the sign-in gate (web/v3/account-delete.*):
+    ON unless SCOUT_DELETE_ACCOUNT=0 (read per request, no deploy). Off = both bundles are the earlier bytes."""
+    return scout_flags.unless_off("SCOUT_DELETE_ACCOUNT")
+
+
 def app_feel_on():
     # on again since apphead-1223: the app's own header is out of it, its signed-in pages are the site's phone pages
     return os.environ.get("SCOUT_APP_FEEL", "1").strip().lower() not in ("0", "false", "off", "no")
@@ -335,6 +343,8 @@ def bundle(name):
             parts += ("my-sports" + name[6:],)
         if tools_new_on():
             parts += ("tools-new" + name[6:],)
+        if delete_on():
+            parts += ("account-delete" + name[6:],)
     if name == "member.css" and cards_on():            # cards-1223
         parts = tuple(parts) + (CARDS_PART,)
     # --- changelog-bell-1220 (SCOUT_WB_POLISH, server DEFAULT_ON): bell + What's new + Share to Discord + page tours, last ---

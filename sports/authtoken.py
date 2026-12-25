@@ -7,6 +7,7 @@ a Whop user id or a Whop secret. Nothing the client says is trusted: role, subje
 Format   st1.<base64url(json claims)>.<base64url(HMAC-SHA256(secret, "st1." + claims_b64))>
 Claims   v=1, aud="scout-sports-api", sub=<pseudonymous member id: HMAC(secret, user)[:20]>, role=member|admin,
          ent="paid", iat, exp (exp - iat <= MAX_TTL_S), jti (random, for logs only)
+         delete=<the order, word for word> only in the tokens of "Delete account" (sports/member_delete.py), which no browser gets
 Secret   SPORTS_TOKEN_SECRET (>= 32 characters, set on BOTH services, never in a file); SPORTS_TOKEN_SECRET_PREV is also
          accepted for verification during a rotation. No secret -> nothing is minted or accepted (never unsigned).
 Life     TTL_S = 600 s by default (SPORTS_TOKEN_TTL_S, capped at MAX_TTL_S = 900): a cancelled member loses sports
@@ -81,7 +82,7 @@ def subject(user_id: str) -> str:
     return "m_" + hmac.new(keys[0], f"sub|{user_id}".encode("utf-8"), hashlib.sha256).hexdigest()[:20]
 
 
-def mint(user_id: str, role: str = "member", now: float | None = None, ttl: int | None = None) -> dict:
+def mint(user_id: str, role: str = "member", now: float | None = None, ttl: int | None = None, delete: dict | None = None) -> dict:
     """-> {"token", "exp", "ttl_s", "sub"}. Call ONLY after the esports server confirmed the paid session."""
     if not configured():
         raise TokenError("not_configured")
@@ -90,7 +91,7 @@ def mint(user_id: str, role: str = "member", now: float | None = None, ttl: int 
     now = int(time.time() if now is None else now)
     life = min(MAX_TTL_S, ttl if ttl is not None else ttl_s())
     claims = {"v": 1, "aud": AUD, "sub": subject(str(user_id)), "role": role, "ent": "paid", "iat": now,
-              "exp": now + life, "jti": secrets.token_hex(6)}
+              "exp": now + life, "jti": secrets.token_hex(6), **({} if delete is None else {"delete": delete})}
     body = _b64(json.dumps(claims, separators=(",", ":"), sort_keys=True).encode("utf-8"))
     return {"token": f"{VERSION}.{body}.{_mac(_keys()[0], body)}", "exp": claims["exp"], "ttl_s": life,
             "sub": claims["sub"]}

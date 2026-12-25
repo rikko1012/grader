@@ -32,6 +32,7 @@ import html
 import threading
 
 UPDATED = "December 24, 2026"
+UPDATED_DELETE = "December 25, 2026"                    # the policy, while members can delete the account data themselves: the day that is released
 UPDATED_BEFORE = "December 22, 2026"                    # while neither the pay page nor the app's own first screens are switched on
 WHOP_STORE = "https://whop.com/1timeesports/"
 PATHS = ("/terms", "/privacy", "/contact")
@@ -274,9 +275,24 @@ def _signin_words():
     return whop_auth.member_days(), whop_auth.find_on()
 
 
-def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False):
+# delacct-1224 (account_delete.py): only while members can do it themselves
+DELETE_WORDS = ("You can delete your account data yourself: open Tools (on a phone: More, All tools), then Account, then Delete account. Without a plan, the link is on the page you see "
+                "after signing in. It cannot be undone, and it does not cancel your plan. For its last page, a cookie keeps a note without your name "
+                "for 15 minutes.")
+DELETE_HELP = ("or to have your account data deleted, contact us", "or for help with deleting it, contact us")
+DELETE_KEEPS = ("When you delete your account data, a code made from your account id, without your name, stays for about 200 days, so that old "
+                "sign-ins stay closed. A limit we set on your sharing or reviews and other members' choice to hide you stay too, and the counts "
+                "behind our daily limits are removed later. Slips you built or copied, and line problems you reported, stay without a link to "
+                "you. Older copies stay in backups and server logs until they expire. Deleting your data here does not close your Whop account.")
+
+
+def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False, delete_on=False):
     out = []
     for h, paras in sections:
+        if delete_on and h == "Your choices":
+            paras = [DELETE_WORDS, *(p.replace(*DELETE_HELP) for p in paras)]
+        if delete_on and h == "How long we keep it":
+            paras = [*paras, DELETE_KEEPS]
         paras = [p for p in paras if pay_on or not p.startswith(PAY_PARAGRAPH)]
         for on, words in ((pay_on, PAY_WORDS), (pay_on, PIXEL_WORDS), (app_on, APP_WORDS), (home_on, HOME_WORDS)):
             paras = paras if on else [p.replace(*words) for p in paras]
@@ -287,9 +303,9 @@ def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False):
     return out
 
 
-def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, apple_on=False):
+def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, apple_on=False, delete_on=False):
     title, desc, sections = PAGES[path]
-    sections = sections and _named(sections, pay_on, app_on, days, home_on, apple_on=apple_on)
+    sections = sections and _named(sections, pay_on, app_on, days, home_on, apple_on=apple_on, delete_on=delete_on)
     esc = html.escape
     out = []
     if sections is None:
@@ -298,7 +314,8 @@ def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, app
                        "Subscribed through Apple? Open your iPhone's Settings, tap your name, then Subscriptions. " if apple_on else "") + 'See also our <a href="/terms">Terms of '
                    'Service</a> and <a href="/privacy">Privacy Policy</a>.</p>')
     else:
-        out.append(f'<h1>{esc(title)}</h1><p class="upd">Last updated {UPDATED if pay_on or app_on else UPDATED_BEFORE}</p>')
+        day = UPDATED_DELETE if delete_on and path == "/privacy" else UPDATED if pay_on or app_on else UPDATED_BEFORE
+        out.append(f'<h1>{esc(title)}</h1><p class="upd">Last updated {day}</p>')
         if path == "/terms":
             out.append('<p class="box">Prop Grader gives information and model estimates, not betting advice, and no outcome is '
                        'guaranteed. 18+ only (21+ where local law requires).</p>')
@@ -324,9 +341,10 @@ def page(path, *, iphone=False):
     """Keep the disclosure and all links identical across the two presentations."""
     import apple_purchase
     import landing_v3
-    apple = apple_purchase.enabled()
+    import whop_auth
+    apple, delete = apple_purchase.enabled(), whop_auth.delete_on()
     pixel = not iphone and landing_v3.whop_pixel_on()
-    key = (path, _origin(), iphone, pixel, apple, *_switches(), *_signin_words())
+    key = (path, _origin(), iphone, pixel, (apple, delete), *_switches(), *_signin_words())
     hit = _CACHE.get(key)
     if hit is None:
         with _LOCK:
@@ -334,7 +352,7 @@ def page(path, *, iphone=False):
             if hit is None:
                 if len(_CACHE) > 16:
                     _CACHE.clear()
-                body = _body(path, key[1], *key[5:], apple_on=apple)
+                body = _body(path, key[1], *key[5:], apple_on=apple, delete_on=delete)
                 hit = _CACHE[key] = landing_v3.pixel_page(body) if pixel else body
     return hit
 

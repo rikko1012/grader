@@ -1012,6 +1012,8 @@ def me(h):
            "can_write": bool(w) and writable and not blocked, "can_delete": writable and mine is not None,
            "publishing_blocked": blocked, "max_photos": MAX_PHOTOS, "body_min": BODY_MIN, "body_max": BODY_MAX,
            "title_max": TITLE_MAX, "sign_in": "/auth/login?next=reviews", "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED), "review": mine}
+    if whop_auth.delete_on():          # delacct-1224: the page then leads to "Delete account" instead of support
+        out["delete_account"] = True
     if sess and not w:                 # a signed-in visitor without access: the plan options under Join (plans.py, no Whop call)
         out["plans"] = plans.public_list()
     if w:

@@ -15,6 +15,7 @@ WEB, SPORTS = "web", "sports"
 PROCESSES = (WEB, SPORTS)
 START, RENDER = "start", "render"       # set at every start / only when Render runs the process (RENDER=true)
 _ON = ("1", "true", "yes", "on")
+_OFF = ("0", "false", "off", "no")
 
 
 class Switch(NamedTuple):
@@ -39,6 +40,7 @@ SWITCHES = (
     Switch("SCOUT_RECORD_STATUS", _W, "The record says whether each sport's letters are live."),
     Switch("SCOUT_CLOSING_LINES", _W, "Saves each line's last value before the match."),
     Switch("SCOUT_ALERT_DEEPLINK", _W, "Alerts open the exact prop."),
+    Switch("SCOUT_DELETE_ACCOUNT", _BOTH, "A member can delete the account data; 0 on both services takes it away."),
     # ---- other apps and sportsbooks that need no key. Not here: SCOUT_BOOK_POINTSBET_AU and SCOUT_BOOK_HARDROCK (both feeds answer
     # 403), SCOUT_BOOK_ODDSAPI (paid). Hard Rock returns with SCOUT_BOOK_HARDROCK=1 on cs2-scout + SPORTS_HARDROCK=1 on the sports service.
     Switch("SCOUT_BOOK_SLEEPER", _W, "Reads Sleeper lines."),
@@ -175,6 +177,12 @@ def apply(process, env=None, when=None, group=None):
     for s in rows(process, when, group):
         if s.when == START or on_render:
             env.setdefault(s.name, s.value)
+
+
+def unless_off(name, env=None):
+    """For a switch whose code default is ON: only 0, false, off or no turns it off. One rule for every reader, on both services."""
+    env = os.environ if env is None else env
+    return (env.get(name) or "").strip().lower() not in _OFF
 
 
 def effective(process, env=None):

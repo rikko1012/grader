@@ -278,11 +278,11 @@ def _work():
 
 
 # ---------------------------------------------------------------- the cookie
-def _cookie(config, original, hit, sid):
+def _cookie(config, original, hit, sid, since=None):
     now = int(time.time())
     # A separate shape prevents the signed suffix from becoming a Whop session.
     # chk is cut, never rounded up: the answer kept here must stay at least as new as the cookie made from it. paid 0 = Apple said no.
-    return PREFIX + whop_auth._sign({"apple": original, "i": sid, "env": config[0], "until": now + SESSION_S, "chk": int(hit[0] * 1000) / 1000, "paid": int(hit[2])})
+    return PREFIX + whop_auth._sign({"apple": original, "i": sid, "env": config[0], "until": now + SESSION_S, "chk": int(hit[0] * 1000) / 1000, "paid": int(hit[2]), **(since or {})})
 
 
 def _read(value):
@@ -291,7 +291,8 @@ def _read(value):
         return None
     config = _config()
     s = whop_auth._unsign(value[len(PREFIX):]) if config else None
-    if not s or s.get("env") != config[0] or s.get("until", 0) <= time.time() or not s.get("apple") or whop_auth.session_ended(value) or not enabled():
+    if not s or s.get("env") != config[0] or s.get("until", 0) <= time.time() or not s.get("apple") or whop_auth.session_ended(value) or not enabled() \
+            or whop_auth.account_gone(_user(s), s):
         return None
     return config, s
 
@@ -354,7 +355,7 @@ def session(value):
     if hit[1] == "due":
         out["due"] = True
     if hit[0] > s.get("chk", 0) + 1:
-        out["renew"] = (_cookie(config, original, hit, s.get("i")), SESSION_S)
+        out["renew"] = (_cookie(config, original, hit, s.get("i"), {"at": s["at"]} if "at" in s else None), SESSION_S)
     return out
 
 
@@ -392,14 +393,14 @@ def exchange(jws):
             # A crowd after a restart. Apple's own signature says this one is paid until then, and nobody has said otherwise: the phone gets
             # its cookie now and Apple is asked behind it. "chk" 0 = every request keeps asking until there is an answer, and a no closes it.
             _later(config, original)
-            return _cookie(config, original, hit or (0, "yes", tx.expiresDate / 1000), sid), SESSION_S
+            return _cookie(config, original, hit or (0, "yes", tx.expiresDate / 1000), sid, whop_auth.signed_in_now()), SESSION_S
         try:
             hit = _ask(config, original, fresh=True)
         finally:
             _buying.release()
     if hit[1] != "yes":
         raise Denied(hit[1])
-    return _cookie(config, original, hit, sid), SESSION_S
+    return _cookie(config, original, hit, sid, whop_auth.signed_in_now()), SESSION_S
 
 
 def notified(payload):

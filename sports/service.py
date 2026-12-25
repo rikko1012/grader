@@ -45,7 +45,7 @@ from urllib.parse import parse_qs, urlparse
 
 import scout_flags
 
-from . import authtoken, flags, research_recorders, service_life, web
+from . import authtoken, flags, member_delete, research_recorders, service_life, web
 
 VERSION = "svc-1"
 
@@ -1276,6 +1276,9 @@ class Handler(BaseHTTPRequestHandler):
                 claims = authtoken.verify(tok)
             except authtoken.TokenError as e:
                 why = e.reason
+        # delacct-1224: a token from before the member deleted the account data, and the token of a deletion anywhere but there
+        if claims and (u.path != member_delete.ROUTE if "delete" in claims else member_delete.refused(claims["sub"], claims["iat"])):
+            claims, why = None, "deleted"
         admin_header = self.headers.get("X-Admin-Token")
         ops_admin = bool(admin_header and os.environ.get("ADMIN_TOKEN")
                          and __import__("hmac").compare_digest(admin_header.encode("utf-8", "replace"),
@@ -1319,7 +1322,7 @@ class Handler(BaseHTTPRequestHandler):
         if not flags.on("SPORTS_API"):
             return self._send(404, {"error": "not found"}, headers=cors)
         q ={k: v[0] for k, v in parse_qs(u.query).items()}
-        req = web.Request(path=u.path, query=q, method=method, body=body, member=claims["sub"], role=claims["role"])
+        req = web.Request(path=u.path, query=q, method=method, body=body, member=claims["sub"], role=claims["role"], delete=claims.get("delete"))
         self._member_ok = True
         try:
             code, data, ctype = web.dispatch(req)
