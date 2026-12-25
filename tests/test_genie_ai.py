@@ -767,7 +767,7 @@ def test_the_tour_makes_no_call(stub, monkeypatch):
 
 # sha256 of every answer to the 92 questions, both sides, without and with the persona. First pinned on main 16e524605; pinned again on
 # 2026-12-25, when the pushes are said only when there are any and the stat list only when it was asked for.
-MAIN = {"graded": "bef5fb1177421a87469302bb2aad79ebdb60c64db26c1cdae1f0fa547c80be6e", "withheld": "8f70d2907011da374bd84d90ebe99ee8896a79c8d0416ab0e492a4bcbfd69bb3"}
+MAIN = {"graded": "43f0c121bffc8a046192be4f0b09928c586de59254910bd0c88be5e8625a0c96", "withheld": "e3e49ce88a8b69c9d5c2f6729baca73b71baea4163cc4ae1554e01b35d5d91af"}
 
 
 # What is said differently since, on purpose, and main's words for it (checked on 519e2e265: a member could read the stake as the one for
@@ -914,7 +914,7 @@ def test_the_question_list_and_its_score(stub, monkeypatch):
     assert len(rows) >= 60 and all(len(r["q"]) <= genie.QUESTION_MAX and len(r["topics"]) <= 3 for r in rows)
     assert {t for r in rows for t in r["topics"] + r["also"]} == set(genie_ai.ABOUT) and {r["side"] for r in rows} == {None, "over", "under"}
     s = genie_ai_check.score(genie_ai_check.by_rules(rows))
-    assert (s["right"], s["asked"]) == (33, 92)          # today's keyword rules, the number the model is compared with
+    assert (s["right"], s["asked"]) == (36, 96)          # today's keyword rules, the number the model is compared with
     perfect = {r["q"]: topics(*(r["topics"] or ["off_topic"]), side=r["side"]) for r in rows}
     stub.reply = lambda c, r: c.sendall(http_bytes(perfect[json.loads(r["body"]["contents"][0]["parts"][0]["text"].removeprefix("Question: "))]))
     s = genie_ai_check.score(genie_ai_check.by_model(rows[:20] + rows[-12:], 0))

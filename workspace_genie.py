@@ -261,15 +261,28 @@ TOPICS = (
     ("move", ("move", "moved", "open", "bump", "changed")),
     ("stats", ("kpr", "rating", "adr", "kast", "headshot rate", "stat", "per round", "per map", "maps played", "context", "input")),
     ("start", ("when", "start", "time", "kick", "begin", "lock")),
+    ("team", ("best player", "on this team", "teammate", "same team", "this roster", "other players", "who else on")),
+    ("match", ("this match", "this game", "in this game", "in this match", "both teams", "who else plays")),
+    ("player_props", ("other prop", "other stats", "what else does", "all props", "more props", "another prop", "other lines for")),
+    ("board_top", ("best prop", "top prop", "best pick", "top pick", "best plays", "top plays", "on the board", "highest grade",
+                   "best grade", "top grade", "best over", "best under", "best tonight", "across the board", "all sports")),
 )
-HELP = ("I answer from this line's saved data only. Ask about the projection, the saved chance, the grade, the last 10 results, "
-        "head-to-head, other books, market prices, a line move, saved stats or the start time.")
-SUGGESTIONS = ("What is the projection?", "How often did this line hit?", "What is the head-to-head?", "Is there a better line elsewhere?")
+HELP = ("I answer from Grader's saved data: this line's projection, chance, grade, last 10 results, head-to-head, other books, "
+        "market prices, line move, saved stats, start time, teammates, this match, this player's other props, or top board picks.")
+SUGGESTIONS = ("What is the projection?", "How often did this line hit?", "Who's the best player on this team?", "Best props on the board?")
+
+
+_BOARD_TOPIC_NAMES = frozenset(("team", "match", "player_props", "board_top"))
+_PICK_NON_PLAY = ("should", "take", "pick", "side", "lean", "which way", "over or under")
 
 
 def topics_of(question):
     q = " ".join(question.lower().replace("?", " ").split())
     found = [name for name, words in TOPICS if any(w in q for w in words)]
+    # "player" / "plays" contains substring "play"; when a board-wide topic matched, drop a false "pick" hit
+    if "pick" in found and (set(found) & _BOARD_TOPIC_NAMES):
+        if not any(w in q for w in _PICK_NON_PLAY) and not re.search(r"\bplay\b", q):
+            found = [n for n in found if n != "pick"]
     return found[:3]
 
 
@@ -517,7 +530,57 @@ def _card(topic, doc, side, q):
         return {"rows": rows} if rows else None
     if topic == "start" and (rec.get("event") or {}).get("start_utc"):
         return {"when": rec["event"]["start_utc"], "small": rec["event"].get("label") or "Start time"}
+    bc = doc.get("board_context") or {}
+    if topic == "team":
+        rows = bc.get("team_top") or []
+        if not rows:
+            return None
+        team_name = bc.get("team") or (rec.get("player") or {}).get("team") or "this team"
+        return {"big": str(rows[0]["player"]), "small": f"Highest graded on {team_name}",
+                "rows": [[str(r["player"]), _fmt_board_val(r)] for r in rows[:4]]}
+    if topic == "match":
+        rows = bc.get("match_top") or []
+        if not rows:
+            return None
+        ev_name = bc.get("match") or (rec.get("event") or {}).get("label") or "this match"
+        return {"big": str(rows[0]["player"]), "small": f"Top graded in {ev_name}",
+                "rows": [[str(r["player"]), _fmt_board_val(r)] for r in rows[:4]]}
+    if topic == "player_props":
+        rows = bc.get("player_other") or []
+        if not rows:
+            return None
+        pname = (rec.get("player") or {}).get("name") or "This player"
+        return {"big": pname, "small": "Other open props on the board",
+                "rows": [[str(r["stat"]), _fmt_board_val(r, with_stat=False)] for r in rows[:5]]}
+    if topic == "board_top":
+        rows = bc.get("board_top") or []
+        if not rows:
+            return None
+        scope = bc.get("board_scope") or "the board"
+        multi = bool(bc.get("multi_sport"))
+        return {"big": str(rows[0]["player"]), "small": f"Top graded on {scope}",
+                "rows": [[f"{r['player']} ({r['sport']})" if multi and r.get("sport") else str(r["player"]), _fmt_board_val(r)] for r in rows[:4]]}
     return None
+
+
+def _fmt_board_val(r, with_stat=True):
+    parts = []
+    if r.get("grade"):
+        parts.append(str(r["grade"]))
+    side_line = " ".join(x for x in (r.get("side"), _line(r["line"]) if _num(r.get("line")) else "") if x)
+    if side_line:
+        parts.append(side_line)
+    if with_stat and r.get("stat"):
+        parts.append(str(r["stat"]))
+    head = " ".join(parts)
+    if _num(r.get("chance")):
+        return f"{head} · {_pct(r['chance'])}" if head else _pct(r["chance"])
+    return head
+
+
+def _fmt_board_row(r):
+    val = _fmt_board_val(r, with_stat=True)
+    return f"{r['player']} ({val})" if val else str(r["player"])
 
 
 def _stat_words(doc, q):
@@ -686,20 +749,58 @@ def _say(topic, doc, side, q):
         if not ev.get("start_utc"):
             return ["The start time is not saved for this line."]
         return [f"{ev.get('label') or 'The match'} starts at {ev['start_utc']} UTC."]
+    bc = doc.get("board_context") or {}
+    if topic == "team":
+        rows = bc.get("team_top") or []
+        team_name = bc.get("team") or pl.get("team") or "this team"
+        if not rows:
+            return [f"No open graded props for {team_name} are on the board right now."]
+        out = [f"Highest graded on {team_name} right now: {_fmt_board_row(rows[0])}."]
+        if len(rows) > 1:
+            out.append(f"Also on {team_name}: " + "; ".join(_fmt_board_row(r) for r in rows[1:4]) + ".")
+        return out
+    if topic == "match":
+        rows = bc.get("match_top") or []
+        ev_name = bc.get("match") or (rec.get("event") or {}).get("label") or "this match"
+        if not rows:
+            return [f"No open graded props for {ev_name} are on the board right now."]
+        out = [f"Top graded in {ev_name}: {_fmt_board_row(rows[0])}."]
+        if len(rows) > 1:
+            out.append("Other graded props in this match: " + "; ".join(_fmt_board_row(r) for r in rows[1:4]) + ".")
+        return out
+    if topic == "player_props":
+        rows = bc.get("player_other") or []
+        if not rows:
+            return [f"No other open props for {name} are on the board right now."]
+        parts = [f"{r['stat']}: {_fmt_board_val(r, with_stat=False)}" for r in rows[:5]]
+        return [f"Other open props for {name}: " + "; ".join(parts) + "."]
+    if topic == "board_top":
+        rows = bc.get("board_top") or []
+        scope = bc.get("board_scope") or "the board"
+        if not rows:
+            return [f"No open graded props are on {scope} right now."]
+        multi = bool(bc.get("multi_sport"))
+        parts = [f"{r['player']} [{r['sport']}] ({_fmt_board_val(r)})" if multi and r.get("sport") else _fmt_board_row(r) for r in rows[:4]]
+        return [f"Top graded props on {scope}: " + "; ".join(parts) + "."]
     return []
 
 
 # SCOUT_GENIE_PERSONA (default off): a light genie voice around the same checked sentences. Persona lines carry no numbers, so
 # the number check, the payload-only rule and the daily cap are exactly as before; the answer sentences are unchanged.
-PERSONA_INTRO = "🧞 Ask the Genie. I grant answers from this line's saved Grader data only, never a made-up stat."
-PERSONA_HELP = ("🧞 That wish is outside my lamp. I answer from this line's saved data only: the projection, the saved chance, "
-                "the grade, recent results, head-to-head, other books, market prices, a line move, saved stats or the start time.")
+PERSONA_INTRO = "🧞 Ask the Genie. I grant answers from Grader's saved board data only, never a made-up stat."
+PERSONA_HELP = ("🧞 That wish is outside my lamp. I answer from Grader's saved data: this line's projection, chance, "
+                "grade, recent results, head-to-head, other books, market prices, line move, saved stats, start time, "
+                "teammates, this match, this player's other props, or top board picks.")
 PERSONA_OPEN = {"pick": "🧞 Your wish: Grader's read on this line.", "projection": "🧞 The lamp shows the saved projection.",
                 "chance": "🧞 Here is the saved chance, straight from the record.", "grade": "🧞 The grade, and why it was set.",
                 "history": "🧞 I looked back through the saved results.", "h2h": "🧞 The head-to-head, from the saved meetings.",
                 "books": "🧞 I checked the other books for you.", "market": "🧞 The market prices on file.",
                 "move": "🧞 The line's travels so far.", "stats": "🧞 The saved stats, as recorded.",
-                "start": "🧞 When the lamp says go.", "unit": "🧞 What the word means."}
+                "start": "🧞 When the lamp says go.", "unit": "🧞 What the word means.",
+                "team": "🧞 Here is who Grader rates highest on this team.",
+                "match": "🧞 Here are the top graded props in this match.",
+                "player_props": "🧞 Here are this player's other open props.",
+                "board_top": "🧞 Here are the top graded props on the board."}
 
 
 def persona_on():
