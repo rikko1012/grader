@@ -51,10 +51,19 @@ jobs:
           if-no-files-found: error
           retention-days: 2
   # One simulator per iOS version. After the app's own check: the runner takes one build at a time.
+  # The older versions run a second time from Xcode 26, on Macs that are easier to get.
   purchases:
     needs: ios
     if: ${{ !cancelled() && inputs.part != 'app' }}
-    runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: xcode-27
+            versions: ''
+          - runner: macos-26
+            versions: 26.2 18.6 17.4
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 170
     steps:
       - uses: actions/checkout@v4
@@ -63,10 +72,10 @@ jobs:
           persist-credentials: false
       - run: bash ios/scripts/purchases.sh $VERSIONS
         env:
-          VERSIONS: ${{ inputs.versions }}
+          VERSIONS: ${{ inputs.versions || matrix.versions }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: purchases-by-ios-version
+          name: purchases-${{ matrix.runner }}
           path: ios/Review/purchases
           retention-days: 14
