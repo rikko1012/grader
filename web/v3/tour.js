@@ -346,8 +346,8 @@
   function say(s) { return '<p>' + s + '</p>'; }
   var STEPS5 = [
     {id: 'sports', title: 'Pick a sport', has: STEPS[0].has, prep: STEPS[0].prep, target: STEPS[0].target, body: function () {
-      var all = bold(first(['.rx-sport-list']));
-      return say('Tap a sport to see its props' + (all ? ', or ' + all + ' for the full list' : '') + '.');
+      var all = vis(first(['.rx-sport-list']));                 /* without its number: that can change while the sentence stands */
+      return say('Tap a sport to see its props' + (all ? ', or the <b>sport count</b> for the full list' : '') + '.');
     }},
     {id: 'read', title: 'Read a card', has: STEPS[1].has, prep: STEPS[1].prep, target: STEPS[1].target, body: function (el) {
       var q = function (s) { return bold(el && el.querySelector(s)); };
