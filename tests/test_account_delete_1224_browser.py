@@ -167,13 +167,13 @@ def test_the_whole_way_with_the_keyboard(browser, real):
             break
     assert p.evaluate("document.activeElement.id") == "w"
     p.keyboard.type("delete")
-    assert p.locator("#go").is_disabled()
+    assert p.locator("#go").is_disabled() and p.locator("#said").inner_text() == "Type DELETE in capital letters."
     p.keyboard.press("Enter")                                           # a disabled button: nothing is sent
     p.wait_for_timeout(300)
     assert not asked
     p.keyboard.press("Control+A")
     p.keyboard.type("DELETE")
-    assert p.locator("#go").is_enabled() and p.evaluate(LOOK) == []
+    assert p.locator("#said").inner_text() == "" and p.locator("#go").is_enabled() and p.evaluate(LOOK) == []
     p.locator("#go").scroll_into_view_if_needed()
     shot(p, "typed-402-dark")
     p.keyboard.press("Tab")
@@ -210,6 +210,18 @@ def test_what_goes_wrong_is_said_and_can_be_tried_again(browser, real, monkeypat
     monkeypatch.setattr(ad, "_recent", lambda h: False)                 # the quarter of an hour ran out while the page was open
     p.click("#go")
     until(p, "document.body.innerText.includes('Sign in again first')")
+    c.close()
+
+
+@pytest.mark.parametrize("engine", ["webkit", "browser"])
+def test_after_a_failed_try_the_focus_is_on_the_button_again(request, real, engine):
+    c, p = open_at(request.getfixturevalue(engine), real, ad.PAGE, (320, 568), cookie=held())
+    c.route("**" + ad.ROUTE, lambda r: r.abort())
+    p.fill("#w", "DELETE")
+    p.locator("#w").press("Enter")
+    until(p, "document.getElementById('said').textContent.startsWith('No answer from the server')")
+    assert p.evaluate("document.activeElement.id") == "go" and p.evaluate(LOOK) == []
+    until(p, "(r => r.top >= 0 && r.bottom <= innerHeight)(document.getElementById('said').getBoundingClientRect())")
     c.close()
 
 

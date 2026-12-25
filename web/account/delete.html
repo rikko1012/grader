@@ -115,12 +115,11 @@ section a.btn{color:var(--text);display:flex}
   var f = document.getElementById('f'), w = document.getElementById('w'), go = document.getElementById('go'), said = document.getElementById('said'), busy = false;
   function ready() { return w.value.trim() === '{{WORD}}'; }
   function look() { go.disabled = busy || !ready(); }
-  function stop(words) { busy = false; w.disabled = false; go.textContent = 'Delete my account data'; said.textContent = words; look(); said.scrollIntoView({block: 'nearest'}); }
-  w.addEventListener('input', function () { said.textContent = ''; look(); });
+  function stop(words) { busy = false; w.disabled = false; go.textContent = 'Delete my account data'; said.textContent = words; look(); go.focus({preventScroll: true}); said.scrollIntoView({block: 'nearest'}); }
+  w.addEventListener('input', function () { said.textContent = !ready() && w.value.trim().toUpperCase() === '{{WORD}}' ? 'Type {{WORD}} in capital letters.' : ''; look(); });
   f.addEventListener('submit', function (e) {
     e.preventDefault();
-    if (busy) return;
-    if (!ready()) { said.textContent = 'Type {{WORD}} in capital letters first.'; return; }
+    if (busy || !ready()) return;
     busy = true; w.disabled = true; go.textContent = 'Deleting'; said.textContent = ''; look();
     fetch('{{ROUTE}}', {method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({word: '{{WORD}}', member: '{{MEMBER}}'})}).then(function (r) {
