@@ -34,6 +34,7 @@ import UniformTypeIdentifiers
 }
 
 @MainActor final class GraderSession:NSObject,ObservableObject,WKNavigationDelegate,WKUIDelegate {
+    private var quoteTask:Task<Void,Never>?
     @Published var showPlans=false
     lazy var subscriptions=SubscriptionAccess(owner:self)
     @Published var options=false
@@ -544,7 +545,6 @@ extension GraderSession {
         showPlans=false
         subscriptions.cancel()
     }
-    private var quoteTask:Task<Void,Never>?
     func quotePlans(for source:URL) {
         guard Site.firstParty(source),web.url?.host==source.host else{return}
         quoteTask?.cancel()
