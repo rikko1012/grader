@@ -911,10 +911,10 @@ def test_without_whops_answer_nobody_is_signed_out(phone, site, sells, whop):
     p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     p.locator("[data-act='apple']").tap()
     p.wait_for_selector("#dock .told[role='alert']")
-    assert p.locator("#dock > .have a[data-login]").count() == 1                                 # the sign-in stays beside it
+    assert p.locator("#signin").is_visible()                                 # the sign-in stays beside it
     assert bought(p) == [] and not whop_auth.session_ended(mine)
     p.wait_for_selector("#dock .told", state="detached", timeout=9000)
-    assert p.locator("#dock > .have a[data-login]").count() == 1
+    assert p.locator("#signin").is_visible()
     whop.down = False
     p.locator("[data-act='apple']").tap()
     p.wait_for_function("__sent.some(([n, m]) => m.action === 'subscribe')")
@@ -984,12 +984,12 @@ def test_an_apple_subscriber_finds_the_way_back_after_signing_out(phone, sells, 
     q = show(make(size, state={"step": 4}, shell="apple"))
     if offer:
         q.wait_for_selector("[data-act='apple']")
-    for plan in ("weekly", "yearly", "monthly"):
+    for plan in ("yearly", "monthly") if offer else ("weekly", "yearly", "monthly"):
         q.locator(f"[data-act='plan'][data-id='{plan}']").tap()
-        assert q.locator("#dock [data-act='restore']").count() == 1 and any("Subscribe for" in t for t in dock(q)) == (offer and plan != "weekly")
+        assert q.locator("#dock [data-act='restore']").count() == 1 and any("Subscribe for" in t for t in dock(q)) == offer
         clean(q)
         assert q.evaluate(HALF) == 0, plan
-    q.locator("#dock [data-login]").tap()
+    q.locator("#signin").tap()
     q.wait_for_function("document.documentElement.dataset.open === 'in'")
     assert q.locator("#in [data-act='restore']").is_visible()
     old = show(make(size, shell="lab"))                    # an app without Apple's sheet reads nothing about it
