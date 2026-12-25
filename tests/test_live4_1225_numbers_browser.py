@@ -21,11 +21,12 @@ def sound(o, moment=A_MOMENT):
     assert not bad and not o["errs"], json.dumps([bad[:6], o["errs"][:2]])[:3000]
 
 
-def says(p, sport, what):
-    """the card has the new line, or on the same line the new chance"""
-    was, new = S[sport]["A"], S[sport][what]
-    q, w = (".v3p-sel3 h4", f" {new['line']:g}") if new["line"] != was["line"] else (".h-dec-chance", f"{new['p'] * 100:.1f}%")
-    p.wait_for_function("([q,w])=>document.querySelector('#hub-detail '+q).textContent.includes(w)", arg=[q, w], timeout=20000)
+def says(f):
+    """the card has the row's new line, or on the same line its new chance (as the server's own board says it: f.states)"""
+    was, new = f.states[f.key]["0"], list(f.states[f.key].values())[-1]
+    side = f.p.evaluate("()=>__see().card.side")
+    q, w = (".v3p-sel3 h4", f" {new['line']:g}") if new["line"] != was["line"] else (".h-dec-chance", f"{new[side] * 100:.1f}%")
+    f.p.wait_for_function("([q,w])=>document.querySelector('#hub-detail '+q).textContent.includes(w)", arg=[q, w], timeout=20000)
 
 
 @SPORTS
@@ -34,7 +35,7 @@ def says(p, sport, what):
 def test_the_lines_block_names_the_line_and_chance_of_the_headline(engine, world, size, sport, what):  # noqa: F811
     f = Flow(engine, world, size, sport).start()
     f.change(lambda: put(world, sport, S[sport][what]), wait=100)
-    says(f.p, sport, what)
+    says(f)
     f.p.wait_for_timeout(300)
     block = f.p.evaluate("()=>document.querySelector('#hub-detail section.bl').innerText")
     if what == "both":
@@ -48,8 +49,8 @@ def test_the_lines_tab_compares_nothing_with_the_line_that_was(engine, world, sp
     f = Flow(engine, world, PHONE, sport)
     f.p.evaluate(TAB, "lines")
     f.p.wait_for_timeout(700)
-    put(world, sport, to)
-    says(f.p, sport, "both")
+    f.start().change(lambda: put(world, sport, to), wait=0)
+    says(f)
     look = """()=>[[...document.querySelectorAll('#hub-detail .h-odds-table tr.is-selected')].map(e=>e.innerText).join(' '),
         [...document.querySelectorAll('#hub-detail .h-best-lines tbody')].map(e=>e.innerText).join(' '),document.querySelector('#hub-detail section.bl .bl-row.is-on').innerText].map(t=>t.replace(/\\s+/g,' '))"""
     for _ in range(8):
@@ -93,16 +94,32 @@ def test_the_books_cell_of_a_moved_row_names_no_line_its_app_left(engine, world,
         sound(f.end(6000))
 
 
-def test_the_books_cell_gets_its_best_line_back(engine, world, monkeypatch):  # noqa: F811
-    """what is left out for a while comes back with the next answer about every book"""
-    import card_books
-    monkeypatch.setattr(card_books, "TTL", 2)
+def test_the_books_cell_gets_its_best_line_back(engine, world):  # noqa: F811
+    """what is left out for a while comes back with the next answer about every book; an answer that names a line an app's row beats says nothing"""
     f = Flow(engine, world, DESK, "cs2", open_=False)
-    f.start().change(lambda: put(world, "cs2", S["cs2"]["line"]), wait=6500)
+    own, pp = ["Underdog", 28.5, "underdog", "1.92", "1.88"], ["PrizePicks", 38.5, "prizepicks", "", ""]
+    ud, best = {"book": "underdog", "label": "Underdog", "short": "UD", "line": 28.5, "price": "1.92"}, {"book": "prizepicks", "label": "PrizePicks", "short": "PP", "line": 38.5, "price": None}
+    answers = [{"over": best, "under": best}, {"over": ud, "under": best}]
+
+    def edge(route):
+        d = route.fetch().json()
+        k = next(k for k in d["props"] if "|vargo|kills|maps12" in k)
+        d["props"][k] = {"bk": [own, pp], "ls": [own[:3], pp[:3]], "n": 2, **answers.pop(0)}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(d))
+    f.p.route("**/api/upgrade/market-edge?*", edge)
     q = f"#hub-rows>tr[data-record='{f.key}'] .h-c-compare"
-    f.p.evaluate("()=>{const r=Date.now;Date.now=()=>r()+61000}")
-    put(world, "cs2", {**S["cs2"]["line"], "proj": 42.5})
-    f.p.wait_for_function("q=>/O.28\\.5/.test(document.querySelector(q).innerText)", arg=q, timeout=45000)
+    cell = lambda: f.p.evaluate("q=>document.querySelector(q).innerText.replace(/\\s+/g,' ')", q)      # noqa: E731
+    assert "O 38.5 UD" in cell(), cell()
+    f.start()
+    for n, want in enumerate(("none", "O 28.5 UD 1.92 U 38.5 PP")):
+        f.p.evaluate("()=>{const r=Date.now;Date.now=()=>r()+61000}")
+        f.change(lambda n=n: put(world, "cs2", {**S["cs2"]["line"], "proj": 42.5 + n}), wait=0)
+        for _ in range(60):
+            if len(answers) == 1 - n:
+                break
+            f.p.wait_for_timeout(250)
+        f.p.wait_for_timeout(1200)
+        assert len(answers) == 1 - n and (want in cell() if n else "O 38.5" not in cell()), (n, cell())
     f.g.c.close()
 
 
@@ -163,7 +180,7 @@ def test_a_document_newer_than_its_row_waits_for_the_row(engine, world, sport, t
     f.start()
     nums = S[sport]["nums"]
     f.change(lambda: put(world, sport, nums), wait=0)
-    says(f.p, sport, "nums")
+    says(f)
     f.change(lambda: put(world, sport, {**nums, "proj": nums["proj"] + 4.2}), wait=0)
     f.p.wait_for_timeout(16000)
     assert f.p.evaluate(DOC) == {"kept": False, "same": True} or f.p.evaluate(DOC)["kept"] is False

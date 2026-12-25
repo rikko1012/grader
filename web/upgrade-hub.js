@@ -1697,12 +1697,14 @@ export function mount(C) {
   const bestOf = r => ofNow(currentBest(mxDoc(r)?.props?.[propKeyOf(r)]),r);
   /* live4-1225: this answer is read once a minute, the rows change within seconds. A pick'em app whose rows no longer have the line it is
      listed at here has left it: its rows' own lines stand in its place, and which line is best is not said until the next answer
-     (moved). One line looked at twice is the same object. */
+     (moved). Neither is a best line said that an app's row on the board beats: the answer's list can be newer than what it compared. */
   function ofNow(b,r){
     if(!b?.bk||R.boards[r.sport]?.early)return b;
     const rows=C.siblings(r), at=(book,line)=>rows.some(q=>q.offer.platform===book&&Number(q.offer.line)===Number(line)), here=book=>PICKEM.includes(book)&&rows.some(q=>q.offer.platform===book);
     const left=new Set(b.bk.filter(([,line,book])=>here(book)&&!at(book,line)).map(x=>x[2]));
-    if(!left.size)return b;
+    const even=o=>{const x=o.over?.payout,y=o.under?.payout;return num(o.over?.price)||!(x>0&&y>0)||Math.abs(x-y)/Math.max(x,y)<=.4;};      /* the server's own rule (card_books usable): a lopsided payout is another pick */
+    const beaten=['over','under'].some(sd=>b[sd]&&rows.some(q=>PICKEM.includes(q.offer.platform)&&q.market.line_type==='standard'&&q.offer[sd]?.offered&&even(q.offer)&&(sd==='over'?q.offer.line<b[sd].line:q.offer.line>b[sd].line)));
+    if(!left.size&&!beaten)return b;
     const bk=b.bk.filter(([,line,book])=>!left.has(book)||at(book,line)), ls=(b.ls||[]).filter(([,line,book])=>!left.has(book)||at(book,line));
     for(const q of rows){
       const o=q.offer, had=x=>x[2]===o.platform&&Number(x[1])===Number(o.line), px=v=>!v?.offered?null:num(v.price)?String(v.price):num(v.payout)&&Math.abs(v.payout-1)>1e-9?v.payout.toFixed(2)+'x':'';
