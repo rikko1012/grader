@@ -36,6 +36,14 @@
     D.plans.forEach(p => { if (!p.apple) return; const [text, price] = on ? p.apple : [p.whop, p.asks]; moved = moved || p.price !== price; p.text = text; p.price = price; });
     return moved;
   }
+  // One slow or failed answer must not leave the screen without Apple's button: asked again on the plan step, on coming back and a few times
+  // in between. Never sooner than six seconds, because the app drops the question under way when a new one comes.
+  let quoted = -1e9;
+  function quote() {
+    const at = performance.now();
+    if (priced || !apple() || at - quoted < 6000) return;
+    quoted = at; send('pgPurchase', {action: 'prices'});
+  }
   function prices(said) {                                   // the shell's answer to {action: 'prices'}: {monthly: '$…', yearly: '$…'}, as the App Store writes them
     if (!said || typeof said !== 'object' || !apple()) return;
     const good = v => typeof v === 'string' && /[0-9]/.test(v) && v.length <= 16;
@@ -211,7 +219,7 @@
 
   // ---- the plan step
   function dock() {
-    if (tags()) return Last.show();                         // Apple's offer came or went: the prices on the line go with it, and show() ends here again
+    quote(); if (tags()) return Last.show();                         // Apple's offer came or went: the prices on the line go with it, and show() ends here again
     const {esc} = T, p = Last.plan(), here = '/pay?plan=' + encodeURIComponent(p.key) + '&amp;from=app', been = S.out === p.key, sells = selling();
     const whop = look => '<a class="' + look + '" data-out href="' + esc(Last.checkout(p)) + '">Pay on Whop in your browser' + OUT + '</a>';
     const restore = '<button type="button" data-act="restore">Restore purchases</button>', has = '<a class="have" data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>',
@@ -243,7 +251,7 @@
       T = t; ({S, D} = t); site.start(t);
       words = [T.h1.innerHTML, T.sub.innerHTML, T.dock.innerHTML];
       if (restores()) page.dataset.restore = '';
-      if (apple()) send('pgPurchase', {action: 'prices'});     // the offer waits for the answer: no price from the App Store, no offer
+      quote(); [10, 25, 60].forEach(s => setTimeout(quote, s * 1000));     // the offer waits for the answer: no price from the App Store, no offer
       const code = (/^\?signin_error=([a-z_]+)$/.exec(location.search) || [])[1], say = Object.prototype.hasOwnProperty.call(NOTE, code) ? NOTE[code] : null;
       if (!T.saved) S.in = 'account' in page.dataset || known() || Boolean(code);
       if (S.in && say && !('account' in page.dataset)) $('note').innerHTML = MARK + '<div><b>' + say[0] + '</b><p>' + say[1] + '</p></div>';
@@ -256,7 +264,7 @@
         tick('light');
         if ('out' in a.dataset) { S.out = Last.plan().key; T.store(); } else { e.preventDefault(); openIn(); }       // kept with the page: the phone may close it while the browser is in front
       });
-      const back = () => { returned(); if (!document.hidden && (S.out || apple()) && S.step === T.LAST) dock(); };
+      const back = () => { returned(); if (!document.hidden) quote(); if (!document.hidden && (S.out || apple()) && S.step === T.LAST) dock(); };
       document.addEventListener('visibilitychange', back);
       addEventListener('pageshow', e => { if (e.persisted) back(); });       // from our pay page, which this same view shows
       $('whop').addEventListener('click', e => { e.preventDefault(); tick('light'); signIn($('whop')); });

@@ -699,6 +699,24 @@ def test_apples_prices_are_the_app_stores_own(phone, sells):
     clean(p)
 
 
+def test_one_lost_price_answer_does_not_hide_apples_button(phone, sells):
+    make, show = phone
+    p = show(make(state={"step": 4}, shell="priceless"))
+    asked = lambda: sum(n == "buy" and m["action"] == "prices" for n, m in p.evaluate("__sent"))      # noqa: E731
+    back = lambda: p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")                  # noqa: E731
+    later = lambda: p.evaluate("(n => { performance.now = () => n() + 7000; })(performance.now.bind(performance))")      # noqa: E731
+    assert asked() == 1
+    back()
+    assert asked() == 1                                    # too soon: the app would drop the question under way
+    later(); back(); back()
+    assert asked() == 2
+    p.evaluate("pgPrices({monthly: '$19.99', yearly: '$199.99'})")
+    assert "Subscribe with Apple" in dock(p)
+    later(); back()
+    assert asked() == 2                                    # answered: nothing more to ask
+    clean(p)
+
+
 def test_apple_is_prop_grader_alone_for_less_and_whop_has_the_plays_too(phone, sells):
     """Owner, Dec 25: paying outside the app brings the 1Time Esports plays, Apple's plan is Prop Grader only at a lower price."""
     make, show = phone
