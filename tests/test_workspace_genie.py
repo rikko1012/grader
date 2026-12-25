@@ -431,3 +431,29 @@ def test_http_genie_reads_live_board_for_team_and_board_questions(genv, monkeypa
     st, out2 = post(genv, "genie", dict(d, question="What are the best props on the board tonight?"))
     assert st == 200 and out2["matched"] and out2["removed_numbers"] == 0 and out2["topics"] == ["board_top"]
     assert "Top graded props on" in out2["sentences"][0] or "No open graded props" in out2["sentences"][0]
+
+
+def test_board_answers_name_the_letters_members_read(monkeypatch):
+    """live 2026-12-25 (05e7619e): the raw rows were read, so an NBA answer named letters the board does not show (1,933 of 2,544)"""
+    import distinct_api
+    import grade_every
+    import workspace_api as wa
+    import workspace_books as wb
+
+    def row(i, who, grade, start="2099-01-01T00:00:00Z"):
+        return {"sport": "nba", "player": {"name": who, "team": "ATL"}, "event": {"id": "e1", "label": "ATL vs BOS", "start_utc": start, "status": "scheduled"},
+                "market": {"stat": "points", "stat_label": "Points", "period_label": "Full game"},
+                "offer": {"platform": "prizepicks", "offer_id": str(i), "line": 20.5, "over": {"offered": True}, "under": {"offered": True}},
+                "scout": {"side": "over", "p_over": .61, "p_under": .39, "p_side": .61, "grade": grade}}
+    raw = [row(1, "Raw Letter", "A"), row(2, "Same Letter", "B"), row(3, "Started Game", "A+", "2020-01-01T00:00:00Z"), row(4, "No Letter", None)]
+    seen = [dict(r, scout=dict(r["scout"], grade=None)) if r["player"]["name"] == "Raw Letter" else r for r in raw]
+    monkeypatch.setattr(wb, "records", lambda srv, sport: (raw, {}) if sport == "nba" else (None, None))
+    monkeypatch.setattr(grade_every, "for_slips", lambda sport, recs: seen)
+    distinct_api._BOARDS.pop("nba", None)
+    try:
+        for q in ("best props on the board", "best props across the board"):
+            got = wa._genie_board_context(None, "nba", raw[1], q, {"team", "match", "board_top"})
+            assert [[x["player"] for x in got[k]] for k in ("team_top", "match_top", "board_top")] == [["Same Letter"]] * 3
+            assert got["board_scope"] == "the NBA board"          # and only the boards that were read are named
+    finally:
+        distinct_api._BOARDS.pop("nba", None)
