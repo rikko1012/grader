@@ -261,6 +261,144 @@ def topics_of(question):
     return found[:3]
 
 
+# A plain question is known without help: precise patterns only, so what they do not know still goes the long way (genie_ai, then TOPICS).
+_ODD = re.compile(r"\b(injur\w*|hurt|minutes|weather|parlay|slip|guard(ed|ing)?|defen[sc]\w*|teammates?|news|rest(ed|ing)?|both|instead)\b")
+_SURE = tuple((name, re.compile(rx)) for name, rx in (
+    ("h2h", r"\b(against|vs|versus|h2h|head[ -]to[ -]head|match-?up)\b"),
+    ("chance", r"\b(chances?|probability|likely|percent(age)?)\b|\b(will|gonna|going to|can)\b.*\b(hit|clear|cash|cover|go (over|under))\b"),
+    ("projection", r"\b(project(ion|ions|ed)?|forecast|predict(ion|ed)?|expected)\b|\bhow many\b.*\b(will|tonight|today)\b"),
+    ("history", r"\b(clear(ed|s)?|hits?|cash(ed|es)?|covered|went (over|under)|gone (over|under)|(last|past) \d+|l5|l10|l20|recent(ly)?|lately|streak|average[sd]?|avg)\b"),
+    ("books", r"\b(elsewhere|better (line|price|odds|number)|best (line|price|odds|book)|other (books?|lines?|apps?)|which (book|app))\b"),
+    ("grade", r"\b(grade[ds]?|stake|units?)\b"),
+    ("move", r"\b(line (move|moved|movement|change|changed)|(move|moved|open|opened) (at|from))\b"),
+    ("start", r"\b(what time|when (does|is|do)|tip-?off|kick-?off)\b"),
+    ("pick", r"\bshould i\b|\b(good|safe) (pick|play|bet)\b|\bworth (it|taking|playing)\b|\bwhich side\b|\bover or under\b"),
+))
+
+
+def sure(question):
+    """(topics, side or None) for a question these patterns know for certain, else None. "Cleared the line" is always the Over."""
+    q = " ".join(question.lower().replace("\u2019", "'").split())
+    if _ODD.search(q):
+        return None
+    found = [name for name, rx in _SURE if rx.search(q)]
+    if "h2h" in found or "chance" in found:          # "how often did it hit against them", "will it hit": not the last ten results
+        found = [t for t in found if t != "history"]
+    if "pick" in found:                              # its card has the chance, the projection and the stake
+        found = ["pick"]
+    if not found or len(found) > 2:
+        return None
+    sides = {w for w in ("over", "under") if re.search(rf"\b{w}\b", q)}
+    side = sides.pop() if len(sides) == 1 else "over" if not sides and re.search(r"\bclear(ed|s)?\b", q) else None
+    return found, side
+
+
+def _main_lines(rows, line):
+    """One line per book: a book that lists a ladder has one main line, the one nearest to this card's; its other rungs are alternates."""
+    by = {}
+    for lab, ln, offers in rows:
+        if lab not in by or (_num(line) and abs(ln - line) < abs(by[lab][1] - line)):
+            by[lab] = (lab, ln, offers)
+    return list(by.values())
+
+
+def _other_books(doc):
+    offer = (doc.get("record") or {}).get("offer") or {}
+    mine = (offer.get("platform"), str(offer.get("offer_id")))
+    mb = doc.get("market_books") or {}
+    return ([b for b in (doc.get("books") or []) if (b.get("platform"), str(b.get("row_id"))) != mine]
+            + [b for b in (mb.get("same") or []) + (mb.get("other") or []) if b.get("platform") != offer.get("platform")]
+            + list(doc.get("extra_books") or []))
+
+
+def _standard(rows, side):
+    return [(b.get("platform_label") or b.get("platform"), b["line"], _offers(b, side)) for b in rows
+            if _num(b.get("line")) and b.get("line_type") in (None, "standard") and (b.get("platform_label") or b.get("platform"))]
+
+
+def _card(topic, doc, side, q):
+    """The answer as the page draws it: {"big", "small", "rows": [[label, value]], "bars": [[value, went over / under / None]], "when"}, or None
+    = the sentences say it. The same payload and the same number check as the sentences."""
+    rec = doc.get("record") or {}
+    s, offer, mk = rec.get("scout") or {}, rec.get("offer") or {}, rec.get("market") or {}
+    line, own, sd = offer.get("line"), s.get("side"), _cap(side or "")
+    odd = s.get("hold") or s.get("chance_withheld") or (s.get("offer_fact") or {}).get("actionable") is False
+    if topic in ("pick", "grade", "chance") and (odd or not own or not s.get("grade")):
+        return None
+    if topic in ("pick", "grade"):
+        p, rows = _chance(rec, own), []
+        if _num(p):
+            rows.append(["Chance", _pct(p)])
+        if _num(s.get("projection")):
+            rows.append(["Projection", _tenth(s["projection"])])
+        if _num(s.get("units")):
+            rows.append(["Stake", f"{_tenth(s['units'])}U"])
+        return {"big": f"{s['grade']} {_cap(own)} {line}", "small": f"Grader’s side is the {_cap(own)}, not the {sd}" if side and side != own else "Grader’s pick", "rows": rows}
+    if topic == "chance":
+        p = _chance(rec, side)
+        return {"big": _pct(p), "small": f"chance of {sd} {line}"} if _num(p) else None
+    if topic == "projection":
+        if not _num(s.get("projection")):
+            return None
+        return {"big": _tenth(s["projection"]), "small": f"projected {mk.get('stat_label') or ''}".strip(), "rows": [["Line", str(line)]]}
+    if topic == "history":
+        h = doc.get("history") or {}
+        t = h.get("tally") or (rec.get("history") or {}).get("l10")
+        if not t or not t.get("n") or not _num(line):
+            return None
+        out = {"big": f"{(t.get('under') if side == 'under' else t.get('over')) or 0} of {t['n']}", "small": f"past results went {sd} {line}",
+               "rows": ([["Average", _tenth(h["avg"])]] if _num(h.get("avg")) else []) + ([["Pushed", str(t["push"])]] if t.get("push") else [])}
+        vals = [g.get("value") for g in (h.get("series") or [])[:t["n"]] if isinstance(g, dict)]
+        if len(vals) == t["n"] and all(map(_num, vals)) and sum(v > line for v in vals) == t.get("over") and sum(v < line for v in vals) == t.get("under"):
+            out["bars"] = [[v, "over" if v > line else "under" if v < line else None] for v in reversed(vals)]     # oldest first, as the chart
+        return out
+    if topic == "h2h":
+        hh = doc.get("h2h") or {}
+        if not hh.get("opponent") or not hh.get("n"):
+            return None
+        return {"big": f"{(hh.get('under') if side == 'under' else hh.get('over')) or 0} of {hh['n']}", "small": f"went {sd} {line} against {hh['opponent']}",
+                "rows": [["Average", _tenth(hh["avg"])]] if _num(hh.get("avg")) else []}
+    if topic == "books":
+        std = [v for v in _main_lines(_standard(_other_books(doc), side), line) if v[2]]
+        if not std or not _num(line) or side not in ("over", "under"):
+            return None
+        std.sort(key=lambda v: v[1] if side == "over" else -v[1])
+        lab, ln, _ = std[0]
+        better = _offers(offer, side) is False or (ln < line if side == "over" else ln > line)
+        return {"big": f"{sd} {_tenth(ln if better else line)}", "small": f"best {sd} line listed, on {lab}" if better else f"already the best {sd} line listed",
+                "rows": [[v[0], _tenth(v[1])] for v in std[:5]]}
+    if topic == "move" and offer.get("moved_from") is not None:
+        return {"big": f"{offer['moved_from']} → {line}", "small": f"{offer.get('platform_label') or 'line'} since it opened"}
+    if topic == "stats":
+        rows = [[str(r["label"]), str(r["value"])] for r in _stat_rows(doc, q)]
+        return {"rows": rows} if rows else None
+    if topic == "start" and (rec.get("event") or {}).get("start_utc"):
+        return {"when": rec["event"]["start_utc"], "small": rec["event"].get("label") or "Start time"}
+    return None
+
+
+def _stat_words(doc, q):
+    """The saved stats the question names."""
+    words = set(q.lower().replace("?", " ").split()) - {"per", "the", "of", "a", "last", "is", "on", "in", "out"}
+    return [r for r in ((doc.get("context") or {}).get("rows") or []) if r.get("label") and r.get("value") is not None and words & set(str(r["label"]).lower().split())]
+
+
+def _stat_rows(doc, q):
+    return (_stat_words(doc, q) or [r for r in ((doc.get("context") or {}).get("rows") or []) if r.get("label") and r.get("value") is not None])[:6]
+
+
+def _cards(topics, doc, side, q, allowed):
+    """A card for each topic, or its checked sentences where a card has nothing to add; [] when no topic has a card."""
+    out = []
+    for t in topics[:2]:
+        c = _card(t, doc, side, q)
+        if c and not verify([" ".join([str(c.get("big") or ""), str(c.get("small") or "")] + [f"{a} {b}" for a, b in c.get("rows") or []])], allowed)[1]:
+            out.append(dict(c, topic=t))
+        else:
+            out.append({"topic": t, "say": verify(_say(t, doc, side, q), allowed)[0]})
+    return out if any("say" not in c for c in out) else []
+
+
 def _say(topic, doc, side, q):
     rec = doc.get("record") or {}
     s, offer, mk, pl = rec.get("scout") or {}, rec.get("offer") or {}, rec.get("market") or {}, rec.get("player") or {}
@@ -304,7 +442,7 @@ def _say(topic, doc, side, q):
         if not t or not t.get("n"):
             return ["Past results at this line are not available."]
         hits = t.get("under") if side == "under" else t.get("over")
-        out = [f"{hits} of the last {t['n']} results went {_cap(side)} {line}; {t.get('push') or 0} pushed."]
+        out = [f"{hits} of the last {t['n']} results went {_cap(side)} {line}" + (f"; {t['push']} pushed." if t.get("push") else ".")]
         avg = (doc.get("history") or {}).get("avg")
         if _num(avg):
             out.append(f"The average over those results is {_tenth(avg)}.")
@@ -323,22 +461,17 @@ def _say(topic, doc, side, q):
     if topic == "books":
         # site audit N9: every book that lists this player, stat and period - the board's books, the market books and the extra
         # books (Sleeper, Dabble; doc["extra_books"]) - each named once with its lines, then the easiest standard line for the side
-        mine = (offer.get("platform"), str(offer.get("offer_id")))
-        others = [b for b in (doc.get("books") or []) if (b.get("platform"), str(b.get("row_id"))) != mine]
-        mb = doc.get("market_books") or {}
-        extra = [b for b in (mb.get("same") or []) + (mb.get("other") or []) if b.get("platform") != offer.get("platform")]
-        by, seen = {}, set()
-        for b in others + extra + list(doc.get("extra_books") or []):
-            lab, ln, lt = b.get("platform_label") or b.get("platform"), b.get("line"), b.get("line_type")
+        rows, by, seen = _other_books(doc), {}, set()
+        for b in rows:
+            lab, ln, lt = b.get("platform_label") or b.get("platform"), b.get("line"), b.get("line_type") or "standard"
             if not lab or not _num(ln) or (lab, ln, lt) in seen:
                 continue
             seen.add((lab, ln, lt))
-            by.setdefault(lab, []).append(_tenth(ln) + (f" ({lt})" if lt not in (None, "standard") else ""))
+            by.setdefault(lab, []).append(_tenth(ln) + (f" ({lt})" if lt != "standard" else ""))
         if not by:
             return ["No other book lists this exact player, stat and period right now."]
         out = ["; ".join(f"{lab} lists {', '.join(v[:4])}" for lab, v in by.items()) + "."]
-        std = [(b.get("platform_label") or b.get("platform"), b.get("line"), _offers(b, side)) for b in others + extra + list(doc.get("extra_books") or [])
-               if _num(b.get("line")) and b.get("line_type") in (None, "standard") and (b.get("platform_label") or b.get("platform"))]
+        std = _main_lines(_standard(rows, side), line)
         if _num(line) and side in ("over", "under") and std:
             # only a line whose app takes the side asked about is named; a row that does not say which sides it has is neither named nor denied
             here = _offers(offer, side) is not False
@@ -362,12 +495,8 @@ def _say(topic, doc, side, q):
             return [f"The {book} line has not moved from where it opened."]
         return [f"The {book} line moved from {offer['moved_from']} to {line}."]
     if topic == "stats":
-        rows = [r for r in ((doc.get("context") or {}).get("rows") or []) if r.get("label") and r.get("value") is not None]
-        if not rows:
-            return ["No saved stats are on file for this line."]
-        words = set(q.lower().split())
-        pick = [r for r in rows if words & set(str(r["label"]).lower().split()) - {"per", "the", "of", "a", "last"}] or rows
-        return ["; ".join(f"{r['label']}: {r['value']}" for r in pick[:6]) + "."]
+        rows = _stat_rows(doc, q)
+        return ["; ".join(f"{r['label']}: {r['value']}" for r in rows) + "."] if rows else ["No saved stats are on file for this line."]
     if topic == "start":
         ev = rec.get("event") or {}
         if not ev.get("start_utc"):
@@ -397,6 +526,9 @@ def answer(doc, question, side, topics=None):
     """{"sentences", "topics", "matched", "removed_numbers"}: composed from `doc` only and checked against it. `topics`: which of
     TOPICS to write about when the caller already knows (workspace_api.post_genie); None = the keyword rules, [] = the help text."""
     topics = topics_of(question) if topics is None else list(topics)
+    asked = topics
+    if len(topics) > 1 and "stats" in topics and not _stat_words(doc, question):     # the whole stat list was not asked for
+        topics = [t for t in topics if t != "stats"]
     persona = persona_on()
     help_text = PERSONA_HELP if persona else HELP
     if not topics:
@@ -404,11 +536,12 @@ def answer(doc, question, side, topics=None):
     said = []
     for t in topics:
         said.extend(_say(t, doc, side, question))
-    kept, removed = verify(said, allowed_numbers(doc))
+    allowed = allowed_numbers(doc)
+    kept, removed = verify(said, allowed)
     kept = once(kept, _where((doc.get("record") or {}).get("offer") or {}))
     if not kept:                    # nothing survived the number check: the help text, free (no status line, no charge)
         return {"sentences": [help_text], "topics": topics, "matched": False, "removed_numbers": removed, "suggestions": list(SUGGESTIONS)}
-    out = {"sentences": kept, "topics": topics, "matched": True, "removed_numbers": removed}
+    out = {"sentences": kept, "topics": asked, "matched": True, "removed_numbers": removed, "cards": _cards(topics, doc, side, question, allowed)}
     if persona:
         out["intro"] = PERSONA_OPEN.get(topics[0])
     return out

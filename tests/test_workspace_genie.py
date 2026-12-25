@@ -206,3 +206,41 @@ def test_v3_answers_state_no_bo3_number_and_v3_off_is_unchanged(genv, monkeypatc
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     st, on = post(genv, "genie", d)
     assert st == 200 and not any(r["label"] + ":" in " ".join(on["sentences"]) for r in saved), on
+
+
+# ---- a plain question: known here, answered with a card
+
+@pytest.mark.parametrize("q, want", [
+    ("How many times has he cleared", (["history"], "over")), ("Will this hit?", (["chance"], None)), ("should I take the under", (["pick"], "under")),
+    ("how do they do vs the Raiders", (["h2h"], None)), ("how many catches will he get tonight", (["projection"], None)), ("what time do they play", (["start"], None)),
+    ("are they hurt", None), ("wats up with this one", None), ("minutes lately?", None)])
+def test_a_plain_question_is_known_without_help(q, want):
+    assert genie.sure(q) == want
+
+
+def test_the_cards_hold_only_checked_numbers():
+    def card(topic, side="over", **kw):
+        return genie.answer(dict(DOC, **kw), "x", side, [topic])["cards"]
+    ser = [{"value": v} for v in (40, 41, 42, 43, 44, 45, 30, 31, 32, 38.5)]
+    c = card("history", history={"tally": {"over": 6, "under": 3, "push": 1, "n": 10}, "avg": 38.7, "series": ser})[0]
+    assert c["big"] == "6 of 10" and c["small"] == "past results went Over 38.5" and c["rows"] == [["Average", "38.7"], ["Pushed", "1"]]
+    assert c["bars"][0] == [38.5, None] and c["bars"][-1] == [40, "over"] and len(c["bars"]) == 10
+    assert "bars" not in card("history", history={"tally": {"over": 6, "under": 3, "push": 1, "n": 10}, "series": ser[:9]})[0]      # not the results it counts
+    assert card("pick")[0]["big"] == "B+ Over 38.5" and card("pick", "under")[0]["small"] == "Grader’s side is the Over, not the Under"
+    assert card("h2h", "under")[0]["big"] == "1 of 3" and card("chance")[0]["big"] == "61.2%" and card("chance", "under") == []
+    b = card("books")[0]
+    assert b["big"] == "Over 37.5" and b["small"] == "best Over line listed, on PrizePicks"
+    held = dict(DOC["record"], scout=dict(DOC["record"]["scout"], hold={"reason": "Too few games.", "short": "Held"}))
+    assert card("pick", record=held) == [] and card("grade", record=held) == []
+
+
+def test_a_ladder_has_one_main_line():
+    rungs = [{"platform": "poly", "platform_label": "Poly", "row_id": str(i), "line": x, "line_type": None, "over": -900, "under": 500} for i, x in enumerate((1.5, 20.5, 37.5, 60.5))]
+    out = genie.answer(dict(DOC, books=rungs), "x", "over", ["books"])
+    assert "easiest Over line listed is 37.5 on Poly" in " ".join(out["sentences"]) and out["cards"][0]["rows"] == [["Poly", "37.5"]]
+
+
+def test_the_stat_list_comes_only_when_asked():
+    out = genie.answer(DOC, "how many times cleared", "over", ["history", "stats"])
+    assert "Rating" not in " ".join(out["sentences"]) and [c["topic"] for c in out["cards"]] == ["history"]
+    assert "Rating" in " ".join(genie.answer(DOC, "rating and history", "over", ["history", "stats"])["sentences"])

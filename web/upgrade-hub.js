@@ -3765,13 +3765,23 @@ export function mount(C) {
      that waits for it, or {q:null} when only the switch is changed. features.genie_ai: "ask" / "yes" / "no", absent while no question can go to Google */
   const permHtml=()=>`<div class="h-gem" id="hub-ask-perm" role="dialog" aria-labelledby="hub-ask-perm-t" aria-describedby="hub-ask-perm-d" tabindex="-1">
       <h4 id="hub-ask-perm-t">Let Google’s Gemini read your questions?</h4>
-      <div id="hub-ask-perm-d"><p>Gemini is Google’s AI. It helps us understand what you type.</p><p>It gets only the question, not your name, email, account or slips. The answer still comes from this line’s saved data.</p></div>
+      <div id="hub-ask-perm-d"><p>Google’s AI works out what you mean. It gets only the question, not your name, email, account or slips.</p></div>
       <div class="h-gem-row"><button type="button" data-hub="genie-ok" data-id="0">Not now</button><button type="button" data-hub="genie-ok" data-id="1">Allow</button></div>
       <p class="h-gem-note"><a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></p></div>`;
   const permLine=()=>{const s=R.me.features?.genie_ai;return s!=='yes'&&s!=='no'?'':`<p class="h-gem-line"><span id="hub-ask-ai-s">Google’s Gemini ${s==='yes'?'reads':'does not read'} what you type here.</span> <button type="button" id="hub-ask-ai" data-hub="genie-ai" aria-describedby="hub-ask-ai-s">${s==='yes'?'Turn off':'Change'}</button></p>`;};
   const plainSay=x=>String(x).replace(/That wish is outside my lamp\.\s*/,'').replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu,'').trim();
   const phoneSheet=()=>launched('share')&&typeof navigator.share==='function'&&matchMedia('(pointer: coarse)').matches;
   const SUGGEST=['What is the projection?','How often did this line hit?','What is the head-to-head?','Is there a better line elsewhere?'];
+  const ASKS=[['Should I take it?','Grader’s pick'],['How often did this line hit?','Past results'],['What is the head-to-head?','Head-to-head'],['Is there a better line elsewhere?','Better line'],['What is the projection?','Projection']];
+  /* the answer drawn: one large number, what it counts, the results it counts. The server composes and checks it (workspace_genie._cards) */
+  function ansCard(c) {
+    if(c.say)return c.say.map(x=>`<p>${esc(plainSay(x))}</p>`).join('');
+    const t=c.when?new Date(c.when):null, big=t&&!isNaN(t)?t.toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'}):c.big;
+    const vals=(c.bars||[]).map(b=>Number(b[0])), top=Math.max(...vals,1);
+    const bars=vals.length>2?`<div class="h-ans-bars" role="img" aria-label="Oldest to newest: ${esc(vals.join(', '))}">${c.bars.map(b=>`<span class="${b[1]==='over'?'is-over':b[1]==='under'?'is-under':''}"><b>${esc(b[0])}</b><i style="height:${Math.max(4,Math.round(44*Math.max(0,Number(b[0]))/top))}px"></i></span>`).join('')}</div>`:'';
+    const rows=(c.rows||[]).length?`<dl class="h-ans-rows">${c.rows.map(x=>`<div><dt>${esc(x[0])}</dt><dd>${esc(x[1])}</dd></div>`).join('')}</dl>`:'';
+    return `<div class="h-ans">${big?`<p class="h-ans-big">${esc(big)}</p>`:''}${c.small?`<p class="h-ans-small">${esc(c.small)}</p>`:''}${bars}${rows}</div>`;
+  }
   function askHtml(r) {
     const side=H.histSide, k=key(r)+'|'+r.offer.revision+'|'+side;
     if(G.key!==k){Object.assign(G,{key:k,ans:null,err:null,busy:false,perm:null});G.seq++;}
@@ -3779,10 +3789,10 @@ export function mount(C) {
     // SCOUT_\u{1F9DE}_PERSONA (features.genie_persona): a light genie voice in the intro and the answer opener; the checked sentences are unchanged
     /* launch 2.9: the plain voice of the rest of the app. The checked sentences are the same; only the picture and the talk of wishes stay out */
     const plain=launched('ask'), persona=genie&&!plain&&R.me.features?.genie_persona===true;
-    const out=G.busy?'<p class="h-detail-loading">Checking this line’s saved numbers…</p>':G.err?`<p>${esc(G.err)}</p>`:G.ans?(persona&&G.intro?`<p class="h-genie-intro">${esc(G.intro)}</p>`:'')+G.ans.map(x=>`<p>${esc(plain?plainSay(x):x)}</p>`).join(''):'';
+    const out=G.busy?'<p class="h-detail-loading h-ans-wait">Checking this line’s saved numbers…</p>':plain&&G.ans&&G.cards?.length&&!G.err?G.cards.map(ansCard).join(''):G.err?`<p>${esc(G.err)}</p>`:G.ans?(persona&&G.intro?`<p class="h-genie-intro">${esc(G.intro)}</p>`:'')+G.ans.map(x=>`<p>${esc(plain?plainSay(x):x)}</p>`).join(''):'';
     const form=genie?`${persona?`<p class="h-genie-intro">\u{1F9DE} Ask the Genie. I grant answers from this line's saved Grader data only, never a made-up stat.</p>`:''}<form class="h-ask" id="hub-ask" novalidate>${plain?'':`<label for="hub-ask-q">${persona?'Make a wish about this line':'Ask about this line'}</label>`}<div class="h-ask-row"><input id="hub-ask-q" type="text" maxlength="300" autocomplete="off"${plain?' placeholder="Ask about this line" aria-label="Ask about this line"':''} value="${esc(G.q)}"><button type="submit"${G.busy?' aria-disabled="true"':''}>${G.busy?'Checking…':'Ask'}</button></div>
-      ${G.perm?permHtml():`<div class="h-ask-sugg" role="group" aria-label="Suggested questions">${SUGGEST.map(x=>`<button type="button" data-hub="genie-ask" data-id="${esc(x)}"${G.busy?' aria-disabled="true"':''}>${esc(x)}</button>`).join('')}</div>
-      <div class="h-ask-out" id="hub-ask-out" role="status" aria-live="polite" tabindex="-1">${out}</div>${G.quota?`<p class="h-history-note">${Number(G.quota.remaining_questions)} of ${Number(G.quota.questions_limit)} questions left today.</p>`:''}${permLine()}`}</form>`:'';
+      ${G.perm?permHtml():`<div class="h-ask-sugg" role="group" aria-label="Suggested questions">${(plain?ASKS:SUGGEST.map(x=>[x,x])).map(([x,w])=>`<button type="button" data-hub="genie-ask" data-id="${esc(x)}"${plain?` aria-pressed="${G.q===x&&(!!G.ans||G.busy)}"`:''}${G.busy?' aria-disabled="true"':''}>${esc(w)}</button>`).join('')}</div>
+      <div class="h-ask-out" id="hub-ask-out"${G.quota?` data-left="${Number(G.quota.remaining_questions)}"`:''} role="status" aria-live="polite" tabindex="-1">${out}</div>${G.quota&&(!plain||G.quota.remaining_questions<=5)?`<p class="h-history-note">${Number(G.quota.remaining_questions)} of ${Number(G.quota.questions_limit)} questions left today.</p>`:''}${permLine()}`}</form>`:'';
     return `${form}<details class="h-guide"${genie?'':' open'}><summary>Grader evidence guide</summary><p class="h-history-note">Answers use this offer's saved forecast and research data only.</p>
       <h5>${s.reliability?'What does this projection use?':'What supports this pick?'}</h5><p>${esc(r.player.name)} has a saved projection of ${num(s.projection)?esc(s.projection.toFixed(1)):'unavailable'} for ${esc(r.market.period_label)} ${esc(r.market.stat_label)}. ${s.chance_withheld?'Grader shows no chance on this line.':chance==null?'No probability was saved for the selected side.':`The saved chance for ${sideWord(side)} ${esc(r.offer.line)}${xs?', excluding pushes,':''} is ${pct(chance)}${xs?` (push ${pct(xs.p_push)})`:''}.`}${s.hold&&s.hold.reason?' '+esc(String(s.hold.reason).replace(/[.\s]+$/,''))+'.':''}</p>
       <h5>How often did this line hit?</h5><p>${t?.n?`${countOf(t,side)} of ${decidedOf(t)} decided results in the last ${t.n} hit ${sideWord(side)} at today's line of ${esc(r.offer.line)}; ${t.push||0} pushed.`:'Comparable past-game results are not available for this line.'} <button class="h-link" data-hub="card-tab" data-id="overview">See each result</button></p>
@@ -3797,20 +3807,22 @@ export function mount(C) {
     if(allow===undefined&&G.perm?.q===q)return permShow(G.at);                         /* this question waits for its answer already */
     if(allow===undefined)G.at=$('hub-ask')?.querySelector('[type=submit]').getBoundingClientRect();
     const tok=++G.seq;
-    Object.assign(G,{busy:true,err:null,ans:null,perm:null});paintBody();
+    const touch=matchMedia('(pointer: coarse)').matches;
+    if(touch)box?.blur();                                                              /* the keyboard would lie over the answer */
+    Object.assign(G,{busy:true,err:null,ans:null,cards:null,perm:null});paintBody();
     try {
       const d=await api('genie',{sport:r.sport,book:r.offer.platform,id:r.offer.offer_id,revision:r.offer.revision,side:H.histSide,question:q,...(allow===undefined?{ask_first:true}:{ai_permission:allow})});
       if(R.me.features)R.me.features.genie_ai=d.ai_permission;
       if(G.seq!==tok)return void(!G.busy&&!G.perm&&H.cardTab==='ask'&&paintBody());   /* another side or line by now: only the switch is new */
       if(d.ai_permission==='ask'&&!d.sentences){G.perm={q};return;}
-      G.ans=Array.isArray(d.sentences)?d.sentences:[];G.quota=d.quota||null;G.intro=typeof d.intro==='string'?d.intro:null;
+      G.ans=Array.isArray(d.sentences)?d.sentences:[];G.cards=Array.isArray(d.cards)?d.cards:null;G.quota=d.quota||null;G.intro=typeof d.intro==='string'?d.intro:null;
     } catch(e) {
       if(G.seq!==tok)return;
       const c=e.status||0;
       if(c===429&&e.doc?.quota)G.quota=e.doc.quota;
       G.err=c===429?(e.doc?.error==='daily_limit_reached'?(R.me.features?.genie_persona&&!launched('ask')?"\u{1F9DE} Your wishes are spent for today. They reset at midnight UTC.":"You have used today's questions. They reset at midnight UTC."):'Too many questions in a minute. Try again shortly.')
         :c===409?'This line changed. Reopen it to ask about the current offer.':c===413?'Keep the question under 300 characters.':launched('ask')?'Answers are not available right now. Try again.':'The Genie is unavailable right now.';
-    } finally {if(G.seq===tok){G.busy=false;paintBody();if(G.perm)permShow(G.at);}}
+    } finally {if(G.seq===tok){G.busy=false;paintBody();if(G.perm)permShow(G.at);else if(touch){const o=$('hub-ask-out');o?.focus({preventScroll:true});if(o)C.showClear(o,null);}}}
   }
   /* at: the button just pressed. A second tap on that point must not land on an answer, and a press in the first moments is none (genie-ok) */
   function permShow(at){const el=$('hub-ask-perm');if(!el||!G.perm)return;el.focus({preventScroll:true});C.showClear(el,at);G.perm.at=performance.now();}

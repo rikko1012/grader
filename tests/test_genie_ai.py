@@ -308,9 +308,9 @@ def test_every_failure_is_the_keyword_rules_answer(web, monkeypatch, name, caplo
     caplog.set_level(logging.DEBUG)
     web.stub.reply, want = BAD[name]
     t0 = time.monotonic()
-    st, out = web.ask("so what is the projection here")
+    st, out = web.ask("so what is it projecting here")
     took = time.monotonic() - t0
-    plain = rules("so what is the projection here")
+    plain = rules("so what is it projecting here")
     assert st == 200 and {k: out[k] for k in plain} == plain and out["side"] == "over" and out["quota"]["questions_used"] == 1
     assert took < 0.6 + 1.5, took
     doc = genie_ai.admin(workspace_api.data_dir())
@@ -324,7 +324,7 @@ def test_a_redirect_is_not_followed(web):
     other = Stub()
     web.stub.reply = lambda c, r: c.sendall(http_bytes(b"", 302, [f"Location: http://127.0.0.1:{other.port}/x"]))
     try:
-        st, out = web.ask("projection please")
+        st, out = web.ask("projecting please")
         assert st == 200 and "40.3" in out["sentences"][0] and not other.requests
         assert genie_ai.admin(workspace_api.data_dir())["since_start"] == {"http_302": 1}
     finally:
@@ -370,7 +370,7 @@ def test_an_unusable_or_missing_key_means_off(stub, monkeypatch):
 
 def test_a_broken_router_is_still_an_answer(web, monkeypatch):
     monkeypatch.setattr(genie_ai, "route", lambda *a, **k: 1 / 0)
-    st, out = web.ask("projection please")
+    st, out = web.ask("projecting please")
     assert st == 200 and "40.3" in out["sentences"][0]
 
 
@@ -504,8 +504,8 @@ def feature(web, user="u1"):
 
 
 def test_a_page_from_before_gets_the_keyword_rules_and_no_call(web):
-    plain = rules("so what is the projection here")
-    st, out = web.raw("so what is the projection here")
+    plain = rules("so what is it projecting here")
+    st, out = web.raw("so what is it projecting here")
     assert st == 200 and {k: out[k] for k in plain} == plain and out["ai_permission"] == "ask" and out["quota"]["questions_used"] == 1
     assert web.raw()[1]["sentences"] == [genie.HELP] and not web.stub.requests and not genie_ai._COUNTS
 
@@ -552,7 +552,7 @@ def test_a_permission_taken_back_while_the_question_waits_stops_the_call(web, mo
         genie_ai.set_permission(workspace_api.data_dir(), who("u1"), False)
         return real(*a, **k)
     monkeypatch.setattr(genie_ai, "route", late)
-    st, out = web.ask("projection please")
+    st, out = web.ask("projecting please")
     assert st == 200 and "40.3" in out["sentences"][0] and not web.stub.requests
 
 
@@ -648,7 +648,7 @@ def test_the_counts_are_kept_a_week_and_start_again_each_day(tmp_path, monkeypat
 
 def test_a_count_that_cannot_be_written_means_no_call(web, monkeypatch):
     monkeypatch.setattr(genie_ai, "_calls", lambda *a: (_ for _ in ()).throw(genie.sqlite3.OperationalError("locked")))
-    st, out = web.ask("projection please")
+    st, out = web.ask("projecting please")
     assert st == 200 and out["matched"] and not web.stub.requests
 
 
@@ -676,7 +676,7 @@ def test_only_the_members_route_can_ask():
     src = (ROOT / "workspace_api.py").read_text(encoding="utf-8")
     assert src.count("genie_ai.route(") == 1 and "genie_ai.route(" in src[src.index("def post_genie("):src.index("def _record_for(")]
     body = src[src.index("def post_genie("):src.index("def _record_for(")]
-    assert body.index("genie_ai.permission(") < body.index('if allowed == "yes":') < body.index("genie_ai.route(")
+    assert body.index("genie_ai.permission(") < body.index('if allowed == "yes" and not known:') < body.index("genie_ai.route(")
     assert "genie_ai.ask" not in src and re.findall(r"genie_ai\.(\w+)", (ROOT / "legal.py").read_text(encoding="utf-8").split("def page(")[1]) == ["active"]
 
 
@@ -694,8 +694,9 @@ def test_the_tour_makes_no_call(stub, monkeypatch):
 
 # ------------------------------------------------------------------------------------------- without a key: as on main
 
-# sha256 of every answer main's workspace_genie (16e524605) gives to the 92 questions, both sides, without and with the persona.
-MAIN = {"graded": "3edb7e63f31a007f3eed8139555a74ff7bd5ed55423d51a0460517532a444e75", "withheld": "8addc38f5d5cc7934d5a2d909fd0fbc9a2498fa6fe8c5a01678cd43a4323f7ac"}
+# sha256 of every answer to the 92 questions, both sides, without and with the persona. First pinned on main 16e524605; pinned again on
+# 2026-12-25, when the pushes are said only when there are any and the stat list only when it was asked for.
+MAIN = {"graded": "bef5fb1177421a87469302bb2aad79ebdb60c64db26c1cdae1f0fa547c80be6e", "withheld": "8f70d2907011da374bd84d90ebe99ee8896a79c8d0416ab0e492a4bcbfd69bb3"}
 
 
 # What is said differently since, on purpose, and main's words for it (checked on 519e2e265: a member could read the stake as the one for
@@ -708,7 +709,7 @@ def answers(mod, doc, monkeypatch):
     out = []
     for persona in ("0", "1"):
         monkeypatch.setenv("SCOUT_GENIE_PERSONA", persona)
-        out += [mod.answer(doc, q["q"], side) for q in genie_ai_check.questions() for side in genie_ai.SIDES]
+        out += [{k: v for k, v in mod.answer(doc, q["q"], side).items() if k != "cards"} for q in genie_ai_check.questions() for side in genie_ai.SIDES]
     text = json.dumps(out, ensure_ascii=False)
     for now, main in SINCE:
         assert doc is not DOC or now in text
@@ -774,11 +775,11 @@ def test_the_easiest_line_is_one_its_app_takes():
 def test_without_a_key_the_route_is_todays(web, monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY")
     monkeypatch.setenv("SCOUT_GENIE_DAILY", "1")
-    st, out = web.ask("projection please")
+    st, out = web.ask("projecting please")
     plain = rules("projection please")
     assert st == 200 and out == dict(plain, quota=out["quota"], key="k", side="over") and list(out) == [*plain, "quota", "key", "side"]
     assert web.ask(ASK)[0] == 200                       # none left, nothing matched: still the free help text, as on main
-    assert web.ask("projection please")[0] == 429 and not web.stub.requests
+    assert web.ask("projecting please")[0] == 429 and not web.stub.requests
     con = genie._con(workspace_api.data_dir())
     assert [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")] == ["quota"]
 

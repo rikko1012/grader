@@ -149,28 +149,28 @@ def test_the_card_asks_once_and_allow_sends_the_question(card, google, env, engi
     shot(p, f"ask-{engine}-{w}-{theme}-{'app' if app else 'site'}")
     press(p, "Allow")
     said = answer(p)
-    assert "saved projection" in said and p.evaluate("document.activeElement.id") == "hub-ask-out" and p.locator("#hub-ask-q").input_value() == ASK
-    assert len(google.requests) == 1 and saved(env) == [1] and "24 of 25 questions left today" in p.locator("#hub-ask").inner_text()       # charged once
+    assert "projected" in said and p.evaluate("document.activeElement.id") == "hub-ask-out" and p.locator("#hub-ask-q").input_value() == ASK
+    assert len(google.requests) == 1 and saved(env) == [1] and p.locator(OUT).get_attribute("data-left") == "24"       # charged once
     assert "Google’s Gemini reads what you type here." in p.locator(".h-gem-line").inner_text()
     fits(p, ".h-gem-line", scale)
     shot(p, f"answered-{engine}-{w}-{theme}-{'app' if app else 'site'}")
     typed(p, "and this one then")
-    p.wait_for_function("document.querySelector('#hub-ask').innerText.includes('23 of 25')")
+    p.wait_for_function("document.querySelector('#hub-ask-out').dataset.left === '23'")
     assert len(google.requests) == 2 and p.locator(PANEL).count() == 0
 
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 def test_escape_is_not_now_and_the_answer_is_kept(card, google, env, engine):  # noqa: F811
     p = card(engine)
-    typed(p, "so what is the projection here")
+    typed(p, "so what is it projecting here")
     p.wait_for_selector(PANEL)
     p.keyboard.press("Tab")
     assert p.evaluate("document.activeElement.innerText") == "Not now" or engine == "webkit"
     p.keyboard.press("Escape")
-    assert "saved projection" in answer(p) and p.locator("#hub-ask").count() == 1                         # the card is still open
+    assert "projected" in answer(p) and p.locator("#hub-ask").count() == 1                         # the card is still open
     assert not google.requests and saved(env) == [0]
-    typed(p, "what is the projection of it")
-    p.wait_for_function("document.querySelector('#hub-ask').innerText.includes('23 of 25')")
+    typed(p, "what is it projecting then")
+    p.wait_for_function("document.querySelector('#hub-ask-out').dataset.left === '23'")
     assert p.locator(PANEL).count() == 0 and not google.requests
     p.reload()                                                                                             # and by the server, not by the page
     p.wait_for_selector(ROW, timeout=30000)
@@ -187,7 +187,7 @@ def test_escape_is_not_now_and_the_answer_is_kept(card, google, env, engine):  #
 
 def test_the_choice_can_be_changed_in_the_same_sheet(card, google, env):  # noqa: F811
     p = card()
-    typed(p, "the projection please")
+    typed(p, "projecting please")
     p.wait_for_selector(PANEL)
     press(p, "Not now")
     answer(p)
@@ -230,7 +230,7 @@ def test_a_change_of_side_puts_the_panel_away(card, google, env):  # noqa: F811
     p.wait_for_selector(PANEL)
     p.evaluate("[...document.querySelectorAll('#hub-decision button[data-hub]')].find(b => /Under/.test(b.innerText)).click()")
     p.wait_for_function("!document.querySelector('#hub-ask-perm')")
-    assert p.locator("#hub-ask .h-ask-sugg button").count() == 4 and not google.requests and not saved(env)
+    assert p.locator("#hub-ask .h-ask-sugg button").count() == 5 and not google.requests and not saved(env)
 
 
 def test_a_choice_that_was_not_saved_says_so(card, google, env):  # noqa: F811
@@ -248,8 +248,8 @@ def test_a_choice_that_was_not_saved_says_so(card, google, env):  # noqa: F811
 
 def test_the_four_buttons_need_no_permission(card, google, env):  # noqa: F811
     p = card()
-    p.locator("#hub-ask .h-ask-sugg button").first.click()
-    assert "saved projection" in answer(p) and not google.requests and not saved(env)
+    p.locator("#hub-ask .h-ask-sugg button").last.click()
+    assert "projected" in answer(p) and not google.requests and not saved(env)
     assert p.locator(PANEL).count() == 0 and p.locator(".h-gem-line").count() == 0
 
 
@@ -308,7 +308,7 @@ def test_a_second_tap_on_ask_is_not_an_answer(card, google, env, engine, w, h, a
 @pytest.mark.parametrize("engine, w, h, app", [("webkit", 375, 667, True), ("chromium", 402, 778, True)])
 def test_a_second_tap_on_change_is_not_an_answer(card, google, env, engine, w, h, app):  # noqa: F811
     p = card(engine, w, h, "dark", app)
-    typed(p, "so what is the projection here")
+    typed(p, "so what is it projecting here")
     press(p, "Not now")
     answer(p)
 
@@ -367,8 +367,8 @@ def test_the_switch_is_shown_when_the_side_changed_before_the_answer(card, googl
 def test_while_it_is_not_active_nothing_of_it_is_there(card, google, env, monkeypatch, off):  # noqa: F811
     monkeypatch.delenv("GEMINI_API_KEY") if off == "no key" else monkeypatch.setenv("SCOUT_GENIE_AI", "0")
     p = card()
-    typed(p, "so what is the projection here")
-    assert "saved projection" in answer(p)
+    typed(p, "so what is it projecting here")
+    assert "projected" in answer(p)
     assert "Google" not in p.locator("#hub-card").inner_text() and not google.requests and not saved(env)
 
 
@@ -386,7 +386,7 @@ def test_the_research_sheet_asks_too(engines, env, google, engine, w, h, theme):
         p.goto(env.url + "/?view=classic#board")
         p.wait_for_selector("#boardout .brow2.crow .u-hits")
         open_genie(p)
-        p.locator("#u-ask-q").fill("so what is the projection here")
+        p.locator("#u-ask-q").fill("so what is it projecting here")
         p.locator("#u-ask-q").press("Enter")
         p.wait_for_selector("#u-ask-perm")
         assert p.evaluate("document.activeElement.id") == "u-ask-perm" and not google.requests

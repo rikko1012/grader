@@ -665,14 +665,14 @@ def test_the_ask_tab_is_plain_and_its_questions_are_quiet(phone, env, monkeypatc
     q = p.locator("#hub-ask-q")
     assert q.get_attribute("placeholder") == q.get_attribute("aria-label") == "Ask about this line"
     chips = p.locator("#hub-ask .h-ask-sugg button")
-    assert chips.all_inner_texts() == ["What is the projection?", "How often did this line hit?", "What is the head-to-head?", "Is there a better line elsewhere?"]
-    for i in range(4):
+    assert chips.all_inner_texts() == ["Grader’s pick", "Past results", "Head-to-head", "Better line", "Projection"]
+    for i in range(5):
         assert chips.nth(i).bounding_box()["height"] >= 44
     assert min(p.evaluate(CONTRAST, "#hub-ask .h-ask-sugg button")) >= 4.5
     blue = p.evaluate("getComputedStyle(document.querySelector('#hub-ask [type=submit]')).backgroundColor")
     assert p.evaluate("getComputedStyle(document.querySelector('#hub-ask .h-ask-sugg button')).backgroundColor") != blue
     said, help_ = ask(p, "What is the projection?"), ask(p, "zzz")
-    assert "projection" in said and help_.startswith("I answer from this line's saved data only") and not p.evaluate(EMOJI, "#hub-card-body")
+    assert "projected" in said and help_.startswith("I answer from this line's saved data only") and not p.evaluate(EMOJI, "#hub-card-body")
     no_h_scroll(p)
 
 
@@ -683,4 +683,4 @@ def test_the_answers_are_the_ones_without_the_mark(phone, env, monkeypatch):
     assert "Make a wish about this line" in p.locator("#hub-ask").inner_text()
     p.locator("#hub-ask-q").fill("What is the projection?")
     old = ask(p, "What is the projection?")
-    assert old.endswith(new) and len(old) > len(new)                                                  # only the opening line is gone
+    assert new.split()[0] in old and "projected" in new and len(old) > len(new)                       # the same number, drawn

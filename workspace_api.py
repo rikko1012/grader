@@ -5024,7 +5024,10 @@ def post_genie(h, srv, q, member, scratch, name, n):
     if choice is False and allowed == "yes":        # "Not now" that could not be saved over an older "Allow" still holds for this question
         allowed = "ask"
     ask_first = allowed == "ask" and choice is None and d.get("ask_first") is True
-    if (allowed == "yes" or ask_first) and genie_ai.needs_call(question, labels):
+    known = genie.sure(question)                    # a plain question needs no one's help and no permission: nothing leaves the server
+    if known:
+        topics, side = known[0], known[1] or side
+    if not known and (allowed == "yes" or ask_first) and genie_ai.needs_call(question, labels):
         try:
             quota = genie.quota(data_dir(), member)
         except genie.sqlite3.Error:
@@ -5033,7 +5036,7 @@ def post_genie(h, srv, q, member, scratch, name, n):
             return h.send(429, {"error": "daily_limit_reached", "quota": quota})
         if ask_first:
             return h.send(200, {"ai_permission": "ask"})
-    if allowed == "yes":
+    if allowed == "yes" and not known:
         t0 = time.monotonic()
         try:                                        # the permission is read again right before a call: it may just have been taken back
             route = genie_ai.route(question, labels, allow=lambda: genie_ai.permission(data_dir(), member) == "yes" and genie_ai.reserve(data_dir(), member))
