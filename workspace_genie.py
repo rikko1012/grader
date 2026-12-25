@@ -550,18 +550,18 @@ def _card(topic, doc, side, q):
             st = bc.get("team_stat") or ""
             metric = "projected " + st if any(_num(r.get("projection")) for r in players) else (st or "output")
             return {"big": str(players[0]["player"]), "small": f"Leads {team_name} in {metric}".strip(),
-                    "rows": [[str(r["player"]), _fmt_player_val(r)] for r in players[:5]]}
+                    "rows": [[str(r["player"]), _fmt_player_val(r)] for r in players[:5]], "ranked": True}
         if not graded:
             return None
         return {"big": str(graded[0]["player"]), "small": f"Highest graded prop on {team_name}",
-                "rows": [[str(r["player"]), _fmt_board_val(r)] for r in graded[:4]]}
+                "rows": [[str(r["player"]), _fmt_board_val(r)] for r in graded[:4]], "ranked": True}
     if topic == "match":
         rows = bc.get("match_top") or []
         if not rows:
             return None
         ev_name = bc.get("match") or (rec.get("event") or {}).get("label") or "this match"
         return {"big": str(rows[0]["player"]), "small": f"Top graded in {ev_name}",
-                "rows": [[str(r["player"]), _fmt_board_val(r)] for r in rows[:4]]}
+                "rows": [[str(r["player"]), _fmt_board_val(r)] for r in rows[:4]], "ranked": True}
     if topic == "player_props":
         rows = bc.get("player_other") or []
         if not rows:
@@ -576,7 +576,7 @@ def _card(topic, doc, side, q):
         scope = bc.get("board_scope") or "the board"
         multi = bool(bc.get("multi_sport"))
         return {"big": str(rows[0]["player"]), "small": f"Top graded on {scope}",
-                "rows": [[f"{r['player']} ({r['sport']})" if multi and r.get("sport") else str(r["player"]), _fmt_board_val(r)] for r in rows[:4]]}
+                "rows": [[f"{r['player']} ({r['sport']})" if multi and r.get("sport") else str(r["player"]), _fmt_board_val(r)] for r in rows[:4]], "ranked": True}
     return None
 
 
