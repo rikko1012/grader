@@ -96,6 +96,18 @@
   {"q": "Who's the best player on this team?", "topics": ["team"], "also": [], "side": null, "kind": "plain"},
   {"q": "Who else plays well in this match?", "topics": ["match"], "also": ["team"], "side": null, "kind": "plain"},
   {"q": "What other props does he have?", "topics": ["player_props"], "also": [], "side": null, "kind": "plain"},
-  {"q": "What are the best props on the board tonight?", "topics": ["board_top"], "also": [], "side": null, "kind": "plain"}
+  {"q": "What are the best props on the board tonight?", "topics": ["board_top"], "also": [], "side": null, "kind": "plain"},
+  {"q": "when is this match", "topics": ["start"], "also": [], "side": null, "kind": "plain"},
+  {"q": "should I take the over in this game", "topics": ["pick"], "also": [], "side": "over", "kind": "plain"},
+  {"q": "what is his projection for this game", "topics": ["projection"], "also": [], "side": null, "kind": "plain"},
+  {"q": "does he have a good chance in this game", "topics": ["chance"], "also": [], "side": null, "kind": "plain"},
+  {"q": "what are the odds in this game", "topics": ["market"], "also": [], "side": null, "kind": "plain"},
+  {"q": "does the line move before this game", "topics": ["move"], "also": [], "side": null, "kind": "plain"},
+  {"q": "how often does he go over in the last 10 on this team", "topics": ["history"], "also": [], "side": "over", "kind": "plain"},
+  {"q": "is he the best player to bet on tonight", "topics": ["pick"], "also": [], "side": null, "kind": "plain"},
+  {"q": "is there a better line on the board", "topics": ["books"], "also": [], "side": null, "kind": "plain"},
+  {"q": "top NBA picks", "topics": ["board_top"], "also": [], "side": null, "kind": "plain"},
+  {"q": "who leads the team in points", "topics": ["team"], "also": [], "side": null, "kind": "plain"},
+  {"q": "are any teammates out", "topics": [], "also": [], "side": null, "kind": "off"}
  ]
 }
