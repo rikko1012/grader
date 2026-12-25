@@ -49,7 +49,7 @@ CSS = (":root{color-scheme:dark;font-family:Arial,Helvetica,sans-serif;backgroun
        ".upd{color:#8d9bb0;font-size:14px;margin:0 0 24px}.box{border:1px solid #2a3c55;border-left:4px solid #2471ed;"
        "background:#121b28;border-radius:7px;padding:14px 18px;margin:20px 0}"
        "footer{margin-top:48px;border-top:1px solid #29313d;padding-top:20px;color:#a8b5c8;font-size:13px}"
-       "footer nav{display:flex;gap:4px 18px;flex-wrap:wrap;margin-bottom:10px}footer a{min-height:44px;display:inline-flex;align-items:center}"
+       "footer nav{display:flex;gap:4px 18px;flex-wrap:wrap;margin-bottom:10px}footer a{min-height:44px;display:inline-flex;align-items:center}footer p a{margin:-11px 0}"
        "a:focus-visible{outline:3px solid #8bb8ff;outline-offset:3px}"
        "a.skip{position:absolute;left:-9999px;top:8px;background:#2471ed;color:#fff;padding:12px 16px;border-radius:7px;z-index:9}"
        "a.skip:focus{left:16px}@media(max-width:640px){main{padding:24px 16px 48px}h1{margin-top:32px}}")
