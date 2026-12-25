@@ -2,6 +2,8 @@
 service restarted at ~16:09 UTC with no deploy and nothing on disk said why).
 
   <DATA_DIR>/service_life/last_exit.json   written (fsync) by the memory watchdog just before os._exit(3)
+                                           (also on Render's request to stop, reason "sigterm": then "doubt" says what speaks
+                                           against an orderly stop, "" = nothing, see stop_doubt)
   <DATA_DIR>/service_life/restarts.jsonl   one line per boot: commit, the previous exit record or "unclean" (no record:
                                            OOM kill, crash, host restart), cgroup memory.events / memory.peak, and the
                                            last service RSS samples before the restart; last 50 kept
@@ -25,6 +27,11 @@ _RING = deque(maxlen=RING_MINUTES)
 _LOCK = threading.Lock()
 _LAST = {"minute": None, "saved": 0.0}
 CGROUP = "/sys/fs/cgroup"
+# Dec 25 2026: was this process healthy when Render asked it to stop? Render asks in the same way for a saved setting and for a service
+# whose health check has failed for 60 s; the site watch (site_watch._own_restarts) tells the owner unless the stop is proven orderly
+FAILS_S, GAP_S, LATELY_S = 60, 50, 180
+_HEALTH = {"born": time.monotonic(), "answered": None, "gap": None, "kills": None, "killed": None}
+_CLAIMED = []
 
 
 def _dir():
@@ -92,6 +99,52 @@ def trim():
         return False
 
 
+def answered():
+    """The health check was just answered."""
+    now, last = time.monotonic(), _HEALTH["answered"]
+    if last is not None and now - last >= GAP_S:
+        _HEALTH["gap"] = now
+    _HEALTH["answered"] = now
+
+
+def _note_kills(cg):
+    """Has the system killed a process of this container since the last reading?"""
+    n = (cg.get("events") or {}).get("oom_kill")
+    if n is not None:
+        if _HEALTH["kills"] is not None and n > _HEALTH["kills"]:
+            _HEALTH["killed"] = time.monotonic()
+        _HEALTH["kills"] = n
+
+
+def stop_doubt():
+    """What speaks against an orderly stop at the moment of Render's request, "" = nothing. Never raises."""
+    try:
+        _note_kills(cgroup())
+        now = time.monotonic()
+        late = lambda k: _HEALTH[k] is not None and now - _HEALTH[k] < LATELY_S      # noqa: E731
+        if late("killed"):
+            return "the system had just killed one of its processes for memory"
+        if now - _HEALTH["born"] < FAILS_S:
+            return ""                                   # not even up for as long as a health check has to fail
+        if _HEALTH["answered"] is None or now - _HEALTH["answered"] >= GAP_S or late("gap"):
+            return "it had not been answering the health check"
+        return ""
+    except Exception:                                   # noqa: BLE001 - never block the exit
+        return "it could not be checked whether it was still answering"
+
+
+def claim():
+    """The first act of the service, before anything heavy is loaded: take the last exit record off the disk. A start that dies before
+    boot() has used it up, so the start after that one reads "unclean"."""
+    try:
+        path = _dir() / "last_exit.json"
+        raw = path.read_text(encoding="utf-8")
+        path.unlink()
+        _CLAIMED[:] = [json.loads(raw)]
+    except (OSError, ValueError):
+        pass
+
+
 def sample(rss_mb, now=None):
     """Called every watchdog tick: keep one sample per minute, save the ring every SAVE_EVERY_S."""
     now = now or time.time()
@@ -100,7 +153,9 @@ def sample(rss_mb, now=None):
         with _LOCK:
             if minute != _LAST["minute"]:
                 _LAST["minute"] = minute
-                cur = cgroup().get("current_mb")
+                cg = cgroup()
+                cur = cg.get("current_mb")
+                _note_kills(cg)
                 _RING.append({"at": _utc(now), "rss_mb": round(rss_mb or 0, 1), "cgroup_mb": cur})
             due = now - _LAST["saved"] >= SAVE_EVERY_S
             if due:
@@ -127,10 +182,11 @@ def boot(version=None):
     """Append this boot's record (with the previous exit, or 'unclean' when the previous run left none)."""
     try:
         d = _dir()
-        prev = None
+        prev = _CLAIMED.pop() if _CLAIMED else None
         try:
-            prev = json.loads((d / "last_exit.json").read_text(encoding="utf-8"))
-            (d / "last_exit.json").unlink()
+            if prev is None:
+                prev = json.loads((d / "last_exit.json").read_text(encoding="utf-8"))
+                (d / "last_exit.json").unlink()
         except (OSError, ValueError):
             prev = None
         ring = None

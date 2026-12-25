@@ -29,7 +29,7 @@ class Hub:
     """GitHub, as far as the script uses it, and the three addresses it looks at."""
 
     def __init__(self):
-        self.now, self.issues, self.writes, self.asked, self.mails, self.said = T0, [], [], [], [], ""
+        self.now, self.issues, self.writes, self.asked, self.mails, self.comments, self.said = T0, [], [], [], [], [], ""
         self.keeper = [self.run(1, status="in_progress")]
         self.hardrock = [self.run(k, conclusion="success") for k in range(12)]
         self.up = {"site": True, "domain": True, "sports": True}
@@ -78,6 +78,9 @@ class Hub:
                 state = re.search(r"[?&]state=(open|closed)&", path)[1]
                 assert f"labels={out.LABEL}&" in path and "sort=updated&direction=desc&per_page=100" in path
                 return 200, sorted((i for i in self.issues if i["state"] == state), key=lambda i: i.get("updated_at") or "", reverse=True)[:100]
+            if "/comments?since=" in path:
+                since = re.search(r"since=([^&]+)&per_page=100$", path)[1]
+                return 200, [c for c in self.comments if c["issue"] == int(path.split("/")[2]) and c["created_at"] >= since]
             if path.endswith("/" + out.SELF):
                 return 200, {"created_at": iso(self.merged)}
             runs = self.keeper if out.KEEPER in path else self.hardrock
@@ -95,10 +98,13 @@ class Hub:
             i["updated_at"] = iso(self.now)
             if path.endswith("/comments"):
                 self.mails.append((self.now, body["body"]))
+                self.comments.append({"issue": i["number"], "body": body["body"], "user": {"login": out.BOT}, "created_at": iso(self.now)})
                 return 201, {}
             assert set(body) <= {"title", "body", "state", "state_reason"}
             if body.get("state", i["state"]) != i["state"]:
                 i["closed_at"] = iso(self.now) if body["state"] == "closed" else None
+                if body["state"] == "open":      # "Reopened #521." is a mail of its own
+                    self.mails.append((self.now, "Reopened: " + i["title"]))
             i.update({k: v for k, v in body.items() if k != "state_reason"})
             return 200, {}
         if path.endswith("/dispatches"):
@@ -247,20 +253,19 @@ def test_every_urgent_row_is_told_at_once_on_the_worst_day(hub, rid):
     assert "Wrong now: " + out.text(rid) in hub.titles(), "in an issue of its own, whatever else goes on"
 
 
-def test_the_same_problem_back_within_a_day_is_the_same_issue_with_its_number(hub):
-    """Dec 23's review: seven issues a day about one board."""
+def test_the_same_problem_back_within_a_day_is_one_mail_with_its_number(hub):
+    """Dec 25, #521: a comment 03:39:28 and "reopened" 03:39:29 were two mails about one thing."""
     for k in range(1, 4):
         hub.doc = hub.inside({"nba_board": (3000, 60, k)})
         hub.look()
         hub.doc = hub.inside()
         hub.look()
-    assert len(hub.issues) == 1 and hub.titles("closed") == ["Over: " + NBA] and len(hub.mails) == 3
-    assert [t.split(":")[0] for _, t in hub.mails] == ["Wrong now", "Again, the 2nd time in 24 hours", "Again, the 3rd time in 24 hours"]
-    assert "The 3rd time in 24 hours." in hub.issues[0]["body"]
+    assert hub.titles("closed") == ["Over: " + NBA] * 3 and [t for _, t in hub.mails] == ["Wrong now: " + NBA] * 3
+    assert ["time in 24 hours" in i["opened"] for i in hub.issues] == [False, True, True] and "The 3rd time in 24 hours." in hub.issues[2]["opened"]
     hub.now += D + H
     hub.doc = hub.inside({"nba_board": 3000})
     hub.look()
-    assert len(hub.issues) == 2 and "time in 24 hours" not in hub.issues[1]["body"], "a day later it is a new one"
+    assert len(hub.issues) == 4 and "time in 24 hours" not in hub.issues[3]["body"], "a day later it is a new one"
 
 
 def test_an_issue_that_has_been_open_for_weeks_is_not_opened_twice(hub):
@@ -291,7 +296,7 @@ def test_an_issue_the_owner_closes_is_not_opened_again_that_day(hub):
     assert hub.titles("closed") == ["Over: " + SLIPS], "seen to be over: from here on it is news again"
     hub.doc = lambda: hub.inside({"slip_list": 600})
     hub.look()
-    assert hub.titles() == ["Wrong now: " + SLIPS] and len(hub.mails) == 2 and len(hub.issues) == 1
+    assert hub.titles() == ["Wrong now: " + SLIPS] and len(hub.mails) == 2
 
 
 def test_a_further_restart_is_told_although_the_owner_closed_the_issue(hub):
@@ -304,7 +309,7 @@ def test_a_further_restart_is_told_although_the_owner_closed_the_issue(hub):
     again = hub.now
     hub.doc = lambda: hub.inside({"site_attention": (hub.now - began, hub.now - again, 2)})
     hub.look()
-    assert hub.titles() == ["Wrong now: The site needs attention"] and hub.mails[1][1].startswith("Again, the 2nd time in 24 hours: ")
+    assert hub.titles() == ["Wrong now: The site needs attention"] and len(hub.mails) == 2 and "The 2nd time in 24 hours." in hub.issues[1]["opened"]
 
 
 def test_an_outage_the_owner_closed_is_told_when_the_next_one_comes(hub):
@@ -644,6 +649,45 @@ def test_a_second_start_of_the_same_sentence_is_told_while_the_first_is_open(hub
     assert len(hub.mails) == 2 and hub.mails[1][1].startswith("Again, the 2nd time in 24 hours: The site needs attention (for 2 h, since ")
 
 
+@pytest.mark.parametrize("rows", [["site_attention"], ["slip_list", "soccer_lines", "tennis_lines"]])
+def test_a_mail_that_went_out_is_not_sent_again_when_github_loses_the_rest(hub, rows):
+    """The comment is taken and the new text of the issue is not: the next run finds the comment."""
+    began = hub.now - 60
+    hub.doc = lambda: hub.inside({r: (hub.now - began, hub.now - began, 1) for r in rows})
+    hub.look()
+    again = hub.now
+    new = {"site_attention": (0, 2)} if len(rows) == 1 else {"potd": (0, 1), "lol_grades": (0, 1), "dota_grades": (0, 1)}
+    hub.doc = lambda: hub.inside({**{r: (hub.now - began, hub.now - began, 1) for r in rows}, **{r: (hub.now - again, hub.now - again, n) for r, (_, n) in new.items()}})
+    hub.fail["PATCH /issues/#"] = 502
+    hub.look(ends=1)
+    assert len(hub.mails) == 2
+    hub.look(ends=1)
+    hub.fail.clear()
+    hub.look()
+    hub.look()
+    assert len(hub.mails) == 2 and len(hub.issues) == 1
+    third = hub.now
+    hub.doc = lambda: hub.inside({**{r: (hub.now - began, hub.now - began, 1) for r in rows}, "site_attention": (hub.now - third, hub.now - third, 3)})
+    hub.look()
+    assert len(hub.mails) == 3, "what is new is told"
+
+
+def test_a_record_read_back_from_before_its_end_is_not_told_again(hub):
+    """The site is killed between saying "over" and saving it: the next process finds the alarm open, with the time of the first mail."""
+    began = hub.now - 60
+    wrong = lambda: hub.inside({"site_attention": (hub.now - began, hub.now - began, 1)})      # noqa: E731
+    hub.doc = wrong
+    hub.look()
+    hub.doc = hub.inside()
+    hub.look()
+    hub.doc = wrong
+    hub.look()
+    assert len(hub.mails) == 1 and "Not told again: site_attention" in hub.said
+    hub.doc = lambda: hub.inside({"site_attention": (hub.now - began, 30, 2)})
+    hub.look()
+    assert len(hub.mails) == 2
+
+
 def test_ages_count_from_the_moment_the_answer_was_read(hub):
     """A run that goes on asking a dead sports service writes five minutes after it has read the watch: that makes nothing newer."""
     began = hub.now - H
@@ -840,8 +884,10 @@ class Both:
         return f
 
     def start(self, commit=None):
-        """The process ends and a new one starts: memory gone, disk kept."""
-        if commit:
+        """The process ends and a new one starts: memory gone, disk kept. commit "orderly": the same release, asked to stop."""
+        import orderly_stop
+        self.mp.setitem(orderly_stop._ME, "before", {"ids": [orderly_stop.ID], "doubt": ""} if commit == "orderly" else None)
+        if commit and commit != "orderly":
             self.mp.setenv("RENDER_GIT_COMMIT", commit)
         sw.reset()
         self.started = self.hub.now
@@ -877,10 +923,24 @@ def test_the_four_restarts_of_december_23_are_four_messages(both, hub):
     """14:15, 15:23, 16:44 and 17:30 UTC with one release in between that changes nothing: before, one message, closed an hour after the last."""
     restarts = [H, H + 68 * M, H + 149 * M, H + 195 * M]
     both.run(T0 + 12 * H, [(T0 + s, None) for s in restarts])
-    assert len(hub.issues) == 1 and hub.titles("closed") == ["Over: The site needs attention"]
-    assert [t.split(":")[0] for _, t in hub.mails] == ["Wrong now", *(f"Again, the {n} time in 24 hours" for n in ("2nd", "3rd", "4th"))]
+    assert set(hub.titles("closed")) == {"Over: The site needs attention"} and hub.titles() == [] and len(hub.mails) == 4
+    said = " ".join([i["opened"] for i in hub.issues] + [x for _, x in hub.mails])
+    assert all(f"the {n} time in 24 hours" in said.replace("The ", "the ") for n in ("2nd", "3rd", "4th"))
     for (t, _), s in zip(hub.mails, restarts):
         assert 0 <= t - T0 - s <= 11 * M, "within ten minutes of each"
+
+
+@pytest.mark.parametrize("commit", ["orderly", None])
+def test_the_night_of_december_25(both, hub, commit):
+    """Memory wrong for a while, fine again, and then the owner saves a setting (or the site is killed) before that alarm is over."""
+    high = T0 + 36 * M
+    both.change = lambda f, now: high <= now < high + 10 * M and f.update(memory=memory(now, *[3900] * 12))
+    saved = high + 18 * M
+    both.run(T0 + 12 * H, [(saved, commit)])
+    assert hub.titles() == [] and set(hub.titles("closed")) == {"Over: The site needs attention"}
+    assert len(hub.mails) == (1 if commit else 2)
+    if not commit:
+        assert f"since {iso(saved)[11:16]} UTC" in hub.mails[1][1], "its own time, not the age of the memory alarm"
 
 
 def test_a_restart_during_a_memory_alarm_and_an_outage_after_a_bad_day(both, hub):

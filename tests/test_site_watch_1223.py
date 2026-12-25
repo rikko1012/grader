@@ -1966,7 +1966,7 @@ def test_a_site_that_restarts_every_ten_minutes_tells_each_one_without_a_single_
         watch.now += 10 * M
         assert born("aaa") is True
         w = sw.public(5, watch.now + 5)["wrong"]
-        assert [(x["id"], x["times"], x["last_s"]) for x in w] == [("site_attention", k, 0)] and w[0]["for_s"] == (k - 1) * 10 * M
+        assert [(x["id"], x["times"], x["last_s"]) for x in w] == [("site_attention", k, 0)] and w[0]["for_s"] == 5, "each one with its own time"
 
 
 def test_a_restart_is_told_while_the_memory_alarm_is_still_open(watch, born):
@@ -1982,6 +1982,74 @@ def test_a_restart_is_told_while_the_memory_alarm_is_still_open(watch, born):
     watch.broken = None
     watch.look(30)
     assert sw.public(3 * H, watch.now)["wrong"] == [] and sw.state()["open"] == {}
+
+
+def orderly(monkeypatch, doubt=""):
+    """The process before this one was asked to stop (in these tests every process has the same ID)."""
+    import orderly_stop
+    monkeypatch.setitem(orderly_stop._ME, "before", {"ids": [orderly_stop.ID], "at": T0, "doubt": doubt})
+
+
+def test_a_new_problem_is_never_told_as_the_old_one_lasting_longer(watch, born):
+    """Dec 25 2026: memory told 03:36:59, fine since 03:48:30, a restart 03:52:51, and the mail said "for 23 min, since 03:36 UTC"."""
+    born("aaa")
+    watch.look(3)
+    watch.broken = lambda f, now: f.update(memory=memory(now, *[3900] * 12))
+    watch.look(3)
+    watch.broken = None
+    watch.look()                                           # fine once: it only waits to be over
+    assert sw.public(H, watch.now)["wrong"][0]["for_s"] == 4 * LOOK, "alone it is as old as it is"
+    assert born("aaa") is True
+    w = sw.public(5, watch.now + 5)["wrong"]
+    assert [(x["id"], x["times"], x["last_s"], x["for_s"]) for x in w] == [("site_attention", 2, 0, 5)]
+    watch.look()
+    assert sw.public(H, watch.now)["wrong"][0]["for_s"] <= LOOK + 5
+    watch.broken = lambda f, now: f.update(memory=memory(now, *[3900] * 12))
+    watch.look()
+    assert sw.public(H, watch.now)["wrong"][0]["for_s"] == 6 * LOOK, "wrong again before it was over: the same alarm goes on"
+
+
+def test_the_saved_setting_of_december_25_is_no_alarm(watch, born, monkeypatch):
+    born("aaa")
+    watch.look(3)
+    watch.broken = lambda f, now: f.update(memory=memory(now, *[3900] * 12))
+    watch.look(3)
+    watch.broken = None
+    watch.look()
+    before, told = sw.public(H, watch.now)["wrong"], watch.told()
+    orderly(monkeypatch)
+    assert born("aaa") is False
+    assert sw.public(H, watch.now)["wrong"] == before and watch.told() == told and sw.state()["restarts"] == []
+    last = sw.state()["log"][-1]
+    assert last["kind"] == "restart" and "saved setting" in last["text"] and "saved setting" not in json.dumps(sw.public(5, watch.now))
+    assert "saved setting" in page.page(sw.status(now=watch.now), watch.now).decode()
+    watch.look(20)
+    assert [k for k, _, _ in watch.told()] == ["wrong", "over"], "the memory alarm runs its own course"
+
+
+def test_an_orderly_stop_that_is_not_proven_is_told(watch, born, monkeypatch):
+    born("aaa")
+    watch.now += M
+    orderly(monkeypatch, "it did not answer the health check when it was asked to stop")
+    assert born("aaa") is True and "asked to stop, but it did not answer" in sw.state()["log"][-2]["text"]
+    orderly(monkeypatch)
+    monkeypatch.setenv("SCOUT_ORDERLY_STOP", "0")
+    watch.now += M
+    assert born("aaa") is True, "switched off: every restart, as before"
+    monkeypatch.delenv("SCOUT_ORDERLY_STOP")
+    sw.state()["boot"]["id"] = "another process"
+    watch.now += M
+    assert born("aaa") is True, "a note of another process excuses nobody"
+
+
+def test_a_sports_service_that_was_asked_to_stop_while_it_answered_is_no_news(monkeypatch):
+    row = lambda end: sw._own_restarts([{"at": sw._iso(T0 - H), "commit": "a"}, {"at": sw._iso(T0 - 600), "commit": "a", "previous_exit": end}], T0).level     # noqa: E731
+    assert row({"reason": "sigterm", "doubt": ""}) == "good"
+    for end in ("unclean", None, [], {"reason": "rss_over_max"}, {"reason": "rss_over_max", "doubt": ""}, {"reason": "sigterm"},
+                {"reason": "sigterm", "doubt": None}, {"reason": "sigterm", "doubt": "it had not been answering the health check"}):
+        assert row(end) == "wrong", end
+    monkeypatch.setenv("SCOUT_ORDERLY_STOP", "0")
+    assert row({"reason": "sigterm", "doubt": ""}) == "wrong"
 
 
 def test_restarts_of_the_sports_service_are_seen_in_the_list_it_keeps(watch):
@@ -2216,7 +2284,8 @@ import os, sys, time
 from pathlib import Path
 import site_watch as sw
 sw.note("repair", "x", "kept"); assert sw.save()
-mine = [sw.path(), sw.log_path()]
+mine = [sw.path(), sw.log_path(), sw.path().with_name("site_stop.json")]
+mine[2].write_text("{}")
 old = time.time() - 400 * 86400
 junk = [Path(os.environ["CS2_DATA_DIR"]) / ".cache" / n for n in ("a.tmp", "b.json.gz")]
 junk[0].parent.mkdir(parents=True, exist_ok=True)

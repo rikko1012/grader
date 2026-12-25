@@ -34,6 +34,12 @@ from urllib.parse import parse_qs, quote, urlparse
 import time
 from datetime import datetime, timedelta, timezone
 
+if __name__ == "__main__":      # before anything heavy is loaded: the note of the process before this one, and an ear for Render's request to stop
+    import orderly_stop
+    import start_order
+    orderly_stop.begin(os.environ.get("CS2_DATA_DIR"))
+    start_order.on_signal()
+
 import cpumap                   # what keeps this process busy (admin page only)
 import live_offer_controls
 import scout_flags
@@ -6595,6 +6601,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(403, {"error": "forbidden"})
                 return storage_ops.handle_get(self, u.path, q)
             if u.path == "/health":
+                __import__("orderly_stop").answered()    # the site was answering: what the note of an orderly stop has to prove
                 if not (health_full_public() or self.authed(q.get("token"))):
                     # health-16 (qa-1210): anyone may ask whether the service is up and which commit runs (deploy checks: smoke_live,
                     # verify_workflows); memory, processes, the internal sports host, transport errors and ops states are for the
@@ -8889,6 +8896,7 @@ if __name__ == "__main__":
     ThreadingHTTPServer.request_queue_size = 2048     # accept hundreds of connections at once
     ThreadingHTTPServer.daemon_threads = True
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    __import__("orderly_stop").door(srv.server_address[1])
 
     def _serve():
         try:
