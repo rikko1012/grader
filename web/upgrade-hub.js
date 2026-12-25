@@ -3778,7 +3778,7 @@ export function mount(C) {
     if(c.say)return c.say.map(x=>`<p>${esc(plainSay(x))}</p>`).join('');
     const t=c.when?new Date(c.when):null, big=t&&!isNaN(t)?t.toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'}):c.big;
     const vals=(c.bars||[]).map(b=>Number(b[0])), top=Math.max(...vals,1);
-    const bars=vals.length>2?`<div class="h-ans-bars" role="img" aria-label="Oldest to newest: ${esc(vals.join(', '))}">${c.bars.map(b=>`<span class="${b[1]==='over'?'is-over':b[1]==='under'?'is-under':''}"><b>${esc(b[0])}</b><i style="height:${Math.max(4,Math.round(44*Math.max(0,Number(b[0]))/top))}px"></i></span>`).join('')}</div>`:'';
+    const bars=vals.length>2?`<div class="h-ans-bars" role="img" aria-label="Oldest to newest: ${esc(vals.join(', '))}">${c.bars.map(b=>`<span class="${b[1]==='hit'?'is-hit':b[1]==='miss'?'is-miss':''}"><b>${esc(b[0])}</b><i style="height:${Math.max(4,Math.round(44*Math.max(0,Number(b[0]))/top))}px"></i></span>`).join('')}</div>`:'';
     const rows=(c.rows||[]).length?`<dl class="h-ans-rows">${c.rows.map(x=>`<div><dt>${esc(x[0])}</dt><dd>${esc(x[1])}</dd></div>`).join('')}</dl>`:'';
     return `<div class="h-ans">${big?`<p class="h-ans-big">${esc(big)}</p>`:''}${c.small?`<p class="h-ans-small">${esc(c.small)}</p>`:''}${bars}${rows}</div>`;
   }

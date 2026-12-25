@@ -24,6 +24,7 @@ const sideWord = s => s, countOf = () => 0, when = s => String(s), $ = () => nul
 const R = {me: {features: {genie: true}}}, H = {histSide: 'over', detail: 'A'};
 const C = {tallies: () => ({l10: null}), siblings: () => [], chanceOf: () => null,
            printedChanceOf: () => null, chanceNote: () => ''};   // pb-2 print helpers upgrade.js passes to mount (hub falls back if absent)
+const matchMedia = () => ({matches: false});                 // a mouse, not a finger
 const launched = () => false;                                // the launch parts (Dec 24): off here
 const RECS = {A: {sport: 'nba', scout: {projection: null}, player: {name: 'P'}, market: {period_label: 'G', stat_label: 'pts'},
                   offer: {platform: 'pp', offer_id: 'o1', revision: 1, line: 20.5, platform_label: 'PP'}}};
