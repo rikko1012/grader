@@ -47,16 +47,29 @@ for ios in $wanted; do
   read -r kind runtime build <<<"$phone"
   id=$(xcrun simctl create "Purchases $ios" "$kind" "$runtime")
   xcrun simctl boot "$id" && xcrun simctl bootstatus "$id" -b | tail -2
-  rm -rf "$work/$ios.xcresult"
-  xcodebuild test-without-building -xctestrun "$plan" -destination "platform=iOS Simulator,id=$id" -resultBundlePath "$work/$ios.xcresult" \
-    -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 >"$out/ios-$ios.log" 2>&1
-  ended=$?
+  # A phone started for the first time is slow: iOS 18.6 took 41 s for one web page, iOS 17.4 minutes until the app stood. Warm it up before anything is measured.
+  xcrun simctl install "$id" "$app" && xcrun simctl launch "$id" com.propsgrader.ios --open-plans --plans-state=closed
+  if [[ "$loaded" == yes ]]; then sleep 90; else sleep 20; fi
+  xcrun simctl terminate "$id" com.propsgrader.ios || true
+  for try in 1 2; do
+    rm -rf "$work/$ios.xcresult"
+    xcodebuild test-without-building -xctestrun "$plan" -destination "platform=iOS Simulator,id=$id" -resultBundlePath "$work/$ios.xcresult" \
+      -test-timeouts-enabled YES -maximum-test-execution-time-allowance 600 >"$out/ios-$ios.log" 2>&1
+    ended=$?
+    # Again only if not one case started: then the runner failed, not a purchase.
+    if grep -qE "^Test [Cc]ase .* started" "$out/ios-$ios.log"; then break; fi
+    if [[ "$try" == 1 ]]; then
+      echo "No case started on iOS $ios, once more"
+      cp "$out/ios-$ios.log" "$out/ios-$ios-first.log"
+      find ~/Library/Logs/DiagnosticReports -name 'PropGrader*' -mmin -20 -exec cp {} "$out/" \; 2>/dev/null || true
+    fi
+  done
   xcrun xcresulttool get test-results tests --path "$work/$ios.xcresult" >"$out/ios-$ios.json" 2>/dev/null || true
   grep -E "PURCHASE iOS|error:|^Test Case.*(passed|failed)|Restarting after|TEST EXECUTE" "$out/ios-$ios.log" | cut -c1-600 | tail -70
   passed=$(grep -cE "^Test [Cc]ase .* passed" "$out/ios-$ios.log")
   # The purchase screen after an attempt without a purchase, with the App Store's own prices.
   xcrun simctl install "$id" "$app" && xcrun simctl launch --terminate-running-process "$id" com.propsgrader.ios --open-plans --plans-state=closed
-  sleep 12
+  if [[ "$loaded" == yes ]]; then sleep 30; else sleep 12; fi
   xcrun simctl io "$id" screenshot "$out/closed-$ios.png"
   xcrun simctl shutdown "$id"; xcrun simctl delete "$id"
   if [[ "$loaded" == yes ]]; then

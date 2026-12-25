@@ -592,7 +592,9 @@ final class MemberServer:URLProtocol {
         for await _ in StoreKit.Transaction.unfinished{n+=1}
         return n
     }
-    private func until(_ what:String,seconds:Double=45,_ ready:@MainActor () async -> Bool) async throws {
+    /// Simulators before iOS 26 run several times slower on GitHub's Macs.
+    nonisolated private static let patience:Double={if #available(iOS 26,*){return 45};return 150}()
+    private func until(_ what:String,seconds:Double=PurchaseTests.patience,_ ready:@MainActor () async -> Bool) async throws {
         let end=Date().addingTimeInterval(seconds)
         while Date()<end {
             if await ready(){return}
