@@ -2224,8 +2224,10 @@
       sumr += ' · ' + (gap === 0 ? 'at the line' : esc(Math.abs(gap).toFixed(1)) + (gap > 0 ? ' above' : ' below'));
     }
     var say = part('why') ? whyText(r, doc, side) : '';
-    /* a wide window has no summary row (the figures stand open): there the sentence takes the first line's place */
-    if (say) { sumr = esc(say); out = '<p class="v3p-cmp3__t v3p-cmp3__why">' + sumr + '</p>' + out; }
+    /* a wide window has no summary row (the figures stand open): there the last games take the first line's place, over the bar with the projection and the line */
+    var wide = say && whyText(r, doc, side, num(proj) && ln != null);
+    if (say) sumr = esc(say);
+    if (wide) out = '<p class="v3p-cmp3__t v3p-cmp3__why">' + esc(wide) + '</p>' + out;
     return '<details class="v3p-fold3' + (say ? ' is-why' : '') + '"' + (FOLD3 || !window.matchMedia || !window.matchMedia('(max-width:899px)').matches ? ' open' : '') + '><summary data-v3p-fold><span>' + sumr + '</span></summary>' + out + '</details>';
   }
 
@@ -3209,10 +3211,10 @@
 
   /* "why" (waits for the owner's yes): the reason in one sentence, from numbers the card prints anyway - its projection and line, and the
      last 10 (and 20) at this line as the tiles under the chart count them. A number that is missing drops its half. */
-  function whyText(r, doc, side) {
+  function whyText(r, doc, side, bare) {                    // bare: without the projection, where the bar under it shows both numbers
     var p = r.scout && r.scout.projection, line = lineNum(r.offer.line), all = doc ? series(doc) : [], o = side === 'under' ? 'over' : 'under';
     if (line == null || (side !== 'over' && side !== 'under')) return '';
-    var proj = num(p) ? 'Projected ' + p.toFixed(1) + ', line ' + line : '', n = Math.min(all.length > 5 ? 10 : 5, all.length), t = n > 2 ? split(all.slice(0, n), line) : null;
+    var proj = num(p) && !bare ? 'Projected ' + p.toFixed(1) + ', line ' + line : '', n = Math.min(all.length > 5 ? 10 : 5, all.length), t = n > 2 ? split(all.slice(0, n), line) : null;
     if (!t || !t.dec) return proj ? proj + '.' : '';
     var say = function (s, x, k) { return cap1(s) + ' in ' + x[s] + ' of the last ' + k + (x.push ? ' (' + x.push + (x.push === 1 ? ' push)' : ' pushes)') : ''); };
     if (t[side] * 2 >= t.dec) return (proj ? proj + '. ' : '') + say(side, t, n) + '.';

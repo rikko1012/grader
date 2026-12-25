@@ -585,7 +585,8 @@ def test_on_a_computer_the_reason_stands_in_the_pick_itself(browser, env, monkey
     try:
         first = p.locator("#hub-decision .v3p-cmp3__t:visible")
         say = first.first.inner_text()
-        assert first.count() == 1 and re.search(r"^Projected \d+\.\d|in \d+ of the last \d+", say), say
+        assert first.count() == 1 and re.search(r"^(Over|Under) in \d+ of the last \d+", say), say
+        assert "Projected" not in say and p.locator("#hub-decision .v3p-scale3:visible").count() == 1       # the bar under it shows projection and line: once
         assert p.locator("#hub-detail .v3p-parlay-sig").count() == 0
         no_h_scroll(p)
     finally:
