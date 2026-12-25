@@ -148,14 +148,63 @@ def test_the_other_side_is_answered_and_named(web):
 
 def test_every_sentence_about_one_side_names_it():
     """The page keeps its own side selected while an answer can be about the other one, so no sentence may leave it open."""
+    about_no_side = ("The average", "This is a past count", "PrizePicks lists 37.5", "A different line or payout type", "Cap 2 units on Maps 1-2.")
     for side in genie_ai.SIDES:
-        for topic in ("pick", "chance", "history"):
+        for topic in ("pick", "chance", "history", "grade", "books"):
             for s in genie._say(topic, dict(DOC, extra_books=[]), side, ""):
-                assert re.search(r"\b(Over|Under)\b", s) or s.startswith(("The average", "This is a past count")), s
+                assert re.search(r"\b(Over|Under)\b", s) or s.startswith(about_no_side), s
     for f in ("web/upgrade.js", "web/upgrade-hub.js"):
         src = (ROOT / f).read_text(encoding="utf-8")
         body = src[src.index("async function genieAsk"):][:1600]
         assert "d.sentences" in body and "d.side" not in body, f
+
+
+def test_the_stake_names_graders_side_when_the_other_one_is_asked_about(web):
+    web.stub.reply = lambda c, req: c.sendall(http_bytes(topics("grade", side="under")))
+    assert web.ask("how many units on the under")[1]["sentences"] == ["Grader's side is Over, not Under.", "The stake on Over is 1U.", "Cap 2 units on Maps 1-2."]
+
+
+def test_a_cs2_chance_asked_for_the_other_side_is_graders_own(env, stub, monkeypatch):
+    """A CS2 record holds the chance of Grader's side only (workspace_api.record_of): asked about the other side, the member reads that one."""
+    genie.reset()
+    monkeypatch.setattr(server.hltv, "recent_series", lambda *a, **k: [])
+    x = env.by("vargo", "underdog")
+    sc = workspace_api.record_of(x)["scout"]
+    assert (sc["side"], sc["p_under"]) == ("over", None) and sc["p_over"]
+    own = f"Grader saved a chance for its own side only: Over {x['line']} at {sc['p_over'] * 100:.1f}%."
+    stub.reply = lambda c, req: c.sendall(http_bytes(topics("chance", "history", side="under")))
+    st, out = post(env, "genie", {"book": "underdog", "id": str(x["id"]), "side": "over", "question": "what are the chances the under cashes?"})
+    assert st == 200 and out["matched"] and out["sentences"][0] == own, out
+    assert "No chance was saved" not in " ".join(out["sentences"]) and out["side"] == "under"       # the other topics stay on the side asked about
+
+
+def test_a_chance_nobody_saved_or_that_is_held_stays_out():
+    assert genie._say("chance", line(p_over=None), "under", "") == ["No chance was saved for Under 38.5."]
+    assert genie._say("chance", line(side=None, p_over=None), "under", "") == ["No chance was saved for Under 38.5."]
+    assert genie._say("chance", line(p_under=0.41), "under", "") == ["The saved chance for Under 38.5 is 41.0%."]
+    held = line(chance_withheld="cw-1204", hold={"short": "Held", "reason": "Held."})
+    assert "%" not in " ".join(genie._say("chance", held, "under", ""))
+
+
+NO_SIDE = {
+    "hold": (dict(p_over=0.51, p_under=0.49, hold={"label": "Model estimate", "short": "No clear side", "reason": "The forecast does not give a clear direction at this line."}),
+             " The forecast does not give a clear direction at this line."),
+    "hold without a full stop": (dict(p_over=None, hold={"short": "Line only", "reason": "The app lists this line"}), " The app lists this line."),
+    "no hold": (dict(p_over=None, hold=None), ""),
+    "no forecast": (dict(p_over=None, projection=None, hold={"short": "No forecast", "reason": "No forecast is saved for this line."}), " No forecast is saved for this line."),
+}
+
+
+@pytest.mark.parametrize("name", NO_SIDE)
+def test_a_line_without_a_side_is_never_given_the_side_asked_about(web, name):
+    scout, why = NO_SIDE[name]
+    web.doc = line(**{**dict(side=None, grade=None, units=None, stake_reason=None), **scout})
+    for side in genie_ai.SIDES:
+        genie_ai.reset()
+        web.stub.reply = lambda c, req: c.sendall(http_bytes(topics("pick", "grade", side=side)))
+        said_ = web.ask()[1]["sentences"]
+        chance = [f"The saved chance for {side.title()} 38.5 is {scout['p_' + side] * 100:.1f}%."] if scout.get("p_" + side) else []
+        assert said_ == ["Grader has no side on Underdog 38.5." + why, *chance, "Grader has no side on this line." + why]
 
 
 def test_off_topic_is_the_help_text_and_free(web):
@@ -458,12 +507,22 @@ def test_the_tour_makes_no_call(stub, monkeypatch):
 MAIN = {"graded": "3edb7e63f31a007f3eed8139555a74ff7bd5ed55423d51a0460517532a444e75", "withheld": "8addc38f5d5cc7934d5a2d909fd0fbc9a2498fa6fe8c5a01678cd43a4323f7ac"}
 
 
+# What is said differently since, on purpose, and main's words for it (checked on 519e2e265: a member could read the stake as the one for
+# the side asked about, and a saved chance was called not saved).
+SINCE = (("The stake on Over is 1U.", "The stake is 1U."),
+         ("Grader saved a chance for its own side only: Over 38.5 at 61.2%.", "No chance was saved for Under 38.5."))
+
+
 def answers(mod, doc, monkeypatch):
     out = []
     for persona in ("0", "1"):
         monkeypatch.setenv("SCOUT_GENIE_PERSONA", persona)
         out += [mod.answer(doc, q["q"], side) for q in genie_ai_check.questions() for side in genie_ai.SIDES]
-    return hashlib.sha256(json.dumps(out, ensure_ascii=False).encode("utf-8")).hexdigest()
+    text = json.dumps(out, ensure_ascii=False)
+    for now, main in SINCE:
+        assert doc is not DOC or now in text
+        text = text.replace(now, main)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 @pytest.mark.parametrize("name, doc", [("graded", DOC), ("withheld", WITHHELD)])

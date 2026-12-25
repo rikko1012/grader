@@ -180,6 +180,13 @@ def _verdict(rec, side):
     return f"Lean {_cap(sd)}"
 
 
+def _why(s):
+    """The saved reason a line is held, as one sentence; "" when there is none. NFL / NBA reasons already end in "."."""
+    h = s.get("hold")
+    why = str(h.get("reason") or "").strip().rstrip(".").rstrip() if isinstance(h, dict) else ""
+    return f"{why}." if why else ""
+
+
 def _read(rec, side, where=""):
     """One sentence naming Grader's read. Asked about the other side: Grader's own side, said plainly."""
     s = rec.get("scout") or {}
@@ -192,6 +199,8 @@ def _read(rec, side, where=""):
         return f"Grader's side{where} is {_cap(s['side'])}, not {_cap(side)}."
     if s.get("std") and s.get("hold") and side:
         return s["hold"]["reason"]
+    if not s.get("side"):                        # never the side that was asked about, said back as Grader's
+        return f"Grader has no side{where or ' on this line'}. {_why(s)}".rstrip()
     return f"Grader's read{where} is {_verdict(rec, side)}."
 
 
@@ -241,10 +250,11 @@ def _say(topic, doc, side, q):
         return [f"{name} has a saved projection of {_tenth(s['projection'])} {stat} against a line of {line}."]
     if topic == "chance":
         if s.get("chance_withheld"):                   # cw-1204: the line is held and its chance is not shown
-            h = s.get("hold") or {}
-            # combined-1204 fix 1b: NFL / NBA hold reasons already end in "." (no ".." on 406 rows)
-            why = str(h.get("reason") or "").strip().rstrip(".").rstrip()
-            return ["Grader shows no chance on this line."] + ([f"{why}."] if why else [])
+            why = _why(s)
+            return ["Grader shows no chance on this line."] + ([why] if why else [])
+        own = s.get("side")
+        if not _num(p) and _num(_chance(rec, own)):    # CS2 saves the chance of Grader's side only
+            return [f"Grader saved a chance for its own side only: {_cap(own)} {line} at {_pct(_chance(rec, own))}."]
         if not _num(p):
             return [f"No chance was saved for {_cap(side)} {line}."]
         out = [f"The saved chance for {_cap(side)} {line} is {_pct(p)}."]
@@ -253,8 +263,8 @@ def _say(topic, doc, side, q):
         return out
     if topic == "grade":
         out = [_read(rec, side)]
-        if _num(s.get("units")) and not s.get("hold"):
-            out.append(f"The stake is {_tenth(s['units'])}U.")
+        if _num(s.get("units")) and s.get("side") and not s.get("hold"):
+            out.append(f"The stake on {_cap(s['side'])} is {_tenth(s['units'])}U.")
         if s.get("stake_reason"):
             out.append(str(s["stake_reason"]).rstrip(".") + ".")
         fc = doc.get("forecast") or {}
