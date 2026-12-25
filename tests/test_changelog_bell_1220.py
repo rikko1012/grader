@@ -460,6 +460,7 @@ def test_switch_off_is_the_unknown_route_and_the_earlier_bundles(srv, monkeypatc
     assert b"/* ---- web/v3/bell.css */" in on["member.css"]
     monkeypatch.setenv("SCOUT_WB_POLISH", "0")
     monkeypatch.setenv("SCOUT_APP_FEEL", "0")                                     # app-feel-1222: the installed app's parts stand after the bell's
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "genieall")                            # genie-everywhere-1225: and so do the Genie's
     off = {n: ui_v3.bundle(n) for n in ("member.js", "member.css")}
     assert b"/* ---- web/v3/bell.js */" not in off["member.js"] and b"/* ---- web/v3/page-tours.js */" not in off["member.js"]
     assert b"/* ---- web/v3/bell.css */" not in off["member.css"]
