@@ -421,7 +421,7 @@ def _card(topic, doc, side, q):
         t = h.get("tally") or (rec.get("history") or {}).get("l10")
         if not t or not t.get("n") or not _num(line):
             return None
-        out = {"big": f"{(t.get('under') if side == 'under' else t.get('over')) or 0} of {t['n']}", "small": f"of the last {t['n']} results went {sd} {line}",
+        out = {"big": f"{(t.get('under') if side == 'under' else t.get('over')) or 0} of {t['n']}", "small": f"latest results went {sd} {line}",
                "rows": ([["Average", _tenth(h["avg"])]] if _num(h.get("avg")) else []) + ([["Pushed", str(t["push"])]] if t.get("push") else [])}
         vals = [g.get("value") for g in (h.get("series") or [])[:t["n"]] if isinstance(g, dict)]
         if len(vals) == t["n"] and all(map(_num, vals)) and sum(v > line for v in vals) == t.get("over") and sum(v < line for v in vals) == t.get("under"):

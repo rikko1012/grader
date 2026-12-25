@@ -270,7 +270,7 @@ def test_the_cards_hold_only_checked_numbers():
         return genie.answer(dict(DOC, **kw), "x", side, [topic])["cards"]
     ser = [{"value": v} for v in (40, 41, 42, 43, 44, 45, 30, 31, 32, 38.5)]
     c = card("history", history={"tally": {"over": 6, "under": 3, "push": 1, "n": 10}, "avg": 38.7, "series": ser})[0]
-    assert c["big"] == "6 of 10" and c["small"] == "of the last 10 results went Over 38.5" and c["rows"] == [["Average", "38.7"], ["Pushed", "1"]]
+    assert c["big"] == "6 of 10" and c["small"] == "latest results went Over 38.5" and c["rows"] == [["Average", "38.7"], ["Pushed", "1"]]
     assert c["bars"][0] == [38.5, None] and c["bars"][-1] == [40, "hit"] and card("history", "under", history={"tally": {"over": 6, "under": 3, "push": 1, "n": 10}, "series": ser})[0]["bars"][-1] == [40, "miss"] and len(c["bars"]) == 10
     assert "bars" not in card("history", history={"tally": {"over": 6, "under": 3, "push": 1, "n": 10}, "series": ser[:9]})[0]      # not the results it counts
     assert card("pick")[0]["big"] == "B+ Over 38.5" and card("pick", "under")[0]["small"] == "Grader’s side is the Over, not the Under"
@@ -342,7 +342,7 @@ def test_last_five_is_the_last_five():
     ser = [{"value": v} for v in (40, 30, 42, 31, 44, 45, 30, 31, 32, 38.5)]
     doc = dict(DOC, history={"tally": {"over": 4, "under": 5, "push": 1, "n": 10}, "avg": 36.4, "series": ser})
     c = genie.answer(doc, "last 5", "over", ["history"])["cards"][0]
-    assert (c["big"], c["small"], c["rows"], len(c["bars"])) == ("3 of 5", "of the last 5 results went Over 38.5", [["Average", "37.4"]], 5)
+    assert (c["big"], c["small"], c["rows"], len(c["bars"])) == ("3 of 5", "latest results went Over 38.5", [["Average", "37.4"]], 5)
     assert genie.answer(doc, "last 20", "over", ["history"])["cards"][0]["big"] == "4 of 10"          # only ten are saved, and it says ten
 
 
