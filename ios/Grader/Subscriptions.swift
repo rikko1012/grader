@@ -318,8 +318,6 @@ enum AppleMemberAPI {
                 if ended {
                     refused=t.id;sure=nil
                     if case .verified(let last)?=arrived,last.id==t.id{arrived=nil}
-                    // Finish expired/refunded transactions so they never remain stuck in StoreKit.Transaction.unfinished
-                    let _:Bool?=await within(4){await t.finish();return true}
                 }
                 throw error
             }
@@ -377,44 +375,25 @@ enum AppleMemberAPI {
         }
     }
 
-    /// Drains StoreKit.Transaction.unfinished so stale/expired/revoked sandbox or interrupted transactions
-    /// cannot clog the queue and trigger repeated Apple Account password prompts. Returns any active unfinished proof.
-    private func drainUnfinished() async -> Proof? {
-        let passed = refused
-        let skew = behind
-        let productIDs = Self.ids
-        return await within(4) {
-            var active: Proof?
-            for await item in StoreKit.Transaction.unfinished {
-                switch item {
-                case .verified(let t):
-                    guard productIDs.contains(t.productID) else { continue }
-                    let live = t.revocationDate == nil && !t.isUpgraded && (t.expirationDate ?? .distantFuture) > Date().addingTimeInterval(skew)
-                    if live && t.id != passed {
-                        if active == nil { active = item }
-                    } else {
-                        await t.finish()
-                    }
-                case .unverified(let t, _):
-                    guard productIDs.contains(t.productID) else { continue }
-                    if (t.expirationDate ?? .distantFuture) <= Date().addingTimeInterval(skew) || t.revocationDate != nil {
-                        await t.finish()
-                    }
-                }
-            }
-            return active
+    /// Records of plans that are long over or refunded and were never closed here (Gemini, Dec 25): Apple keeps naming them at every start.
+    /// They open nothing, so they are closed. A plan that may still run is never touched.
+    private static func tidy() async {
+        for await item in StoreKit.Transaction.unfinished {
+            let t=item.unsafePayloadValue
+            guard ids.contains(t.productID) else{continue}
+            if t.revocationDate != nil || (t.expirationDate ?? .distantFuture)<Date().addingTimeInterval(-3600){await t.finish()}
         }
     }
 
-    // Apple's sheet belongs to the screen the tap was on. Use the active UIWindowScene across all iOS versions
-    // (17.4 through 27.2) when purchasing directly from the WebView page to avoid UIHostingController presenter
-    // conflicts on newer iOS releases; use the presented modal controller only when our native sheet is open.
+    // Two ways to say which screen Apple's sheet belongs to: the window's scene, or its view controller (iOS 18.2 and later). Builds 7 to 10
+    // took the controller, and Apple answered "cancelled" on iOS 27.2. From the page it is the scene now (Gemini, Dec 25), and the tap after
+    // a closed sheet takes the other way. Over our own sheet it stays the controller.
+    private var other=false
     private func confirm(_ item:Product) async throws -> Product.PurchaseResult {
-        if #available(iOS 18.2,*),owner?.showPlans == true,let top=owner?.presenter {return try await item.purchase(confirmIn:top)}
-        let open=UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}
-        let activeScene = open.first{$0.activationState == .foregroundActive} ?? open.first
-        if let scene=owner?.web.window?.windowScene ?? activeScene {return try await item.purchase(confirmIn:scene)}
-        if #available(iOS 18.2,*),let top=owner?.presenter {return try await item.purchase(confirmIn:top)}
+        let scenes=UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}
+        let scene=owner?.web.window?.windowScene ?? scenes.first{$0.activationState == .foregroundActive} ?? scenes.first
+        if #available(iOS 18.2,*),let top=owner?.presenter,other || scene==nil || owner?.showPlans==true {return try await item.purchase(confirmIn:top)}
+        if let scene{return try await item.purchase(confirmIn:scene)}
         return try await item.purchase()
     }
     private static func fault(_ error:Error)->AccessIssue? {
@@ -436,11 +415,6 @@ enum AppleMemberAPI {
         return .refused((error as NSError).code)
     }
     private func purchase(_ item:Product,op:UUID) async throws {
-        if let stuck=await drainUnfinished() {
-            if op==operation{try await open(stuck,fresh:false,op:op)}
-            return
-        }
-        guard op==operation else{return}
         if let existing=try await standing(item) {
             if op==operation{try await open(existing,fresh:false,op:op)}
             return
@@ -485,6 +459,7 @@ enum AppleMemberAPI {
             try await open(proof,fresh:fresh,op:op)
         case .pending?:throw AccessIssue.pending
         default:
+            other.toggle()
             // Closed or refused. A bank's check can send the person out of the app, and Apple then answers "cancelled" for a plan it did sell.
             stage = .checking                // Apple's sheet is gone: this is our own look again, and our sheet may be closed
             if let found=await current() {
@@ -602,8 +577,8 @@ enum AppleMemberAPI {
     }
     func observe(){
         guard observing==nil else{return}
+        Task{await Self.tidy()}              // beside the notices, which are not to wait for it
         observing=Task{[weak self] in
-            if let self { _ = await self.drainUnfinished() }
             for await change in StoreKit.Transaction.updates {
                 guard let self,!Task.isCancelled else{return}
                 guard case .verified(let t)=change,Self.ids.contains(t.productID) else{continue}
