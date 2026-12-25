@@ -31,7 +31,7 @@ ERR = next(x for x in UP.splitlines() if "class ApiError extends" in x) + "\n"
 def test_the_last_board_stays_on_screen_through_a_restart(tmp_path):
     run(ERR + """
 let clock=1e12, answer; const RealDate=Date; Date.now=()=>clock;
-const BOARD_KEEP=45000, PLATFORMS={}, own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+const BOARD_KEEP=45000, TOKEN='', SESSION={}, PLATFORMS={}, own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
 const offerKey=(p,i)=>p+'|'+i, sportKey=(...a)=>a.join('|'), propKey=r=>r.player.key;
 const boardRead=async()=>{if(answer instanceof Error)throw answer;return answer;};
 const R={boards:{nba:{at:0,recs:new Map(),props:new Map(),keys:new Map()}}};
@@ -64,7 +64,7 @@ def test_the_retries_come_soon_grow_and_are_spread(tmp_path):
     got = run("""
 const waits=[]; const setTimeout=(f,ms)=>{waits.push(ms);return 1;}, clearTimeout=()=>{};
 const b={retry:true,refreshFailed:true}, R={boards:{nba:b}}, retryBoards=new Map(); let roll=0; Math.random=()=>roll;
-""" + cut(HUB, "  function retryBoard(s){", "  function requestBoard(") + """
+""" + cut(HUB, "  function retryBoard(s){", "\n  }\n") + "\n  }\n" + """
 for(let i=0;i<8;i++)retryBoard('nba');
 const low=waits.splice(0); roll=.999; retryBoards.clear(); for(let i=0;i<8;i++)retryBoard('nba');
 const high=waits.splice(0); roll=0; retryBoards.clear(); b.refreshFailed=false; for(let i=0;i<5;i++)retryBoard('nba');

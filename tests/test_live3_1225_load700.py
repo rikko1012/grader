@@ -9,12 +9,14 @@ import os
 import subprocess
 import sys
 import time
+import warnings
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 MEMBERS, CARDS, PROCS, MARKETS = int(os.environ.get("LIVE3_MEMBERS", 700)), 350, 3, int(os.environ.get("LIVE3_MARKETS", 2500))
+COST_S = .02              # processor time of one card's document, on top of the stand-in's own (card_ready's 240 cards took 13 s in 45: about 50 ms with all parts)
 SPORTS = r'''
 import json, random, sys, threading, time
 sys.path.insert(0, sys.argv[1])
@@ -65,6 +67,8 @@ Fixture(Path(os.environ["CS2_DATA_DIR"])).install(setattr)
 made, real = [0], workspace_sports.line_doc
 def line_doc(*a, **k):
     made[0] += 1
+    end = time.thread_time() + float(sys.argv[3])              # the stand-in's player files are small: what a real card costs is put on top
+    while time.thread_time() < end: pass
     return real(*a, **k)
 workspace_sports.line_doc = line_doc
 class S(ThreadingHTTPServer):
@@ -92,7 +96,7 @@ class Site:
         self.up()
 
     def up(self):
-        self.web = subprocess.Popen([sys.executable, "-c", SERVER, str(ROOT), str(self.port)], stdout=subprocess.PIPE, stderr=self.log, text=True, cwd=ROOT, env=self.env)
+        self.web = subprocess.Popen([sys.executable, "-c", SERVER, str(ROOT), str(self.port), str(COST_S)], stdout=subprocess.PIPE, stderr=self.log, text=True, cwd=ROOT, env=self.env)
         self.port = int(next(x for x in self.web.stdout if x.startswith("port ")).split()[1])
 
     def get(self, path, timeout=60, **head):
@@ -151,7 +155,7 @@ def run(on, spread=True, share=.4, restart=True, tmp=None, quiet=20, regrade=45,
         by = {}
         for x in plain:
             by.setdefault(x["player"]["name"], []).append(x)
-        cards = [v[0] for _, v in sorted(by.items())[:CARDS]]                         # the first players: all inside the regraded share
+        cards = [v[0] for _, v in sorted(by.items(), key=lambda kv: int(kv[0].split()[1]))[:CARDS]]                         # the first players: all inside the regraded share
         assert len(cards) == min(CARDS, MARKETS)
         want = [{"line": f"/api/upgrade/line?sport=nba&book={x['offer']['platform']}&id={x['offer']['offer_id']}", "rev": x["offer"]["revision"],
                  "prop": "|".join([x["event"]["id"], x["player"]["key"], x["market"]["stat"], x["market"]["period"]])} for x in cards]
@@ -204,11 +208,7 @@ def run(on, spread=True, share=.4, restart=True, tmp=None, quiet=20, regrade=45,
 
 
 def show(got):
-    print("\nLOAD " + json.dumps(got), flush=True)
-    folder = os.environ.get("GITHUB_STEP_SUMMARY")
-    if folder:
-        with open(folder, "a") as f:
-            f.write("```\n" + json.dumps(got, indent=1) + "\n```\n")
+    warnings.warn("LOAD " + json.dumps(got), stacklevel=2)          # pytest prints these of a test that passed, too
 
 
 def fine(part):
