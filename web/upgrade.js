@@ -649,8 +649,8 @@
   }
   const heldVersion = (board) => { const b = board.includes(":") ? LIVE.books.get(board) : R.boards[board]?.held; return b ? b.v : null; };
   let hitsFailures = 0;
-  async function loadHits() {                                     /* CS2 only: a board row carries L10, the shared pass adds L5 and L20 */
-    if (Date.now() - R.hitsAt < (R.hitsComplete ? BOARD_KEEP : HITS_RETRY)) return;
+  async function loadHits(least) {                                   /* CS2 only: a board row carries L10, the shared pass adds L5 and L20 */
+    if (Date.now() - R.hitsAt < (R.hitsComplete ? least || BOARD_KEEP : HITS_RETRY)) return;
     R.hitsAt = Date.now();
     try {
       const d = await api("hits");

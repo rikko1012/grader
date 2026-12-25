@@ -244,7 +244,7 @@
   function valid(s) {
     const {r,doc,head,header,side} = s.ctx;
     return head.isConnected && head.__v3Card === header && header.doc === doc && header.member === s.member
-      && state.get(doc) === s && s.key === identity(r,side) && s.enabled === enabled(s.ctx);
+      && state.get(doc.same || doc) === s && s.key === identity(r,side) && s.enabled === enabled(s.ctx);
   }
   function current(s) {
     if (!valid(s)) return null;
@@ -347,10 +347,10 @@
       queueMicrotask(() => { if (head.isConnected && head.__v3Card === header) cleanup(head.parentElement); });
       return '';
     }
-    let s = state.get(doc);
+    let s = state.get(doc.same || doc);                           /* doc.same: the same reading under a newer row (upgrade-hub.js onRow) */
     if (!s || s.member !== header.member || s.key !== key || s.enabled !== open) {
       s = {ctx, key, token:++serial, member:header.member, enabled:open, limit:6, sort:'t', dir:-1};
-      state.set(doc,s);
+      state.set(doc.same || doc,s);
     }
     s.ctx = ctx;
     queueMicrotask(() => {

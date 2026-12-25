@@ -483,7 +483,7 @@
   function current(s) {
     const {head, doc, r} = s.ctx, box = head.parentElement;
     if (!head.isConnected || head.__v3Card?.doc !== doc || head.__v3Card.member !== s.member
-        || states.get(doc) !== s || identity(r) !== s.identity
+        || states.get(doc.same || doc) !== s || identity(r) !== s.identity
         || box?.dataset.v3tab !== 'history') return null;
     return box.querySelector('.v3p-extra[data-panel=history] [data-rt-panel="' + s.token + '"]');
   }
@@ -518,12 +518,12 @@
     const {doc, r, head, header} = ctx;
     if (!doc || head.__v3Card !== header || header.doc !== doc || !r?.event?.id || !r?.player?.key) return null;
     const key = identity(r);
-    let s = states.get(doc);
+    let s = states.get(doc.same || doc);                          /* doc.same: the same reading under a newer row (upgrade-hub.js onRow) */
     if (!s || s.identity !== key || s.member !== header.member || s.enabled !== enabled(ctx)) {
       s = {ctx, identity:key, member:header.member, enabled:enabled(ctx), token:++serial,
         mode:'chart', status:'idle', hidden:new Set(), limit:25};
       bindData(s);
-      states.set(doc,s);
+      states.set(doc.same || doc,s);
     }
     s.ctx = ctx;
     if (!s.apps.length && !s.enabled && !s.summary) return null;
@@ -534,7 +534,8 @@
       if (!panel) return;
       const fresh = panel.__tape !== s;
       if (fresh) { panel.__tape = s; bind(panel,s); }
-      if (fresh || s.side !== ctx.side) {
+      if (fresh || s.side !== ctx.side || s.doc !== doc) {      /* a newer row: its own point on the line is the new chance */
+        s.doc = doc;
         bindData(s);
         render(panel,s);
       }

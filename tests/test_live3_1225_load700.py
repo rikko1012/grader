@@ -38,6 +38,12 @@ def grade(which, by):
         for q in doc["markets"][i]["q"]:
             f = doc["fc"][q["f"]]
             f["po"] = round(by if by > .1 else f["po"] + by, 4); f["pu"] = round(1 - f["po"], 4); f["mu"] = round(f["mu"] + .1, 2)
+def move(n, by):
+    doc = s.boards["nba"][0]
+    for i in range(n):
+        for q in doc["markets"][i]["q"]:
+            q["l"] += 1; q["r"] += "m"; doc["fc"][q["f"]]["ln"] = q["l"]
+    grade(range(n), by)
 def tick():
     while True:
         time.sleep(15)
@@ -50,13 +56,14 @@ def tick():
 threading.Thread(target=tick, daemon=True).start()
 print(s.base, flush=True)
 for line in sys.stdin:
-    with lock: grade(range(int(N * SHARE)), float(line))
+    how, by = line.split()
+    with lock: move(CARDS, float(by)) if how == "lines" else grade(range(int(N * SHARE)), float(by))
     print("done", flush=True)
 '''
 SERVER = r'''
 import json, os, sys, tempfile, threading, time
 sys.path.insert(0, sys.argv[1])
-os.environ.update(CS2_DATA_DIR=tempfile.mkdtemp(), SCOUT_UPGRADE="1", SCOUT_UI_V3="1", SPORTS_UI="1", SCOUT_WORKSPACE_V2="1", SCOUT_BOARD_H2H="1", SCOUT_FAST_PAGES="1")
+os.environ.update(CS2_DATA_DIR=tempfile.mkdtemp(), SCOUT_UPGRADE="1", SCOUT_UI_V3="1", SPORTS_UI="1", SCOUT_WORKSPACE_V2="1", SCOUT_BOARD_H2H="1", SCOUT_MARKET_EDGE="1", SCOUT_FAST_PAGES="1")
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 import server, whop_auth, workspace_api, workspace_sports, live_lines
@@ -113,8 +120,8 @@ class Site:
     def state(self):
         return json.loads(self.get("/__s")[1])
 
-    def regrade(self, chance):
-        self.sports.stdin.write(f"{chance}\n")
+    def regrade(self, chance, how="numbers"):
+        self.sports.stdin.write(f"{how} {chance}\n")
         self.sports.stdin.flush()
         assert self.sports.stdout.readline().strip() == "done"
 
@@ -144,7 +151,7 @@ def table(rows):
     return out
 
 
-def run(on, spread=30, cost=COST_S, share=.4, restart=True, tmp=None, quiet=20, regrade=60, back=50):
+def run(on, spread=30, cost=COST_S, share=.4, restart=True, tmp=None, quiet=20, regrade=60, back=50, how="numbers"):
     """-> what 700 members saw in three windows: nothing new but the usual few numbers, a regrade of `share` of the board (every open card is
     in it), and after a restart."""
     site = Site(on, share, cost)
@@ -175,7 +182,7 @@ def run(on, spread=30, cost=COST_S, share=.4, restart=True, tmp=None, quiet=20, 
         a = site.state()
         until(quiet)
         b = site.state()
-        site.regrade(new)
+        site.regrade(new, how)
         until(quiet + regrade)
         c = site.state()
         down = [quiet + regrade, 0]
@@ -189,7 +196,7 @@ def run(on, spread=30, cost=COST_S, share=.4, restart=True, tmp=None, quiet=20, 
             seen += got["seen"]
         d = site.state()
         cut = quiet + regrade
-        out = {"on": on, "spread": spread, "card s": cost, "board rows": len(plain), "board KB (br)": round(kb),
+        out = {"on": on, "what": how, "spread": spread, "card s": cost, "board rows": len(plain), "board KB (br)": round(kb),
                "quiet": {**table([r for r in rows if r[1] < quiet]), "server s": round(b["cpu"] - a["cpu"], 1)},
                "regrade": {**table([r for r in rows if quiet <= r[1] < cut]), "server s": round(c["cpu"] - b["cpu"], 1), "documents made": c["made"] - b["made"],
                            "cards that say it": len(seen), "after s": [round(sorted(seen)[int(len(seen) * x)] - quiet, 1) for x in (0, .5, .95)] + [round(max(seen) - quiet, 1)] if seen else None},
@@ -212,9 +219,11 @@ def show(got):
     warnings.warn("LOAD " + json.dumps(got), stacklevel=2)          # pytest prints these of a test that passed, too
 
 
-def fine(part):
-    """No answer lost, and nobody waits long."""
-    return all(not v["bad"] and v["max"] < 15000 for v in part.values() if isinstance(v, dict))
+def fine(part, back=False):
+    """No answer lost, and nobody waits long. back: just after a restart nothing is kept yet, and the server makes past games for three members at
+    a time (workspace_api._RESEARCH_READERS); it tells the others at once that it is busy (503), and their cards offer to try again."""
+    few = lambda k, v: back and k == "research" and set(v["bad"]) <= {"503"} and v["bad"].get("503", 0) <= max(10, v["n"] // 10)      # noqa: E731
+    return all((not v["bad"] or few(k, v)) and v["max"] < 15000 for k, v in part.items() if isinstance(v, dict))
 
 
 def test_live_lines_on(tmp_path):
@@ -223,14 +232,14 @@ def test_live_lines_on(tmp_path):
     show(got)
     assert got["quiet"]["stamp"]["p95"] < 1000 and fine(got["quiet"]), got
     assert got["regrade"]["cards that say it"] == MEMBERS and fine(got["regrade"]) and got["regrade"]["line"]["p95"] < 5000, got
-    assert got["restart"]["members back"] == MEMBERS and fine(got["restart"]), got
+    assert got["restart"]["members back"] == MEMBERS and fine(got["restart"], True), got
 
 
 def test_live_lines_off(tmp_path):
     pytest.importorskip("brotli")
     got = run(False, tmp=tmp_path)
     show(got)
-    assert fine(got["quiet"]) and fine(got["regrade"]) and fine(got["restart"]) and "stamp" not in got["quiet"], got
+    assert fine(got["quiet"]) and fine(got["regrade"]) and fine(got["restart"], True) and "stamp" not in got["quiet"], got
 
 
 def test_a_regrade_of_the_whole_board(tmp_path):
@@ -247,3 +256,15 @@ def test_what_it_was_without_a_moment_of_their_own(tmp_path):
     got = run(True, spread=0, restart=False, tmp=tmp_path)
     show(got)
     assert got["regrade"]["line"]["n"], got
+
+
+@pytest.mark.parametrize("spread", [30, 2])
+def test_the_line_of_every_open_card_moves_at_once(tmp_path, spread):
+    """350 markets move their line in one step. 30: the page gives that many cards up to thirty seconds between them (upgrade-hub.js lineMoment);
+    2: what a single moved line gets, for comparison. A moved line's past games are new for the server too."""
+    pytest.importorskip("brotli")
+    got = run(True, spread=spread, restart=False, how="lines", tmp=tmp_path)
+    show(got)
+    assert got["regrade"]["line"]["n"], got
+    if spread == 30:
+        assert got["regrade"]["cards that say it"] == MEMBERS and got["regrade"]["line"]["p95"] < 5000 and not got["regrade"]["line"]["bad"], got

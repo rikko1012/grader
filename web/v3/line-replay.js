@@ -157,7 +157,7 @@
 
   function current(s) {
     const {head,header,doc} = s.ctx;
-    if (!head.isConnected || head.__v3Card !== header || header.doc !== doc || states.get(doc) !== s) return;
+    if (!head.isConnected || head.__v3Card !== header || header.doc !== doc || states.get(doc.same || doc) !== s) return;
     return head.parentElement.querySelector('[data-line-replay="' + s.token + '"]');
   }
 
@@ -365,7 +365,7 @@
     const now = header.now?.() ?? Date.now(), set = offersFor(ctx,now);
     if (!set || !gamesFor(ctx,now).length) return '';
     const key = JSON.stringify([M.lineKey(r), revision(r), side, metric(r.market)]);
-    let s = states.get(doc);
+    let s = states.get(doc.same || doc);                          /* doc.same: the same reading under a newer row (upgrade-hub.js onRow) */
     // Preserve existing same-app ladders, but never fall back to one after
     // the user has been comparing a different app on this card.
     if (!set.cross.length) return s?.key === key ? '' : ctx.local(set.local);
@@ -374,7 +374,7 @@
       const far = q => q.scout.hold?.code === 'std_line' ? Math.abs(q.offer.line - r.offer.line) : 0;
       const near = set.cross.reduce((a,q) => far(q) < far(a) ? q : a);
       s = {token:++serial, key, member:header.member, choice:revision(near), reverse:false, isolate:false, all:false};
-      states.set(doc,s);
+      states.set(doc.same || doc,s);
     }
     s.ctx = ctx;
     // Do not silently replace a selected quote after a move or withdrawal.

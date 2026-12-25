@@ -221,9 +221,11 @@
       stat: r.market.stat, period: r.market.period, player: r.player.key, event_id: r.event.id};
   }
   let active = null;
+  /* live-1225: the row's numbers moved and its next reading is still to come (upgrade-hub.js onRow): the same reading under a newer row */
+  const reading = doc => doc?.same || doc;
   function selected(c) {
-    const h = c.box.querySelector(':scope > .h-card-head');
-    return active === c && c.box.isConnected && c.box.dataset.id === c.id && h?.__v3Card?.doc === c.doc;
+    const h = c.box.querySelector(':scope > .h-card-head'), doc = h?.__v3Card?.doc;
+    return active === c && c.box.isConnected && c.box.dataset.id === c.id && !!doc && reading(doc) === reading(c.doc);
   }
   function release() {
     const c = active;
@@ -350,17 +352,20 @@
     c.want = null;
   }
   function prepare(opts) {
-    if (!active || opts.id !== active.id || opts.doc !== active.doc || opts.box !== active.box) {
+    if (!active || opts.id !== active.id || reading(opts.doc) !== reading(active.doc) || opts.box !== active.box) {
       const old = active;
       release();
       const c = active = {...opts, offeredLine: opts.line, research: null, researchState: 'empty', filters: {},
         sortKey: 'date', sortDir: -1, dialog: null};
       if (SWITCH && old && opts.card && old.card === opts.card) c.want = old.want || old.filters;
       populate(c);
-      load(c);
+      if (c.doc.waits) c.researchState = 'loading';             /* it comes with the line's own reading, not before */
+      else load(c);
       adopt(c);
     }
     const c = active;
+    c.doc = opts.doc;
+    c.r = opts.r;
     c.side = opts.side;
     c.head = opts.head;
     c.redraw = opts.redraw;

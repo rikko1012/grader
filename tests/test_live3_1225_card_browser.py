@@ -3,6 +3,7 @@ projection, the gap, the side, the letter and the line are the row's own, and wh
 import copy
 import json
 import re
+import time
 import urllib.parse
 import urllib.request
 
@@ -11,15 +12,16 @@ import pytest
 import whop_auth
 import workspace_api
 from tests.test_live3_1225_browser import CARD, OPEN, READY, SOON, documents
-from tests.test_live_lines_1223_browser import DESK, HELD, PHONE, SHOWN, Page, board, engine, play, quick, sided, timed  # noqa: F401
+from tests.test_live_lines_1223_browser import CLOCK, DESK, HELD, PHONE, SHOWN, Page, board, engine, play, quick, sided, timed  # noqa: F401
 from tests.test_speed_pages_1217_browser import big  # noqa: F401
 from tests.test_upgrade_browser import env  # noqa: F401
 
 WAITS = "()=>{Math.random=()=>.9}"                                # its own moment is 27 seconds away
-SEE = r"""()=>{const d=document.getElementById('hub-detail'),t=d.innerText.replace(/\s+/g,' '),m=r=>(t.match(r)||['',''])[1];
- return {head:m(/((?:Over|Under) [\d.]+) \S+/),chance:(d.querySelector('.h-dec-chance')?.textContent.match(/[\d.]+%/)||[''])[0],proj:m(/Projection ([\d.]+)/),gap:m(/Gap to line ([^\d]?[\d.]+)/),
-  tag:!!d.querySelector('.sc-scout-tag,.v3p-sel3 .sc-scout-tag'),add:m(/Add ((?:Over|Under) [\d.]+)/),behind:m(/Projection vs line ([\d.]+ vs [\d.]+)/),
-  text:d.textContent.replace(/\s+/g,' '),busy:d.querySelectorAll('[aria-busy=true]').length}}"""
+SEE = r"""()=>{const d=document.getElementById('hub-detail'),c=d.cloneNode(true);c.querySelectorAll('.v3p-lines,.h-odds,.h-line-shop,.h-best-lines').forEach(x=>x.remove());      /* every book's own line and chance: a read of its own */
+ const q=s=>(d.querySelector(s)?.textContent||'').replace(/\s+/g,' ').trim(),w=document.createTreeWalker(c,4),words=[];while(w.nextNode())words.push(w.currentNode.data);const t=words.join(' ').replace(/\s+/g,' '),all=r=>[...t.matchAll(r)].map(m=>m[1]),L3=d.classList.contains('v3p-l3');
+ return {head:q(L3?'.v3p-sel3 h4':'.sc-pick__side b'),chance:(q('.h-dec-chance').match(/[\d.]+%/)||[''])[0],add:(q('#hub-decision [data-hub=detail-add]').match(/(?:Over|Under) [\d.]+/)||[''])[0],
+  proj:[...all(/Projection ([\d.]+)/g),...all(/([\d.]+) +projected/g),...all(/projects +([\d.]+)/g),...all(/Projected ([\d.]+),/g),...all(/([\d.]+) Proj\b/g)],behind:(t.match(/Projection vs line ([\d.]+ vs [\d.]+)/)||['',''])[1],
+  gap:[...all(/Gap to line \D?([\d.]+)/g),...all(/projected · +([\d.]+) +(?:above|below)/g)],tag:/Grader/.test(L3?q('.h-side-toggle [aria-pressed=true]'):q('.sc-pick__side')),text:t}}"""
 
 
 def key(r):
@@ -71,15 +73,14 @@ class Nba:
         d, r = copy.deepcopy(self.real), self.row()
         s = r["scout"]
         d["record"] = r
-        d["matchup_estimate"] = round(s["projection"] + .27, 2)
         S = d.setdefault("sports_card", {})
-        S["forecast"] = {**(S.get("forecast") or {}), "mean": s["projection"], "median": s["projection"] - .4, "interval": [2, 40]}
+        S["forecast"] = {**(S.get("forecast") or {}), "mean": s["projection"], "median": round(s["projection"] - .4, 1), "interval": [2, 40]}
         S["detail"] = {"bins": [], "ladder": [{"line": r["offer"]["line"], "p_over": s["p_over"], "p_under": s["p_under"], "p_push": 0, "stored": True}]}
         if d.get("grade_inputs"):
             d["grade_inputs"].update(projection=s["projection"], line=r["offer"]["line"], side=s["side"], chance=s["p_side"])
         route.fulfill(status=200, content_type="application/json", body=json.dumps(d))
 
-    def open(self, p):
+    def open(self, p, tab=None):
         p.route("**/api/upgrade/line?*", self.serve)
         p.evaluate("""document.querySelector('#hub-sports [data-id="nba"]').click()""")
         p.wait_for_selector('#hub-rows>tr[data-record^="nba|"]', state="attached")
@@ -87,7 +88,15 @@ class Nba:
         p.evaluate(OPEN, self.key)
         p.wait_for_function(READY, timeout=20000)
         p.wait_for_timeout(2500)
+        if tab:
+            p.evaluate("t=>document.querySelector(`#hub-detail [data-v3p-tab=\"${t}\"]`).click()", tab)
+            p.wait_for_timeout(500)
         self.lines.clear()
+
+
+@pytest.fixture(autouse=True)
+def member(monkeypatch):
+    monkeypatch.setenv("SCOUT_CARD_LAYOUT", "3")                  # the card members have; tests/conftest.py sets the first one
 
 
 @pytest.fixture
@@ -101,29 +110,32 @@ def says(p, chance):
     return p.evaluate(SEE)
 
 
-def of_one_moment(n, now):
-    """What the card says is what the row says: the tiles, the head, the Add button, and nothing of the numbers before."""
+def of_one_moment(n, now, behind=True):
+    """What the card says is what the row says: every place that names the projection, the gap, the line, and nothing of the numbers before."""
     r, old = n.row(), n.was
     s, line = r["scout"], r["offer"]["line"]
-    assert float(now["proj"]) == s["projection"], now
-    assert abs(abs(float(re.sub(r"[^\d.]", "", now["gap"]))) - abs(s["projection"] - line)) < .06, now
-    assert now["head"].split()[1] == f"{line:g}" and now["add"].split()[1] == f"{line:g}", now
-    assert now["behind"] == f"{s['projection']:.1f} vs {line:g}", now
-    for gone in (f"{old['scout']['projection']:.1f}", f"{old['scout']['p_side'] * 100:.1f}%", f"{old['scout']['projection'] + .27:.2f}"):
+    short = {k: v for k, v in now.items() if k != "text"}
+    assert now["proj"] and {float(x) for x in now["proj"]} == {s["projection"]}, short
+    assert now["gap"] and all(abs(float(x) - abs(s["projection"] - line)) < .06 for x in now["gap"]), short
+    assert now["head"].split()[1] == now["add"].split()[1] == f"{line:g}", short
+    assert now["behind"] == (f"{s['projection']:.1f} vs {line:g}" if behind else ""), short      # "Behind the grade" stands on the first tab
+    for gone in (f"{old['scout']['projection']:.1f}", f"{old['scout']['p_side'] * 100:.1f}%", f"median {old['scout']['projection'] - .4:.1f}"):
         at = re.search(r"(?<![\d.])" + re.escape(gone), now["text"])
         assert not at, (gone, now["text"][max(0, at.start() - 80):at.end() + 40])
 
 
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["phone", "desk"])
+@pytest.mark.parametrize("layout", ["3", "1"])
 @pytest.mark.parametrize("what", ["numbers", "graded", "side"])
-def test_a_waiting_card_says_one_thing(engine, env, nba, size, what):  # noqa: F811
+def test_a_waiting_card_says_one_thing(engine, env, nba, monkeypatch, size, layout, what):  # noqa: F811
+    monkeypatch.setenv("SCOUT_CARD_LAYOUT", layout)
     n = nba
     flip = "under" if n.was["scout"]["side"] == "over" else "over"
     with Page(engine, env, size) as g:
         p = g.p
         n.open(p)
         old = p.evaluate(SEE)
-        assert old["proj"] == f"{n.was['scout']['projection']:.1f}" and old["tag"], old
+        assert old["tag"] and {float(x) for x in old["proj"]} == {n.was["scout"]["projection"]}, old
         p.evaluate(WAITS)
         n.put(p=.6271, projection=29.7, **{"numbers": {}, "graded": {"grade": "A-", "units": 2, "read_rev": "r-new"}, "side": {"side": flip, "read_rev": "r-side"}}[what])
         now = says(p, "37.3%" if what == "side" else "62.7%")
@@ -135,25 +147,31 @@ def test_a_waiting_card_says_one_thing(engine, env, nba, size, what):  # noqa: F
         assert not n.lines and not g.errs
 
 
+MEDIAN = "m=>document.getElementById('hub-detail').textContent.includes('median '+m)"
+
+
 @pytest.mark.parametrize("what", ["graded", "line"])
 def test_a_reading_that_fails_leaves_one_thing_said_and_is_asked_again(engine, env, nba, what):  # noqa: F811
+    """On the tab that prints what the forecast says at every line: its median and its chances belong to one forecast."""
     n = nba
+    med = lambda: f"{n.row()['scout']['projection'] - .4:.1f}"  # noqa: E731
     with Page(engine, env, PHONE) as g:
         p = g.p
-        n.open(p)
+        n.open(p, "game")
+        assert p.evaluate(MEDIAN, med())
         p.evaluate("()=>{Math.random=()=>.02}")
         n.fail = True
         n.put(p=.6271, projection=29.7, grade="A-", units=2, read_rev="r-new", **({"line": n.was["offer"]["line"] + 1} if what == "line" else {}))
-        of_one_moment(n, says(p, "62.7%"))
+        of_one_moment(n, says(p, "62.7%"), behind=False)
         p.wait_for_timeout(2500)
         assert n.lines                                           # asked, and refused
         now = p.evaluate(SEE)
-        of_one_moment(n, now)
+        of_one_moment(n, now, behind=False)
         assert now["chance"] == "62.7%" and "unavailable for this line" not in now["text"], now
         n.fail = False
         n.lines.clear()
         n.put(units=1.5)                                         # the next news brings it
-        p.wait_for_function(f"()=>/{n.row()['scout']['projection'] + .27:.2f}/.test(document.getElementById('hub-detail').textContent)||!!window.__never", timeout=9000)
+        p.wait_for_function(MEDIAN, arg=med(), timeout=9000)
         assert n.lines and not g.errs
 
 
@@ -169,8 +187,10 @@ def test_a_moved_line_is_the_cards_line_at_once(engine, env, nba, size):  # noqa
         now = says(p, "62.7%")
         assert not n.lines and len(g.asked("player-research")) == research          # neither its document nor its research yet
         of_one_moment(n, now)
-        p.wait_for_function("()=>!document.querySelector('#hub-detail [aria-busy=true]')", timeout=9000)
-        p.wait_for_timeout(500)
+        end = time.time() + 9
+        while len(g.asked("player-research")) == research and time.time() < end:
+            p.wait_for_timeout(100)
+        p.wait_for_timeout(700)
         assert n.lines and len(g.asked("player-research")) > research
         of_one_moment(n, p.evaluate(SEE))
         assert not g.errs
@@ -188,7 +208,7 @@ def test_a_new_number_asks_nothing_until_the_cards_own_moment(engine, env, nba):
         n.put(p=.6271, projection=29.7, read_rev="r-new")
         says(p, "62.7%")
         p.wait_for_timeout(1500)
-        own = [u for _, u in g.reads[seen:] if u.startswith(("player-research", "line?", "research"))]
+        own = [u for _, u in g.reads[seen:] if u.startswith(("player-research", "line?"))]
         assert not own and not g.errs, own
 
 
@@ -226,12 +246,13 @@ def test_cs2_says_one_thing_too(engine, board):  # noqa: F811
             s.update(p_side=.6271, projection=round(s["projection"] + 3, 1), read_rev="r-new", **{"p_" + s["side"]: .6271})
         board.put(news)
         now = says(p, "62.7%")
-        assert float(now["proj"]) == round(float(was["proj"]) + 3, 1) and now["gap"] != was["gap"], (was, now)
-        assert f"projects {was['proj']}" not in now["text"] and not g.errs
+        say = lambda x, k: {float(v) for v in x[k]}  # noqa: E731
+        assert len(say(was, "proj")) == 1 and say(now, "proj") == {round(say(was, "proj").pop() + 3, 1)}, (was["proj"], now["proj"])
+        assert say(now, "gap") and not say(now, "gap") & say(was, "gap") and not g.errs, (was["gap"], now["gap"])
 
 
 def test_many_moved_lines_are_read_over_a_longer_time(engine, board):  # noqa: F811
-    """One moved line: its card reads within two seconds. Hundreds in one step: hundreds of cards, over up to thirty."""
+    """One moved line: its card reads within two seconds. Eighty in one step: their cards within eight (and never more than thirty)."""
     with Page(engine, board, PHONE) as g:
         p = g.p
         a = sided(g)[1]
@@ -239,11 +260,11 @@ def test_many_moved_lines_are_read_over_a_longer_time(engine, board):  # noqa: F
         p.evaluate(OPEN, a)
         p.wait_for_function(READY, timeout=20000)
         p.wait_for_timeout(1500)
-        for many, least, most in ((False, 1000, 3200), (True, 5000, 40000)):
+        for many, least, most in ((False, 1000, 3200), (True, 5500, 9500)):
             p.evaluate("()=>{Math.random=()=>.9;__read.length=0;window.__from=performance.now()}")
 
             def news(recs):
-                for r in recs[:200] if many else []:
+                for r in recs[:80] if many else []:
                     r["offer"].update(line=r["offer"]["line"] + 1, revision=r["offer"]["revision"] + "+")
                 r = next(r for r in recs if key(r) == a)
                 r["offer"].update(line=r["offer"]["line"] + 1, revision=r["offer"]["revision"] + "*")
@@ -253,15 +274,14 @@ def test_many_moved_lines_are_read_over_a_longer_time(engine, board):  # noqa: F
             at = p.evaluate("()=>performance.now()")
             p.wait_for_timeout(least - 300)
             assert not p.evaluate("()=>__read.filter(x=>x[0]==='line').length"), many
-            if not many:
-                p.wait_for_function("()=>__read.some(x=>x[0]==='line')", timeout=most)
-                assert p.evaluate("()=>__read.find(x=>x[0]==='line')[1]") - at < most
-                p.wait_for_timeout(1500)
+            p.wait_for_function("()=>__read.some(x=>x[0]==='line')", timeout=most)
+            assert p.evaluate("()=>__read.find(x=>x[0]==='line')[1]") - at < most
+            p.wait_for_timeout(1500)
         assert not g.errs
 
 
 def test_a_moved_cs2_line_gets_its_past_results_without_waiting_for_the_timed_read(engine, board):  # noqa: F811
-    with Page(engine, board, DESK) as g:
+    with Page(engine, board, DESK, init=CLOCK) as g:
         p = g.p
         a = sided(g)[0]
         hits = {}

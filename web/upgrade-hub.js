@@ -3237,12 +3237,28 @@ export function mount(C) {
     const f=boardFilter(), more=()=>H.groups?.size<40&&others.some(r=>matches(r,f)&&(!H.research||H.research.matches(r)));
     /* rows whose line, price, letter or player moved now; those with only another number wait for them */
     const now=more()||[...shown].some(k=>k&&(players.has(k)||places.size&&H.groups?.get(k)?.some(r=>places.has(placeKey(r)))));
-    if(!isOpen()||H.section!=='board'||more()||now&&!await paintRows(players,places))keepPlace(paintBoard);
+    const none=!H.groups?.size;                                 /* no row on screen: what stands there counts the lines it hides */
+    if(!isOpen()||H.section!=='board'||none||more()||now&&!await paintRows(players,places))keepPlace(paintBoard);
     if(!now)lateSoon();
+    if([...moved].some(k=>k.startsWith('cs2|'))&&[...shown].some(k=>k&&players.has(k)))hitsSoon(players);
     light(moved);
     document.dispatchEvent(new CustomEvent('scout-live-moved',{detail:{props}}));
     checkAlerts();
     edgeIfStale(sports,true);
+  }
+  /* live-1225: a CS2 row's past results at its line are a read of their own (loadHits), once a minute. A row whose line moved showed dashes until
+     then: they are read a few seconds after it, at most twice a minute. */
+  const HITS_MS=30000,hitsFor=new Set();let hitsNext=0;
+  function hitsSoon(players){
+    players.forEach(k=>hitsFor.add(k));
+    if(hitsNext)return;
+    hitsNext=setTimeout(async()=>{
+      hitsNext=0;const of=new Set(hitsFor),was=R.hits;hitsFor.clear();
+      if(!isOpen()||document.hidden||H.section!=='board'||!visibleSports().includes('cs2'))return;
+      await C.loadHits(HITS_MS);
+      if(R.hits!==was&&isOpen()&&H.section==='board'&&!await paintRows(of,new Set()))keepPlace(paintBoard);
+      pollHits();
+    },Math.max(1500,(R.hitsAt||0)+HITS_MS-Date.now())+Math.random()*4000);
   }
   /* never under a moving finger: the change waits until the list rests (at most 4 s) */
   const atRest=async()=>{const t=performance.now();while(performance.now()-scrolledAt<250&&performance.now()-t<4000)await new Promise(r=>setTimeout(r,120));};
@@ -3303,13 +3319,37 @@ export function mount(C) {
   /* qol-1223: the line of the open card moved and its research could not be read again. The card emptied (past games, matchup, everything);
      what does not depend on the line stays: the past games, counted at the new line as every row does, team and role facts. The
      new row brings its own chance, grade and prices; what was worked out for the old line goes. The next board read asks again. */
+  function pastOnly(d,r){
+    const kept={...d,record:r,kept:true};
+    for(const k of ['forecast','books','market_books','market','grade_inputs','matchup_estimate','map_projection','h2h'])delete kept[k];
+    if(kept.sports_card){kept.sports_card={...kept.sports_card};for(const k of ['forecast','detail','quotes','kalshi','engine'])delete kept.sports_card[k];}
+    return kept;
+  }
+  /* live-1225: the open card's row has moved and its own next reading is still to come (cardMoment). Until then the card is this row over what was
+     read before: past games, matchup and prices of the same line stay; what was worked out for the numbers before goes. A moved line keeps
+     what keepPast keeps. kept: it is still to be read. same: the reading it stands on - what a member set on the card, and research read
+     beside it, belong to that. waits: its deeper research comes with that reading, not before. */
+  function onRow(d,r,waits=false){
+    const was=d.record,same=was.offer.revision===r.offer.revision,held=waits&&(!same||!!d.waits),s=r.scout;
+    const kept=same?{...d,record:r,kept:true}:pastOnly(d,r);
+    delete kept.same;delete kept.waits;
+    if(held)kept.waits=true;
+    if(!same){if(d.grade_inputs)kept.grade_inputs={sport:d.grade_inputs.sport,matchup:d.grade_inputs.matchup};return kept;}      /* "Behind the grade" goes on with the row's numbers */
+    if(held||!d.waits)kept.same=d.same||d;
+    if(['side','p_side','p_over','p_under','projection'].every(k=>(was.scout[k]??null)===(s[k]??null)))return kept;
+    delete kept.map_projection;delete kept.matchup_estimate;
+    const f=kept.forecast,S=kept.sports_card;
+    if(f)kept.forecast={sample:f.sample,side:f.side,line:f.line,model_version:f.model_version};
+    if(S){
+      kept.sports_card={...S};delete kept.sports_card.detail;                                    /* its chances by line */
+      if(S.forecast)kept.sports_card.forecast={mean:s.projection,interval:s.range80,at:s.forecast_at,inputs:S.forecast.inputs,reasons:S.forecast.reasons};
+    }
+    return kept;
+  }
   function keepPast(r,want){
     const d=H.detailDoc;
     if(!d?.record||d.record.player?.key!==r.player.key||d.record.market.stat!==r.market.stat||d.record.market.period!==r.market.period||!d.history?.series?.length)return false;
-    const kept={...d,record:r,kept:true};
-    for(const k of ['forecast','books','market_books','market','grade_inputs','matchup_estimate','h2h'])delete kept[k];
-    if(kept.sports_card){kept.sports_card={...kept.sports_card};for(const k of ['forecast','detail','quotes','kalshi','engine'])delete kept.sports_card[k];}
-    H.detailDoc=kept;H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();return true;
+    H.detailDoc=pastOnly(d,r);H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();return true;
   }
   /* the numbers of a row that the open card says too */
   const SAID=r=>JSON.stringify([r.scout,r.state,r.dota_estimate??null,r.point_estimate??null].map(x=>x&&typeof x==='object'?{...x,forecast_at:0}:x));
@@ -3317,11 +3357,17 @@ export function mount(C) {
   function sameRead(r,want){
     const d=H.detailDoc;
     if(!LINES_ON()||!d?.record||key(d.record)!==key(r)||detailRev(d.record)!==want)return false;
-    H.detailDoc={...d,record:r};H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();return true;
+    H.detailDoc=onRow(d,r);H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();return true;
   }
   /* live-1225: a regrade moves the number on hundreds of open cards in the same second. A card says its row's new numbers at once and reads
      its document again at a moment of its own; one that already waits keeps its moment when more news comes. */
   const READ_MS=30000,LINE_MS=2000;let cardDue=null;      /* 350 cards of 50 ms are 18 processor seconds: over 8 s a read took 11 s, over 30 s a tenth (test_live3_1225_dear_load700) */
+  /* how long the cards of moved lines take between them: two seconds for a few lines, a tenth of a second for each when very many moved in one step */
+  function lineMoment(was,now){
+    let n=0;
+    if(was&&now)for(const [id,r] of now){const w=was.get(id);if(w&&w!==r&&w.offer.revision!==r.offer.revision)n++;}
+    return Math.max(LINE_MS,Math.min(READ_MS,n*100));
+  }
   function cardMoment(id,most){
     const now=performance.now();
     if(cardDue?.id===id&&cardDue.at>now)cardDue.at=Math.min(cardDue.at,now+most);
@@ -3373,11 +3419,12 @@ export function mount(C) {
         if(!current){clearPendingLine();H.detailDoc=null;H.detailRev=null;H.detailIssue='removed';H.detailState='error';H.detailReload=null;H.detailSeq++;paintDetail();}
         else if(H.detailReload!==want||renewed&&shown){
           clearPendingLine();H.awaitingHistory=waitingHistory(current);H.detailReload=want;const seq=++H.detailSeq,id=H.detail;
-          if(!shown)H.detailRev=want;
-          paintDetail();
           const same=shown&&shown.offer.revision===current.offer.revision;      /* only our numbers moved: its past games and research are the same */
+          if(!shown)H.detailRev=want;
+          else if(live||same&&LINES_ON()){H.detailDoc=onRow(H.detailDoc,current,live);H.detailRev=want;}       /* one card, one moment: never the new chance beside the old projection or line */
+          paintDetail();
           const ask=()=>C.researchDoc(current,live&&same);
-          cardRead(live?cardMoment(id,same?READ_MS:LINE_MS).then(()=>{if(seq!==H.detailSeq||H.detail!==id||!cardOpen())throw new Error('left');return ask();}):ask(),current,seq,()=>H.detail===id).then(doc=>{
+          cardRead(live?cardMoment(id,same?READ_MS:lineMoment(before.get(current.sport)?.recs,R.boards[current.sport]?.recs)).then(()=>{if(seq!==H.detailSeq||H.detail!==id||!cardOpen())throw new Error('left');return ask();}):ask(),current,seq,()=>H.detail===id).then(doc=>{
             const fresh=rec(id);
             if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want)return;
             if(!doc?.record||key(doc.record)!==id||detailRev(doc.record)!==want){

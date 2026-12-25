@@ -701,7 +701,9 @@ def _make(srv, make, key):
         with _L:
             _MAKING.discard(key)
             _TOOK[key] = took
-            # it rests three times as long as all boards asked for take together: this never fills more than a third of one processor
+            # it rests three times as long as all boards asked for take together, so they fill about a quarter of one processor - but at most a
+            # minute, or a version would outlive CHECKED_S. When a round of them takes more than 20 s (many slow book tabs open at once: 12 of
+            # 4 s) the rest no longer grows with it and they take more than that, up to one processor: watch pump_ms
             _DUE[key] = time.time() + max(PUMP_S, min(60.0, 3 * sum(_TOOK.get(k, 0) for k in {key, *_ASKED})))
 
 

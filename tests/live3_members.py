@@ -24,6 +24,7 @@ def member(n, plan, rows, seen):
     card, wide = plan["cards"][n % len(plan["cards"])], 1 if plan["spread"] else 0
     v, etag, conn, now = re.search("[0-9a-f]{24}", plan["etag"]).group(0), plan["etag"], None, lambda: time.time() - t0
     todo, k, fails, stuck, told, busy = [], 0, 0, None, False, 0
+    fresh, read = 30 if on else 60, {"books": -rng.random() * 60, "edge": -rng.random() * 60}      # book-lines.js FRESH; when each was read last
     cookie = {"Cookie": f"{whop_auth.COOKIE}=good-m{n}", "Accept-Encoding": "br, gzip"}
 
     def later(at, what, *a):
@@ -53,6 +54,8 @@ def member(n, plan, rows, seen):
 
     def news():
         """the board on this page is a newer one: once it is after the regrade, the open card's number has moved"""
+        if on and now() - read["edge"] > 60:                             # edgeIfStale, with news on the board
+            later(now(), "edge")
         if now() > plan["regrade"] and not told:
             later(now() + rng.random() * plan["spread"] * on, "card", 0)
             if on:
@@ -60,6 +63,7 @@ def member(n, plan, rows, seen):
 
     later(rng.random() * 6.5, "ask") if on else None
     later(rng.random() * 120, "board")                                   # every 2 minutes (POLL_MS); pages were opened at any time
+    later(rng.random() * fresh, "books", 1)                              # every book's line on the open card, on its own clock
     while todo:
         at, _, what, a = heapq.heappop(todo)
         if at >= end:
@@ -85,7 +89,12 @@ def member(n, plan, rows, seen):
             if st == 200 and tag:
                 v, etag = re.search("[0-9a-f]{24}", tag).group(0), tag
                 news()
+            if now() - read["edge"] > 60:
+                later(now(), "edge")
             later(now() + (120 if st in (200, 304) else 30), "board")
+        elif what == "edge":
+            read["edge"] = now()
+            get("edge", "/api/upgrade/market-edge?sport=nba")
         elif what == "card":
             st, body, _ = get("line", card["line"])
             if st == 200:
@@ -93,11 +102,17 @@ def member(n, plan, rows, seen):
                 if abs((rec["scout"]["p_over"] or 0) - plan["new"]) < 1e-6 and not told:
                     told = True
                     seen.append(round(now(), 2))
-                if not on:                                               # beside the document, as in the release before
-                    get("research", f"/api/upgrade/player-research?sport=nba&book={card['line'].split('book=')[1].split('&')[0]}&id={card['line'].split('id=')[1]}&rev={quote(card['rev'])}")
+                # beside the document (off), or as it lands: a card open for more than two minutes reads its past games again
+                get("research", f"/api/upgrade/player-research?sport=nba&book={card['line'].split('book=')[1].split('&')[0]}&id={card['line'].split('id=')[1]}&rev={quote(rec['offer']['revision'])}")
             elif a[0] < 4 and st in (502, 503, 504, "TimeoutError", "ConnectionRefusedError", "ConnectionResetError", "RemoteDisconnected"):
                 later(now() + (.45, 3, 7, 12)[a[0]] * (1 + rng.random() * .4), "card", a[0] + 1)
         elif what == "books":
+            if not a:                                                    # news: only when its answer is not a new one
+                if now() - read["books"] < fresh:
+                    continue
+            else:
+                later(now() + fresh, "books", 1)
+            read["books"] = now()
             get("books", "/api/upgrade/card-lines?sport=nba&prop=" + quote(card["prop"], safe=""))
 
 
