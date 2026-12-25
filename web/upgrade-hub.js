@@ -452,14 +452,16 @@ export function mount(C) {
   /* ---- the board's search field takes a request too. Enter, or the one row under the field, sends it; a player, team or game keeps searching.
      H.ask = {sport, test, chip, line, sig, back, sorted}: what is applied; H.asking = the request being typed (the board stands still under it) */
   const ASK_WORDS=/^(?:overs?|unders?|best|top|safest|highest|strongest|show|find|give|build|make|what|whats|which|who|only|without|except|no|better|grades?|graded|starts?|starting|soon|hour|tonight|today|picks?|legs?|slips?|parlays?|flex)$/;
+  const ASK_WEAK=new Set(['top','show','find','give','build','make','only','no','better','start','starts','hour','flex']);   /* also in names (Top Esports): alone they never stop a search */
   const ASK_ALSO=new Set(['points','rebounds','assists','threes','3s','kills','headshots','yards','receptions','strikeouts','touchdowns','steals','blocks','deaths','props','lines','prizepicks','underdog']);
   const A={seq:0,busy:false,perm:false,said:'',text:'',build:null};
   /* '' = a search; 'hold' = a request (the search waits); 'offer' = maybe one: the search goes on and the row is offered */
   function requestLike(text) {
     const w=plainWords(text).split(' ').filter(Boolean);if(!w.length)return '';
     const sports=new Set(Object.entries(SPORTS).flatMap(([k,v])=>[k,...plainWords(v).split(' ')]));
-    const hold=w.some(x=>ASK_WORDS.test(x))&&(w.length>1||/^(?:overs|unders|best|safest)$/.test(w[0]))||w.length>1&&w.some(x=>ASK_ALSO.has(x)||sports.has(x));
-    if(!hold&&w.length<3)return '';
+    const weak=w.filter(x=>ASK_WEAK.has(x)).length, also=x=>ASK_ALSO.has(x)||sports.has(x);
+    const hold=w.some(x=>ASK_WORDS.test(x)&&!ASK_WEAK.has(x))&&(w.length>1||/^(?:overs|unders|best|safest)$/.test(w[0]))||w.length>1&&(weak>1||w.some(also));
+    if(!hold&&!(weak&&w.length>1)&&w.length<3)return '';
     const q=fold(text);
     return liveOf(boardSource()).some(r=>searchText(r).includes(q))?'':hold?'hold':'offer';
   }

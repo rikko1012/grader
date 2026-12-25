@@ -7090,6 +7090,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(status, doc, headers={"Cache-Control":"no-store"})
             if u.path == "/admin/switches.json" and self.authed(None):      # this service's default switches, on / off only
                 return self.send(200, scout_flags.effective(scout_flags.WEB), headers={"Cache-Control": "no-store"})
+            if u.path == "/admin/apple_check.json" and self.authed(None):   # does a signed message of Apple reach us; ?ask=Sandbox|Production has one sent
+                if smoke_ns.active() or self.load_test():
+                    return self.send(403, {"error": "unavailable"})
+                import apple_purchase
+                status, doc = apple_purchase.check(q.get("ask"), q.get("status"))
+                return self.send(status, doc, headers={"Cache-Control": "private, no-store"})
             if u.path == "/admin/genie_ai.json" and self.authed(q.get("token")):    # is the Genie's question reader working; ?probe=1 asks once
                 import genie_ai
                 import workspace_api

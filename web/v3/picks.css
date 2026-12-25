@@ -377,7 +377,8 @@ html[data-ui-v3] #u-hub #hub-picks-section .v3c-star-chip small{display:block;ma
 /* the iPhone app shows the page at 75 %: the names over the fields and the short lines beside the prices at 15 px there, on the lines they had */
 @media (min-width:500px) and (max-width:640px){
 html[data-ui-v3][data-pg-iphone] #u-hub :is(.h-market-filters>label,.h-market-filters .h-search>span,.h-pc-age,.h-pc-age button){font-size:15px!important;line-height:16.5px!important}
-html[data-ui-v3][data-pg-iphone] #u-hub #hub-ev-section :is(.ev-bar>label,.ev-chip,.ev-req>:is(legend,label)),html[data-ui-v3][data-pg-iphone] #u-hub .h-pc-stake{font-size:15px!important;line-height:18px!important}
+html[data-ui-v3][data-pg-iphone] #u-hub #hub-ev-section :is(.ev-bar>label,.ev-chip,:is(.ev-grid,.ev-req,.ev-weights)>:is(legend,label)),html[data-ui-v3][data-pg-iphone] #u-hub .h-pc-stake{font-size:15px!important;line-height:18px!important}
 html[data-ui-v3][data-pg-iphone] #u-hub #hub-ev-section .ev-elig>summary{font-size:15px!important;line-height:20px!important}
+html[data-ui-v3][data-pg-iphone] #u-hub #hub-ev-section .ev-grid>label{justify-content:flex-end}   /* a name on two lines: the fields of its row still stand on one line */
 }
 @media (min-width:500px) and (max-width:560px){html[data-ui-v3][data-pg-iphone] #u-hub .h-mt-more-body>label{font-size:15px!important;line-height:16.5px!important}}   /* on a wider phone "Minimum expected" shares its row and would break */

@@ -1782,9 +1782,10 @@ html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 #hub-card-body .h-d
 html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 #hub-card-body .h-dota-eff.down{color:var(--c-muted)}
 html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 .ns-study h3{color:var(--c-text)}
 }
-/* the smallest words of the card, both themes */
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 #hub-card-body :is(.h-odds-best,.h-odds-seen-m,.h-mr-tab small),
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 #hub-card-body :is(:is(table,.h-tile,.h-odds-table,.h-stat-groups) small,.h-lh-chart text){font-size:11px}
+/* the smallest words of the card, both themes. The small words of a table are raised by a weak rule: it wins over the hub's 10 px, and the
+   notes this card has at 12 or 13 px keep their size */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 #hub-card-body :is(.h-odds-best,.h-odds-seen-m,.h-mr-tab small,.h-lh-chart text),
+html[data-ui-v3] #u-hub #hub-detail :where(#hub-card-body) :is(table,.h-tile,.h-odds-table,.h-stat-groups) small{font-size:11px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .h-dec-chance .h-below{font-size:11px!important}
 /* evline (built, off): the projection line stands first in Evidence */
 html[data-launch~="evline"][data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-evfull3 header+.v3p-ev3__used{margin-bottom:14px}

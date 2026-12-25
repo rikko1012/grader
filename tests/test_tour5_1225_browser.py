@@ -176,3 +176,16 @@ def test_another_page_under_the_open_tour_closes_it(visit, ua):
     p.wait_for_selector("#hub-board-section:not([hidden])")
     p.wait_for_timeout(2500)
     assert p.locator(".sc-tour:not([hidden])").count() == 0
+
+
+def test_the_first_sentence_follows_the_sport_count_while_it_stands(visit):
+    p = visit((402, 778), "dark", APP)
+    p.wait_for_function(READY % "sports")
+    p.evaluate("document.querySelector('.rx-sport-list').innerHTML = '99 sports'")
+    p.wait_for_function("document.querySelector('#sc-tour-b b').textContent === '99 sports'", timeout=3000)
+    press(p, "next")                                                 # and never writes into a later step
+    p.wait_for_function(READY % "read")
+    was = p.locator("#sc-tour-b").inner_text()
+    p.evaluate("document.querySelector('.rx-sport-list').innerHTML = '98 sports'")
+    p.wait_for_timeout(300)
+    assert p.locator("#sc-tour-b").inner_text() == was and "sports" not in was
