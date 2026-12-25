@@ -361,7 +361,7 @@
     {id: 'open', title: 'Open it', low: true, has: STEPS[1].has, prep: function () {
       /* the card's title is there before its line, chance and stake have their final places (player.js paintLine): they are what is pointed at */
       return openCard().then(function (ok) { return ok && wait(function () { return D.querySelector('#hub-detail>#hub-decision.v3p-line'); }, 1500); });
-    }, target: function () { return first(['#hub-detail>#hub-decision', '#hub-detail>.h-card-head']); }, body: function () {
+    }, target: function () { return pickRows() || first(['#hub-detail>.h-card-head']); }, body: function () {
       return say('Tap a player\u2019s name to see the whole pick: its line, chance and stake.');
     }},
     {id: 'slip', title: 'Build a slip', has: function () { return true; }, prep: function () { closeCard(); return Promise.resolve(true); },
@@ -437,6 +437,16 @@
     if (vis(b)) top = Math.max(0, b.getBoundingClientRect().bottom);
     if (vis(t)) bottom = Math.min(innerHeight, t.getBoundingClientRect().top);
     return {top: top, bottom: bottom};
+  }
+  /* the pick this step points at. On a phone that has no room for all of it beside the tour's card: its rows from the top (line, chance and
+     stake stand first), as many as stay in sight, so the card covers nothing of what is lit */
+  function pickRows() {
+    var d = first(['#hub-detail>#hub-decision']), b = bars(), room = b.bottom - b.top - (T.card ? T.card.offsetHeight : 0) - 40;
+    if (!d || innerWidth >= 640 || d.offsetHeight <= room) return d;
+    var rows = [].filter.call(d.children, function (e) { return e.offsetHeight > 8; }).map(function (e) { return {el: e, r: e.getBoundingClientRect()}; })
+      .sort(function (x, y) { return x.r.top - y.r.top; });
+    var fit = rows.filter(function (x) { return x.r.bottom - rows[0].r.top <= room; }).map(function (x) { return x.el; });
+    return fit.length ? fit : d;
   }
   function inBars(t) {
     var els = Array.isArray(t) ? t : [t];
@@ -542,6 +552,17 @@
   /* "7 sports" becomes "8 sports" as the boards come in: the sentence that names the button reads it again */
   function follow(step) {
     if (T.words) { T.words.disconnect(); T.words = null; }
+    /* a button that comes into the opened pick later makes it taller: the light and the card take their places again */
+    var pick = step.low && first(['#hub-detail>#hub-decision']);
+    if (pick && window.ResizeObserver) {
+      T.words = new ResizeObserver(function () {
+        if (!T.on || T.list[T.i] !== step) { this.disconnect(); return; }
+        reveal(step.target());
+        soon();
+      });
+      T.words.observe(pick);
+      return;
+    }
     var el = step.words && first([step.words]);
     if (!el || !window.MutationObserver) return;
     T.words = new MutationObserver(function () {
@@ -576,7 +597,7 @@
       T.card.style.maxHeight = '';
       T.card.style.width = '';
       T.card.querySelector('.sc-tour__b').scrollTop = 0;
-      reveal(t);                                             /* after the body is drawn: the card's real height decides the room */
+      reveal(step.target() || t);                            /* after the body is drawn: the card's real height decides the room */
       T.card.setAttribute('data-step', step.id);
       T.card.removeAttribute('aria-busy');
       root.setAttribute('data-tour-step', step.id);

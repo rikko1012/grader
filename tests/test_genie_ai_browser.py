@@ -363,6 +363,32 @@ def test_the_switch_is_shown_when_the_side_changed_before_the_answer(card, googl
     assert saved(env) == [1] and not p.locator(OUT).inner_text().strip()                                   # the answer to the other side is not shown
 
 
+@pytest.mark.parametrize("on", [True, False], ids=["turn-off", "allow"])
+def test_the_switch_itself_is_repainted_when_the_side_changed_before_its_answer(card, google, env, on):  # noqa: F811
+    """small-next-1225: "Turn off" stood there after it had been turned off, because only the side that was asked painted its answer"""
+    p = card()
+    old, new = ("Turn off", "Change") if on else ("Change", "Turn off")
+    typed(p)
+    press(p, "Allow" if on else "Not now")
+    answer(p)
+    asked = len(google.requests)
+    assert p.locator("#hub-ask-ai").inner_text() == old
+    p.route("**/api/upgrade/genie", lambda r: (p.wait_for_timeout(900), r.continue_()))
+    p.locator("#hub-ask-ai").click()
+    if not on:
+        press(p, "Allow")
+    with p.expect_response("**/api/upgrade/genie"):
+        p.evaluate("[...document.querySelectorAll('#hub-decision button[data-hub]')].find(b => /Under/.test(b.innerText)).click()")
+        p.locator("#hub-ask-q").fill("half a quest")
+        assert p.locator("#hub-ask-ai").inner_text() == old
+    p.wait_for_timeout(400)
+    shot(p, f"switch-after-{'off' if on else 'on'}")
+    assert p.locator("#hub-ask-ai").inner_text() == new and saved(env) == [int(not on)]
+    assert ("does not read" if on else "Gemini reads") in p.locator("#hub-ask-ai-s").inner_text()
+    assert p.evaluate("[document.activeElement.id, document.activeElement.value]") == ["hub-ask-q", "half a quest"]       # what is being typed stays, and so does the keyboard
+    assert not p.locator(OUT).inner_text().strip() and len(google.requests) == asked
+
+
 @pytest.mark.parametrize("off", ["no key", "switch"])
 def test_while_it_is_not_active_nothing_of_it_is_there(card, google, env, monkeypatch, off):  # noqa: F811
     monkeypatch.delenv("GEMINI_API_KEY") if off == "no key" else monkeypatch.setenv("SCOUT_GENIE_AI", "0")
@@ -407,6 +433,31 @@ def test_the_research_sheet_asks_too(engines, env, google, engine, w, h, theme):
         p.locator("#u-ask-ai").click()
         p.wait_for_function("document.querySelector('#u-ask-ai')?.innerText === 'Change'")
         assert saved(env) == [0] and not errors, errors
+    finally:
+        c.close()
+
+
+def test_the_research_sheets_switch_is_repainted_when_the_line_changed_before_its_answer(engines, env, google):  # noqa: F811
+    c = engines("chromium").new_context(viewport={"width": 402, "height": 778}, color_scheme="dark")
+    c.route("https://**/*", lambda r: r.abort())
+    c.add_cookies([{"name": whop_auth.COOKIE, "value": f"good-{OWNER}", "url": env.url}])
+    p = c.new_page()
+    p.set_default_timeout(25000)
+    try:
+        p.goto(env.url + "/?view=classic#board")
+        p.wait_for_selector("#boardout .brow2.crow .u-hits")
+        open_genie(p)
+        p.locator("#u-ask-q").fill(ASK)
+        p.locator("#u-ask-q").press("Enter")
+        press(p, "Allow", "#u-ask-perm")
+        answer(p, "#u-ask-out")
+        assert p.locator("#u-ask-ai").inner_text() == "Turn off"
+        p.route("**/api/upgrade/genie", lambda r: (p.wait_for_timeout(900), r.continue_()))
+        p.locator("#u-ask-ai").click()
+        with p.expect_response("**/api/upgrade/genie"):
+            p.evaluate("document.querySelector('#u-drawer [data-u=pline][aria-pressed=false]').click()")
+        p.wait_for_function("document.querySelector('#u-ask-ai')?.innerText === 'Change'", timeout=3000)
+        assert saved(env) == [0]
     finally:
         c.close()
 
