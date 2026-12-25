@@ -83,7 +83,7 @@
   function mlNow() {
     if (!ML.at) return Date.now();
     var b = ML.data && ML.data.at ? Date.parse(ML.data.at) : NaN, anchor = Math.max(ML.served || -Infinity, isNaN(b) ? -Infinity : b);
-    return isFinite(anchor) ? anchor + (Date.now() - ML.at) : Date.now();
+    return typeof anchor === 'number' && isFinite(anchor) ? anchor + (Date.now() - ML.at) : Date.now();
   }
   function feedNow(doc) { return doc && num(doc._served) ? doc._served + (Date.now() - doc._at) : Date.now(); }
   function tpAge(t) {

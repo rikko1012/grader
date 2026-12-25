@@ -166,7 +166,7 @@
     var s = KEEP && W.scoutAppLeft, t = function (v, n) { return typeof v === 'string' ? v.slice(0, n) : ''; };
     if (!s || !/^hub-(?:board|studio|picks|ev|arb|books)-section$/.test(s.sec) || s.sec === 'hub-board-section' && sportOf(location.hash) !== s.sport) return null;
     s = {cold: true, m: t(s.m, 200), sec: s.sec, mode: t(s.mode, 60), page: s.page > 0 && s.page < 1000 ? Math.floor(s.page) : 0, y: s.y > 0 && s.y < 1e7 ? s.y : 0, find: t(s.find, 100), card: t(s.card, 300), q: null,
-      row: Array.isArray(s.row) && typeof s.row[0] === 'string' && isFinite(s.row[1]) ? [s.row[0].slice(0, 300), +s.row[1]] : null};
+      row: Array.isArray(s.row) && typeof s.row[0] === 'string' && typeof s.row[1] === 'number' && isFinite(s.row[1]) ? [s.row[0].slice(0, 300), +s.row[1]] : null};
     return s.y || s.card || s.page || s.find ? s : null;
   }
   function spot() {
