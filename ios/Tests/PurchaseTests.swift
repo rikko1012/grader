@@ -17,7 +17,11 @@ final class MemberServer:URLProtocol {
     private static var asked=0
     static var orders:[Order] {lock.withLock{sold}}
     static var questions:Int {lock.withLock{asked}}
-    static func reset(){lock.withLock{sold=[];asked=0}}
+    private static var held=false,down=false
+    /// The question before a purchase waits from here on, up to ten seconds. After that our server says yes, or with `failing` nothing useful.
+    static func hold(failing:Bool){lock.withLock{held=true;down=failing}}
+    static func release(){lock.withLock{held=false}}
+    static func reset(){lock.withLock{sold=[];asked=0;held=false;down=false}}
     static func install(){_=once}
     private static let once:Void={
         let name=NSSelectorFromString("ephemeralSessionConfiguration")
@@ -40,6 +44,9 @@ final class MemberServer:URLProtocol {
         switch url.path {
         case "/auth/apple/status":
             Self.lock.withLock{Self.asked+=1}
+            let end=Date().addingTimeInterval(10)
+            while Self.lock.withLock({Self.held}),Date()<end {Thread.sleep(forTimeInterval:0.05)}
+            if Self.lock.withLock({Self.down}) {answer(url,503,[:],[:]);return}
             let store=URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first{$0.name=="environment"}?.value ?? "Production"
             answer(url,200,["Content-Type":"application/json"],["ready":true,"environment":store])
         case "/auth/apple/purchase":
@@ -197,6 +204,56 @@ final class MemberServer:URLProtocol {
         XCTAssertEqual(now?.value,member.value)
         XCTAssertTrue(MemberServer.orders.isEmpty && !session.showPlans)
     }
+    func testAskToBuyApprovedDuringAnotherAttemptThatFails() async throws {
+        try await approvedDuringAnotherAttempt(for:.monthly,failing:true)
+    }
+    func testAskToBuyApprovedDuringAnotherAttemptIsNotSoldTwice() async throws {
+        try await approvedDuringAnotherAttempt(for:.yearly,failing:false)
+    }
+    private func approvedDuringAnotherAttempt(for other:AccessPlan,failing:Bool) async throws {
+        let waiting=try await askToBuy(.monthly)
+        store.askToBuyEnabled=false
+        MemberServer.hold(failing:failing)
+        let before=session.revision
+        try await tap(other)
+        try await until("the question to our server"){MemberServer.questions==2}
+        try store.approveAskToBuyTransaction(identifier:waiting)
+        try await until("the approval"){self.bought==1}
+        try await Task.sleep(for:.seconds(1))
+        XCTAssertTrue(access.busy && MemberServer.orders.isEmpty)
+        MemberServer.release()
+        try await board(Self.monthly,after:before)
+        let said=await heard()
+        XCTAssertEqual(said,["checking","opening"],"no fault, and Apple's sheet is not opened a second time")
+        XCTAssertEqual(bought,1)
+    }
+    /// What opening the sign-in does first, a moment after Apple's sheet was asked for: the attempt is over here before Apple says yes.
+    func testAppleSaysYesAfterTheAttemptWasOver() async throws {
+        let before=session.revision
+        let stop=Task{
+            while !UserDefaults.standard.bool(forKey:"pg.apple.awaiting") {try await Task.sleep(for:.milliseconds(1))}
+            self.access.stop()
+        }
+        defer{stop.cancel()}
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+        let said=await heard()
+        XCTAssertTrue(said.starts(with:["checking","confirm"]) && !said.contains("cancelled"),"\(said)")
+        XCTAssertEqual(bought,1)
+    }
+    func testAPageLoadedAnewDuringAnAttemptHearsTheEnd() async throws {
+        MemberServer.hold(failing:true)
+        try await tap(.monthly)
+        try await until("the question to our server"){MemberServer.questions==1}
+        try await signedOutPage()
+        await post(.monthly)
+        try await until("an answer to the new page"){await self.heard()==["checking"]}
+        MemberServer.release()
+        try await over("failed: "+AccessIssue.unreachable.words(paid:false))
+        XCTAssertFalse(session.showPlans)
+        XCTAssertEqual(MemberServer.questions,1)
+        XCTAssertEqual(bought,0)
+    }
     func testEveryStoreErrorHasItsOwnWords() async throws {
         let faults:[(SKTestFailures.Purchase,AccessIssue?)]=[(.generic(.networkError(URLError(.notConnectedToInternet))),.offline),
             (.purchase(.purchaseNotAllowed),.notAllowed),(.purchase(.productUnavailable),.notSold),(.generic(.unknown),nil)]
@@ -292,6 +349,7 @@ final class MemberServer:URLProtocol {
         session?.showPlans=false
         session?.cancelLogin()
         session?.subscriptions.cancel()
+        MemberServer.reset()
         store?.resetToDefaultState()
         store?.clearTransactions()
     }
@@ -370,6 +428,9 @@ final class MemberServer:URLProtocol {
         try await until("the last attempt is over"){!self.access.busy}
         _=await js("window.said.length=0; return ''")
         session.noteGesture()
+        await post(plan,times:times)
+    }
+    private func post(_ plan:AccessPlan,times:Int=1) async {
         _=await js("for (let i=0;i<times;i++) window.webkit.messageHandlers.pgPurchase.postMessage({action:'subscribe',plan:plan,next:'/#/board?welcome=1&sports=&apps=&focus=board'}); return ''",
                    ["plan":plan.rawValue,"times":times])
     }

@@ -99,7 +99,8 @@ private enum AppleMemberAPI {
     private var observing:Task<Void,Never>?
     private var lastRefresh:Date?
     private var refreshing=false
-    private var asker:PageTicket?            // the page that asked for a direct purchase: the only one that hears about it
+    private var asker:PageTicket?            // the page that asked last for a direct purchase: the only one that hears about it
+    private var soldLate:UUID?               // an attempt that was over here when Apple said yes to it
     private static let awaitingKey="pg.apple.awaiting"
     /// This person went to Apple's payment sheet and has no board yet. Apple can sell the plan after that sheet has closed: approval by a
     /// parent, a bank's own check, the app closed in between. Kept across launches and while the sign-in is open, given up when somebody
@@ -124,6 +125,13 @@ private enum AppleMemberAPI {
     /// What the app is doing right now, for a page that asks while it is busy. Nothing if it is not.
     var now:PurchaseState? {PurchaseState.now(busy:busy,stage:stage)}
     func words(_ issue:AccessIssue)->String {issue.words(paid:purchased,sent:awaiting)}
+    /// A page that asks to buy while the app is busy. Nothing is started twice: it hears what is going on and, from here on, how it ends. The
+    /// app shows one page at a time, so whoever asked before is this same page or is gone. Our own sheet has its words itself.
+    func answer(_ page:PageTicket) async {
+        guard let now else{return}
+        if owner?.showPlans==false{asker=page}
+        await owner?.tell(now,"",to:page)
+    }
 
     // The plans as Apple sells them now. The page shows these prices; a tap on it soon after buys these very products, without a second wait.
     private static var shelf:(at:Date,items:[Product])?
@@ -290,8 +298,17 @@ private enum AppleMemberAPI {
             return
         }
         guard op==operation else{return}
-        try await AppleMemberAPI.checkReady()
+        var closed:Error?
+        do {try await AppleMemberAPI.checkReady()}
+        catch {closed=error}
+        // An earlier purchase may have been approved during this question, and observe() passes over it while the app is busy. Whatever our
+        // server said: that plan opens the board, and Apple's sheet stays shut.
+        if awaiting,let sold=await within(6,{[self] in await latest()}) {
+            if op==operation{try await open(sold,op:op)}
+            return
+        }
         guard op==operation else{return}
+        if let closed{throw closed}
         await say(.confirm)
         guard op==operation else{return}
         awaiting=true
@@ -299,7 +316,10 @@ private enum AppleMemberAPI {
         var fault:AccessIssue?
         do {outcome=try await confirm(item)}
         catch {fault=Self.fault(error)}
-        guard op==operation else{return}
+        guard op==operation else{
+            if case .success(.verified(_))?=outcome{soldLate=op}
+            return
+        }
         switch outcome {
         case .success(let proof)?:try await open(proof,op:op)
         case .pending?:throw AccessIssue.pending
@@ -345,8 +365,9 @@ private enum AppleMemberAPI {
             }
         }
         // The sign-in was opened meanwhile, or somebody signed out. The page is told that nothing is going on any more, unless it has asked again.
+        // Not after Apple's yes: "cancelled" would make it write that no payment is confirmed. collect() opens the board.
         if op != operation {
-            if asker==nil{await owner?.tell(.cancelled,"",to:page)}
+            if asker==nil{await owner?.tell(soldLate==op ? .opening:.cancelled,"",to:page)}
             await collect()
         }
     }

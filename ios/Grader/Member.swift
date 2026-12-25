@@ -592,11 +592,7 @@ extension GraderSession {
     }
     func appleAction(_ action:String, intent:String?=nil, plan:String?=nil, page asker:PageTicket?=nil) {
         guard !showPlans,!subscriptions.busy else{
-            // Nothing is started twice. The page that asked hears what is going on; the first asker still hears how it ends. Read in the
-            // task itself: after the end there is nothing more to say.
-            if let asker,action=="subscribe" {
-                Task{if let now=subscriptions.now{await tell(now,"",to:asker)}}
-            }
+            if let asker,action=="subscribe"{Task{await subscriptions.answer(asker)}}
             return
         }
         // From a page only with a real tap of the last two seconds. A page that is turned away hears it, so its button comes back.
