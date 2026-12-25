@@ -196,6 +196,299 @@ export function mount(C) {
   let foldIn=null,foldOut='';
   const foldQ=q=>{if(q!==foldIn){foldOut=fold(q);foldIn=q;}return foldOut;};   /* the typed search is folded once, not once per line */
   const textHas=(text,q)=>{const t=fold(text);return fold(q).split(/\s+/).filter(Boolean).every(w=>t.includes(w));};
+  /* genieall (launch part; SCOUT_LAUNCH_OFF=genieall puts every line below out of use): a typed request sets the board's or Auto-build's own
+     controls. The server reads the words (genie-ask) and answers with a command; names it does not know are looked for here, on the boards this
+     page has loaded. No line, grade or chance is made or sent: only the typed words leave the page. */
+  const TEAMS={nba:'atlanta hawks:ATL|boston celtics:BOS|brooklyn nets:BKN,BRK|charlotte hornets:CHA,CHO|chicago bulls:CHI|cleveland cavaliers:CLE:cavs|dallas mavericks:DAL:mavs|denver nuggets:DEN|detroit pistons:DET|golden state warriors:GSW,GS:dubs|houston rockets:HOU|indiana pacers:IND|los angeles clippers:LAC:la clippers|los angeles lakers:LAL:la lakers|memphis grizzlies:MEM:grizz|miami heat:MIA|milwaukee bucks:MIL|minnesota timberwolves:MIN:wolves|new orleans pelicans:NOP,NO:pels|new york knicks:NYK,NY:ny knicks|oklahoma city thunder:OKC|orlando magic:ORL|philadelphia 76ers:PHI:sixers|phoenix suns:PHX,PHO|portland trail blazers:POR:trail blazers|sacramento kings:SAC|san antonio spurs:SAS,SA|toronto raptors:TOR|utah jazz:UTA,UTAH|washington wizards:WAS,WSH',
+    nfl:'arizona cardinals:ARI,ARZ|atlanta falcons:ATL|baltimore ravens:BAL|buffalo bills:BUF|carolina panthers:CAR|chicago bears:CHI|cincinnati bengals:CIN|cleveland browns:CLE|dallas cowboys:DAL|denver broncos:DEN|detroit lions:DET|green bay packers:GB,GNB|houston texans:HOU|indianapolis colts:IND|jacksonville jaguars:JAX,JAC:jags|kansas city chiefs:KC,KAN|las vegas raiders:LV,LVR|los angeles chargers:LAC:la chargers|los angeles rams:LAR,LA:la rams|miami dolphins:MIA|minnesota vikings:MIN|new england patriots:NE,NEP:pats|new orleans saints:NO,NOR|new york giants:NYG:ny giants|new york jets:NYJ:ny jets|philadelphia eagles:PHI|pittsburgh steelers:PIT|san francisco 49ers:SF,SFO:niners|seattle seahawks:SEA|tampa bay buccaneers:TB,TBB:bucs|tennessee titans:TEN|washington commanders:WAS,WSH'};
+  const GENIE=()=>launched('genieall')&&R.me.features?.genie===true;
+  const plainWords=s=>fold(s).replace(/['’]s\b/g,'').replace(/['’.]/g,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  const within=(all,part)=>` ${all} `.includes(` ${part} `);
+  const listOf=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
+  const GENERIC=new Set(['team','esports','gaming','club','fc','cf','sc','united','city','the','new','los','san','of','de']);
+  /* one team as its row prints it (a code, a full name, "LAL/NYK" of two players) -> every plain spelling of that team, and the name to show */
+  function teamNames(sport,r) {
+    const out=[], raw=[r.player.team,r.player.team_abbr].filter(Boolean).flatMap(t=>String(t).split(/\s*[\/+&]\s*/));
+    for(const t of new Set(raw)){
+      const p=plainWords(t);if(!p||p===plainWords(r.player.name))continue;
+      const row=(TEAMS[sport]||'').split('|').map(x=>x.split(':')).find(([full,codes])=>full===p||String(codes||'').toLowerCase().split(',').includes(p));
+      if(row){const full=row[0],w=full.split(' ');out.push({full,show:full.replace(/(^| )\p{L}/gu,c=>c.toUpperCase()),names:[full,w[w.length-1],...row[1].toLowerCase().split(','),...(row[2]||'').split(',').filter(Boolean)],city:w.slice(0,-1).join(' ')});}
+      else out.push({full:p,show:t,names:[p,...(Array.isArray(r.player.aka)?r.player.aka:[]).map(plainWords).filter(a=>a&&(within(a,p)||within(p,a)))],city:''});
+    }
+    return out;
+  }
+  const NAME_INDEX=new WeakMap();
+  function nameIndex(sport,recs) {
+    let ix=NAME_INDEX.get(recs);if(ix)return ix;
+    const teams=new Map(), players=new Map(), of=new Map();
+    for(const r of recs.values()){
+      if(r.market?.stat==null)continue;
+      const id=`${r.player.team}|${r.player.team_abbr}`;
+      if(!of.has(id))of.set(id,teamNames(sport,r));
+      for(const t of of.get(id)){const had=teams.get(t.full);if(had)had.names=[...new Set([...had.names,...t.names])];else teams.set(t.full,t);}
+      const p=plainWords(r.player.name);if(p&&!players.has(p))players.set(p,{full:p,show:r.player.name});
+    }
+    ix={teams:[...teams.values()],players:[...players.values()],of};NAME_INDEX.set(recs,ix);return ix;
+  }
+  const teamsOf=r=>{const recs=R.boards[r.sport]?.recs,ix=recs&&nameIndex(r.sport,recs);return ix?.of.get(`${r.player.team}|${r.player.team_abbr}`)||teamNames(r.sport,r);};
+  /* one name: the whole name of a team or player first, then a team's or player's last name, then part of a name. Every match of the best
+     kind counts and is named in the answer; words that fit more than four of them are no name */
+  function findName(text,sports) {
+    const q=plainWords(text);if(!q)return null;
+    const teams=[], players=[];
+    for(const s of sports){const recs=R.boards[s]?.recs;if(!recs?.size)continue;const ix=nameIndex(s,recs);
+      for(const t of ix.teams){const k=t.names.includes(q)?(t.full===q?0:1):t.city===q?2:q.length>2&&!GENERIC.has(q)&&within(t.full,q)?2:9;if(k<9)teams.push({s,k,...t});}
+      if(q.length>1)for(const p of ix.players){const k=p.full===q?0:p.full.endsWith(' '+q)?1:q.length>2&&within(p.full,q)?2:9;if(k<9)players.push({s,k,...p});}
+    }
+    const best=Math.min(9,...teams.map(t=>t.k),...players.map(p=>p.k));if(best===9)return null;
+    const T0=teams.filter(t=>t.k===best);
+    if(T0.length){if(T0.length>4)return null;const by=new Set(T0.map(t=>t.s+'|'+t.full));
+      return {label:listOf([...new Set(T0.map(t=>t.show))]),sports:[...new Set(T0.map(t=>t.s))],test:r=>teamsOf(r).some(t=>by.has(r.sport+'|'+t.full))};}
+    const P0=players.filter(p=>p.k===best), solo=P0.filter(p=>!/ \+ /.test(p.show)), named=solo.length?solo:P0;
+    if(named.length>4)return null;
+    return {label:listOf([...new Set(named.map(p=>p.show))]),sports:[...new Set(P0.map(p=>p.s))],test:r=>{const n=plainWords(r.player.name);return named.some(p=>r.sport===p.s&&within(n,p.full));}};
+  }
+  function genieNames(list,sports) {
+    const on=(Array.isArray(sports)&&sports.length?sports:allowed()).filter(s=>R.boards[s]), found=[], missing=[];
+    for(const x of Array.isArray(list)?list:[]){
+      const text=String(x?.text||'').trim(), out=x?.out===true;if(!text)continue;
+      const whole=findName(text,on);
+      if(whole){found.push({text,out,...whole});continue;}
+      const w=text.split(/\s+/), parts=[];                                   /* "brunson knicks": two names in one run of words */
+      for(let i=0;i<w.length;){let n=w.length;for(;n>i;n--){const part=w.slice(i,n).join(' '),hit=findName(part,on);if(hit){parts.push({text:part,out,...hit});break;}}
+        if(n===i){parts.length=0;break;}i=n;}
+      if(parts.length)found.push(...parts);else missing.push(text);
+    }
+    return {found,missing};
+  }
+  const genieTest=found=>{const yes=found.filter(f=>!f.out),no=found.filter(f=>f.out);return r=>(!yes.length||yes.some(f=>f.test(r)))&&!no.some(f=>f.test(r));};
+  /* a stat word of the command against a market as the boards print it. "points" is never Pts+Rebs+Asts unless that is what was asked */
+  const STAT_WORD={pts:'points',point:'points',rebs:'rebounds',reb:'rebounds',rebound:'rebounds',boards:'rebounds',asts:'assists',ast:'assists',assist:'assists',yds:'yards',yard:'yards',rec:'receptions',reception:'receptions',tds:'touchdowns',td:'touchdowns',touchdown:'touchdowns',
+    '3s':'threes','3pt':'threes','3pm':'threes','3ptm':'threes',pointers:'threes',pointer:'threes',three:'threes',hs:'headshots',headshot:'headshots',kill:'kills',death:'deaths',ks:'strikeouts',strikeout:'strikeouts',steal:'steals',block:'blocks',blk:'blocks',blks:'blocks',stl:'steals',stls:'steals',tos:'turnovers',turnover:'turnovers',
+    passing:'pass',rushing:'rush',receiving:'receiving',ace:'aces',shot:'shots',goal:'goals',tackle:'tackles',save:'saves',game:'games',attempt:'attempts',att:'attempts',completion:'completions',cmp:'completions',target:'targets',made:'',fg:'',total:'',player:''};
+  const STAT_SET={pra:'points rebounds assists',pr:'points rebounds',pa:'points assists',ra:'rebounds assists',stocks:'blocks steals',pass_yds:'pass yards',rush_yds:'rush yards',rec_yds:'receiving yards',rush_rec_yds:'rush receiving yards',pass_rush_yds:'pass rush yards'};
+  const statWords=s=>{const t=fold(s).replace(/3[- ]?(?:pt|pointers?|point)s?(?: field goals?)?/g,'threes');
+    return new Set((STAT_SET[t.replace(/[ +]/g,'_')]||t).split(/[^a-z0-9]+/).map(w=>STAT_WORD[w]??w).filter(Boolean));};
+  const MIXES=['points','rebounds','assists','steals','blocks','kills'];
+  const STAT_SEEN=new Map();
+  function statFits(r,word) {
+    const id=r.sport+'|'+r.market.stat+'|'+r.market.stat_label;
+    let have=STAT_SEEN.get(id);
+    if(!have){const l=statWords(r.market.stat_label||''), k=statWords(STAT_SET[r.market.stat]||String(r.market.stat).replace(/_/g,' '));
+      have={all:new Set([...l,...k]),mix:MIXES.filter(m=>l.has(m)||k.has(m)).length>1||/fantasy|\+/.test(fold(r.market.stat_label))};STAT_SEEN.set(id,have);}
+    const w=[...statWords(word)];
+    return !!w.length&&w.every(x=>have.all.has(x))&&(!have.mix||w.length>1||have.all.has('fantasy')&&w[0]==='fantasy');
+  }
+  const statTest=stats=>r=>stats.some(w=>statFits(r,w));
+  const gradeAsked=g=>gradeAll.includes(g)?g:/^[DF]/.test(g||'')?'C-':null;
+  const gradeSaid=g=>`${g} or better`;
+  const inHour=r=>{const t=Date.parse(r.event.start_utc)-C.serverNow();return t>0&&t<=3600000;};
+  const appSaid=id=>C.PLATFORMS[id]?.label||EXTRA?.find(x=>x.id===id)?.label||H.research?.exchange?.bookName?.(id)||String(id);
+  const nameSaid=found=>{const yes=found.filter(f=>!f.out).map(f=>f.label),no=found.filter(f=>f.out).map(f=>f.label);return [yes.length?listOf(yes):'',no.length?'without '+listOf(no):''].filter(Boolean);};
+  /* the one short line: what was understood, in the page's own words */
+  function genieWords(c,found=[]) {
+    c=c||{};
+    return [c.slips?`${c.slips} ${c.slips===1?'slip':'slips'}`:'',c.picks?`${c.picks} picks`:'',c.entry?(c.entry==='flex'?'Flex':c.book==='underdog'?'Standard':'Power'):'',
+      (c.sports||[]).map(s=>SPORTS[s]||s).join(' + '),...nameSaid(found),listOf((c.stats||[]).map(s=>s.length<4?s.toUpperCase():s)),c.side==='over'?'Over':c.side==='under'?'Under':'',c.book?appSaid(c.book):'',
+      gradeAsked(c.min_grade)?gradeSaid(gradeAsked(c.min_grade)):'',c.soon?'starting within the hour':'',c.chance_first||c.sort==='chance'?'highest chance first':c.sort==='grade'?'best grades first':c.sort==='start'?'soonest first':'']
+      .filter(Boolean).join(' · ').replace(/^\p{Ll}/u,x=>x.toUpperCase());
+  }
+  async function genieRequest(surface,text,extra) {
+    const t=String(text||'').trim();
+    if(!t)return {error:'Type what you want to see first.'};
+    if(t.length>300)return {error:'Keep it under 300 characters.'};
+    try{const d=await api('genie-ask',{surface,text:t,...(extra||{})});
+      if(!d||typeof d!=='object')return {error:'Answers are not available right now. Try again.'};
+      if(R.me.features&&d.ai_permission)R.me.features.genie_ai=d.ai_permission;
+      return d;
+    }catch(e){return {error:e.status===429?'Too many requests in a minute. Try again shortly.':e.status===413?'Keep it under 300 characters.':'Answers are not available right now. Try again.'};}
+  }
+  /* the whole reading: our own rules first; only when a name or word stays unknown, the server is told so and may ask Google (after Allow).
+     -> {error} | {ask:true} (the permission panel is due) | {command, found, missing, unknown} */
+  async function genieRead(surface,text,allow) {
+    let d=null,f=null;
+    const look=async()=>{if(d.names?.length){const s=d.command?.sports?.length?d.command.sports.filter(x=>allowed().includes(x)):allowed();await Promise.allSettled(s.map(x=>C.loadBoard(x)));}
+      f=genieNames(d.names,d.command?.sports);};
+    const out=()=>({command:d.command||{},known:!!d.command,by:d.by,found:f.found,missing:f.missing,unknown:Array.isArray(d.unknown)?d.unknown:[]});
+    if(allow===undefined){
+      d=await genieRequest(surface,text);if(d.error)return d;
+      await look();
+      if(!f.missing.length&&!d.unknown?.length&&(d.command||f.found.length))return out();
+    }
+    d=await genieRequest(surface,text,{names_ok:false,...(allow===undefined?{ask_first:true}:{ai_permission:allow})});if(d.error)return d;
+    if(d.ai_permission==='ask'&&!('command' in d))return {ask:true};
+    await look();return out();
+  }
+  /* the same question of permission as the card's, word for word, in any box. onAnswer(true) = Allow, onAnswer(false) = Not now (or Escape) */
+  function geniePermission(box,onAnswer) {
+    const n='gp'+(geniePermission.n=(geniePermission.n||0)+1);
+    box.innerHTML=permHtml().replaceAll('hub-ask-perm',n).replaceAll('data-hub="genie-ok" data-id=','data-genie-perm=');
+    const el=box.firstElementChild,at=performance.now();let done=false;
+    const say=yes=>{if(done)return;done=true;box.innerHTML='';onAnswer(yes);};
+    el.addEventListener('click',e=>{const b=e.target.closest('[data-genie-perm]');if(b&&performance.now()-at>=700)say(b.dataset.geniePerm==='1');});   /* the finger that sent it is no answer */
+    el.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();say(false);}});
+    el.focus({preventScroll:true});C.showClear?.(el);
+  }
+  /* Auto-build from a request: the form's own controls are set where the member sees them, then the form's own Generate runs.
+     Side, markets and names are the request's; app, entry and number of slips stay as they stand unless it names them. */
+  const VIEW_SPORTS=()=>Array.isArray(R.me.features?.view_build)?R.me.features.view_build:[];
+  async function genieBuild(command,found=[]) {
+    const c=command||{}, no=said=>({ok:false,said});
+    if(bmBusy()||H.generating)return no('A build is running. Wait for it to finish.');
+    const boxes=[...document.querySelectorAll('#hub-generation-sports input')], have=boxes.map(x=>x.value), now=boxes.filter(x=>x.checked).map(x=>x.value);
+    const want=found.filter(f=>!f.out), byName=[...new Set(want.flatMap(f=>f.sports))];
+    let sports=c.sports?.length?[...c.sports]:byName.length?byName:now;
+    const none=sports.filter(s=>!have.includes(s));
+    if(none.length)return no(`Auto-build has no ${listOf(none.map(s=>SPORTS[s]||s))} picks right now.`);
+    if(!sports.length)return no('Choose at least one sport.');
+    if(c.book&&!C.PLATFORMS[c.book])return no(`Auto-build makes slips for PrizePicks and Underdog, not ${appSaid(c.book)}.`);
+    const mixed=c.sports?.length>1;
+    let book=c.book||$('hub-generation-book').value, note='';
+    if(mixed&&book==='underdog'&&!c.book){book='prizepicks';note='Platform is now PrizePicks: Underdog does not publish mixed-sport entries.';}
+    const size=c.picks||Number($('hub-generation-count').value), base=C.PLATFORMS[book].types[0][0];
+    let type=c.entry==='flex'?'flex':c.entry==='power'?base:$('hub-generation-type').value;
+    if(!C.PLATFORMS[book].types.some(t=>t[0]===type)||type==='flex'&&size<3&&!c.entry)type=base;
+    const count=c.slips||Number($('hub-generation-slips').value);
+    const issue=C.entryIssue({platform:book,count,size,entryType:type,mix:mixed?'mixed':'any',games:'spread'});
+    if(issue)return no(issue);
+    const min=gradeAsked(c.min_grade), narrow=!!(found.length||c.chance_first||c.sort==='chance'||min||c.soon), view=VIEW_SPORTS();
+    if(narrow){const off=sports.filter(s=>!view.includes(s));if(off.length)return no(`Grader cannot narrow a ${listOf(off.map(s=>SPORTS[s]||s))} build that way yet. Set it with the choices below.`);}
+    await Promise.allSettled(sports.map(s=>C.loadBoard(s)));
+    const off=new Set();
+    if(c.stats?.length){
+      const fit=new Set();for(const s of sports)for(const r of R.boards[s].recs.values())if(statTest(c.stats)(r))fit.add(`${s}:${r.market.stat}`);
+      const all=marketList(sports);for(const m of all)if(!fit.has(m.k))off.add(m.k);
+      if(off.size===all.length)return no(`No ${listOf(c.stats)} lines for ${listOf(sports.map(s=>SPORTS[s]))} on the board right now.`);
+    }
+    if(bmBusy()||H.generating)return no('A build is running. Wait for it to finish.');
+    /* now the controls, all together */
+    if(BM()){bmPick({id:'top'});const pn=$('hub-build-panel');pn.hidden=true;pn.innerHTML='';paintModes('');}
+    for(const x of boxes){const on=sports.includes(x.value);if(x.checked!==on){x.checked=on;x.dispatchEvent(new Event('change',{bubbles:true}));}}
+    const slips=$('hub-generation-slips');
+    if(![...slips.options].some(o=>o.value===String(count))){const o=new Option(count===1?'1 slip':count+' slips',String(count)),next=[...slips.options].find(x=>Number(x.value)>count);slips.insertBefore(o,next||null);}
+    const set=bmSet('hub-generation-book',book)&&(size<3?bmSet('hub-generation-type',type)&&bmSet('hub-generation-count',size):bmSet('hub-generation-count',size)&&bmSet('hub-generation-type',type))
+      &&bmSet('hub-generation-slips',count)&&bmSet('hub-generation-mix',mixed?'mixed':'any')&&bmSet('hub-generation-side',c.side||'any');
+    if(!set)return no('These choices do not go together. Change one below.');
+    H.genMarketsOff=off;paintGenMarkets();generationSummary();
+    const tests=[found.length?genieTest(found):null,min?r=>gradeMatches(r,min):null,c.soon?inHour:null].filter(Boolean);
+    const left=found.filter(f=>f.out).map(f=>f.label), only=want.map(f=>f.label), top=c.chance_first||c.sort==='chance';
+    const told=[note,left.length?`Left out: ${listOf(left)}.`:'',only.length?`Only ${listOf(only)}.`:'',min?`Only ${gradeSaid(min)}.`:'',c.soon?'Only games starting within the hour.':'',top?'Highest chance first.':''].filter(Boolean).join(' ');
+    return generate(narrow?{test:r=>tests.every(t=>t(r)),top,said:told,ask:{command:c,names:found.map(f=>({text:f.text,out:f.out}))}}:{said:told});
+  }
+  /* the lines of a narrowed build: only identifiers of what the board shows, checked again by the server (research_pool.py) */
+  function genieRows(pool,options,narrow,wide) {
+    const newer=r=>genAll()&&!!R.me.features.new_sports?.[r.sport]&&C.layerLeg?.(r), want=options.stats?new Set(options.stats):null, rank=r=>gradeAll.indexOf(r.scout.grade), chance=r=>C.printedChanceOf(r,r.scout.side);
+    const list=pool.filter(r=>{const s=r.scout,o=r.offer;return o.platform===options.platform&&r.market.line_type==='standard'&&(s.side==='over'||s.side==='under')&&o[s.side]?.offered===true&&(options.side==='any'||s.side===options.side)
+      &&!s.hold&&!s.chance_withheld&&!s.letter_held&&s.offer_fact?.actionable!==false&&!(r.slip_ok===false&&!newer(r)&&!C.boardGen?.(r))&&!C.autoBlocked(r)&&s.read_rev&&o.revision&&num(o.line)&&num(chance(r))
+      &&(!want||want.has(`${r.sport}:${r.market.stat}`))&&narrow.test(r);});
+    list.sort((a,b)=>narrow.top?chance(b)-chance(a)||rank(b)-rank(a):rank(b)-rank(a)||chance(b)-chance(a));
+    let use=list;
+    if(narrow.top&&wide<2){                                       /* highest chance first: the best line of each match, as many matches as the batch needs */
+      const need=(options.noRepeatProps||options.noRepeatPlayers?options.size*options.count:options.size)+(wide?12:3), seen=new Set();
+      use=[];for(const r of list){const g=gameKey(r);if(seen.has(g))continue;seen.add(g);use.push(r);if(use.length>=need)break;}
+    }
+    const out=[];let bytes=12;
+    for(const r of use){const row=[r.sport,r.offer.offer_id,r.offer.revision,r.scout.read_rev,r.scout.side,r.offer.line],n=new TextEncoder().encode(JSON.stringify(row)).length+1;
+      if(out.length>=1500||bytes+n>126000)break;bytes+=n;out.push(row);}
+    return out;
+  }
+  /* ---- the board's search field takes a request too. Enter, or the one row under the field, sends it; a player, team or game keeps searching.
+     H.ask = {sport, test, chip, line, sig, back, sorted}: what is applied; H.asking = the request being typed (the board stands still under it) */
+  const ASK_WORDS=/^(?:overs?|unders?|best|top|safest|highest|strongest|show|find|give|build|make|what|whats|which|who|only|without|except|no|better|grades?|graded|starts?|starting|soon|hour|tonight|today|picks?|legs?|slips?|parlays?|flex)$/;
+  const ASK_ALSO=new Set(['points','rebounds','assists','threes','3s','kills','headshots','yards','receptions','strikeouts','touchdowns','steals','blocks','deaths','props','lines','prizepicks','underdog']);
+  const A={seq:0,busy:false,perm:false,said:'',text:'',build:null};
+  /* '' = a search; 'hold' = a request (the search waits); 'offer' = maybe one: the search goes on and the row is offered */
+  function requestLike(text) {
+    const w=plainWords(text).split(' ').filter(Boolean);if(!w.length)return '';
+    const sports=new Set(Object.entries(SPORTS).flatMap(([k,v])=>[k,...plainWords(v).split(' ')]));
+    const hold=w.some(x=>ASK_WORDS.test(x))&&(w.length>1||/^(?:overs|unders|best|safest)$/.test(w[0]))||w.length>1&&w.some(x=>ASK_ALSO.has(x)||sports.has(x));
+    if(!hold&&w.length<3)return '';
+    const q=fold(text);
+    return liveOf(boardSource()).some(r=>searchText(r).includes(q))?'':hold?'hold':'offer';
+  }
+  const askSig=()=>JSON.stringify(filters());
+  const askOn=()=>!!H.ask&&H.ask.sig===askSig();
+  const ownSort=()=>{const o=H.ask?.sorted&&H.sort===H.ask.sort?H.ask.back:H;return o.sortChosen?{sort:{key:o.sort,dir:o.sortDir}}:{};};   /* the order a request asked for is never saved as the member's own */
+  const askTest=sport=>H.ask?.test&&H.ask.sport===H.sport&&sport===H.sport?H.ask.test:null;
+  function askSortBack(){if(!H.ask?.sorted)return;const b=H.ask.back;if(H.sort===H.ask.sort)Object.assign(H,{sort:b.sort,sortDir:b.sortDir,sortChosen:b.sortChosen});H.ask.sorted=false;}
+  function askDrop(){if(!H.ask&&!H.asking&&!A.said&&!A.perm)return;askSortBack();H.ask=null;H.asking='';A.seq++;Object.assign(A,{busy:false,perm:false,said:'',build:null});paintAsk();}
+  const askExamples=()=>{const on=mineFirst(allowed()),a=on[0],b=on[1]||a;return [`best ${(SPORTS[a]||'').toLowerCase()} unders`,`${(SPORTS[b]||'').toLowerCase()} overs B or better`,'what starts in the next hour'];};
+  function paintAsk() {
+    const box=$('hub-genie');if(!box||A.perm)return;
+    const live=askOn(), offer=!A.busy&&!A.said&&(H.asking||A.offer)||'';
+    const html=A.busy?'<p class="h-gq-line" role="status">Reading your request…</p>'
+      :A.said?`<p class="h-gq-line" role="status">${esc(A.said)}</p>${A.build?'<div class="h-gq-row"><button type="button" class="h-gq-b" data-hub="genie-build">Build it in Auto-build</button></div>':`<div class="h-gq-row" role="group" aria-label="Examples">${askExamples().map(x=>`<button type="button" class="h-gq-b" data-hub="genie-try" data-id="${esc(x)}">${esc(x)}</button>`).join('')}</div>`}`
+      :offer?`<button type="button" class="h-gq-ask" data-hub="genie-board"><b>Ask</b><span>${esc(offer)}</span></button>`
+      :live?`<div class="h-gq-on"><p class="h-gq-line" role="status">${esc(H.ask.line)}</p><button type="button" class="h-gq-undo" data-hub="genie-undo">Undo</button></div>`:'';
+    setHtml(box,html);if(box.hidden!==!html)box.hidden=!html;
+  }
+  function askTyped() {
+    const v=$('hub-q').value.slice(0,300), kind=requestLike(v), was=H.q;
+    if(A.busy||A.said||A.perm){A.seq++;if(A.perm)$('hub-genie').innerHTML='';Object.assign(A,{busy:false,perm:false,said:'',build:null});}
+    H.asking=kind==='hold'?v:'';A.offer=kind==='offer'?v:'';
+    H.q=kind==='hold'?'':v;
+    if(v&&kind!=='hold'&&H.ask){askSortBack();H.ask=null;}                    /* a search is a search of the whole board again */
+    if(H.q!==was||!kind){H.page=0;paintBoard();}
+    paintAsk();
+  }
+  async function askBoard(text,allow) {
+    const t=String(text||'').trim();if(!t||A.busy)return;
+    const tok=++A.seq;Object.assign(A,{busy:true,perm:false,said:'',build:null,text:t});paintAsk();
+    if(matchMedia('(pointer: coarse)').matches)$('hub-q').blur();                 /* the keyboard would lie over the answer */
+    let d;
+    try{d=await genieRead('board',t,allow);if(!d.error&&!d.ask){
+        const c=d.command,s=c.sports?.length?c.sports.filter(x=>allowed().includes(x)):d.found.some(f=>!f.out)?[...new Set(d.found.filter(f=>!f.out).flatMap(f=>f.sports))]:H.sport==='all'||c.stats?.length?allowed():[H.sport];
+        await Promise.allSettled(s.map(x=>C.loadBoard(x)));}}
+    catch(e){d={error:'Answers are not available right now. Try again.'};}
+    if(tok!==A.seq)return;
+    A.busy=false;
+    if(d.ask){A.perm=true;const box=$('hub-genie');box.hidden=false;geniePermission(box,yes=>{A.perm=false;askBoard(t,yes);});return;}
+    if(d.error){A.said=d.error;return paintAsk();}
+    if(d.missing.length){A.said=`Not on the board right now: ${listOf(d.missing.map(x=>`“${x}”`))}. Check the spelling, or try one of these.`;return paintAsk();}
+    if(!d.known&&!d.found.length){A.said='Not sure what to show for that. Try one of these.';return paintAsk();}
+    if(d.command.picks||d.command.slips||d.command.entry){A.build={command:d.command,found:d.found};A.said=`${genieWords(d.command,d.found)}.`;return paintAsk();}
+    const issue=askApply(d.command,d.found,d.unknown);
+    if(issue){A.said=issue;paintAsk();}
+  }
+  function askApply(c,found,unknown=[]) {
+    const mine=allowed(), yes=found.filter(f=>!f.out);
+    if(c.sports?.length&&!c.sports.some(s=>mine.includes(s)))return `${listOf(c.sports.map(s=>SPORTS[s]||s))} is not on your board right now.`;
+    let sports=c.sports?.length?c.sports.filter(s=>mine.includes(s)):yes.length?[...new Set(yes.flatMap(f=>f.sports))]:H.sport==='all'?[]:[H.sport];
+    const rowsOf=s=>[...R.boards[s].recs.values()].filter(r=>!C.started(r)&&!unavailableReason(r)), fit=c.stats?.length?statTest(c.stats):null;
+    let stats=null;
+    if(fit){
+      const of=list=>list.filter(s=>rowsOf(s).some(fit));
+      let on=of(sports.length?sports:mine);if(!on.length&&!c.sports?.length&&!yes.length)on=of(mine);
+      if(!on.length)return `No ${listOf(c.stats)} lines${sports.length?` for ${listOf(sports.map(s=>SPORTS[s]))}`:''} on the board right now.`;
+      sports=on;stats=new Set(on.flatMap(s=>rowsOf(s).filter(fit).map(statKey)));
+    }
+    const sport=sports.length===1?sports[0]:'all';
+    if(c.book&&(!boardBook(c.book)||!bookHasLines(c.book)))return `No ${appSaid(c.book)} lines on the board right now.`;
+    const min=gradeAsked(c.min_grade), letters=!min||(sports.length?sports:mine).some(s=>rowsOf(s).some(graded)||rowsOf(s).some(r=>gradeMatches(r,min)));
+    if(!letters)return `No letter grades on ${sport==='all'?'the board':`the ${SPORTS[sport]} board`} right now.`;
+    const back=H.ask?H.ask.back:{...filters(),q:H.asking||A.offer?'':H.q,sortChosen:H.sortChosen,view:H.view};
+    askSortBack();H.ask=null;
+    H.research?.home();if(H.research?.active())H.research.clear();
+    H.mySport=null;askedSport=sport;waitingSport=H.pendingOpen=H.pendingShare=null;
+    const one=stats?.size===1?[...stats][0]:null, tests=[found.length?genieTest(found):null,stats&&!one?r=>stats.has(statKey(r)):null,sports.length>1?r=>sports.includes(r.sport):null].filter(Boolean);
+    const book=c.book||H.book;
+    Object.assign(H,{sport,book,later:null,q:'',asking:'',side:c.side||'all',stat:one&&sport!=='all'?one:'all',league:'all',game:'all',minGrade:min||'all',soonOnly:c.soon===true,onlyDiff:false,watched:false,freshOnly:false,movedOnly:false,page:0,view:'list'});
+    if(one&&sport==='all')tests.push(r=>statKey(r)===one);
+    const key=c.chance_first||c.sort==='chance'?'chance':c.sort==='grade'?(SORT_KEYS.includes('grade')?'grade':'chance'):c.sort==='start'?'start':null;
+    if(key){H.research?.resetOrder();Object.assign(H,{sort:key,sortDir:sortDirOf(key),sortChosen:true});}
+    const said=genieWords({...c,sports:sports.length?sports:undefined,book:book==='all'?undefined:book,...(key==='chance'?{chance_first:true}:{})},found);
+    A.offer='';A.said='';
+    H.ask={sport,test:tests.length?r=>tests.every(t=>t(r)):null,chip:[...nameSaid(found),!one&&c.stats?.length?listOf(c.stats):'',sports.length>1?listOf(sports.map(s=>SPORTS[s])):''].filter(Boolean).join(', '),
+      line:`${said||'All lines'}${unknown.length?`. Not used: ${listOf(unknown.map(x=>`“${x}”`))}`:''}`,sig:'',back,sorted:!!key,sort:key};
+    H.ask.sig=askSig();
+    $('hub-q').value='';section('board');scrollTop();load(false,visibleSports(),true);paintAsk();
+    return '';
+  }
+  function askUndo() {
+    const b=H.ask?.back;if(!b)return;
+    H.ask=null;H.asking='';A.offer='';Object.assign(H,b,{page:0});askedSport=H.sport;
+    section('board');scrollTop();load(false,visibleSports(),true);paintAsk();$('hub-count')?.closest('.h-table-title')?.scrollIntoView({block:'nearest'});
+  }
   const allowed = () => Object.keys(SPORTS).filter(s => R.me.sports && R.me.sports[s]);
   /* dota-grades-on-1211: the Generator lists Dota only once its board has a slip leg (letters on); otherwise as before (no Dota box) */
   const dotaSlips = () => { const b = R.boards && R.boards.dota; return !!(b && b.recs && [...b.recs.values()].some(r => r && r.slip_ok)); };
@@ -408,7 +701,8 @@ export function mount(C) {
       && (!f.freshOnly||!unavailableReason(r))
       && (!f.movedOnly||r.offer.moved_from!=null)
       && (!f.soonOnly||(Date.parse(r.event.start_utc)>Date.now()&&Date.parse(r.event.start_utc)-Date.now()<=3600000))
-      && (!f.q||!foldQ(f.q)||searchText(r).includes(foldQ(f.q)));
+      && (!f.q||!foldQ(f.q)||searchText(r).includes(foldQ(f.q)))
+      && (!f.ask||f.ask(r));                                     /* genieall: the names and stats of a typed request */
   }
   /* N6 (site audit 2026-11-06): Side reads Grader's lean; a line with no lean (most NBA / NFL rows) is listed under each side its book
      offers, so "Under" never empties a board that has Under lines. Minimum grade applies only where the tab has letters to rank: on a
@@ -417,7 +711,7 @@ export function mount(C) {
   const graded=r=>gradeOrder.includes(r.scout.grade)&&!r.scout.hold&&pickOn(r);
   const gradeFilterOn=(sport=H.sport)=>sport==='all'?H.graded.size>0:H.graded.has(sport);
   /* the board's filters for one sport tab: the tab a member opens starts on All markets and all games (as the sport action does) */
-  const boardFilter=(sport=H.sport)=>({...filters(),sport,...(sport===H.sport?{}:{stat:'all',league:'all',game:'all'}),minGrade:gradeFilterOn(sport)?H.minGrade:'all'});
+  const boardFilter=(sport=H.sport)=>({...filters(),sport,...(sport===H.sport?{}:{stat:'all',league:'all',game:'all'}),minGrade:gradeFilterOn(sport)?H.minGrade:'all',ask:askTest(sport)});
   /* N11: search reads the name, team, game and market, plus the exact other spellings the server sends for the row's two teams
      (the book's own name and maintained team aliases: player.aka). Plain substring of those exact strings, nothing fuzzy. */
   /* QOL 2026-11-07: case, accents and extra spaces never hide a row ("jokic" finds Jokić, " vargo  " finds vargo). The same exact
@@ -908,7 +1202,7 @@ export function mount(C) {
       const on=new Set(tabLines().filter(r=>H.sport==='all'||r.sport===H.sport).map(r=>r.scout.grade));
       setHtml($('hub-minGrade'),'<option value="all">Any grade</option>'+gradeAll.filter(g=>on.has(g)||g===H.minGrade).reverse().map(g=>`<option value="${g}">${g} or higher</option>`).join(''));
     }
-    for(const n of ['side','q','minGrade']) if(!waitFields.has('hub-'+n))$('hub-'+n).value=H[n];
+    for(const n of ['side','q','minGrade']) if(!waitFields.has('hub-'+n))$('hub-'+n).value=n==='q'&&H.asking||H[n];
     if(!waitFields.has('hub-sort'))$('hub-sort').value=SORT_KEYS.includes(H.sort)?H.sort:DEFAULT_SORT;
     const dirBtn=$('hub-sort-dir');if(dirBtn){const asc=H.sortDir==='asc';dirBtn.setAttribute('aria-label',`${sortName(H.sort)}: ${asc?'low to high':'high to low'}. Reverse order`);if(dirBtn.dataset.dir!==(asc?'asc':'desc'))dirBtn.dataset.dir=asc?'asc':'desc';setText(dirBtn,asc?'↑':'↓');}
     syncBooks();
@@ -2124,8 +2418,8 @@ export function mount(C) {
         parts.push(rowPart(r,()=>row(r,group)));if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))parts.push(rowPart(x,()=>row(x)));}
       putRows($('hub-rows'),parts);if(firsts)R.first.painted(visibleSports());}
     if(!NEXT||H.loading&&!list.length)setText($('hub-count'),H.loading&&!list.length?'Loading lines…':`${total.toLocaleString()} ${total===1?'player':'players'} · ${lines.toLocaleString()} ${lines===1?'line':'lines'}`);
-    $('hub-clear').hidden=!activeFilters()&&(H.book==='all'||QOL())&&!H.q&&!H.research?.active();
-    setHtml($('hub-chips'),filterChips());
+    $('hub-clear').hidden=askOn()||!activeFilters()&&(H.book==='all'||QOL())&&!H.q&&!H.research?.active();
+    setHtml($('hub-chips'),filterChips());paintAsk();
     try{quick1209();}catch(e){/* the toolbar keeps its own controls */}
     /* an automatic try does not take the message away and put it back: it stays until lines or an answer come */
     const failing=launched('failed')&&!list.length&&!isExtra(H.book)&&unread().length===visibleSports().length, blank=list.length||H.loading&&!failing?'':emptyReasons(), told=blank.includes('data-failed')&&(!H.research?.pane||H.research.pane()==='board');
@@ -2290,9 +2584,11 @@ export function mount(C) {
   window.addEventListener('pagehide',myLeave);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)myLeave();});
   function filterChips() {
+    if(askOn())return '';                                       /* genieall: the understood line under the search says them all, with Undo */
     const chips=[];
     const add=(id,label)=>chips.push(`<button class="h-chip" data-hub="filter-remove" data-id="${id}" aria-label="${esc('Remove '+label+' filter')}"><span>${esc(label)}</span><b aria-hidden="true">×</b></button>`);
     if(H.q)add('q','Search: '+H.q);
+    if(H.ask?.chip&&H.ask.sport===H.sport)add('ask',H.ask.chip.replace(/^\p{Ll}/u,x=>x.toUpperCase()));
     if(H.book!=='all')add('book',C.PLATFORMS[H.book]?.label||EXTRA?.find(x=>x.id===H.book)?.label||H.research?.exchange?.bookName?.(H.book)||H.book);
     if(H.stat!=='all')add('stat',$('hub-stat').selectedOptions[0]?.textContent||H.stat);
     if(H.league!=='all')add('league',$('hub-league')?.selectedOptions[0]?.textContent||H.league);
@@ -2796,7 +3092,7 @@ export function mount(C) {
       for(let i=0;i<3;i++) {
         const state=await api('state');
         try {
-          await api('state',{rev:state.rev,prefs:{...state.prefs,researchHub:{...(H.research?{apps:H.research.apps()}:state.prefs?.researchHub?.apps?{apps:state.prefs.researchHub.apps}:{}),views:H.views,watch:H.watch,alerts:H.alerts,slipLines:H.slipLines,awpHs:H.awpHs,genEntry:H.genEntry,...myOut(state.prefs?.researchHub?.sports),...(H.sortChosen?{sort:{key:H.sort,dir:H.sortDir}}:{}),...(H.parKeep?{parity:H.parKeep}:{})}}});
+          await api('state',{rev:state.rev,prefs:{...state.prefs,researchHub:{...(H.research?{apps:H.research.apps()}:state.prefs?.researchHub?.apps?{apps:state.prefs.researchHub.apps}:{}),views:H.views,watch:H.watch,alerts:H.alerts,slipLines:H.slipLines,awpHs:H.awpHs,genEntry:H.genEntry,...myOut(state.prefs?.researchHub?.sports),...ownSort(),...(H.parKeep?{parity:H.parKeep}:{})}}});
           H.saveError=false;saveFails=0; break;
         } catch(e) { if(e.status!==409||i===2) throw e; }
       }
@@ -4081,8 +4377,10 @@ export function mount(C) {
         mix:$('hub-generation-mix').value,games:$('hub-generation-games').value,noRepeatProps:$('hub-generation-repeats').value!=='allow',noRepeatPlayers:$('hub-generation-repeats').value==='players',lines:$('hub-generation-lines').value,
         research:sports.some(s=>s==='nba'||s==='nfl'),side:$('hub-generation-side').value,awpHs:cleanAwpHs($('hub-generation-awphs')?.value),sports},bmOptions());
   }
-  async function generate() {
-    if(H.generating)return;
+  /* narrow (genieBuild): {said, test, top, ask}: with a test, only the board's lines that pass it are offered to the builder (generate-view). -> {ok, said} */
+  async function generate(narrow) {
+    if(!narrow||typeof narrow!=='object')narrow=null;
+    if(H.generating)return {ok:false,said:'A build is running. Wait for it to finish.'};
     H.generating=true;H.bmOther='';
     const button=$('hub-generate'), status=$('hub-generation-status');
     button.disabled=true;button.textContent='Checking live lines…';status.textContent='';$('hub-generation-why').innerHTML='';bmBusyMark(true);
@@ -4102,12 +4400,14 @@ export function mount(C) {
       if(stats&&!stats.length)throw new Error('Choose at least one market under More filters.');
       if(stats)options.stats=stats;
       await bmReady(options.mode);
-      const batch=await C.generateBatch(pool,options,text=>{status.textContent=text;},await C.trackedProps());
+      const batch=narrow?.test?await narrowBatch(pool,options,narrow,text=>{status.textContent=text;}):await C.generateBatch(pool,options,text=>{status.textContent=text;},await C.trackedProps());
+      if(narrow?.said&&batch.slips.length){batch.said=[narrow.said,batch.said].filter(Boolean).join(' ');batch.note=[narrow.said,batch.note].filter(Boolean).join(' ');}
       H.bmOther=batch.otherApp||'';
       if(!batch.slips.length){$('hub-generation-why').innerHTML=eligibilityHtml(batch,options,true);throw new Error(batch.note||'No combinations passed recheck. Widen your settings.');}
       H.batch=batch;H.batchMine=true;H.batchSaved=false;H.batchCheck={};H.batchMsg={};H.genFailed=false;paintBatch();
       await saveBatch();
       status.textContent=`${batch.slips.length} of ${options.count} ${options.count===1?'slip':'slips'} generated and rechecked. ${batch.note||'Review them below; your slip is unchanged.'}`;
+      return {ok:true,said:status.textContent};
     } catch(e){
       /* R1 2026-11-30 (owner default, replaces T2's clear): a failed run keeps the earlier batch on screen with its own status and a line
          saying this run did not finish, so a reload never brings it back looking current; nothing saved is deleted */
@@ -4119,8 +4419,26 @@ export function mount(C) {
       const why=$('hub-generation-why');if(why&&!why.querySelector('.h-elig-short'))why.insertAdjacentHTML('afterbegin',`<p class="h-elig-short h-gen-said">${esc(said)}</p>`);
       /* a pick named on the other app is refused before any counting, so its one-tap way back is offered here */
       if(why&&options?.mode==='around'&&!why.querySelector('.h-gen-fix')&&String(options.around).split('|')[1]!==options.platform)why.insertAdjacentHTML('beforeend',bmFixHtml({blocked:'platform'},options));
-      H.genFailed=kept;paintBatch();}
+      H.genFailed=kept;paintBatch();return {ok:false,said:status.textContent};}
     finally{H.generating=false;bmBusyMark(false);button.disabled=false;button.textContent='Generate slips';}
+  }
+  /* highest chance first starts with the best line of each match and looks wider only when the final checks leave the batch short */
+  async function narrowBatch(pool,options,narrow,progress) {
+    const tracked=await C.trackedProps();let best=null,tried=0;
+    for(let wide=narrow.top?0:2;wide<3;wide++){
+      const rows=genieRows(pool,options,narrow,wide);
+      if(rows.length<options.size||rows.length===tried)continue;
+      tried=rows.length;
+      const sports=[...new Set(rows.map(r=>r[0]))];
+      if(options.mix==='mixed'&&sports.length<2)throw new Error(`Only ${SPORTS[sports[0]]} has lines for that right now. A mixed-sport slip needs two sports.`);
+      let batch;
+      try{batch=await C.generateBatch([],{...options,sports,...(narrow.ask?{genie:narrow.ask}:{})},progress,tracked,rows);}
+      catch(e){if(best?.slips.length)break;throw e;}
+      if(!best||batch.slips.length>best.slips.length)best=batch;
+      if(best.slips.length>=options.count)break;
+    }
+    if(!best)throw new Error(`Fewer than ${options.size} graded standard lines fit that request on ${C.PLATFORMS[options.platform].label} right now. Ask for less, or fewer picks.`);
+    return best;
   }
   async function saveBatch() {
     const batch=H.batch;                                     /* the batch on screen at the tap, whatever arrives meanwhile */
@@ -4490,6 +4808,14 @@ export function mount(C) {
     if(o?.source==='ev'){$('hub-generate')?.focus({preventScroll:true});return;}   /* an EV batch is built on the EV page, never re-run here */
     if(!await applyBatch(o))return;
     $('hub-generate')?.focus({preventScroll:true});
+    if(o?.genie&&GENIE()){                                       /* the request that narrowed it is read again on today's board, never dropped quietly */
+      await Promise.allSettled((o.sports||[]).map(s=>C.loadBoard(s)));
+      const g=o.genie,f=genieNames(g.names,g.command?.sports),gone=f.missing.filter(t=>g.names.some(n=>n.text===t&&!n.out));
+      if(gone.length){$('hub-generation-status').textContent=`Not on the board right now: ${listOf(gone)}. Nothing was built.`;return;}
+      const x=await genieBuild({...g.command,book:o.platform,picks:o.size,slips:o.count,entry:o.entryType==='flex'?'flex':'power'},f.found);
+      if(!x.ok)$('hub-generation-status').textContent=x.said;
+      return;
+    }
     return generate();
   }
   /* the saved batch's own settings, build and markets on the controls. false: its build is not available, nothing was changed */
@@ -5693,8 +6019,8 @@ export function mount(C) {
       if(sport!==H.sport){H.sport=sport;H.stat='all';H.league='all';H.game='all';}
       H.book=id;H.page=0;H.view='list';H.extraState=null;H.extraRecs=[];section('board');scrollTop();load(false);loadExtra();},
     'mt-jump'(){$('hub-market-tools')?.scrollIntoView({block:'start'});$('hub-market-tools')?.querySelector('h2')?.focus?.({preventScroll:true});},
-    'clear-filters'(){H.research?.clear();Object.assign(H,{...(QOL()?{}:{book:'all'}),q:'',stat:'all',league:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false,game:'all',page:0});paintBoard();},
-    'filter-remove'(id){const defaults={q:'',book:'all',stat:'all',league:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false};if(!Object.hasOwn(defaults,id))return;H[id]=defaults[id];H.page=0;paintBoard();$('hub-filters-toggle').focus({preventScroll:true});},
+    'clear-filters'(){askDrop();H.research?.clear();Object.assign(H,{...(QOL()?{}:{book:'all'}),q:'',stat:'all',league:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false,game:'all',page:0});paintBoard();},
+    'filter-remove'(id){if(id==='ask'){askSortBack();H.ask=null;H.page=0;paintBoard();$('hub-filters-toggle').focus({preventScroll:true});return;}const defaults={q:'',book:'all',stat:'all',league:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false};if(!Object.hasOwn(defaults,id))return;H[id]=defaults[id];H.page=0;paintBoard();$('hub-filters-toggle').focus({preventScroll:true});},
     'focus-board'(){const on=$('u-hub').classList.toggle('h-focus-board');$('hub-focus').setAttribute('aria-pressed',String(on));$('hub-focus').textContent=on?'Show slip':'Hide slip';fitBar();},
     view(id){H.research?.home();H.view=id==='games'?'games':'list';H.page=0;section('board');},
     /* N14 (site audit 2026-11-06): opens Tools scrolled to its Alerts section (it opened at the top of Tools) */
@@ -5702,7 +6028,11 @@ export function mount(C) {
     section(id){if(id==='board')H.view='list';if(id==='studio'&&!slipsStay())H.studioTab='slip';section(id);},
     'studio-open'(id){H.studioTab=['slip','build','tracked'].includes(id)?id:'slip';section('studio');},
     'studio-tab'(id){if(!['slip','build','tracked'].includes(id))return;H.studioTab=id;paintStudio();if(id==='build')paintBatch();if(id==='tracked')C.loadMine();sectionFocus('studio-tab',id);},
-    sport(id){H.mySport=null;askedSport=id;H.research?.sport();waitingSport=H.pendingOpen=H.pendingShare=null;H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;firstOpen();H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
+    'genie-board'(){askBoard(H.asking||A.offer);},
+    'genie-try'(text){$('hub-q').value=text;H.asking=text;A.offer='';A.said='';askBoard(text);},
+    'genie-undo':askUndo,
+    'genie-build'(){const b=A.build;if(!b)return;H.q=H.asking=A.offer=A.said='';A.build=null;$('hub-q').value='';H.studioTab='build';section('studio');genieBuild(b.command,b.found).then(x=>{if(!x.ok)$('hub-generation-status').textContent=x.said;});},
+    sport(id){askDrop();H.mySport=null;askedSport=id;H.research?.sport();waitingSport=H.pendingOpen=H.pendingShare=null;H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;firstOpen();H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
     'sort-col'(id){if(!SORT_KEYS.includes(id))return;setSort(id,H.sortBy===id&&H.sort===id?(H.sortDir==='asc'?'desc':'asc'):sortDirOf(id));document.querySelector(`#hub-table [data-hub="sort-col"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});},
     'sort-dir'(){setSort(H.sort,H.sortDir==='asc'?'desc':'asc');},
     'qol-keep-search'(){const q=H.q;actions['clear-filters']();H.q=q;paintBoard();},
@@ -5775,6 +6105,7 @@ export function mount(C) {
     'report-open'(){const r=rec(H.detail);if(!P('report')||!r)return;H.reportFor=r;$('hub-report-what').textContent=`${r.player.name} · ${r.market.stat_label} ${r.offer.line} · ${r.offer.platform_label}`;$('hub-report-reason').value='line';$('hub-report-note').value='';$('hub-report-dialog').showModal();$('hub-report-reason').focus();},
   };
   function setSort(k,dir) {
+    if(H.ask)H.ask.sorted=false;                                 /* genieall: from here it is the member's own order */
     H.research?.resetOrder();
     if(!preferencesReady)earlyFields.add('sort');
     H.sort=k;H.sortDir=dir==='asc'?'asc':'desc';H.sortChosen=true;H.page=0;
@@ -6141,10 +6472,11 @@ export function mount(C) {
   for(const k of ['pointerover','pointerdown'])$('hub-detail').addEventListener(k,e=>{if(!SWITCH()||ahead.keen||!e.target.closest?.('.h-player-markets,.rx-markets'))return;ahead.keen=true;aheadStep();},{passive:true});
   document.addEventListener('pointerdown',e=>{if(isOpen()&&openPop()&&!e.target.closest('.h-pop-wrap,#hub-more,#hub-more-toggle'))togglePop(null);});
   let chartWidth=0;window.addEventListener('resize',()=>{const el=document.querySelector('#hub-detail [data-hub-chart]');if(el&&Math.abs(el.clientWidth-chartWidth)>24){chartWidth=el.clientWidth;drawChart();}});
-  for(const f of ['q','side','stat','league']) $('hub-'+f).addEventListener(f==='q'?'input':'change',()=>{H[f]=$('hub-'+f).value;H.page=0;paintBoard();});
+  for(const f of ['q','side','stat','league']) $('hub-'+f).addEventListener(f==='q'?'input':'change',()=>{if(f==='q'&&GENIE())return askTyped();H[f]=$('hub-'+f).value;H.page=0;paintBoard();});
   /* QOL 2026-11-07: the phone keyboard's Search key puts the keyboard away so the results show (the board filters as you type) */
   $('hub-q').enterKeyHint='search';
-  $('hub-q').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&!DESKTOP.matches){e.preventDefault();$('hub-q').blur();}});
+  $('hub-q').addEventListener('keydown',e=>{const ask=e.key==='Enter'&&!e.isComposing&&GENIE()&&(H.asking||A.offer);if(ask){e.preventDefault();askBoard(ask);return;}
+    if(e.key==='Enter'&&!e.isComposing&&!DESKTOP.matches){e.preventDefault();$('hub-q').blur();}});
   $('hub-sort').addEventListener('change',()=>{const k=$('hub-sort').value;if(SORT_KEYS.includes(k))setSort(k,sortDirOf(k));});
   $('hub-minGrade').addEventListener('change',()=>{H.minGrade=$('hub-minGrade').value;H.page=0;paintBoard();});
   /* QOL 2026-11-07: a saved view on another sport opens that sport properly (its board is read and the address follows, so reload and
@@ -6211,7 +6543,7 @@ export function mount(C) {
       if(cardOpen()&&G.perm&&$('hub-ask-perm')){e.preventDefault();genieAllow(false);return;}   /* Escape = Not now, and the card stays open */
       if(cardOpen()){closeCard();e.preventDefault();return;}
       /* QOL 2026-11-07: Escape in the search box clears it in every browser (only some did); a second Escape leaves the box */
-      if(e.target.id==='hub-q'){e.preventDefault();if($('hub-q').value){$('hub-q').value='';H.q='';H.page=0;paintBoard();}else $('hub-q').blur();return;}
+      if(e.target.id==='hub-q'){e.preventDefault();if($('hub-q').value){$('hub-q').value='';H.q=H.asking=A.offer=A.said='';if(A.busy){A.seq++;A.busy=false;}H.page=0;paintBoard();}else $('hub-q').blur();return;}
     }
     /* journey 2026-11-30: on a phone the card is a full-screen sheet over the board: Tab and Shift+Tab stay inside it (Back / Escape
        close it) instead of walking the hidden board rows behind it */
@@ -6293,6 +6625,11 @@ export function mount(C) {
     };
     for(const name of events)window.addEventListener(name,entry.finish,true);
     return entry;
+  }
+  if(GENIE()){
+    $('hub-board-section').querySelector('.h-toolbar').insertAdjacentHTML('afterend','<div id="hub-genie" class="h-gq" hidden></div>');
+    $('hub-q').maxLength=300;
+    window.GraderGenie=Object.freeze({ask:genieRequest,names:genieNames,permission:geniePermission,build:genieBuild,words:genieWords,read:genieRead});
   }
   const welcome=takeWelcome();
   /* applike-1223: the board's page, for app-like.js. go() answers whether the board has that page yet; a board that is still filling stays where it is */

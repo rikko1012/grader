@@ -1,0 +1,19 @@
+/* genieall: what a typed request on the board says and offers, one quiet row under the search field (web/upgrade-hub.js paintAsk). */
+html[data-launch~=genieall] #u-hub #hub-board-section>#hub-genie{display:block;margin:0 0 10px;min-width:0;color:var(--sc-text);font:400 15px/1.4 var(--sc-font)}
+html[data-launch~=genieall] #u-hub #hub-board-section>#hub-genie[hidden]{display:none!important}
+html[data-launch~=genieall] #u-hub #hub-genie .h-gq-line{margin:0;font-size:15px;line-height:1.4;color:var(--sc-text);overflow-wrap:anywhere}
+html[data-launch~=genieall] #u-hub #hub-genie button{box-sizing:border-box;min-height:44px;margin:0;border:0;border-radius:var(--sc-r-md,10px);background:transparent;box-shadow:none;color:var(--sc-text);font:600 15px/1.3 var(--sc-font);text-transform:none;letter-spacing:0;cursor:pointer}
+html[data-launch~=genieall] #u-hub #hub-genie .h-gq-ask{display:flex;align-items:center;gap:10px;width:100%;max-width:640px;padding:0 14px;text-align:left;background:var(--sc-s2)}
+html[data-launch~=genieall] #u-hub #hub-genie .h-gq-ask span{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:400;color:var(--sc-muted)}
+html[data-launch~=genieall] #u-hub #hub-genie .h-gq-on{display:flex;align-items:center;gap:6px 14px}
+html[data-launch~=genieall] #u-hub #hub-genie .h-gq-undo{flex:0 0 auto;min-width:44px;padding:0 6px;text-decoration:underline;text-underline-offset:3px}
+html[data-launch~=genieall] #u-hub #hub-genie .h-gq-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+html[data-launch~=genieall] #u-hub #hub-genie .h-gq-b{padding:0 14px;background:var(--sc-s2);font-weight:500;text-align:left}
+html[data-launch~=genieall] #u-hub #hub-genie .h-gem{max-width:560px;padding-top:4px}
+html[data-launch~=genieall] #u-hub #hub-genie .h-gem :is(h4,p,a){color:var(--sc-text)}
+html[data-launch~=genieall] #u-hub #hub-genie .h-gem-row button{padding:0 12px;border:1px solid var(--sc-edge)}
+html[data-launch~=genieall] #u-hub #hub-genie :is(button,a):focus-visible{outline:2px solid var(--sc-accent,#58b5ff);outline-offset:2px}
+@media(max-width:899px){
+  html[data-launch~=genieall] #u-hub #hub-genie :is(button,.h-gem-note a){min-height:59px}
+  html[data-launch~=genieall] #u-hub #hub-genie .h-gq-row{display:grid;grid-template-columns:minmax(0,1fr)}
+}
