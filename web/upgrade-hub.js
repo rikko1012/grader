@@ -4131,7 +4131,7 @@ export function mount(C) {
      the evidence guide sits folded underneath (open when the Genie is off) */
   /* seq: one number per question; a reply whose seq is no longer current is dropped (bug sweep 2026-11-06 #13: switching side or line
      mid-question left busy=true for good and the Genie said 'Checking…' on every line until a reload) */
-  const G={key:null,q:'',busy:false,ans:null,err:null,quota:null,seq:0,perm:null};
+  const G={key:null,q:'',busy:false,ans:null,err:null,quota:null,seq:0,perm:null,cache:new Map()};
   /* genie-ai: a typed question goes to Google's Gemini only when this member allowed it (Apple 5.1.2(i); the server decides and keeps the answer).
      The server answers a first typed question with ai_permission "ask" and nothing else: the panel below takes the answer. G.perm = {q}: the question
      that waits for it, or {q:null} when only the switch is changed. features.genie_ai: "ask" / "yes" / "no", absent while no question can go to Google */
@@ -4144,25 +4144,26 @@ export function mount(C) {
   const plainSay=x=>(C.localSay||String)(x).replace(/That wish is outside my lamp\.\s*/,'').replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu,'').trim();
   const phoneSheet=()=>launched('share')&&typeof navigator.share==='function'&&matchMedia('(pointer: coarse)').matches;
   const SUGGEST=['What is the projection?','How often did this line hit?','What is the head-to-head?','Is there a better line elsewhere?'];
-  const ASKS=[['Should I take it?','Grader’s pick'],['How often did this line hit?','Past results'],['What is the head-to-head?','Head-to-head'],['Is there a better line elsewhere?','Better line'],['What is the projection?','Projection']];
+  const ASKS=[['Should I take it?','Grader’s pick'],['How often did this line hit?','Past results'],['Who’s the best player on the team?','Best on team'],['What is the head-to-head?','Head-to-head'],['Is there a better line elsewhere?','Better line'],['What are the best props on the board?','Top on board'],['What is the projection?','Projection']];
   /* the answer drawn: one large number, what it counts, the results it counts. The server composes and checks it (workspace_genie._cards) */
   function ansCard(c) {
     if(c.say)return c.say.map(x=>`<p>${esc(plainSay(x))}</p>`).join('');
     const t=c.when?new Date(c.when):null, big=t&&!isNaN(t)?t.toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'}):c.big;
     const vals=(c.bars||[]).map(b=>Number(b[0])), top=Math.max(...vals,1);
     const bars=vals.length>2?`<div class="h-ans-bars" role="img" aria-label="Oldest to newest: ${esc(vals.join(', '))}">${c.bars.map(b=>`<span class="${b[1]==='hit'?'is-hit':b[1]==='miss'?'is-miss':''}"><b>${esc(b[0])}</b><i style="height:${Math.max(4,Math.round(44*Math.max(0,Number(b[0]))/top))}px"></i></span>`).join('')}</div>`:'';
-    const rows=(c.rows||[]).length?`<dl class="h-ans-rows">${c.rows.map(x=>`<div><dt>${esc(x[0])}</dt><dd>${esc(x[1])}</dd></div>`).join('')}</dl>`:'';
+    const isList=(c.rows||[]).length>=3||(c.rows||[]).some(x=>String(x[1]||'').length>18);
+    const rows=(c.rows||[]).length?`<dl class="h-ans-rows${isList?' is-list':''}">${c.rows.map((x,i)=>`<div${isList&&i===0?' class="is-lead"':''}><dt>${esc(x[0])}</dt><dd>${esc(x[1])}</dd></div>`).join('')}</dl>`:'';
     return `<div class="h-ans">${big?`<p class="h-ans-big">${esc(big)}</p>`:''}${c.small?`<p class="h-ans-small">${esc(c.small)}</p>`:''}${bars}${rows}</div>`;
   }
   function askHtml(r) {
     const side=H.histSide, k=key(r)+'|'+r.offer.revision+'|'+side;
-    if(G.key!==k){Object.assign(G,{key:k,ans:null,err:null,busy:false,perm:null});G.seq++;}
+    if(G.key!==k){Object.assign(G,{key:k,ans:null,err:null,busy:false,perm:null});G.cache.clear();G.seq++;}
     const genie=R.me.features?.genie===true, s=r.scout, t=hltvOnly(r)?windowTally(r,(H.detailDoc?.history?.series||[]).filter(g=>num(g.value)),10):C.tallies(r).l10, other=C.siblings(r).filter(x=>x.offer.platform!==r.offer.platform), chance=C.printedChanceOf(r,side), xs=r.scout.shown&&C.chanceNote(r)?r.scout.shown:null;
     // SCOUT_\u{1F9DE}_PERSONA (features.genie_persona): a light genie voice in the intro and the answer opener; the checked sentences are unchanged
     /* launch 2.9: the plain voice of the rest of the app. The checked sentences are the same; only the picture and the talk of wishes stay out */
     const plain=launched('ask'), persona=genie&&!plain&&R.me.features?.genie_persona===true;
-    const out=G.busy?'<p class="h-detail-loading h-ans-wait">Checking this line’s saved numbers…</p>':plain&&G.ans&&G.cards?.length&&!G.err?G.cards.map(ansCard).join(''):G.err?`<p>${esc(G.err)}</p>`:G.ans?(persona&&G.intro?`<p class="h-genie-intro">${esc(G.intro)}</p>`:'')+G.ans.map(x=>`<p>${esc(plain?plainSay(x):x)}</p>`).join(''):'';
-    const form=genie?`${persona?`<p class="h-genie-intro">\u{1F9DE} Ask the Genie. I grant answers from this line's saved Grader data only, never a made-up stat.</p>`:''}<form class="h-ask" id="hub-ask" novalidate>${plain?'':`<label for="hub-ask-q">${persona?'Make a wish about this line':'Ask about this line'}</label>`}<div class="h-ask-row"><input id="hub-ask-q" type="text" maxlength="300" autocomplete="off"${plain?' placeholder="Ask about this line" aria-label="Ask about this line"':''} value="${esc(G.q)}"><button type="submit"${G.busy?' aria-disabled="true"':''}>${G.busy?'Checking…':'Ask'}</button></div>
+    const out=G.busy?'<div class="h-detail-loading h-ans-wait" aria-busy="true"><span class="h-ans-sk h-ans-sk-lg"></span><span class="h-ans-sk h-ans-sk-md"></span><span class="h-ans-wait-lbl">Checking saved data…</span></div>':plain&&G.ans&&G.cards?.length&&!G.err?G.cards.map(ansCard).join(''):G.err?`<p>${esc(G.err)}</p>`:G.ans?(persona&&G.intro?`<p class="h-genie-intro">${esc(G.intro)}</p>`:'')+G.ans.map(x=>`<p>${esc(plain?plainSay(x):x)}</p>`).join(''):'';
+    const form=genie?`${persona?`<p class="h-genie-intro">\u{1F9DE} Ask the Genie. I grant answers from this line's saved Grader data only, never a made-up stat.</p>`:''}<form class="h-ask" id="hub-ask" novalidate>${plain?'':`<label for="hub-ask-q">${persona?'Make a wish about this line':'Ask about this line'}</label>`}<div class="h-ask-row"><input id="hub-ask-q" type="text" maxlength="300" autocomplete="off"${plain?' placeholder="Ask about this line, team, or board" aria-label="Ask about this line, team, or board"':''} value="${esc(G.q)}"><button type="submit"${G.busy?' aria-disabled="true"':''}>${G.busy?'Checking…':'Ask'}</button></div>
       ${G.perm?permHtml():`<div class="h-ask-sugg" role="group" aria-label="Suggested questions">${(plain?ASKS:SUGGEST.map(x=>[x,x])).map(([x,w])=>`<button type="button" data-hub="genie-ask" data-id="${esc(x)}"${plain?` aria-pressed="${G.q===x&&(!!G.ans||G.busy)}"`:''}${G.busy?' aria-disabled="true"':''}>${esc(w)}</button>`).join('')}</div>
       <div class="h-ask-out" id="hub-ask-out"${G.quota?` data-left="${Number(G.quota.remaining_questions)}"`:''} role="status" aria-live="polite" tabindex="-1">${out}</div>${G.quota&&(!plain||G.quota.remaining_questions<=5)?`<p class="h-history-note">${Number(G.quota.remaining_questions)} of ${Number(G.quota.questions_limit)} questions left today.</p>`:''}${permLine()}`}</form>`:'';
     return `${form}<details class="h-guide"${genie?'':' open'}><summary>Grader evidence guide</summary><p class="h-history-note">Answers use this offer's saved forecast and research data only.</p>
@@ -4178,6 +4179,8 @@ export function mount(C) {
     if(!q){G.err='Type a question about this line first.';G.perm=null;paintBody();return;}
     if(allow===undefined&&G.perm?.q===q)return permShow(G.at);                         /* this question waits for its answer already */
     if(allow===undefined)G.at=$('hub-ask')?.querySelector('[type=submit]').getBoundingClientRect();
+    const ck=q.toLowerCase(), hit=allow===undefined&&G.cache.get(ck);
+    if(hit&&Date.now()-hit.t<90000){Object.assign(G,{busy:false,err:null,perm:null,ans:hit.ans,cards:hit.cards,intro:hit.intro});paintBody();return;}
     const tok=++G.seq;
     const touch=matchMedia('(pointer: coarse)').matches;
     if(touch)box?.blur();                                                              /* the keyboard would lie over the answer */
@@ -4188,6 +4191,7 @@ export function mount(C) {
       if(G.seq!==tok)return void(!G.busy&&!G.perm&&H.cardTab==='ask'&&paintBody());   /* another side or line by now: only the switch is new */
       if(d.ai_permission==='ask'&&!d.sentences){G.perm={q};return;}
       G.ans=Array.isArray(d.sentences)?d.sentences.map(x=>(C.localSay||String)(x)):[];G.cards=Array.isArray(d.cards)?d.cards:null;G.quota=d.quota||null;G.intro=typeof d.intro==='string'?d.intro:null;
+      if(d.matched&&G.ans.length)G.cache.set(ck,{t:Date.now(),ans:G.ans,cards:G.cards,intro:G.intro});
     } catch(e) {
       if(G.seq!==tok)return;
       const c=e.status||0;

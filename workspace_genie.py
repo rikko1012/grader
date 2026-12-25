@@ -384,6 +384,14 @@ def _team_words(sport, opponent):
     return {w for w in re.split(r"[^a-z0-9'.-]+", names.lower()) if w}
 
 
+_BOARD_SURE = (
+    ("team", re.compile(r"^(?:who(?:'s| is) the )?(?:best|top|strongest) (?:player|prop|pick) on (?:the|this) team$|^(?:best|top) on (?:the|this) team$")),
+    ("player_props", re.compile(r"^what (?:other|more) props? does (?:he|she|they) have$|^(?:his|her|their) other props$|^other props$")),
+    ("board_top", re.compile(r"^(?:what are the )?(?:best|top) (?:props?|picks?) (?:on the board|tonight|on the board tonight)$|^(?:best|top) on the board$")),
+    ("match", re.compile(r"^(?:who else plays well|best (?:play|pick|prop)) in (?:this|the) (?:match|game)$")),
+)
+
+
 def sure(question, stat="", line=None, sport="", opponent=""):
     """(topics, side or None) for a question these rules know in full, else None (the caller may ask Google, or use topics_of).
     stat, line, sport, opponent: this card's own; a question about another stat, number or team is not about this card.
@@ -391,6 +399,9 @@ def sure(question, stat="", line=None, sport="", opponent=""):
     q = _plain(question)
     if _UNIT.fullmatch(q):
         return ["unit"], None
+    for b_topic, b_rx in _BOARD_SURE:
+        if b_rx.fullmatch(q):
+            return [b_topic], None
     q = _written(_own_name(q, stat))
     m = _VS.search(q)
     if m:
