@@ -413,6 +413,38 @@ final class MemberServer:URLProtocol {
         XCTAssertFalse(access.purchased)
     }
 
+    /// Both of the phone's own lists of plans never answer, so the app goes on to Apple, who hands the old record back as if it was sold now.
+    func testAnOldPlanAppleHandsBackIsNotCalledSold() async throws {
+        try await boughtBefore(.monthly)
+        MemberServer.refuse()
+        appleIsSilent()
+        SubscriptionAccess.statuses={_ in
+            try? await Task.sleep(for:.seconds(3600))
+            return nil
+        }
+        try await tap(.monthly)
+        try await over(nil)
+        let said=await heard()
+        XCTAssertEqual(Array(said.prefix(2)),["checking","confirm"],"the lists were silent: \(said)")
+        XCTAssertFalse(said.contains("opening") || said.contains{$0.contains("subscribed")},"\(said)")
+        XCTAssertFalse(access.purchased || session.showPlans)
+        XCTAssertEqual(bought,1,"no second sale")
+    }
+    /// A plan our server turns down is not announced at a start of the app either, and no sheet of ours comes up by itself.
+    func testAPlanTurnedDownAtTheStartOpensNothing() async throws {
+        let waiting=try await askToBuy(.monthly)
+        MemberServer.refuse()
+        launchAgain()
+        try store.approveAskToBuyTransaction(identifier:waiting)
+        try await until("our server's no"){self.access.issue == .ended && !self.access.busy}
+        XCTAssertFalse(access.purchased || session.showPlans)
+        launchAgain()
+        try await Task.sleep(for:.seconds(4))
+        XCTAssertFalse(access.purchased || session.showPlans,"nor at the next start")
+        let member=await session.memberCookie()
+        XCTAssertNil(member)
+    }
+
     // ---- the running app, back at the start for every case
 
     override func setUp() async throws {
@@ -455,8 +487,9 @@ final class MemberServer:URLProtocol {
     }
     override func tearDown() async throws {
         let said=await heard()
-        print("PURCHASE iOS \(UIDevice.current.systemVersion) \(name) page \(said) orders \(MemberServer.orders.map{$0.plan+" "+$0.store}) issue \(String(describing:session?.subscriptions.issue))")
+        print("PURCHASE iOS \(UIDevice.current.systemVersion) \(name) page \(said) orders \(MemberServer.orders.map{$0.plan+" "+$0.store}) issue \(String(describing:session?.subscriptions.issue)) sold \((store?.allTransactions() ?? []).map{"\($0.identifier) \($0.purchaseDate.timeIntervalSince1970)"}) now \(Date().timeIntervalSince1970)")
         SubscriptionAccess.entitlement=SubscriptionAccess.listed
+        SubscriptionAccess.statuses=SubscriptionAccess.asked
         session?.showPlans=false
         session?.cancelLogin()
         session?.subscriptions.cancel()

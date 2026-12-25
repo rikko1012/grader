@@ -100,7 +100,7 @@ test ! -e "$real/BoardContract.json"
 # The purchase tests and their stand-in for our server stay out of the release.
 test ! -e "$real/Plans.storekit"
 test ! -e "$real/PlugIns"
-test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$real/Info.plist")" = 9
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$real/Info.plist")" = 10
 strings "$real/PropGrader" > "$RUNNER_TEMP/compiled-text"
 if grep -Eq '127\.0\.0\.1:8764|--fixture|--open-plans|--plans-state|--direct-probe|PROBE |--open-lab|--screen=|apple\.test-|Examples\.json' "$RUNNER_TEMP/compiled-text"; then echo "Simulator mode in release"; exit 1; fi
 test -e "$real/PrivacyInfo.xcprivacy"

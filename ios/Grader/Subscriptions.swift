@@ -225,6 +225,8 @@ private enum AppleMemberAPI {
         return nil
     }
     static var entitlement=listed            // the purchase tests put a list in its place that never answers
+    static let asked:@Sendable (Product) async -> [Product.SubscriptionInfo.Status]? = {try? await $0.subscription?.status}
+    static var statuses=asked                // the same for Apple's second list
     private enum Held:Sendable {case plan(Proof), nothing, silent}
     /// Asked with a limit, everywhere. Silence is not "no plan": nobody is signed out, told that there is no plan or left waiting because of it.
     private func latest(passing passed:UInt64?=nil) async -> Held {
@@ -239,7 +241,8 @@ private enum AppleMemberAPI {
     /// the card for the first.
     private func standing(_ item:Product) async throws -> Proof? {
         if case .plan(let known)=await latest(passing:refused){return known}
-        let rows:[Product.SubscriptionInfo.Status]=await within(4){try? await item.subscription?.status} ?? []
+        let ask=Self.statuses
+        let rows:[Product.SubscriptionInfo.Status]=await within(4){await ask(item)} ?? []
         let running=rows.first{($0.state == .subscribed || $0.state == .inGracePeriod) && $0.transaction.unsafePayloadValue.id != refused}
         if let running{return running.transaction}
         if rows.contains(where:{$0.state == .inBillingRetryPeriod}){throw AccessIssue.billing}
@@ -488,9 +491,10 @@ private enum AppleMemberAPI {
                 guard let self,!Task.isCancelled else{return}
                 guard case .verified(let t)=change,Self.ids.contains(t.productID) else{continue}
                 // While the sign-in is open nothing can open: collect() looks again when it has closed.
-                if awaiting && !busy && owner?.canUseApple==true && t.revocationDate==nil && !t.isUpgraded && (t.expirationDate ?? .distantFuture)>Date() {
+                if awaiting && !busy && owner?.canUseApple==true && t.id != refused && t.revocationDate==nil && !t.isUpgraded && (t.expirationDate ?? .distantFuture)>Date() {
+                    // Apple also names a plan here that was sold long ago and never delivered: our server is asked before it is called paid.
                     let op=operation
-                    await self.run{[self] op in try await self.open(change,fresh:true,op:op)}
+                    await self.run{[self] op in try await self.open(change,fresh:false,op:op)}
                     await self.settle(op)
                 } else {await self.refresh(force:true)}
             }
