@@ -276,7 +276,7 @@ html[data-ui-v3][data-v3-page] #u-hub .h-pc-arb .h-pc-leg :is(small,.h-pc-leg-ag
   html[data-ui-v3][data-v3-page] #u-hub #hub-table .h-scout>.h-direction>span {font-size:18px!important}
   /* no word of the wide board is under 11 px: the games in a hit sample, "Books", a line's kind and the small line of a head */
   html[data-ui-v3][data-v3-page] #u-hub #hub-table .h-strip .h-hit em {font-size:11px!important}
-  html[data-ui-v3][data-v3-page] #u-hub #hub-table.h-has-edge td.h-c-edge .h-edge-books>i {font-size:11px;letter-spacing:-.02em;margin-right:2px}
+  html[data-ui-v3][data-v3-page] #u-hub #hub-table.h-has-edge td.h-c-edge .h-edge-books>i {font-size:11px;letter-spacing:-.02em;margin-right:0}
   html[data-ui-v3][data-v3-page] #u-hub #hub-table td.h-c-line .u-lt {font-size:11px!important}
   html[data-ui-v3][data-v3-page] #u-hub #hub-table .h-th-sort small,html[data-ui-v3][data-v3-page] #u-hub #hub-table th small {font-size:11px!important}
 }
