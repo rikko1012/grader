@@ -243,7 +243,7 @@
     var from = since || Date.now();
     setTimeout(function () {
       var b = D.querySelector('#u-hub .h-refresh'), sec = $('hub-board-section'), on = pressed('#hub-sports [data-id][aria-pressed="true"]', 'data-id');
-      if (D.hidden || !b || !sec || sec.hidden || slow && Date.now() - slow < 300000) return;
+      if (D.hidden || !b || b.disabled || !sec || sec.hidden || slow && Date.now() - slow < 300000) return;
       var want = on !== 'all' ? [on] : [].map.call(D.querySelectorAll('#hub-sports [data-id]'), function (n) { return n.getAttribute('data-id'); }).filter(function (k) { return k !== 'all'; });
       /* (the page hears "online" in the same moment; and once no board came of it several times, the page's own question of the last minute
          was one: the app does not add a second to it) */
