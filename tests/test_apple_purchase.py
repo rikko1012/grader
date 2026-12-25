@@ -77,9 +77,13 @@ def apple(monkeypatch):
     return store
 
 
+class Site(ThreadingHTTPServer):
+    request_queue_size, daemon_threads = 2048, True         # as server.py starts it
+
+
 @pytest.fixture
 def http(apple):
-    with ThreadingHTTPServer(("127.0.0.1", 0), server.Handler) as httpd:
+    with Site(("127.0.0.1", 0), server.Handler) as httpd:
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         thread.start()
         with requests.Session() as client:
@@ -961,7 +965,10 @@ def chain():
         by, by_key = above or (subject, key)
         cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(by).public_key(key.public_key()).serial_number(x509.random_serial_number())
                 .not_valid_before(now - datetime.timedelta(days=2)).not_valid_after(now + datetime.timedelta(days=2))
-                .add_extension(x509.BasicConstraints(ca=name != "leaf", path_length=None), critical=True))
+                .add_extension(x509.BasicConstraints(ca=name != "leaf", path_length=None), critical=True)
+                .add_extension(x509.KeyUsage(name == "leaf", False, False, False, False, name != "leaf", name != "leaf", False, False), critical=True)
+                .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+                .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(by_key.public_key()), critical=False))
         if mark:
             cert = cert.add_extension(x509.UnrecognizedExtension(x509.ObjectIdentifier(mark), b"\x05\x00"), critical=False)
         certs.append(cert.sign(by_key, hashes.SHA256()).public_bytes(Encoding.DER))
@@ -994,6 +1001,11 @@ def test_apples_own_library_keeps_the_stores_apart(both, monkeypatch):
     stores = {"Production": both.live, "Sandbox": both.test}
     monkeypatch.setattr(ap, "_services", lambda env, *keys: (Client(stores[env]), check[env]))
     test, live = sign(words(both.test, "555")), sign(words(both.live, "555"))
+    assert check["Sandbox"].verify_and_decode_transaction(test).environment == "Sandbox"         # said here first: its reason is not lost
+    for env, other in (("Sandbox", live), ("Production", test)):
+        with pytest.raises(VerificationException) as no:
+            check[env].verify_and_decode_transaction(other)
+        assert no.value.status == VerificationStatus.INVALID_ENVIRONMENT
     a, b = ap.exchange(test)[0], ap.exchange(live)[0]
     assert whop.session(a)["ok"] and whop.session(a)["tester"] and whop.session(b)["ok"] and "tester" not in whop.session(b)
     assert both.test.asked == both.live.asked == ["555"]
