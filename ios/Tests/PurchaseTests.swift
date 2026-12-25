@@ -479,6 +479,7 @@ final class MemberServer:URLProtocol {
 
     /// The approval comes at a start of the app while our server is down: nobody is called subscribed, no sheet comes up, and the plan is kept.
     func testAnApprovalWhileOurServerIsDownWaitsForItQuietly() async throws {
+        SubscriptionAccess.pauses=[]            // only opening the app again counts here
         let waiting=try await askToBuy(.monthly)
         MemberServer.fail(true)
         launchAgain()
@@ -508,14 +509,28 @@ final class MemberServer:URLProtocol {
         try await board(Self.monthly,after:before)
         XCTAssertEqual(bought,1)
     }
+    /// Sold, not delivered, and the page that asked is gone: coming back to the app asks again without a sheet nobody asked for.
+    func testComingBackToTheAppNeverBringsUpASheet() async throws {
+        MemberServer.fail(true)
+        try await tap(.monthly)
+        try await over("failed: "+AccessIssue.delivery.words(paid:true))
+        try await anotherPage()
+        await session.returned()
+        XCTAssertEqual(access.issue,.delivery)
+        XCTAssertFalse(session.showPlans || access.busy)
+        MemberServer.fail(false)
+        let before=session.revision
+        await session.returned()
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+    }
     /// The page that asked is gone when the attempt fails, so our own sheet comes up. Closed during its own look, it ends that look: Apple's
     /// sheet does not come up afterwards, and ours does not come back.
     func testClosingOurSheetEndsTheLookAlsoAfterAPageThatIsGone() async throws {
         MemberServer.hold(failing:true)
         try await tap(.monthly)
         try await until("the question before a purchase"){MemberServer.questions==1}
-        _=page.loadSimulatedRequest(URLRequest(url:Site.publicRoot),responseHTML:"<!doctype html><title>Another page</title>")
-        try await until("the other page"){await self.js("return document.title")=="Another page" && !self.page.isLoading}
+        try await anotherPage()
         MemberServer.release()
         try await until("our own sheet"){self.session.showPlans && !self.access.busy && self.session.presenter?.presentingViewController != nil}
         try await until("its plans"){self.access.products.count==2 && !self.access.loadingPlans}
@@ -690,6 +705,11 @@ final class MemberServer:URLProtocol {
         }
         let member=await session.memberCookie()
         XCTAssertNil(member)
+    }
+    /// Another page of ours takes the place of the one that asked, and does not listen.
+    private func anotherPage() async throws {
+        _=page.loadSimulatedRequest(URLRequest(url:Site.publicRoot),responseHTML:"<!doctype html><title>Another page</title>")
+        try await until("the other page"){await self.js("return document.title")=="Another page" && !self.page.isLoading}
     }
     /// A plan bought earlier, and a phone that has no session of ours any more.
     private func boughtBefore(_ plan:AccessPlan) async throws {

@@ -27,7 +27,7 @@ func within<Answer:Sendable>(_ seconds:Int,_ ask:@escaping @Sendable () async ->
 }
 
 // Never expose a signed transaction or session cookie to JavaScript, logs or shared caches.
-private enum AppleMemberAPI {
+enum AppleMemberAPI {
     static func environment(_ value:AppStore.Environment)->String {
         if value == .production{return "Production"}
         if value == .sandbox{return "Sandbox"}
@@ -304,7 +304,7 @@ private enum AppleMemberAPI {
     private func open(_ proof:Proof, fresh new:Bool, op:UUID) async throws {
         guard case .verified(let t)=proof else{throw AccessIssue.verification}
         if new{sure=(t.id,Date())}
-        let fresh=t.id==sure?.id
+        let fresh=t.id==sure?.id && abs(sure?.at.timeIntervalSinceNow ?? 0)<Self.grace          // later on our server's word comes first again
         tried=t.id
         if fresh{await paid()}
         guard op==operation else{return}
@@ -313,8 +313,7 @@ private enum AppleMemberAPI {
         catch {
             guard op==operation else{return}
             let ended=(error as? AccessIssue) == .ended
-            let late=abs(sure?.at.timeIntervalSinceNow ?? 0)>=Self.grace
-            if !fresh || (ended && late) {
+            if !fresh {
                 purchased=false              // nobody has confirmed it: no "You're subscribed"
                 if ended {
                     refused=t.id;sure=nil
@@ -347,7 +346,7 @@ private enum AppleMemberAPI {
         if let issue {
             let state=issue.state(paid:purchased)
             let told=await say(state,state == .cancelled ? "":words(issue))
-            if !told,(purchased && !quiet) || (asker != nil && state != .cancelled),op==operation {
+            if !told,!quiet,purchased || (asker != nil && state != .cancelled),op==operation {
                 asker=nil                    // that page is gone. From here on it is our sheet's own, and closing it ends a look
                 owner?.openPlans()
             }
@@ -576,8 +575,8 @@ private enum AppleMemberAPI {
                     let op=operation
                     await self.run{[self] op in try await self.open(change,fresh:false,op:op)}
                     await self.after(op)
-                    if self.awaiting,self.issue != nil,self.notice() != nil{self.tryLater()}
                 } else {await self.refresh(force:true)}
+                if expected,self.awaiting,self.notice() != nil{self.tryLater()}          // not open yet
             }
         }
     }
