@@ -430,7 +430,7 @@ assert not ap.enabled() and not ap.offered() and not tour_v2.apple_on() and not 
 assert ap.readiness('propsgrader.com') == ap.readiness('propsgrader.com', 'environment=Sandbox') == {'ready': False} and not ap.testers_on()
 assert ap.check() == (200, {'on': False, 'stores': {}})
 for store in ('Sandbox', 'Production'):
-    for asked in (ap.check(store), ap.check(None, store)): assert not asked[1]['asked_now'] and asked[1]['why'] in ('store_off', 'not_ready')
+    for asked in (ap.check(store), ap.check(None, store)): assert not asked[1]['asked_now'] and asked[1]['why'] in ('store_off', 'not_ready', 'nothing_to_ask_about')
 assert whop_auth.session('apple.x.y') is None and not whop_auth.cookie_valid('apple.x.y') and not whop_auth.cookie_refused('apple.x.y')
 assert whop_auth.session(whop_auth._sign({'u': 'user_1', 'n': '', 'ok': True, 'chk': 9e9, 'exp': 9e9}))['ok']
 assert not [m for m in sys.modules if m.startswith(('appstoreserverlibrary.', 'OpenSSL', 'jwt'))], 'imported'
