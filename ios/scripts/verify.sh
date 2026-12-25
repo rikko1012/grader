@@ -69,7 +69,7 @@ test -e "$real/Assets.car"
 file "$real/PropGrader"
 test ! -e "$real/Examples.json"
 test ! -e "$real/BoardContract.json"
-test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$real/Info.plist")" = 4
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$real/Info.plist")" = 5
 strings "$real/PropGrader" > "$RUNNER_TEMP/compiled-text"
 if grep -Eq '127\.0\.0\.1:8764|--fixture|--open-plans|--open-lab|--screen=|Examples\.json' "$RUNNER_TEMP/compiled-text"; then echo "Simulator mode in release"; exit 1; fi
 test -e "$real/PrivacyInfo.xcprivacy"
@@ -90,6 +90,7 @@ assert {it['UIApplicationShortcutItemType'].split('.')[-1] for it in meta['UIApp
 domains=plistlib.loads(Path('Grader/Domains.entitlements').read_bytes())['com.apple.developer.associated-domains']
 assert set(domains)=={'applinks:propsgrader.com','applinks:cs2-scout.onrender.com','webcredentials:cs2-scout.onrender.com'}
 privacy=plistlib.loads((app/'PrivacyInfo.xcprivacy').read_bytes())
+assert any(x['NSPrivacyAccessedAPIType']=='NSPrivacyAccessedAPICategoryUserDefaults' and 'CA92.1' in x['NSPrivacyAccessedAPITypeReasons'] for x in privacy['NSPrivacyAccessedAPITypes'])
 types={p["NSPrivacyCollectedDataType"]:p for p in privacy["NSPrivacyCollectedDataTypes"]}
 photo=types['NSPrivacyCollectedDataTypePhotosorVideos']
 assert photo['NSPrivacyCollectedDataTypeLinked'] and not photo['NSPrivacyCollectedDataTypeTracking']

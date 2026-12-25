@@ -7,13 +7,13 @@ enum AccessIssue:LocalizedError {
     var errorDescription:String? {
         switch self {
         case .conflict:return "Another membership is signed in. Sign out before switching to an Apple subscription."
-        case .verification:return "We couldnâ€™t verify the subscription. Check your Apple Account and try Restore Purchases."
+        case .verification:return "We couldn't verify the subscription. Check your Apple Account and try Restore Purchases."
         case .interrupted:return "Your session changed. Reopen the app and restore your purchase."
-        case .unavailable:return "Apple couldnâ€™t load plans. Check your connection and try again."
+        case .unavailable:return "Apple couldn't load plans. Check your connection and try again."
         case .missing:return "No active Prop Grader subscription was found on this Apple Account."
         case .pending:return "Awaiting approval from Apple. Access opens after the purchase is approved."
         case .disabled:return "New subscriptions are unavailable right now. No purchase was started."
-        case .delivery:return "Apple access hasnâ€™t connected yet. Use Restore Purchases to retry without buying again."
+        case .delivery:return "Apple access hasn't connected yet. Use Restore Purchases to retry without buying again."
         }
     }
 }
@@ -99,9 +99,24 @@ private enum AppleMemberAPI {
         operation=UUID();busy=false;pendingApproval=false;destination=nil;lastRefresh=nil
         restoreRequested=false;loadingPlans=false
     }
-    func prepare(destination:URL,restore:Bool){
+    static func prices() async throws -> [String:String] {
+        let items=try await Product.products(for:ids)
+        var result=[String:String]()
+        for item in items where validPlan(item) {
+            result[item.id==monthly ? "monthly":"yearly"]=item.displayPrice
+        }
+        guard result.count==2 else{throw AccessIssue.unavailable}
+        return result
+    }
+    private static func validPlan(_ p:Product)->Bool {
+        guard ids.contains(p.id),p.type == .autoRenewable,
+              let period=p.subscription?.subscriptionPeriod else{return false}
+        return period.value==1 && period.unit==(p.id==monthly ? .month:.year)
+    }
+    func prepare(destination:URL,restore:Bool,plan:String?=nil){
         cancel()
         self.destination=destination
+        selected=plan=="yearly" ? Self.yearly:Self.monthly
         restoreRequested=restore
         message=nil;purchased=false;products=[]
     }
@@ -121,11 +136,9 @@ private enum AppleMemberAPI {
             let rows=try await Product.products(for:Self.ids)
             guard operation==op else{return}
             products=Self.ids.compactMap{id in rows.first{p in
-                guard p.id==id,p.type == .autoRenewable,let period=p.subscription?.subscriptionPeriod else{return false}
-                return period.value==1 && period.unit==(id==Self.monthly ? .month:.year)
+                p.id==id && Self.validPlan(p)
             }}
-            guard let first=products.first else{throw AccessIssue.unavailable}
-            selected=first.id
+            guard products.contains(where:{$0.id==selected}) else{throw AccessIssue.unavailable}
             if message==AccessIssue.unavailable.errorDescription{message=nil}
         } catch {
             if op==operation && message==nil{message=AccessIssue.unavailable.errorDescription}
@@ -302,6 +315,8 @@ struct SubscriptionSheet:View {
                             Button("Reload plans"){Task{await access.load()}}.buttonStyle(.bordered)
                         }
                     }
+                    Text("Apple includes Prop Grader only. The Whop membership also includes 1Time Esports plays.")
+                        .font(.footnote).foregroundStyle(.white)
                     Text("No Whop account required. Already a Whop member? Close this screen and sign in to avoid paying twice.")
                         .font(.footnote).foregroundStyle(Ink.muted)
                     VStack(spacing:0){

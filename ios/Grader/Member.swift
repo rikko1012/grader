@@ -15,7 +15,11 @@ import UniformTypeIdentifiers
         if message.name=="pgPurchase" {
             guard Site.firstParty(source),Site.firstParty(owner.web.url),
                   let action=body["action"] as? String else{return}
-            owner.appleAction(action, intent:body["next"] as? String, fromWeb:true)
+            if action=="prices" {
+                owner.quotePlans(for:source)
+                return
+            }
+            owner.appleAction(action, intent:body["next"] as? String, plan:body["plan"] as? String, fromWeb:true)
             return
         }
         guard message.name==PhoneBridge.name else{return}
@@ -540,7 +544,20 @@ extension GraderSession {
         showPlans=false
         subscriptions.cancel()
     }
-    func appleAction(_ action:String, intent:String?=nil, fromWeb:Bool=false) {
+    private var quoteTask:Task<Void,Never>?
+    func quotePlans(for source:URL) {
+        guard Site.firstParty(source),web.url?.host==source.host else{return}
+        quoteTask?.cancel()
+        quoteTask=Task { [weak self] in
+            guard let prices=try? await SubscriptionAccess.prices(), !Task.isCancelled,
+                  let self, let url=self.web.url, Site.firstParty(url),
+                  url.host==source.host, url.path==source.path else{return}
+            _=try? await self.web.callAsyncJavaScript(
+                "if (typeof window.pgPrices === 'function') window.pgPrices(prices);",
+                arguments:["prices":prices],in:nil,in:.page)
+        }
+    }
+    func appleAction(_ action:String, intent:String?=nil, plan:String?=nil, fromWeb:Bool=false) {
         guard canUseApple,!showPlans,!subscriptions.busy else{return}
         if fromWeb {
             guard let tap=lastGesture,Date().timeIntervalSince(tap)<2 else{return}
@@ -551,7 +568,7 @@ extension GraderSession {
             return
         }
         guard action=="subscribe" || action=="restore" else{return}
-        subscriptions.prepare(destination:Site.purchasedBoard(intent),restore:action=="restore")
+        subscriptions.prepare(destination:Site.purchasedBoard(intent),restore:action=="restore",plan:plan)
         showPlans=true
     }
     func refreshApple() async {
