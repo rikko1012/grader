@@ -338,20 +338,31 @@ def slip_facts(legs, boards, table, now=None, feeds_ok=None):
 
 # ---------------------------------------------------------------------------------------------------------------- Genie (slip)
 
-GENIE_TOPICS = (
-    ("pairs", ("together", "go together", "pair", "correl", "why these", "link", "same game", "same match")),
-    ("risk", ("risk", "sink", "wrong", "worry", "lose", "exposure", "balance", "danger")),
+GENIE_TOPICS = (                                  # a word counts from its start: "changes" is change, "remove" is not move, "close" is not lose
+    ("same_match", ("same game", "same match", "same event", "share a game", "share a match", "one game", "one match")),
+    ("pairs", ("together", "pair", "correl", "why these", "link")),
+    ("risk", ("risk", "sink", "wrong", "worry", "lose", "exposure", "balance", "danger", "same team", "one team", "same player")),
     ("weakest", ("weakest", "weak", "worst", "drop", "cut", "swap", "replace", "remove", "lowest", "riskiest")),
     ("changed", ("change", "changed", "moved", "move", "still", "recheck", "since", "line now")),
     ("strongest", ("strongest", "best", "like most", "favorite", "favourite", "top leg", "confident", "safest")),
     ("overview", ("overview", "summary", "breakdown", "overall", "check this slip", "grade this slip", "how does this slip", "rate this slip")),
 )
+_TOPIC_RE = {name: re.compile(r"\b(?:" + "|".join(map(re.escape, words)) + ")") for name, words in GENIE_TOPICS}
+GENIE_ABOUT = {                                   # one line per topic for genie_ai.pick: our own text, never the slip
+    "same_match": "whether any of the picks are in the same game or match",
+    "pairs": "whether the picks fit together, help or work against each other",
+    "risk": "what could go wrong, how one-sided or exposed the slip is",
+    "weakest": "the worst pick, the one to drop, swap or replace",
+    "changed": "whether a line moved, was pulled or started since the picks were added",
+    "strongest": "the best pick, the one Grader likes most",
+    "overview": "the slip as a whole: a summary, whether it is any good, a grade for it",
+}
 GENIE_SUGGESTIONS = ("Why do these legs go together?", "What could sink this slip?", "Which leg is weakest?",
                      "Which leg does Grader like most?")
 GENIE_HELP = ("I answer about this slip from Grader's saved board data only: how the legs go together, where the slip leans, "
               "what changed since you added them, and Grader's strongest or weakest leg.")
 GENIE_PERSONA_HELP = "🧞 That wish is outside my lamp. " + GENIE_HELP
-GENIE_OPEN = {"pairs": "🧞 How these legs go together.", "risk": "🧞 Where this slip leans.", "weakest": "🧞 The lowest-chance leg on this slip.",
+GENIE_OPEN = {"same_match": "🧞 Who shares a match here.", "pairs": "🧞 How these legs go together.", "risk": "🧞 Where this slip leans.", "weakest": "🧞 The lowest-chance leg on this slip.",
               "changed": "🧞 What the board says now.", "strongest": "🧞 Grader's favourite leg on this slip.",
               "overview": "🧞 The full read on this slip."}
 
@@ -375,14 +386,32 @@ def weakest_leg(facts):
 
 def genie_topics(question):
     q = " ".join(str(question or "").lower().replace("?", " ").split())
-    return [name for name, words in GENIE_TOPICS if any(w in q for w in words)][:2]
+    return [name for name, _ in GENIE_TOPICS if _TOPIC_RE[name].search(q)][:2]
 
 
-def genie_slip(facts, question, persona=False):
+def same_match(facts):
+    """Which picks share a match, one sentence a match. "No two" only when the match of every pick is known."""
+    by, legs = {}, facts.get("legs") or []
+    for f in legs:
+        if f.get("event"):
+            by.setdefault((f.get("sport"), f["event"]), []).append(f)
+    out = []
+    for fs in by.values():
+        names = list(dict.fromkeys(f["player"] for f in fs if f["player"]))
+        where = next((f"the same match ({f['event_label']})" for f in fs if f.get("event_label")), "the same match")
+        if len(fs) >= 2 and len(names) >= 2:
+            out.append(f"{', '.join(names[:-1])} and {names[-1]} are in {where}.")
+        elif len(fs) >= 2 and names:
+            out.append(f"{names[0]} is on this slip more than once, in {where}.")
+    known = not facts.get("unresolved") and all(f.get("event") for f in legs)
+    return out or (["No two picks on this slip are in the same match."] if known and len(legs) > 1 else [])
+
+
+def genie_slip(facts, question, persona=False, topics=None):
     """{"sentences", "topics", "matched", "removed_numbers"[, "intro"]}: composed from slip_facts only and number-checked against
-    them (workspace_genie.verify, the line Genie's own check)."""
+    them (workspace_genie.verify, the line Genie's own check). topics: the names already chosen for this question, else its own words'."""
     import workspace_genie as genie
-    topics = genie_topics(question)
+    topics = genie_topics(question) if topics is None else [t for t in topics if t in GENIE_ABOUT][:2]
     help_text = GENIE_PERSONA_HELP if persona else GENIE_HELP
     if not topics:
         return {"sentences": [help_text], "topics": [], "matched": False, "removed_numbers": 0, "suggestions": list(GENIE_SUGGESTIONS)}
@@ -392,7 +421,9 @@ def genie_slip(facts, question, persona=False):
     sure = not facts.get("unresolved")
     said = []
     for t in topics:
-        if t == "pairs":
+        if t == "same_match":
+            said += same_match(facts)
+        elif t == "pairs":
             fors = [p["text"] for p in facts["pairs"] if p["kind"] == "for"]
             others = [p["text"] for p in facts["pairs"] if p["kind"] != "for"]
             measured = fors or [p for p in facts["pairs"] if p["kind"] == "against"]

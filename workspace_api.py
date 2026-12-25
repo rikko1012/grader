@@ -164,7 +164,7 @@ def line_timing():
             "by_history": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9)} for k, v in by_hist.items()},
             "steps": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9), "max": max(v)} for k, v in steps.items()},
             "slowest": sorted(rows, key=lambda r: -r["total_ms"])[:15], "card_warm": dict(CARD_WARM, on=card_warm_on(), cards_ready=__import__("card_ready").stats())}
-_HITS = {"recheck": {}, "track": {}, "state": {}, "mine": {}, "genie": {}, "genie_ai": {}, "generate": {}, "build_games": {}, "advice": {}, "report": {}, "review_ask": {}}
+_HITS = {"recheck": {}, "track": {}, "state": {}, "mine": {}, "genie": {}, "genie_ai": {}, "genie_ask": {}, "generate": {}, "build_games": {}, "advice": {}, "report": {}, "review_ask": {}}
 _ST = {"store": None, "test_store": None}
 _ST_LOCK = threading.Lock()
 _SNAP = {"at": 0.0, "body": None, "index": {}, "props": {}, "last": {}, "doc": None, "gen": 0, "feeds": {}}
@@ -5072,6 +5072,82 @@ def post_genie(h, srv, q, member, scratch, name, n):
     return h.send(200, dict(out, quota=quota, key=rec.get("key"), side=side, **({"ai_permission": allowed} if asks else {})))
 
 
+GENIE_ASK_PER_MIN = 30          # setting the board's own filters is no question: apart from the card's ten a minute
+
+
+def genie_all_on():
+    """Launch part "genieall" (ui_v3.LAUNCH): the Genie on the board, in Auto-build, and Google's help on the slip. SCOUT_LAUNCH_OFF=genieall: as before."""
+    import ui_v3
+    return os.environ.get("SCOUT_GENIE") == "1" and "genieall" in ui_v3.launch_parts().split()
+
+
+def _typed_names(names, text):
+    """Every name the model marked, only when each is words this member typed: a word it wrote or corrected itself is never shown or looked for."""
+    def plain(s):
+        return " " + " ".join(re.findall(r"[^\W_]+", s.lower())) + " "
+    typed = plain(text)
+    return all(plain(x["text"]).strip() and plain(x["text"]) in typed for x in names)
+
+
+def post_genie_ask(h, srv, q, member, scratch, name, n):
+    """What a request typed on the board or in Auto-build asks for (workspace_genie_ask): {"command", "names", "unknown", "by"}. The page sets
+    its own controls from it; no line, grade or chance is read or sent here.
+
+    Our own rules read it, always first and free. Only when the page says a name of theirs is on none of its boards ("names_ok": false) can the
+    typed words go to Google (genie_ai.choose), with this member's saved permission, asked and saved as in post_genie. A reading by Google takes
+    one of the day's questions. With none left, or when Google has nothing for us, the answer is the rules' own."""
+    import genie_ai
+    import workspace_genie as genie
+    import workspace_genie_ask as reader
+    if n > 4096:
+        h.rfile.read(n)
+        return h.send(413, {"error": "request too large"})
+    d = _read_json(h, srv, n)
+    if not d:
+        return h.send(400, {"error": "body must be a JSON object"})
+    text, surface, choice = d.get("text"), d.get("surface"), d.get("ai_permission")
+    if choice is not None and not isinstance(choice, bool):
+        return h.send(400, {"error": "ai_permission must be true or false"})
+    if surface not in ("board", "build"):
+        return h.send(400, {"error": "surface must be board or build"})
+    if not isinstance(text, str) or not text.strip():
+        return h.send(400, {"error": "text must be text"})
+    if len(text) > genie.QUESTION_MAX:
+        return h.send(413, {"error": "question_too_long", "max": genie.QUESTION_MAX})
+    if _limited(h, srv, "genie_ask", member, GENIE_ASK_PER_MIN):
+        return None
+    if choice is not None:
+        try:
+            genie_ai.set_permission(data_dir(), member, choice)
+        except genie.sqlite3.Error:                 # not saved: our rules answer, and the page asks again next time
+            pass
+    text = text.strip()
+    got = reader.read(text, surface)
+    out = {"command": got.get("command"), "names": got.get("names") or [], "unknown": got.get("unknown") or [], "by": "rules"}
+    asks = _genie_asks_google(h)
+    allowed = genie_ai.permission(data_dir(), member) if asks else None
+    if choice is False and allowed == "yes":        # as in post_genie: a "Not now" that could not be saved still holds for this request
+        allowed = "ask"
+    unsure = d.get("names_ok") is False and bool(out["names"] or out["unknown"] or not out["command"])
+    ask_first = allowed == "ask" and choice is None and d.get("ask_first") is True
+    if unsure and (allowed == "yes" or ask_first):
+        try:
+            left = genie.quota(data_dir(), member)["remaining_questions"]
+        except genie.sqlite3.Error:
+            left = 0
+        if left > 0 and ask_first:
+            return h.send(200, {"ai_permission": "ask"})
+        if left > 0:
+            try:                                    # the permission is read again right before a call: it may just have been taken back
+                said = genie_ai.choose(text, reader.system_for(surface), lambda doc: reader.from_google(doc, surface),
+                                       lambda: genie_ai.permission(data_dir(), member) == "yes" and genie_ai.reserve(data_dir(), member), surface)
+                if isinstance(said, dict) and said.get("command") and _typed_names(said.get("names") or [], text) and genie.reserve(data_dir(), member)[0]:
+                    out = {"command": said["command"], "names": said.get("names") or [], "unknown": [], "by": "google"}
+            except Exception:                       # noqa: BLE001 - what our own rules read stands
+                pass
+    return h.send(200, dict(out, **({"ai_permission": allowed} if asks else {})))
+
+
 def _record_for(h, srv, sport, book, rid):
     """The board's current display record for one line, or None (not on the board now, or not this member's sport)."""
     if _sport_q(h, srv, {"sport": sport}) is None:
@@ -5171,6 +5247,8 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
     # --- /changelog-bell-1220 ---
     if fn is None and name == "genie" and os.environ.get("SCOUT_GENIE") == "1":
         fn = GENIE["GET" if method == "GET" else "POST"]
+    if fn is None and method == "POST" and name == "genie-ask" and genie_all_on():      # launch part "genieall": off = the unknown-route answer
+        fn = post_genie_ask
     if (fn is None and method == "GET" and name in ("player-research", "player-split", "research-index", "community", "research-games")
             and os.environ.get("SCOUT_RESEARCH_1220") != "0" and _v3_request(h)):
         fn = {"player-research": get_player_research, "player-split": get_player_split, "research-index": get_research_index,
@@ -5233,7 +5311,7 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
             return h.send(404, {"error": "not found"})
         h.rfile.read(n)
         return h.send(403, {"error": "forbidden"})
-    if smoke_ns.active() and method == "POST" and fn in (post_alert_delivery, post_report_problem, post_genie):
+    if smoke_ns.active() and method == "POST" and fn in (post_alert_delivery, post_report_problem, post_genie, post_genie_ask):
         h.rfile.read(n)                              # smoke-test namespace: never an alert subscription, a report or a genie charge
         return h.send(403, {"error": "not in the test namespace"})
     _ST["srv"] = srv
