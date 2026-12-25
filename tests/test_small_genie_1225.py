@@ -69,6 +69,8 @@ def test_the_latest_twenty_are_not_all_there_are(q, matching):
 
 
 def test_only_what_is_saved_is_called_saved():
+    one = {"tally": {"n": 1, "over": 1, "under": 0, "push": 0}, "avg": 40, "matching": {"n": 3}}
+    assert "Only the latest result is counted in this answer." in said(doc(history=one), "last 5", topics=["history"])[0]
     ten = {"tally": {"n": 10, "over": 6, "under": 4, "push": 0}, "avg": 40}
     twenty, twelve = [{"value": v} for v in [40, 30] * 10], [{"value": v} for v in [40, 30] * 6]
     for history, n, latest in ((dict(ten, series=twenty, matching={"n": 20}), 20, False),        # twenty saved, twenty listed

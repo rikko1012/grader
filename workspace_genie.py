@@ -545,7 +545,7 @@ def _cards(topics, doc, side, q, allowed):
 def _few(n, few):
     """Why the answer counts fewer results than the question named. Never "saved" where there are more than this answer can count."""
     if few == "latest":
-        return f"Only the latest {n} results are counted in this answer."
+        return f"Only the latest {'result is' if n == 1 else f'{n} results are'} counted in this answer."
     return f"Only {n} {'result is' if n == 1 else 'results are'} saved on this card."
 
 
