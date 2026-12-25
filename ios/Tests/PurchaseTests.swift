@@ -129,7 +129,7 @@ final class MemberServer:URLProtocol {
         try await tap(.monthly)
         try await over("cancelled")
         XCTAssertTrue(MemberServer.orders.isEmpty)
-        try await store.setSimulatedError(nil,forAPI:.purchase)
+        storeSellsAgain()
         let before=session.revision
         try await tap(.monthly)
         try await board(Self.monthly,after:before)
@@ -146,8 +146,7 @@ final class MemberServer:URLProtocol {
         await access.restore()
         XCTAssertEqual(access.issue,.closed)
         XCTAssertTrue(session.showPlans && !access.busy && MemberServer.orders.isEmpty)
-        try await store.setSimulatedError(nil,forAPI:.appStoreSync)
-        try await store.setSimulatedError(nil,forAPI:.purchase)
+        storeSellsAgain()
         let before=session.revision
         await access.buy()
         try await board(Self.monthly,after:before)
@@ -287,7 +286,7 @@ final class MemberServer:URLProtocol {
             }
         }
         XCTAssertTrue(MemberServer.orders.isEmpty)
-        try await store.setSimulatedError(nil,forAPI:.purchase)
+        storeSellsAgain()
         let before=session.revision
         try await tap(.monthly)
         try await board(Self.monthly,after:before)
@@ -343,7 +342,7 @@ final class MemberServer:URLProtocol {
         try await store.setSimulatedError(.generic(.userCancelled),forAPI:.purchase)
         try await tap(.monthly)
         try await over("cancelled")
-        try await store.setSimulatedError(nil,forAPI:.purchase)
+        storeSellsAgain()
         SubscriptionAccess.entitlement=SubscriptionAccess.listed
         let before=session.revision
         try await tap(.monthly)
@@ -533,6 +532,11 @@ final class MemberServer:URLProtocol {
         _=await js("window.said.length=0; return ''")
         session.noteGesture()
         await post(plan,times:times)
+    }
+    /// Ends a simulated error. Set to nil instead, the test store of iOS 26.2 fails every later purchase with StoreKitError.unknown.
+    private func storeSellsAgain(){
+        store.resetToDefaultState()
+        store.disableDialogs=true
     }
     private func appleIsSilent(){
         SubscriptionAccess.entitlement={_ in
