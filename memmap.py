@@ -176,8 +176,13 @@ def mappings():
 
 
 def allocator():
-    """glibc's own account (mallinfo2): what malloc took from the system, what is in use and what is free but not given back."""
-    out = {"python_blocks": sys.getallocatedblocks()}
+    """What malloc took from the system, what is in use and what is free but not given back: the memory library's own account when the
+    process runs with it (web_allocator), else glibc's (mallinfo2). With the library on glibc holds nothing, and its zeros looked like an answer."""
+    import web_allocator
+    own = web_allocator.stats()
+    if own is not None:
+        return {"told_by": "jemalloc", "in_use_mb": own["in_use_mb"], "free_mb": round(own["held_mb"] - own["in_use_mb"], 1), "jemalloc": dict(web_allocator.STATE, **own)}
+    out = {"told_by": "glibc", "python_blocks": sys.getallocatedblocks()}
     try:
         libc = ctypes.CDLL("libc.so.6")
 
@@ -190,8 +195,7 @@ def allocator():
                    free_mb=round(i.fordblks / 1e6, 1), free_at_top_mb=round(i.keepcost / 1e6, 1), free_pieces=i.ordblks)
     except (OSError, AttributeError):
         pass
-    import web_allocator
-    out["jemalloc"] = dict(web_allocator.STATE, **(web_allocator.stats() or {}))        # on: the numbers above are only what others still ask glibc for
+    out["jemalloc"] = dict(web_allocator.STATE)
     return out
 
 
