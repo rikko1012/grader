@@ -124,10 +124,10 @@
    const close=Math.min(instant(r.event.start_utc),instant(r.event.lock_utc||r.event.start_utc),
      r.offer.expires_at?instant(r.offer.expires_at):Infinity);
    if(!(now<close))return {};
-   const sc=r.scout||{}, label=head.parentElement?.querySelector('#hub-decision .v3p-cmp3__t b');
+   const sc=r.scout||{}, label=[...head.parentElement?.querySelectorAll('#hub-decision :is(.v3p-cmp3__t b,.v3p-scale3__m.is-proj)')||[]].find(x=>x.getClientRects().length);
    const projection=n(sc.projection)&&sc.projection>=0&&!sc.hold&&!sc.chance_withheld&&!sc.letter_held&&
-     !sc.offer_fact?.chance_withheld&&!r.forecast_pending&&label?.getClientRects().length&&
-     label.textContent.trim()===sc.projection.toFixed(1)?sc.projection:null;
+     !sc.offer_fact?.chance_withheld&&!r.forecast_pending&&
+     label?.textContent.replace('Projection','').trim()===sc.projection.toFixed(1)?sc.projection:null;
    const cached=s.cache?.get('matchup'), price=cached?.data?.price;
    if(price&&typeof price.source==='string'&&price.source.trim()&&prob(price.p_team)&&price.p_team>0&&price.p_team<1&&
       instant(price.seen_at)<=now&&now<instant(price.expires_at)&&now<cached.expiry){

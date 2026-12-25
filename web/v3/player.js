@@ -2218,12 +2218,12 @@
     }
     var mc = marketChance(r, doc, side);
     if (mc) out += '<div class="v3p-mkt3"><b class="sc-num">' + esc(mc.v) + '</b><span>Book-implied chance' + (side ? ' of ' + esc(cap1(side)) : '') + '</span><small>' + esc((mc.full || mc.src) + ' · a market price, not the Grader’s estimate') + '</small></div>';
-    if (!out) return '';
+    var say = part('why') ? whyText(r, doc, side) : '';
+    if (!out) return say ? '<p class="v3p-cmp3__t v3p-cmp3__why">' + esc(say) + '</p>' : '';      /* no figures to fold: the last games alone */
     var sumr = [num(proj) ? '<b class="sc-num">' + esc(proj.toFixed(1)) + '</b> projected' : '', mc ? 'book-implied <b class="sc-num">' + esc(mc.v) + '</b>' : ''].filter(Boolean).join(' · ');
     if (num(proj) && ln != null && !mc) {
       sumr += ' · ' + (gap === 0 ? 'at the line' : esc(Math.abs(gap).toFixed(1)) + (gap > 0 ? ' above' : ' below'));
     }
-    var say = part('why') ? whyText(r, doc, side) : '';
     /* a wide window has no summary row (the figures stand open): there the last games take the first line's place, over the bar with the projection and the line */
     var wide = say && whyText(r, doc, side, num(proj) && ln != null);
     if (say) sumr = esc(say);
