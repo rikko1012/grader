@@ -3136,6 +3136,7 @@ def _hits_pass(srv, items, key, cols, budget, board=None):
             failed = failed or e
     if failed is not None:
         _hits_log(key, failed)
+        failed = None                       # an error kept in a variable keeps this whole pass, and with it the board, in memory
     pend &= {f"{book}|{rid}" for (book, rid), _ in items}   # rows gone from the board stop waiting
     d['rows'] = rows
     body = json.dumps({"rows": rows, "complete": complete}, separators=(",", ":")).encode()

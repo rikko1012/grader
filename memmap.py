@@ -190,6 +190,8 @@ def allocator():
                    free_mb=round(i.fordblks / 1e6, 1), free_at_top_mb=round(i.keepcost / 1e6, 1), free_pieces=i.ordblks)
     except (OSError, AttributeError):
         pass
+    import web_allocator
+    out["jemalloc"] = dict(web_allocator.STATE, **(web_allocator.stats() or {}))        # on: the numbers above are only what others still ask glibc for
     return out
 
 

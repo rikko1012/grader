@@ -7,6 +7,9 @@ ENV PYTHONUNBUFFERED=1 \
     CS2_DATA_DIR=/data \
     PORT=8000
 
+# web_allocator.py: the memory library the web process starts itself with (SCOUT_JEMALLOC=0 = Python's own, as before)
+RUN apt-get update && apt-get install -y --no-install-recommends libjemalloc2 && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
