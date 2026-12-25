@@ -197,11 +197,11 @@ def test_steady_answers_that_take_too_long_leave_a_doubt(data_dir, health, monke
     assert service_life.stop_doubt() == "", "switched off: only how often it was asked counts"
 
 
-@pytest.mark.parametrize("slow", [0, 0.8])
+@pytest.mark.parametrize("slow", [0, 2.5])
 def test_it_asks_its_own_front_door(data_dir, health, monkeypatch, slow):
     """The real web server and its real answer, with a disk that is slow or not."""
     import threading, time
-    monkeypatch.setattr(service_life, "ASK_S", 0.4)
+    monkeypatch.setattr(service_life, "ASK_S", 1.5)
     monkeypatch.setattr(web.store, "db_path", lambda real=web.store.db_path: time.sleep(slow) or real())
     health["door"] = None
     srv = service.Server(("127.0.0.1", 0))
@@ -223,7 +223,7 @@ SLOW_LIFE = """
 import sys, time
 from sports import service, service_life, web
 service_life._HEALTH["born"] -= 3600                  # it has been up for an hour
-service_life.PULSE_S, service_life.ASK_S = .5, 1.0
+service_life.PULSE_S, service_life.ASK_S = .5, 3.0
 real, slow = web.store.db_path, float(sys.argv.pop())
 web.store.db_path = lambda: time.sleep(slow) or real()
 service.main([])
@@ -231,7 +231,7 @@ service.main([])
 
 
 @pytest.mark.skipif(__import__("os").name != "posix", reason="Render stops a Linux process with SIGTERM")
-@pytest.mark.parametrize("slow", [0, 1.5])
+@pytest.mark.parametrize("slow", [0, 4.5])
 def test_a_real_service_that_answers_steadily_but_too_slowly(tmp_path, slow):
     import os, signal, socket, subprocess, sys, time, urllib.request
     from pathlib import Path
@@ -239,7 +239,8 @@ def test_a_real_service_that_answers_steadily_but_too_slowly(tmp_path, slow):
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("SPORTS_", "SCOUT_", "RENDER"))}
-    env.update(SPORTS_DATA_DIR=str(tmp_path), CS2_DATA_DIR=str(tmp_path), RENDER_GIT_COMMIT="aaa", PORT=str(port), SPORTS_TOKEN_SECRET="s" * 40)
+    env.update(SPORTS_DATA_DIR=str(tmp_path), CS2_DATA_DIR=str(tmp_path), RENDER_GIT_COMMIT="aaa", PORT=str(port), SPORTS_TOKEN_SECRET="s" * 40,
+               SPORTS_RECORD_WARM_1221="0")                         # nothing heavy starts beside the questions
     p = subprocess.Popen([sys.executable, "-c", SLOW_LIFE, str(slow)], cwd=Path(service.__file__).parents[1], env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
