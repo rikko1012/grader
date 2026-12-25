@@ -139,11 +139,11 @@ class Handler(BaseHTTPRequestHandler):
             allowed=set('abcdefghijklmnopqrstuvwxyz0123456789-')
             mark=a.get('mark','')
             if 0<len(mark)<50 and set(mark)<=allowed:
-                print('PHONE',mark,flush=True)
+                sys.stdout.write('PHONE '+mark+'\n');sys.stdout.flush()          # one write: the threads' lines never run into each other
             return self.answer(b'{}','application/json')
         value=doc(p,a)
         if value is not None:return self.answer(json.dumps(value).encode(),'application/json')
-        if p.startswith('/api/'):print('Not replayed',p[:65],flush=True)
+        if p.startswith('/api/'):sys.stdout.write('Not replayed '+p[:65]+'\n');sys.stdout.flush()
         self.answer(b'{}','application/json',404)
 
 if __name__=='__main__':

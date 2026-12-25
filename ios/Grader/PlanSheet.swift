@@ -26,7 +26,7 @@ struct OpeningBoard:View {
                     .shadow(color:Ink.blue.opacity(0.55),radius:26)
                     .scaleEffect(arrived || still ? 1:0.6)
                     .accessibilityHidden(true)
-                Text("You're in.").font(.largeTitle.weight(.heavy)).tracking(-0.9)
+                Text("You’re in.").font(.largeTitle.weight(.heavy)).tracking(-0.9)
                 HStack(spacing:10) {
                     ProgressView().tint(Ink.blue)
                     Text("Opening your board").font(.headline).foregroundStyle(Ink.muted)
@@ -74,10 +74,13 @@ struct SubscriptionSheet:View {
     private var offer:some View {
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
-                Text(paid ? "You're subscribed.":"Get today's board.")
+                Text(paid ? "You’re subscribed.":"Get today’s board.")
                     .font(.largeTitle.weight(.heavy)).tracking(-0.9)
                     .accessibilityAddTraits(.isHeader)
-                if !paid {
+                if paid {
+                    Text("Your plan through Apple is active. One more tap opens your board.")
+                        .font(.body).foregroundStyle(.white)
+                } else {
                     VStack(alignment:.leading,spacing:8) {
                         gain("Grades with our projection and chance")
                         gain("The same line on other apps")
@@ -90,9 +93,9 @@ struct SubscriptionSheet:View {
                         }
                     }.padding(.top,2)
                     if type.isAccessibilitySize {terms}
-                    Text("Apple's plan is Prop Grader. Pay on Whop outside the app and you get the 1Time Esports plays too.")
+                    Text("Apple’s plan is Prop Grader. Pay on Whop outside the app and you get the 1Time Esports plays too.")
                         .font(.footnote).foregroundStyle(.white)
-                    Text("Already a member through Whop? Close this and sign in, so you don't pay twice.")
+                    Text("Already a member through Whop? Close this and sign in, so you don’t pay twice.")
                         .font(.footnote).foregroundStyle(Ink.muted)
                 }
                 Button{access.manage()} label:{

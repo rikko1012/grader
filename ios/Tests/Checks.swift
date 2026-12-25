@@ -33,7 +33,7 @@ import JavaScriptCore
             precondition(open.count<=170 && after.count<=170,open)
             if fault == .pending {precondition(after==open && fault.state == .pending);continue}
             // Paid: never again a word that sends somebody back to buying, and always the way to the board.
-            precondition(fault.state == .failed && after.hasPrefix("You're subscribed") && after.contains("never charges you"),after)
+            precondition(fault.state == .failed && after.hasPrefix("You’re subscribed") && after.contains("never charges you"),after)
             precondition(!after.contains("Nothing was bought") && [.board,.close].contains(fault.wayOn(paid:true)),after)
         }
         precondition(AccessIssue.refused(7).words(paid:false).contains("(code 7)"))

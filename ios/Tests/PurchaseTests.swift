@@ -172,7 +172,7 @@ final class MemberServer:URLProtocol {
             try await over(issue.map{"failed: "+$0.words(paid:false)})
             if issue==nil {
                 let last=await heard().last ?? ""
-                XCTAssertTrue(last.hasPrefix("failed: Apple didn't complete this purchase (code "),last)
+                XCTAssertTrue(last.hasPrefix("failed: Apple didn’t complete this purchase (code "),last)
             }
         }
         XCTAssertTrue(MemberServer.orders.isEmpty)
@@ -306,7 +306,7 @@ final class MemberServer:URLProtocol {
         MemberServer.reset()
     }
     private func js(_ body:String,_ values:[String:Any]=[:]) async -> String {
-        (try? await page.callAsyncJavaScript(body,arguments:values,in:nil,in:.page)) as? String ?? ""
+        (try? await page.callAsyncJavaScript(body,arguments:values,in:nil,contentWorld:.page)) as? String ?? ""
     }
     /// What the page was told, in order.
     private func heard() async -> [String] {

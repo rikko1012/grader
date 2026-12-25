@@ -581,7 +581,7 @@ extension GraderSession {
     /// Tells a purchase state to the page that asked, and to no other. False when that page is gone or does not listen.
     @discardableResult func tell(_ state:PurchaseState,_ text:String,to asker:PageTicket) async -> Bool {
         guard let w=asker.web,w===web,asker.page==page,Site.firstParty(w.url) else{return false}
-        let heard=try? await w.callAsyncJavaScript(PurchasePage.tell,arguments:["state":state.rawValue,"text":text],in:nil,in:.page)
+        let heard=try? await w.callAsyncJavaScript(PurchasePage.tell,arguments:["state":state.rawValue,"text":text],in:nil,contentWorld:.page)
         return heard as? Bool ?? false
     }
     func openPlans() {
@@ -663,7 +663,7 @@ extension GraderSession {
             if !loading,!web.isLoading,web.url != nil{break}
         }
         func js(_ body:String) async -> String {
-            (try? await web.callAsyncJavaScript(body,arguments:[:],in:nil,in:.page)) as? String ?? "no answer"
+            (try? await web.callAsyncJavaScript(body,arguments:[:],in:nil,contentWorld:.page)) as? String ?? "no answer"
         }
         let ask="window.webkit.messageHandlers.pgPurchase.postMessage({action:'subscribe',plan:'yearly',next:'/#/board?welcome=1&sports=&apps=&focus=board'}); return 'asked'"
         let said="return JSON.stringify(window.pgSaid)"

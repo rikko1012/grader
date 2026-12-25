@@ -44,27 +44,27 @@ enum AccessIssue:Error,Equatable {
     /// Plain words that also say whether anything was bought. `paid`: Apple has confirmed the plan, only the board is still missing.
     func words(paid:Bool)->String {
         if paid && self == .conflict {
-            return "You're subscribed, but another membership is signed in on this phone. Sign out first, then tap Restore purchases. That never charges you."
+            return "You’re subscribed, but another membership is signed in on this phone. Sign out first, then tap Restore purchases. That never charges you."
         }
         if paid && self != .pending {
-            return "You're subscribed, but your board didn't open yet. Opening it again never charges you."
+            return "You’re subscribed, but your board didn’t open yet. Opening it again never charges you."
         }
         switch self {
         case .conflict:return "Another membership is signed in on this phone. Sign out first, then subscribe. Nothing was bought."
-        case .unavailable:return "Apple's plans didn't load. Check your connection, then try again. Nothing was bought."
+        case .unavailable:return "Apple’s plans didn’t load. Check your connection, then try again. Nothing was bought."
         case .disabled:return "New Apple subscriptions are paused right now. Please try again later. Nothing was bought."
-        case .unreachable:return "Prop Grader didn't answer. Check your connection, then try again. Nothing was bought."
+        case .unreachable:return "Prop Grader didn’t answer. Check your connection, then try again. Nothing was bought."
         case .interrupted:return "This stopped because your session changed. Please try again. Nothing was bought."
-        case .notAllowed:return "This iPhone doesn't allow purchases. Check Screen Time in Settings, then try again. Nothing was bought."
-        case .notSold:return "This plan isn't available in your App Store right now. Nothing was bought."
+        case .notAllowed:return "This iPhone doesn’t allow purchases. Check Screen Time in Settings, then try again. Nothing was bought."
+        case .notSold:return "This plan isn’t available in your App Store right now. Nothing was bought."
         case .billing:return "Apple is still trying to take your last payment. Check your payment method with Apple. Nothing new was bought."
-        case .refused(let code):return "Apple didn't complete this purchase (code \(code)). Check your Apple Account in Settings, then try again. Nothing was bought."
+        case .refused(let code):return "Apple didn’t complete this purchase (code \(code)). Check your Apple Account in Settings, then try again. Nothing was bought."
         case .offline:return "The connection to Apple dropped, so no purchase was confirmed. Check your connection, then try again."
         case .pending:return "Waiting for approval. Your board opens here once Apple confirms it. Nothing is charged before that."
-        case .verification,.delivery:return "Apple took the order, but its record couldn't be checked. Tap Restore purchases. That never charges you."
+        case .verification,.delivery:return "Apple took the order, but its record couldn’t be checked. Tap Restore purchases. That never charges you."
         case .missing:return "Apple shows no active Prop Grader plan for this Apple Account. Nothing was charged."
         case .closed:return "No purchase was made. You can try again, or restore purchases if you already have a plan."
-        case .restoring:return "Apple didn't share your purchases. Check your connection and your Apple Account, then try again. Nothing was charged."
+        case .restoring:return "Apple didn’t share your purchases. Check your connection and your Apple Account, then try again. Nothing was charged."
         }
     }
     func wayOn(paid:Bool)->WayOn {
