@@ -22,8 +22,10 @@ import sys
 import time
 
 LIB = "/usr/lib/{}-linux-gnu/libjemalloc.so.2"
-# two arenas are enough where one thread runs at a time; pages nobody uses go back after three seconds, by jemalloc's own thread
-CONF = "background_thread:true,narenas:2,dirty_decay_ms:3000,muzzy_decay_ms:0"
+# two arenas are enough where one thread runs at a time; pages nobody uses go back after three seconds, by jemalloc's own thread.
+# tcache_max: every thread keeps some freed pieces for itself, up to this size. With jemalloc's own 32 KB each open connection that had
+# been given one answer held 300 KB while it waited for the next question (3,000 of them: 1 GB); with 1 KB it is 70 KB, at the same speed.
+CONF = "background_thread:true,narenas:2,dirty_decay_ms:3000,muzzy_decay_ms:0,tcache_max:1024"
 MARK = "SCOUT_JEMALLOC_STARTED"                 # "1" = this process was started again with it; a second time never happens
 OURS = ("PYTHONMALLOC", "LD_PRELOAD", "MALLOC_CONF")
 TRIAL = "import ctypes, json, sqlite3; v = ctypes.c_char_p(); n = ctypes.c_size_t(8); " \
