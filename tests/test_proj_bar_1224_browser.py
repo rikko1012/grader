@@ -35,7 +35,7 @@ def test_the_projection_stands_in_a_column_of_its_own(engines, env, monkeypatch,
     c, p = open_fixture(engines(which), env, monkeypatch, {"width": width, "height": 778}, "dark", "nba")
     try:
         said = p.evaluate("document.querySelector('#hub-detail .h-card-head').__v3Card.doc.record.scout.projection")
-        p.wait_for_function("document.querySelector('#hub-detail .v3s-readout').textContent.includes('of 24')", timeout=25000)      # the longer list of games is in (the first page of an engine on a busy GitHub machine takes over 6 s)
+        p.wait_for_function("document.querySelector('#hub-detail .v3s-readout').textContent.includes('of 24')")      # the longer list of games is in
         for n in (5, 10, 20):
             press(p, n)
             f = p.evaluate(CHART)
