@@ -14,17 +14,21 @@ import research_focus as focus
 import whop_auth
 import tests.test_player_splits_browser as splits
 from tests.test_app_feel_1222_browser import APP, SAFARI, Finger
+from tests.test_cs2_matchups_browser import comparison
 from tests.test_edge_truth_1224_browser import edge_page
 from tests.test_ev_arb_states_browser import _draftable
 from tests.test_expansion_main_board import expansion  # noqa: F401
 from tests.test_hub_shell_browser import market_doc
+from tests.test_img_cache import png
 from tests.test_launch_feel_browser import engines  # noqa: F401
 from tests.test_pickem_ev_browser import ev_on  # noqa: F401
 from tests.test_player_splits_browser import open_fixture, switches, tab3  # noqa: F401
 from tests.test_recents_1224_browser import FIVE, STRIP, kept, search, tab  # noqa: F401
 from tests.test_research_focus_browser import fake_source
 from tests.test_ui_qol_1216_browser import member_flags, ROW  # noqa: F401
+from tests.test_ui_v3_card_layout3_browser import l3_page, open3
 from tests.test_ui_v3_faces_browser import ic, ix, nba_index, seed_pictures
+from tests.test_ui_v3_player_browser import setup
 from tests.test_upgrade_browser import add_two_on_underdog, cs2_board, ctx, env, no_h_scroll, OWNER  # noqa: F401
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -265,7 +269,7 @@ def pictures(monkeypatch, tmp_path):
     ix.reset()
 
 
-def test_a_picture_that_failed_is_asked_for_once_more_and_never_a_third_time(browser, env, monkeypatch, pictures):  # noqa: F811
+def test_a_picture_that_failed_is_asked_for_once_more_and_then_seldom(browser, env, monkeypatch, pictures):  # noqa: F811
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     idx = nba_index()
     urls = [u for v in idx["p"].values() for u in v[:2] if u]
@@ -300,6 +304,85 @@ def test_a_picture_that_failed_is_asked_for_once_more_and_never_a_third_time(bro
         p.wait_for_timeout(600)
         assert asked.count(gone) == 3, asked
         assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+MOVE = "() => { const i = document.createElement('i'); document.querySelector('#u-hub').append(i); i.remove(); }"      # the page paints, as it does while prices move
+
+
+def test_the_pictures_come_back_by_themselves_after_a_restart_of_the_server(browser, env, monkeypatch, pictures):  # noqa: F811
+    """a gap longer than the first two tries: the letters stayed until the page was loaded again"""
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    c = phone(browser, env)
+    try:
+        asked, down = [], [True]
+
+        def picture(r):
+            asked.append(r.request.url.split("/img/")[1])
+            return r.fulfill(status=502, body="") if down[0] else r.continue_()
+        c.route("**/img/p/nba/*", picture)
+        c.route("**/img/t/nba/*", picture)
+        c.add_init_script("Math.random = () => 0")                                 # tries after 3 s, 18 s more and 108 s more
+        look = "['.v3f-img', '.v3f-badge'].map(q => document.querySelectorAll('#hub-rows .u-face > ' + q + '.is-in').length)"
+
+        def run(ms):
+            for _ in range(ms // 400):
+                p.evaluate(MOVE)
+                p.wait_for_timeout(400)
+        p = page(c, env.url + "/#scout/board?sport=nba")
+        p.wait_for_selector("#hub-rows .u-face[data-v3f]", state="attached")
+        run(12000)
+        n = {u: asked.count(u) for u in set(asked)}
+        assert n and set(n.values()) == {2} and p.evaluate(look) == [0, 0], n       # no flood while it is down
+        down[0] = False
+        run(12000)
+        all_ = p.evaluate("[document.querySelectorAll('#hub-rows .u-face[data-v3f^=\"/img/\"]').length, document.querySelectorAll('#hub-rows .u-face[data-v3f*=\"|/img/\"]').length]")
+        assert p.evaluate(look) == all_ and min(all_) > 0, (p.evaluate(look), all_)
+        assert not p.errors, p.errors
+        # and at once for a member who comes back to the page
+        down[0] = True
+        asked.clear()
+        p = page(c, env.url + "/#scout/board?sport=nba")
+        p.wait_for_selector("#hub-rows .u-face[data-v3f]", state="attached")
+        run(6000)
+        assert p.evaluate(look) == [0, 0] and all(2 <= asked.count(u) <= 3 for u in asked), asked      # 3: the picture started before its row failed as the row asked
+        down[0] = False
+        p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        p.wait_for_timeout(1500)
+        assert p.evaluate(look) == all_, p.evaluate(look)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_the_photos_of_the_two_player_card_follow_the_same_rule(browser, env, monkeypatch):  # noqa: F811
+    setup(env, monkeypatch, "dark")
+    c, p = l3_page(browser, env, {"width": 390, "height": 844})
+    try:
+        asked, down = [], [True]
+
+        def picture(r):
+            asked.append(r.request.url.split("/img/")[1])
+            return r.fulfill(status=502, body="") if down[0] else r.fulfill(status=200, content_type="image/png", body=png(64, 64))
+        p.route("**/img/p/cs2/*", picture)
+        p.route("**/api/upgrade/player-compare?*", lambda r: r.fulfill(json=comparison()))
+        p.add_init_script("Math.random = () => 0")
+        p.reload()
+        open3(p, "cs2", "vargo")
+        p.evaluate("window.ScoutV3.duoPhoto = pid => ({portrait: '/img/p/cs2/' + pid + '.webp?v=1', logo: ''})")      # pictures only this card asks for
+        tab3(p, "duo")
+        box = p.locator("#hub-detail .d-person").first
+        box.locator(".d-portrait").wait_for()
+        for _ in range(20):
+            p.evaluate("window.ScoutV3.duos.photosReady()")                         # as each new list of pictures does
+            p.wait_for_timeout(400)
+        mine = "p/cs2/" + box.locator(".d-portrait").get_attribute("data-face") + ".webp?v=1"
+        assert asked.count(mine) == 2, asked                                        # once more after 3 s, and no third time at once
+        assert box.locator(".d-portrait[data-missing] span").count() == 1 and not box.locator(".d-portrait img").count()      # its letters stand
+        down[0] = False
+        box.locator(".d-portrait.d-ready img").wait_for(timeout=24000)               # nobody asks: the card paints itself with the third try
+        assert asked.count(mine) == 3 and not p.errors, (asked, p.errors)
     finally:
         c.close()
 
@@ -416,6 +499,33 @@ def test_the_app_shows_the_figures_of_board_and_edge_larger_and_no_card_grows(br
         c.close()
 
 
+@pytest.mark.parametrize("w", [375, 402, 440])
+def test_every_name_in_the_open_filters_of_edge_has_one_size_in_the_app(browser, env, expansion, ev_on, monkeypatch, w):  # noqa: F811
+    monkeypatch.delenv("SCOUT_APP_SCALE", raising=False)
+    c = phone(browser, env, "app", w)
+    try:
+        p = page(c, env.url + "/#/ev", ".ev-drawer>summary")
+        p.locator(".ev-drawer>summary").click()
+        p.locator("#ev-preset").select_option("custom")                            # with a weight for each book
+        p.wait_for_selector(".ev-weights>label")
+        got = p.evaluate("""[...document.querySelectorAll('.ev-drawer :is(.ev-bar,.ev-grid,.ev-req,.ev-weights)>:is(label,legend)')].map(e => {
+          const f = e.querySelector('select,input:not([type=checkbox])'), r = e.getBoundingClientRect(); return [e.textContent.trim().slice(0, 24), parseFloat(getComputedStyle(e).fontSize), Math.round(r.bottom), f && Math.round(f.getBoundingClientRect().top)]; })""")
+        names = " ".join(x[0] for x in got)
+        assert all(n in names for n in ("Search", "How books count", "Fewest independent", "Least money", "Largest book cut", "To hit from", "To hit up to", "How much each book")), got
+        assert {x[1] for x in got} == {15}, got
+        rows = {}
+        for _, _, low, field in got:
+            if field is not None:
+                rows.setdefault(low, set()).add(field)
+        assert all(len(v) == 1 for v in rows.values()), rows                       # a name on two lines moves no field out of its row
+        if w == 402:
+            shot(p, "4-labels-app-ev-filters")
+        no_h_scroll(p)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
 @pytest.mark.parametrize("w", [375, 402])
 def test_the_app_reads_the_labels_around_the_big_chance_at_15px(browser, env, monkeypatch, w):  # noqa: F811
     monkeypatch.delenv("SCOUT_APP_SCALE", raising=False)
@@ -462,3 +572,33 @@ def test_no_word_on_the_dark_card_of_the_site_is_under_11px(browser, env, monkey
             assert not p.errors, p.errors
         finally:
             c.close()
+
+
+LIFTED = """() => { const el = [...document.querySelectorAll('#hub-detail :is(small,text)')].filter(e => e.getClientRects().length && e.textContent.trim()), size = () => el.map(e => parseFloat(getComputedStyle(e).fontSize)), rules = [];
+  for (const s of document.styleSheets) { let r; try { r = s.cssRules; } catch (e) { continue; } for (const q of r) if (/\\.h-tile\\b.*\\.h-stat-groups\\b/.test(q.selectorText || '') && !q.selectorText.includes('data-theme')) rules.push(q); }
+  const now = size(); rules.forEach(q => { q.style.fontSize = ''; }); const before = size(); rules.forEach(q => { q.style.fontSize = '11px'; });
+  return {rules: rules.length, up: before.filter((b, i) => now[i] > b).length, down: el.map((e, i) => [e.textContent.trim().slice(0, 30), before[i], now[i]]).filter(x => x[2] < x[1]),
+    notes: el.map((e, i) => [e, now[i]]).filter(x => x[0].matches('#hub-card-body :is(.h-fx-table,.h-stat-groups) small')).map(x => x[1])}; }"""
+
+
+@pytest.mark.parametrize("sport", ["cs2", "nba", "nfl"])
+@pytest.mark.parametrize("kind", ["site", "app"])
+def test_lifting_the_smallest_words_makes_no_note_of_the_dark_card_smaller(browser, env, monkeypatch, kind, sport):  # noqa: F811
+    monkeypatch.setattr(splits, "context", lambda b, e, size, **kw: phone(b, e, kind, 402))
+    c, p = open_fixture(browser, env, monkeypatch, {"width": 402, "height": 778}, "dark", sport)
+    try:
+        up, notes = 0, []
+        for t in p.evaluate("[...document.querySelectorAll('.v3p-tabs3 [data-v3p-tab]')].map(n => n.dataset.v3pTab)"):
+            p.evaluate("t => document.querySelector('.v3p-tabs3 [data-v3p-tab=\"' + t + '\"]').click()", t)
+            p.wait_for_timeout(450)
+            p.evaluate("document.querySelectorAll('#hub-detail details').forEach(d => { d.open = true; })")
+            got = p.evaluate(LIFTED)
+            assert got["rules"] and got["down"] == [], (sport, t, got)
+            up += got["up"]
+            notes += got["notes"]
+            if t == "stats":
+                shot(p, f"4-stats-notes-{kind}-{sport}")
+        assert up and notes and min(notes) >= 13, (up, notes)                      # the 10 px words are up, "n=12" and "8 played" stand at 13
+        assert not p.errors, p.errors
+    finally:
+        c.close()
