@@ -89,6 +89,7 @@ SWITCHES = (
     Switch("SCOUT_TOOLS_NEW", _W, "Sheets, Compare and player pages open inside the board's page; 0 = the old pages."),
     Switch("SCOUT_SEO", _W, "Search engine tags, sitemap and public sport pages."),
     Switch("SCOUT_JEMALLOC", _W, "The web process gives memory it no longer needs back within seconds (read by web_allocator.py before anything else)."),
+    Switch("SCOUT_JEMALLOC_REST", _W, "After a crash with that memory library the next starts leave it alone for a day; 0 = they use it all the same."),
     Switch("SCOUT_AUTOBUILD_WARM", _W, "Prepares Auto-build in the background so the first build is quick."),
     Switch("SCOUT_REVIEW_ASK", _W, "Asks a member whose slip won for a review."),
     Switch("SCOUT_LANDING_MULTI", _W, "Landing page names every sport and app."),

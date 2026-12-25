@@ -84,7 +84,7 @@ def test_the_words_google_could_not_read_are_passed_on(web):
 @pytest.mark.parametrize("text, surface, doc, want", [
     ("nba unders b or better no lakrs", "board", {"command": {"sports": ["nba"], "side": "over"}, "names": [{"text": "lakrs", "out": True}]}, None),          # turned round
     ("4 pick nba slip on underdog no la lakrs", "build", {"command": {"sports": ["nba"], "picks": 4}, "names": [{"text": "lakrs", "out": True}]},              # left out: kept
-     {"command": {"sports": ["nba"], "picks": 4, "book": "underdog"}, "names": [{"text": "lakrs", "out": True}], "unknown": []}),
+     {"command": {"sports": ["nba"], "picks": 4, "slips": 1, "book": "underdog"}, "names": [{"text": "lakrs", "out": True}], "unknown": []}),
     ("nba overs nfl unders zzgr", "board", {"command": {"sports": ["nba", "nfl"], "side": "over"}, "names": [{"text": "zzgr"}]},                               # refused by us stays so
      {"command": {"sports": ["nba", "nfl"]}, "names": [{"text": "zzgr", "out": False}], "unknown": ["overs", "unders"]}),
     ("nba overs knickz", "board", {"command": {"sports": ["nba"], "side": "over"}}, {"command": {"sports": ["nba"], "side": "over"}, "names": [], "unknown": ["knickz"]}),

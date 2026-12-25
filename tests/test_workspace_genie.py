@@ -219,7 +219,7 @@ def test_v3_answers_state_no_bo3_number_and_v3_off_is_unchanged(genv, monkeypatc
     ("are they hurt", None), ("wats up with this one", None), ("minutes lately?", None), ("will he hit if Smith is out", None), ("how many times has he not cleared", None),
     ("did he ever fail to clear it", None), ("how often does he clear 25", None), ("how many games did he clear 20 in", None), ("how many has he had against zone", None),
     ("what are the chances they win", None), ("is he likely to play tonight", None), ("how many shots will the opponent take tonight", None),
-    ("how has he done lately and against this team", None), ("whats his rating and last 10", None), ("can i cash out", None), ("how do units work", None),
+    ("how has he done lately and against this team", None), ("whats his rating and last 10", None), ("can i cash out", None), ("how do units work", (["unit"], None)),
     ("how many assists did he average", None), ("", None), ("?!", None)])
 def test_a_plain_question_is_known_without_help(q, want):
     assert genie.sure(q, "Kills", 38.5, "nfl", "LV") == want

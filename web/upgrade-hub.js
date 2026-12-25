@@ -298,11 +298,11 @@ export function mount(C) {
     '3s':'threes','3pt':'threes','3pm':'threes','3ptm':'threes',pointers:'threes',pointer:'threes',three:'threes',hs:'headshots',headshot:'headshots',kill:'kills',death:'deaths',ks:'strikeouts',strikeout:'strikeouts',steal:'steals',block:'blocks',blk:'blocks',blks:'blocks',stl:'steals',stls:'steals',tos:'turnovers',turnover:'turnovers',
     passing:'pass',rushing:'rush',receiving:'receiving',ace:'aces',shot:'shots',goal:'goals',tackle:'tackles',save:'saves',game:'games',attempt:'attempts',att:'attempts',completion:'completions',cmp:'completions',target:'targets',made:'',fg:'',total:'',player:''};
   const STAT_SET={pra:'points rebounds assists',pr:'points rebounds',pa:'points assists',ra:'rebounds assists',stocks:'blocks steals',pass_yds:'pass yards',rush_yds:'rush yards',rec_yds:'receiving yards',rush_rec_yds:'rush receiving yards',pass_rush_yds:'pass rush yards'};
-  const statWords=s=>{const t=fold(s).replace(/3[- ]?(?:pt|pointers?|point)s?(?: field goals?)?/g,'threes').replace(/blocked shots?/g,'blocks').replace(/\brec (?=y(?:ar)?ds)/g,'receiving ');
+  const statWords=s=>{const t=fold(s).replace(/3[- ]?(?:pt|pointers?|point)s?(?: field goals?)?/g,'threes').replace(/blocked shots?/g,'blocks').replace(/\brec (?=y(?:ar)?ds|tds?\b)/g,'receiving ').replace(/\bfgs? (?=made|att)/g,'field goals ').replace(/\bw\/ ?/g,'with ');
     return new Set((STAT_SET[t.replace(/[ +]/g,'_')]||t).split(/[^a-z0-9]+/).map(w=>STAT_WORD[w]??w).filter(Boolean));};
   /* words of a market's name that make it no other market, and the wider asks: "yards" is every yards market, "touchdowns" every kind but the first */
   const STAT_NOISE=/^(?:\d.*|maps?|on|in|the|combo|pitchers?|goalies?|goalkeepers?|half|quarter|period)$/;
-  const STAT_WIDE={yards:['pass','rush','receiving','receptions'],touchdowns:['pass','rush','receiving','receptions','anytime','scorer'],shots:['goals'],fantasy:['points','score'],int:['pass','thrown'],runs:['scored'],'earned runs':['allowed']};
+  const STAT_WIDE={yards:['pass','rush','receiving','receptions'],touchdowns:['pass','rush','receiving','receptions','anytime','scorer'],shots:['goals'],completions:['pass'],fantasy:['points','score'],int:['pass','thrown'],runs:['scored'],'earned runs':['allowed']};
   const STAT_SEEN=new Map();
   function statFits(r,word) {
     const id=r.sport+'|'+r.market.stat+'|'+r.market.stat_label;
@@ -4139,7 +4139,7 @@ export function mount(C) {
       <div class="h-gem-row"><button type="button" data-hub="genie-ok" data-id="0">Not now</button><button type="button" data-hub="genie-ok" data-id="1">Allow</button></div>
       <p class="h-gem-note"><a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></p></div>`;
   const permLine=()=>{const s=R.me.features?.genie_ai;return s!=='yes'&&s!=='no'?'':`<p class="h-gem-line"><span id="hub-ask-ai-s">Google’s Gemini ${s==='yes'?'reads':'does not read'} what you type here.</span> <button type="button" id="hub-ask-ai" data-hub="genie-ai" aria-describedby="hub-ask-ai-s">${s==='yes'?'Turn off':'Change'}</button></p>`;};
-  const plainSay=x=>String(x).replace(/That wish is outside my lamp\.\s*/,'').replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu,'').trim();
+  const plainSay=x=>(C.localSay||String)(x).replace(/That wish is outside my lamp\.\s*/,'').replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu,'').trim();
   const phoneSheet=()=>launched('share')&&typeof navigator.share==='function'&&matchMedia('(pointer: coarse)').matches;
   const SUGGEST=['What is the projection?','How often did this line hit?','What is the head-to-head?','Is there a better line elsewhere?'];
   const ASKS=[['Should I take it?','Grader’s pick'],['How often did this line hit?','Past results'],['What is the head-to-head?','Head-to-head'],['Is there a better line elsewhere?','Better line'],['What is the projection?','Projection']];
@@ -4185,7 +4185,7 @@ export function mount(C) {
       if(R.me.features)R.me.features.genie_ai=d.ai_permission;
       if(G.seq!==tok)return void(!G.busy&&!G.perm&&H.cardTab==='ask'&&paintBody());   /* another side or line by now: only the switch is new */
       if(d.ai_permission==='ask'&&!d.sentences){G.perm={q};return;}
-      G.ans=Array.isArray(d.sentences)?d.sentences:[];G.cards=Array.isArray(d.cards)?d.cards:null;G.quota=d.quota||null;G.intro=typeof d.intro==='string'?d.intro:null;
+      G.ans=Array.isArray(d.sentences)?d.sentences.map(x=>(C.localSay||String)(x)):[];G.cards=Array.isArray(d.cards)?d.cards:null;G.quota=d.quota||null;G.intro=typeof d.intro==='string'?d.intro:null;
     } catch(e) {
       if(G.seq!==tok)return;
       const c=e.status||0;
