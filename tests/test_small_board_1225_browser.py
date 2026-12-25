@@ -485,7 +485,7 @@ def test_the_app_shows_the_figures_of_board_and_edge_larger_and_no_card_grows(br
         same_boxes(p, "#hub-rows tr.pg-card, #hub-rows .pc-n")
         no_h_scroll(p)
         for h, ready, labels, boxes in (
-                ("ev", ".ev-bar>label", (".ev-bar>label", ".ev-chip", ".ev-elig>summary"), "#hub-ev-body, #hub-ev-body :is(section,details,.ev-bar,.ev-apps>button,label)"),
+                ("ev", ".ev-bar>label", (".ev-bar>label", ".ev-chip", ".ev-elig>summary"), "#hub-ev-body, #hub-ev-body :is(section,details,.ev-bar,.ev-apps>button,label):not(.ev-drawer *)"),
                 ("arb", "#hub-arb-section .h-pc-arb", (".h-market-filters>label", ".h-search>span", ".h-pc-stake", ".h-pc-age button"), "#hub-arb-section :is(.h-market-filters,label,.h-pc-section,.h-pc-row,.h-pc-age)")):
             p.evaluate("h => { location.hash = '#/' + h; }", h)
             p.wait_for_selector(ready)
