@@ -282,9 +282,10 @@ _STAT = {w: root for root, ws in {"point": "points point pts", "rebound": "rebou
                                   "yard": "yards yard yds", "rush": "rushing rush", "receive": "receiving", "pass": "passing pass", "touchdown": "touchdowns touchdown tds td",
                                   "shot": "shots shot", "save": "saves save", "goal": "goals goal", "ace": "aces ace"}.items() for w in ws.split()}
 _COUNT = {"five": 5, "ten": 10, "twenty": 20}
-_LAST = re.compile(r"\b(?:over |in |for |from )?(?:(?:the|his|her|their) )?(?:(?:last|past) (few|\d{1,2}|five|ten|twenty)(?: (?:games?|maps?|match(?:es)?|results?))?|l(5|10|20)|(?:recent|past) (?:games|maps|matches|results|form)|hit history)(?= |$)")
+_LAST = re.compile(r"\b(?:over |in |for |from )?(?:(?:the|his|her|their) )?(?:(?:last|past) (few|\d{1,2}|five|ten|twenty)(?: (?:games?|maps?|match(?:es)?|results?))?|l(5|10|20)|(?:recent|past) (?:games|maps|matches|results|form)|hit history|over time)(?= |$)")
 _ELSE = re.compile(r"\b(?:elsewhere|anywhere else|(?:on |at |from )?(?:any )?other (?:books?|sportsbooks?|lines?|apps?))\b")
-_VS = re.compile(r"\b(?:h2h|head[ -]to[ -]head|(?:against|vs|versus|faced) (them|(?:the )?[a-z0-9][a-z0-9'.-]*(?: [a-z0-9][a-z0-9'.-]*){0,3}))$|\b(?:h2h|head[ -]to[ -]head|match-?up)\b")
+_VS = re.compile(r"\b(?:against|vs|versus|faced) (them|(?:the )?[a-z0-9][a-z0-9'.-]*(?: [a-z0-9][a-z0-9'.-]*){0,3})$")
+_H2H = re.compile(r"\b(?:h2h|head[ -]to[ -]head|match-?up)\b")
 _SURE = tuple((name, re.compile(rx)) for name, rx in (
     ("h2h", r"\bVS\b"),
     ("chance", r"\b(chances?|probability|likely|likelihood|percent(age)?)\b|\b(will|gonna|going to|can)\b.*\b(hit|clear|cash|cover|go (over|under|LINE))\b"),
@@ -331,9 +332,10 @@ def sure(question, stat="", line=None, sport="", opponent=""):
     q = " ".join(re.sub(r"[?!.,]+(?= |$)", " ", question.lower().replace("\u2019", "'")).split())
     m = _VS.search(q)
     if m:
-        if m.group(1) and m.group(1) != "them" and not set(m.group(1).split()) - {"the"} <= _team_words(sport, opponent):
+        if m.group(1) != "them" and not set(m.group(1).split()) - {"the"} <= _team_words(sport, opponent):
             return None
         q = _VS.sub("VS", q)
+    q = _H2H.sub("VS", q)                            # after the name was checked: "h2h vs alcaraz" is not about tonight's opponent
     q = _ELSE.sub("ELSEWHERE", _LAST.sub(" LAST", q))
     if _num(line):
         q = re.sub(rf"(?<![\w.]){re.escape(_tenth(line))}(?![\w.])", "LINE", q)
@@ -361,7 +363,9 @@ def sure(question, stat="", line=None, sport="", opponent=""):
         found = {"grade"}
     if len(found) != 1 or found == {"projection"} and ({"LAST", "was", "did", "had"} & set(words)):
         return None
-    said = {"over" if w in ("over", "more") else "under" for w in words if w in ("over", "under", "more", "less")} if "more often" not in q else set()
+    said = {w for w in words if w in ("over", "under")}
+    if not said:                                     # "more likely", "less often", "more units" compare; they name no side
+        said = {"over" if w == "more" else "under" for w in re.findall(r"\b(more|less)\b(?! (?:likely|often|units?|on|times?)\b)", q)}
     side = said.pop() if len(said) == 1 else "over" if not said and re.search(r"\bclear(ed|s)?\b", q) else None
     return list(found), side
 

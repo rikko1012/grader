@@ -348,3 +348,27 @@ def test_last_five_is_the_last_five():
 
 def test_three_topics_are_three_cards():
     assert [c["topic"] for c in genie.answer(DOC, "x", "over", ["chance", "history", "books"])["cards"]] == ["chance", "history", "books"]
+
+
+@pytest.mark.parametrize("q, topic, side", [("is the under more likely", "chance", "under"), ("is the under more likely to hit", "chance", "under"), ("is it more likely to hit", "chance", None),
+                                            ("is it less likely to hit tonight", "chance", None), ("does he hit less often", "history", None), ("does he hit more often", "history", None),
+                                            ("average over time", "history", None)])
+def test_a_comparing_word_names_no_side(q, topic, side):
+    """second look of the independent check, 2026-12-25: "more likely" answered the Over on an Under card"""
+    assert genie.sure(q, "Points", 25.5, "nba", "NYK") == ([topic], side)
+
+
+@pytest.mark.parametrize("q", ["should i bet more on the under", "should i put more units on it"])
+def test_more_money_is_not_the_over(q):
+    got = genie.sure(q, "Points", 25.5, "nba", "NYK")
+    assert got is None or got[1] == ("under" if "under" in q else None)
+
+
+@pytest.mark.parametrize("q", ["h2h vs alcaraz", "h2h against lebron", "matchup against lebron", "what is the matchup vs the bench", "head to head vs the spread", "matchup vs his average"])
+def test_h2h_with_another_name_is_not_answered_here(q):
+    assert genie.sure(q, "Points", 25.5, "nba", "NYK") is None
+
+
+@pytest.mark.parametrize("q", ["h2h", "h2h vs the knicks", "head to head", "matchup against new york", "h2h vs them"])
+def test_h2h_with_this_opponent_is(q):
+    assert genie.sure(q, "Points", 25.5, "nba", "NYK") == (["h2h"], None)
