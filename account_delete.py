@@ -373,13 +373,16 @@ def _alerts(user):
 
 
 def _genie(user):
-    """genie.db: how many questions a day. Today's number stays, so that a deletion is no way round the daily limit; it goes with the old days."""
+    """genie.db: how many questions a day. Today's number stays, so that a deletion is no way round the daily limit; it goes with the old days.
+    The answer to "may Google read what you ask" goes as well, and the old counts of those calls."""
+    import genie_ai
     import workspace_api as wa
     import workspace_genie as wg
     if not (Path(wa.data_dir()) / "genie.db").exists():
         return
     with wg._DB_LOCK:
         wg._con(wa.data_dir()).execute("DELETE FROM quota WHERE member=? AND day<>?", (wa.member_key(_sid(user)), wg.utc_day()))
+    genie_ai.forget(wa.data_dir(), wa.member_key(_sid(user)))       # takes the same lock itself
 
 
 def _studio(user):

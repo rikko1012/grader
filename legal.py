@@ -25,6 +25,10 @@ Since 2026-12-22 the offer page (/start, start_v2.py) counts its own page views 
 totals per page variant, ad angle, event and button, with no IP address, user agent, cookie, referrer or per-visit row, and
 nothing counted for Global Privacy Control / Do Not Track (checked in the page and again on the server).
 
+Since 2026-12-24, only while GEMINI_API_KEY is set and SCOUT_GENIE_AI is on, the question a member types on a prop card goes to Google's
+Gemini service if that member allowed it (genie_ai.py: the question and our own fixed text, nothing about the member or the line), and the
+policy says so.
+
 The iPhone welcome uses the same public legal text without the pixel. Each origin and presentation has a bounded cached
 body. send_shared keys its ETag and gzip on that body.
 Display only: nothing here is read by the grader, stakes, forecasts or settlement."""
@@ -256,6 +260,12 @@ APPLE_NAMES = ("(Whop for sign-in, billing and ad measurement, and our hosting p
                "(Whop for sign-in, billing and ad measurement, Apple for subscriptions bought in the iPhone app, and our hosting provider)")
 
 
+# The Genie's question reader (genie_ai.py): said only while questions can go to Google. It follows the list of who we share with.
+SHARING_END = "protect the service and its members. "
+GENIE_WORDS = ("If you allow it, a question you type on a prop card is sent to Google's Gemini service to understand it. Only the question is sent, "
+               "not your name, email, account or slips, so leave personal details out of it. We save your answer, and you can change it where you ask. ")
+
+
 def _switches():
     """(is there a pay page, does the app keep its note): the two switches this policy depends on, beside Apple (apple_purchase.enabled)."""
     import pay
@@ -290,7 +300,7 @@ DELETE_KEEPS = ("When you delete your account data, a code made from your accoun
                 "you. Older copies stay in backups and server logs until they expire. Deleting your data here does not close your Whop account.")
 
 
-def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False, delete_on=False, testers=False):
+def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False, delete_on=False, testers=False, genie_on=False):
     out = []
     for h, paras in sections:
         if delete_on and h == "Your choices":
@@ -303,13 +313,15 @@ def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False, delete_on
         paras = [p.replace("{days}", str(days)) for p in paras]
         if apple_on:
             paras = _with_apple(h, paras, testers)
+        if genie_on:
+            paras = [p.replace(SHARING_END, SHARING_END + GENIE_WORDS) for p in paras]
         out.append((h, paras))
     return out
 
 
-def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, apple_on=False, delete_on=False, testers=False):
+def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, apple_on=False, delete_on=False, testers=False, genie_on=False):
     title, desc, sections = PAGES[path]
-    sections = sections and _named(sections, pay_on, app_on, days, home_on, apple_on=apple_on, delete_on=delete_on, testers=testers)
+    sections = sections and _named(sections, pay_on, app_on, days, home_on, apple_on=apple_on, delete_on=delete_on, testers=testers, genie_on=genie_on)
     esc = html.escape
     out = []
     if sections is None:
@@ -318,7 +330,7 @@ def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, app
                        "Subscribed through Apple? Open your iPhone's Settings, tap your name, then Subscriptions. " if apple_on else "") + 'See also our <a href="/terms">Terms of '
                    'Service</a> and <a href="/privacy">Privacy Policy</a>.</p>')
     else:
-        day = UPDATED if pay_on or app_on or (delete_on and path == "/privacy") else UPDATED_BEFORE
+        day = UPDATED if pay_on or app_on or genie_on or (delete_on and path == "/privacy") else UPDATED_BEFORE
         out.append(f'<h1>{esc(title)}</h1><p class="upd">Last updated {day}</p>')
         if path == "/terms":
             out.append('<p class="box">Prop Grader gives information and model estimates, not betting advice, and no outcome is '
@@ -344,12 +356,14 @@ def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, app
 def page(path, *, iphone=False):
     """Keep the disclosure and all links identical across the two presentations."""
     import apple_purchase
+    import genie_ai
     import landing_v3
     import whop_auth
     apple, delete = apple_purchase.enabled(), whop_auth.delete_on()
     testers = apple and apple_purchase.testers_on()
+    asks_google = path == "/privacy" and genie_ai.active()
     pixel = not iphone and landing_v3.whop_pixel_on()
-    key = (path, _origin(), iphone, pixel, (apple, delete, testers), *_switches(), *_signin_words())
+    key = (path, _origin(), iphone, pixel, (apple, delete, testers, asks_google), *_switches(), *_signin_words())
     hit = _CACHE.get(key)
     if hit is None:
         with _LOCK:
@@ -357,7 +371,7 @@ def page(path, *, iphone=False):
             if hit is None:
                 if len(_CACHE) > 16:
                     _CACHE.clear()
-                body = _body(path, key[1], *key[5:], apple_on=apple, delete_on=delete, testers=testers)
+                body = _body(path, key[1], *key[5:], apple_on=apple, delete_on=delete, testers=testers, genie_on=asks_google)
                 hit = _CACHE[key] = landing_v3.pixel_page(body) if pixel else body
     return hit
 

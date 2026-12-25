@@ -2,8 +2,9 @@
 
 The drawer's "Ask the Genie" tab sends one question about the line it shows. The answer is composed only from that line's /line
 payload (the same shared, single-flight copy the drawer reads): saved projection, saved chance, grade and stake reason, L10 tally,
-head-to-head, other books, market prices, line move, saved stats and start time. No model call, no new prediction, nothing written
-to any forecast or grade. Every number in an answer is then checked against the numbers in the payload; a sentence carrying a
+head-to-head, other books, market prices, line move, saved stats and start time. Every sentence is this module's own fixed code: nothing
+here calls a model (genie_ai.py can only tell workspace_api.post_genie which of TOPICS a question is about), nothing is a new prediction
+and nothing is written to any forecast or grade. No sentence is said twice in one answer. Every number in an answer is then checked against the numbers in the payload; a sentence carrying a
 number the payload does not hold is removed before the answer leaves the server (`removed_numbers` counts them).
 
 Daily cap: the sports assistant's quota pattern (sports/api_assist.py + sports/assistant/runs.py _reserve), copied here because
@@ -132,6 +133,21 @@ def verify(sentences, allowed):
     return kept, removed
 
 
+def once(sentences, where=""):
+    """Each sentence said once in one answer. Two topics can end in the same reason, or name the same read with (`where`) and without the line."""
+    out, seen = [], set()
+    for s in sentences:
+        parts = []
+        for part in re.split(r"(?<=[.!?])\s+(?=[A-Z])", s):
+            k = part.replace(where or " on this line", "").replace(" on this line", "")
+            if k not in seen:
+                seen.add(k)
+                parts.append(part)
+        if parts:
+            out.append(" ".join(parts))
+    return out
+
+
 # -------------------------------------------------------------------------------------------------------------- answers
 
 def _num(v):
@@ -179,6 +195,13 @@ def _verdict(rec, side):
     return f"Lean {_cap(sd)}"
 
 
+def _why(s):
+    """The saved reason a line is held, as one sentence; "" when there is none. NFL / NBA reasons already end in "."."""
+    h = s.get("hold")
+    why = str(h.get("reason") or "").strip().rstrip(".").rstrip() if isinstance(h, dict) else ""
+    return f"{why}." if why else ""
+
+
 def _read(rec, side, where=""):
     """One sentence naming Grader's read. Asked about the other side: Grader's own side, said plainly."""
     s = rec.get("scout") or {}
@@ -191,7 +214,22 @@ def _read(rec, side, where=""):
         return f"Grader's side{where} is {_cap(s['side'])}, not {_cap(side)}."
     if s.get("std") and s.get("hold") and side:
         return s["hold"]["reason"]
+    if not s.get("side"):                        # never the side that was asked about, said back as Grader's
+        return f"Grader has no side{where or ' on this line'}. {_why(s)}".rstrip()
     return f"Grader's read{where} is {_verdict(rec, side)}."
+
+
+def _where(offer):
+    return f" on {offer.get('platform_label') or offer.get('platform') or 'this book'} {offer.get('line')}"
+
+
+def _offers(row, side):
+    """Does this row's app offer this side of its line? None when the row does not say. A board row says {"offered": ...}, a sportsbook row
+    has a price for each side it takes."""
+    if side not in row:
+        return None
+    v = row[side]
+    return v.get("offered") is True if isinstance(v, dict) else v not in (None, False)
 
 
 def _chance(rec, side):
@@ -230,7 +268,7 @@ def _say(topic, doc, side, q):
     book = offer.get("platform_label") or offer.get("platform") or "this book"
     p = _chance(rec, side)
     if topic == "pick":
-        out = [_read(rec, side, f" on {book} {line}")]
+        out = [_read(rec, side, _where(offer))]
         if _num(p):
             out.append(f"The saved chance for {_cap(side)} {line} is {_pct(p)}.")
         return out
@@ -240,10 +278,11 @@ def _say(topic, doc, side, q):
         return [f"{name} has a saved projection of {_tenth(s['projection'])} {stat} against a line of {line}."]
     if topic == "chance":
         if s.get("chance_withheld"):                   # cw-1204: the line is held and its chance is not shown
-            h = s.get("hold") or {}
-            # combined-1204 fix 1b: NFL / NBA hold reasons already end in "." (no ".." on 406 rows)
-            why = str(h.get("reason") or "").strip().rstrip(".").rstrip()
-            return ["Grader shows no chance on this line."] + ([f"{why}."] if why else [])
+            why = _why(s)
+            return ["Grader shows no chance on this line."] + ([why] if why else [])
+        own = s.get("side")
+        if not _num(p) and _num(_chance(rec, own)):    # CS2 saves the chance of Grader's side only
+            return [f"Grader saved a chance for its own side only: {_cap(own)} {line} at {_pct(_chance(rec, own))}."]
         if not _num(p):
             return [f"No chance was saved for {_cap(side)} {line}."]
         out = [f"The saved chance for {_cap(side)} {line} is {_pct(p)}."]
@@ -252,8 +291,8 @@ def _say(topic, doc, side, q):
         return out
     if topic == "grade":
         out = [_read(rec, side)]
-        if _num(s.get("units")) and not s.get("hold"):
-            out.append(f"The stake is {_tenth(s['units'])}U.")
+        if _num(s.get("units")) and s.get("side") and not s.get("hold"):
+            out.append(f"The stake on {_cap(s['side'])} is {_tenth(s['units'])}U.")
         if s.get("stake_reason"):
             out.append(str(s["stake_reason"]).rstrip(".") + ".")
         fc = doc.get("forecast") or {}
@@ -298,13 +337,18 @@ def _say(topic, doc, side, q):
         if not by:
             return ["No other book lists this exact player, stat and period right now."]
         out = ["; ".join(f"{lab} lists {', '.join(v[:4])}" for lab, v in by.items()) + "."]
-        std = [(b.get("platform_label") or b.get("platform"), b.get("line")) for b in others + extra + list(doc.get("extra_books") or [])
+        std = [(b.get("platform_label") or b.get("platform"), b.get("line"), _offers(b, side)) for b in others + extra + list(doc.get("extra_books") or [])
                if _num(b.get("line")) and b.get("line_type") in (None, "standard") and (b.get("platform_label") or b.get("platform"))]
         if _num(line) and side in ("over", "under") and std:
-            lab, ln = (min if side == "over" else max)(std, key=lambda v: v[1])
-            if (side == "over" and ln < line) or (side == "under" and ln > line):
-                out.append(f"The easiest {_cap(side)} line listed is {_tenth(ln)} on {lab}, against {line} on {book}.")
-            else:
+            # only a line whose app takes the side asked about is named; a row that does not say which sides it has is neither named nor denied
+            here = _offers(offer, side) is not False
+            can = [v for v in std if v[2] and (not here or (v[1] < line if side == "over" else v[1] > line))]
+            if can:
+                lab, ln, _ = (min if side == "over" else max)(can, key=lambda v: v[1])
+                out.append(f"The easiest {_cap(side)} line listed is {_tenth(ln)} on {lab}" + (f", against {line} on {book}." if here else "."))
+            elif not here:
+                out.append(f"{book} does not offer the {_cap(side)} on {line}.")
+            elif not any(v[2] is None and (v[1] < line if side == "over" else v[1] > line) for v in std):
                 out.append(f"No other book lists an easier {_cap(side)} line than {line} on {book}.")
         out.append("A different line or payout type is a different pick with its own forecast.")
         return out
@@ -349,9 +393,10 @@ def persona_on():
     return os.environ.get("SCOUT_GENIE_PERSONA") == "1"
 
 
-def answer(doc, question, side):
-    """{"sentences", "topics", "matched", "removed_numbers"}: composed from `doc` only and checked against it."""
-    topics = topics_of(question)
+def answer(doc, question, side, topics=None):
+    """{"sentences", "topics", "matched", "removed_numbers"}: composed from `doc` only and checked against it. `topics`: which of
+    TOPICS to write about when the caller already knows (workspace_api.post_genie); None = the keyword rules, [] = the help text."""
+    topics = topics_of(question) if topics is None else list(topics)
     persona = persona_on()
     help_text = PERSONA_HELP if persona else HELP
     if not topics:
@@ -360,6 +405,7 @@ def answer(doc, question, side):
     for t in topics:
         said.extend(_say(t, doc, side, question))
     kept, removed = verify(said, allowed_numbers(doc))
+    kept = once(kept, _where((doc.get("record") or {}).get("offer") or {}))
     if not kept:                    # nothing survived the number check: the help text, free (no status line, no charge)
         return {"sentences": [help_text], "topics": topics, "matched": False, "removed_numbers": removed, "suggestions": list(SUGGESTIONS)}
     out = {"sentences": kept, "topics": topics, "matched": True, "removed_numbers": removed}

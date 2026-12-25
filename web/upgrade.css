@@ -323,6 +323,17 @@ html[data-upgrade] .u-ask-row input:focus-visible{outline:2px solid var(--u-gold
 html[data-upgrade] .u-ask-row .u-btn.u-gold{flex:0 0 auto}
 html[data-upgrade] .u-ask-sugg{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 html[data-upgrade] .u-ask-sugg .u-btn{font-size:12.5px;white-space:normal;text-align:left}
+html[data-upgrade] .u-gem{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:16px 0 2px;outline:0!important}
+html[data-upgrade] .u-gem h4{margin:0;font-size:16px;line-height:1.3;font-weight:600;color:var(--u-text)}
+html[data-upgrade] .u-gem p{margin:0;font-size:14px;line-height:1.5}
+html[data-upgrade] .u-gem p+p{margin-top:8px}
+html[data-upgrade] .u-gem-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+html[data-upgrade] .u-gem-row .u-btn{min-height:46px;justify-content:center;font-size:14px}
+html[data-upgrade] .u-gem .u-gem-note{margin-top:-10px}
+html[data-upgrade] .u-gem-note a{display:inline-flex;align-items:center;min-height:44px;color:var(--u-text)}
+html[data-upgrade] .u-gem-line{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;margin:4px 0 0;font-size:14px}
+html[data-upgrade] .u-gem-line .u-link{min-height:44px;font-size:14px}
+html[data-upgrade] .u-ask-out:focus{outline:0!important}
 html[data-upgrade] .u-ask-out p{margin:8px 0 0;line-height:1.6;overflow-wrap:anywhere}
 
 @media(max-width:1366px){

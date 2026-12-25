@@ -7,11 +7,13 @@ import json
 import sqlite3
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 
 import pytest
 
 import account_delete as ad
+import genie_ai
 import board_parity
 import community_slips as cs
 import legal
@@ -141,6 +143,9 @@ def seed(user):
         for day in ("2026-12-01", wg.utc_day()):
             wg._con(wa.data_dir()).execute("INSERT OR IGNORE INTO quota VALUES(?,?,3)", (wm, day))
         wg._con(wa.data_dir()).commit()
+    genie_ai.set_permission(wa.data_dir(), wm, True)                              # "Google may read what I ask", and the calls it led to
+    for day in ((datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d"), wg.utc_day()):
+        assert genie_ai.reserve(wa.data_dir(), wm, day)
     with sb._db(write=True) as con:
         fill(con, "batches", batch_id="b" + n, owner=owner)
         fill(con, "builds", batch_id="b" + n, build_id="u" + n)
@@ -216,7 +221,7 @@ def check_deleted(before, after):
     want.update({("community.db", t): n for t, n in (("people", 1), ("slips", 1), ("shares", 1), ("likes", 2), ("reports", 2), ("hidden", 1), ("taken", 2))})
     want.update({("reviews.db", t): n for t, n in (("reviews", 1), ("photos", 2), ("review_keys", 1), ("review_reports", 2))})
     want.update({("workspace_alerts.db", t): 1 for t in ("subscriptions", "seen", "baselines", "deliveries")})
-    want.update({("genie.db", "quota"): 1, (".cache/ud_tails.json", "file"): 1})
+    want.update({("genie.db", "quota"): 1, ("genie.db", "ai_permission"): 1, ("genie.db", "ai_calls"): 1, (".cache/ud_tails.json", "file"): 1})
     want.update({(".cache/slip_studio.db", t): 1 for t in ("batches", "builds", "slips", "events")})
     log = ("reviews.db", "mod_log")
     assert {k: len(v) for k, v in gone.items() if k not in pics and k != log} == want
@@ -239,7 +244,7 @@ def test_one_member_goes_and_every_row_of_the_other_stays(full):
     assert (r.code, r.json) == (200, {"ok": True, "done": True, "next": "/?account=deleted"})
     check_deleted(before, everything(full.dir))
     sid = "whop:" + A
-    assert leftovers(full.dir, wa.member_key(sid), sb._owner(sid), repr(A)) == [("community.db", "hidden"), ("community.db", "taken"), ("genie.db", "quota")]
+    assert leftovers(full.dir, wa.member_key(sid), sb._owner(sid), repr(A)) == [("community.db", "hidden"), ("community.db", "taken"), ("genie.db", "ai_calls"), ("genie.db", "quota")]
     con = sqlite3.connect(full.dir / "community.db")
     assert con.execute("SELECT slip FROM taken WHERE member=?", (wa.member_key(sid),)).fetchall() == [("",)]        # the daily limit only
     con.close()
