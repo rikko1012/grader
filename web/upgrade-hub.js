@@ -3352,6 +3352,15 @@ export function mount(C) {
     }
     return kept;
   }
+  /* only our numbers moved and the past games are the same ones: what the member set on the card and the research beside it stay, for ten minutes.
+     A regrade is then one read for an open card, not two. */
+  const usedSince=new WeakMap();
+  function stillOn(old,doc){
+    const on=old&&(old.same||old);
+    if(!on||old.waits||!LINES_ON()||old.record.offer.revision!==doc.record.offer.revision||JSON.stringify(on.history?.series)!==JSON.stringify(doc.history?.series))return doc;
+    if(!usedSince.has(on))usedSince.set(on,Date.now());
+    return Date.now()-usedSince.get(on)<600000?{...doc,same:on}:doc;
+  }
   function keepPast(r,want){
     const d=H.detailDoc;
     if(!d?.record||d.record.player?.key!==r.player.key||d.record.market.stat!==r.market.stat||d.record.market.period!==r.market.period||!d.history?.series?.length)return false;
@@ -3368,11 +3377,11 @@ export function mount(C) {
   /* live-1225: a regrade moves the number on hundreds of open cards in the same second. A card says its row's new numbers at once and reads
      its document again at a moment of its own; one that already waits keeps its moment when more news comes. */
   const READ_MS=30000,LINE_MS=2000;let cardDue=null;      /* 350 cards of 50 ms are 18 processor seconds: over 8 s a read took 11 s, over 30 s a tenth (test_live3_1225_dear_load700) */
-  /* how long the cards of moved lines take between them: two seconds for a few lines, a tenth of a second for each when very many moved in one step */
+  /* how long the cards of moved lines take between them: two seconds for a few lines, a tenth of a second for each when very many moved in one step (a minute at most) */
   function lineMoment(was,now){
     let n=0;
     if(was&&now)for(const [id,r] of now){const w=was.get(id);if(w&&w!==r&&w.offer.revision!==r.offer.revision)n++;}
-    return Math.max(LINE_MS,Math.min(READ_MS,n*100));
+    return Math.max(LINE_MS,Math.min(60000,n*100));
   }
   function cardMoment(id,most){
     const now=performance.now();
@@ -3437,7 +3446,7 @@ export function mount(C) {
               if(sameRead(fresh,want)||keepPast(fresh,want))return;
               H.detailDoc=null;H.detailRev=want;H.detailIssue='changed';H.detailState='error';H.detailReload=null;paintDetail();return;
             }
-            H.detailDoc=doc;H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();
+            H.detailDoc=stillOn(H.detailDoc,doc);H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();
           },e=>{
             const fresh=rec(id);
             if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want||sameRead(fresh,want)||keepPast(fresh,want))return;

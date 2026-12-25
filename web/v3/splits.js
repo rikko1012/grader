@@ -363,9 +363,10 @@
       else load(c);
       adopt(c);
     }
-    const c = active;
+    const c = active, newer = c.doc !== opts.doc && !opts.doc.kept;
     c.doc = opts.doc;
     c.r = opts.r;
+    if (newer && c.researchState === 'error') load(c);          /* research that did not come is asked for again with the card's own reading */
     c.side = opts.side;
     c.head = opts.head;
     c.redraw = opts.redraw;

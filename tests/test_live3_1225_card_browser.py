@@ -121,7 +121,7 @@ def of_one_moment(n, now, behind=True):
     assert now["proj"] and {float(x) for x in now["proj"]} == {s["projection"]}, short
     assert now["gap"] and all(abs(float(x) - abs(s["projection"] - line)) < .06 for x in now["gap"]), short
     assert now["head"].split()[1] == now["add"].split()[1] == f"{line:g}", short
-    assert now["behind"] == (f"{s['projection']:.1f} vs {line:g}" if behind else ""), short      # "Behind the grade" stands on the first tab
+    assert behind is None or now["behind"] == (f"{s['projection']:.1f} vs {line:g}" if behind else ""), short      # "Behind the grade" stands on the first tab
     for gone in (f"{old['scout']['projection']:.1f}", f"{old['scout']['p_side'] * 100:.1f}%", f"median {old['scout']['projection'] - .4:.1f}"):
         at = re.search(r"(?<![\d.])" + re.escape(gone), now["text"])
         assert not at, (gone, now["text"][max(0, at.start() - 80):at.end() + 40])
@@ -216,20 +216,30 @@ def test_a_new_number_asks_nothing_until_the_cards_own_moment(engine, env, nba):
 
 
 def test_what_the_member_set_on_the_card_stays_when_a_number_moves(engine, env, nba):  # noqa: F811
+    """While the card waits, and when its new reading is there. The past games are the same ones, so their research is not read a second time,
+    however long the card is open: a regrade of every open card is one read a card."""
     n = nba
-    with Page(engine, env, DESK) as g:
+    with Page(engine, env, DESK, init="{const real=Date.now;window.__later=0;Date.now=()=>real()+window.__later}") as g:
         p = g.p
         n.open(p)
         test = "#hub-detail [data-split-line]"
         p.wait_for_selector(test, state="attached", timeout=9000)
-        p.evaluate(WAITS)
+        p.evaluate("()=>{Math.random=()=>.2;__later=130000}")                          # its moment comes in six seconds
         p.evaluate("()=>document.querySelector('#hub-detail [data-split-action=raise]').click()")
         p.wait_for_timeout(400)
         mine = p.evaluate(f"()=>document.querySelector('{test}').value")
         assert float(mine) != n.was["offer"]["line"]
+        seen = len(g.reads)
         n.put(p=.6271, projection=29.7)
         says(p, "62.7%")
-        assert p.evaluate(f"()=>document.querySelector('{test}').value") == mine and not g.errs
+        assert p.evaluate(f"()=>document.querySelector('{test}').value") == mine and not n.lines
+        end = time.time() + 9
+        while not n.lines and time.time() < end:
+            p.wait_for_timeout(100)
+        p.wait_for_timeout(1500)
+        of_one_moment(n, p.evaluate(SEE), behind=None)
+        assert n.lines and p.evaluate(f"()=>document.querySelector('{test}').value") == mine
+        assert not [u for _, u in g.reads[seen:] if u.startswith("player-research")] and not g.errs
 
 
 def test_cs2_says_one_thing_too(engine, board):  # noqa: F811

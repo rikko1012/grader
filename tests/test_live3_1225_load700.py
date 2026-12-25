@@ -173,7 +173,7 @@ def run(on, spread=30, cost=COST_S, share=.4, restart=True, tmp=None, quiet=20, 
         t0, new = time.time() + 6, .6123
         end = quiet + regrade + (back if restart else 0)
         plan = Path(tmp) / f"plan-{on}-{spread}.json"
-        plan.write_text(json.dumps({"port": site.port, "cards": want, "etag": etag, "t0": t0, "end": end, "on": on, "spread": spread, "regrade": quiet, "new": new,
+        plan.write_text(json.dumps({"port": site.port, "cards": want, "etag": etag, "t0": t0, "end": end, "on": on, "what": how, "spread": spread, "regrade": quiet, "new": new,
                                     "members": MEMBERS, "procs": PROCS}))
         crowd = [subprocess.Popen([sys.executable, "-c", f"import sys;sys.path.insert(0,{str(ROOT)!r});from tests.live3_members import main;main({str(plan)!r},{k})"],
                                   stdout=subprocess.PIPE, text=True, cwd=ROOT) for k in range(PROCS)]
@@ -258,13 +258,13 @@ def test_what_it_was_without_a_moment_of_their_own(tmp_path):
     assert got["regrade"]["line"]["n"], got
 
 
-@pytest.mark.parametrize("spread", [30, 2])
+@pytest.mark.parametrize("spread", [60, 2])
 def test_the_line_of_every_open_card_moves_at_once(tmp_path, spread):
-    """350 markets move their line in one step. 30: the page gives that many cards up to thirty seconds between them (upgrade-hub.js lineMoment);
+    """350 markets move their line in one step. 60: the page gives that many cards up to a minute between them (upgrade-hub.js lineMoment);
     2: what a single moved line gets, for comparison. A moved line's past games are new for the server too."""
     pytest.importorskip("brotli")
-    got = run(True, spread=spread, restart=False, how="lines", tmp=tmp_path)
+    got = run(True, spread=spread, restart=False, how="lines", regrade=90, tmp=tmp_path)
     show(got)
     assert got["regrade"]["line"]["n"], got
-    if spread == 30:
+    if spread == 60:
         assert got["regrade"]["cards that say it"] == MEMBERS and got["regrade"]["line"]["p95"] < 5000 and not got["regrade"]["line"]["bad"], got

@@ -24,6 +24,7 @@ def member(n, plan, rows, seen):
     card, wide = plan["cards"][n % len(plan["cards"])], 1 if plan["spread"] else 0
     v, etag, conn, now = re.search("[0-9a-f]{24}", plan["etag"]).group(0), plan["etag"], None, lambda: time.time() - t0
     todo, k, fails, stuck, told, busy = [], 0, 0, None, False, 0
+    due = -1
     fresh, read = 30 if on else 60, {"books": -rng.random() * 60, "edge": -rng.random() * 60}      # book-lines.js FRESH; when each was read last
     cookie = {"Cookie": f"{whop_auth.COOKIE}=good-m{n}", "Accept-Encoding": "br, gzip"}
 
@@ -57,7 +58,10 @@ def member(n, plan, rows, seen):
         if on and now() - read["edge"] > 60:                             # edgeIfStale, with news on the board
             later(now(), "edge")
         if now() > plan["regrade"] and not told:
-            later(now() + rng.random() * plan["spread"] * on, "card", 0)
+            nonlocal due
+            if due <= now():                                             # one moment for one card (cardMoment), whatever comes until then
+                due = now() + rng.random() * plan["spread"] * on
+                later(due, "card", 0)
             if on:
                 later(now() + rng.random() * 3 * wide, "books")
 
@@ -102,8 +106,9 @@ def member(n, plan, rows, seen):
                 if abs((rec["scout"]["p_over"] or 0) - plan["new"]) < 1e-6 and not told:
                     told = True
                     seen.append(round(now(), 2))
-                # beside the document (off), or as it lands: a card open for more than two minutes reads its past games again
-                get("research", f"/api/upgrade/player-research?sport=nba&book={card['line'].split('book=')[1].split('&')[0]}&id={card['line'].split('id=')[1]}&rev={quote(rec['offer']['revision'])}")
+                # beside the document, as in the release before; with live lines only a moved line has other research (stillOn)
+                if not on or plan["what"] == "lines":
+                    get("research", f"/api/upgrade/player-research?sport=nba&book={card['line'].split('book=')[1].split('&')[0]}&id={card['line'].split('id=')[1]}&rev={quote(rec['offer']['revision'])}")
             elif a[0] < 4 and st in (502, 503, 504, "TimeoutError", "ConnectionRefusedError", "ConnectionResetError", "RemoteDisconnected"):
                 later(now() + (.45, 3, 7, 12)[a[0]] * (1 + rng.random() * .4), "card", a[0] + 1)
         elif what == "books":
