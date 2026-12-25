@@ -190,10 +190,10 @@ def read_member(st, member):
 
 def _user(h):
     """The paid member's Whop id (reviews.db's key), or None: a load-test header, the owner token or a local run with sign-in off
-    has no member to ask."""
+    has no member to ask, and a purchase in Apple's test store cannot post one."""
     import reviews
     w = reviews._writer(h)
-    return w[0] if w else None
+    return w[0] if w and not reviews._test_purchase(h) else None
 
 
 def answer(h, store, member, scratch):

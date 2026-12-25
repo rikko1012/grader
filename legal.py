@@ -249,6 +249,9 @@ APPLE_ADDS = {
         "name or your Apple Account. We receive Apple's signed record of the subscription and ask Apple whether it is still running. "
         "Your sign-in cookie holds its transaction number, and what you save is stored under a code made from that number.",)),
 }
+# SCOUT_APPLE_TESTERS=1: purchases of Apple's test store open the product too, and the terms say what those are.
+TEST_WORDS = ("In a test version of our iPhone app (TestFlight) Apple charges nothing for a subscription. It is there to try the app, its periods "
+              "are shorter, and we can end it at any time.")
 APPLE_NAMES = ("(Whop for sign-in, billing and ad measurement, and our hosting provider)",
                "(Whop for sign-in, billing and ad measurement, Apple for subscriptions bought in the iPhone app, and our hosting provider)")
 
@@ -260,8 +263,10 @@ def _switches():
     return pay.on(), tour_v2.app_on()
 
 
-def _with_apple(heading, paras):
+def _with_apple(heading, paras, testers=False):
     after, more = APPLE_ADDS.get(heading, (None, ()))
+    if testers and heading == "Subscriptions and billing":
+        more = (*more, TEST_WORDS)
     if more:
         at = next((i + 1 for i, p in enumerate(paras) if after and p.startswith(after)), len(paras))
         paras = [*paras[:at], *more, *paras[at:]]
@@ -274,7 +279,7 @@ def _signin_words():
     return whop_auth.member_days(), whop_auth.find_on()
 
 
-def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False):
+def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False, testers=False):
     out = []
     for h, paras in sections:
         paras = [p for p in paras if pay_on or not p.startswith(PAY_PARAGRAPH)]
@@ -282,14 +287,14 @@ def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False):
             paras = paras if on else [p.replace(*words) for p in paras]
         paras = [p.replace("{days}", str(days)) for p in paras]
         if apple_on:
-            paras = _with_apple(h, paras)
+            paras = _with_apple(h, paras, testers)
         out.append((h, paras))
     return out
 
 
-def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, apple_on=False):
+def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, apple_on=False, testers=False):
     title, desc, sections = PAGES[path]
-    sections = sections and _named(sections, pay_on, app_on, days, home_on, apple_on=apple_on)
+    sections = sections and _named(sections, pay_on, app_on, days, home_on, apple_on=apple_on, testers=testers)
     esc = html.escape
     out = []
     if sections is None:
@@ -325,8 +330,9 @@ def page(path, *, iphone=False):
     import apple_purchase
     import landing_v3
     apple = apple_purchase.enabled()
+    testers = apple and apple_purchase.testers_on()
     pixel = not iphone and landing_v3.whop_pixel_on()
-    key = (path, _origin(), iphone, pixel, apple, *_switches(), *_signin_words())
+    key = (path, _origin(), iphone, pixel, apple, testers, *_switches(), *_signin_words())
     hit = _CACHE.get(key)
     if hit is None:
         with _LOCK:
@@ -334,7 +340,7 @@ def page(path, *, iphone=False):
             if hit is None:
                 if len(_CACHE) > 16:
                     _CACHE.clear()
-                body = _body(path, key[1], *key[5:], apple_on=apple)
+                body = _body(path, key[1], *key[6:], apple_on=apple, testers=testers)
                 hit = _CACHE[key] = landing_v3.pixel_page(body) if pixel else body
     return hit
 

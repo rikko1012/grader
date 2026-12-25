@@ -6689,7 +6689,7 @@ class Handler(BaseHTTPRequestHandler):
             # ---- Sign in with Whop (paid product only). Off until the WHOP_* variables are set.
             if u.path == "/auth/apple/status":
                 import apple_purchase
-                return self.send(200, apple_purchase.readiness(self.headers.get("Host")),
+                return self.send(200, apple_purchase.readiness(self.headers.get("Host"), u.query),
                                  headers={"Cache-Control": "private, no-store"})
             if u.path == "/auth/apple/check":
                 return self._apple_check()
@@ -8276,8 +8276,9 @@ class Handler(BaseHTTPRequestHandler):
         allow = {x.strip().lower() for x in os.environ.get("SPORTS_UI_ALLOW", "").split(",") if x.strip()}
         if not allow or not self.allowed():
             return False
-        user = (self.member() or {}).get("user")
-        return bool(user) and sports_allow_id(user) in allow
+        who = self.member() or {}
+        user = who.get("user")
+        return bool(user) and not who.get("tester") and sports_allow_id(user) in allow      # never a purchase of Apple's test store
 
     def _workspace_on(self, q):
         """The research workspace preview: SCOUT_WORKSPACE_PREVIEW on (default off) for anyone who already passes the paid
