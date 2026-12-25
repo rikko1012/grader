@@ -126,7 +126,7 @@
         fails++;
       }
       busy = false;
-      later(fails ? Math.min(60000, every * Math.pow(2, fails)) : undefined);
+      later(fails ? Math.min(60000, every * Math.pow(2, fails)) * (1 + Math.random() * .3) : undefined);
     }
     document.addEventListener('visibilitychange', function () { if (document.hidden) clearTimeout(timer); else later(50); });
     window.addEventListener('online', function () { later(50); });

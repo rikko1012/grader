@@ -152,7 +152,7 @@
     var who = late.length === l.length ? [] : late.map(called).filter(Boolean), more = who.length - 2;
     head((who.length ? (more > 0 ? who.slice(0, 2).join(', ') + ' and ' + more + ' more: lines' : who.join(' and ') + ' lines') : 'Lines') + ' from ' + clock(oldest(late)));
   }
-  V.onHub(function () { var row = $('hub-sports'); if (row && W.MutationObserver) new MutationObserver(aged).observe(row, {childList: true}); });
+  V.onHub(function () { var row = $('hub-sports'); if (row && W.MutationObserver) new MutationObserver(aged).observe(row, {childList: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed']}); });      /* the tabs stay and only their mark moves (live-1223) */
   function up(board) {
     if (board && !off) aged();
     /* the phone has just said it has no network: an answer that was still on its way is no connection */

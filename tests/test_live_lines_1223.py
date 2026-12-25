@@ -274,6 +274,18 @@ def test_a_slower_pass_with_an_older_board_leads_nobody_back(kept):
     assert newest() == ver(b)                                    # nor does a reader who still sends the older one
 
 
+def test_switched_off_the_kept_board_answers_as_before(kept, monkeypatch):
+    """SCOUT_LIVE_LINES=0: a slower reader sends the board it made, the newer one stays kept, a board made across a hold is kept, no journal."""
+    monkeypatch.setenv("SCOUT_LIVE_LINES", "0")
+    a, b, c, src, one = kept.body(1.5), kept.body(2.5), kept.body(3.5), kept.src(), kept.snap(1)
+    kept.keep(b, kept.snap(2), src)
+    assert kept.keep(a, one, src)["body"] == a and kept.wr._READY["nba"]["body"] == b
+    snap = kept.snap(3)
+    kept.hold()
+    assert kept.keep(c, snap, src)["body"] == c and kept.wr._READY["nba"]["body"] == c
+    assert not ll._B and not ll._QUEUE
+
+
 def test_an_answer_made_before_a_hold_never_brings_the_grade_back(kept):
     kept.keep(kept.body(1.5), kept.snap(1), kept.src())
     old_src, snap = kept.src(), kept.snap(2)

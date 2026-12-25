@@ -211,14 +211,17 @@ def keep(srv, sport, body, snap, listing, src):
             etag, br = srv.compress_br(body, "application/json")
         e = {"body": body, "etag": etag, "br": br, "at": now, "snap_at": snap["at"], "gen": snap["gen"], "until": until, "same": same,
              "have": have, "prices": prices}
-        if old is not None and (old["gen"], old["at"]) > (e["gen"], now) or same != _sources(sport, now)[0]:     # a slower pass never
-            why = _why_not(srv, sport, old, now)                                                                 #  replaces a newer board
+        import live_lines                               # SCOUT_LIVE_LINES=0: the answers of before (its own board to a slow reader)
+        slow = old is not None and (old["gen"], old["at"]) > (e["gen"], now)          # a slower pass never replaces a newer board
+        if live_lines.on() and (slow or same != _sources(sport, now)[0]):
+            why = _why_not(srv, sport, old, now)
             return old if why is None or old and _late_ok(old, why, now) else e
-        _READY[sport] = e
+        if not slow:
+            _READY[sport] = e
         try:                                            # board-instant 1222: the small first page is cut from these same bytes
             import board_first
             board_first.note(srv, sport, body, snap, src, until)
-            __import__("live_lines").note(sport, body, etag, order=time.time(), rules=same[2:])      # live-1223: what changed, for the pages that hold it
+            live_lines.note(sport, body, etag, order=time.time(), rules=same[2:])      # live-1223: what changed, for the pages that hold it
         except Exception:                               # noqa: BLE001 - never the board's problem
             STATS["errors"] += 1
     import board_handoff

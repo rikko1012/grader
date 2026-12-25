@@ -158,7 +158,7 @@
   /* ---------------------------------------------------------------- the card */
   var V = window.ScoutV3;
   if (!V) return;
-  var DOCS = {}, UI = {}, timer = 0, next = 0, redraw = null, shown = null, card = null, sideOn = 'over';
+  var DOCS = {}, UI = {}, timer = 0, next = 0, redraw = null, shown = null, card = null, sideOn = 'over', moved = 0;
   var propOf = function (r) { return [r.event && r.event.id, r.player && r.player.key, r.market && r.market.stat, r.market && r.market.period].join('|'); };
   var pace = function () { if (window.ScoutLiveSteps) FRESH = 30000; };                          /* live-1223: as often as the server makes a new one */
   var isDoc = function (d) { return !!d && Array.isArray(d.lines) && !!d.over && !!d.under; };
@@ -262,8 +262,13 @@
   document.addEventListener('scout-live-moved', function (ev) {
     var key = shown && shown.sport + '|' + propOf(shown), e = key && DOCS[key], card = document.getElementById('hub-card');
     if (!e || e.busy || !redraw || !card || card.hidden || !ev.detail.props.has(key)) return;
-    e.at = e.tried = 0;
-    redraw();
+    /* live-1225: after a regrade hundreds of open cards hear it in the same second: each reads at a moment of its own */
+    clearTimeout(moved);
+    moved = setTimeout(function () {
+      if (e.busy || !redraw || card.hidden || !shown || shown.sport + '|' + propOf(shown) !== key) return;
+      e.at = e.tried = 0;
+      redraw();
+    }, Math.random() * 3000);
   });
   document.addEventListener('click', function (ev) {
     var tr = ev.target.closest && ev.target.closest('.v3p-lines [data-bl-track]');

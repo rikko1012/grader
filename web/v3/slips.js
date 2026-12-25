@@ -461,7 +461,7 @@
         })) syncSportBar(sec);
       }).observe(sports, {childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'checked', 'data-zero']});
       var strip = document.getElementById('hub-sports');
-      if (strip) new MutationObserver(function () { syncSportBar(sec); }).observe(strip, {childList: true, subtree: true, attributes: true, attributeFilter: ['aria-busy']});
+      if (strip) new MutationObserver(function () { syncSportBar(sec); }).observe(strip, {childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['aria-busy', 'class']});      /* a count changes its text and its class where it stands (live-1223) */
     }
     var status = document.getElementById('hub-generation-status');
     if (status) rail.appendChild(status);

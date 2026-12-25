@@ -531,6 +531,7 @@ export function mount(C) {
     const min=gradeAsked(c.min_grade), letters=!min||(sports.length?sports:mine).some(s=>rowsOf(s).some(graded)||rowsOf(s).some(r=>gradeMatches(r,min)));
     if(!letters)return `No letter grades on ${sport==='all'?'the board':`the ${SPORTS[sport]} board`} right now.`;
     collectBoards();                                              /* a sport read just now is on the board before its app and market are set */
+    orderHeld=false;                                              /* live-1225: another request is a list of its own, never the last one's order */
     const back=H.ask?H.ask.back:{...filters(),q:H.asking||A.offer?'':H.q,sortChosen:H.sortChosen,view:H.view,rx:H.research?.snapshot()};
     askSortBack();H.ask=null;
     H.research?.home();if(H.research?.active())H.research.clear();
@@ -552,7 +553,7 @@ export function mount(C) {
   function askUndo(quiet) {
     if(!H.ask?.back)return;
     const {rx,...b}=H.ask.back;                                   /* rx = the member's own Refine choices, kept by the board's tools */
-    H.ask=null;H.asking=quiet===true?A.text:'';A.offer='';Object.assign(H,b,{page:0},H.asking?{q:''}:{});askedSport=H.sport;H.research?.restore(rx||{});
+    orderHeld=false;H.ask=null;H.asking=quiet===true?A.text:'';A.offer='';Object.assign(H,b,{page:0},H.asking?{q:''}:{});askedSport=H.sport;H.research?.restore(rx||{});
     section('board');scrollTop();load(false,visibleSports(),true);paintAsk();if(quiet===true)return;
     $('hub-count')?.closest('.h-table-title')?.scrollIntoView({block:'nearest'});
     const at=matchMedia('(pointer: coarse)').matches?$('hub-count'):$('hub-q');if(!at)return;       /* the button is gone: the keyboard goes on from the field, a phone's stays down */
@@ -3101,8 +3102,10 @@ export function mount(C) {
   function lateWith(r){
     const k=boardPlayerKey(r);
     if(!late.players.has(k)&&!(late.places.size&&H.groups?.get(k)?.some(x=>late.places.has(placeKey(x)))))return;
+    if(H.section!=='board'||!rowsOnly())return lateSoon();                                        /* its row cannot be drawn now: it goes on waiting */
     late.players.delete(k);
-    if(H.section==='board'&&rowsOnly())rowsNow(new Set([k]),null,null,true).catch(()=>{});      /* runs through at once */
+    const still=()=>{late.players.add(k);lateSoon();}, seq=paints;                                /* (a whole paint since then has drawn it) */
+    rowsNow(new Set([k]),null,null,true).then(did=>{if(did!==true&&seq===paints)still();},still);     /* runs through at once */
   }
   /* the numbers our own model moves by themselves. Anything else that differs (line, price, side, letter, stake, state, match) is no soft change,
      and neither is a number that came or went */
@@ -3316,6 +3319,15 @@ export function mount(C) {
     if(!LINES_ON()||!d?.record||key(d.record)!==key(r)||detailRev(d.record)!==want)return false;
     H.detailDoc={...d,record:r};H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();return true;
   }
+  /* live-1225: a regrade moves the number on hundreds of open cards in the same second. A card says its row's new numbers at once and reads
+     its document again at a moment of its own; one that already waits keeps its moment when more news comes. */
+  const READ_MS=8000,LINE_MS=2000;let cardDue=null;
+  function cardMoment(id,most){
+    const now=performance.now();
+    if(cardDue?.id===id&&cardDue.at>now)cardDue.at=Math.min(cardDue.at,now+most);
+    else cardDue={id,at:now+Math.random()*most};
+    return new Promise(go=>setTimeout(go,cardDue.at-now));
+  }
   async function load(force=false, sports=visibleSports(),tabPainted=false,painted=false,live=false) {
     // One flight per sport. Switching to another tab is never queued behind
     // unrelated requests, including a timed-out all-sports refresh.
@@ -3363,7 +3375,9 @@ export function mount(C) {
           clearPendingLine();H.awaitingHistory=waitingHistory(current);H.detailReload=want;const seq=++H.detailSeq,id=H.detail;
           if(!shown)H.detailRev=want;
           paintDetail();
-          cardRead(C.researchDoc(current),current,seq,()=>H.detail===id).then(doc=>{
+          const same=shown&&shown.offer.revision===current.offer.revision;      /* only our numbers moved: its past games and research are the same */
+          const ask=()=>C.researchDoc(current,live&&same);
+          cardRead(live?cardMoment(id,same?READ_MS:LINE_MS).then(()=>{if(seq!==H.detailSeq||H.detail!==id||!cardOpen())throw new Error('left');return ask();}):ask(),current,seq,()=>H.detail===id).then(doc=>{
             const fresh=rec(id);
             if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want)return;
             if(!doc?.record||key(doc.record)!==id||detailRev(doc.record)!==want){
@@ -3377,6 +3391,7 @@ export function mount(C) {
             H.detailDoc=null;H.detailRev=want;H.detailIssue=researchIssue(e);H.detailState='error';H.detailReload=null;paintDetail();
           });
         }
+        else if(live&&other&&SAID(cardWas.r)!==SAID(current))paintDetail();      /* another number while its reading waits: said at once */
       } else if(want&&want===activeRev&&H.detailReload){
         H.detailReload=null;
       }
@@ -6418,7 +6433,7 @@ export function mount(C) {
       H.book=id;H.page=0;H.view='list';H.extraState=null;H.extraRecs=[];section('board');scrollTop();load(false);loadExtra();},
     'mt-jump'(){$('hub-market-tools')?.scrollIntoView({block:'start'});$('hub-market-tools')?.querySelector('h2')?.focus?.({preventScroll:true});},
     'clear-filters'(){askDrop();H.research?.clear();Object.assign(H,{...(QOL()?{}:{book:'all'}),q:'',stat:'all',league:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false,game:'all',page:0});paintBoard();},
-    'filter-remove'(id){if(id==='ask'){askSortBack();H.ask=null;H.page=0;paintBoard();$('hub-filters-toggle').focus({preventScroll:true});return;}const defaults={q:'',book:'all',stat:'all',league:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false};if(!Object.hasOwn(defaults,id))return;H[id]=defaults[id];H.page=0;paintBoard();$('hub-filters-toggle').focus({preventScroll:true});},
+    'filter-remove'(id){if(id==='ask'){orderHeld=false;askSortBack();H.ask=null;H.page=0;paintBoard();$('hub-filters-toggle').focus({preventScroll:true});return;}const defaults={q:'',book:'all',stat:'all',league:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false};if(!Object.hasOwn(defaults,id))return;H[id]=defaults[id];H.page=0;paintBoard();$('hub-filters-toggle').focus({preventScroll:true});},
     'focus-board'(){const on=$('u-hub').classList.toggle('h-focus-board');$('hub-focus').setAttribute('aria-pressed',String(on));$('hub-focus').textContent=on?'Show slip':'Hide slip';fitBar();},
     view(id){H.research?.home();H.view=id==='games'?'games':'list';H.page=0;section('board');},
     /* N14 (site audit 2026-11-06): opens Tools scrolled to its Alerts section (it opened at the top of Tools) */

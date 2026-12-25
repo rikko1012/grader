@@ -87,6 +87,7 @@ SWITCHES = (
     Switch("SCOUT_TWO_MAP_HISTORY", _W, "CS2 card: results on the two maps you pick."),
     Switch("SCOUT_POTD", _W, "Pick of the Day tab."),
     Switch("SCOUT_TOOLS_NEW", _W, "Sheets, Compare and player pages open inside the board's page; 0 = the old pages."),
+    Switch("SCOUT_LIVE_LINES", _W, "A line that moved shows on open pages within seconds; 0 = pages read whole boards on their timer."),
     Switch("SCOUT_SEO", _W, "Search engine tags, sitemap and public sport pages."),
     Switch("SCOUT_JEMALLOC", _W, "The web process gives memory it no longer needs back within seconds (read by web_allocator.py before anything else)."),
     Switch("SCOUT_JEMALLOC_REST", _W, "After a crash with that memory library the next starts leave it alone for a day; 0 = they use it all the same."),

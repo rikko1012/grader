@@ -602,7 +602,8 @@
   /* the board may be here before live-lines.js is: the version is kept either way, or this page would never ask for what changed */
   const LIVE_LISTS = ["records", "exchange_rows", "novig_rows", "comparison_rows"];      /* live-lines.js LISTS */
   function liveHold(etag, doc) {                                       /* own copies of the lists: the page sorts and cuts its own */
-    const v = LIVE.off || TOKEN ? null : liveVersion(etag);
+    const gone = !globalThis.ScoutLiveSteps && document.readyState === "complete";      /* the page is whole and that file is not in it: switched off, nothing asks */
+    const v = LIVE.off || TOKEN || gone ? null : liveVersion(etag);
     if (!v) return null;
     const copy = Object.assign({}, doc);
     for (const k of LIVE_LISTS) if (Array.isArray(copy[k])) copy[k] = copy[k].slice();

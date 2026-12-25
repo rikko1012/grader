@@ -493,6 +493,33 @@ def test_a_server_out_of_reach_is_found_again(phone):
     assert p.evaluate(ROWS) == rows and not p.errors
 
 
+def test_offline_the_line_says_the_time_of_the_sport_on_screen(phone):
+    """each sport has a read of its own; changing the sport moves only the mark on its tab (nothing in the row is made anew)"""
+    b = Boards()
+    p = phone("/#/board?sport=nba", setup=b)
+    quiet(p, b, 1)
+    p.evaluate(f"document.querySelector('#hub-sports [data-id=\"nfl\"]').click()")
+    p.wait_for_selector('#hub-rows>tr[data-record^="nfl|"]')
+    minutes(p, 9)                                                             # only the NFL is on screen and read
+    quiet(p, b)
+    b.mode = "lost"
+    p.context.set_offline(True)
+    p.wait_for_function(f"/^Offline · from /.test({LINE})")
+    nfl = p.evaluate(LINE)
+    tabs = "[...document.querySelectorAll('#hub-sports [data-id]')]"
+    p.evaluate(f"{tabs}.forEach(n => {{ n.__was = 1; }})")
+    p.evaluate("document.querySelector('#hub-sports [data-id=\"nba\"]').click()")
+    p.wait_for_selector('#hub-rows>tr[data-record^="nba|"]')
+    p.wait_for_timeout(400)
+    assert p.evaluate(ON, SPORT) == "nba" and p.evaluate(f"{tabs}.every(n => n.__was)")
+    nba = p.evaluate(LINE)
+    assert nba.startswith("Offline · from ") and nba != nfl, (nba, nfl)
+    p.evaluate("document.querySelector('#hub-sports [data-id=\"nfl\"]').click()")
+    p.wait_for_selector('#hub-rows>tr[data-record^="nfl|"]')
+    p.wait_for_function(f"t => {LINE} === t", arg=nfl)
+    assert not p.errors
+
+
 def test_an_answer_that_was_on_its_way_does_not_end_the_offline_line(phone):
     b = Boards()
     p = phone("/#/board?sport=nba", setup=b)
