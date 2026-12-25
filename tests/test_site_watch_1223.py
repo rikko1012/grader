@@ -1778,7 +1778,7 @@ def test_the_public_answer_holds_fixed_words_only(watch):
     assert set(pub) == {"on", "repairs", "looked_at", "look_age_s", "starting", "state", "wrong", "watching", "ended"}
     fixed = {(r.id, r.wrong) for r in sw.RULES if r.id not in sw.OUTSIDE} | set(sw.NEUTRAL.items())
     assert {(w["id"], w["text"]) for w in pub["wrong"]} <= fixed and pub["state"] == "wrong"
-    assert all(set(w) == {"id", "text", "for_s", "last_s", "times"} for w in pub["wrong"])
+    assert all(set(w) == {"id", "text", "for_s", "last_s", "read_s", "times"} for w in pub["wrong"])
     assert {w["id"] for w in pub["wrong"]} == {"site_attention", "slip_list", "lol_grades"} and pub["look_age_s"] == LOOK
     assert "secret" not in json.dumps(pub) and "secret" in json.dumps(sw.status())
 
@@ -2007,6 +2007,25 @@ def test_a_new_problem_is_never_told_as_the_old_one_lasting_longer(watch, born):
     watch.broken = lambda f, now: f.update(memory=memory(now, *[3900] * 12))
     watch.look()
     assert sw.public(H, watch.now)["wrong"][0]["for_s"] == 6 * LOOK, "wrong again before it was over: the same alarm goes on"
+
+
+def test_the_answer_says_when_a_problem_was_last_read_as_wrong(watch, born):
+    """What tells a problem that is there from an old record of it (scripts/site_watch_outside.py, Desk.one)."""
+    read = lambda: [w["read_s"] for w in sw.public(H, watch.now)["wrong"]]      # noqa: E731
+    born("aaa")
+    watch.broken = lambda f, now: f.update(memory=memory(now, *[3900] * 12))
+    watch.look(4)
+    assert read() == [LOOK]
+    watch.broken = None
+    watch.look()
+    assert read() == [2 * LOOK], "read as fine: only waiting to be over"
+    sw.state()["open"]["site_memory"].pop("read")
+    sw._publish()
+    assert read() == [None], "a record from before this was kept"
+    watch.look(20)
+    born("aaa")
+    watch.look()
+    assert read() == [None], "a restart is something that happened: it is not read as wrong again and again"
 
 
 def test_the_saved_setting_of_december_25_is_no_alarm(watch, born, monkeypatch):

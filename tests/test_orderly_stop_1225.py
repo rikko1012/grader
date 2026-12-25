@@ -309,16 +309,16 @@ def test_the_real_server_stopped_and_killed(tmp_path):
     env_.update(CS2_DATA_DIR=str(disk), RENDER_GIT_COMMIT="aaa", PORT=str(port), PRELOAD="0", PYTHONPATH=str(site), PYTHONIOENCODING="utf-8")
     told = []
     for sig in (signal.SIGTERM, signal.SIGKILL, signal.SIGKILL):
+        began, up = time.time(), False
         with open(tmp_path / "out.txt", "wb") as log:
             p = subprocess.Popen([sys.executable, "server.py"], cwd=ROOT, env=env_, stdout=log, stderr=log)
         try:
-            began, up = time.time(), False
             while time.time() - began < 90 and p.poll() is None and not up:
                 time.sleep(.5)
                 try:
                     with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as r:
                         seen = json.loads((disk / "site_watch.json").read_text(encoding="utf-8"))
-                        up = r.status == 200 and seen["boot"]["since"] > began - 5
+                        up = r.status == 200 and seen["boot"]["since"] > began      # its own record, not the one of the process before
                 except (OSError, ValueError, KeyError):
                     pass
             assert up, (tmp_path / "out.txt").read_text(encoding="utf-8", errors="replace")[-3000:]

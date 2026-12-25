@@ -190,7 +190,8 @@ def hardrock():
 # ------------------------------------------------------------------------------------------------------------------------ deciding
 
 def decide(best, doc, read, keeper_ok, hardrock_ok, now, on_main=None):
-    """({row id: {"since": when it began, "fired": when the site last had to tell it, "times": how often in 24 hours}, each None = not known},
+    """({row id: {"since": when it began, "fired": when the site last had to tell it, "times": how often in 24 hours, "read": when the site last
+    read it as wrong}, each None = not known},
     over(row id): None = not over or not known, "over" = there is proof that it is fine again, "refused" / "off" = the site closed it as that)"""
     unread, doc, at = doc is None, doc or {}, read["at"] or now             # its ages count from the moment it was read
     fresh = _fresh(doc)
@@ -201,7 +202,8 @@ def decide(best, doc, read, keeper_ok, hardrock_ok, now, on_main=None):
     for rid, w in wrong.items():
         # what a new process notes as it starts counts before that process has looked for the first time
         if fresh or (doc.get("on") is True and rid in NEUTRAL):
-            alarms[rid] = {"since": when(_seconds(w.get("for_s"))), "fired": when(_seconds(w.get("last_s"))), "times": _seconds(w.get("times"))}
+            alarms[rid] = {"since": when(_seconds(w.get("for_s"))), "fired": when(_seconds(w.get("last_s"))), "times": _seconds(w.get("times")),
+                           "read": when(_seconds(w.get("read_s", 0)))}     # a site of an older release does not say: then it counts as just read
     up = {k: b is not None for k, b in best.items()}
     stopped = doc.get("on") is True and not fresh and doc.get("starting") is not True
     mute = up["site"] and unread and read["tries"] >= MISSES and (on_main is True or on_main is None and read["status"] != 404)
@@ -391,8 +393,11 @@ class Desk:
                    and self.now - max(i["closed"] or 0, i["mails"][-1]) < DAY), key=lambda i: i["mails"][-1], default=None)
         fired = self._fired(rid)
         if old and fired is not None and old["seen"] is not None and fired <= old["seen"] + SAME_S:
-            self.log(f"Not told again: {rid}. The closed issue #{old['number']} was about this very time")     # a record read back from before its end
-            return True
+            # the site started again from a record of before the end of this alarm. Only a look that read it as wrong after that is news
+            if (self.alarms[rid].get("read") or 0) <= (old["closed"] or old["mails"][-1]) + SAME_S:
+                self.log(f"Not told again: {rid}. The closed issue #{old['number']} was about this very time")
+                return True
+            self.alarms[rid] = {**self.alarms[rid], "since": None}      # it was fine in between: how long it has lasted now is not known
         return self.again(old, rid) if old else self._open({rid: [self.now]}, [self.now], False)
 
     def end(self, i, how):

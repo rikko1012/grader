@@ -923,9 +923,9 @@ def update(state, seen, now, repairs=False):
             if p is None:
                 past = s.age_s - r.wrong_s if s.age_s is not None and r.wrong_s is not None else 0
                 p = rows[rid] = {"first": now, "since": now - max(0, past), "told": None}
-            p["good"] = None
+            p["good"], p["read"] = None, now
         elif p is not None and s.still and p["told"] is not None:
-            p["good"] = None                            # no better: it goes on
+            p["good"], p["read"] = None, now            # no better: it goes on
         elif p is not None:
             how, wait = _ends(s)
             if p.get("how") != how:                     # another ending than at the last look: it has to last as well
@@ -970,7 +970,7 @@ def forget_future(st, now):
     for k in ("looked_at", "outside_at"):
         st[k] = _past(st[k], now)
     for p in st["open"].values():
-        for k in ("first", "since", "told", "good"):
+        for k in ("first", "since", "told", "good", "read"):
             if _num(p.get(k)) is not None:
                 p[k] = min(p[k], now)
     mem = st["mem"]
@@ -1227,7 +1227,8 @@ def note(kind, rid, text, now=None):
 # ------------------------------------------------------------------------------------------------------------------- what others may read
 
 def _publish():
-    """What public() answers from, made once a look: (last look, {row id: its words, since when, last told, every time it was told},
+    """What public() answers from, made once a look: (last look, {row id: its words, since when, last told, every time it was told, last read
+    as wrong (None = not known, or only something that happened once)},
     ids that are watched, how rows ended that are not fine again). The rows of one neutral sentence are one thing here. It has lasted since
     the first row that is wrong right now. A row that was read as fine again and only waits to be over, and something that happened once,
     last no longer: when there is nothing else, the newest of them counts (Dec 25: a restart was told as "for 23 min", the age of a memory
@@ -1242,7 +1243,9 @@ def _publish():
             else:
                 (past if p.get("good") else going).setdefault(rid, []).append(p["since"])
             since = min(going[rid]) if rid in going else max(past[rid])
-            wrong[rid] = (NEUTRAL.get(rid) or r.wrong, since, max(wrong[rid][2] if rid in wrong else 0, p["told"]), times)
+            told, read = wrong[rid][2::2] if rid in wrong else (0, None)
+            read = max(read or 0, 0 if r.once else _num(p.get("read")) or 0) or None
+            wrong[rid] = (NEUTRAL.get(rid) or r.wrong, since, max(told, p["told"]), times, read)
         elif p and r.wrong and rid not in watching:
             watching.append(rid)
     _MEM["public"] = (st["looked_at"], wrong, tuple(watching), {k: v[0] for k, v in st["ended"].items() if k not in OUTSIDE})
@@ -1251,7 +1254,8 @@ def _publish():
 def public(up_s=None, now=None):
     """GET /health/watch: safe for anyone. Fixed sentences from RULES and NEUTRAL, how long, and when the last look was. No notes, no numbers
     from inside, no uptime, no addresses, no error text. Answered from memory: it never waits for a look or for the disk.
-    wrong = due to be told (last_s = since it was last told, times = how often within a day); watching = seen, not told yet (a problem that is
+    wrong = due to be told (last_s = since it was last told, times = how often within a day, read_s = since a look last read it as wrong: a
+    record from before a restart may still name what was over by then); watching = seen, not told yet (a problem that is
     watched is not over); ended = told, and closed although it is not fine again; starting = a new process that has not looked yet."""
     if not enabled():
         return {"on": False}
@@ -1262,8 +1266,8 @@ def public(up_s=None, now=None):
     ago = lambda t: max(0, round(now - t))              # noqa: E731
     return {"on": True, "repairs": repairs_on(), "looked_at": _iso(looked), "look_age_s": None if looked is None else ago(looked),
             "starting": up_s is not None and up_s < YOUNG_S and (looked is None or now - looked > up_s), "state": "wrong" if wrong else "ok",
-            "wrong": [{"id": i, "text": text, "for_s": ago(since), "last_s": ago(told), "times": sum(now - t < DAY for t in times) or 1}
-                      for i, (text, since, told, times) in wrong.items()], "watching": list(watching), "ended": dict(ended)}
+            "wrong": [{"id": i, "text": text, "for_s": ago(since), "last_s": ago(told), "times": sum(now - t < DAY for t in times) or 1,
+                       "read_s": None if read is None else ago(read)} for i, (text, since, told, times, read) in wrong.items()], "watching": list(watching), "ended": dict(ended)}
 
 
 def note_outside(now=None):

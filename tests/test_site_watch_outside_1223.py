@@ -42,8 +42,9 @@ class Hub:
         return {"id": k, "status": status, "conclusion": conclusion, "head_branch": "main", "created_at": iso(self.now - age), "updated_at": iso(self.now - age)}
 
     def inside(self, wrong=(), watching=(), age=60, **k):
-        """What the watch inside says. wrong: {row id: seconds it has lasted, or (that, since it was last told, times today)}"""
-        items = [{"id": i, "text": "text from outside", **dict(zip(("for_s", "last_s", "times"), s if isinstance(s, tuple) else (s, s, 1)))}
+        """What the watch inside says. wrong: {row id: seconds it has lasted, or (that, since it was last told, times today[, since it was
+        last read as wrong, else at the last look])}"""
+        items = [{"id": i, "text": "text from outside", "read_s": age, **dict(zip(("for_s", "last_s", "times", "read_s"), s if isinstance(s, tuple) else (s, s, 1)))}
                  for i, s in dict(wrong).items()]
         return {"on": True, "repairs": True, "looked_at": iso(self.now - age), "look_age_s": age, "starting": False, "state": "wrong" if wrong else "ok",
                 "wrong": items, "watching": list(watching), "ended": {}, **k}
@@ -675,7 +676,7 @@ def test_a_mail_that_went_out_is_not_sent_again_when_github_loses_the_rest(hub, 
 def test_a_record_read_back_from_before_its_end_is_not_told_again(hub):
     """The site is killed between saying "over" and saving it: the next process finds the alarm open, with the time of the first mail."""
     began = hub.now - 60
-    wrong = lambda: hub.inside({"site_attention": (hub.now - began, hub.now - began, 1)})      # noqa: E731
+    wrong = lambda: hub.inside({"site_attention": (hub.now - began, hub.now - began, 1, hub.now - began)})      # noqa: E731
     hub.doc = wrong
     hub.look()
     hub.doc = hub.inside()
@@ -686,6 +687,40 @@ def test_a_record_read_back_from_before_its_end_is_not_told_again(hub):
     hub.doc = lambda: hub.inside({"site_attention": (hub.now - began, 30, 2)})
     hub.look()
     assert len(hub.mails) == 2
+
+
+def test_an_old_record_whose_problem_is_really_there_is_told(hub):
+    """The checker's case: told, over, and wrong again with the old told-time, because the site started from a record of before its end."""
+    began = hub.now - 60
+    hub.doc = lambda: hub.inside({"nba_board": (hub.now - began, hub.now - began, 1)})
+    hub.look()
+    hub.doc = hub.inside()
+    hub.look()
+    hub.doc = lambda: hub.inside({"nba_board": (hub.now - began, hub.now - began, 1)})
+    for _ in range(120):
+        hub.look()
+    assert len(hub.mails) == 2 and hub.titles() == ["Wrong now: " + NBA], "one mail about it, and its issue stays open"
+    assert "The 2nd time in 24 hours." in hub.issues[1]["opened"] and "since" not in hub.issues[1]["opened"], "when it came back is not known"
+
+
+@pytest.mark.parametrize("known, mails", [(None, 1), ("no word", 2)])
+def test_when_it_was_last_read_as_wrong_is_not_known(hub, known, mails):
+    """None: a restart, or a record that did not keep it. No word at all: a site of an older release, where telling is the safe side."""
+    began = hub.now - 60
+
+    def wrong():
+        doc = hub.inside({"site_attention": (hub.now - began, hub.now - began, 1, None)})
+        if known:
+            del doc["wrong"][0]["read_s"]
+        return doc
+    hub.doc = wrong
+    hub.look()
+    hub.doc = hub.inside()
+    hub.look()
+    hub.doc = wrong
+    hub.look()
+    hub.look()
+    assert len(hub.mails) == mails
 
 
 def test_ages_count_from_the_moment_the_answer_was_read(hub):
@@ -941,6 +976,25 @@ def test_the_night_of_december_25(both, hub, commit):
     assert len(hub.mails) == (1 if commit else 2)
     if not commit:
         assert f"since {iso(saved)[11:16]} UTC" in hub.mails[1][1], "its own time, not the age of the memory alarm"
+
+
+@pytest.mark.parametrize("back", [False, True])
+def test_the_site_starts_from_a_record_of_before_the_end(both, hub, back):
+    """Both halves: the disk took no more after the alarm, so the next process finds it open. Only when it is wrong again is it told."""
+    first, saved = (T0 + H, T0 + 3 * H), {}
+    again = T0 + 6 * H
+
+    def change(f, now):
+        if first[0] <= now < first[1] or back and now >= again:
+            breaker("nba_board")(f, now, first[0] if now < again else again - 2 * H)
+    both.change = change
+    both.run(first[1] - M)
+    saved["raw"] = sw.path().read_bytes()
+    both.run(again - M)
+    assert hub.titles("closed") == ["Over: " + NBA] and len(hub.mails) == 1
+    sw.path().write_bytes(saved["raw"])
+    both.run(again + 4 * H, [(hub.now, "release2")])
+    assert len(hub.mails) == 1 + back and hub.titles() == (["Wrong now: " + NBA] if back else [])
 
 
 def test_a_restart_during_a_memory_alarm_and_an_outage_after_a_bad_day(both, hub):

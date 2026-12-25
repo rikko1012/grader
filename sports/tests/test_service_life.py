@@ -143,7 +143,8 @@ def test_so5_high_water_never_raises(data_dir, monkeypatch):
 @pytest.fixture
 def health(monkeypatch):
     import time
-    h = {"born": time.monotonic() - 3600, "answered": None, "gap": None, "kills": None, "killed": None}
+    h = {**service_life._HEALTH, "born": time.monotonic() - 3600, "answered": None, "gap": None, "kills": None, "killed": None, "door": time.monotonic(),
+         "slow": None}
     monkeypatch.setattr(service_life, "_HEALTH", h)
     monkeypatch.setattr(service_life, "_CLAIMED", [])
     monkeypatch.setattr(service_life, "cgroup", lambda: {})
@@ -164,6 +165,100 @@ def test_the_stop_record_says_whether_the_service_was_answering(data_dir, health
         assert ("killed" in service_life.stop_doubt()) == bool(n)
     monkeypatch.setattr(service_life, "cgroup", lambda: 1 / 0)
     assert "could not be checked" in service_life.stop_doubt()
+
+
+def test_steady_answers_that_take_too_long_leave_a_doubt(data_dir, health, monkeypatch):
+    """Render waits five seconds for an answer. A service that gives every one of them after six is restarted, although it never missed one."""
+    import time
+    now = [time.monotonic()]
+    monkeypatch.setattr(service_life.time, "monotonic", lambda: now[0])
+
+    def minutes(n, takes):
+        for k in range(int(n * 60 / service_life.PULSE_S)):
+            now[0] += service_life.PULSE_S
+            service_life.answered()
+            service_life.asked(200, takes)
+    minutes(5, 0.01)
+    assert service_life.stop_doubt() == ""
+    minutes(2, 6.0)
+    assert "too long" in service_life.stop_doubt()
+    minutes(2, 0.01)
+    assert "too long" in service_life.stop_doubt(), "quick again after Render had already decided"
+    minutes(2, 0.01)
+    assert service_life.stop_doubt() == ""
+    for _ in range(3):                                               # its own question is still waiting: no result at all
+        now[0] += service_life.PULSE_S
+        service_life.answered()
+    assert "too long" in service_life.stop_doubt()
+    minutes(5, 0.01)
+    service_life.asked(503, 0.01)
+    assert "too long" in service_life.stop_doubt(), "refused is not answered"
+    monkeypatch.setenv("SPORTS_STOP_ASK", "0")
+    assert service_life.stop_doubt() == "", "switched off: only how often it was asked counts"
+
+
+@pytest.mark.parametrize("slow", [0, 2.5])
+def test_it_asks_its_own_front_door(data_dir, health, monkeypatch, slow):
+    """The real web server and its real answer, with a disk that is slow or not."""
+    import threading, time
+    monkeypatch.setattr(service_life, "ASK_S", 1.5)
+    monkeypatch.setattr(web.store, "db_path", lambda real=web.store.db_path: time.sleep(slow) or real())
+    health["door"] = None
+    srv = service.Server(("127.0.0.1", 0))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        service_life.ask(srv.server_address[1])
+        assert health["answered"] is None, "its own question never stands in for Render's"
+        service_life.answered()
+        assert bool(service_life.stop_doubt()) == bool(slow) and (health["door"] is None) == bool(slow)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    health["slow"] = None
+    service_life.ask(srv.server_address[1])
+    assert health["slow"] is not None, "nobody listens any more"
+
+
+SLOW_LIFE = """
+import sys, time
+from sports import service, service_life, web
+service_life._HEALTH["born"] -= 3600                  # it has been up for an hour
+service_life.PULSE_S, service_life.ASK_S = .5, 3.0
+real, slow = web.store.db_path, float(sys.argv.pop())
+web.store.db_path = lambda: time.sleep(slow) or real()
+service.main([])
+"""
+
+
+@pytest.mark.skipif(__import__("os").name != "posix", reason="Render stops a Linux process with SIGTERM")
+@pytest.mark.parametrize("slow", [0, 4.5])
+def test_a_real_service_that_answers_steadily_but_too_slowly(tmp_path, slow):
+    import os, signal, socket, subprocess, sys, time, urllib.request
+    from pathlib import Path
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("SPORTS_", "SCOUT_", "RENDER"))}
+    env.update(SPORTS_DATA_DIR=str(tmp_path), CS2_DATA_DIR=str(tmp_path), RENDER_GIT_COMMIT="aaa", PORT=str(port), SPORTS_TOKEN_SECRET="s" * 40,
+               SPORTS_RECORD_WARM_1221="0")                         # nothing heavy starts beside the questions
+    p = subprocess.Popen([sys.executable, "-c", SLOW_LIFE, str(slow)], cwd=Path(service.__file__).parents[1], env=env,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        good, t0 = 0, time.time()
+        while good < 4 and time.time() - t0 < 60:                    # Render's part: every one of these is answered
+            try:
+                good += urllib.request.urlopen(f"http://127.0.0.1:{port}/api/sports/health", timeout=10).status == 200
+            except OSError:
+                pass
+            time.sleep(.5)
+        assert good == 4
+        p.send_signal(signal.SIGTERM)
+        p.wait(25)
+    finally:
+        p.kill()
+        p.wait()
+    end = json.loads((tmp_path / "service_life/last_exit.json").read_text())
+    assert end["reason"] == "sigterm" and ("too long" in end["doubt"] if slow else end["doubt"] == "")
 
 
 def test_a_start_that_dies_early_has_used_the_exit_record_up(data_dir, health):
