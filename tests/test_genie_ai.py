@@ -671,7 +671,8 @@ def test_only_the_members_route_can_ask():
                 if "genie_ai" in names:
                     users.setdefault(p.name, 0)
                     users[p.name] += 1
-    assert users == {"workspace_api.py": 2, "server.py": 1, "legal.py": 1}
+    assert users == {"workspace_api.py": 2, "server.py": 1, "legal.py": 1, "account_delete.py": 1}
+    assert re.findall(r"genie_ai\.(\w+)", (ROOT / "account_delete.py").read_text(encoding="utf-8")) == ["forget"]      # it only deletes
     src = (ROOT / "workspace_api.py").read_text(encoding="utf-8")
     assert src.count("genie_ai.route(") == 1 and "genie_ai.route(" in src[src.index("def post_genie("):src.index("def _record_for(")]
     body = src[src.index("def post_genie("):src.index("def _record_for(")]
