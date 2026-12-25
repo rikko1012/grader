@@ -78,20 +78,20 @@ def test_the_lines_block_follows_line_after_line(engine, world):  # noqa: F811
 
 
 @SPORTS
-def test_the_books_cell_of_a_moved_row_names_no_line_its_app_left(engine, world, sport):  # noqa: F811
+@SIZES
+def test_the_books_cell_of_a_moved_row_names_no_line_its_app_left(engine, world, size, sport):  # noqa: F811
     was, to = S[sport]["A"], S[sport]["both"]
-    for size in (DESK, PHONE):
-        f = Flow(engine, world, size, sport, open_=False)
-        f.start().change(lambda: put(world, sport, to), wait=100)
-        q = f"#hub-rows>tr[data-record='{f.key}']"
-        f.p.wait_for_function("([q,l])=>document.querySelector(q).innerText.includes(l)", arg=[q, f"{to['line']:g}"], timeout=20000)
-        f.p.wait_for_timeout(200)
-        cell, said = f.p.evaluate("""q=>{const c=document.querySelector(q+' .h-c-compare');return [c.innerText.replace(/\\s+/g,' '),
-            [...c.querySelectorAll('[aria-label],[title]')].map(e=>(e.getAttribute('aria-label')||'')+' '+(e.title||'')).join(' ')]}""", q)
-        app = {"underdog": "Underdog|UD", "prizepicks": "PrizePicks|PP"}[f.key.split("|")[1]]
-        old = rf"(?:(?:{app}) {was['line']:g}\b|{was['line']:g} (?:{app})\b)"
-        assert not re.search(old, said) and not re.search(old, cell) and "Better" not in cell, (size, cell, said)
-        sound(f.end(6000))
+    f = Flow(engine, world, size, sport, open_=False)
+    f.start().change(lambda: put(world, sport, to), wait=100)
+    q = f"#hub-rows>tr[data-record='{f.key}']"
+    f.p.wait_for_function("([q,l])=>document.querySelector(q).innerText.includes(l)", arg=[q, f"{to['line']:g}"], timeout=20000)
+    f.p.wait_for_timeout(200)
+    cell, said = f.p.evaluate("""q=>{const c=document.querySelector(q+' .h-c-compare');return [c.innerText.replace(/\\s+/g,' '),
+        [...c.querySelectorAll('[aria-label],[title]')].map(e=>(e.getAttribute('aria-label')||'')+' '+(e.title||'')).join(' ')]}""", q)
+    app = {"underdog": "Underdog|UD", "prizepicks": "PrizePicks|PP"}[f.key.split("|")[1]]
+    old = rf"(?:(?:{app}) {was['line']:g}\b|{was['line']:g} (?:{app})\b)"
+    assert not re.search(old, said) and not re.search(old, cell) and "Better" not in cell, (size, cell, said)
+    sound(f.end(6000))
 
 
 def test_the_books_cell_gets_its_best_line_back(engine, world):  # noqa: F811

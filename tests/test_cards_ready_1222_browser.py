@@ -416,9 +416,10 @@ def test_a_slow_phone_shows_the_player_and_the_pick_first_and_nothing_above_them
 
 
 def test_a_research_read_that_fails_is_not_sent_twice(browser, env, monkeypatch):  # noqa: F811
-    """the tap sends the research beside the card's own read; when the server is busy the card says so after that one request"""
+    """the tap sends the research beside the card's own read; when that fails the card says so after that one request (a "busy" answer is asked
+    again after a while instead: test_live4_1225_numbers_browser.py)"""
     c, p = phone(browser, env, monkeypatch, status=503)
-    c.route("**/api/upgrade/player-research?*", lambda r: r.fulfill(status=503, json={"error": "busy"}))
+    c.route("**/api/upgrade/player-research?*", lambda r: r.fulfill(status=503, json={"error": "unavailable"}))
     try:
         sport(p, "nba")
         settle(p)
@@ -511,6 +512,7 @@ def test_early_lines_from_an_older_index_are_shown_at_once_and_swap_for_the_newe
             b["again"] = 2
             for x in b["lines"]:
                 x["line"] = 77.5
+                x.pop("id", None)                                       # a line that is a row of the board says the row's own line
         route.fulfill(json=d)
 
     def own(route):
@@ -519,6 +521,7 @@ def test_early_lines_from_an_older_index_are_shown_at_once_and_swap_for_the_newe
         d.pop("again", None)
         for x in d["lines"]:
             x["line"] = 88.5
+            x.pop("id", None)
         route.fulfill(json=d)
     c.route("**/api/upgrade/lines?*", early)
     c.route("**/api/upgrade/card-lines?*", own)

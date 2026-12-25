@@ -405,8 +405,13 @@ class Flow:
     def start(self):
         self.p.evaluate(REC)
         self.track(*{self.key, self.p.evaluate("()=>__see().card?.id") or self.key})
-        a = self.p.evaluate("()=>__see()")
-        assert not judge_all([[0, a]], self.states, self.key, 1), "before any change"
+        for _ in range(40):                                              # a page that has just been opened may still wait for its first live step
+            a = self.p.evaluate("()=>__see()")
+            wrong = judge_all([[0, a]], self.states, self.key, 1)
+            if not wrong:
+                break
+            self.p.wait_for_timeout(250)
+        assert not wrong, f"before any change: {wrong}"
         self.p.evaluate("r=>{Math.random=()=>r}", self.rnd)
         self.g.reads.clear()
         self.t0 = self.p.evaluate("()=>__at")
