@@ -140,7 +140,7 @@ def test_a_card_names_each_prices_own_book_and_the_older_age(browser, env, monke
             rows = [li.inner_text().split("\n") for li in card.locator(".v3x-c__sides li").all()]
             assert [r[-2:] for r in rows] == sides if sides else card.locator(".v3x-c__sides small").count() == 0, rows
         # a long name beside its book stays on one line
-        assert section(p, "NBA").locator(".v3x-c__sides li").first.bounding_box()["height"] <= 32
+        assert p.evaluate("document.querySelector('.v3x-division[aria-label=NBA] .v3x-c__sides li').getBoundingClientRect().height") <= 32
         assert not p.errors, p.errors
     finally:
         c.close()
@@ -274,6 +274,7 @@ def test_a_refresh_leaves_the_opened_card_the_search_and_the_place(browser, env,
         p.wait_for_selector(".v3x-division[aria-label=NBA] .v3x-c")
         p.wait_for_selector(".v3x-division[aria-label=CS2] .v3x-c")
         p.wait_for_function("!document.querySelector('[data-v3x=ml-refresh][aria-busy]')")
+        p.locator("[data-v3x-sport=nba]").click()
         card = section(p, "NBA").locator(".v3x-c").nth(2)
         key = card.get_attribute("data-ml-game")
         card.locator("details[data-k=more] > summary").click()
@@ -284,7 +285,7 @@ def test_a_refresh_leaves_the_opened_card_the_search_and_the_place(browser, env,
         more = copy.deepcopy(d["nba"])                                     # the next answer has two more games, before the one being read
         for i in (1, 2):
             g = copy.deepcopy(more["games"][0])
-            g.update(id=f"espn:new-{i}", teams=[f"Earlier Visitors {i}", f"Earlier Hosts {i}"], start=(NOW() + timedelta(minutes=10 + i)).isoformat())
+            g.update(id=f"espn:new-{i}", label=f"Earlier Visitors {i} at Earlier Hosts {i}", teams=[f"Earlier Visitors {i}", f"Earlier Hosts {i}"], start=(NOW() + timedelta(minutes=10 + i)).isoformat())
             more["games"].insert(0, g)
         f.mode["nba"] = more
         p.clock.fast_forward(61000)
