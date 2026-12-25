@@ -501,7 +501,7 @@ def test_plan_and_cancelling_are_two_taps_after_more(browser, env, monkeypatch, 
                 assert box["y"] >= sign["y"] + sign["height"] or box["x"] >= sign["x"] + sign["width"] or box["x"] + box["width"] <= sign["x"]
                 assert box["y"] < size["height"] - (0 if desk else 60), "the link is in sight without scrolling"
                 eye = [x[0] for x in sorted([("plan", box), ("out", sign)], key=lambda x: (round(x[1]["y"] / 20), x[1]["x"]))]
-                assert eye == p.evaluate("[...document.querySelectorAll('.v3-acct a')].map(a => a.matches('.v3-plan') ? 'plan' : 'out')"), "read in the order it is seen"
+                assert eye + ["delete"] == p.evaluate("[...document.querySelectorAll('.v3-acct a')].map(a => a.matches('.v3-plan') ? 'plan' : a.matches('.v3-del') ? 'delete' : 'out')"), "read in the order it is seen"
                 c.route("https://whop.com/**", lambda r: r.fulfill(status=200, body="whop"))
                 with c.expect_page() as pop:                                          # the second tap
                     a.click()
