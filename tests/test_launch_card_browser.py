@@ -7,7 +7,7 @@
 - "crest": two letters for a side without a crest, a failed crest is asked for exactly once more;
 - "matchup": plain rows above the match price with the board card's own numbers, no row for what is not known, no request more;
 - a card opened by its link draws no ring until a key is pressed;
-- "why" (waits for the owner): one sentence of numbers the card prints anyway;
+- "why": one sentence of numbers the card prints anyway, once, at the top of the card;
 - light theme: the small coloured words of the card read at 4.5:1 or better.
 SCOUT_LAUNCH_OFF gives each part's old behaviour, so a test here cannot pass without the part."""
 import json
@@ -561,7 +561,7 @@ def test_every_word_of_the_light_card_can_be_read(browser, env, monkeypatch, spo
         c.close()
 
 
-# ------------------------------------------------------------------------------------------------ the reason in one sentence (waits)
+# ------------------------------------------------------------------------------------------------ the reason in one sentence
 def test_the_reason_is_one_sentence_of_the_cards_own_numbers(browser, env, monkeypatch):   # noqa: F811
     monkeypatch.setenv("SCOUT_LAUNCH_ON", "why")
     c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nba")
@@ -570,12 +570,24 @@ def test_the_reason_is_one_sentence_of_the_cards_own_numbers(browser, env, monke
         m = re.fullmatch(r"(?:Projected (\d+\.\d), line [\d.]+(?:\. |, but )?)?(?:(Over|Under) in (\d+) of the last (\d+)(?: \((\d+) push(?:es)?\))?(?:, but (?:Over|Under) in \d+ of the last \d+(?: \(\d+ push(?:es)?\))?)?\.)?(?: Projected \d+\.\d\.)?", say)
         assert m and say, say
         assert not re.search(r"because|sure|lock|record|rate", say, re.I)
-        assert p.locator("#hub-detail .v3p-parlay-sig.is-why").inner_text() == say
+        assert p.locator("#hub-detail .v3p-parlay-sig").count() == 0                    # not a second time over the chart
         cells = p.locator("#hub-detail .v3p-parlay-strip").inner_text()
         side = p.evaluate("document.querySelector('#hub-decision .h-side-toggle [aria-pressed=true]').dataset.id")
         if m.group(2) and m.group(2).lower() == side:
             assert m.group(3) + "/" in cells, (say, cells)
         assert p.evaluate("(() => { const e = document.querySelector('#hub-decision .v3p-fold3 > summary span'); return e.getClientRects().length && Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)); })()") <= 2
+    finally:
+        c.close()
+
+
+def test_on_a_computer_the_reason_stands_in_the_pick_itself(browser, env, monkeypatch):   # noqa: F811
+    c, p = open_fixture(browser, env, monkeypatch, DESK, "dark", "nba")
+    try:
+        first = p.locator("#hub-decision .v3p-cmp3__t:visible")
+        say = first.first.inner_text()
+        assert first.count() == 1 and re.search(r"^Projected \d+\.\d|in \d+ of the last \d+", say), say
+        assert p.locator("#hub-detail .v3p-parlay-sig").count() == 0
+        no_h_scroll(p)
     finally:
         c.close()
 

@@ -67,6 +67,7 @@ def check(f):
 
 @pytest.mark.parametrize("sport,size,theme", [("nba", PHONE, "dark"), ("nba", DESK, "light"), ("cs2", PHONE, "light")])
 def test_bar_repeats_the_headline_chance_and_the_readout_count(browser, env, monkeypatch, sport, size, theme):
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "why")                      # with the reason line at the top of the card this badge is not drawn
     _, p = open_fixture(browser, env, monkeypatch, size, theme, sport)
     try:
         f = facts(p)

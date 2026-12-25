@@ -62,6 +62,7 @@ def _docs():
 @pytest.mark.parametrize("theme", ["dark", "light"])
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
 def test_best_current_price_favourite_pick_and_scope_per_sport(browser, env, monkeypatch, size, theme):
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "calmedge")            # these cards; the calm ones are read in test_calmedge_1224_browser.py
     docs = _docs()
     c, p, f = open_page(browser, env, monkeypatch, size, theme, docs=docs)
     try:
