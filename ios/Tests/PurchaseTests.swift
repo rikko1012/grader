@@ -256,7 +256,7 @@ final class MemberServer:URLProtocol {
         store?.resetToDefaultState()
         store?.clearTransactions()
     }
-    /// The session of the app that hosts this test, found by its browser on the screen: nothing in the app is made for tests.
+    /// The session of the app that hosts this test, found by its browser on the screen.
     private static func running()->GraderSession? {
         func browser(_ view:UIView)->WKWebView? {
             if let web=view as? WKWebView{return web}
