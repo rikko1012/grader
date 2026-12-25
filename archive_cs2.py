@@ -754,7 +754,7 @@ def calls_doc(srv, x, reader=None, now=None):
     return {"sport": "cs2", "version": VERSION, "tab": "calls", "as_of": idx.get("at"), "player": {"id": pid, "name": nick},
             "market": {"stat": stat, "scope": scope}, "rule": idx.get("rule"), "calls": out, "total": len(calls), "trimmed": max(0, len(calls) - MAX_CALLS),
             "summary": summary, "summary_min": SUMMARY_MIN, "record": {"sport": "cs2", "path": "/record"},
-            "basis": "Verified calls in this app and market from the Public Record. Pushes are separate."}
+            "basis": "Verified calls in this app and market. Pushes are separate."}
 
 
 # ================================================================================================================ odds (series)

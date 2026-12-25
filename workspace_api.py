@@ -1832,7 +1832,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({'new_sports': new} if new else {}),
                                      **({'discovery_pending': True} if discovery_pending else {}),
                                      **({'sport_discovery': True} if sports.get('nba') and _new_on() else {}),
-                                     "public_record": os.environ.get('SCOUT_PUBLIC_RECORD') == '1',
+                                     "public_record": os.environ.get('SCOUT_PUBLIC_RECORD') == '1' and srv.record_page_on(),
                                      **({"reviews": True} if _reviews_page_on() else {}),
                                      "background_alerts": not apple_member and bool(workspace_alerts.configured()),
                                      **({"apple_member": True} if apple_member else {}),
@@ -2118,7 +2118,7 @@ def get_market_tools(h, srv, q, member, scratch, name):
     import workspace_markets
     import book_providers
     book_providers.start(data_dir())
-    st, body = workspace_markets.shared(srv)
+    st, body = workspace_markets.shared(srv, True)
     if st != 200:
         return h.send(503, {"error": "market_tools_unavailable"})
     # S1 (2026-11-30): the member cut is made once per shared build and sport set (workspace_markets.member_bytes), and sent

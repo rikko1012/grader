@@ -79,7 +79,7 @@ def test_moneylines_name_the_sport_that_failed_beside_the_ones_that_loaded(brows
 
 @pytest.mark.parametrize("on", ["", "calmedge"])
 def test_a_search_beside_a_failed_sport_never_says_there_are_no_prices(browser, env, monkeypatch, on):  # noqa: F811
-    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "" if on else "calmedge")
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", ",".join({"calmedge", "evline", "evtop", "folding", "tour5", "why"} - set(on.split(","))))
     c, p, f = ml_page(browser, env, monkeypatch, PHONE, docs=payloads(), mode={"tennis": 503}, clock=True)
     try:
         p.clock.run_for(2500)
@@ -300,9 +300,11 @@ def test_the_age_goes_on_while_a_field_holds_the_minute_read_back(browser, env, 
     c, p = edge_page(browser, env, monkeypatch, PHONE, "/#/ev")
     try:
         p.wait_for_selector("#hub-ev-body #ev-entry", timeout=30000)
-        p.locator("#hub-ev-body .ev-drawer > summary").click()              # search and sport stand in "Search and filters"
         p.mode["ev"] = aged_doc(p, 0)
         p.locator("[data-ev=refresh]").click()
+        p.wait_for_selector("#ev-sport", state="attached")
+        if not p.locator("#ev-sport").is_visible():                                     # evtop: search and sport stand in the filters
+            p.locator("#hub-ev-body details:has(#ev-sport) > summary").click()
         p.wait_for_selector("#ev-sport")
         p.locator("[data-ev=books]").first.click()
         assert p.locator("[data-ev-at]").inner_text() == "Checked just now · updates every minute"

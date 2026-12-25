@@ -21,7 +21,7 @@ import archive_cs2 as A
 # scheduler), so a leader is named only when every other platform was READ at its old line after the move (a stored revision:
 # a price or payout change at the old line). No time window alone ever orders two moves.
 READ_GAP_S = {}
-NO_CALLS = "The Grader's past NBA / NFL calls are listed on the Public Record by chance band."
+NO_CALLS = "The Grader's past NBA / NFL calls are not listed player by player."
 NO_ODDS = "No series or exact-score price history is stored for NBA / NFL games; tonight's team odds are on the card."
 
 

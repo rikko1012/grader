@@ -66,12 +66,15 @@
      key -> [label, hub section id, route]. Routes are the hub's own V2 hashes (upgrade-hub.js route()). */
   var NAV = [['board', 'Board', 'board', '#/board'], ['slips', 'Slips', 'studio', '#/slips'], ['ev', 'EV', 'ev', '#/ev'], ['arb', 'Arbitrage', 'arb', '#/arb'],
     ['books', 'Sportsbooks', 'books', '#/books'], ['picks', 'My picks', 'picks', '#/picks'], ['record', 'Public Record', 'record', '#/record'], ['tools', 'Tools', 'tools', '#/tools']];
+  var NO_RECORD = document.documentElement.hasAttribute('data-no-record');      /* the Public Record is gone (owner, Dec 24): no menu entry anywhere */
+  function kept(n) { return !(NO_RECORD && n[0] === 'record'); }
+  NAV = NAV.filter(kept);
   var OPTIONAL = {ev: 1, arb: 1, books: 1};
   /* Phone bottom bar (org 2026-11-20, owner: "fix the organization"): Board · Slips · Edge · My picks · More. Edge opens the last
      edge tool used (EV first) with the Edge strip on top (EV, Arbitrage, Line moves, Lines differ, Sportsbooks, Moneylines), so EV
      and Arbitrage are one tap away and the rest one more. Record moves to More. Without any edge tool (their flags off) the bar is
      the previous one: Board · Slips · My picks · Record · More. */
-  var TABS = [['board', 'Board', 'board'], ['slips', 'Slips', 'slip'], ['edge', 'Edge', 'ev'], ['picks', 'My picks', 'picks'], ['record', 'Public Record', 'record'], ['more', 'More', 'more']];
+  var TABS = [['board', 'Board', 'board'], ['slips', 'Slips', 'slip'], ['edge', 'Edge', 'ev'], ['picks', 'My picks', 'picks'], ['record', 'Public Record', 'record'], ['more', 'More', 'more']].filter(kept);
   /* Edge: the related price tools, one group everywhere (desktop header cluster, phone Edge tab, the Edge strip, the More group).
      key -> [label, icon]. Order is the strip's and the More group's. */
   var EDGE = [['ev', 'EV', 'ev'], ['arb', 'Arbitrage', 'arb'], ['moves', 'Line moves', 'moves'], ['differ', 'Lines differ', 'differ'], ['books', 'Sportsbooks', 'books'],
@@ -83,7 +86,8 @@
     ['Research', [['games', 'By game', '#/games', 0], ['tools', 'All tools', '#/tools', 0], ['alerts', 'Alerts', '#/alerts', 0], ['grader', 'Single prop grader', '/#/tools?v3=grader', 1],
       ['board', 'Match research', '/#/tools?v3=matches', 1]]]].concat(document.documentElement.hasAttribute('data-no-classic') ? [] : [['Grader', [['classic', 'Classic board', '/?view=classic', 1]]]]);
   /* legal-1210: Terms / Privacy / Contact at the foot of the More sheet in both builds (hub list and plain links): public pages */
-  var LEGAL_LINKS = [['help', 'Terms of Service', '/terms'], ['help', 'Privacy Policy', '/privacy'], ['help', 'Contact', '/contact']];
+  var LEGAL_LINKS = [['help', 'Terms of Service', '/terms'], ['help', 'Privacy Policy', '/privacy'], ['help', 'Contact', '/contact']]
+    .concat(NO_RECORD ? [['chat', 'Member reviews', '/reviews', 1]] : []);       /* their only way in was the Public Record */
   var ART = ['dust2', 'mirage', 'inferno', 'nuke', 'ancient', 'anubis', 'train', 'overpass', 'cache', 'nba', 'nba-home', 'nfl', 'soccer',
     'tennis-hard', 'tennis-clay', 'tennis-grass', 'tennis-indoor', 'rift-blue', 'rift-red'];
   var HUE = {dust2: 30, mirage: 18, inferno: 10, nuke: 212, ancient: 150, anubis: 182, train: 214, overpass: 176, cache: 80};
@@ -345,7 +349,7 @@
       });
     }
     groups.push(['Legal', LEGAL_LINKS.map(function (i) {
-      return '<a class="sc-more__a" href="' + i[2] + '">' + ICON[i[0]] + '<span>' + i[1] + '</span></a>';
+      return '<a class="sc-more__a" href="' + i[2] + '"' + (i[3] ? ' target="_blank" rel="noopener"' : '') + '>' + ICON[i[0]] + '<span>' + i[1] + '</span></a>';
     }).join('')]);
     sheet.innerHTML = '<div class="sc-more__grab" aria-hidden="true"></div>' + groups.filter(function (g) { return g[1]; }).map(function (g) {
       return '<div class="sc-more__g" role="group" aria-label="' + g[0] + '"><div class="sc-more__h" aria-hidden="true">' + g[0] + '</div><div class="sc-more__list">' + g[1] + '</div></div>';
@@ -536,7 +540,7 @@
     /* phone: Edge takes Record's place once the hub has an edge tool (Record is then in More's Grader group) */
     var edge = !!(h && hubBtn('ev') || h && hubBtn('arb') || h && hubBtn('books')), et = tabs.querySelector('[data-v3-nav="edge"]'), rt = tabs.querySelector('[data-v3-nav="record"]');
     if (et.hidden === edge) et.hidden = !edge;
-    if (rt.hidden !== edge) rt.hidden = edge;
+    if (rt && rt.hidden !== edge) rt.hidden = edge;
   }
   /* Tools (v3 only): with EV / Arbitrage on, the combined price sheet is not repeated in Tools (it is those two pages) and the two
      cards that led to it

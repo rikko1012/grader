@@ -592,7 +592,7 @@ def test_on_a_computer_the_reason_stands_in_the_pick_itself(browser, env, monkey
         c.close()
 
 
-def test_with_the_reason_off_the_two_figures_stay(browser, env, monkeypatch):   # noqa: F811
+def test_switched_off_the_two_figures_stay(browser, env, monkeypatch):   # noqa: F811
     monkeypatch.setenv("SCOUT_LAUNCH_OFF", "why")
     c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
     try:
@@ -602,16 +602,16 @@ def test_with_the_reason_off_the_two_figures_stay(browser, env, monkeypatch):   
         c.close()
 
 
-def test_the_projection_line_stands_first_and_can_be_switched_off(browser, env, monkeypatch):   # noqa: F811
+def test_the_projection_line_first_has_its_switch(browser, env, monkeypatch):   # noqa: F811
     first = "document.querySelector('#hub-detail .v3p-evfull3 .v3p-ev3 > header').nextElementSibling.classList.contains('v3p-ev3__used')"
-    for off in ("", "evline"):
-        monkeypatch.setenv("SCOUT_LAUNCH_OFF", off)
+    for on in ("", "evline"):
+        monkeypatch.setenv("SCOUT_LAUNCH_OFF", ",".join({"calmedge", "evline", "evtop", "folding", "tour5", "why"} - set(on.split(","))))
         c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nfl")
         try:
             p.locator(LETTER).first.click()
             p.wait_for_function("document.querySelector('#hub-detail').dataset.v3tab === 'evidence'")
             p.wait_for_timeout(250)
-            assert p.evaluate(first) is not bool(off) and p.evaluate(SEEN)["seen"]
+            assert p.evaluate(first) is bool(on) and p.evaluate(SEEN)["seen"]
         finally:
             c.close()
 

@@ -342,7 +342,7 @@
     return [f.title + ' ' + f.market + (f.app ? ' (' + f.app + ')' : ''),
             f.read ? 'Prop Grader: ' + f.read + (f.chance != null ? ' \u00b7 model estimate ' + pct1(f.chance) : '') : '',
             f.when ? 'Forecast saved ' + f.when : '',
-            'Public Record: ' + location.origin + '/record'].filter(Boolean).join('\n');
+            document.documentElement.hasAttribute('data-no-record') ? location.origin : 'Public Record: ' + location.origin + '/record'].filter(Boolean).join('\n');
   }
   function drawCard(f) {
     var c = document.createElement('canvas'), W = 1080, Hh = 1080;
@@ -366,7 +366,7 @@
     x.fillStyle = '#9AA5BB'; x.font = '500 34px ' + font;
     x.fillText(f.chance != null ? 'Prop Grader model estimate' : (f.read || ''), f.letter ? 300 : 80, 708);
     if (f.when) x.fillText('Forecast saved ' + f.when, 80, 860);
-    x.fillStyle = '#A9B6CE'; x.font = '600 34px ' + font; x.fillText(location.host + '/record \u00b7 Public Record', 80, 940);
+    x.fillStyle = '#A9B6CE'; x.font = '600 34px ' + font; x.fillText(location.host + (document.documentElement.hasAttribute('data-no-record') ? '' : '/record \u00b7 Public Record'), 80, 940);
     return c;
   }
   /* the letter tile's colour follows the letter (green A/B, amber C, red D/F, indigo Lean), as the board's value colours do */

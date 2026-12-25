@@ -48,8 +48,9 @@ ROOT = landing_v3.ROOT
 # links and test_landing_pro.PRIOR_TEMPLATE is re-pinned with it.
 # 2026-12-20 neutral-words-1220 (owner rule: no he / him / his / she / her / hers in member text): landing-story.html / .js,
 # landing-features.js and web/landing.html copy in neutral words; PRIOR_TEMPLATE re-pinned with it.
+# 2026-12-24 glow (owner: "I like the glow"): landing-story.css gains soft light behind sections and under the Monthly plan; no colour of a plan or button changes.
 PINNED = {
-    "web/v3/landing-story.html": "92384f10d938b97e", "web/v3/landing-story.css": "ef70ac8ea09b3a16",
+    "web/v3/landing-story.html": "92384f10d938b97e", "web/v3/landing-story.css": "d8afe943da9f4c1c",
     "web/v3/landing-story.js": "e2589f551e0db136", "web/v3/landing-hero.css": "8765f7580d1ce67a",
     "web/v3/landing-hero.js": "eda617faf02ddbe1", "web/v3/landing-features.css": "3341429c2d1f17e0",
     "web/v3/landing-features.js": "1a77843f51c4bec6", "web/v3/landing.html": "c1ef16f8b42bf435",

@@ -25,7 +25,8 @@ ROW = "#hub-rows>tr[data-record][data-sc='1']"
 def flags(monkeypatch, on="1"):
     prod(monkeypatch)
     for k, v in (("SCOUT_UI_V3", "1"), ("SCOUT_WORKSPACE_V2", "1"), ("SCOUT_CARD_LAYOUT", "3"), ("SCOUT_POTD", "1"), ("SCOUT_GENIE", "1"),
-                 ("SCOUT_PUBLIC_RECORD", "1"), ("SCOUT_TOUR", on)):
+                 ("SCOUT_PUBLIC_RECORD", "1"), ("SCOUT_TOUR", on),
+                 ("SCOUT_LAUNCH_OFF", "tour5")):                 # the long tour; the one in five steps has test_tour5_1225_browser.py
         monkeypatch.setenv(k, v)
 
 

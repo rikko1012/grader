@@ -101,6 +101,7 @@ def usable_cs2(data):
 @pytest.mark.parametrize("theme", THEMES)
 @pytest.mark.parametrize("size", SIZES, ids=["390", "1280"])
 def test_moneylines_v3_view_reads_the_real_answers(browser, env, monkeypatch, size, theme):
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "calmedge")            # the calm headings: tests/test_calmedge_1224_browser.py
     c, p, data = open_ml(browser, env, monkeypatch, size, theme)
     try:
         p.wait_for_selector("#v3-ml-section .v3x-ml[data-ml-game*='cs2']", timeout=20000)
