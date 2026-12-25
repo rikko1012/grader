@@ -62,7 +62,9 @@
      for Generate slips while the words stand in the field, and is said */
   function formUsed(e) {
     if (!S.building && e && e.target && e.target.id === 'hub-generation-slips') S.own = '';                    /* the member's own choice now */
-    if (S.busy || S.told || !document.querySelector('#gb-out .gb-line')) return;
+    var back = document.querySelector('#gb-out [data-gb-back]');
+    if (back) back.remove();                                                                                    /* "Back to 8 slips." is about the change before this one */
+    if (S.busy || S.told || !(back || document.querySelector('#gb-out .gb-line'))) return;
     var held = window.GraderGenie.held();
     S.rest = null; S.seq++; S.told = !!held;
     show(held ? held.charAt(0).toUpperCase() + held.slice(1) + ': Generate slips still keeps to that. Change the words above to drop it.' : '', !held);
@@ -117,8 +119,13 @@
       if (e.target.closest('[data-gb-undo]')) {                                      /* the number of slips as it stood in the form; what was built stays */
         var n = $('hub-generation-slips');
         if (!S.own || !n) return;
-        n.value = S.own; n.dispatchEvent(new Event('change', {bubbles: true}));
+        var own = S.own;
+        n.value = own; n.dispatchEvent(new Event('change', {bubbles: true}));
         $('gb-out').tabIndex = -1; $('gb-out').style.outline = 'none'; $('gb-out').focus({preventScroll: true});
+        var now = S.seq, say = document.querySelector('#gb-out [role=status]');
+        setTimeout(function () {                                                      /* words put into a message area that already stands there are read aloud */
+          if (now === S.seq && say.isConnected) say.insertAdjacentHTML('afterbegin', '<p class="gb-line" data-gb-back>Back to ' + esc(own) + (own === '1' ? ' slip.' : ' slips.') + '</p>');
+        }, 60);
         return;
       }
       if (rest && S.rest) { busy(true); settle(build(S.rest, ++S.seq), S.seq); return; }

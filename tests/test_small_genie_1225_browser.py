@@ -139,6 +139,14 @@ def test_past_fifteen_with_twelve_saved_says_twelve(site, with_games):  # noqa: 
     assert "8 of 12" in said and "12 results are saved" in said, said
 
 
+def test_past_thirty_with_the_latest_twenty_says_latest(site, with_games):  # noqa: F811
+    with_games(20)
+    p = site("/#/board?sport=nba")
+    card(p)
+    said = ask(p, "how often did it clear in the last 30 games", "last-30")
+    assert " of 20" in said and "Only the latest 20 results are counted in this answer." in said and "saved" not in said, said
+
+
 def test_a_quarter_line_is_printed_as_offered(site, with_games):  # noqa: F811
     with_games(12, 2.75)
     p = site("/#/board?sport=nba")
@@ -157,7 +165,10 @@ def test_a_slip_is_one_slip_and_undo_brings_the_number_back(site):  # noqa: F811
     p.evaluate(up)
     shot(p, "one-slip")
     assert number() == "1" and len(slips(p)) == 1 and said.startswith("1 slip \u00b7 4 picks \u00b7 NBA"), said
-    p.locator("#gb-out [data-gb-undo]").click()
+    p.locator("#gb-out [data-gb-undo]").focus()
+    p.keyboard.press("Enter")
+    p.wait_for_function("document.querySelector('#gb-out [role=status]').innerText.trim() === 'Back to 8 slips.'")            # heard, not only seen in the bar below
+    assert p.evaluate("document.activeElement.id") == "gb-out"
     assert number() == "8" and p.locator("#gb-out .gb-chip").count() >= 3 and not p.locator("#gb-out [data-gb-undo]").count()
     assert len(slips(p)) == 1                                                 # what was built stays
     p.evaluate(up)
@@ -172,6 +183,12 @@ def test_a_slip_is_one_slip_and_undo_brings_the_number_back(site):  # noqa: F811
     tell(p, "one 2-pick nba slip")
     p.evaluate("() => { const e = document.querySelector('#hub-generation-slips'); e.value = '4'; e.dispatchEvent(new Event('change', {bubbles: true})); }")
     assert not p.locator("#gb-out [data-gb-undo]").count()                    # the member's own choice now
+    tell(p, "one 2-pick nba slip")
+    p.locator("#gb-out [data-gb-undo]").click()
+    p.wait_for_function("document.querySelector('#gb-out [role=status]').innerText.includes('Back to 4 slips.')")
+    p.evaluate("() => { const e = document.querySelector('#hub-generation-slips'); e.value = '5'; e.dispatchEvent(new Event('change', {bubbles: true})); }")
+    assert "Back to" not in p.locator("#gb-out").inner_text() and p.locator("#gb-out .gb-chip").count() >= 3                   # that line was about the change before
+    p.evaluate("() => { const e = document.querySelector('#hub-generation-slips'); e.value = '4'; e.dispatchEvent(new Event('change', {bubbles: true})); }")
     said = tell(p, "2-pick nba slips")
     assert number() == "4" and said.startswith("4 slips"), said
 

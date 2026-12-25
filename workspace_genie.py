@@ -295,8 +295,10 @@ _STAT = {w: root for root, ws in {"point": "points point pts", "rebound": "rebou
 _WRITTEN = tuple((re.compile(rx), to) for rx, to in (
     (r"(?<=[a-z]) ?[+/&] ?(?=[a-z])", " "), (r"\bblocked shots?\b", "blocks"), (r"\bpra\b", "points rebounds assists"), (r"\bfantasy (?:score|points?|pts)\b", "fantasy"),
     (r"(?<![\w.])(?:3[ -]?ptm?|3pm|3[ -]?pointers?|threes|3s)(?: made)?(?![\w-])", "threes"), (r"\brec (?=(?:yards?|yds?|tds?|touchdowns?|targets?)\b)", "receiving ")))
-_COUNT = {"five": 5, "ten": 10, "twenty": 20}
-_LAST = re.compile(r"\b(?:over |in |for |from )?(?:(?:the|his|her|their) )?(?:(?:last|past) (few|\d{1,2}|five|ten|twenty)(?: (?:games?|maps?|match(?:es)?|results?))?|l(5|10|20)|(?:recent|past) (?:games|maps|matches|results|form)|hit history|over time)(?= |$)")
+_COUNT = {"five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "hundred": 100, "a hundred": 100, "one hundred": 100}
+# "go past 60" and "past 60 yards" are about an amount, not about sixty games
+_PAST = "".join(rf"(?<!\b{w} )" for w in ("go", "goes", "went", "gone", "going", "get", "gets", "got", "getting")) + rf"past(?! \d+ (?:{'|'.join(map(re.escape, _STAT))})\b)"
+_LAST = re.compile(rf"\b(?:over |in |for |from )?(?:(?:the|his|her|their) )?(?:(?:last|{_PAST}) (few|\d+|{'|'.join(_COUNT)})(?: (?:games?|maps?|match(?:es)?|results?))?|l(\d+)|(?:recent|past) (?:games|maps|matches|results|form)|hit history|over time)(?= |$)")
 _ELSE = re.compile(r"\b(?:elsewhere|anywhere else|(?:on |at |from )?(?:any )?other (?:books?|sportsbooks?|lines?|apps?))\b")
 _VS = re.compile(r"\b(?:against|vs|versus|faced) (them|(?:the )?[a-z0-9][a-z0-9'.-]*(?: [a-z0-9][a-z0-9'.-]*){0,3})$")
 _H2H = re.compile(r"\b(?:h2h|head[ -]to[ -]head|match-?up)\b")
@@ -314,18 +316,21 @@ _SURE = tuple((name, re.compile(rx)) for name, rx in (
 
 
 def asked_last(question):
-    """The number of results a question names ("last 5", "l20"), else None."""
-    m = _LAST.search(" ".join(question.lower().split()))
+    """The number of results a question names ("last 5", "l20", "past 60 games"), else None."""
+    m = _LAST.search(_plain(question))
     n = (m.group(1) or m.group(2)) if m else None
     n = _COUNT.get(n) or (int(n) if n and n.isdigit() else None)
-    return n if n and 2 <= n <= 50 else None
+    return n if n and n >= 2 else None
 
 
 # "what is a unit" asks for the word itself. "How many units", "why 1 unit" and "the units" are about this pick's stake.
-_A_UNIT = r"(?:(?:an?|one|\d+(?:\.\d+)?) ?)?(?:units?|u)"
-_UNIT = re.compile(rf"(?:(?:so|ok|hey|please|and|can|could|you|tell me|explain|i|dont|don't|know) )*(?:what(?:'?s| is| are)? (?:exactly )?(?:meant by )?{_A_UNIT}(?: (?:mean|means|worth|is|are|exactly))*"
-                   rf"|what (?:does|do|did) {_A_UNIT} (?:mean|stand for)|how much is {_A_UNIT}(?: worth)?|how (?:does|do) {_A_UNIT} work|(?:explain|define) {_A_UNIT}(?: to me)?"
-                   rf"|(?:the )?meaning of {_A_UNIT}|units? (?:meaning|definition))")
+# A "u" alone is how many people write "you" ("what do u mean"): it is a unit only after a number or an article.
+_ONE = r"(?:an?|one|\d+(?:\.\d+)?) ?"
+_A_UNIT = rf"(?:(?:{_ONE})?(?:bet(?:ting)? )?units?|{_ONE}u)"
+_UNIT = re.compile(rf"(?:(?:so|ok|hey|please|and|can|could|you|tell me|explain|i|dont|don't|know) )*(?:what(?:'?s| is| are)? (?:exactly )?(?:meant by )?{_A_UNIT}(?: (?:bet|play|stake))?(?: (?:mean|means|worth|is|are|exactly))*"
+                   rf"|what (?:does|do|did) (?:{_A_UNIT}|the (?:units?|u)) (?:mean|stand for)|what (?:does|do|did) (?:you|u|they|it|this|grader) mean by {_A_UNIT}"
+                   rf"|how (?:much|big|large) is {_A_UNIT}(?: worth)?|how (?:does|do) {_A_UNIT} work|(?:explain|define) {_A_UNIT}(?: to me)?"
+                   rf"|(?:the )?meaning of {_A_UNIT}|units? (?:meaning|definition))(?: (?:here|on here|in betting))?")
 
 
 def _plain(question):
@@ -481,7 +486,7 @@ def _card(topic, doc, side, q):
         t = h.get("tally") or (rec.get("history") or {}).get("l10")
         if not t or not t.get("n") or not _num(line):
             return None
-        out = {"big": f"{(t.get('under') if side == 'under' else t.get('over')) or 0} of {t['n']}", "small": f"latest results went {sd} {at}" + (f". {_few(t['n'])}" if h.get("few") else ""),
+        out = {"big": f"{(t.get('under') if side == 'under' else t.get('over')) or 0} of {t['n']}", "small": f"latest results went {sd} {at}" + (f". {_few(t['n'], h['few'])}" if h.get("few") else ""),
                "rows": ([["Average", _tenth(h["avg"])]] if _num(h.get("avg")) else []) + ([["Pushed", str(t["push"])]] if t.get("push") else [])}
         vals = [g.get("value") for g in (h.get("series") or [])[:t["n"]] if isinstance(g, dict)]
         if len(vals) == t["n"] and all(map(_num, vals)) and sum(v > line for v in vals) == t.get("over") and sum(v < line for v in vals) == t.get("under"):
@@ -537,19 +542,29 @@ def _cards(topics, doc, side, q, allowed):
     return out if any("say" not in c for c in out) else []
 
 
-def _few(n):
+def _few(n, few):
+    """Why the answer counts fewer results than the question named. Never "saved" where there are more than this answer can count."""
+    if few == "latest":
+        return f"Only the latest {n} results are counted in this answer."
     return f"Only {n} {'result is' if n == 1 else 'results are'} saved on this card."
+
+
+def _more(h, n, most):
+    """"latest" when the player may have more results than these n: the card's own count of matching games says so, or, without that count,
+    the list is as long as it is ever sent (`most`). Else "all"."""
+    saved = (h.get("matching") or {}).get("n")
+    return "latest" if (saved > n if _num(saved) else n >= most) else "all"
 
 
 def _window(doc, n):
     """The same payload with its past results cut to the newest n: "last 5" gets the last 5. With fewer on the card, all of them, and "few": the
-    answer says how many there are."""
+    answer says how many it counts, and that these are all of them or the latest ones (the card is sent at most 20, the tally counts at most 10)."""
     h, line = doc.get("history") or {}, ((doc.get("record") or {}).get("offer") or {}).get("line")
     vals = [g.get("value") if isinstance(g, dict) else None for g in (h.get("series") or [])[:n or 0]]
     counted = (h.get("tally") or {}).get("n") or 0
     if not n or not vals or not all(map(_num, vals)) or not _num(line) or len(vals) < min(n, counted):      # without the results themselves the count stands as it was saved
-        return dict(doc, history=dict(h, few=True)) if n and 0 < counted < n else doc
-    few, n = len(vals) < n, len(vals)
+        return dict(doc, history=dict(h, few=_more(h, counted, 10))) if n and 0 < counted < n else doc
+    few, n = len(vals) < n and _more(h, len(vals), 20), len(vals)
     tally = {"n": n, "over": sum(v > line for v in vals), "under": sum(v < line for v in vals), "push": sum(v == line for v in vals)}
     return dict(doc, history=dict(h, tally=tally, avg=round(sum(vals) / n, 1), series=h["series"][:n], few=few))
 
@@ -611,7 +626,7 @@ def _say(topic, doc, side, q):
         if _num(avg):
             out.append(f"The average over those results is {_tenth(avg)}.")
         if (doc.get("history") or {}).get("few"):
-            out.append(_few(t["n"]))
+            out.append(_few(t["n"], doc["history"]["few"]))
         out.append("This is a past count, not a forecast.")
         return out
     if topic == "h2h":

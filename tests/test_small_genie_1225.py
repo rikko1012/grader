@@ -54,6 +54,42 @@ def test_a_quarter_line_keeps_both_decimals():
 
 # ---------------------------------------------------------------- fewer games saved than asked for
 
+LATEST = "Only the latest {} results are counted in this answer."
+
+
+@pytest.mark.parametrize("q", ["how often did it hit in the last 30 games", "last 50", "past 60 games", "how often in the last 100 games?", "last 100 matches", "past hundred games", "last 30?", "L30"])
+@pytest.mark.parametrize("matching", [{"n": 68, "since": "2026-01-02"}, None])
+def test_the_latest_twenty_are_not_all_there_are(q, matching):
+    """the card is sent the latest 20; its own "Matching games 68" stands beside the answer"""
+    d = doc(history={"tally": {"n": 10, "over": 6, "under": 4, "push": 0}, "avg": 40, "series": [{"value": v} for v in [40, 41, 30, 42, 31] * 4], **({"matching": matching} if matching else {})})
+    text, cards = said(d, q, topics=["history"])
+    assert "12 of the last 20 results went Over 38.5" in text and LATEST.format(20) in text and "saved on this card" not in text, text
+    assert cards[0]["big"] == "12 of 20" and LATEST.format(20) in cards[0]["small"] and "saved on this card" not in cards[0]["small"] and len(cards[0]["bars"]) == 20
+    assert genie.sure(q, "Kills", 38.5, "cs2", "B") == (["history"], None)      # known without help, so no panel of permission
+
+
+def test_only_what_is_saved_is_called_saved():
+    ten = {"tally": {"n": 10, "over": 6, "under": 4, "push": 0}, "avg": 40}
+    twenty, twelve = [{"value": v} for v in [40, 30] * 10], [{"value": v} for v in [40, 30] * 6]
+    for history, n, latest in ((dict(ten, series=twenty, matching={"n": 20}), 20, False),        # twenty saved, twenty listed
+                               (dict(ten, series=twelve, matching={"n": 12}), 12, False), (dict(ten, series=twelve, matching={"n": 13}), 12, True),
+                               (dict(ten, series=None, matching={"n": 68}), 10, True),            # CS2: the tally, without a list that repeats it
+                               ({"tally": {"n": 7, "over": 4, "under": 3, "push": 0}, "avg": 40}, 7, False),
+                               ({"tally": {"n": 7, "over": 4, "under": 3, "push": 0}, "avg": 40, "matching": {"n": 9}}, 7, True)):
+        text = said(doc(history=history), "last 30 games", topics=["history"])[0]
+        assert (LATEST.format(n) in text) is latest and (f"Only {n} results are saved on this card." in text) is not latest, (history, text)
+
+
+@pytest.mark.parametrize("q", ["last 5?", "how often in the last 5?", "last 5 games!", "L5?"])
+def test_a_question_mark_does_not_hide_the_number(q):
+    assert genie.asked_last(q) == 5
+
+
+@pytest.mark.parametrize("q", ["how often does he go past 60", "how often did he go past 100 yards", "how often past 60 yards", "how often does he get past 25"])
+def test_past_an_amount_is_not_so_many_games(q):
+    assert genie.asked_last(q) is None and genie.sure(q, "Rush Yards", 60.5, "nfl", "") is None
+
+
 def test_fewer_results_than_asked_are_counted_and_said():
     ser = [{"value": v} for v in (40, 30, 42, 31, 44, 45, 30, 31, 32, 38.5, 50, 51)]
     d = doc(history={"tally": {"over": 4, "under": 5, "push": 1, "n": 10}, "avg": 36.4, "series": ser})
@@ -66,7 +102,7 @@ def test_fewer_results_than_asked_are_counted_and_said():
         assert "saved on this card" not in text + cards[0]["small"], text
     for ser in (None, ser[:7]):                                              # a tally without its results still says how many it counted
         text, cards = said(doc(history={"tally": {"over": 4, "under": 5, "push": 1, "n": 10}, "avg": 36.4, **({"series": ser} if ser else {})}), "last 15", topics=["history"])
-        assert "4 of the last 10 results" in text and "Only 10 results are saved on this card." in text and "Only 10 results" in cards[0]["small"], text
+        assert "4 of the last 10 results" in text and LATEST.format(10) in text and LATEST.format(10) in cards[0]["small"], text         # the tally never counts more than ten
     ser = [{"value": 40}]
     one = doc(history={"tally": {"over": 1, "under": 0, "push": 0, "n": 1}, "avg": 40, "series": ser[:1]})
     assert "Only 1 result is saved on this card." in said(one, "last 5", topics=["history"])[0]
@@ -75,7 +111,8 @@ def test_fewer_results_than_asked_are_counted_and_said():
 # ---------------------------------------------------------------- what a unit is
 
 @pytest.mark.parametrize("q", ["what is a unit", "What's a unit?", "whats a unit", "what is 1 unit", "what is 1u", "how much is a unit", "explain a unit", "what does unit mean", "what are units",
-                               "what does 1U mean?", "define unit", "how do units work", "can you explain what a unit is"])
+                               "what does 1U mean?", "define unit", "how do units work", "can you explain what a unit is", "how big is a unit", "what is a betting unit", "what do you mean by unit",
+                               "what do u mean by a unit", "what does a unit mean here", "what does the U mean", "what is a unit bet", "what is a u"])
 def test_what_a_unit_is(q):
     assert genie.sure(q, "Kills", 38.5, "cs2", "B") == (["unit"], None)
     for topics in (None, ["grade"]):                                             # also when the question came sorted by someone else
@@ -84,7 +121,15 @@ def test_what_a_unit_is(q):
         assert not re.search(r"\d|%|should|recommend|bet\b", text), text            # no size, no advice, no number of this line
 
 
-@pytest.mark.parametrize("q", ["how many units", "why 1 unit", "how many units on this", "explain the units"])
+@pytest.mark.parametrize("q", ["what do u mean", "how do u work", "what are u", "what is u", "can u explain", "how much is u"])
+def test_u_alone_is_you(q):
+    assert genie.sure(q, "Kills", 38.5, "cs2", "B") is None
+    out = genie.answer(DOC, q, "over", None)
+    assert not out["matched"] and "A unit is" not in " ".join(out["sentences"])            # the help text: no question of the day is used
+    assert "A unit is" not in " ".join(genie.answer(DOC, q, "over", ["pick"])["sentences"])    # and what Google picked stands
+
+
+@pytest.mark.parametrize("q", ["how many units", "why 1 unit", "how many units on this", "explain the units", "how much is the unit bet"])
 def test_a_question_about_this_stake_stays_one(q):
     known = genie.sure(q, "Kills", 38.5, "cs2", "B")
     assert (known is None or known[0] == ["grade"]) and "A unit is" not in " ".join(genie.answer(DOC, q, "over", ["grade"])["sentences"])
