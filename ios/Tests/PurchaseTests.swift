@@ -236,9 +236,14 @@ final class MemberServer:URLProtocol {
     func testAskToBuyApprovedDuringAnotherAttemptIsNotSoldTwice() async throws {
         try await approvedDuringAnotherAttempt(for:.yearly,failing:false)
     }
-    private func approvedDuringAnotherAttempt(for other:AccessPlan,failing:Bool) async throws {
+    /// A slow phone: Apple's list never answers, only its notice of the approval comes.
+    func testAskToBuyApprovedDuringAnotherAttemptWhileTheListIsSilent() async throws {
+        try await approvedDuringAnotherAttempt(for:.yearly,failing:false,silent:true)
+    }
+    private func approvedDuringAnotherAttempt(for other:AccessPlan,failing:Bool,silent:Bool=false) async throws {
         let waiting=try await askToBuy(.monthly)
         store.askToBuyEnabled=false
+        if silent{appleIsSilent()}
         MemberServer.hold(failing:failing)
         let before=session.revision
         try await tap(other)

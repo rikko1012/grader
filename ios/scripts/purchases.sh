@@ -51,6 +51,10 @@ for ios in $wanted; do
   xcrun simctl install "$id" "$app" && xcrun simctl launch "$id" com.propsgrader.ios --open-plans --plans-state=closed
   if [[ "$loaded" == yes ]]; then sleep 90; else sleep 20; fi
   xcrun simctl terminate "$id" com.propsgrader.ios || true
+  # The first purchase of a new phone can stay without an answer from the test store. One goes ahead, uncounted; its log is kept.
+  xcodebuild test-without-building -xctestrun "$plan" -destination "platform=iOS Simulator,id=$id" -only-testing:PropGraderTests/PurchaseTests/testBuyMonthlyFromThePage \
+    -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 >"$out/ios-$ios-warm.log" 2>&1
+  echo "Warm-up purchase on iOS $ios ended with $?"
   ended=0
   for try in 1 2; do
     rm -rf "$work/$ios.xcresult"
@@ -89,7 +93,7 @@ for ios in $wanted; do
   df -h / | tail -1
   echo "::endgroup::"
   if [[ "$ended" == 0 && "$passed" == "$cases" ]]; then note "iOS $ios ($build): all $passed purchase cases passed"
-  elif [[ "$ended" == 0 && "$passed" -ge 21 && $((passed+skipped)) == "$cases" ]]; then note "iOS $ios ($build): $passed purchase cases passed, $skipped left out: Apple's test store cannot do them on this version"
+  elif [[ "$ended" == 0 && "$passed" -ge 22 && $((passed+skipped)) == "$cases" ]]; then note "iOS $ios ($build): $passed purchase cases passed, $skipped left out: Apple's test store cannot do them on this version"
   else bad=1; note "iOS $ios ($build): $passed of $cases purchase cases passed"; echo "::error::Purchase cases failed on iOS $ios"; fi
 done
 echo; cat "$out/summary.txt"

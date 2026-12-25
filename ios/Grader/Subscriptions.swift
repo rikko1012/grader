@@ -104,6 +104,7 @@ private enum AppleMemberAPI {
     private var asker:PageTicket?            // the page that asked last for a direct purchase: the only one that hears about it
     private var sold:UUID?                   // the last attempt that Apple said yes to, also if it was over here by then
     private var refused:UInt64?              // the purchase record our server turned down: it does not stand in the way of a new purchase
+    private var arrived:Proof?               // a plan Apple named while the app was busy, or while the sign-in was open
     private static let awaitingKey="pg.apple.awaiting"
     /// This person went to Apple's payment sheet and has no board yet. Apple can sell the plan after that sheet has closed: approval by a
     /// parent, a bank's own check, the app closed in between. Kept across launches and while the sign-in is open, given up when somebody
@@ -118,7 +119,7 @@ private enum AppleMemberAPI {
     /// Another person from here on.
     func cancel() {
         stop()
-        awaiting=false;destination=nil
+        awaiting=false;destination=nil;arrived=nil
     }
     /// Ends what the app is doing now. The person is still the same: a plan still on its way opens the board as well.
     func stop() {
@@ -237,10 +238,23 @@ private enum AppleMemberAPI {
         }
         return answer ?? .silent
     }
+    private static func running(_ t:StoreKit.Transaction)->Bool {
+        t.revocationDate==nil && !t.isUpgraded && (t.expirationDate ?? .distantFuture)>Date()
+    }
+    /// What Apple has just named, else its list. A slow phone can leave the list without an answer long after the notice came.
+    private func current() async -> Proof? {
+        func notice()->Proof? {
+            guard let arrived,case .verified(let t)=arrived,t.id != refused,Self.running(t) else{return nil}
+            return arrived
+        }
+        if let known=notice(){return known}
+        if case .plan(let known)=await latest(passing:refused){return known}
+        return notice()                      // it can come during the look
+    }
     /// The plan this Apple Account already has. Asked before every purchase: nobody is sold a second one, also not while Apple still tries
     /// the card for the first.
     private func standing(_ item:Product) async throws -> Proof? {
-        if case .plan(let known)=await latest(passing:refused){return known}
+        if let known=await current(){return known}
         let ask=Self.statuses
         let rows:[Product.SubscriptionInfo.Status]=await within(4){await ask(item)} ?? []
         let running=rows.first{($0.state == .subscribed || $0.state == .inGracePeriod) && $0.transaction.unsafePayloadValue.id != refused}
@@ -258,7 +272,7 @@ private enum AppleMemberAPI {
     private func grant(_ proof:Proof, _ cookie:HTTPCookie, target:URL?, op:UUID) async throws {
         guard operation==op,let owner else{throw AccessIssue.interrupted}
         try await owner.installApple(cookie,destination:target,operation:op)
-        if operation==op{lastRefresh=Date();awaiting=false}
+        if operation==op{lastRefresh=Date();awaiting=false;arrived=nil}
         guard case .verified(let t)=proof else{return}
         let _:Bool?=await within(6){
             await t.finish()
@@ -277,7 +291,7 @@ private enum AppleMemberAPI {
             guard op==operation else{return}
             if !fresh {
                 if (error as? AccessIssue) == .ended {
-                    purchased=false;refused=t.id
+                    purchased=false;refused=t.id;arrived=nil
                     throw AccessIssue.ended
                 }
                 await paid()
@@ -360,7 +374,7 @@ private enum AppleMemberAPI {
         catch {closed=error}
         // An earlier purchase may have been approved during this question, and observe() passes over it while the app is busy. Whatever our
         // server said: that plan opens the board, and Apple's sheet stays shut.
-        if awaiting,case .plan(let found)=await latest(passing:refused) {
+        if awaiting,let found=await current() {
             if op==operation{try await open(found,fresh:false,op:op)}
             return
         }
@@ -388,7 +402,7 @@ private enum AppleMemberAPI {
         default:
             // Closed or refused. A bank's check can send the person out of the app, and Apple then answers "cancelled" for a plan it did sell.
             stage = .checking                // Apple's sheet is gone: this is our own look again, and our sheet may be closed
-            if case .plan(let found)=await latest(passing:refused) {
+            if let found=await current() {
                 sold=op
                 if op==operation{try await open(found,fresh:false,op:op)}
                 return
@@ -401,7 +415,8 @@ private enum AppleMemberAPI {
         guard let item=products.first(where:{$0.id==plan.product}) else{return}
         let op=operation
         await run{[self] op in try await purchase(item,op:op)}
-        if op==operation{await settle(op)}else{await collect()}
+        if op==operation{await settle(op)}
+        if op != operation || arrived != nil{await collect()}
     }
     /// From the page: no sheet of ours in between. Taken at once, so a second tap finds it busy.
     func buyFromPage(_ page:PageTicket,destination:URL,plan:AccessPlan) {
@@ -422,6 +437,7 @@ private enum AppleMemberAPI {
             if let item {
                 await run(taken:true){[self] op in try await purchase(item,op:op)}
                 await settle(op)
+                if arrived != nil{await collect()}          // Apple named a plan after the last look of this attempt
             } else {
                 // The page cannot hear, or Apple's plans cannot be read: our own sheet, which can ask for them again.
                 await say(.cancelled)
@@ -443,7 +459,7 @@ private enum AppleMemberAPI {
         let session=await owner.memberCookie()?.value
         guard op==operation,!busy else{return}
         guard PurchaseState.stillExpected(session:session) else{cancel();return}
-        guard case .plan(let found)=await latest(passing:refused),op==operation,awaiting,!busy,owner.canUseApple else{return}
+        guard let found=await current(),op==operation,awaiting,!busy,owner.canUseApple else{return}
         await run{[self] op in try await open(found,fresh:false,op:op)}
         await settle(op)
     }
@@ -491,12 +507,16 @@ private enum AppleMemberAPI {
                 guard let self,!Task.isCancelled else{return}
                 guard case .verified(let t)=change,Self.ids.contains(t.productID) else{continue}
                 // While the sign-in is open nothing can open: collect() looks again when it has closed.
-                if awaiting && !busy && owner?.canUseApple==true && t.id != refused && t.revocationDate==nil && !t.isUpgraded && (t.expirationDate ?? .distantFuture)>Date() {
+                let expected=awaiting && t.id != refused && Self.running(t)
+                if expected && !busy && owner?.canUseApple==true {
                     // Apple also names a plan here that was sold long ago and never delivered: our server is asked before it is called paid.
                     let op=operation
                     await self.run{[self] op in try await self.open(change,fresh:false,op:op)}
                     await self.settle(op)
-                } else {await self.refresh(force:true)}
+                } else {
+                    if expected{arrived=change}
+                    await self.refresh(force:true)
+                }
             }
         }
     }
