@@ -22,6 +22,9 @@ by Apple and never counts.) What keeps the two apart:
   every record of the other. A subscription of the test store is asked about at the test store only, a real one at the live store only.
 - Each store has a memory and limits of its own (_Lane), so numbers never meet and test purchases cannot hold up a member's.
 - At most SEATS test subscriptions are open at once; the next one is told "busy" until one has ended.
+- A test period lasts minutes and its renewal can come late. So for TEST_LATE_S after the paid time a subscription of the test store that
+  Apple calls ended, or still shows with the old period, stays open with its seat, and Apple is asked again at the next requests. Every
+  test plan that is not renewed therefore ends that much later. Refunded, revoked and "could not charge" close at once, as for a member.
 - Their sessions are ordinary member sessions marked "tester": never the owner, and no public review as a "paying member".
 - Switch off: every cookie of the test store is worth nothing from that moment; members who paid notice nothing. (A pass for the sports
   service that was already handed out runs out by itself, sports/authtoken.py: ten minutes, as after any membership that ends.)
@@ -71,12 +74,13 @@ ROOT_SHA = "63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179"
 SEATS = 25                  # test subscriptions open at once
 TEST_KEPT = 200             # answers held
 TEST_KEEP_S = 1800          # KEEP_S of the test store: a month there lasts minutes or a day, and a seat is free again this long after the paid time
+TEST_LATE_S = 300           # Apple does answer, but with the period that is just over: how long past it a test plan waits for its renewal
 
 
 class _Lane:
     """What we remember about the subscriptions of one store, and how much may go on for them at once."""
 
-    def __init__(self, reading, buying, asking, told, workers, kept, keep, wait, seats=0):
+    def __init__(self, reading, buying, asking, told, workers, kept, keep, wait, seats=0, late=0):
         self.guard = threading.Lock()
         self.reading = threading.BoundedSemaphore(reading)     # signatures being checked at once
         self.buying = threading.BoundedSemaphore(buying)       # purchases, restores and app starts that wait for Apple at once
@@ -90,11 +94,12 @@ class _Lane:
         self.queue = OrderedDict()           # subscriptions waiting for a background question
         self.workers, self.most = 0, workers # background threads now / at most
         self.broken = (0.0, None)            # a key or library that does not work is not tried again by every request
-        self.kept, self.keep, self.wait, self.seats = kept, keep, wait, seats
+        self.kept, self.keep, self.wait, self.seats, self.late = kept, keep, wait, seats, late
 
     # The next three are called with the guard held.
     def open(self, hit, now):
-        return hit[1] == "yes" and hit[2] + self.keep > now
+        keep = self.late if self.late and hit[0] > hit[2] else self.keep     # Apple answered after the paid time: a late renewal, not silence
+        return hit[1] == "yes" and hit[2] + keep > now
 
     def seat(self, original):
         """May this subscription be open? Always, except in the test store beside the live one once SEATS others are."""
@@ -118,7 +123,7 @@ def _live():
 
 
 def _small():
-    return _Lane(reading=2, buying=3, asking=2, told=2, workers=1, kept=TEST_KEPT, keep=TEST_KEEP_S, wait=1, seats=SEATS)
+    return _Lane(reading=2, buying=3, asking=2, told=2, workers=1, kept=TEST_KEPT, keep=TEST_KEEP_S, wait=1, seats=SEATS, late=TEST_LATE_S)
 
 
 _main = _live()             # the store this server is for: the live one, or the test store on a separate test server
@@ -295,10 +300,12 @@ def _transaction(verifier, jws, env):
 
 
 def _active_until(config, original):
-    """Apple's word of this moment. The phone's own record only proves whose subscription it is: it may be a renewal or a plan change old."""
+    """Apple's word of this moment. The phone's own record only proves whose subscription it is: it may be a renewal or a plan change old.
+    In the test store beside the live one the time can be up to TEST_LATE_S ago. That rests on Apple's signed record of the period that just
+    ended, not on our memory: an app start brings no cookie, and after a restart we remember nothing."""
     from appstoreserverlibrary.models.Status import Status
     client, verifier = _services(*config)
-    env = config[0]
+    env, late = config[0], _lane(config).late
     status = client.get_all_subscription_statuses(original)
     if (status.environment != env or status.bundleId != BUNDLE or
             (status.appAppleId != APPLE_ID and not (env == "Sandbox" and status.appAppleId is None))):
@@ -310,7 +317,7 @@ def _active_until(config, original):
     row = rows[0]
     if row.status == Status.BILLING_RETRY:
         raise Denied("due")
-    if row.status not in (Status.ACTIVE, Status.BILLING_GRACE_PERIOD):
+    if row.status not in (Status.ACTIVE, Status.BILLING_GRACE_PERIOD) and not (late and row.status == Status.EXPIRED):
         raise Denied("ended")
     tx = _transaction(verifier, row.signedTransactionInfo, env)
     if tx.originalTransactionId != original:
@@ -321,8 +328,9 @@ def _active_until(config, original):
         if (renewal.originalTransactionId != original or renewal.productId != tx.productId
                 or renewal.environment != env or not renewal.gracePeriodExpiresDate):
             raise Denied("due")
-        until = renewal.gracePeriodExpiresDate
-    if until <= time.time() * 1000:
+        until, late = renewal.gracePeriodExpiresDate, 0
+    over = time.time() * 1000 - until
+    if over >= late * 1000 or row.status == Status.EXPIRED and over < -60000:      # called ended long before its time: no late renewal
         raise Denied("ended")
     return until / 1000
 

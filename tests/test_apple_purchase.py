@@ -784,6 +784,120 @@ def test_seats_are_counted_again_after_a_restart_and_in_a_crowd(both, monkeypatc
     assert whop.session(old)["ok"] is False
 
 
+def clock(monkeypatch):
+    """A clock the test moves: at(120) = two minutes after now."""
+    real, moved = time.time, [0]
+    monkeypatch.setattr(time, "time", lambda: real() + moved[0])
+    return lambda seconds: moved.__setitem__(0, seconds)
+
+
+def closed(jws):
+    with pytest.raises(ap.Denied):
+        ap.exchange(jws)
+    return True
+
+
+@pytest.mark.parametrize("full", (False, True))
+@pytest.mark.parametrize("said", (Status.ACTIVE, Status.EXPIRED))
+@pytest.mark.parametrize("late", (5, 30, 120))
+def test_a_test_plan_that_is_renewed_late_stays_open(both, http, monkeypatch, late, said, full):
+    """Its five minutes are over and Apple still answers with the old period: the board stays, an app start is no 403 (the app would drop its
+    sign-in), and nobody else gets the seat."""
+    at, start = clock(monkeypatch), time.time()
+    if full:
+        for i in range(ap.SEATS - 1):
+            ap.exchange(both.test.record(str(1000 + i)))
+    both.test.until["777"] = start + 300
+    proof = both.test.record("777")
+    cookie = cookie_of(buy(http, proof))
+    both.test.state["777"] = said
+    for second in range(0, late, 5):
+        at(301 + second)
+        got = whop.session(cookie)
+        assert got["ok"] is True and "due" not in got, second
+        assert buy(http, proof).status_code == 200, second
+        if full:
+            assert buy(http, both.test.record("2000", expiresDate=int((time.time() + 900) * 1000))).status_code == 429, second
+            assert not ap.readiness("propsgrader.com", "environment=Sandbox")["ready"]
+    both.test.state["777"], both.test.until["777"] = Status.ACTIVE, start + 600
+    at(301 + late)
+    assert whop.session(cookie)["ok"] is True
+    at(301 + late + 21)                                            # an answer is good for some seconds, then the new period is known
+    got = whop.session(cookie)
+    assert got["ok"] is True and ap._tests.known["777"][2] == pytest.approx(start + 600, abs=1)
+    assert whop.session(got["renew"][0])["ok"] and buy(http, proof).status_code == 200
+
+
+@pytest.mark.parametrize("said", (Status.ACTIVE, Status.EXPIRED))
+def test_a_late_renewal_after_a_restart(both, http, monkeypatch, said):
+    """A new process has no memory of the yes: Apple's signed record of the period that just ended says as much."""
+    at = clock(monkeypatch)
+    both.test.until["777"] = time.time() + 300
+    proof = both.test.record("777")
+    cookie = cookie_of(buy(http, proof))
+    both.test.state["777"] = said
+    at(360)
+    for first in (lambda: whop.session(cookie)["ok"], lambda: buy(http, proof).status_code == 200):
+        restart(monkeypatch)
+        assert first() and whop.session(cookie)["ok"] is True and len(ap._tests.known) == 1
+
+
+@pytest.mark.parametrize("said", (Status.ACTIVE, Status.EXPIRED))
+def test_a_test_plan_that_is_not_renewed_ends_and_frees_its_seat(both, http, monkeypatch, said):
+    at = clock(monkeypatch)
+    for i in range(ap.SEATS - 1):
+        ap.exchange(both.test.record(str(1000 + i)))
+    both.test.until["777"] = time.time() + 300
+    proof = both.test.record("777")
+    cookie = cookie_of(buy(http, proof))
+    both.test.state["777"] = said
+    at(300 + ap.TEST_LATE_S - 5)
+    assert whop.session(cookie)["ok"] is True and buy(http, both.test.record("2000")).status_code == 429
+    at(300 + ap.TEST_LATE_S + 5)                                   # nobody has to come back for that
+    assert ap.readiness("propsgrader.com", "environment=Sandbox")["ready"]
+    at(300 + ap.TEST_LATE_S + 21)
+    gone = whop.session(cookie)
+    assert gone["ok"] is False and whop.session(gone["renew"][0])["ok"] is False and whop.cookie_refused(cookie)
+    assert buy(http, proof).status_code == 403
+    assert buy(http, both.test.record("2001")).status_code == 200
+
+
+def test_a_refund_closes_a_test_plan_at_once_also_while_its_renewal_is_late(both, http, monkeypatch):
+    at = clock(monkeypatch)
+    both.test.until["777"] = time.time() + 300
+    proof = both.test.record("777")
+    cookie = cookie_of(buy(http, proof))
+    both.test.state["777"] = Status.EXPIRED
+    at(330)
+    assert whop.session(cookie)["ok"] is True
+    both.test.state["777"] = Status.REVOKED                        # Apple's notice: the very next request asks
+    assert ap.notified(both.test.notice("777")) is True
+    assert whop.session(cookie)["ok"] is False and buy(http, proof).status_code == 403
+    at(400)                                                        # "ended", but the record in the answer is marked as refunded
+    both.test.state["777"] = Status.EXPIRED
+    fields = both.test.fields
+    monkeypatch.setattr(both.test, "fields", lambda original, **more: fields(original, **{"revocationDate": 100, **more}))
+    assert whop.session(cookie)["ok"] is False and buy(http, proof).status_code == 403
+    monkeypatch.setattr(both.test, "fields", fields)
+    both.test.state["777"] = Status.BILLING_RETRY                  # could not be charged is not late
+    at(440)
+    got = whop.session(cookie)
+    assert got["ok"] is False and got["due"] is True
+
+
+@pytest.mark.parametrize("said", (Status.ACTIVE, Status.EXPIRED))
+def test_only_the_test_store_beside_the_live_one_waits_for_a_late_renewal(both, monkeypatch, said):
+    at, start = clock(monkeypatch), time.time()
+    both.live.until["777"] = both.test.until["777"] = start + 300
+    both.live.state["777"] = both.test.state["777"] = said
+    at(301)
+    assert closed(both.live.record("777")) and whop.session(ap.exchange(both.test.record("777"))[0])["ok"]
+    monkeypatch.setenv("SCOUT_APPLE_IAP", "sandbox")               # the separate test server is as it was
+    monkeypatch.setenv("SCOUT_APPLE_SANDBOX_HOST", "sandbox.propsgrader.com")
+    monkeypatch.setenv("PUBLIC_URL", "https://sandbox.propsgrader.com")
+    assert ap._config()[0] == "Sandbox" and closed(both.test.record("777"))
+
+
 def test_the_memory_of_the_test_store_is_small_and_never_forgets_an_open_one(both):
     config, lane = ap._testers(ap._config()), ap._tests
     keep = [ap.exchange(both.test.record(str(1000 + i)))[0] for i in range(5)]
