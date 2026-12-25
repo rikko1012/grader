@@ -24,10 +24,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        screen: [large, small]
-    runs-on: macos-26
+        # The large screen makes the archive for Apple, with the newest Xcode. The small one only checks, on Macs that are easier to get.
+        include: [{screen: large, runner: xcode-27, floor: 27}, {screen: small, runner: macos-26, floor: 26}]
+    runs-on: ${{ matrix.runner }}
     env:
-      PG_SDK_FLOOR: 26
+      PG_SDK_FLOOR: ${{ matrix.floor }}
     timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
