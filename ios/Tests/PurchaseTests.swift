@@ -498,7 +498,8 @@ final class MemberServer:URLProtocol {
         try store.approveAskToBuyTransaction(identifier:waiting.identifier)
         try await until("our server at work"){MemberServer.orders.count==1}
         session.showPlans=false
-        try await until("no sheet of ours"){self.session.presenter?.presentingViewController==nil}
+        try await until("the end of what the sheet was about",seconds:10){!self.access.busy}          // SwiftUI tells it a moment after the sheet is gone
+        XCTAssertEqual(MemberServer.orders.count,1)
         MemberServer.release()
         try await board(Self.monthly,after:before)
         XCTAssertEqual(bought,1)
