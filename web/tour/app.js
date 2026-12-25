@@ -191,7 +191,7 @@
   function buys(look) {                                     // Apple's button: the price and its period, or what is going on
     const p = Last.plan(), wait = shown === 'wait', waits = !(phase in SAYS) && has('Open'), on = SAYS[phase] || waits && SAYS.pending || wait && ['Getting Apple’s price', 'One moment'];
     return '<button type="button" class="' + look + ' two" data-act="apple"' + (on ? ' aria-disabled="true" data-on="' + (phase || (waits ? 'pending' : 'wait')) + '"' : '') + '>' +
-      two(on || [(fault ? 'Try again for ' : 'Subscribe for ') + p.text, direct() ? 'Through Apple. You confirm next.' : 'Through Apple.']) + '</button>';
+      (on ? two(on) : '<b>' + T.esc((fault || shut ? 'Try again for ' : 'Subscribe for ') + p.text) + '</b>') + '</button>';
   }
 
   // ---- paid: the tag lands on the line, and the board opens. The app puts the board over this screen; if that takes long, there is a button
@@ -351,22 +351,36 @@
     T.place();                                             // a word more or less at the buttons moves the line, and the light goes with it
     if (held) { const b = T.dock.querySelector('[data-act=apple]'); if (b) b.focus({preventScroll: true}); }
   }
+  // Choosing a plan in the app: one headline, three gains, a card for each plan, one button (owner, Dec 25: "the pay page looks messy"). The line with
+  // the tag on it stays where nothing is to be chosen. Beside Apple's plans the one Apple does not sell has no card, unless it was tapped before.
+  const neat = () => S.step === T.LAST && !alone();
+  function cards() {
+    if (shown && !APPLE.includes(S.plan) && !T.saved) S.plan = (D.plans.find(p => APPLE.includes(p.key)) || Last.plan()).key;
+    line();
+    T.root.toggleAttribute('data-neat', neat());
+    if (!neat()) return;
+    T.rails.querySelectorAll('.stop').forEach(b => { b.style.left = ''; if (shown && !APPLE.includes(b.dataset.id) && b.dataset.id !== S.plan) b.remove(); });
+    T.more.innerHTML = '<ul class="gets">' + [D.sports.length + ' sports, ' + D.apps.length + ' apps and books', 'Auto-build slips, ' + D.modes.length + ' ways', 'Ask Genie why a pick got its grade']
+      .map(t => '<li>' + T.icon('ok') + '<span>' + T.esc(t) + '</span></li>').join('') + '</ul>';
+    fit(); T.place();
+  }
   const alone = () => paid() || due() || whopDue() || held();      // nothing to choose here: a plan that is paid, or one that waits for its payment or an approval
   function lay() {
+    T.root.toggleAttribute('data-neat', neat());
     const why = held(), about = D.plans.find(x => why && APPLE.includes(x.key) && x.key === mark(why)[1]);      // the plan that was ordered, also if another one was tapped since or the app started anew
     if (about) S.plan = about.key; else if (why && !APPLE.includes(S.plan)) S.plan = (D.plans.find(x => APPLE.includes(x.key)) || Last.plan()).key;
     const {esc} = T, p = Last.plan(), here = '/pay?plan=' + encodeURIComponent(p.key) + '&amp;from=app', been = S.out === p.key, sells = Boolean(shown);
     const whop = look => '<a class="' + look + '" data-out href="' + esc(Last.checkout(p)) + '">Pay on Whop in your browser' + OUT + '</a>';
-    const plus = '<a class="alt plus" data-out href="' + esc(Last.checkout(p)) + '"><span><b>Pay on Whop, get the 1Time Esports plays too</b><small>' + esc(p.whop) + ', outside the app</small></span>' + OUT + '</a>';
+    const plus = '<a class="plus" data-out href="' + esc(Last.checkout(p)) + '"><b>Want the 1Time Esports plays too?</b><small>Pay on Whop, ' + esc(p.whop) + OUT + '</small></a>';
     const restore = '<button type="button" data-act="restore">Restore purchases</button>', signs = '<a class="have" data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>',
       links = '<nav class="links" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Support</a></nav>',
       row = restores() ? '<div class="have pair"><a data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>' + restore + '</div>' : signs;
+    const foot = links.replace('<a href="/privacy">', (restores() ? restore : '') + '<a href="/privacy">');      // Sign in stands at the top
     const then = restores() ? ' If it does not, tap Restore purchases.' : '', alert = fault || hint;
     const words = alert || (paid() ? '' : why === 'Open' ? 'Someone has to approve this purchase first. Then your board opens here.' + then : why === 'Took' ? 'Apple may have taken your order. Look it up first: tap Restore purchases. That does not charge you.' :
       why === 'Due' ? 'Apple is still trying to take your last payment. Check your payment method with Apple.' : shut ? closed() : '');
     const note = words ? '<div class="told" role="' + (alert ? 'alert' : 'status') + '">' + MARK + '<p>' + esc(words) + '</p></div>' : '';
-    const terms = '<p class="fine">Prop Grader Pro, ' + (p.price ? esc(p.text) + ' ' : '') + 'through Apple. Renews every ' + (p.key === 'yearly' ? 'year' : 'month') +
-      ' until you cancel. Cancel in Settings, your name, Subscriptions, at least 24 hours before it renews.</p>';
+    const terms = '<p class="fine">Prop Grader Pro' + (p.price ? ', ' + esc(p.text) : '') + '. Renews through Apple every ' + (p.key === 'yearly' ? 'year' : 'month') + ' until you cancel in Settings, at least 24 hours before.</p>';
     if (alone()) { T.rails.innerHTML = ''; T.F.stops = 1; T.F.stop = 0; T.setKnob('', why && sells ? p.text : 'Prop Grader'); T.place(); }
     if (paid()) {                                          // paid with Apple a moment ago and still here: the board, and nothing to buy
       T.dock.innerHTML = note + '<div class="acts"><button type="button" class="cta" data-act="restore">' + (/Restore purchases/.test(fault) ? 'Restore purchases' : 'Open my board') + '</button></div><p class="fine">Your plan is paid through Apple. This opens your board and does not charge you again.</p>' + links;
@@ -390,8 +404,7 @@
     }
     if (sells && APPLE.includes(p.key)) {
       if (offering() && !sure && !asking) check();
-      T.dock.innerHTML = note + '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + buys('alt') : buys('cta')) + plus + '</div>' + (been ? '' : row) +       // back from Whop: the sign-in on top, Apple's button under it
-        terms + (been ? links.replace('</nav>', restore + '</nav>') : links);
+      T.dock.innerHTML = note + '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + buys('alt') : buys('cta')) + plus + '</div>' + terms + foot;       // back from Whop: the sign-in on top, Apple's button under it
       return;
     }
     const other = D.plans.find(x => x.key === 'monthly' && APPLE.includes(x.key)) || D.plans.find(x => APPLE.includes(x.key));
@@ -399,20 +412,21 @@
       late && apple() && !paying() ? '<button type="button" class="have" data-act="apple">Or <b>Prop Grader alone, through Apple</b></button>' : '';
     T.dock.innerHTML = note + '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + (sells ? plus : whop('alt')) : D.pay ? '<a class="cta" href="' + here + '">Pay here in the app</a>' +
       '<a class="have" data-out href="' + esc(Last.checkout(p)) + '">Suggested: <b>pay on Whop in your browser</b>' + OUT + '</a>' : sells ? '<a class="cta two" data-out href="' + esc(Last.checkout(p)) + '">' + two(['Pay on Whop for ' + p.whop, 'In your browser, with the 1Time Esports plays']) + OUT + '</a>' : whop('cta')) +
-      '</div>' + (!been ? lead + row : D.pay ? '<a class="have" href="' + here + '">Not yet? <b>Pay here in the app</b></a>' : '') +
-      '<p class="fine">' + esc(p.whop || p.text) + '. ' + esc(p.terms) + '</p>' + links;
+      '</div>' + (!been ? lead : D.pay ? '<a class="have" href="' + here + '">Not yet? <b>Pay here in the app</b></a>' : '') +
+      '<p class="fine">' + esc(p.whop || p.text) + '. ' + esc(p.terms) + '</p>' + foot;
   }
   // The list between the plans and the buttons takes the room that is left. What does not fit goes as a whole, from the bottom up: nothing is cut in
   // half, and nothing is pushed up under the plans' own words. Long prices of other countries get smaller letters, never a second line.
   function fit() {
     const {more, rails, F} = T;
     if (F.big || S.step !== T.LAST) return;
+    const cards = neat();
     const rows = [...more.querySelectorAll('.gets li')], blocks = [more.querySelector('.voice'), more.querySelector('.logos'), more.querySelector('.names')].filter(Boolean);
     for (let i = rows.length - 1 - (rows.length + 1) % 2; i >= 0; i -= 2) blocks.push(rows.slice(i, i + 2));
     [...more.children, ...blocks.flat()].forEach(e => { e.style.display = ''; });
     const full = () => [...more.children].reduce((sum, e) => sum + (e.offsetHeight ? e.offsetHeight + 6 : 0), 0) > more.clientHeight - parseFloat(getComputedStyle(more).paddingTop);
     for (const b of blocks) { if (!full()) break; [b].flat().forEach(e => { e.style.display = 'none'; }); }
-    [...rails.querySelectorAll('.stop span, .stop em'), ...T.dock.querySelectorAll('.two b, .plus b, .have[data-act]')].forEach(e => {
+    [...(cards ? [] : rails.querySelectorAll('.stop span, .stop em')), ...T.dock.querySelectorAll('.two b, .plus b, .have[data-act]')].forEach(e => {
       e.style.fontSize = e.style.visibility = '';
       const button = e.closest('.two, .plus'), arrow = button && button.querySelector('svg'), room = button ? button.clientWidth - 20 - (arrow && arrow.clientWidth ? 30 : 0) : e.clientWidth - (e.tagName === 'BUTTON' ? 0 : 4);
       const ink = () => { const g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect().width; };
@@ -421,12 +435,12 @@
     });
   }
 
-  const pick = Last.acts.plan, whole = Last.gives, MOVES = 'Line moves', due = () => page.dataset.account === 'apple-due', whopDue = () => page.dataset.account === 'due';       // no "alerts" beside Apple's plan: its members get no notifications
+  const pick = Last.acts.plan, line = Last.show, whole = Last.gives, MOVES = 'Line moves', due = () => page.dataset.account === 'apple-due', whopDue = () => page.dataset.account === 'due';       // no "alerts" beside Apple's plan: its members get no notifications
   Object.assign(Last, {
-    gives: () => due() || paid() ? ['Your plan through Apple is Prop Grader.', paid() ? 'Track your picks' : '', false, MOVES] : shown || held() ? ['The side, the chance and the letter.', 'Track your picks', false, MOVES] : [...whole().slice(0, 2), !apple()],      // the rating is the Whop store's, not Apple's plan's
-    title: () => paid() ? ['You’re in.', 'Open today’s board.'] : due() ? ['Apple could not take', 'your last payment.'] : whopDue() ? ['Your last payment', 'did not go through.'] : [Object.keys(S.calls).length ? 'That was a replay.' : 'Player props, graded.', 'Get today’s board.'],      // straight from the opening screen there was no replay
+    gives: () => due() || paid() ? ['Your plan through Apple is Prop Grader.', paid() ? 'Track your picks' : '', false, MOVES] : neat() ? ['The side, the chance and the letter for each prop.', '', false, MOVES] : shown || held() ? ['The side, the chance and the letter.', 'Track your picks', false, MOVES] : [...whole().slice(0, 2), !apple()],      // the rating is the Whop store's, not Apple's plan's
+    title: () => paid() ? ['You’re in.', 'Open today’s board.'] : due() ? ['Apple could not take', 'your last payment.'] : whopDue() ? ['Your last payment', 'did not go through.'] : neat() ? ['Get today’s board.', ''] : [Object.keys(S.calls).length ? 'That was a replay.' : 'Player props, graded.', 'Get today’s board.'],      // straight from the opening screen there was no replay
     enter: 'Get today’s board',
-    door, dock, tick, modes: {door: rest}, pulls: {door: next},
+    door, dock, tick, show: cards, modes: {door: rest}, pulls: {door: next},
     start(t) {
       T = t; ({S, D} = t); site.start(t);
       words = [T.h1.innerHTML, T.sub.innerHTML, T.dock.innerHTML];
@@ -463,6 +477,7 @@
     shown(quiet) {
       if (!ready || S.in !== (page.dataset.open === 'in')) slide(Boolean(quiet));
       ready = true;
+      if (S.step !== T.LAST) T.root.removeAttribute('data-neat');
       if (S.step >= 0) calmDown();
     },
     back(was) {                                            // only the sign-in screen came or went: the page under it stays as it is
