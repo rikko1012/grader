@@ -212,10 +212,57 @@ def test_v3_answers_state_no_bo3_number_and_v3_off_is_unchanged(genv, monkeypatc
 
 @pytest.mark.parametrize("q, want", [
     ("How many times has he cleared", (["history"], "over")), ("Will this hit?", (["chance"], None)), ("should I take the under", (["pick"], "under")),
-    ("how do they do vs the Raiders", (["h2h"], None)), ("how many catches will he get tonight", (["projection"], None)), ("what time do they play", (["start"], None)),
-    ("are they hurt", None), ("wats up with this one", None), ("minutes lately?", None)])
+    ("how do they do vs the Raiders", (["h2h"], None)), ("how many kills will he get tonight", (["projection"], None)), ("how many catches will he get tonight", None), ("what time do they play", (["start"], None)),
+    ("What did they average over the last few games?", (["history"], None)), ("how often did it go over", (["history"], "over")), ("How much should I put on it?", (["grade"], None)),
+    ("how many kills will he get", (["projection"], None)), ("chance of the under", (["chance"], "under")), ("last 10", (["history"], None)),
+    # one word these rules do not know, and nothing is assumed
+    ("are they hurt", None), ("wats up with this one", None), ("minutes lately?", None), ("will he hit if Smith is out", None), ("how many times has he not cleared", None),
+    ("did he ever fail to clear it", None), ("how often does he clear 25", None), ("how many games did he clear 20 in", None), ("how many has he had against zone", None),
+    ("what are the chances they win", None), ("is he likely to play tonight", None), ("how many shots will the opponent take tonight", None),
+    ("how has he done lately and against this team", None), ("whats his rating and last 10", None), ("can i cash out", None), ("how do units work", None),
+    ("how many assists did he average", None), ("", None), ("?!", None)])
 def test_a_plain_question_is_known_without_help(q, want):
-    assert genie.sure(q) == want
+    assert genie.sure(q, "Kills") == want
+
+
+def test_a_plain_question_is_never_read_wrongly():
+    """the 92 ways members ask: where these rules answer alone, a careful person chose the same topic. "clears it" is the Over by itself."""
+    rows = json.loads((Path(__file__).parent / "fixtures" / "genie_questions.json").read_text(encoding="utf-8"))["questions"]
+    known = [(r, genie.sure(r["q"], "Kills")) for r in rows]
+    for r, got in known:
+        if got:
+            assert set(r["topics"]) <= set(got[0]) <= set(r["topics"]) | set(r["also"]) and r["topics"], (r["q"], got)
+            assert got[1] == r["side"] or got[1] == "over" and "clear" in r["q"].lower() and r["side"] is None, (r["q"], got)
+    assert sum(1 for _, got in known if got) >= 10
+
+
+CARD_DOCS = {
+    "graded": {}, "lean": {"grade": "Lean", "units": 0}, "held": {"hold": {"reason": "Too few games.", "short": "Held"}}, "withheld": {"chance_withheld": "x"},
+    "no side": {"side": None, "grade": None, "units": None}, "no letter": {"grade": None, "units": None},
+    "not offered": {"offer_fact": {"actionable": False, "label": "Model: Under 88.2% \u00b7 only Over offered"}},
+    "other line": {"hold": {"short": "Graded at 38.5", "reason": "Graded at 38.5."}, "std": True}}
+
+
+@pytest.mark.parametrize("name", CARD_DOCS)
+@pytest.mark.parametrize("side", ["over", "under"])
+def test_every_card_keeps_the_answers_rules(name, side):
+    """each number on a card is one of this line's; a line held, not offered or without a letter shows no letter, stake or chance"""
+    ser = [{"value": v} for v in (40, 41, 42, 43, 44, 45, 30, 31, 32, 38.5)]
+    doc = dict(DOC, record=dict(DOC["record"], scout=dict(DOC["record"]["scout"], **CARD_DOCS[name])),
+               history={"tally": {"over": 6, "under": 3, "push": 1, "n": 10}, "avg": 38.7, "series": ser})
+    allowed = genie.allowed_numbers(doc)
+    for topic, _ in genie.TOPICS:
+        for c in genie.answer(doc, "rating", side, [topic])["cards"]:
+            if "say" in c:
+                assert genie.verify(c["say"], allowed)[1] == 0
+                continue
+            shown = [str(c.get("big") or ""), str(c.get("small") or "")] + [str(x) for r in c.get("rows") or [] for x in r] + [str(v) for v, _ in c.get("bars") or []]
+            assert genie.verify([" ".join(shown)], allowed)[1] == 0, (topic, c)
+            if name not in ("graded", "lean"):
+                assert topic not in ("pick", "grade", "chance"), (topic, c)
+                assert not {"Chance", "Stake"} & {r[0] for r in c.get("rows") or []}, (topic, c)
+            if topic in ("pick", "grade") and name == "lean":
+                assert c["big"] == "Lean Over 38.5"
 
 
 def test_the_cards_hold_only_checked_numbers():

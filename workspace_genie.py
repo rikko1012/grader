@@ -262,31 +262,55 @@ def topics_of(question):
 
 
 # A plain question is known without help: precise patterns only, so what they do not know still goes the long way (genie_ai, then TOPICS).
-_ODD = re.compile(r"\b(injur\w*|hurt|minutes|weather|parlay|slip|guard(ed|ing)?|defen[sc]\w*|teammates?|news|rest(ed|ing)?|both|instead)\b")
+# Every word of the question must be one of these: one word more ("if Smith is out", "not", "at home", "25", "and") may change what is asked.
+_PLAIN = frozenset("""a an the this that it its it's is are was does do did has have had will would can what whats what's which how who when should
+i me you he she they we him her them his their hes he's shes she's they're be been so ok hey please tell show give about for of on in at to with from
+player prop pick play bet line lines number over under odds price more less often many much times time ever usually typically
+game games map maps match matches series result results past last recent recently lately few l5 l10 l20 5 10 20 ten five streak form
+clear cleared clears hit hits cash cashed cashes cover covered covers went gone go going gonna get gets make makes take taking worth good safe
+better best other elsewhere book books app apps sportsbook sportsbooks listed anywhere else there
+chance chances probability likely likelihood percent percentage percentages average averages averaged averaging avg
+project projected projection projections forecast predict prediction predicted expected expect finish tonight today
+grade graded grades letter stake unit units put side start starts begin tip tipoff tip-off kickoff kick-off
+against vs versus h2h head head-to-head matchup match-up opponent team faced history hist move moved movement change changed open opened since""".split())
+_STAT = {w: root for root, ws in {"point": "points point pts", "rebound": "rebounds rebound rebs boards", "assist": "assists assist asts", "3": "threes three triples",
+                                  "steal": "steals steal", "block": "blocks block", "turnover": "turnovers turnover", "kill": "kills kill",
+                                  "headshot": "headshots headshot", "death": "deaths death", "reception": "receptions reception catches catch",
+                                  "yard": "yards yds", "rush": "rushing", "receiving": "receiving", "pass": "passing", "touchdown": "touchdowns touchdown tds td",
+                                  "shot": "shots shot", "save": "saves save", "goal": "goals goal", "ace": "aces ace"}.items() for w in ws.split()}
 _SURE = tuple((name, re.compile(rx)) for name, rx in (
-    ("h2h", r"\b(against|vs|versus|h2h|head[ -]to[ -]head|match-?up)\b"),
-    ("chance", r"\b(chances?|probability|likely|percent(age)?)\b|\b(will|gonna|going to|can)\b.*\b(hit|clear|cash|cover|go (over|under))\b"),
-    ("projection", r"\b(project(ion|ions|ed)?|forecast|predict(ion|ed)?|expected)\b|\bhow many\b.*\b(will|tonight|today)\b"),
-    ("history", r"\b(clear(ed|s)?|hits?|cash(ed|es)?|covered|went (over|under)|gone (over|under)|(last|past) \d+|l5|l10|l20|recent(ly)?|lately|streak|average[sd]?|avg)\b"),
-    ("books", r"\b(elsewhere|better (line|price|odds|number)|best (line|price|odds|book)|other (books?|lines?|apps?)|which (book|app))\b"),
-    ("grade", r"\b(grade[ds]?|stake|units?)\b"),
-    ("move", r"\b(line (move|moved|movement|change|changed)|(move|moved|open|opened) (at|from))\b"),
-    ("start", r"\b(what time|when (does|is|do)|tip-?off|kick-?off)\b"),
-    ("pick", r"\bshould i\b|\b(good|safe) (pick|play|bet)\b|\bworth (it|taking|playing)\b|\bwhich side\b|\bover or under\b"),
+    ("h2h", r"\b(against|vs|versus|h2h|head[ -]to[ -]head|match-?up|faced)\b"),
+    ("chance", r"\b(chances?|probability|likely|likelihood|percent(age)?)\b|\b(will|gonna|going to|can)\b.*\b(hit|clear|cash|cover|go (over|under))\b"),
+    ("projection", r"\b(project(ion|ions|ed)?|forecast|predict(ion|ed)?|expect(ed)?)\b|\bhow many\b.*\b(will|tonight|today)\b"),
+    ("history", r"\b(clear(ed|s)?|hits?|cash(ed|es)|covered|went (over|under)|gone (over|under)|how often|(last|past) (few|\d+|ten|five)|l5|l10|l20|recent(ly)?|lately|streak|average[sd]?|avg)\b"),
+    ("books", r"\b(elsewhere|better (line|price|odds|number)|best (line|price|odds|book|number)|other (books?|lines?|apps?)|which (book|app))\b"),
+    ("grade", r"\b(grade[ds]?|stake|units?)\b|\bhow much should\b"),
+    ("move", r"\bline (move|moved|movement|change|changed)\b|\b(moved|opened) (at|from)\b"),
+    ("start", r"\bwhat time\b|\bwhen (does|is|do|will) (it|the|this|he|she|they)\b.*\b(start|starts|begin|play|game|match|tip-?off|kick-?off)\b"),
+    ("pick", r"\bshould i (take|bet|play|pick|go)\b|\b(good|safe) (pick|play|bet)\b|\bworth (it|taking|a)\b|\bwhich side\b|\bover or under\b"),
 ))
+_TEAM = re.compile(r"\b(against|vs|versus|faced) (the )?(?!zone|man\b|left|right|start|bench|good|bad|top)[a-z0-9][a-z0-9'.-]*( [a-z0-9][a-z0-9'.-]*)?$")      # a team's name ends the question
 
 
-def sure(question):
-    """(topics, side or None) for a question these patterns know for certain, else None. "Cleared the line" is always the Over."""
-    q = " ".join(question.lower().replace("\u2019", "'").split())
-    if _ODD.search(q):
+def sure(question, stat=""):
+    """(topics, side or None) for a question these rules know in full, else None (the caller may ask Google, or use topics_of).
+    stat: this card's own stat; a question that names another one is not about this card.
+    "Cleared the line" is always the Over; "over the last ten" names no side."""
+    q = " ".join(re.sub(r"[?!.,]+(?= |$)", " ", question.lower().replace("\u2019", "'")).split())
+    q = re.sub(r"\bover (?=(the|his|her|their) (last|past)\b)", "in ", q)
+    words = _TEAM.sub(r"\1", q).split()
+    if not words or any(w not in _PLAIN and _STAT.get(w, "?") not in stat.lower() for w in words):
         return None
+    if re.search(r"(?<!last )(?<!past )\b\d+\b|\blikely to (play|start)\b", q) or "opponent" in words and not re.search(r"\b(against|vs|versus|faced)\b", q):
+        return None                                  # another number than the line's; will they play at all; the other side's numbers
     found = [name for name, rx in _SURE if rx.search(q)]
     if "h2h" in found or "chance" in found:          # "how often did it hit against them", "will it hit": not the last ten results
         found = [t for t in found if t != "history"]
-    if "pick" in found:                              # its card has the chance, the projection and the stake
-        found = ["pick"]
-    if not found or len(found) > 2:
+    if "h2h" in found and "chance" in found:         # tonight's opponent, named in a question about the chance
+        found.remove("h2h")
+    if "grade" in found or "pick" in found:          # those cards have the chance, the projection and the stake
+        found = ["grade"] if "grade" in found else ["pick"]
+    if len(found) != 1:
         return None
     sides = {w for w in ("over", "under") if re.search(rf"\b{w}\b", q)}
     side = sides.pop() if len(sides) == 1 else "over" if not sides and re.search(r"\bclear(ed|s)?\b", q) else None

@@ -5024,7 +5024,7 @@ def post_genie(h, srv, q, member, scratch, name, n):
     if choice is False and allowed == "yes":        # "Not now" that could not be saved over an older "Allow" still holds for this question
         allowed = "ask"
     ask_first = allowed == "ask" and choice is None and d.get("ask_first") is True
-    known = genie.sure(question)                    # a plain question needs no one's help and no permission: nothing leaves the server
+    known = genie.sure(question, str(((doc.get("record") or {}).get("market") or {}).get("stat_label") or ""))  # a plain question needs no one's help and no permission: nothing leaves the server
     if known:
         topics, side = known[0], known[1] or side
     if not known and (allowed == "yes" or ask_first) and genie_ai.needs_call(question, labels):

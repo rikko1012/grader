@@ -3825,7 +3825,7 @@ export function mount(C) {
     } finally {if(G.seq===tok){G.busy=false;paintBody();if(G.perm)permShow(G.at);else if(touch){const o=$('hub-ask-out');o?.focus({preventScroll:true});o?.scrollIntoView({block:'nearest'});}}}
   }
   /* at: the button just pressed. A second tap on that point must not land on an answer, and a press in the first moments is none (genie-ok) */
-  function permShow(at){const el=$('hub-ask-perm');if(!el||!G.perm)return;el.focus({preventScroll:true});C.showClear(el,at);G.perm.at=performance.now();}
+  function permShow(at){const el=$('hub-ask-perm');if(!el||!G.perm)return;G.perm.at=performance.now();el.focus({preventScroll:true});if(C.showClear)C.showClear(el,at);else el.scrollIntoView({block:'nearest'});G.perm.at=performance.now();}
   /* Allow / Not now (Escape = Not now): the choice goes with the question that waited for it, or alone from the switch under the answer */
   async function genieAllow(yes) {
     const p=G.perm;if(!p||G.busy)return;
