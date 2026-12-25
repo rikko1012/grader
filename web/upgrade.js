@@ -2067,7 +2067,7 @@
   /* genie-ai: the same question of permission as the card's (upgrade-hub.js permHtml, word for word): G.perm = {q}, or {q: null} for the switch alone */
   const permHtml = () => `<div class="u-gem" id="u-ask-perm" role="dialog" aria-labelledby="u-ask-perm-t" aria-describedby="u-ask-perm-d" tabindex="-1">
       <h4 id="u-ask-perm-t">Let Google’s Gemini read your questions?</h4>
-      <div id="u-ask-perm-d"><p>Gemini is Google’s AI. It helps us understand what you type.</p><p>It gets only the question, not your name, email, account or slips. The answer still comes from this line’s saved data.</p></div>
+      <div id="u-ask-perm-d"><p>Google’s AI works out what you mean. It gets only the question, not your name, email, account or slips.</p></div>
       <div class="u-gem-row"><button class="u-btn" type="button" data-u="genie-ok" data-id="0">Not now</button><button class="u-btn" type="button" data-u="genie-ok" data-id="1">Allow</button></div>
       <p class="u-gem-note"><a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></p></div>`;
   const permLine = () => { const s = R.me?.features?.genie_ai; return s !== "yes" && s !== "no" ? "" : `<p class="u-gem-line"><span id="u-ask-ai-s">Google’s Gemini ${s === "yes" ? "reads" : "does not read"} what you type here.</span> <button class="u-link" type="button" id="u-ask-ai" data-u="genie-ai" aria-describedby="u-ask-ai-s">${s === "yes" ? "Turn off" : "Change"}</button></p>`; };
