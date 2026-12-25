@@ -103,7 +103,11 @@ def open_tape(browser, env, monkeypatch, mode="local", size=PHONE, theme="light"
     c,p=split.open_fixture(browser,env,monkeypatch,size,theme,sport=sport)
     assert p.evaluate("archiveRequests")==0
     p.evaluate("""()=>{const h=document.querySelector('#hub-detail>.h-card-head').__v3Card;
-        h.offers=[h.doc.record,qaOffer]}""")
+        // The card opens with every app's lines, so Line Replay is already on one of them and never drops to a same-app
+        // comparison by itself: another member with another app's line starts it anew.
+        const other=JSON.parse(JSON.stringify(qaOffer));
+        Object.assign(other.offer,{platform:'prizepicks',platform_label:'PrizePicks',offer_id:'synthetic-other',revision:'synthetic-other'});
+        h.member='tape-account';h.offers=[h.doc.record,qaOffer,other]}""")
     tab3(p,'history')
     panel=p.locator('#hub-detail .rt-panel')
     panel.wait_for()

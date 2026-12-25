@@ -145,6 +145,25 @@ def test_grade_disabled_research_respects_chosen_side(browser, env, monkeypatch,
         c.close()
 
 
+def test_lines_beside_the_standard_one_are_compared_without_a_letter(browser, env, monkeypatch):
+    """only the standard line is graded since Dec 23 (hold std_line on every other one): its past results are still a comparison"""
+    held = "for (const q of [pp,dk]) q.scout.hold={code:'std_line',label:'Model estimate',short:'Graded at '+base+' \u00b7 B'};"
+    c, p, panel = open_replay(browser, env, monkeypatch, sport="nba", extra=held)
+    try:
+        panel.wait_for()
+        assert panel.locator("[data-lr=alt] option").count() == 2
+        assert "DraftKings" in panel.locator("[data-lr=alt] option:checked").inner_text()          # base + 1, not PrizePicks at base + 2
+        words = panel.inner_text()
+        assert "Graded" not in words and "%" not in words and not set(words.lower().split()) & {"model", "chance", "grade", "stake", "units", "lean"}
+        check_fit(p, panel)
+        p.evaluate("""()=>{lrCase.h.offers=[lrCase.r,lrCase.pp,lrCase.dk];
+          for(const q of [lrCase.pp,lrCase.dk])q.scout.hold={code:'out',short:'Ruled out'};lrUpdate()}""")
+        panel.wait_for(state="detached")
+        assert not p.errors
+    finally:
+        c.close()
+
+
 def test_single_map_scope_one_observation_per_series_and_no_art_fallback(browser, env, monkeypatch):
     marker = "const fake = JSON.parse(JSON.stringify(r));"
     monkeypatch.setattr(split, "FIXTURE", split.FIXTURE.replace(marker,
