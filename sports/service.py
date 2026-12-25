@@ -1271,7 +1271,8 @@ class Handler(BaseHTTPRequestHandler):
                 STATS["forbidden_origin"] += 1
             return self._send(403, {"error": "origin_not_allowed"})
         if u.path == "/api/sports/health":
-            service_life.answered()
+            if self.headers.get("User-Agent") != service_life.ASKER:
+                service_life.answered()
             return self._send(200, {"ok": not _STATE["draining"], "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:40], "version": VERSION,
                                     "store_ready": web.store.db_path().exists()}, headers=cors)
         claims, why = None, "missing"
@@ -1784,6 +1785,10 @@ def main(argv=None):
         raise SystemExit(0 if ok else 1)
     srv = serve(a.host, a.port)
     start_record_warmer()
+    try:
+        threading.Thread(target=service_life.ask_forever, args=(srv.server_address[1],), daemon=True, name="sports-own-question").start()
+    except RuntimeError:                                # no thread: the next stop is not proven orderly, and is told
+        pass
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
