@@ -48,7 +48,7 @@ final class PhoneScene:NSObject,UIWindowSceneDelegate {
                 }
                 .onChange(of:phase){_,p in
                     if p == .active,started,live.issue != nil{live.retry()}
-                    if p == .active,started{Task{await live.refreshApple()}}
+                    if p == .active,started{Task{await live.returned()}}
                 }
         }
     }

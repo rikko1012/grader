@@ -620,6 +620,11 @@ extension GraderSession {
         subscriptions.prepare(destination:destination,restore:action=="restore",plan:chosen)
         showPlans=true
     }
+    /// The app is on the screen again: a plan Apple has sold or a parent has approved meanwhile opens its board.
+    func returned() async {
+        await refreshApple()
+        await subscriptions.collect(quiet:true)
+    }
     func refreshApple() async {
         guard canUseApple,!showPlans else{return}
         await subscriptions.refresh()

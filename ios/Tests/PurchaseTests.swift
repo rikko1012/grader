@@ -27,7 +27,10 @@ final class MemberServer:URLProtocol {
     /// The question before a purchase waits from here on, up to ten seconds. After that our server says yes, or with `failing` nothing useful.
     static func hold(failing:Bool){lock.withLock{held=true;down=failing}}
     static func release(){lock.withLock{held=false;kept=false}}
-    static func reset(){lock.withLock{sold=[];asked=0;held=false;down=false;kept=false;refusing=false;broken=false}}
+    /// Our server's clock, that many seconds ahead of the phone's.
+    static func clock(_ ahead:TimeInterval){lock.withLock{time=ahead}}
+    private static var time:TimeInterval=0
+    static func reset(){lock.withLock{time=0;sold=[];asked=0;held=false;down=false;kept=false;refusing=false;broken=false}}
     static func install(){_=once}
     private static let once:Void={
         let name=NSSelectorFromString("ephemeralSessionConfiguration")
@@ -54,7 +57,10 @@ final class MemberServer:URLProtocol {
             while Self.lock.withLock({Self.held}),Date()<end {Thread.sleep(forTimeInterval:0.05)}
             if Self.lock.withLock({Self.down}) {answer(url,503,[:],[:]);return}
             let store=URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first{$0.name=="environment"}?.value ?? "Production"
-            answer(url,200,["Content-Type":"application/json"],["ready":true,"environment":store])
+            let form=DateFormatter()
+            form.locale=Locale(identifier:"en_US_POSIX");form.timeZone=TimeZone(identifier:"GMT");form.dateFormat="EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+            let now=form.string(from:Date().addingTimeInterval(Self.lock.withLock{Self.time}))
+            answer(url,200,["Content-Type":"application/json","Date":now],["ready":true,"environment":store])
         case "/auth/apple/purchase":
             if Self.lock.withLock({Self.broken}) {answer(url,503,[:],[:]);return}
             guard let order=received(),!Self.lock.withLock({Self.refusing}) else{answer(url,403,[:],["error":"not_entitled"]);return}
@@ -479,12 +485,68 @@ final class MemberServer:URLProtocol {
         try store.approveAskToBuyTransaction(identifier:waiting)
         try await until("the end of the question"){self.access.issue == .delivery && !self.access.busy}
         XCTAssertFalse(access.purchased || session.showPlans)
+        // Opened again while our server is still down: as quiet as before.
+        await session.returned()
+        XCTAssertFalse(access.purchased || session.showPlans)
         MemberServer.fail(false)
         appleIsSilent()                         // the notice alone is enough
         let before=session.revision
-        await access.collect()
+        await session.returned()
         try await board(Self.monthly,after:before)
         XCTAssertEqual(bought,1)
+    }
+    /// The same with the app left open: nobody has to do anything.
+    func testAnApprovalOurServerMissedIsAskedAgainByItself() async throws {
+        let waiting=try await askToBuy(.monthly)
+        SubscriptionAccess.pauses=[1,2,3,5,5]
+        MemberServer.fail(true)
+        launchAgain()
+        try store.approveAskToBuyTransaction(identifier:waiting)
+        try await until("the end of the question"){self.access.issue == .delivery && !self.access.busy}
+        let before=session.revision
+        MemberServer.fail(false)
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+    }
+    /// The page that asked is gone when the attempt fails, so our own sheet comes up. Closed during its own look, it ends that look: Apple's
+    /// sheet does not come up afterwards, and ours does not come back.
+    func testClosingOurSheetEndsTheLookAlsoAfterAPageThatIsGone() async throws {
+        MemberServer.hold(failing:true)
+        try await tap(.monthly)
+        try await until("the question before a purchase"){MemberServer.questions==1}
+        _=page.loadSimulatedRequest(URLRequest(url:Site.publicRoot),responseHTML:"<!doctype html><title>Another page</title>")
+        try await until("the other page"){await self.js("return document.title")=="Another page" && !self.page.isLoading}
+        MemberServer.release()
+        try await until("our own sheet"){self.session.showPlans && !self.access.busy && self.session.presenter?.presentingViewController != nil}
+        try await until("its plans"){self.access.products.count==2 && !self.access.loadingPlans}
+        MemberServer.reset();MemberServer.hold(failing:false)
+        let attempt=Task{await self.access.buy()}
+        try await until("the question of the sheet"){MemberServer.questions==1}
+        session.showPlans=false
+        try await until("the end of the look",seconds:8){!self.access.busy}
+        MemberServer.release()
+        await attempt.value
+        XCTAssertFalse(session.showPlans || access.busy)
+        XCTAssertEqual(bought,0)
+    }
+    /// Our server calls a plan ended that Apple sold here. Right after the sale that is Apple being late, later on it is so.
+    func testASaleOurServerKeepsCallingEndedIsNotCalledPaidForEver() async throws {
+        MemberServer.refuse()
+        try await tap(.monthly)
+        try await over("failed: "+AccessIssue.verification.words(paid:true))
+        XCTAssertTrue(access.purchased)
+        SubscriptionAccess.grace=0
+        session.appleAction("restore")
+        try await until("our server's second no"){self.access.issue == .ended && !self.access.busy}
+        XCTAssertFalse(access.purchased)
+        XCTAssertEqual(bought,1)
+    }
+    func testOurServersClockIsRead() async throws {
+        for ahead in [0.0,7200,-7200] {
+            MemberServer.clock(ahead)
+            let behind=try await AppleMemberAPI.checkReady()
+            XCTAssertEqual(behind,ahead,accuracy:5)
+        }
     }
     /// Our own sheet is swiped away while our server is asked about the approval.
     func testOurSheetClosedWhileAnApprovalIsCheckedStillOpensTheBoard() async throws {
@@ -583,6 +645,7 @@ final class MemberServer:URLProtocol {
         print("PURCHASE iOS \(UIDevice.current.systemVersion) \(name) page \(said) orders \(MemberServer.orders.map{$0.plan+" "+$0.store}) issue \(String(describing:session?.subscriptions.issue)) sold \((store?.allTransactions() ?? []).map{"\($0.identifier) \($0.purchaseDate.timeIntervalSince1970)"}) now \(Date().timeIntervalSince1970)")
         SubscriptionAccess.entitlement=SubscriptionAccess.listed
         SubscriptionAccess.statuses=SubscriptionAccess.asked
+        SubscriptionAccess.grace=600;SubscriptionAccess.pauses=[20,60]
         session?.showPlans=false
         session?.cancelLogin()
         session?.subscriptions.cancel()
