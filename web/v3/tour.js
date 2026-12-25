@@ -345,9 +345,9 @@
   function bold(el) { var t = vis(el) ? txt(el) : ''; return t ? '<b>' + esc(t) + '</b>' : ''; }
   function say(s) { return '<p>' + s + '</p>'; }
   var STEPS5 = [
-    {id: 'sports', title: 'Pick a sport', has: STEPS[0].has, prep: STEPS[0].prep, target: STEPS[0].target, body: function () {
-      var all = vis(first(['.rx-sport-list']));                 /* without its number: that can change while the sentence stands */
-      return say('Tap a sport to see its props' + (all ? ', or the <b>sport count</b> for the full list' : '') + '.');
+    {id: 'sports', title: 'Pick a sport', words: '.rx-sport-list', has: STEPS[0].has, prep: STEPS[0].prep, target: STEPS[0].target, body: function () {
+      var all = bold(first(['.rx-sport-list']));
+      return say('Tap a sport to see its props' + (all ? ', or ' + all + ' for the full list' : '') + '.');
     }},
     {id: 'read', title: 'Read a card', has: STEPS[1].has, prep: STEPS[1].prep, target: STEPS[1].target, body: function (el) {
       var q = function (s) { return bold(el && el.querySelector(s)); };
@@ -539,6 +539,18 @@
     c.style.left = Math.round(Math.max(8, left)) + 'px';
     c.style.top = Math.round(Math.max(8, Math.min(vh - ch - 8, top))) + 'px';
   }
+  /* "7 sports" becomes "8 sports" as the boards come in: the sentence that names the button reads it again */
+  function follow(step) {
+    if (T.words) { T.words.disconnect(); T.words = null; }
+    var el = step.words && first([step.words]);
+    if (!el || !window.MutationObserver) return;
+    T.words = new MutationObserver(function () {
+      if (!T.on || T.list[T.i] !== step) { this.disconnect(); return; }
+      D.getElementById('sc-tour-b').innerHTML = step.body(el);
+      soon();
+    });
+    T.words.observe(el, {childList: true, subtree: true, characterData: true});
+  }
   function soon() { if (T.on && !T.raf) T.raf = requestAnimationFrame(place); }
   function show(k, dir) {
     var step = T.list[k], seq = ++T.seq;
@@ -559,6 +571,7 @@
       T.card.querySelector('.sc-tour__bar i').style.width = Math.round((k + 1) / n * 100) + '%';
       D.getElementById('sc-tour-t').textContent = step.title;
       D.getElementById('sc-tour-b').innerHTML = step.body(Array.isArray(t) ? t[0] : t);
+      follow(step);
       T.card.querySelector('.sc-tour__acts').innerHTML = acts(step, k, n);
       T.card.style.maxHeight = '';
       T.card.style.width = '';
