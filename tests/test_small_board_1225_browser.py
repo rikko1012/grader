@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -311,8 +312,10 @@ def test_a_picture_that_failed_is_asked_for_once_more_and_then_seldom(browser, e
 MOVE = "() => { const i = document.createElement('i'); document.querySelector('#u-hub').append(i); i.remove(); }"      # the page paints, as it does while prices move
 
 
-def test_the_pictures_come_back_by_themselves_after_a_restart_of_the_server(browser, env, monkeypatch, pictures):  # noqa: F811
-    """a gap longer than the first two tries: the letters stayed until the page was loaded again"""
+@pytest.mark.parametrize("wait", ["0", ".999"])
+def test_the_pictures_come_back_by_themselves_after_a_restart_of_the_server(browser, env, monkeypatch, pictures, wait):  # noqa: F811
+    """15 seconds without the server, longer than the first two tries: the letters stayed until the page was loaded again. Now every picture is
+    there 20 seconds after it is back, with the shortest waits (3, 12 and 12 s) and with the longest (8, 24 and 24)"""
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     c = phone(browser, env)
     try:
@@ -323,20 +326,21 @@ def test_the_pictures_come_back_by_themselves_after_a_restart_of_the_server(brow
             return r.fulfill(status=502, body="") if down[0] else r.continue_()
         c.route("**/img/p/nba/*", picture)
         c.route("**/img/t/nba/*", picture)
-        c.add_init_script("Math.random = () => 0")                                 # tries after 3 s, 18 s more and 108 s more
+        c.add_init_script(f"Math.random = () => {wait}")
         look = "['.v3f-img', '.v3f-badge'].map(q => document.querySelectorAll('#hub-rows .u-face > ' + q + '.is-in').length)"
 
         def run(ms):
-            for _ in range(ms // 400):
+            end = time.monotonic() + ms / 1000
+            while time.monotonic() < end:
                 p.evaluate(MOVE)
                 p.wait_for_timeout(400)
         p = page(c, env.url + "/#scout/board?sport=nba")
         p.wait_for_selector("#hub-rows .u-face[data-v3f]", state="attached")
-        run(12000)
+        run(14000)
         n = {u: asked.count(u) for u in set(asked)}
         assert n and set(n.values()) == {2} and p.evaluate(look) == [0, 0], n       # no flood while it is down
         down[0] = False
-        run(12000)
+        run(21000)
         all_ = p.evaluate("[document.querySelectorAll('#hub-rows .u-face[data-v3f^=\"/img/\"]').length, document.querySelectorAll('#hub-rows .u-face[data-v3f*=\"|/img/\"]').length]")
         assert p.evaluate(look) == all_ and min(all_) > 0, (p.evaluate(look), all_)
         assert not p.errors, p.errors
@@ -345,12 +349,11 @@ def test_the_pictures_come_back_by_themselves_after_a_restart_of_the_server(brow
         asked.clear()
         p = page(c, env.url + "/#scout/board?sport=nba")
         p.wait_for_selector("#hub-rows .u-face[data-v3f]", state="attached")
-        run(6000)
+        run(9500)
         assert p.evaluate(look) == [0, 0] and all(2 <= asked.count(u) <= 3 for u in asked), asked      # 3: the picture started before its row failed as the row asked
         down[0] = False
         p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-        p.wait_for_timeout(1500)
-        assert p.evaluate(look) == all_, p.evaluate(look)
+        p.wait_for_function(f"n => JSON.stringify({look}) === JSON.stringify(n)", arg=all_, timeout=2400)          # the next try by itself is 3 s away or more
         assert not p.errors, p.errors
     finally:
         c.close()
@@ -597,6 +600,7 @@ def test_lifting_the_smallest_words_makes_no_note_of_the_dark_card_smaller(brows
             up += got["up"]
             notes += got["notes"]
             if t == "stats":
+                p.locator("#hub-card-body :is(.h-fx-table,.h-stat-groups) small").first.evaluate("e => e.scrollIntoView({block: 'center'})")
                 shot(p, f"4-stats-notes-{kind}-{sport}")
         assert up and notes and min(notes) >= 13, (up, notes)                      # the 10 px words are up, "n=12" and "8 played" stand at 13
         assert not p.errors, p.errors

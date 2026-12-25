@@ -301,12 +301,12 @@
     var w = String(n || '').trim().split(/\s+/).filter(Boolean);
     return w.length ? (w.length > 1 ? w[0].charAt(0) + w[w.length - 1].charAt(0) : w[0].slice(0, 2)).toUpperCase() : '';
   }
-  /* A picture that could not be loaded is asked for again after 3 to 8 seconds, then after 18 to 48, then every 2 to 5 minutes, so the
-     pictures come back by themselves after a restart of the server; its letters stand meanwhile. Back on the page or on the network the
-     count starts again. Without it a face was asked for on every pass, for as long as its row was on the page, and a badge never again.
+  /* A picture that could not be loaded is asked for again after 3 to 8 seconds, then four times over the next one to two minutes, then every
+     2 to 5 minutes (WAIT, seconds), so the pictures come back by themselves after a restart of the server; its letters stand meanwhile.
+     Back on the page or on the network the count starts again. Without it a face was asked for on every pass, for as long as its row was on the page, and a badge never again.
      The match strip's crests do so under "crest" (ui_v3.py LAUNCH; matchup-card.css has the club's two letters), the photos of the
      two-player card (duo-card.js) through ScoutV3.pictureTries. */
-  var CREST = (' ' + (root.dataset.launch || '') + ' ').indexOf(' crest ') >= 0, CRASH = {};
+  var CREST = (' ' + (root.dataset.launch || '') + ' ').indexOf(' crest ') >= 0, CRASH = {}, WAIT = [[3, 8], [12, 24], [12, 24], [20, 45], [20, 45], [120, 300]];
   function resting(src) { return !!CRASH[src] && Date.now() < CRASH[src].at; }
   function tries(src) { return CRASH[src] ? CRASH[src].n : 0; }
   /* `before` = the failures known when this picture was asked for: an opening card draws its strip twice, and two pictures that waited for
@@ -314,7 +314,7 @@
   function failed(src, before) {
     var c = CRASH[src] || (CRASH[src] = {n: 0, at: 0});
     if (before < c.n) return;
-    var ms = [5, 30, 180][Math.min(c.n++, 2)] * (600 + Math.random() * 1000);
+    var w = WAIT[Math.min(c.n++, WAIT.length - 1)], ms = 1000 * (w[0] + Math.random() * (w[1] - w[0]));
     c.at = Date.now() + ms;
     setTimeout(schedule, ms + 20);
   }
