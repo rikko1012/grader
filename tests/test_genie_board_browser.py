@@ -266,3 +266,17 @@ def test_the_line_stands_in_order_with_the_boards_tools_open(board):
     assert a["height"] > 0 and a["y"] + a["height"] <= b["y"] and p.evaluate("document.documentElement.scrollWidth <= innerWidth")
     ask(p, "nba unders no wombats")
     shot(p, "panel-light")
+
+
+def test_a_name_with_an_everyday_word_in_it_is_searched(board):
+    """Dec 25 2026: "top" and "no" are words of a request and of names (Top Esports). Alone they never stop the search: the board says that
+    nothing matches, and the row under the field still offers the question."""
+    p = board("nba", 402, 778, "dark", app=True)
+    for text in ("top esports", "zzzz-no-such-player"):
+        find(p, text)
+        p.wait_for_selector("#hub-empty:not([hidden]) .h-empty-title")
+        assert text in p.locator("#hub-empty").inner_text() and p.locator(".h-gq-ask").is_visible()
+    for text in ("top picks", "best unders", "show overs"):                   # requests still wait for the tap
+        find(p, text)
+        p.wait_for_selector(ROW)
+        assert p.locator(".h-gq-ask").is_visible() and p.locator("#hub-empty").is_hidden(), text
