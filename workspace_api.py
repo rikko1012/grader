@@ -5091,7 +5091,7 @@ _GENIE_SPORT_WORDS = {
     "cbb": "cbb", "cfb": "cfb", "mlb": "mlb", "baseball": "mlb", "nhl": "nhl", "hockey": "nhl",
     "valorant": "valorant", "cod": "cod",
 }
-_GENIE_GRADE_RANK = {"A+": 9, "A": 8, "A-": 7, "B+": 6, "B": 5, "B-": 4, "C+": 3, "C": 2, "Lean": 1}
+_GENIE_GRADE_RANK = {"A+": 12, "A": 11, "A-": 10, "B+": 9, "B": 8, "B-": 7, "C+": 6, "C": 5, "C-": 4, "D+": 3, "D": 2, "D-": 1, "Lean": 0.5}
 
 
 def _genie_row_chance(s, own):
@@ -5103,7 +5103,8 @@ def _genie_row_chance(s, own):
 
 def _genie_row_item(r, sp_label, allow_ungraded=False):
     offer, s, mk, pl = r.get("offer") or {}, r.get("scout") or {}, r.get("market") or {}, r.get("player") or {}
-    if offer.get("started") or offer.get("available") is False:
+    import grade_every
+    if offer.get("started") or offer.get("available") is False or grade_every.closed(r, time.time()):
         return None
     line = offer.get("line")
     if not isinstance(line, (int, float)) or isinstance(line, bool):
@@ -5120,6 +5121,8 @@ def _genie_row_item(r, sp_label, allow_ungraded=False):
     if not allow_ungraded and (own not in ("over", "under") or p is None):
         return None
     grade = s.get("grade") if not held else None
+    if not allow_ungraded and not grade:         # "top graded" names lines with a letter only
+        return None
     return {
         "player": name,
         "team": str(pl.get("team") or "").strip(),
@@ -5152,11 +5155,11 @@ def _genie_board_context(srv, sport, rec, question, need):
     cur_ev_lbl = str(cur_ev.get("label") or "").strip()
 
     def load_sport(sp):
-        try:
-            recs, _ = workspace_books.records(srv, sp)
-            return recs or []
-        except Exception:
-            return []
+        """The rows with the letters members read on the board (grade_every.for_slips), kept once per board for everybody. The raw records
+        carry letters the board does not show: a goblin or demon line has none, and some sports need our own side as well."""
+        import distinct_api
+        shown, _ = distinct_api.board(srv, sp)
+        return list(shown.by_offer.values()) if shown else []
 
     ctx = {}
     cur_recs = load_sport(sport) if (need & {"team", "match", "player_props"}) or "board_top" in need else []
@@ -5224,17 +5227,17 @@ def _genie_board_context(srv, sport, rec, question, need):
         multi = (asked_sp is None) and (" all sports " in ql or " across the board " in ql)
         side_want = "Over" if (" best over" in ql or " top over" in ql) else "Under" if (" best under" in ql or " top under" in ql) else None
         if multi:
-            sports_to_scan = tuple(dict.fromkeys((sport, *READ_SPORTS, *NEW_SPORTS)))
-            scope = "all open boards"
+            sports_to_scan = tuple(sp for sp in dict.fromkeys((sport, *READ_SPORTS, *NEW_SPORTS)) if sp == sport or workspace_books._PARSED.get(sp))
+            scope = None                         # named after the boards that were really read
         else:
             target = asked_sp or sport
             sports_to_scan = (target,)
             scope = f"the {_GENIE_SPORT_LABELS.get(target, target.upper())} board"
-        rows = []
+        rows, read = [], []
         for sp in sports_to_scan:
-            sp_recs = cur_recs if sp == sport else (
-                (workspace_books._PARSED.get(sp) or (None, None))[1] if multi else load_sport(sp)
-            )
+            sp_recs = cur_recs if sp == sport else load_sport(sp)
+            if sp_recs:
+                read.append(_GENIE_SPORT_LABELS.get(sp, sp.upper()))
             sp_lbl = _GENIE_SPORT_LABELS.get(sp, sp.upper())
             for r in (sp_recs or ()):
                 it = _genie_row_item(r, sp_lbl)
@@ -5249,7 +5252,7 @@ def _genie_board_context(srv, sport, rec, question, need):
                 top.append(x)
                 if len(top) >= 4:
                     break
-        ctx["board_scope"] = scope
+        ctx["board_scope"] = scope or ("the " + (", ".join(read[:-1]) + " and " + read[-1] + " boards" if len(read) > 1 else (read or [cur_label])[0] + " board"))
         ctx["multi_sport"] = multi
         ctx["board_top"] = _genie_clean(top)
     return ctx
