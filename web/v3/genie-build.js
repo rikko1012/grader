@@ -1,0 +1,99 @@
+/* v3 genie-build.js - one field at the top of Auto-build: "Tell Genie what to build" (launch part genieall).
+   Runs after shell.js and slips.js in the member bundle. Everything it does goes through window.GraderGenie (web/upgrade-hub.js): read()
+   understands the words, build() sets the builder's own controls and runs its own Generate. No line, grade or chance is read here, and
+   nothing is put on the member's slip. Keep everything inside this IIFE: a syntax error here would stop the whole bundle. */
+(function () {
+  'use strict';
+  if (!window.ScoutV3) return;
+  var V = window.ScoutV3, esc = V.esc;
+  var S = {seq: 0, busy: false, building: false};
+  function on() { return / genieall /.test(' ' + (document.documentElement.getAttribute('data-launch') || '') + ' '); }
+  function $(id) { return document.getElementById(id); }
+  function quoted(list) { return list.map(function (x) { return '\u201c' + x + '\u201d'; }).join(', '); }
+  /* three requests that work on this member's own boards */
+  function examples() {
+    var s = [].slice.call(document.querySelectorAll('#hub-generation-sports > label:not(.sb-sport-empty) input')).map(function (i) {
+      var n = i.parentNode.querySelector('span');
+      return n ? n.textContent.trim() : '';
+    }).filter(Boolean), a = s[0] || '', b = s[1] || a;
+    return ['3-pick ' + a + ' Flex, unders only', 'Highest chance 2-pick ' + a, '4-pick ' + b + ' slip on Underdog'];
+  }
+  function chips() {
+    return '<div class="gb-chips" role="group" aria-label="Examples">' + examples().map(function (t) {
+      return '<button type="button" class="gb-chip" data-gb="' + esc(t) + '">' + esc(t) + '</button>';
+    }).join('') + '</div>';
+  }
+  /* what stands under the field: a line of words, the examples, or both */
+  function show(line, withChips, more) {
+    var box = $('gb-out');
+    if (!box) return;
+    box.innerHTML = '<div role="status" aria-live="polite">' + (line ? '<p class="gb-line">' + esc(line) + '</p>' : '') + (more ? '<p class="gb-more">' + esc(more) + '</p>' : '') + '</div>' + (withChips ? chips() : '');
+  }
+  function busy(yes) {
+    var b = $('gb-go');
+    S.busy = yes;
+    if (yes) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
+  }
+  function run(text, allow) {
+    var G = window.GraderGenie, box = $('gb-q'), t = String(text || '').trim();
+    if (!G || S.busy) return;
+    if (!t) { show('Say what to build first, or try one of these.', true); return; }
+    if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) box.blur();          /* the keyboard would lie over the answer */
+    var tok = ++S.seq;
+    busy(true);
+    show('Reading your request\u2026', false);
+    var fail = function () { if (tok === S.seq) show('Answers are not available right now. Try again.', true); };
+    Promise.resolve(G.read('build', t, allow)).then(function (d) {
+      if (tok !== S.seq) return;
+      if (d.error) return show(d.error, true);
+      if (d.ask) {
+        var out = $('gb-out');
+        return G.permission(out, function (yes) { out.innerHTML = ''; run(t, yes); });
+      }
+      if (d.missing.length) return show('Not on the board right now: ' + quoted(d.missing) + '. Check the spelling, or try one of these.', true);
+      if (d.unknown.length) return show('Auto-build cannot do ' + quoted(d.unknown) + ' from here, so nothing was built. Try one of these.', true);
+      if (!d.known && !d.found.length) return show('Not sure what to build for that. Try one of these.', true);
+      var line = G.words(d.command, d.found) || 'With the settings below';
+      S.building = true;
+      show(line, false, 'Building\u2026');
+      return Promise.resolve(G.build(d.command, d.found)).then(function (x) {
+        if (tok === S.seq) show(line, false, x && x.said);
+      });
+    }).catch(fail).then(function () { if (tok === S.seq) { S.building = false; busy(false); } });
+  }
+  function mount() {
+    var gen = document.querySelector('#hub-studio-section .h-generator');
+    if (!gen || !window.GraderGenie || !on()) return false;
+    if ($('gb-ask')) return true;
+    var f = document.createElement('form');
+    f.id = 'gb-ask'; f.className = 'gb-ask'; f.noValidate = true;
+    f.innerHTML = '<div class="gb-row"><input id="gb-q" type="text" maxlength="300" autocomplete="off" enterkeyhint="go" placeholder="Tell Genie what to build" aria-label="Tell Genie what to build">' +
+      '<button type="submit" id="gb-go">Build</button></div><div id="gb-out"></div>';
+    gen.insertBefore(f, gen.firstChild);
+    show('', true);
+    f.addEventListener('submit', function (e) { e.preventDefault(); run($('gb-q').value); });
+    f.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-gb]');
+      if (!b || S.busy) return;
+      $('gb-q').value = b.getAttribute('data-gb');
+      run($('gb-q').value);
+    });
+    f.addEventListener('input', function () {                    /* other words: an answer still on its way is not theirs; a build that runs goes on */
+      if (S.building) return;
+      S.seq++; busy(false);
+      if (!$('gb-out').querySelector('.gb-chips')) show('', true);
+    });
+    f.addEventListener('change', function (e) { e.stopPropagation(); });       /* the form below takes a change here for one of its settings */
+    /* sports can join the board after the page is drawn */
+    var box = $('hub-generation-sports');
+    if (box && window.MutationObserver) new MutationObserver(function (list) {
+      var c = document.querySelector('#gb-out .gb-chips');
+      if (c && !S.busy && list.some(function (m) { return m.addedNodes.length && m.target === box; })) c.outerHTML = chips();
+    }).observe(box, {childList: true});
+    return true;
+  }
+  V.onHub(function () {
+    var n = 0;
+    (function again() { if (!mount() && on() && n++ < 40) setTimeout(again, 250); })();
+  });
+})();

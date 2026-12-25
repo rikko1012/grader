@@ -126,3 +126,112 @@ def test_the_switch_brings_the_four_questions_back(member, monkeypatch):
     p.locator(f"{SLIP} [data-dx=explain]").tap()
     p.wait_for_selector(f"{SLIP} .dx-genie [data-q^='Which leg']")
     assert not p.locator(f"{SLIP} input").count() and p.locator(f"{SLIP} .dx-genie [data-dx=genie]").count() == 4
+
+
+# ---------------------------------------------------------------------------------------------------------------- Auto-build
+
+BUILD = "/#/slips?tab=build"
+
+
+def tell(p, words, tap=True):
+    p.locator("#gb-q").fill(words)
+    p.locator("#gb-go").tap() if tap else p.locator("#gb-go").click()
+    return result(p)
+
+
+def result(p):
+    p.wait_for_function("!document.querySelector('#gb-go').hasAttribute('aria-disabled') && document.querySelector('#gb-out p')", timeout=40000)
+    return p.locator("#gb-out").inner_text()
+
+
+def val(p, what):
+    return p.locator(f"#hub-generation-{what}").input_value()
+
+
+def ticked(p):
+    return p.locator("#hub-generation-sports input:checked").evaluate_all("e => e.map(x => x.value)")
+
+
+def teams_on_batch(p):
+    return p.evaluate("""() => fetch('/api/upgrade/state').then(r => r.json()).then(d => d.studio.slips.map(s => s.legs.map(l => [l.sport, l.book, l.player, l.team])))""")
+
+
+def built(p):
+    return [x for x in p.sent if x[0] in ("generate", "generate-view")]
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_a_request_sets_the_forms_own_controls_and_builds(member, fx, theme):  # noqa: F811
+    p = member(BUILD, theme)
+    p.wait_for_selector("#gb-ask")
+    assert p.evaluate("document.querySelector('.h-generator').firstElementChild.id") == "gb-ask" and p.locator("#gb-out .gb-chip").count() == 3
+    big_enough(p, "#gb-ask :is(input,button,p)", "#gb-ask :is(input,button)")
+    assert min(p.evaluate(CONTRAST, "#gb-ask :is(input,button)")) >= 4.5
+    no_h_scroll(p)
+    shot(p, f"build-{theme}")
+    asked = []
+    p.on("request", lambda r: asked.append(r.url) if "/api/upgrade/generate?" in r.url else None)
+    said = tell(p, "build me a 3-pick cs2 slip on Underdog, unders only")
+    assert "3 picks" in said and "Under" in said and "Underdog" in said, said
+    assert (val(p, "book"), val(p, "count"), val(p, "side"), ticked(p)) == ("underdog", "3", "under", ["cs2"])
+    assert len(asked) == 1 and "picks=3" in asked[0] and "side=under" in asked[0] and "platform=underdog" in asked[0], asked
+    assert p.evaluate("window.GraderDistinct.legs().length") == 0              # the member's own slip stays as it is
+    assert not BANNED.search(said), said
+    assert min(p.evaluate(CONTRAST, "#gb-ask p")) >= 4.5
+    p.evaluate("document.querySelector('#gb-ask').scrollIntoView({block: 'center'})")
+    shot(p, f"build-said-{theme}")
+
+
+def test_leaving_a_team_out_narrows_the_pool_and_says_so(member, fx):  # noqa: F811
+    p = member(BUILD)
+    p.wait_for_selector("#gb-ask")
+    tell(p, "2-pick cs2 slips on Underdog")
+    teams = sorted({l[3] for s in teams_on_batch(p) for l in s if l[3]})
+    assert teams, teams_on_batch(p)
+    out = teams[0]
+    said = tell(p, f"2-pick cs2 slips on Underdog, no {out}")
+    assert "without" in said and "Left out: " in said and out.lower() in said.lower(), said
+    view = [x for x in p.sent if x[0] == "generate-view"]
+    assert view and view[-1][2]["rows"]
+    legs = [l for s in teams_on_batch(p) for l in s]
+    assert legs and out not in {l[3] for l in legs}, legs
+    assert p.evaluate("window.GraderDistinct.legs().length") == 0
+
+
+def test_a_refusal_is_the_builders_own_and_an_unknown_name_builds_nothing(member, fx):  # noqa: F811
+    p = member(BUILD)
+    p.wait_for_selector("#gb-ask")
+    asked = []
+    p.on("request", lambda r: asked.append(r.url) if "/api/upgrade/generate" in r.url else None)
+    before = [val(p, k) for k in ("book", "count", "type", "side")]
+    assert "Flex needs at least 3 picks." in tell(p, "2 pick flex cs2")
+    said = tell(p, "3-pick cs2 slip, no Zzyzxqa")
+    assert "Zzyzxqa".lower() in said.lower() and p.locator("#gb-out .gb-chip").count() == 3, said
+    said = tell(p, "same game cs2 slip on underdog")
+    assert "nothing was built" in said, said
+    assert not asked and [val(p, k) for k in ("book", "count", "type", "side")] == before
+    p.locator("#gb-q").fill("safest 2 pick cs2")                              # Enter works like the button
+    p.locator("#gb-q").press("Enter")
+    said = result(p)
+    assert "highest chance first" in said.lower() and "safest" not in said.lower(), said
+    assert asked and val(p, "count") == "2"
+
+
+def test_the_example_builds_and_the_desktop_shows_the_same_field(member, fx):  # noqa: F811
+    p = member(BUILD, w=1440, h=900)
+    p.wait_for_selector("#gb-ask")
+    chip = p.locator("#gb-out .gb-chip").first
+    words = chip.inner_text()
+    chip.click()
+    assert "3 picks" in result(p) and p.locator("#gb-q").input_value() == words and val(p, "count") == "3"
+    p.evaluate("scrollTo(0,0)")
+    shot(p, "build-desktop")
+    no_h_scroll(p)
+
+
+def test_the_switch_takes_the_field_away(member, fx, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "genieall")
+    p = member(BUILD)
+    p.wait_for_selector("#hub-generate")
+    p.wait_for_timeout(600)
+    assert not p.locator("#gb-ask").count() and not p.evaluate("!!window.GraderGenie")
