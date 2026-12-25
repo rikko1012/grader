@@ -32,6 +32,7 @@ SWITCHES = (
     # ---- member board, cards, slips and record (cs2-scout)
     Switch("SCOUT_BOARD_H2H", _BOTH, "Head-to-head and season columns on the boards; the sports sheets job fills them."),
     Switch("SCOUT_GENIE", _W, "The Genie question box."),
+    Switch("SCOUT_GENIE_AI", _W, "Google's Gemini sorts Genie questions into topics (needs GEMINI_API_KEY); off = the keyword rules alone."),
     Switch("SCOUT_SLIP_HEADER", _W, "Payout, chance that every leg hits and expected return on a slip."),
     Switch("SCOUT_PUBLIC_RECORD", _W, "The public record of settled picks."),
     Switch("SCOUT_PUBLIC_RECORD_SLIPS", _W, "Slips on the public record."),

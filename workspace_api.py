@@ -356,7 +356,7 @@ def reset():
     _LINE_TYPE_CACHE.clear()
     for d in _HITS.values():
         d.clear()
-    for name in ("workspace_lol", "workspace_sports", "workspace_expansion", "workspace_dota", "workspace_genie", "workspace_books", "review_ask", "workspace_newsports", "card_ready",
+    for name in ("workspace_lol", "workspace_sports", "workspace_expansion", "workspace_dota", "workspace_genie", "genie_ai", "workspace_books", "review_ask", "workspace_newsports", "card_ready",
                  "workspace_ready", "league_ready", "grade_every", "community_slips"):       # these serve a kept board while the next one is made
         mod = sys.modules.get(name)
         if mod is not None:
@@ -4951,7 +4951,8 @@ def get_genie(h, srv, q, member, scratch, name):
 
 
 def post_genie(h, srv, q, member, scratch, name, n):
-    """One payload-grounded question about one line (workspace_genie). Charged to the member's daily cap only when answered."""
+    """One payload-grounded question about one line (workspace_genie). Charged to the member's daily cap only when answered.
+    genie_ai may say which topics the question is about and for which side; the words and numbers are workspace_genie's either way."""
     import workspace_genie as genie
     if n > 4096:
         h.rfile.read(n)
@@ -4969,24 +4970,57 @@ def post_genie(h, srv, q, member, scratch, name, n):
     if _limited(h, srv, "genie", member, genie.PER_MIN):
         return None
     qq = dict(q, sport=d.get("sport") or "cs2", book=d.get("book"), id=d.get("id"))
-    got = _line_shared(h, srv, qq)
-    if got is None or got[0] != 200:
-        return h.send(404 if got is None or got[0] == 404 else 503, {"error": "not found" if got is None or got[0] == 404 else "line_unavailable"})
-    doc = json.loads(got[1])
-    if _v3_request(h) and qq["sport"] == "cs2":
-        import v3_hltv                         # v3 HLTV only (owner 2026-11-20): the answer never states a BO3.gg number
-        doc = v3_hltv.scrub(doc)
+
+    def read_line():
+        """The line as it is now, or None when the member has had the refusal."""
+        got = _line_shared(h, srv, qq)
+        if got is None or got[0] != 200:
+            h.send(404 if got is None or got[0] == 404 else 503, {"error": "not found" if got is None or got[0] == 404 else "line_unavailable"})
+            return None
+        doc = json.loads(got[1])
+        if _v3_request(h) and qq["sport"] == "cs2":
+            import v3_hltv                     # v3 HLTV only (owner 2026-11-20): the answer never states a BO3.gg number
+            doc = v3_hltv.scrub(doc)
+        rev = d.get("revision")
+        if rev is not None and rev != ((doc.get("record") or {}).get("offer") or {}).get("revision"):
+            h.send(409, {"error": "offer_changed"})
+            return None
+        return doc
+
+    doc = read_line()
+    if doc is None:
+        return None
+    question, topics = question.strip(), None
+    import genie_ai
+    if genie_ai.active() and not genie_ai.ready_made(question) and not h.load_test() and not smoke_ns.active():
+        try:
+            quota = genie.quota(data_dir(), member)
+        except genie.sqlite3.Error:
+            return h.send(503, {"error": "busy"}, headers={"Retry-After": "2"})
+        if quota["remaining_questions"] <= 0:       # nothing left today: no paid call
+            return h.send(429, {"error": "daily_limit_reached", "quota": quota})
+        t0 = time.monotonic()
+        labels = [r.get("label") for r in (doc.get("context") or {}).get("rows") or [] if r.get("label")]
+        try:
+            route = genie_ai.route(question, labels, allow=lambda: genie_ai.reserve(data_dir(), member))
+        except Exception:                           # noqa: BLE001 - the keyword rules answer
+            route = None
+        if route == genie_ai.OFF:
+            topics = []
+        elif route:
+            topics, side = route["topics"], route["side"] or side
+        if time.monotonic() - t0 > 0.25:            # a call was waited for: answer from the line as it is after it
+            doc = read_line()
+            if doc is None:
+                return None
     rec = doc.get("record") or {}
-    rev = d.get("revision")
-    if rev is not None and rev != (rec.get("offer") or {}).get("revision"):
-        return h.send(409, {"error": "offer_changed"})
     sport = qq["sport"]
     try:                                        # site audit N9: every book's line, read-only
         import workspace_books
         doc["extra_books"] = workspace_books.prop_lines(srv, sport, rec)
     except Exception:                           # noqa: BLE001 - the answer stands on the line's own payload
         doc["extra_books"] = []
-    out = genie.answer(doc, question.strip(), side)
+    out = genie.answer(doc, question, side, topics)
     if out["matched"]:
         try:
             ok, quota = genie.reserve(data_dir(), member)
