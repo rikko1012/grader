@@ -5141,10 +5141,10 @@ def post_genie_ask(h, srv, q, member, scratch, name, n):
             try:                                    # the permission is read again right before a call: it may just have been taken back
                 said = genie_ai.choose(text, reader.system_for(surface), lambda doc: reader.from_google(doc, surface),
                                        lambda: genie_ai.permission(data_dir(), member) == "yes" and genie_ai.reserve(data_dir(), member), surface)
-                names = (said.get("names") or []) if isinstance(said, dict) else []
+                names, unread = ((said.get(k) or []) for k in ("names", "unknown")) if isinstance(said, dict) else ([], [])
                 lost = any(x.get("out") for x in out["names"]) and not any(x.get("out") for x in names)      # "no lakrs" must not quietly become nothing
-                if isinstance(said, dict) and said.get("command") and _typed_names(names, text) and not lost and genie.reserve(data_dir(), member)[0]:
-                    out = {"command": said["command"], "names": names, "unknown": [], "by": "google"}
+                if isinstance(said, dict) and said.get("command") and _typed_names([*names, *({"text": w} for w in unread)], text) and not lost and genie.reserve(data_dir(), member)[0]:
+                    out = {"command": said["command"], "names": names, "unknown": unread, "by": "google"}
             except Exception:                       # noqa: BLE001 - what our own rules read stands
                 pass
     return h.send(200, dict(out, **({"ai_permission": allowed} if asks else {})))

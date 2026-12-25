@@ -68,11 +68,26 @@ def test_a_name_on_no_board_asks_for_permission_then_google_and_costs_one_questi
 
 @pytest.mark.parametrize("doc", [{"nothing": 1}, {"off": True}, {"command": {"side": "over"}, "names": [{"text": "He is hurt", "out": False}]},
                                  {"command": {"side": "over"}, "names": [{"text": "lakers", "out": True}]}, {"command": {"side": "over"}, "names": ["x"]},
-                                 {"command": {"side": "under"}, "names": []}, {"command": {"side": "under"}, "names": [{"text": "lakrs", "out": False}]}])
+                                 dict(GOOD, unknown=["He is hurt"]), {"command": {"side": "under"}, "names": []}, {"command": {"side": "under"}, "names": [{"text": "lakrs", "out": False}]}])
 def test_no_word_of_google_comes_through_and_the_rules_answer_stands(web, doc):
     web.allow()
     web.google(doc)
     assert web.ask(names_ok=False) == (200, dict(RULES, by="rules", ai_permission="yes")) and len(web.stub.requests) == 1 and web.used() == 0
+
+
+def test_the_words_google_could_not_read_are_passed_on(web):
+    web.allow()
+    web.google(dict(GOOD, unknown=["nba"]))
+    assert web.ask(names_ok=False)[1] == dict(GOOD, unknown=["nba"], by="google", ai_permission="yes")
+
+
+def test_a_reply_of_google_through_the_real_reader(web, monkeypatch):
+    monkeypatch.delitem(sys.modules, "workspace_genie_ask")
+    pytest.importorskip("workspace_genie_ask")
+    web.allow()
+    web.google(dict(GOOD, unknown=[]))
+    st, out = web.ask(names_ok=False)
+    assert st == 200 and out == dict(GOOD, unknown=[], by="google", ai_permission="yes")
 
 
 def test_every_failure_is_the_rules_answer(web, monkeypatch):
