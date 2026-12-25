@@ -88,17 +88,21 @@ def test_the_name_the_board_prints_is_known(site):  # noqa: F811
     assert re.search(r"\d", said) and "projected" in said, said
 
 
-@pytest.mark.parametrize("zone,off", [("America/Chicago", "ask"), ("Asia/Tokyo", "ask"), ("America/Chicago", "")])
-def test_a_start_is_in_the_members_own_time(engines, env, monkeypatch, zone, off):  # noqa: F811
-    from tests.test_launch_board_browser import FLAGS
+@pytest.fixture
+def member(engines, env, monkeypatch):  # noqa: F811
+    """member(zone, off) -> an NBA card with the launch parts named in `off` switched off, on a phone in that time zone"""
     from tests.test_genie_everywhere_browser import slate
-    for flag in (*FLAGS, "SCOUT_GENIE"):
-        monkeypatch.setenv(flag, "1")
-    monkeypatch.setenv("SCOUT_LAUNCH_OFF", off)
-    env.sports.boards["nba"] = slate()
-    genie.reset()
-    c = engines("chromium").new_context(viewport={"width": 402, "height": 778}, device_scale_factor=2, has_touch=True, is_mobile=True, user_agent=APP, timezone_id=zone, locale="en-US", color_scheme="dark")
-    try:
+    from tests.test_launch_board_browser import FLAGS
+    made = []
+
+    def open_(zone="America/Chicago", off=""):
+        for flag in (*FLAGS, "SCOUT_GENIE"):
+            monkeypatch.setenv(flag, "1")
+        monkeypatch.setenv("SCOUT_LAUNCH_OFF", off)
+        env.sports.boards["nba"] = slate()
+        genie.reset()
+        c = engines("chromium").new_context(viewport={"width": 402, "height": 778}, device_scale_factor=2, has_touch=True, is_mobile=True, user_agent=APP, timezone_id=zone, locale="en-US", color_scheme="dark")
+        made.append(c)
         c.route("https://**/*", lambda r: r.abort())
         c.add_cookies([{"name": whop_auth.COOKIE, "value": f"good-{OWNER}", "url": env.url}])
         c.add_init_script("try { localStorage.setItem('scout-tour-v1', 'seen'); localStorage.setItem('scout-theme', 'dark'); } catch (e) {}")
@@ -106,13 +110,25 @@ def test_a_start_is_in_the_members_own_time(engines, env, monkeypatch, zone, off
         p.set_default_timeout(25000)
         p.goto(env.url + "/#/board?sport=nba")
         card(p)
-        said = ask(p, "when does it start", f"start-{zone.split('/')[1].lower()}{'' if off else '-card'}")
-        start = p.evaluate("""async () => { const at = document.querySelector('#hub-ask-out').innerText, all = (await (await fetch('/api/upgrade/board?sport=nba')).json()).records;
-          return all.filter(r => at.includes(r.event.label)).map(r => new Date(r.event.start_utc).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'})); }""")
-        assert start and start[0] in said and "UTC" not in said and not re.search(r"\d{4}-\d\d", said), (said, start)
-    finally:
+        return p
+    yield open_
+    for c in made:
         c.close()
-        genie.reset()
+    genie.reset()
+
+
+@pytest.mark.parametrize("zone,off", [("America/Chicago", "ask"), ("Asia/Tokyo", "ask"), ("America/Chicago", "")])
+def test_a_start_is_in_the_members_own_time(member, zone, off):
+    p = member(zone, off)
+    said = ask(p, "when does it start", f"start-{zone.split('/')[1].lower()}{'' if off else '-card'}")
+    start = p.evaluate("""async () => { const at = document.querySelector('#hub-ask-out').innerText, all = (await (await fetch('/api/upgrade/board?sport=nba')).json()).records;
+      return all.filter(r => at.includes(r.event.label)).map(r => new Date(r.event.start_utc).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'})); }""")
+    assert start and start[0] in said and "UTC" not in said and not re.search(r"\d{4}-\d\d", said), (said, start)
+
+
+def test_the_sentence_says_a_grade_and_nothing_more(member):
+    said = ask(member(off="ask"), "what is the grade", "grade")
+    assert "A Over" in said and "research" not in said.lower(), said
 
 
 def test_past_fifteen_with_twelve_saved_says_twelve(site, with_games):  # noqa: F811

@@ -119,7 +119,7 @@ fg attempted: fga, field goals attempted, field goal attempts
 offensive rebounds: offensive rebs, oreb, orebs
 defensive rebounds: defensive rebs, dreb, drebs
 personal fouls
-dunks: dunk
+dunks
 defensive ints: defensive int, defensive interceptions
 rushing touchdowns: rushing tds, rush tds, rushing td, rush td
 receiving touchdowns: receiving tds, rec tds, receiving td, rec td
@@ -152,10 +152,10 @@ qtrs with 50+ pass yds
 quarters with 25+ pass yards
 quarters with 1+ reception
 quarters with 5+ rush yards
-punts: punt
+punts
 punts inside 20
 punt touchbacks: touchbacks
-targets: receiving targets, rec targets, target
+targets: receiving targets, rec targets
 rush yards per carry: yards per carry
 rush yards in first 5 attempts
 yards on 1st rec: yards on first rec, yards on 1st reception

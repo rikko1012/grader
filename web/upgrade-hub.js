@@ -4134,7 +4134,7 @@ export function mount(C) {
       <div class="h-gem-row"><button type="button" data-hub="genie-ok" data-id="0">Not now</button><button type="button" data-hub="genie-ok" data-id="1">Allow</button></div>
       <p class="h-gem-note"><a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></p></div>`;
   const permLine=()=>{const s=R.me.features?.genie_ai;return s!=='yes'&&s!=='no'?'':`<p class="h-gem-line"><span id="hub-ask-ai-s">Google’s Gemini ${s==='yes'?'reads':'does not read'} what you type here.</span> <button type="button" id="hub-ask-ai" data-hub="genie-ai" aria-describedby="hub-ask-ai-s">${s==='yes'?'Turn off':'Change'}</button></p>`;};
-  const plainSay=x=>C.localSay(x).replace(/That wish is outside my lamp\.\s*/,'').replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu,'').trim();
+  const plainSay=x=>(C.localSay||String)(x).replace(/That wish is outside my lamp\.\s*/,'').replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu,'').trim();
   const phoneSheet=()=>launched('share')&&typeof navigator.share==='function'&&matchMedia('(pointer: coarse)').matches;
   const SUGGEST=['What is the projection?','How often did this line hit?','What is the head-to-head?','Is there a better line elsewhere?'];
   const ASKS=[['Should I take it?','Grader’s pick'],['How often did this line hit?','Past results'],['What is the head-to-head?','Head-to-head'],['Is there a better line elsewhere?','Better line'],['What is the projection?','Projection']];
@@ -4180,7 +4180,7 @@ export function mount(C) {
       if(R.me.features)R.me.features.genie_ai=d.ai_permission;
       if(G.seq!==tok)return void(!G.busy&&!G.perm&&H.cardTab==='ask'&&paintBody());   /* another side or line by now: only the switch is new */
       if(d.ai_permission==='ask'&&!d.sentences){G.perm={q};return;}
-      G.ans=Array.isArray(d.sentences)?d.sentences.map(C.localSay):[];G.cards=Array.isArray(d.cards)?d.cards:null;G.quota=d.quota||null;G.intro=typeof d.intro==='string'?d.intro:null;
+      G.ans=Array.isArray(d.sentences)?d.sentences.map(x=>(C.localSay||String)(x)):[];G.cards=Array.isArray(d.cards)?d.cards:null;G.quota=d.quota||null;G.intro=typeof d.intro==='string'?d.intro:null;
     } catch(e) {
       if(G.seq!==tok)return;
       const c=e.status||0;

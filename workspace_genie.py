@@ -343,6 +343,8 @@ def _own_name(q, stat):
     parts = re.findall(r"[a-z0-9]+", stat.lower())
     if all(w in _STAT for w in re.split(r"[^a-z0-9-]+", _written(stat.lower())) if w):
         return q                                     # every word of it is known already
+    if len(parts) == 1 and parts[0] in _PLAIN:       # "will this hit" on a Hits card is no stat, "the projection for hits" is
+        return re.sub(rf"\b(for|of|in|on) {parts[0]}\b", r"\1 STAT", q)
     return re.sub(r"(?<![\w.])" + r"[ +/&().-]*".join(re.escape(re.sub("s$", "", w) or w) + "s?" for w in parts) + r"\)?(?![\w-])", "STAT", q)
 
 
@@ -544,8 +546,9 @@ def _window(doc, n):
     answer says how many there are."""
     h, line = doc.get("history") or {}, ((doc.get("record") or {}).get("offer") or {}).get("line")
     vals = [g.get("value") if isinstance(g, dict) else None for g in (h.get("series") or [])[:n or 0]]
-    if not n or not vals or not all(map(_num, vals)) or not _num(line) or len(vals) < min(n, (h.get("tally") or {}).get("n") or 0):
-        return doc
+    counted = (h.get("tally") or {}).get("n") or 0
+    if not n or not vals or not all(map(_num, vals)) or not _num(line) or len(vals) < min(n, counted):      # without the results themselves the count stands as it was saved
+        return dict(doc, history=dict(h, few=True)) if n and 0 < counted < n else doc
     few, n = len(vals) < n, len(vals)
     tally = {"n": n, "over": sum(v > line for v in vals), "under": sum(v < line for v in vals), "push": sum(v == line for v in vals)}
     return dict(doc, history=dict(h, tally=tally, avg=round(sum(vals) / n, 1), series=h["series"][:n], few=few))

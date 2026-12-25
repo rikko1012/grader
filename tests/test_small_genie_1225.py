@@ -64,6 +64,10 @@ def test_fewer_results_than_asked_are_counted_and_said():
     for q in ("last 12 games", "last 5", "how often did it hit"):
         text, cards = said(d, q, topics=["history"])
         assert "saved on this card" not in text + cards[0]["small"], text
+    for ser in (None, ser[:7]):                                              # a tally without its results still says how many it counted
+        text, cards = said(doc(history={"tally": {"over": 4, "under": 5, "push": 1, "n": 10}, "avg": 36.4, **({"series": ser} if ser else {})}), "last 15", topics=["history"])
+        assert "4 of the last 10 results" in text and "Only 10 results are saved on this card." in text and "Only 10 results" in cards[0]["small"], text
+    ser = [{"value": 40}]
     one = doc(history={"tally": {"over": 1, "under": 0, "push": 0, "n": 1}, "avg": 40, "series": ser[:1]})
     assert "Only 1 result is saved on this card." in said(one, "last 5", topics=["history"])[0]
 
@@ -108,6 +112,21 @@ def test_the_card_knows_the_name_of_its_own_stat():
     asks = (("how often does {} go over", (["history"], "over")), ("what is the projection for {}", (["projection"], None)))
     bad = [(s, label, q) for s, label, _ in names for q, want in asks if genie.sure(q.format(label), label, 24.5, s, "") != want]
     assert not bad, bad
+
+
+PLAIN = ("Should I take it?", "How often did this line hit?", "What is the head-to-head?", "Is there a better line elsewhere?", "What is the projection?", "will this hit", "Will this hit?", "did he hit it", "last 10",
+         "how often in the past 15", "should I take the under", "what time do they play", "How much should I put on it?", "chance of the under", "is it more likely to hit", "can i cash out", "is he likely to play tonight")
+
+
+def test_the_name_of_a_stat_changes_no_other_question():
+    """a Hits card: "will this hit" is about the chance"""
+    bad = [(label, q) for s, label, _ in printed() for q in PLAIN for line in (15.0, 24.5) if genie.sure(q, label, line, s, "") != genie.sure(q, "Kills", 24.5, "cs2", "")]
+    assert not bad, bad
+
+
+@pytest.mark.parametrize("name", ["lewis dunk", "target", "punt"])
+def test_a_name_is_not_taken_for_a_stat(name):
+    assert ask.read(f"{name} shots", "board")["names"] == [{"text": name, "out": False}]
 
 
 @pytest.mark.parametrize("q, stat", [("how many points does he average", "Rebounds"), ("how often does he go over in shots on target", "Shots"), ("projection for receiving yards", "Rush+Rec Yards"),

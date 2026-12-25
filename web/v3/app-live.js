@@ -83,8 +83,6 @@
   var ask = W.fetch, off = 0, born = D.querySelector('#hub-rows [data-record]') ? Date.now() : 0, last = {}, behind = {}, gone = {}, HOLD = 240000, asked = {}, next = 0, gap = 0, voice = null, twice = {}, tries = 0, slow = 0, pause = 0, old = 0;
   var BOARD = /^\/api\/upgrade\/board(?:\?(?:.*&)?sport=([a-z0-9]+)|\?|$)/;
   function wait(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
-  /* what the proxy says in place of a server that is not there is no answer either (the server's own words are always JSON) */
-  function real(p) { return p.then(function (r) { if (r.status > 501 && !/json/.test(r.headers.get('Content-Type') || '')) throw r; return r; }); }
   function say(t) {
     if (!voice) { voice = D.createElement('div'); voice.className = 'af-say'; voice.setAttribute('role', 'status'); D.body.appendChild(voice); }
     voice.textContent = t;
@@ -194,7 +192,7 @@
     var board = BOARD.exec(path), key = board && (board[1] || 'cs2'), from = Date.now(), page = how && how.signal;
     if (board) { asked[key] = from; if (last[key] && !(how && how.headers && how.headers['If-None-Match'])) gone[key] = true; }
     function ok(r) {
-      var came = !!board && (r.ok || r.status === 304);       /* the server's own "no" is an answer, but no board */
+      var came = !!board && (r.ok || r.status === 304);       /* a "no" is an answer, but no board: the server's own, or the page the proxy sends in its place. The page hears it as it is */
       if (came) { twice[key] = behind[key] = gone[key] = false; last[key] = Date.now(); tries = 0; slow = Date.now() - from > 8000 ? Date.now() : 0; }
       up(came);
       return r;
@@ -203,9 +201,7 @@
     function late() { if (Date.now() - from < 30000) { slow = Date.now(); behind[key] = true; aged(); } }
     /* the page itself has stopped waiting: slow, not lost */
     function stopped() { if (!page || !page.aborted) return false; late(); return true; }
-    /* words that are not the server's own came all the same: the phone has its connection, the server is behind */
-    function proxy() { if (off) up(); if (board) late(); }
-    if (!board || !how || !how.headers || !how.headers['If-None-Match']) { real(p).then(ok, function (e) { if (e instanceof Response) proxy(); else if (board) stopped(); }); return p; }
+    if (!board || !how || !how.headers || !how.headers['If-None-Match']) { p.then(ok, function () { if (board) stopped(); }); return p; }
     /* "not changed" while the last real answer is young; after that the page gets what really came of its question (e) */
     function same(e) {
       if (!age(key)) last[key] = from;
@@ -217,9 +213,8 @@
       if (off || navigator.onLine === false) { down(); return same(e); }
       return Promise.race([ask.call(W, '/site.webmanifest', {cache: 'no-store'}), wait(8000).then(function () { throw 0; })]).then(late, down).then(function () { return same(e); });
     }
-    return real(off ? Promise.race([p, wait(4000).then(function () { throw 0; })]) : p).then(ok, function (e) {
+    return (off ? Promise.race([p, wait(4000).then(function () { throw 0; })]) : p).then(ok, function (e) {
       if (stopped()) return same(e);
-      if (e instanceof Response) { proxy(); return e; }
       if (off || navigator.onLine === false || twice[key]) return lost(e);
       /* one lost answer is no lost connection (a phone that wakes up loses what was under way): once more, then it is */
       twice[key] = true;
@@ -227,7 +222,7 @@
         if (stopped()) return same(e);
         var stop = new AbortController(), t = setTimeout(function () { stop.abort(); }, 8000);
         if (page) page.addEventListener('abort', function () { stop.abort(); }, {once: true});
-        return real(ask.call(W, url, Object.assign({}, how, {signal: stop.signal}))).then(function (r) { clearTimeout(t); return ok(r); }, function (x) { if (x instanceof Response) { proxy(); return x; } if (!stop.signal.aborted) return lost(x); late(); return same(x); });
+        return ask.call(W, url, Object.assign({}, how, {signal: stop.signal})).then(function (r) { clearTimeout(t); return ok(r); }, function (x) { if (!stop.signal.aborted) return lost(x); late(); return same(x); });
       });
     });
   };
