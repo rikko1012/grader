@@ -246,6 +246,7 @@ final class MemberServer:URLProtocol {
         try await tap(.monthly)
         try await until("the question to our server"){MemberServer.questions==1}
         try await signedOutPage()
+        XCTAssertTrue(access.busy,"the new page came in time")
         await post(.monthly)
         try await until("an answer to the new page"){await self.heard()==["checking"]}
         MemberServer.release()

@@ -100,7 +100,7 @@ private enum AppleMemberAPI {
     private var lastRefresh:Date?
     private var refreshing=false
     private var asker:PageTicket?            // the page that asked last for a direct purchase: the only one that hears about it
-    private var soldLate:UUID?               // an attempt that was over here when Apple said yes to it
+    private var sold:UUID?                   // the last attempt that Apple said yes to, also if it was over here by then
     private static let awaitingKey="pg.apple.awaiting"
     /// This person went to Apple's payment sheet and has no board yet. Apple can sell the plan after that sheet has closed: approval by a
     /// parent, a bank's own check, the app closed in between. Kept across launches and while the sign-in is open, given up when somebody
@@ -303,8 +303,8 @@ private enum AppleMemberAPI {
         catch {closed=error}
         // An earlier purchase may have been approved during this question, and observe() passes over it while the app is busy. Whatever our
         // server said: that plan opens the board, and Apple's sheet stays shut.
-        if awaiting,let sold=await within(6,{[self] in await latest()}) {
-            if op==operation{try await open(sold,op:op)}
+        if awaiting,let found=await within(6,{[self] in await latest()}) {
+            if op==operation{try await open(found,op:op)}
             return
         }
         guard op==operation else{return}
@@ -316,17 +316,16 @@ private enum AppleMemberAPI {
         var fault:AccessIssue?
         do {outcome=try await confirm(item)}
         catch {fault=Self.fault(error)}
-        guard op==operation else{
-            if case .success(.verified(_))?=outcome{soldLate=op}
-            return
-        }
+        if case .success(.verified(_))?=outcome{sold=op}
+        guard op==operation else{return}
         switch outcome {
         case .success(let proof)?:try await open(proof,op:op)
         case .pending?:throw AccessIssue.pending
         default:
             // Closed or refused. A bank's check can send the person out of the app, and Apple then answers "cancelled" for a plan it did sell.
-            if let sold=await latest() {
-                if op==operation{try await open(sold,op:op)}
+            if let found=await latest() {
+                sold=op
+                if op==operation{try await open(found,op:op)}
                 return
             }
             throw fault ?? .closed
@@ -367,7 +366,7 @@ private enum AppleMemberAPI {
         // The sign-in was opened meanwhile, or somebody signed out. The page is told that nothing is going on any more, unless it has asked again.
         // Not after Apple's yes: "cancelled" would make it write that no payment is confirmed. collect() opens the board.
         if op != operation {
-            if asker==nil{await owner?.tell(soldLate==op ? .opening:.cancelled,"",to:page)}
+            if asker==nil{await owner?.tell(sold==op ? .opening:.cancelled,"",to:page)}
             await collect()
         }
     }
