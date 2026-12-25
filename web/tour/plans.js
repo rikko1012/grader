@@ -5,6 +5,12 @@ const Last = (() => {
   let T;
   const plan = () => T.D.plans.find(p => p.key === T.S.plan) || T.D.plans[0];
   const per = p => p.text.replace(p.price, '').trim();     // "a month", in the registry's own words
+  const dollars = p => { const m = /\$([\d,]+(?:\.\d{1,2})?)/.exec(String(p && p.price || '')); return m ? parseFloat(m[1].replace(/,/g, '')) : NaN; };
+  function yearlySave(plans) {
+    const mo = plans.find(p => p.key === 'monthly'), yr = plans.find(p => p.key === 'yearly');
+    const m = dollars(mo), y = dollars(yr), d = Math.round(12 * m - y);
+    return Number.isFinite(d) && d > 0 ? 'Save $' + d : '';
+  }
   function checkout(p, to = p.url) {                       // Whop's own page, or `to`. The ad's own utm tags go on to it, nothing else does
     const tags = new URLSearchParams([...new URLSearchParams(location.search)].filter(([k]) => /^utm_(source|medium|campaign|term|content)$/.test(k))).toString();
     return tags ? to + (to.includes('?') ? '&' : '?') + tags : to;
@@ -23,9 +29,10 @@ const Last = (() => {
     },
     show() {
       const {D, S, F, esc, icon, logo} = T, q = D.quote, [score, reviews, read] = D.store, n = D.plans.length, [sub, plays, rated, moves = 'Line-move alerts'] = Last.gives();
+      const save = yearlySave(D.plans);
       T.talk('That was a replay.', 'Get today’s board.', sub);
       F.stops = n; F.stop = D.plans.findIndex(p => p.key === S.plan);
-      T.rails.innerHTML = '<div role="radiogroup" aria-label="Membership plans">' + D.plans.map((p, i) => '<button type="button" class="stop" role="radio" data-act="plan" data-id="' + esc(p.key) + '" aria-checked="' + (p.key === S.plan) + '" aria-label="' + esc(p.label + ', ' + p.text) + '" style="left:' + (i * 100 / n).toFixed(2) + '%"><b>' + esc(p.label) + '</b><span>' + esc(p.price) + '</span><small>' + esc(per(p)) + '</small></button>').join('') + '</div>';
+      T.rails.innerHTML = '<div role="radiogroup" aria-label="Membership plans">' + D.plans.map((p, i) => '<button type="button" class="stop" role="radio" data-act="plan" data-id="' + esc(p.key) + '" aria-checked="' + (p.key === S.plan) + '" aria-label="' + esc(p.label + ', ' + p.text + (p.key === 'yearly' && save ? ', ' + save : '')) + '" style="left:' + (i * 100 / n).toFixed(2) + '%"><b>' + esc(p.label) + (p.key === 'yearly' && save ? '<em class="save">' + esc(save) + '</em>' : '') + '</b><span>' + esc(p.price) + '</span><small>' + esc(per(p)) + '</small></button>').join('') + '</div>';
       tag();
       T.mode('plan');
       T.more.innerHTML = '<ul class="gets">' + [D.sports.length + ' sports', D.apps.length + ' apps and books', 'Auto-build, ' + D.modes.length + ' ways', moves, 'Ask Genie why', plays].filter(Boolean).map((t, i) => '<li class="in" style="--i:' + (2 + i) + '">' + icon('ok') + '<span>' + esc(t) + '</span></li>').join('') + '</ul>' +
