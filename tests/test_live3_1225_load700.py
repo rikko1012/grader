@@ -87,7 +87,8 @@ BOARD = "/api/upgrade/board?sport=nba"
 
 
 class Site:
-    def __init__(self, on, share):
+    def __init__(self, on, share, cost=COST_S):
+        self.cost = cost
         env = {k: v for k, v in os.environ.items() if not k.startswith(("SPORTS_", "RENDER", "RAILWAY"))}
         self.sports = subprocess.Popen([sys.executable, "-c", SPORTS, str(ROOT), str(MARKETS), str(share), str(CARDS)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=ROOT, env=env)
         base = self.sports.stdout.readline().strip()
@@ -96,7 +97,7 @@ class Site:
         self.up()
 
     def up(self):
-        self.web = subprocess.Popen([sys.executable, "-c", SERVER, str(ROOT), str(self.port), str(COST_S)], stdout=subprocess.PIPE, stderr=self.log, text=True, cwd=ROOT, env=self.env)
+        self.web = subprocess.Popen([sys.executable, "-c", SERVER, str(ROOT), str(self.port), str(self.cost)], stdout=subprocess.PIPE, stderr=self.log, text=True, cwd=ROOT, env=self.env)
         self.port = int(next(x for x in self.web.stdout if x.startswith("port ")).split()[1])
 
     def get(self, path, timeout=60, **head):
@@ -143,10 +144,10 @@ def table(rows):
     return out
 
 
-def run(on, spread=True, share=.4, restart=True, tmp=None, quiet=20, regrade=45, back=50):
+def run(on, spread=8, cost=COST_S, share=.4, restart=True, tmp=None, quiet=20, regrade=45, back=50):
     """-> what 700 members saw in three windows: nothing new but the usual few numbers, a regrade of `share` of the board (every open card is
     in it), and after a restart."""
-    site = Site(on, share)
+    site = Site(on, share, cost)
     try:
         r, body = site.get(BOARD, **{"Accept-Encoding": "br"})
         assert r.status == 200, (r.status, body[:200])
@@ -188,7 +189,7 @@ def run(on, spread=True, share=.4, restart=True, tmp=None, quiet=20, regrade=45,
             seen += got["seen"]
         d = site.state()
         cut = quiet + regrade
-        out = {"on": on, "spread": spread, "board rows": len(plain), "board KB (br)": round(kb),
+        out = {"on": on, "spread": spread, "card s": cost, "board rows": len(plain), "board KB (br)": round(kb),
                "quiet": {**table([r for r in rows if r[1] < quiet]), "server s": round(b["cpu"] - a["cpu"], 1)},
                "regrade": {**table([r for r in rows if quiet <= r[1] < cut]), "server s": round(c["cpu"] - b["cpu"], 1), "documents made": c["made"] - b["made"],
                            "cards that say it": len(seen), "after s": [round(sorted(seen)[int(len(seen) * x)] - quiet, 1) for x in (0, .5, .95)] + [round(max(seen) - quiet, 1)] if seen else None},
@@ -243,6 +244,6 @@ def test_a_regrade_of_the_whole_board(tmp_path):
 def test_what_it_was_without_a_moment_of_their_own(tmp_path):
     """The same regrade when every open card reads at once, as before live3-1225: shown for comparison, nothing is asked of it but that it ends."""
     pytest.importorskip("brotli")
-    got = run(True, spread=False, restart=False, tmp=tmp_path)
+    got = run(True, spread=0, restart=False, tmp=tmp_path)
     show(got)
     assert got["regrade"]["line"]["n"], got

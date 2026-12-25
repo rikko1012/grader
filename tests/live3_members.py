@@ -54,7 +54,7 @@ def member(n, plan, rows, seen):
     def news():
         """the board on this page is a newer one: once it is after the regrade, the open card's number has moved"""
         if now() > plan["regrade"] and not told:
-            later(now() + rng.random() * 8 * wide * on, "card", 0)
+            later(now() + rng.random() * plan["spread"] * on, "card", 0)
             if on:
                 later(now() + rng.random() * 3 * wide, "books")
 
