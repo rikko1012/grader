@@ -23,7 +23,7 @@
   {"q": "What happened the last time these two met?", "topics": ["h2h"], "also": [], "side": null, "kind": "plain"},
   {"q": "Why is there no chance shown here?", "topics": ["chance"], "also": ["grade"], "side": null, "kind": "plain"},
   {"q": "Which way does Grader go on this?", "topics": ["pick"], "also": ["grade"], "side": null, "kind": "plain"},
-  {"q": "Did he go over in his last game?", "topics": ["history"], "also": [], "side": null, "kind": "plain"},
+  {"q": "Did he go over in his last game?", "topics": ["history"], "also": [], "side": "over", "kind": "plain"},
   {"q": "What score do you think he ends with?", "topics": ["projection"], "also": [], "side": null, "kind": "plain"},
   {"q": "proj?", "topics": ["projection"], "also": [], "side": null, "kind": "short"},
   {"q": "l10", "topics": ["history"], "also": [], "side": null, "kind": "short"},
