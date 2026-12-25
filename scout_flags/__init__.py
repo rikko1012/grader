@@ -158,6 +158,13 @@ SWITCHES = (
     Switch("SPORTS_AUDIT1215_QUOTE_SEEN", _S, "A price seen again after a forecast is judged by when it was first seen.", RENDER, "offers"),
 )
 
+# Switches that are OFF until the owner sets them to exactly "1" in Render. No service sets them at start (rows, names and apply never see
+# them), so tests that turn every default on leave them off. Listed here so that the admin read shows whether they are on.
+OWNER_ONLY = (
+    Switch("SCOUT_APPLE_TESTERS", _W, "Purchases of Apple's test store (App Review, TestFlight) open the live product; needs SCOUT_APPLE_IAP=1 "
+           "(apple_purchase.py).", value=""),
+)
+
 
 def rows(process=None, when=None, group=None):
     if process is not None and process not in PROCESSES:
@@ -189,4 +196,5 @@ def effective(process, env=None):
     """The admin read: this service's switches as on / off. Never the text of a value."""
     env = os.environ if env is None else env
     return {"service": process, "commit": env.get("RENDER_GIT_COMMIT", "")[:40],
-            "switches": [{"name": s.name, "on": env.get(s.name, "").strip().lower() in (*_ON, s.value), "what": s.what} for s in rows(process)]}
+            "switches": [{"name": s.name, "on": env.get(s.name, "").strip().lower() in (*_ON, s.value), "what": s.what} for s in rows(process)]
+            + [{"name": s.name, "on": env.get(s.name) == "1", "what": s.what} for s in OWNER_ONLY if process in s.used_by]}

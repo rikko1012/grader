@@ -62,6 +62,24 @@ def test_web_starts_with_the_values_it_had_before_the_list():
         assert got == want, env
 
 
+def test_owner_switches_are_never_set_and_shown_off_until_exactly_1():
+    """SCOUT_APPLE_TESTERS lets purchases of Apple's test store in: only the owner turns it on, in Render."""
+    assert [s.name for s in sf.OWNER_ONLY] == ["SCOUT_APPLE_TESTERS"]
+    for s in sf.OWNER_ONLY:
+        assert s.what.endswith(".") and s.used_by and s.name not in sf.names() and s.name not in server.DEFAULT_ON
+        for base in ({}, {"RENDER": "true"}):
+            for service in sf.PROCESSES:
+                env = dict(base)
+                sf.apply(service, env)
+                assert s.name not in env
+        for service in sf.PROCESSES:
+            for value, on in ((None, False), ("", False), ("0", False), ("true", False), ("on", False), ("1 ", False), ("1", True)):
+                shown = {r["name"]: r["on"] for r in sf.effective(service, {} if value is None else {s.name: value})["switches"]}
+                assert shown.get(s.name) == (on if service in s.used_by else None), (service, value)
+        for service in s.used_by:                           # and it is read there, by its name
+            assert any(s.name in texts(p) for p in ROOT.glob("*.py") if service in services_of(p.name)), s.name
+
+
 def test_rows_are_complete_and_named_once():
     assert len(set(sf.names())) == len(sf.SWITCHES)
     for s in sf.SWITCHES:
@@ -165,4 +183,4 @@ def test_admin_switches_read_needs_the_token_and_never_prints_a_value(site, monk
     h = read({"X-Admin-Token": "a" * 30})
     on = {s["name"]: s["on"] for s in h.body()["switches"]}
     assert h.code == 200 and h.body()["service"] == "web" and on["SCOUT_SEO"] is True and on["SCOUT_POTD"] is False
-    assert set(on) == set(sf.names("web")) and "secret-looking-text" not in str(h.body()) and "a" * 30 not in str(h.body())
+    assert set(on) == set(sf.names("web")) | {"SCOUT_APPLE_TESTERS"} and on["SCOUT_APPLE_TESTERS"] is False and "secret-looking-text" not in str(h.body()) and "a" * 30 not in str(h.body())

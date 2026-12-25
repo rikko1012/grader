@@ -8,15 +8,37 @@ Switched OFF until SCOUT_APPLE_IAP=1 and the three keys exist (names only, the v
   SCOUT_APPLE_IAP_KEY        text of the In-App Purchase key (.p8)
   SCOUT_APPLE_IAP_KEY_ID     its key ID
   SCOUT_APPLE_IAP_ISSUER_ID  the issuer ID shown above the key
-SCOUT_APPLE_OFFER=0 keeps everyone who subscribed but stops offering it on our pages (default on). A test instance uses
-SCOUT_APPLE_IAP=sandbox with its own SCOUT_APPLE_SANDBOX_HOST, PUBLIC_URL and SESSION_SECRET; receipts of Apple's test store never
-unlock the live product. Apple's library is imported on first use only, so without it (or without keys) the server is as before.
+SCOUT_APPLE_OFFER=0 keeps everyone who subscribed but stops offering it on our pages (default on). Apple's library is imported on first use
+only, so without it (or without keys) the server is as before.
+
+Apple's test store (Sandbox). App Review and every TestFlight install buy there, always, with the same app that is sold later, and nobody
+pays for such a purchase. Apple therefore tells developers to let the live server take both. Here that is one switch, the owner's alone:
+  SCOUT_APPLE_TESTERS=1      beside SCOUT_APPLE_IAP=1 only: purchases of the test store open the live product as well
+Default off: then the test store never opens the live product. Who can make such a purchase: App Review, a Sandbox Apple Account of our own
+developer team, and whoever has our app from TestFlight or from Xcode, signed by our team. A public TestFlight link is open to everybody who
+has it, so while the switch is on such a link is a free pass for up to SEATS people. (A purchase in Xcode's own local test file is not signed
+by Apple and never counts.) What keeps the two apart:
+- Apple's signature decides. The record names its store; that picks which of the two verifiers reads it, and the verifier of one store refuses
+  every record of the other. A subscription of the test store is asked about at the test store only, a real one at the live store only.
+- Each store has a memory and limits of its own (_Lane), so numbers never meet and test purchases cannot hold up a member's.
+- At most SEATS test subscriptions are open at once; the next one is told "busy" until one has ended.
+- A test period lasts minutes and its renewal can come late. So for TEST_LATE_S after the paid time a subscription of the test store that
+  Apple calls ended, or still shows with the old period, stays open with its seat, and Apple is asked again at the next requests. Every
+  test plan that is not renewed therefore ends that much later. Refunded, revoked and "could not charge" close at once, as for a member.
+- Their sessions are ordinary member sessions marked "tester": never the owner, and no public review as a "paying member".
+- Switch off: every cookie of the test store is worth nothing from that moment; members who paid notice nothing. (A pass for the sports
+  service that was already handed out runs out by itself, sports/authtoken.py: ten minutes, as after any membership that ends.)
+Apple sends the notifications of the test store to an address of its own in App Store Connect ("Sandbox Server URL"): the same
+/auth/apple/notify. Without it a test subscription is asked about when its paid time is over, or after RECHECK_S.
+A separate test server is still possible: SCOUT_APPLE_IAP=sandbox with its own SCOUT_APPLE_SANDBOX_HOST, PUBLIC_URL and SESSION_SECRET. It
+knows the test store alone, and SCOUT_APPLE_TESTERS does nothing there.
 
 How often Apple is asked: once per subscription and RECHECK_S, in the background, WORKERS at a time, however many members are on. While
 Apple gives no clear answer a member keeps what Apple last said, at most KEEP_S past the day it is paid until. Apple's own notifications
 (POST /auth/apple/notify) make the next request ask at once, so a refund or an ended plan closes access within seconds.
 No receipt, key or subscription number is ever written to a log.
 """
+import base64
 from collections import OrderedDict
 from functools import lru_cache
 import hashlib
@@ -27,7 +49,7 @@ import re
 import secrets
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import whop_auth
 
@@ -48,19 +70,64 @@ MAX_NOTICE = 262144
 KEPT = 20000                # answers held (about 200 bytes each)
 # Public Apple Root CA G3 from https://www.apple.com/certificateauthority/
 ROOT_SHA = "63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179"
-_guard = threading.Lock()
-_reading = threading.BoundedSemaphore(8)     # signatures being checked at once
-_buying = threading.BoundedSemaphore(6)      # purchases, restores and app starts that wait for Apple at once
-_asking = threading.BoundedSemaphore(8)      # questions inside a request at once
-_told = threading.BoundedSemaphore(4)        # notifications at once
-_known = OrderedDict()                       # subscription -> (time of Apple's answer, "yes" / "ended" / "due", paid until)
-_stale = {}                                  # subscription -> when Apple said that something changed: ask before the next answer
-_quiet = {}                                  # subscription -> no new question before this time
-_flights = {}                                # subscription -> Event of the question under way
-_tries = {}                                  # subscription -> [minute, how often it was sent in that minute]
-_queue = OrderedDict()                       # subscriptions waiting for a background question
-_workers = [0]
-_broken = [0.0, None]                        # a key or library that does not work is not tried again by every request
+# The test store beside the live one (SCOUT_APPLE_TESTERS): a few people at most, so all of it is small.
+SEATS = 25                  # test subscriptions open at once
+TEST_KEPT = 200             # answers held
+TEST_KEEP_S = 1800          # KEEP_S of the test store: a month there lasts minutes or a day, and a seat is free again this long after the paid time
+TEST_LATE_S = 300           # Apple does answer, but with the period that is just over: how long past it a test plan waits for its renewal
+
+
+class _Lane:
+    """What we remember about the subscriptions of one store, and how much may go on for them at once."""
+
+    def __init__(self, reading, buying, asking, told, workers, kept, keep, wait, seats=0, late=0):
+        self.guard = threading.Lock()
+        self.reading = threading.BoundedSemaphore(reading)     # signatures being checked at once
+        self.buying = threading.BoundedSemaphore(buying)       # purchases, restores and app starts that wait for Apple at once
+        self.asking = threading.BoundedSemaphore(asking)       # questions inside a request at once
+        self.told = threading.BoundedSemaphore(told)           # notifications at once
+        self.known = OrderedDict()           # subscription -> (time of Apple's answer, "yes" / "ended" / "due", paid until)
+        self.stale = {}                      # subscription -> when Apple said that something changed: ask before the next answer
+        self.quiet = {}                      # subscription -> no new question before this time
+        self.flights = {}                    # subscription -> Event of the question under way
+        self.tries = {}                      # subscription -> [minute, how often it was sent in that minute]
+        self.queue = OrderedDict()           # subscriptions waiting for a background question
+        self.workers, self.most = 0, workers # background threads now / at most
+        self.broken = (0.0, None)            # a key or library that does not work is not tried again by every request
+        self.kept, self.keep, self.wait, self.seats, self.late = kept, keep, wait, seats, late
+
+    # The next three are called with the guard held.
+    def open(self, hit, now):
+        keep = self.late if self.late and hit[0] > hit[2] else self.keep     # Apple answered after the paid time: a late renewal, not silence
+        return hit[1] == "yes" and hit[2] + keep > now
+
+    def seat(self, original):
+        """May this subscription be open? Always, except in the test store beside the live one once SEATS others are."""
+        if not self.seats:
+            return True
+        now = time.time()
+        taken = [k for k, hit in self.known.items() if self.open(hit, now)]
+        return original in taken or len(taken) < self.seats
+
+    def remember(self, original, hit):
+        self.known[original] = hit
+        self.known.move_to_end(original)
+        while len(self.known) > self.kept:
+            now = time.time()                # with seats, an open subscription is never the one that is forgotten
+            first = next((k for k, old in self.known.items() if not self.open(old, now)), None) if self.seats else None
+            self.known.pop(first) if first else self.known.popitem(last=False)
+
+
+def _live():
+    return _Lane(reading=8, buying=6, asking=8, told=4, workers=WORKERS, kept=KEPT, keep=KEEP_S, wait=3)
+
+
+def _small():
+    return _Lane(reading=2, buying=3, asking=2, told=2, workers=1, kept=TEST_KEPT, keep=TEST_KEEP_S, wait=1, seats=SEATS, late=TEST_LATE_S)
+
+
+_main = _live()             # the store this server is for: the live one, or the test store on a separate test server
+_tests = _small()           # the test store beside the live one
 
 
 class Denied(Exception):
@@ -68,7 +135,7 @@ class Denied(Exception):
 
 
 class Busy(Exception):
-    """Too many purchases at this moment."""
+    """Too many purchases at this moment, or no seat left for a test subscription."""
 
 
 # ---------------------------------------------------------------- setup
@@ -84,7 +151,7 @@ def _environment():
     return None
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=2)        # the live store and the test store beside it
 def _services(env, key_id, issuer, key_fingerprint):
     from appstoreserverlibrary.api_client import AppStoreServerAPIClient
     from appstoreserverlibrary.models.Environment import Environment
@@ -118,18 +185,39 @@ def _config():
     return env, kid, issuer, hashlib.sha256(key.encode()).digest()
 
 
-def enabled():
-    """Everything is there to sell and to check: the switch, the three keys, Apple's library."""
-    config = _config()
-    if not config:
-        return False
-    if _broken[1] == config and time.time() < _broken[0]:
+def _testers(config):
+    """The same keys for the test store beside the live one, or None: only with SCOUT_APPLE_TESTERS=1, and only on the live server."""
+    if config and config[0] == "Production" and os.getenv("SCOUT_APPLE_TESTERS") == "1":
+        return ("Sandbox", *config[1:])
+    return None
+
+
+def _lane(config):
+    return _tests if config[0] == "Sandbox" and os.getenv("SCOUT_APPLE_IAP") != "sandbox" else _main
+
+
+def _works(config):
+    lane = _lane(config)
+    until, what = lane.broken
+    if what == config and time.time() < until:
         return False
     try:
         return bool(_services(*config))
     except Exception:
-        _broken[:] = [time.time() + 60, config]
+        lane.broken = (time.time() + 60, config)
         return False
+
+
+def enabled():
+    """Everything is there to sell and to check: the switch, the three keys, Apple's library."""
+    config = _config()
+    return bool(config) and _works(config)
+
+
+def testers_on():
+    """Purchases of Apple's test store open this live server too."""
+    config = _testers(_config())
+    return bool(config) and _works(config)
 
 
 def offered():
@@ -141,11 +229,48 @@ def _hosts():
     return {os.getenv("SCOUT_APPLE_SANDBOX_HOST", "").strip().lower()} if _environment() == "Sandbox" else HOSTS
 
 
-def readiness(host):
-    """GET /auth/apple/status: the app asks this right before Apple's payment sheet opens."""
+def readiness(host, query=""):
+    """GET /auth/apple/status: the app asks this right before Apple's payment sheet opens. Without a question the answer is about this
+    server's own store. ?environment=Sandbox asks for the test store: ready only where a test purchase opens something, so not while every
+    seat is taken. Every other value of "environment" is not ready."""
+    asked = parse_qs(query or "", keep_blank_values=True).get("environment")
     if (host or "").lower() not in _hosts() or not offered():
         return {"ready": False}
-    return {"ready": True, "environment": _environment()}
+    env = _environment()
+    if asked is not None and (asked != ["Sandbox"] or env != "Sandbox" and not (testers_on() and _seat_free())):
+        return {"ready": False}
+    return {"ready": True, "environment": asked[0] if asked else env}
+
+
+def _seat_free():
+    with _tests.guard:
+        return _tests.seat(None)
+
+
+def _pick(jws, notice=False):
+    """-> the config of the store this record names. The name is read before the signature is checked, so it only picks the verifier: that
+    one accepts nothing but records Apple signed for its own store, and a record it refuses is not tried anywhere else."""
+    config = _config()
+    if not config or not _works(config):
+        raise RuntimeError("Disabled")
+    tests = _testers(config)
+    if not tests or not _says_sandbox(jws, notice):
+        return config
+    if not _works(tests):
+        raise RuntimeError("Disabled")
+    return tests
+
+
+def _says_sandbox(jws, notice):
+    try:
+        body = jws.split(".")[1]
+        said = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    except (ValueError, IndexError, RecursionError):
+        return False
+    if not isinstance(said, dict):
+        return False
+    places = (said.get("data"), said.get("summary")) if notice else (said,)
+    return any(isinstance(p, dict) and p.get("environment") == "Sandbox" for p in places)
 
 
 # ---------------------------------------------------------------- Apple's answers
@@ -175,10 +300,12 @@ def _transaction(verifier, jws, env):
 
 
 def _active_until(config, original):
-    """Apple's word of this moment. The phone's own record only proves whose subscription it is: it may be a renewal or a plan change old."""
+    """Apple's word of this moment. The phone's own record only proves whose subscription it is: it may be a renewal or a plan change old.
+    In the test store beside the live one the time can be up to TEST_LATE_S ago. That rests on Apple's signed record of the period that just
+    ended, not on our memory: an app start brings no cookie, and after a restart we remember nothing."""
     from appstoreserverlibrary.models.Status import Status
     client, verifier = _services(*config)
-    env = config[0]
+    env, late = config[0], _lane(config).late
     status = client.get_all_subscription_statuses(original)
     if (status.environment != env or status.bundleId != BUNDLE or
             (status.appAppleId != APPLE_ID and not (env == "Sandbox" and status.appAppleId is None))):
@@ -190,7 +317,7 @@ def _active_until(config, original):
     row = rows[0]
     if row.status == Status.BILLING_RETRY:
         raise Denied("due")
-    if row.status not in (Status.ACTIVE, Status.BILLING_GRACE_PERIOD):
+    if row.status not in (Status.ACTIVE, Status.BILLING_GRACE_PERIOD) and not (late and row.status == Status.EXPIRED):
         raise Denied("ended")
     tx = _transaction(verifier, row.signedTransactionInfo, env)
     if tx.originalTransactionId != original:
@@ -201,8 +328,9 @@ def _active_until(config, original):
         if (renewal.originalTransactionId != original or renewal.productId != tx.productId
                 or renewal.environment != env or not renewal.gracePeriodExpiresDate):
             raise Denied("due")
-        until = renewal.gracePeriodExpiresDate
-    if until <= time.time() * 1000:
+        until, late = renewal.gracePeriodExpiresDate, 0
+    over = time.time() * 1000 - until
+    if over >= late * 1000 or row.status == Status.EXPIRED and over < -60000:      # called ended long before its time: no late renewal
         raise Denied("ended")
     return until / 1000
 
@@ -210,18 +338,19 @@ def _active_until(config, original):
 def _ask(config, original, fresh=False):
     """One question to Apple per subscription at a time; whoever comes meanwhile waits for the same answer (fresh: asks after it).
     -> (time, "yes" / "ended" / "due", paid until). Raises when Apple gave no clear answer."""
+    lane = _lane(config)
     while True:
-        with _guard:
-            flight, hit = _flights.get(original), _known.get(original)
-            if not fresh and flight is None and hit and time.time() - hit[0] < 20 and _stale.get(original, 0) < hit[0]:
+        with lane.guard:
+            flight, hit = lane.flights.get(original), lane.known.get(original)
+            if not fresh and flight is None and hit and time.time() - hit[0] < 20 and lane.stale.get(original, 0) < hit[0]:
                 return hit                       # answered while this one was on its way here
             if flight is None:
-                flight = _flights[original] = threading.Event()
+                flight = lane.flights[original] = threading.Event()
                 break
         flight.wait(20)
         if not fresh:
-            with _guard:
-                hit = _known.get(original)
+            with lane.guard:
+                hit = lane.known.get(original)
             if hit and time.time() - hit[0] < 20:
                 return hit
             raise Busy
@@ -231,50 +360,50 @@ def _ask(config, original, fresh=False):
             hit = (began, "yes", _active_until(config, original))
         except Denied as no:
             hit = (began, no.args[0] if no.args else "ended", 0)
-        with _guard:
-            _known[original] = hit
-            _known.move_to_end(original)
-            _quiet.pop(original, None)
-            if _stale.get(original, 0) <= began:
-                _stale.pop(original, None)
-            while len(_known) > KEPT:
-                _known.popitem(last=False)
+        with lane.guard:
+            if hit[1] == "yes" and not lane.seat(original):
+                raise Busy
+            lane.remember(original, hit)
+            lane.quiet.pop(original, None)
+            if lane.stale.get(original, 0) <= began:
+                lane.stale.pop(original, None)
         return hit
     except Exception:
-        with _guard:
-            if len(_quiet) > KEPT:
-                _quiet.clear()
-            _quiet[original] = time.time() + DOWN_S
+        with lane.guard:
+            if len(lane.quiet) > lane.kept:
+                lane.quiet.clear()
+            lane.quiet[original] = time.time() + DOWN_S
         raise
     finally:
-        with _guard:
-            _flights.pop(original, None)
+        with lane.guard:
+            lane.flights.pop(original, None)
         flight.set()
 
 
 def _later(config, original):
     """Ask in the background: the member who came by does not wait for Apple."""
-    with _guard:
-        if original in _queue or original in _flights or time.time() < _quiet.get(original, 0) or len(_queue) > KEPT:
+    lane = _lane(config)
+    with lane.guard:
+        if original in lane.queue or original in lane.flights or time.time() < lane.quiet.get(original, 0) or len(lane.queue) > lane.kept:
             return
-        _queue[original] = config
-        start = _workers[0] < WORKERS
-        _workers[0] += start
+        lane.queue[original] = config
+        start = lane.workers < lane.most
+        lane.workers += start
     if start:
-        threading.Thread(target=_work, name="apple-recheck", daemon=True).start()
+        threading.Thread(target=_work, args=(lane,), name="apple-recheck", daemon=True).start()
 
 
-def _work():
+def _work(lane):
     while True:
-        with _guard:
-            if not _queue:
-                _workers[0] -= 1
+        with lane.guard:
+            if not lane.queue:
+                lane.workers -= 1
                 return
-            original, config = _queue.popitem(last=False)
+            original, config = lane.queue.popitem(last=False)
         try:
             _ask(config, original)
         except Exception:
-            pass                                 # no clear answer: the last one stays, _quiet spaces the next question
+            pass                                 # no clear answer: the last one stays, "quiet" spaces the next question
 
 
 # ---------------------------------------------------------------- the cookie
@@ -286,22 +415,48 @@ def _cookie(config, original, hit, sid, since=None):
 
 
 def _read(value):
-    """-> (config, what the cookie says) for one of ours that is signed, of this store and not run out. Asks nobody."""
+    """-> (config, what the cookie says) for one of ours that is signed, of a store that is on and not run out. Asks nobody."""
     if not isinstance(value, str) or not value.startswith(PREFIX):
         return None
     config = _config()
     s = whop_auth._unsign(value[len(PREFIX):]) if config else None
-    if not s or s.get("env") != config[0] or s.get("until", 0) <= time.time() or not s.get("apple") or whop_auth.session_ended(value) or not enabled() \
-            or whop_auth.account_gone(_user(s), s):
+    if not s:
+        return None
+    if s.get("env") != config[0]:                # a test purchase on the live server: only while the switch is on
+        config = _testers(config)
+        if not config or s.get("env") != config[0]:
+            return None
+    if s.get("until", 0) <= time.time() or not s.get("apple") or whop_auth.session_ended(value) or not _works(config) \
+            or whop_auth.account_gone(_user(s), s) or not _seated(config, s):      # a deleted account takes no seat
         return None
     return config, s
 
 
-def _newest(s):
+def _seated(config, s):
+    """A cookie of the test store beside the live one needs a seat as its purchase did: after a restart nobody else counts them."""
+    lane = _lane(config)
+    if not lane.seats:
+        return True
+    original, mine = s["apple"], _said(s)
+    with lane.guard:
+        hit = lane.known.get(original)
+        if hit and hit[0] >= mine[0] or not lane.open(mine, time.time()):
+            return True                          # counted already, or not open: session() asks Apple, and its yes needs a seat there
+        if not lane.seat(original):
+            return False
+        lane.remember(original, mine)
+    return True
+
+
+def _said(s):
+    return s.get("chk", 0), "yes", s.get("paid", 0)
+
+
+def _newest(config, s):
     """The latest answer from Apple this process or the cookie knows of."""
-    mine = (s.get("chk", 0), "yes", s.get("paid", 0))
-    with _guard:
-        hit = _known.get(s["apple"])
+    mine, lane = _said(s), _lane(config)
+    with lane.guard:
+        hit = lane.known.get(s["apple"])
     return hit if hit and hit[0] >= mine[0] else mine
 
 
@@ -314,13 +469,14 @@ def user_of(value):
 def refused(value):
     """True when Apple's last word on this cookie was no, or it has to be asked first: the caller then asks session()."""
     got = _read(value)
-    hit = _newest(got[1]) if got else None
-    return bool(hit) and (hit[1] != "yes" or hit[2] <= time.time() or _changed(got[1]["apple"], hit))
+    hit = _newest(*got) if got else None
+    return bool(hit) and (hit[1] != "yes" or hit[2] <= time.time() or _changed(got[0], got[1]["apple"], hit))
 
 
-def _changed(original, hit):
-    with _guard:
-        told = _stale.get(original)
+def _changed(config, original, hit):
+    lane = _lane(config)
+    with lane.guard:
+        told = lane.stale.get(original)
     return told is not None and told >= hit[0]         # the same instant counts: a clock can tick coarsely
 
 
@@ -330,28 +486,31 @@ def _user(s):
 
 def session(value):
     """The member behind a cookie: {'user', 'name', 'ok', 'billing_provider'}; ok False: Apple says it ended, or ('due') it could not
-    charge. 'renew' as in whop_auth.session: the cookie with Apple's newer answer in it."""
+    charge. 'tester': a purchase in Apple's test store, which nobody paid for. 'renew' as in whop_auth.session: the cookie with Apple's
+    newer answer in it."""
     got = _read(value)
     if not got:
         return None
     config, s = got
-    now, original, hit = time.time(), s["apple"], _newest(s)
-    if hit[1] == "yes" and hit[2] > now and not _changed(original, hit):
+    lane, now, original, hit = _lane(config), time.time(), s["apple"], _newest(config, s)
+    if hit[1] == "yes" and hit[2] > now and not _changed(config, original, hit):
         if now - hit[0] >= RECHECK_S:
             _later(config, original)
-    elif hit[1] == "yes" or _changed(original, hit) or now - hit[0] >= NO_RECHECK_S:
+    elif hit[1] == "yes" or _changed(config, original, hit) or now - hit[0] >= NO_RECHECK_S:
         # The paid day has passed (Apple normally has renewed it by now), it was told to ask again, or a no is old: now it is worth waiting for.
-        with _guard:
-            wait = time.time() < _quiet.get(original, 0)
-        if not wait and _asking.acquire(blocking=False):
+        with lane.guard:
+            wait = time.time() < lane.quiet.get(original, 0)
+        if not wait and lane.asking.acquire(blocking=False):
             try:
                 hit = _ask(config, original)
             except Exception:
                 pass                             # no clear answer: decided below by the paid day
             finally:
-                _asking.release()
-    ok = hit[1] == "yes" and hit[2] + KEEP_S > now
+                lane.asking.release()
+    ok = lane.open(hit, now)
     out = {"user": _user(s), "name": "Apple member", "ok": ok, "billing_provider": "apple"}
+    if lane is _tests:
+        out["tester"] = True
     if hit[1] == "due":
         out["due"] = True
     if hit[0] > s.get("chk", 0) + 1:
@@ -363,55 +522,56 @@ def state_now(value):
     """Apple's own word of this very moment on a cookie of ours: "yes", "ended" or "due"; None without a clear answer (Apple is silent, or too
     many are asking). For the one place where "not known" must never count as "ended": an account deletion on an old sign-in."""
     got = _read(value)
-    if not got or not _buying.acquire(timeout=3):          # not _asking: page reads can fill that one
+    lane = _lane(got[0]) if got else None
+    if not got or not lane.buying.acquire(timeout=3):      # not "asking": page reads can fill that one
         return None
     try:
         return _ask(got[0], got[1]["apple"], fresh=True)[1]
     except Exception:
         return None
     finally:
-        _buying.release()
+        lane.buying.release()
 
 
 # ---------------------------------------------------------------- the two addresses that take something
 def exchange(jws):
     """The phone's signed record -> (cookie value, seconds). The app sends it at every start too, so a yes of the last RECHECK_S is good here as
     in session(); after a no, a notice from Apple or a longer time Apple is asked."""
-    config = _config()
-    if not config or not enabled():
-        raise RuntimeError("Disabled")
-    if not _reading.acquire(timeout=3):          # mostly milliseconds (now and then the library asks whether Apple's certificate still counts): a crowd passes
+    config = _pick(jws)
+    lane = _lane(config)
+    if not lane.reading.acquire(timeout=lane.wait):          # mostly milliseconds (now and then the library asks whether Apple's certificate still counts): a crowd passes
         raise Busy
     try:
         _, verifier = _services(*config)
         tx = _transaction(verifier, jws, config[0])
     finally:
-        _reading.release()
+        lane.reading.release()
     original, now, sid = tx.originalTransactionId, time.time(), secrets.token_hex(8)
-    with _guard:
-        if len(_tries) > KEPT:
-            _tries.clear()
-        row = _tries.setdefault(original, [0, 0])
+    with lane.guard:
+        if len(lane.tries) > lane.kept:
+            lane.tries.clear()
+        row = lane.tries.setdefault(original, [0, 0])
         if row[0] != now // 60:
             row[:] = [now // 60, 0]
         row[1] += 1
-        often, hit = row[1] > TRIES, _known.get(original)
+        often, hit = row[1] > TRIES, lane.known.get(original)
     if often:
         raise Busy
-    if not (hit and hit[1] == "yes" and hit[2] > now and now - hit[0] < RECHECK_S) or _changed(original, hit):
-        if not _buying.acquire(blocking=False):
-            with _guard:
-                heard = hit is not None or original in _stale
-            if heard and (hit is None or hit[1] != "yes" or hit[2] <= now or _changed(original, hit)) or not heard and tx.expiresDate <= now * 1000:
+    if not (hit and hit[1] == "yes" and hit[2] > now and now - hit[0] < RECHECK_S) or _changed(config, original, hit):
+        if not lane.buying.acquire(blocking=False):
+            with lane.guard:
+                heard = hit is not None or original in lane.stale
+            if lane.seats or heard and (hit is None or hit[1] != "yes" or hit[2] <= now or _changed(config, original, hit)) or not heard and tx.expiresDate <= now * 1000:
                 raise Busy
             # A crowd after a restart. Apple's own signature says this one is paid until then, and nobody has said otherwise: the phone gets
             # its cookie now and Apple is asked behind it. "chk" 0 = every request keeps asking until there is an answer, and a no closes it.
+            # (Not for test purchases beside the live store: those open only with Apple's own answer.)
             _later(config, original)
             return _cookie(config, original, hit or (0, "yes", tx.expiresDate / 1000), sid, whop_auth.signed_in_now()), SESSION_S
         try:
             hit = _ask(config, original, fresh=True)
         finally:
-            _buying.release()
+            lane.buying.release()
     if hit[1] != "yes":
         raise Denied(hit[1])
     return _cookie(config, original, hit, sid, whop_auth.signed_in_now()), SESSION_S
@@ -420,23 +580,27 @@ def exchange(jws):
 def notified(payload):
     """Apple tells us that something changed (renewed, refunded, ended, could not be charged). We believe only that it is about this
     subscription: the next request of that member asks Apple itself. -> True when it was one of ours."""
-    config = _config()
-    if not config or not enabled():
-        raise RuntimeError("Disabled")
-    _, verifier = _services(*config)
-    note = _decoded(verifier.verify_and_decode_notification, payload)
-    signed = getattr(note.data, "signedTransactionInfo", None) if note.data else None
-    if not signed:
-        return False                             # a test message or a summary
-    tx = _decoded(verifier.verify_and_decode_transaction, signed)
+    config = _pick(payload, notice=True)
+    lane = _lane(config)
+    if not lane.told.acquire(blocking=False):
+        raise Busy                               # Apple sends it again later
+    try:
+        _, verifier = _services(*config)
+        note = _decoded(verifier.verify_and_decode_notification, payload)
+        signed = getattr(note.data, "signedTransactionInfo", None) if note.data else None
+        if not signed:
+            return False                         # a test message or a summary
+        tx = _decoded(verifier.verify_and_decode_transaction, signed)
+    finally:
+        lane.told.release()
     original = tx.originalTransactionId
-    if not re.fullmatch(r"[0-9]{1,32}", original or ""):
+    if tx.environment != config[0] or not re.fullmatch(r"[0-9]{1,32}", original or ""):
         return False
-    with _guard:
-        if len(_stale) > KEPT:
-            _stale.clear()                       # every answer is asked again within RECHECK_S anyway
-        _stale[original] = time.time()
-        _quiet.pop(original, None)
+    with lane.guard:
+        if len(lane.stale) > lane.kept:
+            lane.stale.clear()                   # every answer is asked again within RECHECK_S anyway
+        lane.stale[original] = time.time()
+        lane.quiet.pop(original, None)
     return True
 
 
@@ -468,12 +632,7 @@ def handle_post(handler, n, notice=False):
         return refuse(400)
     try:
         if notice:
-            if not _told.acquire(blocking=False):
-                return refuse(429)               # Apple sends it again later
-            try:
-                notified(jws)
-            finally:
-                _told.release()
+            notified(jws)
             return handler.send(200, {"ok": True}, headers={"Cache-Control": "private, no-store"})
         value, ttl = exchange(jws)
     except Denied:

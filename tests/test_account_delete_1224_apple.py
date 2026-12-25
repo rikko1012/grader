@@ -12,7 +12,7 @@ from appstoreserverlibrary.models.Status import Status
 import account_delete as ad
 import apple_purchase as ap
 import whop_auth as w
-from tests.test_apple_purchase import apple, http  # noqa: F401
+from tests.test_apple_purchase import apple, both, http  # noqa: F401
 from tests.test_stay_signed_in_1223 import APP
 
 
@@ -86,7 +86,7 @@ def test_somebody_whose_apple_plan_ended_or_was_not_paid_can_delete(bought, appl
     get = lambda path: client.get(url + path, headers=app, allow_redirects=False).text                # noqa: E731
     assert "Open the app again first" in get(ad.PAGE)                     # a plan that runs: a new sign-in is to be had, and asked for
     apple.row.status = getattr(Status, status)
-    ap._stale["12345"] = time.time()                                      # Apple's notice
+    ap._main.stale["12345"] = time.time()                                      # Apple's notice
     assert ap.session(held)["ok"] is False
     assert client.post(url + "/auth/apple/purchase", json={"transaction": "a.b.c"}).status_code == 403
     first = get("/")
@@ -109,7 +109,7 @@ def last_month(value):
 
 
 def restart():
-    for held in (ap._known, ap._quiet, ap._stale, ap._flights):
+    for held in (ap._main.known, ap._main.quiet, ap._main.stale, ap._main.flights):
         held.clear()
 
 
@@ -160,11 +160,11 @@ def test_a_payment_that_came_through_is_not_a_failed_one(bought, apple):  # noqa
     fresh = buy()
     held = aged(fresh, 40 * 86400)
     apple.row.status = Status.BILLING_RETRY
-    ap._stale["12345"] = time.time()
+    ap._main.stale["12345"] = time.time()
     assert ap.session(held)["due"]
     apple.row.status = Status.ACTIVE
     time.sleep(.05)
-    ap._stale["12345"] = time.time()                                          # Apple's notice is here, its answer is not
+    ap._main.stale["12345"] = time.time()                                          # Apple's notice is here, its answer is not
     apple.down = True
     r = order(client, url, held)
     assert (r.status_code, r.json()) == (503, {"error": "in_a_minute"}), r.text
@@ -176,13 +176,32 @@ def test_no_room_to_ask_apple_is_no_answer(bought, apple, monkeypatch):  # noqa:
     client, url, buy = bought
     held = aged(buy(), 40 * 86400)
     apple.row.status = Status.EXPIRED
-    ap._stale["12345"] = time.time()
+    ap._main.stale["12345"] = time.time()
     assert ap.session(held)["ok"] is False
     full = threading.BoundedSemaphore(1)
     full.acquire()
-    monkeypatch.setattr(ap, "_buying", full)
+    monkeypatch.setattr(ap._main, "buying", full)
     r = order(client, url, held)
     assert (r.status_code, r.json()) == (503, {"error": "in_a_minute"}) and not ad._ST["jobs"]
+
+
+def test_a_purchase_in_apples_test_store_is_deleted_by_the_same_rules(bought, both):  # noqa: F811
+    """SCOUT_APPLE_TESTERS: Apple's reviewer deletes the account. The question goes to the test store, never to the live one."""
+    client, url, _ = bought
+    r = client.post(url + "/auth/apple/purchase", json={"transaction": both.test.record("777")})
+    assert r.status_code == 200, r.text
+    held = r.headers["Set-Cookie"].split(";")[0].partition("=")[2]
+    user, old = ap.user_of(held), aged(held, 5000)
+    assert ap.session(held)["tester"] and user == ap._user({"env": "Sandbox", "apple": "777"})
+    send = lambda c: client.post(url + ad.ROUTE, json={"word": "DELETE", "member": ad._member(user)},                     # noqa: E731
+                                 headers={"Cookie": f"{w.COOKIE}={c}", "Origin": "https://cs2-scout.onrender.com"})
+    assert ap.state_now(old) == "yes" and send(old).json() == {"error": "sign_in_again"} and w.session(held)["ok"]
+    both.test.down = True
+    assert ap.state_now(old) is None and not ad._ST["jobs"]
+    both.test.down = False
+    r = send(held)
+    assert (r.status_code, r.json()["done"]) == (200, True), r.text
+    assert w.session(held) is None and w.session(old) is None and not both.live.asked
 
 
 def test_the_words_for_an_apple_subscriber(bought):

@@ -222,6 +222,10 @@ def open_fixture(browser, env, monkeypatch, size=PHONE, theme="dark", sport="cs2
         monkeypatch.setenv("SCOUT_UI_V3", "1")
     else:
         setup(env, monkeypatch, theme)
+    if mode != 'source':
+        # The stand-in answers the card's own research read. A phone that is quick enough has the first cards read ahead of the tap, all in one
+        # answer that never passes it: the card then shows the server's games, not these (seen on GitHub's WebKit; five seconds before the tap do it anywhere).
+        monkeypatch.setenv("SCOUT_CARDS_READY", "0")
     c = context(browser, env, size)
     c.route("**/*", lambda route: route.continue_() if route.request.url.startswith(env.url + "/") else route.abort())
     script = "" if mode == 'source' else FIXTURE

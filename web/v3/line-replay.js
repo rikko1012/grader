@@ -35,8 +35,10 @@
         s.letter_held || s.rotation_split || s.offer_fact?.actionable === false || s.offer_fact?.chance_withheld ||
         o.suspended || o[side].suspended || o[side].available === false || o.withdrawn || o.stale) return 0;
     // Sports currently exposes these two publication-only holds as short
-    // labels, without a reason code. Fail closed for any other hold.
-    if (s.hold && !(['nba','nfl'].includes(q.sport) && !s.hold.code && s.validation?.kind === 'research' &&
+    // labels, without a reason code. A line beside the standard one carries no
+    // letter of its own (std_line); past results need none, and none is shown
+    // here. Fail closed for any other hold.
+    if (s.hold && s.hold.code !== 'std_line' && !(['nba','nfl'].includes(q.sport) && !s.hold.code && s.validation?.kind === 'research' &&
         s.hold.label === 'Model estimate' && ['Letters switched off','No grade yet'].includes(s.hold.short) &&
         o.over?.offered === true && o.under?.offered === true)) return 0;
     let end = M.quoteUntil(q,now);
@@ -368,7 +370,10 @@
     // the user has been comparing a different app on this card.
     if (!set.cross.length) return s?.key === key ? '' : ctx.local(set.local);
     if (!s || s.key !== key || s.member !== header.member) {
-      s = {token:++serial, key, member:header.member, choice:revision(set.cross[0]), reverse:false, isolate:false, all:false};
+      // Start on a line with its own grade, else on the nearest one: a book's ladder begins far away.
+      const far = q => q.scout.hold?.code === 'std_line' ? Math.abs(q.offer.line - r.offer.line) : 0;
+      const near = set.cross.reduce((a,q) => far(q) < far(a) ? q : a);
+      s = {token:++serial, key, member:header.member, choice:revision(near), reverse:false, isolate:false, all:false};
       states.set(doc,s);
     }
     s.ctx = ctx;
