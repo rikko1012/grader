@@ -1,0 +1,242 @@
+import SwiftUI
+import StoreKit
+
+/// Behind the plans: the tour's deep blue, coming down from the top into the app's own dark.
+private struct Glow:View {
+    var body:some View {
+        ZStack {
+            Ink.base
+            LinearGradient(stops:[.init(color:Color(red:0.10,green:0.27,blue:0.47),location:0),
+                                  .init(color:Color(red:0.07,green:0.16,blue:0.27),location:0.28),
+                                  .init(color:Ink.base,location:0.62)],startPoint:.top,endPoint:.bottom)
+        }.ignoresSafeArea()
+    }
+}
+
+/// The moment after paying, from Apple's confirmation until the board is there.
+struct OpeningBoard:View {
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var arrived=false
+    var body:some View {
+        ZStack {
+            Glow()
+            VStack(spacing:14) {
+                Image(systemName:"checkmark.circle.fill").font(.system(size:66,weight:.semibold))
+                    .foregroundStyle(Ink.base,Ink.blue)
+                    .shadow(color:Ink.blue.opacity(0.55),radius:26)
+                    .scaleEffect(arrived || still ? 1:0.6)
+                    .accessibilityHidden(true)
+                Text("You're in.").font(.largeTitle.weight(.heavy)).tracking(-0.9)
+                HStack(spacing:10) {
+                    ProgressView().tint(Ink.blue)
+                    Text("Opening your board").font(.headline).foregroundStyle(Ink.muted)
+                }
+            }
+            .foregroundStyle(.white)
+            .padding(30)
+            .accessibilityElement(children:.combine)
+        }
+        .onAppear{withAnimation(.spring(duration:0.45,bounce:0.4)){arrived=true}}
+    }
+}
+
+/// Our own purchase screen: for Restore, and whenever the page cannot go straight to Apple's payment sheet.
+/// The same plans in the same order and words as the tour's last step. The button never scrolls away.
+struct SubscriptionSheet:View {
+    @ObservedObject var access:SubscriptionAccess
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var type
+    private static let good=Color(red:0.12,green:0.91,blue:0.51)
+    private var item:Product? {access.products.first{$0.id==access.plan.product}}
+    /// Paid, and only the board is missing.
+    private var paid:Bool {access.purchased && access.issue != nil}
+
+    var body:some View {
+        NavigationStack {
+            Group {
+                if access.purchased && access.issue==nil {OpeningBoard()} else {offer}
+            }
+            .navigationTitle("Prop Grader Pro").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction){
+                    Button("Close"){dismiss()}.disabled(access.busy)
+                }
+            }
+        }
+        .tint(Ink.blue)
+        .interactiveDismissDisabled(access.busy)
+        .task {await access.start()}
+        .onChange(of:access.issue){_,issue in
+            if let issue {UIAccessibility.post(notification:.announcement,argument:issue.words(paid:access.purchased))}
+        }
+    }
+
+    private var offer:some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:16) {
+                Text(paid ? "You're subscribed.":"Get today's board.")
+                    .font(.largeTitle.weight(.heavy)).tracking(-0.9)
+                    .accessibilityAddTraits(.isHeader)
+                if !paid {
+                    VStack(alignment:.leading,spacing:8) {
+                        gain("Grades with our projection and chance")
+                        gain("The same line on other apps")
+                        gain("Ask Genie why")
+                        gain("Auto-build slips")
+                    }
+                    VStack(spacing:10) {
+                        ForEach(access.products,id:\.id){product in
+                            if let plan=AccessPlan(product:product.id){row(product,plan)}
+                        }
+                    }.padding(.top,2)
+                    if type.isAccessibilitySize {terms}
+                    Text("Apple's plan is Prop Grader. Pay on Whop outside the app and you get the 1Time Esports plays too.")
+                        .font(.footnote).foregroundStyle(.white)
+                    Text("Already a member through Whop? Close this and sign in, so you don't pay twice.")
+                        .font(.footnote).foregroundStyle(Ink.muted)
+                }
+                Button{access.manage()} label:{
+                    Text("Manage Apple subscription").font(.footnote.weight(.semibold))
+                        .frame(minHeight:44).contentShape(Rectangle())
+                }.disabled(access.busy)
+            }
+            .frame(maxWidth:.infinity,alignment:.leading)
+            .padding(.horizontal,22).padding(.top,8).padding(.bottom,12)
+        }
+        .safeAreaInset(edge:.bottom,spacing:0){bar}
+        .background{Glow()}
+    }
+    private func gain(_ words:String)->some View {
+        HStack(alignment:.firstTextBaseline,spacing:10) {
+            Image(systemName:"checkmark").font(.footnote.weight(.heavy)).foregroundStyle(Self.good).accessibilityHidden(true)
+            Text(words).font(.subheadline.weight(.medium)).foregroundStyle(.white)
+        }
+    }
+
+    private func row(_ product:Product,_ plan:AccessPlan)->some View {
+        let active=plan==access.plan
+        let price=plan.price(product.displayPrice)
+        let spread=plan == .yearly ? AccessPlan.perMonth(ofYear:product.price,style:product.priceFormatStyle).map{"Comes to "+$0+" a month"}:nil
+        return Button {
+            access.plan=plan
+        } label:{
+            VStack(alignment:.leading,spacing:4) {
+                ViewThatFits(in:.horizontal) {
+                    HStack(spacing:12){name(plan,active);Spacer(minLength:8);tag(price,active)}
+                    VStack(alignment:.leading,spacing:8){name(plan,active);tag(price,active)}
+                }
+                if let spread {
+                    Text(spread).font(.footnote).foregroundStyle(Ink.muted).padding(.leading,34)
+                }
+            }
+            .frame(maxWidth:.infinity,minHeight:40,alignment:.leading)
+            .padding(.horizontal,14).padding(.vertical,10)
+            .background(active ? Ink.blue.opacity(0.16):Ink.surface.opacity(0.85),in:RoundedRectangle(cornerRadius:18))
+            .overlay(RoundedRectangle(cornerRadius:18).stroke(active ? Ink.blue:Color.white.opacity(0.13),lineWidth:active ? 1.5:1))
+            .contentShape(RoundedRectangle(cornerRadius:18))
+        }
+        .buttonStyle(.plain)
+        .disabled(access.busy)
+        .accessibilityLabel([plan.label,price,spread].compactMap{$0}.joined(separator:", "))
+        .accessibilityAddTraits(active ? .isSelected:[])
+    }
+    private func name(_ plan:AccessPlan,_ active:Bool)->some View {
+        HStack(spacing:12) {
+            Image(systemName:active ? "checkmark.circle.fill":"circle").font(.title3)
+                .foregroundStyle(active ? Ink.blue:Ink.muted).frame(width:22)
+            Text(plan.label).font(.headline).foregroundStyle(.white)
+        }.fixedSize()
+    }
+    /// The chosen price sits in a white tag, like the one on the tour's line.
+    private func tag(_ price:String,_ active:Bool)->some View {
+        Text(price).font(.headline.weight(.heavy)).monospacedDigit()
+            .foregroundStyle(active ? Ink.base:.white)
+            .padding(.horizontal,active ? 11:0).padding(.vertical,6)
+            .background(active ? Color.white:.clear,in:RoundedRectangle(cornerRadius:9))
+            .fixedSize()
+    }
+
+    // ---- what never scrolls away: the fault with its way on, the button, the price terms, Restore, Terms and Privacy
+    private var bar:some View {
+        VStack(spacing:8) {
+            if let issue=access.issue {fault(issue)}
+            Button{act()} label:{
+                HStack(spacing:10) {
+                    if working {ProgressView().tint(Ink.base)}
+                    Text(caption).font(.headline).multilineTextAlignment(.center)
+                }
+                .foregroundStyle(Ink.base)
+                .padding(.horizontal,14).padding(.vertical,8)
+                .frame(maxWidth:.infinity,minHeight:52)
+                .background(LinearGradient(colors:[Color(red:0.51,green:0.79,blue:1),Color(red:0.29,green:0.66,blue:1)],startPoint:.top,endPoint:.bottom),
+                            in:RoundedRectangle(cornerRadius:16))
+                .shadow(color:Color(red:0.2,green:0.55,blue:1).opacity(0.28),radius:14,y:6)
+                .contentShape(RoundedRectangle(cornerRadius:16))
+            }
+            .buttonStyle(.plain).disabled(working)
+            if !type.isAccessibilitySize && !paid {terms.multilineTextAlignment(.center)}
+            ViewThatFits(in:.horizontal) {
+                HStack(spacing:24){links}
+                VStack(spacing:0){links}
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .frame(maxWidth:.infinity)
+        .padding(.horizontal,20).padding(.top,12)
+        .background(Ink.base)
+        .overlay(alignment:.top){Rectangle().fill(Color.white.opacity(0.10)).frame(height:1)}
+    }
+    @ViewBuilder private var terms:some View {
+        if let item {
+            Text(access.plan.terms(item.displayPrice)).font(.caption).foregroundStyle(Ink.muted)
+                .fixedSize(horizontal:false,vertical:true)
+        }
+    }
+    @ViewBuilder private var links:some View {
+        Button{Task{await access.restore()}} label:{small("Restore purchases")}
+            .disabled(access.busy || access.loadingPlans)
+        Link(destination:URL(string:"https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!){small("Terms of Use")}
+        Link(destination:Site.publicRoot.appendingPathComponent("privacy")){small("Privacy")}
+    }
+    private func small(_ words:String)->some View {
+        Text(words).font(.footnote.weight(.medium)).fixedSize().frame(minHeight:44).contentShape(Rectangle())
+    }
+    private func fault(_ issue:AccessIssue)->some View {
+        VStack(alignment:.leading,spacing:0) {
+            HStack(alignment:.firstTextBaseline,spacing:9) {
+                Image(systemName:issue == .pending ? "clock.fill":"exclamationmark.circle.fill")
+                    .foregroundStyle(issue == .pending ? Ink.blue:Ink.orange).accessibilityHidden(true)
+                Text(issue.words(paid:access.purchased)).font(.footnote.weight(.medium)).foregroundStyle(.white)
+                    .fixedSize(horizontal:false,vertical:true)
+            }
+            switch issue.wayOn(paid:access.purchased) {
+            case .manage:way("Open my Apple subscription"){access.manage()}
+            case .close:way("Go back and sign out"){dismiss()}
+            case .restore:way("Restore purchases"){Task{await access.restore()}}
+            case .again,.reload,.board:EmptyView()          // the button right under it
+            }
+        }
+        .frame(maxWidth:.infinity,alignment:.leading)
+        .accessibilityElement(children:.contain)
+    }
+    private func way(_ words:String,_ go:@escaping ()->Void)->some View {
+        Button(action:go){
+            Text(words).font(.footnote.weight(.bold)).frame(minHeight:44).contentShape(Rectangle())
+        }.disabled(access.busy).padding(.leading,26)
+    }
+    private var working:Bool {access.busy || access.loadingPlans}
+    private var caption:String {
+        if access.busy {return access.stage == .confirm ? "Confirm with Apple":"Checking"}
+        if access.loadingPlans {return "Loading plans"}
+        if paid {return "Open my board"}
+        guard let item else{return "Load the plans again"}
+        return "Subscribe for "+access.plan.price(item.displayPrice)
+    }
+    private func act() {
+        Task {
+            if paid {await access.restore()}
+            else if item==nil {await access.load()}
+            else {await access.buy()}
+        }
+    }
+}

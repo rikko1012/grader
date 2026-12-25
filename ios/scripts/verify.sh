@@ -19,12 +19,19 @@ sdk=$(xcrun --sdk iphoneos --show-sdk-version)
 [[ "$sdk" =~ ^[0-9]+([.][0-9]+)*$ ]] && (( ${sdk%%.*} >= 27 )) || { echo "::error::iOS 27 SDK or later required"; exit 1; }
 echo "Distribution SDK $sdk"
 for f in Grader/Info.plist Grader/Domains.entitlements Grader/PrivacyInfo.xcprivacy PropGrader.xcodeproj/project.pbxproj; do plutil -lint "$f"; done
-xcrun swiftc Grader/Research.swift Tests/Checks.swift -o "$RUNNER_TEMP/checks"
+xcrun swiftc Grader/Research.swift Grader/Purchase.swift Tests/Checks.swift -o "$RUNNER_TEMP/checks"
 "$RUNNER_TEMP/checks"
 if [[ "$screen" == large ]]; then
   xcrun swiftc Grader/Research.swift Grader/MemberLogin.swift Tests/LoginProbe.swift -o "$RUNNER_TEMP/login-probe"
   "$RUNNER_TEMP/login-probe"
 fi
+# The purchase screen in one state, then its picture. Prices come from the App Store.
+plans() {
+    local phone=$1 name=$2; shift 2
+    xcrun simctl launch --terminate-running-process "$phone" com.propsgrader.ios --open-plans "$@"
+    sleep 7
+    xcrun simctl io "$phone" screenshot "Review/$name.png"
+}
 build() {
     local name=$1
     local dest=$2
@@ -53,6 +60,22 @@ sleep 6
 xcrun simctl io "$small" screenshot Review/small-plans.png
 bash scripts/site-smoke.sh "$small" small-
 xcrun simctl shutdown "$small"
+  # The shortest phone the app runs on: the button may never need a scroll there, also with large type.
+  compact=$(xcrun simctl list -j | python3 scripts/phone.py smallest "$sdk")
+  if [[ -n "$compact" ]]; then
+    read -r kind runtime <<<"$compact"
+    se=$(xcrun simctl create "Compact" "$kind" "$runtime")
+    xcrun simctl boot "$se"
+    xcrun simctl bootstatus "$se" -b
+    xcrun simctl install "$se" "$APP"
+    plans "$se" compact-first
+    plans "$se" compact-plans
+    plans "$se" compact-yearly --plans-state=yearly
+    plans "$se" compact-unreachable --plans-state=unreachable
+    xcrun simctl ui "$se" content_size accessibility-extra-large
+    plans "$se" compact-large-type --plans-state=yearly
+    xcrun simctl shutdown "$se"
+  else echo "::warning::No small simulator in this Xcode"; fi
   sips -g pixelWidth -g pixelHeight Review/*.png
   exit 0
 fi
@@ -69,9 +92,9 @@ test -e "$real/Assets.car"
 file "$real/PropGrader"
 test ! -e "$real/Examples.json"
 test ! -e "$real/BoardContract.json"
-test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$real/Info.plist")" = 7
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$real/Info.plist")" = 8
 strings "$real/PropGrader" > "$RUNNER_TEMP/compiled-text"
-if grep -Eq '127\.0\.0\.1:8764|--fixture|--open-plans|--open-lab|--screen=|Examples\.json' "$RUNNER_TEMP/compiled-text"; then echo "Simulator mode in release"; exit 1; fi
+if grep -Eq '127\.0\.0\.1:8764|--fixture|--open-plans|--plans-state|--direct-probe|PROBE |--open-lab|--screen=|Examples\.json' "$RUNNER_TEMP/compiled-text"; then echo "Simulator mode in release"; exit 1; fi
 test -e "$real/PrivacyInfo.xcprivacy"
 # The production review form accepts photos. Check the built bundle, not just the generator.
 python3 - "$real" <<'PRIVACY'
@@ -113,6 +136,20 @@ xcrun simctl io "$device" screenshot Review/offline.png
 xcrun simctl launch --terminate-running-process "$device" com.propsgrader.ios --open-plans
 sleep 6
 xcrun simctl io "$device" screenshot Review/plans.png
+for state in yearly unreachable billing unloaded paid opening; do plans "$device" "plans-$state" "--plans-state=$state"; done
 bash scripts/site-smoke.sh "$device"
+# The direct purchase on the public page, without an account, up to Apple's own sheet. Nothing can be bought here.
+xcrun simctl launch --console-pty --terminate-running-process "$device" com.propsgrader.ios --direct-probe >"$RUNNER_TEMP/direct.log" 2>&1 &
+for n in {1..75}; do
+  sleep 1
+  if [[ "$n" == 30 || "$n" == 45 ]]; then xcrun simctl io "$device" screenshot "Review/direct-$n.png"; fi
+  if grep -q 'PROBE end' "$RUNNER_TEMP/direct.log"; then break; fi
+done
+xcrun simctl io "$device" screenshot Review/direct-end.png
+grep PROBE "$RUNNER_TEMP/direct.log" || { tail -n 20 "$RUNNER_TEMP/direct.log"; exit 1; }
+grep -q 'PROBE flag 1 ' "$RUNNER_TEMP/direct.log"
+grep -q 'PROBE said \[{.*cancelled' "$RUNNER_TEMP/direct.log"
+grep -q 'PROBE said .*checking' "$RUNNER_TEMP/direct.log"
+xcrun simctl terminate "$device" com.propsgrader.ios || true
 xcrun simctl shutdown "$device"
 sips -g pixelWidth -g pixelHeight Review/*.png

@@ -21,5 +21,19 @@ def choose(data,screen,sdk):
     print('Testing',name,'iOS','.'.join(map(str,runtime)),file=sys.stderr)
     return udid
 
+def smallest(data,sdk):
+    """The shortest screen the app still runs on, as (device type, runtime) for simctl create. None if this Xcode has none."""
+    version=tuple(int(n) for n in sdk.split('.')[:2])
+    for name in ('iPhone SE (3rd generation)','iPhone 13 mini'):
+        for runtime in sorted(data['runtimes'],key=lambda r:[int(n) for n in r['version'].split('.')],reverse=True):
+            v=tuple(int(n) for n in runtime['version'].split('.')[:2])
+            if runtime.get('platform')!='iOS' or not runtime.get('isAvailable',True) or v>version or v<(17,4):continue
+            for kind in runtime.get('supportedDeviceTypes',[]):
+                if kind['name']==name:
+                    print('Smallest screen',name,'iOS',runtime['version'],file=sys.stderr)
+                    return kind['identifier']+' '+runtime['identifier']
+    return ''
+
 if __name__=='__main__':
-    print(choose(json.load(sys.stdin),sys.argv[1],sys.argv[2]))
+    data=json.load(sys.stdin)
+    print(smallest(data,sys.argv[2]) if sys.argv[1]=='smallest' else choose(data,sys.argv[1],sys.argv[2]))

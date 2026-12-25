@@ -19,7 +19,7 @@ import UniformTypeIdentifiers
                 owner.quotePlans(for:source)
                 return
             }
-            owner.appleAction(action, intent:body["next"] as? String, plan:body["plan"] as? String, fromWeb:true)
+            owner.appleAction(action, intent:body["next"] as? String, plan:body["plan"] as? String, page:owner.ticket)
             return
         }
         guard message.name==PhoneBridge.name else{return}
@@ -33,13 +33,22 @@ import UniformTypeIdentifiers
     }
 }
 
+/// One page as it stands in the browser now. Every page that opens after it has another number, also at the same address.
+struct PageTicket {
+    weak var web:WKWebView?
+    let page:UUID
+}
+
 @MainActor final class GraderSession:NSObject,ObservableObject,WKNavigationDelegate,WKUIDelegate {
     private var quoteTask:Task<Void,Never>?
     @Published var showPlans=false
     lazy var subscriptions=SubscriptionAccess(owner:self)
     @Published var options=false
     @Published var study:Study?
-    @Published var loading=true
+    @Published var loading=true {didSet{if !loading{welcome=false}}}
+    @Published var welcome=false             // the wait for the board right after a purchase
+    private var page=UUID()
+    var ticket:PageTicket {PageTicket(web:web,page:page)}
     @Published var signingIn=false
     @Published var issue:String?
     @Published var dialog:SiteDialog?
@@ -113,6 +122,11 @@ import UniformTypeIdentifiers
         if flags.contains("--open-plans") {
             ready=true
             appleAction("subscribe")
+            return
+        }
+        if flags.contains("--direct-probe") {
+            ready=true
+            await probeDirect()
             return
         }
         if flags.contains("--fixture") {
@@ -462,6 +476,7 @@ import UniformTypeIdentifiers
 
     func webView(_ w:WKWebView,didCommit navigation:WKNavigation!){
         guard w===web else{return}
+        page=UUID()
         if logoutNeeded && !signingOut{return}
         issue=nil;loading=false
         if let u=w.url, Site.firstParty(u), !u.path.hasPrefix("/auth/"){
@@ -557,18 +572,42 @@ extension GraderSession {
                 arguments:["prices":prices],in:nil,in:.page)
         }
     }
-    func appleAction(_ action:String, intent:String?=nil, plan:String?=nil, fromWeb:Bool=false) {
-        guard canUseApple,!showPlans,!subscriptions.busy else{return}
-        if fromWeb {
-            guard let tap=lastGesture,Date().timeIntervalSince(tap)<2 else{return}
-            lastGesture=nil
+    /// The screen Apple's payment sheet is shown on.
+    var presenter:UIViewController? {
+        var top=web.window?.rootViewController
+        while let next=top?.presentedViewController,!next.isBeingDismissed{top=next}
+        return top
+    }
+    /// Tells a purchase state to the page that asked, and to no other. False when that page is gone or does not listen.
+    @discardableResult func tell(_ state:PurchaseState,_ text:String,to asker:PageTicket) async -> Bool {
+        guard let w=asker.web,w===web,asker.page==page,Site.firstParty(w.url) else{return false}
+        let heard=try? await w.callAsyncJavaScript(PurchasePage.tell,arguments:["state":state.rawValue,"text":text],in:nil,in:.page)
+        return heard as? Bool ?? false
+    }
+    func openPlans() {
+        guard canUseApple,!showPlans else{return}
+        showPlans=true
+    }
+    func appleAction(_ action:String, intent:String?=nil, plan:String?=nil, page asker:PageTicket?=nil) {
+        guard !showPlans,!subscriptions.busy else{return}
+        // From a page only with a real tap of the last two seconds. A page that is turned away hears it, so its button comes back.
+        let tapped=lastGesture.map{Date().timeIntervalSince($0)<2} ?? false
+        guard canUseApple,asker==nil || tapped else{
+            if let asker,action=="subscribe"{Task{await tell(.cancelled,"",to:asker)}}
+            return
         }
+        if asker != nil{lastGesture=nil}
         if action=="manage" {
             subscriptions.manage()
             return
         }
         guard action=="subscribe" || action=="restore" else{return}
-        subscriptions.prepare(destination:Site.purchasedBoard(intent),restore:action=="restore",plan:plan)
+        let destination=Site.purchasedBoard(intent),chosen=plan.flatMap(AccessPlan.init(rawValue:))
+        if let asker,let chosen,action=="subscribe" {
+            subscriptions.buyFromPage(asker,destination:destination,plan:chosen)
+            return
+        }
+        subscriptions.prepare(destination:destination,restore:action=="restore",plan:chosen)
         showPlans=true
     }
     func refreshApple() async {
@@ -598,7 +637,7 @@ extension GraderSession {
             web.stopLoading()
             web.navigationDelegate=nil;web.uiDelegate=nil
             replaceBrowser()
-            loading=true
+            loading=true;welcome=true
             load(destination)
         }
     }
@@ -614,3 +653,34 @@ extension GraderSession {
         load(Site.publicRoot)
     }
 }
+#if DEBUG && targetEnvironment(simulator)
+extension GraderSession {
+    /// Walks a purchase of the page up to Apple's own sheet, on the public page and without any account. Prints what the page was told.
+    private func probeDirect() async {
+        load(Site.publicRoot)
+        for _ in 0..<80 {
+            try? await Task.sleep(for:.milliseconds(500))
+            if !loading,!web.isLoading,web.url != nil{break}
+        }
+        func js(_ body:String) async -> String {
+            (try? await web.callAsyncJavaScript(body,arguments:[:],in:nil,in:.page)) as? String ?? "no answer"
+        }
+        let ask="window.webkit.messageHandlers.pgPurchase.postMessage({action:'subscribe',plan:'yearly',next:'/#/board?welcome=1&sports=&apps=&focus=board'}); return 'asked'"
+        let said="return JSON.stringify(window.pgSaid)"
+        report("flag "+(await js("const own=window.pgPurchase; window.pgSaid=[]; window.pgPurchase=m=>{window.pgSaid.push(m); if (typeof own==='function') own(m)}; return String(window.pgDirect)+' page '+typeof own")))
+        report("without a tap "+(await js(ask)))
+        try? await Task.sleep(for:.seconds(1))
+        report("said "+(await js(said)))
+        noteGesture()
+        report("with a tap "+(await js(ask)))
+        var last=""
+        for _ in 0..<50 {
+            try? await Task.sleep(for:.milliseconds(500))
+            let now=await js(said)
+            if now != last{last=now;report("said "+now+" sheet \(showPlans)")}
+        }
+        report("end busy \(subscriptions.busy) sheet \(showPlans)")
+    }
+    private func report(_ line:String){print("PROBE "+line);fflush(stdout)}
+}
+#endif

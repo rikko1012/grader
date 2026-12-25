@@ -96,7 +96,8 @@ struct SessionView:View {
                 }.tint(Ink.blue).multilineTextAlignment(.center).padding(30)
                     .frame(maxWidth:.infinity,maxHeight:.infinity).background(Ink.base)
             }else if live.loading {
-                ZStack{Ink.base;ProgressView().tint(Ink.blue).accessibilityLabel("Opening Prop Grader")}
+                if live.welcome {OpeningBoard()}
+                else {ZStack{Ink.base;ProgressView().tint(Ink.blue).accessibilityLabel("Opening Prop Grader")}}
             }else if live.signingIn {
                 VStack{
                     Spacer()

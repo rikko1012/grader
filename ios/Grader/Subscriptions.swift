@@ -2,34 +2,27 @@ import Foundation
 import SwiftUI
 import StoreKit
 
-enum AccessIssue:LocalizedError {
-    case interrupted, conflict, unavailable, verification, missing, pending, delivery, disabled, unreachable, purchase(Int)
-    var errorDescription:String? {
-        switch self {
-        case .conflict:return "Another membership is signed in. Sign out before switching to an Apple subscription."
-        case .verification:return "We couldn't verify the subscription. Check your Apple Account and try Restore Purchases."
-        case .interrupted:return "Your session changed. Reopen the app and restore your purchase."
-        case .unavailable:return "Apple couldn't load plans. Check your connection and try again."
-        case .missing:return "No active Prop Grader subscription was found on this Apple Account."
-        case .pending:return "Awaiting approval from Apple. Access opens after the purchase is approved."
-        case .disabled:return "New subscriptions are unavailable right now. No purchase was started."
-        case .unreachable:return "Prop Grader didn't answer. Check your connection and tap Subscribe again. No purchase was started."
-        case .purchase(let code):return "Apple couldn't finish this purchase (code \(code)). Check your Apple Account in Settings, then try again."
-        case .delivery:return "Apple access hasn't connected yet. Use Restore Purchases to retry without buying again."
-        }
-    }
-}
-
-private final class FirstAnswer:@unchecked Sendable {
+private final class FirstAnswer<Answer:Sendable>:@unchecked Sendable {
     private let lock=NSLock()
-    private var waiting:CheckedContinuation<String?,Never>?
-    init(_ waiting:CheckedContinuation<String?,Never>){self.waiting=waiting}
-    func give(_ answer:String?){
+    private var waiting:CheckedContinuation<Answer?,Never>?
+    init(_ waiting:CheckedContinuation<Answer?,Never>){self.waiting=waiting}
+    func give(_ answer:Answer?){
         lock.lock()
         let open=waiting
         waiting=nil
         lock.unlock()
         open?.resume(returning:answer)
+    }
+}
+/// Apple's answer, or nothing after this many seconds. Some of its calls can wait for a network that is not there.
+private func within<Answer:Sendable>(_ seconds:Int,_ ask:@escaping @Sendable () async -> Answer?) async -> Answer? {
+    await withCheckedContinuation{(waiting:CheckedContinuation<Answer?,Never>) in
+        let once=FirstAnswer(waiting)
+        Task{once.give(await ask())}
+        Task{
+            try? await Task.sleep(for:.seconds(seconds))
+            once.give(nil)
+        }
     }
 }
 
@@ -42,18 +35,11 @@ private enum AppleMemberAPI {
     }
     // Apple's word on the app itself, or nothing within three seconds. Unverified is good enough: see Site.storeName.
     private static func appleSays() async -> String? {
-        await withCheckedContinuation{(waiting:CheckedContinuation<String?,Never>) in
-            let once=FirstAnswer(waiting)
-            Task{
-                switch try? await AppTransaction.shared {
-                case .verified(let app)?:once.give(environment(app.environment))
-                case .unverified(let app,_)?:once.give(environment(app.environment))
-                case nil:once.give(nil)
-                }
-            }
-            Task{
-                try? await Task.sleep(for:.seconds(3))
-                once.give(nil)
+        await within(3){
+            switch try? await AppTransaction.shared {
+            case .verified(let app)?:return environment(app.environment)
+            case .unverified(let app,_)?:return environment(app.environment)
+            case nil:return nil
             }
         }
     }
@@ -105,13 +91,12 @@ private enum AppleMemberAPI {
 }
 
 @MainActor final class SubscriptionAccess:ObservableObject {
-    static let monthly="com.propsgrader.ios.pro.monthly"
-    static let yearly="com.propsgrader.ios.pro.yearly"
-    private static let ids=[monthly,yearly]
+    private static let ids=AccessPlan.allCases.map(\.product)
     @Published var products:[Product]=[]
-    @Published var selected=monthly
+    @Published var plan=AccessPlan.monthly
     @Published var busy=false
-    @Published var message:String?
+    @Published var stage:PurchaseState?
+    @Published var issue:AccessIssue?
     @Published var loadingPlans=false
     @Published var purchased=false
     weak var owner:GraderSession?
@@ -121,34 +106,54 @@ private enum AppleMemberAPI {
     private var observing:Task<Void,Never>?
     private var lastRefresh:Date?
     private var refreshing=false
-    private var pendingApproval=false
+    private var asker:PageTicket?            // the page that asked for a direct purchase: the only one that hears about it
+    private static let awaitingKey="pg.apple.awaiting"
+    /// This person went to Apple's payment sheet and has no board yet. Apple can sell the plan after that sheet has closed: approval by a
+    /// parent, a bank's own check, the app closed in between. Kept across launches, given up when somebody signs in or out.
+    private var awaiting:Bool {
+        get{UserDefaults.standard.bool(forKey:Self.awaitingKey)}
+        set{UserDefaults.standard.set(newValue,forKey:Self.awaitingKey)}
+    }
     init(owner:GraderSession){self.owner=owner}
     deinit { observing?.cancel() }
 
     func cancel() {
-        operation=UUID();busy=false;pendingApproval=false;destination=nil;lastRefresh=nil
-        restoreRequested=false;loadingPlans=false
+        operation=UUID();busy=false;awaiting=false;destination=nil;lastRefresh=nil
+        restoreRequested=false;loadingPlans=false;asker=nil;stage=nil
+    }
+
+    // The plans as Apple sells them now. The page shows these prices; a tap on it soon after buys these very products, without a second wait.
+    private static var shelf:(at:Date,items:[Product])?
+    private static func plans(fresh:Bool) async throws -> [Product] {
+        if !fresh,let shelf,Date().timeIntervalSince(shelf.at)<1800{return shelf.items}
+        let rows=try await Product.products(for:ids)
+        let items=AccessPlan.allCases.compactMap{plan in rows.first{$0.id==plan.product && validPlan($0)}}
+        if items.count==ids.count{shelf=(Date(),items)}
+        return items
     }
     static func prices() async throws -> [String:String] {
-        let items=try await Product.products(for:ids)
+        let items=try await plans(fresh:true)
+        guard items.count==ids.count else{throw AccessIssue.unavailable}
         var result=[String:String]()
-        for item in items where validPlan(item) {
-            result[item.id==monthly ? "monthly":"yearly"]=item.displayPrice
+        for item in items {
+            if let plan=AccessPlan(product:item.id){result[plan.rawValue]=item.displayPrice}
         }
-        guard result.count==2 else{throw AccessIssue.unavailable}
         return result
     }
     private static func validPlan(_ p:Product)->Bool {
-        guard ids.contains(p.id),p.type == .autoRenewable,
+        guard let plan=AccessPlan(product:p.id),p.type == .autoRenewable,
               let period=p.subscription?.subscriptionPeriod else{return false}
-        return period.value==1 && period.unit==(p.id==monthly ? .month:.year)
+        return period.value==1 && period.unit==(plan == .monthly ? .month:.year)
     }
-    func prepare(destination:URL,restore:Bool,plan:String?=nil){
+
+    func prepare(destination:URL,restore:Bool,plan:AccessPlan?=nil){
+        let waiting=awaiting
         cancel()
+        awaiting=waiting                     // the same person asks again: a plan still on its way opens the board as well
         self.destination=destination
-        selected=plan=="yearly" ? Self.yearly:Self.monthly
+        self.plan=plan ?? .monthly
         restoreRequested=restore
-        message=nil;purchased=false;products=[]
+        issue=nil;purchased=false;products=[]
     }
     func start() async {
         if restoreRequested {
@@ -157,29 +162,54 @@ private enum AppleMemberAPI {
             if owner?.showPlans != true{return}
         }
         await load()
+#if DEBUG && targetEnvironment(simulator)
+        pose()
+#endif
     }
     func load() async {
         let op=operation
         loadingPlans=true
+        if issue == .unavailable{issue=nil}
         defer{if op==operation {loadingPlans=false}}
-        do {
-            let rows=try await Product.products(for:Self.ids)
-            guard operation==op else{return}
-            products=Self.ids.compactMap{id in rows.first{p in
-                p.id==id && Self.validPlan(p)
-            }}
-            guard products.contains(where:{$0.id==selected}) else{throw AccessIssue.unavailable}
-            if message==AccessIssue.unavailable.errorDescription{message=nil}
-        } catch {
-            if op==operation && message==nil{message=AccessIssue.unavailable.errorDescription}
+        let rows=(try? await Self.plans(fresh:true)) ?? []
+        guard op==operation else{return}
+        products=rows
+        if rows.contains(where:{$0.id==plan.product}){return}
+        if let other=rows.first.flatMap({AccessPlan(product:$0.id)}){plan=other}
+        else if issue==nil{issue = .unavailable}
+    }
+
+#if DEBUG && targetEnvironment(simulator)
+    /// Simulator pictures of the states nobody can reach without a purchase: --plans-state=yearly, unreachable, billing, unloaded, paid or opening.
+    private func pose() {
+        guard let name=ProcessInfo.processInfo.arguments.first(where:{$0.hasPrefix("--plans-state=")})?.dropFirst(14) else{return}
+        switch name {
+        case "yearly":plan = .yearly
+        case "unreachable":plan = .yearly;issue = .unreachable
+        case "billing":issue = .billing
+        case "unloaded":products=[];issue = .unavailable
+        case "paid":purchased=true;issue = .delivery
+        case "opening":purchased=true
+        default:break
         }
     }
+#endif
+
     private typealias Proof=VerificationResult<StoreKit.Transaction>
     private func latest() async -> Proof? {
         for await proof in StoreKit.Transaction.currentEntitlements {
             if case .verified(let t)=proof,Self.ids.contains(t.productID),
                !t.isUpgraded,t.revocationDate==nil {return proof}
         }
+        return nil
+    }
+    /// The plan this Apple Account already has. Asked before every purchase: nobody is sold a second one, also not while Apple still tries
+    /// the card for the first.
+    private func standing(_ item:Product) async throws -> Proof? {
+        if let known=await latest(){return known}
+        let rows:[Product.SubscriptionInfo.Status]=await within(4){try? await item.subscription?.status} ?? []
+        if let held=rows.first(where:{$0.state == .subscribed || $0.state == .inGracePeriod}){return held.transaction}
+        if rows.contains(where:{$0.state == .inBillingRetryPeriod}){throw AccessIssue.billing}
         return nil
     }
     private func grant(_ proof:Proof, target:URL?, op:UUID) async throws {
@@ -189,51 +219,128 @@ private enum AppleMemberAPI {
         let cookie=try await AppleMemberAPI.exchange(proof.jwsRepresentation,environment:AppleMemberAPI.environment(t.environment))
         try await owner.installApple(cookie,destination:target,operation:op)
         await t.finish()
-        if operation==op{lastRefresh=Date();pendingApproval=false}
+        if operation==op{lastRefresh=Date();awaiting=false}
     }
-    private func run(_ action:@escaping (UUID)async throws -> Void) async {
-        guard !busy else{return}
+    /// Apple says this plan is paid: the person hears it, then the board opens.
+    private func open(_ proof:Proof, op:UUID) async throws {
+        guard case .verified=proof else{throw AccessIssue.verification}
+        purchased=true
+        await say(.opening)
+        guard op==operation else{return}
+        try await grant(proof,target:destination ?? Site.board(),op:op)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+    @discardableResult private func say(_ state:PurchaseState,_ text:String="") async -> Bool {
+        stage=[.checking,.confirm,.opening].contains(state) ? state:nil
+        guard let asker,let owner else{return false}
+        return await owner.tell(state,text,to:asker)
+    }
+    /// After an attempt: the page that asked hears how it ended. If it is gone and the plan is paid, our own sheet has the way to the board.
+    private func settle(_ op:UUID) async {
+        guard op==operation else{return}
+        if let issue {
+            let told=await say(issue.state,issue.words(paid:purchased))
+            if !told,purchased,op==operation{owner?.openPlans()}
+        } else if !purchased {await say(.cancelled)}
+    }
+    private func run(taken:Bool=false,_ action:@escaping (UUID)async throws -> Void) async {
+        guard taken || !busy else{return}
         let op=operation
-        busy=true;message=nil
-        defer{if op==operation{busy=false}}
+        busy=true;issue=nil;stage = .checking
+        defer{if op==operation{busy=false;stage=nil}}
         do {
             if let prior=await owner?.memberCookie(),!prior.value.hasPrefix("apple.") {throw AccessIssue.conflict}
             guard op==operation else{return}
             try await action(op)
         } catch {
-            if op==operation {
-                message=(error as? AccessIssue)?.errorDescription ?? AccessIssue.delivery.errorDescription
-            }
+            if op==operation {issue=(error as? AccessIssue) ?? .delivery}
         }
     }
-    func buy() async {
-        guard let product=products.first(where:{$0.id==selected}) else{return}
-        await run{[self] op in
-            if let existing=await latest(){
-                guard op==operation else{return}
-                purchased=true
-                try await grant(existing,target:destination,op:op)
-                return
-            }
-            guard op==operation else{return}
-            try await AppleMemberAPI.checkReady()
-            guard op==operation else{return}
-            let outcome:Product.PurchaseResult
-            do {outcome=try await product.purchase()}
-            catch StoreKitError.userCancelled {return}
-            catch {throw AccessIssue.purchase((error as NSError).code)}
-            switch outcome {
-            case .success(let proof):
-                guard op==operation else{return}
-                purchased=true
-                try await grant(proof,target:destination,op:op)
-            case .pending:
-                if op==operation{pendingApproval=true}
-                throw AccessIssue.pending
-            case .userCancelled:break
-            @unknown default:throw AccessIssue.unavailable
+
+    // Apple's sheet belongs to the screen the tap was on. iOS 18.2 and later want its view controller, before that the scene.
+    private func confirm(_ item:Product) async throws -> Product.PurchaseResult {
+        if #available(iOS 18.2,*),let top=owner?.presenter {return try await item.purchase(confirmIn:top)}
+        if let scene=owner?.web.window?.windowScene {return try await item.purchase(confirmIn:scene)}
+        return try await item.purchase()
+    }
+    private static func fault(_ error:Error)->AccessIssue? {
+        if let store=error as? StoreKitError {
+            switch store {
+            case .userCancelled:return nil
+            case .networkError:return .offline
+            case .notAvailableInStorefront:return .notSold
+            default:break
             }
         }
+        if let refusal=error as? Product.PurchaseError {
+            switch refusal {
+            case .purchaseNotAllowed:return .notAllowed
+            case .productUnavailable:return .notSold
+            default:break
+            }
+        }
+        return .refused((error as NSError).code)
+    }
+    private func purchase(_ item:Product,op:UUID) async throws {
+        if let existing=try await standing(item) {
+            if op==operation{try await open(existing,op:op)}
+            return
+        }
+        guard op==operation else{return}
+        try await AppleMemberAPI.checkReady()
+        guard op==operation else{return}
+        await say(.confirm)
+        guard op==operation else{return}
+        awaiting=true
+        var outcome:Product.PurchaseResult?
+        var fault:AccessIssue?
+        do {outcome=try await confirm(item)}
+        catch {fault=Self.fault(error)}
+        guard op==operation else{return}
+        switch outcome {
+        case .success(let proof)?:try await open(proof,op:op)
+        case .pending?:throw AccessIssue.pending
+        default:
+            // Closed or refused. A bank's check can send the person out of the app, and Apple then answers "cancelled" for a plan it did sell.
+            if let sold=await latest() {
+                if op==operation{try await open(sold,op:op)}
+                return
+            }
+            if let fault{throw fault}
+        }
+    }
+    /// From the native sheet.
+    func buy() async {
+        guard let item=products.first(where:{$0.id==plan.product}) else{return}
+        await run{[self] op in try await purchase(item,op:op)}
+    }
+    /// From the page: no sheet of ours in between. Taken at once, so a second tap finds it busy.
+    func buyFromPage(_ page:PageTicket,destination:URL,plan:AccessPlan) {
+        prepare(destination:destination,restore:false,plan:plan)
+        busy=true;asker=page
+        let op=operation
+        Task{await direct(page,op:op)}
+    }
+    private func direct(_ page:PageTicket,op:UUID) async {
+        var heard=false
+        if op==operation {heard=await say(.checking)}
+        var item:Product?
+        if heard,op==operation {
+            let known=await within(8){try? await Self.plans(fresh:false)}
+            item=known?.first{$0.id==plan.product}
+        }
+        if op==operation {
+            if let item {
+                await run(taken:true){[self] op in try await purchase(item,op:op)}
+                await settle(op)
+            } else {
+                // The page cannot hear, or Apple's plans cannot be read: our own sheet, which can ask for them again.
+                await say(.cancelled)
+                if op==operation{asker=nil;busy=false;owner?.openPlans()}
+            }
+        }
+        // Somebody signed in or out meanwhile. The page is told that nothing is going on any more, unless it has asked again.
+        if op != operation,asker==nil{await owner?.tell(.cancelled,"",to:page)}
     }
     func restore() async {
         await run{[self] op in
@@ -242,13 +349,12 @@ private enum AppleMemberAPI {
             if found==nil {
                 do {try await AppStore.sync()}
                 catch StoreKitError.userCancelled {return}
-                catch {throw AccessIssue.verification}
+                catch {throw AccessIssue.restoring}
                 found=await latest()
             }
-            guard let proof=found else{throw AccessIssue.missing}
             guard op==operation else{return}
-            purchased=true
-            try await grant(proof,target:destination,op:op)
+            guard let proof=found else{purchased=false;throw AccessIssue.missing}
+            try await open(proof,op:op)
         }
     }
     func manage() {
@@ -264,11 +370,10 @@ private enum AppleMemberAPI {
             for await change in StoreKit.Transaction.updates {
                 guard let self,!Task.isCancelled else{return}
                 guard case .verified(let t)=change,Self.ids.contains(t.productID) else{continue}
-                if pendingApproval && !busy && t.revocationDate==nil && !t.isUpgraded {
-                    await self.run{[self] op in
-                        self.purchased=true
-                        try await self.grant(change,target:self.destination,op:op)
-                    }
+                if awaiting && !busy && t.revocationDate==nil && !t.isUpgraded && (t.expirationDate ?? .distantFuture)>Date() {
+                    let op=operation
+                    await self.run{[self] op in try await self.open(change,op:op)}
+                    await self.settle(op)
                 } else {await self.refresh(force:true)}
             }
         }
@@ -291,97 +396,3 @@ private enum AppleMemberAPI {
     }
 }
 
-struct SubscriptionSheet:View {
-    @ObservedObject var access:SubscriptionAccess
-    @Environment(\.dismiss) private var dismiss
-    private var selected:Product? {access.products.first{$0.id==access.selected}}
-    private func term(_ item:Product)->String {item.id==SubscriptionAccess.monthly ? "month":"year"}
-    private func row(_ item:Product)->some View {
-        let active=item.id==access.selected
-        return Button {
-            access.selected=item.id
-        } label:{
-            HStack(spacing:12) {
-                Image(systemName:active ? "checkmark.circle.fill":"circle")
-                    .foregroundStyle(active ? Ink.blue:Ink.muted)
-                Text(item.displayName).font(.headline)
-                Spacer(minLength:4)
-                VStack(alignment:.trailing,spacing:2) {
-                    Text(item.displayPrice).font(.title3.bold()).foregroundStyle(.white)
-                    Text("per "+term(item)).font(.footnote).foregroundStyle(Ink.muted)
-                }
-            }
-            .padding(16)
-            .background(active ? Ink.blue.opacity(0.12):Ink.surface,in:RoundedRectangle(cornerRadius:18))
-            .overlay(RoundedRectangle(cornerRadius:18).stroke(active ? Ink.blue:Color.white.opacity(0.13)))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? .isSelected:[])
-        .disabled(access.busy)
-    }
-    var body:some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment:.leading,spacing:18) {
-                    Image(systemName:"chart.line.uptrend.xyaxis").font(.largeTitle.bold())
-                        .foregroundStyle(Ink.blue).accessibilityHidden(true)
-                    Text("Your full research board").font(.largeTitle.weight(.heavy)).tracking(-0.9)
-                    VStack(alignment:.leading,spacing:12){
-                        Label("Compare lines across apps",systemImage:"arrow.left.arrow.right")
-                        Label("Explore grades, history and matchups",systemImage:"chart.bar.fill")
-                        Label("Build slips and track results",systemImage:"list.bullet.rectangle")
-                    }.font(.subheadline.weight(.medium)).foregroundStyle(.white).tint(Ink.blue)
-                    if access.loadingPlans || access.busy {
-                        ProgressView(access.loadingPlans ? "Loading plans":"Checking with Apple")
-                            .frame(maxWidth:.infinity).tint(Ink.blue)
-                    }
-                    if let message=access.message {
-                        Text(message).font(.callout).foregroundStyle(Ink.orange)
-                            .accessibilityLabel("Purchase status. "+message)
-                    }
-                    if !access.purchased {
-                        ForEach(access.products,id:\.id){item in row(item)}
-                        if let item=selected {
-                            Button {
-                                Task{await access.buy()}
-                            } label:{
-                                Text("Subscribe for "+item.displayPrice+" / "+term(item))
-                                    .font(.headline).foregroundStyle(Ink.base)
-                                    .frame(maxWidth:.infinity,minHeight:54)
-                                    .background(Ink.blue,in:RoundedRectangle(cornerRadius:17))
-                            }.buttonStyle(.plain).disabled(access.busy)
-                            Text("Apple charges your Apple Account when you confirm. Your subscription renews automatically at "+item.displayPrice+" per "+term(item)+" unless canceled at least 24 hours before the period ends. Manage or cancel in Apple Account settings.")
-                                .font(.footnote).foregroundStyle(Ink.muted)
-                        } else if !access.loadingPlans && !access.busy {
-                            Button("Reload plans"){Task{await access.load()}}.buttonStyle(.bordered)
-                        }
-                    }
-                    Text("Apple includes Prop Grader only. The Whop membership also includes 1Time Esports plays.")
-                        .font(.footnote).foregroundStyle(.white)
-                    Text("No Whop account required. Already a Whop member? Close this screen and sign in to avoid paying twice.")
-                        .font(.footnote).foregroundStyle(Ink.muted)
-                    VStack(spacing:0){
-                        Button("Restore Purchases"){Task{await access.restore()}}
-                            .frame(minHeight:44).disabled(access.busy || access.loadingPlans)
-                        Button("Manage Apple subscription"){access.manage()}
-                            .frame(minHeight:44).disabled(access.busy)
-                        HStack(spacing:26){
-                            Link("Privacy",destination:Site.publicRoot.appendingPathComponent("privacy"))
-                            Link("Terms of Use",destination:URL(string:"https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!)
-                        }.font(.footnote).frame(minHeight:44)
-                    }.frame(maxWidth:.infinity)
-                }.padding(.horizontal,22).padding(.vertical,16)
-            }
-            .background(LinearGradient(colors:[Ink.blue.opacity(0.12),Ink.base],startPoint:.topLeading,endPoint:.center).background(Ink.base))
-            .navigationTitle("Prop Grader Pro").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement:.cancellationAction){
-                    Button("Close"){dismiss()}.disabled(access.busy)
-                }
-            }
-        }
-        .tint(Ink.blue)
-        .interactiveDismissDisabled(access.busy)
-        .task {await access.start()}
-    }
-}

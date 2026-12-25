@@ -1,5 +1,64 @@
 import Foundation
+import JavaScriptCore
 @main enum Checks {
+    // Everything about buying that needs no StoreKit.
+    static func purchases() {
+        // The page's six words, letter for letter.
+        precondition(PurchaseState.allCases.map(\.rawValue)==["checking","confirm","opening","pending","cancelled","failed"])
+        precondition(AccessPlan.allCases.map(\.product)==["com.propsgrader.ios.pro.monthly","com.propsgrader.ios.pro.yearly"])
+        precondition(AccessPlan.allCases.allSatisfy{AccessPlan(product:$0.product)==$0})
+        for other in ["weekly","","Yearly","com.propsgrader.ios.pro.yearly"] {precondition(AccessPlan(rawValue:other)==nil)}
+        precondition(AccessPlan(product:"com.propsgrader.ios.pro.weekly")==nil)
+        precondition(AccessPlan.monthly.price("$19.99")=="$19.99 a month" && AccessPlan.yearly.price("$199.99")=="$199.99 a year")
+        for (plan,start,often) in [(AccessPlan.monthly,"$19.99 a month","Renews every month"),(AccessPlan.yearly,"$199.99 a year","Renews every year")] {
+            let terms=plan.terms(plan == .monthly ? "$19.99":"$199.99")
+            precondition(terms.hasPrefix(start) && terms.contains(often) && terms.contains("until you cancel") && terms.contains("at least 24 hours before it renews"))
+        }
+        // A month's share of the year, in the App Store's own currency and never rounded down.
+        func share(_ price:String,_ code:String)->String? {
+            AccessPlan.perMonth(ofYear:Decimal(string:price)!,style:.currency(code:code).locale(Locale(identifier:"en_US")))
+        }
+        precondition(share("199.99","USD")=="$16.67",share("199.99","USD") ?? "none")
+        precondition(share("240","USD")=="$20.00" && share("100","USD")=="$8.34",share("100","USD") ?? "none")
+        precondition(share("10000","JPY")=="\u{a5}834",share("10000","JPY") ?? "none")
+        precondition(share("0","USD")==nil)
+
+        let faults:[AccessIssue]=[.interrupted,.conflict,.unavailable,.verification,.missing,.pending,.delivery,.disabled,.unreachable,
+                                  .offline,.notAllowed,.notSold,.billing,.restoring,.refused(7)]
+        let bought=["Nothing was bought.","Nothing new was bought.","no purchase was confirmed","Nothing is charged before that.",
+                    "Apple took the order","Nothing was charged."]
+        for fault in faults {
+            let open=fault.words(paid:false),after=fault.words(paid:true)
+            precondition(bought.contains(where:{open.contains($0)}),open)
+            precondition(open.count<=170 && after.count<=170,open)
+            if fault == .pending {precondition(after==open && fault.state == .pending);continue}
+            // Paid: never again a word that sends somebody back to buying, and always the way to the board.
+            precondition(fault.state == .failed && after.hasPrefix("You're subscribed") && after.contains("never charges you"),after)
+            precondition(!after.contains("Nothing was bought") && [.board,.close].contains(fault.wayOn(paid:true)),after)
+        }
+        precondition(AccessIssue.refused(7).words(paid:false).contains("(code 7)"))
+        precondition(AccessIssue.billing.wayOn(paid:false) == .manage && AccessIssue.unavailable.wayOn(paid:false) == .reload)
+        precondition(AccessIssue.conflict.wayOn(paid:false) == .close && AccessIssue.unreachable.wayOn(paid:false) == .again)
+
+        // The real scripts, run: only our own pages learn about the direct purchase, and only a page that listens is told.
+        func flagged(_ origin:String,frame:Bool=false)->Bool {
+            let page=JSContext()!
+            page.evaluateScript("var window={}; window.top=\(frame ? "{}":"window"); var location={origin:'\(origin)'};")
+            page.evaluateScript(PurchasePage.flag)
+            precondition(page.exception==nil)
+            return page.evaluateScript("window.pgDirect===1").toBool()
+        }
+        for host in ["propsgrader.com","www.propsgrader.com","cs2-scout.onrender.com"] {
+            precondition(flagged("https://"+host) && !flagged("http://"+host) && !flagged("https://"+host+":444") && !flagged("https://"+host,frame:true))
+        }
+        for other in ["https://whop.com","https://propsgrader.com.example.com","http://127.0.0.1:8764","null"] {precondition(!flagged(other))}
+        let page=JSContext()!
+        page.evaluateScript("var window={}; var heard=null; var tell=function(state,text){"+PurchasePage.tell+"};")
+        precondition(page.evaluateScript("tell('checking','')").toBool()==false && page.exception==nil)
+        page.evaluateScript("window.pgPurchase=function(m){heard=JSON.stringify(m)};")
+        precondition(page.evaluateScript("tell('failed','It\\'s \\\"so\\\"')").toBool())
+        precondition(page.evaluateScript("heard").toString()=="{\"state\":\"failed\",\"text\":\"It's \\\"so\\\"\"}")
+    }
     static func main() throws {
         var choices:[String]=[]
         let confirm=SiteDialog(message:"confirm",accept:{choices.append("yes")},decline:{choices.append("no")})
@@ -32,6 +91,7 @@ import Foundation
             precondition(Site.purchasedBoard(invalid)==Site.board())
         }
         precondition(Site.board("slips").fragment=="/slips?tab=build")
+        purchases()
         for name in ["board","slips","edge","picks"] {
             let next=URLComponents(url:Site.login(for:name),resolvingAgainstBaseURL:false)!.queryItems!.first!
             precondition(next.name=="next" && next.value=="/#"+Site.shortcuts[name]!)
