@@ -206,6 +206,7 @@ def test_build_sets_the_forms_own_controls_and_narrows_the_pool(engines, fx, mon
         assert out["ok"], out
         assert (val("count"), val("slips"), val("type"), val("book")) == ("3", "3", "flex", "prizepicks") and [s[0] for s in sent] == ["generate"]
         assert len(legs()) == 3 and all(len(s) == 3 for s in legs())
+        assert p.locator(".sb-seg[data-for=hub-generation-slips] button[aria-pressed=true]").get_attribute("data-v") == "3"      # the control members see
         gone = legs()[0][0]
         sent.clear()
         out = p.evaluate(BUILD, [{"sports": ["cs2"], "picks": 2, "slips": 1, "entry": "power"}, [{"text": gone.lower(), "out": True}]])
@@ -227,8 +228,40 @@ def test_build_sets_the_forms_own_controls_and_narrows_the_pool(engines, fx, mon
             was, n = {k: val(k) for k in ("count", "type", "book", "side")}, len(sent)
             out = p.evaluate(BUILD, [cmd, []])
             assert not out["ok"] and why in out["said"] and {k: val(k) for k in was} == was and len(sent) == n, (cmd, out)
+        p.evaluate("() => document.querySelectorAll('#hub-generation-sports input').forEach(x => { x.checked = true; x.dispatchEvent(new Event('change', {bubbles: true})); })")
+        out = p.evaluate("() => GraderGenie.read('build', 'safest 2 pick').then(d => GraderGenie.build(d.command, d.found))")
+        assert out["ok"] and "Highest chance first." in out["said"], out                              # the owner's example with every box ticked
         out = p.evaluate(BUILD, [{"sports": ["cs2"]}, [{"text": "nobody here"}]])
         assert out["missing"] == ["nobody here"]
         assert not p.errors, p.errors
     finally:
         c.close()
+
+
+def test_the_app_named_is_looked_for_in_the_sport_named(board):
+    p = board("cs2")
+    ask(p, "nba points overs on prizepicks")
+    assert p.locator(LINE).inner_text() == "NBA · points · Over · PrizePicks"
+    p.wait_for_timeout(50)
+    assert names_of(p) == [["Jay Brown", "BOS", "over", "points", "prizepicks"]] and state(p)["sport"] == "nba"
+    shot(p, "desktop")
+    ask(p, "nba unders on fanduel no wombats")
+    p.wait_for_selector(f"{BOX} .h-gem")
+    p.locator("#hub-q").fill("anders")                                        # a new search puts the open question away
+    p.wait_for_function("document.querySelector('#hub-genie').hidden")
+    assert not p.google.requests
+
+
+def test_the_line_stands_in_order_with_the_boards_tools_open(board):
+    p = board("nba", 402, 778, "light", app=True)
+    p.locator(".pg-board-tools").tap()
+    find(p, "nba unders")
+    p.wait_for_selector(".h-gq-ask")
+    shot(p, "tools-typed-light")
+    p.locator(".h-gq-ask").tap()
+    p.wait_for_selector(".h-gq-undo")
+    shot(p, "tools-on-light")
+    a, b = (p.locator(s).first.bounding_box() for s in (BOX, ROW))
+    assert a["height"] > 0 and a["y"] + a["height"] <= b["y"] and p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    ask(p, "nba unders no wombats")
+    shot(p, "panel-light")

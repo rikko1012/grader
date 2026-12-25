@@ -352,7 +352,9 @@ export function mount(C) {
     const issue=C.entryIssue({platform:book,count,size,entryType:type,mix:mixed?'mixed':'any',games:'spread'});
     if(issue)return no(issue);
     const min=gradeAsked(c.min_grade), narrow=!!(found.length||c.chance_first||c.sort==='chance'||min||c.soon), view=VIEW_SPORTS();
-    if(narrow){const off=sports.filter(s=>!view.includes(s));if(off.length)return no(`Grader cannot narrow a ${listOf(off.map(s=>SPORTS[s]||s))} build that way yet. Set it with the choices below.`);}
+    if(narrow){const off=sports.filter(s=>!view.includes(s)), on=sports.filter(s=>view.includes(s)), said=listOf(off.map(s=>SPORTS[s]||s));
+      if(off.length&&(c.sports?.length||!on.length))return no(`Grader cannot narrow a ${said} build that way yet. Set it with the choices below.`);
+      if(off.length){sports=on;note=`${note} ${said} left out: Grader cannot narrow it that way yet.`.trim();}}
     await Promise.allSettled(sports.map(s=>C.loadBoard(s)));
     const off=new Set();
     if(c.stats?.length){
@@ -364,8 +366,7 @@ export function mount(C) {
     /* now the controls, all together */
     if(BM()){bmPick({id:'top'});const pn=$('hub-build-panel');pn.hidden=true;pn.innerHTML='';paintModes('');}
     for(const x of boxes){const on=sports.includes(x.value);if(x.checked!==on){x.checked=on;x.dispatchEvent(new Event('change',{bubbles:true}));}}
-    const slips=$('hub-generation-slips');
-    if(![...slips.options].some(o=>o.value===String(count))){const o=new Option(count===1?'1 slip':count+' slips',String(count)),next=[...slips.options].find(x=>Number(x.value)>count);slips.insertBefore(o,next||null);}
+    slipCount(count);
     const set=bmSet('hub-generation-book',book)&&(size<3?bmSet('hub-generation-type',type)&&bmSet('hub-generation-count',size):bmSet('hub-generation-count',size)&&bmSet('hub-generation-type',type))
       &&bmSet('hub-generation-slips',count)&&bmSet('hub-generation-mix',mixed?'mixed':'any')&&bmSet('hub-generation-side',c.side||'any');
     if(!set)return no('These choices do not go together. Change one below.');
@@ -375,6 +376,8 @@ export function mount(C) {
     const told=[note,left.length?`Left out: ${listOf(left)}.`:'',only.length?`Only ${listOf(only)}.`:'',min?`Only ${gradeSaid(min)}.`:'',c.soon?'Only games starting within the hour.':'',top?'Highest chance first.':''].filter(Boolean).join(' ');
     return generate(narrow?{test:r=>tests.every(t=>t(r)),top,said:told,ask:{command:c,names:found.map(f=>({text:f.text,out:f.out}))}}:{said:told});
   }
+  function slipCount(n) {const el=$('hub-generation-slips');if(!Number.isInteger(n)||n<1||n>12||[...el.options].some(o=>o.value===String(n)))return;
+    el.insertBefore(new Option(n+' slips',String(n)),[...el.options].find(x=>Number(x.value)>n)||null);}
   /* the lines of a narrowed build: only identifiers of what the board shows, checked again by the server (research_pool.py) */
   function genieRows(pool,options,narrow,wide) {
     const newer=r=>genAll()&&!!R.me.features.new_sports?.[r.sport]&&C.layerLeg?.(r), want=options.stats?new Set(options.stats):null, rank=r=>gradeAll.indexOf(r.scout.grade), chance=r=>C.printedChanceOf(r,r.scout.side);
@@ -467,9 +470,10 @@ export function mount(C) {
       sports=on;stats=new Set(on.flatMap(s=>rowsOf(s).filter(fit).map(statKey)));
     }
     const sport=sports.length===1?sports[0]:'all';
-    if(c.book&&(!boardBook(c.book)||!bookHasLines(c.book)))return `No ${appSaid(c.book)} lines on the board right now.`;
+    if(c.book&&(!boardBook(c.book)||(sports.length?sports:mine).every(s=>PICKEM.includes(c.book)?!rowsOf(s).some(r=>r.offer.platform===c.book):bookLinesState(c.book,s)==='no')))return `No ${appSaid(c.book)} lines on the board right now.`;
     const min=gradeAsked(c.min_grade), letters=!min||(sports.length?sports:mine).some(s=>rowsOf(s).some(graded)||rowsOf(s).some(r=>gradeMatches(r,min)));
     if(!letters)return `No letter grades on ${sport==='all'?'the board':`the ${SPORTS[sport]} board`} right now.`;
+    collectBoards();                                              /* a sport read just now is on the board before its app and market are set */
     const back=H.ask?H.ask.back:{...filters(),q:H.asking||A.offer?'':H.q,sortChosen:H.sortChosen,view:H.view};
     askSortBack();H.ask=null;
     H.research?.home();if(H.research?.active())H.research.clear();
@@ -706,7 +710,7 @@ export function mount(C) {
       && (!f.movedOnly||r.offer.moved_from!=null)
       && (!f.soonOnly||(Date.parse(r.event.start_utc)>Date.now()&&Date.parse(r.event.start_utc)-Date.now()<=3600000))
       && (!f.q||!foldQ(f.q)||searchText(r).includes(foldQ(f.q)))
-      && (!f.ask||f.ask(r));                                     /* genieall: the names and stats of a typed request */
+      && (typeof f.ask!=='function'||f.ask(r));                                     /* genieall: the names and stats of a typed request */
   }
   /* N6 (site audit 2026-11-06): Side reads Grader's lean; a line with no lean (most NBA / NFL rows) is listed under each side its book
      offers, so "Under" never empties a board that has Under lines. Minimum grade applies only where the tab has letters to rank: on a
@@ -4829,7 +4833,7 @@ export function mount(C) {
       const mix=$('hub-generation-mix').value, back=H.bmMix||(mix==='mixed'?'any':mix);
       const pick=(id,v)=>{const el=$(id);if(!el||v==null)return;const want=String(v);if(![...el.options].some(x=>x.value===want&&!x.disabled)||el.value===want)return;el.value=want;el.dispatchEvent(new Event('change',{bubbles:true}));};
       if(Array.isArray(o.sports)&&o.sports.length)document.querySelectorAll('#hub-generation-sports input').forEach(x=>{const on=o.sports.includes(x.value);if(x.checked!==on){x.checked=on;x.dispatchEvent(new Event('change',{bubbles:true}));}});
-      pick('hub-generation-book',o.platform);pick('hub-generation-type',o.entryType);pick('hub-generation-slips',o.count);pick('hub-generation-count',o.size);
+      pick('hub-generation-book',o.platform);pick('hub-generation-type',o.entryType);if(GENIE())slipCount(o.count);pick('hub-generation-slips',o.count);pick('hub-generation-count',o.size);
       pick('hub-generation-mix',o.mix);pick('hub-generation-games',o.games);pick('hub-generation-repeats',o.noRepeatPlayers?'players':o.noRepeatProps?'none':'allow');
       pick('hub-generation-lines',o.lines);pick('hub-generation-side',o.side||'any');pick('hub-generation-awphs',o.awpHs);
       if(BM()){H.bmMix=o.mode==='mixed'?back:null;H.bm=o.mode?{id:o.mode,window:o.window,game:o.game,around:o.around,label:o.modeLabel}:{id:'top'};const pn=$('hub-build-panel');pn.hidden=o.mode!=='soon';pn.dataset.for=o.mode||'';pn.innerHTML='';if(o.mode==='soon')soonPanel();paintModes('');}
