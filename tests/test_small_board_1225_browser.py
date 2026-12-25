@@ -65,8 +65,9 @@ def page(c, url, wait=ROW):
 
 # ------------------------------------------------------------------------------------------------ recents
 @pytest.mark.parametrize("which", ["chromium", "webkit"])
-def test_a_tap_that_moves_a_few_pixels_still_picks_the_recent_name(tab, which):
-    p = tab("app", which)
+@pytest.mark.parametrize("size", ["phone", "app"])
+def test_a_tap_that_moves_a_few_pixels_still_picks_the_recent_name(tab, size, which):
+    p = tab(size, which)
     kept(p, FIVE)
     search(p)
     seen = p.evaluate("""() => { const n = document.querySelectorAll('.sc-bd-recent-chip')[1], r = n.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
@@ -87,7 +88,6 @@ def test_sliding_the_recent_names_leaves_them_open(tab):
     x, y = p.evaluate("() => { const r = document.querySelectorAll('.sc-bd-recent-chip')[1].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }")
     Finger(p.context, p).drag(x, y, x - 90, y + 16)
     p.wait_for_timeout(500)
-    shot(p, "1-recents-after-a-slide-app")
     assert p.evaluate(STRIP) and p.evaluate("document.activeElement.id") == "hub-q"
     assert p.evaluate("document.querySelector('.sc-bd-recent-row').scrollLeft") > 20
 
@@ -162,6 +162,25 @@ def test_picture_of_the_arbitrage_dialog(browser, env, monkeypatch):  # noqa: F8
         shot(p, "6-arbitrage-dialog")
         p = page(c, env.url + "/#/ev", ".ev-drawer>summary")
         shot(p, "2-ev-search-and-filters")
+        a = phone(browser, env, "app")
+        p = page(a, env.url + "/#all-sports")
+        p.wait_for_function("document.querySelector('.sc-bd-recent') && window.GraderBell && window.GraderBell().member")
+        p.wait_for_timeout(1200)
+        p.phone = True
+        kept(p, FIVE)
+        search(p)
+        shot(p, "1-recents-open-app")
+        x, y = p.evaluate("() => { const r = document.querySelectorAll('.sc-bd-recent-chip')[1].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }")
+        Finger(a, p).drag(x, y, x - 90, y + 16)
+        p.wait_for_timeout(500)
+        shot(p, "1-recents-after-a-slide-app")
+        a.close()
+        p = page(c, env.url + "/?view=classic#board", "#boardout .brow2.crow .u-hits")
+        add_two_on_underdog(p)
+        p.evaluate("document.querySelector('#u-tray-btn').click()")
+        p.evaluate("document.querySelector('#u-tray-tabs [data-id=record]').click()")
+        p.wait_for_selector("#u-tray .u-tiles")
+        shot(p, "8-old-tray")
     finally:
         c.close()
 
@@ -188,6 +207,17 @@ def test_the_folded_row_is_read_with_its_spaces(engines, env, monkeypatch, sport
         gaps = p.evaluate("(() => { const i = [...document.querySelectorAll('.v3p-foldbar p i')].map(n => n.getBoundingClientRect()); return i.slice(1).map((r, n) => r.left - i[n].right); })()")
         assert gaps and all(7 <= g <= 9 for g in gaps), gaps                          # it looks as it did: 8 px between the parts
         assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("which", ["chromium", "webkit"])
+def test_the_fold_of_the_sportsbook_picks_is_read_with_its_spaces(engines, env, expansion, which):  # noqa: F811
+    c = phone(engines(which), env)
+    try:
+        p = page(c, env.url + "/#/picks", ".rt-head:visible")
+        said = p.locator(".rt-head:visible").first.aria_snapshot()
+        assert "Sportsbook picks View records" in said, said            # it was right before too: kept so
     finally:
         c.close()
 
@@ -274,7 +304,6 @@ def test_the_old_tray_calls_the_members_own_picks_my_picks(ctx, env):  # noqa: F
     p.wait_for_selector("#u-tray-tabs [data-id=record]")
     p.locator("#u-tray-tabs [data-id=record]").click()
     p.wait_for_selector("#u-tray .u-tiles")
-    shot(p, "8-old-tray")
     names = p.locator("#u-tray-tabs button").all_inner_texts()
     assert names[0].startswith("Slip") and names[1:] == ["Receipts", "My picks"], names
     assert "Hit, miss, push" in p.locator("#u-tray").inner_text() and "record" not in p.locator("#u-tray").inner_text().lower()
@@ -305,7 +334,7 @@ def test_the_chip_and_the_footer_count_the_same_sports(browser, env, expansion, 
             p.wait_for_timeout(400)
             s = p.evaluate(COUNTS)
             n = len(s["named"])
-            if s["hidden"] and s["seen"] and SHOTS:
+            if s["hidden"] and s["seen"] and SHOTS and book == "prizepicks":
                 shot(p, "9-auto-build-chip")
                 p.locator("#hub-generation-sports").scroll_into_view_if_needed()
                 shot(p, "9-auto-build-footer")

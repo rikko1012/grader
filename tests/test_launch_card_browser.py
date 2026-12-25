@@ -412,8 +412,9 @@ def test_a_failed_crest_is_asked_for_once_more_and_the_letters_stand_meanwhile(b
             p.evaluate("document.querySelector('#hub-detail').appendChild(document.createElement('i')).remove()")
             p.wait_for_timeout(1200)
         p.wait_for_timeout(1500)
-        by = {u: asked.count(u) for u in set(asked) if u.startswith(('t/nba/a.', 't/nba/b.'))}                 # the strip's two; the board's own badges have their own tries
-        assert by and set(by.values()) == {2}, by                      # once, and once more: never a third time
+        by = {u: asked.count(u) for u in set(asked)}
+        mine = {u: n for u, n in by.items() if u.startswith(('t/nba/a.', 't/nba/b.'))}                 # the strip's two; the other marks are badges of the board
+        assert len(mine) == 2 and set(mine.values()) == {2} and max(by.values()) <= 2, by             # once, and once more: never a third time
         assert p.evaluate(CIRCLES) == first
     finally:
         c.close()

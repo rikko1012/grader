@@ -3577,9 +3577,9 @@ export function mount(C) {
     const lel=box.querySelector('[data-hub-lh]');
     if(lel&&lh){
       /* the card is painted while this tab is shut: drawn again at the width it gets, else a phone shows it shrunk from 560 px with 6.6 px words */
-      const draw=()=>{const w=Math.max(260,Math.round(lel.clientWidth)||560);if(w===lel.__w)return;lel.__w=w;lel.innerHTML=lhSvg(lh,w);};
-      draw();
-      if(window.ResizeObserver)new ResizeObserver(()=>{if(lel.clientWidth)draw();}).observe(lel);
+      const wide=()=>Math.max(260,Math.round(lel.clientWidth)||560);
+      lel.__lh=lh;lel.__w=wide();lel.innerHTML=lhSvg(lh,lel.__w);
+      if(!lel.__seen&&window.ResizeObserver){lel.__seen=new ResizeObserver(()=>{const w=wide();if(lel.clientWidth&&w!==lel.__w){lel.__w=w;lel.innerHTML=lhSvg(lel.__lh,w);}});lel.__seen.observe(lel);}
     }
   }
   /* SCOUT_LINE_HISTORY (lh-1, default off): every app's line for this prop over time, from Grader's own stored moves. Times are the
