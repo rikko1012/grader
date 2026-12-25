@@ -3822,7 +3822,7 @@ export function mount(C) {
       if(c===429&&e.doc?.quota)G.quota=e.doc.quota;
       G.err=c===429?(e.doc?.error==='daily_limit_reached'?(R.me.features?.genie_persona&&!launched('ask')?"\u{1F9DE} Your wishes are spent for today. They reset at midnight UTC.":"You have used today's questions. They reset at midnight UTC."):'Too many questions in a minute. Try again shortly.')
         :c===409?'This line changed. Reopen it to ask about the current offer.':c===413?'Keep the question under 300 characters.':launched('ask')?'Answers are not available right now. Try again.':'The Genie is unavailable right now.';
-    } finally {if(G.seq===tok){G.busy=false;paintBody();if(G.perm)permShow(G.at);else if(touch){const o=$('hub-ask-out');o?.focus({preventScroll:true});if(o)C.showClear(o,null);}}}
+    } finally {if(G.seq===tok){G.busy=false;paintBody();if(G.perm)permShow(G.at);else if(touch){const o=$('hub-ask-out');o?.focus({preventScroll:true});o?.scrollIntoView({block:'nearest'});}}}
   }
   /* at: the button just pressed. A second tap on that point must not land on an answer, and a press in the first moments is none (genie-ok) */
   function permShow(at){const el=$('hub-ask-perm');if(!el||!G.perm)return;el.focus({preventScroll:true});C.showClear(el,at);G.perm.at=performance.now();}

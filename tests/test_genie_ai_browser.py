@@ -446,3 +446,25 @@ def test_both_sheets_say_the_same():
         part = src[src.index("const permHtml"):]
         say.append(re.sub(r"\s+", " ", re.sub(r"<[^>]*>", "|", part[part.index("`"):part.index("</div>`;")])))
     assert say[0] == say[1] and TITLE in say[0]
+
+
+@pytest.mark.parametrize("engine, theme", [("chromium", "dark"), ("webkit", "light")])
+def test_a_plain_question_is_answered_at_once_and_drawn(card, google, env, engine, theme):  # noqa: F811
+    """the owner's own question of 2026-12-25: no panel, nothing to Google, the count large and in sight"""
+    p = card(engine, theme=theme)
+    typed(p, "How many times has he cleared")
+    said = answer(p)
+    assert re.match(r"\d+ of \d+\n", said) and "went Over" in said and "Position" not in said
+    assert not google.requests and not saved(env) and p.locator(PANEL).count() == 0
+    fits(p, "#hub-ask .h-ans", .75)
+    assert min(p.evaluate(CONTRAST, "#hub-ask-out .h-ans :is(p, dt, dd, b)")) >= 4.5
+    box, foot = p.locator("#hub-ask-out .h-ans").bounding_box(), p.evaluate("Math.min(...[...document.querySelectorAll('.v3p-dock, .sc-tabbar, #sc-tabs')].filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect().top), innerHeight)")
+    assert box["y"] > 100 and box["y"] + box["height"] <= foot + 1, (box, foot)
+    shot(p, f"cleared-{engine}-{theme}")
+    p.locator("#hub-ask .h-ask-sugg button", has_text="Better line").click()
+    p.wait_for_function("document.querySelector('#hub-ask-out').innerText.includes('line listed')")
+    assert p.locator("#hub-ask .h-ask-sugg button[aria-pressed=true]").inner_text() == "Better line"
+    shot(p, f"books-{engine}-{theme}")
+    p.locator("#hub-ask .h-ask-sugg button", has_text="Grader").click()
+    p.wait_for_function("document.querySelector('#hub-ask-out').innerText.includes('Stake')")
+    shot(p, f"pick-{engine}-{theme}")
