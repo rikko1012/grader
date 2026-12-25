@@ -4,8 +4,13 @@ Rules (FTC consumer-review rule; owner 2026-11-15): every review is posted strai
 hidden only for spam, slurs/abuse or personal info - the reason is recorded (mod_log) and the same rule applies to every
 rating. The average and the star breakdown are computed from every published review. One review per member, editable, the
 edit date shown. No incentives. user_id is stored only to tie a review to its author and is never returned by any API.
-Signed-in readers can report a public review, including its photos. Only a moderator may hide content or suspend
-publication. Neither a report nor a suspension changes visibility. A former member can still remove their own review.
+Signed-in readers can report a public review, including its photos. Only a moderator may hide a review or suspend publication:
+no number of reports takes a review's text or rating off the page. A reported PHOTO does come off the page, for everybody, at the first
+report by a paying member (HOLDS_PER_DAY photos a day each) and until the owner has looked at it (photo_checks; "Show photo again" in the owner's list, after which reports no longer hide it).
+Somebody who is signed in without a plan, or came in with a purchase of Apple's test store, can report too: it is recorded and hides
+nothing for others.
+A former member can still remove their own review. What a member writes passes post_filter first (SCOUT_POST_FILTER): slurs, sexual
+insults, threats, links and phone numbers are refused before anything is stored.
 
 Storage: reviews.db (its own SQLite file, WAL) and review_photos/ in workspace_api.data_dir(). Reads never create the
 database: with no review written yet every read answers an empty page. Photos are re-encoded server-side (Pillow, imported
@@ -31,6 +36,8 @@ from io import BytesIO
 from pathlib import Path
 from urllib.parse import unquote, urlparse, urlsplit
 
+import post_filter
+
 # ---------------------------------------------------------------- limits
 STARS = (1, 2, 3, 4, 5)
 BODY_MIN, BODY_MAX, TITLE_MAX, REPLY_MAX, NOTE_MAX = 10, 1500, 80, 1500, 300
@@ -50,12 +57,14 @@ ORPHAN_S = 24 * 3600                    # an uploaded photo never attached to a 
 UPLOADS_PER_HOUR = 10
 WRITES_PER_HOUR = 30
 REPORTS_PER_HOUR = 10
+HOLDS_PER_DAY = 6                       # photos one member's reports can take off the page in a day; later reports are recorded only
 MAX_PENDING_PER_REVIEW = 250
 UPLOAD_SLOTS = 2                        # uploads whose body may be in memory at once
 HIDE_REASONS = {"spam": "Spam", "abuse": "Slurs or abuse", "personal_info": "Personal info"}
 SORTS = {"new": "created_at DESC, id DESC", "high": "stars DESC, created_at DESC, id DESC",
          "low": "stars ASC, created_at DESC, id DESC"}
 OWNER_NAME = "1Time (owner)"
+NO_NAME = "Prop Grader member"
 PHOTO_RE = re.compile(r"^/reviews/p/([0-9a-f]{32})(_t)?\.jpg$")
 ID_RE = re.compile(r"^[0-9a-f]{32}$")
 NEXT_PAGES = {"reviews": "/reviews"}    # /auth/login?next=<key>: a fixed allow-list, never a raw URL
@@ -141,7 +150,7 @@ _WRITE = threading.Lock()
 _DECODE = threading.Lock()
 _SLOTS = threading.BoundedSemaphore(UPLOAD_SLOTS)
 _RATE, _RATE_LOCK = {}, threading.Lock()
-_BLOCKED = {"gen": None, "ids": frozenset()}
+_BLOCKED = [(None, frozenset())]         # one (write generation, ids), replaced as a whole
 _SWEEP = {"at": 0.0}
 _INIT = set()
 _INIT_LOCK = threading.Lock()
@@ -238,6 +247,10 @@ CREATE TABLE IF NOT EXISTS review_reports(
 CREATE INDEX IF NOT EXISTS review_reports_pending ON review_reports(review_id, reason) WHERE resolved_at IS NULL;
 CREATE TABLE IF NOT EXISTS review_blocks(
   review_id INTEGER PRIMARY KEY, author BLOB NOT NULL UNIQUE, reason TEXT NOT NULL, blocked_at INTEGER NOT NULL);
+-- A photo somebody reported: 'held' = off the page until the owner has looked, 'ok' = the owner put it back. By photo id, which is made of
+-- the member and the picture, so the same picture sent again is still held.
+CREATE TABLE IF NOT EXISTS photo_checks(
+  photo TEXT PRIMARY KEY, state TEXT NOT NULL, at INTEGER NOT NULL, author BLOB);
 CREATE TRIGGER IF NOT EXISTS review_key_insert AFTER INSERT ON reviews BEGIN
   INSERT INTO review_keys(review_id) VALUES(NEW.id);
 END;
@@ -253,6 +266,19 @@ END;
 INSERT INTO review_keys(review_id)
   SELECT id FROM reviews WHERE NOT EXISTS (SELECT 1 FROM review_keys WHERE review_id=reviews.id);
 """
+
+
+def _add_columns(con):
+    """review_reports.tester: 1 = sent with a purchase of Apple's test store. photo_checks.author: a private tag of the photo's member, so
+    that Delete account finds the row after the photo is gone. An older database gets the column once."""
+    for table, column, kind in (("review_reports", "tester", "INTEGER NOT NULL DEFAULT 0"), ("photo_checks", "author", "BLOB")):
+        if column not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
+            try:
+                with con:
+                    con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+            except sqlite3.OperationalError as e:
+                if "duplicate column" not in str(e):        # another process was first
+                    raise
 
 
 def _connect(create=False):
@@ -272,6 +298,7 @@ def _connect(create=False):
                 try:
                     con.execute("PRAGMA journal_mode=WAL")
                     con.executescript(SCHEMA)
+                    _add_columns(con)
                     _INIT.add(key)
                 except Exception:
                     con.close()
@@ -310,13 +337,17 @@ def clean_body(s):
 
 def names(whop_name):
     """-> {'short', 'full'} from the Whop session name. short = first name + last initial ("Sam K."); a one-word handle stays
-    as it is; empty or email-like -> "Prop Grader member"."""
+    as it is; empty, email-like or refused by post_filter -> "Prop Grader member"."""
     n = clean_line(whop_name, 60)
     if not n or "@" in n:
-        return {"short": "Prop Grader member", "full": "Prop Grader member"}
+        return {"short": NO_NAME, "full": NO_NAME}
     parts = n.split(" ")
     short = f"{parts[0][:30]} {parts[-1][0].upper()}." if len(parts) >= 2 else parts[0][:30]
-    return {"short": short, "full": n}
+    out = {"short": short, "full": n}
+    # A name is not typed here, so there is nothing to correct in the form: one that cannot be posted is left out.
+    if post_filter.on() and post_filter.poses(n):           # "Prop Grader Support", "Admin": nobody else speaks for us or for Apple
+        return {"short": NO_NAME, "full": NO_NAME}
+    return {k: NO_NAME if post_filter.find(v) else v for k, v in out.items()} if post_filter.on() else out
 
 
 # ---------------------------------------------------------------- photos
@@ -484,25 +515,33 @@ def _photo_list(raw):
         return []
 
 
+def _held(con):
+    """Ids of the reported photos that wait for the owner."""
+    return {r["photo"] for r in con.execute("SELECT photo FROM photo_checks WHERE state='held'")}
+
+
 def blocked_photos():
-    """Photo ids of hidden reviews (never served while hidden). Recomputed once per write generation."""
-    if _BLOCKED["gen"] == (GEN[0], str(db_path())):
-        return _BLOCKED["ids"]
+    """Photo ids of hidden reviews and of reported photos the owner has not looked at (never served). Recomputed once per write generation."""
+    now = (GEN[0], str(db_path()))                          # taken before the read: a report that lands during it makes this copy old at once
+    gen, ids = _BLOCKED[0]
+    if gen == now:
+        return ids
     ids = set()
     con = _connect()
     if con is not None:
         try:
             for r in con.execute("SELECT photos FROM reviews WHERE hidden=1"):
                 ids.update(_photo_list(r["photos"]))
+            ids |= _held(con)
         finally:
             con.close()
-    _BLOCKED.update(gen=(GEN[0], str(db_path())), ids=frozenset(ids))
-    return _BLOCKED["ids"]
+    _BLOCKED[0] = (now, frozenset(ids))
+    return _BLOCKED[0][1] if _BLOCKED[0][0] == now else frozenset(ids)
 
 
-def photo_bytes(pid, thumb):
-    """The stored JPEG for a photo id, or None (unknown, removed, or on a hidden review)."""
-    if not ID_RE.match(pid or "") or pid in blocked_photos():
+def photo_bytes(pid, thumb, owner=False):
+    """The stored JPEG for a photo id, or None (unknown, removed, on a hidden review, or reported and waiting). owner: that one sees them all."""
+    if not ID_RE.match(pid or "") or not owner and pid in blocked_photos():
         return None
     f = _photo_files(pid)[1 if thumb else 0]
     try:
@@ -515,11 +554,13 @@ def photo_bytes(pid, thumb):
 _WITH_KEY = "SELECT reviews.*, k.report_id FROM reviews JOIN review_keys k ON k.review_id=reviews.id"
 
 
-def _public(r):
+def _public(r, held=frozenset(), mark=False):
+    """held: _held(). Such a photo is left out, or (mark: the author and the owner) kept in the list and marked."""
     edited = r["updated_at"] if r["updated_at"] and r["updated_at"] > r["created_at"] else None
     out = {"id": r["id"], "report_id": r["report_id"], "name": r["display_name"], "stars": r["stars"],
            "title": r["title"] or "", "body": r["body"],
-           "photos": [photo_urls(p) for p in _photo_list(r["photos"])], "created": _iso(r["created_at"]),
+           "photos": [{**photo_urls(p), "held": True} if p in held else photo_urls(p) for p in _photo_list(r["photos"]) if mark or p not in held],
+           "created": _iso(r["created_at"]),
            "edited": _iso(edited), "verified": True,
            "reply": {"name": OWNER_NAME, "text": r["owner_reply"], "at": _iso(r["owner_reply_at"])} if r["owner_reply"] else None}
     return out
@@ -551,9 +592,10 @@ def public_page(sort="new", page=0):
         s = summary(con)
         rows = con.execute(f"{_WITH_KEY} WHERE hidden=0 ORDER BY {SORTS[sort]} LIMIT ? OFFSET ?",
                            (PAGE_SIZE + 1, page * PAGE_SIZE)).fetchall()
+        held = _held(con)
     finally:
         con.close()
-    return {"summary": s, "reviews": [_public(r) for r in rows[:PAGE_SIZE]], "sort": sort, "page": page,
+    return {"summary": s, "reviews": [_public(r, held) for r in rows[:PAGE_SIZE]], "sort": sort, "page": page,
             "more": len(rows) > PAGE_SIZE}
 
 
@@ -566,9 +608,10 @@ def public_by_ids(ids):
         return None
     try:
         rows = con.execute(f"{_WITH_KEY} WHERE hidden=0 AND reviews.id IN ({','.join('?' * len(ids))}) ORDER BY reviews.id", ids).fetchall()
+        held = _held(con)
     finally:
         con.close()
-    return [_public(r) for r in rows]
+    return [_public(r, held) for r in rows]
 
 
 def own_review(user_id):
@@ -577,11 +620,12 @@ def own_review(user_id):
         return None
     try:
         r = con.execute(_WITH_KEY + " WHERE user_id=?", (user_id,)).fetchone()
+        held = _held(con) if r else ()
     finally:
         con.close()
     if not r:
         return None
-    out = _public(r)
+    out = _public(r, held, mark=True)                       # a held photo stays in their form: what is not sent back is deleted (upsert)
     out["name_style"] = r["name_style"]
     out["hidden"] = bool(r["hidden"])
     if r["hidden"]:
@@ -620,6 +664,11 @@ def validate(d):
         raise Refused(400, f"Up to {MAX_PHOTOS} photos.")
     if len(set(photos)) != len(photos):
         raise Refused(400, "The same photo is attached twice.")
+    if post_filter.on():                                    # nothing is stored yet, and the page keeps what was typed
+        for where, text in (("title", title), ("review", body)):
+            kind = post_filter.find(text)
+            if kind:
+                raise Refused(400, post_filter.refusal(kind, where))
     return {"stars": stars, "title": title, "body": body, "name_style": style, "photos": photos}
 
 
@@ -731,15 +780,20 @@ def _require_publisher(con, user_id):
         raise Refused(403, "Publishing is suspended for this account.")
 
 
-def report_review(user_id, d):
-    """Accept a reason only. No free text, reporter details, or votes affecting public visibility."""
-    if not isinstance(d, dict) or set(d) != {"report_id", "reason"}:
+def report_review(user_id, d, tester=False, paying=True):
+    """Accept a reason, and the photo when one was reported. No free text or reporter details. The text and the rating stay on the page. The
+    photo named (or every photo of the review, when none was named: the button there says "review or photo") is held for the owner, unless
+    the owner has looked at it before. tester: a purchase of Apple's test store. Recorded and marked, holds nothing. paying False (signed in
+    without a plan): recorded, holds nothing, or one free account could empty the page of its photos.
+    "held" in the answer: the photos of this report that are off the page now."""
+    if not isinstance(d, dict) or not {"report_id", "reason"} <= set(d) <= {"report_id", "reason", "photo"}:
         raise Refused(400, "Choose a review and a reason.")
-    key, reason = d["report_id"], d["reason"]
+    key, reason, photo = d["report_id"], d["reason"], d.get("photo")
     if (not isinstance(key, str) or not ID_RE.fullmatch(key)
-            or not isinstance(reason, str) or reason not in HIDE_REASONS):
+            or not isinstance(reason, str) or reason not in HIDE_REASONS
+            or "photo" in d and not (isinstance(photo, str) and ID_RE.fullmatch(photo))):
         raise Refused(400, "Choose a review and a reason.")
-    reporter = _member_tag(key, user_id)
+    reporter, fresh = _member_tag(key, user_id), []
     with _WRITE:
         con = _connect()
         if con is None:
@@ -747,30 +801,48 @@ def report_review(user_id, d):
         try:
             with con:
                 con.execute("BEGIN IMMEDIATE")
-                row = con.execute("SELECT r.id, r.user_id, k.revision FROM review_keys k JOIN reviews r ON r.id=k.review_id"
+                row = con.execute("SELECT r.id, r.user_id, r.photos, r.stars, k.revision FROM review_keys k JOIN reviews r ON r.id=k.review_id"
                                   " WHERE k.report_id=? AND r.hidden=0", (key,)).fetchone()
                 if not row:
                     raise Refused(404, "Review unavailable.")
                 if row["user_id"] == user_id:
                     raise Refused(400, "You can remove your own review instead.")
-                rid = row["id"]
+                rid, pics = row["id"], _photo_list(row["photos"])
+                if photo and photo not in pics:
+                    raise Refused(404, "Review unavailable.")
+                pics = [photo] if photo else pics
+                fresh = []
+                for p in pics if paying and not tester else ():
+                    if con.execute("SELECT 1 FROM photo_checks WHERE photo=?", (p,)).fetchone() or not rate_ok("hold", user_id, HOLDS_PER_DAY, 86400):
+                        continue
+                    if con.execute("INSERT OR IGNORE INTO photo_checks(photo,state,at,author) VALUES(?,'held',?,?)",
+                                   (p, _now(), _member_tag("photo", row["user_id"]))).rowcount:
+                        fresh.append(p)
+                        con.execute("INSERT INTO mod_log VALUES(?,?,?,?,?,?)", (_now(), rid, "photo_held", reason, p[:8], row["stars"]))
+                held = _held(con) if pics else ()
+                out = {"ok": True, "duplicate": False}
+                if any(p in held for p in pics):
+                    out["held"] = [p for p in pics if p in held]
                 previous = con.execute("SELECT revision, resolved_at FROM review_reports WHERE review_id=? AND reporter=?",
                                        (rid, reporter)).fetchone()
                 # Repeated taps cannot raise the count or reopen a resolved report on unchanged content.
                 if previous and (previous["resolved_at"] is None or previous["revision"] == row["revision"]):
-                    return {"ok": True, "duplicate": True}
-                count = con.execute("SELECT COUNT(*) FROM review_reports WHERE review_id=? AND resolved_at IS NULL",
-                                    (rid,)).fetchone()[0]
+                    return {**out, "duplicate": not fresh}
+                count = con.execute("SELECT COUNT(*) FROM review_reports WHERE review_id=? AND tester=? AND resolved_at IS NULL",
+                                    (rid, int(tester))).fetchone()[0]
                 if count >= MAX_PENDING_PER_REVIEW:
+                    if fresh:                               # enough reports to read, and the photo comes off all the same
+                        return out
                     raise Refused(429, "This review is already awaiting moderation.")
-                con.execute("INSERT INTO review_reports(review_id,reporter,reason,reported_at,revision) VALUES(?,?,?,?,?)"
+                con.execute("INSERT INTO review_reports(review_id,reporter,reason,reported_at,revision,tester) VALUES(?,?,?,?,?,?)"
                             " ON CONFLICT(review_id,reporter) DO UPDATE SET reason=excluded.reason,"
                             " reported_at=excluded.reported_at, revision=excluded.revision, resolved_at=NULL",
-                            (rid, reporter, reason, _now(), row["revision"]))
+                            (rid, reporter, reason, _now(), row["revision"], int(tester)))
+                return out
         finally:
             con.close()
-    # Public caches remain identical, regardless of who reported the review.
-    return {"ok": True, "duplicate": False}
+            if fresh:                                       # the page without the photo, at once. Any other report leaves every public copy as it is
+                _bump()
 
 
 # ---------------------------------------------------------------- owner tools
@@ -785,16 +857,23 @@ def admin_list():
         blocked = {b["review_id"]: {"id": b["review_id"], "reason": b["reason"], "at": _iso(b["blocked_at"])}
                    for b in con.execute("SELECT review_id,reason,blocked_at FROM review_blocks ORDER BY blocked_at DESC")}
         reports = {}
-        for item in con.execute("SELECT review_id, reason, COUNT(*) n, MAX(reported_at) latest FROM review_reports"
+        held = _held(con)
+        for item in con.execute("SELECT review_id, reason, COUNT(*) n, SUM(tester) testers, MAX(reported_at) latest FROM review_reports"
                                 " WHERE resolved_at IS NULL GROUP BY review_id, reason ORDER BY latest DESC, reason"):
             reports.setdefault(item["review_id"], []).append(
-                {"reason": item["reason"], "count": item["n"], "last_at": _iso(item["latest"])})
+                {"reason": item["reason"], "count": item["n"], "last_at": _iso(item["latest"]),
+                 **({"testers": item["testers"]} if item["testers"] else {})})
         s = summary(con)
     finally:
         con.close()
     out = []
     for r in rows:
-        x = _public(r)
+        x = _public(r, held, mark=True)
+        # What the word check would refuse today, also in reviews from before it. Only shown here: nothing stored is touched.
+        found = [f"{where}: {kind}" for where, text in (("name", r["display_name"]), ("title", r["title"]), ("review", r["body"]))
+                 for kind in (post_filter.find(text),) if kind]
+        if found:
+            x["filter"] = found
         x.update(blocked=r["id"] in blocked, reports=reports.get(r["id"], []),
                  hidden=bool(r["hidden"]), hidden_reason=r["hidden_reason"], hidden_note=r["hidden_note"],
                  hidden_at=_iso(r["hidden_at"]), name_style=r["name_style"])
@@ -859,6 +938,12 @@ def admin_action(d):
                 elif action == "unhide":
                     con.execute("UPDATE reviews SET hidden=0, hidden_reason=NULL, hidden_note=NULL, hidden_at=NULL WHERE id=?", (rid,))
                     con.execute("INSERT INTO mod_log VALUES(?,?,?,?,?,?)", (now, rid, "unhide", None, None, r["stars"]))
+                elif action == "show_photo":                # looked at: back on the page, and later reports no longer hide it
+                    pid = d.get("photo")
+                    if not isinstance(pid, str) or pid not in _photo_list(r["photos"]) or not con.execute(
+                            "UPDATE photo_checks SET state='ok', at=? WHERE photo=? AND state='held'", (now, pid)).rowcount:
+                        raise Refused(404, "No such photo waiting on this review.")
+                    con.execute("INSERT INTO mod_log VALUES(?,?,?,?,?,?)", (now, rid, "show_photo", None, pid[:8], r["stars"]))
                 elif action == "remove_photo":
                     pid = d.get("photo")
                     pics = _photo_list(r["photos"])
@@ -925,8 +1010,8 @@ def _writer(h):
 
 
 def _test_purchase(h):
-    """Somebody who came in with a purchase in Apple's test store (apple_purchase, SCOUT_APPLE_TESTERS) reads the reviews and writes none:
-    what is posted here says "Paying member"."""
+    """Somebody who came in with a purchase in Apple's test store (apple_purchase, SCOUT_APPLE_TESTERS) reads, reports and hides reviews like
+    everybody, and writes none: what is posted here says "Paying member"."""
     return bool((h.member() or {}).get("tester"))
 
 
@@ -953,17 +1038,20 @@ def cached_summary(srv):
 
 def handles_get(path):
     return path in ("/reviews", "/reviews.js", "/api/reviews", "/api/reviews/me", "/api/reviews/summary",
-                    "/admin/reviews", "/admin/reviews.json") or path.startswith("/reviews/p/")
+                    "/admin/reviews", "/admin/reviews.json", "/admin/reviews/photo") or path.startswith("/reviews/p/")
 
 
 def handle_get(h, srv, path, q):
-    if path in ("/admin/reviews", "/admin/reviews.json"):
+    if path in ("/admin/reviews", "/admin/reviews.json", "/admin/reviews/photo"):
         if path == "/admin/reviews":
             if not h.authed(q.get("token")):                 # the owner's link (?token=) or the header
                 return h.send(403, b"Forbidden", "text/plain")
             return h.send(200, srv.web_file("reviews-admin.html"), "text/html; charset=utf-8")
         if not h.authed(None):                              # scripts: the X-Admin-Token header only, never a URL token
             return h.send(403, {"error": "forbidden"})
+        if path == "/admin/reviews/photo":                  # the owner looks at a photo nobody else is served
+            data = photo_bytes(q.get("id") or "", q.get("size") != "full", owner=True)
+            return h.send(200, data, "image/jpeg", {"Cache-Control": "no-store"}) if data else h.send(404, {"error": "not found"})
         return h.send(200, admin_list())
     if not page_on():
         return h.send(404, {"error": "not found"})
@@ -1014,7 +1102,7 @@ def me(h):
     mine = own_review(user) if user else None
     blocked = bool(user) and publishing_blocked(user)
     writable = write_on() and not _test_purchase(h)
-    out = {"signed_in": bool(user), "member": bool(w), "write_on": writable, "photos_on": photos_on(),
+    out = {"signed_in": bool(user), "member": bool(w), "write_on": writable, "report_on": write_on(), "photos_on": photos_on(),
            "can_write": bool(w) and writable and not blocked, "can_delete": writable and mine is not None,
            "publishing_blocked": blocked, "max_photos": MAX_PHOTOS, "body_min": BODY_MIN, "body_max": BODY_MAX,
            "title_max": TITLE_MAX, "sign_in": "/auth/login?next=reviews", "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED), "review": mine}
@@ -1062,7 +1150,8 @@ def handle_post(h, srv, path, n):
             return h.send(e.status, {"error": e.msg})
     if not page_on():
         return _refuse(h, 404, {"error": "not found"})
-    if not write_on() or _test_purchase(h):
+    tester = _test_purchase(h)
+    if not write_on() or tester and path != "/api/reviews/report":
         return _refuse(h, 403, {"error": "reviews_closed", "message": "Reviews are closed for new posts right now."})
     w = _writer(h)
     user = (h.member() or {}).get("user")
@@ -1080,7 +1169,7 @@ def handle_post(h, srv, path, n):
         if sent is not None:
             return sent
         try:
-            return h.send(200, report_review(user, d))
+            return h.send(200, report_review(user, d, tester, paying=w is not None))
         except Refused as e:
             return h.send(e.status, {"error": e.msg})
     if path == "/api/reviews/delete":

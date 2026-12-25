@@ -26,7 +26,10 @@
   // Restoring needs no price and no offer: whoever has subscribed comes back as long as the server can check it.
   const APPLE = ['monthly', 'yearly'], sheet = () => window.top === window && Boolean(shell('pgPurchase')), apple = () => D.purchases === true && sheet(), restores = () => D.restore === true && sheet();
   const HOUR = 36e5, noted = name => { try { return Date.now() - sessionStorage.getItem(name) < HOUR; } catch (e) { return false; } };      // kept by our pay page (web/pay/pay.js)
-  const paying = () => Boolean(S.out) || noted('pgTried') || noted('pgPaid');          // on their way to pay for some plan already: no second offer
+  // In our own pay form a moment ago, or paid in it: no second offer. Whoever only went out to Whop's page (S.out) keeps Apple's button beside the
+  // sign-in: most of them come back without paying, and a signed-in Whop account that did pay is asked about again before Apple's sheet opens
+  // (buy). Somebody who is not signed in cannot be asked about: only the order of the buttons, sign-in first, keeps them from paying twice.
+  const paying = () => noted('pgTried') || noted('pgPaid');
   let priced = false;                                       // the App Store has said its own prices
   // Apple sells Prop Grader alone, for less; a plan on Whop holds the 1Time Esports plays too (owner, Dec 25). So the line shows Apple's price
   // only while Apple's button is under it, and Whop's own button always names Whop's price.
@@ -81,10 +84,15 @@
       return gone;
     }));
   }
-  function tell(words) {                                    // one line, where a line stands already
+  let line0 = '', back = 0;
+  function tell(words) {                                    // one line, where a line stands already. That line (a way to pay or to sign in) comes back
     if (S.in) { $('note').innerHTML = MARK + '<div><b>' + words + '</b></div>'; return; }
     const line = T.dock.querySelector(':scope > .have');
-    if (line) line.outerHTML = '<p class="have" role="alert">' + words + '</p>';
+    if (!line) return;
+    if (line.getAttribute('role') !== 'alert') line0 = line.outerHTML;
+    line.outerHTML = '<p class="have" role="alert">' + words + '</p>';
+    clearTimeout(back);
+    back = setTimeout(() => { const said = T.dock.querySelector(':scope > .have[role="alert"]'); if (said) said.outerHTML = line0; }, 6000);
   }
   async function buy(action, b) {                           // the app's own sheet does the rest: price, period, terms, Apple's confirmation, then the board
     if (busy) return;
@@ -237,8 +245,10 @@
     }
     if (sells && APPLE.includes(p.key)) {
       if (offering() && !sure && !asking) check();
-      T.dock.innerHTML = '<div class="acts"><button type="button" class="cta" data-act="apple">Subscribe with Apple</button>' +
-        '<a class="alt plus" data-out href="' + esc(Last.checkout(p)) + '"><span><b>Pay on Whop, get the 1Time Esports plays too</b><small>' + esc(p.whop) + ', outside the app</small></span>' + OUT + '</a></div>' + has +
+      const buys = look => '<button type="button" class="' + look + '" data-act="apple">Subscribe with Apple</button>';
+      T.dock.innerHTML = (been ? '<div class="acts"><a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + buys('alt') + '</div>' +       // back from Whop: the sign-in on top, Apple's button under it
+        '<a class="have" data-out href="' + esc(Last.checkout(p)) + '">Or <b>pay on Whop</b> for ' + esc(p.whop) + OUT + '</a>' : '<div class="acts">' + buys('cta') +
+        '<a class="alt plus" data-out href="' + esc(Last.checkout(p)) + '"><span><b>Pay on Whop, get the 1Time Esports plays too</b><small>' + esc(p.whop) + ', outside the app</small></span>' + OUT + '</a></div>' + has) +
         '<p class="fine">' + esc(p.text) + ' through Apple for Prop Grader. Renews every ' + (p.key === 'yearly' ? 'year' : 'month') +
         ' until you cancel, at least 24 hours before it ends, in Settings, your name, Subscriptions.</p>' + links.replace('</nav>', restore + '</nav>');
       return;

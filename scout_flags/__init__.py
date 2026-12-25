@@ -41,6 +41,7 @@ SWITCHES = (
     Switch("SCOUT_RECORD_STATUS", _W, "The record says whether each sport's letters are live."),
     Switch("SCOUT_CLOSING_LINES", _W, "Saves each line's last value before the match."),
     Switch("SCOUT_ALERT_DEEPLINK", _W, "Alerts open the exact prop."),
+    Switch("SCOUT_POST_FILTER", _W, "Refuses slurs, sexual insults, threats, links and phone numbers in what members publish; 0 = nothing is checked."),
     Switch("SCOUT_DELETE_ACCOUNT", _BOTH, "A member can delete the account data; 0 on both services takes it away."),
     # ---- other apps and sportsbooks that need no key. Not here: SCOUT_BOOK_POINTSBET_AU and SCOUT_BOOK_HARDROCK (both feeds answer
     # 403), SCOUT_BOOK_ODDSAPI (paid). Hard Rock returns with SCOUT_BOOK_HARDROCK=1 on cs2-scout + SPORTS_HARDROCK=1 on the sports service.
