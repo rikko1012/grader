@@ -3336,6 +3336,9 @@ export function mount(C) {
     const kept=same?{...d,record:r,kept:true}:pastOnly(d,r);
     delete kept.same;delete kept.waits;
     if(held)kept.waits=true;
+    const e=d.dota?.estimate, now=r.dota_estimate;                                                   /* Dota's estimate: the row carries its numbers, the document what is behind them */
+    if(e&&(!same||!now))delete kept.dota;
+    else if(e&&JSON.stringify(was.dota_estimate??null)!==JSON.stringify(now))kept.dota={...d.dota,estimate:{label:e.label,explanation:e.explanation,letter:e.letter,lane:e.lane,not_used:e.not_used,...now}};
     if(!same){if(d.grade_inputs)kept.grade_inputs={sport:d.grade_inputs.sport,matchup:d.grade_inputs.matchup};return kept;}      /* "Behind the grade" goes on with the row's numbers */
     if(held||!d.waits)kept.same=d.same||d;
     if(['side','p_side','p_over','p_under','projection'].every(k=>(was.scout[k]??null)===(s[k]??null)))return kept;
@@ -3344,7 +3347,8 @@ export function mount(C) {
     if(f)kept.forecast={sample:f.sample,side:f.side,line:f.line,model_version:f.model_version};
     if(S){
       kept.sports_card={...S};delete kept.sports_card.detail;                                    /* its chances by line */
-      if(S.forecast)kept.sports_card.forecast={mean:s.projection,interval:s.range80,at:s.forecast_at,inputs:S.forecast.inputs,reasons:S.forecast.reasons};
+      if(!num(s.projection))delete kept.sports_card.forecast;
+      else if(S.forecast)kept.sports_card.forecast={mean:s.projection,interval:s.range80,at:s.forecast_at,inputs:S.forecast.inputs,reasons:S.forecast.reasons};
     }
     return kept;
   }

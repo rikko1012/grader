@@ -3,9 +3,12 @@ projection, the gap, the side, the letter and the line are the row's own, and wh
 import copy
 import json
 import re
+import shutil
+import subprocess
 import time
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -321,3 +324,27 @@ def test_a_search_that_finds_nothing_counts_what_it_hides_now(engine, board):  #
         p.wait_for_function("v=>scoutLiveHooks.held('cs2')!==v", arg=v, timeout=9000)
         p.wait_for_function(f"n=>({told})()===n", arg=was + 1, timeout=4000)
         assert not g.errs
+
+
+def test_what_stays_of_a_document_under_a_newer_row():
+    """onRow by itself, for the parts no board here has: a Dota estimate, and a row that has no projection any more."""
+    if not shutil.which("node"):
+        pytest.skip("no node")
+    src = (Path(__file__).resolve().parent.parent / "web/upgrade-hub.js").read_text(encoding="utf-8")
+    at = src.index("  function pastOnly(d,r){")
+    js = "const num=x=>typeof x==='number'&&Number.isFinite(x);" + src[at:src.index("  function keepPast(r,want){")] + """
+    const row=(scout,more={})=>({offer:{revision:'a',line:5.5},scout:{side:'over',p_side:.6,p_over:.6,p_under:.4,projection:6,...scout},...more});
+    const est=p=>({label:'Model estimate',chances:{over:p},projection:9*p}), d={record:row({},{dota_estimate:est(.6)}),research:{games:[1]},forecast:{sample:9,made_at:'t'},
+      sports_card:{forecast:{mean:6,median:5.9,contributions:[1]},detail:{ladder:[1]},rest:1},dota:{estimate:{...est(.6),median:5,p_push:.1,reasons:[1],lane:{lane:'mid'},explanation:'x'}}};
+    const a=onRow(d,row({p_side:.7,projection:7},{dota_estimate:est(.7)}),true), none=onRow(d,row({p_side:.7,projection:null}),true), only=onRow(d,row({grade:'A'},{dota_estimate:est(.6)}),true);
+    const two=onRow(a,row({p_side:.71,projection:7.1},{dota_estimate:est(.71)}),true), line={...row({p_side:.7},{dota_estimate:est(.7)}),offer:{revision:'b',line:6.5}}, m=onRow(d,line,true);
+    console.log(JSON.stringify({a,none,only:[only.same===d,only.sports_card===d.sports_card,only.dota===d.dota],two:[two.same===d,two.sports_card.forecast.mean],m,
+      after:[onRow(m,{...line,scout:{...line.scout,p_side:.8}},true).waits===true,!!onRow(m,line).waits,'same' in onRow(m,line)]}))"""
+    got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+    a, m = got["a"], got["m"]
+    assert a["dota"]["estimate"] == {"label": "Model estimate", "explanation": "x", "lane": {"lane": "mid"}, "chances": {"over": .7}, "projection": 9 * .7}
+    assert a["sports_card"] == {"rest": 1, "forecast": {"mean": 7}} and a["forecast"] == {"sample": 9} and a["research"] == {"games": [1]} and "waits" not in a
+    assert "dota" not in got["none"] and got["none"]["sports_card"] == {"rest": 1}
+    assert got["only"] == [True, True, True] and got["two"] == [True, 7.1]                 # a letter alone takes nothing away
+    assert m["waits"] and "same" not in m and "dota" not in m and "forecast" not in m and m["sports_card"] == {"rest": 1} and m["record"]["offer"]["line"] == 6.5
+    assert got["after"] == [True, False, False]
