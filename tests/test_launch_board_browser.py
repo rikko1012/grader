@@ -294,7 +294,7 @@ def test_lines_on_screen_stay_when_a_refresh_fails(phone, env):
     assert p.locator(ROW).count() == rows_ and p.evaluate(SAID) == {"boxes": 1, "buttons": 1}
     tap = p.evaluate("""() => { const b = document.querySelector('#hub-sources button'), r = b.getBoundingClientRect(), x = r.left + r.width / 2, on = y => b.contains(document.elementFromPoint(x, y));
       let a = r.top, z = r.bottom - 1; while (on(a - 1)) a--; while (on(z + 1)) z++; return z - a + 1; }""")
-    assert tap >= 44, tap
+    assert 44 <= tap <= 60, tap                              # and no further: it once lay over the whole page
     note, card = p.locator("#hub-sources p").bounding_box(), p.locator(ROW).first.bounding_box()
     assert note["y"] + note["height"] + 4 <= card["y"] and abs(note["x"] - card["x"]) <= 1, (note, card)      # clear of the first card, as wide as it
     p.screenshot(path=SHOT.format("did-not-refresh")) if SHOT else None
@@ -327,6 +327,39 @@ def test_one_sport_that_failed_is_named_over_the_others(phone, env):
     p = phone("/#/board?sport=all", setup=lambda q: refuse(q, "nfl"))
     p.wait_for_function("/NFL did not load/.test(document.getElementById('hub-sources')?.textContent)", timeout=20000)
     assert p.locator(ROW).count() and p.evaluate(SAID) == {"boxes": 1, "buttons": 1}
+
+
+# An enlarged tap area (::before, ::after with a negative inset) belongs to its own control. On a control without a position it spreads over the
+# next box that has one, here the whole page, and takes every tap (Dec 24: "Try again" and "Refresh" over the board).
+SPILL = """() => { const out = [], px = v => parseFloat(v) || 0;
+  for (const e of document.querySelectorAll('#u-hub *, .sc-v3-bar *, .sc-v3-tabs *')) { const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue;
+    for (const ps of ['::before', '::after']) { const c = getComputedStyle(e, ps), h = getComputedStyle(e);
+      if (c.content === 'none' || c.content === 'normal' || c.position !== 'absolute' || c.pointerEvents === 'none' || h.position !== 'static' || h.transform !== 'none') continue;
+      if (px(c.width) > r.width + 60 && px(c.height) > r.height + 60) out.push([e.tagName, e.id, e.className, e.textContent.slice(0, 20), ps, c.width, c.height].join(' ')); } }
+  return [...new Set(out)]; }"""
+
+
+@pytest.mark.parametrize("size, touch", [(PHONE, True), ({"width": 1280, "height": 860}, False)], ids=["phone", "computer"])
+def test_a_sport_that_failed_leaves_every_other_button_alone(phone, env, size, touch):
+    p = phone("/#/board?sport=all", size=size, touch=touch, setup=lambda q: refuse(q, "nfl"))
+    p.wait_for_function("/NFL did not load/.test(document.getElementById('hub-sources')?.textContent)", timeout=20000)
+    assert p.evaluate(SPILL) == []
+    lost = p.evaluate("""() => { const b = document.querySelector('#hub-sources button'), r = b.getBoundingClientRect(), out = [];
+      for (let y = 4; y < innerHeight; y += 12) for (let x = 4; x < innerWidth; x += 12)
+        if (b.contains(document.elementFromPoint(x, y)) && (x < r.left - 7 || x > r.right + 7 || y < r.top - 9 || y > r.bottom + 9)) out.push([x, y]);
+      return out.length; }""")
+    assert lost == 0
+    p.evaluate("window.ScoutV3.views.openView('differ')")
+    p.wait_for_selector(".sc-v3-edge:not([hidden]) [data-v3-edge=moves]")
+    for key, on in (("moves", "hub-movedOnly"), ("differ", "hub-diff"), ("moves", "hub-movedOnly")):
+        p.locator(f".sc-v3-edge [data-v3-edge={key}]").scroll_into_view_if_needed()          # the row scrolls sideways on a phone
+        p.wait_for_timeout(300)
+        box = p.locator(f".sc-v3-edge [data-v3-edge={key}]").bounding_box()
+        p.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        p.mouse.down()
+        p.wait_for_timeout(60)                               # a finger, not a robot
+        p.mouse.up()
+        p.wait_for_function("id => document.getElementById(id).getAttribute('aria-pressed') === 'true'", arg=on, timeout=5000)
 
 
 def test_a_failed_board_asks_no_more_often_than_before(phone, env, monkeypatch):

@@ -1277,7 +1277,7 @@ html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask .h-ask-sugg{gap:8px
 html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask .h-ask-sugg button{min-height:44px;padding:0 14px;background:var(--sc-s2);color:var(--sc-text);font-weight:500;box-shadow:inset 0 0 0 1px var(--sc-hair)}
 /* launch 2.2, 2.4: the way out of an empty board is a full tap high; so is the button of the line over the list */
 html[data-ui-v3] #u-hub #hub-board-section :is(#hub-empty,#hub-games-body .h-empty) button{min-height:44px}
-html[data-ui-v3][data-launch~=failed] #u-hub #hub-board-section #hub-sources button{position:relative}
+html[data-ui-v3][data-launch~=failed] #u-hub #hub-board-section #hub-sources button{position:relative!important}   /* over .h-sources p button's static!important: without an anchor the ::after below lay over the whole page and took every tap */
 html[data-ui-v3][data-launch~=failed] #u-hub #hub-board-section #hub-sources button::after{content:"";position:absolute;inset:-8px -6px}
 /* launch 2.4: late prices named over an empty board: as wide as the card under it */
 @media (max-width:1100px){html[data-ui-v3][data-pg-cards] #u-hub #hub-board-section #hub-sources[data-alone] p{margin:8px -6px 0!important}}
