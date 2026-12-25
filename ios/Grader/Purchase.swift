@@ -5,6 +5,11 @@ import Foundation
 /// What the page that asked for a purchase is told. web/tour/app.js knows these six words: never change one here alone.
 enum PurchaseState:String,CaseIterable {
     case checking, confirm, opening, pending, cancelled, failed
+    /// What a page hears that asks while the app is busy. Nothing when it is not: then the end has been told already.
+    static func now(busy:Bool,stage:PurchaseState?)->PurchaseState? {busy ? (stage ?? .checking):nil}
+    /// Does a plan still on its way belong to who is here now? `session`: the member session of this phone. A Whop member is another
+    /// person, and that session is never replaced by an Apple one unasked.
+    static func stillExpected(session:String?)->Bool {session?.hasPrefix("apple.") ?? true}
 }
 
 /// The two plans sold through Apple, in the order and with the names of the tour's plan step.
@@ -37,34 +42,40 @@ enum WayOn {case again, reload, restore, manage, close, board}
 enum AccessIssue:Error,Equatable {
     case interrupted, conflict, unavailable, verification, missing, pending, delivery, disabled, unreachable
     case offline, notAllowed, notSold, billing, restoring, refused(Int)
-    /// Over without a purchase and without a reason. The person closed it, or it was turned down: Apple answers both alike, so the words fit both.
+    /// Over without a word about a purchase. The person closed it, or it was turned down: Apple answers both alike, so the words fit both.
     /// The page hears "failed" with these words. "cancelled" would leave its screen as it was, without a word.
     case closed
 
-    /// Plain words that also say whether anything was bought. `paid`: Apple has confirmed the plan, only the board is still missing.
-    func words(paid:Bool)->String {
+    /// Plain words. "Nothing was bought" only where the app knows it: the fault came before Apple's payment sheet, and this person has not been
+    /// to that sheet before (`sent`), because Apple can sell a plan after its sheet has closed. Everything else says what is known: no payment
+    /// is confirmed yet. `paid`: Apple has confirmed the plan, only the board is still missing.
+    func words(paid:Bool,sent:Bool=false)->String {
         if paid && self == .conflict {
             return "You’re subscribed, but another membership is signed in on this phone. Sign out first, then tap Restore purchases. That never charges you."
         }
         if paid && self != .pending {
             return "You’re subscribed, but your board didn’t open yet. Opening it again never charges you."
         }
+        let none=sent ? "":" Nothing was bought."
         switch self {
-        case .conflict:return "Another membership is signed in on this phone. Sign out first, then subscribe. Nothing was bought."
-        case .unavailable:return "Apple’s plans didn’t load. Check your connection, then try again. Nothing was bought."
-        case .disabled:return "New Apple subscriptions are paused right now. Please try again later. Nothing was bought."
-        case .unreachable:return "Prop Grader didn’t answer. Check your connection, then try again. Nothing was bought."
-        case .interrupted:return "This stopped because your session changed. Please try again. Nothing was bought."
-        case .notAllowed:return "This iPhone doesn’t allow purchases. Check Screen Time in Settings, then try again. Nothing was bought."
-        case .notSold:return "This plan isn’t available in your App Store right now. Nothing was bought."
-        case .billing:return "Apple is still trying to take your last payment. Check your payment method with Apple. Nothing new was bought."
-        case .refused(let code):return "Apple didn’t complete this purchase (code \(code)). Check your Apple Account in Settings, then try again. Nothing was bought."
-        case .offline:return "The connection to Apple dropped, so no purchase was confirmed. Check your connection, then try again."
+        // Before Apple's sheet: the plans did not load, our server is asked right before the sheet, and so is the plan this account has.
+        case .unavailable:return "Apple’s plans didn’t load. Check your connection, then try again."+none
+        case .disabled:return "New Apple subscriptions are paused right now. Please try again later."+none
+        case .unreachable:return "Prop Grader didn’t answer. Check your connection, then try again."+none
+        case .billing:return "Apple is still trying to take your last payment. Check your payment method with Apple."+(sent ? "":" Nothing new was bought.")
+        // Also for Restore, and for a plan Apple approved after a Whop member signed in here.
+        case .conflict:return "Another membership is signed in on this phone. Sign out first, then subscribe, or tap Restore if you already paid."
+        // Apple's own answers to a purchase, and what comes after them.
+        case .notAllowed:return "This iPhone doesn’t allow purchases. Check Screen Time in Settings, then try again, or tap Restore if you already paid."
+        case .notSold:return "This plan isn’t available in your App Store right now. Tap Restore if you already paid."
+        case .refused(let code):return "Apple hasn’t confirmed a payment (code \(code)). You can try again, or tap Restore if you already paid."
+        case .offline:return "The connection to Apple dropped. Apple hasn’t confirmed a payment. You can try again, or tap Restore if you already paid."
+        case .interrupted:return "This stopped because your session changed. You can try again, or tap Restore if you already paid."
+        case .closed:return "Apple hasn’t confirmed a payment. You can try again, or tap Restore if you already paid."
         case .pending:return "Waiting for approval. Your board opens here once Apple confirms it. Nothing is charged before that."
         case .verification,.delivery:return "Apple took the order, but its record couldn’t be checked. Tap Restore purchases. That never charges you."
-        case .missing:return "Apple shows no active Prop Grader plan for this Apple Account. Nothing was charged."
-        case .closed:return "No purchase was made. You can try again, or restore purchases if you already have a plan."
-        case .restoring:return "Apple didn’t share your purchases. Check your connection and your Apple Account, then try again. Nothing was charged."
+        case .missing:return "Apple shows no active Prop Grader plan for this Apple Account. Restoring never charges you."
+        case .restoring:return "Apple didn’t share your purchases. Check your connection and your Apple Account, then try again. Restoring never charges you."
         }
     }
     func wayOn(paid:Bool)->WayOn {

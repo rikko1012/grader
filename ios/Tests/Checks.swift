@@ -25,21 +25,38 @@ import JavaScriptCore
 
         let faults:[AccessIssue]=[.interrupted,.conflict,.unavailable,.verification,.missing,.pending,.delivery,.disabled,.unreachable,
                                   .offline,.notAllowed,.notSold,.billing,.restoring,.refused(7),.closed]
-        let bought=["Nothing was bought.","Nothing new was bought.","no purchase was confirmed","Nothing is charged before that.",
-                    "Apple took the order","Nothing was charged.","No purchase was made."]
+        // Only these four always come before Apple's payment sheet. All others may follow it, and Apple can sell a plan after its sheet has
+        // closed: they never say that nothing was bought or charged. Nor does any, once this person has been to that sheet.
+        let before:[AccessIssue]=[.unavailable,.disabled,.unreachable,.billing]
+        func denies(_ words:String)->Bool {
+            ["nothing was","nothing new was","no purchase","not charged","not bought","didn’t complete"].contains{words.lowercased().contains($0)}
+        }
         for fault in faults {
-            let open=fault.words(paid:false),after=fault.words(paid:true)
-            precondition(bought.contains(where:{open.contains($0)}),open)
+            let open=fault.words(paid:false),after=fault.words(paid:true),sent=fault.words(paid:false,sent:true)
+            precondition(denies(open)==before.contains(fault),open)
+            precondition(!denies(sent) && open.hasPrefix(sent) && (sent==open)==(!before.contains(fault)),sent)
+            precondition(fault.words(paid:true,sent:true)==after)
             precondition(open.count<=170 && after.count<=170,open)
+            // web/tour/app.js finds two things in the sentence itself: an order Apple took, and a payment Apple still tries to take.
+            for words in [open,sent] {
+                precondition(words.contains("Restore purchases")==[.verification,.delivery].contains(fault),words)
+                precondition(words.contains("last payment")==(fault == .billing),words)
+            }
             if fault == .pending {precondition(after==open && fault.state == .pending);continue}
             // Paid: never again a word that sends somebody back to buying, and always the way to the board.
             precondition(fault.state == .failed && after.hasPrefix("You’re subscribed") && after.contains("never charges you"),after)
             precondition(!after.contains("Nothing was bought") && [.board,.close].contains(fault.wayOn(paid:true)),after)
         }
         precondition(AccessIssue.refused(7).words(paid:false).contains("(code 7)"))
-        // Also true for somebody who closed the sheet on purpose: nobody is blamed, and both ways on are named.
-        let closed=AccessIssue.closed.words(paid:false)
-        precondition(!closed.contains("Apple") && !closed.contains("iOS") && closed.contains("try again") && closed.contains("restore purchases"))
+        // The page's own sentence, letter for letter. Also true for somebody who closed the sheet on purpose, and both ways on are named.
+        precondition(AccessIssue.closed.words(paid:false)=="Apple hasn’t confirmed a payment. You can try again, or tap Restore if you already paid.")
+        // A page that asks while the app is busy hears what is going on, and nothing once that is over.
+        for stage in [PurchaseState.checking,.confirm,.opening] {precondition(PurchaseState.now(busy:true,stage:stage)==stage)}
+        precondition(PurchaseState.now(busy:true,stage:nil) == .checking)
+        for stage in [nil,PurchaseState.confirm] {precondition(PurchaseState.now(busy:false,stage:stage)==nil)}
+        // A plan still on its way: nobody else has signed in, so it opens the board. A Whop session ends it.
+        precondition(PurchaseState.stillExpected(session:nil) && PurchaseState.stillExpected(session:"apple.x.y"))
+        for whop in ["user_1.x.y","apple","","whop.apple.x"] {precondition(!PurchaseState.stillExpected(session:whop))}
         precondition(AccessIssue.closed.wayOn(paid:false) == .again)
         precondition(AccessIssue.billing.wayOn(paid:false) == .manage && AccessIssue.unavailable.wayOn(paid:false) == .reload)
         precondition(AccessIssue.conflict.wayOn(paid:false) == .close && AccessIssue.unreachable.wayOn(paid:false) == .again)

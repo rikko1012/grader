@@ -163,6 +163,40 @@ final class MemberServer:URLProtocol {
         try await board(Self.yearly,after:before)
         XCTAssertEqual(bought,1)
     }
+    func testAskToBuyApprovedAfterTheSignInWasOnlyOpened() async throws {
+        let waiting=try await askToBuy(.yearly)
+        try await openSignIn()
+        session.cancelLogin()
+        let before=session.revision
+        try store.approveAskToBuyTransaction(identifier:waiting)
+        try await board(Self.yearly,after:before)
+        XCTAssertEqual(bought,1)
+    }
+    func testAskToBuyApprovedWhileTheSignInIsOpen() async throws {
+        let waiting=try await askToBuy(.monthly)
+        try await openSignIn()
+        try store.approveAskToBuyTransaction(identifier:waiting)
+        try await Task.sleep(for:.seconds(3))
+        XCTAssertTrue(session.signingIn && MemberServer.orders.isEmpty,"nothing opens over the sign-in")
+        let before=session.revision
+        session.cancelLogin()
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+    }
+    func testAskToBuyApprovedAfterAWhopMemberSignedIn() async throws {
+        let waiting=try await askToBuy(.monthly)
+        try await openSignIn()
+        let answer=["Set-Cookie":"cs2s=user_test.member; Path=/; Max-Age=3600; Secure; HttpOnly"]
+        let member=try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields:answer,for:Site.memberRoot).first)
+        await session.web.configuration.websiteDataStore.httpCookieStore.setCookie(member)
+        session.cancelLogin()
+        try await until("the purchase is no longer waited for"){!UserDefaults.standard.bool(forKey:"pg.apple.awaiting")}
+        try store.approveAskToBuyTransaction(identifier:waiting)
+        try await Task.sleep(for:.seconds(3))
+        let now=await session.memberCookie()
+        XCTAssertEqual(now?.value,member.value)
+        XCTAssertTrue(MemberServer.orders.isEmpty && !session.showPlans)
+    }
     func testEveryStoreErrorHasItsOwnWords() async throws {
         let faults:[(SKTestFailures.Purchase,AccessIssue?)]=[(.generic(.networkError(URLError(.notConnectedToInternet))),.offline),
             (.purchase(.purchaseNotAllowed),.notAllowed),(.purchase(.productUnavailable),.notSold),(.generic(.unknown),nil)]
@@ -172,7 +206,7 @@ final class MemberServer:URLProtocol {
             try await over(issue.map{"failed: "+$0.words(paid:false)})
             if issue==nil {
                 let last=await heard().last ?? ""
-                XCTAssertTrue(last.hasPrefix("failed: Apple didn’t complete this purchase (code "),last)
+                XCTAssertTrue(last.hasPrefix("failed: Apple hasn’t confirmed a payment (code "),last)
             }
         }
         XCTAssertTrue(MemberServer.orders.isEmpty)
@@ -212,6 +246,10 @@ final class MemberServer:URLProtocol {
         try await board(Self.monthly,after:before)
         XCTAssertEqual(bought,1)
         XCTAssertEqual(MemberServer.questions,1)
+        // The second tap is answered as well, with what is going on: one word more, and never the end of the first.
+        let said=await heard()
+        XCTAssertEqual(said.count,4,"\(said)")
+        XCTAssertTrue(Set(said)==["checking","confirm","opening"],"\(said)")
     }
 
     // ---- the running app, back at the start for every case
@@ -252,6 +290,7 @@ final class MemberServer:URLProtocol {
         let said=await heard()
         print("PURCHASE iOS \(UIDevice.current.systemVersion) \(name) page \(said) orders \(MemberServer.orders.map{$0.plan+" "+$0.store}) issue \(String(describing:session?.subscriptions.issue))")
         session?.showPlans=false
+        session?.cancelLogin()
         session?.subscriptions.cancel()
         store?.resetToDefaultState()
         store?.clearTransactions()
@@ -304,6 +343,18 @@ final class MemberServer:URLProtocol {
         launchAgain()
         try await signedOutPage()
         MemberServer.reset()
+    }
+    /// A purchase that waits for a parent. Gives the number to approve it with.
+    private func askToBuy(_ plan:AccessPlan) async throws -> UInt {
+        store.askToBuyEnabled=true
+        try await tap(plan)
+        try await over("pending: "+AccessIssue.pending.words(paid:false))
+        return try XCTUnwrap(store.allTransactions().last).identifier
+    }
+    /// The app's sign-in, as the Home Screen shortcut opens it. Our stand-in server never answers it with a Whop page, so it stays in its first step.
+    private func openSignIn() async throws {
+        await session.quickAction("board")
+        XCTAssertTrue(session.signingIn && !access.busy)
     }
     private func js(_ body:String,_ values:[String:Any]=[:]) async -> String {
         (try? await page.callAsyncJavaScript(body,arguments:values,in:nil,contentWorld:.page)) as? String ?? ""

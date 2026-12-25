@@ -67,7 +67,7 @@ struct SubscriptionSheet:View {
         .interactiveDismissDisabled(access.busy)
         .task {await access.start()}
         .onChange(of:access.issue){_,issue in
-            if let issue {UIAccessibility.post(notification:.announcement,argument:issue.words(paid:access.purchased))}
+            if let issue {UIAccessibility.post(notification:.announcement,argument:access.words(issue))}
         }
     }
 
@@ -209,7 +209,7 @@ struct SubscriptionSheet:View {
             HStack(alignment:.firstTextBaseline,spacing:9) {
                 Image(systemName:issue == .pending ? "clock.fill":(issue == .closed ? "info.circle.fill":"exclamationmark.circle.fill"))
                     .foregroundStyle(issue == .pending || issue == .closed ? Ink.blue:Ink.orange).accessibilityHidden(true)
-                Text(issue.words(paid:access.purchased)).font(.footnote.weight(.medium)).foregroundStyle(.white)
+                Text(access.words(issue)).font(.footnote.weight(.medium)).foregroundStyle(.white)
                     .fixedSize(horizontal:false,vertical:true)
             }
             switch issue.wayOn(paid:access.purchased) {

@@ -276,6 +276,7 @@ struct PageTicket {
         if web.canGoBack {web.goBack()}else{Task{await quickAction("home")}}
     }
     private func abandonAuth() {
+        if inFlightLogin{Task{[weak self] in await self?.subscriptions.collect()}}
         attempt=nil;authTask?.cancel();authTask=nil
         callbackIssued=false;callbackNavigation=nil
         let old=systemSheet;systemSheet=nil
@@ -299,7 +300,8 @@ struct PageTicket {
     }
     private func beginLogin(_ request:URL){
         guard !inFlightLogin,!signingOut,Site.firstParty(request),request.path=="/auth/login" else{return}
-        cancelApple()
+        // Only opened: nobody has signed in yet, so a purchase still on its way stays this person's. collect() decides when the sign-in closes.
+        showPlans=false;subscriptions.stop()
         let start=Site.signInTarget(request,for:web.url), id=UUID()
         generation=UUID()
         issue=nil;attempt=id;signingIn=true;inFlightLogin=true;lastGesture=nil
@@ -555,7 +557,7 @@ extension GraderSession:ASWebAuthenticationPresentationContextProviding {
 }
 
 extension GraderSession {
-    private var canUseApple:Bool { ready && !inFlightLogin && !signingOut && !logoutNeeded && !clearing }
+    var canUseApple:Bool { ready && !inFlightLogin && !signingOut && !logoutNeeded && !clearing }
     private func cancelApple() {
         showPlans=false
         subscriptions.cancel()
@@ -589,7 +591,14 @@ extension GraderSession {
         showPlans=true
     }
     func appleAction(_ action:String, intent:String?=nil, plan:String?=nil, page asker:PageTicket?=nil) {
-        guard !showPlans,!subscriptions.busy else{return}
+        guard !showPlans,!subscriptions.busy else{
+            // Nothing is started twice. The page that asked hears what is going on; the first asker still hears how it ends. Read in the
+            // task itself: after the end there is nothing more to say.
+            if let asker,action=="subscribe" {
+                Task{if let now=subscriptions.now{await tell(now,"",to:asker)}}
+            }
+            return
+        }
         // From a page only with a real tap of the last two seconds. A page that is turned away hears it, so its button comes back.
         let tapped=lastGesture.map{Date().timeIntervalSince($0)<2} ?? false
         guard canUseApple,asker==nil || tapped else{

@@ -102,7 +102,8 @@ private enum AppleMemberAPI {
     private var asker:PageTicket?            // the page that asked for a direct purchase: the only one that hears about it
     private static let awaitingKey="pg.apple.awaiting"
     /// This person went to Apple's payment sheet and has no board yet. Apple can sell the plan after that sheet has closed: approval by a
-    /// parent, a bank's own check, the app closed in between. Kept across launches, given up when somebody signs in or out.
+    /// parent, a bank's own check, the app closed in between. Kept across launches and while the sign-in is open, given up when somebody
+    /// has signed in or out.
     private var awaiting:Bool {
         get{UserDefaults.standard.bool(forKey:Self.awaitingKey)}
         set{UserDefaults.standard.set(newValue,forKey:Self.awaitingKey)}
@@ -110,10 +111,19 @@ private enum AppleMemberAPI {
     init(owner:GraderSession){self.owner=owner}
     deinit { observing?.cancel() }
 
+    /// Another person from here on.
     func cancel() {
-        operation=UUID();busy=false;awaiting=false;destination=nil;lastRefresh=nil
+        stop()
+        awaiting=false;destination=nil
+    }
+    /// Ends what the app is doing now. The person is still the same: a plan still on its way opens the board as well.
+    func stop() {
+        operation=UUID();busy=false;lastRefresh=nil
         restoreRequested=false;loadingPlans=false;asker=nil;stage=nil
     }
+    /// What the app is doing right now, for a page that asks while it is busy. Nothing if it is not.
+    var now:PurchaseState? {PurchaseState.now(busy:busy,stage:stage)}
+    func words(_ issue:AccessIssue)->String {issue.words(paid:purchased,sent:awaiting)}
 
     // The plans as Apple sells them now. The page shows these prices; a tap on it soon after buys these very products, without a second wait.
     private static var shelf:(at:Date,items:[Product])?
@@ -140,9 +150,7 @@ private enum AppleMemberAPI {
     }
 
     func prepare(destination:URL,restore:Bool,plan:AccessPlan?=nil){
-        let waiting=awaiting
-        cancel()
-        awaiting=waiting                     // the same person asks again: a plan still on its way opens the board as well
+        stop()
         self.destination=destination
         self.plan=plan ?? .monthly
         restoreRequested=restore
@@ -233,7 +241,7 @@ private enum AppleMemberAPI {
     private func settle(_ op:UUID) async {
         guard op==operation else{return}
         if let issue {
-            let told=await say(issue.state,issue.words(paid:purchased))
+            let told=await say(issue.state,words(issue))
             if !told,purchased || asker != nil,op==operation{owner?.openPlans()}
         } else if !purchased {await say(.cancelled)}
     }
@@ -307,7 +315,9 @@ private enum AppleMemberAPI {
     /// From the native sheet.
     func buy() async {
         guard let item=products.first(where:{$0.id==plan.product}) else{return}
+        let op=operation
         await run{[self] op in try await purchase(item,op:op)}
+        if op != operation{await collect()}
     }
     /// From the page: no sheet of ours in between. Taken at once, so a second tap finds it busy.
     func buyFromPage(_ page:PageTicket,destination:URL,plan:AccessPlan) {
@@ -334,8 +344,23 @@ private enum AppleMemberAPI {
                 if op==operation{asker=nil;busy=false;owner?.openPlans()}
             }
         }
-        // Somebody signed in or out meanwhile. The page is told that nothing is going on any more, unless it has asked again.
-        if op != operation,asker==nil{await owner?.tell(.cancelled,"",to:page)}
+        // The sign-in was opened meanwhile, or somebody signed out. The page is told that nothing is going on any more, unless it has asked again.
+        if op != operation {
+            if asker==nil{await owner?.tell(.cancelled,"",to:page)}
+            await collect()
+        }
+    }
+    /// The sign-in has closed, or Apple answered an attempt that was over by then. Transaction.updates does not name such a plan a second
+    /// time before the next launch, so it is looked up here. Signed in with Whop: another person, and nothing opens by itself any more.
+    func collect() async {
+        guard awaiting,!busy,let owner,owner.canUseApple else{return}
+        let op=operation
+        let session=await owner.memberCookie()?.value
+        guard op==operation,!busy else{return}
+        guard PurchaseState.stillExpected(session:session) else{cancel();return}
+        guard let sold=await latest(),op==operation,awaiting,!busy,owner.canUseApple else{return}
+        await run{[self] op in try await open(sold,op:op)}
+        await settle(op)
     }
     func restore() async {
         await run{[self] op in
@@ -365,7 +390,8 @@ private enum AppleMemberAPI {
             for await change in StoreKit.Transaction.updates {
                 guard let self,!Task.isCancelled else{return}
                 guard case .verified(let t)=change,Self.ids.contains(t.productID) else{continue}
-                if awaiting && !busy && t.revocationDate==nil && !t.isUpgraded && (t.expirationDate ?? .distantFuture)>Date() {
+                // While the sign-in is open nothing can open: collect() looks again when it has closed.
+                if awaiting && !busy && owner?.canUseApple==true && t.revocationDate==nil && !t.isUpgraded && (t.expirationDate ?? .distantFuture)>Date() {
                     let op=operation
                     await self.run{[self] op in try await self.open(change,op:op)}
                     await self.settle(op)
