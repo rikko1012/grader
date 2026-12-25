@@ -254,12 +254,13 @@ def test_the_app_named_is_looked_for_in_the_sport_named(board):
 
 def test_the_line_stands_in_order_with_the_boards_tools_open(board):
     p = board("nba", 402, 778, "light", app=True)
-    p.locator(".pg-board-tools").tap()
     find(p, "nba unders")
     p.wait_for_selector(".h-gq-ask")
     shot(p, "tools-typed-light")
     p.locator(".h-gq-ask").tap()
     p.wait_for_selector(".h-gq-undo")
+    p.locator(".pg-board-tools").tap()
+    p.wait_for_selector("#hub-board-section[data-pg-tools=open]")
     shot(p, "tools-on-light")
     a, b = (p.locator(s).first.bounding_box() for s in (BOX, ROW))
     assert a["height"] > 0 and a["y"] + a["height"] <= b["y"] and p.evaluate("document.documentElement.scrollWidth <= innerWidth")
