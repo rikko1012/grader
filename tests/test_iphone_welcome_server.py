@@ -101,6 +101,7 @@ def test_only_anonymous_app_root_varies_and_cache_never_crosses(request_page):
 
 def test_app_marker_never_grants_access_or_replaces_an_account(request_page, monkeypatch):
     get = request_page
+    monkeypatch.setenv("SCOUT_APP_SCALE", "1")              # the app's own size (Dec 24) is one number in the head: tests/test_app_size_1224_browser.py
     for feel in ("1", "0"):
         monkeypatch.setenv("SCOUT_APP_FEEL", feel)
         monkeypatch.setenv("SCOUT_ASSET_VERSIONS", "0" if feel == "1" else "1")      # the versioned names in the app's copy: tests/test_app_native_1223.py
