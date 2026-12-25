@@ -481,7 +481,7 @@ def test_a_payment_apple_still_tries_to_take_leads_to_apple_and_not_to_whop(plan
     assert p.evaluate("Object.keys(localStorage)") == []
 
 
-# What builds 8 and 9 of the app say with 'failed' (ios/Grader/Purchase.swift, AccessIssue.words), word for word. The app's code is not on this branch,
+# What the app says with 'failed' since build 8 (ios/Grader/Purchase.swift, AccessIssue.words), word for word. The app's code is not on this branch,
 # and the page knows two of these faults by their words: change them there and here together.
 SENTENCES = {
     "Restore purchases": ["Apple took the order, but its record couldn’t be checked. Tap Restore purchases. That never charges you.",
@@ -499,7 +499,8 @@ SENTENCES = {
         "Apple didn’t complete this purchase (code 12). Check your Apple Account in Settings, then try again. Nothing was bought.",
         "Apple hasn’t confirmed a payment (code 12). You can try again, or tap Restore if you already paid.",
         "The connection to Apple dropped. Apple hasn’t confirmed a payment. You can try again, or tap Restore if you already paid.",
-        "This stopped because your session changed. You can try again, or tap Restore if you already paid.", NEUTRAL]}
+        "This stopped because your session changed. You can try again, or tap Restore if you already paid.",
+        "Apple reports no running Prop Grader plan for this purchase. Check it with Apple, or subscribe again.", NEUTRAL]}
 
 
 @pytest.mark.parametrize("first", list(SENTENCES))
@@ -603,7 +604,8 @@ def test_the_words_under_the_plans_and_the_list_keep_apart(plan, size):
 def test_prices_of_other_countries_fit_and_are_written_as_the_app_store_does(plan, size):
     p = plan(size=size)
     for month, year, spread in (("COP 89,900.00", "COP 899,900.00", "COP 74,991.67 a month"), ("₹1,999.00", "₹19,999.00", "₹1,666.59 a month"), ("89.900,00 COP", "899.900,00 COP", "74.991,67 COP a month"),
-                                ("19,99\u00a0€", "199,99\u00a0€", "16,67\u00a0€ a month"), ("$1999.00", "$19999.00", "$1666.59 a month")):
+                                ("19,99\u00a0€", "199,99\u00a0€", "16,67\u00a0€ a month"), ("$1999.00", "$19999.00", "$1666.59 a month"),
+                                ("MX$399.00", "MX$3,999.00", "MX$333.25 a month"), ("CHF 1’111.99", "CHF 11’119.99", "CHF 926.67 a month")):
         p.evaluate("([m, y]) => pgPrices({monthly: m, yearly: y})", [month, year])
         note = p.locator(".stop[data-id='yearly'] em").text_content() if p.locator(".stop[data-id='yearly'] em").count() else None
         assert note == spread
