@@ -67,8 +67,7 @@ def _run(run):
                 return
             for step, cmd in commands(Path(td) / "rows.jsonl", out):
                 _S["step"] = step
-                p = run(cmd, cwd=str(R.ROOT), capture_output=True, text=True, timeout=R.TIMEOUT_S,
-                        preexec_fn=R._nice if R.os.name == "posix" else None)
+                p = run(R.low(cmd), cwd=str(R.ROOT), capture_output=True, text=True, timeout=R.TIMEOUT_S)
                 _S["tail"][step] = {"exit": p.returncode, "stdout": (p.stdout or "")[-R.TAIL:], "stderr": (p.stderr or "")[-R.TAIL:]}
                 if p.returncode:
                     _S["result"] = f"{step} failed (exit {p.returncode})"
