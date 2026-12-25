@@ -628,23 +628,37 @@ def _member(user):
     return workspace_api.member_key(_sid(user))
 
 
+def _just_signed_in(h):
+    at = whop_auth.signed_in_at(h.cookie(whop_auth.COOKIE))
+    return -60 <= time.time() - at <= RECENT_S
+
+
 def _recent(h):
     sess = h.member() or {}
     if sess.get("billing_provider") == "apple" and sess.get("ok") is False:
         return True                                     # ended or not paid: Apple gives no new sign-in without a new subscription
-    at = whop_auth.signed_in_at(h.cookie(whop_auth.COOKIE))
-    return -60 <= time.time() - at <= RECENT_S
+    return _just_signed_in(h)
+
+
+def _named(h):
+    """Who this browser's sign-in names, also one that has ended. None: there is none."""
+    s = whop_auth._content(h.cookie(whop_auth.COOKIE))
+    if not isinstance(s, dict):
+        return None
+    import apple_purchase
+    return s.get("u") or (apple_purchase._user(s) if s.get("apple") and s.get("env") else None)
 
 
 def _open_job(h, note):
     """The deletion this browser began, while it is open (20 minutes at least): by the note of its answer, or by the sign-in it ended, when
     that answer never arrived."""
-    _load()
-    s, user = whop_auth._content(h.cookie(whop_auth.COOKIE)), None
-    if isinstance(s, dict):
-        import apple_purchase
-        user = s.get("u") or (apple_purchase._user(s) if s.get("apple") and s.get("env") else None)
+    user = _named(h)
     return next((j for j in list(_ST["jobs"].values()) if code(j.user) == note.get("gone") or j.user == user), None)
+
+
+def drop_note(h):
+    """The Set-Cookie that takes the last page's note away, for a browser that has one: with a sign-in, a sign-out and for whoever is signed in."""
+    return [f"{DONE_COOKIE}=; Max-Age=0; Path=/"] if h.cookie(DONE_COOKIE) else []
 
 
 def _cookies(h, user):
@@ -696,6 +710,11 @@ def handle_post(h, srv, n):
         return h.send(409, {"error": "account_changed"})
     if not _recent(h):
         return h.send(409, {"error": "sign_in_again"})
+    if not _just_signed_in(h):                          # an Apple plan that looked ended, and that can also mean "not known": Apple itself says so now
+        import apple_purchase
+        now = apple_purchase.state_now(h.cookie(whop_auth.COOKIE))
+        if now not in ("ended", "due"):
+            return h.send(409, {"error": "sign_in_again"}) if now == "yes" else h.send(503, {"error": "in_a_minute"})
     if not ready(srv, user):                            # nothing was written: the member stays signed in and all the data stands
         return h.send(503, {"error": "in_a_minute"})
     try:
@@ -749,14 +768,16 @@ def handle_get(h, srv, q):
     note = whop_auth._unsign(h.cookie(DONE_COOKIE)) or {}
     if not note.get("gone") or not 0 <= time.time() - note.get("t", 0) <= 900:
         note = {}
-    last, sess = q["account"] == "deleted", h.member() or {}
-    job = _open_job(h, note)
+    last, sess, named = q["account"] == "deleted", h.member() or {}, _named(h)
+    if sess.get("user") or (named and code(named) != note.get("gone")):
+        note = {}                                       # somebody is signed in, or the last sign-in here was another member's: not their deletion
+    read, job = _load(), _open_job(h, note)
     ended = job and not job.back and not sess.get("user")       # and not back yet: they may never have seen the last page, on either address
     if last and not note and not ended:
-        h.redirect("/")
+        h.redirect("/", drop_note(h))
         return True
-    if last or ended:
-        _show(h, "done" if job is None or job.told() else "finishing")
+    if last or ended or (note and not read):            # a record that cannot be read now does not say that all is done
+        _show(h, "done" if read and (job is None or job.told()) else "finishing")
         return True
     if not sess.get("user"):
         _show(h, "out")

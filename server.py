@@ -6747,14 +6747,16 @@ class Handler(BaseHTTPRequestHandler):
                         path, hash_, frag = back.partition("#")
                         return self.redirect(path + ("&" if "?" in path else "?") + "signin_error=" + whop_auth.error_code(msg) + hash_ + frag)
                     return self.redirect("/?signin_error=" + whop_auth.error_code(msg))
+                import account_delete
                 return self.redirect(back, [whop_auth.set_cookie(value, whop_auth.sign_in_age(value)),
                                             f"{whop_auth.PKCE_COOKIE}=; Max-Age=0; Path=/",
-                                            f"{reviews.NEXT_COOKIE}=; Max-Age=0; Path=/"])
+                                            f"{reviews.NEXT_COOKIE}=; Max-Age=0; Path=/", *account_delete.drop_note(self)])
             if u.path == whop_auth.HOME_PATH and whop_auth.enabled() and whop_auth.find_on():
                 return self._signin_home(q)
             if u.path == "/auth/logout":
+                import account_delete
                 whop_auth.end_session(self.cookie(whop_auth.COOKIE))
-                return self.redirect("/", [whop_auth.set_cookie("", 0)])
+                return self.redirect("/", [whop_auth.set_cookie("", 0), *account_delete.drop_note(self)])
             if u.path in ("/api/search", "/api/grade", "/api/board", "/api/line_check", "/api/match_compare", "/api/moneylines", "/api/moneyline-games", "/api/veto",
                           "/api/slip_studio/batch", "/api/slip_studio/capacity", "/api/slip_studio/history", "/api/slip_studio/tails",
                           "/api/results") and not self.allowed():

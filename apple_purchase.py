@@ -359,6 +359,20 @@ def session(value):
     return out
 
 
+def state_now(value):
+    """Apple's own word of this very moment on a cookie of ours: "yes", "ended" or "due"; None without a clear answer (Apple is silent, or too
+    many are asking). For the one place where "not known" must never count as "ended": an account deletion on an old sign-in."""
+    got = _read(value)
+    if not got or not _buying.acquire(timeout=3):          # not _asking: page reads can fill that one
+        return None
+    try:
+        return _ask(got[0], got[1]["apple"], fresh=True)[1]
+    except Exception:
+        return None
+    finally:
+        _buying.release()
+
+
 # ---------------------------------------------------------------- the two addresses that take something
 def exchange(jws):
     """The phone's signed record -> (cookie value, seconds). The app sends it at every start too, so a yes of the last RECHECK_S is good here as
