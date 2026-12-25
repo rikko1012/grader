@@ -263,7 +263,9 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
     if not restore:
         html = re.sub(r'[ \t]*<button\b[^>]*class="have rest"[^>]*>.*?</button>\s*?\n', "", html)
     if account:                                             # someone signed in with a Whop account that has no membership, or a payment that failed
-        html = html.replace('<html lang="en">', f'<html lang="en" data-account="{account if account in ACCOUNTS else "none"}">', 1)
+        html, told = re.subn(r'<html lang="en"(?=[ >])', f'<html lang="en" data-account="{account if account in ACCOUNTS else "none"}"', html, count=1)
+        if not told:                                        # Dec 24: a style on this tag hid the mark for a day, and nobody was told anything
+            raise ValueError("the tour's first tag cannot carry the account")
     for mark, (name, kind) in INLINE.items():
         html = html.replace(mark, _uri(files[name], kind))
     left = re.search(r"__[A-Z][A-Z_]+__|/\*TOUR_[A-Z]+\*/", html.replace("__TOUR_DATA__", "", 1))

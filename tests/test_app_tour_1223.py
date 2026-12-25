@@ -122,7 +122,7 @@ def test_safari_members_and_the_website_never_see_it(site, monkeypatch):
 
 def test_an_account_without_a_membership_is_told_so(site, monkeypatch):
     status, h, body = get(site, session=cookie(False))
-    assert status == 200 and b'<html lang="en" data-account="none">' in body and b"No membership on this account" in body
+    assert status == 200 and b'<html lang="en" data-account="none"' in body and b"No membership on this account" in body
     assert h["Cache-Control"] == "private, no-store" and site.asked == ["user_1"]
     assert b"Tester" not in body and b"user_1" not in body                                     # the same bytes for everybody
     said = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body.decode()))                          # Whop knows a buyer by the email, so that is what is named
@@ -145,7 +145,7 @@ def test_an_account_without_a_membership_is_told_so(site, monkeypatch):
 def test_an_account_whose_payment_failed_is_told_that_and_not_that_it_has_nothing(site, monkeypatch):
     monkeypatch.setattr(whop_auth, "past_due", lambda user: user == "user_late")
     status, h, body = get(site, session=cookie(False, "user_late"))
-    assert status == 200 and b'<html lang="en" data-account="due">' in body and h["Cache-Control"] == "private, no-store" and b"user_late" not in body
+    assert status == 200 and b'<html lang="en" data-account="due"' in body and h["Cache-Control"] == "private, no-store" and b"user_late" not in body
     assert b'data-account="none"' in get(site, session=cookie(False))[2]                       # and nobody else reads it
     me = lambda user: json.loads(get(site, "/auth/me", session=cookie(False, user))[2])         # noqa: E731
     assert me("user_late")["past_due"] is True and "past_due" not in me("user_1")
