@@ -493,6 +493,71 @@ def test_the_easiest_line_on_the_real_route(env, monkeypatch):  # noqa: F811
         genie.reset()
 
 
+# ------------------------------------------------------------------------------------------- the same call for other lists of ours
+
+def side_of(said):
+    v = said["side"]
+    return {"side": v, "more": []} if v in genie_ai.SIDES else genie_ai.OFF if v == "off" else None
+
+
+def says(**kw):
+    return lambda c, r: c.sendall(http_bytes(said(json.dumps(kw))))
+
+
+def test_choose_sends_the_text_and_our_words_and_returns_only_what_read_made(stub):
+    stub.reply = says(side="under", note="He is hurt.")
+    got = genie_ai.choose("  gimme   lows ", "OUR WORDS", side_of, kind="board")
+    assert got == {"side": "under", "more": []}
+    assert stub.requests[0]["body"]["systemInstruction"] == {"parts": [{"text": "OUR WORDS"}]}
+    assert stub.requests[0]["body"]["contents"] == [{"role": "user", "parts": [{"text": 'Question: "gimme lows"'}]}]
+    got["more"].append("mine")                                                     # what one caller does to its answer stays its own
+    assert genie_ai.choose("Gimme lows?", "OUR WORDS", side_of, kind="board") == {"side": "under", "more": []} and len(stub.requests) == 1
+
+
+def test_choose_keeps_each_use_apart(stub):
+    stub.reply = says(side="under", topics=["pick"])
+    assert genie_ai.choose(ASK, "A", side_of, kind="board")["side"] == "under"
+    assert genie_ai.route(ASK)["topics"] == ["pick"] and genie_ai.choose(ASK, "A", side_of, kind="build") and genie_ai.choose(ASK, "B", side_of, kind="build")
+    assert len(stub.requests) == 4 and len(genie_ai._CACHE) == 4
+
+
+def test_choose_shares_the_caps_the_pause_and_the_slots(stub, monkeypatch):
+    assert genie_ai.choose(ASK, "A", side_of, lambda: False, "board") is None and not stub.requests and genie_ai._COUNTS["capped"] == 1
+    for reply in (says(side="up"), says(nothing=1), lambda c, r: c.sendall(http_bytes(said("[1]")))):
+        stub.reply = reply
+        assert genie_ai.choose(ASK, "A", side_of, kind="board") is None
+    assert genie_ai._COUNTS["parse"] == 3
+    stub.reply = says(side="off")
+    assert genie_ai.choose("weather", "A", side_of, kind="board") == genie_ai.OFF
+    stub.reply = BAD["http 500"][0]
+    for i in range(5):
+        assert genie_ai.choose(f"q{i}", "A", side_of, kind="board") is None
+    assert genie_ai._COUNTS["http_500"] == genie_ai.FAILS and genie_ai.route("a card's question") is None and genie_ai._COUNTS["paused"] == 3
+    monkeypatch.setenv("SCOUT_GENIE_AI", "0")
+    genie_ai._STATE["until"] = 0.0
+    n = len(stub.requests)
+    assert genie_ai.choose("one more", "A", side_of) is None and genie_ai.choose(" ?! ", "A", side_of) is None and len(stub.requests) == n
+
+
+def test_the_same_request_at_once_is_one_call(stub):
+    stub.reply = lambda c, r: (time.sleep(0.4), says(side="over")(c, r))
+    got = []
+    ts = [threading.Thread(target=lambda: got.append(genie_ai.choose(ASK, "A", side_of, kind="board"))) for _ in range(8)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert got == [{"side": "over", "more": []}] * 8 and len(stub.requests) == 1 and len({id(g) for g in got}) == 8
+
+
+def test_pick_returns_names_of_the_given_list_only(stub):
+    about = {"weakest": "the one to drop", "risk": "what could go wrong"}
+    for names, want in ((["risk", "He is hurt", "weakest", "risk"], ["risk", "weakest"]), (["off_topic"], genie_ai.OFF), (["pick"], None), ("risk", None)):
+        genie_ai.reset()
+        stub.reply = says(topics=names)
+        assert genie_ai.pick("which one stinks", about, kind="slip") == want, names
+    sent = stub.requests[0]["body"]
+    assert "- weakest: the one to drop" in sent["systemInstruction"]["parts"][0]["text"] and sent["contents"][0]["parts"][0]["text"] == 'Question: "which one stinks"'
+
+
 # ------------------------------------------------------------------------------------------- the member's permission
 
 def choose(web, yes, user="u1"):
@@ -671,13 +736,19 @@ def test_only_the_members_route_can_ask():
                 if "genie_ai" in names:
                     users.setdefault(p.name, 0)
                     users[p.name] += 1
-    assert users == {"workspace_api.py": 2, "server.py": 1, "legal.py": 1, "account_delete.py": 1}
+    assert users == {"workspace_api.py": 3, "distinct_api.py": 1, "server.py": 1, "legal.py": 1, "account_delete.py": 1}    # 2026-12-25: + the board's and Auto-build's typed requests (post_genie_ask), the slip's questions
     assert re.findall(r"genie_ai\.(\w+)", (ROOT / "account_delete.py").read_text(encoding="utf-8")) == ["forget"]      # it only deletes
     src = (ROOT / "workspace_api.py").read_text(encoding="utf-8")
-    assert src.count("genie_ai.route(") == 1 and "genie_ai.route(" in src[src.index("def post_genie("):src.index("def _record_for(")]
-    body = src[src.index("def post_genie("):src.index("def _record_for(")]
+    assert src.count("genie_ai.route(") == 1 and "genie_ai.route(" in src[src.index("def post_genie("):src.index("GENIE_ASK_PER_MIN =")]
+    body = src[src.index("def post_genie("):src.index("GENIE_ASK_PER_MIN =")]
     assert body.index("genie_ai.permission(") < body.index('if allowed == "yes" and not known:') < body.index("genie_ai.route(")
-    assert "genie_ai.ask" not in src and re.findall(r"genie_ai\.(\w+)", (ROOT / "legal.py").read_text(encoding="utf-8").split("def page(")[1]) == ["active"]
+    typed = src[src.index("def post_genie_ask("):src.index("def _record_for(")]
+    slip = (ROOT / "distinct_api.py").read_text(encoding="utf-8")
+    assert src.count("genie_ai.choose(") == typed.count("genie_ai.choose(") == slip.count("genie_ai.pick(") == 1 and "genie_ai.choose" not in slip and "genie_ai.pick" not in src
+    for part, call_ in ((typed, "genie_ai.choose("), (slip[slip.index("def post_genie_slip("):], "genie_ai.pick(")):
+        assert part.index("genie_ai.permission(") < part.index('allowed == "yes" or ask_first') < part.index(call_)
+        assert re.search(r'lambda: genie_ai\.permission\([^)]*\(\), member\) == "yes"\s+and genie_ai\.reserve\(', part[part.index(call_):])
+    assert not re.search(r"genie_ai\.ask\b", src + slip) and re.findall(r"genie_ai\.(\w+)", (ROOT / "legal.py").read_text(encoding="utf-8").split("def page(")[1]) == ["active"]
 
 
 def test_the_tour_makes_no_call(stub, monkeypatch):
@@ -820,8 +891,9 @@ def test_the_probe_names_a_wrong_key_or_model_even_while_paused(web, monkeypatch
 
 def test_the_policy_names_google_only_while_questions_go_there(stub, monkeypatch):
     from tests.test_legal_1210 import _text
-    sentence = ("If you allow it, a question you type on a prop card is sent to Google's Gemini service to understand it. Only the question is sent, "
-                "not your name, email, account or slips, so leave personal details out of it. We save your answer, and you can change it where you ask.")
+    sentence = ("If you allow it, a question or request you type on a prop card, in the board's search, in Auto-build or about your slip can be sent to "
+                "Google's Gemini service to understand it. Only the words you type are sent, not your name, email, account or slips, so leave personal "
+                "details out of them. We save your answer, and you can change it where you ask.")
     for apple in (False, True):
         on = legal._body("/privacy", "https://x", apple_on=apple, genie_on=True).decode()
         off = legal._body("/privacy", "https://x", apple_on=apple).decode()

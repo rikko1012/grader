@@ -27,7 +27,8 @@ nothing counted for Global Privacy Control / Do Not Track (checked in the page a
 
 Since 2026-12-24, only while GEMINI_API_KEY is set and SCOUT_GENIE_AI is on, the question a member types on a prop card goes to Google's
 Gemini service if that member allowed it (genie_ai.py: the question and our own fixed text, nothing about the member or the line), and the
-policy says so.
+policy says so. Since 2026-12-25 the same holds for a request typed in the board's search or in Auto-build and a question about the slip, when our
+own rules cannot read it: the typed words only, never the slip.
 
 The iPhone welcome uses the same public legal text without the pixel. Each origin and presentation has a bounded cached
 body. send_shared keys its ETag and gzip on that body.
@@ -262,8 +263,9 @@ APPLE_NAMES = ("(Whop for sign-in, billing and ad measurement, and our hosting p
 
 # The Genie's question reader (genie_ai.py): said only while questions can go to Google. It follows the list of who we share with.
 SHARING_END = "protect the service and its members. "
-GENIE_WORDS = ("If you allow it, a question you type on a prop card is sent to Google's Gemini service to understand it. Only the question is sent, "
-               "not your name, email, account or slips, so leave personal details out of it. We save your answer, and you can change it where you ask. ")
+GENIE_WORDS = ("If you allow it, a question or request you type on a prop card, in the board's search, in Auto-build or about your slip can be sent to "
+               "Google's Gemini service to understand it. Only the words you type are sent, not your name, email, account or slips, so leave personal "
+               "details out of them. We save your answer, and you can change it where you ask. ")
 
 
 def _switches():

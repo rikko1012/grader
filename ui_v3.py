@@ -351,6 +351,8 @@ def bundle(name):
     if name in POLISH_PARTS and os.environ.get("SCOUT_WB_POLISH", "").strip() == "1":
         parts = tuple(parts) + POLISH_PARTS[name]
     # --- /changelog-bell-1220 ---
+    if name in GENIE_PARTS and "genieall" in launch_parts().split():
+        parts = tuple(parts) + tuple(p for p in GENIE_PARTS[name] if (V3 / p).exists())
     if name in APP_PARTS and app_feel_on():                                     # app-feel-1222, last: it only rearranges what is there
         parts = tuple(parts) + app_parts(name)
     key = (tuple(parts), tuple((V3 / p).stat().st_mtime for p in parts))      # the names too: a fresh checkout can give all files one time
@@ -378,9 +380,13 @@ def card_layout():
 # the parts that are on; the scripts only read it. LAUNCH_WAIT parts change the look of an approved page, so they stay off until the owner has
 # seen pictures. SCOUT_LAUNCH_ON=why,tour5 turns waiting parts on, SCOUT_LAUNCH_OFF=slide takes parts out (both read per request).
 # Dec 24, 2026, owner: "Turn it all on", "In app too": calmedge, evline, evtop, folding, tour5 and why are on. "store" waits for the App Store page.
-LAUNCH = ("app", "ask", "bar", "calmedge", "cancel", "crest", "empty", "ev", "evidence", "evline", "evtop", "failed", "folding", "games", "matchup",
+LAUNCH = ("app", "ask", "bar", "calmedge", "cancel", "crest", "empty", "ev", "evidence", "evline", "evtop", "failed", "folding", "games", "genieall", "matchup",
           "more", "offered", "place", "pointer", "share", "slide", "slip", "slippic", "theme", "throw", "tour5", "why", "windows")
 LAUNCH_WAIT = ("facts", "oneprop", "repeats", "slipcolor", "sortsheet", "store", "when")
+
+
+# genieall (launch part): the typed request on the board and in Auto-build. Only while the part is on, last before the app's own parts
+GENIE_PARTS = {"member.css": ("genie-board.css", "genie-build.css"), "member.js": ("genie-build.js",)}
 
 
 def launch_parts():

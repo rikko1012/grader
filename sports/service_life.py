@@ -14,6 +14,7 @@ Every function swallows its own errors: a full disk or a missing /sys file never
 from __future__ import annotations
 
 import ctypes
+import http.client
 import json
 import os
 import threading
@@ -30,7 +31,11 @@ CGROUP = "/sys/fs/cgroup"
 # Dec 25 2026: was this process healthy when Render asked it to stop? Render asks in the same way for a saved setting and for a service
 # whose health check has failed for 60 s; the site watch (site_watch._own_restarts) tells the owner unless the stop is proven orderly
 FAILS_S, GAP_S, LATELY_S = 60, 50, 180
-_HEALTH = {"born": time.monotonic(), "answered": None, "gap": None, "kills": None, "killed": None}
+# Render also counts an answer that takes longer than ASK_S as none. How long one took can only be seen from outside the request (it may wait
+# at the door), and at the stop nobody opens the door any more: so the service asks itself all the time (ask_forever).
+# SPORTS_STOP_ASK=0 = no such questions, and only how often Render was answered counts
+ASK_S, PULSE_S, ASKER = 5.0, 20, "sports service, its own question"
+_HEALTH = {"born": time.monotonic(), "answered": None, "gap": None, "kills": None, "killed": None, "door": None, "slow": None}
 _CLAIMED = []
 
 
@@ -107,6 +112,39 @@ def answered():
     _HEALTH["answered"] = now
 
 
+def asks():
+    return (os.environ.get("SPORTS_STOP_ASK") or "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def asked(status, took):
+    """How the service answered its own question. status 0 = not at all."""
+    _HEALTH["door" if status == 200 and took <= ASK_S else "slow"] = time.monotonic()
+
+
+def ask(port):
+    """Render's question at the own front door, on a new connection like Render's. Never raises."""
+    t0, status = time.monotonic(), 0
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=ASK_S)
+        try:
+            c.request("GET", "/api/sports/health", headers={"User-Agent": ASKER, "Connection": "close"})
+            r = c.getresponse()
+            r.read(100_000)
+            status = r.status
+        finally:
+            c.close()
+    except (OSError, http.client.HTTPException):
+        pass
+    asked(status, time.monotonic() - t0)
+
+
+def ask_forever(port):
+    """On a thread of its own: the memory watchdog never waits for an answer."""
+    while asks():
+        time.sleep(PULSE_S)
+        ask(port)
+
+
 def _note_kills(cg):
     """Has the system killed a process of this container since the last reading?"""
     n = (cg.get("events") or {}).get("oom_kill")
@@ -128,6 +166,8 @@ def stop_doubt():
             return ""                                   # not even up for as long as a health check has to fail
         if _HEALTH["answered"] is None or now - _HEALTH["answered"] >= GAP_S or late("gap"):
             return "it had not been answering the health check"
+        if asks() and (_HEALTH["door"] is None or now - _HEALTH["door"] >= GAP_S or late("slow")):
+            return "it had been taking too long to answer the health check"
         return ""
     except Exception:                                   # noqa: BLE001 - never block the exit
         return "it could not be checked whether it was still answering"

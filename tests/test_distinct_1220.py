@@ -164,6 +164,56 @@ def test_genie_slip_answers_from_facts_and_checks_numbers(monkeypatch):
     assert kept == [] and removed == 1                                         # the same check drops a number the facts do not hold
 
 
+def _two(chances=(0.642, 0.541), events=("m1", "m2"), sides=("over", "under"), **kw):
+    legs = [{"i": i, "player": p, "sport": "cs2", "side": s, "line": ln, "line_now": ln, "stat_label": "Kills", "state": "same", "chance": c, "on_side": True,
+             "grader_side": s, "event": ev, "event_label": "Alpha vs Bravo", "read": f"{g} {s.title()} · {c * 100:.1f}%"}
+            for i, (p, s, ln, c, ev, g) in enumerate(zip(("ZywOo", "ropz"), sides, (36.5, 32.5), chances, events, ("A", "Lean")))]
+    return {"version": core.VERSION, "legs": legs, "balance": [], "pairs": [], "rechecks": [], "unresolved": 0, "notes": {"pairs": None, "rechecks": None},
+            "summary": ["2 legs across 2 matches · Grader's side on 2 of 2.", "All 2 lines are as you added them."],
+            "strongest": {"leg": 0, "text": "Grader's strongest leg here: ZywOo Over 36.5 Kills · A Over · 64.2%."}, **kw}
+
+
+def test_slip_genie_weakest_and_overview():
+    """Gemini's rules from 9ed77430: the lowest chance among the legs, and the slip as a whole."""
+    f = _two()
+    for q in ("Which leg is weakest?", "which pick is weakest", "what should I drop", "which one would you swap"):
+        out = core.genie_slip(f, q)
+        assert out["matched"] and out["topics"] == ["weakest"] and out["removed_numbers"] == 0, q
+        assert out["sentences"] == ["Lowest-chance leg here: ropz Under 32.5 Kills · Lean Under · 54.1%."]
+    out = core.genie_slip(f, "Give me a breakdown of this slip")
+    assert out["matched"] and out["removed_numbers"] == 0 and "ZywOo" in " ".join(out["sentences"]) and "ropz" in " ".join(out["sentences"])
+    assert not core.genie_slip(dict(f, unresolved=1), "which pick is weakest")["matched"]          # an unread leg could be the weakest
+
+
+def test_the_weakest_leg_is_the_one_grader_is_most_against():
+    def leg(i, side, g_side, chance):                                          # the chance printed is Grader's side's
+        return {"i": i, "player": f"P{i}", "side": side, "grader_side": g_side, "on_side": side == g_side, "chance": chance, "state": "same", "line": 20.5, "stat_label": "Points", "read": "x"}
+    a52, b75, c60 = leg(0, "over", "under", .52), leg(1, "over", "under", .75), leg(2, "under", "under", .60)
+    for legs, want in (([a52, b75, c60], 1), ([b75, a52], 1), ([a52, c60], 0), ([c60, leg(3, "over", "over", .55)], 3), ([leg(4, "over", "under", None), leg(5, "over", "over", .505)], 5)):
+        assert core.weakest_leg({"legs": legs})["leg"] == want
+    assert core.weakest_leg({"legs": [leg(4, "over", "under", None), leg(6, "over", "over", None)]}) is None
+
+
+def test_slip_genie_names_who_shares_a_match():
+    q = "are any in the same game"
+    assert core.genie_slip(_two(), q)["sentences"] == ["No two picks on this slip are in the same match."]
+    out = core.genie_slip(_two(events=("m1", "m1")), q, persona=True)
+    assert out["topics"] == ["same_match"] and out["sentences"] == ["ZywOo and ropz are in the same match (Alpha vs Bravo)."] and out["intro"]
+    assert not core.genie_slip(_two(unresolved=1), q)["matched"] and not core.genie_slip(_two(events=("m1", None)), q)["matched"]     # not known: not said
+    a, b = rec("1", "Ann", "under", 25.5), rec("2", "Bo", "under", 20.5)
+    f = core.slip_facts([leg(a, "under"), leg(b, "under")], {"cs2": core.Board([a, b])}, None, now=NOW)
+    assert core.genie_slip(f, q)["sentences"] == ["Ann and Bo are in the same match (Alpha vs Bravo)."]
+
+
+def test_slip_genie_words_count_from_their_start():
+    assert core.genie_topics("which one should I remove") == ["weakest"]                 # not "move"
+    assert core.genie_topics("is it close") == [] and core.genie_topics("any changes?") == ["changed"]
+    assert core.genie_topics("two from the same team?") == ["risk"]
+    assert set(core.GENIE_ABOUT) == {n for n, _ in core.GENIE_TOPICS} == set(core.GENIE_OPEN)
+    assert core.genie_slip(_two(), "hm", topics=["weakest", "nope"])["topics"] == ["weakest"] and not core.genie_slip(_two(), "weakest", topics=[])["matched"]
+    assert core.copy_problems([core.genie_slip(_two(), n, topics=[n]) for n in core.GENIE_ABOUT]) == []
+
+
 # ---------------------------------------------------------------------------------------------------------------- pure: watch
 
 def receipt(rid, r, side, line, scout_side, start=None):
@@ -369,6 +419,49 @@ def test_slip_explain_and_genie_slip_over_http(srv):
     assert st == 200 and not g["matched"] and g["quota"]["questions_used"] == 1      # unmatched: free
 
 
+def test_a_slip_question_goes_to_google_only_when_our_words_have_nothing_and_after_allow(srv, monkeypatch):
+    import genie_ai
+    from tests.genie_stub import Stub, http_bytes, topics, wait_free
+    google = Stub().install(monkeypatch)
+    google.reply = lambda c, r: c.sendall(http_bytes(topics("weakest", "He is hurt")))
+    a, b = rec("1", "Ann", "under", 25.5, p_under=0.661), rec("2", "Bo", "under", 20.5, p_under=0.58)
+    srv["board"]["recs"] = [a, b]
+    legs = [wire(leg(a, "under"), 0), wire(leg(b, "under"), 1)]
+
+    def ask(q, user="u1", **kw):
+        return req(srv, "POST", "genie-slip", dict({"legs": legs, "question": q}, **kw), user=user)[:2]
+    try:
+        st, own = ask("which pick is weakest", ask_first=True)                              # our own words: no panel, no call
+        assert st == 200 and own["matched"] and own["ai_permission"] == "ask" and "Bo" in own["sentences"][0] and not google.requests
+        odd = "whos gonna let me down"
+        assert ask(odd, ask_first=True) == (200, {"ai_permission": "ask"})
+        st, out = ask(odd)                                                                  # a page from before this: the help text
+        assert st == 200 and not out["matched"] and not google.requests
+        assert ask(odd, ai_permission="yes")[0] == 400
+        st, out = ask(odd, ai_permission=False)
+        assert not out["matched"] and out["ai_permission"] == "no" and not google.requests
+        st, out = ask(odd, ai_permission=True)
+        assert st == 200 and out["topics"] == ["weakest"] and out["sentences"] == own["sentences"] and out["quota"]["questions_used"] == 2
+        sent = json.dumps(google.requests)
+        assert len(google.requests) == 1 and odd in sent and not any(w in sent for w in ("Ann", "Bo ", "25.5", "20.5", "58.0", "Alpha", "Kills", "u1", "wm-"))
+        google.reply = lambda c, r: c.sendall(http_bytes(topics("off_topic")))
+        st, out = ask("when was messi born")
+        assert not out["matched"] and out["quota"]["questions_used"] == 2                   # free
+        google.reply = lambda c, r: c.sendall(http_bytes(b"{}", 500))
+        assert ask("hmmm")[1]["matched"] is False
+        n = len(google.requests)
+        monkeypatch.setenv("SCOUT_LAUNCH_OFF", "genieall")                                  # as before all this
+        st, out = ask("another odd one", ask_first=True)
+        assert st == 200 and "ai_permission" not in out and not out["matched"] and len(google.requests) == n
+        monkeypatch.delenv("SCOUT_LAUNCH_OFF")
+        monkeypatch.setenv("SCOUT_GENIE_DAILY", "2")
+        assert ask("one more odd one")[0] == 429 and len(google.requests) == n              # none left: no paid call
+    finally:
+        google.close()
+        wait_free()
+        genie_ai.reset()
+
+
 def test_slip_explain_follows_the_board_and_never_keeps_a_blip(srv, monkeypatch):
     """review-1220 MAJOR 1: the shared answer is keyed on the board read in this request (a generation, not id()), so a new board
     body shows without any other route rebuilding it; a board read that failed is answered and never kept."""
@@ -503,6 +596,7 @@ def test_bundle_parts_follow_the_flags(monkeypatch):
     monkeypatch.setenv("SCOUT_TOOLS_NEW", "0")                         # tools-new-1224: and the door to Sheets and Compare
     monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "0")                    # delacct-1224: and the row "Delete account"
     monkeypatch.setenv("SCOUT_APP_FEEL", "0")                                  # app-feel-1222: the installed app's parts too
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "genieall")                 # genieall-1225: and the typed requests
     off_js, off_css = ui_v3.bundle("member.js"), ui_v3.bundle("member.css")
     assert b"web/v3/distinct." not in off_js and b"web/v3/distinct." not in off_css
     parts = [p for p in ui_v3.BUNDLES["member.js"] if not (p in ui_v3.TOUR_PARTS and not ui_v3.tour_on())] if hasattr(ui_v3, "TOUR_PARTS") else ui_v3.BUNDLES["member.js"]

@@ -1,0 +1,21 @@
+/* v3 genie-build.css - the one field at the top of Auto-build (genie-build.js, launch part genieall) */
+html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section .gb-ask{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:14px 0 4px;padding:0;border:0;background:none;box-shadow:none;max-width:760px;font-family:var(--sc-font)}
+html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section .gb-row{display:flex;gap:8px}
+html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section .gb-row input{flex:1;min-width:0;min-height:48px;margin:0;padding:0 14px;border:0!important;border-radius:var(--sc-r-md);background:var(--sc-s2)!important;color:var(--sc-text)!important;-webkit-text-fill-color:currentColor;-webkit-appearance:none;box-shadow:var(--sc-ring);font:500 16px/1.2 var(--sc-font)}
+html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section .gb-row input::placeholder{color:var(--sc-muted);-webkit-text-fill-color:var(--sc-muted);opacity:1}
+html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section .gb-row input:focus-visible{outline:2px solid var(--sc-accent);outline-offset:2px}
+html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section #gb-go{flex:none;min-width:72px;min-height:48px;margin:0;padding:0 18px;border:0;border-radius:var(--sc-r-md);background:var(--sc-cta-bg);color:var(--sc-cta-ink);font:600 15px/1 var(--sc-font);cursor:pointer}
+html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section #gb-go[aria-disabled=true]{opacity:.55;cursor:wait}
+html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section #gb-out{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}
+html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section #gb-out>[role=status]:empty{display:none}
+html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section #gb-out p{margin:0;font:500 16px/1.4 var(--sc-font);color:var(--sc-text);overflow-wrap:anywhere}
+html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section #gb-out .gb-more{margin-top:2px;font-weight:400;font-size:15px;color:var(--sc-muted)}
+html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section .gb-chips{display:flex;gap:8px;min-width:0;overflow-x:auto;padding:1px;scrollbar-width:none;overscroll-behavior-x:contain}
+html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section .gb-chips::-webkit-scrollbar{display:none}
+html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section .gb-chip{flex:none;min-height:44px;margin:0;padding:0 14px;border:0;border-radius:999px;background:var(--sc-s2);color:var(--sc-text);box-shadow:inset 0 0 0 1px var(--sc-edge);font:500 15px/1.2 var(--sc-font);white-space:nowrap;cursor:pointer}
+html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section #gb-out .h-gem{padding:16px;border-radius:var(--sc-r-md);background:var(--sc-s2);box-shadow:inset 0 0 0 1px var(--sc-hair)}
+html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section #gb-out .h-gem :is(h4,a){color:var(--sc-text)}
+html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section #gb-out .h-gem-row button{min-height:46px;border:0;border-radius:var(--sc-r-md);background:var(--sc-bg);color:var(--sc-text);font:600 15px/1 var(--sc-font);box-shadow:inset 0 0 0 1px var(--sc-hair)}
+@media(max-width:899px){
+  html[data-ui-v3][data-launch~=genieall] #u-hub #hub-studio-section :is(.gb-row input,#gb-go,.gb-chip,#gb-out .h-gem-row button,#gb-out .h-gem-note a){min-height:59px}
+}

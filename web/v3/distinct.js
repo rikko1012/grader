@@ -8,7 +8,7 @@
      pairs that tie legs of one match, what changed since each leg was added, Grader's strongest leg. POST /api/upgrade/slip-explain
      once per slip change (debounced), from the legs the hub already holds (window.GraderDistinct, no other request).
    - Ask the Genie about this slip (K6 slip, SCOUT_WB_GENIE_SLIP + SCOUT_GENIE): four questions answered from the same saved facts,
-     charged to the Genie's daily allowance only when answered.
+     charged to the Genie's daily allowance only when answered. Launch part genieall: the member can type the question too.
    - My picks (SCOUT_WB_TRACK_WATCH / SCOUT_WB_MYPICKS): "Updates on your tracked picks" (definite changes before lock: line moved,
      Grader's side changed, the app pulled the line), "Line seen vs close" counts, "My tendencies" (shares of your own tracked picks, no
      outcomes), a close chip on each receipt and "Review this slip" on each settled slip.
@@ -23,7 +23,7 @@
      route answers its features; a route answering 403 / 404 turns its own part off) */
   var F = {slip: true, genie: false, watch: true, mypicks: true, share: false};
   var S = {sig: '', facts: null, factsSig: '', trySig: '', busy: false, timer: 0, open: false, genie: null, genieBusy: false, events: null, review: null,
-           reviewRev: null, reviewAt: 0, eventsAt: 0, openReview: {}, reviewWait: 0, explainWait: 0, explainTries: 0, gen: 0};
+           reviewRev: null, reviewAt: 0, eventsAt: 0, openReview: {}, typed: '', asked: '', perm: null, reviewWait: 0, explainWait: 0, explainTries: 0, gen: 0};
   var REVIEW_TTL = 600000;          /* the server keeps my-review 10 minutes: a close saved after the page loaded shows within that */
   /* a busy / limited answer: wait what Retry-After says, at least `floor` seconds (my-review 60 s, the slip check 3 s) */
   function retryAfter(r, floor) { var s = r && r.retry ? parseInt(r.retry, 10) : 0; return Math.max(floor == null ? 60 : floor, isFinite(s) ? s : 0) * 1000; }
@@ -111,8 +111,31 @@
       esc(SIDE[f.side] || '') + ' ' + esc(lineTxt(f.line)) + '</strong>' + moved + gone + '<small>' + esc([f.stat_label, f.period_label].filter(Boolean).join(' \u00b7 ')) +
       '</small></div>' + readTile(f) + '</li>';
   }
+  /* genieall: the member types the question in the open explanation; the words typed live in S.typed and are put back after a repaint */
+  function typing() { return / genieall /.test(' ' + (document.documentElement.getAttribute('data-launch') || '') + ' '); }
+  function plain(t) { return String(t).replace(/That wish is outside my lamp\.\s*/, '').replace(/[\ud83c-\ud83e][\udc00-\udfff]/g, '').trim(); }
+  var ASKS = [['Which pick is weakest?', 'Weakest pick'], ['Are any in the same game?', 'Same game'], ['What could sink this slip?', 'Risks'],
+              ['Which leg does Grader like most?', 'Strongest pick'], ['What changed since I added them?', 'Changes']];
+  function askHtml() {
+    var g = S.genie, out;
+    if (S.perm) {
+      out = '<div class="dx-gem" role="dialog" aria-label="Let Google\u2019s Gemini read your questions?" tabindex="-1"><h4>Let Google\u2019s Gemini read your questions?</h4>' +
+        '<p>Google\u2019s AI works out what you mean. It gets only the question, not your name, email, account or slips.</p>' +
+        '<div><button type="button" data-dx="genie-ok" data-id="0">Not now</button><button type="button" data-dx="genie-ok" data-id="1">Allow</button></div>' +
+        '<a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></div>';
+    } else {
+      out = '<div class="dx-chips" role="group" aria-label="Suggested questions">' + ASKS.map(function (q) {
+        return '<button type="button" class="dx-chip" data-dx="genie" data-q="' + esc(q[0]) + '" aria-pressed="' + (S.asked === q[0] && !!g) + '"' + (S.genieBusy ? ' aria-disabled="true"' : '') + '>' + esc(q[1]) + '</button>';
+      }).join('') + '</div><div class="dx-ask-out" role="status" aria-live="polite">' + (S.genieBusy ? '<div class="dx-genie-w"><p>Checking this slip\u2026</p></div>' :
+        g ? '<div class="dx-genie-a">' + (g.sentences || []).map(function (t) { return '<p>' + esc(plain(t)) + '</p>'; }).join('') +
+          (g.quota && num(g.quota.remaining_questions) ? '<small>' + esc(String(g.quota.remaining_questions)) + ' Genie questions left today</small>' : '') + '</div>' : '') + '</div>';
+    }
+    return '<form class="dx-genie dx-ask" data-dx-ask novalidate><div class="dx-ask-row"><input type="text" maxlength="300" autocomplete="off" enterkeyhint="go" placeholder="Ask about this slip" aria-label="Ask about this slip">' +
+      '<button type="submit"' + (S.genieBusy ? ' aria-disabled="true"' : '') + '>Ask</button></div>' + out + '</form>';
+  }
   function genieHtml() {
     if (!F.genie || !S.facts) return '';
+    if (typing()) return askHtml();
     var g = S.genie, qs = ['Why do these legs go together?', 'What could sink this slip?', 'What changed since I added them?', 'Which leg does Grader like most?'];
     var ans = g ? '<div class="dx-genie-a" role="status">' + (g.intro ? '<p class="dx-genie-intro">' + esc(g.intro) + '</p>' : '') +
       (g.sentences || []).map(function (s) { return '<p>' + esc(s) + '</p>'; }).join('') +
@@ -150,7 +173,14 @@
       if (m.hidden !== !show) m.hidden = !show;
       if (!show) return;
       var html = slipHtml(f, m.id === 'dx-slip-aside');
-      if (m.__dx !== html) { m.innerHTML = html; m.__dx = html; }
+      if (m.__dx !== html) {
+        var was = m.querySelector('[data-dx-ask] input'), on = was && was === document.activeElement, at = on ? was.selectionStart : 0;
+        var row = m.querySelector('.dx-ask .dx-chips'), left = row ? row.scrollLeft : 0;
+        m.innerHTML = html; m.__dx = html;
+        var inp = m.querySelector('[data-dx-ask] input');
+        if (inp) { inp.value = S.typed; if (on) { inp.focus({preventScroll: true}); try { inp.setSelectionRange(at, at); } catch (e) { /* keeps the end */ } } }
+        row = m.querySelector('.dx-ask .dx-chips'); if (row && left) row.scrollLeft = left;
+      }
     });
   }
   function explainNow() {
@@ -161,7 +191,7 @@
     call('slip-explain', {legs: legs}).then(function (r) {
       S.busy = false;
       if (r.status === 403 || r.status === 404) { F.slip = false; S.facts = null; paintSlip(); return; }
-      if (r.status === 200 && r.doc && sig === sigOf(legsNow())) { features(r.doc); S.facts = r.doc; S.factsSig = sig; S.sig = sig; S.genie = null; S.explainTries = 0; }
+      if (r.status === 200 && r.doc && sig === sigOf(legsNow())) { features(r.doc); if (S.factsSig !== sig || !typing()) { S.genie = null; S.perm = null; } S.facts = r.doc; S.factsSig = sig; S.sig = sig; S.explainTries = 0; }
       else if (r.status === 200 && legsNow().length >= 2) { clearTimeout(S.timer); S.timer = setTimeout(explainNow, 300); }   /* legs changed meanwhile */
       else if (r.status !== 200 && S.explainTries < 5) {
         /* review-1220: busy / limited / failed: ask again after Retry-After (at least 3 s), at most 5 times for one slip */
@@ -174,22 +204,41 @@
     var legs = legsNow(), sig = sigOf(legs);
     if (sig !== S.trySig) { S.trySig = sig; S.explainTries = 0; S.explainWait = 0; }
     if (sig !== S.sig) {
-      if (legs.length < 2) { S.sig = sig; S.facts = null; S.genie = null; paintSlip(); return; }
+      if (legs.length < 2) { S.sig = sig; S.facts = null; S.genie = null; S.perm = null; paintSlip(); return; }
       paintSlip();                               /* the block hides at once: its facts belong to the earlier legs */
       if (Date.now() < S.explainWait) return;    /* a busy answer: wait out its Retry-After */
       clearTimeout(S.timer); S.timer = setTimeout(explainNow, 700); S.sig = sig;
     } else if (S.facts) paintSlip();          /* the hub repainted its section: keep the block in place */
   }
-  function askGenie(q) {
-    var legs = legsNow();
+  function askGenie(q, allow) {
+    var legs = legsNow(), sig = sigOf(legs), all = typing();
+    q = String(q || '').trim();
     if (S.genieBusy || legs.length < 2) return;
+    if (all) {
+      S.asked = q; S.perm = null;
+      if (!q) { S.genie = {sentences: ['Type a question about this slip first.']}; paintSlip(); return; }
+    }
     S.genieBusy = true; paintSlip();
-    call('genie-slip', {legs: legs, question: q}).then(function (r) {
+    var body = {legs: legs, question: q};
+    if (all) { if (allow === undefined) body.ask_first = true; else body.ai_permission = allow; }
+    call('genie-slip', body).then(function (r) {
       S.genieBusy = false;
+      if (all && sig !== sigOf(legsNow())) { paintSlip(); return; }          /* the answer belongs to the earlier picks */
       if (r.status === 403 || r.status === 404) F.genie = false;
+      else if (all && r.status === 200 && r.doc && r.doc.ai_permission === 'ask' && !r.doc.sentences) S.perm = {q: q, at: Date.now()};
       else if (r.status === 200 && r.doc) S.genie = r.doc;
       else if (r.status === 429 && r.doc && r.doc.error === 'daily_limit_reached') S.genie = {sentences: ['Today\'s Genie questions are used up. They come back tomorrow (UTC).'], quota: r.doc.quota};
+      else if (all) S.genie = {sentences: [r.status === 429 ? 'Too many questions in a minute. Try again shortly.' : r.status === 413 ? 'Keep the question under 300 characters.' : 'Answers are not available right now. Try again.']};
       paintSlip();
+      if (all) showAnswer();
+    });
+  }
+  function showAnswer() {
+    mounts().forEach(function (m) {
+      var o = m.hidden ? null : m.querySelector(S.perm ? '.dx-gem' : '.dx-genie-a');
+      if (!o || !o.getClientRects().length) return;
+      if (S.perm) o.focus({preventScroll: true});
+      o.scrollIntoView({block: 'nearest'});
     });
   }
 
@@ -420,7 +469,8 @@
     if (!t) return;
     var k = t.getAttribute('data-dx');
     if (k === 'explain') { S.open = !S.open; if (S.open) explainNow(); else paintSlip(); }
-    else if (k === 'genie') askGenie(t.getAttribute('data-q'));
+    else if (k === 'genie') { S.typed = ''; mounts().forEach(function (m) { var i = m.querySelector('[data-dx-ask] input'); if (i) i.value = ''; }); askGenie(t.getAttribute('data-q')); }
+    else if (k === 'genie-ok') { if (S.perm && Date.now() - S.perm.at > 700) askGenie(S.perm.q, t.getAttribute('data-id') === '1'); }   /* not the finger that pressed Ask */
     else if (k === 'share') openShare(t.getAttribute('data-id'));
     else if (k === 'share-image') shareImage($('dx-share'));
     else if (k === 'share-copy') {
@@ -431,6 +481,18 @@
       var b = document.querySelector('#hub-picks-body [data-u="pick"][data-id="' + t.getAttribute('data-id') + '"]');
       if (b) { if (b.getAttribute('aria-expanded') !== 'true') b.click(); b.scrollIntoView({block: 'center', behavior: 'smooth'}); }
     }
+  });
+  document.addEventListener('input', function (e) { if (e.target.closest && e.target.closest('[data-dx-ask]')) S.typed = e.target.value; });
+  document.addEventListener('submit', function (e) {
+    var f = e.target;
+    if (!f.hasAttribute || !f.hasAttribute('data-dx-ask')) return;
+    e.preventDefault();
+    var i = f.querySelector('input'); S.typed = i.value;
+    if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) i.blur();         /* the keyboard would lie over the answer */
+    askGenie(i.value);
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && S.perm && e.target.closest && e.target.closest('[data-dx-ask]')) { e.preventDefault(); askGenie(S.perm.q, false); }
   });
   function tick() {
     if (!hub()) return;
