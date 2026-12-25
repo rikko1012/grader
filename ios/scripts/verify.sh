@@ -72,6 +72,7 @@ xcrun simctl shutdown "$small"
     plans "$se" compact-plans
     plans "$se" compact-yearly --plans-state=yearly
     plans "$se" compact-unreachable --plans-state=unreachable
+    plans "$se" compact-closed --plans-state=closed
     xcrun simctl ui "$se" content_size accessibility-extra-large
     plans "$se" compact-large-type --plans-state=yearly
     xcrun simctl shutdown "$se"
@@ -92,9 +93,12 @@ test -e "$real/Assets.car"
 file "$real/PropGrader"
 test ! -e "$real/Examples.json"
 test ! -e "$real/BoardContract.json"
+# The purchase tests and their stand-in for our server stay out of the release.
+test ! -e "$real/Plans.storekit"
+test ! -e "$real/PlugIns"
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$real/Info.plist")" = 8
 strings "$real/PropGrader" > "$RUNNER_TEMP/compiled-text"
-if grep -Eq '127\.0\.0\.1:8764|--fixture|--open-plans|--plans-state|--direct-probe|PROBE |--open-lab|--screen=|Examples\.json' "$RUNNER_TEMP/compiled-text"; then echo "Simulator mode in release"; exit 1; fi
+if grep -Eq '127\.0\.0\.1:8764|--fixture|--open-plans|--plans-state|--direct-probe|PROBE |--open-lab|--screen=|apple\.test-|Examples\.json' "$RUNNER_TEMP/compiled-text"; then echo "Simulator mode in release"; exit 1; fi
 test -e "$real/PrivacyInfo.xcprivacy"
 # The production review form accepts photos. Check the built bundle, not just the generator.
 python3 - "$real" <<'PRIVACY'
@@ -136,7 +140,7 @@ xcrun simctl io "$device" screenshot Review/offline.png
 xcrun simctl launch --terminate-running-process "$device" com.propsgrader.ios --open-plans
 sleep 6
 xcrun simctl io "$device" screenshot Review/plans.png
-for state in yearly unreachable billing unloaded paid opening; do plans "$device" "plans-$state" "--plans-state=$state"; done
+for state in yearly unreachable closed billing unloaded paid opening; do plans "$device" "plans-$state" "--plans-state=$state"; done
 bash scripts/site-smoke.sh "$device"
 # The direct purchase on the public page, without an account, up to Apple's own sheet. Nothing can be bought here.
 xcrun simctl launch --console-pty --terminate-running-process "$device" com.propsgrader.ios --direct-probe >"$RUNNER_TEMP/direct.log" 2>&1 &

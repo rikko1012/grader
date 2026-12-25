@@ -1,6 +1,16 @@
 name: Prop Grader iPhone build
 on:
   workflow_dispatch:
+    inputs:
+      part:
+        description: What to run
+        type: choice
+        options: [all, app, purchases]
+        default: all
+      versions:
+        description: iOS versions for the purchase cases, separated by spaces
+        type: string
+        default: ''
   push:
     branches: [codex/prop-grader-ios-1220, codex/apple-subscription]
     paths:
@@ -10,6 +20,7 @@ permissions:
   contents: read
 jobs:
   ios:
+    if: inputs.part != 'purchases'
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -39,3 +50,23 @@ jobs:
           path: ${{ runner.temp }}/PropGrader-unsigned.zip
           if-no-files-found: error
           retention-days: 2
+  # One simulator per iOS version. After the app's own check: the runner takes one build at a time.
+  purchases:
+    needs: ios
+    if: ${{ !cancelled() && inputs.part != 'app' }}
+    runs-on: xcode-27
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ios
+          persist-credentials: false
+      - run: bash ios/scripts/purchases.sh $VERSIONS
+        env:
+          VERSIONS: ${{ inputs.versions }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: purchases-by-ios-version
+          path: ios/Review/purchases
+          retention-days: 14

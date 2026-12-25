@@ -38,27 +38,40 @@ for f,t in files.items():
  if f not in ('Info.plist','Domains.entitlements'):add('build'+f,'PBXBuildFile',fileRef=ref)
 prod=add('binary','PBXFileReference',explicitFileType='wrapper.application',includeInIndex=0,path='PropGrader.app',sourceTree='BUILT_PRODUCTS_DIR')
 group=add('app','PBXGroup',children=list(map(code,files)),path="Grader",sourceTree='<group>')
-products=add('products','PBXGroup',children=[prod],name='Products',sourceTree='<group>')
-root=add('root','PBXGroup',children=[group,products],sourceTree='<group>')
+products=add('products','PBXGroup',children=[prod,code('testbinary')],name='Products',sourceTree='<group>')
+# The purchase tests: their own bundle beside the app, only built for testing. Nothing of it is ever in a release.
+tests={'PurchaseTests.swift':'sourcecode.swift','Plans.storekit':'text'}
+for f,t in tests.items():
+ ref=add(f,'PBXFileReference',lastKnownFileType=t,path=f,sourceTree='<group>')
+ add('build'+f,'PBXBuildFile',fileRef=ref)
+testprod=add('testbinary','PBXFileReference',explicitFileType='wrapper.cfbundle',includeInIndex=0,path='PropGraderTests.xctest',sourceTree='BUILT_PRODUCTS_DIR')
+testgroup=add('testgroup','PBXGroup',children=list(map(code,tests)),path='Tests',sourceTree='<group>')
+root=add('root','PBXGroup',children=[group,testgroup,products],sourceTree='<group>')
 def phase(id,typ,items):return add(id,'PBX'+typ+'BuildPhase',buildActionMask=2147483647,files=[code('build'+name) for name in items],runOnlyForDeploymentPostprocessing=0)
 phases=[phase('sources','Sources',[f for f in files if f.endswith('.swift')]),phase('frameworks','Frameworks',[]),phase('resources','Resources',['Assets.xcassets','PrivacyInfo.xcprivacy'])]
 target_settings=dict(ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon',CODE_SIGN_STYLE='Automatic',CODE_SIGN_ENTITLEMENTS='Grader/Domains.entitlements',CURRENT_PROJECT_VERSION='8',GENERATE_INFOPLIST_FILE='NO',INFOPLIST_FILE='Grader/Info.plist',MARKETING_VERSION='1.0',PRODUCT_BUNDLE_IDENTIFIER='com.propsgrader.ios',PRODUCT_NAME='PropGrader',SUPPORTED_PLATFORMS='iphoneos iphonesimulator',SUPPORTS_MACCATALYST='NO',TARGETED_DEVICE_FAMILY='1',SWIFT_EMIT_LOC_STRINGS='YES',ENABLE_PREVIEWS='YES',LD_RUNPATH_SEARCH_PATHS=['$(inherited)','@executable_path/Frameworks'])
-for group in ['proj','target']:
+test_phases=[phase('testsources','Sources',['PurchaseTests.swift']),phase('testresources','Resources',['Plans.storekit'])]
+test_settings=dict(BUNDLE_LOADER='$(TEST_HOST)',CODE_SIGN_STYLE='Automatic',GENERATE_INFOPLIST_FILE='YES',PRODUCT_BUNDLE_IDENTIFIER='com.propsgrader.ios.tests',PRODUCT_NAME='PropGraderTests',SUPPORTED_PLATFORMS='iphoneos iphonesimulator',TARGETED_DEVICE_FAMILY='1',TEST_HOST='$(BUILT_PRODUCTS_DIR)/PropGrader.app/PropGrader')
+for group in ['proj','target','tests']:
  cfgs=[]
  for name in ['Debug','Release']:
-  settings=dict(CLANG_ENABLE_MODULES='YES',CLANG_ENABLE_OBJC_ARC='YES',ENABLE_USER_SCRIPT_SANDBOXING='YES',IPHONEOS_DEPLOYMENT_TARGET='17.4',SDKROOT='iphoneos',SWIFT_VERSION='5.0',SWIFT_OPTIMIZATION_LEVEL='-Onone' if name=='Debug'else '-O',DEBUG_INFORMATION_FORMAT='dwarf' if name=='Debug' else 'dwarf-with-dsym',SWIFT_ACTIVE_COMPILATION_CONDITIONS='DEBUG' if name=='Debug'else '',ONLY_ACTIVE_ARCH='YES'if name=='Debug'else 'NO')
-  cfgs.append(add(group+name,'XCBuildConfiguration',buildSettings=target_settings if group=='target' else settings,name=name))
+  settings=dict(CLANG_ENABLE_MODULES='YES',CLANG_ENABLE_OBJC_ARC='YES',ENABLE_USER_SCRIPT_SANDBOXING='YES',IPHONEOS_DEPLOYMENT_TARGET='17.4',SDKROOT='iphoneos',SWIFT_VERSION='5.0',SWIFT_OPTIMIZATION_LEVEL='-Onone' if name=='Debug'else '-O',DEBUG_INFORMATION_FORMAT='dwarf' if name=='Debug' else 'dwarf-with-dsym',SWIFT_ACTIVE_COMPILATION_CONDITIONS='DEBUG' if name=='Debug'else '',ONLY_ACTIVE_ARCH='YES'if name=='Debug'else 'NO',ENABLE_TESTABILITY='YES'if name=='Debug'else 'NO')
+  cfgs.append(add(group+name,'XCBuildConfiguration',buildSettings={'proj':settings,'target':target_settings,'tests':test_settings}[group],name=name))
  add(group+'list','XCConfigurationList',buildConfigurations=cfgs,defaultConfigurationIsVisible=0,defaultConfigurationName='Release')
 target=add('target','PBXNativeTarget',buildConfigurationList=code('targetlist'),buildPhases=phases,buildRules=[],dependencies=[],name='PropGrader',productName='PropGrader',productReference=prod,productType='com.apple.product-type.application')
-proj=add('project','PBXProject',attributes={'LastUpgradeCheck':'2600','BuildIndependentTargetsInParallel':'YES'},buildConfigurationList=code('projlist'),compatibilityVersion='Xcode 14.0',developmentRegion='en',hasScannedForEncodings=0,knownRegions=['en','Base'],mainGroup=root,productRefGroup=products,projectDirPath='',projectRoot='',targets=[target])
+proxy=add('testproxy','PBXContainerItemProxy',containerPortal=code('project'),proxyType=1,remoteGlobalIDString=target,remoteInfo='PropGrader')
+needs=add('testneeds','PBXTargetDependency',target=target,targetProxy=proxy)
+tester=add('tests','PBXNativeTarget',buildConfigurationList=code('testslist'),buildPhases=test_phases,buildRules=[],dependencies=[needs],name='PropGraderTests',productName='PropGraderTests',productReference=testprod,productType='com.apple.product-type.bundle.unit-test')
+proj=add('project','PBXProject',attributes={'LastUpgradeCheck':'2600','BuildIndependentTargetsInParallel':'YES','TargetAttributes':{tester:{'TestTargetID':target}}},buildConfigurationList=code('projlist'),compatibilityVersion='Xcode 14.0',developmentRegion='en',hasScannedForEncodings=0,knownRegions=['en','Base'],mainGroup=root,productRefGroup=products,projectDirPath='',projectRoot='',targets=[target,tester])
 write_utf8(C/'project.pbxproj','// !$*UTF8*$!\n{\narchiveVersion = 1; classes = {}; objectVersion = 56;\nobjects = {\n'+'\n'.join(records)+'\n}; rootObject = '+proj+';\n}\n')
 ref=f'<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{target}" BuildableName="PropGrader.app" BlueprintName="PropGrader" ReferencedContainer="container:PropGrader.xcodeproj"/>'
+testref=ref.replace(target,tester).replace('"PropGrader.app"','"PropGraderTests.xctest"').replace('BlueprintName="PropGrader"','BlueprintName="PropGraderTests"')
 write_utf8(scheme/'PropGrader.xcscheme',f'''<?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion="2600" version="1.7">
  <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
   <BuildActionEntries><BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">{ref}</BuildActionEntry></BuildActionEntries>
  </BuildAction>
- <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES"><Testables/></TestAction>
+ <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES"><Testables><TestableReference skipped="NO" parallelizable="NO">{testref}</TestableReference></Testables></TestAction>
  <LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" debugServiceExtension="internal" allowLocationSimulation="YES"><BuildableProductRunnable runnableDebuggingMode="0">{ref}</BuildableProductRunnable></LaunchAction>
  <ProfileAction buildConfiguration="Release" shouldUseLaunchSchemeArgsEnv="YES" savedToolIdentifier="" useCustomWorkingDirectory="NO" debugDocumentVersioning="YES"><BuildableProductRunnable runnableDebuggingMode="0">{ref}</BuildableProductRunnable></ProfileAction>
  <AnalyzeAction buildConfiguration="Debug"/>

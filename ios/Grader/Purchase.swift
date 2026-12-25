@@ -37,6 +37,9 @@ enum WayOn {case again, reload, restore, manage, close, board}
 enum AccessIssue:Error,Equatable {
     case interrupted, conflict, unavailable, verification, missing, pending, delivery, disabled, unreachable
     case offline, notAllowed, notSold, billing, restoring, refused(Int)
+    /// Over without a purchase and without a reason. The person closed it, or it was turned down: Apple answers both alike, so the words fit both.
+    /// The page hears "failed" with these words. "cancelled" would leave its screen as it was, without a word.
+    case closed
 
     /// Plain words that also say whether anything was bought. `paid`: Apple has confirmed the plan, only the board is still missing.
     func words(paid:Bool)->String {
@@ -60,6 +63,7 @@ enum AccessIssue:Error,Equatable {
         case .pending:return "Waiting for approval. Your board opens here once Apple confirms it. Nothing is charged before that."
         case .verification,.delivery:return "Apple took the order, but its record couldn't be checked. Tap Restore purchases. That never charges you."
         case .missing:return "Apple shows no active Prop Grader plan for this Apple Account. Nothing was charged."
+        case .closed:return "No purchase was made. You can try again, or restore purchases if you already have a plan."
         case .restoring:return "Apple didn't share your purchases. Check your connection and your Apple Account, then try again. Nothing was charged."
         }
     }

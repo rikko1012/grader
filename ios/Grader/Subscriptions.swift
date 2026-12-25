@@ -31,21 +31,14 @@ private enum AppleMemberAPI {
     static func environment(_ value:AppStore.Environment)->String {
         if value == .production{return "Production"}
         if value == .sandbox{return "Sandbox"}
+#if DEBUG && targetEnvironment(simulator)
+        if value == .xcode{return "Sandbox"}         // a purchase of Tests/PurchaseTests.swift
+#endif
         return "Unknown"
-    }
-    // Apple's word on the app itself, or nothing within three seconds. Unverified is good enough: see Site.storeName.
-    private static func appleSays() async -> String? {
-        await within(3){
-            switch try? await AppTransaction.shared {
-            case .verified(let app)?:return environment(app.environment)
-            case .unverified(let app,_)?:return environment(app.environment)
-            case nil:return nil
-            }
-        }
     }
     // Asked right before Apple's confirmation: is our server taking purchases of this store?
     static func checkReady() async throws {
-        let mine=Site.storeName(apple:await appleSays(),receipt:Bundle.main.appStoreReceiptURL?.lastPathComponent)
+        let mine=Site.storeName(receipt:Bundle.main.appStoreReceiptURL?.lastPathComponent)
         guard let base=Site.purchaseRoot(environment:mine) else{throw AccessIssue.disabled}
         var origin=base.appendingPathComponent("auth/apple/status")
         if mine=="Sandbox" {origin.append(queryItems:[URLQueryItem(name:"environment",value:mine)])}
@@ -180,12 +173,13 @@ private enum AppleMemberAPI {
     }
 
 #if DEBUG && targetEnvironment(simulator)
-    /// Simulator pictures of the states nobody can reach without a purchase: --plans-state=yearly, unreachable, billing, unloaded, paid or opening.
+    /// Simulator pictures of the states nobody can reach without a purchase: --plans-state=yearly, unreachable, closed, billing, unloaded, paid or opening.
     private func pose() {
         guard let name=ProcessInfo.processInfo.arguments.first(where:{$0.hasPrefix("--plans-state=")})?.dropFirst(14) else{return}
         switch name {
         case "yearly":plan = .yearly
         case "unreachable":plan = .yearly;issue = .unreachable
+        case "closed":issue = .closed
         case "billing":issue = .billing
         case "unloaded":products=[];issue = .unavailable
         case "paid":purchased=true;issue = .delivery
@@ -206,7 +200,7 @@ private enum AppleMemberAPI {
     /// The plan this Apple Account already has. Asked before every purchase: nobody is sold a second one, also not while Apple still tries
     /// the card for the first.
     private func standing(_ item:Product) async throws -> Proof? {
-        if let known=await latest(){return known}
+        if let known=await within(6,{[self] in await latest()}){return known}
         let rows:[Product.SubscriptionInfo.Status]=await within(4){try? await item.subscription?.status} ?? []
         if let held=rows.first(where:{$0.state == .subscribed || $0.state == .inGracePeriod}){return held.transaction}
         if rows.contains(where:{$0.state == .inBillingRetryPeriod}){throw AccessIssue.billing}
@@ -235,12 +229,12 @@ private enum AppleMemberAPI {
         guard let asker,let owner else{return false}
         return await owner.tell(state,text,to:asker)
     }
-    /// After an attempt: the page that asked hears how it ended. If it is gone and the plan is paid, our own sheet has the way to the board.
+    /// After an attempt: the page that asked hears how it ended. If it is gone, our own sheet says it, and has the way to a paid board.
     private func settle(_ op:UUID) async {
         guard op==operation else{return}
         if let issue {
             let told=await say(issue.state,issue.words(paid:purchased))
-            if !told,purchased,op==operation{owner?.openPlans()}
+            if !told,purchased || asker != nil,op==operation{owner?.openPlans()}
         } else if !purchased {await say(.cancelled)}
     }
     private func run(taken:Bool=false,_ action:@escaping (UUID)async throws -> Void) async {
@@ -260,7 +254,8 @@ private enum AppleMemberAPI {
     // Apple's sheet belongs to the screen the tap was on. iOS 18.2 and later want its view controller, before that the scene.
     private func confirm(_ item:Product) async throws -> Product.PurchaseResult {
         if #available(iOS 18.2,*),let top=owner?.presenter {return try await item.purchase(confirmIn:top)}
-        if let scene=owner?.web.window?.windowScene {return try await item.purchase(confirmIn:scene)}
+        let open=UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}
+        if let scene=owner?.web.window?.windowScene ?? open.first {return try await item.purchase(confirmIn:scene)}
         return try await item.purchase()
     }
     private static func fault(_ error:Error)->AccessIssue? {
@@ -306,7 +301,7 @@ private enum AppleMemberAPI {
                 if op==operation{try await open(sold,op:op)}
                 return
             }
-            if let fault{throw fault}
+            throw fault ?? .closed
         }
     }
     /// From the native sheet.
@@ -348,7 +343,7 @@ private enum AppleMemberAPI {
             var found=await latest()
             if found==nil {
                 do {try await AppStore.sync()}
-                catch StoreKitError.userCancelled {return}
+                catch StoreKitError.userCancelled {throw AccessIssue.closed}
                 catch {throw AccessIssue.restoring}
                 found=await latest()
             }

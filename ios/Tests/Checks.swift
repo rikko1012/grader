@@ -24,9 +24,9 @@ import JavaScriptCore
         precondition(share("0","USD")==nil)
 
         let faults:[AccessIssue]=[.interrupted,.conflict,.unavailable,.verification,.missing,.pending,.delivery,.disabled,.unreachable,
-                                  .offline,.notAllowed,.notSold,.billing,.restoring,.refused(7)]
+                                  .offline,.notAllowed,.notSold,.billing,.restoring,.refused(7),.closed]
         let bought=["Nothing was bought.","Nothing new was bought.","no purchase was confirmed","Nothing is charged before that.",
-                    "Apple took the order","Nothing was charged."]
+                    "Apple took the order","Nothing was charged.","No purchase was made."]
         for fault in faults {
             let open=fault.words(paid:false),after=fault.words(paid:true)
             precondition(bought.contains(where:{open.contains($0)}),open)
@@ -37,6 +37,10 @@ import JavaScriptCore
             precondition(!after.contains("Nothing was bought") && [.board,.close].contains(fault.wayOn(paid:true)),after)
         }
         precondition(AccessIssue.refused(7).words(paid:false).contains("(code 7)"))
+        // Also true for somebody who closed the sheet on purpose: nobody is blamed, and both ways on are named.
+        let closed=AccessIssue.closed.words(paid:false)
+        precondition(!closed.contains("Apple") && !closed.contains("iOS") && closed.contains("try again") && closed.contains("restore purchases"))
+        precondition(AccessIssue.closed.wayOn(paid:false) == .again)
         precondition(AccessIssue.billing.wayOn(paid:false) == .manage && AccessIssue.unavailable.wayOn(paid:false) == .reload)
         precondition(AccessIssue.conflict.wayOn(paid:false) == .close && AccessIssue.unreachable.wayOn(paid:false) == .again)
 
@@ -77,13 +81,9 @@ import JavaScriptCore
         for unknown in ["","Xcode","staging","sandbox","Production/"] {
             precondition(Site.purchaseRoot(environment:unknown)==nil)
         }
-        // Apple says nothing about the app: the purchase goes on, with the question the receipt's name points to.
-        precondition(Site.storeName(apple:nil,receipt:"sandboxReceipt")=="Sandbox")
-        precondition(Site.storeName(apple:"Unknown",receipt:"sandboxReceipt")=="Sandbox")
-        precondition(Site.storeName(apple:nil,receipt:"receipt")=="Production")
-        precondition(Site.storeName(apple:nil,receipt:nil)=="Production")
-        precondition(Site.storeName(apple:"Sandbox",receipt:"receipt")=="Sandbox")
-        precondition(Site.storeName(apple:"Production",receipt:"sandboxReceipt")=="Production")
+        // The receipt's name picks the question for the server. Without one the purchase goes on all the same.
+        precondition(Site.storeName(receipt:"sandboxReceipt")=="Sandbox")
+        precondition(Site.storeName(receipt:"receipt")=="Production" && Site.storeName(receipt:nil)=="Production")
         precondition(!Site.firstParty(URL(string:"https://sandbox.propsgrader.com/")!))
         let intent="/#/board?welcome=1&sports=nba,nfl&apps=underdog,prizepicks&focus=form"
         precondition(Site.purchasedBoard(intent).absoluteString=="https://cs2-scout.onrender.com"+intent)

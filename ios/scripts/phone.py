@@ -34,6 +34,20 @@ def smallest(data,sdk):
                     return kind['identifier']+' '+runtime['identifier']
     return ''
 
+def version(data,wanted):
+    """An iPhone for one iOS version, as (device type, runtime, runtime build) for simctl create. Empty if that version is not installed."""
+    phones=('iPhone 17','iPhone 16','iPhone 15')
+    for runtime in data['runtimes']:
+        if runtime.get('platform')!='iOS' or not runtime.get('isAvailable',True):continue
+        if runtime['version'].split('.')[:2]!=wanted.split('.')[:2]:continue
+        kinds=[k for k in runtime.get('supportedDeviceTypes',[]) if k['name'].startswith('iPhone')]
+        if not kinds:continue
+        kind=min(kinds,key=lambda k:phones.index(k['name']) if k['name'] in phones else len(phones))
+        print('Testing',kind['name'],'iOS',runtime['version'],runtime['buildversion'],file=sys.stderr)
+        return ' '.join((kind['identifier'],runtime['identifier'],runtime['buildversion']))
+    return ''
+
 if __name__=='__main__':
     data=json.load(sys.stdin)
+    if sys.argv[1]=='version':print(version(data,sys.argv[2]));sys.exit()
     print(smallest(data,sys.argv[2]) if sys.argv[1]=='smallest' else choose(data,sys.argv[1],sys.argv[2]))

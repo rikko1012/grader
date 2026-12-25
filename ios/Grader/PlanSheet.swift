@@ -204,8 +204,8 @@ struct SubscriptionSheet:View {
     private func fault(_ issue:AccessIssue)->some View {
         VStack(alignment:.leading,spacing:0) {
             HStack(alignment:.firstTextBaseline,spacing:9) {
-                Image(systemName:issue == .pending ? "clock.fill":"exclamationmark.circle.fill")
-                    .foregroundStyle(issue == .pending ? Ink.blue:Ink.orange).accessibilityHidden(true)
+                Image(systemName:issue == .pending ? "clock.fill":(issue == .closed ? "info.circle.fill":"exclamationmark.circle.fill"))
+                    .foregroundStyle(issue == .pending || issue == .closed ? Ink.blue:Ink.orange).accessibilityHidden(true)
                 Text(issue.words(paid:access.purchased)).font(.footnote.weight(.medium)).foregroundStyle(.white)
                     .fixedSize(horizontal:false,vertical:true)
             }

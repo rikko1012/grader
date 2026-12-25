@@ -11,12 +11,9 @@ enum Site {
         environment=="Production" || environment=="Sandbox" ? memberRoot:nil
     }
     // Which store this copy came from only picks the question the server is asked before Apple's sheet. Access is
-    // decided later, by the purchase record Apple signed. So a phone that gets no answer from Apple about the app
-    // itself (AppTransaction can fail, TestFlight too) goes by the receipt's file name and is never turned away.
-    static func storeName(apple:String?, receipt:String?)->String {
-        if let apple,purchaseRoot(environment:apple) != nil {return apple}
-        return receipt=="sandboxReceipt" ? "Sandbox":"Production"
-    }
+    // decided later, by the purchase record Apple signed. So the receipt's file name is enough, and Apple is not
+    // asked about the app itself right before a purchase: AppTransaction fails for somebody who is not signed in.
+    static func storeName(receipt:String?)->String {receipt=="sandboxReceipt" ? "Sandbox":"Production"}
     static func memberHost(_ host:String?)->Bool {host==callbackHost}
     static let shortcuts = ["board":"/board","slips":"/slips?tab=build","edge":"/ev","picks":"/picks"]
     static func https(_ u:URL) -> Bool {

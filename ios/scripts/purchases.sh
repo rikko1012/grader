@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Buys with the app's own code on one simulator per iOS version, against Apple's local test store (Tests/PurchaseTests.swift).
+# What this cannot show: Apple's sign-in, its payment sheet and a purchase on a real phone.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+wanted=${*:-27.2 27.1 27.0 26.5 18.6 17.4}
+out=Review/purchases
+work=${RUNNER_TEMP:-/tmp}
+mkdir -p "$out"
+if [[ -d /Applications/Xcode_27.2.app/Contents/Developer ]]; then
+  export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
+fi
+xcodebuild -version
+df -h / | tail -1
+xcrun simctl list runtimes | grep iOS
+
+# Compile first: a mistake in the Swift must not wait for a download.
+xcodebuild build-for-testing -project PropGrader.xcodeproj -scheme PropGrader -configuration Debug -destination 'generic/platform=iOS Simulator' \
+  -derivedDataPath "$work/Purchases" ARCHS=arm64 ENABLE_DEBUG_DYLIB=NO >"$out/build.log" 2>&1 || {
+    grep -E 'error:|FAILED' "$out/build.log" | sort -u | head -60
+    echo "::error::The purchase tests do not compile"
+    exit 1
+}
+plan=$(ls "$work"/Purchases/Build/Products/*.xctestrun | head -1)
+app="$work/Purchases/Build/Products/Debug-iphonesimulator/PropGrader.app"
+cases=$(grep -c 'func test' Tests/PurchaseTests.swift)
+echo "$cases cases, $plan"
+
+bad=0
+note(){ echo "$1" | tee -a "$out/summary.txt"; }
+for ios in $wanted; do
+  echo "::group::iOS $ios"
+  loaded=no
+  phone=$(xcrun simctl list -j | python3 scripts/phone.py version "$ios")
+  if [[ -z "$phone" ]]; then
+    echo "iOS $ios is not on this machine: downloading"
+    xcodebuild -downloadPlatform iOS -buildVersion "$ios" 2>&1 | tr '\r' '\n' | grep -v '%' | tail -15
+    loaded=yes
+    phone=$(xcrun simctl list -j | python3 scripts/phone.py version "$ios")
+  fi
+  if [[ -z "$phone" ]]; then
+    echo "::endgroup::"
+    note "iOS $ios: NOT AVAILABLE on this runner"
+    continue
+  fi
+  read -r kind runtime build <<<"$phone"
+  id=$(xcrun simctl create "Purchases $ios" "$kind" "$runtime")
+  xcrun simctl boot "$id" && xcrun simctl bootstatus "$id" -b | tail -2
+  rm -rf "$work/$ios.xcresult"
+  xcodebuild test-without-building -xctestrun "$plan" -destination "platform=iOS Simulator,id=$id" -resultBundlePath "$work/$ios.xcresult" \
+    -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 >"$out/ios-$ios.log" 2>&1
+  ended=$?
+  xcrun xcresulttool get test-results tests --path "$work/$ios.xcresult" >"$out/ios-$ios.json" 2>/dev/null || true
+  grep -E "PURCHASE iOS|error:|^Test Case.*(passed|failed)|Restarting after|TEST EXECUTE" "$out/ios-$ios.log" | cut -c1-600 | tail -70
+  passed=$(grep -cE "^Test [Cc]ase .* passed" "$out/ios-$ios.log")
+  # The purchase screen after an attempt without a purchase, with the App Store's own prices.
+  xcrun simctl install "$id" "$app" && xcrun simctl launch --terminate-running-process "$id" com.propsgrader.ios --open-plans --plans-state=closed
+  sleep 12
+  xcrun simctl io "$id" screenshot "$out/closed-$ios.png"
+  xcrun simctl shutdown "$id"; xcrun simctl delete "$id"
+  if [[ "$loaded" == yes ]]; then
+    disk=$(xcrun simctl runtime list -j | python3 -c 'import json,sys;print(next((k for k,v in json.load(sys.stdin).items() if v.get("build")==sys.argv[1]),""))' "$build")
+    if [[ -n "$disk" ]]; then xcrun simctl runtime delete "$disk" || true; fi
+  fi
+  df -h / | tail -1
+  echo "::endgroup::"
+  if [[ "$ended" == 0 && "$passed" == "$cases" ]]; then note "iOS $ios ($build): all $passed purchase cases passed"
+  else bad=1; note "iOS $ios ($build): $passed of $cases purchase cases passed"; echo "::error::Purchase cases failed on iOS $ios"; fi
+done
+echo; cat "$out/summary.txt"
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then sed 's/^/- /' "$out/summary.txt" >>"$GITHUB_STEP_SUMMARY"; fi
+exit "$bad"

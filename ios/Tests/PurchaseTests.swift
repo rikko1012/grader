@@ -1,0 +1,376 @@
+import ObjectiveC
+import StoreKit
+import StoreKitTest
+import WebKit
+import XCTest
+@testable import PropGrader
+
+// Buying with the app's own code, in the running app, against Apple's local test store (Plans.storekit: our two plans at their real prices).
+// scripts/purchases.sh runs this on one simulator per iOS version. Apple's sheet itself, its sign-in and our real server are not part of it.
+
+/// Our server for the two requests of a purchase. It lives in the test bundle, never in the app: the app's own requests end here instead of
+/// on the network, because this bundle puts itself in front of every session the app makes.
+final class MemberServer:URLProtocol {
+    struct Order {let plan:String;let store:String}
+    private static let lock=NSLock()
+    private static var sold:[Order]=[]
+    private static var asked=0
+    static var orders:[Order] {lock.withLock{sold}}
+    static var questions:Int {lock.withLock{asked}}
+    static func reset(){lock.withLock{sold=[];asked=0}}
+    static func install(){_=once}
+    private static let once:Void={
+        let name=NSSelectorFromString("ephemeralSessionConfiguration")
+        guard let method=class_getClassMethod(URLSessionConfiguration.self,name) else{fatalError("no session to stand in for")}
+        typealias Make=@convention(c) (AnyObject,Selector)->Unmanaged<URLSessionConfiguration>
+        let make=unsafeBitCast(method_getImplementation(method),to:Make.self)
+        let standIn:@convention(block) (AnyObject)->URLSessionConfiguration={type in
+            let config=make(type,name).takeUnretainedValue()
+            config.protocolClasses=[MemberServer.self]+(config.protocolClasses ?? [])
+            return config
+        }
+        method_setImplementation(method,imp_implementationWithBlock(standIn))
+    }()
+
+    override class func canInit(with request:URLRequest)->Bool {request.url?.host==Site.memberRoot.host}
+    override class func canonicalRequest(for request:URLRequest)->URLRequest {request}
+    override func stopLoading(){}
+    override func startLoading(){
+        guard let url=request.url else{return}
+        switch url.path {
+        case "/auth/apple/status":
+            Self.lock.withLock{Self.asked+=1}
+            let store=URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first{$0.name=="environment"}?.value ?? "Production"
+            answer(url,200,["Content-Type":"application/json"],["ready":true,"environment":store])
+        case "/auth/apple/purchase":
+            guard let order=received() else{answer(url,403,[:],["ok":false]);return}
+            Self.lock.withLock{Self.sold.append(order)}
+            answer(url,200,["Content-Type":"application/json",
+                            "Set-Cookie":"cs2s=apple.test-\(UUID().uuidString); Path=/; Max-Age=3600; Secure; HttpOnly"],["ok":true])
+        default:answer(url,404,[:],[:])
+        }
+    }
+    private func answer(_ url:URL,_ code:Int,_ headers:[String:String],_ body:[String:Any]){
+        let response=HTTPURLResponse(url:url,statusCode:code,httpVersion:"HTTP/1.1",headerFields:headers)!
+        client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
+        client?.urlProtocol(self,didLoad:(try? JSONSerialization.data(withJSONObject:body)) ?? Data())
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    /// The purchase record as the app sent it: header.payload.signature.
+    private func received()->Order? {
+        var sent=request.httpBody ?? Data()
+        if sent.isEmpty,let stream=request.httpBodyStream {
+            stream.open()
+            defer{stream.close()}
+            var part=[UInt8](repeating:0,count:4096)
+            while true {
+                let n=stream.read(&part,maxLength:part.count)
+                if n<=0{break}
+                sent.append(contentsOf:part[0..<n])
+            }
+        }
+        guard let body=try? JSONSerialization.jsonObject(with:sent) as? [String:String],let record=body["transaction"] else{return nil}
+        let parts=record.split(separator:".")
+        guard parts.count==3 else{return nil}
+        var text=parts[1].replacingOccurrences(of:"-",with:"+").replacingOccurrences(of:"_",with:"/")
+        while text.count%4 != 0{text+="="}
+        guard let data=Data(base64Encoded:text),let payload=try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+              let plan=payload["productId"] as? String else{return nil}
+        return Order(plan:plan,store:payload["environment"] as? String ?? "none")
+    }
+}
+
+@MainActor final class PurchaseTests:XCTestCase {
+    private struct TooSlow:Error {let what:String}
+    private static let closed=AccessIssue.closed.words(paid:false)
+    private static let monthly=AccessPlan.monthly.product,yearly=AccessPlan.yearly.product
+    private static var offTheBoard=false
+    private var store:SKTestSession!
+    private var session:GraderSession!
+    private var page:WKWebView!
+    private var access:SubscriptionAccess {session.subscriptions}
+
+    // ---- the cases
+
+    func testBuyMonthlyFromThePage() async throws {
+        let before=session.revision
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+        let said=await heard()
+        XCTAssertEqual(said,["checking","confirm","opening"])
+        XCTAssertEqual(MemberServer.questions,1)
+        XCTAssertEqual(bought,1)
+        try await until("Apple hears that the plan was delivered"){await Self.unfinished()==0}
+    }
+    func testBuyYearlyFromOurOwnSheet() async throws {
+        let before=session.revision
+        try await sheet(.yearly)
+        await access.buy()
+        try await board(Self.yearly,after:before)
+        XCTAssertNil(access.issue)
+        XCTAssertEqual(bought,1)
+        try await until("Apple hears that the plan was delivered"){await Self.unfinished()==0}
+    }
+    func testCancelOnThePageHasWordsAndTheNextTapBuys() async throws {
+        try await store.setSimulatedError(.generic(.userCancelled),forAPI:.purchase)
+        try await tap(.monthly)
+        try await over("failed: "+Self.closed)
+        XCTAssertTrue(MemberServer.orders.isEmpty)
+        try await store.setSimulatedError(nil,forAPI:.purchase)
+        let before=session.revision
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+    }
+    func testCancelOnOurOwnSheetHasWordsAndLeavesBothButtons() async throws {
+        try await store.setSimulatedError(.generic(.userCancelled),forAPI:.purchase)
+        try await sheet(.monthly)
+        await access.buy()
+        XCTAssertEqual(access.issue,.closed)
+        XCTAssertTrue(session.showPlans && !access.busy && !access.loadingPlans && !access.purchased)
+        XCTAssertEqual(access.products.count,2)
+        // Restore, closed at Apple's sign-in: not silent either.
+        try await store.setSimulatedError(.generic(.userCancelled),forAPI:.appStoreSync)
+        await access.restore()
+        XCTAssertEqual(access.issue,.closed)
+        XCTAssertTrue(session.showPlans && !access.busy && MemberServer.orders.isEmpty)
+        try await store.setSimulatedError(nil,forAPI:.appStoreSync)
+        try await store.setSimulatedError(nil,forAPI:.purchase)
+        let before=session.revision
+        await access.buy()
+        try await board(Self.monthly,after:before)
+    }
+    func testInterruptedPurchaseThatFinishesLaterOpensTheBoard() async throws {
+        store.interruptedPurchasesEnabled=true
+        try await tap(.monthly)
+        try await over(nil)
+        XCTAssertTrue(MemberServer.orders.isEmpty)
+        store.interruptedPurchasesEnabled=false
+        let before=session.revision
+        let waiting=try XCTUnwrap(store.allTransactions().last)
+        try store.resolveIssueForTransaction(identifier:waiting.identifier)
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+    }
+    func testAskToBuyApprovedAfterTheAppWasClosed() async throws {
+        store.askToBuyEnabled=true
+        try await tap(.yearly)
+        try await over("pending: "+AccessIssue.pending.words(paid:false))
+        XCTAssertTrue(MemberServer.orders.isEmpty)
+        launchAgain()
+        let before=session.revision
+        let waiting=try XCTUnwrap(store.allTransactions().last)
+        try store.approveAskToBuyTransaction(identifier:waiting.identifier)
+        try await board(Self.yearly,after:before)
+        XCTAssertEqual(bought,1)
+    }
+    func testEveryStoreErrorHasItsOwnWords() async throws {
+        let faults:[(SKTestFailures.Purchase,AccessIssue?)]=[(.generic(.networkError(URLError(.notConnectedToInternet))),.offline),
+            (.purchase(.purchaseNotAllowed),.notAllowed),(.purchase(.productUnavailable),.notSold),(.generic(.unknown),nil)]
+        for (fault,issue) in faults {
+            try await store.setSimulatedError(fault,forAPI:.purchase)
+            try await tap(.monthly)
+            try await over(issue.map{"failed: "+$0.words(paid:false)})
+            if issue==nil {
+                let last=await heard().last ?? ""
+                XCTAssertTrue(last.hasPrefix("failed: Apple didn't complete this purchase (code "),last)
+            }
+        }
+        XCTAssertTrue(MemberServer.orders.isEmpty)
+        try await store.setSimulatedError(nil,forAPI:.purchase)
+        let before=session.revision
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+    }
+    func testRestoreOpensThePlanThisAccountHas() async throws {
+        try await boughtBefore(.monthly)
+        let before=session.revision
+        session.appleAction("restore")
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+    }
+    func testRestoreWithoutAPlanSaysSo() async throws {
+        session.appleAction("restore")
+        try await until("an answer to Restore"){self.access.issue != nil && !self.access.busy}
+        XCTAssertEqual(access.issue,.missing)
+        XCTAssertTrue(session.showPlans && MemberServer.orders.isEmpty)
+    }
+    func testAnotherTapAfterAPurchaseDoesNotBuyAgain() async throws {
+        try await boughtBefore(.monthly)
+        for plan in [AccessPlan.monthly,.yearly] {
+            let before=session.revision
+            try await tap(plan)
+            try await board(Self.monthly,after:before)
+            let said=await heard()
+            XCTAssertEqual(said,["checking","opening"],"Apple's sheet is not opened a second time")
+            try await signedOutPage()
+        }
+        XCTAssertEqual(bought,1)
+    }
+    func testTwoQuickTapsBuyOnce() async throws {
+        let before=session.revision
+        try await tap(.monthly,times:2)
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+        XCTAssertEqual(MemberServer.questions,1)
+    }
+
+    // ---- the running app, back at the start for every case
+
+    override func setUp() async throws {
+        continueAfterFailure=false
+        executionTimeAllowance=240
+        MemberServer.install()
+        let file=try XCTUnwrap(Bundle(for:PurchaseTests.self).url(forResource:"Plans",withExtension:"storekit"))
+        store=try SKTestSession(contentsOf:file)
+        store.resetToDefaultState()
+        store.clearTransactions()
+        store.disableDialogs=true
+        try await until("the app's own session",seconds:90){
+            self.session=Self.running()
+            return self.session != nil && (self.session.web.url != nil || self.session.issue != nil)
+        }
+        if !Self.offTheBoard {
+            // After a purchase the app opens the member board. The cookie here is made up: that request stays on this machine.
+            let rules=#"[{"trigger":{"url-filter":"^https://cs2-scout\\.onrender\\.com/"},"action":{"type":"block"}}]"#
+            let rule=try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier:"TestsStayOffTheBoard",encodedContentRuleList:rules)
+            session.web.configuration.userContentController.add(try XCTUnwrap(rule))
+            Self.offTheBoard=true
+        }
+        session.showPlans=false
+        access.cancel()
+        launchAgain()
+        try await until("the two test plans at their prices",seconds:60){
+            let plans=(try? await Product.products(for:[Self.monthly,Self.yearly])) ?? []
+            return plans.count==2 && plans.allSatisfy{$0.displayName=="Test plan"}
+        }
+        let prices=try await SubscriptionAccess.prices()
+        XCTAssertEqual(prices,["monthly":"$19.99","yearly":"$199.99"])
+        try await signedOutPage()
+        MemberServer.reset()
+    }
+    override func tearDown() async throws {
+        let said=await heard()
+        print("PURCHASE iOS \(UIDevice.current.systemVersion) \(name) page \(said) orders \(MemberServer.orders.map{$0.plan+" "+$0.store}) issue \(String(describing:session?.subscriptions.issue))")
+        session?.showPlans=false
+        session?.subscriptions.cancel()
+        store?.resetToDefaultState()
+        store?.clearTransactions()
+    }
+    /// The session of the app that hosts this test, found by its browser on the screen: nothing in the app is made for tests.
+    private static func running()->GraderSession? {
+        func browser(_ view:UIView)->WKWebView? {
+            if let web=view as? WKWebView{return web}
+            for next in view.subviews {if let web=browser(next){return web}}
+            return nil
+        }
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows {
+                if let session=browser(window)?.navigationDelegate as? GraderSession{return session}
+            }
+        }
+        return nil
+    }
+    /// What a new launch of the app does about purchases. Whether somebody still waits for one is kept on the phone, as in the app.
+    private func launchAgain(){
+        session.subscriptions=SubscriptionAccess(owner:session)
+        session.subscriptions.observe()
+    }
+    /// Nobody is signed in, and a page of our own address is open. It only writes down what the app tells it.
+    private func signedOutPage() async throws {
+        let cookies=session.web.configuration.websiteDataStore.httpCookieStore
+        for cookie in await cookies.allCookies() where cookie.name=="cs2s" {await cookies.deleteCookie(cookie)}
+        try await until("no sheet of ours"){self.session.presenter?.presentingViewController==nil && self.session.web.window != nil}
+        page=session.web
+        page.stopLoading()
+        _=page.loadSimulatedRequest(URLRequest(url:Site.publicRoot),responseHTML:"""
+            <!doctype html><title>Test page</title><body style="background:#0a0d11"><script>
+            window.said=[];window.pgPurchase=function(m){window.said.push(m.state+(m.text?': '+m.text:''))};
+            </script></body>
+            """)
+        try await until("the test page"){
+            let own=await self.js("return String(Array.isArray(window.said) && window.pgDirect===1)")
+            return own=="true" && !self.page.isLoading && !self.session.loading
+        }
+        let member=await session.memberCookie()
+        XCTAssertNil(member)
+    }
+    /// A plan bought earlier, and a phone that has no session of ours any more.
+    private func boughtBefore(_ plan:AccessPlan) async throws {
+        let before=session.revision
+        try await tap(plan)
+        try await board(plan.product,after:before)
+        try await until("the first purchase is over"){!self.access.busy}
+        access.cancel()
+        launchAgain()
+        try await signedOutPage()
+        MemberServer.reset()
+    }
+    private func js(_ body:String,_ values:[String:Any]=[:]) async -> String {
+        (try? await page.callAsyncJavaScript(body,arguments:values,in:nil,in:.page)) as? String ?? ""
+    }
+    /// What the page was told, in order.
+    private func heard() async -> [String] {
+        guard page != nil else{return []}
+        let text=await js("return JSON.stringify(window.said || [])")
+        return (try? JSONDecoder().decode([String].self,from:Data(text.utf8))) ?? []
+    }
+    /// The page's Subscribe button, over the page's own bridge to the app.
+    private func tap(_ plan:AccessPlan,times:Int=1) async throws {
+        try await until("the last attempt is over"){!self.access.busy}
+        _=await js("window.said.length=0; return ''")
+        session.noteGesture()
+        _=await js("for (let i=0;i<times;i++) window.webkit.messageHandlers.pgPurchase.postMessage({action:'subscribe',plan:plan,next:'/#/board?welcome=1&sports=&apps=&focus=board'}); return ''",
+                   ["plan":plan.rawValue,"times":times])
+    }
+    /// Our own purchase screen, open with both plans.
+    private func sheet(_ plan:AccessPlan) async throws {
+        session.appleAction("subscribe",plan:plan.rawValue)
+        try await until("our own sheet with both plans"){
+            self.access.products.count==2 && !self.access.loadingPlans && self.session.presenter?.presentingViewController != nil
+        }
+        XCTAssertEqual(access.plan,plan)
+        XCTAssertNil(access.issue)
+    }
+    /// The attempt ended without a board: the page has words for it, and its button works again.
+    private func over(_ words:String?) async throws {
+        try await until("words at the end"){
+            let last=await self.heard().last ?? ""
+            return (last.hasPrefix("failed: ") || last.hasPrefix("pending: ")) && !self.access.busy
+        }
+        let last=await heard().last ?? ""
+        if let words{XCTAssertEqual(last,words)}
+        XCTAssertGreaterThan(last.count,30)
+        let member=await session.memberCookie()
+        XCTAssertNil(member)
+    }
+    /// The plan reached our server, the phone holds the session it answered with, and the app left the page for the board.
+    private func board(_ plan:String,after:Int) async throws {
+        try await until("the board"){
+            let member=await self.session.memberCookie()
+            return member?.value.hasPrefix("apple.test-")==true && self.session.revision>after && !self.access.busy
+        }
+        XCTAssertFalse(session.showPlans)
+        XCTAssertFalse(MemberServer.orders.isEmpty)
+        for order in MemberServer.orders {
+            XCTAssertEqual(order.plan,plan)
+            XCTAssertEqual(order.store,"Xcode")
+        }
+    }
+    /// Plans sold in the test store, whatever the app thinks.
+    private var bought:Int {store.allTransactions().filter{$0.state == .purchased}.count}
+    private static func unfinished() async -> Int {
+        var n=0
+        for await _ in StoreKit.Transaction.unfinished{n+=1}
+        return n
+    }
+    private func until(_ what:String,seconds:Double=45,_ ready:@MainActor () async -> Bool) async throws {
+        let end=Date().addingTimeInterval(seconds)
+        while Date()<end {
+            if await ready(){return}
+            try await Task.sleep(for:.milliseconds(100))
+        }
+        let told=await heard()
+        XCTFail("Waited \(Int(seconds)) s for: \(what). Page \(told), issue \(String(describing:session?.subscriptions.issue))")
+        throw TooSlow(what:what)
+    }
+}

@@ -1,0 +1,78 @@
+{
+  "identifier" : "5C0A7D21",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+
+  ],
+  "settings" : {
+    "_locale" : "en_US",
+    "_storefront" : "USA"
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "5C0A7D22",
+      "localizations" : [
+
+      ],
+      "name" : "Prop Grader Pro",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "19.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "5C0A7D23",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Only for the automated tests",
+              "displayName" : "Test plan",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.propsgrader.ios.pro.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Monthly",
+          "subscriptionGroupID" : "5C0A7D22",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "199.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "5C0A7D24",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Only for the automated tests",
+              "displayName" : "Test plan",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.propsgrader.ios.pro.yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Yearly",
+          "subscriptionGroupID" : "5C0A7D22",
+          "type" : "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 3,
+    "minor" : 0
+  }
+}
