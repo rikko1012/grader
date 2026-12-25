@@ -67,7 +67,8 @@ def test_a_name_on_no_board_asks_for_permission_then_google_and_costs_one_questi
 
 
 @pytest.mark.parametrize("doc", [{"nothing": 1}, {"off": True}, {"command": {"side": "over"}, "names": [{"text": "He is hurt", "out": False}]},
-                                 {"command": {"side": "over"}, "names": [{"text": "lakers", "out": True}]}, {"command": {"side": "over"}, "names": ["x"]}])
+                                 {"command": {"side": "over"}, "names": [{"text": "lakers", "out": True}]}, {"command": {"side": "over"}, "names": ["x"]},
+                                 {"command": {"side": "under"}, "names": []}, {"command": {"side": "under"}, "names": [{"text": "lakrs", "out": False}]}])
 def test_no_word_of_google_comes_through_and_the_rules_answer_stands(web, doc):
     web.allow()
     web.google(doc)
@@ -100,6 +101,21 @@ def test_a_permission_taken_back_stops_the_call(web, monkeypatch):
         return real(*a, **k)
     monkeypatch.setattr(genie_ai, "choose", late)
     assert web.ask(names_ok=False)[1]["by"] == "rules" and not web.stub.requests
+
+
+@pytest.mark.parametrize("surface, text", [("board", "best tennis unders"), ("board", "nba points overs B or better"), ("board", "knicks threes on prizepicks"),
+                                           ("board", "what starts in the next hour"), ("build", "build me a 4-pick NBA slip on Underdog, no Lakers"),
+                                           ("build", "3 leg flex, tennis and nba, unders only"), ("build", "safest 2 pick")])
+def test_the_owners_examples_need_no_google_with_the_real_reader(web, monkeypatch, surface, text):
+    monkeypatch.delitem(sys.modules, "workspace_genie_ask")
+    pytest.importorskip("workspace_genie_ask")
+    st, out = web.ask(text, surface, ask_first=True)
+    assert st == 200 and out["by"] == "rules" and out["command"] and out["unknown"] == [], out
+    assert [(x["text"], bool(x.get("out"))) for x in out["names"]] == [(n, o) for n, o in (("knicks", False), ("lakers", True)) if n in text.lower()], out
+    web.google({"command": {}, "names": []})
+    web.allow("u3")
+    st, out = web.ask("zzgrmpf", surface, user="u3", names_ok=False)                  # its fixed text and its reading of a reply run through the route
+    assert st == 200 and out["by"] == "rules" and len(web.stub.requests) == 1
 
 
 def test_the_same_guards_as_a_question(web, monkeypatch):
