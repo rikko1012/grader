@@ -116,6 +116,7 @@ def test_with_the_tools_open_the_row_stands_under_the_field_too(tab, size, which
 def test_on_a_computer_nothing_moves_and_a_click_on_a_row_opens_that_row(tab, which, theme):
     p = tab("computer", which, theme=theme)
     kept(p, FIVE)
+    p.wait_for_function("() => { const t = JSON.stringify(%s), same = t === window.__tops; window.__tops = t; return same; }" % TOPS, polling=700)      # the page's own head is in its place
     before = p.evaluate(TOPS)
     search(p)
     s = p.evaluate(STRIP)

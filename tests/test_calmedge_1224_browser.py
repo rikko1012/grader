@@ -1,6 +1,6 @@
-"""launch-1225, two looks that wait for the owner (ui_v3.LAUNCH_WAIT). "calmedge": Moneylines as the board's own flat cards - three games
+"""launch-1225, two looks that are on since Dec 24, 2026 (ui_v3.LAUNCH). "calmedge": Moneylines as the board's own flat cards - three games
 and more on a phone screen, no gradient, the best price clear, and every fact of today's cards still there one tap below. "evtop": the EV
-page opens with its picks. Off, both pages stay as they are."""
+page opens with its picks. SCOUT_LAUNCH_OFF gives both pages as they were."""
 import copy
 from datetime import timedelta
 
@@ -140,7 +140,7 @@ def test_a_card_names_each_prices_own_book_and_the_older_age(browser, env, monke
             rows = [li.inner_text().split("\n") for li in card.locator(".v3x-c__sides li").all()]
             assert [r[-2:] for r in rows] == sides if sides else card.locator(".v3x-c__sides small").count() == 0, rows
         # a long name beside its book stays on one line
-        assert section(p, "NBA").locator(".v3x-c__sides li").first.bounding_box()["height"] <= 32
+        assert p.evaluate("document.querySelector('.v3x-division[aria-label=NBA] .v3x-c__sides li').getBoundingClientRect().height") <= 32
         assert not p.errors, p.errors
     finally:
         c.close()
@@ -264,3 +264,77 @@ def test_the_ev_page_opens_with_its_picks_when_evtop_is_on(browser, env, ev_on, 
         assert part in order[""][1] and part in order["evtop"][1], part
     a, b = order[""][1], order["evtop"][1]
     assert a.index("Generate EV slips") < a.index("Market priced") and b.index("Market priced") < b.index("Generate EV slips")
+
+
+@pytest.mark.parametrize("size", ["402x778", "1440x900"])
+def test_a_refresh_leaves_the_opened_card_the_search_and_the_place(browser, env, monkeypatch, size):  # noqa: F811
+    d = docs()
+    c, p, f = ml_page(browser, env, monkeypatch, view(size), docs=d, clock=True)
+    try:
+        p.wait_for_selector(".v3x-division[aria-label=NBA] .v3x-c")
+        p.wait_for_selector(".v3x-division[aria-label=CS2] .v3x-c")
+        p.wait_for_function("!document.querySelector('[data-v3x=ml-refresh][aria-busy]')")
+        p.locator("[data-v3x-sport=nba]").click()
+        card = section(p, "NBA").locator(".v3x-c").nth(2)
+        key = card.get_attribute("data-ml-game")
+        card.locator("details[data-k=more] > summary").click()
+        card.locator("details[data-k=more] > summary").focus()
+        find = "[...document.querySelectorAll('[data-ml-game]')].find(e => e.getAttribute('data-ml-game') === k)"
+        p.evaluate(f"k => {find}.scrollIntoView({{block: 'center'}})", key)
+        top = p.evaluate(f"k => {find}.getBoundingClientRect().top", key)
+        more = copy.deepcopy(d["nba"])                                     # the next answer has two more games, before the one being read
+        for i in (1, 2):
+            g = copy.deepcopy(more["games"][0])
+            g.update(id=f"espn:new-{i}", label=f"Earlier Visitors {i} at Earlier Hosts {i}", teams=[f"Earlier Visitors {i}", f"Earlier Hosts {i}"], start=(NOW() + timedelta(minutes=10 + i)).isoformat())
+            more["games"].insert(0, g)
+        f.mode["nba"] = more
+        p.clock.fast_forward(61000)
+        p.clock.run_for(1000)
+        p.wait_for_function("[...document.querySelectorAll('.v3x-c h3')].some(h => h.textContent.includes('Earlier Visitors 2'))", timeout=5000)
+        p.clock.run_for(500)
+        moved = p.evaluate(f"k => {find}.getBoundingClientRect().top", key) - top
+        if size == "402x778":                                              # a computer shows every game at once: there is nothing to scroll back
+            assert abs(moved) <= 2, moved
+        assert p.evaluate(f"k => {find}.querySelector('details[data-k=more]').open && {find}.contains(document.activeElement)", key)
+        p.locator("#v3-ml-section input[type=search]").fill("Earlier Hosts 2")
+        p.wait_for_function("document.querySelectorAll('#v3-ml-section .v3x-c').length === 1")
+        p.clock.fast_forward(61000)
+        p.clock.run_for(1500)
+        assert p.locator("#v3-ml-section input[type=search]").input_value() == "Earlier Hosts 2" and p.locator("#v3-ml-section .v3x-c").count() == 1
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_a_failed_refresh_says_how_old_the_kept_prices_are(browser, env, monkeypatch):  # noqa: F811
+    c, p, f = ml_page(browser, env, monkeypatch, view("402x778"), docs=docs(), clock=True)
+    try:
+        p.wait_for_selector(".v3x-division[aria-label=NBA] .v3x-c")
+        n = section(p, "NBA").locator(".v3x-c").count()
+        f.mode.update(nba=503)
+        p.locator("[data-v3x=ml-refresh]").click()
+        p.clock.run_for(2000)
+        p.wait_for_function("!document.querySelector('[data-v3x=ml-refresh][aria-busy]')", timeout=5000)
+        s = section(p, "NBA")
+        assert s.locator(".v3x-c").count() == n and "showing the prices read" in s.locator(".v3x-kept").inner_text()
+        assert " ago" in s.locator(".v3x-c .v3x-c__top").first.inner_text()          # and each closed card says its own age
+        no_h_scroll(p)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_a_game_no_factor_points_to_names_no_side(browser, env, monkeypatch):  # noqa: F811
+    d = docs()
+    g = next(g for g in d["nba"]["games"] if g.get("pick"))
+    g["pick"] = {"team": min(g["teams"]), "basis": "No directional evidence \u00b7 alphabetical tie-break", "factors": [], "version": "winner-research-1"}
+    c, p, _ = ml_page(browser, env, monkeypatch, view("402x778"), docs=d)
+    try:
+        p.wait_for_selector(".v3x-division[aria-label=NBA] .v3x-c")
+        card = section(p, "NBA").locator(".v3x-c").filter(has=p.locator("h3", has_text=g["teams"][0])).first
+        assert card.locator(".v3x-c__pick").inner_text() == "No Grader pick"
+        card.locator("details[data-k=more] > summary").click()
+        assert "No current price or matchup factor points to either side." in card.inner_text() and "tie-break" not in card.inner_text()
+        assert not p.errors, p.errors
+    finally:
+        c.close()

@@ -1,5 +1,5 @@
-"""launch-1225 4.2, waiting mark "tour5": the walkthrough in five steps. One sentence each, at most 20 words, nothing to scroll inside the
-card, and every bold word can be read in what the step points at. Off (the default) it is the longer walkthrough. Whoever finished that one
+"""launch-1225 4.2, mark "tour5" (on since Dec 24, 2026): the walkthrough in five steps. One sentence each, at most 20 words, nothing to scroll inside the
+card, and every bold word can be read in what the step points at. SCOUT_LAUNCH_OFF=tour5: the longer walkthrough. Whoever finished that one
 is not asked again. The site in a phone's browser and on a computer, and the installed app's page. TOUR_SHOTS=<folder> keeps pictures."""
 import os
 import re
@@ -95,7 +95,7 @@ def test_five_steps_one_sentence_each_and_every_named_word_is_there(visit, size,
         no_h_scroll(p)
         if step == "read":                                           # all three of them stand on the first row
             assert re.fullmatch(r"\S+ is the grade, \d+\.\d% the chance and [\d.]+U the stake\.", s["body"]), s
-        if step == "open":                                           # the line and the chance are in sight above the tour's card
+        if step == "open":                                           # the chance is in sight, not under the tour's card (which stands below the pick, or above it)
             seen = p.evaluate("() => { const r = document.querySelector('#hub-decision>.h-dec-chance>b').getBoundingClientRect(); return [r.top, r.bottom]; }")
             head = p.locator('#hub-decision').inner_text().lower()
             assert all(w in s['body'] and w in head for w in ('line', 'chance', 'stake')), (s, head)

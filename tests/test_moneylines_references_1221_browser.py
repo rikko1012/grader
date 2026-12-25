@@ -16,6 +16,13 @@ from tests.test_ui_v3_moneylines_states_browser import Feeds, expansion_doc
 from tests.test_ui_v3_views_browser import payloads, shot
 from tests.test_upgrade_browser import browser, context, env, no_h_scroll  # noqa: F401
 
+
+@pytest.fixture(autouse=True)
+def old_cards(monkeypatch):
+    """These tests read the first reference cards; the calm ones (ui_v3.LAUNCH "calmedge") show the same games and percentages."""
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "calmedge")
+
+
 SPORTS = ("dota", "valorant", "cod", "nhl", "wnba", "mlb", "cbb", "cfb")
 PICK = ".v3x-choose"
 CARDS = "#v3-ml-section .v3x-reference"

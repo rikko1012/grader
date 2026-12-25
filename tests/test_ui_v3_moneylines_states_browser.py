@@ -93,6 +93,12 @@ def open_page(browser, env, monkeypatch, size, theme="dark", docs=None, mode=Non
     return c, p, f
 
 
+@pytest.fixture
+def old_cards(monkeypatch):
+    """The cards as they were before the calm ones (ui_v3.LAUNCH "calmedge"), whose own tests are in test_calmedge_1224_browser.py."""
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "calmedge")
+
+
 def section(p, name):
     return p.locator(f".v3x-division[aria-label={name}]")
 
@@ -149,6 +155,7 @@ def test_hung_feed_never_blocks_other_sports_and_refresh_restarts_it(browser, en
         c.close()
 
 
+@pytest.mark.usefixtures("old_cards")
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
 def test_failed_refresh_keeps_last_prices_with_their_age_until_each_limit(browser, env, monkeypatch, size):
     soccer, _ = expansion_doc("soccer")
@@ -275,6 +282,7 @@ def test_one_refusal_never_tells_a_member_that_the_session_ended(browser, env, m
 
 
 # ------------------------------------------------------------------ C: soccer / tennis tables, search, count line
+@pytest.mark.usefixtures("old_cards")
 @pytest.mark.parametrize("theme", ["dark", "light"])
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
 def test_soccer_three_way_and_tennis_columns_follow_the_named_sides(browser, env, monkeypatch, size, theme):
@@ -351,6 +359,7 @@ def test_soccer_three_way_and_tennis_columns_follow_the_named_sides(browser, env
         c.close()
 
 
+@pytest.mark.usefixtures("old_cards")
 def test_count_line_follows_the_selected_sport_and_the_search(browser, env, monkeypatch):
     soccer, _ = expansion_doc("soccer")
     docs = payloads()
@@ -388,6 +397,7 @@ def test_count_line_follows_the_selected_sport_and_the_search(browser, env, monk
 
 
 # ------------------------------------------------------------------ C: a background refresh keeps the reader's place
+@pytest.mark.usefixtures("old_cards")
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
 def test_background_refresh_keeps_search_sport_details_focus_and_place(browser, env, monkeypatch, size):
     docs = payloads()
@@ -467,6 +477,7 @@ def test_classic_tab_lists_the_same_soccer_and_tennis_games_and_prices(browser, 
 
 
 # ------------------------------------------------------------------ C: readable width on wide screens
+@pytest.mark.usefixtures("old_cards")
 def test_wide_screen_keeps_prices_near_their_book_names(browser, env, monkeypatch):
     """At 1920 px a card ran 1,880 px wide with the first price ~650 px from its book name: the list keeps a 1280 px measure."""
     soccer, _ = expansion_doc("soccer")
@@ -486,6 +497,7 @@ def test_wide_screen_keeps_prices_near_their_book_names(browser, env, monkeypatc
 
 
 # ------------------------------------------------------------------ no Grader pick without a factor (v3 + classic)
+@pytest.mark.usefixtures("old_cards")
 def test_a_pick_with_no_factor_names_no_side_on_v3_and_the_classic_tab(browser, env, monkeypatch):
     """gradecore.winner names a side by alphabetical tie-break when no factor exists: that is not a pick. Both views say no Grader
     pick and why, name no team, show no 'tie-break' and no Why details. A 'Level evidence' pick (factors present) stays. Display only."""

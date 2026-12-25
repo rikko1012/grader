@@ -737,3 +737,5 @@ html[data-ui-v3] #u-hub .sb-check__add{flex:none;min-height:44px;padding:0 11px;
 /* app-size-1224: the app shows its page at three quarters; what is pressed often on Slips and Edge keeps a finger's height (44 = 33 on the glass) */
 html[data-app-feel][data-ui-v3] #u-hub :is(.sb-qs-book,.sb-qs-jump),html[data-app-feel][data-ui-v3] #u-hub .sc-v3-edge .sc-pill,
 html[data-app-feel][data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-btn{min-height:44px}
+/* and the same on a phone in the browser, where a finger is no smaller */
+@media (max-width:899px){html[data-ui-v3] #u-hub :is(.sb-qs-book,.sb-qs-jump),html[data-ui-v3] #u-hub .sc-v3-edge .sc-pill,html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-btn{min-height:44px}}

@@ -2027,8 +2027,8 @@
         factBar = '<div class="v3p-parlay-sig ' + sigCls + '" aria-label="Grader estimate and recent results at this line"><b>' + esc(sigTag) + '</b><span>'
           + esc('Grader ' + printed + ' vs L' + (h10 ? n10 : n5) + ' ' + form.txt
             + (projGap != null && Math.abs(projGap) >= 0.05 ? ' · ' + (projGap > 0 ? '+' : MINUS) + fx(Math.abs(projGap), 1) + ' proj cushion' : '')) + '</span></div>';
-        var said = part('why') ? whyText(r, doc, side) : '';
-        if (said) factBar = '<div class="v3p-parlay-sig is-why"><span>' + esc(said) + '</span></div>';
+        /* "why": the reason stands at the top of the card, and this chart shows its two numbers itself (the count over it, the projection's bar) */
+        if (part('why') && whyText(r, doc, side)) factBar = '';
       }
     }
     /* Sport-specific supporting context (only verified real fields on file). Every tile covers the window on screen and says so. */
@@ -2224,7 +2224,8 @@
       sumr += ' · ' + (gap === 0 ? 'at the line' : esc(Math.abs(gap).toFixed(1)) + (gap > 0 ? ' above' : ' below'));
     }
     var say = part('why') ? whyText(r, doc, side) : '';
-    if (say) sumr = esc(say);
+    /* a wide window has no summary row (the figures stand open): there the sentence takes the first line's place */
+    if (say) { sumr = esc(say); out = '<p class="v3p-cmp3__t v3p-cmp3__why">' + sumr + '</p>' + out; }
     return '<details class="v3p-fold3' + (say ? ' is-why' : '') + '"' + (FOLD3 || !window.matchMedia || !window.matchMedia('(max-width:899px)').matches ? ' open' : '') + '><summary data-v3p-fold><span>' + sumr + '</span></summary>' + out + '</details>';
   }
 
