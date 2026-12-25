@@ -924,6 +924,12 @@ def _writer(h):
     return (sess["user"], sess.get("name") or "") if sess.get("user") and sess.get("ok") else None
 
 
+def _test_purchase(h):
+    """Somebody who came in with a purchase in Apple's test store (apple_purchase, SCOUT_APPLE_TESTERS) reads the reviews and writes none:
+    what is posted here says "Paying member"."""
+    return bool((h.member() or {}).get("tester"))
+
+
 def _refuse(h, status, body):
     """Answer without reading the request body: the connection is closed so the unread bytes never reach the next request."""
     h.close_connection = True
@@ -1007,7 +1013,7 @@ def me(h):
     user = (sess or {}).get("user")
     mine = own_review(user) if user else None
     blocked = bool(user) and publishing_blocked(user)
-    writable = write_on()
+    writable = write_on() and not _test_purchase(h)
     out = {"signed_in": bool(user), "member": bool(w), "write_on": writable, "photos_on": photos_on(),
            "can_write": bool(w) and writable and not blocked, "can_delete": writable and mine is not None,
            "publishing_blocked": blocked, "max_photos": MAX_PHOTOS, "body_min": BODY_MIN, "body_max": BODY_MAX,
@@ -1054,7 +1060,7 @@ def handle_post(h, srv, path, n):
             return h.send(e.status, {"error": e.msg})
     if not page_on():
         return _refuse(h, 404, {"error": "not found"})
-    if not write_on():
+    if not write_on() or _test_purchase(h):
         return _refuse(h, 403, {"error": "reviews_closed", "message": "Reviews are closed for new posts right now."})
     w = _writer(h)
     user = (h.member() or {}).get("user")
