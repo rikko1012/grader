@@ -81,6 +81,30 @@ def test_the_words_google_could_not_read_are_passed_on(web):
     assert web.ask(names_ok=False)[1] == dict(GOOD, unknown=["nba"], by="google", ai_permission="yes")
 
 
+@pytest.mark.parametrize("text, surface, doc, want", [
+    ("nba unders b or better no lakrs", "board", {"command": {"sports": ["nba"], "side": "over"}, "names": [{"text": "lakrs", "out": True}]}, None),          # turned round
+    ("4 pick nba slip on underdog no la lakrs", "build", {"command": {"sports": ["nba"], "picks": 4}, "names": [{"text": "lakrs", "out": True}]},              # left out: kept
+     {"command": {"sports": ["nba"], "picks": 4, "book": "underdog"}, "names": [{"text": "lakrs", "out": True}], "unknown": []}),
+    ("nba overs nfl unders zzgr", "board", {"command": {"sports": ["nba", "nfl"], "side": "over"}, "names": [{"text": "zzgr"}]},                               # refused by us stays so
+     {"command": {"sports": ["nba", "nfl"]}, "names": [{"text": "zzgr", "out": False}], "unknown": ["overs", "unders"]}),
+    ("nba overs knickz", "board", {"command": {"sports": ["nba"], "side": "over"}}, {"command": {"sports": ["nba"], "side": "over"}, "names": [], "unknown": ["knickz"]}),
+    ("overs vs lakrs", "board", {"command": {"side": "over"}, "names": [{"text": "lakrs"}]}, {"command": {"side": "over"}, "names": [{"text": "lakrs", "out": False, "vs": True}], "unknown": []})])
+def test_what_our_rules_read_for_certain_stands_whatever_google_says(web, monkeypatch, text, surface, doc, want):
+    monkeypatch.delitem(sys.modules, "workspace_genie_ask")
+    web.allow()
+    rules = web.ask(text, surface)[1]
+    web.google(doc)
+    st, out = web.ask(text, surface, names_ok=False)
+    assert st == 200 and len(web.stub.requests) == 1
+    assert out == (dict(want, by="google", ai_permission="yes") if want else rules), out
+
+
+def test_a_word_no_control_does_is_no_question_for_google(web, monkeypatch):
+    monkeypatch.delitem(sys.modules, "workspace_genie_ask")
+    st, out = web.ask("map 1 kills", names_ok=False, ask_first=True)
+    assert st == 200 and out["by"] == "rules" and out["unknown"] == ["map", "1"] and not web.stub.requests
+
+
 def test_a_reply_of_google_through_the_real_reader(web, monkeypatch):
     monkeypatch.delitem(sys.modules, "workspace_genie_ask")
     pytest.importorskip("workspace_genie_ask")

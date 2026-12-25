@@ -85,10 +85,23 @@ BOARD = [
     ("premier league shots", cmd(stats=["shots"]), ["premier league"]),
     ("sanders rushing yards", cmd(stats=["rushing yards"]), ["sanders"]),
     # left out
+    ("no unders, lakers", cmd(side="over"), ["lakers"]),
     ("no unders in tennis", cmd(sports="tennis", side="over"), []),
     ("unders not overs", cmd(side="under"), []),
     ("nba overs without lebron", cmd(sports="nba", side="over"), ["-lebron"]),
     ("show me everything except the knicks", {}, ["-knicks"]),
+    # a last initial is part of the name; "higher grades" is an order, not the Over; everyday words are no players
+    ("luka d points", cmd(stats=["points"]), ["luka d"]),
+    ("kevin d points", cmd(stats=["points"]), ["kevin d"]),
+    ("lakers b overs", cmd(side="over", min_grade="B"), ["lakers"]),
+    ("cs2 kills a", cmd(sports="cs2", stats=["kills"], min_grade="A"), []),
+    ("higher grades first", cmd(sort="grade"), []),
+    ("higher graded unders", cmd(side="under", sort="grade"), []),
+    ("i love overs", cmd(side="over"), []),
+    ("kevin love overs", cmd(side="over"), ["kevin love"]),
+    ("best lock", cmd(sort="chance"), []),
+    ("drew lock overs", cmd(side="over"), ["drew lock"]),
+    ("nba overs unders", cmd(sports="nba"), []),
 ]
 BUILD = [
     ("build me a 4-pick NBA slip on Underdog, no Lakers", cmd(sports="nba", book="underdog", picks=4), ["-lakers"]),
@@ -132,6 +145,10 @@ BUILD = [
     ("no overs, 2 picks", cmd(side="under", picks=2), []),
     # the builder refuses these in its own words: read as asked
     ("2 pick flex", cmd(picks=2, entry="flex"), []),
+    ("4 pick with luka d", cmd(picks=4), ["luka d"]),
+    ("build me a... 4 pick nba", cmd(sports="nba", picks=4), []),
+    ("3 pick max christie", cmd(picks=3), ["max christie"]),
+    ("2 nba slips of 3 overs", cmd(sports="nba", side="over", picks=3, slips=2), []),
     ("nba and tennis on underdog, 2 picks", cmd(sports="nba tennis", book="underdog", picks=2), []),
 ]
 
@@ -173,13 +190,30 @@ def test_a_plain_name_on_the_board_sets_nothing(name):
 @pytest.mark.parametrize("text,surface,unknown", [
     ("over 25.5 points", "board", ["25.5"]), ("no nba", "build", ["no nba"]), ("unders, not nba", "board", ["not nba"]), ("no threes, 3 legs", "build", ["no threes"]),
     ("tennis unders not on prizepicks", "board", ["not prizepicks"]), ("7-pick", "build", ["7 pick"]), ("one pick", "build", ["one pick"]), ("13 slips", "build", ["13 slips"]),
-    ("3 nba 2 tennis", "build", ["3", "2"]), ("pp or ud", "build", ["pp", "ud"]), ("power or flex 3 legs", "build", ["power", "flex"]), ("b or worse", "board", ["b or worse"]),
+    ("3 nba 2 tennis", "build", ["3 nba", "2 tennis"]), ("pp or ud", "build", ["pp", "ud"]), ("power or flex 3 legs", "build", ["power", "flex"]), ("b or worse", "board", ["b or worse"]),
     ("no lakers unders", "build", ["unders"]), ("lol cs overs", "board", ["cs"]), ("map 1 kills", "board", ["map", "1"]), ("3 pick flex", "board", ["3 pick", "flex"]),
     ("nba overs tomorrow", "board", ["tomorrow"]), ("no", "build", ["no"]), ("overs, no overs", "board", ["overs", "overs"]), ("no nba or nfl", "build", ["no nba", "no nfl"]),
-    ("same game 3 legs", "build", ["same game"]), ("nba overs 60%", "board", ["60%"])])
+    ("same game 3 legs", "build", ["same game"]), ("nba overs 60%", "board", ["60%"]),
+    ("nba overs nfl unders", "board", ["overs", "unders"]), ("lakers overs and wizards unders", "board", ["overs", "unders"]), ("3 pick lebron under luka over", "build", ["under", "over"]),
+    ("nba unders, celtics overs", "build", ["unders", "overs"]), ("2 nba and 2 nfl picks", "build", ["2 nba", "2 nfl"]), ("3 nba 1 nfl slip", "build", ["3 nba", "1 nfl"]),
+    ("2 picks from nba and 2 from nfl", "build", ["2 nba", "2 nfl"]), ("4 pick no lebron or points", "build", ["no points"]), ("nba 3 pick no unders on lakers", "build", ["no unders on lakers"]),
+    ("no unders for lebron", "board", ["no unders for lebron"]), ("grade a 4 pick nba", "build", ["grade a"]), ("max 3 picks nba", "build", ["max"]), ("first td nfl", "board", ["first td"]),
+    ("3 pick tennis no women", "build", ["no women"]), ("4 pick nba no rookies", "build", ["no rookies"]), ("young players overs", "board", ["young players"]), ("overs vs", "board", ["vs"]),
+    ("no lakers vs celtics", "board", ["vs"])])
 def test_what_no_control_does_is_said_never_dropped(text, surface, unknown):
     r = ask.read(text, surface)
     assert not r["sure"] and r["unknown"] == list(dict.fromkeys(unknown))
+
+
+def test_the_opponent_is_marked_as_one():
+    for text in ("overs vs lakers", "overs against the lakers", "overs facing lakers"):
+        assert ask.read(text, "board")["names"] == [{"text": "lakers", "out": False, "vs": True}], text
+    assert ask.read("4 pick vs wizards no lebron", "build")["names"] == [{"text": "wizards", "out": False, "vs": True}, {"text": "lebron", "out": True}]
+    assert ask.read("lakers vs celtics", "board")["names"] == [{"text": "lakers", "out": False}, {"text": "celtics", "out": False, "vs": True, "beside": True}]
+
+
+def test_an_order_we_could_not_read_leaves_nothing_behind():
+    assert ask.read("nba no unders on lakers", "board")["command"] == {"sports": ["nba"]} and not ask.read("nba no unders on lakers", "board")["names"]
 
 
 def test_every_team_of_the_apps_is_a_plain_name():

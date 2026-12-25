@@ -8,7 +8,8 @@ read(text, surface) -> {"command", "names", "unknown", "sure", "skipped"}     su
            that sets no control: "build me a slip", or only names ("no lakers"). Keys: sports, side, stats, book, min_grade, soon, and on the board sort; in Auto-build picks, slips, entry,
            chance_first.
   names    [{"text": "lakers", "out": True}]: runs of words we do not know, in order, for the page to look up among its players and teams.
-           "out" after no / without / except / not.
+           "out" after no / without / except / not. "vs": True when it is the opponent ("overs vs lakers"), with "beside": True straight after
+           another name ("lakers vs celtics": a match when both are teams, which only the page can tell).
   unknown  words we do know, or numbers, that ask for something no control can do ("no nba", "over 25.5", "7-pick", "map 1"), or say two things at once.
   sure     nothing is unknown, and there is a command or a name to look up.
   skipped  understood, but no control does it, and the answer still fits: a day (today, tonight) and the 5 of "top 5".
@@ -166,7 +167,7 @@ _say("sort", "start", "start time, starts, start, starting, starts first, start 
 _say("sort", "chance", "safest, safe, safer, surest, highest chance, highest chances, higher chance, high chance, best chance, best chances, best chance to hit, best chance of hitting, "
      "highest chance to hit, highest chance of hitting, most likely, most likely to hit, likeliest, highest probability, highest percentage, highest percent, highest chance first, "
      "by chance, chance, chances, locks, low risk, lowest risk, least risky, most confident, highest confidence")
-_say("sort", "best", "best, top, strongest, highest grade, highest grades, highest graded, best grade, best grades, best graded, top graded, top grade, top grades, top rated, highest rated, by grade")
+_say("sort", "best", "higher grade, higher grades, higher graded, higher rated, best, top, strongest, highest grade, highest grades, highest graded, best grade, best grades, best graded, top graded, top grade, top grades, top rated, highest rated, by grade")
 _say("entry", "power", "power, power play, powerplay, power plays, power slip")
 _say("entry", "flex", "flex, flex play, flexplay, flex plays, flexes, flexed")
 _say("pick", None, "pick, picks, leg, legs, man, men, legger, leggers, picker, team parlay, teamer, pic, pics, pik, piks, player slip")
@@ -181,7 +182,10 @@ _say("and", None, "and")
 _say("only", None, "only, just, strictly, purely, exclusively, all, nothing but")
 _say("day", None, "today, tonight, tonight's, tonights, today's, todays")
 # known, and no control does it: never looked up as a name, never passed over in silence
-_say("bad", None, "not only, not just, tomorrow, tomorrow's, yesterday, weekend, week, worse, worst, below, above, exactly, average, alt, alts, alternate, "
+_say("bad", None, "first touchdown, first touchdowns, first td, first tds, first td scorer, first touchdown scorer, 1st td, 1st touchdown, last touchdown, last td, first goal, first goal scorer, "
+     "first basket, first blood, first kill, first kills, young players, young player, young guys, rookie, rookies, women, womens, women's, woman, wta, atp, mens, men's, starters, bench, "
+     "bench players, quarterbacks, qbs, running backs, wide receivers, tight ends, centers, guards, forwards, awpers, lower graded, lower rated, "
+     "not only, not just, tomorrow, tomorrow's, yesterday, weekend, week, worse, worst, below, above, exactly, average, alt, alts, alternate, "
      "discount, discounted, boost, boosted, map, maps, half, quarter, period, inning, set, sets, minutes, minute, hours, hour, percent, ev, odds, payout, units, unit, "
      "same, different, separate, correlated, stack, stacked, stacks, hedge, combo, combos, arb, risky, riskiest, longshot, longshots, long shot, injured, home, away, favorites, favourites, "
      "underrated, streak, moved, less than, more than, no more than, no less than, at most, at least, between, demons, demon, goblins, goblin, lean, leans, maximum, minimum, lowest, 2nd, 1st, 3rd, 4th, "
@@ -191,8 +195,9 @@ _say("fill", None, "a, an, the, me, my, i, i'd, id like, we, us, you, your, it, 
      "give, gimme, show, find, get, got, build, make, create, generate, want, wanna, like, list, see, tell, filter, sort, sorted, order, ordered, put, pull, let's, lets, look, looking, search, "
      "of, on, in, for, to, from, at, by, using, use, that, which, who, what, what's, whats, where, when, there, theres, there's, some, any, every, each, everything, anything, something, "
      "prop, props, player, players, bet, bets, play, plays, playing, line, lines, option, options, board, boards on, app, game, games, match, matches, matchup, team, teams, guys, anyone, anybody, someone, somebody, everyone, sport, sports, "
-     "graded, right now, now, currently, good, great, solid, mix, mixed, mix of, a mix of, both, either, also, too, so, then, first, highest, vs, versus, against, v, "
-     "all sports, all the sports, any sport, every sport, all games, all props, all picks, upcoming, available, standard lines, standard, standard lines only, stat, stats, side, sides, type, going, out of")
+     "graded, right now, now, currently, good, great, solid, mix, mixed, mix of, a mix of, both, either, also, too, so, then, first, highest, "
+     "all sports, all the sports, any sport, every sport, all games, all props, all picks, i love, we love, i'd love, would love, upcoming, available, standard lines, standard, standard lines only, stat, stats, side, sides, type, going, out of")
+_say("vs", None, "vs, versus, against, v, facing, playing against, play against, going against, opponents of, opponent of")
 _WORDS["highest"] = ("sort", "best")
 _WORDS["graded"] = _WORDS["grades"] = _WORDS["grade"] = ("fill", None)
 # "standard lines only" is what the builder does anyway
@@ -313,7 +318,21 @@ def _items(text):
             if got:
                 break
         after = words[i + 1] if i + 1 < len(words) else ","
-        if _LETTER.fullmatch(w) and (not got or n == 1) and (w != "a" or after in _PLURAL or after == "," and i):
+        last, last_word = (out[-1][0], out[-1][2]) if out else ("", "")
+        number = after.isdigit() or after in _NUMBER
+        if w == "grade" and after == "a" and words[i + 2:i + 3] and (words[i + 2].isdigit() or words[i + 2] in _NUMBER):      # "grade a 4 pick": grade it, or only A's?
+            got, n = ("bad", None, "grade a"), 2
+            out.append(got)
+        elif w in ("max", "min") and number:            # "max 3 picks", never Max Christie
+            got = ("bad", None, w)
+            out.append(got)
+        elif w == "lock" and (last in ("sort", "sport") or last == "fill" and last_word in ("a", "the", "my", "your", "me")) and not _plain_word(after):
+            got, n = ("sort", "chance", w), 1            # "best lock", but "drew lock" and "lock overs" are the player
+            out.append(got)
+        elif len(w) == 1 and w in "bcd" and last == "name" and got is None and (w == "d" or after not in _PLURAL):      # "luka d": his last initial, not a grade
+            got = ("name", None, w)
+            out.append(got)
+        elif _LETTER.fullmatch(w) and (not got or n == 1) and (w != "a" or after in _PLURAL or after == "," and i and (last not in ("fill", "name", "stop") or last_word.startswith("grade"))):
             n = 1
             if len(w) == 1 and w != "a" and after != "," and _plain_word(after):      # "c j mccollum"
                 got = ("name", None, w)
@@ -345,6 +364,17 @@ _AROUND = {"sport", "side", "stat", "entry", "fill", "book", "sort", "only", "gr
 def _counts(items, build):
     """A number belongs to the noun after it: "3 nba picks", "two 4-pick slips". A bare "3 nba overs" in Auto-build is three picks."""
     out = list(items)
+    if build:                                         # "2 nba and 2 nfl picks", "2 points 2 rebounds": a count for each, which no control does
+        each = {}
+        for i, (kind, _, _) in enumerate(out):
+            if kind == "number":
+                k, v, noun = next((x for x in out[i + 1:] if x[0] not in ("fill", "pick", "slip", "only")), ("", None, ""))
+                if k in ("sport", "side", "stat"):
+                    each.setdefault(k, []).append((i, v, noun))
+        for got in each.values():
+            if len({v for _, v, _ in got}) > 1:
+                for i, _, noun in got:
+                    out[i] = ("bad", None, f"{out[i][2]} {noun}")
 
     def noun(i):
         """(what follows the number at i, its place, whether anything it could count stands between)"""
@@ -411,18 +441,22 @@ def read(text, surface="board"):
         items = [("bad", None, w) if w == "cs" and items[i - 1][2] in ("lol", "league") and i else (k, v, w) for i, (k, v, w) in enumerate(items)]
     c, names, unknown, skipped = {}, [], [], []
     sports, stats, sides, sorts = [], [], [], []
+    both = False                                      # "overs and unders" asked for as one thing
     twice = {}
     made = False                                      # they said slip, parlay or build
 
     neg = None                                        # the words of a "no" that still waits for what it leaves out
     listing = False                                   # still inside "no lakers or celtics"
-    run, run_out = [], False
+    run, run_out, run_vs = [], False, {}
+    before_no = None                                  # what was read when the last "no" came: (its place, sides, unknown, counts)
+    facing = None                                     # the "vs" that still waits for its name
+    skip = False                                      # inside a name that belongs to an order we could not read
     fresh_out = False                                 # the last thing read was a name left out, with nothing between
 
     def close():
         nonlocal run
         if run:
-            names.append({"text": " ".join(run), "out": run_out})
+            names.append({"text": " ".join(run), "out": run_out, **run_vs})
             run = []
 
     def one(key, value, words):
@@ -430,17 +464,34 @@ def read(text, surface="board"):
 
     for i, (kind, value, words) in enumerate(items):
         if kind == "name":
-            if run:
-                run += [words]
+            if run or skip:
+                run += [words] if run else []
+                continue
+            if listing == "words" and items[i - 1][0] != "or" and before_no:        # "no unders on lakers": theirs only, or no unders at all?
+                at, n_sides, n_unknown, n_twice = before_no
+                end = next((j for j in range(i, len(items)) if items[j][0] != "name"), len(items))
+                del sides[n_sides:], unknown[n_unknown:]
+                for k, v in twice.items():
+                    del v[n_twice.get(k, 0):]
+                unknown.append(" ".join(w for _, _, w in items[at:end]))
+                listing, skip, facing = False, True, None
                 continue
             nxt = next((k for k, _, _ in items[i + 1:] if k != "name"), "stop")
             run_out = neg is not None or listing and not (items[i - 1][0] == "stop" and nxt in _HOLDS)
+            run_vs = {"vs": True, **({"beside": True} if facing == "beside" else {})} if facing else {}
+            facing = None
             run = [words[:-2] if words.endswith("'s") else words.rstrip("'")]
             listing = run_out
             neg = None
             fresh_out = run_out
             continue
         close()
+        skip = False
+        if kind == "vs":
+            if fresh_out:                             # "no lakers vs celtics": which of the two?
+                unknown.append(words)
+            facing = "beside" if i and items[i - 1][0] == "name" and not fresh_out else words
+            continue
         if kind == "fill" or kind == "pick":
             made = made or words in ("build", "make", "create", "generate")
             if kind == "pick" and build and i and items[i - 1][0] == "number":
@@ -453,6 +504,7 @@ def read(text, surface="board"):
             if neg is not None:
                 unknown.append(neg)
             neg, listing, fresh_out = words, False, False
+            before_no = (i, len(sides), len(unknown), {k: len(v) for k, v in twice.items()})
             continue
         if kind == "but":
             if neg is not None:
@@ -489,7 +541,7 @@ def read(text, surface="board"):
             neg, listing, fresh_out = None, False, False
             continue
         # from here on: words that set something
-        out = neg is not None or listing == "words" and items[i - 1][0] == "or"
+        out = neg is not None or bool(listing) and items[i - 1][0] == "or"
         no, neg = neg or "no", None
         if out:
             listing = "words"
@@ -510,8 +562,11 @@ def read(text, surface="board"):
         elif kind == "stat":
             stats.append(value)
         elif kind == "side":
+            near = [k for k, _, _ in items[max(0, i - 2):i]]
+            both = both or not out and bool(near) and (near[-1] == "side" or near == ["side", "and"] or near == ["side", "or"]) and sides[-1][0] != value and not sides[-1][2]
             sides.append((value, words, out))
         elif kind == "both":
+            both = True
             sides += [("over", words, False), ("under", words, False)]
         elif kind == "sort":
             sorts.append((value, words))
@@ -529,6 +584,8 @@ def read(text, surface="board"):
     close()
     if neg is not None:
         unknown.append(neg)
+    if facing:
+        unknown.append(next(w for k, _, w in reversed(items) if k == "vs"))
 
     if sports:
         c["sports"] = list(dict.fromkeys(sports))
@@ -537,9 +594,11 @@ def read(text, surface="board"):
     said = {s for s, _, _ in sides}
     if len(said) == 1:
         c["side"] = said.pop()
-    elif said and any(o for _, _, o in sides):        # "overs, no overs"
+    elif said and (not both or any(o for _, _, o in sides)):       # "overs, no overs"; "nba overs nfl unders": one side for all is all we can set
         unknown += [w for _, w, _ in sides]
     for key, got in twice.items():
+        if not got:
+            continue
         values = {v for v, _ in got}
         if key == "min_grade" and None not in values:  # "A and B grades": down to the lowest one named
             c[key] = max(values, key=GRADES.index)

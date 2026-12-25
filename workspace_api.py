@@ -5089,6 +5089,40 @@ def _typed_names(names, text):
     return all(plain(x["text"]).strip() and plain(x["text"]) in typed for x in names)
 
 
+def _google_reading(ours, said, text):
+    """What Google read, held against what our own rules had already read: {"command", "names", "unknown", "by"}, or None when it is not to be
+    used. A value of ours is never dropped or turned round, a name left out stays left out, and a word of ours that no control does stays said."""
+    names, unread = said.get("names") or [], said.get("unknown") or []
+    mine, new = ours["command"] or {}, dict(said["command"])
+    if not _typed_names([*names, *({"text": w} for w in unread)], text):
+        return None
+    for k, v in mine.items():
+        if k not in new:
+            new[k] = v
+        elif not set(v) <= set(new[k]) if isinstance(v, list) else new[k] != v:
+            return None
+    if ours["unknown"]:                             # "nba overs, nfl unders": what we could not settle is not settled by a guess
+        new = mine
+
+    def words(s):
+        return set(re.findall(r"[^\W_]+", s.lower()))
+    read = [(words(x["text"]), x) for x in names]
+    seen = set().union(*(w for w, _ in read), *(words(w) for w in unread))
+    lost = []
+    for x in ours["names"]:
+        w = words(x["text"])
+        same = [n for got, n in read if got & w]
+        if x.get("out") and not (same and all(n.get("out") for n in same)):       # "no lakrs" must not quietly become nothing
+            return None
+        for n in same if x.get("vs") else ():
+            n["vs"] = True
+        if not w & seen:
+            lost.append(x["text"])
+    if new == mine:                                 # nothing came of the words we did not know: they are said, not passed over
+        unread = [*unread, *lost]
+    return {"command": ours["command"] if new is mine else new, "names": names, "unknown": list(dict.fromkeys([*ours["unknown"], *unread])), "by": "google"}
+
+
 def post_genie_ask(h, srv, q, member, scratch, name, n):
     """What a request typed on the board or in Auto-build asks for (workspace_genie_ask): {"command", "names", "unknown", "by"}. The page sets
     its own controls from it; no line, grade or chance is read or sent here.
@@ -5130,7 +5164,8 @@ def post_genie_ask(h, srv, q, member, scratch, name, n):
     allowed = genie_ai.permission(data_dir(), member) if asks else None
     if choice is False and allowed == "yes":        # as in post_genie: a "Not now" that could not be saved still holds for this request
         allowed = "ask"
-    unsure = d.get("names_ok") is False and bool(out["names"] or out["unknown"] or not out["command"])
+    # a word we know and no control does ("map 1") stays what it is, whoever reads it: only a word we do not know is worth a question
+    unsure = d.get("names_ok") is False and bool(out["names"] or not (out["command"] or out["unknown"]))
     ask_first = allowed == "ask" and choice is None and d.get("ask_first") is True
     if unsure and (allowed == "yes" or ask_first):
         try:
@@ -5143,10 +5178,9 @@ def post_genie_ask(h, srv, q, member, scratch, name, n):
             try:                                    # the permission is read again right before a call: it may just have been taken back
                 said = genie_ai.choose(text, reader.system_for(surface), lambda doc: reader.from_google(doc, surface),
                                        lambda: genie_ai.permission(data_dir(), member) == "yes" and genie_ai.reserve(data_dir(), member), surface)
-                names, unread = ((said.get(k) or []) for k in ("names", "unknown")) if isinstance(said, dict) else ([], [])
-                lost = any(x.get("out") for x in out["names"]) and not any(x.get("out") for x in names)      # "no lakrs" must not quietly become nothing
-                if isinstance(said, dict) and said.get("command") and _typed_names([*names, *({"text": w} for w in unread)], text) and not lost and genie.reserve(data_dir(), member)[0]:
-                    out = {"command": said["command"], "names": names, "unknown": unread, "by": "google"}
+                better = _google_reading(out, said, text) if isinstance(said, dict) and said.get("command") else None
+                if better and genie.reserve(data_dir(), member)[0]:
+                    out = dict(better, **({"skipped": out["skipped"]} if out.get("skipped") else {}))
             except Exception:                       # noqa: BLE001 - what our own rules read stands
                 pass
     return h.send(200, dict(out, **({"ai_permission": allowed} if asks else {})))

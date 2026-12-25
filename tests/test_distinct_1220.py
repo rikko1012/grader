@@ -185,6 +185,15 @@ def test_slip_genie_weakest_and_overview():
     assert not core.genie_slip(dict(f, unresolved=1), "which pick is weakest")["matched"]          # an unread leg could be the weakest
 
 
+def test_the_weakest_leg_is_the_one_grader_is_most_against():
+    def leg(i, side, g_side, chance):                                          # the chance printed is Grader's side's
+        return {"i": i, "player": f"P{i}", "side": side, "grader_side": g_side, "on_side": side == g_side, "chance": chance, "state": "same", "line": 20.5, "stat_label": "Points", "read": "x"}
+    a52, b75, c60 = leg(0, "over", "under", .52), leg(1, "over", "under", .75), leg(2, "under", "under", .60)
+    for legs, want in (([a52, b75, c60], 1), ([b75, a52], 1), ([a52, c60], 0), ([c60, leg(3, "over", "over", .55)], 3), ([leg(4, "over", "under", None), leg(5, "over", "over", .505)], 5)):
+        assert core.weakest_leg({"legs": legs})["leg"] == want
+    assert core.weakest_leg({"legs": [leg(4, "over", "under", None), leg(6, "over", "over", None)]}) is None
+
+
 def test_slip_genie_names_who_shares_a_match():
     q = "are any in the same game"
     assert core.genie_slip(_two(), q)["sentences"] == ["No two picks on this slip are in the same match."]

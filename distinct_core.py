@@ -368,18 +368,17 @@ GENIE_OPEN = {"same_match": "🧞 Who shares a match here.", "pairs": "🧞 How 
 
 
 def weakest_leg(facts):
-    """Lowest-chance or off-side live leg on the slip, only when every leg was read."""
+    """The live leg Grader is most against, else the one with the lowest chance; only when every leg was read. A leg without a printed chance is never it."""
     legs = facts.get("legs") or []
     if len(legs) < 2 or facts.get("unresolved"):
         return None
     off = [f for f in legs if f.get("grader_side") and not f.get("on_side") and f.get("state") in ("same", "moved")]
-    if off:
-        w = min(off, key=lambda f: f.get("chance") if f.get("chance") is not None else 1.0)
-    else:
-        graded = [f for f in legs if f.get("chance") is not None and f.get("state") in ("same", "moved")]
-        if not graded:
-            return None
-        w = min(graded, key=lambda f: f["chance"])
+    live = [f for f in legs if f.get("chance") is not None and f.get("state") in ("same", "moved")]
+    off = [f for f in off if f.get("chance") is not None]
+    ranked = off or live
+    if not ranked:
+        return None
+    w = max(ranked, key=lambda f: f["chance"]) if off else min(ranked, key=lambda f: f["chance"])      # the chance is Grader's side's: against it, the most is worst
     ln = line_txt(w["line_now"] if w.get("state") == "moved" else w.get("line"))
     return {"leg": w["i"], "text": f"Lowest-chance leg here: {w['player']} {SIDE.get(w.get('side'), '')} {ln} {w['stat_label']} · {w['read']}."}
 
