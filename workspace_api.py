@@ -5021,6 +5021,8 @@ def post_genie(h, srv, q, member, scratch, name, n):
     labels = [r.get("label") for r in (doc.get("context") or {}).get("rows") or [] if r.get("label")]
     asks = _genie_asks_google(h)
     allowed = genie_ai.permission(data_dir(), member) if asks else None
+    if choice is False and allowed == "yes":        # "Not now" that could not be saved over an older "Allow" still holds for this question
+        allowed = "ask"
     ask_first = allowed == "ask" and choice is None and d.get("ask_first") is True
     if (allowed == "yes" or ask_first) and genie_ai.needs_call(question, labels):
         try:

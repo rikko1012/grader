@@ -542,6 +542,7 @@ def test_a_permission_that_cannot_be_read_or_saved_is_none(web, monkeypatch):
         assert choose(web, True, "u2")[0] == 503
         st, out = web.raw("projection please", user="u2", extra={"ai_permission": True})
         assert st == 200 and out["ai_permission"] == "ask" and "40.3" in out["sentences"][0]
+        assert web.raw(extra={"ai_permission": False})[1]["sentences"] == [genie.HELP] and not web.stub.requests       # u1 had said Allow before
     genie._con(workspace_api.data_dir()).execute("ALTER TABLE ai_permission RENAME COLUMN allowed TO other")
     assert genie_ai.permission(workspace_api.data_dir(), who("u1")) == "ask" and web.raw()[0] == 200 and not web.stub.requests
 
