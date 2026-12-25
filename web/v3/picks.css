@@ -237,6 +237,9 @@ html[data-ui-v3] #u-hub #hub-record-section .v3c-cal-key .poor{background:var(--
 html[data-ui-v3] #u-hub #hub-record-section .h-record-card>footer{margin-top:14px;padding-top:12px;border-top:1px solid var(--sc-hair);color:var(--sc-faint);font-size:12.5px}
 
 /* ---------------------------------------------------------------- EV (Best prices), Arbitrage / price check, Sportsbooks game lines */
+/* the row opens and closes: the arrow the other folding rows have */
+html[data-ui-v3] #u-hub .ev-drawer>summary::after{content:"";flex:none;width:7px;height:7px;margin:0 3px 0 auto;border-right:1.5px solid var(--sc-faint);border-bottom:1.5px solid var(--sc-faint);transform:translateY(-2px) rotate(45deg)}
+html[data-ui-v3] #u-hub .ev-drawer[open]>summary::after{transform:translateY(2px) rotate(-135deg)}
 html[data-ui-v3] #u-hub :is(#hub-ev-section,#hub-arb-section,#hub-books-section,#hub-game-prices,#hub-market-tools) :is(.ev-list,.h-market-tools,.ev-drawer,.ev-banner,.h-book-game,.ev-generated-card,.h-table-wrap){
   background:var(--sc-s1);border:0;border-radius:var(--sc-r-xl);box-shadow:var(--sc-ring),var(--sc-drop)}
 html[data-ui-v3] #u-hub :is(#hub-ev-section,#hub-arb-section,#hub-books-section,#hub-game-prices,#hub-market-tools) .h-market-tools{padding:16px}
@@ -371,3 +374,10 @@ html[data-ui-v3] #u-hub #hub-picks-section .v3c-star-who b{min-width:0;margin:0 
 html[data-ui-v3] #u-hub #hub-picks-section .v3c-star-who i{font:inherit;font-weight:700;font-style:normal;color:var(--sc-text)}
 html[data-ui-v3] #u-hub #hub-picks-section .v3c-star-who em{font:inherit;font-weight:500;font-style:normal;font-variant-numeric:tabular-nums;color:var(--sc-muted)}
 html[data-ui-v3] #u-hub #hub-picks-section .v3c-star-chip small{display:block;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:400 12.5px/1.3 var(--sc-font);color:var(--sc-muted)}
+/* the iPhone app shows the page at 75 %: the names over the fields and the short lines beside the prices at 15 px there, on the lines they had */
+@media (min-width:500px) and (max-width:640px){
+html[data-ui-v3][data-pg-iphone] #u-hub :is(.h-market-filters>label,.h-market-filters .h-search>span,.h-pc-age,.h-pc-age button){font-size:15px!important;line-height:16.5px!important}
+html[data-ui-v3][data-pg-iphone] #u-hub #hub-ev-section :is(.ev-bar>label,.ev-chip,.ev-req>:is(legend,label)),html[data-ui-v3][data-pg-iphone] #u-hub .h-pc-stake{font-size:15px!important;line-height:18px!important}
+html[data-ui-v3][data-pg-iphone] #u-hub #hub-ev-section .ev-elig>summary{font-size:15px!important;line-height:20px!important}
+}
+@media (min-width:500px) and (max-width:560px){html[data-ui-v3][data-pg-iphone] #u-hub .h-mt-more-body>label{font-size:15px!important;line-height:16.5px!important}}   /* on a wider phone "Minimum expected" shares its row and would break */

@@ -338,7 +338,9 @@
     if (touch) { touch.pts.push([e.timeStamp, t.clientY]); if (touch.pts.length > 6) touch.pts.shift(); }
     if (down && Math.abs(dx) + Math.abs(dy) > 8) lift(true);
     var n = Math.abs(dy) > 12 && touch ? typing() : null;
-    if (n && n !== touch.n && !n.contains(touch.n)) n.blur();              /* the list is being moved: the keyboard goes */
+    /* the list is being moved: the keyboard goes. Not from the last searches under the field: they close with it, so a tap that moved a
+       little hit nothing and a slide through the names shut them */
+    if (n && n !== touch.n && !n.contains(touch.n) && !up(touch.n, '.sc-bd-recent')) n.blur();
   }, {capture: true, passive: true});
   on(D, 'touchend', function () { lift(); }, {capture: true, passive: true});
   on(D, 'touchcancel', function () { lift(true); }, {capture: true, passive: true});

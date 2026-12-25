@@ -3575,7 +3575,12 @@ export function mount(C) {
     const sorted=list.map(g=>g.value).sort((a,b)=>a-b),mid=Math.floor(sorted.length/2),median=sorted.length?(sorted.length%2?sorted[mid]:(sorted[mid-1]+sorted[mid])/2):null;
     if(list.length)el.innerHTML=C.chartSvg(list,r.offer.line,H.histSide,Math.max(260,Math.round(el.clientWidth)||560),dotaFP(H.detailDoc?.player_data)?{median,dp:2}:{median});
     const lel=box.querySelector('[data-hub-lh]');
-    if(lel&&lh)lel.innerHTML=lhSvg(lh,Math.max(260,Math.round(lel.clientWidth)||560));
+    if(lel&&lh){
+      /* the card is painted while this tab is shut: drawn again at the width it gets, else a phone shows it shrunk from 560 px with 6.6 px words */
+      const wide=()=>Math.max(260,Math.round(lel.clientWidth)||560);
+      lel.__lh=lh;lel.__w=wide();lel.innerHTML=lhSvg(lh,lel.__w);
+      if(!lel.__seen&&window.ResizeObserver){lel.__seen=new ResizeObserver(()=>{const w=wide();if(lel.clientWidth&&w!==lel.__w){lel.__w=w;lel.innerHTML=lhSvg(lel.__lh,w);}});lel.__seen.observe(lel);}
+    }
   }
   /* SCOUT_LINE_HISTORY (lh-1, default off): every app's line for this prop over time, from Grader's own stored moves. Times are the
      member's own clock; each point's detail is on hover. Nothing here is a grade input. */
@@ -5524,12 +5529,18 @@ export function mount(C) {
           field.focus();field.select();
         }
       }
-    }catch(e){dlg.innerHTML='<form method="dialog"><button>Close</button></form><h2>Slip not generated</h2><p role="alert">'+esc(e.doc?.error||e.message||'Could not verify prices. Refresh and try again.')+'</p>'+mtRefusal(e.doc)+'<p>Your total stake stays '+esc(mtMoney(H.mt.stake))+'.</p>';}
+    }catch(e){dlg.innerHTML='<form method="dialog"><button>Close</button></form><h2>Slip not generated</h2><p role="alert">'+esc(mtFailed(e))+'</p>'+mtRefusal(e.doc)+'<p>Your total stake stays '+esc(mtMoney(H.mt.stake))+'.</p>'
+      +(e.doc?.reason||e.doc?.code?'':`<button type="button" data-hub="${copy?'price-draft-copy':'price-draft'}" data-id="${esc(id)}">Try again</button>`);}
     finally{priceDraftBusy=false;}
   }
   /* C16 (2026-11-30): a refused draft names each price that moved or went, with its old and new price (workspace_price_slips
      DraftRefused); the entered stake is kept for the next try */
   const mtOdds=d=>num(d)&&d>1?(d>=2?'+'+Math.round((d-1)*100):'-'+Math.round(100/(d-1))):null;   /* the server's american() form */
+  /* the server's own sentence, or the page's; never a status, a code or the browser's words */
+  function mtFailed(e){
+    const said=String(e.doc?.error||e.message||'');
+    return e.doc&&/^[A-Z].* .*[.]$/.test(said)?said:'Grader could not check these prices just now. Try again in a moment.';
+  }
   function mtRefusal(doc){
     const legs=(doc&&Array.isArray(doc.legs)?doc.legs:[]).filter(l=>l&&l.book);
     if(!legs.length)return '';
@@ -6328,20 +6339,24 @@ export function mount(C) {
       if(to){e.preventDefault();to.querySelector('.h-player')?.focus();to.scrollIntoView({block:'nearest'});}
     });
   }
-  function generationSummary(){
+  function generationSummary(counted){
     const n=$('hub-generation-slips').value,size=$('hub-generation-count').value;
     const own=BM()&&{game:H.bm.game,around:H.bm.around}[H.bm.id],one=own?String(own).split('|')[0]:'';      /* these two build from one sport, ticked or not */
-    const sports=H.bm.id==='game'&&SPORTS[one]?[SPORTS[one]]:[...$('hub-generation-sports').querySelectorAll('input')].filter(x=>x.checked||x.value===one).map(x=>SPORTS[x.value]);
+    /* a ticked sport whose box is put away (no open lines on this app now, .sb-sport-empty) is not named: the chip at the top counts these */
+    const boxes=[...$('hub-generation-sports').querySelectorAll('input')], away=x=>!!x.closest('label.sb-sport-empty');
+    const sports=H.bm.id==='game'&&SPORTS[one]?[SPORTS[one]]:boxes.filter(x=>x.value===one||(x.checked&&!away(x))).map(x=>SPORTS[x.value]);
+    $('hub-generation-summary').dataset.sports=sports.length;
     const book=$('hub-generation-book').selectedOptions[0].textContent;
     const side=$('hub-generation-side').value,sideText=side==='any'?'':side==='over'?'Overs only':'Unders only';
     const ticked=[...$('hub-generation-sports').querySelectorAll('input:checked')].map(x=>x.value), off=marketList(ticked).filter(m=>H.genMarketsOff.has(m.k)).length;
     const active=(sideText?1:0)+(off?1:0);
     $('hub-generation-filter-count').textContent=active?`${active} active`:'';
-    try{paintGenCounts();}catch(e){/* the sport boxes keep their names */}
+    if(!counted)try{paintGenCounts();}catch(e){/* the sport boxes keep their names */}
     const known=ticked.filter(s=>typeof H.genOpen?.[s]==='number'),open=known.reduce((a,s)=>a+H.genOpen[s],0);
     const avail=!own&&known.length&&known.length===ticked.length?` · ${open.toLocaleString()} open ${open===1?'line':'lines'} for this request`:'';
-    $('hub-generation-summary').textContent=sports.length?`${n} ${n==1?'slip':'slips'} × ${size} ${size==1?'pick':'picks'} · ${book} · ${sports.join(' + ')}${avail}${sideText?' · '+sideText:''}${off?` · ${off} ${off===1?'market':'markets'} left out`:''}${BM()&&H.bm.id!=='top'?' · '+bmTitle(bmOptions()).replace(/ · /g,' '):''}`:'Select at least one sport to build your batch.';
+    $('hub-generation-summary').textContent=sports.length?`${n} ${n==1?'slip':'slips'} × ${size} ${size==1?'pick':'picks'} · ${book} · ${sports.join(' + ')}${avail}${sideText?' · '+sideText:''}${off?` · ${off} ${off===1?'market':'markets'} left out`:''}${BM()&&H.bm.id!=='top'?' · '+bmTitle(bmOptions()).replace(/ · /g,' '):''}`:boxes.every(away)?'No open lines on this platform right now.':'Select at least one sport to build your batch.';
   }
+  $('hub-generation-sports').addEventListener('scout-sports',()=>generationSummary(true));      /* slips.js put a box away or brought one back */
   $('hub-generation-markets-list')?.addEventListener('change',e=>{const x=e.target.closest('input[type=checkbox]');if(!x)return;
     if(x.checked)H.genMarketsOff.delete(x.value);else H.genMarketsOff.add(x.value);generationSummary();});
   /* the list follows the ticked sports and is read when More filters opens (the boards load through the page's shared cache) */

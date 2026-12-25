@@ -333,3 +333,9 @@ html[data-ui-v3] .u-toast .u-toast-undo{float:none;flex:none;margin:0 0 0 auto}
   html[data-ui-v3]:not([data-theme]) body.sc-v3-shell{background:#f6f7f9!important}
   html:not([data-theme]) #hub-board-section:not([hidden],#_#_#_#_#_){--ph-btn:#fff;--ph-ring:rgba(14,19,32,.13);--ph-ink:#0e1320;--ph-hi:#0e1320;--ph-soft:#4b566a;--ph-bg:#fff;--ph-on:rgba(14,19,32,.08);--ph-main:#1a63bd;--ph-on-main:#fff;--ph-line:#1a63bd;--ph-panel:#fff}
 }
+/* the iPhone app shows the page at 75 %: the figures of a card at 15 px there (11 on the glass) and their labels at 13 (15 cuts
+   the tails of g and j), on the lines they had, so no card is taller. 500 to 640 px = a phone from 375 wide in the app; the site and a narrower phone keep their sizes */
+@media (min-width:500px) and (max-width:640px){
+html[data-pg-iphone] tr.pg-card:not(#_#_#_#_#_) .pc-n>small{font-size:13px!important;overflow:visible!important}
+html[data-pg-iphone] tr.pg-card:not(#_#_#_#_#_) .pc-n :is(b,.h-hit,.h-edge){font-size:15px!important}
+}

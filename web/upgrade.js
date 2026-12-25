@@ -69,7 +69,7 @@
   const MAX_LEGS = 8, BOARD_KEEP = 45000, HITS_RETRY = 10000, CHECK_DEBOUNCE = 350, SAVE_DEBOUNCE = 800, DRAFT_MAX_MS = 86400000;
 
   /* ---- requests ---- */
-  class ApiError extends Error { constructor(status, doc) { super("api " + status); this.status = status; this.doc = doc; } }
+  class ApiError extends Error { constructor(status, doc) { super(status === 429 || status >= 500 ? "Grader did not answer just now. Try again in a moment." : "Grader could not finish this. Try again."); this.status = status; this.doc = doc; } }
   /* R1 2026-11-30: the server's clock, read from the Date header every API answer already carries (no extra request). A saved Auto-build
      batch is judged against it (batchStatus), so a device whose clock is wrong never shows a passed batch as current. */
   let SKEW = 0;
@@ -1905,7 +1905,7 @@
   }
   function recordTab() {
     const d = mineDoc();
-    if (!d) return T.mineState === "unavailable" ? '<p class="u-empty">Your record is unavailable right now.</p>' : '<p class="u-empty">Loading your record</p>';
+    if (!d) return T.mineState === "unavailable" ? '<p class="u-empty">Grader could not read your picks just now.</p>' : '<p class="u-empty">Loading your picks</p>';
     const r = d.record, rate = r.hit_rate == null ? "--" : pct(r.hit_rate);
     const row = (g) => `<tr><th scope="row">${esc(g.name)}</th><td>${g.hit}-${g.miss}-${g.push}</td><td>${g.hit_rate == null ? "--" : pct(g.hit_rate)}</td></tr>`;
     return `<div class="u-tiles"><div><b>${r.hit}-${r.miss}-${r.push}</b><span>Hit, miss, push</span></div><div><b>${rate}</b><span>Won of ${r.decided} decided</span></div><div><b>${r.void}</b><span>Void</span></div><div><b>${r.pending}</b><span>Pending</span></div></div>
@@ -1920,7 +1920,7 @@
     const box = $("u-tray");
     if (!box.open) return;
     const body = $("u-tray-body"), top = body.scrollTop;
-    const tabs = [["slip", `Slip · ${n}`], ["picks", "Receipts"], ["record", "Record"]];
+    const tabs = [["slip", `Slip · ${n}`], ["picks", "Receipts"], ["record", "My picks"]];
     keepFocus(box, () => {
       $("u-tray-tabs").innerHTML = tabs.map(([k, l]) => `<button type="button" role="tab" aria-selected="${T.tab === k}" data-u="tab" data-id="${k}">${esc(l)}</button>`).join("");
       body.innerHTML = T.tab === "slip" ? slipTab() : T.tab === "picks" ? picksTab() : recordTab();

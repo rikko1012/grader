@@ -207,7 +207,7 @@
     var im = make(cls), k = cls + ' ' + src, old;
     while (pooled >= POOL_MAX && (old = Object.keys(POOL)[0])) { pooled -= POOL[old].length; delete POOL[old]; }   /* the oldest unused go */
     if (done) { im.addEventListener('load', done); im.addEventListener('error', done); }
-    im.fetchPriority = priority;
+    im.fetchPriority = priority; im.__tries = tries(src);
     (POOL[k] || (POOL[k] = [])).push(im); pooled++;
     im.src = src;
     return im;
@@ -301,8 +301,9 @@
     var w = String(n || '').trim().split(/\s+/).filter(Boolean);
     return w.length ? (w.length > 1 ? w[0].charAt(0) + w[w.length - 1].charAt(0) : w[0].slice(0, 2)).toUpperCase() : '';
   }
-  /* "crest" (ui_v3.py LAUNCH): a crest that could not be loaded is asked for once more, after 3 to 8 seconds, then the club's two
-     letters stay (matchup-card.css). Without it every pass of the card asked again at once, for as long as the card was open. */
+  /* A picture that could not be loaded is asked for once more, after 3 to 8 seconds, then the letters stay until the page is loaded
+     again or the network is back. Without it a face was asked for on every pass, for as long as its row was on the page, and a badge
+     never again. The match strip's crests do so under "crest" (ui_v3.py LAUNCH; matchup-card.css has the club's two letters). */
   var CREST = (' ' + (root.dataset.launch || '') + ' ').indexOf(' crest ') >= 0, CRASH = {};
   function resting(src) { return !!CRASH[src] && (CRASH[src].n > 1 || Date.now() < CRASH[src].at); }
   function tries(src) { return CRASH[src] ? CRASH[src].n : 0; }
@@ -314,6 +315,7 @@
     c.at = Date.now() + ms;
     setTimeout(schedule, ms + 20);
   }
+  window.addEventListener('online', function () { CRASH = {}; schedule(); });
   function loaded(im) {
     var box = im.parentNode, face = im.classList.contains('v3f-img');
     if (!box || !box.classList.contains('v3f')) return;   /* a repaint superseded this request, or no row yet */
@@ -329,6 +331,7 @@
     im.addEventListener('load', function () { loaded(im); });
     im.addEventListener('error', function () {
       var box = im.parentNode;
+      failed(im.getAttribute('src'), im.__tries);
       if (!box) return;
       im.remove();
       if (cls === 'v3f-img') box.classList.remove('v3f-on');      /* the monogram under it stays */
@@ -354,7 +357,7 @@
     if (!im) im = make(cls);
     else if (good(im)) im.decoding = 'sync';                      /* already here: drawn in the row's own first paint */
     box.appendChild(im);
-    if (!held) im.src = src;
+    if (!held) { im.__tries = tries(src); im.src = src; }
     if (good(im)) loaded(im);
   }
   /* NBA / NFL: the hub's own face carries the exact ESPN id in its hotlink (kept on the node once the hotlink is swapped) */
@@ -391,8 +394,8 @@
   function paint(box, f) {
     if (!box) return;
     if (!f) { clear(box); return; }
-    var sig = f.i + '|' + f.t;
-    if (box.getAttribute('data-v3f') === sig && (!f.i || box.querySelector(':scope > .v3f-img'))) return;
+    var sig = f.i + '|' + f.t, i = f.i && !resting(f.i), t = f.t && !resting(f.t);      /* one that failed waits for its second try */
+    if (box.getAttribute('data-v3f') === sig && (!i || box.querySelector(':scope > .v3f-img')) && (!t || box.querySelector(':scope > .v3f-badge'))) return;
     box.setAttribute('data-v3f', sig);
     box.classList.add('v3f');
     var face = 0, badge = 0;                                      /* the same address keeps its element */
@@ -403,8 +406,8 @@
       else n.remove();
     });
     if (!face) box.classList.remove('v3f-on');
-    if (f.i && !face) img('v3f-img', f.i, box);
-    if (f.t && !badge) img('v3f-badge', f.t, box);
+    if (i && !face) img('v3f-img', f.i, box);
+    if (t && !badge) img('v3f-badge', f.t, box);
   }
   function newBox(name, size, cls) {
     var s = D.createElement('span');
@@ -527,12 +530,13 @@
       var sport=slot.getAttribute('data-rx-sport'), club=slot.getAttribute('data-rx-club');
       if(!WITH[sport] || !club)return;
       var logo=teamLogo(sport,club);
-      if(!logo || typeof logo!=='string' || slot.dataset.last===logo)return;
-      slot.dataset.last=logo;
+      if(!logo || typeof logo!=='string' || (slot.dataset.last===logo && slot.firstChild))return;
+      if(resting(logo)){if(!slot.firstChild)slot.classList.remove('has-picture');return;}
+      var before=tries(logo);slot.dataset.last=logo;
       var im=D.createElement('img');
       im.width=im.height=80;im.alt='';im.decoding='async';im.loading='lazy';im.referrerPolicy='no-referrer';
       im.onload=function(){slot.classList.add('has-picture');};
-      im.onerror=function(){slot.classList.remove('has-picture');im.remove();};
+      im.onerror=function(){failed(logo,before);if(im.parentNode!==slot)return;slot.classList.remove('has-picture');im.remove();};
       im.src=logo;slot.replaceChildren(im);
     });
   }
