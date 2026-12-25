@@ -7,6 +7,7 @@ import time
 import pytest
 
 import account_delete as ad
+import scout_flags
 import server
 import ui_v3
 import whop_auth as w
@@ -120,3 +121,17 @@ def test_the_sports_service_goes_away_right_after_its_yes(two, full, monkeypatch
     con = sqlite3.connect(full.dir / "account_deleted.db")
     assert con.execute("SELECT sports FROM jobs").fetchall() == [(1,)]
     con.close()
+
+
+# ---------------------------------------------------------------------------------------------- the switch
+def test_one_switch_with_one_meaning_everywhere(monkeypatch):
+    """Four places read it: the sign-in, the page's bundle, the sports service's route and its refusals (its route table: sports/tests)."""
+    for value, want in ((None, True), ("", True), ("1", True), ("on", True), ("0", False), (" 0 ", False), ("off", False), ("no", False), ("False", False)):
+        monkeypatch.delenv("SCOUT_DELETE_ACCOUNT", raising=False)
+        if value is not None:
+            monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", value)
+        assert [w.delete_on(), ui_v3.delete_on(), ad.on(), md.on()] == [want] * 4, value
+    for process in scout_flags.PROCESSES:                               # and the owner's list of switches shows it on both services
+        env = {}
+        scout_flags.apply(process, env)
+        assert env["SCOUT_DELETE_ACCOUNT"] == "1" and "SCOUT_DELETE_ACCOUNT" in scout_flags.names(process)

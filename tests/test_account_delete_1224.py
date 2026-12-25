@@ -17,7 +17,6 @@ import community_slips as cs
 import legal
 import research_tickets
 import reviews
-import scout_flags
 import server
 import slip_builder as sb
 import smoke_ns
@@ -506,20 +505,6 @@ def test_switched_off_nothing_is_there(full, monkeypatch):
         part = (ui_v3.V3 / ("account-delete" + name[6:])).read_bytes()
         assert part not in body and b"account-delete" not in body and part in ui_v3.bundle(name) and len(ui_v3.bundle(name)) > len(body) + len(part)
     assert changes(before, everything(full.dir)) == ({}, {}) and not (full.dir / "account_deleted.db").exists()
-
-
-def test_one_switch_with_one_meaning_everywhere(monkeypatch):
-    """Four places read it: the sign-in, the page's bundle, the sports service's route and its refusals (its route table: sports/tests)."""
-    from sports import member_delete
-    for value, want in ((None, True), ("", True), ("1", True), ("on", True), ("0", False), (" 0 ", False), ("off", False), ("no", False), ("False", False)):
-        monkeypatch.delenv("SCOUT_DELETE_ACCOUNT", raising=False)
-        if value is not None:
-            monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", value)
-        assert [w.delete_on(), ui_v3.delete_on(), ad.on(), member_delete.on()] == [want] * 4, value
-    for process in scout_flags.PROCESSES:                               # and the owner's list of switches shows it on both services
-        env = {}
-        scout_flags.apply(process, env)
-        assert env["SCOUT_DELETE_ACCOUNT"] == "1" and "SCOUT_DELETE_ACCOUNT" in scout_flags.names(process)
 
 
 def test_switched_off_half_way_it_goes_on_when_it_is_back(full, monkeypatch):

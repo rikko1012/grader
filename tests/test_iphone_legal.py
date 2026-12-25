@@ -28,7 +28,7 @@ def pages(live, monkeypatch):
 
 def test_iphone_and_safari_keep_identical_legal_text_on_both_hosts(pages):
     for path in ("/privacy", "/terms", "/contact"):
-        raw = legal._body(path, legal._origin())
+        raw = legal._body(path, legal._origin(), delete_on=True)
         for host in (BRAND, RENDER):
             st, web, ordinary = pages(path, SAFARI, host)
             assert st == 200 and ordinary == legal.page(path)
@@ -54,7 +54,7 @@ def test_iphone_legal_cache_and_rollbacks(pages, monkeypatch):
     status, h, wire = pages(path, **{"Accept-Encoding": "gzip", "Cookie": "cs2s=local-fixture"})
     assert status == 200 and h["content-encoding"] == "gzip"
     raw = gzip.decompress(wire)
-    assert raw == legal._body(path, legal._origin())
+    assert raw == legal._body(path, legal._origin(), delete_on=True)
     assert b"Whop Pixel" in raw and PIXEL not in raw  # keep the disclosure
     assert pages(path, "PropGraderApp/1.0")[2] == raw
     for ua in (SAFARI, APP + "-other", "PropGraderApp/1.1", ""):
