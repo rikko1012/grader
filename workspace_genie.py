@@ -279,15 +279,15 @@ _NOT_HELD = re.compile(r"\b(?:injur\w*|hurt|line-?ups?|starting|worst|bench(?:ed
 _OTHERS = re.compile(r"\b(?:who|which|any|anyone|players?|teammates?|roster|team)\b")
 _LINE_ASK = re.compile(r"\b(?:better|best|easier|higher|lower) (?:(?:over|under|prop|main) )?(?:lines?|price|odds|number|app|book|sportsbook|place|time|way|side)\b|\blines? for (?:this|it)\b|\bpays?\b|\boffers? (?:this|it)\b|\b(?:has|have|got) it\b|^should i (?:take|bet|play) (?:the )?(?:best )?(?:over|under)\b|\b(?:here|which (?:side|way)|this (?:line|prop|player|card|one|pick))\b")
 # the highest line, or the app with the best over: this prop's, unless somebody else, a game or a board is named beside it
-_WHERE = re.compile(r"\b(?:highest|lowest|top) (?:(?:over|under|prop|main) )?(?:lines?|price|odds|number)\b|\b(?:highest|lowest) (?:over|under)$|\bit (?:lower|higher)\b"
-                    r"|\b(?:which|what) (?:book|app|site|sportsbook|platform)s? (?:has|have|gives|got|offers?|is)\b|^where (?:can|do|should|could) i (?:get|find|take|bet|play)\b")
+_WHERE = re.compile(r"\b(?:highest|lowest|top) (?:(?:over|under|prop|main) )?(?:lines?|price|odds)\b|\b(?:highest|lowest) (?:over|under)$|\bit (?:lower|higher)\b"
+                    r"|\b(?:which|what) (?:book|app|site|sportsbook|platform)s? (?:has|have|gives|got|offers?|is)\b|^where (?:can|do|should|could) i (?:get|find|take|bet|play)\b(?=.*\b(?:over|under|line|this|it)\b)")
 _WIDER = re.compile(r"\b(?:boards?|props|picks|plays|bets|players?|teammates?|scorers?|team|game|match|match-?up)\b|\bwho has the\b")
 _THIS_ONE = re.compile(r"^(?:is|are|was|will|does|do|did|should|can|could|would) (?:this|it|that|he|she|they|(?:the )?(?:over|under))\b|\b(?:over or (?:the )?under|under or (?:the )?over)\b|^which (?:one )?is\b|\b(?:he|she|him|his|her)\b|\b(?:this|it) (?:is )?(?:a|the|one of)\b")
 _SOMEBODY = re.compile(r"\b(?:who(?:'s)?|teammates?|else|besides)\b")
 _NOUN = r"(?:props?|picks?|plays?|bets?|overs?|unders?|graded)"
 _BEST = r"(?:best|top|highest|strongest|better|leading|safest)"
 _RANKED = re.compile(rf"\b{_BEST}\b(?: [\w'+/-]+){{0,6}}? (?:{_NOUN}|players?|performers?|scorers?|fraggers?|rebounders?|projections?|projected|grades?|chances?)\b"
-                     rf"|\b(?:who(?:'s)?|which|what)\b.*\b(?:{_BEST}|leads?|most|star)\b|\belse\b|\bother (?:players?|props?|picks?)\b|\b(?:best|top) (?:on|in|from)\b|\bstar\b|\bteammates?\b")
+                     rf"|\b(?:who(?:'s)?|which|what)\b.*\b(?:{_BEST}|leads?|most|star)\b|\b(?:highest|lowest|top) lines?\b|\belse\b|\bother (?:players?|props?|picks?)\b|\b(?:best|top) (?:on|in|from)\b|\bstar\b|\bteammates?\b")
 _TOP = re.compile(rf"\b{_BEST}\b(?: (?!to\b|place\b|on\b)[\w'+/&-]+){{0,6}}? {_NOUN}\b")
 _WIDE = r"(?:on (?:the|all) boards?|across the board|all (?:the )?sports|every sport|overall|tonight|today|right now|slate|in the league)"
 _TOP_WIDE = re.compile(rf"\b{_BEST}\b.*\b(?:grades?|chances?|players?|projections?|other)\b.*\b{_WIDE}\b|\b(?:best|top) {_WIDE}\b")
@@ -390,6 +390,8 @@ def names_stat(parts, label):
     own = {_STAT.get(w, w) for w in re.split(r"[^a-z0-9-]+", _written(label.replace("goalscorer", "goals")))
            if w and w not in ("made", "total", "player", "goalie", "outfield", "pitcher", "anytime", "attempted", "on", "to", "record", "a", "combo", "1h", "2h", "1q", "2q", "3q", "4q")}
     how = {"rush", "receive", "pass"}
+    if parts and parts <= how | {"kick"}:           # "rushing props": every rushing stat
+        return parts <= own
     return bool(parts) and parts <= own and own - parts <= (set() if parts & how else how)
 
 
@@ -445,13 +447,13 @@ _STAT = {w: root for root, ws in {"point": "points point pts", "rebound": "rebou
                                   "3": "threes three triples 3s 3pt 3-pt 3pm 3-pointers 3-pointer", "steal": "steals steal stls stl", "block": "blocks block blks blk", "turnover": "turnovers turnover",
                                   "kill": "kills kill", "headshot": "headshots headshot", "death": "deaths death", "reception": "receptions reception catches catch rec",
                                   "yard": "yards yard yds", "rush": "rushing rush", "receive": "receiving", "pass": "passing pass passes", "longest": "longest", "clearance": "clearances clearance", "dribble": "dribbles dribble",
-                                  "fieldgoal": "fieldgoals", "extrapoint": "extrapoints", "powerplaypoint": "powerplaypoints", "kick": "kicking", "touchdown": "touchdowns touchdown tds td",
+                                  "fieldgoal": "fieldgoals", "extrapoint": "extrapoints", "powerplaypoint": "powerplaypoints", "kick": "kicking kicker kickers", "touchdown": "touchdowns touchdown tds td",
                                   "shot": "shots shot sog", "save": "saves save", "goal": "goals goal goalscorer goalscorers", "plusminus": "plusminus", "ace": "aces ace", "fantasy": "fantasy", "tackle": "tackles tackle", "target": "targets target", "attempt": "attempts attempt",
                                   "completion": "completions completion", "sack": "sacks sack", "strikeout": "strikeouts strikeout", "foul": "fouls foul",
                                   "interception": "interceptions interception ints int"}.items() for w in ws.split()}
 # one name for the ways a stat is written, in a question and on the card alike
 _WRITTEN = tuple((re.compile(rx), to) for rx, to in (
-    (r"\b(?:field goals?|fgs?)\b", "fieldgoals"), (r"\b(?:extra points?|xps?|pats?)\b", "extrapoints"), (r"\b(?:power play points?|ppp)\b", "powerplaypoints"),
+    (r"\b(?:field goals?|fgs?)\b", "fieldgoals"), (r"\b(?:extra points?|xps?|pats?(?= made))\b", "extrapoints"), (r"\b(?:power play(?: points?)?|ppp)\b", "powerplaypoints"),
     (r"\bplus[ /-]?minus\b", "plusminus"), (r"\bshots? on goals?\b", "shots"), (r"\bcarries\b", "rushing attempts"), (r"(?<=[a-z]) ?[+/&] ?(?=[a-z])", " "), (r"\bblocked shots?\b", "blocks"), (r"\bpra\b", "points rebounds assists"), (r"\bfantasy (?:score|points?|pts)\b", "fantasy"),
     (r"(?<![\w.])(?:3[ -]?ptm?|3pm|3[ -]?pointers?|threes|3s)(?: made)?(?![\w-])", "threes"), (r"\brec (?=(?:yards?|yds?|tds?|touchdowns?|targets?)\b)", "receiving ")))
 _COUNT = {"five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "hundred": 100, "a hundred": 100, "one hundred": 100}

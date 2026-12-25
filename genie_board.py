@@ -392,14 +392,15 @@ def _board_top(srv, sport, ask, ctx, allowed, fits, unread, now):
         lists = [(x for x in b.top if ok(x) and (until is None or x.start is not None and x.start < until and (since is None or x.start >= since))) for b, ok in kept]
         return _first(heapq.merge(*lists, key=lambda x: x.rank, reverse=True), 4, key, now)
     days = (ask["weekday"] - datetime.fromtimestamp(end - 86400, _ET).weekday()) % 7 if ask["weekday"] is not None else 1 if ask["tomorrow"] else 0
-    if days and not ask["tonight"]:
+    tonight = ask["tonight"] or ask["weekday"] is not None and not days      # today by its name is today
+    if days and not tonight:
         since = end + (days - 1) * 86400
         top = best(since + 86400, since)
         ctx["board_scope"] += " for tomorrow" if ask["weekday"] is None else f" for {_day(since + 3600)}"
         ctx["board_top"] = [_said(x) for x in top]
         return
-    top = best(end if ask["tonight"] or ask["weekday"] is not None else None)
-    if not top and ask["tonight"]:
+    top = best(end if tonight else None)
+    if not top and tonight:
         later = min((x.start for b, ok in kept for x in b.top if x.start is not None and x.start >= end and ok(x)), default=None)
         if later is not None:
             top, ctx["board_day"] = best(_day_end(later), later), _day(later)
