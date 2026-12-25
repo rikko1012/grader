@@ -171,7 +171,7 @@ def test_the_page_takes_an_empty_answer_as_it_is_without_a_failed_refresh(tmp_pa
     fn = src[src.index("  async function loadBoard("):src.index("  async function loadHits(")]
     error_class = next(line for line in src.splitlines() if "class ApiError extends" in line)
     js = (error_class + "\n" +
-          "const BOARD_KEEP = 45000, PLATFORMS = {}, own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);\n"
+          "const BOARD_KEEP = 45000, TOKEN = '', PLATFORMS = {}, own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);\n"
           "const offerKey = (p, i) => p + '|' + i, sportKey = (...a) => a.join('|'), propKey = (r) => r.player.key;\n"
           "let reads = 0, answer = null; const boardRead = async () => { reads++; if (answer instanceof Error) throw answer; return answer; };\n"
           "const R = {boards: {nba: {at: 0, recs: new Map(), props: new Map(), keys: new Map(), feeds: {}, error: false}}};\n"

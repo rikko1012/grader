@@ -37,7 +37,7 @@ def test_detail_refresh_null_doc_and_choose_card_line_guards(tmp_path):
     refresh_block = _slice(
         hub,
         "    // An old completion cannot close or reload an unrelated open card.",
-        "    if(!unchanged)paintBoard();",
+        "    let quiet=false;",
     )
     detail_fns = _slice(
         hub,
@@ -62,6 +62,7 @@ let openFlag = true, paints = 0, says = [], rafs = [];
 const cardOpen = () => openFlag;
 const markOpen = () => true;
 const paintBoard = () => {};
+const live = false, cardWas = null, late = { players: new Set() }, boardPlayerKey = () => 'p', SAID = r => JSON.stringify(r?.scout ?? null), LINES_ON = () => false;      // a timed read of the whole board
 const paintDetail = () => { paints++; };
 const requestAnimationFrame = fn => { rafs.push(fn); };
 const document = { activeElement: null };
@@ -570,7 +571,7 @@ function deferred() {
   const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
   return { promise, resolve, reject };
 }
-const BOARD_KEEP = 45000, PLATFORMS = {}, own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const BOARD_KEEP = 45000, TOKEN = '', PLATFORMS = {}, own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const offerKey = (p, i) => p + '|' + i, sportKey = (...a) => a.join('|'), propKey = r => r.player.key;
 const R = { boards: { nba: { at: 0, busy: null, recs: new Map(), props: new Map(), keys: new Map(), feeds: {}, error: false } } };
 

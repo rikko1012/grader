@@ -489,7 +489,7 @@
     if (!force && !b.error && !b.refreshFailed && Date.now() - b.at < BOARD_KEEP) return b;
     const readOnce = async () => {
       try {
-        let news = b.held && b.at && !b.error && !b.early ? await liveRead(sport, b.held) : null;
+        let news = b.held && b.at && !b.error && !b.early && liveOn() ? await liveRead(sport, b.held) : null;
         if (news?.same && force === "sure") news = null;             /* the Refresh button: "nothing changed" is what the board's own route says (a few bytes) */
         if (news) document.dispatchEvent(new CustomEvent("scout-board-live", { detail: { sport } }));       /* as good as a whole read: whoever dates the lines hears of it */
         if (live && !news) return b;
