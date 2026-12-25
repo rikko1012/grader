@@ -275,7 +275,7 @@ def test_the_whop_account_stays_and_where_it_is_closed(site):  # noqa: F811
 
 
 def test_the_way_back_with_and_without_a_plan(site):  # noqa: F811
-    with_plan = "If you land on the board, open More, All tools, and tap Delete account again."
+    with_plan = "If you land on the board, open Tools (on a phone: More, All tools) and tap Delete account again."
     without = "If you land on another page, tap Delete account there again."
     page = ask(site, "GET", ad.PAGE, held=cookie(ago=3000)).text
     assert with_plan in page and without not in page
@@ -298,7 +298,7 @@ def test_the_policy_says_what_a_deletion_leaves(monkeypatch):
     monkeypatch.delenv("SCOUT_DELETE_ACCOUNT", raising=False)
     on, terms = text(), text("/terms")
     choices, keep = part(on, "Your choices"), part(on, "How long we keep it")
-    assert choices.startswith("<p>You can delete your account data yourself: More, All tools, Account, Delete account. Without a plan, the link is on the page you see after signing in.")
+    assert choices.startswith("<p>You can delete your account data yourself: open Tools (on a phone: More, All tools), then Account, then Delete account. Without a plan, the link is on the page you see after signing in.")
     assert "a copy of your data, or for help with deleting it, contact us" in choices and "to have your account data deleted" not in choices
     assert f"for about {ad.KEEP_S // 86400} days" in keep
     for word in ("sharing or reviews", "daily limits", "backups", "server logs", "choice to hide you", "does not close your Whop account"):

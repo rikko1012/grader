@@ -258,7 +258,8 @@
     }
     if (!me.member) {
       body.appendChild(el("p", { class: "review-tools" }, [
-        el("a", { href: "/contact", text: "Request account data deletion through support" })
+        me.delete_account ? el("a", { href: "/?account=delete", text: "Delete account" }) :
+          el("a", { href: "/contact", text: "Request account data deletion through support" })
       ]));
       body.appendChild(el("p", { text: "Reviews are written by paying Prop Grader members." }));
       body.appendChild(el("a", { class: "btn", href: payPage(me.join_pay) || me.join, text: "Join on Whop" }));

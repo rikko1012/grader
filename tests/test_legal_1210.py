@@ -68,14 +68,14 @@ def test_terms_cover_the_required_points():
 
 def test_privacy_states_the_checked_facts():
     t = _text(legal.page("/privacy"))
-    assert "Last updated December 24, 2026" in t
+    assert "Last updated " + legal.UPDATED_DELETE in t
     assert whop_auth.member_days() == 180 and "each visit renews it for up to 180 days" in t           # the session cookie's real lifetime
     assert "one on propsgrader.com that remembers for up to 180 days that a sign-in was started there, without your name" in t
     for need in ("Whop user id", "username or display name", "membership is active", "never receive or store your card",
                  "Picks and slips you track", "Reviews, ratings and photos", "metadata", "no advertising or analytics cookies of our own",
                  "no third-party analytics scripts", "anonymous daily totals: no IP address, cookie or per-visit record is saved", "Whop Pixel", "Global Privacy Control", "never load it", "the sport pages, Reviews, Terms, Privacy and Contact", "site-verification", "Google Fonts", "a.espncdn.com", "15 minutes", "90 days", "the sign-in was used there and on which day, without a name or an email address",
                  "never a phone number or email address", "do not sell your personal information",
-                 "How long we keep it", "deleted", "under 18", "Changes to this policy"):
+                 "How long we keep it", "delete your account data yourself", "under 18", "Changes to this policy"):
         assert need in t, need
 
 
@@ -174,6 +174,7 @@ def test_the_policy_names_a_feature_only_while_it_is_switched_on(monkeypatch):
         text, terms = policy(pay_on, app_on)
         assert all((w in text) == (pay_on == "1") for w in form) and (plain in text) == (pay_on == "0"), (pay_on, app_on)
         assert all((w in text) == (app_on == "1") for w in note), (pay_on, app_on)
+        assert "Last updated " + legal.UPDATED_DELETE in text                # Delete account is on; the pages of before keep their own days
         day = "December 22, 2026" if (pay_on, app_on) == ("0", "0") else "December 24, 2026"
-        assert "Last updated " + day in text and "Last updated " + day in terms, (pay_on, app_on)
+        assert "Last updated " + day in terms, (pay_on, app_on)
         assert "local storage keeps display choices such as the theme. " in text and text.count("<h2") == 11 and "  " not in re.sub(r"<style>.*?</style>", "", text, flags=re.S)

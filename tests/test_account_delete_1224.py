@@ -382,7 +382,7 @@ def test_signed_out_everywhere_and_nobody_else(full):
     assert not ask(full, "GET", "/auth/me", held=laptop).json["signed_in"] and ask(full, "GET", "/auth/me", held=other).json["member"] is True
     for held in (phone, laptop, old):                                   # every reader of the cookie says the same
         assert not w.cookie_valid(held) and w.cookie_user(held) is None and not w.cookie_refused(held)
-        assert ask(full, "GET", ad.PAGE, held=held).text == ask(full, "GET", ad.PAGE).text
+        assert "Your account data is deleted." in ask(full, "GET", ad.PAGE, held=held).text
     assert w.cookie_valid(other) and w.cookie_user(other) == B
     later = cookie(ago=-2)                                              # signed in again: access follows the plan at Whop, as ever
     assert w.session(later)["ok"] is True
@@ -465,10 +465,13 @@ def test_a_fresh_sign_in_is_really_a_new_one(site):
 
 def test_the_policy_page_says_it_only_while_it_is_true(site, monkeypatch):
     on = ask(site, "GET", "/privacy").text
-    assert on.count(legal.DELETE_WORDS) == 1 and not any(legal.DELETE_WORDS in ask(site, "GET", p).text for p in ("/terms", "/contact"))
+    assert on.count(legal.DELETE_WORDS) == on.count(legal.DELETE_KEEPS) == 1 and not any(legal.DELETE_WORDS in ask(site, "GET", p).text for p in ("/terms", "/contact"))
     monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "0")
     off = ask(site, "GET", "/privacy").text
-    assert legal.DELETE_WORDS not in off and on.replace(" " + legal.DELETE_WORDS, "") == off
+    for new, old in ((f"<p>{legal.DELETE_WORDS}</p>", ""), (f"<p>{legal.DELETE_KEEPS}</p>", ""), legal.DELETE_HELP[::-1], (legal.UPDATED_DELETE, legal.UPDATED)):
+        assert on.count(new) == 1 and new not in off
+        on = on.replace(new, old)
+    assert on == off
 
 
 def test_the_app_page_without_a_plan_has_the_link(site, monkeypatch):

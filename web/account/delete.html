@@ -88,7 +88,14 @@ section a.btn{color:var(--text);display:flex}
 <li>Slips you built or copied, in our own records without a link to you. We use them to check our picks.</li>
 <li>Line problems you reported, without your name or your note. We need them to fix the lines.</li>
 <li>An unfinished slip on another phone or computer. It stays on that device, and signing in there can bring it back.</li>
-<li>Your plan and payments. Whop or Apple keeps those.</li>
+<!--[/]-->
+<!--[form-whop again-whop]-->
+<li>Your Whop account, your plan and your payments. Whop keeps those. You can close your Whop account in Whop’s settings. <a href="{{WHOP_ACCOUNT}}" target="_blank" rel="noopener">Open Whop’s settings</a></li>
+<!--[/]-->
+<!--[form-apple again-apple]-->
+<li>Your plan and payments. Apple keeps those.</li>
+<!--[/]-->
+<!--[form-whop form-apple again-whop again-apple]-->
 <li>Older copies in backups and server logs, until they expire. We cannot take one person out of those.</li>
 </ul>
 </section>
@@ -134,14 +141,22 @@ section a.btn{color:var(--text);display:flex}
 <!--[again-whop]-->
 <section>
 <h2>Sign in again first</h2>
-<p>To delete an account, your sign-in must be less than {{RECENT}} minutes old. You come back here afterwards. If you land on the board, open Tools and tap Delete account again.</p>
+<p>To delete an account, your sign-in must be less than {{RECENT}} minutes old. You come back here afterwards.
+<!--[/]-->
+<!--[way-plan]-->
+If you land on the board, open Tools (on a phone: More, All tools) and tap Delete account again.</p>
+<!--[/]-->
+<!--[way-none]-->
+If you land on another page, tap Delete account there again.</p>
+<!--[/]-->
+<!--[again-whop]-->
 <a class="btn" href="{{AGAIN}}">Sign in with Whop</a>
 </section>
 <!--[/]-->
 <!--[again-apple]-->
 <section>
 <h2>Open the app again first</h2>
-<p>To delete an account, your sign-in must be less than {{RECENT}} minutes old. Close the app completely, open it again, then come back here through Tools.</p>
+<p>To delete an account, your sign-in must be less than {{RECENT}} minutes old. Close the app completely, open it again, then open More, All tools, and tap Delete account again.</p>
 </section>
 <!--[/]-->
 <!--[out]-->
@@ -170,6 +185,8 @@ section a.btn{color:var(--text);display:flex}
 <p>Your plan was not cancelled. If you still have one, cancel it where you bought it.</p>
 <p><a href="{{MEMBERSHIPS}}" target="_blank" rel="noopener">Whop memberships</a></p>
 <p>Bought with Apple? In your iPhone’s Settings, tap your name, then Subscriptions.</p>
+<p>Signed in with Whop? Your Whop account stays. You can close it in Whop’s settings.</p>
+<p><a href="{{WHOP_ACCOUNT}}" target="_blank" rel="noopener">Open Whop’s settings</a></p>
 </section>
 <p><a class="btn" href="/">Go to the start page</a></p>
 <script>

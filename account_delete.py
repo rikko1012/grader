@@ -55,6 +55,7 @@ RECORD_WAIT_S = 5.0             # how long a write waits for a locked record
 READ_WAIT_S = 0.5               # and a request that reads it for the first time
 DONE_COOKIE = "pg_deleted"      # the last page's own note, 15 minutes: a code, no name
 MEMBERSHIPS = "https://whop.com/@me/settings/memberships"          # the address the account card uses
+WHOP_ACCOUNT = "https://whop.com/@me/settings/"                     # where Whop closes an account ("Danger zone")
 APPLE_PLANS = "https://apps.apple.com/account/subscriptions"
 _HITS = {}
 _LOCK = threading.RLock()
@@ -408,8 +409,8 @@ STEPS = {"workspace": _workspace, "community": _community, "reviews": _reviews, 
 
 # ---------------------------------------------------------------------------------------------------------------- the sports service
 class _Hook:
-    """What server.Handler._sports_route reads of a request (as workspace_sports._Hook), for the member whose data goes. It mints the
-    member's own short-lived token: the sports service knows members by the code in it alone."""
+    """What server.Handler._sports_route reads of a request (as workspace_sports._Hook), for the member whose data goes. It mints a
+    short-lived token for this order alone: the sports service knows members by the code in it, and does nothing the token does not name."""
     headers = {}
 
     def __init__(self, user):
@@ -451,7 +452,7 @@ def _reach(srv, user, body):
         _say("sports is on, but its address is not set")
         return "unset", {}
     hk = _Hook(user)
-    srv.Handler._sports_route(hk, urlparse("/api/sports/token"), {})
+    srv.Handler._sports_route(hk, urlparse("/api/sports/token"), {}, delete=body)
     if not hk.out or hk.out[0] != 200:
         _say("no sports token")
         return "unset", {}
@@ -628,15 +629,30 @@ def _member(user):
 
 
 def _recent(h):
+    sess = h.member() or {}
+    if sess.get("billing_provider") == "apple" and sess.get("ok") is False:
+        return True                                     # ended or not paid: Apple gives no new sign-in without a new subscription
     at = whop_auth.signed_in_at(h.cookie(whop_auth.COOKIE))
     return -60 <= time.time() - at <= RECENT_S
+
+
+def _open_job(h, note):
+    """The deletion this browser began, while it is open (20 minutes at least): by the note of its answer, or by the sign-in it ended, when
+    that answer never arrived."""
+    _load()
+    s, user = whop_auth._content(h.cookie(whop_auth.COOKIE)), None
+    if isinstance(s, dict):
+        import apple_purchase
+        user = s.get("u") or (apple_purchase._user(s) if s.get("apple") and s.get("env") else None)
+    return next((j for j in list(_ST["jobs"].values()) if code(j.user) == note.get("gone") or j.user == user), None)
 
 
 def _cookies(h, user):
     import reviews
     names = [whop_auth.PKCE_COOKIE, reviews.NEXT_COOKIE, "pg_from", "scout_design", "scout_v3", "_wuid"]
     note = whop_auth._sign({"gone": code(user), "t": int(time.time())})
-    return [f"{n}=; Max-Age=0; Path=/; Secure; SameSite=Lax" for n in names] + [f"{DONE_COOKIE}={note}; Max-Age=900; Path=/; HttpOnly; Secure; SameSite=Lax"]
+    secure = "Secure; " if (h.headers.get("X-Forwarded-Proto") or "").lower() == "https" else ""       # a copy without https: WebKit keeps no Secure cookie there
+    return [f"{n}=; Max-Age=0; Path=/; Secure; SameSite=Lax" for n in names] + [f"{DONE_COOKIE}={note}; Max-Age=900; Path=/; HttpOnly; {secure}SameSite=Lax"]
 
 
 @contextmanager
@@ -704,8 +720,9 @@ def _page(state, **fill):
     if not held or held[0] != mt:
         held = _PAGE["page"] = (mt, f.read_text(encoding="utf-8").replace("\r\n", "\n"))
     # one file, a block per state: <!--[a b]--> ... <!--[/]-->
-    out = re.sub(r"<!--\[([a-z -]+)\]-->(.*?)<!--\[/\]-->\n?", lambda m: m.group(2) if state in m.group(1).split() else "", held[1], flags=re.S)
-    for k, v in {"MEMBERSHIPS": MEMBERSHIPS, "APPLE_PLANS": APPLE_PLANS, "AGAIN": AGAIN, "PAGE": PAGE, "LAST": LAST, "ROUTE": ROUTE, "WORD": WORD,
+    now = set(state.split())
+    out = re.sub(r"<!--\[([a-z -]+)\]-->(.*?)<!--\[/\]-->\n?", lambda m: m.group(2) if now & set(m.group(1).split()) else "", held[1], flags=re.S)
+    for k, v in {"MEMBERSHIPS": MEMBERSHIPS, "WHOP_ACCOUNT": WHOP_ACCOUNT, "APPLE_PLANS": APPLE_PLANS, "AGAIN": AGAIN, "PAGE": PAGE, "LAST": LAST, "ROUTE": ROUTE, "WORD": WORD,
                  "RECENT": str(RECENT_S // 60), "KEEP": str(KEEP_S // 86400), "NAME": "", "MEMBER": "", **fill}.items():
         out = out.replace("{{" + k + "}}", html.escape(v, quote=True))
     hashes = " ".join("'sha256-" + base64.b64encode(hashlib.sha256(s.encode("utf-8")).digest()).decode() + "'" for s in re.findall(r"<script>(.*?)</script>", out, re.S))
@@ -729,21 +746,24 @@ def handle_get(h, srv, q):
     if home:                                            # the sign-in lives on the member address only
         h.redirect(home + (PAGE if q["account"] == "delete" else LAST))
         return True
-    if q["account"] == "deleted":
-        note = whop_auth._unsign(h.cookie(DONE_COOKIE)) or {}
-        if not note.get("gone") or not 0 <= time.time() - note.get("t", 0) <= 900:
-            h.redirect("/")
-            return True
-        _load()
-        job = next((j for j in list(_ST["jobs"].values()) if code(j.user) == note["gone"]), None)
+    note = whop_auth._unsign(h.cookie(DONE_COOKIE)) or {}
+    if not note.get("gone") or not 0 <= time.time() - note.get("t", 0) <= 900:
+        note = {}
+    last, sess = q["account"] == "deleted", h.member() or {}
+    job = _open_job(h, note)
+    ended = job and not job.back and not sess.get("user")       # and not back yet: they may never have seen the last page, on either address
+    if last and not note and not ended:
+        h.redirect("/")
+        return True
+    if last or ended:
         _show(h, "done" if job is None or job.told() else "finishing")
         return True
-    sess = h.member() or {}
     if not sess.get("user"):
         _show(h, "out")
         return True
     apple = sess.get("billing_provider") == "apple"
     state = "form" if _recent(h) else "again"
     who = "Subscribed through Apple" if apple else "Signed in with Whop" + (" · " + sess["name"] if sess.get("name") else "")
-    _show(h, state + ("-apple" if apple else "-whop"), NAME=who, MEMBER=_member(sess["user"]))
+    way = " way-plan" if sess.get("ok") else " way-none"
+    _show(h, state + ("-apple" if apple else "-whop") + (way if state == "again" and not apple else ""), NAME=who, MEMBER=_member(sess["user"]))
     return True

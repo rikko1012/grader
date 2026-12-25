@@ -140,7 +140,20 @@ def test_the_screen_fits_and_reads(request, real, engine, size, theme):
             if engine == "webkit":
                 shot(p, f"screen-{size[0]}-{theme}")
                 shot(p, f"screen-{size[0]}-{theme}-whole", full=True)
+        elif cookie and engine == "webkit" and size[0] == 402:
+            shot(p, f"again-{size[0]}-{theme}-whole", full=True)
         c.close()
+
+
+@pytest.mark.parametrize("state, ok, ago, words", [("form", True, 5, "Type DELETE to confirm"), ("again", True, 3000, "Open the app again first"), ("ended", False, 9e6, "Type DELETE to confirm")])
+def test_the_screen_of_an_apple_subscriber_fits(webkit, real, monkeypatch, state, ok, ago, words):
+    monkeypatch.setattr(w, "session", lambda v: {"user": "apple_1", "name": "Apple member", "ok": ok, "billing_provider": "apple"} if v else None)
+    monkeypatch.setattr(w, "signed_in_at", lambda v: time.time() - ago)
+    c, p = open_at(webkit, real, ad.PAGE, (320, 568), cookie=held())
+    said = p.locator("main").inner_text()
+    assert words in said and "Subscribed through Apple" in said and "Whop" not in said and p.evaluate(LOOK) == [] and p.errors == []
+    shot(p, f"apple-{state}-320-dark-whole", full=True)
+    c.close()
 
 
 def test_the_whole_way_with_the_keyboard(browser, real):
@@ -173,7 +186,7 @@ def test_the_whole_way_with_the_keyboard(browser, real):
     assert w.COOKIE not in {k["name"] for k in c.cookies()} and p.evaluate(LOOK) == [] and p.errors == []
     shot(p, "last-402-dark")
     p.goto(real.url + ad.PAGE)
-    assert "You are signed out." in p.locator("main").inner_text()
+    assert p.locator("h1").inner_text() == "Your account data is deleted."
     c.close()
 
 
