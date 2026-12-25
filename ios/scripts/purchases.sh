@@ -51,6 +51,7 @@ for ios in $wanted; do
   xcrun simctl install "$id" "$app" && xcrun simctl launch "$id" com.propsgrader.ios --open-plans --plans-state=closed
   if [[ "$loaded" == yes ]]; then sleep 90; else sleep 20; fi
   xcrun simctl terminate "$id" com.propsgrader.ios || true
+  ended=0
   for try in 1 2; do
     rm -rf "$work/$ios.xcresult"
     xcodebuild test-without-building -xctestrun "$plan" -destination "platform=iOS Simulator,id=$id" -resultBundlePath "$work/$ios.xcresult" \
@@ -67,6 +68,13 @@ for ios in $wanted; do
   xcrun xcresulttool get test-results tests --path "$work/$ios.xcresult" >"$out/ios-$ios.json" 2>/dev/null || true
   grep -E "PURCHASE iOS|error:|^Test Case.*(passed|failed)|Restarting after|TEST EXECUTE" "$out/ios-$ios.log" | cut -c1-600 | tail -70
   passed=$(grep -cE "^Test [Cc]ase .* passed" "$out/ios-$ios.log")
+  # The app opened the way a person opens it: it still runs after half a minute, with a page on the screen.
+  started=
+  xcrun simctl install "$id" "$app" && started=$(xcrun simctl launch --terminate-running-process "$id" com.propsgrader.ios | awk '{print $NF}')
+  if [[ "$loaded" == yes ]]; then sleep 60; else sleep 25; fi
+  xcrun simctl io "$id" screenshot "$out/open-$ios.png"
+  if [[ "${started:-}" =~ ^[0-9]+$ ]] && kill -0 "$started" 2>/dev/null; then echo "iOS $ios: the app is still running"
+  else ended=1; note "iOS $ios: THE APP STOPPED after a plain start"; echo "::error::The app stops on iOS $ios"; fi
   # The purchase screen after an attempt without a purchase, with the App Store's own prices.
   xcrun simctl install "$id" "$app" && xcrun simctl launch --terminate-running-process "$id" com.propsgrader.ios --open-plans --plans-state=closed
   if [[ "$loaded" == yes ]]; then sleep 30; else sleep 12; fi

@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
     init(_ owner:GraderSession) {self.owner=owner}
     func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage) {
         guard let owner, message.webView === owner.web,
-              message.frameInfo.isMainFrame, let source=message.frameInfo.request.url,
+              message.frameInfo.isMainFrame, let source=message.frameInfo.address,
               (Site.firstParty(source) || Site.testOrigin(source)),source.host==owner.web.url?.host,
               let body=message.body as? [String:Any] else{return}
         if message.name=="pgPurchase" {
@@ -408,7 +408,10 @@ struct PageTicket {
         }
         let newWindow=action.targetFrame==nil
         let userTap=action.navigationType == .linkActivated
-        let fromSite=Site.firstParty(action.sourceFrame.request.url) || Site.testOrigin(action.sourceFrame.request.url)
+        // Without a source frame (iOS before 18.6) only a tap or a new window counts as our page's own, and only while our page is shown.
+        let source:URL?
+        if let frame=action.source{source=frame.address}else{source=userTap || newWindow ? w.url:nil}
+        let fromSite=Site.firstParty(source) || Site.testOrigin(source)
         if action.shouldPerformDownload && fromSite && (Site.firstParty(u) || u.scheme=="blob"){
             decisionHandler(.download);return
         }
@@ -542,11 +545,11 @@ struct PageTicket {
         if let u=w.url,Site.firstParty(u),!u.path.hasPrefix("/auth/") {w.reload()}else{retry()}
     }
     func webView(_ w:WKWebView,runJavaScriptAlertPanelWithMessage message:String,initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping ()->Void) {
-        guard w===web,!signingOut,!inFlightLogin,frame.isMainFrame,Site.firstParty(frame.request.url),dialog==nil else{completionHandler();return}
+        guard w===web,!signingOut,!inFlightLogin,frame.isMainFrame,Site.firstParty(frame.address),dialog==nil else{completionHandler();return}
         dialog=SiteDialog(message:String(message.prefix(650)),accept:completionHandler,decline:nil)
     }
     func webView(_ w:WKWebView,runJavaScriptConfirmPanelWithMessage message:String,initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping (Bool)->Void) {
-        guard w===web,!signingOut,!inFlightLogin,frame.isMainFrame,Site.firstParty(frame.request.url),dialog==nil else{completionHandler(false);return}
+        guard w===web,!signingOut,!inFlightLogin,frame.isMainFrame,Site.firstParty(frame.address),dialog==nil else{completionHandler(false);return}
         dialog=SiteDialog(message:String(message.prefix(650)),accept:{completionHandler(true)},decline:{completionHandler(false)})
     }
 }
@@ -691,3 +694,12 @@ extension GraderSession {
     private func report(_ line:String){print("PROBE "+line);fflush(stdout)}
 }
 #endif
+
+// WebKit declares both values as always there. Before iOS 18.6 the source frame is missing for the first page an app loads, and reading it
+// the plain way stops the app (developer.apple.com/forums/thread/806449). Asked for by name, a missing value is just nil.
+extension WKNavigationAction {
+    var source:WKFrameInfo? {value(forKey:"sourceFrame") as? WKFrameInfo}
+}
+extension WKFrameInfo {
+    var address:URL? {(value(forKey:"request") as? URLRequest)?.url}
+}
