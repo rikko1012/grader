@@ -1,0 +1,348 @@
+"""What Ask Genie says about more than the open line: a team, a game, a player's other props, a whole board (workspace_genie has the words).
+
+One small copy per sport, made once from the rows members read (grade_every.member_rows) and shared by everybody: plain names and numbers
+only, never a board row, so no old board stays in memory. A question reads the copy; nothing is parsed or graded for it again."""
+import heapq
+import re
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import grade_every
+import workspace_genie as genie
+
+LABELS = {"cs2": "CS2", "lol": "LoL", "nba": "NBA", "nfl": "NFL", "soccer": "Soccer", "tennis": "Tennis", "dota": "Dota 2", "wnba": "WNBA", "cbb": "CBB",
+          "cfb": "CFB", "mlb": "MLB", "nhl": "NHL", "valorant": "Valorant", "cod": "CoD"}
+RANK = {g: i for i, g in enumerate(reversed(grade_every.RANK))}       # D is the lowest: under a Lean
+_KEPT, _LOCKS, _LOCK = {}, {}, threading.Lock()                       # sport -> ((parsed board number, graded board number), Board)
+SAME_START_S = 3600                                                   # one game under two apps' ids: starts at most this far apart
+_ET = ZoneInfo("America/New_York")
+_SPLIT = re.compile(r" (?:@|at|vs\.?|v|·) ", re.I)
+
+
+class Row:
+    __slots__ = ("sport", "name", "who", "both", "team", "side_of", "game", "stat", "skey", "line", "app", "app_label", "oid", "side", "grade", "chance",
+                 "projection", "avg", "std", "start", "lock", "rank")
+
+
+def _num(v):
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v else None
+
+
+def chance_of(s, side):
+    """The chance every surface prints: without the pushes on a record that says so."""
+    d = s.get("shown") or {}
+    src = d if d.get("basis") == "excl_push" and d.get("p_push") and _num(d["p_push"]) else s
+    return _num(src.get("p_" + side)) if side in ("over", "under") else None
+
+
+def _row(r, sport, now):
+    """One member row as the few facts an answer names, or None for one nobody can take."""
+    offer, s, mk, pl, ev = (r.get(k) or {} for k in ("offer", "scout", "market", "player", "event"))
+    line, name = _num(offer.get("line")), str(pl.get("name") or "").strip()
+    if offer.get("started") or offer.get("available") is False or line is None or not name or grade_every.closed(r, now):
+        return None
+    x, per = Row(), str(mk.get("period_label") or "").strip()
+    label = str(mk.get("stat_label") or mk.get("stat") or "").strip()
+    held = bool(s.get("hold") or s.get("chance_withheld") or (s.get("offer_fact") or {}).get("actionable") is False)
+    side = s.get("side") if not held and s.get("side") in ("over", "under") else None
+    if side and genie._offers(offer, side) is False:                  # the side its app does not take is no pick
+        side = None
+    x.sport, x.name, x.team, x.both = sport, name, str(pl.get("team") or "").strip(), " + " in name
+    x.who = grade_every._name(sport, name) or name.lower()
+    x.stat = " ".join(w for w in ("" if per.lower() in ("full game", "full match") or label.lower().startswith(per.lower()) else per, label) if w)
+    x.skey = (str(mk.get("stat") or label).strip().lower(), str(mk.get("period") or per).strip().lower())
+    x.line, x.oid = offer["line"], str(offer.get("offer_id"))
+    x.app = str(offer.get("platform") or "").split(":")[-1].lower()
+    x.app_label = offer.get("platform_label") or x.app
+    x.side = side
+    x.grade = None if not side or not s.get("grade") else "Lean" if s.get("letter_held") else s["grade"]      # as the board prints a letter it holds
+    x.chance = chance_of(s, side)
+    x.projection, x.avg = _num(s.get("projection")), _num((r.get("history") or {}).get("avg"))
+    x.std = bool(s.get("std"))
+    x.start, x.lock = grade_every._epoch(ev.get("start_utc")), grade_every._epoch(ev.get("lock_utc") or ev.get("start_utc"))
+    x.rank = (RANK.get(x.grade, -1), x.chance or 0.0)
+    x.game = x.side_of = None
+    return x
+
+
+def _sides(ev, pl=None):
+    """The two teams of an event, in small letters: its own list, else its label."""
+    t = [str(v).strip().lower() for v in ev.get("teams") or () if v]
+    if len(t) != 2:
+        t = [v.strip().lower() for v in _SPLIT.split(str(ev.get("label") or "")) if v.strip()]
+    if len(t) != 2 and pl and pl.get("team") and pl.get("opponent"):
+        t = [str(pl["team"]).strip().lower(), str(pl["opponent"]).strip().lower()]
+    return frozenset(t) if len(t) == 2 else frozenset()
+
+
+class Board:
+    def __init__(self, sport, recs, now):
+        self.sport, self.rows, evs = sport, [], {}
+        for r in recs:
+            try:
+                x = _row(r, sport, now)
+            except Exception:                                         # noqa: BLE001 - one odd row is left out
+                continue
+            if x is None:
+                continue
+            ev = r.get("event") or {}
+            x.game = str(ev.get("id") or ev.get("label") or "")
+            e = evs.setdefault(x.game, {"start": x.start, "sides": set(), "who": set(), "teams": set()})
+            e["sides"].add(_sides(ev, r.get("player")))
+            if not x.both:
+                e["who"].add(x.who)
+                e["teams"].add(x.team.lower())
+            self.rows.append(x)
+        self.game_of = self._games(evs)
+        self.games, self.pairs = {}, {}
+        for x in self.rows:
+            x.game = self.game_of[x.game]
+            self.games.setdefault(x.game, []).append(x)
+        for k, e in evs.items():
+            self.pairs.setdefault(self.game_of[k], set()).update(p for p in e["sides"] if p)
+        self.alias = {}
+        for g, rows in self.games.items():
+            self._teams(g, rows)
+        for x in self.rows:
+            x.side_of = self.alias.get((x.game, x.team.lower()), x.team.lower())
+        self.stats, self.apps = {}, {}
+        for x in self.rows:
+            self.stats.setdefault(x.skey, x.stat)
+            self.apps.setdefault(x.app, x.app_label)
+        self.top = sorted((x for x in self.rows if x.grade and x.chance is not None), key=lambda x: x.rank, reverse=True)
+
+    @staticmethod
+    def _games(evs):
+        """{event id: one id for the game}: two apps' ids of one game are joined by its teams, or by the players they share."""
+        up = {k: k for k in evs}
+
+        def root(k):
+            while up[k] != k:
+                k = up[k]
+            return k
+        order = sorted((k for k in evs if evs[k]["start"] is not None), key=lambda k: evs[k]["start"])
+        for i, a in enumerate(order):
+            for b in order[i + 1:]:
+                x, y = evs[a], evs[b]
+                if y["start"] - x["start"] > SAME_START_S:
+                    break
+                same, team = len(x["who"] & y["who"]), x["teams"] & y["teams"]
+                if any(p and (p in y["sides"] or any(_alike(p, q) for q in y["sides"])) for p in x["sides"]) or same >= 2 or same and team:
+                    up[root(b)] = root(a)
+        return {k: root(k) for k in evs}
+
+    def _teams(self, g, rows):
+        """One name per team of a game: "IC" and "IC x Insanity" list the same players. The two sides of one event are never one team."""
+        of, against = {}, self.pairs.get(g) or ()
+        for x in rows:
+            if not x.both and x.team:
+                of.setdefault(x.who, []).append(x.team.lower())
+        for names in of.values():
+            for b in names[1:]:
+                a = self.alias.get((g, names[0]), names[0])
+                b = self.alias.get((g, b), b)
+                if a != b and frozenset((a, b)) not in against:
+                    for k, v in list(self.alias.items()):
+                        if k[0] == g and v == b:
+                            self.alias[k] = a
+                    self.alias[(g, b)] = a
+
+    def of(self, rec):
+        """(game, team) of the open card on this board; None for what it does not know."""
+        ev, pl = rec.get("event") or {}, rec.get("player") or {}
+        g, team = self.game_of.get(str(ev.get("id") or ev.get("label") or "")), str(pl.get("team") or "").strip().lower()
+        if g is None:                                                 # a line only an app's own tab lists
+            mine, at = _sides(ev, pl), grade_every._epoch(ev.get("start_utc"))
+            g = next((k for k, v in self.pairs.items() if mine and at is not None and any(mine == p or _alike(mine, p) for p in v)
+                      and abs((self.games[k][0].start or 0) - at) <= SAME_START_S), None)
+        return g, self.alias.get((g, team), team)
+
+
+def _alike(a, b):
+    """{LA, SEA} and {LAR, SEA}: one team is the same, the other one's short name begins the longer one."""
+    x, y = a - b, b - a
+    return len(x) == len(y) == 1 and bool(a & b) and (next(iter(x)).startswith(next(iter(y))) or next(iter(y)).startswith(next(iter(x))))
+
+
+def _graded(sport):
+    """False while nobody has graded this board: its rows still carry letters members do not see."""
+    return not (grade_every.enabled() and grade_every.standard_line.on()) or grade_every.mark(sport) is not None
+
+
+def load(srv, sport):
+    """The shared copy of one sport's board as members read it, or None when it could not be read."""
+    import workspace_api
+    import workspace_books
+    try:
+        recs, _ = workspace_books.records(srv, sport)
+        if recs is None:
+            return None
+        workspace_api.std_ready(srv, sport)
+        if not _graded(sport):
+            return None
+        with _LOCK:
+            lock = _LOCKS.setdefault(sport, threading.Lock())
+        key = (workspace_books.number(sport, recs), grade_every.mark(sport))
+        hit = _KEPT.get(sport)
+        if key[0] is not None and hit and hit[0] == key:
+            return hit[1]
+        with lock:
+            hit = _KEPT.get(sport)
+            if key[0] is not None and hit and (hit[0] == key or hit[0][0] > key[0]):       # made meanwhile, from this board or a newer one
+                return hit[1]
+            made = Board(sport, grade_every.member_rows(sport, recs), time.time())
+            if key[0] is not None:
+                _KEPT[sport] = (key, made)
+            return made
+    except Exception as e:                                            # noqa: BLE001 - a board blip: the answer says it was not read
+        print("[genie-board]", sport, "not read:", type(e).__name__, flush=True)
+        return None
+
+
+# ------------------------------------------------------------------------------------------------------------------ one question
+
+def _day_end(t):
+    """The end of the evening of this moment, US Eastern: six in the morning after it."""
+    d = datetime.fromtimestamp(t, _ET)
+    return (datetime(d.year, d.month, d.day, 6, tzinfo=_ET) + timedelta(days=1)).timestamp()
+
+
+def _day(t):
+    d = datetime.fromtimestamp(t, timezone.utc).astimezone(_ET)
+    return f"{d:%a, %b} {d.day}"
+
+
+def _said(x, line=True, day=None):
+    out = {"player": x.name, "team": x.team, "sport": LABELS.get(x.sport, x.sport.upper()), "stat": x.stat, "side": x.side.capitalize() if x.side else None,
+           "line": x.line, "app": x.app_label, "projection": x.projection, "avg": x.avg, "grade": x.grade, "chance": x.chance, "day": day}
+    if not line:
+        out.update(dict.fromkeys(("side", "line", "app", "grade", "chance")))
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def _first(rows, n, key, now):
+    """The first n different rows of a list in order of rank; a D only where nothing better is listed."""
+    seen, out = set(), []
+    for x in rows:
+        if x.grade == "D" and out:
+            break
+        if (x.lock is None or x.lock > now) and key(x) not in seen:
+            seen.add(key(x))
+            out.append(x)
+            if len(out) == n:
+                break
+    return out
+
+
+def _one_line(rows, card):
+    """The row that speaks for one player's stat: the open card's own, else the standard line of the card's app, else the best graded one.
+    (row, False) where only other lines of the prop are listed: its projection stands, its line does not."""
+    std = [x for x in rows if not x.std]
+    if not std:
+        return rows[0], False
+    return max(std, key=lambda x: ((x.app, x.oid) == card, x.app == card[0], x.rank)), True
+
+
+def _players(rows, board, ask, card, skey, now):
+    """(what they are ranked by, the stat, the players) of one team or game, one line each and one stat for all."""
+    by = {}
+    for x in rows:
+        if not x.both and (x.lock is None or x.lock > now):
+            by.setdefault(x.skey, {}).setdefault((x.side_of, x.who), []).append(x)
+    if ask["parts"]:
+        by = {k: v for k, v in by.items() if genie.names_stat(ask["parts"], board.stats[k])}
+        k = skey if skey in by else max(by, key=lambda k: (k[1] == skey[1], len(by[k])), default=None)
+    else:                                                             # nobody to compare with: the stat most of them have, never two in one list, and
+        size = lambda k: max(x.line for v in by[k].values() for x in v)              # a yes or no prop (0.5 touchdowns) last
+        k = skey if len(by.get(skey) or ()) > 1 else max(by, key=lambda k: (size(k) > 1, len(by[k]), size(k)), default=None)
+    if k is None:
+        return None, ask["stat"], []
+    got = [_one_line(v, card) for v in by[k].values()]
+    rank = next((a for a in ("projection", "avg") if all(getattr(x, a) is not None for x, _ in got)), None)
+    got.sort(key=lambda v: (getattr(v[0], rank) if rank else 0, v[0].rank), reverse=True)
+    return rank, board.stats[k], [_said(x, line) for x, line in got[:5]]
+
+
+def context(srv, sport, rec, question, need, allowed=None):
+    """What the answer to one board question may name. allowed: the sports this member may open (None = all)."""
+    ask, now = genie.board_ask(question, sport), time.time()
+    pl, ev, mk, offer = (rec.get(k) or {} for k in ("player", "event", "market", "offer"))
+    card = (str(offer.get("platform") or "").split(":")[-1].lower(), str(offer.get("offer_id")))
+    skey = (str(mk.get("stat") or mk.get("stat_label") or "").strip().lower(), str(mk.get("period") or mk.get("period_label") or "").strip().lower())
+    ctx = {"notes": {}, "stat": ask["stat"], "side": ask["side"], "app": ask["app"][1] if ask["app"] else None}
+    unread = lambda sp: f"The {LABELS.get(sp, sp.upper())} board could not be read just now. Try again in a moment."
+    side, app = (ask["side"] or "").lower(), ask["app"][0] if ask["app"] else None
+
+    def fits(board):
+        """Which rows are of the stat, side and app the question names."""
+        stats = {k for k, label in board.stats.items() if genie.names_stat(ask["parts"], label)} if ask["parts"] else None
+        return lambda x: (not side or x.side == side) and (stats is None or x.skey in stats) and (not app or x.app == app or x.app.startswith(app + "_"))
+
+    here = need & {"team", "match", "player_props"}
+    board = load(srv, sport) if here else None
+    if here and board is None:
+        ctx["notes"].update(dict.fromkeys(here, unread(sport)))
+        here = set()
+    game, team = board.of(rec) if here else (None, "")
+    rows, both = (board.games.get(game) or []) if here else [], " + " in str(pl.get("name") or "")
+    if "team" in here:
+        if both:
+            ctx["notes"]["team"] = "This pick is on two players together, so there is no one team to compare."
+        else:
+            other = ask["team"] == "other"
+            mine = [x for x in (rows if game is not None else board.rows) if not x.both and x.team and (x.side_of != team if other else x.side_of == team)] if team and (game is not None or not other) else []
+            ctx["team"] = str((pl.get("opponent") if other else pl.get("team")) or (mine[0].team if mine else "the other team" if other else "this team")).strip()
+            ctx["team_by"], ctx["team_stat"], ctx["team_players"] = _players(mine, board, ask, card, skey, now)
+            ok = fits(board)
+            ctx["team_top"] = [_said(x) for x in _first(sorted((x for x in mine if x.grade and x.chance is not None and ok(x)), key=lambda x: x.rank, reverse=True), 4, lambda x: x.who, now)]
+    if "match" in here:
+        label = str(ev.get("label") or "").strip()
+        ctx["match"] = label if _SPLIT.search(label) or not (pl.get("team") and pl.get("opponent")) or both else f"{pl['team']} vs {pl['opponent']}"
+        ctx["match"] = ctx["match"] or "this match"
+        ctx["match_by"], ctx["match_stat"], ctx["match_players"] = _players(rows, board, ask, card, skey, now)
+        ok = fits(board)
+        ctx["match_top"] = [_said(x) for x in _first(sorted((x for x in rows if x.grade and x.chance is not None and ok(x)), key=lambda x: x.rank, reverse=True), 4, lambda x: (x.who, x.skey), now)]
+    if "player_props" in here:
+        who, by = grade_every._name(sport, str(pl.get("name") or "")) or str(pl.get("name") or "").lower(), {}
+        for x in board.rows:
+            if x.who == who and x.skey != skey and (x.game == game or x.side_of == team) and (x.lock is None or x.lock > now) and (not app or x.app.startswith(app)):
+                by.setdefault(x.skey, []).append(x)
+        got = sorted((_one_line(v, card)[0] for v in by.values()), key=lambda x: x.rank, reverse=True)
+        ctx["player_other"] = [_said(x) for x in got[:5]]
+    if "board_top" in need:
+        _board_top(srv, sport, ask, ctx, allowed, fits, unread, now)
+    return ctx
+
+
+def _board_top(srv, sport, ask, ctx, allowed, fits, unread, now):
+    import workspace_api
+    import workspace_books
+    multi = ask["all"] and not ask["sport"]
+    if multi:                                                         # the boards in memory and graded, that this member may open
+        sports = [sp for sp in dict.fromkeys((sport, *workspace_api.READ_SPORTS, *workspace_api.NEW_SPORTS))
+                  if (allowed is None or sp in allowed) and (sp == sport or workspace_books._PARSED.get(sp) and _graded(sp))]
+    else:
+        sports = [ask["sport"] or sport]
+        if allowed is not None and sports[0] not in allowed:
+            ctx["notes"]["board_top"] = f"The {LABELS.get(sports[0], sports[0].upper())} board is not available on this page."
+            return
+    boards = [b for b in (load(srv, sp) for sp in sports) if b is not None]
+    if not boards:
+        ctx["notes"]["board_top"] = unread(sports[0])
+        return
+    names = [LABELS.get(b.sport, b.sport.upper()) for b in boards]
+    ctx["board_scope"] = "the " + (", ".join(names[:-1]) + " and " + names[-1] + " boards" if len(names) > 1 else names[0] + " board")
+    ctx["multi_sport"], end, key = multi, _day_end(now), lambda x: (x.sport, x.who, x.skey)
+    kept = [(b, fits(b)) for b in boards]
+
+    def best(until, since=None):
+        lists = [(x for x in b.top if ok(x) and (until is None or x.start is not None and x.start < until and (since is None or x.start >= since))) for b, ok in kept]
+        return _first(heapq.merge(*lists, key=lambda x: x.rank, reverse=True), 4, key, now)
+    top = best(end if ask["tonight"] else None)
+    if not top and ask["tonight"]:
+        later = min((x.start for b, ok in kept for x in b.top if x.start is not None and x.start >= end and ok(x)), default=None)
+        if later is not None:
+            top, ctx["board_day"] = best(_day_end(later), later), _day(later)
+    ctx["board_top"] = [_said(x, day=_day(x.start) if not ctx.get("board_day") and x.start is not None and x.start >= end else None) for x in top]

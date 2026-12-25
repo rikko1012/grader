@@ -16,6 +16,7 @@ For 700 members: one build per (sport, book) every TTL s through srv.shared; mem
 (book_providers' own poller, or the sports service, collects every price). This module imports no lol or sports package."""
 import copy
 import hashlib
+import itertools
 import json
 import math
 import statistics
@@ -48,6 +49,7 @@ CAP_MAX_SIDE_MARKET = 0.65
 CAP_TEXT = "Grader grades lines priced near even."
 CAP_HOLD_LABEL = "Model estimate"                  # = workspace_sports.HOLD_LABEL: the hub board's label for a held book row
 _PARSED = {}
+_PARSE_LOCKS, _PARSE_NO = {}, itertools.count(1)       # one lock per sport; a number per parsed board, never used twice
 
 
 def _per(period):
@@ -82,23 +84,46 @@ def snap(srv, sport):
 
 
 def records(srv, sport):
-    """(records, snapshot) of one sport's shared board, parsed once per board build."""
+    """(records, snapshot) of one sport's shared board, parsed once per board build: the first caller parses it, the others wait for that
+    list. Thirty Genie questions on a new NBA board held thirty copies of it, 2 GB (2026-12-25)."""
     s = snap(srv, sport)
     if not s or s.get("body") is None:
         return None, None
-    body = s["body"]
     import self_audit
     g = self_audit.gen()                          # sa-1221: one re-parse per hold change (switch off: None, never changes)
+    seen = _PARSED.get(sport)
+    if _is_of(seen, s, g):
+        return seen[1], s
+    with _PARSE_LOCKS.setdefault(sport, threading.RLock()):
+        c = _PARSED.get(sport)
+        if c is not seen:                         # parsed while this caller waited: by now its own board may be the older one
+            s = snap(srv, sport) or s
+        if s.get("body") is None:
+            return None, None
+        if _is_of(c, s, g):
+            return c[1], s
+        return _parse(sport, s["body"], g), s
+
+
+def _is_of(c, s, g):
+    return bool(c) and c[0] is s.get("body") and (len(c) < 3 or c[2] == g)
+
+
+def number(sport, recs):
+    """The number of this parsed board, or None when it is not the one kept now. For copies made from it: they hold no board in memory."""
     c = _PARSED.get(sport)
-    if c and c[0] is body and (len(c) < 3 or c[2] == g):
-        return c[1], s
+    return c[3] if c and len(c) > 3 and c[1] is recs else None
+
+
+def _parse(sport, body, g):
+    import self_audit
     import spent                                  # spent-1223: equal parts of the rows kept once (61 MB of parsed NBA lines are 25)
     recs = spent.share(self_audit.hide_records(sport, json.loads(body).get("records") or []))   # held lines: no chance / letter on any app
-    _PARSED[sport] = (body, recs, g)
+    _PARSED[sport] = (body, recs, g, next(_PARSE_NO))
     da = sys.modules.get("distinct_api")
     if da is not None:                            # community-1223: its index of the old records must not hold a second board in memory
         da.drop_old(sport, recs)
-    return recs, s
+    return recs
 
 
 def reset():

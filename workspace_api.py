@@ -5063,9 +5063,10 @@ def post_genie(h, srv, q, member, scratch, name, n):
     need_board = (set(topics) if isinstance(topics, list) else set(genie.topics_of(question))) & _GENIE_BOARD_TOPICS
     if need_board:
         try:
-            doc["board_context"] = _genie_board_context(srv, sport, rec, question, need_board)
+            acc = access(h, srv, q)
+            doc["board_context"] = _genie_board_context(srv, sport, rec, question, need_board, {s for s in read_sports() if s == "cs2" or acc.get(s)})
         except Exception:                       # noqa: BLE001 - never break a line answer on board context lookup
-            doc["board_context"] = {}
+            doc["board_context"] = None         # the answer says the board could not be read, free
     out = genie.answer(doc, question, side, topics)
     if out["matched"]:
         try:
@@ -5080,209 +5081,11 @@ def post_genie(h, srv, q, member, scratch, name, n):
 
 
 _GENIE_BOARD_TOPICS = frozenset(("team", "match", "player_props", "board_top"))
-_GENIE_SPORT_LABELS = {
-    "cs2": "CS2", "lol": "LoL", "nba": "NBA", "nfl": "NFL", "soccer": "Soccer", "tennis": "Tennis",
-    "dota": "Dota 2", "wnba": "WNBA", "cbb": "CBB", "cfb": "CFB", "mlb": "MLB", "nhl": "NHL",
-    "valorant": "Valorant", "cod": "CoD",
-}
-_GENIE_SPORT_WORDS = {
-    "cs2": "cs2", "counter-strike": "cs2", "lol": "lol", "league": "lol", "nba": "nba", "basketball": "nba",
-    "nfl": "nfl", "football": "nfl", "soccer": "soccer", "tennis": "tennis", "dota": "dota", "wnba": "wnba",
-    "cbb": "cbb", "cfb": "cfb", "mlb": "mlb", "baseball": "mlb", "nhl": "nhl", "hockey": "nhl",
-    "valorant": "valorant", "cod": "cod",
-}
-_GENIE_GRADE_RANK = {"A+": 12, "A": 11, "A-": 10, "B+": 9, "B": 8, "B-": 7, "C+": 6, "C": 5, "C-": 4, "D+": 3, "D": 2, "D-": 1, "Lean": 0.5}
 
 
-def _genie_row_chance(s, own):
-    d = s.get("shown") or {}
-    src = d if d.get("basis") == "excl_push" and isinstance(d.get("p_push"), (int, float)) and d["p_push"] else s
-    p = src.get("p_under") if own == "under" else src.get("p_over") if own == "over" else src.get("p_side")
-    return float(p) if isinstance(p, (int, float)) and not isinstance(p, bool) else None
-
-
-def _genie_row_item(r, sp_label, allow_ungraded=False):
-    offer, s, mk, pl = r.get("offer") or {}, r.get("scout") or {}, r.get("market") or {}, r.get("player") or {}
-    import grade_every
-    if offer.get("started") or offer.get("available") is False or grade_every.closed(r, time.time()):
-        return None
-    line = offer.get("line")
-    if not isinstance(line, (int, float)) or isinstance(line, bool):
-        return None
-    name = str(pl.get("name") or "").strip()
-    if not name:
-        return None
-    per = (mk.get("period_label") or "").strip()
-    st_lbl = (mk.get("stat_label") or mk.get("stat") or "").strip()
-    stat = f"{'' if per.lower() == 'full game' else per} {st_lbl}".strip()
-    held = bool(s.get("hold") or s.get("chance_withheld") or (s.get("offer_fact") or {}).get("actionable") is False)
-    own = s.get("side") if not held else None
-    p = _genie_row_chance(s, own) if own in ("over", "under") else None
-    if not allow_ungraded and (own not in ("over", "under") or p is None):
-        return None
-    grade = s.get("grade") if not held else None
-    if not allow_ungraded and not grade:         # "top graded" names lines with a letter only
-        return None
-    proj = s.get("projection")
-    proj = float(proj) if isinstance(proj, (int, float)) and not isinstance(proj, bool) else None
-    avg = (r.get("history") or {}).get("avg")
-    avg = float(avg) if isinstance(avg, (int, float)) and not isinstance(avg, bool) else None
-    return {
-        "player": name,
-        "team": str(pl.get("team") or "").strip(),
-        "sport": sp_label,
-        "stat": stat,
-        "side": own.capitalize() if own in ("over", "under") else None,
-        "line": line,
-        "projection": proj,
-        "avg": avg,
-        "grade": grade,
-        "chance": p,
-        "_rank": (_GENIE_GRADE_RANK.get(grade or "", 0), p or 0.0),
-        "_out": (proj if proj is not None else -1.0, avg if avg is not None else -1.0, float(line)),
-        "_pkey": str(pl.get("key") or name).strip().lower(),
-        "_skey": (str(mk.get("stat") or st_lbl).strip().lower(), str(mk.get("period") or per).strip().lower()),
-    }
-
-
-def _genie_clean(items):
-    return [{k: v for k, v in x.items() if not k.startswith("_") and v is not None} for x in items]
-
-
-def _genie_board_context(srv, sport, rec, question, need):
-    import workspace_books
-    ql = " " + " ".join(re.findall(r"[a-z0-9-]+", (question or "").lower())) + " "
-    cur_pl, cur_ev, cur_mk = rec.get("player") or {}, rec.get("event") or {}, rec.get("market") or {}
-    cur_team = str(cur_pl.get("team") or "").strip()
-    cur_team_l = cur_team.lower()
-    cur_pkey = str(cur_pl.get("key") or cur_pl.get("name") or "").strip().lower()
-    cur_skey = (str(cur_mk.get("stat") or cur_mk.get("stat_label") or "").strip().lower(),
-                str(cur_mk.get("period") or cur_mk.get("period_label") or "").strip().lower())
-    cur_ev_id = str(cur_ev.get("id") or "").strip()
-    cur_ev_lbl = str(cur_ev.get("label") or "").strip()
-
-    def load_sport(sp):
-        """The rows with the letters members read on the board (grade_every.for_slips), kept once per board for everybody. The raw records
-        carry letters the board does not show: a goblin or demon line has none, and some sports need our own side as well."""
-        import distinct_api
-        shown, _ = distinct_api.board(srv, sp)
-        return list(shown.by_offer.values()) if shown else []
-
-    ctx = {}
-    cur_recs = load_sport(sport) if (need & {"team", "match", "player_props"}) or "board_top" in need else []
-    cur_label = _GENIE_SPORT_LABELS.get(sport, sport.upper())
-
-    if "team" in need and cur_team_l:
-        team_recs = [r for r in cur_recs if str((r.get("player") or {}).get("team") or "").strip().lower() == cur_team_l]
-        rows = [it for r in team_recs for it in (_genie_row_item(r, cur_label),) if it]
-        rows.sort(key=lambda x: x["_rank"], reverse=True)
-        seen, top = set(), []
-        for x in rows:
-            if x["_pkey"] not in seen:
-                seen.add(x["_pkey"])
-                top.append(x)
-                if len(top) >= 4:
-                    break
-        # Rank teammates by actual player output (projection -> L10 avg -> line) on the card's stat first
-        all_pl = [it for r in team_recs for it in (_genie_row_item(r, cur_label, allow_ungraded=True),) if it]
-        same_stat = [x for x in all_pl if x["_skey"] == cur_skey]
-        pool = same_stat
-        if len({x["_pkey"] for x in same_stat}) < 2:         # nobody to compare with: the stat most teammates have, never two stats in one list
-            by = {}
-            for x in all_pl:
-                by.setdefault(x["_skey"], {})[x["_pkey"]] = 1
-            best = max(by, key=lambda k: len(by[k]), default=None)
-            pool = [x for x in all_pl if x["_skey"] == best]
-        pool.sort(key=lambda x: (x["_out"], x["_rank"]), reverse=True)
-        p_seen, players = set(), []
-        for x in pool:
-            if x["_pkey"] not in p_seen:
-                p_seen.add(x["_pkey"])
-                players.append(x)
-                if len(players) >= 5:
-                    break
-        ctx["team"] = cur_team
-        ctx["team_stat"] = players[0]["stat"] if players else ""
-        ctx["team_players"] = _genie_clean(players)
-        ctx["team_top"] = _genie_clean(top)
-
-    if "match" in need and (cur_ev_id or cur_ev_lbl):
-        rows = []
-        for r in cur_recs:
-            ev = r.get("event") or {}
-            same = (cur_ev_id and str(ev.get("id") or "").strip() == cur_ev_id) or (
-                not cur_ev_id and cur_ev_lbl and str(ev.get("label") or "").strip().lower() == cur_ev_lbl.lower()
-            )
-            if same:
-                it = _genie_row_item(r, cur_label)
-                if it:
-                    rows.append(it)
-        rows.sort(key=lambda x: x["_rank"], reverse=True)
-        seen, top = set(), []
-        for x in rows:
-            k = (x["_pkey"], x["_skey"])
-            if k not in seen:
-                seen.add(k)
-                top.append(x)
-                if len(top) >= 4:
-                    break
-        ctx["match"] = cur_ev_lbl or "this match"
-        ctx["match_top"] = _genie_clean(top)
-
-    if "player_props" in need and cur_pkey:
-        rows = []
-        for r in cur_recs:
-            pl = r.get("player") or {}
-            pk = str(pl.get("key") or pl.get("name") or "").strip().lower()
-            if pk != cur_pkey:
-                continue
-            it = _genie_row_item(r, cur_label, allow_ungraded=True)
-            if it and it["_skey"] != cur_skey:
-                rows.append(it)
-        rows.sort(key=lambda x: x["_rank"], reverse=True)
-        seen, top = set(), []
-        for x in rows:
-            if x["_skey"] not in seen:
-                seen.add(x["_skey"])
-                top.append(x)
-                if len(top) >= 5:
-                    break
-        ctx["player_other"] = _genie_clean(top)
-
-    if "board_top" in need:
-        asked_sp = next((sp for w, sp in _GENIE_SPORT_WORDS.items() if f" {w} " in ql), None)
-        multi = (asked_sp is None) and (" all sports " in ql or " across the board " in ql)
-        side_want = "Over" if (" best over" in ql or " top over" in ql) else "Under" if (" best under" in ql or " top under" in ql) else None
-        if multi:
-            sports_to_scan = tuple(sp for sp in dict.fromkeys((sport, *READ_SPORTS, *NEW_SPORTS)) if sp == sport or workspace_books._PARSED.get(sp))
-            scope = None                         # named after the boards that were really read
-        else:
-            target = asked_sp or sport
-            sports_to_scan = (target,)
-            scope = f"the {_GENIE_SPORT_LABELS.get(target, target.upper())} board"
-        rows, read = [], []
-        for sp in sports_to_scan:
-            sp_recs = cur_recs if sp == sport else load_sport(sp)
-            if sp_recs:
-                read.append(_GENIE_SPORT_LABELS.get(sp, sp.upper()))
-            sp_lbl = _GENIE_SPORT_LABELS.get(sp, sp.upper())
-            for r in (sp_recs or ()):
-                it = _genie_row_item(r, sp_lbl)
-                if it and (not side_want or it["side"] == side_want):
-                    rows.append(it)
-        rows.sort(key=lambda x: x["_rank"], reverse=True)
-        seen, top = set(), []
-        for x in rows:
-            k = (x["sport"], x["_pkey"], x["_skey"])
-            if k not in seen:
-                seen.add(k)
-                top.append(x)
-                if len(top) >= 4:
-                    break
-        ctx["board_scope"] = scope or ("the " + (", ".join(read[:-1]) + " and " + read[-1] + " boards" if len(read) > 1 else (read or [cur_label])[0] + " board"))
-        ctx["multi_sport"] = multi
-        ctx["board_top"] = _genie_clean(top)
-    return ctx
+def _genie_board_context(srv, sport, rec, question, need, allowed=None):
+    import genie_board
+    return genie_board.context(srv, sport, rec, question, need, allowed)
 
 
 GENIE_ASK_PER_MIN = 30          # setting the board's own filters is no question: apart from the card's ten a minute

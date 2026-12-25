@@ -436,7 +436,7 @@ def test_http_genie_reads_live_board_for_team_and_board_questions(genv, monkeypa
     _, d = body(genv)
     st, out = post(genv, "genie", dict(d, question="Who's the best player on the team?"))
     assert st == 200 and out["matched"] and out["removed_numbers"] == 0 and out["topics"] == ["team"]
-    assert "leads" in out["sentences"][0] or "Highest graded on" in out["sentences"][0] or "No open graded props" in out["sentences"][0]
+    assert "is the only player listed for Maps 1-2 Kills on Halcyon" in out["sentences"][0]          # nobody to lead (2026-12-25)
     st, out2 = post(genv, "genie", dict(d, question="What are the best props on the board tonight?"))
     assert st == 200 and out2["matched"] and out2["removed_numbers"] == 0 and out2["topics"] == ["board_top"]
     assert "Top graded props on" in out2["sentences"][0] or "No open graded props" in out2["sentences"][0]
@@ -457,7 +457,8 @@ def test_board_answers_name_the_letters_members_read(monkeypatch):
     raw = [row(1, "Raw Letter", "A"), row(2, "Same Letter", "B"), row(3, "Started Game", "A+", "2020-01-01T00:00:00Z"), row(4, "No Letter", None)]
     seen = [dict(r, scout=dict(r["scout"], grade=None)) if r["player"]["name"] == "Raw Letter" else r for r in raw]
     monkeypatch.setattr(wb, "records", lambda srv, sport: (raw, {}) if sport == "nba" else (None, None))
-    monkeypatch.setattr(grade_every, "for_slips", lambda sport, recs: seen)
+    monkeypatch.setattr(grade_every, "member_rows", lambda sport, recs: seen)          # for_slips until 2026-12-25: Auto-build's copy, not the board's
+    monkeypatch.setattr(grade_every, "enabled", lambda: False)
     distinct_api._BOARDS.pop("nba", None)
     try:
         for q in ("best props on the board", "best props across the board"):
@@ -482,7 +483,7 @@ def test_the_best_player_answer_never_compares_two_stats(monkeypatch):
     rows = [row(1, "Passer", "pass_rush_yds", "Pass+Rush yards", 270.0), row(2, "Passer", "pass_yds", "Pass yards", 257.0),
             row(3, "Runner", "rush_yds", "Rush yards", 105.0), row(4, "Second", "rush_yds", "Rush yards", 31.0)]
     monkeypatch.setattr(wb, "records", lambda srv, sport: (rows, {}))
-    monkeypatch.setattr("grade_every.for_slips", lambda sport, recs: recs)
+    monkeypatch.setattr("grade_every.enabled", lambda: False)
     distinct_api._BOARDS.pop("nfl", None)
     try:
         got = wa._genie_board_context(None, "nfl", rows[0], "best player on this team", {"team"})
