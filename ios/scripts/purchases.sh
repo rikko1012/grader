@@ -3,7 +3,8 @@
 # What this cannot show: Apple's sign-in, its payment sheet and a purchase on a real phone.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-wanted=${*:-27.2 27.1 27.0 26.5 18.6 17.4}
+# Not 26.5: developers report that the local test store does not answer in that simulator (developer.apple.com/forums/thread/826971).
+wanted=${*:-27.2 27.1 27.0 26.2 18.6 17.4}
 out=Review/purchases
 work=${RUNNER_TEMP:-/tmp}
 mkdir -p "$out"
