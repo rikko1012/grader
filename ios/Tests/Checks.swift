@@ -18,6 +18,13 @@ import Foundation
         for unknown in ["","Xcode","staging","sandbox","Production/"] {
             precondition(Site.purchaseRoot(environment:unknown)==nil)
         }
+        // Apple says nothing about the app: the purchase goes on, with the question the receipt's name points to.
+        precondition(Site.storeName(apple:nil,receipt:"sandboxReceipt")=="Sandbox")
+        precondition(Site.storeName(apple:"Unknown",receipt:"sandboxReceipt")=="Sandbox")
+        precondition(Site.storeName(apple:nil,receipt:"receipt")=="Production")
+        precondition(Site.storeName(apple:nil,receipt:nil)=="Production")
+        precondition(Site.storeName(apple:"Sandbox",receipt:"receipt")=="Sandbox")
+        precondition(Site.storeName(apple:"Production",receipt:"sandboxReceipt")=="Production")
         precondition(!Site.firstParty(URL(string:"https://sandbox.propsgrader.com/")!))
         let intent="/#/board?welcome=1&sports=nba,nfl&apps=underdog,prizepicks&focus=form"
         precondition(Site.purchasedBoard(intent).absoluteString=="https://cs2-scout.onrender.com"+intent)

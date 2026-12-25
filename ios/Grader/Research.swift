@@ -6,9 +6,16 @@ enum Site {
     static let memberRoot = URL(string:"https://cs2-scout.onrender.com/")!
     static let hosts=Set(["propsgrader.com","www.propsgrader.com","cs2-scout.onrender.com"])
     // Both of Apple's stores are answered by the one member server. App Review and TestFlight buy in
-    // Sandbox. The store always comes from Apple's verified AppTransaction, never from a setting.
+    // Sandbox. The purchase record names its store; the server checks that record.
     static func purchaseRoot(environment:String)->URL? {
         environment=="Production" || environment=="Sandbox" ? memberRoot:nil
+    }
+    // Which store this copy came from only picks the question the server is asked before Apple's sheet. Access is
+    // decided later, by the purchase record Apple signed. So a phone that gets no answer from Apple about the app
+    // itself (AppTransaction can fail, TestFlight too) goes by the receipt's file name and is never turned away.
+    static func storeName(apple:String?, receipt:String?)->String {
+        if let apple,purchaseRoot(environment:apple) != nil {return apple}
+        return receipt=="sandboxReceipt" ? "Sandbox":"Production"
     }
     static func memberHost(_ host:String?)->Bool {host==callbackHost}
     static let shortcuts = ["board":"/board","slips":"/slips?tab=build","edge":"/ev","picks":"/picks"]

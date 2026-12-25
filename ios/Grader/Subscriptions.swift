@@ -3,7 +3,7 @@ import SwiftUI
 import StoreKit
 
 enum AccessIssue:LocalizedError {
-    case interrupted, conflict, unavailable, verification, missing, pending, delivery, disabled
+    case interrupted, conflict, unavailable, verification, missing, pending, delivery, disabled, unreachable, purchase(Int)
     var errorDescription:String? {
         switch self {
         case .conflict:return "Another membership is signed in. Sign out before switching to an Apple subscription."
@@ -13,8 +13,23 @@ enum AccessIssue:LocalizedError {
         case .missing:return "No active Prop Grader subscription was found on this Apple Account."
         case .pending:return "Awaiting approval from Apple. Access opens after the purchase is approved."
         case .disabled:return "New subscriptions are unavailable right now. No purchase was started."
+        case .unreachable:return "Prop Grader didn't answer. Check your connection and tap Subscribe again. No purchase was started."
+        case .purchase(let code):return "Apple couldn't finish this purchase (code \(code)). Check your Apple Account in Settings, then try again."
         case .delivery:return "Apple access hasn't connected yet. Use Restore Purchases to retry without buying again."
         }
+    }
+}
+
+private final class FirstAnswer:@unchecked Sendable {
+    private let lock=NSLock()
+    private var waiting:CheckedContinuation<String?,Never>?
+    init(_ waiting:CheckedContinuation<String?,Never>){self.waiting=waiting}
+    func give(_ answer:String?){
+        lock.lock()
+        let open=waiting
+        waiting=nil
+        lock.unlock()
+        open?.resume(returning:answer)
     }
 }
 
@@ -25,13 +40,27 @@ private enum AppleMemberAPI {
         if value == .sandbox{return "Sandbox"}
         return "Unknown"
     }
-    // Never present Apple's confirmation if this build and the server disagree on the store.
-    static func readyForPurchase() async -> Bool {
-        guard let result=try? await AppTransaction.shared,case .verified(let app)=result,
-              let base=Site.purchaseRoot(environment:Self.environment(app.environment)) else{return false}
-        // Whether test purchases are taken is asked for the test store alone. An older server ignores the
-        // question and answers Production, which the comparison below then refuses.
-        let mine=Self.environment(app.environment)
+    // Apple's word on the app itself, or nothing within three seconds. Unverified is good enough: see Site.storeName.
+    private static func appleSays() async -> String? {
+        await withCheckedContinuation{(waiting:CheckedContinuation<String?,Never>) in
+            let once=FirstAnswer(waiting)
+            Task{
+                switch try? await AppTransaction.shared {
+                case .verified(let app)?:once.give(environment(app.environment))
+                case .unverified(let app,_)?:once.give(environment(app.environment))
+                case nil:once.give(nil)
+                }
+            }
+            Task{
+                try? await Task.sleep(for:.seconds(3))
+                once.give(nil)
+            }
+        }
+    }
+    // Asked right before Apple's confirmation: is our server taking purchases of this store?
+    static func checkReady() async throws {
+        let mine=Site.storeName(apple:await appleSays(),receipt:Bundle.main.appStoreReceiptURL?.lastPathComponent)
+        guard let base=Site.purchaseRoot(environment:mine) else{throw AccessIssue.disabled}
         var origin=base.appendingPathComponent("auth/apple/status")
         if mine=="Sandbox" {origin.append(queryItems:[URLQueryItem(name:"environment",value:mine)])}
         let config=URLSessionConfiguration.ephemeral
@@ -41,18 +70,15 @@ private enum AppleMemberAPI {
         let session=URLSession(configuration:config,delegate:FirstRedirect(),delegateQueue:nil)
         defer{session.invalidateAndCancel()}
         struct Status:Decodable {let ready:Bool;let environment:String?}
-        do {
-            let (data,response)=try await session.data(from:origin)
-            guard let http=response as? HTTPURLResponse,http.url==origin,http.statusCode==200,
-                  let state=try? JSONDecoder().decode(Status.self,from:data),state.ready else{return false}
-            return state.environment==mine
-        } catch {return false}
+        guard let (data,response)=try? await session.data(from:origin),
+              let http=response as? HTTPURLResponse,http.statusCode==200,
+              let state=try? JSONDecoder().decode(Status.self,from:data) else{throw AccessIssue.unreachable}
+        guard state.ready,state.environment==mine else{throw AccessIssue.disabled}
     }
     static func exchange(_ transaction:String, environment:String) async throws -> HTTPCookie {
-        // Restore and background renewals bypass the purchase sheet, so validate them independently.
+        // The store is the one named in the purchase record StoreKit verified. The server checks that record again.
+        // Nothing else may stand between a paid subscription and its board.
         guard let base=Site.purchaseRoot(environment:environment) else{throw AccessIssue.verification}
-        guard let result=try? await AppTransaction.shared,case .verified(let app)=result else{throw AccessIssue.delivery}
-        guard Self.environment(app.environment)==environment else{throw AccessIssue.verification}
         let origin=base.appendingPathComponent("auth/apple/purchase")
         let config=URLSessionConfiguration.ephemeral
         config.urlCache=nil;config.urlCredentialStorage=nil
@@ -190,9 +216,13 @@ private enum AppleMemberAPI {
                 return
             }
             guard op==operation else{return}
-            guard await AppleMemberAPI.readyForPurchase() else{throw AccessIssue.disabled}
+            try await AppleMemberAPI.checkReady()
             guard op==operation else{return}
-            switch try await product.purchase(){
+            let outcome:Product.PurchaseResult
+            do {outcome=try await product.purchase()}
+            catch StoreKitError.userCancelled {return}
+            catch {throw AccessIssue.purchase((error as NSError).code)}
+            switch outcome {
             case .success(let proof):
                 guard op==operation else{return}
                 purchased=true
@@ -207,8 +237,15 @@ private enum AppleMemberAPI {
     }
     func restore() async {
         await run{[self] op in
-            try await AppStore.sync()
-            guard let proof=await latest() else{throw AccessIssue.missing}
+            // A plan this phone already knows opens at once. Only without one is Apple asked, which can bring up its sign-in.
+            var found=await latest()
+            if found==nil {
+                do {try await AppStore.sync()}
+                catch StoreKitError.userCancelled {return}
+                catch {throw AccessIssue.verification}
+                found=await latest()
+            }
+            guard let proof=found else{throw AccessIssue.missing}
             guard op==operation else{return}
             purchased=true
             try await grant(proof,target:destination,op:op)

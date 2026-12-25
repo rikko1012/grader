@@ -42,7 +42,7 @@ products=add('products','PBXGroup',children=[prod],name='Products',sourceTree='<
 root=add('root','PBXGroup',children=[group,products],sourceTree='<group>')
 def phase(id,typ,items):return add(id,'PBX'+typ+'BuildPhase',buildActionMask=2147483647,files=[code('build'+name) for name in items],runOnlyForDeploymentPostprocessing=0)
 phases=[phase('sources','Sources',[f for f in files if f.endswith('.swift')]),phase('frameworks','Frameworks',[]),phase('resources','Resources',['Assets.xcassets','PrivacyInfo.xcprivacy'])]
-target_settings=dict(ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon',CODE_SIGN_STYLE='Automatic',CODE_SIGN_ENTITLEMENTS='Grader/Domains.entitlements',CURRENT_PROJECT_VERSION='6',GENERATE_INFOPLIST_FILE='NO',INFOPLIST_FILE='Grader/Info.plist',MARKETING_VERSION='1.0',PRODUCT_BUNDLE_IDENTIFIER='com.propsgrader.ios',PRODUCT_NAME='PropGrader',SUPPORTED_PLATFORMS='iphoneos iphonesimulator',SUPPORTS_MACCATALYST='NO',TARGETED_DEVICE_FAMILY='1',SWIFT_EMIT_LOC_STRINGS='YES',ENABLE_PREVIEWS='YES',LD_RUNPATH_SEARCH_PATHS=['$(inherited)','@executable_path/Frameworks'])
+target_settings=dict(ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon',CODE_SIGN_STYLE='Automatic',CODE_SIGN_ENTITLEMENTS='Grader/Domains.entitlements',CURRENT_PROJECT_VERSION='7',GENERATE_INFOPLIST_FILE='NO',INFOPLIST_FILE='Grader/Info.plist',MARKETING_VERSION='1.0',PRODUCT_BUNDLE_IDENTIFIER='com.propsgrader.ios',PRODUCT_NAME='PropGrader',SUPPORTED_PLATFORMS='iphoneos iphonesimulator',SUPPORTS_MACCATALYST='NO',TARGETED_DEVICE_FAMILY='1',SWIFT_EMIT_LOC_STRINGS='YES',ENABLE_PREVIEWS='YES',LD_RUNPATH_SEARCH_PATHS=['$(inherited)','@executable_path/Frameworks'])
 for group in ['proj','target']:
  cfgs=[]
  for name in ['Debug','Release']:

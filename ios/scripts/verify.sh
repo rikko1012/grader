@@ -69,7 +69,7 @@ test -e "$real/Assets.car"
 file "$real/PropGrader"
 test ! -e "$real/Examples.json"
 test ! -e "$real/BoardContract.json"
-test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$real/Info.plist")" = 6
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$real/Info.plist")" = 7
 strings "$real/PropGrader" > "$RUNNER_TEMP/compiled-text"
 if grep -Eq '127\.0\.0\.1:8764|--fixture|--open-plans|--open-lab|--screen=|Examples\.json' "$RUNNER_TEMP/compiled-text"; then echo "Simulator mode in release"; exit 1; fi
 test -e "$real/PrivacyInfo.xcprivacy"
