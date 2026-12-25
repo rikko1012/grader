@@ -222,13 +222,13 @@ def test_v3_answers_state_no_bo3_number_and_v3_off_is_unchanged(genv, monkeypatc
     ("how has he done lately and against this team", None), ("whats his rating and last 10", None), ("can i cash out", None), ("how do units work", None),
     ("how many assists did he average", None), ("", None), ("?!", None)])
 def test_a_plain_question_is_known_without_help(q, want):
-    assert genie.sure(q, "Kills") == want
+    assert genie.sure(q, "Kills", 38.5, "nfl", "LV") == want
 
 
 def test_a_plain_question_is_never_read_wrongly():
     """the 92 ways members ask: where these rules answer alone, a careful person chose the same topic. "clears it" is the Over by itself."""
     rows = json.loads((Path(__file__).parent / "fixtures" / "genie_questions.json").read_text(encoding="utf-8"))["questions"]
-    known = [(r, genie.sure(r["q"], "Kills")) for r in rows]
+    known = [(r, genie.sure(r["q"], "Kills", 38.5)) for r in rows]
     for r, got in known:
         if got:
             assert set(r["topics"]) <= set(got[0]) <= set(r["topics"]) | set(r["also"]) and r["topics"], (r["q"], got)
@@ -270,8 +270,8 @@ def test_the_cards_hold_only_checked_numbers():
         return genie.answer(dict(DOC, **kw), "x", side, [topic])["cards"]
     ser = [{"value": v} for v in (40, 41, 42, 43, 44, 45, 30, 31, 32, 38.5)]
     c = card("history", history={"tally": {"over": 6, "under": 3, "push": 1, "n": 10}, "avg": 38.7, "series": ser})[0]
-    assert c["big"] == "6 of 10" and c["small"] == "past results went Over 38.5" and c["rows"] == [["Average", "38.7"], ["Pushed", "1"]]
-    assert c["bars"][0] == [38.5, None] and c["bars"][-1] == [40, "over"] and len(c["bars"]) == 10
+    assert c["big"] == "6 of 10" and c["small"] == "of the last 10 results went Over 38.5" and c["rows"] == [["Average", "38.7"], ["Pushed", "1"]]
+    assert c["bars"][0] == [38.5, None] and c["bars"][-1] == [40, "hit"] and card("history", "under", history={"tally": {"over": 6, "under": 3, "push": 1, "n": 10}, "series": ser})[0]["bars"][-1] == [40, "miss"] and len(c["bars"]) == 10
     assert "bars" not in card("history", history={"tally": {"over": 6, "under": 3, "push": 1, "n": 10}, "series": ser[:9]})[0]      # not the results it counts
     assert card("pick")[0]["big"] == "B+ Over 38.5" and card("pick", "under")[0]["small"] == "Grader’s side is the Over, not the Under"
     assert card("h2h", "under")[0]["big"] == "1 of 3" and card("chance")[0]["big"] == "61.2%" and card("chance", "under") == []
@@ -291,3 +291,60 @@ def test_the_stat_list_comes_only_when_asked():
     out = genie.answer(DOC, "how many times cleared", "over", ["history", "stats"])
     assert "Rating" not in " ".join(out["sentences"]) and [c["topic"] for c in out["cards"]] == ["history"]
     assert "Rating" in " ".join(genie.answer(DOC, "rating and history", "over", ["history", "stats"])["sentences"])
+
+
+@pytest.mark.parametrize("q", ["chance of the other side", "how often does the other side hit", "how many points will the other team get", "what is the projection for the other team",
+                               "will the other player hit", "will the team cover", "will they cover", "will the game go over", "is he expected to play tonight", "is he projected to start",
+                               "what are the chances he gets ten", "chance he hits five", "what was the projection last game", "against the spread", "vs the zone", "against the bench",
+                               "vs last year", "vs his average", "against lebron", "will he hit against boston injured", "how often does he hit when he starts", "how often does he hit with him",
+                               "did he hit last game", "what time do the lines open", "how often does this grade hit", "how many assists will he get", "chance he gets 30"])
+def test_a_question_about_something_else_is_not_answered_here(q):
+    """found by the independent check of 2026-12-25: each of these got this player's own number"""
+    assert genie.sure(q, "Points", 25.5, "nba", "NYK") is None
+
+
+@pytest.mark.parametrize("q, want", [("chance of less", (["chance"], "under")), ("how often does he get less", (["history"], "under")), ("should i take more", (["pick"], "over")),
+                                     ("over last 5 games average", (["history"], None)), ("average over recent games", (["history"], None)), ("how does he do against the knicks", (["h2h"], None)),
+                                     ("will he go over 25.5", (["chance"], "over")), ("how many points will he get", (["projection"], None))])
+def test_more_is_over_and_less_is_under(q, want):
+    assert genie.sure(q, "Points", 25.5, "nba", "NYK") == want
+
+
+@pytest.mark.parametrize("q, stat, known", [("how many goals will he get", "Goalie Saves", False), ("how many assists will he get", "Kills + Assists", False),
+                                            ("how many assists will he get", "Shots Assisted", False), ("how many yards will he get", "Rushing Yards", True),
+                                            ("how many threes will he hit", "3-Pointers Made", True)])
+def test_only_this_cards_whole_stat(q, stat, known):
+    assert (genie.sure(q, stat) == (["projection"], None)) is known
+
+
+def test_the_chance_is_the_one_every_surface_prints():
+    """a record that prints the chance without pushes (NBA whole line): the card and the sentence say that number, as the header does"""
+    sc = dict(DOC["record"]["scout"], side="over", p_over=.55, p_under=.35, p_push=.10, shown={"basis": "excl_push", "p_over": .6111, "p_under": .3889, "p_side": .6111, "p_push": .10})
+    doc = dict(DOC, record=dict(DOC["record"], scout=sc))
+    out = genie.answer(doc, "chance", "over", ["chance"])
+    assert out["cards"][0]["big"] == "61.1%" and "61.1%" in out["sentences"][0] and "55.0%" not in " ".join(out["sentences"])
+    assert ["Chance", "61.1%"] in genie.answer(doc, "x", "over", ["pick"])["cards"][0]["rows"]
+
+
+def test_the_best_line_does_not_depend_on_the_order():
+    def books(rows, side="over"):
+        lab = [{"platform": "p", "platform_label": "Poly", "row_id": str(i), "line": x, "line_type": None, **o} for i, (x, o) in enumerate(rows)]
+        return genie.answer(dict(DOC, books=lab), "x", side, ["books"])
+    both, under = {"over": -110, "under": -110}, {"over": None, "under": -110}
+    for rows in ([(37.5, both), (39.5, both)], [(39.5, both), (37.5, both)], [(38.5, under), (37.5, both)]):
+        assert books(rows)["cards"][0]["big"] == "Over 37.5" and "easiest Over line listed is 37.5" in " ".join(books(rows)["sentences"])
+    assert books([(37.5, both), (39.5, both)], "under")["cards"][0]["big"] == "Under 39.5"
+    said = " ".join(books([(1.5, both), (38.5, both), (60.5, both)])["sentences"])
+    assert "No other book's main line is easier for the Over than 38.5" in said                       # 1.5 is on the list just before
+
+
+def test_last_five_is_the_last_five():
+    ser = [{"value": v} for v in (40, 30, 42, 31, 44, 45, 30, 31, 32, 38.5)]
+    doc = dict(DOC, history={"tally": {"over": 4, "under": 5, "push": 1, "n": 10}, "avg": 36.4, "series": ser})
+    c = genie.answer(doc, "last 5", "over", ["history"])["cards"][0]
+    assert (c["big"], c["small"], c["rows"], len(c["bars"])) == ("3 of 5", "of the last 5 results went Over 38.5", [["Average", "37.4"]], 5)
+    assert genie.answer(doc, "last 20", "over", ["history"])["cards"][0]["big"] == "4 of 10"          # only ten are saved, and it says ten
+
+
+def test_three_topics_are_three_cards():
+    assert [c["topic"] for c in genie.answer(DOC, "x", "over", ["chance", "history", "books"])["cards"]] == ["chance", "history", "books"]

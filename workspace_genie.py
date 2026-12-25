@@ -233,7 +233,11 @@ def _offers(row, side):
 
 
 def _chance(rec, side):
+    """The chance every surface prints: without the pushes on a record that says so (workspace_sports pb-2, upgrade.js printedChanceOf)."""
     s = rec.get("scout") or {}
+    d = s.get("shown") or {}
+    if d.get("basis") == "excl_push" and _num(d.get("p_push")):
+        s = d
     return s.get("p_under") if side == "under" else s.get("p_over") if side == "over" else None
 
 
@@ -262,68 +266,115 @@ def topics_of(question):
 
 
 # A plain question is known without help: precise patterns only, so what they do not know still goes the long way (genie_ai, then TOPICS).
-# Every word of the question must be one of these: one word more ("if Smith is out", "not", "at home", "25", "and") may change what is asked.
+# Every word of the question must be one of these: one word more ("if Smith is out", "not", "at home", "with", "team") may change what is asked.
 _PLAIN = frozenset("""a an the this that it its it's is are was does do did has have had will would can what whats what's which how who when should
-i me you he she they we him her them his their hes he's shes she's they're be been so ok hey please tell show give about for of on in at to with from
-player prop pick play bet line lines number over under odds price more less often many much times time ever usually typically
-game games map maps match matches series result results past last recent recently lately few l5 l10 l20 5 10 20 ten five streak form
+i me you he she they we him her them his their hes he's shes she's they're be been so ok hey please tell show give about for of on in to from
+player prop pick play bet line lines number over under more less many much times time ever usually typically often
+recent recently lately streak form LAST LINE VS ELSEWHERE
 clear cleared clears hit hits cash cashed cashes cover covered covers went gone go going gonna get gets make makes take taking worth good safe
-better best other elsewhere book books app apps sportsbook sportsbooks listed anywhere else there
-chance chances probability likely likelihood percent percentage percentages average averages averaged averaging avg
-project projected projection projections forecast predict prediction predicted expected expect finish tonight today
-grade graded grades letter stake unit units put side start starts begin tip tipoff tip-off kickoff kick-off
-against vs versus h2h head head-to-head matchup match-up opponent team faced history hist move moved movement change changed open opened since""".split())
-_STAT = {w: root for root, ws in {"point": "points point pts", "rebound": "rebounds rebound rebs boards", "assist": "assists assist asts", "3": "threes three triples",
-                                  "steal": "steals steal", "block": "blocks block", "turnover": "turnovers turnover", "kill": "kills kill",
-                                  "headshot": "headshots headshot", "death": "deaths death", "reception": "receptions reception catches catch",
-                                  "yard": "yards yds", "rush": "rushing", "receiving": "receiving", "pass": "passing", "touchdown": "touchdowns touchdown tds td",
+better best book app sportsbook there odds price chance chances probability likely likelihood percent percentage percentages average averages averaged averaging avg
+project projected projection projections forecast predict prediction predicted expected expect tonight today
+grade graded grades letter stake unit units put side start starts begin tipoff tip-off kickoff kick-off h2h
+move moved movement change changed opened since""".split())
+_STAT = {w: root for root, ws in {"point": "points point pts", "rebound": "rebounds rebound rebs reb boards", "assist": "assists assist asts ast",
+                                  "3": "threes three triples 3s 3pt 3-pointers 3-pointer", "steal": "steals steal", "block": "blocks block", "turnover": "turnovers turnover",
+                                  "kill": "kills kill", "headshot": "headshots headshot", "death": "deaths death", "reception": "receptions reception catches catch rec",
+                                  "yard": "yards yard yds", "rush": "rushing rush", "receive": "receiving", "pass": "passing pass", "touchdown": "touchdowns touchdown tds td",
                                   "shot": "shots shot", "save": "saves save", "goal": "goals goal", "ace": "aces ace"}.items() for w in ws.split()}
+_COUNT = {"five": 5, "ten": 10, "twenty": 20}
+_LAST = re.compile(r"\b(?:over |in |for |from )?(?:(?:the|his|her|their) )?(?:(?:last|past) (few|\d{1,2}|five|ten|twenty)(?: (?:games?|maps?|match(?:es)?|results?))?|l(5|10|20)|(?:recent|past) (?:games|maps|matches|results|form)|hit history)(?= |$)")
+_ELSE = re.compile(r"\b(?:elsewhere|anywhere else|(?:on |at |from )?(?:any )?other (?:books?|sportsbooks?|lines?|apps?))\b")
+_VS = re.compile(r"\b(?:h2h|head[ -]to[ -]head|(?:against|vs|versus|faced) (them|(?:the )?[a-z0-9][a-z0-9'.-]*(?: [a-z0-9][a-z0-9'.-]*){0,3}))$|\b(?:h2h|head[ -]to[ -]head|match-?up)\b")
 _SURE = tuple((name, re.compile(rx)) for name, rx in (
-    ("h2h", r"\b(against|vs|versus|h2h|head[ -]to[ -]head|match-?up|faced)\b"),
-    ("chance", r"\b(chances?|probability|likely|likelihood|percent(age)?)\b|\b(will|gonna|going to|can)\b.*\b(hit|clear|cash|cover|go (over|under))\b"),
+    ("h2h", r"\bVS\b"),
+    ("chance", r"\b(chances?|probability|likely|likelihood|percent(age)?)\b|\b(will|gonna|going to|can)\b.*\b(hit|clear|cash|cover|go (over|under|LINE))\b"),
     ("projection", r"\b(project(ion|ions|ed)?|forecast|predict(ion|ed)?|expect(ed)?)\b|\bhow many\b.*\b(will|tonight|today)\b"),
-    ("history", r"\b(clear(ed|s)?|hits?|cash(ed|es)|covered|went (over|under)|gone (over|under)|how often|(last|past) (few|\d+|ten|five)|l5|l10|l20|recent(ly)?|lately|streak|average[sd]?|avg)\b"),
-    ("books", r"\b(elsewhere|better (line|price|odds|number)|best (line|price|odds|book|number)|other (books?|lines?|apps?)|which (book|app))\b"),
+    ("history", r"\b(clear(ed|s)?|hits?|cash(ed|es)|covered|went|gone|how often|LAST|recent(ly)?|lately|streak|average[sd]?|avg)\b"),
+    ("books", r"\bELSEWHERE\b|\bbetter (line|price|odds|number)\b|\bbest (line|price|odds|book|number)\b|\bwhich (book|app)\b"),
     ("grade", r"\b(grade[ds]?|stake|units?)\b|\bhow much should\b"),
     ("move", r"\bline (move|moved|movement|change|changed)\b|\b(moved|opened) (at|from)\b"),
     ("start", r"\bwhat time\b|\bwhen (does|is|do|will) (it|the|this|he|she|they)\b.*\b(start|starts|begin|play|game|match|tip-?off|kick-?off)\b"),
     ("pick", r"\bshould i (take|bet|play|pick|go)\b|\b(good|safe) (pick|play|bet)\b|\bworth (it|taking|a)\b|\bwhich side\b|\bover or under\b"),
 ))
-_TEAM = re.compile(r"\b(against|vs|versus|faced) (the )?(?!zone|man\b|left|right|start|bench|good|bad|top)[a-z0-9][a-z0-9'.-]*( [a-z0-9][a-z0-9'.-]*)?$")      # a team's name ends the question
 
 
-def sure(question, stat=""):
+def asked_last(question):
+    """The number of results a question names ("last 5", "l20"), else None."""
+    m = _LAST.search(" ".join(question.lower().split()))
+    n = (m.group(1) or m.group(2)) if m else None
+    n = _COUNT.get(n) or (int(n) if n and n.isdigit() else None)
+    return n if n and 2 <= n <= 50 else None
+
+
+def _of_card(words, stat):
+    """Do the stats a question names belong to this card? All of a combined stat, or "yards" on Rushing Yards."""
+    named = {_STAT[w] for w in words if w in _STAT}
+    if not named:
+        return True
+    label = [w for w in re.split(r"[^a-z0-9-]+", stat.lower()) if w and w not in ("made", "total", "player")]
+    own = {_STAT.get(w, w) for w in label}
+    return named <= own and own - named <= {"rush", "receive", "pass"}
+
+
+def _team_words(sport, opponent):
+    names = f"{opponent or ''}"
+    if sport in ("nba", "nfl"):
+        import book_providers
+        names += " " + " ".join(k for k, v in (book_providers.DABBLE_TEAM_CODES.get(sport) or {}).items() if v == opponent)
+    return {w for w in re.split(r"[^a-z0-9'.-]+", names.lower()) if w}
+
+
+def sure(question, stat="", line=None, sport="", opponent=""):
     """(topics, side or None) for a question these rules know in full, else None (the caller may ask Google, or use topics_of).
-    stat: this card's own stat; a question that names another one is not about this card.
-    "Cleared the line" is always the Over; "over the last ten" names no side."""
+    stat, line, sport, opponent: this card's own; a question about another stat, number or team is not about this card.
+    "Cleared the line" is always the Over; more is the Over and less the Under; "over the last ten" names no side."""
     q = " ".join(re.sub(r"[?!.,]+(?= |$)", " ", question.lower().replace("\u2019", "'")).split())
-    q = re.sub(r"\bover (?=(the|his|her|their) (last|past)\b)", "in ", q)
-    words = _TEAM.sub(r"\1", q).split()
-    if not words or any(w not in _PLAIN and _STAT.get(w, "?") not in stat.lower() for w in words):
+    m = _VS.search(q)
+    if m:
+        if m.group(1) and m.group(1) != "them" and not set(m.group(1).split()) - {"the"} <= _team_words(sport, opponent):
+            return None
+        q = _VS.sub("VS", q)
+    q = _ELSE.sub("ELSEWHERE", _LAST.sub(" LAST", q))
+    if _num(line):
+        q = re.sub(rf"(?<![\w.]){re.escape(_tenth(line))}(?![\w.])", "LINE", q)
+    q = re.sub(r"\b(when|what time)\b(.*) (game|match)\b", r"\1\2", q)
+    q = re.sub(r"\btip off\b", "tipoff", re.sub(r"\bkick off\b", "kickoff", q))
+    words = q.split()
+    if not words or any(w not in _PLAIN and w not in _STAT for w in words) or not _of_card(words, stat):
         return None
-    if re.search(r"(?<!last )(?<!past )\b\d+\b|\blikely to (play|start)\b", q) or "opponent" in words and not re.search(r"\b(against|vs|versus|faced)\b", q):
-        return None                                  # another number than the line's; will they play at all; the other side's numbers
-    found = [name for name, rx in _SURE if rx.search(q)]
+    if re.search(r"\b(likely|expected|expect|projected|predicted|going|gonna) (to )?(play|start|begin|get|make)\b(?!.*\b(kill|point|assist)s?\b)", q):
+        return None                                  # will they play at all
+    found = {name for name, rx in _SURE if rx.search(q)}
+    if "how many" in q and "projection" in found and "times" not in words:                            # "how many will they hit": a number, not a chance
+        found -= {"chance", "history"}
+    if "they" in words and re.search(r"\bcover", q):   # a team covers
+        return None
+    if "when" in words and "start" not in found or "start" in found and {"line", "lines"} & set(words):
+        return None
     if "h2h" in found or "chance" in found:          # "how often did it hit against them", "will it hit": not the last ten results
-        found = [t for t in found if t != "history"]
-    if "h2h" in found and "chance" in found:         # tonight's opponent, named in a question about the chance
-        found.remove("h2h")
-    if "grade" in found or "pick" in found:          # those cards have the chance, the projection and the stake
-        found = ["grade"] if "grade" in found else ["pick"]
-    if len(found) != 1:
+        if "LAST" in words:
+            return None
+        found.discard("history")
+    if found == {"h2h", "chance"}:                   # tonight's opponent, named in a question about the chance
+        found = {"chance"}
+    if found == {"grade", "pick"}:
+        found = {"grade"}
+    if len(found) != 1 or found == {"projection"} and ({"LAST", "was", "did", "had"} & set(words)):
         return None
-    sides = {w for w in ("over", "under") if re.search(rf"\b{w}\b", q)}
-    side = sides.pop() if len(sides) == 1 else "over" if not sides and re.search(r"\bclear(ed|s)?\b", q) else None
-    return found, side
+    said = {"over" if w in ("over", "more") else "under" for w in words if w in ("over", "under", "more", "less")} if "more often" not in q else set()
+    side = said.pop() if len(said) == 1 else "over" if not said and re.search(r"\bclear(ed|s)?\b", q) else None
+    return list(found), side
 
 
-def _main_lines(rows, line):
-    """One line per book: a book that lists a ladder has one main line, the one nearest to this card's; its other rungs are alternates."""
+def _main_lines(rows, line, side):
+    """One line per book: a book that lists a ladder has one main line, the one nearest to this card's among those that take the side; its
+    other rungs are alternates. Of two equally near, the easier one, whatever order they came in."""
     by = {}
-    for lab, ln, offers in rows:
-        if lab not in by or (_num(line) and abs(ln - line) < abs(by[lab][1] - line)):
-            by[lab] = (lab, ln, offers)
-    return list(by.values())
+    for v in rows:
+        key = (v[2] is False, abs(v[1] - line) if _num(line) else 0, -v[1] if side == "under" else v[1])
+        if v[0] not in by or key < by[v[0]][0]:
+            by[v[0]] = (key, v)
+    return [v for _, v in by.values()]
 
 
 def _other_books(doc):
@@ -341,7 +392,7 @@ def _standard(rows, side):
 
 
 def _card(topic, doc, side, q):
-    """The answer as the page draws it: {"big", "small", "rows": [[label, value]], "bars": [[value, went over / under / None]], "when"}, or None
+    """The answer as the page draws it: {"big", "small", "rows": [[label, value]], "bars": [[value, "hit" = this side / "miss" / None = a push]], "when"}, or None
     = the sentences say it. The same payload and the same number check as the sentences."""
     rec = doc.get("record") or {}
     s, offer, mk = rec.get("scout") or {}, rec.get("offer") or {}, rec.get("market") or {}
@@ -364,30 +415,33 @@ def _card(topic, doc, side, q):
     if topic == "projection":
         if not _num(s.get("projection")):
             return None
-        return {"big": _tenth(s["projection"]), "small": f"projected {mk.get('stat_label') or ''}".strip(), "rows": [["Line", str(line)]]}
+        return {"big": _tenth(s["projection"]), "small": f"projected {'' if (mk.get('period_label') or '').lower() == 'full game' else mk.get('period_label') or ''} {mk.get('stat_label') or ''}".replace("  ", " ").strip(), "rows": [["Line", str(line)]]}
     if topic == "history":
         h = doc.get("history") or {}
         t = h.get("tally") or (rec.get("history") or {}).get("l10")
         if not t or not t.get("n") or not _num(line):
             return None
-        out = {"big": f"{(t.get('under') if side == 'under' else t.get('over')) or 0} of {t['n']}", "small": f"past results went {sd} {line}",
+        out = {"big": f"{(t.get('under') if side == 'under' else t.get('over')) or 0} of {t['n']}", "small": f"of the last {t['n']} results went {sd} {line}",
                "rows": ([["Average", _tenth(h["avg"])]] if _num(h.get("avg")) else []) + ([["Pushed", str(t["push"])]] if t.get("push") else [])}
         vals = [g.get("value") for g in (h.get("series") or [])[:t["n"]] if isinstance(g, dict)]
         if len(vals) == t["n"] and all(map(_num, vals)) and sum(v > line for v in vals) == t.get("over") and sum(v < line for v in vals) == t.get("under"):
-            out["bars"] = [[v, "over" if v > line else "under" if v < line else None] for v in reversed(vals)]     # oldest first, as the chart
+            out["bars"] = [[v, None if v == line else "hit" if (v < line if side == "under" else v > line) else "miss"] for v in reversed(vals)]     # oldest first, as the chart
         return out
     if topic == "h2h":
         hh = doc.get("h2h") or {}
         if not hh.get("opponent") or not hh.get("n"):
             return None
         return {"big": f"{(hh.get('under') if side == 'under' else hh.get('over')) or 0} of {hh['n']}", "small": f"went {sd} {line} against {hh['opponent']}",
-                "rows": [["Average", _tenth(hh["avg"])]] if _num(hh.get("avg")) else []}
+                "rows": ([["Average", _tenth(hh["avg"])]] if _num(hh.get("avg")) else []) + ([["Pushed", str(hh["push"])]] if hh.get("push") else [])}
     if topic == "books":
-        std = [v for v in _main_lines(_standard(_other_books(doc), side), line) if v[2]]
+        std = [v for v in _main_lines(_standard(_other_books(doc), side), line, side) if v[2]]
         if not std or not _num(line) or side not in ("over", "under"):
             return None
         std.sort(key=lambda v: v[1] if side == "over" else -v[1])
         lab, ln, _ = std[0]
+        own_kind = (rec.get("market") or {}).get("line_type") or offer.get("line_type")
+        if own_kind not in (None, "", "standard"):    # a goblin or demon is not measured against standard lines
+            return None
         better = _offers(offer, side) is False or (ln < line if side == "over" else ln > line)
         return {"big": f"{sd} {_tenth(ln if better else line)}", "small": f"best {sd} line listed, on {lab}" if better else f"already the best {sd} line listed",
                 "rows": [[v[0], _tenth(v[1])] for v in std[:5]]}
@@ -414,13 +468,23 @@ def _stat_rows(doc, q):
 def _cards(topics, doc, side, q, allowed):
     """A card for each topic, or its checked sentences where a card has nothing to add; [] when no topic has a card."""
     out = []
-    for t in topics[:2]:
+    for t in topics[:3]:
         c = _card(t, doc, side, q)
         if c and not verify([" ".join([str(c.get("big") or ""), str(c.get("small") or "")] + [f"{a} {b}" for a, b in c.get("rows") or []])], allowed)[1]:
             out.append(dict(c, topic=t))
         else:
             out.append({"topic": t, "say": verify(_say(t, doc, side, q), allowed)[0]})
     return out if any("say" not in c for c in out) else []
+
+
+def _window(doc, n):
+    """The same payload with its past results cut to the newest n, when that many are saved: "last 5" gets the last 5."""
+    h, line = doc.get("history") or {}, ((doc.get("record") or {}).get("offer") or {}).get("line")
+    vals = [g.get("value") if isinstance(g, dict) else None for g in (h.get("series") or [])[:n or 0]]
+    if not n or len(vals) < n or not all(map(_num, vals)) or not _num(line):
+        return doc
+    tally = {"n": n, "over": sum(v > line for v in vals), "under": sum(v < line for v in vals), "push": sum(v == line for v in vals)}
+    return dict(doc, history=dict(h, tally=tally, avg=round(sum(vals) / n, 1), series=h["series"][:n]))
 
 
 def _say(topic, doc, side, q):
@@ -449,7 +513,9 @@ def _say(topic, doc, side, q):
             return [f"No chance was saved for {_cap(side)} {line}."]
         out = [f"The saved chance for {_cap(side)} {line} is {_pct(p)}."]
         if _num(s.get("p_push")) and s["p_push"] > 0:
-            out.append(f"The saved push chance is {_pct(s['p_push'])}; a push is not a win.")
+            shown = s.get("shown") or {}
+            out.append(f"That leaves out pushes; the saved push chance is {_pct(shown['p_push'])}." if shown.get("basis") == "excl_push" and _num(shown.get("p_push"))
+                       else f"The saved push chance is {_pct(s['p_push'])}; a push is not a win.")
         return out
     if topic == "grade":
         out = [_read(rec, side)]
@@ -495,7 +561,7 @@ def _say(topic, doc, side, q):
         if not by:
             return ["No other book lists this exact player, stat and period right now."]
         out = ["; ".join(f"{lab} lists {', '.join(v[:4])}" for lab, v in by.items()) + "."]
-        std = _main_lines(_standard(rows, side), line)
+        std = _main_lines(_standard(rows, side), line, side)
         if _num(line) and side in ("over", "under") and std:
             # only a line whose app takes the side asked about is named; a row that does not say which sides it has is neither named nor denied
             here = _offers(offer, side) is not False
@@ -506,7 +572,9 @@ def _say(topic, doc, side, q):
             elif not here:
                 out.append(f"{book} does not offer the {_cap(side)} on {line}.")
             elif not any(v[2] is None and (v[1] < line if side == "over" else v[1] > line) for v in std):
-                out.append(f"No other book lists an easier {_cap(side)} line than {line} on {book}.")
+                rung = any(v[2] is not False and (v[1] < line if side == "over" else v[1] > line) for v in _standard(rows, side))
+                out.append(f"No other book's main line is easier for the {_cap(side)} than {line} on {book}." if rung
+                           else f"No other book lists an easier {_cap(side)} line than {line} on {book}.")
         out.append("A different line or payout type is a different pick with its own forecast.")
         return out
     if topic == "market":
@@ -550,6 +618,8 @@ def answer(doc, question, side, topics=None):
     """{"sentences", "topics", "matched", "removed_numbers"}: composed from `doc` only and checked against it. `topics`: which of
     TOPICS to write about when the caller already knows (workspace_api.post_genie); None = the keyword rules, [] = the help text."""
     topics = topics_of(question) if topics is None else list(topics)
+    if "history" in topics:
+        doc = _window(doc, asked_last(question))
     asked = topics
     if len(topics) > 1 and "stats" in topics and not _stat_words(doc, question):     # the whole stat list was not asked for
         topics = [t for t in topics if t != "stats"]
