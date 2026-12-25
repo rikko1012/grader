@@ -77,7 +77,7 @@ touchdowns: touchdown, tds, td, anytime td, anytime touchdown
 passing touchdowns: passing tds, pass tds, passing td, pass td
 pass attempts: passing attempts
 completions: pass completions
-interceptions: interception, ints
+int: ints, interception, interceptions, interceptions thrown, passing interceptions, picks thrown
 rush attempts: rushing attempts, carries
 field goals: field goals made, fgs
 kicking points: kicker points
@@ -400,7 +400,7 @@ def read(text, surface="board"):
     build = surface == "build"
     items = _counts(_numbers_in_names(_items(text)), build)
     if not build:                                     # the board has no count: "top 5" is the best first
-        if len(items) == 1 and items[0][0] == "number":
+        if len(items) == 1 and items[0][0] in ("number", "neg", "or"):       # "910" is a player, NO and NOR a team
             items = [("name", None, items[0][2])]
         items = [("day", None, w) if k == "number" and i and items[i - 1][2] in ("top", "best") else (k, v, w) for i, (k, v, w) in enumerate(items)]
     known_sports = {s for k, v, _ in items if k == "sport" for s in v}
@@ -573,7 +573,7 @@ _FIELDS = {
     "sports": "list of sports asked for, from: " + ", ".join(SPORTS) + ". cs2 is Counter-Strike, lol is League of Legends, cbb and cfb are college basketball and "
               "college football, cod is Call of Duty",
     "side": '"over" (more, higher) or "under" (less, lower), only when one side is asked for',
-    "stats": "list of stats asked for, from: " + ", ".join(STATS),
+    "stats": "list of stats asked for, from: " + ", ".join(STATS) + ". int is interceptions",
     "book": "the one app asked for, from: " + ", ".join(BOOKS) + ". pp is prizepicks, ud is underdog",
     "min_grade": "the lowest letter grade wanted, from: " + ", ".join(GRADES),
     "soon": "true only when asked for what starts within the next hour",

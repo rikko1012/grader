@@ -47,6 +47,7 @@ BOARD = [
     ("points + assists", cmd(stats=["pts+asts"]), []),
     ("pts/reb/ast", cmd(stats=["pts+rebs+asts"]), []),
     ("rush+rec yards unders", cmd(side="under", stats=["rush+receiving yards"]), []),
+    ("nfl interceptions under", cmd(sports="nfl", side="under", stats=["int"]), []),
     ("fantasy score overs", cmd(side="over", stats=["fantasy"]), []),
     ("PRA overs", cmd(side="over", stats=["pts+rebs+asts"]), []),
     # grades
@@ -156,7 +157,7 @@ Toronto Raptors,Utah Jazz,Washington Wizards"""
 OTHERS = """Arizona Cardinals,Baltimore Ravens,Buffalo Bills,Chicago Bears,Cleveland Browns,Dallas Cowboys,Detroit Lions,Green Bay Packers,Kansas City Chiefs,Miami Dolphins,
 New England Patriots,New Orleans Saints,San Francisco 49ers,Seattle Seahawks,Tennessee Titans,Minnesota Wild,Dallas Stars,Tampa Bay Lightning,Vegas Golden Knights,St. Louis Blues,
 Toronto Maple Leafs,Boston Red Sox,Toronto Blue Jays,Man City,Aston Villa,Real Madrid,Tranmere Rovers,Texas A&M,Boston College,Ohio State,Las Vegas Aces,Natus Vincere,
-FaZe,G2,T1,100 Thieves,Top Esports,OG,BIG,FURIA,9z,910,Aces,LeBron James,Will Levis,Will Richard,Isaiah Likely,Max Strus,Karl-Anthony Towns,De'Aaron Fox,Dennis Schroder,
+NO,NOR,STL,MIN,FaZe,G2,T1,100 Thieves,Top Esports,OG,BIG,FURIA,9z,910,Aces,LeBron James,Will Levis,Will Richard,Isaiah Likely,Max Strus,Karl-Anthony Towns,De'Aaron Fox,Dennis Schroder,
 Tyler Ennis,Shedeur Sanders,P.J. Washington,D Wade,Jordan Love,Marcus Smart,Trae Young,AJ Green,Josh Hart,s1mple,b1t,Chase Brown,Ben White"""
 
 
@@ -174,11 +175,18 @@ def test_a_plain_name_on_the_board_sets_nothing(name):
     ("tennis unders not on prizepicks", "board", ["not prizepicks"]), ("7-pick", "build", ["7 pick"]), ("one pick", "build", ["one pick"]), ("13 slips", "build", ["13 slips"]),
     ("3 nba 2 tennis", "build", ["3", "2"]), ("pp or ud", "build", ["pp", "ud"]), ("power or flex 3 legs", "build", ["power", "flex"]), ("b or worse", "board", ["b or worse"]),
     ("no lakers unders", "build", ["unders"]), ("lol cs overs", "board", ["cs"]), ("map 1 kills", "board", ["map", "1"]), ("3 pick flex", "board", ["3 pick", "flex"]),
-    ("nba overs tomorrow", "board", ["tomorrow"]), ("no", "board", ["no"]), ("overs, no overs", "board", ["overs", "overs"]), ("no nba or nfl", "build", ["no nba", "no nfl"]),
+    ("nba overs tomorrow", "board", ["tomorrow"]), ("no", "build", ["no"]), ("overs, no overs", "board", ["overs", "overs"]), ("no nba or nfl", "build", ["no nba", "no nfl"]),
     ("same game 3 legs", "build", ["same game"]), ("nba overs 60%", "board", ["60%"])])
 def test_what_no_control_does_is_said_never_dropped(text, surface, unknown):
     r = ask.read(text, surface)
     assert not r["sure"] and r["unknown"] == list(dict.fromkeys(unknown))
+
+
+def test_every_team_of_the_apps_is_a_plain_name():
+    import book_providers
+    for teams in book_providers.DABBLE_TEAM_CODES.values():
+        for name in teams:
+            assert got(name, "board") == (None, [" ".join(name.lower().split())], []), name
 
 
 def test_a_left_out_sport_or_app_is_never_switched_on():
