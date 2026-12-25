@@ -12,6 +12,8 @@ GET /api/grade?player=&line=&prop=kills|hs&line_type=standard|goblin|demon[&slug
 
 One grade runs at a time (keeps requests to BO3.gg polite). Standard library only.
 """
+if __name__ == "__main__" and __import__("sys").platform == "linux":
+    __import__("web_allocator").start()      # memory-1225 (SCOUT_JEMALLOC=0 = as before): this process with a memory library that gives room back
 import collections
 import contextvars
 import copy
@@ -270,9 +272,15 @@ FAIL_KEEP = 2.0         # a failed computation is handed to everyone asking with
 
 
 def _raise_or_return(failed):
-    if isinstance(failed, BaseException):
-        raise failed
-    return failed
+    """memory-1225: an error remembers every function it came through with all their variables, and a variable here that remembers the
+    error closes the ring: only Python's cleaner could take it apart, up to an hour later. One small failed read kept the parsed boards
+    of everybody who called it, hundreds of MB. So whoever holds an error in a variable lets go of it as he leaves (also below)."""
+    try:
+        if isinstance(failed, BaseException):
+            raise failed
+        return failed
+    finally:
+        failed = None
 
 
 class SharedWaitTimeout(Exception):
@@ -353,7 +361,10 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
                 bg.set()
         return served
     if failed is not None:
-        return _raise_or_return(failed)
+        try:
+            return _raise_or_return(failed)
+        finally:
+            failed = fail = None                        # see _raise_or_return
     if not leader:
         if not ev.wait(900 if wait is None else wait):
             if wait is not None:
@@ -361,13 +372,19 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
             return shared(key, compute, ttl, stale=stale)   # still running after 15 min: wait for it again
         failed = getattr(ev, "failed", None)            # the leader's failure, handed to everyone who waited for it
         if failed is not None:
-            return _raise_or_return(failed)
+            try:
+                return _raise_or_return(failed)
+            finally:
+                failed = ev = None
         with _RG:
             hit = _RESULTS.get(key)
         if hit:
             return hit[1], hit[2]
         return shared(key, compute, ttl, wait, stale)
-    return _lead(key, compute, ttl, ev, stale)
+    try:
+        return _lead(key, compute, ttl, ev, stale)
+    finally:
+        ev = fail = None
 
 
 def _lead(key, compute, ttl, ev, stale=None):
@@ -398,6 +415,7 @@ def _lead(key, compute, ttl, ev, stale=None):
                 _RESULTS.pop(("!fail", key), None)
         ev.failed = failed
         ev.set()
+        failed = ev = None
 
 
 def _lead_quietly(key, compute, ttl, ev, stale):
@@ -411,6 +429,8 @@ def _lead_quietly(key, compute, ttl, ev, stale):
             _lead(key, compute, ttl, ev, stale)
     except Exception as e:                              # noqa: BLE001 - never an unhandled thread exception
         sys.stderr.write(f"  shared refresh {str(key)[:80]}: {type(e).__name__}: {str(e)[:200]}\n")
+    finally:
+        ev = None
 
 
 def shared_refresh(key, compute, ttl, after):

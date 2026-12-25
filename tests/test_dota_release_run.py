@@ -32,11 +32,16 @@ def _wait():
     raise AssertionError("run did not finish")
 
 
+def bare(cmd):
+    """Without the low-priority words in front of it (Linux)."""
+    return cmd[3:] if cmd[0] == "nice" else cmd
+
+
 def test_runs_the_two_registered_steps_on_the_wall_clock_into_the_loader_folder(fresh):
     seen = []
 
     def run(cmd, **kw):
-        seen.append(cmd)
+        seen.append(bare(cmd))
         assert kw["cwd"] == str(drr.ROOT) and kw["timeout"] == drr.TIMEOUT_S
         return types.SimpleNamespace(returncode=0, stdout="{\"rows\": 3}", stderr="")
     r = drr.start(run=run, admission=lambda: OK)
@@ -52,7 +57,7 @@ def test_a_failed_export_stops_before_the_check(fresh):
     seen = []
 
     def run(cmd, **kw):
-        seen.append(cmd[2])
+        seen.append(bare(cmd)[2])
         return types.SimpleNamespace(returncode=2, stdout="", stderr="boom")
     drr.start(run=run, admission=lambda: OK)
     _wait()
@@ -135,3 +140,11 @@ def test_endpoints_are_admin_only(site, fresh, monkeypatch):
     assert get("/admin/dota/release.json").code == 404
     b = get("/admin/dota/release.json", headers={"X-Admin-Token": "tok123"}).body()
     assert set(b) == {"run", "latest"} and b["latest"]["state"] in ("not_run", "ok", "unreadable")
+
+
+def test_helpers_start_at_low_priority_without_code_between_fork_and_exec(monkeypatch):
+    """The web process has many threads: preexec_fn can hang the start of a helper, and the request thread with it."""
+    monkeypatch.setattr(drr.os, "name", "posix")
+    assert drr.low(["python", "-m", "x"]) == ["nice", "-n", "10", "python", "-m", "x"]
+    found = [p.name for p in drr.ROOT.glob("*.py") if "preexec_fn=" in p.read_text(encoding="utf-8", errors="replace")]
+    assert not found, found

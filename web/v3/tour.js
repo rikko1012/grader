@@ -644,6 +644,13 @@
   window.addEventListener('resize', soon, {passive: true});
   D.addEventListener('scroll', soon, {passive: true, capture: true});
   D.addEventListener('scout:session-ended', function () { close(); });
+  /* Back, a link or an alert put another page under the open tour: its step points at nothing there, so it closes and leaves that page as it is.
+     The tour's own steps move by the hub's buttons and are busy meanwhile; a page tour (page-tours.js) belongs to its own page. */
+  window.addEventListener('hashchange', function () {
+    if (!T.on || T.page || T.card.getAttribute('aria-busy') === 'true' || boardHash(location.hash)) return;
+    T.scroll = null; T.openedCard = false;
+    close();
+  });
 
   /* ------------------------------------------------------------------ opens by itself once per device, over the plain board only */
   function boardHash(h) {

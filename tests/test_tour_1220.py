@@ -57,6 +57,7 @@ def test_flag_off_bundle_is_the_bundle_without_the_tour(monkeypatch, name):
     monkeypatch.setenv("SCOUT_MY_SPORTS", "0")                         # my-sports-1223: and the sports sheet
     monkeypatch.setenv("SCOUT_TOOLS_NEW", "0")                         # tools-new-1224: and the door to Sheets and Compare
     monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "0")                    # delacct-1224: and the row "Delete account"
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "genieall")                 # genie-everywhere-1225: and the Genie on the board and in Auto-build
     monkeypatch.setenv("SCOUT_APP_FEEL", "0")                          # app-feel-1222: the installed app's parts come last
     monkeypatch.setenv("SCOUT_TOUR", "1")
     on = ui_v3.bundle(name)

@@ -36,11 +36,10 @@ def release_dir():
     return Path(dota_estimates.release_dir())
 
 
-def _nice():
-    try:
-        os.nice(10)
-    except OSError:
-        pass
+def low(cmd):
+    """The command at low priority. By the nice program, not by preexec_fn: Python code between fork and exec can hang in a process with
+    many threads (Python's own warning for preexec_fn)."""
+    return ["nice", "-n", "10", *cmd] if os.name == "posix" else list(cmd)
 
 
 def commands(rows, out):
@@ -91,8 +90,7 @@ def _run(run):
                 return
             for step, cmd in commands(Path(td) / "rows.jsonl", out):
                 _S["step"] = step
-                p = run(cmd, cwd=str(ROOT), capture_output=True, text=True, timeout=TIMEOUT_S,
-                        preexec_fn=_nice if os.name == "posix" else None)
+                p = run(low(cmd), cwd=str(ROOT), capture_output=True, text=True, timeout=TIMEOUT_S)
                 _S["tail"][step] = {"exit": p.returncode, "stdout": (p.stdout or "")[-TAIL:], "stderr": (p.stderr or "")[-TAIL:]}
                 if p.returncode:
                     _S["result"] = f"{step} failed (exit {p.returncode})"

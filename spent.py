@@ -81,6 +81,7 @@ def equal(rows, deep=("scout", "offer"), keys=None):
     for r in rows:
         if r.__class__ is dict:
             walk(r, True)
+    walk = None                                      # it calls itself: held by nobody else, its table of texts goes at once
     return rows
 
 
