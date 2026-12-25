@@ -206,7 +206,7 @@ private enum AppleMemberAPI {
     /// The plan this Apple Account already has. Asked before every purchase: nobody is sold a second one, also not while Apple still tries
     /// the card for the first.
     private func standing(_ item:Product) async throws -> Proof? {
-        if let known=await latest(){return known}
+        if let known=await within(6,{[self] in await latest()}){return known}
         let rows:[Product.SubscriptionInfo.Status]=await within(4){try? await item.subscription?.status} ?? []
         if let held=rows.first(where:{$0.state == .subscribed || $0.state == .inGracePeriod}){return held.transaction}
         if rows.contains(where:{$0.state == .inBillingRetryPeriod}){throw AccessIssue.billing}
@@ -260,7 +260,8 @@ private enum AppleMemberAPI {
     // Apple's sheet belongs to the screen the tap was on. iOS 18.2 and later want its view controller, before that the scene.
     private func confirm(_ item:Product) async throws -> Product.PurchaseResult {
         if #available(iOS 18.2,*),let top=owner?.presenter {return try await item.purchase(confirmIn:top)}
-        if let scene=owner?.web.window?.windowScene {return try await item.purchase(confirmIn:scene)}
+        let open=UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}
+        if let scene=owner?.web.window?.windowScene ?? open.first {return try await item.purchase(confirmIn:scene)}
         return try await item.purchase()
     }
     private static func fault(_ error:Error)->AccessIssue? {
