@@ -1,5 +1,6 @@
 """Choose distinct conventional portrait iPhones in installed iOS runtimes."""
-import json,re,sys
+import json,os,re,sys
+FLOOR=int(os.environ.get('PG_SDK_FLOOR','27'))
 
 def choose(data,screen,sdk):
     names={
@@ -12,11 +13,11 @@ def choose(data,screen,sdk):
         match=re.search(r'\.iOS-(\d+)-(\d+)(?:-\d+)?$',runtime)
         if not match:continue
         v=tuple(map(int,match.groups()))
-        if v[0]<27 or v>version:continue
+        if v[0]<FLOOR or v>version:continue
         for phone in devices:
             if phone['name'] not in names or not phone.get('isAvailable',True):continue
             candidates.append((v==version,v,-names.index(phone['name']),phone['name'],phone['udid']))
-    if not candidates:raise RuntimeError('No '+screen+' iPhone simulator available with iOS 27 or later')
+    if not candidates:raise RuntimeError('No '+screen+' iPhone simulator available with iOS '+str(FLOOR)+' or later')
     _,runtime,_,name,udid=max(candidates)
     print('Testing',name,'iOS','.'.join(map(str,runtime)),file=sys.stderr)
     return udid

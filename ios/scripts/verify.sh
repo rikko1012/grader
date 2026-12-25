@@ -6,6 +6,8 @@ case "$screen" in large|small) ;; *) exit 64 ;; esac
 echo "Starting $screen iPhone integration"
 cd "$(dirname "$0")/.."
 mkdir -p Review
+# Apple takes the iOS 26 SDK until April 2027. The floor stays 27 unless the job names 26.
+export PG_SDK_FLOOR=${PG_SDK_FLOOR:-27}
 # ITMS-90725. Use a release Xcode with a full iPhone simulator set. A lower SDK
 # must fail the build, even if this runner's default changes.
 if [[ -d /Applications/Xcode_27.2.app/Contents/Developer ]]; then
@@ -16,7 +18,7 @@ case "$(cd "$(xcode-select -p)" && pwd -P)" in
 esac
 xcodebuild -version
 sdk=$(xcrun --sdk iphoneos --show-sdk-version)
-[[ "$sdk" =~ ^[0-9]+([.][0-9]+)*$ ]] && (( ${sdk%%.*} >= 27 )) || { echo "::error::iOS 27 SDK or later required"; exit 1; }
+[[ "$sdk" =~ ^[0-9]+([.][0-9]+)*$ ]] && (( ${sdk%%.*} >= PG_SDK_FLOOR )) || { echo "::error::iOS $PG_SDK_FLOOR SDK or later required"; exit 1; }
 echo "Distribution SDK $sdk"
 for f in Grader/Info.plist Grader/Domains.entitlements Grader/PrivacyInfo.xcprivacy PropGrader.xcodeproj/project.pbxproj; do plutil -lint "$f"; done
 xcrun swiftc Grader/Research.swift Grader/Purchase.swift Tests/Checks.swift -o "$RUNNER_TEMP/checks"
@@ -99,15 +101,16 @@ test -e "$real/PrivacyInfo.xcprivacy"
 # The production review form accepts photos. Check the built bundle, not just the generator.
 python3 - "$real" <<'PRIVACY'
 from pathlib import Path
-import plistlib,sys
+import os,plistlib,sys
+floor=int(os.environ['PG_SDK_FLOOR'])
 app=Path(sys.argv[1])
 meta=plistlib.loads((app/'Info.plist').read_bytes())
 for key in ('NSCameraUsageDescription','NSPhotoLibraryUsageDescription'):
     assert 'review' in meta[key].lower() and 'public' in meta[key].lower()
 assert 'Save' in meta['NSPhotoLibraryAddUsageDescription']
 assert meta['MinimumOSVersion'].startswith('17.4')
-assert meta['DTSDKName'].startswith('iphoneos') and int(meta['DTSDKName'][8:].split('.')[0])>=27
-assert int(meta['DTXcode'])>=2700
+assert meta['DTSDKName'].startswith('iphoneos') and int(meta['DTSDKName'][8:].split('.')[0])>=floor
+assert int(meta['DTXcode'])>=floor*100
 print('Archived SDK',meta['DTSDKName'],'Xcode',meta['DTXcode'],'minimum iOS',meta['MinimumOSVersion'])
 assert {it['UIApplicationShortcutItemType'].split('.')[-1] for it in meta['UIApplicationShortcutItems']}=={'slips','edge','picks','lab'}
 domains=plistlib.loads(Path('Grader/Domains.entitlements').read_bytes())['com.apple.developer.associated-domains']
