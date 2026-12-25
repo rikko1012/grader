@@ -51,8 +51,19 @@ def web(env, stub, monkeypatch):
     genie.reset()
     env.doc, env.stub = DOC, stub
     monkeypatch.setattr(workspace_api, "_line_shared", lambda h, srv, q: (200, json.dumps(env.doc).encode()))
-    env.ask = lambda question=ASK, side="over", user="u1", **kw: post(env, "genie", {"book": "underdog", "id": "7", "side": side, "question": question}, user=user, **kw)
+    env.raw = lambda question=ASK, side="over", user="u1", extra=None, **kw: post(env, "genie", {"book": "underdog", "id": "7", "side": side, "question": question, **(extra or {})}, user=user, **kw)
+
+    def ask(question=ASK, side="over", user="u1", **kw):
+        """a member who has said Allow"""
+        if user and genie_ai.active():
+            genie_ai.set_permission(workspace_api.data_dir(), who(user), True)
+        return env.raw(question, side, user, **kw)
+    env.ask = ask
     return env
+
+
+def who(user):
+    return workspace_api.member_key(f"whop:{user}")
 
 
 def rules(question, side="over", doc=DOC, chosen=None):
@@ -173,6 +184,7 @@ def test_a_cs2_chance_asked_for_the_other_side_is_graders_own(env, stub, monkeyp
     assert (sc["side"], sc["p_under"]) == ("over", None) and sc["p_over"]
     own = f"Grader saved a chance for its own side only: Over {x['line']} at {sc['p_over'] * 100:.1f}%."
     stub.reply = lambda c, req: c.sendall(http_bytes(topics("chance", "history", side="under")))
+    genie_ai.set_permission(workspace_api.data_dir(), who("u1"), True)
     st, out = post(env, "genie", {"book": "underdog", "id": str(x["id"]), "side": "over", "question": "what are the chances the under cashes?"})
     assert st == 200 and out["matched"] and out["sentences"][0] == own, out
     assert "No chance was saved" not in " ".join(out["sentences"]) and out["side"] == "under"       # the other topics stay on the side asked about
@@ -204,7 +216,7 @@ def test_a_line_without_a_side_is_never_given_the_side_asked_about(web, name):
         web.stub.reply = lambda c, req: c.sendall(http_bytes(topics("pick", "grade", side=side)))
         said_ = web.ask()[1]["sentences"]
         chance = [f"The saved chance for {side.title()} 38.5 is {scout['p_' + side] * 100:.1f}%."] if scout.get("p_" + side) else []
-        assert said_ == ["Grader has no side on Underdog 38.5." + why, *chance, "Grader has no side on this line." + why]
+        assert said_ == ["Grader has no side on Underdog 38.5." + why, *chance]                    # the grade's sentence says the same: once
 
 
 def test_off_topic_is_the_help_text_and_free(web):
@@ -286,7 +298,7 @@ BAD = {
     "cut by the limit": (lambda c, r: c.sendall(http_bytes(said('{"topics": ["pick"], "side": null}', "MAX_TOKENS"))), "not_stop"),
     "held back": (lambda c, r: c.sendall(http_bytes(b'{"promptFeedback": {"blockReason": "SAFETY"}}')), "not_stop"),
     **{f"http {n}": ((lambda c, r, n=n: c.sendall(http_bytes(json.dumps({"error": {"message": r["headers"]["x-goog-api-key"]}}).encode(), n))), f"http_{n}")
-       for n in (400, 401, 403, 404, 429, 500, 503)},
+       for n in (400, 401, 402, 403, 404, 429, 500, 503)},
 }
 
 
@@ -345,9 +357,12 @@ def test_an_unusable_or_missing_key_means_off(stub, monkeypatch):
         assert not genie_ai.active() and genie_ai.route(ASK) is None
     monkeypatch.setenv("GEMINI_API_KEY", f"  {KEY}\n")
     assert genie_ai.active()
-    for off in ("0", " 0 ", "off", "false"):
+    for off in ("0", " 0 ", "off", "false", "no", "2", "ja", "-1", "disabled", "gemini"):
         monkeypatch.setenv("SCOUT_GENIE_AI", off)
-        assert not genie_ai.active()
+        assert not genie_ai.active() and genie_ai.route(ASK) is None, off
+    for on in ("", " ", "1", "on", " True ", "YES"):
+        monkeypatch.setenv("SCOUT_GENIE_AI", on)
+        assert genie_ai.active(), on
     monkeypatch.setenv("SCOUT_GENIE_AI", "1")
     monkeypatch.setenv("SCOUT_GENIE", "0")
     assert not genie_ai.active() and not stub.requests
@@ -384,11 +399,46 @@ def test_too_many_calls_waits_as_long_as_google_says(stub, head, low, high):
     assert len(stub.requests) == 1 and low <= genie_ai._STATE["until"] - time.monotonic() <= high
 
 
-def test_what_a_question_makes_the_model_say_never_pauses_it(stub):
-    stub.reply = BAD["held back"][0]
-    for i in range(6):
-        genie_ai.route(f"rude {i}")
-    assert len(stub.requests) == 6 and genie_ai._STATE["until"] == 0.0
+def test_twenty_replies_in_a_row_we_cannot_use_are_a_rest_of_ten_minutes(stub):
+    bad = [BAD[n][0] for n in ("held back", "text not json", "cut by the limit")]
+
+    def rude(n, tag):
+        for i in range(n):
+            stub.reply = bad[i % 3]
+            genie_ai.route(f"{tag} {i}")
+    rude(19, "a")                                      # one member's odd questions stop nobody
+    assert len(stub.requests) == 19 and genie_ai._STATE["until"] == 0.0
+    stub.reply = lambda c, r: c.sendall(OK)
+    assert genie_ai.route("a plain one")["topics"] == ["projection"]
+    rude(19, "b")
+    assert genie_ai._STATE["until"] == 0.0             # a good reply in between: counted from the start again
+    rude(1, "c")
+    assert 590 < genie_ai._STATE["until"] - time.monotonic() <= 600 and len(stub.requests) == 40
+    assert genie_ai.route("one more") is None and len(stub.requests) == 40
+    genie_ai._STATE["until"] = 0.0
+    rude(1, "d")
+    assert genie_ai._STATE["until"] == 0.0
+
+
+@pytest.mark.parametrize("raw, limit", [("1,000", 1000), ("250", 250), ("1000.0", 1000), ("2,500.00", 2500), (" 30 ", 30), ("0", 0), ("", None), ("-3", 0), ("9999999", 1_000_000)])
+def test_a_day_limit_is_read_as_people_write_it(monkeypatch, raw, limit):
+    monkeypatch.setenv("SCOUT_GENIE_AI_DAY", raw)
+    assert genie_ai.day_cap() == (genie_ai.DAY_CAP if limit is None else limit) and genie_ai.refused_settings() == {}
+
+
+@pytest.mark.parametrize("raw", ["10.5", "1,00", "1.000,5", "many", "1e3", "nan", "0x10", "\u0663"])
+def test_a_limit_that_cannot_be_read_is_not_used_and_is_named(web, monkeypatch, raw):
+    monkeypatch.setenv("SCOUT_GENIE_AI_MEMBER_DAY", raw)
+    assert genie_ai.member_day_cap() == genie_ai.MEMBER_DAY_CAP
+    assert owner(web, **{"X-Admin-Token": ADMIN})[1]["settings_refused"] == {"SCOUT_GENIE_AI_MEMBER_DAY": raw}
+
+
+def test_a_key_in_the_wrong_field_is_not_shown(web, monkeypatch):
+    monkeypatch.setenv("SCOUT_GENIE_AI_DAY", KEY)
+    monkeypatch.setenv("SCOUT_GENIE_AI_TIMEOUT", "inf")
+    doc = owner(web, **{"X-Admin-Token": ADMIN})[1]
+    assert doc["settings_refused"] == {"SCOUT_GENIE_AI_DAY": f"{len(KEY)} characters, not a number", "SCOUT_GENIE_AI_TIMEOUT": "inf"} and KEY[:8] not in json.dumps(doc)
+    assert doc["timeout_s"] == genie_ai.TIMEOUT_S and doc["today"]["limit"] == genie_ai.DAY_CAP
 
 
 def test_the_same_question_at_once_is_one_call_and_the_rest_wait_for_it(stub):
@@ -418,6 +468,120 @@ def test_the_memory_is_bounded(stub, monkeypatch):
     for i in range(6):
         genie_ai.route(f"q{i}")
     assert len(genie_ai._CACHE) == 3 and not genie_ai._FLIGHTS
+
+
+# ------------------------------------------------------------------------------------------- the member's permission
+
+def choose(web, yes, user="u1"):
+    return post(web, "genie", {"ai_permission": yes}, user=user)
+
+
+def feature(web, user="u1"):
+    return call(web, "GET", API + "me", user=user)[1]["features"].get("genie_ai")
+
+
+def test_a_page_from_before_gets_the_keyword_rules_and_no_call(web):
+    plain = rules("so what is the projection here")
+    st, out = web.raw("so what is the projection here")
+    assert st == 200 and {k: out[k] for k in plain} == plain and out["ai_permission"] == "ask" and out["quota"]["questions_used"] == 1
+    assert web.raw()[1]["sentences"] == [genie.HELP] and not web.stub.requests and not genie_ai._COUNTS
+
+
+def test_the_page_is_told_to_ask_first_and_that_is_free(web, monkeypatch):
+    assert feature(web) == "ask"
+    first = {"ask_first": True}
+    assert web.raw(extra=first) == (200, {"ai_permission": "ask"})
+    con = genie._con(workspace_api.data_dir())
+    assert not web.stub.requests and con.execute("SELECT COUNT(*) FROM quota").fetchone() == (0,)
+    st, out = web.raw(genie.SUGGESTIONS[0], extra=first)                          # a suggestion or a stat's own name never goes to Google
+    assert st == 200 and out["sentences"] and web.raw("Kills per round", extra=first)[1]["sentences"]
+    web.stub.reply = lambda c, r: c.sendall(http_bytes(topics("projection")))
+    st, out = web.raw(extra={"ai_permission": True})
+    assert st == 200 and out["ai_permission"] == "yes" and "40.3" in out["sentences"][0] and len(web.stub.requests) == 1 and feature(web) == "yes"
+    assert web.raw("and now then", extra=first)[1]["ai_permission"] == "yes" and len(web.stub.requests) == 2          # asked once
+    assert web.raw(user="u2", extra=first) == (200, {"ai_permission": "ask"})      # each member for themself
+    monkeypatch.setenv("SCOUT_GENIE_DAILY", "1")
+    genie.reserve(workspace_api.data_dir(), who("u3"))
+    assert web.raw(user="u3", extra=first)[0] == 429                               # nothing left to ask: no question of permission either
+
+
+def test_not_now_is_the_keyword_rules_until_it_is_changed(web):
+    plain = rules("projection please")
+    st, out = web.raw("projection please", extra={"ai_permission": False})
+    assert st == 200 and {k: out[k] for k in plain} == plain and out["ai_permission"] == "no" and feature(web) == "no"
+    for extra in ({"ask_first": True}, {}, {"ask_first": True}):
+        assert web.raw(extra=extra)[1]["sentences"] == [genie.HELP]
+    genie_ai.reset()
+    genie.reset()                                                                 # a restart
+    assert web.raw(extra={"ask_first": True})[1]["ai_permission"] == "no" and not web.stub.requests
+    assert choose(web, True) == (200, {"ai_permission": "yes"})
+    genie_ai.reset()
+    genie.reset()
+    assert web.raw()[1]["ai_permission"] == "yes" and len(web.stub.requests) == 1
+    assert choose(web, False) == (200, {"ai_permission": "no"})
+    assert web.raw()[1]["sentences"] == [genie.HELP] and len(web.stub.requests) == 1     # not even the remembered topics of the same question
+
+
+def test_a_permission_taken_back_while_the_question_waits_stops_the_call(web, monkeypatch):
+    real = genie_ai.route
+
+    def late(*a, **k):
+        genie_ai.set_permission(workspace_api.data_dir(), who("u1"), False)
+        return real(*a, **k)
+    monkeypatch.setattr(genie_ai, "route", late)
+    st, out = web.ask("projection please")
+    assert st == 200 and "40.3" in out["sentences"][0] and not web.stub.requests
+
+
+def test_a_permission_that_cannot_be_read_or_saved_is_none(web, monkeypatch):
+    def broken(*a, **k):
+        raise genie.sqlite3.OperationalError("database is locked")
+    genie_ai.set_permission(workspace_api.data_dir(), who("u1"), True)
+    with monkeypatch.context() as m:
+        m.setattr(genie_ai, "set_permission", broken)
+        assert choose(web, True, "u2")[0] == 503
+        st, out = web.raw("projection please", user="u2", extra={"ai_permission": True})
+        assert st == 200 and out["ai_permission"] == "ask" and "40.3" in out["sentences"][0]
+    genie._con(workspace_api.data_dir()).execute("ALTER TABLE ai_permission RENAME COLUMN allowed TO other")
+    assert genie_ai.permission(workspace_api.data_dir(), who("u1")) == "ask" and web.raw()[0] == 200 and not web.stub.requests
+
+
+def test_the_choice_must_be_a_plain_yes_or_no(web, monkeypatch):
+    for odd in ("yes", 1, 0, "true", [True], {}):
+        assert choose(web, odd)[0] == 400 and web.raw(extra={"ai_permission": odd})[0] == 400
+    assert choose(web, True, user=None)[0] in (401, 403)
+    assert web.raw(extra={"ask_first": 1})[1]["sentences"] == [genie.HELP] and not web.stub.requests and feature(web) == "ask"
+    monkeypatch.setattr(genie, "PER_MIN", 2)
+    assert [choose(web, True, "u9")[0] for _ in range(3)] == [200, 200, 429]
+
+
+def test_only_the_answer_and_its_time_are_kept_and_they_go_with_the_account(web):
+    web.ask("a very personal question")
+    web.ask("another one", user="u2")
+    con = genie._con(workspace_api.data_dir())
+    assert [r[1] for r in con.execute("PRAGMA table_info(ai_permission)")] == ["member", "allowed", "at"]
+    assert "personal" not in "\n".join(con.iterdump())
+    con.execute("INSERT INTO ai_calls VALUES ('2026-12-01', ?, 3)", (who("u1"),))
+    genie_ai.forget(workspace_api.data_dir(), who("u1"))
+    assert [r[0] for r in con.execute("SELECT member FROM ai_permission")] == [who("u2")]
+    assert [r[0] for r in con.execute("SELECT day FROM ai_calls WHERE member=?", (who("u1"),))] == [genie.utc_day()]        # as the count of questions
+    assert feature(web) == "ask" and feature(web, "u2") == "yes"
+
+
+def test_forget_with_nothing_kept(tmp_path):
+    try:
+        genie_ai.forget(tmp_path, "m")
+    finally:
+        genie.reset()
+
+
+def test_while_it_is_not_active_the_page_hears_nothing_of_it(web, monkeypatch):
+    web.ask()
+    monkeypatch.setenv("SCOUT_GENIE_AI", "0")
+    assert feature(web) is None
+    out = web.raw("projection please", extra={"ask_first": True})[1]
+    assert "ai_permission" not in out and out["sentences"] == rules("projection please")["sentences"] and len(web.stub.requests) == 1
+    assert "genie_ai" not in call(web, "GET", API + "me", headers={"X-Load-Test": ADMIN})[1]["features"]
 
 
 # ------------------------------------------------------------------------------------------- what may cause a call
@@ -483,9 +647,11 @@ def test_only_the_members_route_can_ask():
                 if "genie_ai" in names:
                     users.setdefault(p.name, 0)
                     users[p.name] += 1
-    assert users == {"workspace_api.py": 1, "server.py": 1, "legal.py": 1}
+    assert users == {"workspace_api.py": 2, "server.py": 1, "legal.py": 1}
     src = (ROOT / "workspace_api.py").read_text(encoding="utf-8")
     assert src.count("genie_ai.route(") == 1 and "genie_ai.route(" in src[src.index("def post_genie("):src.index("def _record_for(")]
+    body = src[src.index("def post_genie("):src.index("def _record_for(")]
+    assert body.index("genie_ai.permission(") < body.index('if allowed == "yes":') < body.index("genie_ai.route(")
     assert "genie_ai.ask" not in src and re.findall(r"genie_ai\.(\w+)", (ROOT / "legal.py").read_text(encoding="utf-8").split("def page(")[1]) == ["active"]
 
 
@@ -527,7 +693,57 @@ def answers(mod, doc, monkeypatch):
 
 @pytest.mark.parametrize("name, doc", [("graded", DOC), ("withheld", WITHHELD)])
 def test_the_fixed_answers_are_mains(monkeypatch, name, doc):
+    """main's, but for SINCE and for what main says twice in one answer (the next test)"""
+    monkeypatch.setattr(genie, "once", lambda s, where="": s)
     assert answers(genie, doc, monkeypatch) == MAIN[name]
+
+
+def test_no_sentence_is_said_twice_in_one_answer(monkeypatch):
+    docs = [DOC, WITHHELD, *(line(**{**dict(side=None, grade=None, units=None, stake_reason=None), **s}) for s, _ in NO_SIDE.values()),
+            line(reliability=True, chance_withheld="x", side=None, hold={"reason": "Too few games are saved."}),
+            line(offer_fact={"actionable": False, "label": "Model: Under 88.2% \u00b7 only Over offered"}),
+            line(std=True, hold={"short": "Graded at 6.5", "reason": "Graded at 6.5."})]
+    names = [n for n, _ in genie.TOPICS]
+    short = 0
+    for doc in docs:
+        for side in genie_ai.SIDES:
+            for chosen in [(a, b, c) for a in names for b in names for c in names if len({a, b, c}) == 3]:
+                out = rules("", side, doc, chosen)["sentences"]
+                parts = [re.sub(r" on (Underdog 38\.5|this line)", "", p) for s in out for p in re.split(r"(?<=[.!?])\s+(?=[A-Z])", s)]
+                assert len(parts) == len(set(parts)), out
+                with monkeypatch.context() as m:
+                    m.setattr(genie, "once", lambda s, where="": s)
+                    before = rules("", side, doc, chosen)["sentences"]
+                assert set(out) <= set(before) or any(o in " ".join(before) for o in out)
+                short += len(out) < len(before)
+    assert short
+    assert rules("", "over", DOC, ["grade", "pick"])["sentences"] == ["Grader's read is B+ Over.", "The stake on Over is 1U.", "Cap 2 units on Maps 1-2.",
+                                                                     "The saved chance for Over 38.5 is 61.2%."]
+
+
+def books(side, *rows, mine=None, **kw):
+    doc = json.loads(json.dumps(DOC))
+    doc["books"] = []
+    doc["record"]["offer"].update(mine or {})
+    doc["extra_books"] = [dict({"platform": lab.lower(), "platform_label": lab, "line": ln, "line_type": "standard"}, **sides) for lab, ln, sides in rows]
+    return genie.answer(dict(doc, **kw), "", side, ["books"])["sentences"][1:-1]
+
+
+def test_the_easiest_line_is_one_its_app_takes():
+    both, over = {"over": {"offered": True}, "under": {"offered": True}}, {"over": {"offered": True}, "under": {"offered": False}}
+    assert books("under", ("A", 41.5, over), ("B", 40.5, both)) == ["The easiest Under line listed is 40.5 on B, against 38.5 on Underdog."]
+    assert books("under", ("A", 41.5, over)) == ["No other book lists an easier Under line than 38.5 on Underdog."]
+    assert books("over", ("A", 30.5, over)) == ["The easiest Over line listed is 30.5 on A, against 38.5 on Underdog."]
+    assert books("under", ("A", 41.5, {})) == [] and books("under", ("A", 30.5, {})) == ["No other book lists an easier Under line than 38.5 on Underdog."]
+    assert books("under", ("A", 41.5, {"over": True, "under": False})) == ["No other book lists an easier Under line than 38.5 on Underdog."]
+    # a sportsbook row holds a price for each side it takes
+    mb = {"same": [], "other": [{"platform": "fd", "platform_label": "FanDuel", "line": 42.5, "over": 1.9, "under": None},
+                                {"platform": "k", "platform_label": "Kalshi", "line": 39.5, "over": "0.42 / 0.46", "under": "0.54 / 0.58"}]}
+    assert books("under", market_books=mb) == ["The easiest Under line listed is 39.5 on Kalshi, against 38.5 on Underdog."]
+    # this card's own app does not take the side: its line is not held up as one of that side
+    mine = {"over": {"offered": True}, "under": {"offered": False}}
+    assert books("under", ("A", 36.5, both), mine=mine) == ["The easiest Under line listed is 36.5 on A."]
+    assert books("under", ("A", 36.5, over), mine=mine) == ["Underdog does not offer the Under on 38.5."]
 
 
 def test_without_a_key_the_route_is_todays(web, monkeypatch):
@@ -566,15 +782,20 @@ def test_the_probe_names_a_wrong_key_or_model_even_while_paused(web, monkeypatch
     genie_ai._STATE["until"] = time.monotonic() + 50
     doc = owner(web, "/admin/genie_ai.json?probe=1", **{"X-Admin-Token": ADMIN})[1]
     assert doc["probe"]["outcome"] == "http_404" and "GEMINI_MODEL" in doc["probe"]["hint"] and not doc["probe"]["works"]
+    for n, word in ((401, "key"), (402, "billing")):
+        web.stub.reply = BAD[f"http {n}"][0]
+        genie_ai._STATE["probe_at"] = None
+        doc = owner(web, "/admin/genie_ai.json?probe=1", **{"X-Admin-Token": ADMIN})[1]
+        assert doc["probe"]["outcome"] == f"http_{n}" and word in doc["probe"]["hint"]
     monkeypatch.delenv("GEMINI_API_KEY")
     doc = owner(web, "/admin/genie_ai.json?probe=1", **{"X-Admin-Token": ADMIN})[1]
-    assert doc["key"] == "missing" and doc["probe"]["outcome"] == "not_active" and len(web.stub.requests) == 1
+    assert doc["key"] == "missing" and doc["probe"]["outcome"] == "not_active" and len(web.stub.requests) == 3
 
 
 def test_the_policy_names_google_only_while_questions_go_there(stub, monkeypatch):
     from tests.test_legal_1210 import _text
-    sentence = ("A question you type to the Genie is also sent to Google's Gemini service to understand it, without your name, email or account, "
-                "and should not contain personal details.")
+    sentence = ("If you allow it, a question you type on a prop card is sent to Google's Gemini service to understand it. Only the question is sent, "
+                "not your name, email, account or slips, so leave personal details out of it. We save your answer, and you can change it where you ask.")
     for apple in (False, True):
         on = legal._body("/privacy", "https://x", apple_on=apple, genie_on=True).decode()
         off = legal._body("/privacy", "https://x", apple_on=apple).decode()

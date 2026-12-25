@@ -4,7 +4,7 @@ The drawer's "Ask the Genie" tab sends one question about the line it shows. The
 payload (the same shared, single-flight copy the drawer reads): saved projection, saved chance, grade and stake reason, L10 tally,
 head-to-head, other books, market prices, line move, saved stats and start time. Every sentence is this module's own fixed code: nothing
 here calls a model (genie_ai.py can only tell workspace_api.post_genie which of TOPICS a question is about), nothing is a new prediction
-and nothing is written to any forecast or grade. Every number in an answer is then checked against the numbers in the payload; a sentence carrying a
+and nothing is written to any forecast or grade. No sentence is said twice in one answer. Every number in an answer is then checked against the numbers in the payload; a sentence carrying a
 number the payload does not hold is removed before the answer leaves the server (`removed_numbers` counts them).
 
 Daily cap: the sports assistant's quota pattern (sports/api_assist.py + sports/assistant/runs.py _reserve), copied here because
@@ -133,6 +133,21 @@ def verify(sentences, allowed):
     return kept, removed
 
 
+def once(sentences, where=""):
+    """Each sentence said once in one answer. Two topics can end in the same reason, or name the same read with (`where`) and without the line."""
+    out, seen = [], set()
+    for s in sentences:
+        parts = []
+        for part in re.split(r"(?<=[.!?])\s+(?=[A-Z])", s):
+            k = part.replace(where or " on this line", "").replace(" on this line", "")
+            if k not in seen:
+                seen.add(k)
+                parts.append(part)
+        if parts:
+            out.append(" ".join(parts))
+    return out
+
+
 # -------------------------------------------------------------------------------------------------------------- answers
 
 def _num(v):
@@ -204,6 +219,19 @@ def _read(rec, side, where=""):
     return f"Grader's read{where} is {_verdict(rec, side)}."
 
 
+def _where(offer):
+    return f" on {offer.get('platform_label') or offer.get('platform') or 'this book'} {offer.get('line')}"
+
+
+def _offers(row, side):
+    """Does this row's app offer this side of its line? None when the row does not say. A board row says {"offered": ...}, a sportsbook row
+    has a price for each side it takes."""
+    if side not in row:
+        return None
+    v = row[side]
+    return v.get("offered") is True if isinstance(v, dict) else v not in (None, False)
+
+
 def _chance(rec, side):
     s = rec.get("scout") or {}
     return s.get("p_under") if side == "under" else s.get("p_over") if side == "over" else None
@@ -240,7 +268,7 @@ def _say(topic, doc, side, q):
     book = offer.get("platform_label") or offer.get("platform") or "this book"
     p = _chance(rec, side)
     if topic == "pick":
-        out = [_read(rec, side, f" on {book} {line}")]
+        out = [_read(rec, side, _where(offer))]
         if _num(p):
             out.append(f"The saved chance for {_cap(side)} {line} is {_pct(p)}.")
         return out
@@ -309,13 +337,18 @@ def _say(topic, doc, side, q):
         if not by:
             return ["No other book lists this exact player, stat and period right now."]
         out = ["; ".join(f"{lab} lists {', '.join(v[:4])}" for lab, v in by.items()) + "."]
-        std = [(b.get("platform_label") or b.get("platform"), b.get("line")) for b in others + extra + list(doc.get("extra_books") or [])
+        std = [(b.get("platform_label") or b.get("platform"), b.get("line"), _offers(b, side)) for b in others + extra + list(doc.get("extra_books") or [])
                if _num(b.get("line")) and b.get("line_type") in (None, "standard") and (b.get("platform_label") or b.get("platform"))]
         if _num(line) and side in ("over", "under") and std:
-            lab, ln = (min if side == "over" else max)(std, key=lambda v: v[1])
-            if (side == "over" and ln < line) or (side == "under" and ln > line):
-                out.append(f"The easiest {_cap(side)} line listed is {_tenth(ln)} on {lab}, against {line} on {book}.")
-            else:
+            # only a line whose app takes the side asked about is named; a row that does not say which sides it has is neither named nor denied
+            here = _offers(offer, side) is not False
+            can = [v for v in std if v[2] and (not here or (v[1] < line if side == "over" else v[1] > line))]
+            if can:
+                lab, ln, _ = (min if side == "over" else max)(can, key=lambda v: v[1])
+                out.append(f"The easiest {_cap(side)} line listed is {_tenth(ln)} on {lab}" + (f", against {line} on {book}." if here else "."))
+            elif not here:
+                out.append(f"{book} does not offer the {_cap(side)} on {line}.")
+            elif not any(v[2] is None and (v[1] < line if side == "over" else v[1] > line) for v in std):
                 out.append(f"No other book lists an easier {_cap(side)} line than {line} on {book}.")
         out.append("A different line or payout type is a different pick with its own forecast.")
         return out
@@ -372,6 +405,7 @@ def answer(doc, question, side, topics=None):
     for t in topics:
         said.extend(_say(t, doc, side, question))
     kept, removed = verify(said, allowed_numbers(doc))
+    kept = once(kept, _where((doc.get("record") or {}).get("offer") or {}))
     if not kept:                    # nothing survived the number check: the help text, free (no status line, no charge)
         return {"sentences": [help_text], "topics": topics, "matched": False, "removed_numbers": removed, "suggestions": list(SUGGESTIONS)}
     out = {"sentences": kept, "topics": topics, "matched": True, "removed_numbers": removed}

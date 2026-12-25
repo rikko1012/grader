@@ -5,8 +5,11 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
+
 import genie_ai
 import whop_auth
+import workspace_api
 import workspace_genie as genie
 from tests.genie_stub import Stub, http_bytes, topics, wait_free
 from tests.test_workspace_api import API, env, get  # noqa: F401
@@ -15,7 +18,8 @@ from tests.test_workspace_genie import body
 MEMBERS = 700
 
 
-def test_700_members_ask_at_once(env, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("said", ["allowed", "never asked"])
+def test_700_members_ask_at_once(env, monkeypatch, said):  # noqa: F811
     import server
     monkeypatch.setattr(server.hltv, "recent_series", lambda *a, **k: [])
     stub = Stub().install(monkeypatch)
@@ -26,6 +30,9 @@ def test_700_members_ask_at_once(env, monkeypatch):  # noqa: F811
         c.sendall(http_bytes(topics("projection", "grade")))
     stub.reply = slow
     _, d = body(env)
+    if said == "allowed":
+        for i in range(MEMBERS):
+            genie_ai.set_permission(workspace_api.data_dir(), workspace_api.member_key(f"whop:m{i}"), True)
     assert get(env, "me")[0] == 200 and get(env, f"line?book=underdog&id={d['id']}")[0] == 200
     ready, go = threading.Barrier(MEMBERS + 1), threading.Event()
 
@@ -69,9 +76,13 @@ def test_700_members_ask_at_once(env, monkeypatch):  # noqa: F811
         stub.close()
     assert [st for st, _, _ in got] == [200] * MEMBERS
     assert all(out["matched"] and out["quota"]["questions_used"] == 1 and "projection" in out["topics"] for _, out, _ in got)
-    assert 1 <= stub.most <= genie_ai.AT_ONCE
     counts = dict(genie_ai._COUNTS)
-    assert counts.get("busy", 0) + counts.get("paused", 0) + counts.get("joined", 0) + counts.get("cached", 0) + len(stub.requests) >= MEMBERS, counts
+    assert {out["ai_permission"] for _, out, _ in got} == {"yes" if said == "allowed" else "ask"}
+    if said == "allowed":
+        assert 1 <= stub.most <= genie_ai.AT_ONCE
+    else:
+        assert not stub.requests and not counts
+    assert said != "allowed" or counts.get("busy", 0) + counts.get("paused", 0) + counts.get("joined", 0) + counts.get("cached", 0) + len(stub.requests) >= MEMBERS, counts
     waits = sorted(s for _, s in pages)
     print("took", round(took, 1), "calls", len(stub.requests), "at once", stub.most, "slowest answer", round(max(s for _, _, s in got), 1),
           "other page median", round(waits[len(waits) // 2], 3), "max", round(waits[-1], 2), counts)

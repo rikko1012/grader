@@ -164,7 +164,7 @@ def line_timing():
             "by_history": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9)} for k, v in by_hist.items()},
             "steps": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9), "max": max(v)} for k, v in steps.items()},
             "slowest": sorted(rows, key=lambda r: -r["total_ms"])[:15], "card_warm": dict(CARD_WARM, on=card_warm_on(), cards_ready=__import__("card_ready").stats())}
-_HITS = {"recheck": {}, "track": {}, "state": {}, "mine": {}, "genie": {}, "generate": {}, "build_games": {}, "advice": {}, "report": {}, "review_ask": {}}
+_HITS = {"recheck": {}, "track": {}, "state": {}, "mine": {}, "genie": {}, "genie_ai": {}, "generate": {}, "build_games": {}, "advice": {}, "report": {}, "review_ask": {}}
 _ST = {"store": None, "test_store": None}
 _ST_LOCK = threading.Lock()
 _SNAP = {"at": 0.0, "body": None, "index": {}, "props": {}, "last": {}, "doc": None, "gen": 0, "feeds": {}}
@@ -1840,6 +1840,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      "market_tools": os.getenv('SCOUT_MARKET_TOOLS')=='1', "book_links": bool(srv.PP_OPEN_LINK),
                                      **({"ui_tokens": True} if os.getenv('SCOUT_UI_TOKENS', '').strip() == '1' else {}),
                                      **({"genie": True} if os.environ.get("SCOUT_GENIE") == "1" else {}),
+                                     **({"genie_ai": __import__("genie_ai").permission(data_dir(), member)} if _genie_asks_google(h) else {}),   # "ask" / "yes" / "no"
                                      **({} if __import__("card_ready").on() else {"cards_ready": False}),   # cards-1222: absent = on
                                      **({"qol": True} if __import__("ui_v3").qol_on() else {}),   # qol-1223: rollback SCOUT_QOL_1223=0
                                      **({"my_sports": True} if __import__("ui_v3").my_sports_on() else {}), **({"my_sports_ask": True} if __import__("ui_v3").my_sports_ask_on() else {}),   # my-sports-1223: rollback SCOUT_MY_SPORTS=0
@@ -4950,9 +4951,21 @@ def get_genie(h, srv, q, member, scratch, name):
                         **({"intro": workspace_genie.PERSONA_INTRO} if workspace_genie.persona_on() else {})})
 
 
+def _genie_asks_google(h):
+    """True while a typed question of this request could go to Google (genie_ai.py): never for a load test or in the test namespace."""
+    import genie_ai
+    return genie_ai.active() and not h.load_test() and not smoke_ns.active()
+
+
 def post_genie(h, srv, q, member, scratch, name, n):
     """One payload-grounded question about one line (workspace_genie). Charged to the member's daily cap only when answered.
-    genie_ai may say which topics the question is about and for which side; the words and numbers are workspace_genie's either way."""
+    genie_ai may say which topics the question is about and for which side; the words and numbers are workspace_genie's either way.
+
+    A question goes to Google only with this member's saved permission (Apple 5.1.2(i)). While genie_ai is active the answer carries
+    "ai_permission": "ask" (not answered yet), "yes" or "no". The page sends "ask_first" with a typed question: with no answer saved it gets
+    {"ai_permission": "ask"} alone, free, and shows its panel. The member's choice comes back as "ai_permission": true / false, with the
+    question or on its own. A page from before all this sends neither and gets the keyword rules' answer."""
+    import genie_ai
     import workspace_genie as genie
     if n > 4096:
         h.rfile.read(n)
@@ -4960,7 +4973,16 @@ def post_genie(h, srv, q, member, scratch, name, n):
     d = _read_json(h, srv, n)
     if not d:
         return h.send(400, {"error": "body must be a JSON object"})
-    question, side = d.get("question"), d.get("side")
+    question, side, choice = d.get("question"), d.get("side"), d.get("ai_permission")
+    if choice is not None and not isinstance(choice, bool):
+        return h.send(400, {"error": "ai_permission must be true or false"})
+    if choice is not None and question is None:         # the switch in the sheet: the choice alone
+        if _limited(h, srv, "genie_ai", member, genie.PER_MIN):
+            return None
+        try:
+            return h.send(200, {"ai_permission": genie_ai.set_permission(data_dir(), member, choice)})
+        except genie.sqlite3.Error:
+            return h.send(503, {"error": "busy"}, headers={"Retry-After": "2"})
     if not isinstance(question, str) or not question.strip():
         return h.send(400, {"error": "question must be text"})
     if len(question) > genie.QUESTION_MAX:
@@ -4969,6 +4991,11 @@ def post_genie(h, srv, q, member, scratch, name, n):
         return h.send(400, {"error": "side must be over or under"})
     if _limited(h, srv, "genie", member, genie.PER_MIN):
         return None
+    if choice is not None:
+        try:
+            genie_ai.set_permission(data_dir(), member, choice)
+        except genie.sqlite3.Error:                 # not saved: the keyword rules answer, and the page asks again next time
+            pass
     qq = dict(q, sport=d.get("sport") or "cs2", book=d.get("book"), id=d.get("id"))
 
     def read_line():
@@ -4991,18 +5018,23 @@ def post_genie(h, srv, q, member, scratch, name, n):
     if doc is None:
         return None
     question, topics = question.strip(), None
-    import genie_ai
-    if genie_ai.active() and not genie_ai.ready_made(question) and not h.load_test() and not smoke_ns.active():
+    labels = [r.get("label") for r in (doc.get("context") or {}).get("rows") or [] if r.get("label")]
+    asks = _genie_asks_google(h)
+    allowed = genie_ai.permission(data_dir(), member) if asks else None
+    ask_first = allowed == "ask" and choice is None and d.get("ask_first") is True
+    if (allowed == "yes" or ask_first) and genie_ai.needs_call(question, labels):
         try:
             quota = genie.quota(data_dir(), member)
         except genie.sqlite3.Error:
             return h.send(503, {"error": "busy"}, headers={"Retry-After": "2"})
         if quota["remaining_questions"] <= 0:       # nothing left today: no paid call
             return h.send(429, {"error": "daily_limit_reached", "quota": quota})
+        if ask_first:
+            return h.send(200, {"ai_permission": "ask"})
+    if allowed == "yes":
         t0 = time.monotonic()
-        labels = [r.get("label") for r in (doc.get("context") or {}).get("rows") or [] if r.get("label")]
-        try:
-            route = genie_ai.route(question, labels, allow=lambda: genie_ai.reserve(data_dir(), member))
+        try:                                        # the permission is read again right before a call: it may just have been taken back
+            route = genie_ai.route(question, labels, allow=lambda: genie_ai.permission(data_dir(), member) == "yes" and genie_ai.reserve(data_dir(), member))
         except Exception:                           # noqa: BLE001 - the keyword rules answer
             route = None
         if route == genie_ai.OFF:
@@ -5030,7 +5062,7 @@ def post_genie(h, srv, q, member, scratch, name, n):
             return h.send(429, {"error": "daily_limit_reached", "quota": quota})
     else:
         quota = genie.quota(data_dir(), member)
-    return h.send(200, dict(out, quota=quota, key=rec.get("key"), side=side))
+    return h.send(200, dict(out, quota=quota, key=rec.get("key"), side=side, **({"ai_permission": allowed} if asks else {})))
 
 
 def _record_for(h, srv, sport, book, rid):

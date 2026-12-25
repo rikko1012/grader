@@ -38,7 +38,8 @@ DOC = {"record": {"sport": "cs2", "key": "k", "player": {"name": "s1mple"}, "mar
                   "event": {"label": "A vs B", "start_utc": "2026-11-04T18:00:00Z"}, "history": {"l10": {"over": 6, "under": 3, "push": 1, "n": 10}}},
        "history": {"tally": {"over": 6, "under": 3, "push": 1, "n": 10}, "avg": 39.44},
        "h2h": {"opponent": "B", "n": 3, "over": 2, "under": 1, "avg": 41.0},
-       "books": [{"platform": "prizepicks", "platform_label": "PrizePicks", "row_id": "9", "line": 37.5, "line_type": "standard"}],
+       "books": [{"platform": "prizepicks", "platform_label": "PrizePicks", "row_id": "9", "line": 37.5, "line_type": "standard",
+                  "over": {"offered": True}, "under": {"offered": True}}],
        "market": {"available": True, "p_over": 0.48, "p_under": 0.52, "source": "Underdog prices, margin removed"},
        "context": {"rows": [{"label": "Kills per round", "value": 0.81}, {"label": "Rating", "value": 1.12}]}}
 

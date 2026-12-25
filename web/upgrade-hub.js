@@ -3759,37 +3759,48 @@ export function mount(C) {
      the evidence guide sits folded underneath (open when the Genie is off) */
   /* seq: one number per question; a reply whose seq is no longer current is dropped (bug sweep 2026-11-06 #13: switching side or line
      mid-question left busy=true for good and the Genie said 'Checking…' on every line until a reload) */
-  const G={key:null,q:'',busy:false,ans:null,err:null,quota:null,seq:0};
+  const G={key:null,q:'',busy:false,ans:null,err:null,quota:null,seq:0,perm:null};
+  /* genie-ai: a typed question goes to Google's Gemini only when this member allowed it (Apple 5.1.2(i); the server decides and keeps the answer).
+     The server answers a first typed question with ai_permission "ask" and nothing else: the panel below takes the answer. G.perm = {q}: the question
+     that waits for it, or {q:null} when only the switch is changed. features.genie_ai: "ask" / "yes" / "no", absent while no question can go to Google */
+  const permHtml=()=>`<div class="h-gem" id="hub-ask-perm" role="dialog" aria-labelledby="hub-ask-perm-t" aria-describedby="hub-ask-perm-d" tabindex="-1">
+      <h4 id="hub-ask-perm-t">Let Google’s Gemini read your questions?</h4>
+      <div id="hub-ask-perm-d"><p>Gemini is Google’s AI. It helps us understand what you type.</p><p>It gets only the question, not your name, email, account or slips. The answer still comes from this line’s saved data.</p></div>
+      <div class="h-gem-row"><button type="button" data-hub="genie-ok" data-id="0">Not now</button><button type="button" data-hub="genie-ok" data-id="1">Allow</button></div>
+      <p class="h-gem-note"><a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></p></div>`;
+  const permLine=()=>{const s=R.me.features?.genie_ai;return s!=='yes'&&s!=='no'?'':`<p class="h-gem-line"><span id="hub-ask-ai-s">Google’s Gemini ${s==='yes'?'reads':'does not read'} what you type here.</span> <button type="button" id="hub-ask-ai" data-hub="genie-ai" aria-describedby="hub-ask-ai-s">${s==='yes'?'Turn off':'Change'}</button></p>`;};
   const plainSay=x=>String(x).replace(/That wish is outside my lamp\.\s*/,'').replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu,'').trim();
   const phoneSheet=()=>launched('share')&&typeof navigator.share==='function'&&matchMedia('(pointer: coarse)').matches;
   const SUGGEST=['What is the projection?','How often did this line hit?','What is the head-to-head?','Is there a better line elsewhere?'];
   function askHtml(r) {
     const side=H.histSide, k=key(r)+'|'+r.offer.revision+'|'+side;
-    if(G.key!==k){Object.assign(G,{key:k,ans:null,err:null,busy:false});G.seq++;}
+    if(G.key!==k){Object.assign(G,{key:k,ans:null,err:null,busy:false,perm:null});G.seq++;}
     const genie=R.me.features?.genie===true, s=r.scout, t=hltvOnly(r)?windowTally(r,(H.detailDoc?.history?.series||[]).filter(g=>num(g.value)),10):C.tallies(r).l10, other=C.siblings(r).filter(x=>x.offer.platform!==r.offer.platform), chance=C.printedChanceOf(r,side), xs=r.scout.shown&&C.chanceNote(r)?r.scout.shown:null;
     // SCOUT_\u{1F9DE}_PERSONA (features.genie_persona): a light genie voice in the intro and the answer opener; the checked sentences are unchanged
     /* launch 2.9: the plain voice of the rest of the app. The checked sentences are the same; only the picture and the talk of wishes stay out */
     const plain=launched('ask'), persona=genie&&!plain&&R.me.features?.genie_persona===true;
     const out=G.busy?'<p class="h-detail-loading">Checking this line’s saved numbers…</p>':G.err?`<p>${esc(G.err)}</p>`:G.ans?(persona&&G.intro?`<p class="h-genie-intro">${esc(G.intro)}</p>`:'')+G.ans.map(x=>`<p>${esc(plain?plainSay(x):x)}</p>`).join(''):'';
     const form=genie?`${persona?`<p class="h-genie-intro">\u{1F9DE} Ask the Genie. I grant answers from this line's saved Grader data only, never a made-up stat.</p>`:''}<form class="h-ask" id="hub-ask" novalidate>${plain?'':`<label for="hub-ask-q">${persona?'Make a wish about this line':'Ask about this line'}</label>`}<div class="h-ask-row"><input id="hub-ask-q" type="text" maxlength="300" autocomplete="off"${plain?' placeholder="Ask about this line" aria-label="Ask about this line"':''} value="${esc(G.q)}"><button type="submit"${G.busy?' aria-disabled="true"':''}>${G.busy?'Checking…':'Ask'}</button></div>
-      <div class="h-ask-sugg" role="group" aria-label="Suggested questions">${SUGGEST.map(x=>`<button type="button" data-hub="genie-ask" data-id="${esc(x)}"${G.busy?' aria-disabled="true"':''}>${esc(x)}</button>`).join('')}</div>
-      <div class="h-ask-out" id="hub-ask-out" role="status" aria-live="polite">${out}</div>${G.quota?`<p class="h-history-note">${Number(G.quota.remaining_questions)} of ${Number(G.quota.questions_limit)} questions left today.</p>`:''}</form>`:'';
+      ${G.perm?permHtml():`<div class="h-ask-sugg" role="group" aria-label="Suggested questions">${SUGGEST.map(x=>`<button type="button" data-hub="genie-ask" data-id="${esc(x)}"${G.busy?' aria-disabled="true"':''}>${esc(x)}</button>`).join('')}</div>
+      <div class="h-ask-out" id="hub-ask-out" role="status" aria-live="polite" tabindex="-1">${out}</div>${G.quota?`<p class="h-history-note">${Number(G.quota.remaining_questions)} of ${Number(G.quota.questions_limit)} questions left today.</p>`:''}${permLine()}`}</form>`:'';
     return `${form}<details class="h-guide"${genie?'':' open'}><summary>Grader evidence guide</summary><p class="h-history-note">Answers use this offer's saved forecast and research data only.</p>
       <h5>${s.reliability?'What does this projection use?':'What supports this pick?'}</h5><p>${esc(r.player.name)} has a saved projection of ${num(s.projection)?esc(s.projection.toFixed(1)):'unavailable'} for ${esc(r.market.period_label)} ${esc(r.market.stat_label)}. ${s.chance_withheld?'Grader shows no chance on this line.':chance==null?'No probability was saved for the selected side.':`The saved chance for ${sideWord(side)} ${esc(r.offer.line)}${xs?', excluding pushes,':''} is ${pct(chance)}${xs?` (push ${pct(xs.p_push)})`:''}.`}${s.hold&&s.hold.reason?' '+esc(String(s.hold.reason).replace(/[.\s]+$/,''))+'.':''}</p>
       <h5>How often did this line hit?</h5><p>${t?.n?`${countOf(t,side)} of ${decidedOf(t)} decided results in the last ${t.n} hit ${sideWord(side)} at today's line of ${esc(r.offer.line)}; ${t.push||0} pushed.`:'Comparable past-game results are not available for this line.'} <button class="h-link" data-hub="card-tab" data-id="overview">See each result</button></p>
       <h5>Is there a better line elsewhere?</h5><p>${other.length?other.slice(0,8).map(x=>`${esc(x.offer.platform_label)} lists ${esc(x.offer.line)} (${esc(x.market.line_type)}), seen ${esc(when(x.offer.seen_at))}.`).join(' '):'No other platform offer is available for this exact event, player, stat and period.'} <button class="h-link" data-hub="card-tab" data-id="lines">Compare lines</button></p>
       <h5>What should I verify before tracking?</h5><p>Confirm ${esc(r.market.period_label)}, the ${esc(r.offer.platform_label)} line and offered side, the start time, and any player context. Grader rechecks the exact revision when you track.${s.stake_reason?' '+esc(s.stake_reason):''} <button class="h-link" data-hub="card-tab" data-id="stats">See saved stats</button></p></details>`;
   }
-  async function genieAsk(text) {
+  async function genieAsk(text,allow) {
     const r=rec(H.detail);if(!r||G.busy)return;
     const box=$('hub-ask-q'), q=(text||(box?box.value:'')||'').trim();
     G.q=q;
-    if(!q){G.err='Type a question about this line first.';paintBody();return;}
+    if(!q){G.err='Type a question about this line first.';G.perm=null;paintBody();return;}
     const tok=++G.seq;
-    Object.assign(G,{busy:true,err:null,ans:null});paintBody();
+    Object.assign(G,{busy:true,err:null,ans:null,perm:null});paintBody();
     try {
-      const d=await api('genie',{sport:r.sport,book:r.offer.platform,id:r.offer.offer_id,revision:r.offer.revision,side:H.histSide,question:q});
+      const d=await api('genie',{sport:r.sport,book:r.offer.platform,id:r.offer.offer_id,revision:r.offer.revision,side:H.histSide,question:q,...(allow===undefined?{ask_first:true}:{ai_permission:allow})});
+      if(R.me.features)R.me.features.genie_ai=d.ai_permission;
       if(G.seq!==tok)return;
+      if(d.ai_permission==='ask'&&!d.sentences){G.perm={q};return;}
       G.ans=Array.isArray(d.sentences)?d.sentences:[];G.quota=d.quota||null;G.intro=typeof d.intro==='string'?d.intro:null;
     } catch(e) {
       if(G.seq!==tok)return;
@@ -3797,7 +3808,24 @@ export function mount(C) {
       if(c===429&&e.doc?.quota)G.quota=e.doc.quota;
       G.err=c===429?(e.doc?.error==='daily_limit_reached'?(R.me.features?.genie_persona&&!launched('ask')?"\u{1F9DE} Your wishes are spent for today. They reset at midnight UTC.":"You have used today's questions. They reset at midnight UTC."):'Too many questions in a minute. Try again shortly.')
         :c===409?'This line changed. Reopen it to ask about the current offer.':c===413?'Keep the question under 300 characters.':launched('ask')?'Answers are not available right now. Try again.':'The Genie is unavailable right now.';
-    } finally {if(G.seq===tok){G.busy=false;paintBody();}}
+    } finally {if(G.seq===tok){G.busy=false;paintBody();if(G.perm)permShow();}}
+  }
+  function permShow(){const el=$('hub-ask-perm');if(el){el.focus({preventScroll:true});el.scrollIntoView({block:'center'});}}   /* centre: clear of the card's own bar at the bottom */
+  /* Allow / Not now (Escape = Not now): the choice goes with the question that waited for it, or alone from the switch under the answer */
+  async function genieAllow(yes) {
+    const p=G.perm;if(!p||G.busy)return;
+    if(p.q!==null){const done=genieAsk(G.q.trim()||p.q,yes);$('hub-ask-out')?.focus({preventScroll:true});return done;}
+    G.perm=null;
+    if(yes)return genieSwitch(true);
+    paintBody();$('hub-ask-ai')?.focus({preventScroll:true});
+  }
+  async function genieSwitch(yes) {
+    if(G.busy)return;
+    const tok=++G.seq;
+    Object.assign(G,{busy:true,err:null,ans:null});paintBody();
+    try {const d=await api('genie',{ai_permission:yes});if(R.me.features)R.me.features.genie_ai=d.ai_permission;}
+    catch(e){if(G.seq===tok)G.err='Your choice was not saved. Try again.';}
+    finally {if(G.seq===tok){G.busy=false;paintBody();$('hub-ask-ai')?.focus({preventScroll:true});}}
   }
   function tabHtml(r) {
     const warn=H.detailState==='error'?`<p class="h-warning">${researchMessage(H.detailIssue)} <button data-hub="detail-retry">Retry research</button> <button data-hub="refresh">Refresh board</button></p>`:'';
@@ -5675,6 +5703,8 @@ export function mount(C) {
     'card-close'(){closeCard();},
     'card-tab'(id){if(!CARD_TABS.some(t=>t[0]===id))return;if(id!=='lines')clearPendingLine();H.cardTab=id;paintDetail();$('hub-card-body').scrollTop=0;$('hub-tab-'+id)?.focus({preventScroll:true});},
     'genie-ask'(q){genieAsk(q);},
+    'genie-ok'(yes){genieAllow(yes==='1');},
+    'genie-ai'(){if(R.me.features?.genie_ai==='yes')return void genieSwitch(false);if(G.busy)return;G.perm={q:null};paintBody();permShow();},
     'detail-line':chooseCardLine,'detail-retry'(){selectDetail(H.detail);},'history-side'(id){H.histSide=id==='under'?'under':'over';paintDetail();},'history-window'(id){H.histN=Number(id);paintDetail();},'dota-games'(){H.dotaAll=!H.dotaAll;paintBody();},
     'detail-add-other'(){const r=rec(H.detail);if(!r||r.extra||C.oneSided(r)||!r.scout.side||notOffered(r))return;const o=r.scout.side==='over'?'under':'over';
       if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[o]?.offered||r.offer[r.scout.side]?.offered)return;C.addLeg(r,o);refreshSlip();},
@@ -6163,6 +6193,7 @@ export function mount(C) {
     if(e.key==='Escape'&&!document.querySelector('dialog[open]')){
       const pop=openPop();
       if(pop){togglePop(null);$(POPS[pop][0]).focus({preventScroll:true});e.preventDefault();return;}
+      if(cardOpen()&&G.perm&&$('hub-ask-perm')){e.preventDefault();genieAllow(false);return;}   /* Escape = Not now, and the card stays open */
       if(cardOpen()){closeCard();e.preventDefault();return;}
       /* QOL 2026-11-07: Escape in the search box clears it in every browser (only some did); a second Escape leaves the box */
       if(e.target.id==='hub-q'){e.preventDefault();if($('hub-q').value){$('hub-q').value='';H.q='';H.page=0;paintBoard();}else $('hub-q').blur();return;}

@@ -25,8 +25,9 @@ Since 2026-12-22 the offer page (/start, start_v2.py) counts its own page views 
 totals per page variant, ad angle, event and button, with no IP address, user agent, cookie, referrer or per-visit row, and
 nothing counted for Global Privacy Control / Do Not Track (checked in the page and again on the server).
 
-Since 2026-12-24, only while GEMINI_API_KEY is set and SCOUT_GENIE_AI is not 0, a member's typed question to the Genie goes to Google's
-Gemini service (genie_ai.py: the question and our own fixed text, nothing about the member or the line), and the policy says so.
+Since 2026-12-24, only while GEMINI_API_KEY is set and SCOUT_GENIE_AI is on, the question a member types on a prop card goes to Google's
+Gemini service if that member allowed it (genie_ai.py: the question and our own fixed text, nothing about the member or the line), and the
+policy says so.
 
 The iPhone welcome uses the same public legal text without the pixel. Each origin and presentation has a bounded cached
 body. send_shared keys its ETag and gzip on that body.
@@ -252,10 +253,10 @@ APPLE_NAMES = ("(Whop for sign-in, billing and ad measurement, and our hosting p
                "(Whop for sign-in, billing and ad measurement, Apple for subscriptions bought in the iPhone app, and our hosting provider)")
 
 
-# The Genie's question reader (genie_ai.py): said only while questions really go to Google. It follows the list of who we share with.
+# The Genie's question reader (genie_ai.py): said only while questions can go to Google. It follows the list of who we share with.
 SHARING_END = "protect the service and its members. "
-GENIE_WORDS = ("A question you type to the Genie is also sent to Google's Gemini service to understand it, without your name, email or account, "
-               "and should not contain personal details. ")
+GENIE_WORDS = ("If you allow it, a question you type on a prop card is sent to Google's Gemini service to understand it. Only the question is sent, "
+               "not your name, email, account or slips, so leave personal details out of it. We save your answer, and you can change it where you ask. ")
 
 
 def _switches():

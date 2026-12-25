@@ -5,10 +5,14 @@ module; route() only says which of workspace_genie.TOPICS to write about, and fo
 compared with our own lists, so any other text is dropped, and every problem ends in the keyword rules of workspace_genie.
 
 Sent to Google: the question and the fixed text in SYSTEM. Not sent: who asks, the player, the line, a price, a grade.
-Called only by workspace_api.post_genie. The public tour (tour_v2) uses workspace_genie directly, so it can never cause a paid call.
+Called only by workspace_api.post_genie, and only for a member who allowed it (Apple's rule 5.1.2(i); permission() below): the page asks once,
+"Not now" is the keyword rules. The public tour (tour_v2) uses workspace_genie directly, so it can never cause a paid call.
 
-On when GEMINI_API_KEY is set and SCOUT_GENIE_AI is not "0". Other settings: GEMINI_MODEL, SCOUT_GENIE_AI_TIMEOUT (seconds),
-SCOUT_GENIE_AI_DAY (calls a day in all), SCOUT_GENIE_AI_MEMBER_DAY (calls a day for one member). The owner reads /admin/genie_ai.json.
+On when GEMINI_API_KEY is set and SCOUT_GENIE_AI is empty, 1, on, true or yes; anything else there is off. Other settings: GEMINI_MODEL,
+SCOUT_GENIE_AI_TIMEOUT (seconds), SCOUT_GENIE_AI_DAY (calls a day in all), SCOUT_GENIE_AI_MEMBER_DAY (calls a day for one member). A value that
+cannot be read is not used, and the owner's page /admin/genie_ai.json names it.
+
+DELETE ACCOUNT LIST: genie.db ai_permission + ai_calls, by member -> genie_ai.forget(data_dir, member), called from account_delete._genie.
 
 Google's names, read 2026-12-24 (ai.google.dev now forwards to aistudio.google.com):
 - POST /v1beta/models/{model}:generateContent, finishReason, content.parts[].text and .thought: /api-reference/generate-content
@@ -33,8 +37,10 @@ import statistics
 import threading
 import time
 from collections import Counter, OrderedDict, deque
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 
 import workspace_genie as genie
 
@@ -46,6 +52,7 @@ DAY_CAP, MEMBER_DAY_CAP = 5000, 40
 REPLY_MAX = 64 * 1024
 OUTPUT_TOKENS = 1024                              # the answer needs about 30; the rest is room for thinking, billed only when used
 FAILS, PAUSE_S, PAUSE_MAX_S = 3, 60, 86400
+UNUSABLE, UNUSABLE_PAUSE_S = 20, 600              # so many replies in a row we could not use, whoever asked: a rest of ten minutes
 CACHE_MAX, CACHE_S = 2000, 86400
 OFF = "off_topic"
 SIDES = ("over", "under")
@@ -84,7 +91,7 @@ _CACHE = OrderedDict()                            # hash of the question -> (tim
 _FLIGHTS = {}
 _COUNTS = Counter()
 _TIMES = deque(maxlen=200)
-_STATE = {"streak": 0, "until": 0.0, "last_error": None, "probe_at": None, "probe": None}
+_STATE = {"streak": 0, "unusable": 0, "until": 0.0, "last_error": None, "probe_at": None, "probe": None}
 _TLS = []
 
 
@@ -96,7 +103,7 @@ def _key():
 
 
 def _switch_on():
-    return (os.environ.get("SCOUT_GENIE_AI") or "").strip().lower() not in ("0", "off", "false", "no")
+    return (os.environ.get("SCOUT_GENIE_AI") or "").strip().lower() in ("", "1", "on", "true", "yes")
 
 
 def active():
@@ -108,16 +115,25 @@ def model():
     return m if _MODEL_RE.fullmatch(m) else MODEL
 
 
-def _setting(name, default, low, high, kind=int):
-    try:
-        v = kind(os.environ.get(name) or default)
-    except ValueError:
-        v = default
-    return max(low, min(v, high))
+_WHOLE_RE = re.compile(r"-?(?:[0-9]{1,12}|[0-9]{1,3}(?:,[0-9]{3}){1,3})(?:\.0*)?")      # 1000, 1,000 and 1000.0
+_DECIMAL_RE = re.compile(r"[0-9]{1,6}(?:\.[0-9]{0,6})?|\.[0-9]{1,6}")
+
+
+def _limit(raw):
+    return int(raw.replace(",", "").split(".")[0]) if _WHOLE_RE.fullmatch(raw) else None
+
+
+def _seconds(raw):
+    return float(raw) if _DECIMAL_RE.fullmatch(raw) else None
+
+
+def _setting(name, default, low, high, read=_limit):
+    v = read((os.environ.get(name) or "").strip())
+    return max(low, min(default if v is None else v, high))
 
 
 def timeout_s():
-    return _setting("SCOUT_GENIE_AI_TIMEOUT", TIMEOUT_S, 0.5, 10.0, float)
+    return _setting("SCOUT_GENIE_AI_TIMEOUT", TIMEOUT_S, 0.5, 10.0, _seconds)
 
 
 def day_cap():
@@ -126,6 +142,16 @@ def day_cap():
 
 def member_day_cap():
     return _setting("SCOUT_GENIE_AI_MEMBER_DAY", MEMBER_DAY_CAP, 0, 10_000)
+
+
+def refused_settings():
+    """{name: value} of what is set but cannot be read; the usual value is used instead. A long value could be a key in the wrong field."""
+    out = {}
+    for name, read in (("SCOUT_GENIE_AI_DAY", _limit), ("SCOUT_GENIE_AI_MEMBER_DAY", _limit), ("SCOUT_GENIE_AI_TIMEOUT", _seconds)):
+        raw = (os.environ.get(name) or "").strip()
+        if raw and read(raw) is None:
+            out[name] = raw if len(raw) <= 16 else f"{len(raw)} characters, not a number"
+    return out
 
 
 # ----------------------------------------------------------------------------------------------------- calls a day
@@ -160,6 +186,40 @@ def reserve(data_dir, member, day=None):
         return True
     except genie.sqlite3.Error:
         return False                              # a call that cannot be counted is not made
+
+
+# --------------------------------------------------------------------------------------------------- the member's permission
+
+def permission(data_dir, member):
+    """"yes", "no", or "ask": this member has not answered, or the answer cannot be read right now. Only "yes" lets a question go to Google.
+    A connection of its own: /me asks this on every page, and must not queue behind the counts that 700 questions write (_DB_LOCK)."""
+    try:
+        with closing(genie.sqlite3.connect((Path(data_dir) / "genie.db").absolute().as_uri() + "?mode=rw", uri=True, timeout=0.5)) as con:
+            r = con.execute("SELECT allowed FROM ai_permission WHERE member=?", (member,)).fetchone()
+    except genie.sqlite3.Error:                   # no such file or table yet: nobody was asked
+        return "ask"
+    return "ask" if r is None else "yes" if r[0] == 1 else "no"
+
+
+def set_permission(data_dir, member, allowed):
+    """Keeps the answer and when it was given, never the question. Raises sqlite3.Error when it could not be saved."""
+    with genie._DB_LOCK:
+        con = genie._con(data_dir)
+        con.execute("CREATE TABLE IF NOT EXISTS ai_permission (member TEXT PRIMARY KEY, allowed INTEGER NOT NULL, at TEXT NOT NULL)")
+        con.execute("INSERT INTO ai_permission (member, allowed, at) VALUES (?, ?, ?) ON CONFLICT (member) DO UPDATE SET allowed=excluded.allowed, "
+                    "at=excluded.at", (member, 1 if allowed else 0, datetime.now(timezone.utc).isoformat(timespec="seconds")))
+    return "yes" if allowed else "no"
+
+
+def forget(data_dir, member):
+    """What this module keeps about one member. Today's count of calls stays, as the count of questions does: it goes with the old days."""
+    with genie._DB_LOCK:
+        con = genie._con(data_dir)
+        have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "ai_permission" in have:
+            con.execute("DELETE FROM ai_permission WHERE member=?", (member,))
+        if "ai_calls" in have:
+            con.execute("DELETE FROM ai_calls WHERE member=? AND day<>?", (member, genie.utc_day()))
 
 
 # --------------------------------------------------------------------------------------------------------------- one call
@@ -277,16 +337,21 @@ def _retry_s(value):
 
 
 def _note(outcome, took=None, retry=None):
-    """Counts one outcome. Google being slow, down or refusing pauses the calls; what a question made the model say never does."""
+    """Counts one outcome. Google being slow, down or refusing pauses the calls soon; a reply we could not use is mostly the question's
+    doing, so only a long row of them does."""
     with _LOCK:
         _COUNTS[outcome] += 1
         if took is not None:
             _TIMES.append(took)
         if outcome in ("ok", OFF):
-            _STATE["streak"] = 0
+            _STATE["streak"] = _STATE["unusable"] = 0
         elif outcome in ("timeout", "network", "parse", "not_stop") or outcome.startswith("http_"):
             _STATE["last_error"] = {"kind": outcome, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
             if outcome in ("parse", "not_stop"):
+                _STATE["unusable"] += 1
+                if _STATE["unusable"] >= UNUSABLE:
+                    _STATE["unusable"] = 0
+                    _STATE["until"] = max(_STATE["until"], time.monotonic() + UNUSABLE_PAUSE_S)
                 return
             _STATE["streak"] += 1
             if outcome == "http_429":
@@ -332,6 +397,20 @@ def ready_made(question):
     return _norm(question) in {_norm(s) for s in genie.SUGGESTIONS}
 
 
+def _by_itself(question, stat_labels):
+    """(True, route) for a question that needs no call: nothing in it, a suggestion button, or just the name of one of the line's stats."""
+    norm = _norm(question)
+    if not norm or ready_made(question):
+        return True, None
+    if norm in {_norm(str(x)) for x in stat_labels} and set(genie.topics_of(question)) <= {"stats"}:
+        return True, {"topics": ["stats"], "side": None}
+    return False, None
+
+
+def needs_call(question, stat_labels=()):
+    return not _by_itself(_clean(question), stat_labels)[0]
+
+
 def route(question, stat_labels=(), allow=None):
     """{"topics": 1 to 3 of our topic names, "side": "over" / "under" / None}, "off_topic", or None = use the keyword rules.
     stat_labels: the names of this line's saved stats. They are not sent; a question that is just such a name needs no call.
@@ -339,12 +418,10 @@ def route(question, stat_labels=(), allow=None):
     if not active():
         return None
     q = _clean(question)
-    norm = _norm(q)
-    if not norm or ready_made(q):
-        return None
-    if norm in {_norm(str(x)) for x in stat_labels} and set(genie.topics_of(q)) <= {"stats"}:
-        return {"topics": ["stats"], "side": None}
-    k = hashlib.sha256(norm.encode("utf-8")).digest()
+    known, got = _by_itself(q, stat_labels)
+    if known:
+        return got
+    k = hashlib.sha256(_norm(q).encode("utf-8")).digest()
     with _LOCK:
         hit = _CACHE.get(k)
         if hit is not None and time.monotonic() - hit[0] < CACHE_S:
@@ -381,7 +458,8 @@ def route(question, stat_labels=(), allow=None):
 
 PROBE = "How has he done in his last ten games?"
 PROBE_EVERY_S = 60
-HINTS = {"http_400": "Google refused the request, mostly a wrong key.", "http_403": "Google does not allow this key: check it and its project.",
+HINTS = {"http_400": "Google refused the request, mostly a wrong key.", "http_401": "Google does not accept this key: make a new one and set it.",
+         "http_402": "Google wants a payment: check the billing of the key's project.", "http_403": "Google does not allow this key: check it and its project.",
          "http_404": "Google does not know this model name: check GEMINI_MODEL.", "http_429": "Too many calls for this key's plan.",
          "timeout": "No answer in time.", "network": "Google could not be reached.", "busy": "Four calls are running. Try again.",
          "capped": "Today's calls are used up."}
@@ -400,7 +478,7 @@ def _probe(data_dir):
     with _LOCK:
         _STATE["probe"] = doc
         if outcome == "ok":
-            _STATE.update(streak=0, until=0.0)
+            _STATE.update(streak=0, unusable=0, until=0.0)
     return dict(doc, asked_now=True)
 
 
@@ -421,7 +499,8 @@ def admin(data_dir, probe=False):
                "genie": genie.enabled(), "model": model(), "model_setting_refused": bool(raw_model) and raw_model.removeprefix("models/") != model(),
                "since_start": dict(_COUNTS), "last_error": _STATE["last_error"], "paused_for_s": paused,
                "median_s": round(statistics.median(_TIMES), 2) if _TIMES else None, "remembered_questions": len(_CACHE),
-               "today": {"calls": today, "limit": day_cap(), "limit_per_member": member_day_cap()}, "timeout_s": timeout_s()}
+               "today": {"calls": today, "limit": day_cap(), "limit_per_member": member_day_cap()}, "timeout_s": timeout_s(),
+               "settings_refused": refused_settings()}
     return dict(doc, probe=probed) if probe else doc
 
 
@@ -431,4 +510,4 @@ def reset():
         _FLIGHTS.clear()
         _COUNTS.clear()
         _TIMES.clear()
-        _STATE.update(streak=0, until=0.0, last_error=None, probe_at=None, probe=None)
+        _STATE.update(streak=0, unusable=0, until=0.0, last_error=None, probe_at=None, probe=None)

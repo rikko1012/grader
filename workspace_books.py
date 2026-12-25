@@ -998,7 +998,7 @@ def _prop_key(r):
 
 def prop_lines(srv, sport, rec):
     """Every enabled direct extra book's (Sleeper, Dabble) current lines for this board record's event / player / stat / period:
-    [{"platform", "platform_label", "line", "line_type"}]. Site audit 2026-11-06 N9: the Ask tab's "better line elsewhere" answer
+    [{"platform", "platform_label", "line", "line_type", "over", "under"}] (over / under: is that side offered). Site audit 2026-11-06 N9: the Ask tab's "better line elsewhere" answer
     named only the board's own books. Read from each book's shared board build, indexed once per build (no request per question);
     a book whose feed is not current lists nothing (its lines are off the board too)."""
     key, out = _prop_key(rec), []
@@ -1031,6 +1031,7 @@ def _note_props(sport, pid, body, doc):
             o = r.get("offer") or {}
             idx.setdefault(_prop_key(r), []).append({"platform": o.get("platform"), "platform_label": o.get("platform_label"),
                                                      "line": o.get("line"), "line_type": (r.get("market") or {}).get("line_type") or "standard",
+                                                     **{s: (o.get(s) or {}).get("offered") is True for s in ("over", "under")},
                                                      "lock": _lock_epoch(r)})
     _BY_PROP[(sport, pid)] = (body, idx)
 

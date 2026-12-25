@@ -328,8 +328,8 @@ def _ask_doc(**kw):
 
 
 def test_better_line_answer_names_every_book():
-    doc = _ask_doc(extra_books=[{"platform": "dabble", "platform_label": "Dabble", "line": 30.5, "line_type": "standard"},
-                                {"platform": "sleeper", "platform_label": "Sleeper", "line": 27.5, "line_type": "standard"}])
+    doc = _ask_doc(extra_books=[{"platform": "dabble", "platform_label": "Dabble", "line": 30.5, "line_type": "standard", "over": True, "under": True},
+                                {"platform": "sleeper", "platform_label": "Sleeper", "line": 27.5, "line_type": "standard", "over": True, "under": True}])
     out = genie.answer(doc, "Is there a better line elsewhere?", "over")
     text = " ".join(out["sentences"])
     assert out["matched"] and "Dabble lists 30.5" in text and "Sleeper lists 27.5" in text
@@ -367,7 +367,7 @@ def test_extra_book_lines_are_read_from_their_shared_board(monkeypatch):
     monkeypatch.setattr(bp, "providers", lambda: {"dabble": {"source": "direct", "sports": ["cs2"]}})
     monkeypatch.setattr(wb, "board", lambda srv, sport, pid: (200, body))
     got = wb.prop_lines(None, "cs2", _ask_doc()["record"])
-    assert got == [{"platform": "dabble", "platform_label": "Dabble", "line": 30.5, "line_type": "standard"}]
+    assert got == [{"platform": "dabble", "platform_label": "Dabble", "line": 30.5, "line_type": "standard", "over": True, "under": True}]
     other = dict(_ask_doc()["record"], player={"key": "p2"})
     assert wb.prop_lines(None, "cs2", other) == []
     wb.reset()
@@ -460,7 +460,7 @@ def test_ask_questions_arriving_together_parse_a_book_board_once(monkeypatch):
     ts = [threading.Thread(target=ask) for _ in range(40)]
     [t.start() for t in ts]
     [t.join() for t in ts]
-    want = [{"platform": "dabble", "platform_label": "Dabble", "line": 30.5, "line_type": "standard"}]
+    want = [{"platform": "dabble", "platform_label": "Dabble", "line": 30.5, "line_type": "standard", "over": True, "under": True}]
     assert len(out) == 40 and all(o == want for o in out)
     assert len(loads) == 1                                        # was one parse per question
     wb.reset()
