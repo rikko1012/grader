@@ -50,7 +50,12 @@
     if (!APPLE.every(k => good(said[k]) || !D.plans.some(p => p.key === k))) return;
     D.plans.forEach(p => { if (APPLE.includes(p.key)) { p.whop = p.whop || p.text; p.asks = p.asks || p.price; p.apple = [p.whop.replace(p.asks, () => said[p.key]), said[p.key]]; } });
     priced = true; tags();
-    if (S.step === T.LAST) Last.show();
+    if (S.step === T.LAST) redraw();
+  }
+  function redraw() {                                       // new prices under somebody who is choosing with a keyboard: they stay on the plan they were on
+    const at = document.activeElement, id = T.rails.contains(at) && at.dataset.id;
+    Last.show();
+    if (id) T.rails.querySelector('[data-id="' + id + '"]').focus({preventScroll: true});
   }
   // Signed in with a Whop account that has no plan: the app takes a purchase only without that sign-in. It is given up after Whop's own "no" of
   // this moment and never on a guess: they may have paid there a second ago. So the answer is fetched ahead, while the plans are on the
@@ -219,12 +224,13 @@
 
   // ---- the plan step
   function dock() {
-    quote(); if (tags()) return Last.show();                         // Apple's offer came or went: the prices on the line go with it, and show() ends here again
+    quote(); if (tags()) return redraw();                         // Apple's offer came or went: the prices on the line go with it, and show() ends here again
     const {esc} = T, p = Last.plan(), here = '/pay?plan=' + encodeURIComponent(p.key) + '&amp;from=app', been = S.out === p.key, sells = selling();
     const whop = look => '<a class="' + look + '" data-out href="' + esc(Last.checkout(p)) + '">Pay on Whop in your browser' + OUT + '</a>';
     const restore = '<button type="button" data-act="restore">Restore purchases</button>', has = '<a class="have" data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>',
       links = '<nav class="links" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Support</a></nav>';
-    if (page.dataset.account === 'apple-due') {              // Apple is still trying their card: no plan to buy twice
+    if (due()) {                                           // Apple is still trying their card: no plan to buy twice, so none to choose and no price of Whop's
+      T.rails.innerHTML = ''; T.F.stops = 1; T.F.stop = 0; T.setKnob('', 'Prop Grader'); T.place();
       T.dock.innerHTML = '<div class="acts"><button type="button" class="cta" data-act="manage">Open my Apple subscription</button></div>' + has +
         '<p class="fine">Apple could not take your last payment. Check your payment method in Settings, your name, Subscriptions. Your board opens here by itself once the payment is through.</p>' + links;
       return;
@@ -243,9 +249,9 @@
       '<p class="fine">' + esc(p.whop || p.text) + '. ' + esc(p.terms) + '</p>' + links;
   }
 
-  const whole = Last.gives;
+  const whole = Last.gives, MOVES = 'Line moves', due = () => page.dataset.account === 'apple-due';       // no "alerts" beside Apple's plan: its members get no notifications
   Object.assign(Last, {
-    gives: () => selling() ? ['Pay outside the app and you get the 1Time Esports plays too.', '1Time plays, on Whop', false] : [...whole().slice(0, 2), !apple()],      // the rating is the Whop store's, not Apple's plan's
+    gives: () => due() ? ['Your plan through Apple is Prop Grader.', '', false, MOVES] : selling() ? ['Pay outside the app and you get the 1Time Esports plays too.', '1Time plays, on Whop', false, MOVES] : [...whole().slice(0, 2), !apple()],      // the rating is the Whop store's, not Apple's plan's
     door, dock, tick, modes: {door: rest}, pulls: {door: next},
     start(t) {
       T = t; ({S, D} = t); site.start(t);

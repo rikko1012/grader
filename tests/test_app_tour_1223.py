@@ -699,6 +699,32 @@ def test_apples_prices_are_the_app_stores_own(phone, sells):
     clean(p)
 
 
+def test_a_late_price_answer_leaves_the_focus_on_the_plan(phone, sells):
+    make, show = phone
+    p = show(make(state={"step": 4}, shell="priceless"))
+    focused = lambda: p.evaluate("[document.activeElement.dataset.act, document.activeElement.dataset.id]")      # noqa: E731
+    p.locator("[data-act='plan'][data-id='yearly']").tap()
+    p.locator("[data-act='plan'][data-id='yearly']").focus()
+    p.evaluate("pgPrices({monthly: '$19.99', yearly: '$199.99'})")
+    assert "Subscribe with Apple" in dock(p) and focused() == ["plan", "yearly"]
+    p.evaluate("sessionStorage.setItem('pgTried', Date.now()); dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")      # and when the offer goes again
+    assert "Subscribe with Apple" not in dock(p) and focused() == ["plan", "yearly"]
+    q = show(make(state={"step": 4}, shell="priceless"))
+    q.evaluate("pgPrices({monthly: '$19.99', yearly: '$199.99'})")
+    assert q.evaluate("document.activeElement === document.body")                                # nobody was there: it is not taken there
+
+
+def test_beside_apples_button_the_list_is_true_for_apples_plan(phone, sells):
+    """An Apple member gets no notifications (workspace_api: background_alerts), so no "alerts" where Apple's plan is sold."""
+    make, show = phone
+    p = show(make(state={"step": 4}, shell="priceless"))
+    said = lambda: p.locator(".gets li").all_inner_texts()                                       # noqa: E731
+    assert "Line-move alerts" in said()
+    p.evaluate("pgPrices({monthly: '$19.99', yearly: '$199.99'})")
+    assert "Line moves" in said() and "Line-move alerts" not in said()
+    clean(p)
+
+
 def test_one_lost_price_answer_does_not_hide_apples_button(phone, sells):
     make, show = phone
     p = show(make(state={"step": 4}, shell="priceless"))
@@ -955,6 +981,13 @@ def test_an_apple_subscription_that_ended_or_was_not_paid(phone, sells, monkeypa
         assert [m for n, m in p.evaluate("__sent") if n == "buy"] == [{"action": "manage"}]     # no plan to buy twice
         q = show(make(size, state={"step": 4}, shell="apple", session="apple.x.y"))              # nor on the plan step, which the tour leads to
         assert dock(q) == ["Open my Apple subscription"] and "whop.com" not in q.locator("#dock").inner_html()
+        clean(q)
+        q.evaluate("pgPrices({monthly: '$19.99', yearly: '$199.99'})")                          # an answer of the App Store changes nothing here
+        page = " ".join(q.locator("body").inner_text().split())
+        assert "Your plan through Apple is Prop Grader." in page and q.locator(".knob").inner_text() == "Prop Grader"
+        for wrong in ("1Time Esports plays", "1Time plays", "reviews on Whop", "$", "a month", "alerts"):      # Whop's plan, its price and its store's rating
+            assert wrong not in page, wrong
+        assert q.locator("[data-act='plan']").count() == 0 and all(t.strip() for t in q.locator(".gets li").all_inner_texts())
         clean(q)
     else:
         p.locator("#in [data-act='offers']:visible").tap()

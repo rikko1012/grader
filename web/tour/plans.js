@@ -22,13 +22,13 @@ const Last = (() => {
       if (!has(S.plan)) S.plan = (D.plans.find(p => p.key === (D.pick || 'weekly')) || D.plans[0]).key;
     },
     show() {
-      const {D, S, F, esc, icon, logo} = T, q = D.quote, [score, reviews, read] = D.store, n = D.plans.length, [sub, plays, rated] = Last.gives();
+      const {D, S, F, esc, icon, logo} = T, q = D.quote, [score, reviews, read] = D.store, n = D.plans.length, [sub, plays, rated, moves = 'Line-move alerts'] = Last.gives();
       T.talk('That was a replay.', 'Get today’s board.', sub);
       F.stops = n; F.stop = D.plans.findIndex(p => p.key === S.plan);
       T.rails.innerHTML = '<div role="radiogroup" aria-label="Membership plans">' + D.plans.map((p, i) => '<button type="button" class="stop" role="radio" data-act="plan" data-id="' + esc(p.key) + '" aria-checked="' + (p.key === S.plan) + '" aria-label="' + esc(p.label + ', ' + p.text) + '" style="left:' + (i * 100 / n).toFixed(2) + '%"><b>' + esc(p.label) + '</b><span>' + esc(p.price) + '</span><small>' + esc(per(p)) + '</small></button>').join('') + '</div>';
       tag();
       T.mode('plan');
-      T.more.innerHTML = '<ul class="gets">' + [D.sports.length + ' sports', D.apps.length + ' apps and books', 'Auto-build, ' + D.modes.length + ' ways', 'Line-move alerts', 'Ask Genie why', plays].map((t, i) => '<li class="in" style="--i:' + (2 + i) + '">' + icon('ok') + '<span>' + esc(t) + '</span></li>').join('') + '</ul>' +
+      T.more.innerHTML = '<ul class="gets">' + [D.sports.length + ' sports', D.apps.length + ' apps and books', 'Auto-build, ' + D.modes.length + ' ways', moves, 'Ask Genie why', plays].filter(Boolean).map((t, i) => '<li class="in" style="--i:' + (2 + i) + '">' + icon('ok') + '<span>' + esc(t) + '</span></li>').join('') + '</ul>' +
         '<div class="where"><p class="names in" style="--i:8">' + D.sports.map(s => esc(T.SPORT[s] || s)).join('\u00a0· ') + '</p>' +
         '<div class="logos in" style="--i:8" aria-hidden="true">' + D.apps.map(a => logo(a[0])).join('') + '</div></div>' +
         (score && rated ? '<figure class="voice in" style="--i:9">' + (q ? '<blockquote>“' + esc(q.text) + '”</blockquote><figcaption>' + esc(q.by) + '</figcaption>' : '') +
