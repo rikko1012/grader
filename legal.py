@@ -25,6 +25,9 @@ Since 2026-12-22 the offer page (/start, start_v2.py) counts its own page views 
 totals per page variant, ad angle, event and button, with no IP address, user agent, cookie, referrer or per-visit row, and
 nothing counted for Global Privacy Control / Do Not Track (checked in the page and again on the server).
 
+Since 2026-12-24, only while GEMINI_API_KEY is set and SCOUT_GENIE_AI is not 0, a member's typed question to the Genie goes to Google's
+Gemini service (genie_ai.py: the question and our own fixed text, nothing about the member or the line), and the policy says so.
+
 The iPhone welcome uses the same public legal text without the pixel. Each origin and presentation has a bounded cached
 body. send_shared keys its ETag and gzip on that body.
 Display only: nothing here is read by the grader, stakes, forecasts or settlement."""
