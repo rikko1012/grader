@@ -533,3 +533,90 @@ def test_distinct_modules_import_no_lol_and_no_sports_package():
             "print(bad); sys.exit(1 if bad else 0)")
     r = subprocess.run([sys.executable, "-c", code], cwd=str(ROOT), capture_output=True, timeout=120)
     assert r.returncode == 0, r.stdout.decode() + r.stderr.decode()[-400:]
+
+
+# ---- Slip AI Genie (distinct_core + distinct_api): weakest/overview topics, Gemini grounding, cache, single-flight, fallback, Apple 5.1.2(i)
+
+def _sample_slip_facts():
+    return {
+        "version": core.VERSION,
+        "legs": [
+            {"i": 0, "player": "ZywOo", "sport": "cs2", "side": "over", "line": 36.5, "line_now": 36.5,
+             "stat_label": "Kills", "state": "same", "read": "A Over · 64.2%", "chance": 0.642, "on_side": True, "grader_side": "over"},
+            {"i": 1, "player": "ropz", "sport": "cs2", "side": "under", "line": 32.5, "line_now": 32.5,
+             "stat_label": "Kills", "state": "same", "read": "Lean Under · 54.1%", "chance": 0.541, "on_side": True, "grader_side": "under"},
+        ],
+        "balance": [],
+        "pairs": [],
+        "rechecks": [],
+        "summary": ["2 legs across 2 matches · Grader's side on 2 of 2.", "All 2 lines are as you added them."],
+        "strongest": {"leg": 0, "text": "Grader's strongest leg here: ZywOo Over 36.5 Kills · A Over · 64.2%."},
+        "unresolved": 0,
+        "notes": {"pairs": None, "rechecks": None},
+    }
+
+
+def test_slip_genie_weakest_and_overview_topics():
+    facts = _sample_slip_facts()
+    w = core.genie_slip(facts, "Which leg is weakest?")
+    assert w["matched"] and w["removed_numbers"] == 0 and "ropz" in " ".join(w["sentences"]) and "54.1%" in " ".join(w["sentences"])
+    ov = core.genie_slip(facts, "Give me a breakdown of this slip")
+    assert ov["matched"] and ov["removed_numbers"] == 0 and "ZywOo" in " ".join(ov["sentences"]) and "ropz" in " ".join(ov["sentences"])
+
+
+def test_slip_ai_genie_grounds_numbers_strips_banned_caches_and_falls_back(monkeypatch):
+    import threading
+    import distinct_api as dapi
+    import genie_ai
+
+    dapi.reset_slip_ai()
+    facts = _sample_slip_facts()
+    monkeypatch.setattr(genie_ai, "active", lambda: True)
+    calls = []
+
+    def fake_call(payload_json, question, timeout):
+        calls.append((payload_json, question, timeout))
+        return (
+            "ZywOo Over 36.5 Kills at 64.2% is Grader's strongest leg while ropz Under 32.5 at 54.1% is the lowest. "
+            "He will drop 88.8 kills easily. "
+            "This is a guaranteed ROI play on /record."
+        )
+
+    monkeypatch.setattr(dapi, "_call_gemini_slip", fake_call)
+    out1 = dapi._ai_slip_answer(facts, "Which leg should I swap?")
+    assert out1 and out1["matched"] and out1["source"] == "ai"
+    assert out1["sentences"] == ["ZywOo Over 36.5 Kills at 64.2% is Grader's strongest leg while ropz Under 32.5 at 54.1% is the lowest."]
+    assert out1["removed_numbers"] == 1
+    assert len(calls) == 1
+
+    # Cache hit on same slip + normalized question
+    out2 = dapi._ai_slip_answer(facts, "  which leg   should i swap? ")
+    assert out2["sentences"] == out1["sentences"] and len(calls) == 1
+
+    # Single-flight deduplication under concurrent identical questions
+    dapi.reset_slip_ai()
+    entered, release, sf_calls = threading.Event(), threading.Event(), []
+
+    def slow_call(payload_json, question, timeout):
+        sf_calls.append(question)
+        entered.set()
+        release.wait(2.0)
+        return "ZywOo Over 36.5 is at 64.2%."
+
+    monkeypatch.setattr(dapi, "_call_gemini_slip", slow_call)
+    res = []
+    t1 = threading.Thread(target=lambda: res.append(dapi._ai_slip_answer(facts, "Check my slip")))
+    t2 = threading.Thread(target=lambda: res.append(dapi._ai_slip_answer(facts, "check my slip")))
+    t1.start()
+    assert entered.wait(2.0)
+    t2.start()
+    release.set()
+    t1.join(3.0)
+    t2.join(3.0)
+    assert len(sf_calls) == 1 and len(res) == 2 and res[0]["sentences"] == res[1]["sentences"]
+
+    # Silent fallback on error -> returns None so post_genie_slip serves fixed-rule answer
+    dapi.reset_slip_ai()
+    monkeypatch.setattr(dapi, "_call_gemini_slip", lambda *a, **k: (_ for _ in ()).throw(TimeoutError("slow")))
+    assert dapi._ai_slip_answer(facts, "Which leg is weakest?") is None
+    dapi.reset_slip_ai()

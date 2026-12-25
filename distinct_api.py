@@ -14,13 +14,177 @@ once per board body. Answers are kept: slip-explain by (legs, board bodies) for 
 member by (receipt revision, a time slot) in a bounded LRU. Receipt reads are one indexed query each (receipts_member), at most
 COMPUTE_SLOTS at once (a busy server answers 503 + Retry-After, the page keeps what it shows), and never through Store.mine's single
 page slot, so My picks is never starved. Per-member limits: 30 a minute (slip-explain, pick-events, my-review), the Genie's own 10."""
+import hashlib
+import http.client
 import json
 import os
+import re
+import ssl
 import threading
 import time
+from collections import OrderedDict
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
 import distinct_core as core
+
+_SLIP_AI_LOCK = threading.Lock()
+_SLIP_AI_CACHE: "OrderedDict[tuple, tuple[float, dict]]" = OrderedDict()
+_SLIP_AI_INFLIGHT: "dict[tuple, dict]" = {}
+_SLIP_AI_SEM = threading.BoundedSemaphore(4)
+_SLIP_AI_CACHE_MAX = 256
+_SLIP_AI_CACHE_TTL = 600.0
+_SLIP_BANNED_RE = re.compile(
+    r"\b(?:financial advice|not betting|bet placement|place a bet|no bet|guaranteed|free money|lock of|"
+    r"roi|profit|profitable|return on investment|can't lose|cannot lose)\b|/record|#/record",
+    re.IGNORECASE,
+)
+_SLIP_SENT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])")
+_SLIP_AI_SYSTEM = (
+    "You are Prop Grader's Slip Builder assistant. Answer the member's question about their slip using ONLY the JSON slip facts provided. "
+    "Rules: (1) Write 1 to 3 concise, plain sentences with no markdown, bullets, or headers. "
+    "(2) Every number you write MUST appear in the JSON data (or as a 1-decimal percentage of a 0-1 probability in the JSON). Never invent numbers. "
+    "(3) Use exact card wording only (Over, Under, Lean, Model estimate). "
+    "(4) Never make win, payout, ROI, guarantee, or financial advice claims, and never link to /record. "
+    "(5) If the question is unrelated to this slip or cannot be answered from the JSON, reply with exactly: UNMATCHED"
+)
+
+
+def reset_slip_ai():
+    with _SLIP_AI_LOCK:
+        _SLIP_AI_CACHE.clear()
+        _SLIP_AI_INFLIGHT.clear()
+
+
+def _compact_slip_facts(facts):
+    """Non-PII slip facts JSON sent to Gemini."""
+    return {
+        "summary": facts.get("summary") or [],
+        "legs": [
+            {
+                "player": l.get("player"), "sport": l.get("sport"), "side": l.get("side"),
+                "line": l.get("line"), "line_now": l.get("line_now"), "stat": l.get("stat_label"),
+                "state": l.get("state"), "read": l.get("read"), "chance": l.get("chance"),
+                "on_side": l.get("on_side"), "grader_side": l.get("grader_side"),
+            }
+            for l in (facts.get("legs") or [])
+        ],
+        "balance": [b.get("text") for b in (facts.get("balance") or []) if b.get("text")],
+        "pairs": [{"kind": p.get("kind"), "text": p.get("text")} for p in (facts.get("pairs") or []) if p.get("text")],
+        "rechecks": [r.get("text") for r in (facts.get("rechecks") or []) if r.get("text")],
+        "strongest": (facts.get("strongest") or {}).get("text"),
+        "weakest": (core.weakest_leg(facts) or {}).get("text"),
+        "unresolved": facts.get("unresolved") or 0,
+    }
+
+
+def _split_slip_sentences(text):
+    clean = re.sub(r"[*_`#]+", "", str(text or ""))
+    clean = " ".join(clean.split())
+    if not clean or clean.upper().startswith("UNMATCHED"):
+        return []
+    out = []
+    for s in [p.strip() for p in _SLIP_SENT_RE.split(clean) if p.strip()][:4]:
+        if _SLIP_BANNED_RE.search(s):
+            continue
+        if s[-1] not in ".!?":
+            s += "."
+        out.append(s)
+    return out
+
+
+def _call_gemini_slip(payload_json, question, timeout):
+    """Pure stdlib HTTPS call to Gemini API using genie_ai settings; key in header only."""
+    import genie_ai
+    key = genie_ai._key()
+    if not key:
+        return None
+    body = json.dumps({
+        "systemInstruction": {"parts": [{"text": _SLIP_AI_SYSTEM}]},
+        "contents": [{"role": "user", "parts": [{"text": f"Slip facts JSON:\n{payload_json}\n\nMember question: {question}"}]}],
+        "generationConfig": {"temperature": 0.15, "maxOutputTokens": 240},
+    }).encode("utf-8")
+    path = f"/v1beta/models/{genie_ai.model()}:generateContent"
+    ctx = ssl.create_default_context()
+    with closing(http.client.HTTPSConnection(genie_ai.HOST, 443, timeout=timeout, context=ctx)) as con:
+        con.request("POST", path, body=body, headers={"Content-Type": "application/json", "x-goog-api-key": key})
+        resp = con.getresponse()
+        if resp.status != 200:
+            resp.read(4096)
+            return None
+        raw = resp.read(65536)
+    data = json.loads(raw.decode("utf-8", errors="replace"))
+    cands = data.get("candidates") or []
+    if not cands:
+        return None
+    parts = ((cands[0].get("content") or {}).get("parts")) or []
+    return " ".join(str(p.get("text") or "") for p in parts if isinstance(p, dict) and not p.get("thought")).strip() or None
+
+
+def _ai_slip_answer(facts, question, persona=False):
+    import genie_ai
+    import workspace_genie as genie
+    if not genie_ai.active():
+        return None
+    compact = _compact_slip_facts(facts)
+    payload_json = json.dumps(compact, separators=(",", ":"), ensure_ascii=True, sort_keys=True)
+    fp = hashlib.blake2b(payload_json.encode("utf-8"), digest_size=12).hexdigest()
+    nq = " ".join(str(question or "").strip().lower().split())
+    ck = (fp, nq)
+    now = time.monotonic()
+    with _SLIP_AI_LOCK:
+        hit = _SLIP_AI_CACHE.get(ck)
+        if hit is not None:
+            ts0, cached = hit
+            if now - ts0 <= _SLIP_AI_CACHE_TTL:
+                _SLIP_AI_CACHE.move_to_end(ck)
+                out = dict(cached, sentences=list(cached["sentences"]))
+                if persona and not out.get("intro"):
+                    out["intro"] = core.GENIE_OPEN.get(out["topics"][0]) if out.get("topics") else core.GENIE_OPEN["overview"]
+                return out
+            _SLIP_AI_CACHE.pop(ck, None)
+        flight = _SLIP_AI_INFLIGHT.get(ck)
+        owner = flight is None
+        if owner:
+            flight = {"ev": threading.Event(), "res": None}
+            _SLIP_AI_INFLIGHT[ck] = flight
+    if not owner:
+        flight["ev"].wait(timeout=genie_ai.timeout_s() + 0.5)
+        res = flight["res"]
+        return dict(res, sentences=list(res["sentences"])) if res else None
+
+    acquired = _SLIP_AI_SEM.acquire(blocking=False)
+    res = None
+    try:
+        if acquired:
+            text = _call_gemini_slip(payload_json, str(question or "").strip()[:genie.QUESTION_MAX], genie_ai.timeout_s())
+            if text:
+                raw_sents = _split_slip_sentences(text)
+                if raw_sents:
+                    kept, removed = genie.verify(raw_sents, genie.allowed_numbers(facts))
+                    if kept:
+                        topics = core.genie_topics(question)
+                        res = {"sentences": kept, "topics": topics, "matched": True, "removed_numbers": removed, "source": "ai"}
+    except Exception:                                  # noqa: BLE001 - silent fallback to fixed-rule slip Genie
+        res = None
+    finally:
+        if acquired:
+            _SLIP_AI_SEM.release()
+        with _SLIP_AI_LOCK:
+            if res is not None:
+                _SLIP_AI_CACHE[ck] = (time.monotonic(), dict(res, sentences=list(res["sentences"])))
+                _SLIP_AI_CACHE.move_to_end(ck)
+                while len(_SLIP_AI_CACHE) > _SLIP_AI_CACHE_MAX:
+                    _SLIP_AI_CACHE.popitem(last=False)
+            flight["res"] = res
+            flight["ev"].set()
+            _SLIP_AI_INFLIGHT.pop(ck, None)
+    if res is None:
+        return None
+    out = dict(res, sentences=list(res["sentences"]))
+    if persona:
+        out["intro"] = core.GENIE_OPEN.get(out["topics"][0]) if out.get("topics") else core.GENIE_OPEN["overview"]
+    return out
 
 FLAGS = {"slip-explain": "SCOUT_WB_SLIP_CHECK", "genie-slip": "SCOUT_WB_GENIE_SLIP", "pick-events": "SCOUT_WB_TRACK_WATCH",
          "my-review": "SCOUT_WB_MYPICKS"}
@@ -298,7 +462,9 @@ def post_slip_explain(h, srv, q, member, scratch, name, n):
 
 def post_genie_slip(h, srv, q, member, scratch, name, n):
     """K6 `slip`: one question about the member's slip, answered from slip_facts only; charged to the Genie's daily cap only when
-    answered (workspace_genie.reserve), never in the smoke-test namespace."""
+    answered (workspace_genie.reserve), never in the smoke-test namespace. Uses Gemini AI only when genie_ai is active and the
+    member has saved AI permission (Apple 5.1.2(i)), mirroring workspace_api.post_genie."""
+    import genie_ai
     import smoke_ns
     import workspace_api as wa
     import workspace_genie as genie
@@ -311,7 +477,16 @@ def post_genie_slip(h, srv, q, member, scratch, name, n):
     d = wa._read_json(h, srv, n)
     if not d:
         return h.send(400, {"error": "body must be a JSON object"})
-    question = d.get("question")
+    question, choice = d.get("question"), d.get("ai_permission")
+    if choice is not None and not isinstance(choice, bool):
+        return h.send(400, {"error": "ai_permission must be true or false"})
+    if choice is not None and question is None:
+        if _limited(h, srv, wa._HITS["genie"], member, genie.PER_MIN):
+            return None
+        try:
+            return h.send(200, {"ai_permission": genie_ai.set_permission(wa.data_dir(), member, choice)})
+        except genie.sqlite3.Error:
+            return _busy(h)
     if not isinstance(question, str) or not question.strip():
         return h.send(400, {"error": "question must be text"})
     if len(question) > genie.QUESTION_MAX:
@@ -321,6 +496,25 @@ def post_genie_slip(h, srv, q, member, scratch, name, n):
         return h.send(400, {"error": "bad slip"})
     if _limited(h, srv, wa._HITS["genie"], member, genie.PER_MIN):     # the line Genie's own per-minute bucket: one 10 a minute
         return None
+    if choice is not None:
+        try:
+            genie_ai.set_permission(wa.data_dir(), member, choice)
+        except genie.sqlite3.Error:
+            pass
+    asks = wa._genie_asks_google(h)
+    allowed = genie_ai.permission(wa.data_dir(), member) if asks else None
+    if choice is False and allowed == "yes":
+        allowed = "ask"
+    ask_first = allowed == "ask" and choice is None and d.get("ask_first") is True
+    if allowed == "yes" or ask_first:
+        try:
+            quota = genie.quota(wa.data_dir(), member)
+        except genie.sqlite3.Error:
+            return _busy(h)
+        if quota["remaining_questions"] <= 0:
+            return h.send(429, {"error": "daily_limit_reached", "quota": quota})
+        if ask_first:
+            return h.send(200, {"ai_permission": "ask"})
     try:
         _slot()
     except Busy:
@@ -329,7 +523,9 @@ def post_genie_slip(h, srv, q, member, scratch, name, n):
         facts, _ = _facts(srv, legs)
     finally:
         _SLOTS.release()
-    out = core.genie_slip(facts, question.strip(), persona=genie.persona_on())
+    out = _ai_slip_answer(facts, question.strip(), persona=genie.persona_on()) if allowed == "yes" else None
+    if out is None:
+        out = core.genie_slip(facts, question.strip(), persona=genie.persona_on())
     if out["matched"]:
         try:
             ok, quota = genie.reserve(wa.data_dir(), member)
@@ -339,7 +535,8 @@ def post_genie_slip(h, srv, q, member, scratch, name, n):
             return h.send(429, {"error": "daily_limit_reached", "quota": quota})
     else:
         quota = genie.quota(wa.data_dir(), member)
-    return h.send(200, dict(out, quota=quota))
+    extra = {"ai_permission": allowed} if asks else {}
+    return h.send(200, dict(out, quota=quota, **extra))
 
 
 # ---------------------------------------------------------------------------------------------------------------- receipts
