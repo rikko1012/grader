@@ -1220,6 +1220,9 @@ def test_the_proof_is_the_owners_alone(proof, monkeypatch):
         for query in ("", "?ask=Production", "?status=Production"):
             r = proof.look(query, **headers)
             assert r.status_code in (403, 404) and "stores" not in r.text
+    for query in ("?", "?ask=Production&", "?status=Production&"):    # the token in the address would end up in logs: the header alone counts
+        r = proof.look(query + "token=" + "A" * 40, **{"X-Nothing": "1"})
+        assert r.status_code == 404 and "stores" not in r.text
     for query in ("?ask=sandbox", "?ask=Xcode", "?status=x", "?ask=Sandbox&status=Sandbox"):
         assert proof.look(query).status_code == 400
     monkeypatch.setenv("SCOUT_APPLE_TESTERS", "0")                 # the test store only while testers are on
@@ -1275,6 +1278,21 @@ def test_apple_says_no(proof, capfd):
     proof.fail = requests.ConnectionError("https://apple.example/test/" + TOKEN)
     assert proof.look("?status=Sandbox").json()["stores"]["Sandbox"]["delivery"]["answer"] == {"ok": False, "error": "no_clear_answer"}
     assert TOKEN[:36] not in "".join(capfd.readouterr())
+
+
+def test_a_failed_question_about_the_delivery_shows_no_older_answer(proof, monkeypatch):
+    at = clock(monkeypatch)
+    proof.look("?ask=Sandbox")
+    proof.tries = [Record(sendAttemptResult=Record(value="TIMED_OUT"), attemptDate=1700000000000)]
+    assert len(proof.look("?status=Sandbox").json()["stores"]["Sandbox"]["delivery"]["attempts"]) == 1
+    at(ap.CHECK_STATUS_S + 1)
+    proof.fail = TimeoutError("no")
+    doc = proof.look("?status=Sandbox").json()
+    delivery = doc["stores"]["Sandbox"]["delivery"]
+    assert doc["asked_now"] and delivery["answer"] == {"ok": False, "error": "no_clear_answer"} and delivery["attempts"] == []
+    at(2 * ap.CHECK_STATUS_S + 2)
+    proof.fail = None                                              # the question itself is not forgotten: it can be asked again
+    assert len(proof.look("?status=Sandbox").json()["stores"]["Sandbox"]["delivery"]["attempts"]) == 1
 
 
 def test_only_a_signed_test_notice_counts_as_arrived(proof, monkeypatch):

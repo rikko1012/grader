@@ -40,6 +40,12 @@ No receipt, key or subscription number is ever written to a log.
 
 Proof without a purchase: Apple can be asked to send one signed TEST notification to our own address. If it arrives and passes the check above,
 key, bundle, root certificate and address are right. Only the owner's GET /admin/apple_check.json does that (check()), never by itself.
+What it does not say:
+- Until the app's first release in the App Store only ask=Sandbox proves anything (it needs SCOUT_APPLE_TESTERS=1, which also opens the product
+  to test purchases). Developers report that until then the live store answers 401 to every call, whatever the key. So a 401 for Production
+  beside an accepted Sandbox is no reason to replace the key.
+- Apple sends TEST in the version 2 format whatever is chosen in App Store Connect. Real notices come in it only if "Version 2" is chosen
+  there, for the Production and for the Sandbox address: look at it by eye. Notices in the old format are refused here (400).
 """
 import base64
 from collections import OrderedDict
@@ -655,6 +661,8 @@ def _call(client, row, now, ask):
             row.pop(old, None)
         row["asked"] = now
     else:
+        for old in ("attempts", "status"):       # an answer that fails never stands beside an older list
+            row.pop(old, None)
         row["status_asked"] = now
     try:
         if ask:
