@@ -212,6 +212,10 @@ def test_build_sets_the_forms_own_controls_and_narrows_the_pool(engines, fx, mon
         assert out["ok"] and f"Left out: {gone}." in out["said"] and [s[0] for s in sent] == ["generate-view"], out
         assert gone not in [n for s in legs() for n in s] and len(legs()) == 1
         assert f"Left out: {gone}." in p.locator("#hub-generated").inner_text()
+        sent.clear()                                                          # the saved batch built again keeps what it left out
+        p.evaluate("document.querySelector('#hub-generated').insertAdjacentHTML('beforeend', '<button class=t-fresh data-hub=\"fresh-batch\">x</button>'); document.querySelector('.t-fresh').click()")
+        p.wait_for_function("() => !document.querySelector('#hub-generate').disabled && /Left out/.test(document.querySelector('#hub-generation-status').textContent) && !document.querySelector('.t-fresh')")
+        assert [s[0] for s in sent] == ["generate-view"] and gone not in [n for s in legs() for n in s]
         sent.clear()
         out = p.evaluate(BUILD, [{"sports": ["cs2"], "picks": 2, "slips": 1, "chance_first": True}, []])
         assert out["ok"] and "Highest chance first." in out["said"] and out["words"].endswith("highest chance first"), out

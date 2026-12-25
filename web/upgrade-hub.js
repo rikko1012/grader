@@ -447,7 +447,9 @@ export function mount(C) {
     if(d.error){A.said=d.error;return paintAsk();}
     if(d.missing.length){A.said=`Not on the board right now: ${listOf(d.missing.map(x=>`“${x}”`))}. Check the spelling, or try one of these.`;return paintAsk();}
     if(!d.known&&!d.found.length){A.said='Not sure what to show for that. Try one of these.';return paintAsk();}
-    if(slipLike(t)||d.command.picks||d.command.slips||d.command.entry){A.build={command:d.command,found:d.found};A.said=`${genieWords(d.command,d.found)}.`;return paintAsk();}
+    if(slipLike(t)||d.command.picks||d.command.slips||d.command.entry){
+      if(d.unknown.length){A.said=`Auto-build cannot do ${listOf(d.unknown.map(x=>`“${x}”`))} from here. Try one of these.`;return paintAsk();}
+     A.build={command:d.command,found:d.found};A.said=`${genieWords(d.command,d.found)}.`;return paintAsk();}
     const issue=askApply(d.command,d.found,d.unknown);
     if(issue){A.said=issue;paintAsk();}
   }
