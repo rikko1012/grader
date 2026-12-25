@@ -341,7 +341,7 @@ export function mount(C) {
     const none=sports.filter(s=>!have.includes(s));
     if(none.length)return no(`Auto-build has no ${listOf(none.map(s=>SPORTS[s]||s))} picks right now.`);
     if(!sports.length)return no('Choose at least one sport.');
-    if(c.book&&!C.PLATFORMS[c.book])return no(`Auto-build makes slips for PrizePicks and Underdog, not ${appSaid(c.book)}.`);
+    if(c.book&&!C.PLATFORMS[c.book]?.types)return no(`Auto-build makes slips for PrizePicks and Underdog, not ${appSaid(c.book)}.`);
     const mixed=c.sports?.length>1;
     let book=c.book||$('hub-generation-book').value, note='';
     if(mixed&&book==='underdog'&&!c.book){book='prizepicks';note='Platform is now PrizePicks: Underdog does not publish mixed-sport entries.';}
@@ -412,7 +412,7 @@ export function mount(C) {
   const askTest=sport=>H.ask?.test&&H.ask.sport===H.sport&&sport===H.sport?H.ask.test:null;
   function askSortBack(){if(!H.ask?.sorted)return;const b=H.ask.back;if(H.sort===H.ask.sort)Object.assign(H,{sort:b.sort,sortDir:b.sortDir,sortChosen:b.sortChosen});H.ask.sorted=false;}
   function askDrop(){if(!H.ask&&!H.asking&&!A.said&&!A.perm)return;askSortBack();H.ask=null;H.asking='';A.seq++;Object.assign(A,{busy:false,perm:false,said:'',build:null});paintAsk();}
-  const askExamples=()=>{const on=mineFirst(allowed()),a=on[0],b=on[1]||a;return [`best ${(SPORTS[a]||'').toLowerCase()} unders`,`${(SPORTS[b]||'').toLowerCase()} overs B or better`,'what starts in the next hour'];};
+  const askExamples=()=>{const on=mineFirst(allowed()),word=s=>/^[A-Z][a-z]+$/.test(SPORTS[s])?SPORTS[s].toLowerCase():SPORTS[s];return [`best ${word(on[0])} unders`,`${word(on[1]||on[0])} overs B or better`,'what starts in the next hour'];};
   function paintAsk() {
     const box=$('hub-genie');if(!box||A.perm)return;
     const live=askOn(), offer=!A.busy&&!A.said&&(H.asking||A.offer)||'';
@@ -431,12 +431,13 @@ export function mount(C) {
     if(H.q!==was||!kind){H.page=0;paintBoard();}
     paintAsk();
   }
+  const slipLike=t=>/\b(?:slips?|parlays?|flex|[2-6][ -]?(?:picks?|legs?|man))\b/i.test(t);          /* a request for a slip is read, and built, as Auto-build's */
   async function askBoard(text,allow) {
     const t=String(text||'').trim();if(!t||A.busy)return;
     const tok=++A.seq;Object.assign(A,{busy:true,perm:false,said:'',build:null,text:t});paintAsk();
     if(matchMedia('(pointer: coarse)').matches)$('hub-q').blur();                 /* the keyboard would lie over the answer */
     let d;
-    try{d=await genieRead('board',t,allow);if(!d.error&&!d.ask){
+    try{d=await genieRead(slipLike(t)?'build':'board',t,allow);if(!d.error&&!d.ask){
         const c=d.command,s=c.sports?.length?c.sports.filter(x=>allowed().includes(x)):d.found.some(f=>!f.out)?[...new Set(d.found.filter(f=>!f.out).flatMap(f=>f.sports))]:H.sport==='all'||c.stats?.length?allowed():[H.sport];
         await Promise.allSettled(s.map(x=>C.loadBoard(x)));}}
     catch(e){d={error:'Answers are not available right now. Try again.'};}
@@ -446,14 +447,15 @@ export function mount(C) {
     if(d.error){A.said=d.error;return paintAsk();}
     if(d.missing.length){A.said=`Not on the board right now: ${listOf(d.missing.map(x=>`“${x}”`))}. Check the spelling, or try one of these.`;return paintAsk();}
     if(!d.known&&!d.found.length){A.said='Not sure what to show for that. Try one of these.';return paintAsk();}
-    if(d.command.picks||d.command.slips||d.command.entry){A.build={command:d.command,found:d.found};A.said=`${genieWords(d.command,d.found)}.`;return paintAsk();}
+    if(slipLike(t)||d.command.picks||d.command.slips||d.command.entry){A.build={command:d.command,found:d.found};A.said=`${genieWords(d.command,d.found)}.`;return paintAsk();}
     const issue=askApply(d.command,d.found,d.unknown);
     if(issue){A.said=issue;paintAsk();}
   }
   function askApply(c,found,unknown=[]) {
-    const mine=allowed(), yes=found.filter(f=>!f.out);
+    const mine=allowed(), yes=found.filter(f=>!f.out), was=H.ask;           /* the next request starts from the tab and app the member chose, not the last request's */
+    const tab=was&&H.sport===was.sport?was.back.sport:H.sport, app=was&&H.book===was.book?was.back.book:H.book;
     if(c.sports?.length&&!c.sports.some(s=>mine.includes(s)))return `${listOf(c.sports.map(s=>SPORTS[s]||s))} is not on your board right now.`;
-    let sports=c.sports?.length?c.sports.filter(s=>mine.includes(s)):yes.length?[...new Set(yes.flatMap(f=>f.sports))]:H.sport==='all'?[]:[H.sport];
+    let sports=c.sports?.length?c.sports.filter(s=>mine.includes(s)):yes.length?[...new Set(yes.flatMap(f=>f.sports))]:tab==='all'?[]:[tab];
     const rowsOf=s=>[...R.boards[s].recs.values()].filter(r=>!C.started(r)&&!unavailableReason(r)), fit=c.stats?.length?statTest(c.stats):null;
     let stats=null;
     if(fit){
@@ -471,14 +473,14 @@ export function mount(C) {
     H.research?.home();if(H.research?.active())H.research.clear();
     H.mySport=null;askedSport=sport;waitingSport=H.pendingOpen=H.pendingShare=null;
     const one=stats?.size===1?[...stats][0]:null, tests=[found.length?genieTest(found):null,stats&&!one?r=>stats.has(statKey(r)):null,sports.length>1?r=>sports.includes(r.sport):null].filter(Boolean);
-    const book=c.book||H.book;
+    const book=c.book||app;
     Object.assign(H,{sport,book,later:null,q:'',asking:'',side:c.side||'all',stat:one&&sport!=='all'?one:'all',league:'all',game:'all',minGrade:min||'all',soonOnly:c.soon===true,onlyDiff:false,watched:false,freshOnly:false,movedOnly:false,page:0,view:'list'});
     if(one&&sport==='all')tests.push(r=>statKey(r)===one);
     const key=c.chance_first||c.sort==='chance'?'chance':c.sort==='grade'?(SORT_KEYS.includes('grade')?'grade':'chance'):c.sort==='start'?'start':null;
     if(key){H.research?.resetOrder();Object.assign(H,{sort:key,sortDir:sortDirOf(key),sortChosen:true});}
     const said=genieWords({...c,sports:sports.length?sports:undefined,book:book==='all'?undefined:book,...(key==='chance'?{chance_first:true}:{})},found);
     A.offer='';A.said='';
-    H.ask={sport,test:tests.length?r=>tests.every(t=>t(r)):null,chip:[...nameSaid(found),!one&&c.stats?.length?listOf(c.stats):'',sports.length>1?listOf(sports.map(s=>SPORTS[s])):''].filter(Boolean).join(', '),
+    H.ask={sport,book,test:tests.length?r=>tests.every(t=>t(r)):null,chip:[...nameSaid(found),!one&&c.stats?.length?listOf(c.stats):'',sports.length>1?listOf(sports.map(s=>SPORTS[s])):''].filter(Boolean).join(', '),
       line:`${said||'All lines'}${unknown.length?`. Not used: ${listOf(unknown.map(x=>`“${x}”`))}`:''}`,sig:'',back,sorted:!!key,sort:key};
     H.ask.sig=askSig();
     $('hub-q').value='';section('board');scrollTop();load(false,visibleSports(),true);paintAsk();
