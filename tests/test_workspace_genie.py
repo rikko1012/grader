@@ -466,3 +466,26 @@ def test_board_answers_name_the_letters_members_read(monkeypatch):
             assert got["board_scope"] == "the NBA board"          # and only the boards that were read are named
     finally:
         distinct_api._BOARDS.pop("nba", None)
+
+
+def test_the_best_player_answer_never_compares_two_stats(monkeypatch):
+    """live 2026-12-25 (5787c89e): one player's pass yards led the team's 'Pass+Rush yards' when nobody else had that stat"""
+    import distinct_api
+    import workspace_api as wa
+    import workspace_books as wb
+
+    def row(i, who, stat, label, proj):
+        return {"sport": "nfl", "player": {"name": who, "team": "DET"}, "event": {"id": "e1", "start_utc": "2099-01-01T00:00:00Z", "status": "scheduled"},
+                "market": {"stat": stat, "stat_label": label, "period": "full", "period_label": "Full game"},
+                "offer": {"platform": "prizepicks", "offer_id": str(i), "line": 20.5, "over": {"offered": True}, "under": {"offered": True}},
+                "scout": {"side": "over", "p_over": .61, "p_under": .39, "p_side": .61, "projection": proj, "grade": "B"}}
+    rows = [row(1, "Passer", "pass_rush_yds", "Pass+Rush yards", 270.0), row(2, "Passer", "pass_yds", "Pass yards", 257.0),
+            row(3, "Runner", "rush_yds", "Rush yards", 105.0), row(4, "Second", "rush_yds", "Rush yards", 31.0)]
+    monkeypatch.setattr(wb, "records", lambda srv, sport: (rows, {}))
+    monkeypatch.setattr("grade_every.for_slips", lambda sport, recs: recs)
+    distinct_api._BOARDS.pop("nfl", None)
+    try:
+        got = wa._genie_board_context(None, "nfl", rows[0], "best player on this team", {"team"})
+        assert got["team_stat"] == "Rush yards" and [x["player"] for x in got["team_players"]] == ["Runner", "Second"]
+    finally:
+        distinct_api._BOARDS.pop("nfl", None)

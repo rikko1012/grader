@@ -5186,7 +5186,13 @@ def _genie_board_context(srv, sport, rec, question, need):
         # Rank teammates by actual player output (projection -> L10 avg -> line) on the card's stat first
         all_pl = [it for r in team_recs for it in (_genie_row_item(r, cur_label, allow_ungraded=True),) if it]
         same_stat = [x for x in all_pl if x["_skey"] == cur_skey]
-        pool = same_stat if len({x["_pkey"] for x in same_stat}) >= 2 else all_pl
+        pool = same_stat
+        if len({x["_pkey"] for x in same_stat}) < 2:         # nobody to compare with: the stat most teammates have, never two stats in one list
+            by = {}
+            for x in all_pl:
+                by.setdefault(x["_skey"], {})[x["_pkey"]] = 1
+            best = max(by, key=lambda k: len(by[k]), default=None)
+            pool = [x for x in all_pl if x["_skey"] == best]
         pool.sort(key=lambda x: (x["_out"], x["_rank"]), reverse=True)
         p_seen, players = set(), []
         for x in pool:
@@ -5196,7 +5202,7 @@ def _genie_board_context(srv, sport, rec, question, need):
                 if len(players) >= 5:
                     break
         ctx["team"] = cur_team
-        ctx["team_stat"] = (same_stat[0]["stat"] if same_stat else (players[0]["stat"] if players else ""))
+        ctx["team_stat"] = players[0]["stat"] if players else ""
         ctx["team_players"] = _genie_clean(players)
         ctx["team_top"] = _genie_clean(top)
 
