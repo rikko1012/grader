@@ -481,6 +481,37 @@ def test_a_payment_apple_still_tries_to_take_leads_to_apple_and_not_to_whop(plan
     assert p.evaluate("Object.keys(localStorage)") == []
 
 
+# What builds 8 and 9 of the app say with 'failed' (ios/Grader/Purchase.swift, AccessIssue.words), word for word. The app's code is not on this branch,
+# and the page knows two of these faults by their words: change them there and here together.
+SENTENCES = {
+    "Restore purchases": ["Apple took the order, but its record couldn’t be checked. Tap Restore purchases. That never charges you.",
+                          "You’re subscribed, but another membership is signed in on this phone. Sign out first, then tap Restore purchases. That never charges you."],
+    "Open my Apple subscription": ["Apple is still trying to take your last payment. Check your payment method with Apple. Nothing new was bought.",
+                                   "Apple is still trying to take your last payment. Check your payment method with Apple."],
+    "Try again for $19.99 a month\nThrough Apple. You confirm next.": [
+        "Apple’s plans didn’t load. Check your connection, then try again. Nothing was bought.",
+        "New Apple subscriptions are paused right now. Please try again later. Nothing was bought.",
+        "Prop Grader didn’t answer. Check your connection, then try again. Nothing was bought.",
+        "Another membership is signed in on this phone. Sign out first, then subscribe. Nothing was bought.",
+        "Another membership is signed in on this phone. Sign out first, then subscribe, or tap Restore if you already paid.",
+        "This iPhone doesn’t allow purchases. Check Screen Time in Settings, then try again, or tap Restore if you already paid.",
+        "This plan isn’t available in your App Store right now. Tap Restore if you already paid.",
+        "Apple didn’t complete this purchase (code 12). Check your Apple Account in Settings, then try again. Nothing was bought.",
+        "Apple hasn’t confirmed a payment (code 12). You can try again, or tap Restore if you already paid.",
+        "The connection to Apple dropped. Apple hasn’t confirmed a payment. You can try again, or tap Restore if you already paid.",
+        "This stopped because your session changed. You can try again, or tap Restore if you already paid.", NEUTRAL]}
+
+
+@pytest.mark.parametrize("first", list(SENTENCES))
+def test_every_sentence_of_the_app_leads_to_its_own_way_on(plan, first):
+    p = plan()
+    for text in SENTENCES[first]:
+        p.evaluate("localStorage.clear()"); p.reload(); p.wait_for_selector("#tour[data-scene='4']"); p.evaluate(PRICES)
+        tapped(p); say(p, "checking"); say(p, "failed", text)
+        assert dock(p)[0] == first and (out(p) > 0) is first.startswith("Try again"), text
+        assert p.locator("#dock [data-act='restore']").count() == 1, text
+
+
 @pytest.mark.parametrize("then", ["yearly", "weekly", "back", "whop"])
 def test_only_the_plan_on_the_tapped_button_is_ordered(phone, site, sells, whop, then):
     """A Whop account without a plan is asked about first. Whoever goes elsewhere meanwhile has not said yes to that."""
@@ -538,6 +569,19 @@ def test_a_plan_on_whop_that_waits_for_its_payment_is_sold_no_second_one(phone, 
         clean(p)
 
 
+def test_a_plan_on_whop_that_waits_for_its_payment_finds_no_way_round_to_the_plans(phone, site, sells, monkeypatch):
+    """The walk itself: Back from the sign-in screen, Get started, then Plans at the top right."""
+    import whop_auth
+    monkeypatch.setattr(whop_auth, "past_due", lambda user: True)
+    make, show = phone
+    p = show(make(shell="priceless", direct=True, session=cookie(False)))
+    p.evaluate(PRICES)
+    p.locator("#in .back").tap(); p.wait_for_function("document.documentElement.dataset.open === ''")
+    p.locator("#dock [data-act='start']").tap(); p.wait_for_selector("#tour[data-scene='0']")
+    p.locator("#skip").tap(); p.wait_for_selector("#tour[data-scene='4']")
+    assert dock(p) == ["Update your card on Whop"] and out(p) == 0 and p.locator(".stop").count() == 0
+
+
 # ---------------------------------------------------------------- nothing is printed over anything, nothing is cut in half
 @pytest.mark.parametrize("size", ROOM)
 def test_the_words_under_the_plans_and_the_list_keep_apart(plan, size):
@@ -588,6 +632,21 @@ def test_the_moment_after_paying(plan, size, moving):
     assert p.evaluate(lost) == 0 and "Your plan is active." in p.locator("#opened").inner_text() and "This does not charge you again." in p.locator("#opened").inner_text()
     p.locator("#opened .cta").tap()
     assert [m["action"] for m in bought(p)] == ["subscribe", "restore"]
+
+
+def test_a_tap_on_open_my_board_is_answered_while_the_app_is_still_busy(plan):
+    """The app can need 25 seconds for a paid board and says nothing to a tap meanwhile. The button does, sends one word and is there again."""
+    p = plan(once="(t => { window.setTimeout = (f, ms, ...a) => t(f, ms === 8000 ? 300 : ms, ...a); })(window.setTimeout.bind(window))")
+    tapped(p); say(p, "confirm"); say(p, "opening")
+    b = p.locator("#opened .cta")
+    b.tap()
+    assert b.inner_text() == "One moment" and b.get_attribute("aria-disabled") == "true"
+    b.tap(force=True)
+    assert [m["action"] for m in bought(p)] == ["subscribe", "restore"]
+    p.wait_for_function("document.querySelector('#opened .cta').textContent === 'Open my board'")
+    assert b.get_attribute("aria-disabled") is None
+    b.tap()
+    assert [m["action"] for m in bought(p)] == ["subscribe", "restore", "restore"]
 
 
 def test_the_board_opens_by_itself_when_the_sign_in_is_there(plan, site):
