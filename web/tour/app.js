@@ -150,12 +150,13 @@
   const AGAIN = {asked: 5000, checking: 32000};             // no further word by then: the button is there again. Apple refuses to sell a running plan twice
   // What Apple said last about an order, kept across a new start of the app: 'Paid' = the way to the board, for an hour and
   // not once the server knows that this plan has ended. For a day: 'Open' = someone has to approve
-  // it (Apple keeps such a request for 24 hours); 'Took' = Apple took it, but its record could not be read; 'Due' = Apple is still trying to take an
+  // it (Apple keeps that for 24 hours: support.apple.com/105055); 'Took' = Apple took it, but its record could not be read; 'Due' = Apple is still trying to take an
   // earlier payment. With these three there is no way to pay on Whop as well, whatever plan is on and also while Apple's offer is off: that
-  // could be a second payment. Only "paid" ends them, never the end of another try. The phone keeps the time and nothing else.
+  // could be a second payment. Only "paid" ends them, never the end of another try. The phone keeps the time and the plan.
   const MARKS = {}, DAY = 26 * HOUR;
-  const has = (name, long = DAY) => { let at = MARKS[name] || 0; try { at = Math.max(at, Number(localStorage.getItem('pgApple' + name)) || 0); } catch (e) { /* storage is blocked: this page still knows */ } return Math.abs(Date.now() - at) < long; };
-  const keep = (name, on) => { MARKS[name] = on ? Date.now() : 0; try { if (on) localStorage.setItem('pgApple' + name, String(MARKS[name])); else localStorage.removeItem('pgApple' + name); } catch (e) { /* the same */ } };
+  const mark = name => { let kept = ''; try { kept = localStorage.getItem('pgApple' + name) || ''; } catch (e) { /* storage is blocked: this page still knows */ } return (MARKS[name] || kept).split(' '); };      // '1766700000000 yearly'
+  const has = (name, long = DAY) => Math.abs(Date.now() - Number(mark(name)[0])) < long;
+  const keep = (name, on) => { MARKS[name] = on ? Date.now() + ' ' + ordered : ''; try { if (on) localStorage.setItem('pgApple' + name, MARKS[name]); else localStorage.removeItem('pgApple' + name); } catch (e) { /* the same */ } };
   const paid = () => page.dataset.account !== 'apple-ended' && has('Paid', HOUR), held = () => ['Took', 'Due', 'Open'].find(k => has(k)) || '';
   let phase = '', since = 0, guard = 0, fault = '', shut = false, up = false, ordered = '', deaf = 0, hear = [];
   const quiet = () => { fault = hint = ''; shut = false; };
@@ -175,7 +176,8 @@
       if (!paid()) { if (/Restore purchases/.test(fault)) keep('Took', true); else if (/last payment/.test(fault)) keep('Due', true); }
     }
     if (to === 'pending') keep('Open', true);
-    if (held() && ordered) { S.plan = ordered; T.store(); }      // the order this is about, also if another plan was tapped meanwhile
+    // Apple's sheet was up, or an order still stands: whether anything was bought is not known here, so the app's last sentence about that is left out.
+    if (up || held()) fault = fault.replace(/\s*Nothing (new )?was bought\.$/, '');
     shut = to === 'cancelled' && up && !held(); up = to === 'confirm' || up && to === 'checking';
     turnTo(to === 'checking' || to === 'confirm' ? to : '');
     if (fault) { tick('light'); if (S.step !== T.LAST) T.speak(fault); }
@@ -351,14 +353,15 @@
   }
   const alone = () => paid() || due() || whopDue() || held();      // nothing to choose here: a plan that is paid, or one that waits for its payment or an approval
   function lay() {
-    if (held() && !APPLE.includes(S.plan)) S.plan = (D.plans.find(x => APPLE.includes(x.key)) || Last.plan()).key;
+    const why = held(), about = D.plans.find(x => why && APPLE.includes(x.key) && x.key === mark(why)[1]);      // the plan that was ordered, also if another one was tapped since or the app started anew
+    if (about) S.plan = about.key; else if (why && !APPLE.includes(S.plan)) S.plan = (D.plans.find(x => APPLE.includes(x.key)) || Last.plan()).key;
     const {esc} = T, p = Last.plan(), here = '/pay?plan=' + encodeURIComponent(p.key) + '&amp;from=app', been = S.out === p.key, sells = Boolean(shown);
     const whop = look => '<a class="' + look + '" data-out href="' + esc(Last.checkout(p)) + '">Pay on Whop in your browser' + OUT + '</a>';
     const plus = '<a class="alt plus" data-out href="' + esc(Last.checkout(p)) + '"><span><b>Pay on Whop, get the 1Time Esports plays too</b><small>' + esc(p.whop) + ', outside the app</small></span>' + OUT + '</a>';
     const restore = '<button type="button" data-act="restore">Restore purchases</button>', signs = '<a class="have" data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>',
       links = '<nav class="links" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Support</a></nav>',
       row = restores() ? '<div class="have pair"><a data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>' + restore + '</div>' : signs;
-    const why = held(), then = restores() ? ' If it does not, tap Restore purchases.' : '', alert = fault || hint;
+    const then = restores() ? ' If it does not, tap Restore purchases.' : '', alert = fault || hint;
     const words = alert || (paid() ? '' : why === 'Open' ? 'Someone has to approve this purchase first. Then your board opens here.' + then : why === 'Took' ? 'Apple may have taken your order. Look it up first: tap Restore purchases. That does not charge you.' :
       why === 'Due' ? 'Apple is still trying to take your last payment. Check your payment method with Apple.' : shut ? closed() : '');
     const note = words ? '<div class="told" role="' + (alert ? 'alert' : 'status') + '">' + MARK + '<p>' + esc(words) + '</p></div>' : '';
@@ -380,7 +383,7 @@
       return;
     }
     if (why) {                                             // this one order first: no other plan beside it, and no way to pay on Whop as well
-      const asks = why === 'Open' && shown === 'price' && !(phase in SAYS), first = why === 'Took' ? '<button type="button" class="cta" data-act="restore">Restore purchases</button>' : why === 'Due' ? '<button type="button" class="cta" data-act="manage">Open my Apple subscription</button>' : '';
+      const asks = why === 'Open' && about && shown === 'price' && !(phase in SAYS), first = why === 'Took' ? '<button type="button" class="cta" data-act="restore">Restore purchases</button>' : why === 'Due' ? '<button type="button" class="cta" data-act="manage">Open my Apple subscription</button>' : '';
       T.dock.innerHTML = note + '<div class="acts">' + first + (first ? sells ? buys('alt') : '' : buys('cta')) + '</div>' + (why === 'Took' ? signs : row) +
         (asks ? '<button type="button" class="have" data-act="ask">Was it declined? <b>Ask again</b></button>' : '') + (sells ? terms : '') + links;      // Apple tells nobody that a request was declined
       return;

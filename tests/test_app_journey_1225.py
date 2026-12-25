@@ -20,7 +20,7 @@ BOARD = "/#/board?welcome=1&sports=&apps=&focus=board"
 PAY = "#dock [data-act='apple']"
 OPEN = "Waiting for approval\nNothing is charged before that"
 TOOK = "Apple took the order, but its record couldn't be checked. Tap Restore purchases. That never charges you."
-BILL = "Apple is still trying to take your last payment. Check your payment method with Apple. Nothing new was bought."
+BILL = "Apple is still trying to take your last payment. Check your payment method with Apple."
 NEUTRAL = "Apple hasn’t confirmed a payment. You can try again, or tap Restore if you already paid."
 LATER = "(h => { const now = Date.now.bind(Date); Date.now = () => now() + h * 36e5; })"          # the phone's clock, hours on
 WAITED = "(n => { performance.now = () => n() + 7000; })(performance.now.bind(performance))"
@@ -376,7 +376,7 @@ def test_a_request_that_waits_for_approval_outlives_a_second_try(plan, end):
     say(p, "confirm"); say(p, end, "Prop Grader didn't answer. Check your connection, then try again. Nothing was bought.")
     assert dock(p) == [OPEN] and out(p) == 0
     assert ("Prop Grader didn't answer" if end == "failed" else "approve this purchase") in p.locator("#dock .told").inner_text()
-    assert "Nothing was bought" not in p.locator("#say").text_content()
+    assert "Nothing was bought" not in p.locator("body").inner_text()                             # the app's own sentence says so: a request is open, so nobody knows
     clean(p)
     assert p.evaluate(MIXED) == []
     say(p, "opening")
@@ -384,8 +384,8 @@ def test_a_request_that_waits_for_approval_outlives_a_second_try(plan, end):
 
 
 def test_a_request_that_waits_is_kept_for_a_day_and_across_a_new_start_of_the_app(plan):
-    """Apple keeps it for 24 hours."""
-    p = plan()
+    """Apple keeps it for 24 hours (support.apple.com/105055)."""
+    p = plan(state={"plan": "yearly"})
     tapped(p); say(p, "confirm"); say(p, "pending")
     p.evaluate(LATER + "(24)")
     p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -393,9 +393,12 @@ def test_a_request_that_waits_is_kept_for_a_day_and_across_a_new_start_of_the_ap
     q = p.context.new_page()                               # a new view of the same app: no session of the old one
     q.goto(p.url); q.wait_for_selector("#tour[data-scene='4']"); q.evaluate(PRICES)
     assert dock(q) == [OPEN] and out(q) == 0 and "approve this purchase" in q.locator("#dock .told").inner_text()
-    q.evaluate(LATER + "(48)")
+    assert q.locator(".knob").inner_text() == "$199.99 a year" and "$199.99 a year through Apple. Renews every year" in q.locator("#dock .fine").inner_text()      # it is still about the plan that was ordered
+    q.get_by_role("button", name="Ask again").tap()
+    assert bought(q)[-1]["plan"] == "yearly"
+    say(q, "cancelled"); q.evaluate(LATER + "(48)")
     q.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-    assert dock(q) == [SUB["monthly"], PLUS.format("$24.99 a month")] and q.locator(".stop").count() == 3      # and it does not stand for ever
+    assert dock(q) == [SUB["yearly"], PLUS.format("$249.99 a year")] and q.locator(".stop").count() == 3      # and it does not stand for ever
 
 
 def test_a_request_that_waits_is_known_without_the_phones_storage(plan):
@@ -413,11 +416,21 @@ def test_the_word_about_a_purchase_stands_whatever_plan_is_on(plan, state, text)
     p.evaluate(WAITED)
     press(p)                                               # the finger is back on the page before Apple's word is
     p.locator(".stop[data-id='weekly']").tap()
-    say(p, state, text)
+    say(p, state, text and text + " Nothing was bought.")
+    assert "was bought" not in p.locator("body").inner_text()
     assert (text or "approve this purchase") in p.locator("#dock .told").inner_text() and out(p) == 0 and "Whop" not in p.locator("#dock").inner_text()
     clean(p)
     p.locator("#dock [data-act='ask'], #dock [data-act='apple']:not([aria-disabled])").first.tap()                         # and what is asked again is the plan that was ordered, beside its terms
     assert bought(p)[-1]["plan"] == "monthly" and "$19.99 a month through Apple. Renews every month" in p.locator("#dock .fine").inner_text()
+
+
+def test_after_apples_sheet_the_page_does_not_repeat_that_nothing_was_bought(plan):
+    p = plan()
+    text = "Prop Grader didn't answer. Check your connection, then try again. Nothing was bought."
+    tapped(p); say(p, "checking"); say(p, "failed", text)  # Apple's sheet was never there: that is known
+    assert p.locator("#dock .told").inner_text().strip() == text
+    p.locator(PAY).tap(); say(p, "confirm"); say(p, "failed", "Apple didn't complete this purchase (code 7). Nothing was bought.")
+    assert p.locator("#dock .told").inner_text().strip() == "Apple didn't complete this purchase (code 7)."
 
 
 def test_another_fault_is_told_beside_weekly_as_well(plan):
@@ -429,7 +442,7 @@ def test_another_fault_is_told_beside_weekly_as_well(plan):
     clean(p)
 
 
-@pytest.mark.parametrize("state, text", [("pending", ""), ("failed", TOOK), ("failed", BILL)])
+@pytest.mark.parametrize("state, text", [("pending", ""), ("failed", TOOK), ("failed", BILL + " Nothing new was bought.")])
 def test_the_word_about_a_purchase_stands_while_apples_offer_is_off(plan, monkeypatch, state, text):
     import apple_purchase
     p = plan()
@@ -456,7 +469,7 @@ def test_an_order_apple_took_stays_on_the_screen(plan):
 def test_a_payment_apple_still_tries_to_take_leads_to_apple_and_not_to_whop(plan):
     for size in ((320, 568), (402, 778)):
         p = plan(size=size)
-        tapped(p); say(p, "confirm"); say(p, "failed", BILL)
+        tapped(p); say(p, "confirm"); say(p, "failed", BILL + " Nothing new was bought.")
         assert dock(p)[0] == "Open my Apple subscription" and out(p) == 0 and p.locator("#dock [data-act='restore']").count() == 1
         clean(p)
         assert p.evaluate(MIXED) == []
