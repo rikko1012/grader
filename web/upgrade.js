@@ -2081,7 +2081,7 @@
   const permLine = () => { const s = R.me?.features?.genie_ai; return s !== "yes" && s !== "no" ? "" : `<p class="u-gem-line"><span id="u-ask-ai-s">Google’s Gemini ${s === "yes" ? "reads" : "does not read"} what you type here.</span> <button class="u-link" type="button" id="u-ask-ai" data-u="genie-ai" aria-describedby="u-ask-ai-s">${s === "yes" ? "Turn off" : "Change"}</button></p>`; };
   /* a choice whose saving failed after another line was opened, as in upgrade-hub.js (lostLine, choiceLost, G.sent) */
   const lostLine = () => G.unsaved ? '<p class="u-gem-line" role="alert"><span>Your choice about Google’s Gemini was not saved.</span> <button class="u-link" type="button" data-u="genie-again">Try again</button></p>' : "";
-  const choiceLost = (e) => ![404, 409].includes(e.status) && e.doc?.error !== "daily_limit_reached";
+  const choiceLost = (e) => ![404, 409].includes(e.status) && !["daily_limit_reached", "line_unavailable"].includes(e.doc?.error);
   const lost = (yes, tok) => { if (G.sent !== tok) return; G.unsaved = { yes }; if (!G.busy && !G.perm && P.tab === "genie") paintDrawer(); };
   function askHtml(rec) {
     const k = rec.key + "|" + rec.offer.platform + "|" + P.side;

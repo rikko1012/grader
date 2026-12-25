@@ -4142,9 +4142,9 @@ export function mount(C) {
       <p class="h-gem-note"><a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></p></div>`;
   const permLine=()=>{const s=R.me.features?.genie_ai;return s!=='yes'&&s!=='no'?'':`<p class="h-gem-line"><span id="hub-ask-ai-s">Google’s Gemini ${s==='yes'?'reads':'does not read'} what you type here.</span> <button type="button" id="hub-ask-ai" data-hub="genie-ai" aria-describedby="hub-ask-ai-s">${s==='yes'?'Turn off':'Change'}</button></p>`;};
   /* G.unsaved = {yes}: a choice whose saving failed after another side or line was opened. It belongs to the member, not to the line, so it stands
-     there until it is saved. G.sent = the newest choice sent: an older one that fails late says nothing. choiceLost: did this failure keep it from being saved? The server saves it before it looks at the line (404, 409) and at the day's questions */
+     there until it is saved. G.sent = the newest choice sent: an older one that fails late says nothing. choiceLost: did this failure keep it from being saved? The server saves it before it looks at the line (404, 409, line_unavailable) and at the day's questions */
   const lostLine=()=>G.unsaved?'<p class="h-gem-line" role="alert"><span>Your choice about Google’s Gemini was not saved.</span> <button type="button" data-hub="genie-again">Try again</button></p>':'';
-  const choiceLost=e=>![404,409].includes(e.status)&&e.doc?.error!=='daily_limit_reached';
+  const choiceLost=e=>![404,409].includes(e.status)&&!['daily_limit_reached','line_unavailable'].includes(e.doc?.error);
   const lost=(yes,tok)=>{if(G.sent!==tok)return;G.unsaved={yes};if(!G.busy&&!G.perm&&H.cardTab==='ask')paintBody();};
   const plainSay=x=>(C.localSay||String)(x).replace(/That wish is outside my lamp\.\s*/,'').replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu,'').trim();
   const phoneSheet=()=>launched('share')&&typeof navigator.share==='function'&&matchMedia('(pointer: coarse)').matches;

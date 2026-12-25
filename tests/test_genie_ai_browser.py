@@ -464,12 +464,13 @@ def test_an_older_choice_that_fails_late_does_not_cover_the_newer_one(card, goog
     assert saved(env) == [1] and p.locator(LOST).count() == 0
 
 
-def test_a_choice_that_was_saved_is_never_called_lost(card, google, env):  # noqa: F811
-    """the server keeps the choice before it looks at the line: a line that moved is no lost choice"""
+@pytest.mark.parametrize("code,error", [(409, "offer_changed"), (503, "line_unavailable"), (429, "daily_limit_reached")])
+def test_a_choice_that_was_saved_is_never_called_lost(card, google, env, code, error):  # noqa: F811
+    """the server keeps the choice before it looks at the line and at the day's questions: none of these is a lost choice"""
     p = card()
     typed(p)
     p.wait_for_selector(PANEL)
-    p.route("**/api/upgrade/genie", lambda r: (p.wait_for_timeout(700), r.fulfill(status=409, body='{"error": "offer_changed"}', content_type="application/json")))
+    p.route("**/api/upgrade/genie", lambda r: (p.wait_for_timeout(700), r.fulfill(status=code, body=json.dumps({"error": error}), content_type="application/json")))
     press(p, "Allow")
     with p.expect_response("**/api/upgrade/genie"):
         p.evaluate(UNDER)
