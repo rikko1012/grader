@@ -36,6 +36,8 @@ from urllib.parse import urlencode, urlsplit
 
 import requests
 
+import scout_flags
+
 AUTHORIZE = "https://api.whop.com/oauth/authorize"
 TOKEN = "https://api.whop.com/oauth/token"
 USERINFO = "https://api.whop.com/oauth/userinfo"
@@ -209,10 +211,10 @@ def session_ended(cookie_value):
     return isinstance(s, dict) and _sid(s) in _ENDED
 
 
-# delacct-1224 (account_delete.py, SCOUT_DELETE_ACCOUNT=1): a member who deletes the account data is signed out everywhere. No list of
+# delacct-1224 (account_delete.py; ON, SCOUT_DELETE_ACCOUNT=0 is the undo): a member who deletes the account data is signed out everywhere. No list of
 # sign-ins exists, so a cookie says since when it is one ("at", kept through every renewal), and every one from before the deletion is refused.
 def delete_on():
-    return _env("SCOUT_DELETE_ACCOUNT") == "1"
+    return scout_flags.unless_off("SCOUT_DELETE_ACCOUNT")
 
 
 def signed_in_now():

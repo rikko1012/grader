@@ -39,7 +39,7 @@ input{display:block;width:100%;height:48px;margin-top:8px;padding:0 14px;border:
 section a.btn{color:var(--text);display:flex}
 .btn:disabled{color:var(--off);box-shadow:inset 0 0 0 1px var(--hair);cursor:default}
 #said:empty{display:none}
-#said{margin-top:12px;color:var(--text)}
+#said{margin-top:12px;color:var(--text);scroll-margin-bottom:16px}
 :focus{outline:0}
 :focus-visible:not(h1){outline:2px solid var(--link);outline-offset:2px}
 @media (max-width:359px){h1{font-size:23px}section{padding:14px}}
@@ -108,7 +108,7 @@ section a.btn{color:var(--text);display:flex}
   var f = document.getElementById('f'), w = document.getElementById('w'), go = document.getElementById('go'), said = document.getElementById('said'), busy = false;
   function ready() { return w.value.trim() === '{{WORD}}'; }
   function look() { go.disabled = busy || !ready(); }
-  function stop(words) { busy = false; w.disabled = false; go.textContent = 'Delete my account data'; said.textContent = words; look(); }
+  function stop(words) { busy = false; w.disabled = false; go.textContent = 'Delete my account data'; said.textContent = words; look(); said.scrollIntoView({block: 'nearest'}); }
   w.addEventListener('input', function () { said.textContent = ''; look(); });
   f.addEventListener('submit', function (e) {
     e.preventDefault();
@@ -121,6 +121,7 @@ section a.btn{color:var(--text);display:flex}
       if (r.status === 409 || r.status === 401) { location.reload(); return; }
       if (r.status === 429) { stop('Too many tries. Wait a minute, then try again.'); return; }
       return r.json().catch(function () { return {}; }).then(function (d) {      /* only our own word for it says that nothing was deleted */
+        if (d && d.error === 'in_a_minute') { stop('This is not possible right now. Nothing was deleted. Try again in a minute.'); return; }
         stop(r.status < 500 || (d && d.error === 'nothing_deleted') ? 'That did not work, and nothing was deleted. Try again.' : 'No clear answer from the server. Wait a moment, then try again.');
       });
     }).catch(function () { stop('No answer from the server. Check your connection, then try again.'); });

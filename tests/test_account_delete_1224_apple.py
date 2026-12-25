@@ -14,7 +14,7 @@ def bought(apple, http, monkeypatch, tmp_path):  # noqa: F811
     for k in ("SPORTS_API", "SPORTS_UI", "SPORTS_UPSTREAM"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("CS2_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "1")
+    monkeypatch.delenv("SCOUT_DELETE_ACCOUNT", raising=False)
     monkeypatch.setattr(ad, "begin", lambda srv: None)
     ad.reset()
     client, url = http
@@ -42,7 +42,7 @@ def test_the_cookie_says_since_when_and_keeps_it(bought, monkeypatch):
     old = ap.PREFIX + w._sign(dict(s, chk=s["chk"] - 7 * 86400))          # asked long ago: renewed by the next visit
     renewed = ap.session(old)["renew"][0]
     assert w.signed_in_at(renewed) == s["at"]
-    monkeypatch.delenv("SCOUT_DELETE_ACCOUNT")
+    monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "0")
     assert "at" not in w._unsign(buy()[len(ap.PREFIX):])                  # switched off: the cookie of before
     assert ap.session(renewed)["ok"]
 

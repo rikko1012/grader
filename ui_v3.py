@@ -19,6 +19,8 @@ import re
 import threading
 from pathlib import Path
 
+import scout_flags
+
 WEB = Path(__file__).resolve().parent / "web"
 V3 = WEB / "v3"
 COOKIE = "scout_v3"
@@ -230,8 +232,8 @@ def tools_new_on():
 
 def delete_on():
     """delacct-1224 (account_delete.py): the row "Delete account" on the account card and under the sign-in gate (web/v3/account-delete.*):
-    OFF unless SCOUT_DELETE_ACCOUNT=1 (read per request, no deploy). Off = both bundles are the earlier bytes."""
-    return os.environ.get("SCOUT_DELETE_ACCOUNT", "").strip() == "1"
+    ON unless SCOUT_DELETE_ACCOUNT=0 (read per request, no deploy). Off = both bundles are the earlier bytes."""
+    return scout_flags.unless_off("SCOUT_DELETE_ACCOUNT")
 
 
 def app_feel_on():

@@ -8,7 +8,6 @@ import sqlite3
 import threading
 import time
 from http.server import ThreadingHTTPServer
-from pathlib import Path
 
 import pytest
 
@@ -52,7 +51,7 @@ def site(whop, monkeypatch, tmp_path):  # noqa: F811
               "SPORTS_API_MODE", "SPORTS_API_BASE", "SPORTS_API_INTERNAL"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("CS2_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "1")
+    monkeypatch.delenv("SCOUT_DELETE_ACCOUNT", raising=False)          # as both services run it: nothing set = on
     monkeypatch.setattr(sb, "DB_PATH", tmp_path / ".cache" / "slip_studio.db")
     monkeypatch.setattr(server, "ADMIN_TOKEN", TOKEN)
     monkeypatch.setattr(reviews, "MIN_FREE_BYTES", 0)
@@ -468,7 +467,7 @@ def test_a_fresh_sign_in_is_really_a_new_one(site):
 def test_the_policy_page_says_it_only_while_it_is_true(site, monkeypatch):
     on = ask(site, "GET", "/privacy").text
     assert on.count(legal.DELETE_WORDS) == 1 and not any(legal.DELETE_WORDS in ask(site, "GET", p).text for p in ("/terms", "/contact"))
-    monkeypatch.delenv("SCOUT_DELETE_ACCOUNT")
+    monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "0")
     off = ask(site, "GET", "/privacy").text
     assert legal.DELETE_WORDS not in off and on.replace(" " + legal.DELETE_WORDS, "") == off
 
@@ -482,14 +481,14 @@ def test_the_app_page_without_a_plan_has_the_link(site, monkeypatch):
     link = b'<a href="/?account=delete">Delete account</a>'
     on = ask(site, "GET", "/", held=held, User_Agent=APP).raw
     assert on.count(link) == 1 and link not in ask(site, "GET", "/", User_Agent=APP).raw
-    monkeypatch.delenv("SCOUT_DELETE_ACCOUNT")
+    monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "0")
     assert ask(site, "GET", "/", held=held, User_Agent=APP).raw == on.replace(link, b"")
 
 
 # ---------------------------------------------------------------------------------------------- the switch
 def test_switched_off_nothing_is_there(full, monkeypatch):
     held, plain = cookie(), w._sign({"u": A, "n": "m", "ok": True, "chk": NOW - 9, "exp": NOW + 9000})
-    monkeypatch.delenv("SCOUT_DELETE_ACCOUNT")
+    monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "0")
     before = everything(full.dir)
     for path in ("/web/account/delete.html", "/account/delete.html", "/account/delete", "/v3/account-delete.js", "/v3/account-delete.css"):
         assert b"account-delete" not in ask(full, "GET", path, held=held).raw and b"Delete my account data" not in ask(full, "GET", path, held=held).raw, path
@@ -502,16 +501,43 @@ def test_switched_off_nothing_is_there(full, monkeypatch):
     assert w.signed_in_now() == {} and w.session(plain)
     assert "whop.com" not in ask(full, "GET", "/auth/login?fresh=1", held=held).headers["Location"]
     off = {name: ui_v3.bundle(name) for name in ("member.js", "member.css")}
-    monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "1")
+    monkeypatch.delenv("SCOUT_DELETE_ACCOUNT")
     for name, body in off.items():                                      # the earlier bytes, and one more part while it is on
         part = (ui_v3.V3 / ("account-delete" + name[6:])).read_bytes()
         assert part not in body and b"account-delete" not in body and part in ui_v3.bundle(name) and len(ui_v3.bundle(name)) > len(body) + len(part)
     assert changes(before, everything(full.dir)) == ({}, {}) and not (full.dir / "account_deleted.db").exists()
 
 
-def test_the_list_of_default_switches_does_not_turn_it_on():
-    src = Path(scout_flags.__file__).read_text(encoding="utf-8")
-    assert "SCOUT_DELETE_ACCOUNT" in src and all("SCOUT_DELETE_ACCOUNT" not in line or line.strip().startswith("#") for line in src.splitlines())
+def test_one_switch_with_one_meaning_everywhere(monkeypatch):
+    """Four places read it: the sign-in, the page's bundle, the sports service's route and its refusals (its route table: sports/tests)."""
+    from sports import member_delete
+    for value, want in ((None, True), ("", True), ("1", True), ("on", True), ("0", False), (" 0 ", False), ("off", False), ("no", False), ("False", False)):
+        monkeypatch.delenv("SCOUT_DELETE_ACCOUNT", raising=False)
+        if value is not None:
+            monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", value)
+        assert [w.delete_on(), ui_v3.delete_on(), ad.on(), member_delete.on()] == [want] * 4, value
+    for process in scout_flags.PROCESSES:                               # and the owner's list of switches shows it on both services
+        env = {}
+        scout_flags.apply(process, env)
+        assert env["SCOUT_DELETE_ACCOUNT"] == "1" and "SCOUT_DELETE_ACCOUNT" in scout_flags.names(process)
+
+
+def test_switched_off_half_way_it_goes_on_when_it_is_back(full, monkeypatch):
+    before, real = everything(full.dir), ad.STEPS["reviews"]
+    monkeypatch.setitem(ad.STEPS, "reviews", lambda user: (_ for _ in ()).throw(sqlite3.OperationalError("database is locked")))
+    assert ask(full, "POST", ad.ROUTE, order(), cookie()).json["done"] is False
+    monkeypatch.setitem(ad.STEPS, "reviews", real)
+    monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "0")
+    forget()                                                            # the restart that brings the new value
+    half = everything(full.dir)
+    BEGIN(server)
+    assert ad._ST["worker"] is None and changes(half, everything(full.dir)) == ({}, {})
+    monkeypatch.delenv("SCOUT_DELETE_ACCOUNT")
+    forget()
+    assert ad._load() and not w.session(cookie(ago=900))
+    ad._work(ad._ST["jobs"][A], server)
+    assert ad._ST["jobs"][A].told()
+    check_deleted(before, everything(full.dir))
 
 
 # ---------------------------------------------------------------------------------------------- the sports service, seen from here
@@ -522,9 +548,14 @@ def sports(full, monkeypatch):
     monkeypatch.setenv("SPORTS_UI", "1")
     monkeypatch.setenv("SPORTS_UPSTREAM", "https://sports.example.test")
     monkeypatch.setenv("SPORTS_TOKEN_SECRET", "s" * 40)
-    it = type("Sports", (), {"calls": calls, "answer": {"done": True}})
+    it = type("Sports", (), {"calls": calls, "answer": {"done": True}, "ready": {"ready": True}, "asked": []})
 
     def post(url, token, body):
+        if body == {"ask": True}:
+            it.asked.append(url)
+            if isinstance(it.ready, Exception):
+                raise it.ready
+            return it.ready
         calls.append((url, token, body))
         if isinstance(it.answer, Exception):
             raise it.answer
@@ -563,3 +594,20 @@ def test_while_the_sports_service_is_not_done_nobody_says_deleted(full, sports, 
     ad._work(job, server)
     assert job.told() and sports.calls[-1][2]["until"] == job.back      # and nothing newer than the return is named
     assert "Your account data is deleted." in ask(full, "GET", ad.LAST, Cookie=note).text
+
+
+NOT_FOUND = lambda code=404: ad.urllib.error.HTTPError("u", code, "x", email.message.Message(), io.BytesIO())      # noqa: E731
+
+
+@pytest.mark.parametrize("ready", [NOT_FOUND(), NOT_FOUND(503), OSError("refused"), TimeoutError("slow"), ValueError("no json"), {}, {"done": True}, {"ready": 1}, []],
+                         ids=["older version", "busy", "restarting", "slow", "a gateway's page", "empty", "another answer", "not a yes", "a list"])
+def test_while_the_sports_service_is_not_ready_nothing_is_deleted(full, sports, ready):
+    sports.ready = ready
+    before, held = everything(full.dir), cookie()
+    r = ask(full, "POST", ad.ROUTE, order(), held)
+    assert (r.code, r.json) == (503, {"error": "in_a_minute"}) and not r.cookies and len(sports.asked) == 1 and not sports.calls
+    assert changes(before, everything(full.dir)) == ({}, {}) and not (full.dir / "account_deleted.db").exists() and not ad._ST["jobs"]
+    assert w.session(held) and 'id="w"' in ask(full, "GET", ad.PAGE, held=held).text               # still signed in, on the same screen
+    sports.ready = {"ready": True}                                      # a minute later
+    assert ask(full, "POST", ad.ROUTE, order(), held).json == {"ok": True, "done": True, "next": ad.LAST}
+    check_deleted(before, everything(full.dir))

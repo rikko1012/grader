@@ -25,7 +25,7 @@ def env(monkeypatch):
     monkeypatch.delenv("SPORTS_TOKEN_SECRET_PREV", raising=False)
     monkeypatch.setenv("SPORTS_API", "1")
     monkeypatch.delenv("SPORTS_API_MODE", raising=False)
-    monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "1")
+    monkeypatch.delenv("SCOUT_DELETE_ACCOUNT", raising=False)                           # nothing set = on
     monkeypatch.setitem(web.ROUTES, md.ROUTE, ("sports.member_delete:route", web.MEMBER, ("POST",)))
     monkeypatch.setattr(md, "_GONE", {"path": None, "at": {}})
     monkeypatch.setattr(md, "_RUNS", {})
@@ -206,9 +206,22 @@ def test_an_answer_nobody_collected_is_not_the_answer_to_the_next_deletion(port)
     assert "ann9" not in repr(dump()) and not md._RUNS
 
 
-def test_the_route_is_there_only_with_the_switch():
+def test_the_question_before_a_deletion_changes_nothing(port, monkeypatch):
+    """The web service asks it before it deletes anything (account_delete.ready)."""
+    before, token = dump(), authtoken.mint("ann")["token"]
+    assert call(port, "POST", md.ROUTE, token, {"ask": True}) == (200, {"ready": True})
+    assert dump() == before and not md._RUNS and not md._path().exists() and call(port, "GET", "/api/sports/picks/mine", token)[0] == 200
+    assert call(port, "POST", md.ROUTE, None, {"ask": True})[0] == 401 and call(port, "POST", md.ROUTE, token, {"ask": True, "at": 1})[0] == 400
+    with monkeypatch.context() as m:                    # its own record cannot be read: no yes
+        m.setattr(md, "_load", lambda: (_ for _ in ()).throw(sqlite3.OperationalError("database is locked")))
+        assert call(port, "POST", md.ROUTE, token, {"ask": True})[0] >= 500
+    monkeypatch.delitem(web.ROUTES, md.ROUTE)           # an older version, or switched off
+    assert call(port, "POST", md.ROUTE, token, {"ask": True})[0] == 404
+
+
+def test_the_route_is_there_unless_switched_off():
     code = "import json; from sports import web, member_delete as m; print(json.dumps([m.ROUTE in web.ROUTES, m.refused('m_x', 0)]))"
-    for value, want in (("1", [True, False]), ("0", [False, False]), (None, [False, False])):
+    for value, want in ((None, [True, False]), ("1", [True, False]), ("0", [False, False]), ("off", [False, False])):
         env = {k: v for k, v in os.environ.items() if k != "SCOUT_DELETE_ACCOUNT"}
         out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=dict(env, **({"SCOUT_DELETE_ACCOUNT": value} if value else {})), capture_output=True, text=True, timeout=120)
         assert json.loads(out.stdout.strip().splitlines()[-1]) == want, out.stderr[-500:]

@@ -1,7 +1,9 @@
 """account_delete.py - a member deletes the account data (delacct-1224; Apple App Review Guideline 5.1.1(v)).
 
-Switched OFF until SCOUT_DELETE_ACCOUNT=1 (read per request). The sports service keeps member rows on its own disk and reads the same
-switch: it must be set there too, or a deletion stays "still being deleted".
+ON; SCOUT_DELETE_ACCOUNT=0 is the undo (read per request here). The sports service keeps member rows on its own disk and reads the same
+switch: set it on both. The two services restart at different moments, so sports is asked first (ready()): while it runs an older version, is
+switched off or does not answer, nothing is deleted, nobody is signed out, and the page says to try again in a minute. With 0 a deletion that
+had begun rests too, and goes on when the switch is back.
 
   GET  /?account=delete      the screen: what goes, what stays, that a plan keeps running; then the word DELETE and the button
   POST /api/account/delete   {"word": "DELETE", "member": <the member key the screen was made for>}
@@ -436,34 +438,54 @@ def _post(url, token, body):
 ROUTE_SPORTS = "/api/sports/account/delete"
 
 
-def _sports(srv, job, late):
-    """True: deleted there, or this server knows of no sports service at all. Everything else is tried again, a missing setting too: the
-    member's picks can lie on that service's disk while it is switched off here."""
+def _reach(srv, user, body):
+    """-> (what, the answer). "ok": it answered. "no": another answer or none. "none": this server knows of no sports service at all.
+    "unset": a setting is missing here, or sports is switched off here for a while."""
     import workspace_sports
     env = lambda k: (os.environ.get(k) or "").strip()                                                     # noqa: E731
     bases = [b for b in (workspace_sports.internal_base(), env("SPORTS_API_BASE").rstrip("/") or env("SPORTS_UPSTREAM").rstrip("/")) if b]
     bases = [b if "://" in b else "http://" + b for b in bases]          # the proxy's upstream is host:port
     if not bases:
         if env("SPORTS_API_MODE").lower() == "inprocess" or not any(env(k).lower() in ("1", "true", "yes", "on", "owner") for k in ("SPORTS_API", "SPORTS_UI")):
-            return True                     # no sports here, or inside this process (a developer's machine only)
+            return "none", {}               # no sports here, or inside this process (a developer's machine only)
         _say("sports is on, but its address is not set")
-        return False
-    hk = _Hook(job.user)
+        return "unset", {}
+    hk = _Hook(user)
     srv.Handler._sports_route(hk, urlparse("/api/sports/token"), {})
     if not hk.out or hk.out[0] != 200:
         _say("no sports token")
-        return False
-    doc = json.loads(hk.out[1])
+        return "unset", {}
+    token = json.loads(hk.out[1])["token"]
     for i, base in enumerate(bases):
         try:
-            return _post(base, doc["token"], {"at": job.at, "until": max(job.at, job.back or int(time.time())), "late": late}).get("done") is True
+            doc = _post(base, token, body)
+            return "ok", doc if isinstance(doc, dict) else {}
         except urllib.error.HTTPError as e:
-            _say(f"the sports service answered {e.code}" + (" (is SCOUT_DELETE_ACCOUNT=1 set there?)" if e.code == 404 else ""))
-            return False
+            _say(f"the sports service answered {e.code}" + (" (an older version, or SCOUT_DELETE_ACCOUNT=0 there)" if e.code == 404 else ""))
+            return "no", {}
         except (urllib.error.URLError, OSError, ValueError) as e:
             if i + 1 == len(bases) or isinstance(e, TimeoutError):
                 _say("the sports service did not answer: " + type(e).__name__)
-                return False
+                return "no", {}
+
+
+def _sports(srv, job, late):
+    """True: deleted there, or there is no sports service. Everything else is tried again, a missing setting too: the member's picks can lie
+    on that service's disk while it is switched off here."""
+    what, doc = _reach(srv, job.user, {"at": job.at, "until": max(job.at, job.back or int(time.time())), "late": late})
+    return what == "none" or doc.get("done") is True
+
+
+def ready(srv, user):
+    """Asked before the first thing is written: can the sports service do its part now? At a release one of the two services is the older one
+    for a while, and there a deletion would stay half done until the other has followed. A missing setting here is no reason to refuse: that
+    can last for days, and the deletion waits for it by itself."""
+    try:
+        what, doc = _reach(srv, user, {"ask": True})
+    except Exception as e:                              # noqa: BLE001
+        _say("sports: " + type(e).__name__)
+        return False
+    return what in ("none", "unset") or doc.get("ready") is True
 
 
 # ---------------------------------------------------------------------------------------------------------------- the work
@@ -658,6 +680,8 @@ def handle_post(h, srv, n):
         return h.send(409, {"error": "account_changed"})
     if not _recent(h):
         return h.send(409, {"error": "sign_in_again"})
+    if not ready(srv, user):                            # nothing was written: the member stays signed in and all the data stands
+        return h.send(503, {"error": "in_a_minute"})
     try:
         job = delete(user, srv)
     except (sqlite3.Error, OSError) as e:               # nothing was deleted and nobody was signed out: the page says so for this word only

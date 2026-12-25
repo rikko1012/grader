@@ -64,7 +64,7 @@ def until(p, expression):
 
 @pytest.fixture(autouse=True)
 def switched_on(monkeypatch):
-    monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "1")
+    monkeypatch.delenv("SCOUT_DELETE_ACCOUNT", raising=False)
     ad.reset()
     yield
     ad.reset()
@@ -188,6 +188,12 @@ def test_what_goes_wrong_is_said_and_can_be_tried_again(browser, real, monkeypat
     monkeypatch.setattr(ad, "delete", lambda *a: (_ for _ in ()).throw(OSError("disk")))
     p.click("#go")
     until(p, "document.getElementById('said').textContent.startsWith('That did not work, and nothing was deleted')")
+    monkeypatch.setattr(ad, "ready", lambda *a: False)                  # the sports service is restarting
+    p.click("#go")
+    until(p, "document.getElementById('said').textContent === 'This is not possible right now. Nothing was deleted. Try again in a minute.'")
+    assert p.locator("#go").is_enabled() and p.locator("#w").input_value() == "DELETE" and p.evaluate(LOOK) == []
+    until(p, "(r => r.top >= 0 && r.bottom <= innerHeight)(document.getElementById('said').getBoundingClientRect())")         # the whole sentence is on the screen
+    shot(p, "try-again-320-dark")
     monkeypatch.setattr(ad, "_recent", lambda h: False)                 # the quarter of an hour ran out while the page was open
     p.click("#go")
     until(p, "document.body.innerText.includes('Sign in again first')")
@@ -250,8 +256,54 @@ def test_the_row_in_tools(app, monkeypatch):
         until(p, "document.querySelector('h1') && document.querySelector('h1').textContent === 'Delete account'")
 
 
+# what is seen of a row on the glass: page pixels times the size the page is shown at
+ROW = """e => { const s = getComputedStyle(e), r = e.getBoundingClientRect(), z = visualViewport.scale;
+  return {high: r.height, glass: r.height * z, font: parseFloat(s.fontSize), letters: parseFloat(s.fontSize) * z, scale: z}; }"""
+LIVE = {"SCOUT_CLASSIC_BOARD": "0", "SCOUT_RECORD_PAGE": "0", "SCOUT_WORKSPACE_V2": "1", "SCOUT_RESEARCH_1220": "1", "SCOUT_APP_FEEL": "1"}
+
+
+@pytest.mark.parametrize("name, size, theme", [("app-dark", (402, 778), "dark"), ("app-light", (402, 778), "light"), ("computer-light", (1366, 850), "light")])
+def test_the_row_is_as_large_as_the_rows_of_the_more_menu(browser, real, monkeypatch, name, size, theme):
+    """The way there as a member goes it, at the size the iPhone app shows its pages (ui_v3.app_scale: 0.75) and on a computer."""
+    for k, v in LIVE.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("SCOUT_APP_SCALE", raising=False)
+    phone = size[0] < 700
+    c = browser.new_context(viewport={"width": size[0], "height": size[1]}, color_scheme=theme, device_scale_factor=2 if phone else 1,
+                            **({"user_agent": APP, "is_mobile": True, "has_touch": True} if phone else {}))
+    c.route("https://**/*", lambda r: r.abort())
+    c.add_cookies([{"name": w.COOKIE, "value": held(), "url": real.url}])
+    c.add_init_script("try{localStorage.setItem('scout-theme','%s');localStorage.setItem('scout-tour-v1','seen')}catch(e){}" % theme)
+    p = c.new_page()
+    p.set_default_timeout(25000)
+    p.errors = []
+    p.on("pageerror", lambda e: p.errors.append(str(e)) if "ResizeObserver" not in str(e) else None)
+    p.goto(real.url + "/#/tools")
+    row = p.locator("#hub-tools-body .v3-acct a.v3-del")
+    row.wait_for()
+    p.wait_for_timeout(1500)
+    mine, out = row.evaluate(ROW), p.locator("#hub-tools-body .v3-acct a[href='/auth/logout']").evaluate(ROW)
+    shot(p, name + "-row")
+    p.locator("[data-v3=more]:visible").first.click()
+    p.wait_for_timeout(900)
+    theirs = {a: p.locator(f"#sc-v3-more .sc-more__a[href='{a}']").evaluate(ROW) for a in ("/reviews", "/terms", "/privacy", "/contact")}
+    p.locator("#sc-v3-more .sc-more__a[href='/reviews']").scroll_into_view_if_needed()
+    shot(p, name + "-more-menu")
+    assert all(mine == t for t in theirs.values()), (mine, theirs)
+    assert mine["scale"] == pytest.approx(.75 if phone else 1, abs=.01) and mine["high"] >= 44 and mine["letters"] >= 11
+    assert mine["high"] >= out["high"] and mine["font"] == out["font"] and p.errors == []
+    p.keyboard.press("Escape")
+    p.wait_for_timeout(500)
+    row.click()
+    until(p, "document.querySelector('h1') && document.querySelector('h1').textContent === 'Delete account'")
+    assert p.evaluate(LOOK) == []
+    shot(p, name + "-screen")
+    shot(p, name + "-screen-whole", full=True)
+    c.close()
+
+
 def test_switched_off_there_is_no_row(app, monkeypatch):
-    monkeypatch.delenv("SCOUT_DELETE_ACCOUNT")
+    monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "0")
     p = app()
     p.evaluate("location.hash = '#/tools'")
     p.locator("#hub-tools-body .v3-acct a[href='/auth/logout']").wait_for()

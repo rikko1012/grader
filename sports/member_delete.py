@@ -2,8 +2,9 @@
 
   POST /api/sports/account/delete   {"at": <when the member deleted>, "until": <rows from before this second go>, "late": true|false}
                                     -> {"done": true} everything is gone | {"done": false} still at it, ask again
+                                   {"ask": true} -> {"ready": true}, and nothing else happens: the web service asks before it deletes anything
 
-The route exists only with SCOUT_DELETE_ACCOUNT=1 on THIS service (else unknown, 404). The web service calls it with a token it minted for that
+The route is there unless SCOUT_DELETE_ACCOUNT=0 on THIS service (then unknown, 404, as in a version before it). The web service calls it with a token it minted for that
 member; who is deleted is the token's subject and nothing else. Deleted: tracked picks and their results (picks.db), loaded / copied events
 (slips.db), questions and answers (assistant.db), and the same member's lines in both spools, blanked at equal length because the worker keeps
 byte offsets into those files. Kept: copied slips (nameless), today's question count (the daily limit; the assistant's own purge takes it).
@@ -14,13 +15,14 @@ refuses such tokens until they have all expired. The web service calls a second 
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 import sys
 import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
+
+import scout_flags
 
 from . import authtoken, config
 
@@ -33,7 +35,7 @@ _RUNS = {}                      # (subject, late, when they deleted) -> the thre
 
 
 def on() -> bool:
-    return (os.environ.get("SCOUT_DELETE_ACCOUNT") or "").strip() == "1"
+    return scout_flags.unless_off("SCOUT_DELETE_ACCOUNT")
 
 
 def _path():
@@ -184,6 +186,9 @@ def delete(sub, until: int) -> bool:
 # ------------------------------------------------------------------------------------------------------- the route
 def route(req):
     body = req.json()
+    if body == {"ask": True}:
+        _load()                                         # a record that cannot be read is no yes (the answer is an error then)
+        return 200, {"ready": True}
     at, until, now = (body.get("at"), body.get("until"), time.time()) if isinstance(body, dict) else (None, None, 0)
     if not all(type(x) is int for x in (at, until)) or not at <= until <= now + authtoken.LEEWAY_S:
         return 400, {"error": "bad_request"}

@@ -1,4 +1,4 @@
-/* account-delete.js (delacct-1224, SCOUT_DELETE_ACCOUNT=1): the way to "Delete account" (account_delete.py, /?account=delete). One quiet row at
+/* account-delete.js (delacct-1224; SCOUT_DELETE_ACCOUNT=0 takes it away): the way to "Delete account" (account_delete.py, /?account=delete). One quiet row at
    the foot of the account card in Tools (account.js), and one line under the sign-in gate for somebody signed in whose plan has ended: they
    never see Tools. A plain link, so it works before anything else on the page does. It writes nothing. */
 (function () {
