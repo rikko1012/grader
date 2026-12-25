@@ -486,7 +486,14 @@
     plan(id) { if (!(phase in SAYS)) quiet(); pick(id); },
     apple(_, b, e) { if (e.isTrusted) buy('subscribe', b); },
     ask(_, b, e) { if (e.isTrusted) buy('subscribe', b); },
-    restore(_, b, e) { if (e.isTrusted) buy('restore', b); },
+    restore(_, b, e) {
+      if (!e.isTrusted || b.hasAttribute('aria-disabled')) return;
+      buy('restore', b);
+      if (!b.closest('#opened')) return;                   // the app may still be at it, and then a tap on this gets no answer from it: the button gives one
+      const said = b.textContent;
+      b.setAttribute('aria-disabled', 'true'); b.textContent = 'One moment';
+      setTimeout(() => { b.removeAttribute('aria-disabled'); b.textContent = said; }, 4000);
+    },
     manage(_, b, e) { if (e.isTrusted && !send('pgPurchase', {action: 'manage'})) b.remove(); }});
   window.pgPrices = prices;
 })();
