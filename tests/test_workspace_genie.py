@@ -383,3 +383,51 @@ def test_the_cards_own_book_is_not_a_better_line():
     out = genie.answer(doc, "x", "over", ["books"])
     assert out["cards"][0]["small"] == "already the best Over line listed" and [r[0] for r in out["cards"][0]["rows"]] == ["Betrivers"]
     assert "easiest Over line listed" not in " ".join(out["sentences"])
+
+
+def test_board_wide_questions_answer_from_verified_board_context():
+    bc = {
+        "team": "NAVI",
+        "team_top": [
+            {"player": "s1mple", "team": "NAVI", "sport": "CS2", "stat": "Maps 1-2 Kills", "side": "Over", "line": 38.5, "grade": "B+", "chance": 0.612},
+            {"player": "b1t", "team": "NAVI", "sport": "CS2", "stat": "Maps 1-2 Kills", "side": "Under", "line": 31.5, "grade": "B", "chance": 0.594},
+        ],
+        "match": "NAVI vs FaZe",
+        "match_top": [
+            {"player": "ropz", "team": "FaZe", "sport": "CS2", "stat": "Maps 1-2 Kills", "side": "Over", "line": 34.5, "grade": "A", "chance": 0.648},
+            {"player": "s1mple", "team": "NAVI", "sport": "CS2", "stat": "Maps 1-2 Kills", "side": "Over", "line": 38.5, "grade": "B+", "chance": 0.612},
+        ],
+        "player_other": [
+            {"player": "s1mple", "team": "NAVI", "sport": "CS2", "stat": "Maps 1-2 Headshots", "side": "Under", "line": 14.5, "grade": "B", "chance": 0.588},
+        ],
+        "board_scope": "the CS2 board",
+        "multi_sport": False,
+        "board_top": [
+            {"player": "ZywOo", "team": "Vitality", "sport": "CS2", "stat": "Maps 1-2 Kills", "side": "Over", "line": 39.5, "grade": "A+", "chance": 0.675},
+        ],
+    }
+    doc = dict(DOC, board_context=bc)
+    team = genie.answer(doc, "Who's the best player on this team?", "over")
+    assert team["matched"] and team["removed_numbers"] == 0 and team["topics"] == ["team"]
+    assert "s1mple" in team["sentences"][0] and "61.2%" in team["sentences"][0] and "b1t" in team["sentences"][1]
+    assert team["cards"][0]["big"] == "s1mple"
+
+    match = genie.answer(doc, "Who else plays well in this match?", "over")
+    assert match["matched"] and match["removed_numbers"] == 0 and "ropz" in match["sentences"][0] and "64.8%" in match["sentences"][0]
+
+    other = genie.answer(doc, "What other props does he have?", "over")
+    assert other["matched"] and other["removed_numbers"] == 0 and "Headshots" in other["sentences"][0] and "14.5" in other["sentences"][0]
+
+    top = genie.answer(doc, "What are the best props on the board tonight?", "over")
+    assert top["matched"] and top["removed_numbers"] == 0 and "ZywOo" in top["sentences"][0] and "67.5%" in top["sentences"][0]
+
+
+def test_http_genie_reads_live_board_for_team_and_board_questions(genv, monkeypatch):
+    monkeypatch.setenv("SCOUT_GENIE", "1")
+    _, d = body(genv)
+    st, out = post(genv, "genie", dict(d, question="Who's the best player on this team?"))
+    assert st == 200 and out["matched"] and out["removed_numbers"] == 0 and out["topics"] == ["team"]
+    assert "Highest graded on" in out["sentences"][0] or "No open graded props" in out["sentences"][0]
+    st, out2 = post(genv, "genie", dict(d, question="What are the best props on the board tonight?"))
+    assert st == 200 and out2["matched"] and out2["removed_numbers"] == 0 and out2["topics"] == ["board_top"]
+    assert "Top graded props on" in out2["sentences"][0] or "No open graded props" in out2["sentences"][0]
