@@ -148,7 +148,7 @@ def api_base():
     return os.environ.get("SPORTS_API_BASE", "").strip().rstrip("/") if mode() == "service" else ""
 
 
-def _token(member, allowed, admin, headers):
+def _token(member, allowed, admin, headers, delete=None):
     if (headers.get("Sec-Fetch-Site") or "").lower() == "cross-site":
         _bump("token_refused")
         return _j(403, {"error": "cross_site"})
@@ -158,7 +158,7 @@ def _token(member, allowed, admin, headers):
     is_admin = bool(admin())
     user = member() or ("admin" if is_admin else None) or "local"
     try:
-        t = authtoken.mint(str(user), "admin" if is_admin else "member")
+        t = authtoken.mint(str(user), "admin" if is_admin else "member", delete=delete)
     except authtoken.TokenError:
         return _j(503, {"error": "sports_auth_not_configured"})
     _bump("token_minted")
@@ -295,9 +295,10 @@ def inprocess_member(user):
 
 
 # ------------------------------------------------------------------------------------------------------ the hook
-def handle_get(path, raw_query, query, member, allowed, admin, headers):
+def handle_get(path, raw_query, query, member, allowed, admin, headers, delete=None):
     """-> (status, body_bytes, content_type, headers). Called by server.py's hook only when the path's flag is on
-    (SPORTS_UI for /sports and /sports/<asset>, SPORTS_API for /api/sports/*)."""
+    (SPORTS_UI for /sports and /sports/<asset>, SPORTS_API for /api/sports/*). delete: the order of account_delete.py that this token is for;
+    a request never gives one."""
     if path == "/sports" or path.startswith("/sports/"):
         if path == '/sports/expansion.html':
             sport = 'tennis' if query.get('sport') == 'tennis' else 'soccer'
@@ -319,7 +320,7 @@ def handle_get(path, raw_query, query, member, allowed, admin, headers):
                 body = member_labels.mark_html(body)
         return 200, body, got[1], {"Cache-Control": "private, no-cache"}
     if path == "/api/sports/token":
-        return _token(member, allowed, admin, headers)
+        return _token(member, allowed, admin, headers, delete)
     if path == "/api/sports/whoami":
         return _whoami(member, allowed, admin)
     if path == "/api/sports/admin/gateway":

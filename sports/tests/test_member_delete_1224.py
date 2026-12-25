@@ -159,6 +159,11 @@ def port(full):
     srv.server_close()
 
 
+def order(port, body, user="ann", now=None):
+    """As the web service sends it: the order stands in the token too."""
+    return call(port, "POST", md.ROUTE, authtoken.mint(user, now=now, delete=body)["token"], body)
+
+
 def call(port, method, path, token=None, body=None):
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
     c.request(method, path, body=json.dumps(body) if body is not None else None, headers={"Authorization": "Bearer " + token} if token else {})
@@ -175,10 +180,13 @@ def test_over_http(port):
     before = dump()
     assert call(port, "POST", md.ROUTE, body=body)[0] == 401 and call(port, "POST", md.ROUTE, "st1.x.y", body)[0] == 401
     for bad in ({}, [], {"at": "1", "until": now}, {"at": now, "until": now - 5}, {"at": now, "until": now + 9999}, {"at": True, "until": now}):
-        assert call(port, "POST", md.ROUTE, old, bad)[0] == 400, bad
+        assert order(port, bad)[0] == 400, bad
+    for token, sent in ((old, body), (old, {"ask": True}), (authtoken.mint("ann", delete={"ask": True})["token"], body), (authtoken.mint("ann", delete=body)["token"], {**body, "late": True})):
+        assert call(port, "POST", md.ROUTE, token, sent) == (403, {"error": "not_allowed"})      # a member's own token, and one for another order
+    assert call(port, "GET", "/api/sports/picks/mine", authtoken.mint("ann", delete=body)["token"])[0] == 401
     assert dump() == before and call(port, "GET", "/api/sports/picks/mine", old)[0] == 200
     end = time.time() + 30
-    while call(port, "POST", md.ROUTE, authtoken.mint("ann")["token"], body) != (200, {"done": True}):
+    while order(port, body) != (200, {"done": True}):
         assert time.time() < end
     assert not any("ann1" in repr(v) for v in dump().values())
     assert call(port, "GET", "/api/sports/picks/mine", old) == (401, {"error": "members_only", "why": "deleted"})      # a token from before
@@ -187,13 +195,14 @@ def test_over_http(port):
     assert call(port, "GET", "/api/sports/picks/mine", old)[0] == 401
     new = authtoken.mint("ann", now=now + 1)["token"]                                   # signed in again: empty
     assert call(port, "GET", "/api/sports/picks/mine", new)[1]["picks"] == []
-    assert call(port, "POST", md.ROUTE, old, body)[0] == 200                            # the deletion itself is never refused
+    assert call(port, "POST", md.ROUTE, old, body)[0] == 401                            # it starts no deletion either
+    assert order(port, body, now=now - 5)[0] == 200                                     # the deletion itself is never refused
 
 
 def test_an_answer_nobody_collected_is_not_the_answer_to_the_next_deletion(port):
     now = int(time.time())
     first, second = {"at": now - 60, "until": now - 60, "late": False}, {"at": now, "until": now, "late": False}
-    assert call(port, "POST", md.ROUTE, authtoken.mint("ann")["token"], first)[0] == 200
+    assert order(port, first)[0] == 200
     done = threading.Thread(target=lambda: None)
     done.start(), done.join()
     for key in ((sub("ann"), False), (sub("ann"), False, now - 60)):                    # finished, but the web service had stopped listening
@@ -201,7 +210,7 @@ def test_an_answer_nobody_collected_is_not_the_answer_to_the_next_deletion(port)
     track("ann", "ann9", at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 30)))
     picks.ingest()
     end = time.time() + 30
-    while call(port, "POST", md.ROUTE, authtoken.mint("ann")["token"], second) != (200, {"done": True}):
+    while order(port, second) != (200, {"done": True}):
         assert time.time() < end
     assert "ann9" not in repr(dump()) and not md._RUNS
 
@@ -209,14 +218,14 @@ def test_an_answer_nobody_collected_is_not_the_answer_to_the_next_deletion(port)
 def test_the_question_before_a_deletion_changes_nothing(port, monkeypatch):
     """The web service asks it before it deletes anything (account_delete.ready)."""
     before, token = dump(), authtoken.mint("ann")["token"]
-    assert call(port, "POST", md.ROUTE, token, {"ask": True}) == (200, {"ready": True})
+    assert order(port, {"ask": True}) == (200, {"ready": True})
     assert dump() == before and not md._RUNS and not md._path().exists() and call(port, "GET", "/api/sports/picks/mine", token)[0] == 200
-    assert call(port, "POST", md.ROUTE, None, {"ask": True})[0] == 401 and call(port, "POST", md.ROUTE, token, {"ask": True, "at": 1})[0] == 400
+    assert call(port, "POST", md.ROUTE, None, {"ask": True})[0] == 401 and order(port, {"ask": True, "at": 1})[0] == 400
     with monkeypatch.context() as m:                    # its own record cannot be read: no yes
         m.setattr(md, "_load", lambda: (_ for _ in ()).throw(sqlite3.OperationalError("database is locked")))
-        assert call(port, "POST", md.ROUTE, token, {"ask": True})[0] >= 500
+        assert order(port, {"ask": True})[0] >= 500
     monkeypatch.delitem(web.ROUTES, md.ROUTE)           # an older version, or switched off
-    assert call(port, "POST", md.ROUTE, token, {"ask": True})[0] == 404
+    assert order(port, {"ask": True})[0] == 404
 
 
 def test_the_route_is_there_unless_switched_off():

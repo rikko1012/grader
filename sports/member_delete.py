@@ -5,7 +5,8 @@
                                    {"ask": true} -> {"ready": true}, and nothing else happens: the web service asks before it deletes anything
 
 The route is there unless SCOUT_DELETE_ACCOUNT=0 on THIS service (then unknown, 404, as in a version before it). The web service calls it with a token it minted for that
-member; who is deleted is the token's subject and nothing else. Deleted: tracked picks and their results (picks.db), loaded / copied events
+member and for this very order: the body stands in the token too, word for word, and without that nothing is done. A member's own token, which
+every browser can get, starts no deletion. Who is deleted is the token's subject and nothing else. Deleted: tracked picks and their results (picks.db), loaded / copied events
 (slips.db), questions and answers (assistant.db), and the same member's lines in both spools, blanked at equal length because the worker keeps
 byte offsets into those files. Kept: copied slips (nameless), today's question count (the daily limit; the assistant's own purge takes it).
 
@@ -185,7 +186,9 @@ def delete(sub, until: int) -> bool:
 
 # ------------------------------------------------------------------------------------------------------- the route
 def route(req):
-    body = req.json()
+    if req.delete is None or req.delete != req.json():
+        return 403, {"error": "not_allowed"}
+    body = req.delete
     if body == {"ask": True}:
         _load()                                         # a record that cannot be read is no yes (the answer is an error then)
         return 200, {"ready": True}

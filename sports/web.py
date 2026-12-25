@@ -173,6 +173,7 @@ class Request:
     member: str | None = None
     role: str | None = None
     rest: str = ""
+    delete: dict | None = None              # the order signed into the token of a deletion (member_delete.py)
 
     def json(self):
         if not self.body:

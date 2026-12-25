@@ -8319,16 +8319,16 @@ class Handler(BaseHTTPRequestHandler):
         user = whop_auth.cookie_user(self.cookie(whop_auth.COOKIE)) if allow else None      # read from the signed cookie: a member off the
         return bool(user) and sports_allow_id(user) in allow and self._sports_owner()       # list never reaches Whop on a page load
 
-    def _sports_route(self, u, q):
+    def _sports_route(self, u, q, delete=None):
         """Sports answers through sports/gateway.py (standard library only). In the default SPORTS_API_MODE=service the
         sports API runs in its own process / Render service: this thread only mints a member token after the server-side
         paid check, serves the static page, or answers 404 - it never runs sports queries. Any sports failure is a 503
-        for that sports request only (sports/tests/test_isolation_server.py)."""
+        for that sports request only (sports/tests/test_isolation_server.py). delete: only from account_delete.py, never from a request."""
         try:
             from sports import gateway
             code, body, ctype, hdrs = gateway.handle_get(
                 u.path, u.query, q, member=lambda: (self.member() or {}).get("user"), allowed=self.allowed,
-                admin=lambda: self.authed(q.get("token")), headers=self.headers)
+                admin=lambda: self.authed(q.get("token")), headers=self.headers, delete=delete)
         except Exception as e:                          # noqa: BLE001 - sports must not break esports
             sys.stderr.write(f"  sports route failed: {type(e).__name__}: {str(e)[:200]}\n")
             return self.send(503, {"error": "sports_unavailable"})
