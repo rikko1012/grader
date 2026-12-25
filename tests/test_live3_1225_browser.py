@@ -52,6 +52,34 @@ def test_open_cards_say_the_new_chance_at_once_and_read_it_at_a_moment_of_their_
         assert p.evaluate(CARD) == "58.7%" and not p.evaluate("()=>document.getElementById('hub-card').hidden") and not g.errs
 
 
+def test_a_card_that_waits_for_its_document_is_whole_and_can_be_used(engine, board):
+    """The wait is up to thirty seconds: nothing on the card may look busy, be blocked or still say the old chance, and Add works."""
+    look = """()=>{const c=document.getElementById('hub-card'),b=[...c.querySelectorAll('[data-hub*="detail-add"]')];
+        return {busy:[...c.querySelectorAll('[aria-busy="true"]')].map(x=>x.className||x.id),add:b.map(x=>[x.textContent.trim(),x.disabled||x.inert||!!x.closest('[inert]')]),
+                text:c.innerText,said:(%s)()}}""" % CARD
+    with Page(engine, board, PHONE) as g:
+        p = g.p
+        a = sided(g)[1]
+        documents(p, a)
+        p.evaluate(OPEN, a)
+        p.wait_for_function(READY, timeout=20000)
+        p.wait_for_timeout(1500)
+        was = p.evaluate(look)
+        p.evaluate("()=>{__read.length=0;Math.random=()=>.9}")
+        board.put(numbers({a: .613}))
+        p.wait_for_function(f"()=>({CARD})()==='61.3%'", timeout=9000)
+        p.wait_for_timeout(1500)
+        now = p.evaluate(look)
+        assert not p.evaluate("()=>__read.length")                                    # it still waits
+        assert was["busy"] == now["busy"] == [] and was["add"] and now["add"] == was["add"], (was["add"], now["busy"], now["add"])
+        assert was["said"] != "61.3%" and was["said"] not in now["text"], (was["said"], now["text"])
+        slips = p.evaluate("()=>JSON.stringify(localStorage).length")
+        p.evaluate("()=>[...document.querySelectorAll('#hub-card [data-hub*=\"detail-add\"]')].find(x=>x.offsetParent).click()")
+        p.wait_for_timeout(800)
+        assert p.evaluate("()=>JSON.stringify(localStorage).length") != slips or p.evaluate(look)["add"] != now["add"]
+        assert not p.evaluate("()=>__read.length") and not g.errs
+
+
 def test_a_card_that_is_closed_while_it_waits_reads_nothing(engine, board):
     with Page(engine, board, PHONE) as g:
         p = g.p
