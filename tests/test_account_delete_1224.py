@@ -481,7 +481,7 @@ def test_the_app_page_without_a_plan_has_the_link(site, monkeypatch):
     on = ask(site, "GET", "/", held=held, User_Agent=APP).raw
     assert on.count(link) == 1 and link not in ask(site, "GET", "/", User_Agent=APP).raw
     monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "0")
-    assert ask(site, "GET", "/", held=held, User_Agent=APP).raw == on.replace(link, b"")
+    assert ask(site, "GET", "/", held=held, User_Agent=APP).raw == on.replace(link, b"").replace(b'<span class="hlong">&nbsp;with signing in</span>', b" with signing in")
 
 
 # ---------------------------------------------------------------------------------------------- the switch

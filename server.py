@@ -8427,7 +8427,10 @@ class Handler(BaseHTTPRequestHandler):
         def tour():
             import tour_v2
             body = tour_v2.app_page(web_file, account) if tour_v2.app_on() else None
-            return body.replace(b'<a href="/terms">Terms</a></nav>', b'<a href="/terms">Terms</a><a href="/?account=delete">Delete account</a></nav>', 1) if body and leave else body
+            if body and leave:                          # four links in one line: a phone under 390 px says "Help" (web/tour/app.css .hlong)
+                body = body.replace(b'>Help with signing in</a>', b'>Help<span class="hlong">&nbsp;with signing in</span></a>', 1)
+                body = body.replace(b'<a href="/terms">Terms</a></nav>', b'<a href="/terms">Terms</a><a href="/?account=delete">Delete account</a></nav>', 1)
+            return body
 
         leave = bool(account) and whop_auth.delete_on()      # delacct-1224: signed in without a plan, so without the account card
         ways = [(("page", "app-tour", account, *(("delete",) if leave else ())), "app_tour_fallback", tour)]

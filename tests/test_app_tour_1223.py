@@ -23,7 +23,7 @@ from tests.test_upgrade_gate import env  # noqa: F401
 APP = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 PropGraderApp/1.0"
 SAFARI = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Version/17.4 Mobile/15E148 Safari/604.1"
 CODES = ("expired", "whop", "no_account", "failed")
-SIZES = [(320, 568), (390, 763), (402, 778), (430, 839)]                  # what is left of the screen inside the app
+SIZES = [(320, 568), (375, 647), (390, 763), (402, 778), (430, 839)]                  # what is left of the screen inside the app
 LANDING = b"<html><title>the landing</title></html>"
 REAL = whop_auth.session, whop_auth.cookie_valid, whop_auth.has_access, whop_auth.cookie_user                          # the shared fixture puts simple stand-ins in their place
 F0 = {"step": 0, "calls": {}, "app": "", "k": 1, "mode": "", "sport": "all", "plan": "", "door": 0, "in": False}
