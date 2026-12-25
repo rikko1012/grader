@@ -135,7 +135,7 @@ def _entry_slips(srv, e, allowed, sports, known, now=None):
     import workspace_ev as we
     now = time.time() if now is None else now
     p = we.params({"app": e["app"], "entry": e["entry"], "n": str(e["n"])}, known)
-    d = we.build(srv, p, dict.fromkeys(seen_of(allowed), True))
+    d = we.build(srv, p, dict.fromkeys(seen_of(allowed), True), model=False)
     pos = _fresh_positive(d)
     head = {"app": e["app"], "app_label": we.APP_LABEL[e["app"]], "entry": e["entry"], "entry_label": we.ENTRY_WORD.get(e["entry"], e["entry"]),
             "n": e["n"], "break_even": d.get("break_even"), "american": d.get("american"), "positive_legs": len(pos),

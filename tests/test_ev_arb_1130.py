@@ -327,7 +327,7 @@ def test_ev_expiry_is_the_oldest_source_past_its_limit():
 def test_entry_without_enough_positive_legs_reports_how_many_more(monkeypatch):
     rows = [{"key": f"nba|prizepicks|{i}", "side": "over", "basis": "market", "ev": 0.05, "sport": "nba", "event": f"G{i}"} for i in range(2)]
     monkeypatch.setattr(we, "params", lambda q, known: ("prizepicks", "flex", 5))
-    monkeypatch.setattr(we, "build", lambda srv, p, allowed, now=None: {"rows": rows, "rows_total": 112, "break_even": 0.54})
+    monkeypatch.setattr(we, "build", lambda srv, p, allowed, now=None, **_k: {"rows": rows, "rows_total": 112, "break_even": 0.54})
     head, _ = wa_auto._entry_slips(None, {"app": "prizepicks", "entry": "flex", "n": 5}, {"nba": True}, ["nba"], [])
     assert head["slips"] == [] and head["positive_legs"] == 2 and head["games"] == 2 and head["needed"] == 3
     rows.extend({"key": f"nba|prizepicks|x{i}", "side": "over", "basis": "market", "ev": 0.05, "sport": "nba", "event": "G0"} for i in range(4))

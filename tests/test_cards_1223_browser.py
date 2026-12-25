@@ -583,3 +583,69 @@ def test_an_opponent_list_that_was_not_built_yet_is_asked_for_again_on_an_untouc
         assert len(asked) == 3                                     # a list that is there is not asked again
     finally:
         c.close()
+
+
+SPANS = """() => [...document.querySelectorAll('#hub-rows>tr[data-record] .h-strip')].map(s => [...s.querySelectorAll('.h-hit')].map(h => {
+  const r = document.createRange(); r.selectNodeContents(h);
+  const a = [...r.getClientRects()].filter(q => q.width); return [h.textContent, Math.min(...a.map(q => q.left)), Math.max(...a.map(q => q.right))]; }))"""
+HEADS = """() => { const mid = n => { const b = n.getBoundingClientRect(); return b.left + b.width / 2; };
+  return [[...document.querySelectorAll('.h-strip-th')].map(mid), [...document.querySelector('#hub-rows>tr[data-record] .h-strip').children].map(mid)]; }"""
+
+
+@pytest.mark.parametrize("width", [1280, 1400, 1401, 1920])
+def test_a_season_of_160_games_keeps_clear_of_the_h2h_count(browser, v3, monkeypatch, width):
+    """afterreview-1225: on the wide board "124/160" stood on the H2H count beside it"""
+    real = board
+
+    def long_season():
+        rows = [r for r in real() if r["history"]]
+        for r in rows:
+            r["history"].update(l5=tally(5, 0), l10=tally(10, 0), l20=tally(16, 4), h2h=dict(tally(10, 2), opponent="SAS"), season=dict(tally(124, 36), season="2027"))
+        return rows + [r for r in real() if not r["history"]]
+    monkeypatch.setitem(globals(), "board", long_season)
+    c, p = nba(browser, v3, width, 900, wait="#hub-rows>tr[data-record]")
+    try:
+        rows = [r for r in p.evaluate(SPANS) if r[-1][0].endswith("/160")]
+        assert len(rows) >= 5, rows
+        for r in rows:
+            gaps = [b[1] - a[2] for a, b in zip(r, r[1:])]
+            assert len(r) == 5 and min(gaps) >= 1.5, (r, gaps)
+        head, cells = p.evaluate(HEADS)
+        assert max(abs(a - b) for a, b in zip(head, cells)) < 1, (head, cells)           # each count stays under its own heading
+        assert not p.errors
+    finally:
+        c.close()
+
+
+RING = """() => { const n = document.activeElement, s = getComputedStyle(n), r = n.getBoundingClientRect(), o = parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth);
+  const card = n.closest('tr').getBoundingClientRect();
+  return {on: n.className, line: s.outlineStyle, width: s.outlineWidth, inside: r.left - o >= card.left - .5 && r.right + o <= card.right + .5 && r.top - o >= card.top - .5}; }"""
+
+
+@pytest.mark.parametrize("width", [402, 900])
+def test_the_keys_show_which_card_they_are_on_and_a_finger_does_not(browser, v3, width):
+    """afterreview-1225: the card's reset had taken the focus ring off the row a member steps to"""
+    c, p = nba(browser, v3, width)
+    try:
+        p.keyboard.press("Tab")
+        for what in (".h-player", ".h-star", ".h-add"):
+            p.locator("#hub-rows>tr.pg-card " + what).first.focus()
+            s = p.evaluate(RING)
+            assert s["line"] == "solid" and s["width"] == "2px" and s["inside"], (what, s)
+        if width == 900:                                                        # through an open card: the row that was open has it
+            p.locator("#hub-rows>tr.pg-card .h-player").first.focus()
+            p.keyboard.press("Enter")
+            p.wait_for_function("!document.querySelector('#hub-card').hidden")
+            p.keyboard.press("Escape")
+            p.wait_for_function("document.querySelector('#hub-card').hidden")
+            p.wait_for_function("document.activeElement.classList.contains('h-player')")
+            assert p.evaluate(RING)["line"] == "solid"
+        cdp = c.new_cdp_session(p)                                             # the same page under a finger: no frame is left on a card
+        cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": True})
+        cdp.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 778, "deviceScaleFactor": 1, "mobile": True})
+        p.wait_for_function("matchMedia('(pointer: coarse)').matches")
+        p.locator("#hub-rows>tr.pg-card .h-player").first.focus()
+        assert p.evaluate(RING)["line"] == "none"
+        assert not p.errors
+    finally:
+        c.close()

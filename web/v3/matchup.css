@@ -272,6 +272,11 @@ html[data-ui-v3][data-v3-page] #u-hub .h-pc-arb .h-pc-leg :is(small,.h-pc-leg-ag
   html[data-ui-v3][data-v3-page] #u-hub #hub-table .h-strip .h-hit {font-size:12.5px!important;letter-spacing:-.015em}
   html[data-ui-v3][data-v3-page] #u-hub #hub-table .h-strip .h-hit em {font-size:10px!important}
 }
+/* A season can hold 160 games. "124/160" is wider than a fifth of the column and stood on the H2H count: the five windows share the
+   same room by what each can hold, in the head and in every row alike. */
+@media(min-width:1241px) {
+  html[data-ui-v3][data-v3-page] #u-hub.h-cols #hub-table .h-strip {grid-template-columns:minmax(0,22fr) minmax(0,31fr) minmax(0,35fr) minmax(0,33fr) minmax(0,45fr)}
+}
 @media(min-width:1401px) {
   html[data-ui-v3][data-v3-page] #u-hub #hub-table .h-scout>.h-direction>span {font-size:18px!important}
   /* no word of the wide board is under 11 px: the games in a hit sample, "Books", a line's kind and the small line of a head */

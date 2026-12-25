@@ -417,6 +417,8 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar small u{position:absolut
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__plot.has-years{margin-bottom:14px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bars.is-many .v3p-c2__bar:nth-last-child(even) small{visibility:hidden}
 @container v3card (max-width:559px){
+/* 13 to 19 results of three digits: a number is wider than its bar, so it shows on the picked bar only, as it does at 20 */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bars.is-long .v3p-c2__bar:not([aria-pressed="true"]) b{visibility:hidden}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bars.is-some .v3p-c2__bar:nth-last-child(even) small,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bars.is-many .v3p-c2__bar:not(:nth-last-child(4n+1)) small{visibility:hidden}
 }
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bars:has([aria-pressed="true"]) .v3p-c2__bar:not([aria-pressed="true"]) small{visibility:hidden}

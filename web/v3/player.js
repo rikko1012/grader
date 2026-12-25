@@ -1926,6 +1926,7 @@
     var hasPick = function (g) { return (g.champs || []).some(function (c) { return c && window.ScoutArt.key('champ', c) === pick; }); };
     if (pick && !list.some(hasPick)) pick = null;
     var stacked = false, marked = false;
+    var long = vals.some(function (v) { return raw(v).length > 2; });      /* 251 or 12.5: wider than a bar where many stand side by side */
     /* a bar of another year than the newest one says which: "Nov 23" beside "Nov 1" read as out of order (an NFL card in December) */
     var nowY = ymd((list[0] || {}).date).slice(0, 4), years = false;
     var axisDay = function (g) {
@@ -2115,7 +2116,7 @@
       + '<div class="v3p-c2__sum' + (parlayStrip && !(t && t.push) ? ' is-compact' : '') + '" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
       + factBar
       + (study && n > 20 ? '<div class="v3s-scroll" tabindex="0" role="region" aria-label="All results, scroll to view older games">' : '')
-      + '<div class="v3p-c2__plot' + (years ? ' has-years' : '') + (projBar ? ' has-proj' : '') + '"' + (line != null || n > 20 ? ' style="' + (line != null ? '--ln:' + (line / hi * 100).toFixed(1) + '%;' : '') + (n > 20 ? 'min-width:' + (n * 28 + 60) + 'px' : '') + '"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars' + (n > 12 ? ' is-many' : n > 6 ? ' is-some' : '') + '" data-n="' + n + '">' + bars + '</div>' + projBar + '</div>'
+      + '<div class="v3p-c2__plot' + (years ? ' has-years' : '') + (projBar ? ' has-proj' : '') + '"' + (line != null || n > 20 ? ' style="' + (line != null ? '--ln:' + (line / hi * 100).toFixed(1) + '%;' : '') + (n > 20 ? 'min-width:' + (n * 28 + 60) + 'px' : '') + '"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars' + (n > 12 ? ' is-many' + (long ? ' is-long' : '') : n > 6 ? ' is-some' : '') + '" data-n="' + n + '">' + bars + '</div>' + projBar + '</div>'
       + (study && n > 20 ? '</div>' : '')
       + '<p class="v3p-c2__cap">Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + ', oldest to newest' + (line != null ? ' · dashed line = ' + esc(line) : '') + (stacked ? ' · Maps stack from the bottom.' : '') + (marked ? ' · ● Long map or blowout' : '') + '</p>'
       + parlayStrip

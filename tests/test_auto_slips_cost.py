@@ -284,3 +284,30 @@ def test_members_never_wait_on_a_deferring_build(monkeypatch):
         assert not loop.is_alive() and wa_auto._PARTS[key]["part"]["state"] == "ok"
     finally:
         stop.set()
+
+
+def test_the_books_are_named_once_per_board_and_unpriced_rows_are_not_made(monkeypatch):
+    """afterreview-1225: every one of the 17 entries read every book row again for the same labels, and made rows an EV slip never uses"""
+    import server
+    monkeypatch.setenv("SCOUT_PICKEM_EV", "1")
+    items = _nba_board(monkeypatch)
+    for _r, rows in items[::3]:
+        rows.clear()                                                    # a third of the board has no book price
+    we._LEGS.clear(); we._FAIR.clear(); we._LEG_BOOKS.clear()
+    known = we.known_books(server)
+    calls, real = [0], we._label
+
+    def counted(p):
+        calls[0] += 1
+        return real(p)
+    monkeypatch.setattr(we, "_label", counted)
+    ev = wa_auto.ev_part(server, {"nba": True})
+    assert len(ev["entries"]) >= 10 and len(ev["books"]) == 2 and calls[0] <= 2, calls
+    p = we.params({"app": "prizepicks", "entry": "power", "n": "2"}, known)
+    full, lean = we.build(server, p, {"nba": True}), we.build(server, p, {"nba": True}, model=False)
+    assert full["model_only"] and not lean["model_only"]
+    for k in ("rows", "plays", "hidden", "eligibility", "options", "break_even", "freshness"):
+        assert full[k] == lean[k], k
+    we._LEGS.clear()                                                    # a new board: the books are read again
+    monkeypatch.setattr(we, "_label", lambda p: "New " + p)
+    assert {b["label"] for b in we.build(server, p, {"nba": True})["options"]["books"]} == {"New fanduel", "New betrivers"}

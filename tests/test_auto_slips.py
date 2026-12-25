@@ -51,7 +51,7 @@ def _ev_fixture(env, monkeypatch):
     doc["params"] = {"min_books": 2}
     calls = []
 
-    def build(srv, p, allowed, now=None):
+    def build(srv, p, allowed, now=None, **_k):
         calls.append(p)
         return dict(doc, app=p[0], entry=p[1], n=p[2], rows=[dict(r, app=p[0]) for r in doc["rows"]] if p[0] == "prizepicks" else [])
     monkeypatch.setattr(we, "build", build)
