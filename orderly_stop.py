@@ -28,6 +28,7 @@ FAILS_S = 60                    # Render restarts a site whose health check has 
 GAP_S = 50                      # /health not answered for this long = it may have been that
 LATELY_S = 180                  # such a gap, or a process killed by the system, this short before the stop leaves a doubt
 ASK_S = 5.0                     # Render's own limit for one answer
+DOOR_S = 4.0                    # the last question at the own door: a little less, so that its answer is on the disk before the process ends
 KEEP_IDS = 5
 EVENTS = "/sys/fs/cgroup/memory.events"
 ID = f"{os.getpid()}-{time.time_ns()}"          # this process: the site watch keeps it in its record
@@ -117,19 +118,19 @@ def _seen_doubt():
 
 
 def _door_doubt():
-    """The question Render asks, with Render's limit, at the own front door."""
+    """The question Render asks, at the own front door."""
     if time.monotonic() - _ME["born"] < FAILS_S:
         return ""
     t0 = time.monotonic()
     try:
-        c = http.client.HTTPConnection("127.0.0.1", int(_ME["port"]), timeout=ASK_S)
+        c = http.client.HTTPConnection("127.0.0.1", int(_ME["port"]), timeout=DOOR_S)
         try:
             c.request("GET", "/health", headers={"User-Agent": "orderly stop"})
             r = c.getresponse()
             r.read(100_000)
         finally:
             c.close()
-        if r.status == 200 and time.monotonic() - t0 <= ASK_S:
+        if r.status == 200 and time.monotonic() - t0 <= DOOR_S:
             return ""
     except (OSError, ValueError, TypeError, http.client.HTTPException):
         pass
