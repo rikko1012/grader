@@ -236,6 +236,48 @@ def test_an_answer_from_somewhere_else_says_nothing_about_the_data(browser, real
     c.close()
 
 
+@pytest.mark.parametrize("engine", ["webkit", "browser"])
+def test_an_answer_that_gets_lost(request, real, engine):
+    """The server deleted everything, and its answer never reached the page. The next tap has to end on the last page, not before a new sign-in."""
+    c, p = open_at(request.getfixturevalue(engine), real, ad.PAGE, (320, 568), cookie=held())
+    p.evaluate("localStorage.setItem('scout-draft', 'mine')")
+    p.fill("#w", "DELETE")
+
+    def lost(route):
+        assert route.fetch().status == 200
+        route.abort()
+    c.route("**" + ad.ROUTE, lost)
+    p.click("#go")
+    until(p, "document.getElementById('said').textContent.startsWith('No answer from the server')")
+    c.unroute("**" + ad.ROUTE)
+    p.click("#go")
+    until(p, "document.querySelector('h1').textContent !== 'Delete account' || document.body.innerText.includes('You are signed out.')")
+    said = p.locator("main").inner_text()
+    assert "Your account data is deleted." in said and "Your plan was not cancelled." in said and "Sign in with Whop" not in said
+    assert p.evaluate("localStorage.getItem('scout-draft')") is None and p.evaluate(LOOK) == [] and p.errors == []
+    if engine == "webkit":
+        shot(p, "answer-lost-320-dark")
+    c.close()
+
+
+def test_the_reviews_page_leads_there(webkit, real, whop, monkeypatch):  # noqa: F811
+    whop.paid = set()
+    now = int(time.time())
+    none = w._sign({"u": "user_9", "n": "Mia", "ok": False, "i": "nine", "at": now - 5, "chk": now - 5, "exp": now + 86400})
+    for value, words, to in (("1", "Delete account", "/?account=delete"), ("0", "Request account data deletion through support", "/contact")):
+        monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", value)
+        c, p = open_at(webkit, real, "/reviews", cookie=none)
+        link = p.locator("#write-body .review-tools a")
+        link.wait_for()
+        assert (link.inner_text(), link.get_attribute("href")) == (words, to) and link.bounding_box()["height"] >= 43.9
+        if value == "1":
+            link.scroll_into_view_if_needed()
+            shot(p, "reviews-no-plan-402-dark")
+            link.click()
+            until(p, "document.querySelector('h1') && document.querySelector('h1').textContent === 'Delete account'")
+        c.close()
+
+
 # ---------------------------------------------------------------------------------------- the row in the app
 def test_the_row_in_tools(app, monkeypatch):
     for size, theme in (((402, 778), "dark"), ((320, 568), "light")):

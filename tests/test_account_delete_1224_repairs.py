@@ -260,3 +260,64 @@ def test_only_a_deletion_that_never_began_says_so(site, monkeypatch):  # noqa: F
     monkeypatch.setattr(ad, "_db", lambda *a: (_ for _ in ()).throw(sqlite3.OperationalError("disk is full")))
     r = ask(site, "POST", ad.ROUTE, order(), cookie())
     assert (r.code, json.loads(r.raw)) == (503, {"error": "nothing_deleted"})
+
+
+# ---------------------------------------------------------------------------------------------- what the two checkers found
+def test_the_whop_account_stays_and_where_it_is_closed(site):  # noqa: F811
+    keeps = "Your Whop account, your plan and your payments. Whop keeps those. You can close your Whop account in Whop’s settings."
+    link = '<a href="https://whop.com/@me/settings/" target="_blank" rel="noopener">'
+    for held in (cookie(), cookie(ago=3000)):
+        page = ask(site, "GET", ad.PAGE, held=held).text
+        assert page.count(keeps) == 1 and page.count(link) == 1 and "Whop or Apple keeps those" not in page
+    r = ask(site, "POST", ad.ROUTE, order(), cookie())
+    last = ask(site, "GET", ad.LAST, Cookie=note_of(r)).text
+    assert last.count("Your Whop account stays") == 1 and last.count(link) == 1
+
+
+def test_the_way_back_with_and_without_a_plan(site):  # noqa: F811
+    with_plan = "If you land on the board, open More, All tools, and tap Delete account again."
+    without = "If you land on another page, tap Delete account there again."
+    page = ask(site, "GET", ad.PAGE, held=cookie(ago=3000)).text
+    assert with_plan in page and without not in page
+    site.whop.paid = {B}
+    page = ask(site, "GET", ad.PAGE, held=cookie(ago=3000, ok=False)).text
+    assert without in page and with_plan not in page and "Tools" not in page and "tools" not in page and "Sign in again first" in page
+
+
+def test_the_reviews_page_hears_whether_members_can_delete(site, monkeypatch):  # noqa: F811
+    site.whop.paid = {B}
+    on = ask(site, "GET", "/api/reviews/me", held=cookie(ok=False)).json
+    monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "0")
+    off = ask(site, "GET", "/api/reviews/me", held=cookie(ok=False)).json
+    assert on["delete_account"] is True and on["member"] is False and off == {k: v for k, v in on.items() if k != "delete_account"}
+
+
+def test_the_policy_says_what_a_deletion_leaves(monkeypatch):
+    text = lambda path="/privacy": legal.page(path).decode("utf-8")                                    # noqa: E731
+    part = lambda t, name: t.split(name + "</h2>", 1)[1].split("<h2", 1)[0]                             # noqa: E731
+    monkeypatch.delenv("SCOUT_DELETE_ACCOUNT", raising=False)
+    on, terms = text(), text("/terms")
+    choices, keep = part(on, "Your choices"), part(on, "How long we keep it")
+    assert choices.startswith("<p>You can delete your account data yourself: More, All tools, Account, Delete account. Without a plan, the link is on the page you see after signing in.")
+    assert "a copy of your data, or for help with deleting it, contact us" in choices and "to have your account data deleted" not in choices
+    assert f"for about {ad.KEEP_S // 86400} days" in keep
+    for word in ("sharing or reviews", "daily limits", "backups", "server logs", "choice to hide you", "does not close your Whop account"):
+        assert word in keep, word
+    assert legal.UPDATED_DELETE in on and legal.UPDATED_DELETE not in terms
+    monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "0")
+    off = text()
+    assert "To ask for a copy of your data, or to have your account data deleted, contact us" in off and "yourself" not in part(off, "Your choices")
+    assert "When you delete" not in off and legal.UPDATED_DELETE not in off and text("/terms") == terms
+
+
+def test_a_deletion_whose_answer_was_lost_is_told_all_the_same(full):  # noqa: F811
+    """The browser still holds the sign-in, or only the note of the answer it never showed: the screen is the last page, not "sign in"."""
+    held = cookie()
+    r = ask(full, "POST", ad.ROUTE, order(), held)
+    assert ask(full, "POST", ad.ROUTE, order(), held).code == 401        # the page reloads after that
+    signed_out = ask(full, "GET", ad.PAGE).text
+    for page in (ask(full, "GET", ad.PAGE, held=held), ask(full, "GET", ad.LAST, held=held), ask(full, "GET", ad.PAGE, Cookie=note_of(r))):
+        assert page.code == 200 and "Your account data is deleted." in page.text and "Your plan was not cancelled." in page.text
+    assert ask(full, "GET", ad.PAGE, held=cookie(B)).text.count('id="w"') == 1
+    assert w.session(cookie(ago=-2))                                     # back again: from here on nothing says "deleted"
+    assert ask(full, "GET", ad.PAGE, held=held).text == ask(full, "GET", ad.PAGE, Cookie=note_of(r)).text == signed_out

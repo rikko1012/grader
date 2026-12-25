@@ -1,5 +1,7 @@
 """delacct-1224, the release: the web service and the sports service restart at different moments. Both real, over HTTP, each with its own data
 folder; the sports service is first a version that does not know the route (live before this), then this one."""
+import http.client
+import json
 import sqlite3
 import threading
 import time
@@ -121,6 +123,55 @@ def test_the_sports_service_goes_away_right_after_its_yes(two, full, monkeypatch
     con = sqlite3.connect(full.dir / "account_deleted.db")
     assert con.execute("SELECT sports FROM jobs").fetchall() == [(1,)]
     con.close()
+
+
+def there(two, method, path, token, body=None):
+    """A request straight to the sports service, as any browser can send it."""
+    c = http.client.HTTPConnection("127.0.0.1", two.port, timeout=20)
+    c.request(method, path, body=None if body is None else json.dumps(body), headers={"Authorization": "Bearer " + token})
+    r = c.getresponse()
+    doc = json.loads(r.read())
+    c.close()
+    return r.status, doc
+
+
+def test_a_members_own_sports_token_deletes_nothing(two, full):  # noqa: F811
+    """No typed word, no sign-in of the last quarter of an hour, no sign-out: the web service refuses this sign-in, so sports must not take it."""
+    old, rows, now = cookie(ago=100 * 86400), dump(), int(time.time())
+    assert ask(full, "POST", ad.ROUTE, order(), old).json == {"error": "sign_in_again"}
+    for path in ("/api/sports/token", "/api/sports/token?act=delete&delete=1&at=1&until=9999999999&late=false"):
+        token = ask(full, "GET", path, held=old, X_Act="delete").json["token"]
+        assert "delete" not in authtoken.verify(token)
+        for body in ({"at": now, "until": now, "late": False}, {"at": now, "until": now, "late": True}, {"ask": True}):
+            assert there(two, "POST", md.ROUTE, token, body) == (403, {"error": "not_allowed"})
+        assert there(two, "GET", "/api/sports/picks/mine", token)[0] == 200
+    assert dump() == rows and not md._path().exists() and not md._RUNS and w.session(old)
+
+
+def test_a_token_from_before_the_deletion_takes_nothing_new(two, full):  # noqa: F811
+    stolen = authtoken.mint(A, now=time.time() - 60)["token"]
+    assert ask(full, "POST", ad.ROUTE, order(), cookie()).code == 200 and finished(ad._ST["jobs"][A])
+    track(A, A + "-new", at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))                     # signed in again, tracked again
+    picks.ingest()
+    rows, now = dump(), int(time.time())
+    fresh = ask(full, "GET", "/api/sports/token", held=cookie(ago=-2)).json["token"]
+    for token in (stolen, fresh):
+        assert there(two, "POST", md.ROUTE, token, {"at": now, "until": now + 5, "late": False})[0] in (401, 403)
+    assert there(two, "GET", "/api/sports/picks/mine", stolen)[0] == 401
+    assert dump() == rows and A + "-new" in repr(rows)
+
+
+def test_the_token_of_a_deletion_is_good_for_that_deletion_only(two, full, monkeypatch):  # noqa: F811
+    sent, real = [], ad._post
+    monkeypatch.setattr(ad, "_post", lambda url, token, body: sent.append((token, body)) or real(url, token, body))
+    assert ask(full, "POST", ad.ROUTE, order(), cookie()).code == 200 and finished(ad._ST["jobs"][A])
+    (asked, _), (token, body) = sent[:2]
+    now = int(time.time())
+    assert there(two, "POST", md.ROUTE, asked, {"ask": True}) == (200, {"ready": True})
+    for t, b in ((asked, body), (token, {**body, "until": now + 20}), (token, {**body, "late": True}), (token, {"ask": True}), (token, {})):
+        assert there(two, "POST", md.ROUTE, t, b) == (403, {"error": "not_allowed"}), b
+    for t in (asked, token):
+        assert there(two, "GET", "/api/sports/picks/mine", t)[0] == 401
 
 
 # ---------------------------------------------------------------------------------------------- the switch
