@@ -108,6 +108,15 @@
   {"q": "is there a better line on the board", "topics": ["books"], "also": [], "side": null, "kind": "plain"},
   {"q": "top NBA picks", "topics": ["board_top"], "also": [], "side": null, "kind": "plain"},
   {"q": "who leads the team in points", "topics": ["team"], "also": [], "side": null, "kind": "plain"},
-  {"q": "are any teammates out", "topics": [], "also": [], "side": null, "kind": "off"}
+  {"q": "are any teammates out", "topics": [], "also": [], "side": null, "kind": "off"},
+  {"q": "any other lines for this", "topics": ["books"], "also": [], "side": null, "kind": "plain"},
+  {"q": "which book pays best right now", "topics": ["books"], "also": [], "side": null, "kind": "plain"},
+  {"q": "highest line for the under", "topics": ["books"], "also": [], "side": "under", "kind": "plain"},
+  {"q": "what's the top line on any app tonight", "topics": ["books"], "also": [], "side": null, "kind": "plain"},
+  {"q": "who else offers this tonight", "topics": ["books"], "also": [], "side": null, "kind": "plain"},
+  {"q": "who else has it lower right now", "topics": ["books"], "also": [], "side": null, "kind": "plain"},
+  {"q": "who pays the most for this tonight", "topics": ["books"], "also": [], "side": null, "kind": "plain"},
+  {"q": "should I take the best over", "topics": ["pick"], "also": [], "side": "over", "kind": "plain"},
+  {"q": "best 3 point props tonight", "topics": ["board_top"], "also": [], "side": null, "kind": "plain"}
  ]
 }

@@ -114,6 +114,8 @@ def allowed_numbers(doc):
             continue
         elif isinstance(x, (int, float)):
             out.add(_canon(x))
+            out.add(_canon(abs(x)))                  # "-0.3" in a sentence is read as 0.3: _NUM_RE knows no signs
+            out.add(_canon(abs(round(x, 1))))
             out.add(_canon(round(x, 1)))
             if 0 <= x <= 1:
                 out.add(_canon(round(x * 100, 1)))
@@ -256,7 +258,7 @@ TOPICS = (
     ("grade", ("grade", "stake", "unit", "why", "reason", "rating of the pick")),
     ("history", ("hit", "last 10", "l10", "history", "recent", "average", "avg", "past", "results", "form")),
     ("h2h", ("h2h", "head to head", "head-to-head", "against", "opponent", "meet", "matchup")),
-    ("books", ("book", "elsewhere", "better line", "other line", "compare", "underdog", "prizepicks", "platform", "sources")),
+    ("books", ("book", "elsewhere", "better line", "other line", "compare", "underdog", "prizepicks", "platform", "sources", "else offer", "else has", "pays", "highest line", "lowest line", "top line", "highest over", "lowest over", "highest under", "lowest under", "it lower", "it higher")),
     ("market", ("market", "price", "implied", "odds", "vig", "margin")),
     ("move", ("move", "moved", "open", "bump", "changed")),
     ("stats", ("kpr", "rating", "adr", "kast", "headshot rate", "stat", "per round", "per map", "maps played", "context", "input")),
@@ -275,7 +277,7 @@ _BOARD_TOPIC_NAMES = frozenset(("team", "match", "player_props", "board_top"))
 _BY_US = re.compile(r"\b(?:his|her|their|our|my) (team(?:mates?)?|own team)\b")
 _NOT_HELD = re.compile(r"\b(?:injur\w*|hurt|line-?ups?|starting|worst|bench(?:ed)?|(?<!stand )(?<!stands )out(?! there)|inactive|questionable|who starts)\b")
 _OTHERS = re.compile(r"\b(?:who|which|any|anyone|players?|teammates?|roster|team)\b")
-_LINE_ASK = re.compile(r"\b(?:better|best|easier|higher|lower) (?:(?:over|under|prop|main) )?(?:lines?|price|odds|number|app|book|sportsbook|place|time|way|side)\b|\b(?:here|which (?:side|way)|this (?:line|prop|player|card|one|pick))\b")
+_LINE_ASK = re.compile(r"\b(?:better|best|easier|higher|lower) (?:(?:over|under|prop|main) )?(?:lines?|price|odds|number|app|book|sportsbook|place|time|way|side)\b|\b(?:highest|lowest|top) (?:(?:over|under|prop|main) )?(?:lines?|price|odds|number)\b|\blines? for (?:this|it)\b|\bpays?\b|\boffers? (?:this|it)\b|\b(?:has|have|got) it\b|^should i (?:take|bet|play) (?:the )?(?:best )?(?:over|under)\b|\b(?:here|which (?:side|way)|this (?:line|prop|player|card|one|pick))\b")
 _THIS_ONE = re.compile(r"^(?:is|are|was|will|does|do|did|should|can|could|would) (?:this|it|that|he|she|they|(?:the )?(?:over|under))\b|\b(?:over or (?:the )?under|under or (?:the )?over)\b|^which (?:one )?is\b|\b(?:he|she|him|his|her)\b|\b(?:this|it) (?:is )?(?:a|the|one of)\b")
 _SOMEBODY = re.compile(r"\b(?:who(?:'s)?|teammates?|else|besides)\b")
 _NOUN = r"(?:props?|picks?|plays?|bets?|overs?|unders?|graded)"
@@ -310,7 +312,7 @@ def _others(question):
         if _GAME.search(q):
             return "match", None
     if _TOP.search(q) or _TOP_WIDE.search(q) or more and re.search(rf"\b{_WIDE}\b", q) or _RANKED.search(q) and (re.search(rf"\b{_WIDE}\b", q) or _sport_of(q)):
-        return "board_top", None
+        return ("none", None) if _names_somebody(q) else ("board_top", None)
     if more:
         return "player_props", None
     return ("none", None) if re.search(r"\bwho(?:'s)?\b.*\b(?:best|top) player\b", q) else (None, None)
@@ -341,7 +343,7 @@ def _sport_of(q, own=""):
 
 def _named_stat(q, own=""):
     """(the stat a question names in its own words, its parts); ("", empty set) when it names none."""
-    q = re.sub(r"\bthree[ -]pointers?\b", "threes", re.sub(r"\b(?:all|the|both|other|across) boards\b", " ", q))
+    q = re.sub(r"\b(?:3|three)[ -]point(?:ers?)?\b", "threes", re.sub(r"\b(?:all|the|both|other|across) boards\b", " ", q))
     said, parts = [], set()
     for w in _written(q).split():
         w = w.strip(",;:")
@@ -355,9 +357,22 @@ def _named_stat(q, own=""):
     return " ".join(dict.fromkeys(said)), frozenset(parts)
 
 
+_PERIODS = ((re.compile(r"\b(?:(?:1st|first)[ -]half|1h)\b"), "first half"), (re.compile(r"\b(?:(?:2nd|second)[ -]half|2h)\b"), "second half"),
+            (re.compile(r"\b(?:(?:1st|first)[ -]quarter|1q|q1)\b"), "first quarter"), (re.compile(r"\b(?:(?:2nd|second)[ -]quarter|2q|q2)\b"), "second quarter"),
+            (re.compile(r"\b(?:(?:3rd|third)[ -]quarter|3q|q3)\b"), "third quarter"), (re.compile(r"\b(?:(?:4th|fourth)[ -]quarter|4q|q4)\b"), "fourth quarter"),
+            (re.compile(r"\b(?:maps? )?1 ?[-+&] ?2\b|\bfirst two maps\b"), "maps 1-2"), (re.compile(r"\bmaps? 1 ?[-+&] ?3\b"), "maps 1-3"),
+            (re.compile(r"\bmap 1\b|\bfirst map\b"), "map 1"), (re.compile(r"\bmap 2\b"), "map 2"), (re.compile(r"\bmap 3\b"), "map 3"))
+
+
+def period_of(text):
+    """The part of a game a question or a board's own words name ("1st half", "Maps 1-2"), one way of writing each; None = none named."""
+    return next((name for rx, name in _PERIODS if rx.search((text or "").lower())), None)
+
+
 def names_stat(parts, label):
     """Is `label` (a stat as a board prints it) the stat a question named? The whole stat, never a part of a combined one."""
-    own = {_STAT.get(w, w) for w in re.split(r"[^a-z0-9-]+", _written(label.lower().replace("goalscorer", "goals")))
+    label = re.sub(r"\b(?:(?:on|in) )?maps? \d.*$", "", label.lower())          # "Kills on Maps 1+2" is Kills
+    own = {_STAT.get(w, w) for w in re.split(r"[^a-z0-9-]+", _written(label.replace("goalscorer", "goals")))
            if w and w not in ("made", "total", "player", "goalie", "outfield", "pitcher", "anytime", "attempted", "on", "to", "record", "a", "combo", "1h", "2h", "1q", "2q", "3q", "4q")}
     how = {"rush", "receive", "pass"}
     return bool(parts) and parts <= own and own - parts <= (set() if parts & how else how)
@@ -375,7 +390,8 @@ def board_ask(question, sport=""):
     stat, parts = _named_stat(rest, sport)
     return {"sport": _sport_of(q, sport), "all": bool(re.search(r"\ball (?:the )?sports\b|\bevery sport\b|\bacross (?:the board|(?:all )?(?:the )?(?:sports|boards))\b|\ball boards\b", q)),
             "team": _others(question)[1] or "own", "stat": stat, "parts": parts, "side": _cap(side.pop()) if len(side) == 1 else None, "app": app,
-            "tonight": bool(re.search(r"\b(?:tonight(?:'s)?|today(?:'s)?)\b", q)), "player": _wants_best_player(question)}
+            "period": period_of(rest),
+            "tonight": bool(re.search(r"\b(?:tonight(?:'s)?|today(?:'s)?)\b", q)), "tomorrow": bool(re.search(r"\btomorrow(?:'s)?\b", q)), "player": _wants_best_player(question)}
 
 
 def _by_words(q):
@@ -497,7 +513,16 @@ def _team_words(sport, opponent):
 
 # the words a plain question about others may hold beside _PLAIN, _STAT and the names of sports and apps
 _PLAIN_OTHERS = frozenset("""who's scorer scorers props picks plays bets overs unders players teammate teammates team game match matchup board boards graded highest strongest top most leads other
-opposing opponent all sports league right now else across well roster 2 3 4 5 10 any from three five ten""".split())
+opposing opponent all sports league right now else across well roster 2 3 4 5 10 any from three five ten tomorrow tomorrow's first second third fourth 1st 2nd 3rd 4th half quarter 1h 2h 1q 2q 3q 4q q1 q2 q3 q4 map maps""".split())
+# a list of the whole board does not answer "the best prop for Luka Doncic": somebody or some team is named that no rule here looks up
+_FOR_WHOM = re.compile(r"\b(?:for|on|in|from|by|of|against|vs) (?:the |a )?([a-z0-9][\w'.-]*)")
+_NOBODY = frozenset("""my slate day night games all-sports sport apps app books book lineup slip parlay moment today's tonight's week weekend 1 6 flex power card far here there every each""".split())
+
+
+def _names_somebody(q):
+    for *_, rx in _SPORT_RX + _APP_RX:
+        q = rx.sub(" the board ", q)
+    return any(w not in _PLAIN and w not in _PLAIN_OTHERS and w not in _STAT and w not in _NOBODY and w not in _DOER and w[:-1] not in _DOER for w in _FOR_WHOM.findall(_written(q)))
 
 
 def sure(question, stat="", line=None, sport="", opponent=""):
@@ -955,7 +980,7 @@ def _say(topic, doc, side, q):
         day = bc.get("board_day")
         multi = bool(bc.get("multi_sport"))
         parts = [f"{r['player']} [{r['sport']}] ({_fmt_board_val(r)})" if multi and r.get("sport") else _fmt_board_row(r) for r in rows[:4]]
-        return ([f"No graded {_what(bc)} on {scope} start tonight. The next games are on {day}."] if day else []) + [
+        return ([f"No graded {_what(bc)} on {scope} start {bc.get('board_asked') or 'tonight'}. The next games are on {day}."] if day else []) + [
             f"Top graded {_what(bc)} on {scope}{f' for {day}' if day else ''}: " + "; ".join(parts) + "."]
     return []
 

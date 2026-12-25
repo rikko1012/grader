@@ -22,7 +22,7 @@ _SPLIT = re.compile(r" (?:@|at|vs\.?|v|·) ", re.I)
 
 
 class Row:
-    __slots__ = ("sport", "name", "who", "both", "team", "side_of", "game", "stat", "skey", "line", "app", "app_label", "oid", "side", "grade", "chance",
+    __slots__ = ("sport", "name", "who", "both", "team", "side_of", "game", "stat", "skey", "line", "label", "period", "app", "app_label", "oid", "side", "grade", "chance",
                  "projection", "avg", "std", "start", "lock", "rank")
 
 
@@ -53,6 +53,7 @@ def _row(r, sport, now):
     x.who = grade_every._name(sport, name) or name.lower()
     x.stat = " ".join(w for w in ("" if per.lower() in ("full game", "full match") or label.lower().startswith(per.lower()) else per, label) if w)
     x.skey = (str(mk.get("stat") or label).strip().lower(), str(mk.get("period") or per).strip().lower())
+    x.label, x.period = label, genie.period_of(per) or genie.period_of(label)
     x.line, x.oid = offer["line"], str(offer.get("offer_id"))
     x.app = str(offer.get("platform") or "").split(":")[-1].lower()
     x.app_label = offer.get("platform_label") or x.app
@@ -80,6 +81,7 @@ def _sides(ev, pl=None):
 class Board:
     def __init__(self, sport, recs, now):
         self.sport, self.rows, evs = sport, [], {}
+        ids = {}
         for r in recs:
             try:
                 x = _row(r, sport, now)
@@ -87,6 +89,9 @@ class Board:
                 continue
             if x is None:
                 continue
+            pid = str((r.get("player") or {}).get("id") or "")
+            if ":player:" in pid and not x.both:                          # one person under two apps' spellings ("Alisson", "Alisson Becker")
+                x.who = ids.setdefault(pid, x.who)
             ev = r.get("event") or {}
             x.game = str(ev.get("id") or ev.get("label") or "")
             e = evs.setdefault(x.game, {"start": x.start, "sides": set(), "who": set(), "teams": set()})
@@ -107,9 +112,10 @@ class Board:
             self._teams(g, rows)
         for x in self.rows:
             x.side_of = self.alias.get((x.game, x.team.lower()), x.team.lower())
-        self.stats, self.apps = {}, {}
+        self.stats, self.labels, self.apps = {}, {}, {}
         for x in self.rows:
             self.stats.setdefault(x.skey, x.stat)
+            self.labels.setdefault(x.skey, (x.label, x.period))
             self.apps.setdefault(x.app, x.app_label)
         self.top = sorted((x for x in self.rows if x.grade and x.chance is not None), key=lambda x: x.rank, reverse=True)
 
@@ -148,6 +154,37 @@ class Board:
                         if k[0] == g and v == b:
                             self.alias[k] = a
                     self.alias[(g, b)] = a
+        self._two(g, rows, against)
+
+    def _two(self, g, rows, against):
+        """A game has two sides, whatever each app calls them: "Liverpool" and "Liverpool FC", "Man City" and "Manchester City". Each further
+        pair of names is laid on the first one the way more of its words fit; a pair that fits both ways alike is left as it is."""
+        at = lambda n: self.alias.get((g, n), n)
+        seen = sorted({x.team.lower() for x in rows if not x.both and x.team})
+        pairs = sorted(tuple(sorted(p)) for p in against if len(p) == 2)
+        first = next((p for p in pairs if p[0] in seen and p[1] in seen and at(p[0]) != at(p[1])), None)
+        if first is None:
+            return
+        a, b = at(first[0]), at(first[1])
+
+        def join(name, to):
+            old = at(name)
+            if old != to and old not in (a, b):
+                for k, v in list(self.alias.items()):
+                    if k[0] == g and v == old:
+                        self.alias[k] = to
+                self.alias[(g, old)] = self.alias[(g, name)] = to
+        for c, d in pairs:
+            here, cross = (_fit(first[0], c) + _fit(first[1], d), _fit(first[0], d) + _fit(first[1], c))
+            if at(c) in (a, b) or at(d) in (a, b):                       # one side is known already, so the other one is too
+                here, cross = (1, 0) if at(c) == a or at(d) == b else (0, 1)
+            if here != cross:
+                join(c, a if here > cross else b)
+                join(d, b if here > cross else a)
+        for n in seen:                                                    # a name no event lists as a side ("Bristol C")
+            x, y = _fit(first[0], n), _fit(first[1], n)
+            if at(n) not in (a, b) and x != y:
+                join(n, a if x > y else b)
 
     def of(self, rec):
         """(game, team) of the open card on this board; None for what it does not know."""
@@ -164,6 +201,12 @@ def _alike(a, b):
     """{LA, SEA} and {LAR, SEA}: one team is the same, the other one's short name begins the longer one."""
     x, y = a - b, b - a
     return len(x) == len(y) == 1 and bool(a & b) and (next(iter(x)).startswith(next(iter(y))) or next(iter(y)).startswith(next(iter(x))))
+
+
+def _fit(a, b):
+    """How many words of one team's name begin a word of the other's: "man city" and "manchester city" share two."""
+    x, y = ([w for w in re.split(r"[^\w]+", n) if w and w not in ("fc", "afc", "cf", "sc", "the")] for n in (a, b))
+    return sum(any(v.startswith(w) or w.startswith(v) for v in y) for w in x)
 
 
 def _graded(sport):
@@ -251,8 +294,10 @@ def _players(rows, board, ask, card, skey, now):
     for x in rows:
         if not x.both and (x.lock is None or x.lock > now):
             by.setdefault(x.skey, {}).setdefault((x.side_of, x.who), []).append(x)
+    if ask["period"]:
+        by = {k: v for k, v in by.items() if board.labels[k][1] == ask["period"]}
     if ask["parts"]:
-        by = {k: v for k, v in by.items() if genie.names_stat(ask["parts"], board.stats[k])}
+        by = {k: v for k, v in by.items() if genie.names_stat(ask["parts"], board.labels[k][0])}
         k = skey if skey in by else max(by, key=lambda k: (k[1] == skey[1], len(by[k])), default=None)
     else:                                                             # nobody to compare with: the stat most of them have, never two in one list, and
         size = lambda k: max(x.line for v in by[k].values() for x in v)              # a yes or no prop (0.5 touchdowns) last
@@ -271,13 +316,14 @@ def context(srv, sport, rec, question, need, allowed=None):
     pl, ev, mk, offer = (rec.get(k) or {} for k in ("player", "event", "market", "offer"))
     card = (str(offer.get("platform") or "").split(":")[-1].lower(), str(offer.get("offer_id")))
     skey = (str(mk.get("stat") or mk.get("stat_label") or "").strip().lower(), str(mk.get("period") or mk.get("period_label") or "").strip().lower())
-    ctx = {"notes": {}, "stat": ask["stat"], "side": ask["side"], "app": ask["app"][1] if ask["app"] else None}
+    ctx = {"notes": {}, "stat": " ".join(w for w in (ask["period"], ask["stat"]) if w), "side": ask["side"], "app": ask["app"][1] if ask["app"] else None}
     unread = lambda sp: f"The {LABELS.get(sp, sp.upper())} board could not be read just now. Try again in a moment."
     side, app = (ask["side"] or "").lower(), ask["app"][0] if ask["app"] else None
 
     def fits(board):
         """Which rows are of the stat, side and app the question names."""
-        stats = {k for k, label in board.stats.items() if genie.names_stat(ask["parts"], label)} if ask["parts"] else None
+        stats = {k for k, (label, per) in board.labels.items() if (not ask["parts"] or genie.names_stat(ask["parts"], label)) and (not ask["period"] or per == ask["period"])
+                 } if ask["parts"] or ask["period"] else None
         return lambda x: (not side or x.side == side) and (stats is None or x.skey in stats) and (not app or x.app == app or x.app.startswith(app + "_"))
 
     here = need & {"team", "match", "player_props"}
@@ -288,7 +334,9 @@ def context(srv, sport, rec, question, need, allowed=None):
     game, team = board.of(rec) if here else (None, "")
     rows, both = (board.games.get(game) or []) if here else [], " + " in str(pl.get("name") or "")
     if "team" in here:
-        if both:
+        if ask["team"] == "other" and not both and len({x.side_of for x in rows if not x.both and x.team}) > 2:
+            ctx["notes"]["team"] = "The apps name the teams of this match in different ways, so the other team's props cannot be told apart here."
+        elif both:
             ctx["notes"]["team"] = "This pick is on two players together, so there is no one team to compare."
         else:
             other = ask["team"] == "other"
@@ -340,6 +388,11 @@ def _board_top(srv, sport, ask, ctx, allowed, fits, unread, now):
     def best(until, since=None):
         lists = [(x for x in b.top if ok(x) and (until is None or x.start is not None and x.start < until and (since is None or x.start >= since))) for b, ok in kept]
         return _first(heapq.merge(*lists, key=lambda x: x.rank, reverse=True), 4, key, now)
+    if ask["tomorrow"] and not ask["tonight"]:
+        top = best(_day_end(end + 1), end)
+        ctx["board_scope"] += " for tomorrow"
+        ctx["board_top"] = [_said(x) for x in top]
+        return
     top = best(end if ask["tonight"] else None)
     if not top and ask["tonight"]:
         later = min((x.start for b, ok in kept for x in b.top if x.start is not None and x.start >= end and ok(x)), default=None)

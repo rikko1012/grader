@@ -137,7 +137,8 @@ def test_the_stat_in_the_question_is_the_stat_of_the_answer(boards):
 
 @pytest.mark.parametrize("q, label, same", [("best threes prop", "3-pointers made", True), ("best passing yards prop", "Pass Yards", True), ("best points prop", "Pts+Rebs+Asts", False),
                                             ("best pra prop", "Pts+Rebs+Asts", True), ("top shots props", "Shots Attempted", True), ("top shots props", "Shots on Target", False),
-                                            ("best rushing yards prop", "Rush+Rec yards", False), ("top three picks", "3-pointers made", False), ("best goals prop", "1H Goals", True)])
+                                            ("best rushing yards prop", "Rush+Rec yards", False), ("top three picks", "3-pointers made", False), ("best goals prop", "1H Goals", True), ("who has the most kills", "Kills on Maps 1+2", True), ("best 3 point props", "3-pointers made", True), ("best 3 point props", "Points", False),
+                                            ("best three point props", "Points", False), ("best headshots prop", "Kills", False)])
 def test_a_stat_by_any_of_its_names(q, label, same):
     assert genie.names_stat(genie.board_ask(q, "nba")["parts"], label) is same
 
@@ -203,11 +204,15 @@ def test_the_standard_line_speaks_for_a_player_not_the_highest_rung(boards):
     ("does he have a good chance in this game", ["chance"]), ("what are the odds in this game", ["market"]), ("does the line move before this game", ["move"]),
     ("how often does he go over in the last 10 on this team", ["history"]), ("is he the best player to bet on tonight", ["pick"]), ("does he own this matchup", ["h2h"]),
     ("is there a better line on the board", ["books"]), ("is the under a better play in this game", ["pick"]), ("why is this the top pick", ["pick", "grade"]), ("any other lines for him", ["books"]),
+    ("any other lines for this", ["books"]), ("which book pays best right now", ["books"]), ("highest line for the under", ["books"]), ("what's the top line on any app tonight", ["books"]),
+    ("who else offers this tonight", ["books"]), ("who else has it lower right now", ["books"]), ("who pays the most for this tonight", ["books"]), ("should I take the best over", ["pick"]),
     ("which is better over or under", ["pick"]), ("what is the better play, over or under", ["pick"]), ("is over or under the better bet", ["pick"]), ("what is the best play over or under", ["pick"]),
     ("is over the best play", ["pick"]), ("any better lines out there", ["books"]), ("which book has a better line out there", ["books"]), ("which one is better tonight", []),
     # nothing saved answers these
     ("are any teammates out", []), ("which teammates are injured", []), ("who is out on this team", []), ("worst player on this team", []), ("who starts on this team", []),
-    ("what is the starting lineup of this team", []), ("who is the best player", [])])
+    ("what is the starting lineup of this team", []), ("who is the best player", []),
+    # a player or a team no rule here looks up: never the whole board instead
+    ("best prop for Luka Doncic tonight", []), ("best pick for the Lakers tonight", []), ("best props in the Celtics game tonight", [])])
 def test_what_a_question_is_about(q, want):
     assert genie.topics_of(q) == want
     known = genie.sure(q, "Rebounds", 6.5, "nba", "IND")
@@ -269,6 +274,70 @@ def test_two_apps_names_are_one_player_one_team_one_game(boards):
     assert {x["player"].lower() for x in ctx(rows[2], "best player on this team")["team_players"]} == {"yowaai", "norma"}
     assert {x["player"].lower() for x in ctx(rows[2], "best player in this game")["match_players"]} == {"yowaai", "norma", "bottega", "hellscream"}
     assert "Norma leads IC x Insanity" in said(rows[4], "best player on the other team")
+
+
+@pytest.mark.parametrize("sport, label, period", [("valorant", "Kills on Maps 1+2", ("maps1_2", "Maps 1-2")), ("cs2", "Kills", ("maps13", "Maps 1-3")), ("dota", "Kills", ("MAPS 1-2", "Maps 1-2")), ("lol", "Kills", ("maps13", "Maps 1-3"))])
+def test_an_esports_stat_is_found_whatever_maps_it_covers(boards, sport, label, period):
+    kw = dict(sport=sport, team="TRT", opp="KRU", stat="kills", label=label, period=period)
+    rows = [row("Izzy", line=34.5, proj=37.3, **kw), row("Anima", line=31.5, proj=32.8, **kw), row("Foe", line=30.5, proj=31.0, **{**kw, "team": "KRU", "opp": "TRT"})]
+    boards(**{sport: rows})
+    for q in ("who leads this team in kills", "who has the most kills on this team", "top fragger on this team"):
+        assert said(rows[1], q).startswith("Izzy leads TRT in projected"), q
+    assert "Izzy" in said(rows[0], "best kills props on the board") and "No open" not in said(rows[0], "best kills props on the board")
+
+
+def test_a_part_of_the_game_that_was_named_is_kept_and_said(boards):
+    q1 = dict(stat="points", label="Points", period=("q1", "First quarter"))
+    rows = [row("Whole", stat="points", label="Points", p=.75, grade="A", line=20.5, proj=24.0), row("Quarter", line=5.5, proj=6.0, **q1)]
+    boards(nba=rows)
+    for q in ("best first quarter props", "best 1st quarter points props", "best q1 props on the board"):
+        out = ctx(rows[0], q)
+        assert [x["player"] for x in out["board_top"]] == ["Quarter"], q
+    assert said(rows[0], "best first quarter props").startswith("Top graded first quarter props on the NBA board: Quarter")
+    assert said(rows[0], "best second half props") == "No open graded second half props are on the NBA board right now."
+    assert "Whole" in said(rows[0], "best props on the board")
+
+
+def test_two_apps_names_of_clubs_are_two_sides_even_when_no_player_is_shared(boards):
+    s = dict(sport="soccer", ev="e", start="2026-12-23T21:00:00Z", stat="shots", label="Shots", period=("full_game", "Full match"))
+    pp = dict(app="prizepicks", teams=["Man City", "Newcastle"], **s)
+    ud = dict(app="underdog", teams=["Newcastle United", "Manchester City"], **s)
+    rows = [row("Keeper One", team="Man City", opp="Newcastle", key="a", **pp), row("Keeper Two", team="Newcastle", opp="Man City", key="b", **pp),
+            row("Haaland", team="Manchester City", opp="Newcastle United", key="c", **ud), row("Barnes", team="Newcastle United", opp="Manchester City", key="d", **ud)]
+    boards(soccer=rows)
+    city, castle = {"Keeper One", "Haaland"}, {"Keeper Two", "Barnes"}
+    for r in rows:
+        own, other = (city, castle) if r["player"]["name"] in city else (castle, city)
+        assert {x["player"] for x in ctx(r, "best player on this team")["team_players"]} == own
+        assert {x["player"] for x in ctx(r, "best player on the other team")["team_players"]} == other
+    for r in rows:                                   # two clubs of one city: no word tells which is which, so nothing is said about "the other"
+        swap = {"Man City": "Reds", "Newcastle": "Blues"}
+        r["player"].update(team=swap.get(r["player"]["team"], r["player"]["team"]), opponent=swap.get(r["player"]["opponent"], r["player"]["opponent"]))
+        r["event"]["teams"] = [swap.get(t, t) for t in r["event"]["teams"]]
+    boards(soccer=rows)
+    assert "cannot be told apart" in said(rows[0], "best player on the other team")
+
+
+def test_one_person_under_two_spellings_is_no_teammate(boards):
+    s = dict(sport="soccer", team="Liverpool", opp="Hull", stat="saves", label="Goalie Saves")
+    rows = [row("Alisson Becker", app="prizepicks", line=2.5, **s), row("Alisson", app="underdog", line=2.5, **s), row("Isak", **{**s, "stat": "shots", "label": "Shots"})]
+    for r in rows[:2]:
+        r["player"]["id"] = "soccer:player:espn:196876"
+    boards(soccer=rows)
+    assert len(ctx(rows[0], "who has the most saves on this team")["team_players"]) == 1
+
+
+def test_a_negative_average_keeps_its_sentence(boards):
+    r = dict(sport="nhl", stat="plus_minus", label="Plus/Minus", line=.5)
+    rows = [row("Poitras", proj=.2, avg=.1, **r), row("Clifton", proj=-.2, avg=-.3, **r)]
+    boards(nhl=rows)
+    assert "Clifton" in said(rows[0], "who's the best player on this team")
+
+
+def test_tomorrow_is_not_tonight(boards):
+    rows = [row("Now"), row("Next", start="2026-12-25T01:00:00Z", ev="e2", team="DET", opp="NSH"), row("Later", start=DAY3, ev="e3", team="LAL", opp="DEN")]
+    boards(nba=rows)
+    assert [x["player"] for x in ctx(rows[0], "best props tomorrow")["board_top"]] == ["Next"]
 
 
 def test_a_suffix_makes_no_second_player_and_a_combo_is_no_team(boards):
