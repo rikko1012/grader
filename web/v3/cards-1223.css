@@ -248,6 +248,9 @@ html[data-theme=light] tr.pg-card:not(#_#_#_#_#_) .h-add.is-on{color:#fff!import
 #hub-board-section:is(.sc-bd-search,:has(#hub-q:not(:placeholder-shown))):not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>:has(>#hub-q){grid-area:3/1/4/5!important;position:relative;z-index:1;display:flex!important;box-sizing:border-box;width:auto!important;max-width:none!important;min-width:0!important;margin:4px 0 8px!important}
 #hub-board-section[data-pg-tools=open]:is(.sc-bd-search,:has(#hub-q:not(:placeholder-shown))):not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>:has(>#hub-q){grid-area:10/1/11/5!important}
 #hub-board-section:is(.sc-bd-search,:has(#hub-q:not(:placeholder-shown))):not([hidden],[data-af-frame],#_#_#_#_#_) #hub-q{flex:1 1 auto;width:100%!important;min-width:0;height:44px;box-sizing:border-box}
+/* its last searches, one row under the open field (board.js, board.css recents-1224) */
+#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>.sc-bd-recent:not([hidden]){grid-area:4/1/5/5!important;position:relative;z-index:1;display:flex!important;margin:-2px 0 4px!important}
+#hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>.sc-bd-recent:not([hidden]){grid-area:11/1/12/5!important}
 /* the tools: which lines, which apps, the order, quick filters, saved views, what loaded, how to read a card */
 #hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_)::after{content:"";grid-area:3/1/10/-1;align-self:stretch;margin:4px -8px 8px;border-radius:16px;background:var(--ph-panel);box-shadow:inset 0 0 0 1px var(--ph-ring)}
 #hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_) :is(#hub-count,.h-toolbar>*,.h-sortbar,.h-viewmode,#hub-quick9,#hub-health,#sc-bd-legend){z-index:1}

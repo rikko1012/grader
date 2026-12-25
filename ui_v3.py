@@ -375,9 +375,10 @@ def card_layout():
 # launch-1225 (owner 2026-12-24: "get the app ready by tomorrow"): one mark on the member page's <html>, data-launch="crest evidence ...", names
 # the parts that are on; the scripts only read it. LAUNCH_WAIT parts change the look of an approved page, so they stay off until the owner has
 # seen pictures. SCOUT_LAUNCH_ON=why,tour5 turns waiting parts on, SCOUT_LAUNCH_OFF=slide takes parts out (both read per request).
-LAUNCH = ("app", "ask", "bar", "cancel", "crest", "empty", "ev", "evidence", "failed", "games", "matchup", "more", "offered", "place", "pointer",
-          "share", "slide", "slip", "slippic", "theme", "throw", "windows")
-LAUNCH_WAIT = ("calmedge", "evline", "evtop", "facts", "folding", "oneprop", "repeats", "slipcolor", "sortsheet", "store", "tour5", "when", "why")
+# Dec 24, 2026, owner: "Turn it all on", "In app too": calmedge, evline, evtop, folding, tour5 and why are on. "store" waits for the App Store page.
+LAUNCH = ("app", "ask", "bar", "calmedge", "cancel", "crest", "empty", "ev", "evidence", "evline", "evtop", "failed", "folding", "games", "matchup",
+          "more", "offered", "place", "pointer", "share", "slide", "slip", "slippic", "theme", "throw", "tour5", "why", "windows")
+LAUNCH_WAIT = ("facts", "oneprop", "repeats", "slipcolor", "sortsheet", "store", "when")
 
 
 def launch_parts():

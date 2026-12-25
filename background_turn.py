@@ -12,6 +12,9 @@ from contextlib import contextmanager
 
 _ONE = threading.Lock()
 STATS = {"turns": 0, "waited": 0, "beside": 0, "longest_s": 0.0}
+_REFRESH = threading.Lock()
+REFRESH_S = 8.0
+REFRESHED = {"turns": 0, "waited": 0, "beside": 0, "longest_s": 0.0}
 
 
 def on():
@@ -21,18 +24,33 @@ def on():
 @contextmanager
 def turn(most):
     """-> True while this pass runs alone, False when it goes on beside another one."""
+    with _alone(_ONE, STATS, most) as mine:
+        yield mine
+
+
+@contextmanager
+def refresh():
+    """mem-1224: the same for the shared answers server.shared remakes behind a reader who already has the last one. Several of them used
+    to run at once (a board, its price sheet and +EV in the same minute: 2.2 to 3.5 GB, Dec 24), and the room they took stayed with the
+    process. A lock of its own, because a refresh may start a pass that asks for turn(). Waits at most REFRESH_S, then goes on beside."""
+    with _alone(_REFRESH, REFRESHED, REFRESH_S) as mine:
+        yield mine
+
+
+@contextmanager
+def _alone(lock, stats, most):
     if not on():
         yield False
         return
     t = time.monotonic()
-    mine = _ONE.acquire(blocking=False)
+    mine = lock.acquire(blocking=False)
     if not mine:
-        STATS["waited"] += 1
-        mine = _ONE.acquire(timeout=max(0.0, most))
-        STATS["longest_s"] = max(STATS["longest_s"], round(time.monotonic() - t, 2))
-    STATS["turns" if mine else "beside"] += 1
+        stats["waited"] += 1
+        mine = lock.acquire(timeout=max(0.0, most))
+        stats["longest_s"] = max(stats["longest_s"], round(time.monotonic() - t, 2))
+    stats["turns" if mine else "beside"] += 1
     try:
         yield mine
     finally:
         if mine:
-            _ONE.release()
+            lock.release()

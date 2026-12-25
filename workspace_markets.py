@@ -948,13 +948,23 @@ def _log(doc):
         pass
 
 
-def shared(srv):
+# edge-open-1224: the build takes 8 to 28 s on the live server, and whoever opened Edge first after a quiet spell waited for it. The page's
+# read (view=True) gets the last sheet at once for up to VIEW_STALE s past TTL while one build runs behind it: it prints the sheet's own
+# "Checked" time and asks again every minute. A slip is still priced from a current sheet only (no view). SCOUT_EDGE_OPEN=0 = as before.
+VIEW_STALE = 570
+
+
+def shared(srv, view=False):
+    on = os.environ.get("SCOUT_EDGE_OPEN", "1").strip().lower() not in ("0", "false", "off", "no")
+
     def compute():
         doc = build(srv)
         _log(doc)
-        return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
+        # kept for the page whoever built it (the slip builder reads the same sheet); a reader without view still takes it for TTL s only
+        return 200, json.dumps(doc, default=str, separators=(",", ":")).encode(), TTL + VIEW_STALE if on else None
     from workspace_live_prices import suffix
-    return srv.shared(("ws_market_sheet",) + suffix(srv, time.time()), compute, ttl=TTL)
+    quick = {"stale": VIEW_STALE} if view and on else {}
+    return srv.shared(("ws_market_sheet",) + suffix(srv, time.time()), compute, ttl=TTL, **quick)
 
 
 MEMBER_HIDDEN = ("flagged", "excluded", "excluded_lines", "lag")

@@ -580,7 +580,8 @@ def test_the_reason_is_one_sentence_of_the_cards_own_numbers(browser, env, monke
         c.close()
 
 
-def test_without_the_owners_yes_the_two_figures_stay(browser, env, monkeypatch):   # noqa: F811
+def test_switched_off_the_two_figures_stay(browser, env, monkeypatch):   # noqa: F811
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "why")
     c, p = open_fixture(browser, env, monkeypatch, PHONE, "dark", "nba")
     try:
         assert not p.locator("#hub-detail .is-why").count() and " projected" in p.locator("#hub-decision .v3p-fold3 > summary").inner_text()
@@ -589,10 +590,10 @@ def test_without_the_owners_yes_the_two_figures_stay(browser, env, monkeypatch):
         c.close()
 
 
-def test_the_projection_line_first_waits_too(browser, env, monkeypatch):   # noqa: F811
+def test_the_projection_line_first_has_its_switch(browser, env, monkeypatch):   # noqa: F811
     first = "document.querySelector('#hub-detail .v3p-evfull3 .v3p-ev3 > header').nextElementSibling.classList.contains('v3p-ev3__used')"
     for on in ("", "evline"):
-        monkeypatch.setenv("SCOUT_LAUNCH_ON", on)
+        monkeypatch.setenv("SCOUT_LAUNCH_OFF", ",".join({"calmedge", "evline", "evtop", "folding", "tour5", "why"} - set(on.split(","))))
         c, p = open_fixture(browser, env, monkeypatch, PHONE402, "dark", "nfl")
         try:
             p.locator(LETTER).first.click()

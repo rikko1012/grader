@@ -200,7 +200,7 @@
       html += (personal ? '<p class="rc-note">Private · The lines you tracked in your loaded picks.</p>' : summary(s)) + table(s,rows,mine,personal);
       if (!personal) {
         const hints = [];
-        if (calls.some(c => !c.counted)) hints.push('Estimates are outside the Public Record count.');
+        if (calls.some(c => !c.counted)) hints.push('Estimates are not in this count.');
         if (s.archive.partial) hints.push('Only part of this archive is available.');
         if (mine.length) hints.push('Only you see the picks marked “You”.');
         const record = s.ctx.header.features?.public_record ? '<a href="/record">CS2 Public Record<span aria-hidden="true"> ↗</span></a>' : '';

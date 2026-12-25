@@ -12,6 +12,7 @@ export function mount(C) {
   const V2 = R.me.features?.workspace_v2 === true;
   // SCOUT_BOARD_H2H (default off): H2H + Season columns, 7-tone cells, start countdown, Edge vs the Underdog standard break-even
   const COLS = R.me.features?.board_h2h && typeof R.me.features.board_h2h === 'object' ? R.me.features.board_h2h : null;
+  const RECORD = !document.documentElement.hasAttribute('data-no-record');       /* the Public Record is gone (owner, Dec 24); SCOUT_RECORD_PAGE=1 = back */
   const CLASSIC = !document.documentElement.hasAttribute('data-no-classic');     /* the old board and its links are gone (owner, Dec 24); SCOUT_CLASSIC_BOARD=1 = back */
   // SCOUT_UI_TOKENS (default off): classic 1Time tokens from their own sheet, a skip link and an account control. Off = nothing here runs.
   const TOKENS = R.me.features?.ui_tokens === true;
@@ -122,6 +123,28 @@ export function mount(C) {
     edge:r=>{const v=edgeValue(r);if(v==null)return null;const ev=P('edge')&&!!evOf(r),par=ev?evOf(r):edgeBe(r);   /* the board's own Edge cell */
       return {v,kind:ev?'ev':'pts',entry:par?(par.entry||''):(COLS?.entry||'Underdog standard')+' entry'};},
     open:k=>{H.pendingOpen=String(k||'').slice(0,300);openPending();}});
+  /* My picks, the starred players (web picks.js): each player's own open standard line with the side, chance and word its board row prints.
+     Read from the boards this visit already has, never a request. Not a line: a goblin, demon or alternate, a held or withheld one, a side
+     the app does not offer, one that started or whose price ended, an app the member hid. Of what is left: PrizePicks and Underdog before
+     a sportsbook, then the best letter, then the higher chance, then the member's own app order. A star is asked for before anything else. */
+  const starLine=r=>{const s=r.scout;return (s.side==='over'||s.side==='under')&&r.market.line_type==='standard'&&!s.std&&!s.hold&&!s.chance_withheld&&!s.rotation_split&&!s.line_chance
+    &&!r.extra&&!r.exchange_only&&!r.comparison_only&&!C.oneSided(r)&&!offFact(r)&&r.offer[s.side]?.offered===true&&!C.started(r)&&!unavailableReason(r);};
+  function starLines(){
+    const want=new Map(),got=new Map();
+    for(const k of H.watch){const i=k.indexOf('|'),s=k.slice(0,i);if(i>0){if(!want.has(s))want.set(s,new Set());want.get(s).add(k.slice(i+1));}}
+    for(const [s,players] of want){
+      const b=allowed().includes(s)?R.boards[s]:null;if(!b?.at)continue;
+      for(const r of b.recs.values())if(players.has(r.player.key)&&starLine(r)){const k=playerKey(r),l=got.get(k);if(l)l.push(r);else got.set(k,[r]);}
+    }
+    const letter=r=>r.scout.letter_held?-1:gradeAll.indexOf(r.scout.grade), chance=r=>disp(r.scout).p_side;
+    return H.watch.map(k=>got.has(k)?myBooks(got.get(k)).slice().sort((a,b)=>PICKEM.includes(b.offer.platform)-PICKEM.includes(a.offer.platform)||letter(b)-letter(a)||(chance(b)||0)-(chance(a)||0))[0]:null).filter(Boolean);
+  }
+  window.GraderStars={
+    lines:()=>starLines().map(r=>{const s=r.scout,g=String(s.grade||'').trim();return {key:key(r),name:r.player.name,side:s.side,line:r.offer.line,stat:r.market.stat_label,period:r.market.period_label,app:r.offer.platform_label,
+      letter:g&&!/^lean$/i.test(g)&&!s.letter_held?g:'',chance:num(disp(s).p_side)?disp(s).p_side:null};}),
+    /* the card opens over the page the member is on: the board's sport, search and filters stay as they are */
+    open(id){const r=starLines().find(x=>key(x)===id);if(!r){C.say('This line is no longer on the board.');return false;}
+      if(!rec(id))(H.cardRecs||(H.cardRecs=new Map())).set(id,r);openCard(id);return true;}};
 
   /* The member bundle reads local copies of the legs and receipts. Only its four named actions
      can use this bridge to the account-checked API, including the quota-bearing Genie question. */
@@ -2112,7 +2135,7 @@ export function mount(C) {
        the server holds; those rows read Lean Over/Under with the chance, no letter, 0U */
     const heldSports=[...new Set(list.filter(r=>firstOf(r.sport)?firstOf(r.sport).f.counts.held:r.scout.letter_held).map(r=>r.sport))];
     // the Sports grades note belongs to the NBA and NFL boards only
-    setHtml($('hub-health'),(isExtra(H.book)&&!(!list.length&&!H.loading&&extraUnready())?extraBanner():'')+cutNote()+heldSports.map(sp=>{const hs=list.filter(r=>r.sport===sp&&r.scout.letter_held),st=[...new Set(hs.map(r=>r.market.stat_label||r.market.stat))],part=firstOf(sp)?!!firstOf(sp).f.counts.held?.part:list.some(r=>r.sport===sp&&r.scout.side&&!r.scout.letter_held&&!st.includes(r.market.stat_label||r.market.stat));/* sel-1: only some stats are held - owner 2026-12-21: no banner for that case */return part?'':`<p class="h-letter-hold" role="status">${esc(SPORTS[sp]||sp.toUpperCase())} letters are held until stated chances match results.</p>`;}).join('')+(['nba','nfl'].includes(H.sport)&&list.some(r=>r.scout.validation?.kind==='research')?`<details><summary>About ${esc(SPORTS[H.sport])} grades</summary><p>Published letters rank the model’s current picks. ${list.some(r=>r.scout&&'units_model' in r.scout)?'Stakes follow the grade: A 1U · B 0.5U · C 0.5U · Lean 0.5U.'+(R.me.features?.grade_every?' D 0.1U: the app offers one side only, and that side is less likely than not. A long payout gets a smaller stake.'+(H.sport==='nba'?' Whole-number lines show the chance excluding pushes.':''):H.sport==='nba'?' A side stakes 0U when the market prices it at least as high, or when its grade holds only when pushes are excluded. Whole-number lines show the chance excluding pushes.':''):'Stakes are 0.'} See Public Record for stated chances and actual results.</p></details>`:''));
+    setHtml($('hub-health'),(isExtra(H.book)&&!(!list.length&&!H.loading&&extraUnready())?extraBanner():'')+cutNote()+heldSports.map(sp=>{const hs=list.filter(r=>r.sport===sp&&r.scout.letter_held),st=[...new Set(hs.map(r=>r.market.stat_label||r.market.stat))],part=firstOf(sp)?!!firstOf(sp).f.counts.held?.part:list.some(r=>r.sport===sp&&r.scout.side&&!r.scout.letter_held&&!st.includes(r.market.stat_label||r.market.stat));/* sel-1: only some stats are held - owner 2026-12-21: no banner for that case */return part?'':`<p class="h-letter-hold" role="status">${esc(SPORTS[sp]||sp.toUpperCase())} letters are held until stated chances match results.</p>`;}).join('')+(['nba','nfl'].includes(H.sport)&&list.some(r=>r.scout.validation?.kind==='research')?`<details><summary>About ${esc(SPORTS[H.sport])} grades</summary><p>Published letters rank the model’s current picks. ${list.some(r=>r.scout&&'units_model' in r.scout)?'Stakes follow the grade: A 1U · B 0.5U · C 0.5U · Lean 0.5U.'+(R.me.features?.grade_every?' D 0.1U: the app offers one side only, and that side is less likely than not. A long payout gets a smaller stake.'+(H.sport==='nba'?' Whole-number lines show the chance excluding pushes.':''):H.sport==='nba'?' A side stakes 0U when the market prices it at least as high, or when its grade holds only when pushes are excluded. Whole-number lines show the chance excluding pushes.':''):'Stakes are 0.'}${RECORD?' See Public Record for stated chances and actual results.':''}</p></details>`:''));
     /* ST-4 (sweep 2026-11-23): no soccer/tennis coverage status note on the member board (no status labels on member pages);
        the counts stay in the board data (coverage) and the admin ops diagnostics */
     const games=H.view==='games';
@@ -2913,7 +2936,7 @@ export function mount(C) {
     if(!markOpen())paintBoard();
     if(!restore)return;
     if(slip){H.studioTab=slip.tab;section('studio');$('hub-center').scrollTop=slip.top;return;}
-    const back=id&&document.querySelector(`#hub-rows .h-player[data-id="${CSS.escape(id)}"]`);
+    const back=id&&H.section==='board'&&document.querySelector(`#hub-rows .h-player[data-id="${CSS.escape(id)}"]`);
     (back||(H.cardFrom?.isConnected?H.cardFrom:null)||$('hub-q')).focus({preventScroll:true});
   }
   /* cardswitch-1223: another prop, map, period or app of the player that is open. What is kept is shown at once. A read that takes
@@ -3986,7 +4009,7 @@ export function mount(C) {
     box.innerHTML=`<p class="h-pick-summary">Your tracked picks: ${parts.join(' · ')}</p>
       ${open.length?`<section class="h-picks-part"><h3>Pending <span>${open.length} ${open.length===1?'slip':'slips'}</span></h3>${open.map(card).join('')}</section>`:''}
       ${done.length?`<section class="h-picks-part"><h3>Settled <span>${done.length} ${done.length===1?'slip':'slips'}</span></h3>${done.map(card).join('')}</section>`:''}
-      <p class="h-picks-foot">${older}<button class="h-link" data-hub="section" data-id="record">Public Record →</button></p>`;
+      <p class="h-picks-foot">${older}${RECORD?'<button class="h-link" data-hub="section" data-id="record">Public Record →</button>':''}</p>`;
   }
   /* Slips page: three tabs. My slip (the working draft) is the default; Auto-build holds the generator; Tracked holds past slips */
   function paintStudio() {
@@ -5538,7 +5561,7 @@ export function mount(C) {
     }
     hubLayer(open);
     if(!open){window.scoutClassicMount?.();return;}   /* the classic CS2 page is built only when it is shown (audit 2026-11-05) */
-    const target=modern?({slips:'studio',results:'record'}[modern[1]]||modern[1]):scout?scout[1]:slips?'studio':'board';
+    const asked=modern?({slips:'studio',results:'record'}[modern[1]]||modern[1]):scout?scout[1]:slips?'studio':'board', target=!RECORD&&asked==='record'?'picks':asked;
     if(target==='board')H.view='list';
     H.research?.route(target);
     if(target==='board'){
@@ -5727,7 +5750,7 @@ export function mount(C) {
     list.textContent=parts.length?'Filters: '+parts.join(' · '):kind==='alert'?'No filter is on, so this matches every line on the board. Set a filter first to hear about fewer.':'No filter is on, so this view shows every line.';
     $('hub-save-name').value=(parts.map(p=>p.replace(/[“”]/g,'')).slice(0,3).join(' ')||(kind==='alert'?'Every line':'All lines')).slice(0,48);
   }
-  const NAV=[['board','Board'],['studio','Slips'],...(EV_ON?[['ev','EV']]:[]),...(ARB_ON?[['arb','Arbitrage']]:[]),...(BOOKS_ON?[['books','Sportsbooks']]:[]),['picks','My picks'],['record','Public Record'],['tools','Tools']];
+  const NAV=[['board','Board'],['studio','Slips'],...(EV_ON?[['ev','EV']]:[]),...(ARB_ON?[['arb','Arbitrage']]:[]),...(BOOKS_ON?[['books','Sportsbooks']]:[]),['picks','My picks'],...(RECORD?[['record','Public Record']]:[]),['tools','Tools']];
   const pickStatus=[['all','All outcomes'],['pending','Pending'],['hit','Won'],['miss','Lost'],['push','Pushed'],['void','Void']];
   document.body.insertAdjacentHTML('beforeend',`<section id="u-hub" class="scout-hub"${R.me.features?.apple_member===true?' data-billing="apple"':''} aria-label="All sports research" hidden>
     <aside class="h-sidebar"><a class="h-brand" href="/"><span>1T</span><b>PROP <em>GRADER</em></b></a><nav aria-label="Research hub">${NAV.map(([id,label])=>`<button data-hub="section" data-id="${id}">${label}${id==='tools'?' <span id="hub-alert-count" aria-label="New filter matches"></span>':''}</button>`).join('')}</nav>${CLASSIC?'<div class="h-sidebar-foot"><button data-hub="close">Classic board ↗</button></div>':''}</aside>
@@ -5762,7 +5785,7 @@ export function mount(C) {
       ${BOOKS_ON?'<section id="hub-books-section" hidden><a class="h-ml-entry" href="'+toolHref('moneylines','/?view=classic#moneylines')+'"><span><strong>Moneylines</strong><small>Compare game and series winners across sports and esports</small></span><span aria-hidden="true">→</span></a><section id="hub-books-strip" class="h-books-strip" aria-labelledby="hub-books-strip-title" hidden></section><section id="hub-book-board" class="h-market-tools"></section></section>':''}<section id="hub-tools-section" hidden><div class="h-section-head"><div><p>Every research tool outside the board, in one place.</p></div></div><div id="hub-tools-body"></div></section>
       <section id="hub-alerts-section" hidden><div id="hub-alerts-body"></div></section>${EV_ON?'<section id="hub-ev-section" hidden><div id="hub-ev-body"></div><div id="hub-ev-priced"></div></section>':''}${ARB_ON?'<section id="hub-arb-section" hidden><div id="hub-arb-body"></div></section>':''}
     </div><aside class="h-slip" aria-label="Slip"><header><h2>Slip <span id="hub-slip-count">0</span></h2><button data-hub="receipts">My picks →</button></header><p id="hub-save-status" class="h-sync" aria-live="polite"></p><div id="hub-slip-content" tabindex="-1"></div><footer>One entry per platform. Rechecked against current offers before tracking.</footer></aside>
-    <nav class="h-tabbar" aria-label="Sections"><button data-hub="section" data-id="board">Board</button><button id="hub-tab-slip" data-hub="section" data-id="studio">Slip <span id="hub-tab-slip-n" class="h-count-badge">0</span></button><button data-hub="section" data-id="picks">My picks</button><button data-hub="section" data-id="record">Public Record</button><button id="hub-more-toggle" data-hub="more" aria-expanded="false" aria-controls="hub-more">More <span id="hub-alert-count-m" class="h-count-badge" aria-label="New filter matches"></span></button></nav>
+    <nav class="h-tabbar" aria-label="Sections"><button data-hub="section" data-id="board">Board</button><button id="hub-tab-slip" data-hub="section" data-id="studio">Slip <span id="hub-tab-slip-n" class="h-count-badge">0</span></button><button data-hub="section" data-id="picks">My picks</button>${RECORD?'<button data-hub="section" data-id="record">Public Record</button>':''}<button id="hub-more-toggle" data-hub="more" aria-expanded="false" aria-controls="hub-more">More <span id="hub-alert-count-m" class="h-count-badge" aria-label="New filter matches"></span></button></nav>
     <div id="hub-more" class="h-more-sheet" role="group" aria-label="More" hidden>${BOOKS_ON?'<button data-hub="section" data-id="books">Sportsbooks</button>':''}<button data-hub="view" data-id="games">By game</button><button data-hub="section" data-id="tools">Tools</button><button data-hub="section" data-id="alerts">${ALERT_WORD}</button><button data-hub="studio-open" data-id="build">Auto-build slips</button><button data-hub="studio-open" data-id="tracked">Tracked slips</button>${TOOLS_NEW?[['moneylines','Moneylines'],...(allowed().some(s=>s==='nba'||s==='nfl')?[['sheets','Sheets'],['compare','Compare props']]:[]),['grader','Single prop grader'],['slate','Slate'],['matches','Match research']].map(x=>`<a href="${toolHref(x[0])}">${x[1]}</a>`).join(''):'<a href="/?view=classic#moneylines">Moneylines ↗</a><a href="/?view=classic#one">Single prop grader ↗</a><a href="/?view=classic#matches">Match research ↗</a>'}${CLASSIC?'<button data-hub="close">Classic board ↗</button>':''}</div>
     <aside id="hub-card" class="h-card-panel" role="dialog" aria-modal="false" aria-labelledby="hub-card-title" hidden><div id="hub-detail" class="h-card"></div></aside></section>
     <dialog id="hub-save-dialog" class="h-save u-dialog" aria-labelledby="hub-save-title"><form method="dialog"><h2 id="hub-save-title">Save view</h2><label>Name<input id="hub-save-name" maxlength="48" required autocomplete="off"></label><p id="hub-save-note">Saved to your account.</p><div><button value="cancel" formnovalidate>Cancel</button><button id="hub-save-confirm" value="save">Save</button></div></form></dialog>`);
@@ -5825,7 +5848,7 @@ export function mount(C) {
     const light=document.documentElement.dataset.theme==='light',preview=/(?:^|;\s*)scout_design=next(?:;|$)/.test(document.cookie);
     const extra=`<button data-hub="theme" aria-pressed="${light}">${light?'Dark theme':'Light theme'}</button><a class="h-preview-off" href="/preview/current">Previous design</a>`;
     document.querySelector('#u-hub .h-sidebar-foot').insertAdjacentHTML('afterbegin',extra);
-    $('hub-more').insertAdjacentHTML('afterbegin','<button class="h-more-phone" data-hub="section" data-id="record">Public Record</button>'+(EV_ON?'<button data-hub="section" data-id="ev">EV</button>':'')+(ARB_ON?'<button data-hub="section" data-id="arb">Arbitrage</button>':''));
+    $('hub-more').insertAdjacentHTML('afterbegin',(RECORD?'<button class="h-more-phone" data-hub="section" data-id="record">Public Record</button>':'')+(EV_ON?'<button data-hub="section" data-id="ev">EV</button>':'')+(ARB_ON?'<button data-hub="section" data-id="arb">Arbitrage</button>':''));
     $('hub-more').insertAdjacentHTML('beforeend',extra);
     /* Phone simplification (owner 2026-11-12, "this new ui is super confusing on mobile"): under 600px the toolbar is the sport tabs
        and search + Filters only. The app pills, EV, Views and sort move INTO the Filters sheet (the same elements, so every handler and state is unchanged) and move back above 600px. */

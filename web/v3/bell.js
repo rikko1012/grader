@@ -54,6 +54,7 @@
     s.follow = s.follow && typeof s.follow === 'object' ? s.follow : {};
     Object.keys(s.follow).forEach(function (pk) { var f = s.follow[pk]; if (!f || typeof f !== 'object' || Array.isArray(f)) delete s.follow[pk]; });
     s.base = s.base && typeof s.base === 'object' ? s.base : {};   /* sources already read once (their first read is a baseline) */
+    s.mute = s.mute && typeof s.mute === 'object' && !Array.isArray(s.mute) ? s.mute : {};
     return s;
   }
   var S = load(null);
@@ -386,9 +387,17 @@
       return {id: 'new:' + e.id, kind: 'news', at: Date.parse(e.date) || 0, head: e.date, title: e.title, sub: e.text, go: {href: e.link}};
     });
   }
+  var ALERT_KINDS = [
+    ['follow', 'Starred player new line', 'When a player you starred gets a new open line'],
+    ['moved', 'Tracked pick line moved', 'When the line moves on one of your open tracked picks'],
+    ['view', 'Saved view match', 'When a saved filter view matches a new or updated offer'],
+    ['settled', 'Tracked pick settled', 'When a pick you tracked finishes and settles'],
+    ['potd', 'Pick of the Day', 'When the day’s pick is posted'],
+    ['drop', 'New board drops', 'When PrizePicks or Underdog posts a fresh batch of lines']
+  ];
   function candidates() { return potdItems().concat(settledItems(), movedItems(), dropItems(), S.items); }
   function alertItems() {
-    var all = candidates();
+    var all = candidates().filter(function (x) { return !(S.mute && S.mute[x.kind]); });
     all.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
     return all.slice(0, ITEMS_MAX);
   }
@@ -583,11 +592,47 @@
   }
   if (!watchSheet()) { var mo = new MutationObserver(function () { if (watchSheet()) mo.disconnect(); }); mo.observe(D.body, {childList: true}); }
 
+  /* ------------------------------------------------------------------ Alerts page 1-tap switches (sports.md #10) */
+  function paintAlertSwitches() {
+    var host = D.getElementById('hub-alerts-body');
+    if (!host) return;
+    var box = host.querySelector('.sc-alert-sw');
+    if (!box) {
+      box = D.createElement('section');
+      box.className = 'sc-alert-sw';
+      box.setAttribute('aria-label', 'Show in the bell');
+      box.addEventListener('click', function (e) {
+        var sw = e.target.closest('button[data-alert-kind]');
+        if (!sw) return;
+        var k = sw.getAttribute('data-alert-kind');
+        if (!k) return;
+        S.mute = S.mute || {};
+        if (S.mute[k]) delete S.mute[k]; else S.mute[k] = 1;
+        save();
+        sw.setAttribute('aria-checked', String(!S.mute[k]));
+        paint();
+      });
+      host.insertBefore(box, host.firstChild);
+    }
+    var html = '<h3>Show in the bell</h3><p>On this device. Your picks, stars and saved views stay as they are.</p><div class="sc-alert-sw-list">' +
+      ALERT_KINDS.map(function (row) {
+        var on = !(S.mute && S.mute[row[0]]);
+        return '<div class="sc-alert-sw-row"><div><b>' + esc(row[1]) + '</b><small>' + esc(row[2]) + '</small></div>' +
+          '<button type="button" class="sc-sw" role="switch" aria-checked="' + on + '" data-alert-kind="' + esc(row[0]) + '" aria-label="' + esc(row[1]) + '"><i></i></button></div>';
+      }).join('') + '</div>';
+    if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
+  }
   /* ------------------------------------------------------------------ start */
   mountButton();
   V.onHub(function () {
     setTimeout(function () { refresh(false); }, 2500);
     setInterval(function () { refresh(false); }, 60000);        /* client items each minute; requests only when due (5 / 10 min) */
+    var ab = D.getElementById('hub-alerts-body');
+    if (ab && !ab.__swObs) {
+      ab.__swObs = true;
+      paintAlertSwitches();
+      new MutationObserver(paintAlertSwitches).observe(ab, {childList: true});
+    }
   });
   D.addEventListener('visibilitychange', function () { if (D.visibilityState === 'visible') refresh(false); });
   window.scoutBell = {open: function (tab) { if (tab) B.tab = tab; toggle(true); }, close: function () { toggle(false); }, refresh: function () { refresh(true); }};

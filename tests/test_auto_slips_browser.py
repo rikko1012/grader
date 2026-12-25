@@ -88,7 +88,7 @@ def test_ready_ev_slips_need_no_press_and_add_in_one_tap(browser, env, monkeypat
         assert card.locator("li").count() == 2
         txt = card.inner_text()
         assert "Power 2-pick" in txt and "57.7%" in txt and "Books 65.0%" in txt and "+12.6%" in txt and ("Over" in txt or "Under" in txt)
-        assert "updates every minute" in p.locator("#hub-ev-body .ev-refresh").inner_text()
+        assert "updates every minute" in p.locator("#hub-ev-body [data-ev-at]").inner_text()
         for word in ("Live", "Scanning", "Auto"):
             assert word not in p.locator(".ev-ready").inner_text().split(), word
         if SHOTS:

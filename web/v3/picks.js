@@ -114,6 +114,50 @@
       '<span><i class="v"></i>Push or void <b class="sc-num">' + (push + vd) + '</b></span><span><i class="p"></i>Pending <b class="sc-num">' + pend + '</b></span></div>' +
       (rec.rule ? '<p class="v3c-rule">' + esc(rec.rule) + (rec.scope ? ' ' + esc(rec.scope) + '.' : '') + '</p>' : '');
   }
+  /* the starred players with an open line, one quiet row under the open picks. The hub picks the line and its words (GraderStars: what the
+     board row prints, from the boards already read). No line, or no board read yet: nothing is drawn, not even the heading. */
+  var stars = null, starsHtml = '', starsX = 0, starsOn = null;
+  function starChip(l) {
+    var side = l.side === 'over' ? 'Over' : 'Under', part = /^full (game|match)$/i.test(l.period || '') || /\bmaps? \d/i.test(l.stat || '') ? '' : l.period;
+    var bet = [l.letter ? side : 'Lean ' + side, l.line, l.stat].filter(function (x) { return x != null && x !== ''; }).join(' ');
+    var mark = (l.letter ? '<i>' + esc(l.letter) + '</i>' : '') + (num(l.chance) ? '<em class="sc-num">' + pct(l.chance) + '</em>' : '');
+    return '<button type="button" class="v3c-star-chip" data-star="' + esc(l.key) + '" aria-haspopup="dialog"><span class="v3c-star-who"><b>' + esc(l.name) + '</b>' + mark + '</span>' +
+      '<small>' + esc([bet, part, l.app].filter(Boolean).join(' \u00b7 ')) + '</small></button>';
+  }
+  function paintStarred() {
+    var sec = $('hub-picks-section'), box = $('hub-picks-body'), src = window.GraderStars;
+    if (!sec || !box || sec.hidden || !src) return;
+    /* the receipts are still on their way: they stand above this row, so it waits for them */
+    var ready = !!(typeof box.__v3Mine === 'function' && box.__v3Mine()) || !!box.querySelector('[data-u="mine-retry"]');
+    var html = ready ? src.lines().map(starChip).join('') : '';
+    if (!html) { if (stars) stars.remove(); return; }
+    if (!stars) {
+      stars = document.createElement('section');
+      stars.className = 'h-picks-part v3c-starred';
+      stars.setAttribute('aria-labelledby', 'v3c-starred-h');
+      stars.innerHTML = '<h3 id="v3c-starred-h">Starred players</h3><div class="v3c-star-list"></div>';
+      /* the hub writes its list anew and this row goes back in: where it was scrolled to and the chip in focus are kept */
+      stars.lastChild.addEventListener('scroll', function () { if (stars.isConnected) starsX = this.scrollLeft; }, {passive: true});
+      stars.addEventListener('focusin', function (e) { starsOn = e.target; });
+      stars.addEventListener('focusout', function (e) { if (stars.isConnected && e.relatedTarget) starsOn = null; });
+      stars.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-star]');
+        if (b && !window.GraderStars.open(b.dataset.star)) paintStarred();
+      });
+    }
+    var row = stars.lastChild;
+    if (starsHtml !== html) { row.innerHTML = html; starsHtml = html; }
+    /* under the pending slips, above the settled ones; with no slips, at the end of the page */
+    var parts = [].filter.call(box.querySelectorAll('.h-picks-part'), function (n) { return n !== stars; });
+    var after = parts.length && parts[0].querySelector('.u-st.pending') ? parts[0] : null, before = after ? after.nextSibling : parts[0] || null;
+    if (before === stars) before = stars.nextSibling;
+    if (stars.parentNode !== box || stars.nextSibling !== before) {
+      var x = starsX;
+      box.insertBefore(stars, before);
+      row.scrollLeft = x;
+      if (starsOn && starsOn.isConnected && document.activeElement === document.body) starsOn.focus({preventScroll: true});
+    }
+  }
   function decoratePicks() {
     var sec = $('hub-picks-section'), box = $('hub-picks-body');
     if (!sec || !box) return;
@@ -124,6 +168,7 @@
       top.innerHTML = '<div class="v3c-score-box"></div><div class="v3c-pill-rows"></div>';
       sec.insertBefore(top, box);
     }
+    paintStarred();
     var list = domReceipts(box), filters = sec.querySelector('.h-pick-filters');
     var any = !!box.querySelector('.u-pick, .h-pick-summary') || (filters && !filters.hidden);
     setHidden(top, !any);
@@ -260,5 +305,12 @@
     watch($('hub-picks-section'), decoratePicks, {attributes: true, attributeFilter: ['hidden'], subtree: true});
     watch($('hub-record-body'), decorateRecord);
     watch($('hub-ev-section'), decorateEv, {childList: true, subtree: true});
+    /* a board arrived, or the account's stars did (the hub's own settings-restored event): the starred row is read again */
+    var due = 0, again = function (e) {
+      if (due || $('hub-picks-section').hidden || (e.detail && e.detail.early)) return;
+      due = requestAnimationFrame(function () { due = 0; try { paintStarred(); } catch (err) { /* display only */ } });
+    };
+    document.addEventListener('scout-board-committed', again);
+    if ($('hub-studio-section')) $('hub-studio-section').addEventListener('change', again);
   });
 })();
