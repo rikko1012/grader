@@ -403,12 +403,14 @@ final class MemberServer:URLProtocol {
         XCTAssertEqual(said.count,2,"\(said)")
         XCTAssertTrue(said.first=="checking" && said.last?.contains("no running Prop Grader plan")==true,"\(said)")
         XCTAssertFalse(access.purchased)
-        // And no circle: the next tap goes on to Apple, who never sells a running plan twice.
+        // The next tap goes on to Apple, who never sells a running plan twice: closed, or handed the same record back. Still not called paid.
         try await store.setSimulatedError(.generic(.userCancelled),forAPI:.purchase)
         try await tap(.monthly)
-        try await over("cancelled")
+        try await over(nil)
         let next=await heard()
-        XCTAssertEqual(next,["checking","confirm","cancelled"])
+        XCTAssertEqual(Array(next.dropLast()),["checking","confirm"],"\(next)")
+        XCTAssertTrue(next.last=="cancelled" || next.last?.contains("no running Prop Grader plan")==true,"\(next)")
+        XCTAssertFalse(access.purchased)
     }
 
     // ---- the running app, back at the start for every case

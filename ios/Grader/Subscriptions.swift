@@ -370,10 +370,15 @@ private enum AppleMemberAPI {
         var fault:AccessIssue?
         do {outcome=try await confirm(item)}
         catch {fault=Self.fault(error)}
-        if case .success(.verified(_))?=outcome{sold=op}
+        // Apple also says yes by handing back a plan it holds already. One our server has just turned down is not a new sale.
+        var held=false
+        if case .success(.verified(let t))?=outcome {
+            held=t.id==refused
+            if !held{sold=op}
+        }
         guard op==operation else{return}
         switch outcome {
-        case .success(let proof)?:try await open(proof,fresh:true,op:op)
+        case .success(let proof)?:try await open(proof,fresh:!held,op:op)
         case .pending?:throw AccessIssue.pending
         default:
             // Closed or refused. A bank's check can send the person out of the app, and Apple then answers "cancelled" for a plan it did sell.
