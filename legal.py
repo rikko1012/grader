@@ -57,7 +57,7 @@ CSS = (":root{color-scheme:dark;font-family:Arial,Helvetica,sans-serif;backgroun
 AGE_LINE = ('Not affiliated with PrizePicks or Underdog. 18+ only (21+ where local law requires). Gambling problem? Call '
             '<a href="tel:18004262537">1-800-GAMBLER</a>.')
 
-SUPPORT_EMAIL = ""            # the owner's public support address; the line appears with it (Apple asks for a way to reach us without Whop)
+SUPPORT_EMAIL = "1time@1timeesports.com"            # the owner's public support address; the line appears with it (Apple asks for a way to reach us without Whop)
 CONTACT_HTML = ((f'<p>Email us at <a href="mailto:{SUPPORT_EMAIL}">{SUPPORT_EMAIL}</a>.</p>' if SUPPORT_EMAIL else "") +
                 '<p>Prop Grader is made by 1Time Esports: <a href="https://1timeesports.com/" rel="noopener">1timeesports.com</a>.</p>'
                 f'<p>Prop Grader is sold through Whop. To reach us about your account, billing, a review or your data, message '
