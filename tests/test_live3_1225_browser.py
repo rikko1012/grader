@@ -144,7 +144,7 @@ def test_a_genie_request_does_not_keep_the_last_lists_order(engine, board, monke
 
 def test_switched_off_a_page_keeps_no_copies_and_asks_nothing(engine, board, monkeypatch):
     monkeypatch.setenv("SCOUT_LIVE_LINES", "0")
-    with Page(engine, board, PHONE) as g:
+    with Page(engine, board, PHONE, init="{const now=performance.now.bind(performance);performance.now=()=>now()+61000}") as g:      # a page a minute old
         p = g.p
         rid, line = p.evaluate(SHOWN)[0]
         board.put(edit({rid}))
