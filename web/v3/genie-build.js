@@ -6,7 +6,7 @@
   'use strict';
   if (!window.ScoutV3) return;
   var V = window.ScoutV3, esc = V.esc;
-  var S = {seq: 0, busy: false, building: false, held: '', told: false};      /* held: what the last build kept that no control below shows; told: and that was said */
+  var S = {seq: 0, busy: false, building: false, told: false};                    /* told: what the words still hold was said */
   function on() { return / genieall /.test(' ' + (document.documentElement.getAttribute('data-launch') || '') + ' '); }
   function $(id) { return document.getElementById(id); }
   function quoted(list) { return list.map(function (x) { return '\u201c' + x + '\u201d'; }).join(', '); }
@@ -44,21 +44,22 @@
   function build(d, tok) {
     var G = window.GraderGenie, c = d.command || {}, line = G.words(c, d.found) || 'With the settings below';
     S.building = true; S.rest = null;
-    S.held = G.words({min_grade: c.min_grade, soon: c.soon, chance_first: c.chance_first}, d.found);
     show(line, false, 'Building\u2026');
-    return Promise.resolve(G.build(c, d.found, d.lost)).then(function (x) {
+    return Promise.resolve(G.build(c, d.found, d.lost, true)).then(function (x) {
+      if ($('gb-q').value.trim() !== S.text) G.drop();                                /* other words by now */
       if (tok === S.seq) show(line, x && x.ok ? '<button type="button" class="gb-chip" data-gb-see>See the slips</button>' : false, x && x.said, true);
     });
   }
   function settle(work, tok) {
     work.catch(function () { if (tok === S.seq) show('Answers are not available right now. Try again.', true); }).then(function () { if (tok === S.seq) { S.building = false; busy(false); } });
   }
-  /* the form below was changed or used by itself: the last answer is not about it any more, and what only the words held is not in it */
+  /* a setting below was changed by hand: the last answer's line is not about it any more. What no control shows (names, a letter, an hour) stays in
+     for Generate slips while the words stand in the field, and is said */
   function formUsed() {
     if (S.busy || S.told || !document.querySelector('#gb-out .gb-line')) return;
-    var held = S.held;
-    S.held = ''; S.rest = null; S.seq++; S.told = !!held;
-    show(held ? 'Generate slips uses only the settings below, so this is not in it: ' + held.replace(/^(Without|Against|Starting|Highest)/, function (x) { return x.toLowerCase(); }) + '. Tap Build to use your words again.' : '', true);
+    var held = window.GraderGenie.held();
+    S.rest = null; S.seq++; S.told = !!held;
+    show(held ? held.charAt(0).toUpperCase() + held.slice(1) + ': Generate slips still keeps to that. Change the words above to drop it.' : '', !held);
   }
   function run(text, allow) {
     var G = window.GraderGenie, box = $('gb-q'), t = String(text || '').trim();
@@ -66,7 +67,7 @@
     if (!t) { show('Say what to build first, or try one of these.', true); return; }
     if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) box.blur();          /* the keyboard would lie over the answer */
     var tok = ++S.seq, at = $('gb-out').contains(document.activeElement);
-    busy(true); S.held = ''; S.told = false;
+    busy(true); S.told = false; S.text = t; G.drop();
     show('Reading your request\u2026', false);
     if (at) { $('gb-out').tabIndex = -1; $('gb-out').style.outline = 'none'; $('gb-out').focus({preventScroll: true}); }      /* the example just pressed is gone: the keyboard goes on from here */
     settle(Promise.resolve(G.read('build', t, allow)).then(function (d) {
@@ -114,12 +115,12 @@
     });
     f.addEventListener('input', function () {                    /* other words: an answer still on its way is not theirs; a build that runs goes on */
       if (S.building) return;
-      S.seq++; busy(false); S.held = ''; S.told = false;
+      S.seq++; busy(false); S.told = false; window.GraderGenie.drop();
       if ($('gb-out').querySelector('.gb-line') || !$('gb-out').querySelector('.gb-chips')) { S.rest = null; show('', true); }
     });
     f.addEventListener('change', function (e) { e.stopPropagation(); });       /* the form below takes a change here for one of its settings */
     gen.addEventListener('change', formUsed);
-    window.addEventListener('grader:own-build', formUsed);
+    window.addEventListener('grader:words-dropped', function (e) { S.seq++; S.told = true; show(e.detail, true); });      /* One game, Starting soon and the like build their own way */
     /* sports can join the board after the page is drawn */
     var box = $('hub-generation-sports');
     if (box && window.MutationObserver) new MutationObserver(function (list) {

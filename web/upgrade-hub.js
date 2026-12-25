@@ -366,7 +366,7 @@ export function mount(C) {
   /* Auto-build from a request: the form's own controls are set where the member sees them, then the form's own Generate runs.
      Side, markets and names are the request's; app, entry and number of slips stay as they stand unless it names them. */
   const VIEW_SPORTS=()=>Array.isArray(R.me.features?.view_build)?R.me.features.view_build:[];
-  async function genieBuild(command,found=[],lost=[]) {
+  async function genieBuild(command,found=[],lost=[],hold=false) {
     const c=command||{}, no=said=>({ok:false,said});
     if(bmBusy()||H.generating)return no('A build is running. Wait for it to finish.');
     const boxes=[...document.querySelectorAll('#hub-generation-sports input')], have=boxes.map(x=>x.value), now=boxes.filter(x=>x.checked).map(x=>x.value);
@@ -406,10 +406,25 @@ export function mount(C) {
       &&bmSet('hub-generation-slips',count)&&bmSet('hub-generation-mix',mixed?'mixed':'any')&&bmSet('hub-generation-side',c.side||'any');
     if(!set)return no('These choices do not go together. Change one below.');
     H.genMarketsOff=off;paintGenMarkets();generationSummary();
+    const how=genieNarrow(c,found,note,lost);
+    H.held=hold&&narrow?{command:c,names:how.ask.names,found}:null;
+    return generate(narrow?how:{said:how.said});
+  }
+  /* what a request asks for that no control of the form shows. H.held keeps it for the form's own Generate, while the words stand in the field */
+  function genieNarrow(c,found,note='',lost=[]) {
+    const min=gradeAsked(c.min_grade), want=found.filter(f=>!f.out), real=found.filter(f=>!f.idle), idle=found.filter(f=>f.idle).map(f=>f.label);
     const tests=[found.length?genieTest(found):null,min?r=>gradeMatches(r,min):null,c.soon?inHour:null].filter(Boolean);
     const left=real.filter(f=>f.out).map(f=>f.label), only=want.filter(f=>!f.vs).map(f=>f.label), against=want.filter(f=>f.vs).map(f=>f.label), top=c.chance_first||c.sort==='chance';
     const told=[note,left.length?`Left out: ${listOf(left)}.`:'',idle.length?`No ${listOf(idle)} lines on the board right now, so nothing had to be left out.`:'',lost.length?`Nothing was left out for ${listOf(lost.map(x=>`“${x}”`))}: no player or team by that name was found.`:'',only.length?`Only ${listOf(only)}.`:'',against.length?`Only players against ${listOf(against)}.`:'',min?`Only ${gradeSaid(min)}.`:'',c.soon?'Only games starting within the hour.':'',top?'Highest chance first.':''].filter(Boolean).join(' ');
-    return generate(narrow?{test:r=>tests.every(t=>t(r)),top,said:told,ask:{command:c,names:found.map(f=>({text:f.text,out:f.out,...(f.vs?{vs:true}:{})}))}}:{said:told});
+    return {test:r=>tests.every(t=>t(r)),top,said:told,ask:{command:c,names:found.map(f=>({text:f.text,out:f.out,...(f.vs?{vs:true}:{})}))}};
+  }
+  const heldSaid=h=>{const c=h.command;return genieWords({min_grade:c.min_grade,soon:c.soon,chance_first:c.chance_first||c.sort==='chance'},h.found).replace(/^(?:Without|Against|Starting|Highest)/,x=>x.toLowerCase());};
+  /* the form's own Generate, with the settings as they stand now: the names are looked up in the sports ticked now */
+  function heldNarrow(sports) {
+    const h=H.held, off=sports.filter(s=>!VIEW_SPORTS().includes(s));
+    if(off.length)throw new Error(`Grader cannot narrow a ${listOf(off.map(s=>SPORTS[s]||s))} build that way yet (${heldSaid(h)}). Untick it, or clear the words at the top.`);
+    const f=genieNames(h.names,sports);
+    return genieNarrow(h.command,f.missing.length||f.many.length?h.found:f.found);
   }
   function slipCount(n) {const el=$('hub-generation-slips');if(!Number.isInteger(n)||n<1||n>12||[...el.options].some(o=>o.value===String(n)))return;
     el.insertBefore(new Option(n+' slips',String(n)),[...el.options].find(x=>Number(x.value)>n)||null);}
@@ -4435,28 +4450,30 @@ export function mount(C) {
   async function generate(narrow) {
     if(!narrow||typeof narrow!=='object')narrow=null;
     if(H.generating)return {ok:false,said:'A build is running. Wait for it to finish.'};
-    if(!narrow&&GENIE())window.dispatchEvent(new Event('grader:own-build'));       /* the form's own Generate: what was typed above it is not part of it */
     H.generating=true;H.bmOther='';
     const button=$('hub-generate'), status=$('hub-generation-status');
     button.disabled=true;button.textContent='Checking live lines…';status.textContent='';$('hub-generation-why').innerHTML='';bmBusyMark(true);
     if(H.bmStars){H.bmStars=false;$('hub-build-note').textContent='';}
-    let options=null;
+    let options=null, dropped='';
     try {
       const sports=[...document.querySelectorAll('#hub-generation-sports input:checked')].map(el=>el.value);
       if(!sports.length)throw new Error('Choose at least one sport.');
       /* the request is what the controls say at the tap: a setting changed while the boards load belongs to the next build */
-      options=generationOptions(sports);const off=new Set(H.genMarketsOff);
+      options=generationOptions(sports);const off=new Set(H.genMarketsOff), held=!narrow&&GENIE()?H.held:null;
+      if(held&&options.mode){dropped=`Your typed words are not part of this build: ${heldSaid(held)}.`;H.held=null;window.dispatchEvent(new CustomEvent('grader:words-dropped',{detail:dropped}));}
       await Promise.allSettled(sports.map(s=>C.loadBoard(s,true)));
       H.records=allowed().flatMap(s=>[...R.boards[s].recs.values()]);
       const named=options.mode==='around'&&rec(options.around);       /* its line may have moved since the tap */
       if(named){options.modeLabel=bmLeg(named);if(H.bm.around===options.around){H.bm.label=options.modeLabel;generationSummary();}}
+      if(held&&!dropped)narrow=heldNarrow(sports);
       const pool=H.records.filter(r=>sports.includes(r.sport)&&!unavailableReason(r)&&!C.started(r));
       const stats=chosenStats(sports,off);
       if(stats&&!stats.length)throw new Error('Choose at least one market under More filters.');
       if(stats)options.stats=stats;
       await bmReady(options.mode);
       const batch=narrow?.test?await narrowBatch(pool,options,narrow,text=>{status.textContent=text;}):await C.generateBatch(pool,options,text=>{status.textContent=text;},await C.trackedProps());
-      if(narrow?.said&&batch.slips.length){batch.said=[narrow.said,batch.said].filter(Boolean).join(' ');batch.note=[narrow.said,batch.note].filter(Boolean).join(' ');}
+      const say=dropped||narrow?.said;
+      if(say&&batch.slips.length){batch.said=[say,batch.said].filter(Boolean).join(' ');batch.note=[say,batch.note].filter(Boolean).join(' ');}
       H.bmOther=batch.otherApp||'';
       if(!batch.slips.length){$('hub-generation-why').innerHTML=eligibilityHtml(batch,options,true);throw new Error(batch.note||'No combinations passed recheck. Widen your settings.');}
       H.batch=batch;H.batchMine=true;H.batchSaved=false;H.batchCheck={};H.batchMsg={};H.genFailed=false;paintBatch();
@@ -4861,6 +4878,7 @@ export function mount(C) {
     if(bmBusy())return;
     const o=H.batch?.options;
     if(o?.source==='ev'){$('hub-generate')?.focus({preventScroll:true});return;}   /* an EV batch is built on the EV page, never re-run here */
+    H.held=null;                                                 /* that batch's own request, or none: never the words now in the field */
     if(!await applyBatch(o))return;
     $('hub-generate')?.focus({preventScroll:true});
     if(o?.genie&&GENIE()){                                       /* the request that narrowed it is read again on today's board, never dropped quietly */
@@ -6685,7 +6703,7 @@ export function mount(C) {
   if(GENIE()){
     $('hub-board-section').querySelector('.h-toolbar').insertAdjacentHTML('afterend','<div id="hub-genie" class="h-gq" hidden></div>');
     $('hub-q').maxLength=300;
-    window.GraderGenie=Object.freeze({ask:genieRequest,names:genieNames,permission:geniePermission,build:genieBuild,words:genieWords,read:genieRead,many:manySaid,room:genieRoom});
+    window.GraderGenie=Object.freeze({ask:genieRequest,names:genieNames,permission:geniePermission,build:genieBuild,words:genieWords,read:genieRead,many:manySaid,room:genieRoom,held:()=>H.held?heldSaid(H.held):'',drop(){H.held=null;}});
   }
   const welcome=takeWelcome();
   /* applike-1223: the board's page, for app-like.js. go() answers whether the board has that page yet; a board that is still filling stays where it is */

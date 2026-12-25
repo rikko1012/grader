@@ -276,23 +276,35 @@ def test_the_lakers_do_not_play_today(site, env):  # noqa: F811
     shot(p, "build-no-lakers-today")
 
 
-def test_the_forms_own_generate_says_that_the_typed_names_are_not_in_it(site):
+def test_the_forms_own_generate_keeps_to_the_words_that_stand_above_it(site):
     p = site("/#/slips?tab=build")
     p.wait_for_selector("#gb-ask")
     tell(p, "build me a 4-pick NBA slip on Underdog, no Lakers")
     assert "LAL" not in {x[1] for s in slips(p) for x in s}
-    p.locator("#hub-generate").click()
-    p.wait_for_function("/so this is not in it/.test(document.querySelector('#gb-out').innerText)")
-    said = fits(p, "#gb-ask")
-    assert "without Los Angeles Lakers" in said and "Left out" not in said, said
-    p.evaluate("document.querySelector('#gb-ask').scrollIntoView({block: 'start'})")
-    shot(p, "build-own-generate")
-    p.wait_for_function("!document.querySelector('#hub-generate').disabled")
-    tell(p, "build me a 4-pick NBA slip on Underdog, no Lakers")               # Build again: they are used again
-    assert "LAL" not in {x[1] for s in slips(p) for x in s}
+
+    def generate():
+        n = len(p.built)
+        p.locator("#hub-generate").click()
+        p.wait_for_function("!document.querySelector('#hub-generate').disabled")
+        p.wait_for_timeout(300)
+        return p.built[n:], slips(p), p.locator("#hub-generation-status").inner_text()
     p.evaluate("() => { const e = document.querySelector('#hub-generation-book'); e.value = 'prizepicks'; e.dispatchEvent(new Event('change', {bubbles: true})); }")
-    said = p.locator("#gb-out").inner_text()                                  # and a setting changed by hand never stands under the old line
-    assert "Underdog" not in said.split("Tap Build")[0] and "so this is not in it" in said, said
+    said = fits(p, "#gb-ask")                                                 # a setting changed by hand never stands under the old line
+    assert "Without Los Angeles Lakers: Generate slips still keeps to that." in said and "4 picks" not in said, said
+    p.evaluate("document.querySelector('#gb-ask').scrollIntoView({block: 'start'})")
+    shot(p, "build-changed-by-hand")
+    how, got, status = generate()
+    assert how and all(x.startswith("generate-view") for x in how) and got and "LAL" not in {x[1] for s in got for x in s} and "Left out: Los Angeles Lakers." in status, (how, status)
+    assert p.locator("#hub-generation-book").input_value() == "prizepicks"
+    p.locator("#gb-q").fill("")                                               # the words are gone, and so is what they held
+    how, got, status = generate()
+    assert how and not any(x.startswith("generate-view") for x in how) and "Left out" not in status, (how, status)
+    tell(p, "4-pick NBA slip on Underdog, no Lakers")
+    n = len(p.built)
+    p.evaluate("document.querySelector('[data-hub=build-mode][data-id=corr]').click()")      # One tap to build goes its own way, and says so
+    p.wait_for_function("/not part of this build: without Los Angeles Lakers/.test(document.querySelector('#gb-out').innerText)")
+    p.wait_for_function("!document.querySelector('#hub-generate').disabled")
+    assert len(p.built) > n and not p.evaluate("window.GraderGenie.held()")
 
 
 def test_undo_brings_the_members_own_refine_choice_back(site):
