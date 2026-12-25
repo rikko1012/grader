@@ -43,6 +43,7 @@ from datetime import datetime, timezone
 
 import distinct_core as core
 import grade_every
+import post_filter
 import smoke_ns
 import workspace_store as wstore
 from sqlite_ro import ro_connect
@@ -301,7 +302,9 @@ def first_name(name):
     if w.isupper() or w.islower():
         w = w.capitalize().replace("i\u0307", "i")          # a Turkish capital I with a dot leaves its dot behind
     plain = _plain(w) if w.isalpha() and 2 <= len(w) <= 16 else ""      # measured as it will be shown: some letters become two as a capital
-    return w if plain and (plain in _IS_A_NAME or not _NOT_A_NAME.fullmatch(plain) and not _NEVER.search(plain)) else None
+    if not plain or plain not in _IS_A_NAME and (_NOT_A_NAME.fullmatch(plain) or _NEVER.search(plain)):
+        return None
+    return None if post_filter.on() and post_filter.find(w) else w      # the one check every text a member publishes passes (reviews too)
 
 
 def _number(con, member):

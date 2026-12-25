@@ -39,17 +39,23 @@
     return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
   }
 
-  /* Only opaque public review references are saved. No names, photo URLs or sign-in details. */
+  /* Only opaque public references (of reviews and of photos) are saved. No names, addresses or sign-in details. */
   var HIDDEN = "pg.hidden-reviews.v1", hidden = new Set(), reported = new Set();
-  var pendingControls = [], meReady = false, reporting = null, photoReview = null, reportButtons = new WeakMap();
+  var pendingControls = [], meReady = false, reporting = null, photoReview = null, photoNow = null, reportButtons = new WeakMap();
+  /* Reporting is open to everybody who may read here, also while writing is not (an answer from before report_on: as it was) */
+  function reportOn() { return !!S.me && (typeof S.me.report_on === "boolean" ? S.me.report_on : S.me.write_on); }
   function reference(value) { return typeof value === "string" && /^[0-9a-f]{32}$/.test(value); }
   try {
     var ids = JSON.parse(localStorage.getItem(HIDDEN) || "[]");
     if (Array.isArray(ids)) hidden = new Set(ids.filter(reference));
   } catch (_) {}
   function own(r) { return !!(S.me && S.me.signed_in && S.me.review && S.me.review.report_id === r.report_id); }
-  function setHidden(r, node, hide) {
-    if (hide) hidden.add(r.report_id); else hidden.delete(r.report_id);
+  function setHidden(r, node, hide, photo) {
+    var id = photo || r.report_id;
+    if (hide) hidden.add(id); else hidden.delete(id);
+    redraw(r, node);
+  }
+  function redraw(r, node) {
     var saved = true;
     try { localStorage.setItem(HIDDEN, JSON.stringify(Array.from(hidden))); } catch (_) { saved = false; }
     var next = card(r);
@@ -71,7 +77,7 @@
     if (!reference(r.report_id) || own(r)) return;
     var button = el("button", { type: "button", text: reportLabel(r), "aria-haspopup": "dialog",
       "aria-label": reportLabel(r) + " by " + r.name, onclick: function () { openReport(r, button); } });
-    button.hidden = !S.me || !S.me.write_on;
+    button.hidden = !reportOn();
     reportButtons.set(r, button);
     if (reported.has(r.report_id)) markReported(button);
     node.appendChild(el("div", { class: "review-tools" }, [
@@ -90,11 +96,11 @@
     status.textContent = text;
     status.className = "msg" + (bad ? " bad" : "");
   }
-  function openReport(r, opener) {
-    if (reporting || !S.me || !S.me.write_on || !reference(r.report_id) || own(r) || reported.has(r.report_id)) return;
-    reporting = { review: r, opener: opener, busy: false };
+  function openReport(r, opener, photo) {
+    if (reporting || !reportOn() || !reference(r.report_id) || own(r) || reported.has(photo ? photo.id : r.report_id)) return;
+    reporting = { review: r, opener: opener, busy: false, photo: photo || null, held: null, node: (photo ? S.opener : opener).closest(".review") };
     $("report-form").reset();
-    $("report-title").textContent = reportLabel(r);
+    $("report-title").textContent = photo ? "Report photo" : reportLabel(r);
     $("report-reasons").disabled = false;
     $("report-cancel").textContent = "Cancel";
     $("report-send").disabled = false;
@@ -109,7 +115,7 @@
     ev.preventDefault();
     var state = reporting, reason = $("report-form").querySelector("input:checked");
     if (!state || state.busy || !reason || $("report-send").hidden || !S.me || !S.me.signed_in) return;
-    var id = state.review.report_id;
+    var id = state.review.report_id, about = state.photo ? state.photo.id : id;
     state.busy = true;
     $("report-reasons").disabled = $("report-send").disabled = true;
     $("report-cancel").textContent = "Close";
@@ -117,24 +123,37 @@
     function result(d) {
       var ok = d._status === 200 && d.ok === true;
       if (ok) {
-        reported.add(id);
+        reported.add(about);
+        state.held = Array.isArray(d.held) ? d.held : [];
         if (state.opener.isConnected) markReported(state.opener);
-        if (photoReview === state.review) markReported($("lb-report"));
-        if (reportButtons.has(state.review)) markReported(reportButtons.get(state.review));
+        if (!state.photo && reportButtons.has(state.review)) markReported(reportButtons.get(state.review));
       }
-      if (state !== reporting) return;
+      if (state !== reporting) { if (ok) settle(state); return; }
       state.busy = false;
       var login = d._status === 401, unavailable = d._status === 404 || d._status === 400;
       $("report-login").hidden = !login;
       $("report-reasons").disabled = $("report-send").disabled = false;
       $("report-reasons").hidden = $("report-send").hidden = ok || login || unavailable;
       $("report-cancel").textContent = ok ? "Done" : "Close";
-      reportMessage(ok ? (d.duplicate ? "You already reported this review." : "Report sent. Thank you.") :
+      reportMessage(ok ? (d.duplicate ? "You already reported this review." : "Report sent. Thank you.") + (state.photo ? " This photo is hidden for you now." : " This review is hidden for you now.") :
         login ? "Sign in again to send a report." : unavailable ? "This review can no longer be reported." :
         d._status === 429 ? "Too many reports. Please try again later." : "Couldn’t send the report. Try again.", !ok);
       $("report-status").focus();
     }
-    post("/api/reviews/report", { report_id: id, reason: reason.value }).then(result, function () { result({}); });
+    var sent = { report_id: id, reason: reason.value };
+    if (state.photo) sent.photo = state.photo.id;
+    post("/api/reviews/report", sent).then(result, function () { result({}); });
+  }
+
+  /* What was reported leaves this person's page at once. A photo the server holds for the moderator is gone for everybody; anything else is
+     hidden on this device, with Undo. */
+  function settle(state) {
+    var r = state.review;
+    r.photos = (r.photos || []).filter(function (p) { return state.held.indexOf(p.id) < 0; });
+    if (state.photo && photoNow === state.photo) closePhoto();
+    if (!state.photo) hidden.add(r.report_id);
+    else if (state.held.indexOf(state.photo.id) < 0) hidden.add(state.photo.id);
+    redraw(r, state.node);
   }
 
   /* ---------------------------------------------------------------- summary + list */
@@ -165,13 +184,18 @@
     var kids = [head];
     if (r.title) kids.push(el("h3", { text: r.title }));
     kids.push(el("p", { class: "body", text: r.body }));
-    if (r.photos && r.photos.length) {
-      kids.push(el("div", { class: "thumbs" }, r.photos.map(function (p, i) {
-        return el("button", { type: "button", "aria-label": "Open photo " + (i + 1) + " of " + r.photos.length + " from " + r.name,
-          onclick: function (ev) { openPhoto(p.full, ev.currentTarget, r); } },
+    var pics = (r.photos || []).filter(function (p) { return own(r) || !hidden.has(p.id); });
+    if (pics.length) {
+      kids.push(el("div", { class: "thumbs" }, pics.map(function (p, i) {
+        return el("button", { type: "button", "aria-label": "Open photo " + (i + 1) + " of " + pics.length + " from " + r.name,
+          onclick: function (ev) { openPhoto(p, ev.currentTarget, r); } },
           [el("img", { src: p.thumb, alt: "", loading: "lazy", decoding: "async", width: "96", height: "96" })]);
       })));
     }
+    if (!own(r)) (r.photos || []).filter(function (p) { return hidden.has(p.id); }).forEach(function (p) {
+      kids.push(el("div", { class: "local-hide" }, [el("p", { text: "Photo hidden on this device." }),
+        el("button", { type: "button", class: "rv-undo", text: "Undo", "aria-label": "Undo hiding this photo by " + r.name, onclick: function () { setHidden(r, node, false, p.id); } })]));
+    });
     if (r.reply && r.reply.text) kids.push(el("div", { class: "reply" }, [el("b", { text: r.reply.name + " replied" + (r.reply.at ? " · " + day(r.reply.at) : "") }), el("p", { text: r.reply.text })]));
     var node = el("article", { class: "review", "aria-label": r.stars + " star review by " + r.name }, kids);
     if (meReady) reviewControls(r, node);
@@ -202,16 +226,17 @@
   }
 
   /* ---------------------------------------------------------------- lightbox */
-  function openPhoto(src, opener, review) {
+  function openPhoto(photo, opener, review) {
     var d = $("lightbox");
     S.opener = opener || null;
     photoReview = review;
+    photoNow = photo;
     var report = $("lb-report");
-    report.hidden = !S.me || !S.me.write_on || !reference(review.report_id) || own(review);
+    report.hidden = !reportOn() || !reference(review.report_id) || !reference(photo.id) || own(review);
     report.removeAttribute("aria-disabled");
     report.textContent = "Report photo";
-    if (reported.has(review.report_id)) markReported(report);
-    $("lb-img").src = src;
+    if (reported.has(photo.id)) markReported(report);
+    $("lb-img").src = photo.full;
     $("lb-img").alt = "Member photo";
     if (d.showModal) d.showModal(); else d.setAttribute("open", "");
     $("lb-close").focus();
@@ -333,7 +358,7 @@
     if (!box) return;
     box.textContent = "";
     S.photos.forEach(function (p, i) {
-      box.appendChild(el("figure", null, [el("img", { src: p.thumb, alt: "Photo " + (i + 1) }),
+      box.appendChild(el("figure", null, [p.held ? el("p", { class: "hint", text: "Reported. Hidden until we have looked at it." }) : el("img", { src: p.thumb, alt: "Photo " + (i + 1) }),
         el("button", { type: "button", text: "Remove", "aria-label": "Remove photo " + (i + 1), onclick: function () { removePhoto(p.id); } })]));
     });
     var add = $("rv-add");
@@ -456,16 +481,18 @@
     });
     $("more").addEventListener("click", function () { S.page += 1; load(true); });
     $("lb-close").addEventListener("click", closePhoto);
-    $("lb-report").addEventListener("click", function () { if (photoReview) openReport(photoReview, this); });
+    $("lb-report").addEventListener("click", function () { if (photoReview) openReport(photoReview, this, photoNow); });
     $("report-form").addEventListener("submit", submitReport);
     $("report-cancel").addEventListener("click", function () { $("report-dialog").close(); });
     $("report-dialog").addEventListener("close", function () {
-      if (reporting && reporting.opener.isConnected) reporting.opener.focus();
+      var state = reporting;
       reporting = null;
+      if (state && state.held) settle(state);
+      else if (state && state.opener.isConnected) state.opener.focus();
     });
     var d = $("lightbox");
     d.addEventListener("click", function (ev) { if (ev.target === d) closePhoto(); });
-    d.addEventListener("close", function () { $("lb-img").removeAttribute("src"); if (S.opener) S.opener.focus(); S.opener = photoReview = null; });
+    d.addEventListener("close", function () { $("lb-img").removeAttribute("src"); if (S.opener && S.opener.isConnected) S.opener.focus(); S.opener = photoReview = photoNow = null; });
     load();
     api("/api/reviews/me").then(function (me) {
       if (me._status !== 200 || typeof me.signed_in !== "boolean" || typeof me.write_on !== "boolean") {
@@ -479,7 +506,7 @@
       meReady = true;
       pendingControls.forEach(function (add) { add(); });
       pendingControls = [];
-      if (photoReview) $("lb-report").hidden = !S.me || !S.me.write_on || !reference(photoReview.report_id) || own(photoReview);
+      if (photoReview) $("lb-report").hidden = !reportOn() || !reference(photoReview.report_id) || own(photoReview);
     });
     window.addEventListener("hashchange", function () { if (S.me && wantsWrite()) { if (!S.me.signed_in) writeBox(); openWrite(); } });   /* a typed review is never redrawn */
   }

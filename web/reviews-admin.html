@@ -7,7 +7,7 @@ textarea,input[type=text]{width:100%;font:inherit;color:#eef3fb;background:#0f15
 .rv{background:#121924;border:1px solid #29313d;border-radius:10px;padding:16px;margin:12px 0}.rv.hidden{border-color:#7e4c4c;opacity:.85}
 .meta{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:#a8b5c8}.meta b{color:#eef3fb}.flag{color:#ffb3b3;font-weight:700}
 .body{white-space:pre-line;overflow-wrap:anywhere;color:#cfd9e6}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
-.thumbs{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}.thumbs figure{margin:0;width:110px}.thumbs img{width:110px;height:110px;object-fit:cover;border-radius:6px;display:block}.thumbs button{width:100%;margin-top:4px;font-size:12px;padding:4px}
+.thumbs{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}.thumbs figure{margin:0;width:110px}.thumbs img{width:110px;height:110px;object-fit:cover;border-radius:6px;display:block}.thumbs button{width:100%;margin-top:4px;font-size:12px;padding:4px}.rv .thumbs p{font-size:12px;margin:4px 0}
 .msg{min-height:1.3em;color:#dce8f8}.msg.bad{color:#ffb3b3}details{margin-top:18px;color:#a8b5c8}table{border-collapse:collapse;font-size:13px}td,th{padding:6px 8px;border-bottom:1px solid #29313d;text-align:left}
 button:focus-visible,select:focus-visible,summary:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid #8bb8ff;outline-offset:3px}
 .rv,.meta,td{overflow-wrap:anywhere}.rv h3{font-size:17px}.rv h3,.rv p{margin:12px 0 6px}.rv input{min-height:44px}
@@ -19,7 +19,7 @@ summary{min-height:44px;padding:12px 0;cursor:pointer}#log{overflow:auto}.blocke
 @media(max-width:520px){.row>*{flex:1 1 auto}.rv{padding:14px}.meta span{max-width:100%}}
 </style></head><body><main>
 <h1>Member reviews (owner)</h1>
-<p>Every review is published straight away. Hide one only for <b>spam</b>, <b>slurs or abuse</b>, or <b>personal info</b>, whatever its rating; the reason is logged. Replies show as "1Time (owner)". <a href="/reviews">Open the public page</a></p>
+<p>Every review is published straight away. Hide one only for <b>spam</b>, <b>slurs or abuse</b>, or <b>personal info</b>, whatever its rating; the reason is logged. A photo somebody reports is off the page until you press <b>Show photo again</b> or remove it. Replies show as "1Time (owner)". <a href="/reviews">Open the public page</a></p>
 <p id="sum" class="meta"></p>
 <details id="blocked" hidden><summary id="blocked-title">Publishing blocks</summary><div id="blocked-list"></div></details>
 <h2 id="queue" class="queue"></h2><p id="msg" class="msg" role="status" tabindex="-1"></p>
@@ -48,6 +48,14 @@ summary{min-height:44px;padding:12px 0;cursor:pointer}#log{overflow:auto}.blocke
     var o = { headers: { "X-Admin-Token": TOKEN }, cache: "no-store" };
     if (body) { o.method = "POST"; o.headers["Content-Type"] = "application/json"; o.body = JSON.stringify(body); }
     return fetch(path, o).then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { d._status = r.status; return d; }); });
+  }
+  /* A photo that is off the page is served to nobody by its address: it is fetched with the token and shown from memory. */
+  function picture(id) {
+    var img = el("img", { alt: "This photo could not be loaded" });
+    fetch("/admin/reviews/photo?id=" + id, { headers: { "X-Admin-Token": TOKEN }, cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("photo"); return r.blob(); })
+      .then(function (b) { var read = new FileReader(); read.onload = function () { img.src = read.result; img.alt = ""; }; read.readAsDataURL(b); }).catch(function () {});
+    return img;
   }
   function act(body) {
     if (busy) return;
@@ -88,7 +96,7 @@ summary{min-height:44px;padding:12px 0;cursor:pointer}#log{overflow:auto}.blocke
       el("h3", { text: "Pending reports" }),
       el("ul", null, r.reports.map(function (group) {
         return el("li", { text: (REASONS[group.reason] || "Other") + " · " + group.count +
-          (group.count === 1 ? " report" : " reports") + (group.last_at ? " · Latest " + group.last_at : "") });
+          (group.count === 1 ? " report" : " reports") + (group.testers ? " (" + group.testers + " from Apple test purchases)" : "") + (group.last_at ? " · Latest " + group.last_at : "") });
       })),
       el("button", { type: "button", text: "Resolve reports", onclick: function () {
         if (window.confirm("Mark all pending reports for this review as resolved? Its visibility and publishing access will stay the same."))
@@ -102,10 +110,13 @@ summary{min-height:44px;padding:12px 0;cursor:pointer}#log{overflow:auto}.blocke
       r.hidden ? el("span", { class: "flag", text: "HIDDEN: " + (REASONS[r.hidden_reason] || r.hidden_reason) + (r.hidden_note ? " - " + r.hidden_note : "") }) : null]);
     var kids = [meta];
     if (r.reports && r.reports.length) kids.push(reports(r));
+    if (r.filter) kids.push(el("p", { class: "flag", text: "The word check would refuse this today (" + r.filter.join(", ") + "). It stays until you hide it." }));
     if (r.title) kids.push(el("h3", { text: r.title }));
     kids.push(el("p", { class: "body", text: r.body }));
     if (r.photos.length) kids.push(el("div", { class: "thumbs" }, r.photos.map(function (p) {
-      return el("figure", null, [el("img", { src: p.thumb, alt: "" }), el("button", { type: "button", class: "danger", text: "Remove photo", onclick: function () {
+      return el("figure", null, [r.hidden || p.held ? picture(p.id) : el("img", { src: p.thumb, alt: "" }),
+        p.held ? el("p", { class: "flag", text: "Reported: off the page" }) : null,
+        p.held ? el("button", { type: "button", text: "Show photo again", onclick: function () { act({ action: "show_photo", id: r.id, photo: p.id }); } }) : null, el("button", { type: "button", class: "danger", text: "Remove photo", onclick: function () {
         var why = prompt("Remove this photo. Reason (spam / abuse / personal_info):", "personal_info");
         if (why === null) return;
         act({ action: "remove_photo", id: r.id, photo: p.id, reason: why.trim() });
@@ -148,9 +159,10 @@ summary{min-height:44px;padding:12px 0;cursor:pointer}#log{overflow:auto}.blocke
         $("blocked-list").appendChild(el("div", { class: "row blocked-row" }, [
           el("span", { text: "Review #" + b.id + " · " + (REASONS[b.reason] || "Blocked") + (b.at ? " · " + b.at : "") }), unblock(b.id)]));
       });
-      var waiting = d.reviews.filter(function (r) { return r.reports && r.reports.length; });
-      $("queue").textContent = waiting.length ? waiting.length + (waiting.length === 1 ? " review has" : " reviews have") + " pending reports" : "No pending reports";
-      waiting.concat(d.reviews.filter(function (r) { return !r.reports || !r.reports.length; }))
+      function waits(r) { return !!(r.reports && r.reports.length || r.photos.some(function (p) { return p.held; })); }
+      var waiting = d.reviews.filter(waits);
+      $("queue").textContent = waiting.length ? waiting.length + (waiting.length === 1 ? " review has" : " reviews have") + " pending reports or a photo to look at" : "No pending reports";
+      waiting.concat(d.reviews.filter(function (r) { return !waits(r); }))
         .forEach(function (r) { $("list").appendChild(card(r)); });
       var t = el("table", null, [el("tr", null, ["When", "Review", "Stars", "Action", "Reason", "Note"].map(function (h) { return el("th", { text: h }); }))]);
       (d.log || []).forEach(function (l) { t.appendChild(el("tr", null, [l.at, "#" + l.review, String(l.stars || ""), l.action, l.reason || "", l.note || ""].map(function (x) { return el("td", { text: x }); }))); });

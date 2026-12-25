@@ -358,6 +358,7 @@ def _reviews(user):
         try:
             with con:
                 con.executemany("DELETE FROM review_reports WHERE review_id=? AND reporter=?", [(r["review_id"], reviews._member_tag(r["report_id"], user)) for r in keys])
+                con.executemany("DELETE FROM photo_checks WHERE photo=?", [(p,) for p in photos])
         finally:
             con.close()
         reviews._bump()
