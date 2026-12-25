@@ -158,7 +158,7 @@ struct SubscriptionSheet:View {
     private func name(_ plan:AccessPlan,_ active:Bool)->some View {
         HStack(spacing:12) {
             Image(systemName:active ? "checkmark.circle.fill":"circle").font(.title3)
-                .foregroundStyle(active ? Ink.blue:Ink.muted).frame(width:22)
+                .foregroundStyle(active ? Ink.blue:Ink.muted).frame(minWidth:22)
             Text(plan.label).font(.headline).foregroundStyle(.white)
         }.fixedSize()
     }
@@ -228,8 +228,10 @@ struct SubscriptionSheet:View {
             switch issue.wayOn(paid:access.purchased) {
             case .manage:
                 if !due {                                   // a payment that is due has the big button for it
-                    way("Open my Apple subscription"){access.manage()}
-                    way("Contact support"){UIApplication.shared.open(Site.publicRoot.appendingPathComponent("contact"))}
+                    ViewThatFits(in:.horizontal) {
+                        HStack(spacing:0){byApple;support}
+                        VStack(alignment:.leading,spacing:0){byApple;support}
+                    }
                 }
             case .close:way("Go back and sign out"){dismiss()}
             case .restore:way("Restore purchases"){Task{await access.restore()}}
@@ -239,6 +241,8 @@ struct SubscriptionSheet:View {
         .frame(maxWidth:.infinity,alignment:.leading)
         .accessibilityElement(children:.contain)
     }
+    private var byApple:some View {way("Open my Apple subscription"){access.manage()}}
+    private var support:some View {way("Support"){UIApplication.shared.open(Site.publicRoot.appendingPathComponent("contact"))}}
     private func way(_ words:String,_ go:@escaping ()->Void)->some View {
         Button(action:go){
             Text(words).font(.footnote.weight(.bold)).frame(minHeight:44).contentShape(Rectangle())

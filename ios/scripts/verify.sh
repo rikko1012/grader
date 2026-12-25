@@ -75,6 +75,7 @@ xcrun simctl shutdown "$small"
     plans "$se" compact-yearly --plans-state=yearly
     plans "$se" compact-unreachable --plans-state=unreachable
     plans "$se" compact-closed --plans-state=closed
+    plans "$se" compact-ended --plans-state=ended
     xcrun simctl ui "$se" content_size accessibility-extra-large
     plans "$se" compact-large-type --plans-state=yearly
     plans "$se" compact-large-billing --plans-state=billing
