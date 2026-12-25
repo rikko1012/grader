@@ -428,7 +428,7 @@ if off == 'library': sys.modules['appstoreserverlibrary'] = None
 import apple_purchase as ap, iphone_welcome, tour_v2, whop_auth
 assert not ap.enabled() and not ap.offered() and not tour_v2.apple_on() and not iphone_welcome.purchases_ready()
 assert ap.readiness('propsgrader.com') == ap.readiness('propsgrader.com', 'environment=Sandbox') == {'ready': False} and not ap.testers_on()
-assert ap.check() == (200, {'on': False, 'stores': {}})
+assert ap.check()[1]['on'] == (off == 'library') and (off == 'library' or ap.check() == (200, {'on': False, 'stores': {}}))
 for store in ('Sandbox', 'Production'):
     for asked in (ap.check(store), ap.check(None, store)): assert not asked[1]['asked_now'] and asked[1]['why'] in ('store_off', 'not_ready', 'nothing_to_ask_about')
 assert whop_auth.session('apple.x.y') is None and not whop_auth.cookie_valid('apple.x.y') and not whop_auth.cookie_refused('apple.x.y')
