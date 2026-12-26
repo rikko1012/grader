@@ -4400,9 +4400,33 @@ def board_gradable(feeds, now_ts=None):
     current = {bk_: feed_current(fb_, now_ts) for bk_, fb_ in feeds.items()}
 
     def gradable(r, now_):
-        return ((not r["alt"] or r.get("book") == "prizepicks") and (not r.get("start") or r["start"] > now_)
-                and current.get(r.get("book") or "underdog", True))
+        # Compare instants, including feeds whose start uses an offset.
+        start = comparison._ts(r.get("start")) if r.get("start") else None
+        clock = comparison._ts(now_) if start else None
+        if start and start.tzinfo and clock and clock.tzinfo:
+            scheduled = start > clock
+        else:
+            scheduled = not r.get("start") or str(r["start"]) > str(now_)
+        # A pass can span more than one feed generation. current_feed_row
+        # stamps the row it actually fetched, which can be newer or stale.
+        fresh = (feed_current({"at": r["_board_at"]}, now_ts) if "_board_at" in r
+                 else current.get(r.get("book") or "underdog", True))
+        return scheduled and fresh and (not r["alt"] or r.get("book") == "prizepicks")
     return gradable
+
+
+def _current_cs2_feeds():
+    """Read the current board caches independently. A failed source can
+    neither erase its last grades nor stop a healthy book being refreshed."""
+    out = {}
+    for book, read in (("underdog", underdog.board), ("prizepicks", prizepicks.board)):
+        try:
+            b = read()
+            if isinstance(b, dict) and isinstance(b.get("rows"), list):
+                out[book] = b
+        except Exception:
+            traceback.print_exc()
+    return out
 
 
 def _shadow_row(r, g, v, row):
@@ -4687,13 +4711,12 @@ def board_forever():
                     if time.time() - scan_[0] >= BOARD_RESCAN_S:
                         scan_[0] = time.time()
                         now_ = datetime.now(timezone.utc).isoformat()
-                        try:
-                            cur = underdog.board()["rows"] + prizepicks.board()["rows"]
-                        except Exception:
-                            cur = []
+                        current_feeds = _current_cs2_feeds()
+                        cur = [line for fb in current_feeds.values() for line in fb["rows"]]
+                        current_ok = board_gradable(current_feeds)
                         # only a line whose line / Under differs from what this pass already tried (a failed regrade
                         # is not retried in a loop - the next pass does that)
-                        front = [r for r in cur if r["id"] not in queued_ and gradable(r, now_) and len(seen_.get(r["id"], ())) < 3
+                        front = [r for r in cur if r["id"] not in queued_ and current_ok(r, now_) and len(seen_.get(r["id"], ())) < 3
                                  and (r.get("line"), r.get("under_available")) not in seen_.get(r["id"], ())
                                  and (r["id"] not in BOARD or moved(r))]
                         for r in reversed(front):
@@ -4717,7 +4740,10 @@ def board_forever():
             with ThreadPoolExecutor(BOARD_WORKERS, thread_name_prefix="board") as ex:
                 list(ex.map(work, range(BOARD_WORKERS)))
             # a line that left the feed / whose match started is dropped (no endless 10 s retry pause, no unbounded board)
-            prune_board(feeds)
+            # A newly priced offer can appear, be picked up by next_row
+            # and finish grading after the initial snapshot. Do not drop
+            # that grade just because it was absent at pass start.
+            prune_board(_current_cs2_feeds())
             _board_save()
             try:
                 from forecast_feedback import esports_single

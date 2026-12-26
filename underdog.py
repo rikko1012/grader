@@ -4,7 +4,7 @@ underdog.py - Underdog Fantasy's CS2 pick'em board (Maps 1-2 kills and headshots
 
 One public request (no login): api.underdogfantasy.com/v1/over_under_lines?sport_id=CS - the same
 feed the hltv-scraper `props` command reads. The board is kept in memory and refreshed in the
-background every REFRESH seconds, so a member's grade never waits on Underdog; if Underdog can't be
+background at the active or normal cadence, so a member's grade never waits on Underdog; if Underdog can't be
 reached, the last board is kept (and nothing else changes).
 
 - board()            -> {"at", "rows": [{id, player, team, opponent, matchup, start, prop, line,
@@ -24,6 +24,7 @@ HEADERS = {"Origin": "https://underdogfantasy.com", "Referer": "https://underdog
            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                          "Chrome/140.0.0.0 Safari/537.36", "Accept": "application/json"}
 REFRESH = 5 * 60
+ACTIVE_REFRESH = 60
 # esgaps-1211 bounded failure backoff (the dota_pp_direct esm-1211 rule, fitted to this feed's freshness limit): while the last
 # good board is still fresh (younger than STALE_S = comparison.STALE_MIN, the member-facing "Underdog feed not fresh" limit) a
 # failed read is retried every REFRESH exactly as before, so a feed that comes back is re-read before its board turns stale.
@@ -435,6 +436,44 @@ def _http_get(url, **kw):
     return requests.get(url, **kw)
 
 
+def _active_refresh(rows, now):
+    """Spend spare web capacity on a listed pregame CS2 slate only.
+
+    Called by the single refresh worker after a success. No member read
+    consults SQLite. The gate also arbitrates every actual send, so a new
+    hold, reduced budget or another sport always retains its protection.
+    """
+    if os.environ.get("SCOUT_CS2_UD_ACTIVE", "1").strip().lower() not in ("1", "yes", "true", "on"):
+        return False
+    try:
+        import feedgate
+        from datetime import datetime
+        from urllib.parse import urlsplit
+        host = urlsplit(URL).hostname
+        if not rows or not feedgate.gated(host):
+            return False
+        for row in rows:
+            if row.get("alt") or not (row.get("over_available") or row.get("under_available")):
+                continue
+            try:
+                start = datetime.fromisoformat(str(row.get("start")).replace("Z", "+00:00"))
+                if start.tzinfo and start.timestamp() > now:
+                    break
+            except (ValueError, OSError, OverflowError):
+                continue
+        else:
+            return False
+        state = feedgate.gate("web").status()
+        h = state["hosts"][host]
+        # Reserve a further full hour of active reads and 20% of the host
+        # budget. If the other web feeds get busy, resume normal polling.
+        return bool(state.get("enabled") and not state.get("error") and not h["held_until"]
+                    and h["last_status"] == 200 and 0 <= h["gap_s"] <= ACTIVE_REFRESH
+                    and 0 < h["sent_last_hour"] and h["sent_last_hour"] + 3600 / ACTIVE_REFRESH <= .8 * h["budget"])
+    except Exception:                       # never invalidate a valid feed if gate telemetry is unavailable
+        return False
+
+
 def _refresh():
     global _IDS
     import feedgate
@@ -462,8 +501,9 @@ def _refresh():
             ids = {}
         _log_moves(rows)
         _opening(rows)
+        active = _active_refresh(rows, time.time())
         with _LOCK:
-            _BOARD.update(at=time.time(), rows=rows, error=None, fails=0, retry_after=0.0, held=False)
+            _BOARD.update(at=time.time(), rows=rows, error=None, fails=0, retry_after=0.0, held=False, active=active)
             _IDS = ids                                  # one swap: a reader sees the old or the new map, never half
         try:
             import cs2_line_watch
@@ -501,32 +541,47 @@ def _retry_after(e):
 
 
 def next_wait(now=None):
-    """Seconds after the last read or attempt before the next read may start: REFRESH while the last good board is fresh (or
-    after a success), the bounded failure backoff once it is stale; never less than a (bounded) provider Retry-After."""
+    """Successful active slates can refresh sooner. A failure always uses
+    the normal cadence or the bounded stale backoff and respects Retry-After."""
     now = time.time() if now is None else now
     n = _BOARD.get("fails", 0)
     if _BOARD.get("held") and not n:
         return max(1.0, _BOARD.get("retry_after") or 0.0)
     fresh = bool(_BOARD.get("at")) and now - _BOARD["at"] < STALE_S
-    wait = REFRESH if n <= 1 or fresh else min(BACKOFF_MAX, REFRESH * 2 ** (n - 1))
+    wait = REFRESH if n <= 1 or fresh else min(BACKOFF_MAX, REFRESH * 2 ** min(n - 1, 8))
+    if not n and fresh and _BOARD.get("active") and not _BOARD.get("error"):
+        wait = ACTIVE_REFRESH
     return max(wait, _BOARD.get("retry_after") or 0.0)
 
 
 def board(wait=False):
     """The current board. Stale -> refreshed in the background (or inline with wait=True). After consecutive failed reads the
     next read waits the bounded backoff (next_wait), whoever asks."""
-    now = time.time()
-    stale = now - max(_BOARD["at"], _BOARD.get("tried", 0)) > next_wait(now)
-    wait = wait or not (_BOARD["at"] or _BOARD.get("tried"))      # very first load: wait for it
-    with _START:                                       # 700 members at once: only the first stale read starts a refresh
-        start = stale and not _BUSY[0]
+    with _START:
+        # Check freshness *after* entering. A fast worker may have already
+        # completed while another reader queued for this lock.
+        now = time.time()
+        last = max(_BOARD["at"], _BOARD.get("tried", 0))
+        wait = wait or not last
+        interval = next_wait(now)
+        # A healthy one-minute poll is due on the minute. Preserve the
+        # existing strictly-after timing for ordinary and failed reads.
+        fast = interval == ACTIVE_REFRESH and _BOARD.get("active") and not _BOARD.get("held")
+        due = now - last >= interval if fast else now - last > interval
+        start = not _BUSY[0] and (not last or due)
         if start:
             _BUSY[0] = True
     if start:
         if wait:
             _refresh()
         else:
-            threading.Thread(target=_refresh, daemon=True, name="underdog").start()
+            try:
+                threading.Thread(target=_refresh, daemon=True, name="underdog").start()
+            except RuntimeError:
+                # No request was made. Keep the cached board and allow a
+                # later caller to retry if the process exhausted threads.
+                with _START:
+                    _BUSY[0] = False
     with _LOCK:
         return {"at": _BOARD["at"], "rows": list(_BOARD["rows"]), "error": _BOARD["error"]}
 

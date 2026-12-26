@@ -284,6 +284,7 @@ def test_21_lines_that_move_or_appear_mid_pass_are_graded_in_the_same_pass(site)
     players = [(p, l) for p, l, _ in graded]
     assert ("p4", 31.5) in players and ("p4", 30.5) not in players          # graded at the line the feed shows now
     assert ("p9", 28.5) in players                                          # the new line in this pass, not the next one
+    assert "u9" in server.BOARD                                            # and the end of this pass keeps the new grade
     assert not any(p == "p5" for p, _ in players)                           # a line that left the feed is not graded
 
 
