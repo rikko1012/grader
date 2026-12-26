@@ -105,6 +105,8 @@ def _why_not(sport, e, now):
     snap = _slot(sport)
     if not snap or snap.get("body") is None or snap["at"] < e["snap_at"] or now < e["at"]:
         return "board replaced"
+    if snap.get("hold_rev", 0) != e.get("hold_rev", 0):
+        return "switch or hold changed"
     if now >= e["hard"]:
         return "document too old"
     if now >= e["until"] or now - e["snap_at"] >= _limits(sport)[0]:
@@ -242,7 +244,7 @@ def _keep(srv, sport, body, snap, src):
     old = _READY.get(sport)
     e = {"etag": etag, "br": br, "gz": None, "raw": body if len(body) < srv.GZIP_MIN else None, "size": len(body), "lock": threading.Lock(),
          "at": now, "snap_at": snap["at"], "src": hash(snap["body"]), "until": max(until, now + 1), "hard": hard, "same": src[0], "have": src[1],
-         "prices": src[2], "coverage": coverage}
+         "prices": src[2], "coverage": coverage, "hold_rev": snap.get("hold_rev", 0)}
     if old and old["etag"] == etag:
         e.update(br=old["br"], gz=old["gz"])
     elif br is None and e["raw"] is None:                           # no brotli on this machine
@@ -362,7 +364,8 @@ def refresh(srv, sport, make, snapshot):
                 deferred = True                 # the snapshot or shared lock took time, keep the original due date
                 return None
             now, e = time.time(), _READY.get(sport)
-            if e and now < e["until"] - wr.LEAD_S and e["src"] == hash(snap["body"]) and _sources(sport, now) == (e["same"], e["have"], e["prices"]):
+            if (e and now < e["until"] - wr.LEAD_S and e.get("hold_rev", 0) == snap.get("hold_rev", 0)
+                    and e["src"] == hash(snap["body"]) and _sources(sport, now) == (e["same"], e["have"], e["prices"])):
                 e.update(at=now, snap_at=snap["at"], hard=_hard(sport, snap))
                 _first_page(srv, sport, None, snap, (e["same"], e["have"]), e["hard"])
                 STATS["unchanged"] += 1

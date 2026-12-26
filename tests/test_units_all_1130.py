@@ -147,12 +147,20 @@ def test_cs2_flag_off_is_the_base_commits_output(site):
     site.setenv("SCOUT_UNITS_ALL", "0"); site.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output
     F.board_case(site.setattr)
     gold = json.loads(GOLDEN.read_text(encoding="utf-8"))
-    # Only intentional change from the pre-UA-1 golden: unavailable stake is absent, not a visible 0U.
+    # Unavailable stakes are absent. The per-offer veto survives rollback of
+    # the presentation switches, even for the two explicit exposure cuts.
     old = gold["cs2_board"]
     old_row = next(x for x in old["rows"] if x["id"] == "ud:notoffered")
     old_rec = next(x for x in old["records"] if x["offer"]["offer_id"] == "ud:notoffered")["scout"]
     assert old_row["units"] == old_rec["units"] == 0
     old_row["units"] = old_rec["units"] = None
+    for key in ("ud:notoffered", "ud:t6", "ud:t7"):
+        raw = next(x for x in old["rows"] if x["id"] == key)
+        saved = next(x for x in old["records"] if x["offer"]["offer_id"] == key)["scout"]
+        assert saved["units"] == raw["units"] and not saved["units"] and "no_stake" not in saved
+        if key != "ud:notoffered":
+            assert raw["cap_n"] == 8 and raw["units_full"] > 0
+        saved["no_stake"] = "model_zero"
     assert _norm(F.board_doc()) == _norm(old)
 
 

@@ -14,6 +14,62 @@ DAY = 86400
 LIMIT = 12
 
 
+def _limit(item, cs2):
+    if not isinstance(item, dict):
+        return None
+    if cs2:
+        if (item.get("exposure_hold") or item.get("hltv_retry") or item.get("available") is False
+                or item.get("unavailable") or item.get("side_unavailable")):
+            return 0.
+        units = item.get("units_model", item.get("units"))
+        if not item.get("ap"):
+            if item.get("letter_held") or item.get("ga") == "ga-1":
+                return 0.
+            # The pre-serialization counterpart of the native CS2 no-stake
+            # check. record_of exports only A/B letters and renames graded_*.
+            if (type(units) in (int, float) and units == 0 and item.get("prop") in ("kills", "hs")
+                    and item.get("graded_model") and item.get("graded_at") and item.get("side") in ("More", "Less")
+                    and (item.get("model_grade") or item.get("grade")) not in ("A+", "A", "A-", "B+", "B", "B-")):
+                return 0.
+        if item.get("cap_n"):
+            full = item.get("units_full")
+            if type(units) in (int, float) and type(full) in (int, float) and units < full:
+                return units
+        return None
+    rec = item.get("rec")
+    s = rec.get("scout") if isinstance(rec, dict) else None
+    if not isinstance(s, dict):
+        return None
+    fact = s.get("offer_fact")
+    if not isinstance(fact, dict):
+        fact = {}
+    if (s.get("no_stake") == "model_zero" or s.get("chance_withheld") or s.get("source_hold") or s.get("reliability")
+            or fact.get("chance_withheld") or fact.get("actionable") is False or fact.get("stake")):
+        return 0.
+
+
+def hold_revision(prev, index, body, *, cs2=False, held_stats=0):
+    """New source vetoes cannot wait behind an older board. Read the existing
+    in-memory index once at publication, retaining only the revision number.
+    Releasing a veto or replacing a price alone allows the usual warm copy.
+    """
+    if not prev or prev.get("body") is None:
+        return 0
+    rev = prev.get("hold_rev", 0)
+    if held_stats & ~prev.get("held_stats", 0):
+        return rev + 1
+    if prev["body"] is body:
+        return rev
+    old = prev.get("index") or {}
+    for key, item in index.items():
+        limit = _limit(item, cs2)
+        if limit is not None:
+            before = _limit(old.get(key), cs2)
+            if before is None or limit < before:
+                return rev + 1
+    return rev
+
+
 def _sample(records):
     # The keyed hash is process-local. Never use it to transfer results,
     # identify a player, change a line or carry state across a restart.

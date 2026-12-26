@@ -1413,7 +1413,7 @@ def _build(srv, sport):
         publication_watch.alternates(gap, prev, doc if not quote_only else {}, now,
                                      index, extras, pages, view_only_on())
     _SNAP[sport] = {'etag': etag if isinstance(etag, str) else None,
-                    'publication_watch': gap,
+                    'publication_watch': gap, 'hold_rev': publication_watch.hold_revision(prev, index, body),
                     'primary_parity': primary_offer_parity.check(
                         doc, records, index, now, admitted=admitted, cards=cards, clocks=clocks,
                         pending=pending, show_pending=view_only_on(), invalid=invalid, closed=closed),

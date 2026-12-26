@@ -491,7 +491,8 @@ def _board_now(sport):
 
 def _usable(srv, sport, e, now):
     s = _board_now(sport)
-    if s is None or (s.get("at") or 0) < e["snap_at"] or not e["at"] <= now < e["until"]:
+    if (s is None or (s.get("at") or 0) < e["snap_at"] or not e["at"] <= now < e["until"]
+            or s.get("hold_rev", 0) != e.get("hold_rev", 0)):
         return False
     import workspace_ready
     got = workspace_ready._sources(sport, now)
@@ -506,7 +507,7 @@ def note(srv, sport, body, snap, same_have, until=None):
     at, now = snap["at"], time.time()
     if now >= at + _life(srv):
         return False
-    key = (id(body), len(body), body[-64:], snap.get("gen"), at, until, _hits_at(sport))      # an id alone can be a new body in an old place
+    key = (id(body), len(body), body[-64:], snap.get("gen"), at, until, snap.get("hold_rev", 0), _hits_at(sport))      # an id alone can be a new body in an old place
     if _SEEN.get(sport) == key:
         return False
     due = snap.get("price_due")
@@ -586,7 +587,7 @@ def _one(sport, srv, body, snap, same, have, until):
     first = {**block, "until": math.floor(until * 1000) / 1000, **more}
     raw = doc + json.dumps(first, separators=(",", ":"), allow_nan=False).encode() + b"}"
     e = {"raw": raw, "cut": len(doc), "block": block, "br": srv.compress_br(raw, "application/json")[1], "gz": None, "until": until,
-         "rows_until": rows_until, "end": end, "digest": sign, "hits_at": hits_at, "at": now, "snap_at": snap["at"], "same": same, "have": have}
+         "hold_rev": snap.get("hold_rev", 0), "rows_until": rows_until, "end": end, "digest": sign, "hits_at": hits_at, "at": now, "snap_at": snap["at"], "same": same, "have": have}
     with _LOCK:
         if old is None or _KEPT.get(sport) is not old or old["snap_at"] <= e["snap_at"]:
             _KEPT[sport] = e
@@ -620,7 +621,7 @@ def get_all(srv, sports):
     def fresh():
         a, now = _ALL.get(key), time.time()
         if a and (a["parts"] == {s: id(e) for s, e in have.items()} or now - a["at"] < ALL_FRESH_S) and now < a["until"] and all(
-                a["same"][s] == (e["same"], e["have"]) for s, e in have.items()):
+                a["same"][s] == (e["same"], e["have"], e.get("hold_rev", 0)) for s, e in have.items()):
             return a
     a = fresh()
     if a is None:
@@ -631,7 +632,7 @@ def get_all(srv, sports):
                 raw = (b'{"sport":"all","first":' + json.dumps({"v": 1, "until": math.floor(until * 1000) / 1000}, separators=(",", ":")).encode() + b',"packs":{'
                        + b",".join(json.dumps(s).encode() + b":" + e["raw"] for s, e in have.items()) + b"}}")
                 a = {"raw": raw, "br": srv.compress_br(raw, "application/json")[1], "gz": None, "until": until, "at": time.time(),
-                     "parts": {s: id(e) for s, e in have.items()}, "same": {s: (e["same"], e["have"]) for s, e in have.items()}}
+                     "parts": {s: id(e) for s, e in have.items()}, "same": {s: (e["same"], e["have"], e.get("hold_rev", 0)) for s, e in have.items()}}
                 with _LOCK:
                     while len(_ALL) >= 2:               # members differ by a sport at most: two copies are enough
                         _ALL.pop(next(iter(_ALL)))

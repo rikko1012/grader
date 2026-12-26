@@ -343,7 +343,7 @@ def reset():
         sys.modules["board_first"].reset()
     _PRIVATE.clear()
     _SNAP.pop("publication_watch", None)
-    _SNAP.update(at=0.0, body=None, index={}, props={}, research_cards={}, last={}, doc=None, gen=0, feeds={})
+    _SNAP.update(at=0.0, body=None, hold_rev=0, held_stats=0, index={}, props={}, research_cards={}, last={}, doc=None, gen=0, feeds={})
     _HITS_DOC.update(body=None, at=0.0, ttl=HITS_TTL, key=None, cursor=0, rows={}, sigs={}, open=None, built_for=None, published=None)
     _hits_reset()
     _SLIP_POOL.clear()
@@ -741,10 +741,15 @@ def _build(srv):
     if not any(docs.values()):
         raise RuntimeError("no board")
     records, index, props = [], {}, {}
+    held_stats = 0
     cells = _parity_cells(srv, {x.get("graded_model") for p in docs.values() for x in (p or {}).get("rows") or []}) if board_parity.rows_on() else {}
     for bk, p in docs.items():
         for x in (p or {}).get("rows") or []:
             rec = record_of(x)                           # 4.16 parity numbers, only while a SCOUT_PARITY_* row flag is on;
+            # Containment can first apply in record_of, absent from the raw index.
+            scout = rec["scout"]
+            if scout.get("letter_held") or scout.get("ga") == GA_MARK:
+                held_stats |= 1 if x.get("prop") == "kills" else 2 if x.get("prop") == "hs" else 4
             board_parity.attach(rec, rated=_parity_rated(x, rec, cells))   # EV / band / size only where the slip would rate it
             payout_modifiers.attach(rec)                 # pmod-1: this line's modifier and each side's own break-even (display only)
             records.append(rec)
@@ -765,6 +770,7 @@ def _build(srv):
     import publication_watch
     audit = publication_watch.advance(_SNAP, records, time.time())
     _SNAP.update(at=time.time(), body=body, index=index, props=props, research_cards=research,
+                 held_stats=held_stats, hold_rev=publication_watch.hold_revision(_SNAP, index, body, cs2=True, held_stats=held_stats),
                  publication_watch=audit, feeds=feeds, gen=_SNAP["gen"] + 1, ua=units_all.key())
     if _HITS_FILL["srv"] is not None:              # site audit N3: once /hits is read here, each new board is filled in the background
         _hits_kick(srv, _SNAP)
@@ -2487,6 +2493,7 @@ def get_board(h, srv, q, member, scratch, name):
         snap = snapshot(srv)
         if snap is None:
             return h.send(503, {"error": "board_unavailable"})
+        snap = dict(snap)           # CS2 replaces the slot in place. Pin the revision and body together.
         body = _member_body(sport, snap["body"], snap)
         _first_note(srv, sport, body, snap, before)
         return h.send_shared(("ws_board",), 200, _priced_body(h, sport, snap, body), keep=60)
@@ -2570,6 +2577,8 @@ def _first_board(srv, sport):
     snap = _league_snapshot(srv, sport)
     if snap is None or background_turn.discovery_deferred():
         return None
+    if sport == "cs2":
+        snap = dict(snap)
     _first_note(srv, sport, _member_body(sport, snap["body"], snap), snap, before)
     return True
 
@@ -2679,7 +2688,9 @@ def _league_board(srv, sport):
 
 def _priced_body(h, sport, snap, body):
     """The board with the price-only rows beside it, graded like the rest (ap-1)."""
-    return grade_every.tail_body(sport, body, _comparison_body(h, sport, snap, body))
+    attached = _comparison_body(h, sport, snap, body)
+    rev = (snap or {}).get("hold_rev")
+    return grade_every.tail_body(sport, body, attached, hold_rev=rev) if rev else grade_every.tail_body(sport, body, attached)
 
 
 def _held_body(sport, body, snap):
@@ -2692,7 +2703,9 @@ def _held_body(sport, body, snap):
 def _member_body(sport, body, snap):
     """ap-1 (grade_every, SCOUT_GRADE_EVERY): the board as members read it, every line with a grade and a stake. Slips, alerts and
     every other picker keep reading the snapshot. Switch off = _held_body's own object."""
-    return grade_every.board_body(sport, _held_body(sport, body, snap))
+    rev = (snap or {}).get("hold_rev")
+    body = _held_body(sport, body, snap)
+    return grade_every.board_body(sport, body, hold_rev=rev) if rev else grade_every.board_body(sport, body)
 
 
 def _held_card(sport, book, rid, got):

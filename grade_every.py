@@ -1407,6 +1407,15 @@ def _binding_offer(rec):
         return "withheld"
     if s.get("no_stake") == "model_zero":
         return "allocation"
+    if rec.get("sport") == "cs2" and not s.get("ap"):
+        # Native sel-1 is a display permission. A pregame Lean has no
+        # independent letter to size. Check both raw and already sized rows.
+        own = s.get("units_model", s.get("units"))
+        if (s.get("ga") == MARK or s.get("letter_held")
+                or ((rec.get("market") or {}).get("stat") in ("kills", "hs")
+                    and s.get("grade") in (None, "Lean", "LEAN") and s.get("side") in SIDES
+                    and s.get("model_version") and s.get("forecast_at") and _num(own) and own == 0)):
+            return "native_research"
 
 
 def _bound_result(rec, original, lock=None):
@@ -1425,6 +1434,8 @@ def _bound_result(rec, original, lock=None):
         reason = "The sport model withheld this estimate. Research only. Stake 0U."
     elif lock == "payout":
         reason = fact.get("stake") or "This offer has no stake."
+    elif lock == "native_research":
+        reason = "Research only. Stake 0U."
     else:
         reason = raw.get("stake_reason") or "The sport model allocated 0U."
     # Keep the specific evidence warning on an already restricted research
@@ -2025,7 +2036,7 @@ def for_slips(sport, recs):
     return out
 
 
-def _make(key, body, cut=0):
+def _make(key, body, cut=0, hold_rev=0):
     """cut: only what comes after this byte can hold price-only rows (the board before it is graded already)."""
     sport, book = key
     zero_unsupported = _zero_unsupported()
@@ -2052,7 +2063,7 @@ def _make(key, body, cut=0):
     STATS["ms"] = round((time.perf_counter() - t) * 1000, 1)
     # std-2: a tab's own ladders (props the board does not list, more than one number) stay readable for the cards opened from it
     own = reads if book is None else {k: r for k, r in reads.items() if k not in (base or ()) and len({*r.model, *r.own, *r.books, *r.both}) > 1}
-    result = {"id": next(_SERIAL), "src": body, "body": out, "reads": own, "rows": rows if book is None else {}, "price_guard": offer_sizing.enabled(),
+    result = {"id": next(_SERIAL), "hold_rev": hold_rev, "src": body, "body": out, "reads": own, "rows": rows if book is None else {}, "price_guard": offer_sizing.enabled(),
               "zero_unsupported": zero_unsupported,
               "n": len(rows), "at": time.time(), "tail": book == "+", "std": _numbers(reads) if book is None else of}
     if failures:
@@ -2091,14 +2102,14 @@ def _swap(sport, attached, out):
     return supplemental_quotes.graded(sport, attached, out)
 
 
-def tail_body(sport, base, attached, wait=False):
+def tail_body(sport, base, attached, wait=False, hold_rev=0):
     """The price-only rows the comparison step added after the board (Novig, Kalshi, Splash ...): the grade and stake of the board's
     own read at each line. Same rules as board_body: one copy per answer, the last one stays while the next is made."""
     if not enabled() or attached is base or not isinstance(attached, (bytes, bytearray)):
         return attached
     cut = len(base) - 1 if isinstance(base, (bytes, bytearray)) else 0       # attach() adds its rows after the board's own bytes
     same = one_answer_on() and 0 < cut < len(attached) and attached[cut:cut + 2] == b',"' and attached[max(0, cut - 4096):cut] == base[max(0, cut - 4096):cut]
-    return board_body(sport, attached, "+", wait=wait, cut=cut if same else 0)
+    return board_body(sport, attached, "+", wait=wait, cut=cut if same else 0, hold_rev=hold_rev)
 
 
 def origin(sport, body):
@@ -2211,7 +2222,7 @@ def _made(hit, body, key=None):
     return key is None or hit.get("std") == _std_of(key) or key[1] in (None, "+") or time.time() - hit["at"] < TAB_STD_S
 
 
-def board_body(sport, body, book=None, wait=False, cut=0):
+def board_body(sport, body, book=None, wait=False, cut=0, hold_rev=0):
     """The board answer with every prop graded: one copy per board body, shared by all members. While the next copy is made the
     last one is served (at most SERVE_OLD_S old), so nobody waits for it. wait: a background pass that needs this very board."""
     if not enabled() or not isinstance(body, (bytes, bytearray)) or not body:
@@ -2219,12 +2230,15 @@ def board_body(sport, body, book=None, wait=False, cut=0):
     key = (sport, book)
     hit = _OUT.get(key)
     if _made(hit, body, key):
+        if hold_rev:
+            hit["hold_rev"] = hold_rev
         hit["seen"] = time.time()                            # this board is still the current one
         return hit["body"]
     with _LOCK:
         lk = _LOCKS.setdefault(key, threading.Lock())
         old_ok = False
         if (hit is not None and not (wait or _wait() or hit.get("failures"))
+                and (not hold_rev or hit.get("hold_rev") == hold_rev)
                 and hit.get("zero_unsupported", False) == _zero_unsupported()
                 and hit.get("price_guard", False) == offer_sizing.enabled()):
             # boards-1223: and only a copy whose board was current moments ago. After a quiet hour the first reader was handed the
@@ -2246,7 +2260,7 @@ def board_body(sport, body, book=None, wait=False, cut=0):
                             import background_turn
                             with background_turn.allocation(350, optional=True, kind="grade") as admitted:
                                 if admitted:
-                                    _make(key, body, cut)
+                                    _make(key, body, cut, hold_rev)
                                 else:
                                     # Throttle only optional spawns. Never extend seen or next_at.
                                     cur["pressure_until"] = time.monotonic() + 1.0
@@ -2266,7 +2280,7 @@ def board_body(sport, body, book=None, wait=False, cut=0):
         hit = _OUT.get(key)
         if _made(hit, body, key):
             return hit["body"]
-        return _make(key, body, cut)
+        return _make(key, body, cut, hold_rev)
 
 
 def mark(sport):

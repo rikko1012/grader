@@ -46,7 +46,7 @@ def run(monkeypatch):
         "body": b"known", "src": b"prior", "at": state.now,
         "zero_unsupported": grade_every._zero_unsupported(),
         "price_guard": grade_every.offer_sizing.enabled()}})
-    monkeypatch.setattr(grade_every, "_make", lambda key, body, cut: state.made.append(key) or b"current")
+    monkeypatch.setattr(grade_every, "_make", lambda key, body, cut, hold_rev=0: state.made.append(key) or b"current")
     return state
 
 

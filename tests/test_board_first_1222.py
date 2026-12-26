@@ -67,14 +67,17 @@ def test_me_lists_a_kept_sport_at_once_and_reads_it_again_behind(stuck):
         assert wn.inventory(None, ["nhl", "cfb", "cbb"]) == ({"nhl", "cfb", "cbb"}, False)      # False: no phone asks /me again
         assert time.perf_counter() - t0 < .05
     t0 = time.time()
-    while len(calls) < 3 and time.time() - t0 < 5:                                               # the reads start behind the answer
+    # Discovery keeps one of three build slots for actual member requests.
+    # With the first two reads blocked the third must be queued exactly once.
+    while len(calls) < 2 and time.time() - t0 < 5:
         time.sleep(.01)
-    assert sorted(calls) == ["cbb", "cfb", "nhl"]                                                # one read a sport, however many ask
+    assert set(wn._INVENTORY) == {"nhl", "cfb", "cbb"}
+    assert len(set(wn._INVENTORY.values())) == 3
+    assert len(set(calls)) == len(calls) == 2
+    assert sum(f.running() for f in wn._INVENTORY.values()) == 2
     gate.set()
-    t0 = time.time()
-    while not all(f.done() for f in wn._INVENTORY.values()) and time.time() - t0 < 5:
-        time.sleep(.01)
-    assert {f.result() for f in wn._INVENTORY.values()} <= {True, False}                         # a finished read keeps yes or no, never an old board
+    assert all(type(f.result(timeout=5)) is bool for f in wn._INVENTORY.values())
+    assert sorted(calls) == ["cbb", "cfb", "nhl"]
 
 
 @pytest.mark.parametrize("why", ["empty", "expired", "old", "built long ago", "switched off", "never read"])
