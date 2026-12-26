@@ -17,6 +17,7 @@ _PERIOD = {"1": "map1", "12": "maps12", "123": "maps13"}
 _PROP = {"kill": "kills", "kills": "kills", "headshot": "hs", "headshots": "hs"}
 _MAPS = re.compile(r"(?:on\s+)?maps?\s*(\d(?:\s*[-+&]\s*\d)*)")
 _FRESH = 600                           # the existing site watch's first feed-age limit
+_WAIT_S = 240  # first late observation is visible, a second fresh provider read confirms it
 _CURRENT = {}                          # one publication per provider, never a feed history
 
 
@@ -182,7 +183,12 @@ def observe(book, body, rows, published):
             key = (o.prop, o.scope, o.match, o.player, o.start) if book == UD else (o.prop, o.rid)
             groups[key].append(o)
         ids = frozenset("pp:" + str(p["line_id"]) for p in published if p.get("line_id")) if book == PP else None
-        _CURRENT[book] = rows, tuple(groups.values()), ids
+        # Retain timing only for identical offers that have stayed listed,
+        # including through the intervening refreshes between watch passes.
+        old = _CURRENT.get(book)
+        prev = old[3] if old else {}
+        clocks = {o: prev[o] for group in groups.values() for o in group if o in prev}
+        _CURRENT[book] = rows, tuple(groups.values()), ids, clocks
     except Exception:                                         # a diagnostic must never reject a good read
         _CURRENT.pop(book, None)
 
@@ -224,7 +230,7 @@ def _registered(o, book, ids):
 
 
 def _measure(srv, book, source, feed, stamp, now, snap, member):
-    groups, pp_ids = source[1:]
+    groups, pp_ids, clocks = source[1:]
     ids = srv.underdog._IDS if book == UD else pp_ids
     parsed = {str(r.get("id")): r for r in feed["rows"]}
     gradable = srv.board_gradable({book: {"at": stamp}}, now)
@@ -237,6 +243,22 @@ def _measure(srv, book, source, feed, stamp, now, snap, member):
                and _time(last.get("updated")) == stamp and abs((_time(window.get("at")) or 0) - stamp) < 1)
     board = {str(r["id"]): r for r in last.get("rows") or ()} if aligned else None
     counts = {"hs": Counter(), "kills": Counter()}
+
+    seen = {}
+
+    def delayed(counter, candidates):
+        # The source timestamp has to advance, even when several members
+        # or the monitor see the same stale assembly. Never persist IDs.
+        overdue = False
+        for offer, _ in candidates:
+            first, last = clocks.get(offer, (stamp, stamp))
+            if not 0 <= stamp - last <= _FRESH:
+                first = stamp
+            seen[offer] = first, stamp
+            if stamp - first >= _WAIT_S:
+                overdue = True
+        if overdue:
+            counter["overdue"] += 1
 
     for group in groups:
         c = counts[group[0].prop]
@@ -274,12 +296,22 @@ def _measure(srv, book, source, feed, stamp, now, snap, member):
             g = own.get(row["id"]) or {}
             if (g.get("side") and g.get("graded_line") in (None, o.line) and not srv.side_opened(g, row)):
                 current.append((o, g))
-        if not current:                              # not found, a hold, a moved line or still waiting to be graded
+        if not current:
+            # Only a deliberate, exact decision accounts for a hidden
+            # line. An old price, transient error or failed match is a gap.
+            if all(((g := own.get(o.rid) or {}).get("graded_line") == o.line
+                    and ((g.get("state") == "SHADOW" and g.get("shadow") is True)
+                         or (g.get("state") == "HELD" and g.get("held"))))
+                   for o, _ in ready):
+                c["held"] += 1
+                continue
+            delayed(c, ready)
             c["pending"] += 1
             continue
         c["graded"] += 1
         if board is None or any(max(_time(g.get("at")) or 0, _time(g.get("graded_at")) or 0) > made for _, g in current):
             c["waiting"] += 1
+            delayed(c, current)
             continue
         visible = [o for o, _ in current if o.rid in board and _same(board[o.rid], o)]
         if not visible:
@@ -291,12 +323,20 @@ def _measure(srv, book, source, feed, stamp, now, snap, member):
             c["lost_index"] += 1
             continue
         if member is None:
+            delayed(c, current)
             c["waiting"] += 1
             continue
         if not any(_appears(member.get((book, o.rid)), o) for o in live):
             c["lost_member"] += 1
             continue
         c["member"] += 1
+    # Swap only on a complete aligned read. A concurrent feed replacement
+    # owns a separate dictionary, so it cannot inherit a partial update.
+    if source is _CURRENT.get(book) and source[0] is feed.get("rows"):
+        clocks.update(seen)
+        for offer in tuple(clocks):
+            if offer not in seen:
+                clocks.pop(offer, None)
     return counts
 
 
@@ -338,8 +378,13 @@ def summary(counts):
     for stat, label in (("hs", "Headshots"), ("kills", "Kills")):
         c = counts[stat]
         text = f"{label} {c['source']} source, {c['ids']} IDs, {c['standard']} standard, {c['gradable']} eligible, {c['graded']} graded"
+        if c["held"]:
+            text += f", {c['held']} intentionally held"
         if c["pending"]:
-            text += f", {c['pending']} pending or held"
+            text += f", {c['pending']} waiting for grade"
+        if c["overdue"]:
+            text += f", {c['overdue']} overdue"
+            missing += c["overdue"]
         if c["waiting"]:
             text += f", {c['waiting']} waiting for board"
         if c["board"] or c["member"]:

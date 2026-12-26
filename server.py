@@ -4581,10 +4581,66 @@ def _try_cs2_portraits():
         return False  # optional artwork must never interrupt grading
 
 
+def _cs2_upkeep(players):
+    """Optional periodic reads only. Forecasts and pick logs stay on the grading pass."""
+    from cs2_board_cycle import cycle
+    try:
+        cycle.phase("clock", support=True)
+        from forecast_feedback import event_clock
+        event_clock.record("hltv", Path(picklog.DB).parent, hltv._connect)
+    except Exception:
+        traceback.print_exc()
+    cycle.phase("roles", support=True)
+    try:                                      # roles: the HLTV scraper's tables (30 min), then Liquipedia
+        roles.refresh_hltv()
+    except Exception:
+        traceback.print_exc()
+    cs2_roles.maybe_refresh()                 # display-only stat roles: daily, in a background thread; never raises
+    try:
+        roles.refresh(players)
+    except Exception:
+        traceback.print_exc()
+    cycle.phase("settlement", support=True)
+    try:                                      # shadow batches: settle finished ones (each once, durable) every 30 min
+        if time.time() - _SLIP_SETTLED[0] > 1800:
+            _SLIP_SETTLED[0] = time.time()
+            slip_batches.settle_all(slip_batches.leg_result_from_picks(picklog.settlement_rows()))
+    except Exception:
+        traceback.print_exc()
+    cycle.phase(None, support=True)
+
+
+def _cs2_ungraded_since(before):
+    """Peek only at newer successful in-memory reads. No fetch, failed-read retry or polling of the DB."""
+    now = datetime.now(timezone.utc).isoformat()
+    for book, live in (("underdog", underdog._BOARD), ("prizepicks", prizepicks._S)):
+        stamp = live.get("at") or 0
+        if stamp <= before.get(book, 0) or live.get("error") or live.get("held"):
+            continue
+        if book == "prizepicks":
+            status = live.get("status") or {}
+            if status.get("ok") is not True or not status.get("last_ok"):
+                continue
+            active = status["last_ok"]
+        else:
+            active = stamp
+        if not feed_current({"at": active}):
+            continue
+        eligible = board_gradable({book: {"at": active}})
+        for row in live.get("rows") or ():
+            if not row.get("id") or not eligible(row, now):
+                continue
+            g = BOARD.get(row["id"])
+            if not g or (g.get("graded_line") is not None and g["graded_line"] != row.get("line")) or side_opened(g, row):
+                return True
+    return False
+
+
 def board_forever():
     """Grade every Underdog CS2 line in the background (gives way to members), so the Board tab is
     instant. Each graded line is also logged (test=2: not a member's pick) so it settles and the
     grader can be measured on a large, unbiased set of real lines."""
+    from cs2_board_cycle import cycle
     _board_load()                                     # last grades show right away after a restart
     images_started = _try_cs2_portraits()
     time.sleep(20)
@@ -4602,18 +4658,23 @@ def board_forever():
     except Exception:
         traceback.print_exc()
     while True:
+        began_at = time.time()
+        before = {}
         if not images_started:
             images_started = _try_cs2_portraits()
         try:
             # both platforms' lines, each graded at its own line and market type with the same pipeline (same
             # projection for the same player / match / stat / maps and model version; only the line differs)
+            cycle.phase("feed")
             feeds = {"underdog": underdog.board(wait=True), "prizepicks": prizepicks.board(wait=True)}
+            before = {k: (v.get("ingested_at") or v.get("at") or began_at) for k, v in feeds.items()}
             if os.environ.get("SCOUT_CLOSING_LINES") == "1":  # closing lines are captured with no member online too
                 for bk_ in ("underdog", "prizepicks"):
                     try:
                         graded_board(bk_)
                     except Exception:
                         pass
+            cycle.phase("grading")
             pass_meta = {bk_: feed_meta(bk_, fb_) for bk_, fb_ in feeds.items()}     # pl-2 anchors: the graded snapshot
             rows = feeds["underdog"]["rows"] + feeds["prizepicks"]["rows"]
             now = datetime.now(timezone.utc).isoformat()
@@ -4875,8 +4936,10 @@ def board_forever():
             # A newly priced offer can appear, be picked up by next_row
             # and finish grading after the initial snapshot. Do not drop
             # that grade just because it was absent at pass start.
+            cycle.phase("commit")
             prune_board(_current_cs2_feeds())
             _board_save()
+            cycle.phase("feedback")
             try:
                 from forecast_feedback import esports_single
                 round_single.extend(position_single[:max(0, 2500 - len(round_single))])
@@ -4889,8 +4952,6 @@ def board_forever():
                 from forecast_feedback import cs2_rounds
                 round_pairs.extend(position_pairs[:max(0, 2500 - len(round_pairs))])
                 recorded = cs2_rounds.finish(round_pairs, picklog.DB)
-                from forecast_feedback import event_clock
-                event_clock.record("hltv", Path(picklog.DB).parent, hltv._connect)
                 if recorded:
                     print("cs2 opportunity", recorded, flush=True)
             except Exception as exc:
@@ -4909,24 +4970,14 @@ def board_forever():
                     print("cs2 round share", trial, flush=True)
             except Exception as exc:
                 print("cs2 round share error", type(exc).__name__, flush=True)
-            try:                                      # roles: the HLTV scraper's tables (30 min), then Liquipedia
-                roles.refresh_hltv()
-            except Exception:
-                traceback.print_exc()
-            cs2_roles.maybe_refresh()                 # display-only stat roles: daily, in a background thread; never raises
-            try:
-                roles.refresh([((BOARD.get(r["id"]) or {}).get("nick") or r["player"],
-                                (BOARD.get(r["id"]) or {}).get("team_name") or r.get("team")) for r in rows])
-            except Exception:
-                traceback.print_exc()
+            # Copy just the names needed by the periodic worker. It cannot
+            # overwrite a quote, retain a pass or queue a second full slate.
+            players = [((BOARD.get(r["id"]) or {}).get("nick") or r.get("player"),
+                        (BOARD.get(r["id"]) or {}).get("team_name") or r.get("team")) for r in rows]
+            cycle.support(lambda current=players: _cs2_upkeep(current))
+            cycle.phase("slips")
             try:                                      # rebuilt builder, shadow only: fixed hourly batches (slip_batches.py)
                 slip_batches.maybe_batch(board_payload()["rows"], picklog.MODEL_VERSION)
-            except Exception:
-                traceback.print_exc()
-            try:                                      # shadow batches: settle finished ones (each once, durable) every 30 min
-                if time.time() - _SLIP_SETTLED[0] > 1800:
-                    _SLIP_SETTLED[0] = time.time()
-                    slip_batches.settle_all(slip_batches.leg_result_from_picks(picklog.settlement_rows()))
             except Exception:
                 traceback.print_exc()
             try:                                      # the builder's own record: each new recommended slip, once
@@ -4936,7 +4987,8 @@ def board_forever():
         except Exception:
             traceback.print_exc()
         # lines waiting on the HLTV database (kept grades / placeholders) are tried again within seconds, not after a full pass
-        time.sleep(10 if any(v.get("hltv_retry") for v in list(BOARD.values())) else 60)
+        pause = 10 if any(v.get("hltv_retry") for v in list(BOARD.values())) else 60
+        cycle.idle(pause, time.sleep, lambda: bool(before) and _cs2_ungraded_since(before))
 
 
 def cleanup():
@@ -7944,6 +7996,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"settled": n or 0, **({"busy": "a settlement pass is already running"} if n is None else {})})
             if u.path == "/admin/timings" and self.authed(q.get("token")):
                 return self.send(200, {"member_grades_now": MEMBER_GRADES[0], "board_size": len(BOARD),
+                                       "cs2_cycle": __import__("cs2_board_cycle").cycle.status(),
                                        "threads": [t.name for t in threading.enumerate()],
                                        "requests": list(REQ_TIMES)[-qint(q, "n", 60, 1):],
                                        "search_wait": list(SEARCH_TIMES)[-qint(q, "s", 1, 1):] if q.get("s") else [],
