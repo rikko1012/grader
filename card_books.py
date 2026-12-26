@@ -388,7 +388,9 @@ def _comparison_lines(srv, sport, s, now):
     """The price-only rows matched to this board (supplemental_quotes): every source the books store holds."""
     tail, hit, at = attached(srv, sport, s), _TAIL.get(sport), now
     if tail is False:                            # between two builds: the last rows, each still cut at its own expiry
-        tail, at = (hit[0], hit[2]) if hit and now - hit[2] < STALE_S else (None, now)
+        tail, at = (hit[0], hit[2]) if hit and 0 <= now - hit[2] < STALE_S else (None, now)
+    elif not tail:                               # an empty publication cancels the busy-reader fallback
+        _TAIL.pop(sport, None)
     if not tail:
         return
     source = None

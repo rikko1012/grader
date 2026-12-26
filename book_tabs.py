@@ -65,8 +65,10 @@ def _book_rows(sport, pid, tail, now, stale_s):
             return None
         at = held[2]
     if not tail:
+        _TAIL.pop(sport, None)                   # a published withdrawal ends the fallback too
         return []
     if held is None or held[0] is not tail:
+        _TAIL.pop(sport, None)                   # drop the old book even if we cannot allocate its replacement
         reserve = max(8, math.ceil(len(tail) * (membudget.PY_OVER_JSON + 4) / 1e6))
         with background_turn.allocation(reserve) as admitted:
             if not admitted:
@@ -159,6 +161,19 @@ def more(srv, sport, pid, now, recs, snap, read, out, cov, ages):
         cov[k] += extra[k]
 
 
+def _open(q, now, wb):
+    """A supplier expiry cannot extend the event lock or validate future observations."""
+    offer = q.get("offer") or {}
+    if offer.get("expires_at") is None:
+        return False
+    try:
+        seen = wb._ts(offer.get("seen_at"))
+        end = wb._lock_epoch(q)
+        return seen is not None and end is not None and 0 < seen <= now < end
+    except (TypeError, ValueError, OverflowError, OSError):
+        return False
+
+
 def build(srv, sport, pid, now, recs, snap, read=None, have=()):
     """-> (records, coverage, feed state, newest read, row ages) of this book on this sport."""
     import book_providers as bp
@@ -175,15 +190,16 @@ def build(srv, sport, pid, now, recs, snap, read=None, have=()):
     held = _rows(srv, sport, snap, pid, now)
     if held is None:
         return out, cov, "failing", None, ages
-    for q in _once(sport, held, props, wb._prop_key):
+    # Drop closed rows before de-duplication. A withdrawn college app line
+    # must not take the only slot away from its still-open sibling.
+    live = [q for q in held if _open(q, now, wb)]
+    cov["offers"] = cov["stale"] = len(held) - len(live)
+    for q in _once(sport, live, props, wb._prop_key):
         if have and (wb._prop_key(q), q["offer"]["line"]) in have:
             continue
         cov["offers"] += 1
         o = q["offer"]
-        seen, end = wb._ts(o["seen_at"]), wb._ts(o["expires_at"])
-        if seen is None or end is None or not now < end:
-            cov["stale"] += 1
-            continue
+        seen = wb._ts(o["seen_at"])
         cov["matched"] += 1
         games = past.games(q)
         got = props.get(wb._prop_key(q))
@@ -222,7 +238,7 @@ def open_count(srv, sport, pid, now):
     if held is None:
         wb._LINES[(sport, pid)] = (None, "failing", (), None)
         return None
-    live = [q for q in held if (wb._ts(q["offer"]["expires_at"]) or 0) > now]
+    live = [q for q in held if _open(q, now, wb)]
     n = len(_once(sport, live, {wb._prop_key(r): r for r in recs} if sport in prop_lines_all.COLLEGE else {}, wb._prop_key))
     wb._LINES[(sport, pid)] = (None, "ok" if n else "empty", (), max((q["offer"]["seen_at"] for q in live), default=None))
     return n
@@ -256,7 +272,7 @@ def more_props(srv, sport, now=None):
             held = _rows(srv, sport, snap, pid, now)
             if held is None:                   # changed input without a still-valid copy
                 return 503, {"error": "prices_unavailable"}
-            rows = [q for q in held if wb._prop_key(q) not in props]
+            rows = [q for q in held if _open(q, now, wb) and wb._prop_key(q) not in props]
             for q in _once(sport, rows, props, wb._prop_key):
                 by.setdefault(wb._prop_key(q), {})[pid, q["offer"]["line"]] = q
     past, out = History(sport, recs, snap), []

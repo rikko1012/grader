@@ -1230,14 +1230,36 @@ HEALTHY = ("ok", "empty", "not_offered")          # feed states whose record cou
 
 
 def _lock_epoch(r):
-    e = r.get("event") or {}
-    if e.get("status") == "started":
+    """First hard boundary. A declared but unreadable time cannot authorize a quote.
+    None means no time supplied, while zero means definitely closed.
+    """
+    event, offer = r.get("event") or {}, r.get("offer") or {}
+    if (not isinstance(event, dict) or not isinstance(offer, dict)
+            or event.get("started") or event.get("locked")
+            or event.get("status") not in (None, "scheduled", "pregame", "upcoming")):
         return 0.0
-    t = _ts(e.get("lock_utc") or e.get("start_utc"))
-    expires = _ts((r.get("offer") or {}).get("expires_at"))
-    if expires is not None:
-        return min(t, expires) if t is not None else expires
-    return t
+    end = None
+    previous = None
+    for raw in (event.get("start_utc"), event.get("lock_utc"), offer.get("expires_at")):
+        if raw is None or raw == previous:
+            continue
+        try:
+            t = _ts(raw)
+        except (OverflowError, OSError, TypeError, ValueError):
+            return 0.0
+        if t is None or isinstance(raw, bool) or not 0 < t < 253402300800:
+            return 0.0
+        previous = raw
+        end = min(end, t) if end is not None else t
+    if offer.get("platform") == "dabble" and offer.get("seen_at") is not None:
+        try:
+            seen = _ts(offer["seen_at"])
+        except (OverflowError, OSError, TypeError, ValueError):
+            return 0.0
+        if seen is None or not 0 < seen < 253402300800:
+            return 0.0
+        end = min(end, seen + 900) if end is not None else seen + 900
+    return end
 
 
 def _note_lines(sport, pid, body, doc, *, restored=False):

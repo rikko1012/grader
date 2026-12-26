@@ -2330,37 +2330,56 @@ def get_sport_lines(h, srv, q, member, scratch, name):
         return h.send(404, {"error": "not found"})
     starting = _hint_starting(srv, sport)
     snap = None if starting else _league_snapshot(srv, sport)
-    books = set()
     now = time.time()
     from itertools import chain
+    import workspace_books
+    import workspace_listings
     board = snap or {"index": {}}
-    for (book, _), item in chain(board["index"].items(), board.get("pending_cards", {}).items()):
-        if book in books:
-            continue
-        try:
-            r = record_of(item) if sport == "cs2" else item if sport == "dota" else item["rec"]
-            if not isinstance(r, dict):
-                r = json.loads(r)
-            if r.get("inventory_only"):
-                if (r.get("inventory_until") or 0) <= now:
+    period_sport = sport in ("nba", "nfl")
+    posted = workspace_listings._now(sport) if period_sport and workspace_listings.enabled() else None
+    omitted = (posted.get("omit") or ()) if posted and posted.get("gen") == board.get("gen") else ()
+
+    def deadline(row):
+        event = row.get("event") or {}
+        if not (event.get("start_utc") or event.get("lock_utc")):
+            return None                          # a quote TTL cannot substitute for the game time
+        return workspace_books._lock_epoch(row)
+
+    def primary(clock, removed):
+        books = set()
+        first_end = float("inf")
+        for key, item in chain(board["index"].items(), board.get("pending_cards", {}).items()):
+            book = key[0]
+            if book in books or key in removed:
+                continue
+            try:
+                r = record_of(item) if sport == "cs2" else item if sport == "dota" else item["rec"]
+                if not isinstance(r, dict):
+                    r = json.loads(r)
+                end = deadline(r)
+                if end is None or end <= clock:
                     continue
-            elif (snap.get("feeds") or {}).get(book, {}).get("state", "ok") != "ok":
+                if r.get("inventory_only"):
+                    until = r.get("inventory_until") or 0
+                    if not until > clock:
+                        continue
+                    end = min(end, until)
+                elif (board.get("feeds") or {}).get(book, {}).get("state", "ok") != "ok":
+                    continue
+                if r["state"]["kind"] in ("fresh", "ok", "ready", "live"):
+                    books.add(book)
+                    first_end = min(first_end, end)
+            except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError):
                 continue
-            event = r["event"]
-            lock = _ts(event.get("lock_utc") or event["start_utc"])
-            if event.get("status") == "started" or lock is None or lock.timestamp() <= now:
-                continue
-            if r["state"]["kind"] in ("fresh", "ok", "ready", "live"):
-                books.add(book)
-        except (KeyError, TypeError, ValueError):
-            continue
-        if {"prizepicks", "underdog"} <= books:
-            break
-    # bugfix-1216: the period listings are rebuilt with every new board and the asker waited for it (NBA / NFL 4-11 s live, the page gives
-    # up at 7 s). They can only add an app, so they are read only when the board itself does not already show both.
+            if {"prizepicks", "underdog"} <= books:
+                break
+        return books, first_end
+
+    books, first_end = primary(now, omitted)
+    # A complete board need not wait for period listings. A needed period
+    # read can take seconds and can also publish an explicit withdrawal.
     listing = None
-    if sport in ("nba", "nfl") and not {"prizepicks", "underdog"} <= books:
-        import workspace_listings
+    if period_sport and not {"prizepicks", "underdog"} <= books:
         if starting:
             # Inventory read before the first board is bound to no generation.
             # Do not request another full listing build while the board is busy.
@@ -2371,11 +2390,22 @@ def get_sport_lines(h, srv, q, member, scratch, name):
             listing = workspace_listings.view(srv, sport, snap)
     if snap is None and not listing and not starting:
         return h.send(503, {"error": "board_unavailable"})
+    now = time.time()
+    removed = (listing.get("omit") or ()) if listing else omitted
+    if now >= first_end or removed != omitted:
+        books, _ = primary(now, removed)
     if listing:
-        for (book,_), entry in listing["cards"].items():
-            if book not in books and workspace_listings._ts(json.loads(entry[0])["event"]["lock_utc"])>now:
-                books.add(book)
-            if {"prizepicks","underdog"}<=books:
+        for (book, _), entry in listing["cards"].items():
+            if book in books:
+                continue
+            try:
+                row = entry[0] if isinstance(entry[0], dict) else json.loads(entry[0])
+                end = deadline(row)
+                if end is not None and end > now:
+                    books.add(book)
+            except (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError, OSError):
+                continue
+            if {"prizepicks", "underdog"} <= books:
                 break
     if starting and not books:
         return h.send(202, {"sport": sport, "warming": True}, headers={"Retry-After": "5"})

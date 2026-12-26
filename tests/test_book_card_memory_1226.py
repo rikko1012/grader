@@ -110,3 +110,30 @@ def test_several_books_opening_share_one_tail_parse(state, monkeypatch):
     assert book_tabs._rows(None,"nhl",{},"fanduel",101)==qs[:1]
     assert len(calls)==1
     assert book_tabs._rows(None,"nhl",{},"fanduel",101+card_books.STALE_S) is None
+
+@pytest.mark.parametrize("empty", [None, b""])
+def test_empty_publication_cannot_be_undone_by_a_busy_refresh(state, monkeypatch, empty):
+    row = sample(1)
+    part = b',' + json.dumps({"comparison_rows":[row]}).encode()[1:-1]
+    monkeypatch.setattr(card_books,"_TAIL",{})
+    monkeypatch.setattr(card_books,"line_of",lambda *args,**kw:row)
+    monkeypatch.setattr(card_books,"_key",lambda r:1)
+    def read(value, t):
+        monkeypatch.setattr(card_books,"attached",lambda *a:value)
+        return (book_tabs._rows(None,"nhl",{},"fanduel",t), list(card_books._comparison_lines(None,"nhl",{},t)))
+    assert read(part, 100) == ([row],[(1,row)])
+    assert read(False, 101) == ([row],[(1,row)])
+    assert read(empty, 102) == ([],[])
+    assert read(False, 103) == (None,[])
+    assert "nhl" not in book_tabs._TAIL and "nhl" not in card_books._TAIL
+
+
+def test_older_tails_cannot_reappear_after_a_budget_rejection(state, monkeypatch):
+    part = b',' + json.dumps({"comparison_rows":[sample(1)]}).encode()[1:-1]
+    assert book_tabs._book_rows("nhl","fanduel",part,100,60) == [sample(1)]
+    @contextmanager
+    def busy(*args,**kw):
+        yield False
+    monkeypatch.setattr(background_turn, "allocation", busy)
+    assert book_tabs._book_rows("nhl","fanduel",b',"comparison_rows":[]',101,60) is None
+    assert book_tabs._book_rows("nhl","fanduel",False,102,60) is None
