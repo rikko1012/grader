@@ -154,8 +154,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 metrics["split_read_errors"] = metrics.get("split_read_errors", 0) + 1
             return []
 
-    @lru_cache(maxsize=96 if split_ready else 24)
-    def prior_games(pid):
+    def read_prior(pid):
         try:
             return history(path, sport, pid, 120 if sport in ("cod", "valorant") else 40, as_of=as_of)
         except (sqlite3.Error, ValueError, OSError):
@@ -164,6 +163,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             if metrics is not None:
                 metrics["history_read_errors"] = metrics.get("history_read_errors", 0) + 1
             return []
+
+    prior_games = lru_cache(maxsize=96 if split_ready else 24)(read_prior)
 
     @lru_cache(maxsize=8)
     def map_mix(eid):
@@ -176,11 +177,15 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         o = row["offer"]
         return "forecast" in row, str(o.get("event_id")), str(o.get("player_id"))
     ordered = sorted(rows, key=priority)
+    finish_end = wait_end
     if large_cfb and end - time.monotonic() >= 4:
         # Keep the original per-sport limit. Only missing histories get
         # extra time inside it. Optional meetings use the original cutoff.
-        cfb_window.prepare(ordered, events, players, as_of, memo, path, split_db if split_ready else None,
-                           started + (end - started) * .36, metrics)
+        shared = cfb_window.prepare(ordered, events, players, as_of, memo, path, split_db if split_ready else None,
+                                    started + (end - started) * .36, metrics)
+        if shared and split_ready:
+            prior_games = cfb_window.shared_reader(read_prior, shared)
+        finish_end = cfb_window.wait_limit(started, seconds, form_deadline, len(ordered))
     if sport == "nhl" and len(ordered) >= 24 and hasattr(history, "prime_nhl"):
         # Link/identity is only a read hint. Every actual use still independently
         # verifies the current game, both teams and player below.
@@ -208,15 +213,23 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     for offset, row in enumerate(ordered):
         cutoff = usual_end if "forecast" in row else end
         tick = time.monotonic()
+        # Only a productive large CFB pass may finish under spare wall time.
+        # No second pass or reuse of another snapshot. The CPU cap still applies.
+        finishing = finish_end > tick >= wait_end and offset * 2 >= len(ordered)
         waiting = (tick >= cutoff and "forecast" not in row and attached > 0 and room >= 200
-                   and tick < wait_end and process_time() - cpu_start < 11.0)
+                   and (tick < wait_end or finishing) and process_time() - cpu_start < 11.0)
         if waiting and metrics is not None:
             metrics["history_wait_rechecked"] = metrics.get("history_wait_rechecked", 0) + 1
+            if finishing:
+                metrics["cfb_wait_rechecked"] = metrics.get("cfb_wait_rechecked", 0) + 1
         if (tick >= cutoff and not waiting) or room < 200:
             if metrics is not None:
                 remaining = sum("forecast" not in r for r in ordered[offset:])
                 if remaining:
                     metrics["history_size_deferred" if room < 200 else "history_time_deferred"] = remaining
+                    if large_cfb and room >= 200:
+                        reason = "cpu" if process_time() - cpu_start >= 11.0 else "wall"
+                        metrics["cfb_" + reason + "_deferred"] = remaining
                 if len(ordered) - offset > remaining:
                     metrics["meetings_deferred"] = len(ordered) - offset - remaining
             break

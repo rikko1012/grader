@@ -61,7 +61,7 @@ def amount(r,stat):
 def attach(row, events, players, at, memo, prior, budget):
     o = row["offer"]
     pair = contract.individuals(o)
-    if not pair or "forecast" in row or row.get("link"):
+    if not pair or "forecast" in row or "pair_log" in row:
         return 0
     resolved = [identity.resolve(x,events,players,now=at,memo=memo) for x in pair]
     for x,proof in zip(pair,resolved):
@@ -75,6 +75,11 @@ def attach(row, events, players, at, memo, prior, budget):
             return 0
     a,b = resolved
     eid = a["event_id"]
+    # member.build can already link this game through a different joined
+    # market. The pair still needs both ESPN proofs. Never replace a player
+    # link, conflicting event or any additional identity fields.
+    if "link" in row and row["link"] != {"event_id": eid}:
+        return 0
     if (b["event_id"] != eid or a["player_id"] == b["player_id"]
             or (pair[0]["team"] == pair[1]["team"]) != (a["team_id"] == b["team_id"])):
         return 0

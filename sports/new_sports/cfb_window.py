@@ -6,6 +6,7 @@ a write during or after the grouped lookup invalidates the source hints.
 import os
 import sqlite3
 import time
+from functools import lru_cache
 
 from . import identity, nhl_sources, nhl_window, source_archive, splits, store
 
@@ -61,7 +62,10 @@ def prepare(rows, events, players, at, memo, main, detail, deadline, metrics):
             pid = proof["player_id"]
             if not pid.startswith("cfb:"):
                 continue
-            wanted[pid] = None
+            # Book-specific player IDs sort far apart. Note only verified
+            # overlaps in this very pass. Every use still rechecks its link.
+            book = o.get("platform")
+            wanted[pid] = wanted.get(pid, 0) | (1 if book == "prizepicks" else 2 if book == "underdog" else 0)
             if detail and splits.supported("cfb", o):
                 periods[pid] = None
         except (ValueError, TypeError, KeyError, AttributeError, IndexError):
@@ -80,3 +84,20 @@ def prepare(rows, events, players, at, memo, main, detail, deadline, metrics):
         except (sqlite3.Error, ValueError, OSError, ArithmeticError, TypeError, KeyError):
             # A busy or segmented store remains on its ordinary reader.
             continue
+    if len(wanted) > 96 and os.getenv("SCOUT_CFB_BOOK_CACHE", "1") == "1":
+        return tuple(pid for pid, books in wanted.items() if books == 3)
+
+
+def shared_reader(read, common):
+    """Split the existing 96 slots. Keep current-snapshot rows only."""
+    shared = frozenset(common[:88])
+    shared_read = lru_cache(maxsize=len(shared))(read)
+    nearby_read = lru_cache(maxsize=96 - len(shared))(read)
+    return lambda pid: (shared_read if pid in shared else nearby_read)(pid)
+
+
+def wait_limit(started, seconds, form_deadline, size):
+    """Spend only I/O headroom. Preserve 11 seconds for NHL within the shared form limit."""
+    if size < 1000 or form_deadline is None or os.getenv("SCOUT_CFB_FORM_WAIT", "1") != "1":
+        return started
+    return min(form_deadline - 11.0, started + min(seconds, 27.0))
