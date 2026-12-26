@@ -1944,7 +1944,13 @@ export function mount(C) {
   function mxRow(r){
     if(unpricedPP(r))return {why:'No published break-even for this pick’s payout.'};
     const o=r.offer,x=mxDoc(r)?.rows?.[o.platform+'|'+o.offer_id],e=x?.evidence;
-    if(!e)return x||null;
+    if(!e){
+      if(x?.until!=null){
+        if(!Number.isSafeInteger(x.until)||!(C.serverNow()<x.until))return null;
+        noteDeadline(x.until);
+      }
+      return x||null;
+    }
     const id=[r.sport,o.platform,o.offer_id,o.revision,r.event.id,r.player.key,r.market.stat,r.market.period,o.line];
     const now=C.serverNow();
     if(!Array.isArray(e.id)||e.id.length!==id.length||!id.every((v,i)=>v!=null&&v===e.id[i])||

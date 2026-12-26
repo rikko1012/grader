@@ -20,7 +20,7 @@ differently and are left out. `ls` lists each book's standard line so the page c
 GAP_MIN or more; owner term "discrepancy = books differ", extended from the CS2 chip of ca84528).
 
 For 700 members: one build per sport every TTL s through srv.shared, from the boards and book builds already held in memory;
-no member request ever reaches a provider. The fair chances are workspace_ev's memo (one pricing pass per board generation).
+no member request ever reaches a provider. Price only this board using workspace_ev's ordinary rules.
 This module imports no lol or sports package."""
 import json
 import os
@@ -142,7 +142,43 @@ def _side_edge(app, side, leg, priced, cfg):
     return dict(out, be=round(be, 6), edge=round(f["p"] - be, 6)), None
 
 
-def _comparison_evidence(r, sides, priced, priced_at, now):
+def _quote_end(r, sides, priced, priced_at, now):
+    """First absolute deadline for a displayed price, including one-sided hints.
+
+    An app's listing heartbeat can attest that a line is still present. That
+    does not renew the original payout or the book quotes behind the price.
+    """
+    from gradecore import fair
+    import workspace_sports as ws
+    end = min(wb._lock_epoch(r) or 0, priced_at + TTL + STALE_S)
+    if not 0 < priced_at <= now < end:
+        return 0
+    seen = r["offer"].get("seen_at")
+    if seen is not None:
+        stamp = wb._ts(seen)
+        if stamp is None or not 0 <= now - stamp < ws.STALE_S:
+            return 0
+        end = min(end, stamp + ws.STALE_S)
+    inventory_end = r.get("inventory_until")
+    if inventory_end is not None:
+        if not _num(inventory_end) or not now < inventory_end:
+            return 0
+        end = min(end, inventory_end)
+    for side, leg in sides.items():
+        if leg.get("offer_until") is not None:
+            end = min(end, wb._ts(leg["offer_until"]) or 0)
+        result, _ = priced.get((leg["key"], side), (None, None))
+        if not result or result.get("p") is None:
+            continue
+        for q in result.get("sources") or ():
+            age, limit = q.get("age_s"), fair.FRESHNESS_S.get(q.get("kind"))
+            if not _num(age) or not limit or not 0 <= age < limit:
+                return 0
+            end = min(end, priced_at - age + limit)
+    return int(end) if end > now else 0
+
+
+def _comparison_evidence(r, sides, priced, priced_at, now, until):
     """Bind both independent fair prices to the exact displayed offer.
 
     Cached market-edge documents can outlive the underlying quote during a
@@ -150,15 +186,12 @@ def _comparison_evidence(r, sides, priced, priced_at, now):
     price pass, the document's stale window and the market's lock. A later
     member request cannot reset any of these clocks. No provider calls here.
     """
-    from gradecore import fair
     ident = we.research_identity(r)
     if not ident or _started(r, now) or not 0 < priced_at <= now:
         return None
-    offer, event = r["offer"], r["event"]
-    lock = wb._ts(event.get("lock_utc") or event.get("start_utc"))
-    if lock is None or lock <= now or (r.get("state") or {}).get("kind") not in ("ok", "fresh", "ready", "live"):
+    offer = r["offer"]
+    if until <= now or (r.get("state") or {}).get("kind") not in ("ok", "fresh", "ready", "live"):
         return None
-    until = min(lock, now + TTL + STALE_S)
     # C.serverNow is synchronized to the HTTP Date header (whole seconds).
     # Align both boundaries to that resolution. A fresh response must be
     # usable immediately and fractional seconds must not extend its expiry.
@@ -174,13 +207,10 @@ def _comparison_evidence(r, sides, priced, priced_at, now):
             return None
         groups = set()
         for q in f["sources"]:
-            age, limit = q.get("age_s"), fair.FRESHNESS_S.get(q.get("kind"))
-            if (not _num(age) or not limit or not 0 <= age < limit or q.get("shifted")
-                    or q.get("line") != offer["line"] or not q.get("group") or not q.get("weight")):
+            if q.get("shifted") or q.get("line") != offer["line"] or not q.get("group") or not q.get("weight"):
                 return None
             groups.add(q["group"])
-            until = min(until, priced_at - age + limit)
-        if len(groups) < MIN_BOOKS or until <= now:
+        if len(groups) < MIN_BOOKS:
             return None
         n = len(groups) if n is None else min(n, len(groups))
         # Worst-case methods need not be complementary. Preserve each side.
@@ -198,6 +228,8 @@ def edges(srv, sport, recs, now, *, snapshot=None):
         legs, priced, priced_at = we._priced(srv, _params(), now, with_time=True)
     else:
         legs, priced, priced_at = we.prices_for_board(srv, sport, recs, snapshot, _params(), now)
+    if now is None:
+        now = time.time()
     research = os.environ.get("SCOUT_RESEARCH_1220") != "0"
     by = {}
     for leg in legs:
@@ -236,12 +268,16 @@ def edges(srv, sport, recs, now, *, snapshot=None):
             w = next(iter(whys.values()), "none")
             out[k] = {"why": WHY.get(w, WHY["other"])}
             continue
+        until = _quote_end(r, sides, priced, priced_at, now)
+        if until <= now:
+            continue
         fav = max(got.values(), key=lambda v: (v["p"], v["side"] == "over"))
         row = {"fav": fav}
-        if research and len(got) == 2:
-            evidence = _comparison_evidence(r, sides, priced, priced_at, now)
-            if evidence:
-                row["evidence"] = evidence
+        evidence = _comparison_evidence(r, sides, priced, priced_at, now, until) if research and len(got) == 2 else None
+        if evidence:
+            row["evidence"] = evidence
+        else:
+            row["until"] = until * 1000
         sd = grade_every.shown_side(sport, app, o.get("offer_id")) or s.get("side")     # ap-1: the side the member's row shows
         if sd in ("over", "under") and sd != fav["side"]:
             if sd in got:
@@ -543,8 +579,9 @@ def best_lines(srv, sport, recs, s, now):
 # ------------------------------------------------------------------------------------------------------------- build
 
 def build(srv, sport, now=None):
-    now = time.time() if now is None else now
+    price_clock = now
     recs, s = wb.records(srv, sport)
+    now = time.time() if now is None else now
     if recs is None:
         return 503, {"error": "board_unavailable"}
     props = best_lines(srv, sport, recs, s, now)
@@ -553,7 +590,7 @@ def build(srv, sport, now=None):
         props = card_books.on_board(srv, sport, props, now)
     doc = {"sport": sport, "as_of": wb._iso(now), "min_books": MIN_BOOKS, "gap_min": GAP_MIN,
            "why": None if sport in MARKET_SPORTS else ESPORTS_WHY if sport in ESPORTS else WHY_SPORT,
-           "rows": edges(srv, sport, recs, now, snapshot=s), "props": props}
+           "rows": edges(srv, sport, recs, price_clock, snapshot=s), "props": props}
     return 200, doc
 
 

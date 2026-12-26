@@ -615,12 +615,16 @@ def prices_for_board(srv, sport, records, snapshot, params, now):
         state = ((snapshot.get("feeds") or {}).get(app) or {}).get("state", "ok")
         if state != "ok":
             feeds[sport, app] = "stale" if state == "stale" else "unavailable"
+    # Read providers before testing eligibility. A cold read may have started
+    # before the offer existed, or before the last second of its lifetime.
+    fixed = now is not None
+    groups = live.active(srv, sport, now if fixed else time.time())
     view = listing._now(sport) if listing.enabled() else None
-    groups = live.active(srv, sport, now)
     boards = [(sport, records, snapshot, groups, view, ())]
-    legs = _build_legs(srv, boards, feeds, False, now)
-    prices, _ = _price_legs(legs, params, now)
-    return legs, prices, now
+    legs = _build_legs(srv, boards, feeds, False, now if fixed else time.time())
+    priced_at = now if fixed else time.time()
+    prices, _ = _price_legs(legs, params, priced_at)
+    return legs, prices, priced_at
 
 
 # ------------------------------------------------------------------------------------------------------------- build
