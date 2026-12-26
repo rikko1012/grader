@@ -1437,3 +1437,28 @@ html[data-ui-v3] #u-hub .rx-body .rx-pager button{min-height:44px;min-width:44px
   html[data-ui-v3] #u-hub .rx-bar{gap:6px;max-width:100%}
   html[data-ui-v3] #u-hub .rx-body{max-width:100%;overflow-x:clip}
 }
+
+/* CS2 market shortcuts share the board filter, including its selected state. */
+#u-hub .rx-markets-nav{
+  display:flex;align-items:center;flex-wrap:wrap;gap:6px;max-width:100%;min-width:0;margin:0 0 4px;
+  color:var(--sc-text);font:550 13px/1.25 var(--sc-font);letter-spacing:-.01em;font-variant-numeric:tabular-nums
+}
+#u-hub .rx-markets-nav button{
+  appearance:none;font:inherit;color:var(--sc-muted);background:none;min-height:44px;min-width:44px;padding:0 10px;
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;
+  border:0;cursor:pointer;position:relative;isolation:isolate
+}
+#u-hub .rx-markets-nav button::before{
+  content:"";position:absolute;inset:6px 0;border:1px solid var(--sc-edge);
+  z-index:-1;border-radius:9px;background:var(--sc-s1)
+}
+#u-hub .rx-markets-nav button:is([aria-pressed=true],:hover){color:var(--pg-left,#72c6ff)}
+#u-hub .rx-markets-nav button:is([aria-pressed=true],:hover)::before{
+  border-color:color-mix(in srgb,var(--pg-left,#72c6ff) 46%,transparent);
+  background:color-mix(in srgb,var(--pg-left,#72c6ff) 11%,transparent)
+}
+#u-hub .rx-markets-nav button:focus-visible{outline:2px solid var(--pg-left,#72c6ff);outline-offset:-2px;border-radius:9px}
+/* A single selected market already has All to clear it. Keep mixed filters and expanded controls. */
+@media(max-width:1100px){
+  #u-hub #hub-board-section:not([data-pg-tools=open],[hidden],[data-af-frame],#_#_#_#_#_):has(>.rx-markets-nav [data-rx=market][aria-pressed=true]:not([data-rid=all]))>.h-table-title:has(#hub-chips>[data-id=stat]:only-child){display:none!important}
+}

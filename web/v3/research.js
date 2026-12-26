@@ -808,6 +808,33 @@
    const front=()=>slips?['board','form','community']:['board','form'];
    const paneIds=()=>[...front(),...Object.keys(panes).filter(id=>!front().includes(id))];
    const paneText=(id,from)=>id==='community'&&slips?'Slips members shared, with their grades':from[id];
+   // CS2 shortcuts use the board's own Market filter. Count offers before grouping players,
+   // keeping every other filter. A first-page preview cannot supply complete counts.
+   const marketNav=document.createElement('nav');
+   marketNav.className='rx-markets-nav';marketNav.setAttribute('aria-label','CS2 markets');
+   function drawMarkets(mode){
+     if(H.sport!=='cs2'||H.shown||!['board','form'].includes(mode)){marketNav.remove();return;}
+     const counts=new Map(), scope=H.stat==='all'?null:{...env.boardFilter(),stat:'all'};
+     for(const r of scope?pool:list){
+       if(r.sport!=='cs2'||(scope&&(!env.matches(r,scope)||!matches(r))))continue;
+       const stat=r.market.stat;
+       counts.set(stat,(counts.get(stat)||0)+1);
+     }
+     if(!counts.has('hs')&&!counts.has('kills')&&H.stat==='all'){marketNav.remove();return;}
+     const chip=(stat,name)=>{
+       const id='cs2|'+stat,n=counts.get(stat)||0;
+       return n||H.stat===id?button('market',name+' <b>'+n+'</b>',id,'aria-pressed="'+(H.stat===id)+'" title="'+n+' '+name+' '+(n===1?'line':'lines')+'"'):'';
+     };
+     const reset=button('market','All','all','aria-label="All markets" aria-pressed="'+(H.stat==='all')+'"');
+     setMarkup(marketNav,reset+chip('hs','Headshots')+chip('kills','Kills'));
+     if(!marketNav.isConnected)title.before(marketNav);
+   }
+   function selectMarket(id){
+     if(H.sport!=='cs2'||H.shown||!marketNav.isConnected)return;
+     const field=$('hub-stat'), next=H.stat===id?'all':id;
+     if(![...field.options].some(o=>o.value===next)){C.say('The board changed. Choose a current market.');return;}
+     page=0;field.value=next;field.dispatchEvent(new Event('change',{bubbles:true}));
+   }
    function drawBar(){
      const mode=H.view==='games'?'games':pane, near=front().includes(mode), word=near?'Explore':compact[mode]||panes[mode];
      const feed=mode==='community'&&!!slips&&!slips.tracked();       // members' slips: Build and Refine act on board lines, sharing takes their place
@@ -1440,6 +1467,7 @@
      const mode=H.view==='games'?'games':pane;
      if(mode!==currentPane){page=0;currentPane=mode;}
      drawBar();appOrder();paintSports();paintApps();followBook();
+     drawMarkets(mode);
      try{updates?.paint();}catch{updateArea.hidden=true;}
      const special=mode!=='board'&&(mode!=='games'||list.length);
      host.classList.toggle('rx-replace',!!special);
@@ -1687,6 +1715,7 @@
      if(!btn||btn.disabled||!ev.currentTarget.contains(btn))return;
      const id=btn.dataset.rid, action=btn.dataset.rx;
      switch(action){
+       case 'market':selectMarket(id);return;
        case 'pane':if(dlg.open)dlg.close();show(id);return;
        case 'more':menu();return;
        case 'chooseSport':{
@@ -1757,7 +1786,7 @@
      }
      refresh();
    }
-   [bar,area,dlg,$('hub-chips'),$('hub-games-body')].filter(Boolean).forEach(n=>n.addEventListener('click',click));
+   [bar,marketNav,area,dlg,$('hub-chips'),$('hub-games-body')].filter(Boolean).forEach(n=>n.addEventListener('click',click));
    $('hub-games-body').addEventListener('change',ev=>{
      const el=ev.target;
      if(el.dataset.rxf==='gameSort')matchSort=G.sort(el.value);
