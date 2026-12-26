@@ -126,9 +126,15 @@ def test_700_members_get_hit_rates_with_the_board_and_keep_lines_through_a_faile
     workspace_genie.reset()
     line = res0_line
     dab = json.loads(json.dumps(line))
-    dab["offer"].update(platform="dabble", platform_label="Dabble", offer_id="dab-1", line=line["offer"]["line"] + 1)
-    fill = [dict(dab, player=dict(dab["player"], key=f"other{i}"), offer=dict(dab["offer"], offer_id=f"dab-x{i}")) for i in range(8000)]
-    book_doc = {"feed": {"state": "ok"}, "records": [dab] + fill}
+    # The CS2 fixture predates Dabble's 15-minute quote window. Give the
+    # direct book its own observation and retain an expired same-prop control.
+    observed = datetime.now(timezone.utc)
+    dab["offer"].update(platform="dabble", platform_label="Dabble", offer_id="dab-1", line=line["offer"]["line"] + 1,
+                        seen_at=iso(observed))
+    expired = dict(dab, offer=dict(dab["offer"], offer_id="dab-old", line=line["offer"]["line"] + 2,
+                                   seen_at=iso(observed - timedelta(minutes=20))))
+    fill = [dict(dab, player=dict(dab["player"], key=f"other{i}"), offer=dict(dab["offer"], offer_id=f"dab-x{i}")) for i in range(7999)]
+    book_doc = {"feed": {"state": "ok"}, "records": [dab, expired] + fill}
     builds, loads = [], []
     ask = {"book": line["offer"]["platform"], "id": str(line["offer"]["offer_id"]), "side": "over", "sport": "cs2",
            "question": "Is there a better line elsewhere?"}
@@ -141,7 +147,10 @@ def test_700_members_get_hit_rates_with_the_board_and_keep_lines_through_a_faile
         res = _crowd(env, (("POST", "genie", ask),))
     codes = [out["genie"][0] for out in res]
     assert codes.count(200) == N, {c: codes.count(c) for c in set(codes)}
-    assert all(any("Dabble lists" in s for s in out["genie"][1]["sentences"]) for out in res)
+    for out in res:
+        sentences = out["genie"][1]["sentences"]
+        assert any(f"Dabble lists {dab['offer']['line']:g}" in s for s in sentences)
+        assert not any(f"{expired['offer']['line']:g}" in s for s in sentences)
     assert loads == [] and len(builds) <= 2, (len(loads), len(builds))   # was one parse of the book board per question
     print(f"crowd ask: {N} of {N} members answered with the Dabble line in {time.time() - t1:.1f} s; book board built {len(builds)}x, parsed 0x")
     workspace_books.reset()
