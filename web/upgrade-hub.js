@@ -2628,7 +2628,12 @@ export function mount(C) {
     if(!r.comparison_only&&!list.some(mineAt))list.push({book:own,label:BOOK_SHORT[own]||r.offer.platform_label,line:L,over:'',under:''});
     list.sort((x,y)=>rank(x)-rank(y));
     const pay=C.cs2Pays?.(r,sd);
-    const priceOf=x=>pay&&mineAt(x)?pay:sd?cardPrice(x.book,sd==='over'?x.over:x.under):[['O',x.over],['U',x.under]].map(([n,v])=>v==null?'':(t=>t&&n+' '+t)(cardPrice(x.book,v))).filter(Boolean).join(' · ');
+    const priceOf=x=>{
+      // Match the desktop check. A missing or rejected CS2 multiplier cannot
+      // fall back to the feed's raw decimal price, even from a sibling line.
+      if(r.sport==='cs2'&&x.book==='underdog')return mineAt(x)?pay||'':'';
+      return sd?cardPrice(x.book,sd==='over'?x.over:x.under):[['O',x.over],['U',x.under]].map(([n,v])=>v==null?'':(t=>t&&n+' '+t)(cardPrice(x.book,v))).filter(Boolean).join(' · ');
+    };
     const logoOf=x=>H.research?.bookLogo?.(x.book)||'', markOf=(x,short)=>top(x)?better?short?'Better':'Better line':'Best':'';
     const one=(x,short)=>{const px=short?'':priceOf(x), logo=logoOf(x);
       return `<span class="pc-b${mineAt(x)?' is-own':''}${top(x)?' is-best':''}">${logo}${mineAt(x)||!logo?`<i class="pc-nologo">${esc(x.label)}</i>`:''}${x.line!==L?`<i class="pc-ln">${esc(x.line)}</i>`:''}${px?`<em>${esc(px)}</em>`:''}${top(x)?`<i class="pc-mark">${markOf(x,short)}</i>`:''}</span>`;};

@@ -51,9 +51,12 @@ function check(){
     H.histSide=sd;
     const l=makeLeg(r,sd),tray=()=>legHtml(l,'running',null,1);
     const card=()=>decisionHtml(r),phone=()=>cardBooks(r),desktop=()=>bookPriceSummary(r);
+    // Invalid or expired CS2 terms must not become unlabeled decimal odds
+    // in the phone footer after the guarded multiplier formatter declined.
+    const noPhonePrice=x=>{if(!cs2Pays(x,x.scout.side)){const html=cardBooks(x);assert(!html.includes('<em>'),html);}};
     const m=o[sd].payout, expected='Pays '+Number(m).toFixed(2)+'x';
     if(!m||m===1){
-      assert(![card(),tray(),phone(),desktop()].join('').includes('Pays '));ordinary++;continue;
+      assert(![card(),tray(),phone(),desktop()].join('').includes('Pays '));noPhonePrice(r);ordinary++;continue;
     }
     assert(card().includes(expected));assert(tray().includes(expected));
     assert(!card().includes('Pays '+o[other].payout.toFixed(2)+'x'));
@@ -119,12 +122,12 @@ function check(){
       x=>x.offer.expires_at='invalid',x=>x.event.lock_utc=new Date(now).toISOString()
     ]){
       const row=structuredClone(r);mutate(row);b.recs.set(k,row);
-      assert(!tray().includes('Pays ')&&!generated().includes('Pays '),String(mutate));blocked++;
+      assert(!tray().includes('Pays ')&&!generated().includes('Pays '),String(mutate));noPhonePrice(row);blocked++;
     }
     b.recs.set(k,r);
     for(const state of [{refreshFailed:true},{error:true},{early:true},{at:now-240000},{feeds:{underdog:{state:'stale'}}},{recs:new Map()}]){
       R.boards.cs2={...b,...state};
-      assert(![tray(),card(),desktop(),phone(),generated()].join('').includes('Pays '));blocked++;
+      assert(![tray(),card(),desktop(),phone(),generated()].join('').includes('Pays '));noPhonePrice(r);blocked++;
     }
     assert(!cs2Pays({...r,sport:'nba'},sd));
     verified++;
