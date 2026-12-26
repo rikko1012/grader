@@ -2425,7 +2425,7 @@ def _sport_lines(h, srv, sport):
                 continue
             if {"prizepicks", "underdog"} <= books:
                 break
-    if starting and not books:
+    if not books and (starting or (snap is not None and background_turn.discovery_stale())):
         return h.send(202, {"sport": sport, "warming": True}, headers={"Retry-After": "5"})
     if deferred and not books:
         return h.send(503, {"error": "temporarily_busy"}, headers={"Retry-After": "5"})

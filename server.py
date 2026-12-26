@@ -430,6 +430,12 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
                 if leader:
                     ev = _INFLIGHT[key] = threading.Event()
     if served is not None:
+        # A stale board's refresh runs on another thread. Discovery cannot
+        # know yet whether it will finish, fail or yield a slot to a reader.
+        # Keep the ordinary stale response and its original deadline, but
+        # don't use it as proof of an empty tab or wait on it in a pack scan.
+        if background_turn.discovering() and _large(key) and _large_kind(key) == "boards":
+            background_turn.discovered_busy(stale_until=hit[3])
         if bg is not None:
             ctx = contextvars.copy_context()           # the request's smoke namespace travels with its refresh
             try:

@@ -116,6 +116,7 @@ def discovery():
     prior = getattr(LOCAL, "discovery", False)
     if not prior:
         LOCAL.discovery_deferred = False
+        LOCAL.discovery_until = 0
     LOCAL.discovery = True
     try:
         yield
@@ -123,11 +124,18 @@ def discovery():
         LOCAL.discovery = prior
         if not prior:
             LOCAL.discovery_deferred = False
+            LOCAL.discovery_until = 0
 
 
-def discovered_busy():
+def discovered_busy(stale_until=0):
     if discovering():
         LOCAL.discovery_deferred = True
+        LOCAL.discovery_until = stale_until
+
+
+def discovery_stale():
+    """A prior 200 is inside its original stale window on this thread."""
+    return discovering() and time.time() < getattr(LOCAL, "discovery_until", 0)
 
 
 def discovery_deferred():
