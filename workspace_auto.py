@@ -127,6 +127,7 @@ def _entry_slips(srv, e, allowed, sports, known, now=None):
     """One verified entry -> its ready slips (best first) from the existing builder, or none with the count of legs that beat it."""
     import workspace_api as wa
     import workspace_ev as we
+    from workspace_price_slips import offer_matches
     now = time.time() if now is None else now
     p = we.params({"app": e["app"], "entry": e["entry"], "n": str(e["n"])}, known)
     d = we.build(srv, p, dict.fromkeys(seen_of(allowed), True))
@@ -162,7 +163,7 @@ def _entry_slips(srv, e, allowed, sports, known, now=None):
         legs = []
         for l in s.get("legs") or ():
             row = rows.get(("|".join((l["sport"], l["book"], str(l["row_id"]))), l["side"]))
-            if row is None or row["line"] != l["line"] or (l.get("rev") and row.get("revision") and l["rev"] != row["revision"]):
+            if not offer_matches(l, row) or row.get("line") != l["line"]:
                 legs = None
                 break
             legs.append(_leg_view(l, row))
@@ -340,10 +341,21 @@ def _revision(srv, key, now):
     posted = tuple(row for _, rows in wm._published() for row in rows if row[0] in sports)
     direct = tuple((lg, live.revision(live.cached(srv, lg, now)))
                    for lg in sports if lg in we.MARKET_SPORTS)
-    apps = ()
-    if kind == "ev" and listing.enabled():
+    apps = eligibility = ()
+    if kind == "ev":
+        import workspace_api as api
+        import workspace_sports as ws
+        # The slip pool honors a current omission even while further
+        # listing reads are disabled. Use that same published view here.
         apps = tuple((lg, we._listing_mark(view)) for lg in sports if (view := listing._now(lg)))
-    return self_audit.gen(), posted, direct, apps
+        # A verified starter withdrawal can replace the local index and hold
+        # picks without changing the external ETags, clock or number of rows.
+        # A 304 only updates 'at'. Avoid a miss until an age boundary crosses.
+        eligibility = (api.sq.source_holds_on(), tuple(
+            (lg, id(snap.get("index")), api._gen_aged(lg, snap, now),
+             api.grade_every.mark(lg) if api.gen_sports.board_on() else "off")
+            for lg in sports if lg in api.AGED_SPORTS and (snap := ws._SNAP.get(lg))))
+    return self_audit.gen(), posted, direct, apps, eligibility
 
 
 def _usable(srv, key, entry, now):
@@ -611,7 +623,16 @@ def serve(srv, allowed, now=None):
     # shared is for coalescing only. Never let another TTL restore an expired
     # receipt after _current has rejected it. A pressure miss gets the
     # existing short failure backoff before the page's bounded GET retry.
-    return srv.shared(("ws_auto_doc", seen), lambda: _rebuild(srv, seen, force=False), ttl=0)
+    status, body = srv.shared(("ws_auto_doc", seen), lambda: _rebuild(srv, seen, force=False), ttl=0)
+    if status == 200:
+        # A waiter can be released after a newer publication or after the
+        # selected legs expire. Only hand it the still-current stored bytes.
+        with _LOCK:
+            hit = _STORE.get(seen)
+        if not _current(seen, hit, time.time(), srv=srv):
+            return 503, _BUSY
+        body = hit["body"]
+    return status, body
 
 
 def status():

@@ -4533,11 +4533,11 @@ def _gen_publication(sports, sources=None):
     return hashlib.sha256(repr(stamp).encode()).digest()
 
 
-def _gen_batch(doc, sports, sources, *, selected_slips=None):
+def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None):
     # A definitive withdrawal while the search ran already supersedes its
     # answer. Recheck just the selected legs before recording the batch.
     stamp = _gen_publication(sports, sources)
-    end, selected = float("inf"), {}
+    end, selected = valid_until if valid_until is not None else float("inf"), {}
     # Display fields can be omitted from the wire without weakening a lock.
     for slip in (doc["slips"] if selected_slips is None else selected_slips):
         for leg in slip["legs"]:
@@ -4556,7 +4556,7 @@ def _gen_batch(doc, sports, sources, *, selected_slips=None):
             return None
         if len(_held_legs(sport, legs)) != len(legs):
             return None
-    if end < datetime.now(timezone.utc).timestamp():
+    if end <= datetime.now(timezone.utc).timestamp():
         return None
     result = _GeneratedBatch(json.dumps(doc, default=str, separators=(",", ":")), "utf8")
     result.receipt = (stamp, end)
@@ -4567,7 +4567,7 @@ def _gen_current(body, sports):
     if not isinstance(body, _GeneratedBatch):
         return True
     stamp, end = body.receipt
-    return datetime.now(timezone.utc).timestamp() <= end and stamp == _gen_publication(sports)
+    return datetime.now(timezone.utc).timestamp() < end and stamp == _gen_publication(sports)
 
 
 def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=None):
@@ -4733,15 +4733,10 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
             comparison = entry_comparison.compare(draft, legs, now)
             if comparison:
                 public["why"] = f"{public['why']} {comparison['note']}"
-    if ev_doc is None:
-        batch = _gen_batch(doc, o["sports"], sources, selected_slips=b["slips"])
-        if batch is None:
-            return 503, b'{"error":"These lines changed. Refresh and generate again."}'
-    if log:                                 # workspace_auto's background scan builds unlogged: the record keeps member-generated slips only
-        _log_generated(srv, o, b["slips"], now, "ev-slips" if ev_doc is not None else "generate", table, sources, mode, b["shortage"])
+    deadline = None
     if ev_doc is not None:
         doc['version'] = 'ev-slips-1'
-        for slip in doc['slips']:
+        for slip, original in zip(doc['slips'], b["slips"]):
             slip.pop('ev', None)
             slip.pop('all_hit', None)
             slip["entry_ev"] = None
@@ -4749,14 +4744,22 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
             slip["why"] = "The selected books price each leg above the base break-even. Check the final payout in the app."
             # C10 (2026-11-30): when the oldest book price behind this slip passes the age rule it was picked under
             from workspace_price_slips import ev_expiry
-            exp = ev_expiry(slip['legs'], ev_doc)
-            slip['expires_at'] = datetime.fromtimestamp(exp, timezone.utc).isoformat(timespec="seconds") if exp is not None else None
+            exp = ev_expiry(original["legs"], ev_doc)
+            if exp is None:
+                return 409, b'{"error":"Prices changed. Refresh to see current lines."}'
+            # Use the exact second sent to the client, even when the server
+            # has sub-second price metadata or provenance is switched off.
+            exp = int(exp)
+            deadline = min(deadline, exp) if deadline is not None else exp
+            slip['expires_at'] = datetime.fromtimestamp(exp, timezone.utc).isoformat(timespec="seconds")
             for leg in slip['legs']:
                 leg['record'] = 'Ranked by book consensus at this exact line'
-    else:
-        return 200, batch
-    return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
-
+    batch = _gen_batch(doc, o["sports"], sources, selected_slips=b["slips"], valid_until=deadline)
+    if batch is None:
+        return (409 if ev_doc is not None else 503), b'{"error":"These lines changed. Refresh and generate again."}'
+    if log:                                 # workspace_auto's background scan builds unlogged: the record keeps member-generated slips only
+        _log_generated(srv, o, b["slips"], now, "ev-slips" if ev_doc is not None else "generate", table, sources, mode, b["shortage"])
+    return 200, batch
 
 
 def get_ev_slips(h, srv, q, member, scratch, name):
@@ -4771,7 +4774,9 @@ def get_ev_slips(h, srv, q, member, scratch, name):
     if _limited(h, srv, 'generate', member, GEN_PER_MIN):
         return None
     try:
-        st, body = we.shared(srv, q, allowed)
+        # A request for a generated slip requires the current price publication,
+        # never the instant opening view that can be older than the selection rule.
+        st, body = we.shared(srv, dict(q, open=""), allowed)
     except Exception:
         return h.send(503, {'error': 'Prices are unavailable. Refresh and try again.'})
     if st != 200:
@@ -4784,9 +4789,19 @@ def get_ev_slips(h, srv, q, member, scratch, name):
     priced = {r.get('sport') for r in d.get('rows') or () if r.get('basis') == 'market'}
     if any(s in priced for s in o['sports']):
         o = dict(o, sports=tuple(s for s in o['sports'] if s in priced))
-    key = ('ws_ev_slips', hashlib.sha256(body).hexdigest(), json.dumps(o,sort_keys=True))
+    sports = o["sports"]
+    def revision():
+        # A stable line may have a new payout, a newly held player or a
+        # different source status. None of those require a second price read.
+        return _gen_publication(sports), we.publication(srv, sports, time.time())
+
     try:
-        st, body = srv.shared(key, lambda: _generate(srv,o,d), ttl=GEN_TTL)
+        mark = revision()
+        key = ('ws_ev_slips', hashlib.sha256(body).hexdigest(), json.dumps(o, sort_keys=True),
+               hashlib.sha256(repr(mark).encode()).digest())
+        st, body = srv.shared(key, lambda: _generate(srv, o, d), ttl=GEN_TTL)
+        if st == 200 and (mark != revision() or not _gen_current(body, sports)):
+            return h.send(409, {"error": "Prices changed. Refresh to see current lines."})
     except Exception:
         return h.send(503, {'error': 'Grader could not build slips just now. Try again.'})
     return h.send(st, body)

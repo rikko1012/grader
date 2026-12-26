@@ -53,6 +53,36 @@ def split_stakes(total, a, b):
     return [Decimal(sa) * c, Decimal(sb) * c], Decimal(gross) * c
 
 
+def offer_matches(leg, row):
+    """Both slip_quality and the generator wire use revision. Older inputs
+    use rev. A reused ID and the same line alone cannot attest a new payout."""
+    if not row or row.get("reference_only"):
+        return False
+    if "line" in leg and "line" in row and leg["line"] != row["line"]:
+        return False
+    if "revision" in leg and "rev" in leg and leg["revision"] != leg["rev"]:
+        return False
+    if "revision" not in row:  # legacy price documents did not carry a revision
+        return True
+    return leg.get("revision", leg.get("rev")) == row["revision"]
+
+
+def _price_rows(rows, wanted=None):
+    # Never choose one of two contradictory quotes by input order. Keep only
+    # the selected keys when pricing a finished slip, not a second board.
+    out = {}
+    for row in rows:
+        k = row.get("key"), row.get("side")
+        if wanted is None or k in wanted:
+            if out.setdefault(k, row) != row:
+                out[k] = None
+    return out
+
+
+def _price_key(leg):
+    return "|".join((str(leg["sport"]), str(leg["book"]), str(leg["row_id"]))), leg["side"]
+
+
 def positive_pool(legs, doc, horizon=20):
     """Intersect the ordinary eligible pool with exact positive-EV sides.
 
@@ -64,24 +94,27 @@ def positive_pool(legs, doc, horizon=20):
     limits = price_limits()
     built = _ts(doc.get('as_of'))
     elapsed = time.time()-built if built is not None else float('inf')
+    if not 0 <= elapsed <= 60:
+        return []
+
     def fresh(r):
         sources = r.get('sources') or []
-        times = [_ts(r[k]) for k in ('lock_utc', 'start_utc', 'offer_until') if r.get(k)]
-        return 0 <= elapsed <= 60 and all(t and t > built + elapsed + horizon for t in times) and bool(sources) and all(
-            isinstance(s.get('age_s'), (int, float)) and 0 <= s['age_s']
+        times = [_ts(r[k]) for k in ('lock_utc', 'start_utc', 'offer_until') if r.get(k) is not None]
+        return all(t and math.isfinite(t) and t > built + elapsed + horizon for t in times) and bool(sources) and all(
+            type(s.get('age_s')) in (int, float) and 0 <= s['age_s']
             and s['age_s']+elapsed+horizon < limits.get(s.get('kind'), 0) for s in sources)
-    rows = {(r['key'], r['side']): r for r in doc.get('rows', [])
-            if not r.get('reference_only') and r.get('basis') == 'market' and isinstance(r.get('ev'), (int, float))
-            and r['ev'] > 0 and 0 < r.get('p_market', 0) < 1 and fresh(r)}
+
+    rows = _price_rows(doc.get('rows') or ())
     out = []
     for leg in legs:
         if leg.get('board'):          # gen-2: price-based slips keep to the sport's own live letters
             continue
-        key = '|'.join((leg['sport'], leg['book'], str(leg['row_id'])))
-        r = rows.get((key, leg['side']))
-        if r and leg.get('rev') and r.get('revision') and leg['rev'] != r['revision']:
+        r = rows.get(_price_key(leg))
+        if (not offer_matches(leg, r) or r.get('basis') != 'market'
+                or type(r.get('ev')) not in (int, float) or not math.isfinite(r['ev']) or r['ev'] <= 0
+                or type(r.get('p_market')) not in (int, float) or not 0 < r['p_market'] < 1 or not fresh(r)):
             continue
-        if r and r['line'] == leg['line'] and leg.get('line_type') == 'standard' and leg.get('multiplier') in (None, 1, 1.0):
+        if r.get('line') == leg['line'] and leg.get('line_type') == 'standard' and leg.get('multiplier') in (None, 1, 1.0):
             priced = dict(leg, rank_p=r['p_market'])
             # Research order belongs to normal Auto-build only. This copy
             # must use the exact consensus even when both sources exist.
@@ -92,23 +125,38 @@ def positive_pool(legs, doc, horizon=20):
 
 
 def ev_expiry(legs, doc):
-    """When the oldest book price behind these EV-slip legs passes the age rule positive_pool applied (each source's kind limit
-    from workspace_ev.price_limits, counted from the EV board's as_of) -> epoch seconds, or None when no leg names a price age.
-    A generated EV slip is not copied or opened after this time (web/upgrade-ev.js)."""
+    """Earliest actual book or offer deadline, including the generator's
+    existing lead before lock. Every selected leg needs its own evidence."""
+    from slip_quality import LEAD_S
     from workspace_books import _ts
     from workspace_ev import price_limits
     built = _ts(doc.get('as_of'))
-    if built is None:
+    if built is None or not math.isfinite(built) or not legs:
         return None
     limits = price_limits()
-    rows = {(r.get('key'), r.get('side')): r for r in doc.get('rows', [])}
+    rows = _price_rows(doc.get('rows') or (), {_price_key(leg) for leg in legs})
     out = []
-    for leg in legs or ():
-        r = rows.get(('|'.join((str(leg.get('sport')), str(leg.get('book')), str(leg.get('row_id')))), leg.get('side')))
-        out.extend(t for t in (_ts((r or {}).get(k)) for k in ('lock_utc', 'start_utc', 'offer_until')) if t is not None)
-        for s in (r or {}).get('sources') or ():
-            if s.get('kind') in limits and isinstance(s.get('age_s'), (int, float)):
-                out.append(built + limits[s['kind']] - s['age_s'])
+    for leg in legs:
+        r = rows.get(_price_key(leg))
+        if not offer_matches(leg, r) or not r.get("sources"):
+            return None
+        for field in ("lock_utc", "start_utc", "offer_until"):
+            if r.get(field) is not None:
+                at = _ts(r[field])
+                if at is None or not math.isfinite(at):
+                    return None
+                out.append(at)
+        start = leg.get("start") or r.get("lock_utc") or r.get("start_utc")
+        if start is not None:
+            at = _ts(start)
+            if at is None or not math.isfinite(at):
+                return None
+            out.append(at - LEAD_S)
+        for s in r["sources"]:
+            age = s.get("age_s")
+            if s.get("kind") not in limits or type(age) not in (int, float) or not math.isfinite(age) or age < 0:
+                return None
+            out.append(built + limits[s['kind']] - age)
     return min(out) if out else None
 
 
