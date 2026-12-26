@@ -44,7 +44,7 @@ def visit(ctx, env, monkeypatch, selected, hold):
         if key == 'board':
             response = dict(content_type='application/json', body=boards[sport])
         elif key == 'market-edge':
-            response = dict(json={'sport': sport, 'rows': {}, 'props': {}})
+            response = dict(json={'sport': sport, 'as_of': stamp(now - 1), 'rows': {}, 'props': {}})
         elif key == 'sport-lines':
             response = dict(json={'sport': sport, 'books': ['underdog']})
         else:
@@ -116,3 +116,32 @@ def test_inventory_waiting_for_a_slot_yields_to_all(ctx, env, monkeypatch):
     assert len(calls['sport-lines']) == 2
     assert Counter(calls['board']) == Counter(calls['market-edge']) == Counter(SPORTS)
     assert not p.errors
+
+
+def test_temporarily_busy_does_not_block_or_replace_the_player_card(ctx, env, monkeypatch):
+    monkeypatch.setenv('SCOUT_MARKET_EDGE', '1')
+    ctx.route('**/*', lambda r: r.continue_() if r.request.url.startswith(env.url + '/') else r.abort())
+    calls = []
+
+    def edge(route):
+        calls.append(time.monotonic())
+        if len(calls) == 1:
+            return route.fulfill(status=503, headers={'Retry-After': '7'}, json={'error': 'temporarily_busy'})
+        return route.continue_()
+
+    ctx.route('**/api/upgrade/market-edge?sport=cs2', edge)
+    p = ctx.new_page()
+    errors = []
+    p.on('pageerror', lambda e: errors.append(str(e)))
+    p.goto(env.url + '/#/board?sport=cs2')
+    until(p, lambda: bool(calls))
+    p.locator('#hub-rows .h-player').first.click()
+    p.wait_for_selector('#hub-detail .h-history-chart svg', timeout=15000)
+    p.locator('#hub-detail [role=tab][data-id=lines]').click()
+    p.wait_for_selector('#hub-detail .h-line-shop table')
+    until(p, lambda: len(calls) >= 2)
+    p.wait_for_selector('#hub-detail .h-best-lines', timeout=10000)
+    p.wait_for_timeout(200)
+    assert len(calls) == 2 and calls[1] - calls[0] >= 6.95
+    assert p.locator('#hub-detail .h-line-shop table').first.is_visible()
+    assert not errors

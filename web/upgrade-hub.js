@@ -856,6 +856,7 @@ export function mount(C) {
     const t=C.serverNow();
     if(t<nextPriceExpiry){const target=nextPriceExpiry;nextPriceExpiry=Infinity;noteDeadline(target);return;}
     nextPriceExpiry=Infinity;clearTimeout(expiryTimer);
+    if(MX)expireMarketPrices();
     const detail=H.detail&&rec(H.detail);
     if(detail&&expiredOffer(detail)){closeCard();C.say('This line has expired. The board has been updated.');}
     H.extraRecs=H.extraRecs.filter(r=>!expiredOffer(r));
@@ -1436,7 +1437,8 @@ export function mount(C) {
        toolbar's search, platform and filters), so the open tab always equals the count over the list */
     const esports=['cs2','lol','dota','valorant','cod'], sports=listedSports();
     // A line can contribute only to All and its own sport. Each uses its own filter reset rules.
-    const counts=new Map(),tabCount=s=>counts.get(s)||0;
+    // The selected tab already has the full result, including any team or game refinement.
+    const counts=new Map(),tabCount=s=>s===H.sport&&boardShown.sport===s?boardShown.lines:counts.get(s)||0;
     if(everyRead){
       const all=boardFilter('all'), bySport=new Map(sports.map(s=>[s,boardFilter(s)]));
       for(const r of liveOf(boardSource())){
@@ -1527,7 +1529,7 @@ export function mount(C) {
     $('hub-diff').setAttribute('aria-pressed',String(H.onlyDiff));
     $('hub-watch').setAttribute('aria-pressed',String(H.watched));
     if(V2)for(const f of ['freshOnly','soonOnly','movedOnly'])$('hub-'+f).setAttribute('aria-pressed',String(H[f]));
-    syncSportTabs();
+    if(!opening)syncSportTabs(); // paintBoard has the exact filtered count just after rows().
     // A book-only prop must have an option in the same filter the member used.
     const sportRows=(isExchange(H.book)||isExtra(H.book)||H.book==='all'&&!H.shown?boardSource():H.records)
       .filter(r=>!C.started(r)&&(H.sport==='all'||r.sport===H.sport));
@@ -1852,7 +1854,35 @@ export function mount(C) {
   /* ---- SCOUT_MARKET_EDGE: display of the server's numbers only ---- */
   // The fair prices in rows are computed separately from the extra book quotes.
   // Expiring one extra line must never hide that independent comparison.
-  const mxDoc = r => MX&&!r.exchange_only?H.mx[r.sport]||null:null;
+  // The server keeps a shared price document for 30s plus at most 60s stale.
+  // Never reset this deadline on a retry. Weak keys avoid retaining retired boards.
+  const mxEditions=new WeakMap(),mxValidity=new WeakMap();
+  function mxEdition(s){
+    const b=R.boards[s], rows=(b?.first||b)?.recs;
+    if(!rows||b.error)return null;
+    if(!mxEditions.has(rows))mxEditions.set(rows,{});
+    return mxEditions.get(rows);
+  }
+  function keepPrices(s,d,edition){
+    const made=Date.parse(d?.as_of), now=C.serverNow();
+    const until=Math.min(made+90000,d?.expires_at==null?Infinity:Date.parse(d.expires_at),
+      R.boards[s]?.first?.until??Infinity);
+    if(!edition||edition!==mxEdition(s)||d?.sport!==s||!(made<=now&&now<until)||
+      ![d.rows,d.props].every(x=>x&&typeof x==='object'&&!Array.isArray(x)))return false;
+    const prev=mxValidity.get(H.mx[s]);
+    if(prev&&(made<prev.made||made===prev.made&&edition!==prev.edition&&!H.mx[s].early))return false;
+    mxValidity.set(d,{made,until,edition});
+    H.mx[s]=d;
+    return true;
+  }
+  function mxDoc(r){
+    if(!MX||r.exchange_only)return null;
+    const d=H.mx[r.sport],v=mxValidity.get(d);
+    const now=C.serverNow();
+    if(!v||!(v.made<=now&&now<v.until)||v.edition!==mxEdition(r.sport)||expiredOffer(r)||C.started(r))return null;
+    noteDeadline(v.until);
+    return d;
+  }
   function currentBest(prop){
     if(!prop?.expires_at)return prop||null;
     const now=C.serverNow(), first=Date.parse(prop.expires_at);
@@ -1875,7 +1905,17 @@ export function mount(C) {
     return {bk,n:R.me?.features?.card_lines?Math.max(0,prop.n-gone):left.size,ls:(prop.ls||[]).filter(([,line,book])=>has(book,line)),
       over:choose('over',3),under:choose('under',4)};
   }
-  const mxRow = r => unpricedPP(r)?{why:'No published break-even for this pick’s payout.'}:mxDoc(r)?.rows?.[r.offer.platform+'|'+r.offer.offer_id]||null;
+  function mxRow(r){
+    if(unpricedPP(r))return {why:'No published break-even for this pick’s payout.'};
+    const o=r.offer,x=mxDoc(r)?.rows?.[o.platform+'|'+o.offer_id],e=x?.evidence;
+    if(!e)return x||null;
+    const id=[r.sport,o.platform,o.offer_id,o.revision,r.event.id,r.player.key,r.market.stat,r.market.period,o.line];
+    const now=C.serverNow();
+    if(!Array.isArray(e.id)||e.id.length!==id.length||!id.every((v,i)=>v!=null&&v===e.id[i])||
+       !Number.isSafeInteger(e.at)||!Number.isSafeInteger(e.until)||!(0<e.at&&e.at<=now&&now<e.until))return null;
+    noteDeadline(e.until);
+    return x;
+  }
   const mxValue = r => {const v=mxRow(r)?.fav;return v&&num(v.edge)?v.edge*100:null;};
   /* the Edge sort's tie-break: the books' edge on GRADER'S side only. The column's own number is the side the books favour, which can be
      the other side: ranking by it moved a pick up because the books like the opposite of it */
@@ -1964,46 +2004,103 @@ export function mount(C) {
   function edgeIfStale(sports=visibleSports(),force=false) {
     if(!MX||!edgeVisible())return;
     const old=sports.filter(s=>!boardRequests.has(s)&&
-      (force||mxBoardAt.get(s)!==R.boards[s]?.at||Date.now()-(H.mxAt[s]||0)>60000));
+      (force||mxRetry.get(s)?.due||mxBoardAt.get(s)!==R.boards[s]?.at||Date.now()-(H.mxAt[s]||0)>60000));
     if(old.length)loadMarketEdge(old);
   }
   /* speed-1217: one read per sport at a time. A read asked for while an older one is still on its way (the board just changed) is not
      dropped: it goes out the moment that one lands, so the books' lines are never left at the older copy */
-  const mxBusy=new Set(), mxNext=new Set(), mxQueued=new Set();
-  async function loadMarketEdge(sports) {
+  const mxBusy=new Set(),mxNext=new Set(),mxQueued=new Set(),mxRetry=new Map();
+  function priceVisible(s){
+    return isOpen()&&!document.hidden&&(H.section==='board'&&visibleSports().includes(s)||
+      cardOpen()&&H.detail?.startsWith(s+'|'));
+  }
+  function retryPrice(s,error){
+    if(error?.status>=400&&error.status<500&&![408,429].includes(error.status)){
+      mxRetry.set(s,{}); // no automatic retry on a refused read
+      delete H.mx[s];
+      if(H.section==='board')paintBoardSoon();
+      if(cardOpen()&&H.cardTab==='lines')paintDetail();
+      return;
+    }
+    const n=mxRetry.get(s)?.n||0;
+    const delay=n<3?5000*2**n+Math.random()*500:0;
+    const state={n:Math.min(3,n+1),at:Math.max(error?.retryAt||0,Date.now()+delay)};
+    mxRetry.set(s,state);
+    if(n>=3)return; // only a normal board read can start a new check now
+    state.timer=setTimeout(function retry(){
+      if(mxRetry.get(s)!==state)return;
+      if(state.at>Date.now()){
+        state.timer=setTimeout(retry,Math.min(2147483600,state.at-Date.now()));
+        return;
+      }
+      state.due=true;
+      if(priceVisible(s)&&!boardRequests.has(s))loadMarketEdge([s]);
+    },Math.min(2147483600,state.at-Date.now()));
+  }
+  function resumePrices(){
+    const due=[];
+    for(const s of visibleSports()){
+      if(!priceVisible(s)||boardRequests.has(s)||mxBusy.has(s)||mxQueued.has(s))continue;
+      const wait=mxRetry.get(s),v=mxValidity.get(H.mx[s]);
+      if(wait?wait.due:!v||C.serverNow()>=v.until)due.push(s);
+    }
+    if(due.length)loadMarketEdge(due);
+  }
+  function expireMarketPrices(){
+    const due=[];
+    for(const [s,d] of Object.entries(H.mx)){
+      const v=mxValidity.get(d);
+      if(!v||C.serverNow()<v.until)continue;
+      delete H.mx[s];
+      if(priceVisible(s)&&!mxBusy.has(s)&&!mxQueued.has(s)&&!mxRetry.has(s)&&!boardRequests.has(s))due.push(s);
+    }
+    if(due.length)loadMarketEdge(due);
+  }
+  async function loadMarketEdge(sports){
     if(!MX)return;
-    const tries=H.mxTries||(H.mxTries={});
-    sports=sports.filter(s=>{if(['soccer','tennis'].includes(s)&&!R.me?.features?.card_lines)return false;if(mxQueued.has(s))return false;if(mxBusy.has(s)){mxNext.add(s);return false;}return true;});
-    if(FAST&&!sports.length)return;
-    const res=await Promise.allSettled(sports.map(s=>{
+    const tasks=[];
+    for(const s of sports){
+      if(['soccer','tennis'].includes(s)&&!R.me?.features?.card_lines)continue;
+      const wait=mxRetry.get(s);
+      if(wait?.at>Date.now()||mxQueued.has(s))continue;
+      if(mxBusy.has(s)){mxNext.add(s);continue;}
       mxQueued.add(s);
-      return readPrice(s,()=>{
+      tasks.push(readPrice(s,async()=>{
         mxQueued.delete(s);
+        if(!priceVisible(s)||boardRequests.has(s))return false;
+        if(wait){clearTimeout(wait.timer);wait.due=false;}
+        const edition=mxEdition(s);
+        if(!edition)return false;
         H.mxAt[s]=Date.now();mxBoardAt.set(s,R.boards[s]?.at);mxBusy.add(s);
-        return api('market-edge?sport='+encodeURIComponent(s)).then(d=>{
-          if(!d||typeof d!=='object')return false;
-          // Commit before releasing this sport. An older All batch waiting on
-          // another sport must never overwrite the next refresh of this one.
-          H.mx[s]=d;tries[s]=0;
+        try{
+          const d=await api('market-edge?sport='+encodeURIComponent(s));
+          if(!keepPrices(s,d,edition)){
+            if(!mxNext.has(s)){
+              // A changed board can get the previous, still cached answer.
+              // Wait for its ordinary server cache window before checking again.
+              const prev=mxValidity.get(H.mx[s]);
+              const left=prev&&prev.edition!==edition&&Date.parse(d?.as_of)===prev.made?
+                Math.max(0,prev.made+30000-C.serverNow()):0;
+              retryPrice(s,{retryAt:Date.now()+left});
+            }
+            return false;
+          }
+          mxRetry.delete(s);
           if(H.section==='board'&&H.sport===s)paintBoardSoon();
           if(cardOpen()&&H.cardTab==='lines'&&H.detail?.startsWith(s+'|'))paintDetail();
           return true;
-        }).finally(()=>{
+        }catch(e){
+          mxNext.delete(s);
+          retryPrice(s,e);
+          return false;
+        }finally{
           mxBusy.delete(s);
-          if(mxNext.delete(s)&&edgeVisible())queueMicrotask(()=>loadMarketEdge([s]));
-        });
-      });
-    }));
+          if(mxNext.delete(s)&&priceVisible(s))queueMicrotask(()=>loadMarketEdge([s]));
+        }
+      }));
+    }
+    const res=await Promise.allSettled(tasks);
     if(H.section==='board'&&H.sport==='all'&&res.some(x=>x.value))paintBoardSoon();
-    const miss=sports.filter((s,i)=>!res[i].value);
-    /* 2026-11-30: a failed read (a 503 while the server's board rebuilds, or the 15 s abort) with no copy yet left the Market edge
-       cells waiting until the next board load; read those sports again while the board or a card shows them, after 5, 10 then 20 s
-       (three tries, then the next board load reads them as before: a lasting outage never becomes a 5 s poll from every member).
-       A failed read with a copy keeps it (transient-failure rule) and waits for the usual refresh. */
-    const again=miss.filter(s=>(!H.mx[s]||H.mx[s].early)&&(tries[s]||0)<3);     /* tries = timed re-reads since the last good one (a board load's read is not one) */
-    if(again.length){const n=Math.max(...again.map(s=>tries[s]||0));clearTimeout(H.mxRetry);
-      H.mxRetry=setTimeout(()=>{const v=visibleSports().filter(s=>again.includes(s)&&(!H.mx[s]||H.mx[s].early));if(!MX||!edgeVisible()||!v.length)return;
-        v.forEach(s=>{tries[s]=(tries[s]||0)+1;});loadMarketEdge(v);},5000*2**n);}
   }
   /* ---- Dota model estimates (SCOUT_DOTA_FORECAST_SHOW; the server sends r.dota_estimate and doc.dota only with it on). The label is
      the gradecore Dota policy's ("Model estimate"): chances for the OFFERED side(s) at the exact line, never a side, a letter, a Lean,
@@ -2669,7 +2766,8 @@ export function mount(C) {
   /* launch 2.2: a board that did not load is one calm message with one button. With no line on screen the empty card says it; with lines on
      screen this line does. Slips says nothing about it: a slip has its own check. Books whose prices are late keep their own words. */
   const joined=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
-  const unread=()=>visibleSports().filter(s=>{const b=R.boards[s];return !!b&&(b.at||b.early)&&(b.error||b.refreshFailed);});
+  const boardStarting=s=>{const b=R.boards[s];return !!(b?.starting&&b.retry&&(b.error||!b.early&&!b.recs.size));};
+  const unread=()=>visibleSports().filter(s=>{const b=R.boards[s];return !!b&&(b.at||b.early)&&(b.error||b.refreshFailed)&&!boardStarting(s);});
   const unreadName=on=>H.sport==='all'&&on.length>2&&on.length===visibleSports().length?'The board':esc(joined(on.map(s=>SPORTS[s]||s)));
   const againButton=()=>`<button data-hub="refresh"${H.askedAgain?' aria-disabled="true"':''}>${H.askedAgain?'Trying…':'Try again'}</button>`;
   const failCard=on=>`<b class="h-empty-title" role="status" data-failed>${unreadName(on)} did not load</b>${againButton()}`;
@@ -2822,6 +2920,9 @@ export function mount(C) {
     H.groups=grouped;
     const players=[...grouped.values()],size=40,total=firsts?firstSum(c=>c.players,s=>players.filter(g=>g[0].sport===s).length):players.length,
       lines=firsts?firstSum(c=>c.lines,s=>list.filter(r=>r.sport===s).length):list.length,pages=Math.max(1,Math.ceil(total/size));
+    boardShown.sport=H.sport;
+    boardShown.lines=lines;
+    syncSportTabs();
     if(!NEXT)H.page=Math.min(H.page,pages-1);
     const page=players.slice(H.page*size,(H.page+1)*size);
     H.showEdge=HAS_EDGE;   /* B5: the same columns on every sport tab; a line with no published per-pick payout shows — */
@@ -3201,7 +3302,7 @@ export function mount(C) {
   let paintedBoards=new Map(),progressTimer=0;
   const boardRequests=new Map(), retryBoards=new Map();
   function setBoardBusy(){
-    H.loading=visibleSports().some(s=>boardRequests.has(s));
+    H.loading=visibleSports().some(s=>boardRequests.has(s)||boardStarting(s));
     busyRefresh(H.loading);
   }
   function collectBoards(){
@@ -3265,7 +3366,7 @@ export function mount(C) {
     if(H.sport==='all'&&!visibleSports().every(s=>firstOf(s)||firstEmpty(s)||R.boards[s].at&&!R.boards[s].error||R.first.doc(s)))return false;
     const put=want.filter(s=>R.first.doc(s)&&R.first.seed(s));
     if(!put.length)return false;
-    for(const s of put){const p=firstOf(s);if(MX&&!H.mx[s]&&p.f.mx&&typeof p.f.mx==='object')H.mx[s]={...p.f.mx,early:p.recs};}
+    for(const s of put){const p=firstOf(s);if(MX&&!H.mx[s]&&p.f.mx&&typeof p.f.mx==='object')keepPrices(s,{...p.f.mx,early:p.recs},mxEdition(s));}
     return collectBoards();
   }
   /* the page's first open: the rows go in once the page's own set-up has measured itself (each measure with 40 cards in the page lays all
@@ -3306,7 +3407,7 @@ export function mount(C) {
   function idleDue(){
     const c=navigator.connection;
     return BF&&!!window.scoutFlags?.idle&&R.first.on()&&!document.hidden&&!(c&&(c.saveData===true||/^(slow-)?2g$/.test(c.effectiveType||'')))&&
-      isOpen()&&H.section==='board'&&visibleSports().every(s=>R.boards[s].at&&!R.boards[s].early)&&allowed().some(s=>!R.boards[s].at&&!R.first.doc(s));
+      isOpen()&&H.section==='board'&&visibleSports().every(s=>R.boards[s].at&&!R.boards[s].early&&!R.boards[s].refreshFailed)&&allowed().some(s=>!R.boards[s].at&&!R.first.doc(s));
   }
   function firstIdle(touch=false){
     if(idleTimer||(idleAt&&(!touch||Date.now()-idleAt<300000))||!idleDue())return;
@@ -3314,15 +3415,24 @@ export function mount(C) {
   }
   function retryBoard(s){
     const b=R.boards[s], prior=retryBoards.get(s);
+    // A tap or foreground event inside the server’s wait must not move the timer.
+    if(b.retry&&prior?.at===b.retryAt&&b.retryAt>Date.now())return;
     if(prior)clearTimeout(prior.timer);
     if(!b.retry){retryBoards.delete(s);return;}
     // start-1223: a restart is over in half a minute, so the first tries come soon; the spread keeps open tabs from asking together.
     const wait=b.refreshFailed?[0,2500,4000,7000,12000,20000,30000]:[0,4000,12000,25000,55000], n=Math.min((prior?.n||0)+1,wait.length-1);
-    const timer=setTimeout(()=>{
-      if(!isOpen()||H.section!=='board'||document.hidden||!visibleSports().includes(s)||!b.retry)return;
+    const state={n,at:b.retryAt};
+    const delay=Math.max(wait[n],(b.retryAt||0)-Date.now(),!b.refreshFailed&&b.coverage?.quote_only?20500:0)+Math.random()*(b.refreshFailed?wait[n]*.4:950);
+    state.timer=setTimeout(function retry(){
+      if(retryBoards.get(s)!==state||!b.retry)return;
+      if(state.at>Date.now()){
+        state.timer=setTimeout(retry,Math.min(2147483600,state.at-Date.now()));
+        return;
+      }
+      if(!isOpen()||H.section!=='board'||document.hidden||!visibleSports().includes(s))return;
       load(true,[s]);
-    },Math.min(2147480000,Math.max(wait[n],(b.retryAt||0)-Date.now(),!b.refreshFailed&&b.coverage?.quote_only?20500:0))+Math.random()*(b.refreshFailed?wait[n]*.4:950));
-    retryBoards.set(s,{n,timer});
+    },Math.min(2147483600,delay));
+    retryBoards.set(s,state);
   }
   function requestBoard(s,force){
     if(boardRequests.has(s))return boardRequests.get(s);
@@ -6511,7 +6621,8 @@ export function mount(C) {
     H.section=name;
     if(name==='board'){
       resumeDiscovery();
-      if(from!=='board'&&[...warmingSports.values()].some(w=>w.due))queueMicrotask(pollBoards);
+      if(from!=='board'&&visibleSports().some(boardStarting))queueMicrotask(resumeBoards);
+      else if(from!=='board'&&[...warmingSports.values()].some(w=>w.due))queueMicrotask(pollBoards);
     }
     const games=name==='board'&&H.view==='games';if(name==='board')H.lastGames=games;
     if(navigate){const hash=(V2?'#/'+(games?'games':({studio:'slips'}[name]||name)):'#scout/'+(games?'games':name))+(name==='board'&&!games?'?sport='+H.sport:'');if(location.hash!==hash)history.pushState(null,'',hash);H.routeHash=location.pathname+location.hash;}
@@ -6594,6 +6705,7 @@ export function mount(C) {
       if(['slip','build','tracked'].includes(tab))H.studioTab=tab;
       /* QOL 2026-11-07: Back from Slips / My picks to the same sport keeps the market, game and page the member left (they were reset,
          so Back lost the place). A different sport starts clean as before; By game always lists every game. */
+      if(H.routed&&H.sport!==wasSport){askDrop();H.research?.sport();}
       if(H.sport!==wasSport||!H.routed){H.stat='all';H.league='all';H.game='all';H.page=0;}
       else if((modern||scout)?.[1]==='games')H.game='all';
       H.routed=true;
@@ -6721,12 +6833,24 @@ export function mount(C) {
     'player-market'(id){if(rec(id))switchProp(id)||openCard(id,H.cardTab);},
     /* QOL 2026-11-07: Done inside the pop-over hands focus back to the Filters button (it stayed on the hidden Done button) */
     filters(id,el){togglePop('filter');if(el?.closest('.h-pop'))$('hub-filters-toggle').focus({preventScroll:true});}, 'views-menu'(){togglePop('views');}, more(){togglePop('more');},
-    book(id){if(!boardBook(id)||!bookHasLines(id))return;deferredBook=null;H.book=id;H.page=0;paintBoard();if(isExtra(id))loadExtra();else loadMore();},
+    book(id){
+      if(!boardBook(id)||!bookHasLines(id))return;
+      // A platform-specific market can disappear when changing apps. Keep a shared market
+      // even if a separate search, team or grade filter currently hides every matching row.
+      if(id!==H.book&&H.stat!=='all'&&['prizepicks','underdog'].includes(id)){
+        const sport=H.stat.split('|')[0], b=R.boards[sport];
+        if(b?.at&&!b.busy&&!b.first&&!b.error&&!b.refreshFailed&&b.feeds?.[id]?.state==='ok'){
+          const offers=Array.from(b.recs.values()).filter(r=>r.offer.platform===id&&!C.started(r)&&!unavailableReason(r));
+          if(offers.length&&!offers.some(r=>statKey(r)===H.stat)){H.stat='all';C.say('Showing all markets. '+appName(id)+' doesn’t list that market.');}
+        }
+      }
+      deferredBook=null;H.book=id;H.page=0;paintBoard();if(isExtra(id))loadExtra();else loadMore();
+    },
     'extra-more'(){loadExtraMore();},
     /* qa-1210 tools-2: a sportsbook on the Sportsbooks page opens the board on that book (All sports unless it lists one sport only) */
     'book-open'(id){const b=sportsbookCounts().find(x=>x.id===id);if(!b)return;
       const sp=b.by.map(([s])=>s),sport=sp.length===1?sp[0]:(H.sport!=='all'&&sp.includes(H.sport)?H.sport:'all');
-      if(sport!==H.sport){H.sport=sport;H.stat='all';H.league='all';H.game='all';}
+      if(sport!==H.sport){askDrop();H.research?.sport();H.sport=sport;H.stat='all';H.league='all';H.game='all';}
       H.book=id;H.page=0;H.view='list';H.extraState=null;H.extraRecs=[];section('board');scrollTop();load(false);loadExtra();},
     'mt-jump'(){$('hub-market-tools')?.scrollIntoView({block:'start'});$('hub-market-tools')?.querySelector('h2')?.focus?.({preventScroll:true});},
     'mt-results'(){
@@ -7425,6 +7549,7 @@ export function mount(C) {
     if(due.size)load(true,[...due],false,true);
   }
   document.addEventListener('visibilitychange',resumeBoards);
+  document.addEventListener('visibilitychange',resumePrices);
   window.addEventListener('online',resumeBoards);
   /* Price check left open: coming back to the tab reloads a sheet older than 2 min, and once a minute the rows are redrawn (no
      request) so a price or both-sides pair past the server's age limit drops off even if nobody touches the page */

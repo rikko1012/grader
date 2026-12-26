@@ -8,13 +8,15 @@ from tests.test_page_restart_1223 import HUB, NODE, cut, run
 def test_newer_book_read_survives_old_batch_and_forced_followup(tmp_path):
     run("""
 const H={section:'board',sport:'all',mx:{},mxAt:{}},MX=true,FAST=true;
-const R={boards:{nba:{at:4},nfl:{at:8}}},boardRequests=new Map(),calls=[];
+const isOpen=()=>true,document={hidden:false},C={serverNow:Date.now};
+const R={boards:{nba:{at:4,recs:new Map()},nfl:{at:8,recs:new Map()}}},boardRequests=new Map(),calls=[];
 const visibleSports=()=>Object.keys(R.boards),cardOpen=()=>false,paintBoardSoon=()=>{};
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 function api(path){
-  return new Promise(resolve=>calls.push({sport:path.split('=')[1],resolve}));
+  return new Promise(resolve=>calls.push({sport:path.split('=')[1],resolve:d=>resolve({...d,rows:{},props:{},sport:path.split('=')[1],as_of:new Date().toISOString()})}));
 }
 """ + cut(HUB, '  function readQueue(', '  const slateHints=') +
+        cut(HUB, '  const mxEditions=', '  function currentBest(') +
         cut(HUB, '  const edgeVisible =', '  /* ---- Dota model estimates') + """
 (async()=>{
   const all=loadMarketEdge(['nba','nfl']);

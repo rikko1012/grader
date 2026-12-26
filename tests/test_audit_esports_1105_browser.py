@@ -30,6 +30,7 @@ def shot(p, name, size):
 def setup(env, monkeypatch):
     bp.reset(); wb.reset()
     monkeypatch.setattr(bp, 'start', lambda d: False)
+    monkeypatch.setenv('SCOUT_UI_V3', '0')  # Preserve the legacy card and table checks below.
     monkeypatch.setenv('SCOUT_BOOK_SLEEPER', '1')
     monkeypatch.setenv('SCOUT_BOARD_H2H', '1')
     row = _cs2_row(41.0, 6.0, 38.5)
@@ -93,6 +94,7 @@ def test_sleeper_line_has_chance_hits_and_the_full_card(browser, setup, size):
         p.wait_for_selector('#hub-card:not([hidden]) #hub-detail .h-extra-detail')
         d = p.locator('#hub-detail')
         assert 'Sleeper · 37.5' in d.inner_text() and 'chance at this line' in d.inner_text()
+        d.locator('.h-history-chart').wait_for()  # The line may arrive before its game log.
         assert p.locator('#hub-detail [role="tab"]').all_inner_texts()[:1] and d.locator('.h-history-chart').count() == 1
         assert 'View only' in p.locator('#hub-decision').inner_text() and p.locator('#hub-decision [data-hub="detail-add"]').count() == 0
         no_h_scroll(p)
@@ -103,6 +105,81 @@ def test_sleeper_line_has_chance_hits_and_the_full_card(browser, setup, size):
         p.locator('#hub-detail [data-hub="card-tab"][data-id="ask"]').click()
         assert d.locator('form, details, p').count() > 0
         shot(p, 'a2_sleeper_card_ask', size)
+        assert p.locator('#hub-slip-count').inner_text() == '0'
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize('size', [DESK, PHONE])
+def test_sleeper_current_card_keeps_its_own_line_through_research(browser, setup, size, monkeypatch):
+    """Use the visible member controls. The old tabs still exist for the layout 3 handlers."""
+    from tests.test_ui_v3_player_browser import hltv_fixture
+    hltv_fixture(monkeypatch)
+    monkeypatch.setenv('SCOUT_UI_V3', '1')
+    monkeypatch.setenv('SCOUT_CARD_LAYOUT', '3')
+    monkeypatch.setenv('SCOUT_GENIE', '1')
+    monkeypatch.setenv('SCOUT_GENIE_AI', '0')
+    c = context(browser, setup, size)
+    c.add_init_script("try { localStorage.setItem('scout-tour-v1', 'seen') } catch(e) {}")
+    c.route("**/*", lambda r: r.continue_() if r.request.url.startswith(setup.url + '/') else r.abort())
+    try:
+        p = page(c, setup)
+        lines_read(p, '/')
+        p.wait_for_function(f"{SHOWN_BOOKS}.includes('sleeper')", timeout=20000)
+        pill = p.locator('#hub-platform [data-id="sleeper"]')
+        if pill.is_visible():
+            pill.click()
+        else:
+            p.locator('.rx-book-list').click()
+            p.locator('dialog[open] .rx-book-menu [data-rid="sleeper"]').click()
+        p.wait_for_selector('#hub-platform [data-id="sleeper"][aria-pressed="true"]', state='attached')
+        p.wait_for_function("document.querySelectorAll('#hub-rows tr[data-record]').length === 2")
+        v = p.locator('#hub-rows tr[data-record]', has_text='vargo').first
+        b = p.locator('#hub-rows tr[data-record]', has_text='brandr').first
+        for row, win in ((v, 'l5'), (v, 'l20'), (b, 'l5')):
+            sample = row.locator(f':is(.h-s-{win},.pc-w-{win}) .h-hit:not(.empty,.h-hit-wait):visible').first
+            sample.wait_for()
+            assert sample.inner_text() not in ('', '—')
+        assert 'Chance at this line' in v.inner_text() and 'Lean' not in v.inner_text()
+        no_h_scroll(p)
+        shot(p, 'sleeper_current_board', size)
+        v.locator('.h-add').click()
+        card = p.locator('#hub-card:not([hidden]) #hub-detail.v3p-l3')
+        panel = card.locator('#hub-card-body')
+        results = card.locator('.v3p-top2 .v3p-c2:not(.is-loading)')
+        results.wait_for()
+        assert 'Over 37.5' in results.inner_text() and '6/10' in results.inner_text()
+        decision = card.locator('#hub-decision')
+        assert '72.0%' in decision.inner_text() and 'Sleeper 37.5' in decision.inner_text()
+        assert 'View only' in decision.inner_text() and not decision.locator('[data-hub="detail-add"]').count()
+        tabs = card.locator('.v3p-tabs3')
+        assert tabs.locator('[data-v3p-tab="results"][aria-selected="true"]').is_visible()
+        shot(p, 'sleeper_current_open', size)
+        for tab in ('lines', 'stats', 'ask', 'results'):
+            tabs.locator(f'[data-v3p-tab="{tab}"]').click()
+            tabs.locator(f'[data-v3p-tab="{tab}"][aria-selected="true"]').wait_for()
+            if tab == 'lines':
+                table = panel.locator('.h-odds')
+                table.wait_for()
+                assert all(s in table.inner_text() for s in ('Sleeper', '37.5', '1.80x', '1.76x', 'Underdog', '38.5'))
+            elif tab == 'stats':
+                stats = panel.locator('.h-stat-library')
+                stats.wait_for()
+                assert 'Mirage' in stats.inner_text() and '20.4' in stats.inner_text()
+                assert 'HLTV stats did not load' not in panel.inner_text()
+            elif tab == 'ask':
+                panel.locator('#hub-ask-q').fill('How often did it hit in the last 10?')
+                panel.locator('#hub-ask button[type=submit]').click()
+                panel.locator('#hub-ask').get_by_text('6 of 10', exact=False).first.wait_for()
+                reply = panel.locator('#hub-ask').inner_text()
+                assert all(s in reply for s in ('vargo', 'Over 37.5', '6 of 10', 'Sleeper')) and '38.5' not in reply
+            else:
+                results.wait_for()
+                assert 'Over 37.5' in results.inner_text() and '6/10' in results.inner_text()
+            assert 'View only' in decision.inner_text() and not decision.locator('[data-hub="detail-add"]').count()
+            no_h_scroll(p)
+            shot(p, 'sleeper_current_' + tab, size)
         assert p.locator('#hub-slip-count').inner_text() == '0'
         assert not p.errors, p.errors
     finally:

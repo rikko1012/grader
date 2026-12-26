@@ -82,14 +82,21 @@
   function withRetryTime(r, err) {
     if (r.status === 429 || r.status === 503) {
       const raw = (r.headers.get("Retry-After") || "").trim();
-      const wait = /^\d+$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw) - (Date.parse(r.headers.get("Date")) || Date.now());
-      if (Number.isFinite(wait) && wait > 0) err.retryAt = Date.now() + wait;
+      const seen = r.scoutAt || Date.now();
+      const wait = /^\d+$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw) - (Date.parse(r.headers.get("Date")) || seen);
+      if (Number.isFinite(wait) && wait > 0) err.retryAt = seen + wait;
       else if (r.status === 429) err.retryAt = Date.now() + 30000;
     }
     return err;
   }
   /* speed-1217: an answer the page head already asked for (server.FAST_HEAD), taken once; null = ask as always */
-  const early = async (path) => { const p = window.scoutFast === true && !TOKEN && window.scoutEarly ? window.scoutEarly(path) : null; const r = p ? await p : null; return r && r.ok ? r : null; };
+  const early = async (path) => {
+    const p = window.scoutFast === true && !TOKEN && window.scoutEarly ? window.scoutEarly(path) : null;
+    const r = p ? await p : null;
+    // A cold board's first 503 carries the server's own wait. Consume that
+    // answer once, including its Retry-After, instead of immediately asking again.
+    return r && (r.ok || ((path === "board" || path.startsWith("board?")) && [429, 503].includes(r.status))) ? r : null;
+  };
   // Optional suggestions never outlive their tab. Keep the member's draft save independent.
   const adviceReads = new Set();
   async function apiOnce(path, body, keepalive) {
@@ -127,7 +134,7 @@
       if (!r.ok) {
         if (r.status === 401 || r.status === 403) firstClear();
         const err = await failed(r.status, doc);
-        throw distinct || path.startsWith("sport-lines?") ? withRetryTime(r, err) : err;
+        throw distinct || path.startsWith("sport-lines?") || path.startsWith("market-edge?") ? withRetryTime(r, err) : err;
       }
       if (path === "me") askPrefs(doc?.member);
       return doc;
@@ -161,7 +168,7 @@
     for (let i = 0; ; i++) {
       try { return await apiOnce(path, body, keepalive); }
       catch (e) {
-        if (body !== undefined || e?.retryAt || i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
+        if (body !== undefined || path.startsWith("market-edge?") || e?.retryAt || i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
         await new Promise((r) => setTimeout(r, 2000 + Math.random() * 1500));
       }
     }
@@ -506,7 +513,7 @@
         const fetchBoard = () => boardRead(sport === "cs2" ? "board" : "board?sport=" + sport, b.at && !b.error ? b.etag : null, () => firstHold(sport));
         const read = await (R.readBoard ? R.readBoard(sport, fetchBoard) : fetchBoard());
         if (read.same) {
-          Object.assign(b, { at: Date.now(), error: false, refreshFailed: false, retry: Boolean(b.coverage?.quote_only) });
+          Object.assign(b, { at: Date.now(), starting: 0, error: false, refreshFailed: false, retry: Boolean(b.coverage?.quote_only) });
           return b;
         }
         const doc = read.doc;
@@ -527,19 +534,20 @@
           Array.isArray(doc.novig_rows) && doc.novig_rows.length <= 4096 ? doc.novig_rows : [];
         const comparisonRows = R.me?.features?.exchange_filters === true &&
           Array.isArray(doc.comparison_rows) && doc.comparison_rows.length <= 4096 ? doc.comparison_rows : [];
-        Object.assign(b, { at: Date.now(), etag: invalid ? null : read.etag, invalid, exchangeRows, novigRows, comparisonRows,
+        Object.assign(b, { at: Date.now(), starting: 0, etag: invalid ? null : read.etag, invalid, exchangeRows, novigRows, comparisonRows,
           retry: Boolean(invalid || doc.coverage?.quote_only), refreshFailed: false, recs, props, keys, feeds: doc.feeds || {}, coverage: doc.coverage || null, omitted: doc.omitted || null, error: false, early: false, first: null });   /* audit-nbacap-1210: rows the row cap left out, counted */
       } catch (e) {
         const temporary = !(e instanceof ApiError) || e.status >= 500 || e.status === 408 || e.status === 429;
         if (temporary && e?.retryAt > Date.now()) b.retryAt = e.retryAt;
+        b.starting = e?.status === 503 && ["board_starting", "temporarily_busy"].includes(e.doc?.error) ? (b.starting || 0) + 1 : 0;
+        b.retry = temporary && b.starting <= 3;   // then normal polling or a deliberate refresh
         /* board-first-1222: the short copy on screen follows the rule below for rows already read (shown while recent, read-only, tried
            again); it goes at once when access failed or its own time is over */
-        if (b.early && temporary && firstValid(b.first)) { b.refreshFailed = true; b.retry = true; b.error = false; return b; }
+        if (b.early && temporary && firstValid(b.first)) { b.refreshFailed = true; b.error = false; return b; }
         if (b.early) { b.early = false; b.first = null; }
         // One transient refresh cannot relabel fresh rows as gone. No TTL or
         // quote timestamp is ever reset on failure. Access errors fail closed.
         b.refreshFailed = true;
-        b.retry = temporary;
         b.error = !temporary || b.error || !held(b);
         if (!b.at) b.at = Date.now() - BOARD_KEEP;
         if (b.error) b.etag = null;
