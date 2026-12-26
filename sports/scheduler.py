@@ -1562,6 +1562,34 @@ class Scheduler:
                     st["next_carry"] = due
                 continue
             self._table.setdefault(name, {})["cuts"] = cuts
+            if (name == "ingest-kalshi" and self.catchup_1222 and not cuts and doc.get("v") == 1
+                    and rec.get("started") is None and not rec.get("cuts")):
+                # A restart used to forget why a short, fully deferred pass
+                # left the last good price unchanged. Match the completed
+                # child to the same worker cycle before recovering priority.
+                done = num(rec.get("deferred_at"))
+                recent = st.get("recent_ran_s") or ()
+                if (done and 0 < done <= min(at, due) and t - done < 7200
+                        and (ok is None or ok < done) and recent and max(recent) <= 60):
+                    from . import kalshi_cycle
+                    cycle = kalshi_cycle.last_cycle()
+                    checked = num(cycle.get("checked_at"))
+                    if (cycle.get("state") == "deferred" and checked is not None
+                            and done - recent[-1] - .2 <= checked <= done + .1):
+                        st["deferred_carry_at"] = done
+                elif ("deferred_at" not in rec and ok and len(recent) == RECENT_RUNS
+                      and max(recent) <= 60 and 0 < ok < due):
+                    # Older tables prove only a wait. A completed worker
+                    # cycle with exhausted retry credit independently proves
+                    # deferred discovery. This gets the slower 20-minute
+                    # threshold only, never evidence of a successful exit.
+                    from . import kalshi_cycle
+                    cycle = kalshi_cycle.last_cycle()
+                    checked = num(cycle.get("checked_at"))
+                    if (cycle.get("state") == "deferred" and num(cycle.get("next_retry")) == 0
+                            and checked and ok < checked <= min(at, due)
+                            and due - checked <= 4020 and t - checked < 7200):
+                        st["deferred_scan_at"] = checked
             if self.specs[name]["cls"] == EXCLUSIVE:
                 self._waited[name] = st["starve_carry"] = due       # for ops; admission does not read it
             elif cuts >= TABLE_MAX_CUTS and rec.get("started") is not None:
@@ -1592,6 +1620,12 @@ class Scheduler:
                     if st["failures_in_a_row"]:
                         a = min(a, (st.get("last_exit") or {}).get("at") or a)
                     rec["due"] = round(a, 1)
+                    if name == "ingest-kalshi" and self.catchup_1222 and self._deferred_kalshi(st, t):
+                        done = (st.get("last_exit") or {}).get("at") or st.get("deferred_carry_at")
+                        if done and 0 < done <= a and 0 <= t - done < 7200:
+                            rec["deferred_at"] = round(done, 1)
+                    if name == "ingest-kalshi" and not st.get("deferred_scan_at"):
+                        rec.setdefault("deferred_at", 0)  # newer non-deferred or failed passes cannot bootstrap
                 if old.get("cuts"):
                     rec["cuts"] = old["cuts"]
             if rec:
@@ -1819,6 +1853,20 @@ class Scheduler:
         recent = JOBS["archive-verify"].get("recent_ran_s") or ()
         return bool(recent and max(recent) <= 300)
 
+    @staticmethod
+    def _deferred_kalshi(job, now):
+        """Admission evidence only. Never synthesize a successful worker exit, price or request."""
+        if job.get("last_exit"):
+            return job.get("rate_deferred") and job["last_exit"].get("code") == 0
+        done = job.get("deferred_carry_at")
+        return done is not None and 0 <= now - done < 7200
+
+    @staticmethod
+    def _prior_kalshi(job, now):
+        done, due = job.get("deferred_scan_at"), job.get("starve_carry")
+        return (done is not None and due is not None and not job.get("last_exit") and not job.get("starts")
+                and 0 <= now - done < 7200 and now - due >= 1200)
+
     def _starve_after(self, name):
         """Seconds overdue after which a non-exclusive job counts as starved: SPORTS_JOB_STARVE_S (0 = the rule is off),
         or the job's own shorter starve_after_s (heavy-1118, ARCHIVE_STARVE_S: the archive shares the canonical lock with
@@ -1832,11 +1880,13 @@ class Scheduler:
         if self.catchup_1222 and name in ("history", "ingest-kalshi"):
             job = JOBS[name]
             recent = job.get("recent_ran_s") or ()
-            if recent and max(recent) <= 60 and (job.get("last_exit") or {}).get("code") == 0:
+            deferred = name == "ingest-kalshi" and self._deferred_kalshi(job, self.now())
+            prior = name == "ingest-kalshi" and self._prior_kalshi(job, self.now())
+            if recent and max(recent) <= 60 and (deferred or prior or (job.get("last_exit") or {}).get("code") == 0):
                 # A wholly deferred Kalshi read has a finite recovery window after
                 # next_start. Age it earlier, still subject to kalshi_window.waiting,
                 # canonical lock and all transport cooldowns. No new requests.
-                delay = 300. if name == "ingest-kalshi" and job.get("rate_deferred") else 1200.
+                delay = 300. if deferred else 1200.
                 own = min(delay, float(own or delay))
         # Sheets waited 35+ minutes after a 16s pass. Age only successful,
         # bounded readers after three missed cycles. Keep the normal first run
@@ -2220,8 +2270,8 @@ class Scheduler:
             # an explicit operator opt-out and all transport gates binding.
             job = JOBS[k]
             if (not self.catchup_1222 or "SPORTS_SCHED_KALSHI_TURN" in os.environ
-                    or name != "model-forward" or not job.get("rate_deferred")
-                    or max(rec) > 60 or (job.get("last_exit") or {}).get("code") != 0
+                    or name != "model-forward" or not (self._deferred_kalshi(job, t) or self._prior_kalshi(job, t))
+                    or max(rec) > 60
                     or job.get("next_start") is None or t - job["next_start"] < 120):
                 return False
         key = (name, JOBS[name].get("next_start"))
@@ -2325,6 +2375,8 @@ class Scheduler:
                                                               self._waited.get(name, t), t)
         st.pop("board_wait_since", None)
         st.pop("turn_wait_since", None)
+        st.pop("deferred_carry_at", None)
+        st.pop("deferred_scan_at", None)
         self._carry.pop(name, None)                     # hist-starve-1211: the carried wait ends at the first start
         self._next_drain.pop(name, None)                # sched-sweep-1212: so does the carried drain clock
         self._waited.pop(name, None)
@@ -2410,6 +2462,9 @@ class Scheduler:
             from . import kalshi_cycle
             wait,no_quotes=kalshi_cycle.recovery(self.now(),st["last_start"],wait)
         if name=="ingest-kalshi":
+            # A spawn failure also ends the prior claim, before start() can clear it.
+            st.pop("deferred_scan_at", None)
+            st.pop("deferred_carry_at", None)
             st["rate_deferred"]=no_quotes
         if rc == 0 and not no_quotes:
             st["last_ok_at"] = self.now()

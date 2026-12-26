@@ -205,6 +205,29 @@ def limited(retry_after, status=429):
     return until
 
 
+def _series_coverage(c, props, now):
+    """Admin only. The newest one series or price cannot confirm all ten markets."""
+    sports = props.get("sports") or {}
+    if not sports:
+        return
+    from .kalshi import SERIES
+    try:
+        rows = c.execute("SELECT league,series,complete FROM prop_series_progress "
+                         "WHERE league IN ('nba','nfl') LIMIT 65").fetchall()
+    except sqlite3.Error:
+        return
+    if len(rows) > 64:
+        return
+    for lg in ("nba", "nfl"):
+        active = SERIES.get(lg) or {}
+        if lg not in sports or not active:
+            continue
+        recent = {key for league, key, completed in rows
+                  if league == lg and key in active and type(completed) in (float, int)
+                  and 0 < completed <= now and now - completed <= 6 * 3600}
+        sports[lg]["series_6h"] = dict(at=now, read=len(recent), expected=len(active))
+
+
 def status():
     try:
         if not enabled():
@@ -217,8 +240,10 @@ def status():
                     row = c.execute("SELECT * FROM kalshi_gate WHERE id=1").fetchone()
                     if row:
                         from . import kalshi_cycle
+                        props = kalshi_cycle.summary()
+                        _series_coverage(c, props, time.time())
                         return dict(row, state="observed", host=HOST, hold_s=round(max(0, _until(c)-time.time()), 1),
-                                    props=kalshi_cycle.summary())
+                                    props=props)
         return {"state": "pending"}
     except Exception as exc:
         return {"state": "unavailable", "error": type(exc).__name__}
