@@ -512,7 +512,9 @@ def _bare_record(row, sport):
             rec["pair_verified"] = [pid for pid,_ in proof[2]]
         else:
             rec["view_only"] = True
-    if games and sport == "valorant" and o["platform"] == "prizepicks" and row["research_log"].get("prior_only"):
+    # VLR can identify a player's past results without verifying the current lineup.
+    # Carry that restriction into the shared adapter for both pick'em apps.
+    if games and sport == "valorant" and row["research_log"].get("prior_only"):
         rec["history"]["prior_only"] = True
     current_form = False
     if (sport == "cfb" and games and (row.get("quote") or {}).get("missing_reason") == "quote_differs"
