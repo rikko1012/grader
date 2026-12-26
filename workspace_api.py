@@ -2197,12 +2197,17 @@ def get_market_tools(h, srv, q, member, scratch, name):
     import book_providers
     book_providers.start(data_dir())
     st, body = workspace_markets.shared(srv, True)
+    if st == 503 and body == b'{"error":"temporarily_busy"}':
+        return h.send(503, {"error": "busy"})
     if st != 200:
         return h.send(503, {"error": "market_tools_unavailable"})
     # S1 (2026-11-30): the member cut is made once per shared build and sport set (workspace_markets.member_bytes), and sent
     # with its once-made ETag / gzip copy, so 700 members reading one build share one parse instead of one each
     allowed, owner = access(h, srv, q), bool(scratch) or bool(h._sports_owner())
-    out = workspace_markets.member_bytes(body, allowed, owner=owner)
+    try:
+        out = workspace_markets.member_bytes(body, allowed, owner=owner)
+    except workspace_markets.CutBusy:
+        return h.send(503, {"error": "busy"})
     seen = tuple(sorted(k for k, v in allowed.items() if v))
     return h.send_shared(("ws_market_cut", seen, owner), 200, out, keep=60)
 
@@ -2216,6 +2221,8 @@ def get_pickem_ev(h, srv, q, member, scratch, name):
         st, body = workspace_ev.shared(srv, q, access(h, srv, q))
     except Exception:                                  # noqa: BLE001 - the board stays usable without it
         return h.send(503, {"error": "pickem_ev_unavailable"})
+    if st == 503 and body == b'{"error":"temporarily_busy"}':
+        return h.send(503, {"error": "busy"})  # bounded GET retry, no replay of a generation action
     if st != 200:
         return h.send(503, {"error": "pickem_ev_unavailable"})
     return h.send_shared(("ws_pickem_ev", id(body)), 200, body)      # compressed once for everyone who gets this very answer

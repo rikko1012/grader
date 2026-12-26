@@ -1008,17 +1008,63 @@ def _log(doc):
 VIEW_STALE = 570
 
 
+def _published():
+    """Use the local sports publication. No reads of a board or a book.
+    Authenticated responses have content ETags except for small documents
+    and the in-process adapter. An untagged input falls back to its snapshot.
+    """
+    import workspace_sports as ws
+    versions = []
+    for sport in ("nba", "nfl"):
+        snap = ws._SNAP.get(sport) or {}
+        if snap.get("body") is None:
+            continue
+        tags = snap.get("etags") or {}
+        inputs = tuple(tags.get(part) for part in ("primary", "view", "more"))
+        # A missing optional part with no bytes cannot affect the result.
+        parts = snap.get("parts") or {}
+        untagged = not inputs[0] or any(parts.get(k) and not tags.get(k) for k in ("view", "more"))
+        fallback = (snap.get("gen"), id(snap["body"])) if untagged else None
+        states = tuple(sorted((k, v.get("state")) for k, v in (snap.get("feeds") or {}).items() if v))
+        versions.append((sport, inputs, fallback, len(snap.get("index") or {}), states, snap.get("price_due")))
+    return (("publication", tuple(versions)),) if versions else ()
+
+
+def _lifetime(doc, limit):
+    """A positive or arbitrage pair must not outlive the clock the client
+    and draft check use. Reference examples do not shorten the whole sheet."""
+    from gradecore import market_tools as mt
+    now = time.time()
+    end = now + limit
+    for sport in (doc.get("sports") or {}).values():
+        for section in ("ev", "ev_model", "arbitrage"):
+            pair = section == "arbitrage"
+            max_age = mt.ARB_MAX_AGE_S if pair else mt.EV_STALE_S
+            for row in sport.get(section) or ():
+                for field in ("start_utc", "lock_utc", "consensus_until"):
+                    if row.get(field):
+                        end = min(end, wb._ts(row[field]) or 0)
+                for q in (row["legs"] if pair else (row,)):
+                    end = min(end, (wb._ts(q.get("seen_at")) or 0) + max_age)
+    # A zero TTL would mean "use the default" in server.shared.
+    return max(.001, end - now)
+
+
 def shared(srv, view=False):
     on = os.environ.get("SCOUT_EDGE_OPEN", "1").strip().lower() not in ("0", "false", "off", "no")
+
+    source = _published()
 
     def compute():
         doc = build(srv)
         _log(doc)
         # kept for the page whoever built it (the slip builder reads the same sheet); a reader without view still takes it for TTL s only
-        return 200, json.dumps(doc, default=str, separators=(",", ":")).encode(), TTL + VIEW_STALE if on else None
+        body = json.dumps(doc, default=str, separators=(",", ":")).encode()
+        keep = _lifetime(doc, TTL + VIEW_STALE if on else TTL) if source == _published() else .001
+        return 200, body, keep
     from workspace_live_prices import suffix
     quick = {"stale": VIEW_STALE} if view and on else {}
-    return srv.shared(("ws_market_sheet",) + suffix(srv, time.time()), compute, ttl=TTL, **quick)
+    return srv.shared(("ws_market_sheet",) + suffix(srv, time.time()) + source, compute, ttl=TTL, **quick)
 
 
 MEMBER_HIDDEN = ("flagged", "excluded", "excluded_lines", "lag")
@@ -1085,7 +1131,12 @@ def for_member(body, allowed, owner=False, name_books=False):
 
 _CUT = {}                            # current -> (raw bytes, all sports in those bytes, responses by access)
 _CUT_LOCK = threading.Lock()
+_CUT_LOADING = None
 CUT_MAX_BYTES = 16_000_000            # current source plus every serialized member response outside srv.shared
+
+
+class CutBusy(Exception):
+    """The member view could not be made within the web memory budget."""
 
 
 def _cut_key(sports, allowed, owner):
@@ -1105,32 +1156,60 @@ def member_bytes(body, allowed, owner=False):
     sport cannot change this sheet. Always take the sports from the actual
     payload so a newly supported sport gets its own permission check.
     """
+    global _CUT_LOADING
+    import background_turn
+    import membudget
+
     allowed = allowed or {}
-    hit = _cut_hit(body, allowed, owner)
-    if hit is not None:
-        return hit
-    with _CUT_LOCK:
+    while True:
         hit = _cut_hit(body, allowed, owner)
         if hit is not None:
             return hit
-        current = _CUT.get("current")
-        source = body
-        if current is None or current[0] is not body:
-            # Retire every prior cut, including infrequently used owner views.
-            # Decode only once and never cache the mutable parsed document.
-            _CUT.clear()
-            current = None
-            source = _FreshSheet(json.loads(body))
-            sports, cuts = tuple(source["sports"]), {}
-        else:
-            _, sports, cuts = current
-        key = _cut_key(sports, allowed, owner)
-        out = json.dumps(for_member(source, allowed, owner), default=str, separators=(",", ":")).encode()
-        required = len(body) + len(out)
-        if required <= CUT_MAX_BYTES:
-            used = required + sum(map(len, cuts.values()))
-            while cuts and (len(cuts) >= 64 or used > CUT_MAX_BYTES):
-                used -= len(cuts.pop(next(iter(cuts))))
-            cuts[key] = out
-            _CUT["current"] = (body, sports, cuts)
-        return out
+        with _CUT_LOCK:
+            flight = _CUT_LOADING
+            if flight is None:
+                hit = _cut_hit(body, allowed, owner)
+                if hit is not None:
+                    return hit
+                flight = _CUT_LOADING = threading.Event()
+                break
+        if not flight.wait(5) or getattr(flight, "busy", False):
+            raise CutBusy
+    try:
+        # The sheet builder released its permit before this first member
+        # response. Budget the parsed object, filtering, JSON text and bytes.
+        reserve = max(16, math.ceil(len(body) * (membudget.PY_OVER_JSON + 4) / 1e6))
+        with background_turn.allocation(reserve) as admitted:
+            if not admitted:
+                flight.busy = True
+                raise CutBusy
+            return _new_cut(body, allowed, owner)
+    finally:
+        with _CUT_LOCK:
+            _CUT_LOADING = None
+            flight.set()
+
+
+def _new_cut(body, allowed, owner):
+    """Called by the single admitted leader. No lock held during allocation."""
+    current = _CUT.get("current")
+    source = body
+    if current is None or current[0] is not body:
+        # Retire every prior cut, including infrequently used owner views.
+        # Decode only once and never cache the mutable parsed document.
+        _CUT.clear()
+        current = None
+        source = _FreshSheet(json.loads(body))
+        sports, cuts = tuple(source["sports"]), {}
+    else:
+        _, sports, cuts = current
+    key = _cut_key(sports, allowed, owner)
+    out = json.dumps(for_member(source, allowed, owner), default=str, separators=(",", ":")).encode()
+    required = len(body) + len(out)
+    if required <= CUT_MAX_BYTES:
+        used = required + sum(map(len, cuts.values()))
+        while cuts and (len(cuts) >= 64 or used > CUT_MAX_BYTES):
+            used -= len(cuts.pop(next(iter(cuts))))
+        cuts[key] = out
+        _CUT["current"] = (body, sports, cuts)
+    return out

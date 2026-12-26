@@ -304,7 +304,7 @@ class SharedWaitTimeout(Exception):
 STALE_BOARDS = ("ws_sports", "ws_expansion", "ws_newsports", "ws_period_listings")
 
 
-LARGE = STALE_BOARDS + ("ws_market_sheet", "ws_market_edge", "ws_team_odds", "ws_card_books", "ws_more_props", "ws_books", "ws_books_cut")
+LARGE = STALE_BOARDS + ("ws_pickem_ev", "ws_market_sheet", "ws_market_edge", "ws_team_odds", "ws_card_books", "ws_more_props", "ws_books", "ws_books_cut")
 
 
 def _large(key):
@@ -323,7 +323,7 @@ def _build_shared(key, compute, *, optional=False):
     # Budget a complete raw snapshot, pricing and indexing for a large slate.
     # A small sport should not be stuck behind every large sport's reservation.
     big = any(isinstance(k, str) and k in ("nba", "nfl", "nhl", "cfb", "cbb") for k in key[:4])
-    reserve = 650 if "ws_market_sheet" in key[:2] else 440 if big else 210
+    reserve = 650 if "ws_market_sheet" in key[:2] else 440 if big or "ws_pickem_ev" in key[:2] else 210
     with background_turn.allocation(reserve, optional=optional) as admitted:
         if admitted:
             return compute()
