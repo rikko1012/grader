@@ -378,7 +378,8 @@ def _layer(rec):
     s = seen.get("scout") or {}
     if board and not s.get("ga") and not gen_sports.is_newer(sport):
         return None                                 # the sport's own letter: its own rules below
-    if not known and not (gen_sports.letter_ok(seen, generated=False) and all((seen["offer"].get(k) or {}).get("offered") for k in ("over", "under"))):
+    if not known and not (gen_sports.letter_ok(gen_sports.checked_layer(seen, personal=True), generated=False)
+                          and all((seen["offer"].get(k) or {}).get("offered") for k in ("over", "under"))):
         return None                                 # only what the generator itself would use: B or better, both sides offered
     open_ = (core.num(s.get("units")) and s["units"] > 0 and not s.get("hold") and not s.get("std")
              and (s.get("ap") or sport not in ("nba", "nfl", "cs2", "lol", "dota") or board and sport == "dota"))
@@ -425,7 +426,7 @@ def _why_not(rec, side, now, *, generated=False):
         return "one_side", "this line is offered on one side only and cannot go on a slip."
     if not sides[side == "under"]:
         return "side", f"{core.SIDE[side]} is not offered on {wa.LABEL.get(app, app)}."
-    if native or (generated and layer and sq.source_exclusion(layer)):
+    if native or (generated and layer and sq.source_exclusion(gen_sports.checked_layer(layer, x))):
         return "view_only", "this line cannot go on a generated slip right now."
     if (rec.get("state") or {}).get("kind") != "ok":
         return "held", "the grade on this line is held right now."

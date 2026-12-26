@@ -55,7 +55,8 @@ const fn=(name,src=up)=>block(src,'  function '+name+'(', '\n  }\n');
 const one=name=>block(up,'  const '+name+' = ',';\n');
 const real=[
   ...['esc','cap','isNum','offerKey','chanceOf','shownBasis','printedChanceOf','legId','wireLeg','lineKind','lineKindHtml'].map(one),
-  ...['sameHits','pickMultiplier','priceText','draftInfo','makeLeg','legWithheld','legPrinted','legLabel','layerShown','legHtml','batchStatus'].map(n=>fn(n)),
+  ...['sameHits','pickMultiplier','priceText','cs2Pays','draftInfo','makeLeg','legWithheld','legPrinted','legLabel','layerShown','legHtml','batchStatus'].map(n=>fn(n)),
+  block(hub,'  const legPay=l=>',';\n'),
   block(up,'  const tallies = (rec)', '\n  };\n'),
   block(hub,'  const genRec=l=>{', '\n  };\n'),
   ...['readRow','legRead1209','appOdds','paintBatch'].map(n=>fn(n,hub)), fn('legStake',v3)
@@ -65,7 +66,7 @@ eval('('+check.toString().replace('function check(){',()=> 'function check(){\n'
 function check(){
   const SKEW=0,CURRENT_MS=600000, now=Date.parse(data.at), serverNow=()=>now, freshCheck=()=>null;
   const R={me:{features:{draft_terms:true}}, boards:{},hits:{}},T={};
-  const C={offerKey,draftInfo,pickMultiplier,legWithheld,batchStatus,PLATFORMS:{underdog:{label:'Underdog'}}}, PLATFORMS={}, SPORTS={cs2:'CS2'}, FACE_LG={}, HUB=null, X_ICON='';
+  const C={offerKey,draftInfo,pickMultiplier,legWithheld,batchStatus,cs2Pays,PLATFORMS:{underdog:{label:'Underdog'}}}, PLATFORMS={}, SPORTS={cs2:'CS2'}, FACE_LG={}, HUB=null, X_ICON='';
   const H={batchCheck:{},batchMsg:{}}, box={dataset:{},innerHTML:''}, $=()=>box;
   const typeLabel=()=>'',batchWhy=()=>'',when=()=>'',statsText=()=>'',exposureHtml=()=>'',bmPairsHtml=()=>'';
   const batchReads=()=>'',paintGenCounts=()=>{},eligibilityHtml=()=>'',BATCH_STATE={},setTimeout=()=>0;
@@ -95,16 +96,21 @@ function check(){
     assert.equal(status().state,'current'); assert.equal(l.pick_multiplier,expected);
     assert(!('pick_multiplier' in wireLeg(l)));
     assert.equal(priceText(r,sd),term); assert.equal(appOdds(r).text,term);
-    assert(render().includes(term));assert(render().includes('Stake 0.25U'));
+    // The CS2 price belongs to the checked line tag. A second, less strict
+    // price under the grade would reappear after the quote was withdrawn.
+    const pay='Pays '+expected.toFixed(2)+'x';
+    assert.equal(legPay(l),pay);
+    assert(!render().includes(term));assert(render().includes('Stake 0.25U'));
     H.batch={...batch,slips:[{...batch.slips[0],platform:l.book,payout:{multiple:11},ev:{ev:.67},
       decision:{kind:'research',units_final:0}}]};
     paintBatch();
     assert(box.innerHTML.includes('0U for this entry') && box.innerHTML.includes('Pick stake 0.25U'));
-    assert(box.innerHTML.includes(term) && !box.innerHTML.includes('11×') && !box.innerHTML.includes('Expected return'));
+    assert.equal(box.innerHTML.split(pay).length,2);
+    assert(!box.innerHTML.includes(term) && !box.innerHTML.includes('11×') && !box.innerHTML.includes('Expected return'));
     H.batchCheck[0]={legs:{[l.id]:{state:'moved',text:'Offer changed'}}};
-    paintBatch();assert(!box.innerHTML.includes(term)&&!box.innerHTML.includes('Pick stake 0.25U'));
+    paintBatch();assert(!box.innerHTML.includes(pay)&&!box.innerHTML.includes(term)&&!box.innerHTML.includes('Pick stake 0.25U'));
     H.batchCheck={};
-    assert(tray(l).includes('data-stake="0.25"')); assert(tray(l).includes(term));
+    assert(tray(l).includes('data-stake="0.25"')); assert(tray(l).includes(pay));
     assert(!tray(l).includes(o[sd].price.toFixed(2)+'×'));
     const prior={...l};delete prior.pick_multiplier;
     assert.equal(draftInfo(prior).term,term); // saved before the feature
@@ -113,7 +119,8 @@ function check(){
     const opposite=makeLeg(r,sd==='under'?'over':'under');
     assert.equal(draftInfo(opposite).stake,null);
     assert.equal(draftInfo(opposite).term,sample.terms[opposite.side]+'× pick');
-    assert(!tray(opposite).includes('data-stake='));assert(tray(opposite).includes(draftInfo(opposite).term));
+    assert(!tray(opposite).includes('data-stake='));
+    assert(tray(opposite).includes('Pays '+sample.terms[opposite.side].toFixed(2)+'x'));
     const saved={line:o.line,revision:o.revision,event:r.event.id,player:r.player.key,stat:r.market.stat,period:r.market.period,l10:{over:4}};
     R.hits[k]=saved; assert.equal(tallies(r).l10.over,4);
     for(const key of ['line','revision','event','player','stat','period']){
@@ -135,18 +142,18 @@ function check(){
     for(const change of changed){
       const row=structuredClone(r);change(row);b.recs.set(k,row);
       assert.equal(legWithheld(l),true,change.toString()); assert.equal(legPrinted(l),null);
-      assert.equal(render(),'');assert(!tray(l).includes('× pick'));assert(!tray(l).includes('data-stake='));
+      assert.equal(render(),'');assert(!tray(l).includes('× pick'));assert(!tray(l).includes('Pays '));assert(!tray(l).includes('data-stake='));
       assert.notEqual(status().state,'current',change.toString());blocked++;
     }
     b.recs.set(k,r);
     for(const current of [{rev:'moved'},{line:l.line+1},{read_rev:'old'},{shown:{side:opposite.side}}]){
       T.check={legs:{[l.id]:{ok:true,current}}};
       const changed=legHtml(l,'fresh',null,1);
-      assert(!changed.includes('data-stake=')&&!changed.includes('× pick'), JSON.stringify(current));
+      assert(!changed.includes('data-stake=')&&!changed.includes('× pick')&&!changed.includes('Pays '), JSON.stringify(current));
     }
     T.check={legs:{[l.id]:{ok:false,current:null,problems:[]}}};
     const rejected=legHtml(l,'fresh',null,1);
-    assert(!rejected.includes('data-stake=')&&!rejected.includes('× pick'));
+    assert(!rejected.includes('data-stake=')&&!rejected.includes('× pick')&&!rejected.includes('Pays '));
     T.check=null;
     for(const field of ['refreshFailed','error','early']){
       b[field]=true;assert.equal(render(),'');assert(!tray(l).includes('data-stake='));b[field]=false;

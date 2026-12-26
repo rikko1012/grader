@@ -102,6 +102,24 @@ def raw_of(sport, x):
     return wa.record_of(x) if sport == "cs2" else x if sport == "dota" else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
 
 
+def checked_layer(rec, x=None, *, personal=False):
+    """Reconcile the generic hidden-chance marker with the private native decision.
+
+    Only an exact closed-letter revision can pass the automatic check. A personal
+    re-open never changes the cached record or the separate generator decision.
+    """
+    s, o = rec.get("scout") or {}, rec.get("offer") or {}
+    if (rec.get("sport") not in ("nba", "nfl") or s.get("source_hold") != "chance_withheld"
+            or s.get("reliability") or s.get("ga") != grade_every.MARK or not s.get("ap")):
+        return rec
+    if not (personal or not sq.source_holds_on() or (
+            x and x.get("gen_hold") == "gate" and x.get("gen_wh") == "cw-1204b"
+            and x.get("rev") and x["rev"] == o.get("revision")
+            and x.get("read_rev") and x["read_rev"] == s.get("read_rev"))):
+        return rec
+    return dict(rec, scout={k: v for k, v in s.items() if k != "source_hold"})
+
+
 def letter_ok(rec, *, generated=True):
     """The board shows B or better with a stake on this line, on a side the app offers."""
     if rec.get("price_ladder_only"):
@@ -151,7 +169,7 @@ def board_row(sport, x, raw, snap=None):
         return None, "side"
     if why := sq.source_exclusion(raw, x):
         return None, why
-    rec = grade_every.member_row(sport, raw)
+    rec = checked_layer(grade_every.member_row(sport, raw), x)
     if why := sq.source_exclusion(rec):
         return None, why
     if not letter_ok(rec):

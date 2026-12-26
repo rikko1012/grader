@@ -13,6 +13,22 @@ from tests.test_gen_board_letters_1224 import (  # noqa: F401
 )
 
 
+def test_reopen_requires_the_exact_private_revision_and_never_mutates_the_board(monkeypatch):
+    monkeypatch.setenv("SCOUT_GEN_SOURCE_HOLDS", "1")
+    marker = dict(ap="model", ga=grade_every.MARK, read_rev="reading", source_hold="chance_withheld")
+    r = dict(sport="nba", scout=marker, offer=dict(revision="offer"))
+    x = dict(gen_hold="gate", gen_wh="cw-1204b", read_rev="reading", rev="offer")
+    assert "source_hold" not in gen_sports.checked_layer(r, x)["scout"]
+    for stale in (None, {}, dict(x, read_rev="old"), dict(x, rev="replaced"), dict(x, gen_hold="unsupported"),
+                  dict(x, gen_wh="cw-1204")):
+        assert gen_sports.checked_layer(r, stale) is r
+    assert "source_hold" not in gen_sports.checked_layer(r, personal=True)["scout"]
+    assert r["scout"]["source_hold"] == "chance_withheld"
+    assert gen_sports.checked_layer(dict(r, sport="tennis"), x)["scout"] == marker
+    role = dict(r, scout=dict(marker, reliability="review"))
+    assert gen_sports.checked_layer(role, x) is role
+
+
 def withheld(cross):
     data = rows(own=6 if cross else 0, p=.79)
     for market in data[0]:

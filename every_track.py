@@ -359,7 +359,7 @@ def board_pick(srv, leg, snap, feeds, now):
     codes = {p["code"] for p in problems}
     if (seen.get("scout") or {}).get("std"):
         problems.append(wa._pr(1, "side", "This is no longer the standard line for the prop."))
-    elif not gen_sports.letter_ok(seen):
+    elif not gen_sports.letter_ok(gen_sports.checked_layer(seen, x)):
         problems.append(wa._pr(2, "not_gradable", NO_LETTER))
     elif side != seen["scout"]["side"]:
         problems.append(wa._pr(2, "not_gradable", "Grader grades the other side of this line."))

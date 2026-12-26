@@ -151,7 +151,13 @@ def test_only_unique_current_count_quotes_can_wait_for_a_new_read(con, tmp_path,
     duplicate = deepcopy(raw)
     k = "over_under_lines" if platform == "underdog" else "data"
     duplicate[k] *= 2
-    assert "quote_only" not in poll(duplicate)
+    # The complete-response check now rejects an ambiguous publication before
+    # parsing. No duplicate may replace the last verified market or create a quote.
+    previous = list(con.execute("SELECT * FROM market_events ORDER BY rowid"))
+    failed = markets.poll(con, platform, fetcher=lambda _: (200, json.dumps(duplicate).encode()))
+    assert not failed["ok"] and "invalid market identity" in failed["error"]
+    assert previous == list(con.execute("SELECT * FROM market_events ORDER BY rowid"))
+    assert not any(r.get("quote_only") for r in forecast.board(con)["rows"] if r["platform"] == platform)
     assert "quote_only" in poll(raw)
     assert forecast.run(con, db)["saved"] >= 1
     shown = poll(raw)
