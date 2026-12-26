@@ -142,17 +142,20 @@ def run_child(requests, history_db, center_db, artifact=None, timeout=None, runn
             return {k: None for k in requests}, info
         try:
             import membudget
-            # it waits for the other helper jobs (300 s, then beside them when there is clearly room) and starts after TURN_LATE_S in
-            # any case, as it always did: without an answer a new line would be saved with another model's grade
+            # Keep the urgent deadline. Recheck at spawn, including a late or unlocked turn.
             with membudget.job("lol-lpf1", PEAK_MB, max_wait_s=TURN_WAIT_S, urgent=True, late_s=TURN_LATE_S) as turn:
                 info.update(turn=turn.how, waited_s=round(turn.waited_s, 1))
-                return _run_child(requests, history_db, center_db, artifact, timeout, runner, info, turn.popen())
+                result = _run_child(requests, history_db, center_db, artifact, timeout, runner, info, turn.popen())
+                if info.get("deferred") == "memory_pressure":
+                    turn.outcome = "deferred: memory"
+                return result
         except Exception as e:         # noqa: BLE001 - spawn failure / unreadable output: no answers, never an error
             info["error"] = f"{type(e).__name__}: {str(e)[:200]}"
             return {k: None for k in requests}, info
 
 
 def _run_child(requests, history_db, center_db, artifact, timeout, runner, info, popen=None):
+    import membudget
     runner = runner or subprocess.run
     with tempfile.TemporaryDirectory(prefix="lpf1_") as d:
         rq, out = Path(d) / "req.json", Path(d) / "out.json"
@@ -163,6 +166,14 @@ def _run_child(requests, history_db, center_db, artifact, timeout, runner, info,
         if artifact:
             cmd += ["--artifact", str(artifact)]
         env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
+        # Do not strand the worker or block settlement. Return through the existing
+        # unavailable path, never cache a miss, and retry in the next forecast cycle.
+        memory = membudget.process_memory()
+        held, limit = membudget.held_mb(memory), memory.get("container_limit_mb")
+        if limit and held is not None and membudget.by_held() and (
+                membudget.must_yield(memory) or held + PEAK_MB >= .95 * limit):
+            info.update(error="memory pressure", deferred="memory_pressure", held_mb=round(held, 1), limit_mb=limit)
+            return {k: None for k in requests}, info
         t0 = time.time()
         try:
             r = runner(cmd, cwd=str(REPO), env=env, capture_output=True, text=True, timeout=timeout or CHILD_TIMEOUT_S, **(popen or {}))

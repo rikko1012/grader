@@ -568,6 +568,10 @@ def forecast_one(con, h, offer, link, now=None, market=None):
         if r1 is None:
             if lp.get("prepass"):
                 return {"skip": "lpf-1 request collected"}
+            # Admission deferred the job before it ran. Do not change a saved
+            # forecast or issue a different model's grade for a new or moved line.
+            if (lp.get("child") or {}).get("deferred") == "memory_pressure":
+                return {"skip": "lpf-1 deferred for memory"}
             last = _last_model(con, offer)                   # any lpf version: a release must not swap it for a lol-1f grade
             if last and str(last[0] or "").startswith("lpf-") and last[1] == offer["line"]:
                 return {"skip": "lpf-1 answer unavailable this cycle (the last saved lpf-1 forecast stands)"}
