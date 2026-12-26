@@ -380,7 +380,9 @@ def post_genie_slip(h, srv, q, member, scratch, name, n):
             return h.send(429, {"error": "daily_limit_reached", "quota": quota})
     else:
         quota = genie.quota(wa.data_dir(), member)
-    return h.send(200, dict(out, quota=quota, **({"ai_permission": allowed} if asks else {})))
+    # read: what each pick's row said when this was answered. The open page shows the answer only beside rows that say the same (live5-1225).
+    read = [{k: f.get(k) for k in ("line_now", "grader_side", "chance")} for f in facts["legs"]]
+    return h.send(200, dict(out, quota=quota, read=read, **({"ai_permission": allowed} if asks else {})))
 
 
 # ---------------------------------------------------------------------------------------------------------------- receipts

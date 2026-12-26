@@ -153,7 +153,7 @@ export function mount(C) {
     if(!R.me?.member||!routes.includes(path))return Promise.reject(new Error('Unavailable action'));
     return api(path,body);
   }
-  window.GraderDistinct=(()=>{let ref=null,n=0;return Object.freeze({request:distinctRequest,legs:()=>T.legs.map(l=>({id:l.id,sport:l.sport,book:l.book,row_id:l.row_id,side:l.side,line:l.line,player:l.player,team:l.team,event_id:l.event_id,player_key:l.player_key,stat:l.stat,period:l.period,stat_label:l.stat_label,line_type:l.line_type||l.gen?.line_type||R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id))?.market?.line_type||null})),mine:()=>T.mine?JSON.parse(JSON.stringify(T.mine)):null,rev:()=>T.mine?T.mine.rev:null,stamp:()=>{if(T.mine!==ref){ref=T.mine;n++;}return T.mine?n+'|'+(T.mine.receipts||[]).length+'|'+(T.mine.slips||[]).length:null;}});})();   /* review-1220: line_type + rev/stamp (copy the doc only when it changed) */
+  window.GraderDistinct=(()=>{let ref=null,n=0;return Object.freeze({request:distinctRequest,legs:()=>T.legs.map(l=>({id:l.id,sport:l.sport,book:l.book,row_id:l.row_id,side:l.side,line:l.line,player:l.player,team:l.team,event_id:l.event_id,player_key:l.player_key,stat:l.stat,period:l.period,stat_label:l.stat_label,line_type:l.line_type||l.gen?.line_type||R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id))?.market?.line_type||null})),said:()=>LINES_ON()?T.legs.map(l=>{const b=R.boards[l.sport],x=b?.recs?.get(C.offerKey(l.book,l.row_id));return !b?.recs||b.early?null:x?{of:C.numbersOf(x),line:x.offer.line,side:x.scout.side||null,p:C.printedChanceOf(x,x.scout.side)}:{of:''};}):null,mine:()=>T.mine?JSON.parse(JSON.stringify(T.mine)):null,rev:()=>T.mine?T.mine.rev:null,stamp:()=>{if(T.mine!==ref){ref=T.mine;n++;}return T.mine?n+'|'+(T.mine.receipts||[]).length+'|'+(T.mine.slips||[]).length:null;}});})();   /* review-1220: line_type + rev/stamp (copy the doc only when it changed) */
   /* owner 2026-11-05: a book shows in the Platform toggle only on a sport tab where it has lines right now. Extra books: the shared
      /book-lines counts (null until the first read, so extra buttons start hidden; a failed read keeps the last good copy). PrizePicks /
      Underdog: a row on the board for that sport (shown while the sport is still loading). */
@@ -2907,9 +2907,14 @@ export function mount(C) {
   function paintTickets(){
     try{window.ScoutTickets?.paint();}catch{/* Separate tickets cannot block the prop slip. */}
   }
-  function refreshSlip() {
-    if(!isOpen()) return;
-    paintTickets();
+  /* live5-1225: a row that a pick of the slip (or a swap offered on it) names says other numbers now: the slip is written again from it */
+  function slipSaid(before) {
+    const was=l=>before.get(l.sport)?.recs, now=l=>R.boards[l.sport]?.recs, moved=l=>{const a=was(l),b=now(l),id=C.offerKey(l.book,l.row_id),x=a?.get(id),y=b?.get(id);return a&&a!==b&&x!==y&&(!x||!y||C.numbersOf(x)!==C.numbersOf(y));};
+    if(!T.legs.length||!isOpen()||![...T.legs,...Object.values(T.advice?.legs||{}).map(x=>x.replacement).filter(Boolean)].some(moved))return;
+    writeSlip();if(H.section==='studio'&&H.studioTab==='slip')paintStudio();
+    C.adviceMoved();document.dispatchEvent(new CustomEvent('scout-live-slip'));
+  }
+  function writeSlip() {
     const box=$('hub-slip-content');
     const empty=!T.legs.length&&!T.tracked;
     const slipHtml=empty?'<div class="h-empty-slip"><p><b>No picks yet.</b> Add a side from any board. It stays here while you research.</p><small>Each platform becomes its own entry.</small></div>'
@@ -2924,6 +2929,12 @@ export function mount(C) {
       box.scrollTop=top;
       if(u) (box.querySelector(`[data-u="${CSS.escape(u)}"]${id!=null?`[data-id="${CSS.escape(id)}"]`:''}`)||box).focus({preventScroll:true});
     }
+    return empty;
+  }
+  function refreshSlip() {
+    if(!isOpen()) return;
+    paintTickets();
+    const empty=writeSlip();
     const n=String(T.legs.length);
     setText($('hub-slip-count'),n);setText($('hub-tab-slip-n'),n);setText($('hub-studio-tab-n'),n);
     $('hub-tab-slip').setAttribute('aria-label',`Slip, ${n} ${n==='1'?'pick':'picks'}`);
@@ -3351,9 +3362,40 @@ export function mount(C) {
      what does not depend on the line stays: the past games, counted at the new line as every row does, team and role facts. The
      new row brings its own chance, grade and prices; what was worked out for the old line goes. The next board read asks again. */
   function pastOnly(d,r){
-    const kept={...d,record:r,kept:true};
-    for(const k of ['ahead','forecast','books','market_books','market','grade_inputs','matchup_estimate','map_projection','h2h'])delete kept[k];
-    if(kept.sports_card){kept.sports_card={...kept.sports_card};for(const k of ['forecast','detail','quotes','kalshi','engine'])delete kept.sports_card[k];}
+    const kept={...without(notOurs(d,r),AT_LINE),record:r,kept:true};
+    delete kept.ahead;
+    if(kept.history&&r.history?.l10)kept.history={...kept.history,tally:r.history.l10};
+    return kept;
+  }
+  /* live5-1225: ONE rule for the card's document: it was made for the numbers its record had (C.sameNumbers). Under a row with other numbers the
+     parts below are left out, or drawn from the row, until the newer document is here; everything else (past games, matchup, splits) stays.
+     OURS: worked out by the forecast those numbers came from. OF_GRADE: about the letter and stake made of it. AT_LINE: counted, priced or read at
+     one line. tests/test_live5_1225_moment.py holds these lists, and its own of what stays, against every field the server sends: a new one must
+     be put in one of them. */
+  const OURS=['forecast','grade_inputs','map_projection','matchup_estimate','context.drivers','history.research_note','map_chances.grade_use','sports_card.forecast','sports_card.detail','dota.estimate',
+    'lol_card.factors','lol_card.drivers','lol_card.median','lol_card.range80','lol_card.team_win.elo','lol_card.times.forecast_at'];
+  const OF_GRADE=['grade_inputs.letter','grade_inputs.lean','grade_inputs.letter_rule','grade_inputs.stake','grade_inputs.hold','forecast.grade'];
+  const AT_LINE=['h2h','books','market','market_books','line_vs_usual','history.tally','sports_card.quotes','sports_card.kalshi','sports_card.engine','lol_card.times.line_seen','lol_card.times.line_checked','dota'];
+  /* the saved measures under these headings are the forecast's own inputs and results; a market's chance beside them is not */
+  const OUR_ROWS=/^(Model|Saved with this forecast|Used in forecast)$/, ourRow=f=>OUR_ROWS.test(f?.group||'')&&!/, market$/.test(f.label||'');
+  function without(d,paths){
+    const out={...d}, own=new Set([out]);
+    for(const p of paths){
+      const at=p.split('.'), last=at.pop();let o=out;
+      for(const k of at){if(!o[k]||typeof o[k]!=='object'){o=null;break;}if(!own.has(o[k]))own.add(o[k]={...o[k]});o=o[k];}
+      if(o)delete o[last];
+    }
+    return out;
+  }
+  /* the document without the parts of another forecast. What the row itself says takes their place where the card has a place for it */
+  function notOurs(d,r){
+    const kept=without(d,OURS), s=r.scout, g=d.grade_inputs, u=d.map_chances?.grade_use, L=kept.lol_card, est=d.dota?.estimate, now=r.dota_estimate;
+    if(g)kept.grade_inputs={sport:g.sport,matchup:g.matchup};                                       /* "Behind the grade" goes on with the row's numbers */
+    if(u)kept.map_chances.grade_use={used:u.used};
+    if(d.context?.rows)kept.context.rows=d.context.rows.filter(f=>!ourRow(f));
+    if(L){if(s.range80)L.range80=s.range80;if(L.times)L.times={...L.times,forecast_at:s.forecast_at};}
+    if(d.sports_card?.forecast&&num(s.projection))kept.sports_card.forecast={mean:s.projection,interval:s.range80,at:s.forecast_at};
+    if(d.dota){if(est&&now)kept.dota.estimate={label:est.label,explanation:est.explanation,lane:est.lane,not_used:est.not_used,...now};else delete kept.dota;}      /* Dota's estimate: the row carries its numbers, the document what is behind them */
     return kept;
   }
   /* live-1225: the open card's row has moved and its own next reading is still to come (cardMoment). Until then the card is this row over what was
@@ -3361,30 +3403,64 @@ export function mount(C) {
      what keepPast keeps. kept: it is still to be read. same: the reading it stands on - what a member set on the card, and research read
      beside it, belong to that. waits: its deeper research comes with that reading, not before. */
   function onRow(d,r,waits=false){
-    const was=d.record,same=was.offer.revision===r.offer.revision,held=waits&&(!same||!!d.waits),s=r.scout;
-    const kept=same?{...d,record:r,kept:true}:pastOnly(d,r);
+    const was=d.record,same=was.offer.revision===r.offer.revision,held=waits&&(!same||!!d.waits);
+    const kept=!same?pastOnly(d,r):{...(C.sameNumbers(was,r)?d:C.sameForecast(was,r)?without(d,OF_GRADE):notOurs(d,r)),record:r,kept:true};
     delete kept.same;delete kept.waits;delete kept.ahead;
     if(held)kept.waits=true;
-    const e=d.dota?.estimate, now=r.dota_estimate;                                                   /* Dota's estimate: the row carries its numbers, the document what is behind them */
-    if(e&&(!same||!now))delete kept.dota;
-    else if(e&&JSON.stringify(was.dota_estimate??null)!==JSON.stringify(now))kept.dota={...d.dota,estimate:{label:e.label,explanation:e.explanation,letter:e.letter,lane:e.lane,not_used:e.not_used,...now}};
-    if(!same){if(d.grade_inputs)kept.grade_inputs={sport:d.grade_inputs.sport,matchup:d.grade_inputs.matchup};return kept;}      /* "Behind the grade" goes on with the row's numbers */
-    if(held||!d.waits)kept.same=d.same||d;
-    if(['side','p_side','p_over','p_under','projection'].every(k=>(was.scout[k]??null)===(s[k]??null)))return kept;
-    delete kept.map_projection;delete kept.matchup_estimate;
-    const f=kept.forecast,S=kept.sports_card;
-    if(f)kept.forecast={sample:f.sample,side:f.side,line:f.line,model_version:f.model_version};
-    if(S){
-      kept.sports_card={...S};delete kept.sports_card.detail;                                    /* its chances by line */
-      if(!num(s.projection))delete kept.sports_card.forecast;
-      else if(S.forecast)kept.sports_card.forecast={mean:s.projection,interval:s.range80,at:s.forecast_at,inputs:S.forecast.inputs,reasons:S.forecast.reasons};
-    }
+    if(!same&&d.books&&LINES_ON()&&!r.extra&&!r.exchange_only)kept.books=d.books;                                                           /* asNow: each app's own row */
+    if(same&&(held||!d.waits))kept.same=d.same||d;
     return kept;
+  }
+  /* live5-1225: the other lines of the prop move without the card's own one. What the document says of a line that is a row of the board - its
+     list of apps, "Line history", the market's chance - is that row's, now. A move is not made up: the line is written as seen on the board, and
+     the count of moves waits for the next reading. Nothing changed = the same document. */
+  const leftProp=new Map();                                                                         /* rows of an open card's prop that left the board while it was open */
+  function asNow(d,r){
+    if(!LINES_ON()||!d?.record||!r||r.extra||r.exchange_only||key(d.record)!==key(r))return d;
+    const rows=C.siblings(r).filter(x=>!x.extra), kind=t=>t||'standard', idOf=x=>x.offer.platform+'|'+x.offer.offer_id, at=new Map(rows.map(x=>[idOf(x),x])), out={};
+    const gone=[...leftProp.values()].filter(x=>x.sport===r.sport&&C.propKey(x)===C.propKey(r)&&!at.has(idOf(x)));
+    if(Array.isArray(d.books)){
+      const id=b=>b.platform+'|'+b.row_id, off=d.books.filter(b=>!at.has(id(b))&&gone.some(x=>idOf(x)===id(b))), named=new Set(d.books.map(id));
+      const entry=(x,b)=>({...b,platform:x.offer.platform,platform_label:x.offer.platform_label,row_id:x.offer.offer_id,key:x.key,line:x.offer.line,line_type:kind(x.market.line_type),over:x.offer.over,under:x.offer.under,seen_at:x.offer.seen_at,scout_side:x.scout.side,p_side:x.scout.p_side,grade:x.scout.grade});
+      const same=(x,b)=>b.line===x.offer.line&&JSON.stringify([b.over??null,b.under??null])===JSON.stringify([x.offer.over??null,x.offer.under??null]);
+      const books=d.books.filter(b=>!off.includes(b)).map(b=>{const x=at.get(id(b));return x&&!same(x,b)?entry(x,b):b;});
+      for(const x of rows)if(!named.has(idOf(x))&&(x===r||off.some(b=>b.platform===x.offer.platform&&kind(b.line_type)===kind(x.market.line_type))))books.push(entry(x));      /* a moved line can have a new id */
+      if(books.length!==d.books.length||books.some((b,i)=>b!==d.books[i]))out.books=books;
+    }
+    const lh=d.history?.line_history;
+    if(Array.isArray(lh?.apps)){
+      const like=(a,x)=>x.offer.platform===a.platform&&kind(x.market.line_type)===kind(a.line_type);
+      const apps=lh.apps.map(a=>{
+        const its=a.selected?[r]:rows.filter(x=>x!==r&&like(a,x)), one=its.length===1&&lh.apps.filter(b=>!b.selected&&like(b,its[0])).length<=1;
+        if(its.some(x=>x.offer.line===a.current)||!its.length&&!gone.some(x=>like(a,x)))return a;
+        if(!a.selected&&!one)return a.current==null?a:{...a,current:null,moves:null};
+        const x=its[0], last=a.points?.at(-1)?.at, seen=x.offer.seen_at, few=a.full_series==null&&(a.points||[]).length<=2&&!(a.points||[]).some(p=>p.kind==='payout'||p.kind==='pulled');
+        return {...a,current:x.offer.line,moves:null,...(few?{full_series:false}:{}),points:[...(a.points||[]),{at:seen&&!(Date.parse(last)>Date.parse(seen))?seen:last,line:x.offer.line,kind:'seen'}]};
+      });
+      if(apps.some((a,i)=>a!==lh.apps[i]))out.history={...d.history,line_history:{...lh,apps}};
+    }
+    if(r.sport==='nba'||r.sport==='nfl'){                                                           /* the books' chance at this line is on the row too */
+      const mc=r.market_chance, m=d.market, has=mc&&num(mc.p_over)&&num(mc.p_under);
+      if(has&&!(m?.available&&m.p_over===mc.p_over&&m.p_under===mc.p_under))out.market={available:true,p_over:mc.p_over,p_under:mc.p_under,source:`${mc.sources} market sources at this line`};
+      else if(!has&&m?.available)out.market={available:false};
+    }
+    return Object.keys(out).length?{...d,...out,same:d.same||d}:d;
+  }
+  /* another line of the open card's prop moved, came or went between two readings of the board */
+  function kinMoved(r,was){
+    if(!LINES_ON()||!was?.sound||r.extra)return false;
+    const b=R.boards[r.sport], old=(was.props?.get(C.propKey(r))||[]).filter(x=>x!==r&&key(x)!==key(r)), now=C.siblings(r).filter(x=>!x.extra&&key(x)!==key(r));
+    if(!b||b.early||b.error||b.refreshFailed)return false;
+    for(const x of old)if(!b.recs.has(x.offer.platform+'|'+x.offer.offer_id))leftProp.set(key(x),x);
+    for(const x of now)leftProp.delete(key(x));
+    leftProp.delete(key(r));while(leftProp.size>200)leftProp.delete(leftProp.keys().next().value);
+    const say=l=>JSON.stringify(l.map(x=>[key(x),x.offer.over,x.offer.under,C.numbersOf(x)]).sort((a,b)=>a[0]<b[0]?-1:1));
+    return say(old)!==say(now);
   }
   /* live4-1225: a card's document can be of a newer board than the row the page holds, or of an older one: its revision and read_rev do not
      change with the projection. The card then stands on the row's numbers, as it does while its reading is still to come, and on the document
      itself (ahead) as soon as the row says those numbers. (The letter is part of read_rev. An extra book's card has a record of its own.) */
-  const alike=(a,b)=>['side','p_side','p_over','p_under','projection'].every(k=>{const x=a.scout[k]??null,y=b.scout[k]??null;return x===y||num(x)&&num(y)&&Math.abs(x-y)<5e-5;});
+  const alike=C.sameNumbers;
   const asRow=(doc,r)=>{
     if(!LINES_ON()||!doc?.record||!r||r.extra||r.exchange_only||key(doc.record)!==key(r)||detailRev(doc.record)!==detailRev(r)||alike(doc.record,r))return doc;
     const at=[key(r),r.scout.projection,r.scout.p_side].join('|'), n=H.unlike?.at===at?H.unlike.n+1:0;
@@ -3435,7 +3511,7 @@ export function mount(C) {
     const reuse=tabPainted&&!force&&!isExtra(H.book)&&sports.every(s=>R.boards[s]?.at&&!R.boards[s].error);
     const sound=s=>{const b=R.boards[s];return !!b.at&&!b.error&&!b.refreshFailed&&!b.early;};
     const before=new Map(sports.map(s=>[s,{recs:R.boards[s].recs,props:R.boards[s].props,sound:sound(s)}]));
-    const cardWas=LINES_ON()&&cardOpen()&&H.detail?{id:H.detail,r:rec(H.detail)}:null;
+    const cardWas=LINES_ON()&&cardOpen()&&H.detail?{id:H.detail,r:rec(H.detail)}:null, askWas=cardOpen()&&H.cardTab==='ask'&&!!G.ans;
     const tasks=sports.map(s=>requestBoard(s,force,live));
     // Give the selected request first place, without queueing every other
     // tab behind a multi-megabyte board or its timeout.
@@ -3467,6 +3543,7 @@ export function mount(C) {
       /* live-1223: the chance or projection of the open card's own line moved, which leaves the research's revision as it was: the same
          reading again, and what the card says from the row is said anew at once, together with the row */
       const other=cardWas&&cardWas.id===H.detail&&cardWas.r&&current&&cardWas.r!==current, renewed=other&&want===activeRev&&SAID(cardWas.r)!==SAID(current);
+      const kin=!!(current&&cardWas?.r)&&kinMoved(current,before.get(current.sport));
       if(renewed||other&&want!==activeRev)late.players.add(boardPlayerKey(current));
       if(renewed&&!shown)paintDetail();                                     /* its research is still on its way or did not come: the row's own numbers all the same */
       if((shown||activeRev)&&(!current||want!==activeRev||historyArrived||renewed&&shown||H.detailDoc?.kept)){
@@ -3499,7 +3576,10 @@ export function mount(C) {
       } else if(want&&want===activeRev&&H.detailReload){
         H.detailReload=null;
       }
+      if(kin&&cardOpen()&&!(other&&SAID(cardWas.r)!==SAID(current)))paintDetail();      /* its own row says the same: what the card says of the others is said anew */
     }
+    if(askWas&&cardOpen()&&H.cardTab==='ask'&&G.ans&&askOld())paintBody();
+    if(LINES_ON())slipSaid(before);
     if(H.cardLive){H.cardLive=false;if(cardOpen()&&!H.detailReload)paintDetail();}
     let quiet=false;
     if(calm){quiet=await paintQuiet();if(!quiet)wholeAgain();}
@@ -4048,13 +4128,13 @@ export function mount(C) {
   }
   function lineHistHtml(lh) {
     if(!lh)return '';
-    const apps=lh.apps||[], moves=apps.reduce((n,a)=>n+a.moves,0);
+    const apps=lh.apps||[], moves=apps.some(a=>a.moves==null)?null:apps.reduce((n,a)=>n+a.moves,0), counted=moves==null?'':`${moves} ${moves===1?'move':'moves'}`;      /* null: a line has moved since this was read (asNow) */
     const rows=apps.flatMap(a=>a.points.map(p=>({a,p}))).sort((x,y)=>Date.parse(y.p.at)-Date.parse(x.p.at));
-    const chart=apps.length?`<div class="h-lh-chart" data-hub-lh role="img" aria-label="Line history for ${apps.length} ${apps.length===1?'app':'apps'}, ${moves} ${moves===1?'move':'moves'}"></div>
-      <div class="h-legend h-lh-legend">${apps.map((a,i)=>`<span><i class="lh-c${i%4}"></i>${esc(a.label)} ${esc(a.current)}</span>`).join('')}${(lh.closing_marks||[]).length?'<span><i class="lh-close"></i>Closing line (bars above)</span>':''}</div>`:'';
+    const chart=apps.length?`<div class="h-lh-chart" data-hub-lh role="img" aria-label="Line history for ${apps.length} ${apps.length===1?'app':'apps'}${counted&&', '+counted}"></div>
+      <div class="h-legend h-lh-legend">${apps.map((a,i)=>`<span><i class="lh-c${i%4}"></i>${esc(a.label)}${a.current==null?'':' '+esc(a.current)}</span>`).join('')}${(lh.closing_marks||[]).length?'<span><i class="lh-close"></i>Closing line (bars above)</span>':''}</div>`:'';
     const table=rows.length?`<details class="h-history-table h-lh-table"><summary>Every reading (${rows.length})</summary><div class="h-scroll-x"><table><thead><tr><th>Time</th><th>App</th><th>Line</th><th>Change</th></tr></thead><tbody>${rows.map(({a,p})=>`<tr><td><time datetime="${esc(p.at)}">${esc(lhTime(p.at))}</time></td><td>${esc(a.label)}</td><td>${num(p.line)?esc(p.line):'—'}</td><td>${esc(lhWord(p))}</td></tr>`).join('')}</tbody></table></div></details>`:'';
     const closes=(lh.closing_marks||[]).length?`<p class="h-history-note">Closing lines on ${esc(lh.closing_platform)}: the white tick on each bar is the line that game closed at.${num(lh.avg_closing_l10)?` Average closing line, last ${lh.closing_n_l10} ${lh.closing_eligible?'eligible ':''}${lh.closing_n_l10===1?'game':'games'}: <b>${esc(lh.avg_closing_l10)}</b>.`:''}</p>`:'';
-    return `<section class="h-lh"><div class="h-sec-head"><h4>Line history</h4><small>${apps.length} ${apps.length===1?'app':'apps'} · ${moves} ${moves===1?'move':'moves'}${LH_ZONE?` · times in ${esc(LH_ZONE)}`:''}</small></div>${chart}${closes}${table}</section>`;
+    return `<section class="h-lh"><div class="h-sec-head"><h4>Line history</h4><small>${apps.length} ${apps.length===1?'app':'apps'}${counted&&' · '+counted}${LH_ZONE?` · times in ${esc(LH_ZONE)}`:''}</small></div>${chart}${closes}${table}</section>`;
   }
   /* HLTV map chances (owner 2026-11-04, as on the classic CS2 card): each map's chance to be played and the likeliest simulated
      veto; display only, weight 0 in the grade. No projection for the match = no block. */
@@ -4069,6 +4149,7 @@ export function mount(C) {
      this grade, otherwise "Shadow only – not in this grade" with the map-weighted (vm-2) projection beside the live one. */
   function mapChancesUse(m) {
     const u=m.grade_use;
+    if(u&&!u.label)return '';                                  /* what it did to the forecast before this one (notOurs) */
     if(u&&u.used)return `<p class="h-history-note"><b>${esc(u.label)}</b>${u.at?` · captured ${esc(when(u.at))}`:''}${u.projection!=null?` · projection ${esc(u.projection)}${u.unweighted!=null?` (without map chances ${esc(u.unweighted)})`:''}`:''}</p>`;
     return `<p class="h-history-note">Weight in the grade: 0. ${esc(u?u.label:(m.note||'The grade does not use HLTV map chances yet.'))}</p>`
       +(u&&u.shadow!=null&&u.projection!=null?`<p class="h-history-note">Map-weighted projection (shadow) ${esc(u.shadow)} · live projection ${esc(u.projection)}</p>`:'');
@@ -4560,7 +4641,7 @@ export function mount(C) {
      the evidence guide sits folded underneath (open when the Genie is off) */
   /* seq: one number per question; a reply whose seq is no longer current is dropped (bug sweep 2026-11-06 #13: switching side or line
      mid-question left busy=true for good and the Genie said 'Checking…' on every line until a reload) */
-  const G={key:null,q:'',busy:false,ans:null,err:null,quota:null,seq:0,perm:null,cache:new Map()};
+  const G={key:null,row:null,of:null,q:'',busy:false,ans:null,err:null,quota:null,seq:0,perm:null,held:null,about:[],old:false,cache:new Map()};
   /* genie-ai: a typed question goes to Google's Gemini only when this member allowed it (Apple 5.1.2(i); the server decides and keeps the answer).
      The server answers a first typed question with ai_permission "ask" and nothing else: the panel below takes the answer. G.perm = {q}: the question
      that waits for it, or {q:null} when only the switch is changed. features.genie_ai: "ask" / "yes" / "no", absent while no question can go to Google */
@@ -4584,14 +4665,27 @@ export function mount(C) {
     const rows=(c.rows||[]).length?`<dl class="h-ans-rows${isList?' is-list':''}">${c.rows.map((x,i)=>`<div${isList&&c.ranked&&i===0?' class="is-lead"':''}><dt>${esc(x[0])}</dt><dd>${esc(x[1])}</dd></div>`).join('')}</dl>`:'';
     return `<div class="h-ans">${big?`<p class="h-ans-big">${esc(big)}</p>`:''}${c.small?`<p class="h-ans-small">${esc(c.small)}</p>`:''}${bars}${rows}</div>`;
   }
+  /* live5-1225: an answer is about the numbers its row had (and, where it names other rows, theirs). It goes as soon as one of them says other
+     numbers, and the member taps again; the question typed, one still on its way and the permission panel stay. */
+  function askNames(r,text) {
+    const sib=new Set(C.siblings(r)), out=[], said=v=>new RegExp('(^|[^\\d.])'+String(v).replace('.','\\.')+'(?!\\d|\\.\\d)').test(text);
+    for(const x of new Set([...sib,...(R.boards[r.sport]?.recs.values()||[])])){
+      if(key(x)===key(r)||x.extra||!(sib.has(x)?text.includes(x.offer.platform_label):text.includes(x.player.name))||!said(x.offer.line))continue;
+      out.push([x.sport,x.offer.platform+'|'+x.offer.offer_id,C.numbersOf(x)]);if(out.length===80)break;
+    }
+    return out;
+  }
+  const askOld=(about=G.about)=>about.some(([s,id,of])=>{const x=R.boards[s]?.recs.get(id);return !x||C.numbersOf(x)!==of;});
   function askHtml(r) {
-    const side=H.histSide, k=key(r)+'|'+r.offer.revision+'|'+side;
-    if(G.key!==k){Object.assign(G,{key:k,ans:null,err:null,busy:false,perm:null});G.cache.clear();G.seq++;}
+    const side=H.histSide, k=key(r)+'|'+r.offer.revision+'|'+side, of=C.numbersOf(r);
+    if(G.key!==k){Object.assign(G,{old:LINES_ON()&&(!!G.ans||G.busy)&&G.row===key(r)&&G.of!==of,key:k,row:key(r),of,ans:null,err:null,busy:false,perm:null,held:null});G.cache.clear();G.seq++;}
+    else if(LINES_ON()&&(G.of!==of||G.ans&&askOld())){G.of=of;G.cache.clear();if(G.ans)Object.assign(G,{ans:null,cards:null,intro:null,old:true});}
+    if(G.held&&C.sameNumbers(G.held.read,r)){const h=G.held;Object.assign(G,h.out,{held:null,busy:false,about:askNames(r,h.text)});}
     const genie=R.me.features?.genie===true, s=r.scout, t=hltvOnly(r)?windowTally(r,(H.detailDoc?.history?.series||[]).filter(g=>num(g.value)),10):C.tallies(r).l10, other=C.siblings(r).filter(x=>x.offer.platform!==r.offer.platform), chance=C.printedChanceOf(r,side), xs=r.scout.shown&&C.chanceNote(r)?r.scout.shown:null;
     // SCOUT_\u{1F9DE}_PERSONA (features.genie_persona): a light genie voice in the intro and the answer opener; the checked sentences are unchanged
     /* launch 2.9: the plain voice of the rest of the app. The checked sentences are the same; only the picture and the talk of wishes stay out */
     const plain=launched('ask'), persona=genie&&!plain&&R.me.features?.genie_persona===true;
-    const out=G.busy?'<div class="h-detail-loading h-ans-wait" aria-busy="true"><span class="h-ans-sk h-ans-sk-lg"></span><span class="h-ans-sk h-ans-sk-md"></span><span class="h-ans-wait-lbl">Checking saved data…</span></div>':plain&&G.ans&&G.cards?.length&&!G.err?G.cards.map(ansCard).join(''):G.err?`<p>${esc(G.err)}</p>`:G.ans?(persona&&G.intro?`<p class="h-genie-intro">${esc(G.intro)}</p>`:'')+G.ans.map(x=>`<p>${esc(plain?plainSay(x):x)}</p>`).join(''):'';
+    const out=G.busy?'<div class="h-detail-loading h-ans-wait" aria-busy="true"><span class="h-ans-sk h-ans-sk-lg"></span><span class="h-ans-sk h-ans-sk-md"></span><span class="h-ans-wait-lbl">Checking saved data…</span></div>':plain&&G.ans&&G.cards?.length&&!G.err?G.cards.map(ansCard).join(''):G.err?`<p>${esc(G.err)}</p>`:G.old&&!G.ans?'<p>The numbers on this line changed. Ask again for the new ones.</p>':G.ans?(persona&&G.intro?`<p class="h-genie-intro">${esc(G.intro)}</p>`:'')+G.ans.map(x=>`<p>${esc(plain?plainSay(x):x)}</p>`).join(''):'';
     const form=genie?`${persona?`<p class="h-genie-intro">\u{1F9DE} Ask the Genie. I grant answers from this line's saved Grader data only, never a made-up stat.</p>`:''}<form class="h-ask" id="hub-ask" novalidate>${plain?'':`<label for="hub-ask-q">${persona?'Make a wish about this line':'Ask about this line'}</label>`}<div class="h-ask-row"><input id="hub-ask-q" type="text" maxlength="300" autocomplete="off"${plain?' placeholder="Ask about this line, team, or board" aria-label="Ask about this line, team, or board"':''} value="${esc(G.q)}"><button type="submit"${G.busy?' aria-disabled="true"':''}>${G.busy?'Checking…':'Ask'}</button></div>
       ${G.perm?permHtml():`<div class="h-ask-sugg" role="group" aria-label="Suggested questions">${(plain?ASKS:SUGGEST.map(x=>[x,x])).map(([x,w])=>`<button type="button" data-hub="genie-ask" data-id="${esc(x)}"${plain?` aria-pressed="${G.q===x&&(!!G.ans||G.busy)}"`:''}${G.busy?' aria-disabled="true"':''}>${esc(w)}</button>`).join('')}</div>
       <div class="h-ask-out" id="hub-ask-out"${G.quota?` data-left="${Number(G.quota.remaining_questions)}"`:''} role="status" aria-live="polite" tabindex="-1">${out}</div>${G.quota&&(!plain||G.quota.remaining_questions<=5)?`<p class="h-history-note">${Number(G.quota.remaining_questions)} of ${Number(G.quota.questions_limit)} questions left today.</p>`:''}${permLine()}`}</form>`:'';
@@ -4609,25 +4703,33 @@ export function mount(C) {
     if(allow===undefined&&G.perm?.q===q)return permShow(G.at);                         /* this question waits for its answer already */
     if(allow===undefined)G.at=$('hub-ask')?.querySelector('[type=submit]').getBoundingClientRect();
     const ck=q.toLowerCase(), hit=allow===undefined&&G.cache.get(ck);
-    if(hit&&Date.now()-hit.t<90000){Object.assign(G,{busy:false,err:null,perm:null,ans:hit.ans,cards:hit.cards,intro:hit.intro});paintBody();return;}
+    if(hit&&Date.now()-hit.t<90000&&!askOld(hit.about)){Object.assign(G,{busy:false,err:null,perm:null,old:false,ans:hit.ans,cards:hit.cards,intro:hit.intro,about:hit.about});paintBody();return;}
     const tok=++G.seq;
     const touch=matchMedia('(pointer: coarse)').matches;
     if(touch)box?.blur();                                                              /* the keyboard would lie over the answer */
-    Object.assign(G,{busy:true,err:null,ans:null,cards:null,perm:null});paintBody();
+    Object.assign(G,{busy:true,err:null,ans:null,cards:null,perm:null,held:null,old:false});paintBody();
     try {
       const d=await api('genie',{sport:r.sport,book:r.offer.platform,id:r.offer.offer_id,revision:r.offer.revision,side:H.histSide,question:q,...(allow===undefined?{ask_first:true}:{ai_permission:allow})});
       if(R.me.features)R.me.features.genie_ai=d.ai_permission;
       if(G.seq!==tok)return void(!G.busy&&!G.perm&&H.cardTab==='ask'&&paintBody());   /* another side or line by now: only the switch is new */
       if(d.ai_permission==='ask'&&!d.sentences){G.perm={q};return;}
-      G.ans=Array.isArray(d.sentences)?d.sentences.map(x=>(C.localSay||String)(x)):[];G.cards=Array.isArray(d.cards)?d.cards:null;G.quota=d.quota||null;G.intro=typeof d.intro==='string'?d.intro:null;
-      if(d.matched&&G.ans.length)G.cache.set(ck,{t:Date.now(),ans:G.ans,cards:G.cards,intro:G.intro});
+      const out={ans:Array.isArray(d.sentences)?d.sentences.map(x=>(C.localSay||String)(x)):[],cards:Array.isArray(d.cards)?d.cards:null,intro:typeof d.intro==='string'?d.intro:null}, now=rec(H.detail), text=JSON.stringify([out.ans,out.cards]);
+      G.quota=d.quota||null;
+      /* d.read: the numbers this answer was made of. The server can be one step ahead of the row (or behind it): it waits for the row that says the same */
+      if(LINES_ON()&&d.read?.scout&&now&&!C.sameNumbers(d.read,now)){
+        const h=G.held={read:d.read,out,text};
+        setTimeout(()=>{if(G.held!==h)return;Object.assign(G,{held:null,busy:false,old:true});if(H.cardTab==='ask')paintBody();},9000);
+        return;
+      }
+      Object.assign(G,out,{about:now?askNames(now,text):[]});
+      if(d.matched&&G.ans.length)G.cache.set(ck,{t:Date.now(),...out,about:G.about});
     } catch(e) {
       if(G.seq!==tok)return;
       const c=e.status||0;
       if(c===429&&e.doc?.quota)G.quota=e.doc.quota;
       G.err=c===429?(e.doc?.error==='daily_limit_reached'?(R.me.features?.genie_persona&&!launched('ask')?"\u{1F9DE} Your wishes are spent for today. They reset at midnight UTC.":"You have used today's questions. They reset at midnight UTC."):'Too many questions in a minute. Try again shortly.')
         :c===409?'This line changed. Reopen it to ask about the current offer.':c===413?'Keep the question under 300 characters.':launched('ask')?'Answers are not available right now. Try again.':'The Genie is unavailable right now.';
-    } finally {if(G.seq===tok){G.busy=false;paintBody();if(G.perm)permShow(G.at);else if(touch){const o=$('hub-ask-out');o?.focus({preventScroll:true});o?.scrollIntoView({block:'nearest'});}}}
+    } finally {if(G.seq===tok&&!G.held){G.busy=false;paintBody();if(G.perm)permShow(G.at);else if(touch){const o=$('hub-ask-out');o?.focus({preventScroll:true});o?.scrollIntoView({block:'nearest'});}}}
   }
   /* at: the button just pressed. A second tap on that point must not land on an answer, and a press in the first moments is none (genie-ok) */
   function permShow(at){const el=$('hub-ask-perm');if(!el||!G.perm)return;G.perm.at=performance.now();el.focus({preventScroll:true});if(C.showClear)C.showClear(el,at);else el.scrollIntoView({block:'nearest'});G.perm.at=performance.now();}
@@ -4734,6 +4836,7 @@ export function mount(C) {
     }
     if(expiredOffer(r)){closeCard();return;}
     lateWith(r);
+    H.detailDoc=asNow(H.detailDoc,r);
     if(H.detailState!=='loading')H.cardWait=false;
     const restoreFocus=focusAfter(box), body=$('hub-card-body'), top=body?body.scrollTop:0, outer=box.scrollTop, wasTab=box.dataset.tab, wasId=box.dataset.id;
     const lineRef=wasTab==='lines'&&H.cardTab==='lines'&&wasId===H.detail?(box.querySelector('.h-line-shop [data-hub="detail-line"][aria-busy="true"]')||box.querySelector('.h-line-shop [data-hub="detail-line"][aria-pressed="true"]')):null;

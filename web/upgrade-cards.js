@@ -173,7 +173,8 @@ export function panels(X) {
     if (win) out.push(sec('lol-win', 'Team win chance', win + note('The model’s win chance is in the projection. The market’s is saved with every forecast and is tested against results before it can count.'), true));
     const per = L.recent_per_game, games = {'game 1 only': 1, 'games 1 and 2 added': 2, 'games 1, 2 and 3 added': 3}[L.scope_games];
     out.push(sec('lol-model', 'The model', kv([['Projection (expected total)', num(r.scout.projection) ? n(r.scout.projection, 2) : null],
-      ['Median · 80% range', L.median != null ? `${esc(L.median)} · ${(L.range80 || []).length ? L.range80.map(esc).join('–') : '–'}` : null],
+      L.median != null ? ['Median · 80% range', `${esc(L.median)} · ${(L.range80 || []).length ? L.range80.map(esc).join('–') : '–'}`]      /* live5-1225: no median = the projection moved since this was read, and the range is the row's */
+        : ['80% range', (L.range80 || []).length ? L.range80.map(esc).join('–') : null],
       ['Recent average (not the projection)', num(per) ? `${n(per, 2)} a game over the last ${esc(L.recent_games)} games${games ? ` · ${n(per * games, 1)} over ${games} game${games > 1 ? 's' : ''}` : ''}` : null],
       ['Maps counted', L.scope_games ? esc(L.scope_games) : null], ['Line type', L.line_type_note ? esc(L.line_type_note) : null]])
       + ((L.drivers || []).length ? `<p class="h-fx-lab">What this projection uses</p><ul class="h-fx-ul">${L.drivers.map(d => `<li>${esc(d)}</li>`).join('')}</ul>` : '')

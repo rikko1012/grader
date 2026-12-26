@@ -44,6 +44,9 @@ def test_detail_refresh_null_doc_and_choose_card_line_guards(tmp_path):
         "  function researchIssue(e) {",
         "  /* card helpers: windows, head-to-head, grouped stats, the chart, HLTV map chances */",
     )
+    # what the card's document says under a newer row: the page's own functions, whole, so that a new one among them needs no stand-in here
+    rule = _slice(hub, "  function pastOnly(d,r){", "  /* live-1225: a regrade moves the number on hundreds of open cards in the same second.")
+    numbers = _slice(_src("upgrade.js"), "  const FORECAST = [", "  const sameShown = sameNumbers;")
     js = (
         """
 const assert = require('node:assert/strict');
@@ -62,7 +65,7 @@ let openFlag = true, paints = 0, says = [], rafs = [];
 const cardOpen = () => openFlag;
 const markOpen = () => true;
 const paintBoard = () => {};
-const live = false, cardWas = null, late = { players: new Set() }, boardPlayerKey = () => 'p', SAID = r => JSON.stringify(r?.scout ?? null), LINES_ON = () => false, stillOn = (old, doc) => doc;      // a timed read of the whole board
+const live = false, cardWas = null, askWas = false, late = { players: new Set() }, boardPlayerKey = () => 'p', LINES_ON = () => false, num = x => typeof x === 'number' && Number.isFinite(x);      // a timed read of the whole board
 const paintDetail = () => { paints++; };
 const requestAnimationFrame = fn => { rafs.push(fn); };
 const document = { activeElement: null };
@@ -109,8 +112,14 @@ const C = {
   },
   say(msg) { says.push(msg); },
 };
-
+{
 """
+        + numbers
+        + """
+  Object.assign(C, { sameForecast, sameNumbers, numbersOf });
+}
+"""
+        + rule
         + detail_fns
         + """
 function runRefresh() {
@@ -309,6 +318,7 @@ const safeBookLink = () => true;
 const copyableBookLinks = () => {};
 const refusal = (res, fallback) => { const e = new Error(res.text || fallback); e.check = res; return e; };
 
+const launched = () => false;                /* the launch parts off */
 const T = { legs: [{ id: 'orig-leg', book: 'underdog', rev: 'r0', read_rev: 'rr0', shown_p: 0.6 }], types: { underdog: 'standard' }, check: null, checkSig: '', checkErr: null, openBusy: false };
 const sig = () => T.legs.map(l => [l.id, l.rev, l.read_rev, l.shown_p].join(':')).join(';') + '|' + JSON.stringify(T.types);
 let slipChanges = 0, trayPaints = 0, dialogOpens = 0, says = [], batchPaints = 0, slipRefreshes = 0;

@@ -23,7 +23,8 @@
      route answers its features; a route answering 403 / 404 turns its own part off) */
   var F = {slip: true, genie: false, watch: true, mypicks: true, share: false};
   var S = {sig: '', facts: null, factsSig: '', trySig: '', busy: false, timer: 0, open: false, genie: null, genieBusy: false, events: null, review: null,
-           reviewRev: null, reviewAt: 0, eventsAt: 0, openReview: {}, typed: '', asked: '', perm: null, reviewWait: 0, explainWait: 0, explainTries: 0, gen: 0};
+           reviewRev: null, reviewAt: 0, eventsAt: 0, openReview: {}, typed: '', asked: '', perm: null, reviewWait: 0, explainWait: 0, explainTries: 0, gen: 0,
+           of: null, old: false, odd: 0, again: 0, held: null};
   var REVIEW_TTL = 600000;          /* the server keeps my-review 10 minutes: a close saved after the page loaded shows within that */
   /* a busy / limited answer: wait what Retry-After says, at least `floor` seconds (my-review 60 s, the slip check 3 s) */
   function retryAfter(r, floor) { var s = r && r.retry ? parseInt(r.retry, 10) : 0; return Math.max(floor == null ? 60 : floor, isFinite(s) ? s : 0) * 1000; }
@@ -78,6 +79,47 @@
     var g = hub();
     if (!g) return [];
     try { return g.legs() || []; } catch (e) { return []; }
+  }
+  /* live5-1225: the slip check and a Genie answer were made for the numbers each pick's row had. Once a row says others, what they said of the
+     Grader's side, chance and line is left out (the facts about the picks themselves stay), the answer goes, and the check is asked for again
+     at a moment of this page's own: many slips hold the same pick. */
+  function said() { var g = hub(); try { return g && g.said ? g.said() : null; } catch (e) { return null; } }
+  function moved(was, now) { return !!was && !!now && now.some(function (x, i) { return !!x && !!was[i] && x.of !== was[i].of; }); }
+  function unlike(legs, now) {               /* the server was a step ahead of the rows on screen, or behind them */
+    return !!now && (legs || []).some(function (f, i) {
+      var x = now[i];
+      return !!x && !!x.of && f.line_now != null && (f.line_now !== x.line || (f.grader_side || null) !== x.side || num(f.chance) && num(x.p) && Math.abs(f.chance - x.p) > 6e-4);
+    });
+  }
+  var ANEW = 'The numbers on this slip changed. Ask again for the new ones.';
+  function outdated() {
+    var now = said();
+    if (!S.facts || !now) return;
+    if (moved(S.of, now)) { S.of = now; S.old = true; S.odd = 0; if (S.genie) S.genie = {sentences: [ANEW]}; }
+    else if (S.old && !unlike(S.facts.legs, now)) S.old = false;                    /* the rows say now what the check said before them */
+    if (S.old && !S.again && !S.busy) S.again = setTimeout(function () { S.again = 0; if (S.old) explainNow(); }, 1500 + Math.random() * 18500);
+  }
+  function bare(f) {                          /* the check without what it said of the rows */
+    var out = {};
+    Object.keys(f).forEach(function (k) { out[k] = f[k]; });
+    out.summary = [String((f.summary || [])[0] || '').split(' \u00b7 ')[0].replace(/\.?$/, '.')];
+    out.balance = (f.balance || []).filter(function (b) { return b.code !== 'against'; });
+    out.legs = (f.legs || []).map(function (l) {
+      var x = {};
+      Object.keys(l).forEach(function (k) { x[k] = l[k]; });
+      x.grader_side = null; x.on_side = false; if (x.state !== 'started') x.state = 'same';
+      return x;
+    });
+    out.rechecks = []; out.strongest = null; out.notes = {pairs: (f.notes || {}).pairs};
+    return out;
+  }
+  function heldAnswer() {                     /* an answer read a step ahead of the rows waits for them, nine seconds at most */
+    var h = S.held;
+    if (!h) return;
+    if (!unlike(h.doc.read, said())) S.genie = h.doc;
+    else if (Date.now() > h.until) S.genie = {sentences: [ANEW], quota: h.doc.quota};
+    else return;
+    S.held = null; S.genieBusy = false; paintSlip(); if (typing()) showAnswer();
   }
   function sigOf(legs) {
     return legs.map(function (l) { return [l.sport, l.book, l.row_id, l.side, l.line].join('|'); }).join(';');
@@ -168,6 +210,8 @@
   function paintSlip() {
     var legs = legsNow(), ms = mounts(), n = legs.length;
     var f = S.facts && S.factsSig === sigOf(legs) ? S.facts : null;    /* review-1220: never the earlier slip's facts */
+    if (f) outdated();
+    if (f && S.old) f = bare(f);
     ms.forEach(function (m) {
       var show = F.slip && !!f && n >= 2;
       if (m.hidden !== !show) m.hidden = !show;
@@ -186,12 +230,14 @@
   function explainNow() {
     var legs = legsNow();
     if (!F.slip || legs.length < 2 || S.busy) { paintSlip(); return; }
-    var sig = sigOf(legs);
+    var sig = sigOf(legs), from = said();
     S.busy = true;
     call('slip-explain', {legs: legs}).then(function (r) {
       S.busy = false;
       if (r.status === 403 || r.status === 404) { F.slip = false; S.facts = null; paintSlip(); return; }
-      if (r.status === 200 && r.doc && sig === sigOf(legsNow())) { features(r.doc); if (S.factsSig !== sig || !typing()) { S.genie = null; S.perm = null; } S.facts = r.doc; S.factsSig = sig; S.sig = sig; S.explainTries = 0; }
+      if (r.status === 200 && r.doc && sig === sigOf(legsNow())) { features(r.doc); if (S.factsSig !== sig || !typing()) { S.genie = null; S.perm = null; } S.facts = r.doc; S.factsSig = sig; S.sig = sig; S.explainTries = 0;
+        var now = said(), late = moved(from, now) || unlike(r.doc.legs, now) && ++S.odd <= 3;      /* read a step before or after the rows: the next one */
+        S.of = now; S.old = !!late; if (!late) S.odd = 0; }
       else if (r.status === 200 && legsNow().length >= 2) { clearTimeout(S.timer); S.timer = setTimeout(explainNow, 300); }   /* legs changed meanwhile */
       else if (r.status !== 200 && S.explainTries < 5) {
         /* review-1220: busy / limited / failed: ask again after Retry-After (at least 3 s), at most 5 times for one slip */
@@ -202,6 +248,8 @@
   }
   function watchSlip() {
     var legs = legsNow(), sig = sigOf(legs);
+    if (S.held && sig !== S.factsSig) { S.held = null; S.genieBusy = false; }
+    heldAnswer();
     if (sig !== S.trySig) { S.trySig = sig; S.explainTries = 0; S.explainWait = 0; }
     if (sig !== S.sig) {
       if (legs.length < 2) { S.sig = sig; S.facts = null; S.genie = null; S.perm = null; paintSlip(); return; }
@@ -219,13 +267,15 @@
       if (!q) { S.genie = {sentences: ['Type a question about this slip first.']}; paintSlip(); return; }
     }
     S.genieBusy = true; paintSlip();
-    var body = {legs: legs, question: q};
+    var from = said(), body = {legs: legs, question: q};
     if (all) { if (allow === undefined) body.ask_first = true; else body.ai_permission = allow; }
     call('genie-slip', body).then(function (r) {
       S.genieBusy = false;
       if (all && sig !== sigOf(legsNow())) { paintSlip(); return; }          /* the answer belongs to the earlier picks */
       if (r.status === 403 || r.status === 404) F.genie = false;
       else if (all && r.status === 200 && r.doc && r.doc.ai_permission === 'ask' && !r.doc.sentences) S.perm = {q: q, at: Date.now()};
+      else if (r.status === 200 && r.doc && moved(from, said())) S.genie = {sentences: [ANEW], quota: r.doc.quota};
+      else if (r.status === 200 && r.doc && unlike(r.doc.read, said())) { S.held = {doc: r.doc, until: Date.now() + 9000}; S.genieBusy = true; }
       else if (r.status === 200 && r.doc) S.genie = r.doc;
       else if (r.status === 429 && r.doc && r.doc.error === 'daily_limit_reached') S.genie = {sentences: ['Today\'s Genie questions are used up. They come back tomorrow (UTC).'], quota: r.doc.quota};
       else if (all) S.genie = {sentences: [r.status === 429 ? 'Too many questions in a minute. Try again shortly.' : r.status === 413 ? 'Keep the question under 300 characters.' : 'Answers are not available right now. Try again.']};
@@ -502,6 +552,7 @@
   V.onHub(function () {
     tick();
     setInterval(tick, 1500);
+    document.addEventListener('scout-live-slip', tick);      /* live5-1225: a pick's row says other numbers: at once, not at the next look */
     var body = $('hub-picks-body');
     if (window.MutationObserver) {
       var mo = new MutationObserver(function () { if (sectionShown()) { decorateReceipts(); openFromHash(); } });

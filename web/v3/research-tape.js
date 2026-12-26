@@ -81,6 +81,7 @@
     const detailed = app.full_series === true || (app.full_series == null && ['prizepicks','underdog'].includes(book)
       && (events.length > 2 || events.some(x => x.kind === 'payout' || x.kind === 'pulled')));
     if (Number.isInteger(app.moves) && app.moves > changes && events.at(-1)?.t <= now) changes = app.moves;
+    if (app.moves === null) changes = null;                       /* live5-1225: it moved since it was counted */
     return {index, key:seriesKey(book, kind), book, kind, name, detailed, events, opening, changes,
       sportsbook:app.kind === 'book', exchange:app.kind === 'exchange', chance:list(app.chance)};
   }
@@ -251,7 +252,7 @@
       const diff = open && num(latest?.line) ? latest.line - open.line : 0;
       return '<div class="rt-c' + (a.index % 10) + '"><div><strong>' + e(a.name) + '</strong><small>' + e(start) + '</small></div>'
         + '<div><b>' + e(text) + (diff ? ' (' + (diff > 0 ? '+' : '') + quote(diff) + ')' : '') + '</b><small>'
-        + (a.detailed ? a.changes + (a.changes === 1 ? ' move' : ' moves')
+        + (a.detailed ? a.changes === null ? '' : a.changes + (a.changes === 1 ? ' move' : ' moves')
           : a.events.length > 1 ? open ? 'Open / last only' : 'Partial record' : 'One reading') + '</small></div></div>';
     }).join('') + '</div>';
   }

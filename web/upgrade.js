@@ -1276,10 +1276,20 @@
       const doc = await api("slip-advice", { legs: T.legs.map((l) => Object.assign(wireLeg(l), { stat: l.stat, period: l.period, player_key: l.player_key,
         line_type: R.boards[l.sport]?.recs?.get(offerKey(l.book, l.row_id))?.market?.line_type || undefined })),
         entry_types: Object.fromEntries(entries().map((e) => [e.platform, typeOf(e)])), lines: T.slipLines || "no_goblins", awp_hs: T.awpHs === "allow" ? "allow" : "out" });
-      if (sig() === before && rule === (T.slipLines || "no_goblins") + "|" + (T.awpHs || "out")) { T.advice = { sig: before, legs: Object.fromEntries((doc.legs || []).map((r) => [r.id, r])) }; paintTray(); }
+      if (sig() === before && rule === (T.slipLines || "no_goblins") + "|" + (T.awpHs || "out")) { T.advice = { sig: before, legs: Object.fromEntries((doc.legs || []).map((r) => [r.id, r])), of: adviceOf(doc.legs || []) }; paintTray(); }
     } catch (e) { /* advice is extra: the check stays the authority */ }
   }
   const scheduleAdvice = debounce(runAdvice, 900);
+  /* live5-1225: a swap offered on the slip names another row's line and chance. Once that row says other numbers it is left out, and the
+     advice is asked for again at a moment of this page's own (many slips can hold the same pick). */
+  const adviceRow = (rep) => R.boards[rep.sport]?.recs?.get(offerKey(rep.book, rep.row_id)) || null;
+  const adviceOf = (legs) => Object.fromEntries(legs.filter((x) => x.replacement).map((x) => { const r = adviceRow(x.replacement); return [x.id, r && r.offer.line === x.replacement.line ? numbersOf(r) : null]; }));
+  const adviceStands = (id) => { const rep = T.advice?.legs[id]?.replacement, was = T.advice?.of?.[id], r = rep && adviceRow(rep); return !!rep && (!window.ScoutLive || !r || was === numbersOf(r)); };
+  let adviceAgain = 0;
+  function adviceMoved() {
+    if (adviceAgain || !T.legs.length || T.advice?.sig !== sig() || Object.entries(T.advice.legs).every(([id, x]) => !x.replacement || adviceStands(id))) return;
+    adviceAgain = setTimeout(() => { adviceAgain = 0; runAdvice(); }, 2000 + Math.random() * 20000);
+  }
   async function replaceLeg(id) {
     const before = sig(), adv = T.advice && T.advice.sig === before ? T.advice.legs[id] : null, rep = adv && adv.replacement;
     if (!rep || !T.legs.some((l) => l.id === id)) return;
@@ -1871,7 +1881,7 @@
     const label = legLabel(l), against = /^(?:Grader|Scout) side/.test(label), read = against || legWithheld(l) ? esc(label) : `${esc(label)} ${pct(legPrinted(l))}`;
     const seen = layerShown(l), stake = seen && !against && seen.units ? seen.units : null, plain = stake != null && !document.documentElement.dataset.uiV3 ? ` · Stake ${esc(stake)}U` : "";     /* the v3 slip draws the stake itself (slips.js legStake) */
     const noResult = c && c.ok && c.current && c.current.no_result ? `<div class="u-leg-notes"><p>${esc(c.current.no_result)}</p></div>` : "";
-    const notes = legNotes(l, launched("slip")), adv = T.advice && T.advice.sig === sig() ? T.advice.legs[l.id] : null, rep = adv && adv.replacement;
+    const notes = legNotes(l, launched("slip")), adv = T.advice && T.advice.sig === sig() && adviceStands(l.id) ? T.advice.legs[l.id] : null, rep = adv && adv.replacement;
     const noteHtml = notes.length ? `<div class="u-leg-notes">${notes.map((t) => `<p>${esc(t)}</p>`).join("")}</div>` : "";
     const advHtml = rep ? `<p class="u-leg-advice">${rep ? `${adv.in_pool ? "Ranks higher here" : "Best replacement"}: ${esc(rep.player)} ${cap(rep.side)} ${esc(rep.line)} ${esc(rep.stat_label)}, ${esc(rep.period_label)} · ${pct(rep.p)}<button class="u-btn" type="button" data-u="replace" data-id="${esc(l.id)}">Swap in</button>` : ""}</p>` : "";
     const lr = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)), lt = l.line_type || (lr && lr.market.line_type);
@@ -2254,8 +2264,22 @@
   const cardsReady = () => window.scoutFast === true && !TOKEN && !SESSION.ended && !SESSION.changed && R.me?.features?.cards_ready !== false && !!window.scoutCards;
   const rowSig = (r) => JSON.stringify([r.offer.line, r.offer.revision, r.offer.moved_from, r.offer.over, r.offer.under, r.state, r.event.start_utc, r.event.status, r.slip_ok, !!r.history?.l5?.n,
     Object.entries(r.scout).filter(([f]) => f !== "forecast_at").sort(([a], [b]) => (a < b ? -1 : 1))]);
-  const SHOWN = ["side", "p_side", "p_over", "p_under", "grade", "units", "projection", "hold"];
-  const sameShown = (a, b) => a.offer.line === b.offer.line && SHOWN.every((f) => JSON.stringify(a.scout[f] ?? null) === JSON.stringify(b.scout[f] ?? null));
+  /* live5-1225: ONE list of what makes a row's numbers, and one comparison. Every answer the page reads apart from the row (the card's document, an
+     Ask answer, the slip check, a swap offered on the slip) was made for the numbers a row had: it stands beside that row only while the row says
+     the same ones. FORECAST = what one forecast gives at one line; GRADE = the letter and stake made of it; ASIDE = a reading beside the grade. */
+  const FORECAST = ["side", "p_side", "p_over", "p_under", "p_push", "projection", "range80", "shown", "chance_withheld", "letter_held", "hold", "offer_fact"];
+  const GRADE = ["grade", "units", "stake_reason"];
+  const ASIDE = { dota_estimate: ["label", "chances", "projection", "median", "range80", "p_push", "p_void"], point_estimate: ["projection", "n", "model"] };
+  const alikeIn = (a, b) => { const x = a ?? null, y = b ?? null;
+    if (x === y) return true;
+    if (typeof x === "number" && typeof y === "number") return Math.abs(x - y) < 5e-5;
+    if (!x || !y || typeof x !== "object" || typeof y !== "object") return false;
+    return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => alikeIn(x[k], y[k])); };
+  const sameForecast = (a, b) => a.offer.line === b.offer.line && FORECAST.every((f) => alikeIn(a.scout?.[f], b.scout?.[f]))
+    && Object.entries(ASIDE).every(([at, ks]) => !a[at] === !b[at] && ks.every((k) => alikeIn(a[at]?.[k], b[at]?.[k])));
+  const sameNumbers = (a, b) => sameForecast(a, b) && GRADE.every((f) => alikeIn(a.scout?.[f], b.scout?.[f]));
+  const numbersOf = (r) => JSON.stringify([r.offer.line, ...[...FORECAST, ...GRADE].map((f) => r.scout?.[f] ?? null), ...Object.entries(ASIDE).map(([at, ks]) => r[at] ? ks.map((k) => r[at][k] ?? null) : null)]);
+  const sameShown = sameNumbers;
   /* ct-1204 (card speed): one read per card at a time - a hover / press prefetch and the click that follows share it */
   const LINE_INFLIGHT = {};
   function researchDoc(rec, alone) {
@@ -3001,7 +3025,7 @@
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        showClear, research, researchDoc, cachedResearch, keptResearch, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml, bookRead, heldVersion, liveWaits, liveStop, propKey });
+        showClear, research, researchDoc, cachedResearch, keptResearch, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml, bookRead, heldVersion, liveWaits, liveStop, propKey, sameForecast, sameNumbers, numbersOf, adviceMoved });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load
