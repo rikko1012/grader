@@ -582,7 +582,7 @@ def prepare(srv, sport, older=TTL):
         global _PRESSURE_UNTIL
         try:
             with background_turn.turn(TURN_S), _ONE:
-                with background_turn.allocation(440, optional=True) as admitted:
+                with background_turn.allocation(440, optional=True, kind="cards") as admitted:
                     if not admitted:
                         # Avoid starting another refused thread for each reader of the kept copy.
                         with _LOCK:

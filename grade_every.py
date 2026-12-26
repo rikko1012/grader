@@ -1997,7 +1997,7 @@ def board_body(sport, body, book=None, wait=False, cut=0):
                             # A reader already got the in-window result. Avoid simultaneous
                             # large regrades while other slates or price sheets are building.
                             import background_turn
-                            with background_turn.allocation(350, optional=True) as admitted:
+                            with background_turn.allocation(350, optional=True, kind="grade") as admitted:
                                 if admitted:
                                     _make(key, body, cut)
                                 else:

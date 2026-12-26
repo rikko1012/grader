@@ -314,6 +314,22 @@ def _large(key):
     return isinstance(key, tuple) and any(k in LARGE for k in key[:2] if isinstance(k, str))
 
 
+def _large_kind(key):
+    for k in key[:2]:
+        if isinstance(k, str) and k in LARGE:
+            if k in STALE_BOARDS:
+                return "boards"
+            return {"ws_market_edge": "edge", "ws_market_sheet": "sheet",
+                    "ws_pickem_ev": "ev", "ws_card_books": "cards"}.get(k, "prices")
+    return "other"
+
+
+def _cold_result(key, result, event):
+    if result[0] == 503 and _large(key):
+        background_turn.cold_failure(_large_kind(key), event, admission=result is _ADMISSION_BUSY)
+    return result
+
+
 def _build_shared(key, compute, *, optional=False):
     """Protect the web process, including cold requests that do not use a warmer.
 
@@ -326,7 +342,7 @@ def _build_shared(key, compute, *, optional=False):
     # A small sport should not be stuck behind every large sport's reservation.
     big = any(isinstance(k, str) and k in ("nba", "nfl", "nhl", "cfb", "cbb") for k in key[:4])
     reserve = 650 if "ws_market_sheet" in key[:2] else 440 if big or "ws_pickem_ev" in key[:2] else 210
-    with background_turn.allocation(reserve, optional=optional) as admitted:
+    with background_turn.allocation(reserve, optional=optional, kind=_large_kind(key)) as admitted:
         if admitted:
             return compute()
         return _ADMISSION_BUSY
@@ -396,18 +412,20 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
         return served
     if failed is not None:
         try:
-            return _raise_or_return(failed)
+            return _cold_result(key, _raise_or_return(failed), "cached_503")
         finally:
             failed = fail = None                        # see _raise_or_return
     if not leader:
         if not ev.wait(900 if wait is None else wait):
             if wait is not None:
+                if _large(key):
+                    background_turn.cold_failure(_large_kind(key), "wait_timeouts")
                 raise SharedWaitTimeout(key)            # this caller gives up; the leader keeps the key and stores its answer
             return shared(original, compute, ttl, stale=stale)   # still running after 15 min: wait for it again
         failed = getattr(ev, "failed", None)            # the leader's failure, handed to everyone who waited for it
         if failed is not None:
             try:
-                return _raise_or_return(failed)
+                return _cold_result(key, _raise_or_return(failed), "joined_503")
             finally:
                 failed = ev = None
         with _RG:
@@ -419,7 +437,7 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
             return hit[1], hit[2]
         return shared(original, compute, ttl, wait, stale)
     try:
-        return _lead(key, compute, ttl, ev, stale)
+        return _cold_result(key, _lead(key, compute, ttl, ev, stale), "leader_503")
     finally:
         ev = fail = None
 
@@ -438,7 +456,10 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
             with _RG:
                 _store_result(key, status, body, ttl, keep, cost=cost)
         else:
-            failed = _REFRESH_SKIPPED if optional and out is _ADMISSION_BUSY else (status, body)
+            if out is _ADMISSION_BUSY:
+                failed = _REFRESH_SKIPPED if optional else out
+                return out
+            failed = (status, body)
         return status, body
     except BaseException as e:
         failed = e
@@ -3462,7 +3483,9 @@ def memprof(action):
         return {"tracing": True, "memory": _memory_report()}
     if action == "history":                       # the server's own minute samples (last 24 h) - read-only
         import membudget
-        return {"memory": _memory_report(), "history": list(membudget.HISTORY),
+        memory = _memory_report()
+        memory["large_builds"] = background_turn.report()
+        return {"memory": memory, "history": list(membudget.HISTORY),
                 "pressure_history": membudget.pressure_history()}
     if action == "jobs":                          # helper jobs: who runs, who waits since when, the last durations
         import membudget

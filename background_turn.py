@@ -66,21 +66,71 @@ RECHECK_S = .10
 MAX_LEADERS = 3
 _HEAVY = threading.BoundedSemaphore(MAX_LEADERS)
 COUNTS = {"running": 0, "high": 0, "delayed": 0, "admitted": 0, "deferred": 0}
+_WAITING = 0
 _COUNTER_LOCK = threading.Lock()
+_BY_KIND = {"cold": {}, "optional": {}}
+_KINDS = ("boards", "edge", "sheet", "ev", "cards", "grade", "prices")
+
+
+def _row(kind, optional):
+    # Called under _COUNTER_LOCK. Never retain request keys, routes or caller-supplied labels.
+    group = _BY_KIND["optional" if optional else "cold"]
+    label = kind if type(kind) is str and kind in _KINDS else "other"
+    return group.setdefault(label, {})
+
+
+def _add(row, event):
+    row[event] = row.get(event, 0) + 1
+
+
+def _wait_peak(row, started):
+    row["max_wait_ms"] = max(row.get("max_wait_ms", 0), round(1000 * (time.monotonic() - started)))
+
+
+def cold_failure(kind, event, *, admission=False):
+    """One outer shared() result. A child used to build another answer isn't a second reader."""
+    if getattr(LOCAL, "building", False) or event not in ("leader_503", "joined_503", "cached_503", "wait_timeouts"):
+        return
+    with _COUNTER_LOCK:
+        row = _row(kind, False)
+        _add(row, event)
+        if admission:
+            _add(row, "admission_503")
+
+
+def report():
+    """Private counters since this process started. No per-request storage."""
+    with _COUNTER_LOCK:
+        detail = {mode: {kind: dict(row) for kind, row in rows.items()} for mode, rows in _BY_KIND.items()}
+        return dict(COUNTS, cap=MAX_LEADERS, enabled=pressure_on(), by_class=detail, waiting_capacity=_WAITING)
 
 
 def pressure_on():
     return on() and os.environ.get("SCOUT_WEB_HEADROOM", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+def _take_slot(optional):
+    if not _HEAVY.acquire(blocking=False):
+        return False
+    if optional and _WAITING:
+        # A cold leader is between capacity checks. Leave it one slot, never
+        # all three. Test for a spare without peeking inside the semaphore.
+        try:
+            return _HEAVY.acquire(blocking=False)
+        finally:
+            _HEAVY.release()
+    return True
+
+
 @contextmanager
-def allocation(reserve_mb, *, optional=False):
+def allocation(reserve_mb, *, optional=False, kind="other"):
     """Limit only allocation *leaders*. Cache hits and coalesced readers take no permit.
 
     An optional refresh already handed back the current copy. A cold request
     gets a short chance for an earlier build to finish. A nested input must
     never queue behind its own caller. All limits are released on failure.
     """
+    global _WAITING
     if not pressure_on():
         yield True
         return
@@ -92,24 +142,33 @@ def allocation(reserve_mb, *, optional=False):
             if not allowed:
                 with _COUNTER_LOCK:
                     COUNTS["deferred"] += 1
+                    _add(_row(kind, optional or getattr(LOCAL, "optional", False)), "nested_memory")
             yield allowed
         return
-    end = time.monotonic() + (0 if optional else COLD_WAIT_S)
+    started = time.monotonic()
+    end = started + (0 if optional else COLD_WAIT_S)
     waited = False
     while True:
-        if _HEAVY.acquire(blocking=False):
+        reason = "capacity"
+        if _take_slot(optional):
+            reason = "memory"
             try:
                 with membudget.optional_turn(reserve_mb) as allowed:
                     if allowed:
                         LOCAL.building = True
+                        LOCAL.optional = optional
                         with _COUNTER_LOCK:
                             COUNTS["running"] += 1
                             COUNTS["high"] = max(COUNTS["running"], COUNTS["high"])
                             COUNTS["admitted"] += 1
+                            row = _row(kind, optional)
+                            _add(row, "admitted")
+                            if waited:
+                                _wait_peak(row, started)
                         try:
                             yield True
                         finally:
-                            LOCAL.building = False
+                            LOCAL.building = LOCAL.optional = False
                             with _COUNTER_LOCK:
                                 COUNTS["running"] -= 1
                         return
@@ -119,10 +178,24 @@ def allocation(reserve_mb, *, optional=False):
         if left <= 0:
             with _COUNTER_LOCK:
                 COUNTS["deferred"] += 1
+                row = _row(kind, optional)
+                _add(row, "deferred_" + reason)
+                if not optional:
+                    _wait_peak(row, started)
             yield False
             return
         if not waited:
             with _COUNTER_LOCK:
                 COUNTS["delayed"] += 1
+                _add(_row(kind, optional), "delayed_" + reason)
             waited = True
-        time.sleep(min(RECHECK_S, left))
+        if reason == "capacity":
+            with _COUNTER_LOCK:
+                _WAITING += 1
+            try:
+                time.sleep(min(RECHECK_S, left))
+            finally:
+                with _COUNTER_LOCK:
+                    _WAITING -= 1
+        else:
+            time.sleep(min(RECHECK_S, left))
