@@ -391,6 +391,10 @@ def _items(text):
             continue
         for n in range(min(_LONG, len(words) - i), 0, -1):
             phrase = " ".join(words[i:i + n])
+            # Preserve the standalone brand alias while letting "fantasy points" describe the market.
+            if phrase == "underdog fantasy" and words[i + n:i + n + 1] and words[i + n] in (
+                    "points", "pts", "score", "scores", "props", "lines", "markets"):
+                continue
             got = _lookup(phrase)
             if got:
                 break
