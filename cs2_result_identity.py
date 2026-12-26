@@ -13,7 +13,7 @@ CS2_DNP_PP_1220=0 (PrizePicks) and CS2_DNP_NOBOOK_1220=0 (no-platform rows).
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 import os
 import re
 
@@ -79,18 +79,42 @@ def _dnp_platforms():
     return out
 
 
-def _fixture(cur, mid, scope):
+def _complete_score(x, y):
+    """MR12 regulation, or a completed six-round overtime period (including repeated overtime)."""
+    if type(x) is not int or type(y) is not int or min(x, y) < 0:
+        return False
+    lo, hi = sorted((x, y))
+    return (hi == 13 and lo <= 11) or (hi >= 16 and (hi - 16) % 3 == 0 and 2 <= hi - lo <= 4)
+
+
+def _fixture(cur, mid, scope, *, participant=None):
+    # Check the selected player's exact earlier team while reading the fixture. A failed link ends this
+    # fallback after one read, before fetching individual maps, player rows or any performance details.
+    prior, args = "", (mid,)
+    if participant:
+        prior = """, (SELECT min(ps.teamid) FROM player_stats ps JOIN players p USING(playerid)
+                       JOIN teams t USING(teamid) JOIN match_overview hist ON hist.matchid=ps.matchid
+                       WHERE ps.playerid=%s AND p.name=%s AND lower(t.name)=lower(%s) AND ps.sideid=0
+                       AND hist.date>=mo.date-60 AND hist.date<mo.date HAVING count(DISTINCT ps.teamid)=1)"""
+        args = (*participant, mid)
     cur.execute(
-        """SELECT mo.date,mo.event,q.team1,q.team2,q.score1,q.score2,q.format
+        """SELECT mo.date,mo.event,q.team1,q.team2,q.score1,q.score2,q.format""" + prior + """
                    FROM match_overview mo JOIN scrape_queue q USING(matchid)
                    WHERE mo.matchid=%s AND mo.forfeited_maps=0 AND q.status='done'""",
-        (mid,),
+        args,
     )
     game = cur.fetchone()
-    if not game:
+    if not game or (participant and not game[7]):
         return
-    day, event, a, b, x, y, fmt = game
+    day, event, a, b, x, y, fmt = game[:7]
     goal = {"bo3": 2, "bo5": 3}.get(fmt)
+    single = None
+    if participant and scope == "1" and fmt == "bo1":
+        goal = 1
+    if participant and scope == "1" and fmt == "d2" and _complete_score(x, y):
+        # HLTV lists a single Dust 2 by map code and round totals. Verify the map and both scores below.
+        single = {_norm(a): x, _norm(b): y}
+        goal, x, y = 1, int(x > y), int(y > x)
     if (
         not day
         or not event
@@ -116,9 +140,15 @@ def _fixture(cur, mid, scope):
         [m[0] for m in maps] != list(range(1, x + y + 1))
         or len({m[1] for m in maps}) != len(maps)
         or len({m[2] for m in maps}) != len(maps)
-        or any(any(type(x) is not int or x <= 0 for x in m) for m in maps)
+        or any(any(type(v) is not int or v <= 0 for v in m[:3]) or type(m[3]) is not int
+               or m[3] < (0 if participant else 1) for m in maps)
     ):
         return
+    if single:
+        cur.execute("SELECT name FROM maps WHERE mapid=%s", (maps[0][1],))
+        map_name = cur.fetchone()
+        if not map_name or _norm(map_name[0]) not in ("dust 2", "dust2"):
+            return
     cur.execute(
         """SELECT m.mapid,m.teamid,t.name,m.score FROM matches m
                    JOIN teams t USING(teamid) WHERE m.matchid=%s AND m.sideid=0 AND m.mapid<>0""",
@@ -128,6 +158,7 @@ def _fixture(cur, mid, scope):
     names = {_norm(n): tid for _, tid, n, _ in scores}
     if (
         set(names) != {_norm(a), _norm(b)}
+        or (participant and names.get(_norm(participant[2])) != game[7])
         or len(set(names.values())) != 2
         or len(scores) != 2 * len(maps)
         or any(type(tid) is not int or tid <= 0 for tid in names.values())
@@ -139,10 +170,12 @@ def _fixture(cur, mid, scope):
         if (
             set(totals) != set(names)
             or any(type(k) is not int or k < 0 for k in totals.values())
-            or sum(totals.values()) != nround
+            or (nround and sum(totals.values()) != nround)
             or len(set(totals.values())) != 2
             or max(totals.values()) < 13
             or max(totals.values()) - min(totals.values()) < 2
+            or (participant and not _complete_score(*totals.values()))
+            or (single and totals != single)
         ):
             return
         if max(wins.values()) == goal:
@@ -153,7 +186,7 @@ def _fixture(cur, mid, scope):
     return day, event, names, maps
 
 
-def _roster(cur, mid, fixture):
+def _roster(cur, mid, fixture, *, participation=False):
     """Two independent tables must agree on all ten players on each map."""
     _, _, teams, maps = fixture
     cur.execute(
@@ -169,6 +202,19 @@ def _roster(cur, mid, fixture):
         ([m[2] for m in maps], mid),
     )
     details = cur.fetchall()
+    if participation and not details:
+        # The collector stores independently validated map scoreboards in map_headshots, including when the
+        # detailed round page is unavailable. The exact IDs and kills must match both complete rosters.
+        cur.execute(
+            """SELECT h.mapstatsid, ps.teamid, h.playerid, h.k, h.hs
+               FROM map_headshots h LEFT JOIN match_maps mm
+                 ON mm.matchid=h.matchid AND mm.mapstatsid=h.mapstatsid
+               LEFT JOIN player_stats ps ON ps.matchid=h.matchid AND ps.mapid=mm.mapid
+                 AND ps.playerid=h.playerid AND ps.sideid=0
+               WHERE h.mapstatsid=ANY(%s) AND h.matchid=%s""", ([m[2] for m in maps], mid))
+        details = cur.fetchall()
+    elif any(not m[3] for m in maps):
+        return                                    # missing rounds require a separate complete corroborating feed
     if len(overview) != len(details) or len(details) != 10 * len(maps):
         return
     matched = {}
@@ -179,6 +225,9 @@ def _roster(cur, mid, fixture):
             len(roster) != 10
             or set(roster) != set(stats)
             or any(sum(x[0] == tid for x in roster.values()) != 5 for tid in teams.values())
+            or (participation and (not any(x[2] for x in stats.values())
+                                   or any(type(p) is not int or p <= 0 for p in roster)
+                                   or len({_norm(x[1]) for x in roster.values()}) != 10))
         ):
             return
         for p, (t, n, k) in roster.items():
@@ -195,6 +244,48 @@ def _roster(cur, mid, fixture):
                 return
             matched[number, p] = (tid, n, kills, hs)
     return matched
+
+
+def _qualifier(cur, mid, event, day, options, other, *, listed=None):
+    """Exactly one completed qualifier, with the same event and the right winner before this match."""
+    end = day
+    if listed is not None:
+        try:
+            start = datetime.fromisoformat(listed.replace("Z", "+00:00"))
+        except (ValueError, AttributeError, TypeError):
+            return
+        if start.tzinfo is None or start.astimezone(timezone.utc).date() != day:
+            return
+        end += timedelta(days=1)
+    cur.execute(
+        """SELECT mo.matchid,q.team1,q.team2,q.score1,q.score2,q.format,mo.date,q.updated_at
+                   FROM match_overview mo JOIN scrape_queue q USING(matchid)
+                   WHERE mo.event=%s AND mo.date>=%s::date-3 AND mo.date<%s
+                   AND q.status='done' AND mo.forfeited_maps=0
+                   AND lower(q.team1)=ANY(%s) AND lower(q.team2)=ANY(%s) LIMIT 2""",
+        (event, day, end, sorted(options), sorted(options)),
+    )
+    q = cur.fetchall()
+    if len(q) != 1:
+        return
+    prior, a, b, x, y, fmt = q[0][:6]
+    if listed is not None:
+        prior_day, completed = q[0][6:]
+        if prior_day == day and (not isinstance(completed, datetime) or completed.tzinfo is None
+                                 or completed.astimezone(timezone.utc).date() != day or completed >= start):
+            return
+    if (
+        not prior
+        or prior == mid
+        or {_norm(a), _norm(b)} != options
+        or type(x) is not int
+        or type(y) is not int
+        or max(x, y) != {"bo1": 1, "bo3": 2, "bo5": 3}.get(fmt)
+        or not 0 <= min(x, y) < max(x, y)
+        or _norm(a if x > y else b) != other
+    ):
+        return
+    return prior
 
 
 def finalist(cur, r, mid, ids, rows):
@@ -233,30 +324,8 @@ def finalist(cur, r, mid, ids, rows):
         )
     ):
         return
-    # Verify the listed qualifier on a strictly earlier UTC date. Do not
-    # infer which side won from this game's score, names, or the bracket slot.
-    cur.execute(
-        """SELECT mo.matchid,q.team1,q.team2,q.score1,q.score2,q.format
-                   FROM match_overview mo JOIN scrape_queue q USING(matchid)
-                   WHERE mo.event=%s AND mo.date>=%s::date-3 AND mo.date<%s
-                   AND q.status='done' AND mo.forfeited_maps=0
-                   AND lower(q.team1)=ANY(%s) AND lower(q.team2)=ANY(%s) LIMIT 2""",
-        (event, day, day, sorted(options), sorted(options)),
-    )
-    q = cur.fetchall()
-    if len(q) != 1:
-        return
-    prior, a, b, x, y, fmt = q[0]
-    if (
-        not prior
-        or prior == mid
-        or {_norm(a), _norm(b)} != options
-        or type(x) is not int
-        or type(y) is not int
-        or max(x, y) != {"bo1": 1, "bo3": 2, "bo5": 3}.get(fmt)
-        or not 0 <= min(x, y) < max(x, y)
-        or _norm(a if x > y else b) != other
-    ):
+    prior = _qualifier(cur, mid, event, day, options, other)
+    if not prior:
         return
     roster = _roster(cur, mid, f)
     if not roster:
@@ -275,6 +344,73 @@ def finalist(cur, r, mid, ids, rows):
         "player_id": pid,
         "mapstats": [m[2] for m in maps[:3]],
     }
+
+
+def scoped_absence(cur, r, mid, ids=None):
+    """Only a confirmed missing appearance can reach the existing platform rule. Never compute a player total here."""
+    import cs2_policy_hold
+    if os.getenv("CS2_SCOPE_ABSENCE_1226", "1").strip() == "0" or cs2_policy_hold.pending(r):
+        return
+    try:
+        scope = r["scope"]
+    except (KeyError, IndexError, TypeError):
+        return
+    if scope not in ("1", "12"):
+        return
+    pid = _keys(r, mid, scope, _dnp_platforms())
+    if not pid or (ids is not None and list(ids) != [pid]):
+        return
+    plat = _platform(r["book"])
+    if plat not in ("underdog", "prizepicks"):
+        return
+    fixture = _fixture(cur, mid, scope, participant=(pid, r["player"], r["team"]))
+    if not fixture:
+        return
+    day, event, teams, maps = fixture
+    own, opponent = _norm(r["team"]), _norm(r["opponent"])
+    if not _date_consistent(r, day) or own not in teams or opponent == own:
+        return
+    prior = None
+    if opponent not in teams:
+        match = re.fullmatch(r"([^/]{1,48})/([^/]{1,48}) winner", opponent)
+        options = {_norm(part) for part in match.groups()} if match else set()
+        if plat != "underdog" or len(options) != 2 or "" in options or own in options or len(options & teams.keys()) != 1:
+            return
+        prior = _qualifier(cur, mid, event, day, options, next(iter(options & teams.keys())), listed=r["match_start"])
+        if not prior:
+            return
+    # A same-name player or a stand-in on the other side cannot prove absence.
+    roster = _roster(cur, mid, fixture, participation=True)
+    if not roster:
+        return
+    played = set()
+    for (number, person), (team, nick, _, _) in roster.items():
+        if (person == pid) != (_norm(nick) == _norm(r["player"])):
+            return
+        if person == pid:
+            if team != teams[own]:
+                return
+            played.add(number)
+    selected = {1} if scope == "1" else {1, 2}
+    absent = selected - played
+    if not absent:
+        return
+    decision = platform_rules.dnp_decision(plat, scope, played, {m[0] for m in maps})
+    if not decision or not (decision["action"] == "pending" or
+                            (decision["action"] == "void" and decision.get("verified") is True)):
+        return
+    return {**decision, "platform": plat, "player_id": pid, "match": mid, "date": day.isoformat(), "maps_absent": sorted(absent),
+            "maps_played": sorted(played), "mapstats": [m[2] for m in maps], "qualifier": prior}
+
+
+def _prior_team(cur, pid, team, player, day):
+    cur.execute(
+        """SELECT 1 FROM player_stats ps JOIN match_overview mo USING(matchid)
+                   JOIN players p USING(playerid) WHERE ps.playerid=%s AND ps.teamid=%s
+                   AND p.name=%s AND ps.sideid=0 AND mo.date>=%s::date-60 AND mo.date<%s LIMIT 1""",
+        (pid, team, player, day, day),
+    )
+    return cur.fetchone() is not None
 
 
 def missed_series(cur, r, mid):
@@ -297,13 +433,7 @@ def missed_series(cur, r, mid):
     if not _date_consistent(r, day):
         return
     # The player link must be real for the listed team before this match.
-    cur.execute(
-        """SELECT 1 FROM player_stats ps JOIN match_overview mo USING(matchid)
-                   JOIN players p USING(playerid) WHERE ps.playerid=%s AND ps.teamid=%s
-                   AND p.name=%s AND ps.sideid=0 AND mo.date>=%s::date-60 AND mo.date<%s LIMIT 1""",
-        (pid, teams[own], r["player"], day, day),
-    )
-    if not cur.fetchone():
+    if not _prior_team(cur, pid, teams[own], r["player"], day):
         return
     roster = _roster(cur, mid, f)
     if not roster or any(p == pid or _norm(v[1]) == _norm(r["player"]) for (_, p), v in roster.items()):

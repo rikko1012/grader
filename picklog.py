@@ -1100,8 +1100,12 @@ def settle(b, map_rows):
         con = _db()
         rows = con.execute("SELECT * FROM picks WHERE status = 'open'").fetchall()
         con.close()
-    done = 0
+    import cs2_walkover
+    defaults = cs2_walkover.apply(_db, _LOCK, rows, now)
+    done = len(defaults)
     for r in rows:
+        if defaults and r["id"] in defaults:
+            continue
         try:                                          # 2026-10-13 audit B4: one failing pick (a BO3.gg error, a missing
             r, skip = _unresolved_gate(r, now)        # audit 2026-11-28: open past UNRESOLVED_AFTER_D -> 'unresolved'
             if skip:
@@ -1973,6 +1977,11 @@ def scope_result(r, same_day_only=False):
             if same_day_only and link is None:
                 on = [x for x in on if x["date"] >= day]     # an earlier meeting is not this match (previous rule)
             if link is not None and not rows and evidence.has_overview(cur, link):
+                if own is not None and _col(r, "scope") == "1" and ids:
+                    from cs2_result_identity import scoped_absence
+                    proof = scoped_absence(cur, r, own, ids)
+                    if proof:
+                        return dict(proof, status=proof["action"], dnp=proof, hltv_match=own)
                 return {"status": "wait", "reason": "HLTV match found without player stats for this scope"}
             mids = {x["hltv_match"] for x in on}
             if len(mids) == 1 and r["prop"] == "hs" and link is not None:
@@ -2100,6 +2109,11 @@ def _settle_scope(r, now, start):
     except Exception:
         return None                                   # a failed lookup never proves absence
     if res["status"] == "void":
+        if res.get("dnp"):
+            mid = res["hltv_match"]
+            lo, hi, src = _hltv_start_evidence(mid, res.get("date"))
+            return _timed(r, ("void", None, None, None),
+                          {"source": "hltv", "identity": "hltv id", "hltv_match": mid, "dnp": res["dnp"]}, lo, hi, src)
         return ("void", None, None, None)
     if res["status"] == "pending":                    # platform rule not published: open, never voided by the clock
         _note_pending(r, res)
@@ -2395,8 +2409,19 @@ def _settle_hltv(r, now, start):
                     # Missing totals alone are not evidence of nonparticipation.
                     from cs2_result_identity import missed_series
                     missed = missed_series(cur, r, mid)
+                    if not missed and not previous and _col(r, "scope") == "12":
+                        from cs2_result_identity import scoped_absence
+                        candidate = scoped_absence(cur, r, mid)
+                        if candidate:
+                            ids, refused = _player_identity(cur, r)
+                            if refused or list(ids) != [candidate["player_id"]]:
+                                return None
+                            missed = candidate
+                            if missed["action"] == "pending":
+                                _note_pending(r, missed)
+                                return None
                     if missed:
-                        mdate = _match_date(cur, mid)
+                        mdate = missed.get("date") or _match_date(cur, mid)
         finally:
             con.close()
     except Exception as e:
