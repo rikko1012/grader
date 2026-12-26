@@ -1427,7 +1427,12 @@ def _bound_result(rec, original, lock=None):
         reason = fact.get("stake") or "This offer has no stake."
     else:
         reason = raw.get("stake_reason") or "The sport model allocated 0U."
-    s = dict(sc, units=0., units_model=0., no_stake="model_zero", stake_reason=reason)
+    # Keep the specific evidence warning on an already restricted research
+    # card. The final veto still clears every allocation and featured marker.
+    detail = lock == "withheld" and sc.get("no_stake") == "missing_history" and rec.get("research_only")
+    if detail:
+        reason = "No verified recent sample for this market. Stake 0U."
+    s = dict(sc, units=0., units_model=0., no_stake="missing_history" if detail else "model_zero", stake_reason=reason)
     s.pop("featured", None)
     if lock == "payout":
         s["offer_fact"] = fact

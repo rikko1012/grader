@@ -17,6 +17,17 @@ def source(history=None, **extra):
                           forecast_at="2026-12-26T09:20:13Z", chance_withheld=True), **extra)
 
 
+def matched_gate(r, monkeypatch):
+    """The private closed-letter decision must match this exact offer and reading."""
+    import workspace_sports
+    monkeypatch.setenv("SCOUT_GEN_SOURCE_HOLDS", "1")
+    r["scout"]["read_rev"] = "reading"
+    r["offer"]["revision"] = "offer"
+    x = dict(gen_hold="gate", gen_wh="cw-1204b", read_rev="reading", rev="offer")
+    monkeypatch.setitem(workspace_sports._SNAP, "nfl", {"index": {("underdog", "o1"): x}})
+    return x
+
+
 def findings(r):
     sig = watch._signature(r)
     return set(watch._findings(r["sport"], r, watch._key(r), sig, watch._ts(sig[5])))
@@ -59,16 +70,27 @@ def test_an_existing_bad_publication_reaches_the_owner_check_without_regrading()
 ])
 def test_omitted_windows_and_real_full_game_evidence_preserve_existing_policy(history, monkeypatch):
     r = source(history)
+    # History by itself cannot turn an unverified source hold into a pick.
+    monkeypatch.setenv("SCOUT_GEN_SOURCE_HOLDS", "1")
+    assert g.view(r)["scout"]["units"] == 0
+    proof = matched_gate(r, monkeypatch)
     baseline = g.view(r)
     assert baseline["scout"]["units"] > 0
     assert "unsupported_stakes" not in findings(baseline)
     monkeypatch.setenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", "0")
     assert g.view(r) == baseline
+    proof["read_rev"] = "changed"
+    assert g.view(r)["scout"]["units"] == 0
+    proof.update(read_rev="reading", rev="changed")
+    assert g.view(r)["scout"]["units"] == 0
 
 
 def test_original_allocations_and_unheld_dated_form_do_not_change(monkeypatch):
     own = source()
     own["scout"].update(units=.5, units_model=.5)
+    monkeypatch.setenv("SCOUT_GEN_SOURCE_HOLDS", "1")
+    assert g.view(own)["scout"]["units"] == 0
+    matched_gate(own, monkeypatch)
     independent = source()
     independent["scout"].pop("chance_withheld")
     for row_ in (own, independent):
@@ -101,5 +123,9 @@ def test_explicit_personal_opt_in_and_frozen_receipts_survive():
     positive = dict(zero, units=.5, stake_reason="Previously recorded")
     old = deepcopy(positive)
     assert g.receipt("nfl", zero, raw)["units"] == 0
-    assert g.receipt("nfl", positive, out) is positive and positive == old
+    # receipt() prepares a new capture at track time. The old value passed to
+    # it is untouched, but the new capture must reflect today's binding hold.
+    current = g.receipt("nfl", positive, out)
+    assert current["units"] == current["units_model"] == 0 and positive == old
+    assert g.receipt("nfl", positive, None) is positive and positive == old
     assert g.receipt("nfl", dict(zero, on_side=False), out)["units"] == 0
