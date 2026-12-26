@@ -85,6 +85,7 @@ SWITCHES = (
     Switch("SCOUT_LINE_MOVE_NOTES", _W, "Settled rows say when the line moved; needs SCOUT_CLOSING_LINES."),
     Switch("SCOUT_LINE_USUAL", _W, "CS2 card: this line against the player's usual line, and why."),
     Switch("SCOUT_TWO_MAP_HISTORY", _W, "CS2 card: results on the two maps you pick."),
+    Switch("SCOUT_CS2_UD_BALANCED", _W, "CS2 shows the main Underdog line when its sides have different payouts."),
     Switch("SCOUT_POTD", _W, "Pick of the Day tab."),
     Switch("SCOUT_TOOLS_NEW", _W, "Sheets, Compare and player pages open inside the board's page; 0 = the old pages."),
     Switch("SCOUT_SEO", _W, "Search engine tags, sitemap and public sport pages."),

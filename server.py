@@ -1792,7 +1792,10 @@ def board_payload(book="underdog"):
     rows = []
     moved = [] if os.environ.get("SCOUT_CLOSING_LINES") == "1" else None
     from slip_builder import lock_time, lock_iso
+    skip_alt = book == "underdog" and underdog.balanced_on()
     for r in b["rows"]:
+        if skip_alt and r.get("alt"):
+            continue                                  # an ID can keep its line but lose its balanced terms
         if _started(r.get("start"), now):
             continue                                  # started on its own platform's listed start (compared as times)
         g = BOARD.get(r["id"]) or {}
