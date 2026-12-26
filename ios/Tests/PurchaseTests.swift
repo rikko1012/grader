@@ -398,7 +398,40 @@ final class MemberServer:URLProtocol {
         try await board(Self.monthly,after:before)
         let said=await heard()
         XCTAssertTrue(said.starts(with:["checking","confirm"]) && !said.contains("cancelled"),"\(said)")
+        // On older runtimes the StoreKit testing ledger can lag the verified
+        // transaction that already opened the board. Still require exactly one.
+        try await until("the completed sale in the test store"){self.bought>0}
         XCTAssertEqual(bought,1)
+    }
+    func testReadyAfterLeavingThePageDoesNotBeginASale() async throws {
+        MemberServer.hold(failing:false)
+        defer{MemberServer.release()}
+        try await tap(.monthly)
+        try await until("the purchase readiness check"){MemberServer.questions==1}
+        try await anotherPage()
+        XCTAssertTrue(access.busy)
+        MemberServer.release()
+        try await until("the old page's attempt ended"){!self.access.busy}
+        XCTAssertFalse(session.showPlans || access.purchased)
+        XCTAssertFalse(UserDefaults.standard.bool(forKey:"pg.apple.awaiting"))
+        XCTAssertTrue(MemberServer.orders.isEmpty)
+        XCTAssertEqual(bought,0)
+    }
+    func testMembershipArrivesBeforeAppleConfirmation() async throws {
+        MemberServer.hold(failing:false)
+        defer{MemberServer.release()}
+        try await tap(.monthly)
+        try await until("the purchase readiness check"){MemberServer.questions==1}
+        let other=try await putDifferentAppleSession()
+        MemberServer.release()
+        try await until("the membership was checked again"){!self.access.busy}
+        let active=await session.memberCookie()
+        XCTAssertEqual(active?.value,other)
+        XCTAssertEqual(access.issue,.conflict)
+        XCTAssertFalse(session.showPlans || access.purchased)
+        XCTAssertFalse(UserDefaults.standard.bool(forKey:"pg.apple.awaiting"))
+        XCTAssertTrue(MemberServer.orders.isEmpty)
+        XCTAssertEqual(bought,0)
     }
     func testAPageLoadedAnewDuringAnAttemptHearsTheEnd() async throws {
         MemberServer.hold(failing:true)

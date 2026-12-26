@@ -23,6 +23,26 @@ enum Site {
         guard let u else{return false}
         return https(u) && hosts.contains(u.host?.lowercased() ?? "")
     }
+    /// Only the app's own page reads may recover during a short deploy. The
+    /// fragment identifies the board route and does not travel over HTTP.
+    static func recoverableRoot(_ url:URL) -> Bool {
+        firstParty(url) && url.path=="/" && url.query==nil
+            && (url.host==publicRoot.host || url.host==memberRoot.host)
+    }
+    static func readDelay(_ url:URL,response:URL?,method:String?,status:Int,attempt:Int,retryAfter:String?) -> Double? {
+        let seconds=[1.0,3.0,7.0]
+        guard seconds.indices.contains(attempt),method=="GET",
+              [502,503,504].contains(status),recoverableRoot(url),
+              let response,recoverableRoot(response),response.host==url.host else{return nil}
+        let delay=seconds[attempt]
+        guard let retryAfter else{return delay}
+        let text=retryAfter.trimmingCharacters(in:.whitespacesAndNewlines)
+        // Never shorten a requested delay. Let the member retry manually if
+        // the server gives an unknown form or a longer wait.
+        guard !text.isEmpty,text.utf8.allSatisfy({(48...57).contains($0)}),
+              let wait=Int(text),wait<=12 else{return nil}
+        return max(delay,Double(wait))
+    }
     static func showsBack(_ u:URL) -> Bool {
         if !firstParty(u) {return false}
         let classic=URLComponents(url:u,resolvingAgainstBaseURL:false)?.queryItems?.contains(where:{$0.name=="view" && $0.value=="classic"}) ?? false

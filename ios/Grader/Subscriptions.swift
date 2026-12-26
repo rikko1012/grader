@@ -390,15 +390,16 @@ enum AppleMemberAPI {
         guard case .verified(let t)?=notice() else{return false}
         return t.id != tried
     }
-    private func run(taken:Bool=false,_ action:@escaping (UUID)async throws -> Void) async {
+    private func run(taken:Bool=false,_ action:@escaping (UUID,String?)async throws -> Void) async {
         guard taken || !busy else{return}
         let op=operation
         busy=true;issue=nil;stage = .checking
         defer{if op==operation{busy=false;stage=nil}}
         do {
-            if let prior=await owner?.memberCookie(),!prior.value.hasPrefix("apple.") {throw AccessIssue.conflict}
+            let prior=await owner?.memberCookie()
+            guard PurchaseState.stillExpected(session:prior?.value) else{throw AccessIssue.conflict}
             guard op==operation else{return}
-            try await action(op)
+            try await action(op,prior?.value)
         } catch {
             if op==operation {issue=(error as? AccessIssue) ?? .delivery}
         }
@@ -443,7 +444,15 @@ enum AppleMemberAPI {
         }
         return .refused((error as NSError).code)
     }
-    private func purchase(_ item:Product,op:UUID) async throws {
+    /// A delayed price or readiness check must never open a new sale on a
+    /// different page. A fresh sale and delivery of an existing plan are separate.
+    private func requesting(_ page:PageTicket?,op:UUID)->Bool {
+        guard op==operation,let owner,owner.canUseApple else{return false}
+        guard let page else{return owner.showPlans}
+        let current=owner.ticket
+        return !owner.showPlans && page.web===owner.web && page.page==current.page
+    }
+    private func purchase(_ item:Product,op:UUID,prior:String?,page:PageTicket?=nil) async throws {
         if let existing=try await standing(item) {
             if op==operation{try await open(existing,fresh:false,op:op)}
             return
@@ -460,8 +469,12 @@ enum AppleMemberAPI {
         }
         guard op==operation else{return}
         if let closed{throw closed}
-        await say(.confirm)
-        guard op==operation else{return}
+        guard requesting(page,op:op),let owner else{return}
+        let heard=await say(.confirm)
+        guard page==nil || heard,requesting(page,op:op) else{return}
+        let active=await owner.memberCookie()
+        guard requesting(page,op:op) else{return}
+        guard active?.value==prior else{throw AccessIssue.conflict}
         if let known=notice() {              // named in the last moment
             await say(.checking)
             if op==operation{try await open(known,fresh:false,op:op)}
@@ -505,7 +518,7 @@ enum AppleMemberAPI {
         guard !busy,!loadingPlans,!purchased,!needsRestore,issue != .billing,
               owner?.showPlans==true,let item=products.first(where:{$0.id==plan.product}) else{return}
         let op=operation
-        await run{[self] op in try await purchase(item,op:op)}
+        await run{[self] op,prior in try await purchase(item,op:op,prior:prior)}
         await after(op)
     }
     /// From the page: no sheet of ours in between. Taken at once, so a second tap finds it busy.
@@ -525,7 +538,7 @@ enum AppleMemberAPI {
         }
         if op==operation {
             if let item {
-                await run(taken:true){[self] op in try await purchase(item,op:op)}
+                await run(taken:true){[self] op,prior in try await purchase(item,op:op,prior:prior,page:page)}
                 await settle(op)
                 if op==operation,late{await collect()}
             } else {
@@ -560,7 +573,7 @@ enum AppleMemberAPI {
         guard PurchaseState.stillExpected(session:session) else{cancel();return}
         guard let found=await current(),op==operation,awaiting,!busy,owner.canUseApple else{return}
         if let launch{destination=launch}
-        await run{[self] op in try await open(found,fresh:false,op:op,automatic:true)}
+        await run{[self] op,_ in try await open(found,fresh:false,op:op,automatic:true)}
         await settle(op,quiet:quiet)
         if launch != nil,op==operation,issue != nil{owner.openPlans()}
         // Our own sheet was closed during the question to our server, or Apple has named another plan: once more.
@@ -581,7 +594,7 @@ enum AppleMemberAPI {
     private enum Sync:Sendable {case done, closed, failed}
     func restore() async {
         let op=operation
-        await run{[self] op in
+        await run{[self] op,_ in
             // A plan this phone already knows opens at once. Only without one is Apple asked, which can bring up its sign-in: two minutes for that.
             var held=await look(passing:refused)
             guard op==operation else{return}
@@ -650,7 +663,7 @@ enum AppleMemberAPI {
                 if expected && !busy && owner?.canUseApple==true {
                     // Apple also names a plan here that was sold long ago and never delivered: our server is asked before it is called paid.
                     let op=operation
-                    await self.run{[self] op in try await self.open(change,fresh:false,op:op,automatic:true)}
+                    await self.run{[self] op,_ in try await self.open(change,fresh:false,op:op,automatic:true)}
                     await self.after(op)
                 } else {await self.refresh(force:true)}
                 if expected,self.awaiting,self.notice() != nil{self.tryLater()}          // not open yet

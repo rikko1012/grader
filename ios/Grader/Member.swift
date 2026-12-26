@@ -55,6 +55,10 @@ struct PageTicket {
     @Published var share:URL?
     @Published var auxPage=false
     private var lastSiteURL:URL?
+    private var rootRead:URL?
+    private var rootMethod:String?
+    private var rootRetries=0
+    private var rootRecovery:Task<Void,Never>?
     private var loaded=false
     private var inFlightLogin=false
     private var attempt:UUID?
@@ -185,8 +189,40 @@ struct PageTicket {
             beginLogin(Site.login(for:route=="edge" ? "board":route))
         }else{load(Site.publicRoot)}
     }
+    private func stopRootRead() {
+        rootRecovery?.cancel()
+        rootRecovery=nil
+        rootRead=nil
+        rootMethod=nil
+        rootRetries=0
+    }
+    private func recoverPage(_ response:HTTPURLResponse) -> Bool {
+        guard let target=rootRead,canUseApple,!subscriptions.busy,!showPlans,
+              let delay=Site.readDelay(target,response:response.url,method:rootMethod,
+                                      status:response.statusCode,attempt:rootRetries,
+                                      retryAfter:response.value(forHTTPHeaderField:"Retry-After")) else{return false}
+        let run=generation,original=page,browser=web
+        rootRetries+=1
+        rootMethod=nil
+        let pause=UInt64((delay+Double.random(in:0.05...0.4))*1_000_000_000)
+        rootRecovery?.cancel()
+        rootRecovery=Task { [weak self,weak browser] in
+            do{try await Task.sleep(nanoseconds:pause)}catch{return}
+            guard let self,let browser,browser===self.web,self.rootRead==target,
+                  self.page==original,self.generation==run,self.canUseApple,!Task.isCancelled else{return}
+            self.rootRecovery=nil
+            guard !self.subscriptions.busy,!self.showPlans else{self.stopRootRead();return}
+            // Preserve the requested route without resetting its retry budget.
+            if browser.load(URLRequest(url:target,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:35))==nil {
+                self.failure("Could not refresh the page. Try again.")
+            }
+        }
+        return true
+    }
     private func load(_ target:URL) {
         guard Site.firstParty(target)||Site.testOrigin(target) else{return}
+        stopRootRead()
+        if Site.recoverableRoot(target) && canUseApple {rootRead=target}
         issue=nil
         if target.path=="/auth/login" {beginLogin(target);return}
         if web.url==nil {loading=true}
@@ -268,6 +304,7 @@ struct PageTicket {
     }
     @Published var revision=0
     private func replaceBrowser() {
+        stopRootRead()
         dismissSiteDialog()
         discardExport()
         let config=web.configuration
@@ -313,6 +350,7 @@ struct PageTicket {
     }
     private func beginLogin(_ request:URL){
         guard !inFlightLogin,!signingOut,Site.firstParty(request),request.path=="/auth/login" else{return}
+        stopRootRead()
         // Only opened: nobody has signed in yet, so a purchase still on its way stays this person's. collect() decides when the sign-in closes.
         showPlans=false;subscriptions.stop()
         let start=Site.signInTarget(request,for:web.url), id=UUID()
@@ -420,6 +458,15 @@ struct PageTicket {
         }
         let newWindow=action.targetFrame==nil
         let userTap=action.navigationType == .linkActivated
+        if let target=rootRead {
+            if !newWindow,action.navigationType == .other,!action.shouldPerformDownload,
+               action.request.httpMethod=="GET",Site.recoverableRoot(u),target.host==u.host,
+               (target.fragment==u.fragment || u.fragment==nil) {
+                rootMethod=action.request.httpMethod
+            } else {
+                stopRootRead()
+            }
+        }
         // Without a source frame (iOS before 18.6) only a tap or a new window counts as our page's own, and only while our page is shown.
         let source:URL?
         if let frame=action.source{source=frame.address}else{source=userTap || newWindow ? w.url:nil}
@@ -483,6 +530,9 @@ struct PageTicket {
             signingOut || (inFlightLogin && attempt==nil){
             decisionHandler(.cancel);failure("The account request was interrupted. Please try again.");return
         }
+        if response.isForMainFrame,let r=response.response as? HTTPURLResponse,recoverPage(r){
+            decisionHandler(.cancel);return
+        }
         if !response.canShowMIMEType, response.isForMainFrame {
             decisionHandler(Site.firstParty(response.response.url) ? .download:.cancel);return
         }
@@ -494,6 +544,7 @@ struct PageTicket {
 
     func webView(_ w:WKWebView,didCommit navigation:WKNavigation!){
         guard w===web else{return}
+        stopRootRead()
         page=UUID()
         if logoutNeeded && !signingOut{return}
         issue=nil;loading=false
@@ -531,6 +582,7 @@ struct PageTicket {
         if Site.firstParty(w.url),w.url?.path=="/",w.url?.query==nil{lastSiteURL=w.url}
     }
     private func failure(_ message:String) {
+        stopRootRead()
         if attempt != nil || clearing{return}
         abandonAuth();pending=nil;loading=false;issue=logoutNeeded ? "Sign-out did not finish. Try again or clear this phone’s website data in iPhone options.":message
         control.endRefreshing();signingOut=false

@@ -102,6 +102,27 @@ import JavaScriptCore
         precondition(Site.showsBack(URL(string:"https://propsgrader.com/terms")!))
         precondition(Site.showsBack(URL(string:"https://propsgrader.com/?view=classic#moneylines")!))
         precondition(!Site.showsBack(Site.board()))
+        let boardURL=Site.board()
+        func delay(_ code:Int=503,_ attempt:Int=0,_ hint:String?=nil,
+                   url:URL=Site.board(),response:URL?=Site.memberRoot,method:String?="GET")->Double? {
+            Site.readDelay(url,response:response,method:method,status:code,attempt:attempt,retryAfter:hint)
+        }
+        precondition(Site.recoverableRoot(boardURL))
+        precondition(delay(502)==1 && delay(503,1)==3 && delay(504,2)==7)
+        precondition(delay(url:Site.publicRoot,response:Site.publicRoot)==1)
+        precondition(delay(503,3)==nil && delay(503,-1)==nil)
+        precondition(delay(503,1," 6 ")==6 && delay(502,2,"1")==7)
+        for hint in ["-1","1.5","NaN","Thu, 01 Jan 2099 00:00:00 GMT","13",""] {
+            precondition(delay(503,0,hint)==nil)
+        }
+        for code in [200,301,401,403,404,429,500] {precondition(delay(code)==nil)}
+        for method in ["POST","PUT","DELETE",nil] {precondition(delay(method:method)==nil)}
+        for text in ["auth/logout","auth/login","auth/callback","api/apple/purchase","?code=one","checkout"] {
+            let url=URL(string:text,relativeTo:Site.memberRoot)!.absoluteURL
+            precondition(delay(url:url)==nil && delay(response:url)==nil)
+        }
+        precondition(delay(response:nil)==nil && delay(response:Site.publicRoot)==nil)
+        precondition(delay(url:URL(string:"https://example.com/")!)==nil)
         precondition(!Site.showsBack(Site.login(for:"board")))
         precondition(Site.purchaseRoot(environment:"Production")==Site.memberRoot)
         precondition(Site.purchaseRoot(environment:"Sandbox")==Site.memberRoot)
