@@ -154,7 +154,8 @@ def research_body(sport, data):
     key = (sport, data.get('version'), data.get('built_at'), pp.get('checked_at') if isinstance(pp, dict) else None,
            reliability.enabled(), _signature(directory / 'research.json'),
            _signature(directory / 'forecasts.json'), _signature(directory / 'images.json'),
-           _signature(directory / expansion_ladder.FILE) if expansion_ladder.enabled() else None)
+           _signature(directory / expansion_ladder.FILE) if expansion_ladder.enabled() else None,
+           _signature(directory / expansion_ladder.SECOND) if sport == "soccer" and expansion_ladder.enabled() else None)
     instant = datetime.now(timezone.utc).timestamp()
     with _SNAPSHOT_LOCK:
         hit = _RESEARCH_BODIES.get(key)
@@ -1957,12 +1958,15 @@ def _shared_pp(sport):
     try:
         with pp_slate.Current() as snap:
             at=snap.observed
+            preserve = None
             path=directory/"board.json"
             if path.is_file() and path.stat().st_size<=board_limit(sport):
                 previous=_read_json(path,{})
                 old=((previous.get("sources") or {}).get("prizepicks") or {}) if isinstance(previous,dict) else {}
                 if old.get("ok") and old.get("checked_at") and parse_utc(old["checked_at"])>parse_utc(at):
                     return None
+                if old.get("ok") and old.get("combined") and not old.get("carried"):
+                    preserve = old.get("checked_at")
                 del previous
             directory.mkdir(parents=True,exist_ok=True)
             rows,seen,status=[],set(),[]
@@ -1994,9 +1998,13 @@ def _shared_pp(sport):
                     refresh_age_s=_age_s(at,now_utc()),parsed=len(found),kept=count,on_board=count,
                     seen=picked["seen"],alt_seen=picked["alt_seen"],alt_kept=picked["alt_kept"]))
             source=dict(ok=True,checked_at=at,offers=len(rows),received=sum(x["seen"] for x in status),combined=True)
+            if sport == "soccer" and expansion_ladder.enabled():
+                source["ladder"] = dict(state="unread", at=at)
             if ladder is not None:
                 try:
-                    ladder.save(directory)
+                    receipt = ladder.save(directory, preserve=preserve)
+                    if receipt and sport == "soccer":
+                        source["ladder"] = receipt
                 except (OSError, TypeError, ValueError):
                     pass
             if sport=="soccer":

@@ -80,11 +80,78 @@ def advance(prev, records, now):
         return dict(prior, unread=True)
 
 
+def _alternates(doc, now, index, extras, pages, views):
+    """Compare worker selection with the current, validated member response.
+    Raw group counts include conflicts and locks, never count them as missing.
+    None means this source did not prove the status of the last incident.
+    """
+    source = (doc.get("sources") or {}).get("prizepicks") or {}
+    receipt = source.get("ladder")
+    if not receipt or source.get("ok") is not True or not source.get("combined") or source.get("carried"):
+        return None
+    from workspace_expansion_ladder import _ts
+    seen = _ts(source["checked_at"])
+    if not 0 <= now - seen < 300:
+        return None
+    if receipt.get("state") != "read" or _ts(receipt["at"]) != seen:
+        return "unread"
+    if doc.get("omitted_offers") or (doc.get("invalid_rows") or {}).get("offers"):
+        return "incomplete"
+    selection = doc.get("pp_ladder") or {}
+    state = selection.get("state")
+    if state == "unmatched" or not state or _ts(selection["at"]) != seen:
+        return "unmatched"
+    if state == "limited":
+        return "limited"
+    if state == "empty":
+        return "ok"
+    counts = selection.get("counts") or {}
+    if state != "read" or any(type(counts.get(k)) is not int or counts[k] < 0
+                              for k in ("linked_groups", "extra_groups", "more_groups")):
+        return "unread"
+    # Exact eligibility may narrow between capture and render. A whole
+    # category absent needs investigation, not automatic re-admission.
+    if views and ((counts["extra_groups"] and not extras) or
+                  (counts["more_groups"] and not (pages or {}).get("all"))):
+        return "review"
+    if counts["linked_groups"] and not any(v.get("ladder") for v in index.values()):
+        return "review"
+    return "ok"
+
+
+def alternates(gap, prev, doc, now, index, extras, pages, views):
+    """Keep a short receipt when an alternate-line issue begins and ends
+    entirely between scheduled checks. Only a matched new read clears it."""
+    if os.getenv("SCOUT_PUBLICATION_WATCH", "1") == "0":
+        return
+    prior = (prev or {}).get("publication_watch") or {}
+    try:
+        state = _alternates(doc, now, index, extras, pages, views)
+    except Exception:
+        state = "unread"
+    old = prior.get("alt_open")
+    closed = list(prior.get("alt_closed") or [])
+    if state == "ok":
+        if old and old[0] < now:
+            closed.append((old[0], now, old[1]))
+        elif old:
+            gap["alt_open"] = old
+    elif state:
+        gap["alt_open"] = (old[0] if old else now, state)
+    elif old and 0 <= now - old[0] < DAY:
+        gap["alt_open"] = old
+    closed = [row for row in closed if 0 <= now-row[0] < DAY]
+    if closed:
+        gap["alt_closed"] = closed[-LIMIT:]
+
+
 def summary(snap):
     state = snap.get("publication_watch") or {}
-    if not (state.get("closed") or state.get("waiting") or state.get("unread")):
+    if not (state.get("closed") or state.get("waiting") or state.get("unread")
+            or state.get("alt_open") or state.get("alt_closed")):
         return {}
-    return {"active": len(state.get("waiting") or {}),
+    return {**{k:state[k] for k in ("alt_open", "alt_closed") if state.get(k)},
+            "active": len(state.get("waiting") or {}),
             "since": state.get("start"), "at": snap.get("built_at") or snap.get("at"),
             "retired": state.get("retired", 0), "closed": state.get("closed") or [],
             "unread": bool(state.get("unread"))}
@@ -106,6 +173,15 @@ def judge(sport, report, mem, now, level, note, pending, clear_s):
         return level, note, pending
     if signal.get("unread"):
         return "wrong", note + ". The publication check failed", True
+    if signal.get("alt_open"):
+        mem.get("publication_clear", {}).pop(rid, None)
+        first_alt, why = signal["alt_open"]
+        action = {"unmatched":"do not match this refresh", "unread":"could not be read",
+                  "limited":"exceeded the response limit", "incomplete":"have incomplete source rows",
+                  "review":"need an eligibility check"}.get(why, "need verification")
+        note += ". PrizePicks alternate lines " + action
+        level = "wrong" if level == "wrong" or not _time(first_alt, now) or now-first_alt >= 60 else "look"
+        pending = True
     n, first = signal.get("active"), signal.get("since")
     if n and (type(n) is not int or n < 0 or not _time(first, now)):
         return "wrong", note + ". The publication check is incomplete", True
@@ -119,10 +195,15 @@ def judge(sport, report, mem, now, level, note, pending, clear_s):
         if type(count) is not int or type(gone) is not int or not 0 <= gone <= count or count == 0:
             continue
         episodes.append((begin, stop, count, gone))
+    for begin, stop, _ in (signal.get("alt_closed") or [])[-LIMIT:]:
+        if _time(begin, now) and _time(stop, now) and now - DAY < begin < stop:
+            episodes.append((begin, stop, None, 0))
     if not episodes:
         return level, note, pending
+    episodes.sort(key=lambda row:row[1])
     begin, stop, count, gone = episodes[-1]
-    extra = f". {len(episodes)} recent publication gaps. Last affected {count} offers"
+    extra = f". Recent publication gaps {len(episodes)}"
+    extra += f". Last affected {count} offers" if count else ". Last involved PrizePicks alternate lines"
     if gone:
         extra += f", {gone} left before recheck"
     if pending or level not in ("good", "look"):

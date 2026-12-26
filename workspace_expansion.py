@@ -1409,6 +1409,9 @@ def _build(srv, sport):
     deadline = min(deadline, sample_due)
     import publication_watch
     gap = publication_watch.advance(prev, records, now)
+    if sport == "soccer" and ladder.enabled():
+        publication_watch.alternates(gap, prev, doc if not quote_only else {}, now,
+                                     index, extras, pages, view_only_on())
     _SNAP[sport] = {'etag': etag if isinstance(etag, str) else None,
                     'publication_watch': gap,
                     'primary_parity': primary_offer_parity.check(

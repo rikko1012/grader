@@ -14,6 +14,7 @@ from . import expansion_offers as adapters
 from .contracts import parse_utc
 
 FILE = "pp-alternates.json"
+SECOND = "pp-alternates-next.json"
 LIMIT = 8_000_000
 MAX_ROWS = 18000
 MAX_EXTRAS = {"soccer":192, "tennis":64}
@@ -22,6 +23,28 @@ MAX_APPEND = 2_500_000
 
 def enabled():
     return os.getenv("SCOUT_EXPANSION_PP_LADDER", "1") == "1"
+
+
+def _matches(path, sport, stamp):
+    # Capture.document and atomic_json put this fixed header before the
+    # groups. Read only the prefix to choose a slot. Verify the full file
+    # again after opening it, as a publisher may have replaced it.
+    header = json.dumps(dict(sport=sport, observed_at=stamp), separators=(",", ":"))[:-1].encode("ascii")
+    try:
+        with path.open("rb") as stream:
+            return stream.read(len(header)) == header
+    except FileNotFoundError:
+        return False
+
+
+def _receipt(raw):
+    return dict(state="read", at=raw["observed_at"], groups=len(raw["groups"]),
+                prices=sum(len(rungs) for _, rungs in raw["groups"]))
+
+
+def _counts():
+    return dict(linked_groups=0, linked_prices=0, extra_groups=0, extra_prices=0,
+                more_groups=0, more_prices=0, omitted_groups=0, omitted_prices=0)
 
 
 def _eligible(p, games):
@@ -94,11 +117,22 @@ class Capture:
         if len(json.dumps(doc, separators=(",", ":"))) <= LIMIT:
             return doc
 
-    def save(self, directory):
+    def save(self, directory, *, preserve=None):
         from .expansion_history import atomic_json
         doc = self.document()
         if doc is not None:
-            atomic_json(directory / FILE, doc)
+            path = directory / FILE
+            if self.sport == "soccer":
+                # The collector writes this before the UD and odds passes.
+                # Never replace the published board's slot while it is live,
+                # including when the next board fails and is retried.
+                old = adapters.timestamp(preserve) if preserve else None
+                other = directory / SECOND
+                if (_matches(other, self.sport, self.at)
+                        or (old and old != self.at and _matches(path, self.sport, old))):
+                    path = other
+            atomic_json(path, doc)
+            return _receipt(doc)
 
 
 def selection(directory, sport, data, instant, *, current=None):
@@ -110,14 +144,32 @@ def selection(directory, sport, data, instant, *, current=None):
     stamp = adapters.timestamp(src["checked_at"])
     if not 0 <= instant - parse_utc(stamp).timestamp() < 300:
         return
-    raw = current
-    if raw is None:
-        path = directory / FILE
-        if not path.is_file() or path.stat().st_size > LIMIT:
-            return
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    if raw.get("observed_at") != stamp or raw.get("sport") != sport:
+    receipt = src.get("ladder") if sport == "soccer" else None
+    if receipt is not None and (not isinstance(receipt, dict) or receipt.get("state") != "read"):
         return
+    mismatch = dict(at=stamp, state="unmatched", counts=_counts()) if receipt is not None else None
+    try:
+        raw = current
+        if raw is None:
+            path = directory / FILE
+            if sport == "soccer" and _matches(directory / SECOND, sport, stamp):
+                path = directory / SECOND
+            if not path.is_file() or path.stat().st_size > LIMIT:
+                return mismatch
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        if raw.get("observed_at") != stamp or raw.get("sport") != sport:
+            return mismatch
+        if receipt is not None and receipt != _receipt(raw):
+            return mismatch
+        block = _join(sport, data, instant, stamp, raw)
+    except (AttributeError, TypeError, KeyError, ValueError, OSError, OverflowError, IndexError):
+        return mismatch
+    if not block and receipt is not None:
+        return dict(at=stamp, state="empty", counts=_counts())
+    return block
+
+
+def _join(sport, data, instant, stamp, raw):
     from .expansion_research import key
     standards, ids = defaultdict(list), set()
     for o in data.get("offers") or []:
@@ -163,6 +215,13 @@ def selection(directory, sport, data, instant, *, current=None):
                 break
     if linked or extra:
         block = dict(at=stamp, linked=linked, extra=extra)
+        if sport == "soccer":
+            counts = _counts()
+            counts.update(linked_groups=len(linked), linked_prices=sum(len(r[2]) for r in linked),
+                          extra_groups=len(extra), extra_prices=sum(len(r[1]) for r in extra),
+                          more_groups=sum(len(rows) for rows in by_stat.values()),
+                          more_prices=sum(len(r[-1]) for rows in by_stat.values() for r in rows))
+            block.update(state="read", counts=counts)
         if by_stat:
             # One bounded stream of compact rows. The member process indexes
             # these once per changed slate and opens only the requested page.
@@ -186,7 +245,18 @@ def append(body, directory, sport, data, instant, *, current=None):
         extra = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode("ascii")
         room = min(MAX_APPEND, 16 * 1024 * 1024 - len(body) - 32)
         if len(extra) > room and doc.pop("more", None):
+            if "counts" in doc:
+                doc["state"] = "limited"
+                c = doc["counts"]
+                c.update(omitted_groups=c["more_groups"], omitted_prices=c["more_prices"],
+                         more_groups=0, more_prices=0)
             extra = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode("ascii")
+        if len(extra) > room and doc.get("state") in ("read", "limited"):
+            c = doc["counts"]
+            totals = _counts()
+            for field in ("groups", "prices"):
+                totals["omitted_" + field] = sum(c[k+"_"+field] for k in ("linked", "extra", "more", "omitted"))
+            extra = json.dumps(dict(at=doc["at"], state="limited", counts=totals), separators=(",", ":")).encode("ascii")
         if len(extra) <= room:
             sep = b'' if body == b'{}' else b','
             return b"".join((memoryview(body)[:-1], sep, b'"pp_ladder":', extra, b'}'))
