@@ -24,7 +24,7 @@ import JavaScriptCore
         precondition(share("0","USD")==nil)
 
         let faults:[AccessIssue]=[.interrupted,.conflict,.unavailable,.verification,.missing,.pending,.delivery,.disabled,.unreachable,
-                                  .offline,.notAllowed,.notSold,.billing,.restoring,.refused(7),.closed,.ended]
+                                  .offline,.notAllowed,.notSold,.billing,.restoring,.restoreClosed,.refused(7),.closed,.ended]
         // Only these four always come before Apple's payment sheet. All others may follow it, and Apple can sell a plan after its sheet has
         // closed: they never say that nothing was bought or charged. Nor does any, once this person has been to that sheet.
         let before:[AccessIssue]=[.unavailable,.disabled,.unreachable,.billing]
@@ -66,6 +66,8 @@ import JavaScriptCore
         precondition(PurchaseState.stillExpected(session:nil) && PurchaseState.stillExpected(session:"apple.x.y"))
         for whop in ["user_1.x.y","apple","","whop.apple.x"] {precondition(!PurchaseState.stillExpected(session:whop))}
         precondition(AccessIssue.closed.wayOn(paid:false) == .again)
+        precondition(AccessIssue.restoreClosed.wayOn(paid:false) == .restore)
+        precondition(!AccessIssue.restoreClosed.words(paid:false).contains("payment"))
         precondition(AccessIssue.ended.wayOn(paid:false) == .manage && AccessIssue.billing.wayOn(paid:false) == .manage && AccessIssue.unavailable.wayOn(paid:false) == .reload)
         precondition(AccessIssue.conflict.wayOn(paid:false) == .close && AccessIssue.unreachable.wayOn(paid:false) == .again)
 

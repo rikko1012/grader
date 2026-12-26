@@ -203,12 +203,19 @@ enum AppleMemberAPI {
         restoreRequested=restore
         issue=nil;purchased=false;products=[]
     }
+    // An interrupted restore must not lead straight into checkout. The existing
+    // proof and Apple's billing settings work independently of the price list.
+    var needsRestore:Bool { !purchased && issue?.wayOn(paid:false) == .restore }
+    static var sheetPlans:@Sendable () async -> [Product]? = {try? await SubscriptionAccess.plans(fresh:true)}
+    static var syncPurchases:@Sendable () async throws -> Void = {try await AppStore.sync()}
     func start() async {
         if restoreRequested {
+            let op=operation
             restoreRequested=false
             await Task{await restore()}.value          // not ended by the sheet that asked for it
-            if owner?.showPlans != true{return}
+            guard operation==op,owner?.showPlans==true else{return}
         }
+        if purchased || issue == .billing || needsRestore{return}
         await load()
 #if DEBUG && targetEnvironment(simulator)
         pose()
@@ -219,7 +226,8 @@ enum AppleMemberAPI {
         loadingPlans=true
         if issue == .unavailable{issue=nil}
         defer{if op==operation {loadingPlans=false}}
-        let rows=(try? await Self.plans(fresh:true)) ?? []
+        let read=Self.sheetPlans
+        let rows:[Product]=await within(8,read) ?? []
         guard op==operation else{return}
         products=rows
         if rows.contains(where:{$0.id==plan.product}){return}
@@ -316,15 +324,21 @@ enum AppleMemberAPI {
     }
     /// The person hears that the plan is paid, then the board opens. `fresh`: Apple sold it just now, so that is heard at once. A plan that is
     /// only in the phone's own record may have ended or been refunded: our server is asked first, and nobody is called subscribed before.
-    private func open(_ proof:Proof, fresh new:Bool, op:UUID) async throws {
+    private func open(_ proof:Proof, fresh new:Bool, op:UUID, automatic:Bool=false) async throws {
         guard case .verified(let t)=proof else{throw AccessIssue.verification}
+        let existing=await owner?.memberCookie()
+        guard op==operation else{return}
+        if let existing,!existing.value.hasPrefix("apple."){throw AccessIssue.conflict}
         if new{sure=(t.id,Date())}
         let fresh=t.id==sure?.id && abs(sure?.at.timeIntervalSinceNow ?? 0)<Self.grace          // later on our server's word comes first again
         tried=t.id
         if fresh{await paid()}
         guard op==operation else{return}
         let cookie:HTTPCookie
-        do {cookie=try await ticket(proof,op:op)}
+        // Late approvals are delivered automatically. Like a silent renewal,
+        // only the same verified subscription may replace an existing member.
+        // A deliberate purchase or Restore remains a cookie-free exchange.
+        do {cookie=try await ticket(proof,op:op,renewing:automatic ? existing:nil)}
         catch {
             guard op==operation else{return}
             let ended=(error as? AccessIssue) == .ended
@@ -342,7 +356,7 @@ enum AppleMemberAPI {
         guard op==operation else{return}
         if !fresh{await paid()}
         guard op==operation else{return}
-        try await grant(proof,cookie,target:destination ?? Site.board(),op:op)
+        try await grant(proof,cookie,target:destination ?? Site.board(),op:op,replacing:existing?.value)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
     private func paid() async {
@@ -527,15 +541,26 @@ enum AppleMemberAPI {
     }
     /// The sign-in has closed, or Apple answered an attempt that was over by then. Transaction.updates does not name such a plan a second
     /// time before the next launch, so it is looked up here. Signed in with Whop: another person, and nothing opens by itself any more.
-    func collect(again:Bool=false,quiet:Bool=false) async {
+    func collectBeforeLogin(_ target:URL) async -> Bool {
+        guard awaiting,let owner,owner.canUseApple else{return false}
+        let before=owner.revision,op=operation
+        await collect(launch:target)
+        // A successful delivery installed its own board. A failed delivery
+        // with an actual proof now has its recovery sheet. Neither needs Whop.
+        return before != owner.revision || op != operation || busy || owner.showPlans
+    }
+    func collect(again:Bool=false,quiet:Bool=false,launch:URL?=nil) async {
         guard awaiting,!busy,let owner,owner.canUseApple else{return}
         let op=operation
         let session=await owner.memberCookie()?.value
         guard op==operation,!busy else{return}
+        if launch != nil,session != nil{return}
         guard PurchaseState.stillExpected(session:session) else{cancel();return}
         guard let found=await current(),op==operation,awaiting,!busy,owner.canUseApple else{return}
-        await run{[self] op in try await open(found,fresh:false,op:op)}
+        if let launch{destination=launch}
+        await run{[self] op in try await open(found,fresh:false,op:op,automatic:true)}
         await settle(op,quiet:quiet)
+        if launch != nil,op==operation,issue != nil{owner.openPlans()}
         // Our own sheet was closed during the question to our server, or Apple has named another plan: once more.
         if op != operation || late,!again{await collect(again:true,quiet:quiet)}
     }
@@ -571,9 +596,10 @@ enum AppleMemberAPI {
                 }
             }
             if case .plan=held{}else{
+                let syncPurchases=Self.syncPurchases
                 let sync:Sync?=await within(120){
                     do {
-                        try await AppStore.sync()
+                        try await syncPurchases()
                         return Sync.done
                     }
                     catch StoreKitError.userCancelled {return Sync.closed}
@@ -581,7 +607,7 @@ enum AppleMemberAPI {
                 }
                 guard op==operation else{return}
                 if notice()==nil {
-                    if sync == .closed{throw AccessIssue.closed}
+                    if sync == .closed{throw AccessIssue.restoreClosed}
                     guard sync == .done else{throw AccessIssue.restoring}
                 }
                 held=await look(passing:refused)
@@ -622,7 +648,7 @@ enum AppleMemberAPI {
                 if expected && !busy && owner?.canUseApple==true {
                     // Apple also names a plan here that was sold long ago and never delivered: our server is asked before it is called paid.
                     let op=operation
-                    await self.run{[self] op in try await self.open(change,fresh:false,op:op)}
+                    await self.run{[self] op in try await self.open(change,fresh:false,op:op,automatic:true)}
                     await self.after(op)
                 } else {await self.refresh(force:true)}
                 if expected,self.awaiting,self.notice() != nil{self.tryLater()}          // not open yet

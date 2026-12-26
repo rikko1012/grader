@@ -140,7 +140,15 @@ struct PageTicket {
 #endif
         ready=true
         subscriptions.observe()
-        if let line=inbound{inbound=nil;openShared(line);return}
+        if let line=inbound{
+            inbound=nil
+            let requestID=generation
+            if await subscriptions.collectBeforeLogin(line){return}
+            guard generation==requestID else{return}
+            openShared(line)
+            await refreshApple()
+            return
+        }
         await quickAction(launchRoute)
         await refreshApple()
         await subscriptions.collect()            // a plan Apple sold while the app was closed, also if its own notice does not come
@@ -169,6 +177,10 @@ struct PageTicket {
             load(Site.board(route=="edge" ? "board":route));return
         }
         if Site.shortcuts[route] != nil {
+            // An approval from a previous launch may have no new StoreKit notice.
+            // Give it the requested route before presenting a Whop login.
+            if await subscriptions.collectBeforeLogin(Site.board(route=="edge" ? "board":route)){return}
+            guard generation==requestID,!inFlightLogin,!signingOut,!logoutNeeded else{return}
             if web.url==nil{load(Site.publicRoot)}
             beginLogin(Site.login(for:route=="edge" ? "board":route))
         }else{load(Site.publicRoot)}
@@ -640,7 +652,9 @@ extension GraderSession {
         let previous=await memberCookie()
         guard canUseApple,operation==subscriptions.operation,
               previous?.value.hasPrefix("apple.") != false,previous==nil || previous?.domain==cookie.domain,
-              destination != nil || (previous != nil && previous?.value==replacing) else{throw AccessIssue.conflict}
+              // The incoming cookie may only replace the session that was here
+              // when this exchange began. A new member can arrive even on first login.
+              previous?.value==replacing,destination != nil || previous != nil else{throw AccessIssue.conflict}
         await store.setCookie(cookie)
         let current=await memberCookie()
         guard canUseApple,operation==subscriptions.operation,current?.value==cookie.value else{

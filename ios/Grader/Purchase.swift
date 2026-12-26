@@ -41,7 +41,7 @@ enum WayOn {case again, reload, restore, manage, close, board}
 
 enum AccessIssue:Error,Equatable {
     case interrupted, conflict, unavailable, verification, missing, pending, delivery, disabled, unreachable
-    case offline, notAllowed, notSold, billing, restoring, refused(Int)
+    case offline, notAllowed, notSold, billing, restoring, restoreClosed, refused(Int)
     /// Over without a word about a purchase. The person closed it, or it was turned down: Apple answers both alike, so the words fit both.
     /// Our own sheet shows them. The page hears "cancelled" and has the same sentence itself.
     case closed
@@ -78,6 +78,7 @@ enum AccessIssue:Error,Equatable {
         case .pending:return "Waiting for approval. Your board opens here once Apple confirms it. Nothing is charged before that."
         case .verification,.delivery:return "Apple took the order, but its record couldn’t be checked. Tap Restore purchases. That never charges you."
         case .missing:return "Apple shows no active Prop Grader plan for this Apple Account. Restoring never charges you."
+        case .restoreClosed:return "Restore was canceled. Tap Restore to check your Apple subscription again. Restoring never charges you."
         case .restoring:return "Apple didn’t share your purchases. Check your connection and your Apple Account, then try again. Restoring never charges you."
         }
     }
@@ -87,7 +88,7 @@ enum AccessIssue:Error,Equatable {
         case .unavailable:return .reload
         case .billing,.ended:return .manage
         case .conflict:return .close
-        case .verification,.delivery,.restoring:return .restore
+        case .verification,.delivery,.restoring,.restoreClosed:return .restore
         default:return .again
         }
     }

@@ -52,6 +52,7 @@ struct SubscriptionSheet:View {
     private var paid:Bool {access.purchased && access.issue != nil}
     /// Apple still tries to take an earlier payment: nothing is on sale until that is settled.
     private var due:Bool {access.issue == .billing && !paid}
+    private var recovering:Bool {access.needsRestore}
 
     var body:some View {
         NavigationStack {
@@ -76,7 +77,7 @@ struct SubscriptionSheet:View {
     private var offer:some View {
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
-                Text(paid ? "You’re subscribed.":(due ? "Your payment is due.":"Get today’s board."))
+                Text(paid ? "You’re subscribed.":(due ? "Your payment is due.":(recovering ? "Restore your access.":"Get today’s board.")))
                     .font(.largeTitle.weight(.heavy)).tracking(-0.9)
                     .accessibilityAddTraits(.isHeader)
                 if paid {
@@ -84,6 +85,9 @@ struct SubscriptionSheet:View {
                         .font(.body).foregroundStyle(.white)
                 } else if due {
                     Text("Update your payment method with Apple. Then tap Restore purchases to open your board.")
+                        .font(.body).foregroundStyle(.white)
+                } else if recovering {
+                    Text("Check the Apple Account that purchased Prop Grader. You can restore your plan without paying again.")
                         .font(.body).foregroundStyle(.white)
                 } else {
                     // With very large type the plans and their terms come first: they are what the button under them is about.
@@ -189,7 +193,7 @@ struct SubscriptionSheet:View {
                 .contentShape(RoundedRectangle(cornerRadius:16))
             }
             .buttonStyle(.plain).disabled(working)
-            if !type.isAccessibilitySize && !paid && !due {terms.multilineTextAlignment(.center)}
+            if !type.isAccessibilitySize && !paid && !due && !recovering {terms.multilineTextAlignment(.center)}
             ViewThatFits(in:.horizontal) {
                 HStack(spacing:24){links}
                 VStack(spacing:0){links}
@@ -208,8 +212,10 @@ struct SubscriptionSheet:View {
         }
     }
     @ViewBuilder private var links:some View {
-        Button{Task{await access.restore()}} label:{small("Restore purchases")}
-            .disabled(access.busy || access.loadingPlans)
+        if !recovering {
+            Button{Task{await access.restore()}} label:{small("Restore purchases")}
+                .disabled(access.busy || access.loadingPlans)
+        }
         Link(destination:URL(string:"https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!){small("Terms of Use")}
         Link(destination:Site.publicRoot.appendingPathComponent("privacy")){small("Privacy")}
     }
@@ -234,8 +240,7 @@ struct SubscriptionSheet:View {
                     }
                 }
             case .close:way("Go back and sign out"){dismiss()}
-            case .restore:way("Restore purchases"){Task{await access.restore()}}
-            case .again,.reload,.board:EmptyView()          // the button right under it
+            case .restore,.again,.reload,.board:EmptyView()          // the button right under it
             }
         }
         .frame(maxWidth:.infinity,alignment:.leading)
@@ -253,16 +258,16 @@ struct SubscriptionSheet:View {
         if access.busy {return access.stage == .confirm ? "Confirm with Apple":"Checking"}
         if access.loadingPlans {return "Loading plans"}
         if paid {return "Open my board"}
+        if recovering {return "Restore purchases"}
         if due {return "Open my Apple subscription"}
         guard let item else{return "Load the plans again"}
         return "Subscribe for "+access.plan.price(item.displayPrice)
     }
     private func act() {
-        Task {
-            if paid {await access.restore()}
-            else if due {access.manage()}
-            else if item==nil {await access.load()}
-            else {await access.buy()}
-        }
+        // Capture the purpose of this tap before an asynchronous status change.
+        if paid || recovering {Task{await access.restore()}}
+        else if due {access.manage()}
+        else if item==nil {Task{await access.load()}}
+        else {Task{await access.buy()}}
     }
 }

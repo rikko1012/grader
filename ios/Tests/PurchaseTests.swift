@@ -18,7 +18,7 @@ final class MemberServer:URLProtocol {
     static var orders:[Order] {lock.withLock{sold}}
     static var questions:Int {lock.withLock{asked}}
     private static var held=false,down=false,kept=false,refusing=false,broken=false
-    enum Reply {case ok, staleOnce, billing, changed, legacy}
+    enum Reply {case ok, staleOnce, billing, changed, legacy, otherMember}
     private static var nextReply=Reply.ok, replyCount=0
     static var replies:Int {lock.withLock{replyCount}}
     static func reply(_ mode:Reply){lock.withLock{nextReply=mode;replyCount=0}}
@@ -81,7 +81,9 @@ final class MemberServer:URLProtocol {
             }
             if mode == .staleOnce{answer(url,403,[:],["error":"not_entitled"]);return}
             if mode == .billing{answer(url,403,[:],["error":"not_entitled","reason":"billing_retry"]);return}
-            if mode == .changed{answer(url,409,[:],["error":"session_changed"]);return}
+            // Like the server, only a request that pins a previous member can
+            // refuse a different original transaction. An unbound Restore succeeds.
+            if mode == .changed || (mode == .otherMember && renewing){answer(url,409,[:],["error":"session_changed"]);return}
             Self.lock.withLock{Self.sold.append(order)}
             let end=Date().addingTimeInterval(15)
             while Self.lock.withLock({Self.kept}),Date()<end {Thread.sleep(forTimeInterval:0.05)}
@@ -224,6 +226,34 @@ final class MemberServer:URLProtocol {
         try await board(Self.monthly,after:before)
         XCTAssertEqual(bought,1)
     }
+    func testShortcutCollectsAnApprovedOrderBeforeShowingLogin() async throws {
+        let waiting=try await askToBuy(.monthly)
+        session.subscriptions=SubscriptionAccess(owner:session)
+        try store.approveAskToBuyTransaction(identifier:waiting)
+        try await until("the verified approval"){await SubscriptionAccess.listed(nil) != nil}
+        let before=session.revision
+        await session.quickAction("picks")
+        XCTAssertFalse(session.signingIn)
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+    }
+    func testSharedLineLaunchWithAnApprovedOrderUsesRestoreOnFailure() async throws {
+        let waiting=try await askToBuy(.monthly)
+        session.subscriptions=SubscriptionAccess(owner:session)
+        try store.approveAskToBuyTransaction(identifier:waiting)
+        try await until("the verified approval"){await SubscriptionAccess.listed(nil) != nil}
+        MemberServer.fail(true)
+        let line=try XCTUnwrap(Site.shareURL(["nba","player","points","full_game","prizepicks","11.5"]))
+        let handled=await access.collectBeforeLogin(line)
+        XCTAssertTrue(handled && session.showPlans && !session.signingIn)
+        XCTAssertEqual(access.issue,.delivery)
+        XCTAssertTrue(access.needsRestore)
+        MemberServer.fail(false)
+        let before=session.revision
+        await access.restore()
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+    }
     func testAskToBuyApprovedAfterTheSignInWasOnlyOpened() async throws {
         let waiting=try await askToBuy(.yearly)
         try await openSignIn()
@@ -257,6 +287,58 @@ final class MemberServer:URLProtocol {
         let now=await session.memberCookie()
         XCTAssertEqual(now?.value,member.value)
         XCTAssertTrue(MemberServer.orders.isEmpty && !session.showPlans)
+    }
+    private func putDifferentAppleSession() async throws ->String {
+        let headers=["Set-Cookie":"cs2s=apple.test-other; Path=/; Max-Age=3600; Secure; HttpOnly"]
+        let other=try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields:headers,for:Site.memberRoot).first)
+        await session.web.configuration.websiteDataStore.httpCookieStore.setCookie(other)
+        let active=await session.memberCookie()
+        XCTAssertEqual(active?.value,other.value)
+        return other.value
+    }
+    func testLateApprovalCannotReplaceAnExistingAppleMember() async throws {
+        try await boughtBefore(.monthly)
+        let other=try await putDifferentAppleSession()
+        UserDefaults.standard.set(true,forKey:"pg.apple.awaiting")
+        MemberServer.reply(.otherMember)
+        let before=session.revision
+        await access.collect(quiet:true)
+        let active=await session.memberCookie()
+        XCTAssertEqual(active?.value,other)
+        XCTAssertEqual(session.revision,before)
+        XCTAssertEqual(MemberServer.replies,1)
+        XCTAssertTrue(MemberServer.orders.isEmpty)
+        XCTAssertEqual(access.issue,.conflict)
+    }
+    func testStoreNoticeCannotReplaceAnExistingAppleMember() async throws {
+        let waiting=try await askToBuy(.monthly)
+        let other=try await putDifferentAppleSession()
+        MemberServer.reply(.otherMember)
+        let before=session.revision
+        try store.approveAskToBuyTransaction(identifier:waiting)
+        try await until("the approval was checked"){MemberServer.replies>0 && !self.access.busy}
+        let active=await session.memberCookie()
+        XCTAssertEqual(active?.value,other)
+        XCTAssertEqual(session.revision,before)
+        XCTAssertTrue(MemberServer.orders.isEmpty)
+        XCTAssertEqual(access.issue,.conflict)
+    }
+    func testNewSessionDuringAutomaticDeliveryWins() async throws {
+        try await boughtBefore(.monthly)
+        UserDefaults.standard.set(true,forKey:"pg.apple.awaiting")
+        MemberServer.keepOrders()
+        defer{MemberServer.release()}
+        let before=session.revision
+        let exchange=Task{await self.access.collect(quiet:true)}
+        try await until("the delayed delivery began"){MemberServer.orders.count==1}
+        let other=try await putDifferentAppleSession()
+        MemberServer.release()
+        await exchange.value
+        let active=await session.memberCookie()
+        XCTAssertEqual(active?.value,other)
+        XCTAssertEqual(session.revision,before)
+        XCTAssertEqual(access.issue,.conflict)
+        XCTAssertEqual(bought,1)
     }
     func testAskToBuyApprovedDuringAnotherAttemptThatFails() async throws {
         try await approvedDuringAnotherAttempt(for:.monthly,failing:true)
@@ -380,6 +462,59 @@ final class MemberServer:URLProtocol {
         XCTAssertEqual(session.revision,revision)
         XCTAssertEqual(bought,1)
     }
+    /// Delay a *successful* response for the original account until another sign-in owns the phone.
+    /// The logout hook cancels SubscriptionAccess, and the site clears and replaces its HTTP-only cookie.
+    /// Drive those effects locally. No real sign-in or logout request leaves the test.
+    func testInFlightRenewalCannotUndoSignOutAndImmediateSignIn() async throws {
+        try await assertRenewalRespectsReplacement(cancelOnLogout:true)
+    }
+    /// A web session can change even when no native operation changed. Require the exact original cookie as well.
+    func testInFlightRenewalCannotSwapAnotherAppleMembersCookie() async throws {
+        try await assertRenewalRespectsReplacement(cancelOnLogout:false)
+    }
+    private func assertRenewalRespectsReplacement(cancelOnLogout:Bool) async throws {
+        let before=session.revision
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+        let first=await session.memberCookie()
+        let old=try XCTUnwrap(first)
+        let source=access.operation
+        let revision=session.revision
+        let count=MemberServer.orders.count
+        MemberServer.keepOrders()
+        defer{MemberServer.release()}
+        var returned=false
+        let pending=Task { @MainActor in
+            await self.access.refresh(force:true)
+            returned=true
+        }
+        try await until("the original renewal is in flight"){MemberServer.orders.count==count+1}
+        let store=session.web.configuration.websiteDataStore.httpCookieStore
+        if cancelOnLogout {
+            access.cancel()
+            XCTAssertNotEqual(access.operation,source)
+            await store.deleteCookie(old)
+            let gone=await session.memberCookie()
+            XCTAssertNil(gone)
+            XCTAssertFalse(UserDefaults.standard.bool(forKey:"pg.apple.awaiting"))
+        } else {
+            XCTAssertEqual(access.operation,source)
+        }
+        let header=["Set-Cookie":"cs2s=apple.test-next-\(UUID().uuidString); Path=/; Max-Age=3600; Secure; HttpOnly"]
+        let replacement=try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields:header,for:Site.memberRoot).first)
+        await store.setCookie(replacement)
+        let installed=await session.memberCookie()
+        XCTAssertEqual(installed?.value,replacement.value)
+        XCTAssertFalse(returned,"The prior renewal must still be waiting when the second account signs in")
+        MemberServer.release()
+        await pending.value
+        let finalCookie=await session.memberCookie()
+        XCTAssertEqual(finalCookie?.value,replacement.value)
+        XCTAssertEqual(session.revision,revision)
+        XCTAssertFalse(session.showPlans)
+        XCTAssertEqual(MemberServer.orders.count,count+1)
+        XCTAssertEqual(bought,1)
+    }
     func testRestoreWithoutAPlanSaysSo() async throws {
         session.appleAction("restore")
         try await until("an answer to Restore"){self.access.issue != nil && !self.access.busy}
@@ -408,6 +543,44 @@ final class MemberServer:URLProtocol {
         let said=await heard()
         XCTAssertEqual(said.count,4,"\(said)")
         XCTAssertTrue(Set(said)==["checking","confirm","opening"],"\(said)")
+    }
+
+    func testRestoreCancellationIsNotADeclinedPayment() async throws {
+        let original=SubscriptionAccess.syncPurchases
+        defer{SubscriptionAccess.syncPurchases=original}
+        SubscriptionAccess.syncPurchases={throw StoreKitError.userCancelled}
+        session.appleAction("restore")
+        try await until("restore cancelled"){self.access.issue != nil && !self.access.busy}
+        XCTAssertEqual(access.issue,.restoreClosed)
+        XCTAssertTrue(access.needsRestore)
+        XCTAssertTrue(access.products.isEmpty && !access.loadingPlans)
+        XCTAssertTrue(MemberServer.orders.isEmpty)
+        XCTAssertEqual(bought,0)
+    }
+    func testBillingRecoveryDoesNotDependOnPriceLookup() async throws {
+        try await boughtBefore(.monthly)
+        MemberServer.reply(.billing)
+        let previous=SubscriptionAccess.sheetPlans
+        defer{SubscriptionAccess.sheetPlans=previous}
+        SubscriptionAccess.sheetPlans={XCTFail("do not load offers during billing recovery");return nil}
+        session.appleAction("restore")
+        try await until("billing help"){self.access.issue != nil && !self.access.busy}
+        XCTAssertEqual(access.issue,.billing)
+        XCTAssertTrue(access.products.isEmpty && !access.loadingPlans)
+        XCTAssertEqual(bought,1)
+    }
+    func testSilentPriceLookupReleasesTheNativeSheet() async throws {
+        let previous=SubscriptionAccess.sheetPlans
+        defer{SubscriptionAccess.sheetPlans=previous}
+        SubscriptionAccess.sheetPlans={
+            try? await Task.sleep(for:.seconds(18))
+            return nil
+        }
+        session.appleAction("subscribe")
+        try await until("price lookup began"){self.access.loadingPlans}
+        try await until("Restore is available",seconds:13){!self.access.loadingPlans && !self.access.busy}
+        XCTAssertEqual(access.issue,.unavailable)
+        XCTAssertEqual(bought,0)
     }
 
     // ---- Apple never answers which plan this account has (reported for real phones). Nothing may hang, and nothing may be made of the silence.
