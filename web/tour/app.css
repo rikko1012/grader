@@ -102,6 +102,7 @@
 #in[data-from=tour] .have{display:none}
 .go .rest{display:none}[data-restore] #in .go .rest{display:flex}      /* only in an app that has Apple's own sheet, on a server that can check it */
 .go .links{margin-top:2px}
+[data-app] button[data-sheet-wait]{opacity:.55;cursor:default}
 @media (max-width:389px){.links .hlong{display:none}}      /* "Help" beside "Delete account" (server.py, somebody signed in without a plan) */
 
 /* ---------------------------------------------------------------- the app's plan step: two ways to pay, and the way in for who already did */

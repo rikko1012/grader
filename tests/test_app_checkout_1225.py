@@ -279,6 +279,66 @@ def test_expiry_of_the_last_error_cannot_cancel_a_fresh_tap(plan, whop, change_p
     assert [m["plan"] for m in bought(p)] == ["yearly" if change_plan else "monthly"]
 
 
+def paused_checkout(phone, mine, size=(402, 778)):
+    make, show = phone
+    ctx = make(state={"step": 4}, shell="priceless", direct=True, session=mine, size=size)
+    ctx.clock.install()
+    p = show(ctx)
+    p.evaluate(PRICES)
+    p.wait_for_load_state("networkidle")
+    ctx.clock.pause_at(datetime.fromtimestamp(p.evaluate("Date.now()") / 1000 + 2, tz=timezone.utc))
+    return p
+
+
+@pytest.mark.parametrize("act,hold,reprice", [
+    ("apple", 250, False), ("apple", 600, False), ("restore", 600, False), ("apple", 600, True),
+])
+def test_press_across_the_six_second_message_expiry(phone, sells, whop, act, hold, reprice):
+    """Release the same press after the temporary message has disappeared."""
+    import whop_auth
+    mine = cookie(False, "user_press")
+    p = paused_checkout(phone, mine, size=(320, 568) if hold == 600 else (402, 778))
+    whop.down = True
+    p.locator(PAY).tap()
+    p.wait_for_selector("#dock .told")
+    whop.down = False
+    before = whop.asked
+    p.clock.run_for(6000 - hold // 2)
+    button = p.locator(f"#dock [data-act={act}]")
+    box = button.bounding_box()
+    p.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    assert p.locator("#dock .told").is_visible()
+    p.mouse.down()
+    p.clock.run_for(hold)
+    assert not p.locator("#dock .told").count() and not bought(p)
+    if reprice:
+        p.evaluate("pgPrices({monthly: '$17.99', yearly: '$179.99'})")
+    p.mouse.up()
+    if reprice:
+        p.wait_for_load_state("networkidle")
+        assert whop.asked == before and not whop_auth.session_ended(mine) and not bought(p)
+        assert "$17.99" in button.inner_text()
+        button.tap()
+    p.wait_for_function("__sent.some(([n,m]) => n === 'buy' && m.action !== 'prices')")
+    assert [m["action"] for m in bought(p)] == ["subscribe" if act == "apple" else "restore"]
+    assert whop.asked == before + 1 and whop_auth.session_ended(mine)
+
+
+def test_expiring_whop_alert_restores_apples_pending_status(phone, sells, whop):
+    import whop_auth
+    mine = cookie(False, "user_pending_alert")
+    p = paused_checkout(phone, mine)
+    say(p, "pending")
+    status = p.locator("#dock .told[role=status]")
+    original = status.inner_text()
+    whop.down = True
+    p.locator("#dock [data-act=restore]").tap()
+    p.wait_for_selector("#dock .told[role=alert]")
+    p.clock.run_for(6000)
+    assert status.inner_text() == original and p.locator(PAY).get_attribute("aria-disabled") == "true"
+    assert not bought(p) and not whop_auth.session_ended(mine)
+
+
 def hold_logout(p):
     """Leave the fixture account intact while a fake sign-out is in flight."""
     p.evaluate("""() => {
@@ -586,3 +646,97 @@ def test_an_expired_subscriber_who_just_paid_can_retry_delivery_without_paying_a
     assert not p.locator("#dock [data-out], #dock [data-act=apple], .stop").count()
     p.locator("#dock [data-act=restore]").tap()
     assert [m["action"] for m in bought(p)] == ["subscribe", "restore"]
+
+
+@pytest.mark.parametrize("act", ["apple", "restore"])
+def test_five_seconds_at_whop_needs_one_fresh_tap_and_never_starts_apple_in_the_background(plan, whop, act):
+    import whop_auth
+    mine = cookie(False, "user_five_seconds_" + act)
+    p = plan(session=mine)
+    p.wait_for_load_state("networkidle")
+    whop.slow = 5
+    button = p.locator(f"#dock [data-act={act}]")
+    button.tap()
+    p.wait_for_selector("#dock .told", timeout=12500)
+    assert not bought(p)
+    assert "again to continue with Apple" in p.locator("#dock .told").inner_text()
+    assert whop_auth.session_ended(mine)
+    assert p.evaluate("document.documentElement.dataset.account") is None
+    button.tap()
+    assert [m["action"] for m in bought(p)] == ["subscribe" if act == "apple" else "restore"]
+
+
+@pytest.mark.parametrize("act", ["apple", "restore"])
+def test_two_timeouts_explain_the_next_step_and_neither_late_reply_can_sign_out(phone, sells, whop, act):
+    import whop_auth
+    from tests.test_app_tour_1223 import CHECK
+    mine = cookie(False, "user_two_timeouts")
+    p = paused_checkout(phone, mine, size=(320, 568))
+    button = p.locator(f"#dock [data-act={act}]")
+    for attempt in (1, 2):
+        pause_reply(p, "/auth/apple/check")
+        button.tap()
+        p.wait_for_function("typeof window.releaseReply === 'function'")
+        p.clock.fast_forward(1100)
+        assert button.is_disabled() and "Checking Whop" in button.inner_text()
+        p.clock.fast_forward(19000)
+        p.wait_for_selector("#dock .told[role=alert]")
+        p.evaluate("releaseReply(); delete window.releaseReply")
+        assert not whop_auth.session_ended(mine) and not bought(p)
+        message = p.locator("#dock .told").inner_text()
+        assert ("Tap again." if attempt == 1 else "Try again in a minute.") in message
+        assert p.locator("#signin").is_visible() and button.is_enabled()
+        p.clock.run_for(64)
+        assert p.evaluate(CHECK) == []
+    button.tap()
+    p.wait_for_function("__sent.some(([n,m]) => n === 'buy' && m.action !== 'prices')")
+    assert [m["action"] for m in bought(p)] == ["subscribe" if act == "apple" else "restore"]
+
+
+def test_changing_yearly_plan_frees_the_first_tap_on_the_new_price(plan, whop):
+    p = plan(session=cookie(False, "user_switch_yearly"))
+    p.wait_for_load_state("networkidle")
+    pause_reply(p, "/auth/apple/check")
+    p.locator(PAY).tap()
+    p.wait_for_function("typeof window.releaseReply === 'function'")
+    p.locator(".stop[data-id=yearly]").tap()
+    with p.expect_request("**/auth/apple/check", timeout=3000):
+        p.locator(PAY).tap()
+    p.evaluate("releaseReply()")
+    p.wait_for_function("__sent.some(([n,m]) => n === 'buy' && m.action === 'subscribe')")
+    assert bought(p) == [{"action": "subscribe", "plan": "yearly", "next": BOARD}]
+
+
+@pytest.mark.parametrize("where", ["#dock", "#in"])
+def test_first_sign_in_tap_replaces_an_unfinished_membership_check(plan, whop, where):
+    import whop_auth
+    mine = cookie(False, "user_switch_login")
+    p = plan(session=mine)
+    p.wait_for_load_state("networkidle")
+    if where == "#in":
+        p.locator("#signin").tap()
+    pause_reply(p, "/auth/apple/check")
+    p.locator(f"{where} [data-act=restore]").tap()
+    p.wait_for_function("typeof window.releaseReply === 'function'")
+    if where == "#dock":
+        p.locator("#signin").tap()
+    with p.expect_response("**/auth/login?*", timeout=3000):
+        p.locator("#whop").tap()
+    p.evaluate("releaseReply()")
+    assert not whop_auth.session_ended(mine) and not bought(p)
+    assert p.context.away == ["/auth/login?next=%2F%23%2Fboard"]
+
+
+def test_an_unanswered_restore_is_immediately_retryable(phone, sells, whop):
+    p = paused_checkout(phone, cookie(False, "user_retry_restore"))
+    whop.down = True
+    button = p.locator("#dock [data-act=restore]")
+    button.tap()
+    p.wait_for_selector("#dock .told")
+    assert not bought(p)
+    whop.down = False
+    p.clock.fast_forward(450)
+    with p.expect_request("**/auth/apple/check", timeout=3000):
+        button.tap()
+    p.wait_for_function("__sent.some(([n,m]) => n === 'buy' && m.action === 'restore')")
+    assert [m["action"] for m in bought(p)] == ["restore"]

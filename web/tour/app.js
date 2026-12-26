@@ -101,8 +101,10 @@
   // Signed in with a Whop account that has no plan: the app takes a purchase only without that sign-in. It is given up after Whop's own "no" of
   // this moment and never on a guess: they may have paid there a second ago. A background check can open the board, but only an
   // answer requested by this tap can authorize leaving the account. The app forgets a tap after two seconds.
-  const LIMIT = 1800, CHECK = 4500, none = () => page.dataset.account === 'none', offering = () => none() && S.step === T.LAST && apple() && !paying() && !paid();
-  let observed = -1, turn = 0, asking = null, busy = null;
+  // Both checks allow time for a paid answer. Neither extends the phone's purchase gesture.
+  const LIMIT = 1800, CHECK = 20000;
+  const none = () => page.dataset.account === 'none', offering = () => none() && S.step === T.LAST && apple() && !paying() && !paid();
+  let observed = -1, turn = 0, asking = null, busy = null, misses = 0;
   // The fetch may stall even after the server received it. Never let a late response update
   // the page or clear the account after this operation timed out or lost the foreground.
   async function request(task, logout, timeout) {
@@ -137,24 +139,47 @@
     }, 250);
   }
   function interrupt() { turn++; stopCheck(); busy?.abort(); }
+  function stopStaleTap() {
+    // A different plan or screen gets its own tap. If logout has already gone to the
+    // server let it finish, then check the screen again before doing anything else.
+    if (busy && !busy.leaving && busy.stale()) interrupt();
+  }
   function returned() { interrupt(); if (!document.hidden && offering()) check(); }
   let hint = '', back = 0;
   function tell(words) {                                    // for a few seconds, over the buttons: every way to pay, to restore and to sign in stays where it is
     if (S.in) { $('note').innerHTML = MARK + '<div><b>' + words + '</b></div>'; return; }
     if (S.step !== T.LAST) return;
     clearTimeout(back); hint = words; dock();
-    back = setTimeout(() => { hint = ''; if (S.step === T.LAST) dock(); }, 6000);
+    // A press may have started before the message disappears. Keep its original button until release.
+    back = setTimeout(() => {
+      if (hint !== words) return;
+      hint = '';
+      if (S.step !== T.LAST || fault) return;
+      const notice = T.dock.querySelector('.told[role=alert]'), text = notice?.querySelector('p');
+      if (text?.textContent !== words) return;
+      const status = paymentStatus(held());
+      if (status) { notice.setAttribute('role', 'status'); text.textContent = status; }
+      else notice.remove();
+      quote(); fit(); T.place();
+    }, 6000);
   }
-  let restoreAfter = 0;
+  // Restore and the older app's purchase sheet have no completion callback. Protect the
+  // handoff across redraws, then release only our own buttons without replaying a tap.
+  let sheetWait = false;
+  function sheetButtons(wait) {
+    sheetWait = wait;
+    const buttons = '#dock :is([data-act=apple],[data-act=ask],[data-act=restore]):enabled, #in [data-act=restore]:enabled';
+    for (const b of document.querySelectorAll(wait ? buttons : '[data-sheet-wait]')) {
+      b.disabled = wait;
+      b.toggleAttribute('data-sheet-wait', wait);
+    }
+  }
   async function buy(action, b) {                           // the app's own sheet does the rest: price, period, terms, Apple's confirmation, then the board
     const t0 = performance.now(), wall = Date.now(), age = () => elapsed(t0, wall);
+    if (sheetWait && !b.closest('#opened')) return;
     if (busy || document.hidden || t0 < deaf || action === 'subscribe' && (phase in SAYS || shown === 'wait' || b.hasAttribute('aria-disabled'))) return;
     if (action === 'subscribe' && stale()) { dock(); return; }
-    if (action === 'restore') {
-      if (t0 < restoreAfter) return;
-      restoreAfter = t0 + 1500;
-      cancelSignIn();
-    }
+    if (action === 'restore') cancelSignIn();
     // Even if a plan change hid the last message, its timer must not rebuild the button under this tap.
     clearTimeout(back);
     if (hint) {
@@ -172,7 +197,11 @@
       const deadline = turn && observed !== turn && asking ? LIMIT - 100 : CHECK;
       stopCheck();
       const task = busy = new AbortController(), words = b.innerHTML;
+      task.stale = () => elsewhere() || !b.isConnected;
       b.disabled = true; b.textContent = 'One moment';
+      if (signedIn) task.progress = setTimeout(() => {
+        if (!task.signal.aborted && !task.stale() && !task.leaving) b.textContent = 'Checking Whop';
+      }, 900);
       let said = '';
       try {
         if (signedIn) observed = turn;
@@ -191,11 +220,13 @@
           const a = await membership;
           if (elsewhere() || !none()) return;
           if (a && (a.member || a.past_due)) { turn++; location.reload(); return; }
-          if (!sheet() || !a || a.clear !== true || a.member !== false || age() >= deadline ||
-              age() >= LIMIT && (paid() || paying() || held() || !b.isConnected)) {
+          if (!a || a.clear !== true || a.member !== false || age() >= deadline) {
+            said = ++misses > 1 ? 'No answer from Whop. Try again in a minute.' : 'Could not check your membership. Tap again.';
+          } else if (!sheet() || age() >= LIMIT && (paid() || paying() || held() || !b.isConnected)) {
             said = 'Could not check your membership. Tap again.';
           } else {
             // A valid, slow answer can finish sign-out on this screen. Never save a denial for another tap.
+            misses = 0; task.leaving = true;
             const gone = await request(task, true, 1600);
             if (mine !== turn || !none()) return;
             if (gone) delete page.dataset.account;
@@ -203,7 +234,7 @@
           }
         }
       } finally {
-        clearTimeout(task.timer); task.abort(); busy = null; b.disabled = false; b.innerHTML = words;
+        clearTimeout(task.progress); clearTimeout(task.timer); task.abort(); busy = null; b.disabled = false; b.innerHTML = words;
       }
       if (elsewhere()) return;
       if (said) { tell(said); return; }
@@ -220,6 +251,10 @@
     if (action === 'subscribe' && direct()) window.pgPurchase = straight ? purchase : undefined;
     if (!send('pgPurchase', {action, plan: APPLE.includes(plan) ? plan : 'monthly', next: BOARD})) { delete page.dataset.restore; if (S.step === T.LAST) dock(); return; }
     if (straight) { ordered = plan; quiet(); turnTo('asked'); }
+    else if (!b.closest('#opened')) {
+      sheetButtons(true);
+      setTimeout(() => sheetButtons(false), 1500);
+    }
   }
 
   // ---- Apple's payment sheet, opened by the app itself. It says how that goes: 'checking', 'confirm' (its sheet is up), 'opening' (paid),
@@ -379,6 +414,7 @@
   const known = () => 'known' in page.dataset;
   function slide(quick) {                                  // the sign-in screen comes in over the page it was asked for on, and leaves the same way
     const box = $('in'), on = S.in;
+    stopStaleTap();
     if (quick) page.dataset.quick = '';
     if (on) box.style.setProperty('--line', Math.round(T.F.T + T.F.y.to) + 'px');       // both screens have their line at one height, so it runs on from one to the other
     page.dataset.open = on ? 'in' : ''; box.inert = !on; T.root.querySelector('.frame').inert = on; box.dataset.from = S.step < 0 ? 'door' : 'tour';
@@ -422,7 +458,8 @@
   let entering = null;
   function cancelSignIn() { if (entering) entering(); }
   async function signIn(a) {
-    if (entering || !S.in || busy || ordering()) return;
+    if (entering || !S.in || busy?.leaving || ordering()) return;
+    if (busy) interrupt();
     const words = a.innerHTML, end = Date.now() + 90000;
     let stop;
     const free = () => {
@@ -450,7 +487,8 @@
     quote(); if (tags() || !T.rails.firstChild && !alone()) return redraw();      // Apple's offer came or went, or the plans may be chosen again: show() draws the line anew and ends here
     if (shown === 'wait' && !waits) waits = setTimeout(() => { late = true; if (S.step === T.LAST && !(phase in SAYS)) dock(); }, WAIT);
     const at = document.activeElement, held = T.dock.contains(at) && at.dataset.act === 'apple';
-    lay(); fit();
+    lay(); fit(); stopStaleTap();
+    if (sheetWait) sheetButtons(true);
     T.rails.querySelectorAll('[role=radio]').forEach(b => { b.tabIndex = b.getAttribute('aria-checked') === 'true' ? 0 : -1; });
     const on = ordering();                                  // the dock replaces its sign-in link whenever it redraws
     T.rails.inert = on; T.dock.querySelectorAll('[data-login], .plus, .have, .alt[data-act], .two:not([data-act]), .links').forEach(x => { x.inert = on; });
@@ -503,6 +541,11 @@
     return rows.length ? '<div class="peek" role="img" aria-label="Board replay"><div class="phead"><b>Replay</b>' + T.COLS + '</div><div class="rows">' + rows.join('') + '</div></div>' : '';
   }
   const alone = () => paid() || due() || whopDue() || held();      // nothing to choose here: a plan that is paid, or one that waits for its payment or an approval
+  function paymentStatus(why) {
+    const then = restores() ? ' If it does not, tap Restore purchases.' : '';
+    return paid() ? '' : why === 'Open' ? 'Someone has to approve this purchase first. Then your board opens here.' + then : why === 'Took' ? 'Apple may have taken your order. Look it up first: tap Restore purchases. That does not charge you.' :
+      why === 'Due' ? 'Apple is still trying to take your last payment. Check your payment method with Apple.' : shut ? closed() : '';
+  }
   function lay() {
     if (S.step === T.LAST && drawn !== neat()) return cards();      // an order waits, or no longer does: the words and the list change with the buttons
     const why = held(), about = D.plans.find(x => why && APPLE.includes(x.key) && x.key === mark(why)[1]);      // the plan that was ordered, also if another one was tapped since or the app started anew
@@ -514,9 +557,7 @@
       links = '<nav class="links" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Support</a></nav>',
       row = restores() ? '<div class="have pair"><a data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>' + restore + '</div>' : signs;
     const foot = links.replace('<a href="/privacy">', (restores() ? restore : '') + '<a href="/privacy">');      // Sign in stands at the top
-    const then = restores() ? ' If it does not, tap Restore purchases.' : '', alert = fault || hint;
-    const words = alert || (paid() ? '' : why === 'Open' ? 'Someone has to approve this purchase first. Then your board opens here.' + then : why === 'Took' ? 'Apple may have taken your order. Look it up first: tap Restore purchases. That does not charge you.' :
-      why === 'Due' ? 'Apple is still trying to take your last payment. Check your payment method with Apple.' : shut ? closed() : '');
+    const alert = fault || hint, words = alert || paymentStatus(why);
     const note = words ? '<div class="told" role="' + (alert ? 'alert' : 'status') + '">' + MARK + '<p>' + esc(words) + '</p></div>' : '';
     const terms = '<p class="fine">Prop Grader Pro' + (p.price ? ', ' + esc(p.text) : '') + '. Renews through Apple every ' + (p.key === 'yearly' ? 'year' : 'month') + ' until you cancel in Settings, at least 24 hours before.</p>';
     if (alone()) { T.rails.innerHTML = ''; T.F.stops = 1; T.F.stop = 0; T.setKnob('', why && sells ? p.text : 'Prop Grader'); T.place(); }
@@ -623,7 +664,7 @@
         const a = e.target.closest('a[data-login], a[data-out]');
         if (!a) return;
         tick('light');
-        if ('out' in a.dataset) { S.out = Last.plan().key; T.store(); } else { e.preventDefault(); openIn(); }       // kept with the page: the phone may close it while the browser is in front
+        if ('out' in a.dataset) { S.out = Last.plan().key; T.store(); stopStaleTap(); } else { e.preventDefault(); openIn(); }       // kept with the page: the phone may close it while the browser is in front
       });
       const back = () => { returned(); if (!document.hidden) quote(); if (!document.hidden && (S.out || apple()) && S.step === T.LAST) dock(); };
       document.addEventListener('visibilitychange', back);
@@ -645,6 +686,7 @@
       }
     },
     shown(quiet) {
+      stopStaleTap();
       if (!ready || S.in !== (page.dataset.open === 'in')) slide(Boolean(quiet));
       ready = true;
       if (S.step !== T.LAST) T.root.removeAttribute('data-neat');
