@@ -670,6 +670,8 @@ def _public(x):
 
 def _still_listed(x, now):
     """An app move or provider withdrawal beats every card cache."""
+    if wb.withdrawn(x.get("book")):
+        return False
     if not x.get("_sleeper_listing"):
         return True
     try:
@@ -737,10 +739,11 @@ def summarise(props, idx, now):
         c = _cost(x, side)
         return {"book": x["book"], "label": x["book_label"], "short": wme._short(x["book"], x["book_label"]), "line": x["line"],
                 "price": _text(x, side), "needs": None if c is None else round(c, 6)}
+    epick_hidden = wb.withdrawn("epick")
     for pk, lines in idx.items():
-        if any(x.get("_sleeper_listing") for x in lines):
+        if any(x.get("_sleeper_listing") or (epick_hidden and x["book"] == "epick") for x in lines):
             # Reference-only terms belong on the card, never the board's best-line summary.
-            lines = [x for x in lines if not x.get("_sleeper_listing")]
+            lines = [x for x in lines if not x.get("_sleeper_listing") and not (epick_hidden and x["book"] == "epick")]
         n = len({x["book"] for x in lines if x["main"] and now < x["_end"]})
         if not n or pk not in props and (n == 1 or not any(x["id"] for x in lines)):
             continue                             # one book: the board row already names it

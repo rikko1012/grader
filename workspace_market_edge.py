@@ -537,12 +537,24 @@ def build(srv, sport, now=None):
     return 200, doc
 
 
+def _shared_key(sport):
+    key = ("ws_market_edge", sport)
+    if wb.withdrawn("epick") and sport in (bp.providers().get("epick") or {}).get("sports", ()):
+        return key + ("epick-withdrawn",)
+    return key
+
+
 def shared(srv, sport):
     """(status, body bytes): one build per sport every TTL s for every member."""
     def compute():
         st, doc = build(srv, sport)
         return st, json.dumps(doc, default=str, separators=(",", ":")).encode()
-    return bp.shared_with_dabble(srv, ("ws_market_edge", sport), compute, (sport,), ttl=TTL, wait=WAIT, stale=STALE_S)
+    key = _shared_key(sport)
+    hit = bp.shared_with_dabble(srv, key, compute, (sport,), ttl=TTL, wait=WAIT, stale=STALE_S)
+    current = _shared_key(sport)
+    if current != key:
+        return bp.shared_with_dabble(srv, current, compute, (sport,), ttl=TTL, wait=WAIT, stale=STALE_S)
+    return hit
 
 
 def peek(srv, sport):
@@ -550,7 +562,7 @@ def peek(srv, sport):
     source (board-instant 1222: the small first page carries its own rows of it)."""
     if not enabled():
         return None
-    last, stamp, now = bp._DABBLE_LAST.get(("ws_market_edge", sport)), bp._dabble_key((sport,)), time.time()
+    last, stamp, now = bp._DABBLE_LAST.get(_shared_key(sport)), bp._dabble_key((sport,)), time.time()
     if last is None or last[1] != 200 or bp._dabble_hard(last[0]) != bp._dabble_hard(stamp):
         return None
     ends = [last[3] + TTL + STALE_S]

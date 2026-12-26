@@ -1187,6 +1187,11 @@ def _note_lines(sport, pid, body, doc):
     _LINES[(sport, pid)] = (body, feed.get("state"), [_lock_epoch(r) for r in doc.get("records") or []], feed.get("at"))
 
 
+def withdrawn(pid):
+    """A verified withdrawal beats a cached quote. The poller stays enabled."""
+    return pid == "epick" and bp.state(pid).get("withdrawn") is True
+
+
 def board(srv, sport, pid):
     """Shared single-flight copy: (status, body bytes). Each build also notes its feed state and record lock times, so open_lines
     counts without parsing the body again."""
@@ -1203,7 +1208,10 @@ def board(srv, sport, pid):
     key = ("ws_books", sport, pid, units_all.key()) + (() if own_on() else ("own-off",)) + dfs_platforms.key(pid)
     if pid == "dabble":
         return bp.shared_with_dabble(srv, key, compute, (sport,), ttl=TTL)
-    return srv.shared(key, compute, ttl=TTL, stale=TAB_STALE_S)
+    if withdrawn(pid):
+        return 404, b'{"error":"not found"}'
+    result = srv.shared(key, compute, ttl=TTL, stale=TAB_STALE_S)
+    return (404, b'{"error":"not found"}') if withdrawn(pid) else result
 
 
 def open_lines(srv, sport, pid, now=None):
