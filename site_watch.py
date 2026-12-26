@@ -1704,7 +1704,10 @@ def _walkovers():
 def _board_totals(now):
     if not _on("SCOUT_MEMBER_COVERAGE", None):
         return False
-    return _side("member-coverage").read(lambda: member_coverage.collect(now), 3.0).get("value", {})
+    # A cold pass on a busy Render process can take more than 3s. This
+    # background-only deadline avoids reporting an entire missing cycle,
+    # without making a second scan or blocking any reader of the board.
+    return _side("member-coverage").read(lambda: member_coverage.collect(now), 18.0).get("value", {})
 
 
 def gather(srv, now):

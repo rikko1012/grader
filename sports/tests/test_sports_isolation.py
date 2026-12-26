@@ -41,6 +41,9 @@ _CONTRACTS = {
     "tests/test_portrait_expansion_1221.py": {
         "sports.expansion_images", "sports.expansion_offers", "sports.tests.test_expansion_offers"},
     "tests/test_landing_1223.py": {"sports.markets", "sports.new_sports.offers"},      # the landing names only props the boards have
+    # Ask Genie checks the labels printed by each board against those exact market tables.
+    "tests/test_small_genie_1225.py": {
+        "sports.expansion_offers", "sports.listed", "sports.markets", "sports.nba_observed", "sports.new_sports.offers"},
     "tests/test_combo_portraits_1221.py": {"sports.board_images", "sports.tests.conftest.fixture"},
     # gen-1: a pick of a newer sport from the sports service's own check to its result
     "tests/test_gen_sports_1223.py": {
@@ -65,6 +68,9 @@ _CONTRACTS = {
     "sports/std_lines.py": {"grade_every"},
     "sports/tests/test_std_lines_1223.py": {"standard_line", "workspace_sports"},     # compares its words with the web side's own
     "sports/tests/test_site_watch_contract_1223.py": {"site_watch"},      # the watch on cs2-scout reads this service's ops document
+    # Exercise exactly the two league rosters used to audit all active sources.
+    "tests/test_site_watch_evidence_1226.py": {
+        "sports.new_sports.offers.PP_LEAGUES", "sports.new_sports.underdog.SPORT_IDS"},
 }
 
 

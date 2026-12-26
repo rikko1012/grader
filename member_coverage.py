@@ -1,8 +1,8 @@
 """Owner-only coverage of actual board records, independent of scrape/job health.
 
 Read the completed grading cache, never build a board or open a provider connection.
-Inputs and outputs belong to one cache entry; different polls, book tabs and optional
-price-only comparison rows must never be subtracted from each other.
+Compare only the same publication. The board's separate price attachment has
+its own cache entry and never offsets losses in primary offers.
 """
 import codecs
 import json
@@ -13,6 +13,7 @@ import sys
 import time
 from collections import ChainMap, Counter, defaultdict
 from datetime import datetime
+from itertools import zip_longest
 
 SPORTS = {"nba": "NBA", "nfl": "NFL", "nhl": "NHL", "cbb": "CBB", "cfb": "CFB",
           "soccer": "Soccer", "tennis": "Tennis", "mlb": "MLB", "wnba": "WNBA",
@@ -29,6 +30,10 @@ MAX_GROUPS = 512
 _MAX_SOURCES = 48
 _LIST = re.compile(br'"(records|novig_rows|comparison_rows)"\s*:\s*\[')
 _CACHED = {}
+_PRICE_CACHE = {}
+_PRICE_LIST = re.compile(br',\s*"(novig_rows|comparison_rows)"\s*:\s*\[')
+_PRICE_FIELD = {"ask": "ask", "chance": "price", "decimal": "price", "raw": "price", "multiplier": "payout"}
+_TAG = re.compile(r"[A-Za-z0-9._+\-]{1,56}")
 _LAST = {}
 
 
@@ -42,7 +47,7 @@ def _number(value):
 
 def _tag(value):
     # Only metric dimensions. No player, matchup, offer ID, member or arbitrary error text.
-    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9._+\-]{1,56}", value) else "other"
+    return value if isinstance(value, str) and _TAG.fullmatch(value) else "other"
 
 
 def _unique(pairs):
@@ -153,11 +158,13 @@ def _key(row):
 
 
 def _signature(row):
-    o, m, p, event = (_obj(row.get(k)) for k in ("offer", "market", "player", "event"))
+    o, m = _obj(row.get("offer")), _obj(row.get("market"))
+    p, event = _obj(row.get("player")), _obj(row.get("event"))
+    over, under = _obj(o.get("over")), _obj(o.get("under"))
     return (o.get("revision"), o.get("line"), m.get("stat"), m.get("period"),
             p.get("id") or p.get("key") or p.get("name"), event.get("start_utc"), event.get("id"),
-            *((_obj(o.get(side)).get("offered"), _obj(o.get(side)).get("payout"), _obj(o.get(side)).get("price"))
-              for side in ("over", "under")))
+            (over.get("offered"), over.get("payout"), over.get("price"), over.get("ask")),
+            (under.get("offered"), under.get("payout"), under.get("price"), under.get("ask")))
 
 
 def _history(row):
@@ -175,20 +182,16 @@ def _history(row):
     return "history_ready"
 
 
-def _offered(row):
-    o = _obj(row.get("offer"))
-    return any(_obj(o.get(side)).get("offered") is True for side in ("over", "under"))
-
-
-def _findings(sport, row):
+def _findings(sport, row, key, signature, start):
     s, o = _obj(row.get("scout")), _obj(row.get("offer"))
-    _, line, stat, period, pid, start = _signature(row)[:6]
-    if not (_key(row) and row.get("sport") == sport and stat and period and pid and _ts(start) and _number(line)):
+    _, line, stat, period, pid, _, _, over, under = signature
+    offered = over[0] is True or under[0] is True
+    if not (key and row.get("sport") == sport and stat and period and pid and start and _number(line)):
         yield "malformed"
     reference = bool(_obj(row.get("extra")).get("reference_only"))
     if reference:
         yield "reference"
-    elif not _offered(row):
+    elif not offered:
         yield "no_side"
     if row.get("inventory_only"):
         yield "inventory"
@@ -214,15 +217,30 @@ def _findings(sport, row):
             yield "no_decision"
     if s.get("ap") == "usual":
         yield "population_only"
+    # Monitor a market's actual forecasts independently of its historical results.
+    # A newly listed player, a held line and deliberate research gaps do not count as outages.
+    if (status == "history_ready" and o.get("platform") in PRIMARY and not reference and not held
+            and not (s.get("std") or s.get("letter_held") or row.get("view_only") or row.get("inventory_only"))
+            and _obj(row.get("state")).get("kind", "ok") == "ok" and offered):
+        yield "tracked"
+        if projected:
+            yield "projected"
+        if _number(prob) and s.get("side") in ("over", "under"):
+            yield "estimated"
+        if s.get("forecast_at") and _ts(s["forecast_at"]):
+            yield "forecast_dated"
+        if o.get("platform") == "underdog" and any(
+                side[0] is True and _number(side[1]) and side[1] > 0 for side in (over, under)):
+            yield "payouts"
     selected = s.get("side")
-    side_ok = selected in ("over", "under") and _obj(o.get(selected)).get("offered") is True
+    side_ok = (selected == "over" and over[0] is True) or (selected == "under" and under[0] is True)
     model = s.get("units_model", s.get("units"))
     explicit = not reference and not row.get("research_only") and not row.get("inventory_only")
     if _number(s.get("units")) and s["units"] > 0 and (status != "history_ready" or not projected):
         yield "units_without_evidence"
     if explicit and _number(model) and model > 0 and (not projected or not side_ok or held or not _number(prob)):
         yield "unsafe_units"
-    if row.get("slip_ok") is True and (not projected or not _offered(row) or
+    if row.get("slip_ok") is True and (not projected or not offered or
                                       (selected and not side_ok and explicit)):
         yield "slip_without_evidence"
     if not _ts(o.get("seen_at")):
@@ -251,8 +269,8 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
             records[key] = _signature(row)
     seen = set()
     for row in _records(body, result_meta):
-        totals["listed"] += 1
         key = _key(row)
+        signature = _signature(row)
         if key:
             if key in seen:
                 totals["duplicate"] += 1
@@ -261,36 +279,44 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
                 sig = records.pop(key, None)
                 if sig is None:
                     totals["unexpected"] += 1
-                elif sig != _signature(row):
+                elif sig != signature:
                     totals["mismatched"] += 1
-            if index is not None and key[0] in PRIMARY and key not in index and not row.get("inventory_only"):
+            if index is not None and key[0] in PRIMARY and key not in index:
                 totals["not_indexed"] += 1
-        market = _obj(row.get("market"))
         app = _tag(key[0]) if key else "other"
         if len(books) >= _MAX_SOURCES and app not in books:
             app = "other"
             totals["overflow"] += 1
-        name = "|".join((app, _tag(market.get("stat")), _tag(market.get("period"))))
+        name = "|".join((app, _tag(signature[2]), _tag(signature[3])))
         if name not in groups and len(groups) >= MAX_GROUPS:
             name = "other"
             totals["overflow"] += 1
         group, book = groups[name], books[app]
         group["listed"] += 1
-        start = _ts(_obj(row.get("event")).get("start_utc"))
+        start = _ts(signature[5])
         if start:
             group["last_start"] = max(group["last_start"], start)
         book["listed"] += 1
-        for k in _findings(sport, row):
-            totals[k] += 1
+        for k in _findings(sport, row, key, signature, start):
             group[k] += 1
             book[k] += 1
+    for book in books.values():
+        totals.update(book)
     if same:
         totals["before"] = totals["listed"]
         source_meta = result_meta
     if envelope is not None:
         envelope.update(result_meta)
-    if source_meta.get("feeds") != result_meta.get("feeds") or result_meta.get("sport", sport) != sport:
+    if source_meta.get("feeds") != result_meta.get("feeds") or any(
+            meta.get("sport", sport) != sport for meta in (source_meta, result_meta)):
         totals["wrong_feed"] += 1
+    for name, apps in source_meta["price_counts"].items():
+        for app, count in apps.items():
+            lost = count - result_meta["price_counts"].get(name, {}).get(app, 0)
+            if lost > 0:
+                totals["missing_prices"] += lost
+    if totals["tracked"] and not (totals["estimated"] and totals["projected"]):
+        totals["missing_forecasts"] = totals["tracked"]
     inventory = _obj(source_meta.get("coverage"))
     supplied = inventory.get("current_offers")
     if supplied is not None:
@@ -345,19 +371,157 @@ def _fresh(feeds, now):
     return book_times
 
 
-def _origin(sport, raw, snap, now):
-    """Prove that the card index and listed prices belong to the exact source object."""
+def _same_document(x, y):
+    """Recompression can replace an immutable snapshot with identical bytes."""
+    return x is y or (type(x) is bytes and type(y) is bytes and x == y)
+
+
+def _origin(sport, raw, snap, now, listing=None):
+    """Only compare the exact offer bytes, including feed timestamps."""
     cached = getattr(sys.modules.get("self_audit"), "_CACHE", {}).get(("board", sport))
     if cached and cached[2] is raw:
         raw = cached[0]
     index = snap.get("index")
-    if snap.get("body") is raw:
+    if _same_document(snap.get("body"), raw):
         return True, index, id(index)
-    view = getattr(sys.modules.get("workspace_listings"), "LIVE", {}).get(sport)
-    if (sport in ("nba", "nfl") and view and view.get("body") is raw and
+    view = listing or getattr(sys.modules.get("workspace_listings"), "LIVE", {}).get(sport)
+    if (sport in ("nba", "nfl") and view and _same_document(view.get("body"), raw) and
             view.get("gen") == snap.get("gen") and view.get("at", math.inf) <= now < view.get("stop", 0)):
-        return True, ChainMap(view.get("cards") or {}, index or {}), (id(index), id(view))
+        return True, ChainMap(view.get("cards") or {}, index or {}), (id(index), id(view), id(view.get("cards")))
     return False, None, None
+
+
+def bind(sport, snap, listing, base, now, grader):
+    """Retain only card keys with the answer actually published. No payloads.
+
+    The source and the finished board refresh independently. In particular the
+    NFL inventory and its card map can both turn over before the next audit.
+    Never issue proof for a failed, superseded, or unrecognized grade.
+    """
+    try:
+        if os.getenv("SCOUT_MEMBER_COVERAGE") == "0" or sport not in SPORTS:
+            return None
+        built = grader._OUT.get((sport, None))
+        if (not built or built.get("body") is not base or built.get("failures")
+                or not built.get("src") or built.get("id") is None):
+            return None
+        aligned, index, _ = _origin(sport, built["src"], snap, now, listing)
+        if not aligned or index is None or len(index) > MAX_ROWS:
+            return None
+        return (built["id"], id(built), tuple(index), tuple(snap.get("warming") or ()))
+    except Exception:
+        # Never put diagnostics on the critical path of serving a member.
+        # A missing proof leaves this board subject to the normal blind timer.
+        return None
+
+
+def _served(sport, built, now):
+    """Use saved keys only while the *same* grade is a current ready answer."""
+    major = sport in ("nba", "nfl")
+    owner = sys.modules.get("workspace_ready" if major else "league_ready")
+    entry = _obj(getattr(owner, "_READY", {}).get(sport))
+    proof = entry.get("coverage")
+    if not proof or proof[:2] != (built.get("id"), id(built)):
+        return None
+    age = owner.BOARD_S if major else owner._limits(sport)[0]
+    if not (entry["at"] <= now < min(entry["until"], entry.get("hard", math.inf), entry["snap_at"] + age)):
+        return None
+    return proof
+
+
+def _quotes(data, offset, end, *, compare=True):
+    """Just the board attachment. Rows are emitted in order by supplemental_quotes._tail and grade_every._tail."""
+    if not 0 <= end - offset <= 24 * 1024 * 1024:
+        raise ValueError("oversized price attachment")
+    lists, n = set(), 0
+    while offset < end:
+        match = _PRICE_LIST.match(data, offset)
+        if not match or match[1] in lists:
+            raise ValueError("malformed price attachment")
+        field = match[1].decode("ascii")
+        lists.add(match[1])
+        items = _items(data, match.end())
+        while True:
+            try:
+                row = next(items)
+            except StopIteration as stop:
+                offset = stop.value
+                break
+            n += 1
+            if n > 7000:
+                raise ValueError("too many prices")
+            o = _obj(row.get("offer"))
+            kind = o.get("price_kind")
+            key, price_field = _key(row), _PRICE_FIELD.get(kind)
+            valid = False
+            if key and price_field:
+                for side in (_obj(o.get("over")), _obj(o.get("under"))):
+                    if side.get("offered") is not True:
+                        continue
+                    p = side.get(price_field)
+                    valid = (_number(p) and 0 < p <= 1_000_000 and (kind != "decimal" or p > 1)
+                             and (kind not in ("ask", "chance") or p < 1))
+                    if not valid:
+                        break
+            signature = (key, kind, _signature(row)) if compare else None
+            yield field, _tag(o.get("platform")), valid, signature
+    if offset != end:
+        raise ValueError("incomplete price attachment")
+
+
+def _with_prices(sport, data, base, now, grader):
+    """Compare the exact shown subset (slot 8), never the much larger card inventory (slot 7).
+    Only the background observer streams these suffixes. Neither board copy is retained.
+    """
+    if os.getenv("SCOUT_PRICE_COMPARISON") == "0" or os.getenv("SCOUT_RESEARCH_1220") == "0":
+        return dict(data, price_checked=True)
+    cache = getattr(sys.modules.get("supplemental_quotes"), "CACHE", {}).get(sport)
+    if not cache or len(cache) < 9:
+        return data
+    expected, attached = cache[8], cache[5]
+    hit = _obj(grader._OUT.get((sport, "+"))) if grader else {}
+    if cache[0] is not base or not cache[3] <= now < cache[6]:
+        return dict(data, price_pending=True) if expected else data
+    if not expected:
+        return dict(data, price_checked=True)   # card-only is intentional
+    if hit.get("src") is attached:
+        if hit.get("failures"):
+            return dict(data, price_pending=True)
+        attached = hit.get("body")
+    token = (id(base), id(expected), id(attached), cache[3], cache[6])
+    old = _PRICE_CACHE.get(sport)
+    if old and old[0] == token:
+        _, totals, prices = old
+    else:
+        totals, prices = Counter(), defaultdict(Counter)
+        try:
+            if not (isinstance(attached, bytes) and attached.endswith(b"}") and
+                    attached.startswith(memoryview(base)[:-1])):
+                raise ValueError("different price publication")
+            # An unchanged suffix still needs validation, but only one decode. A regraded
+            # suffix must reconcile every offer and side even when byte lengths match.
+            start = len(base) - 1
+            same = len(attached) == len(base) + len(expected) and attached.startswith(expected, start)
+            src = () if same else _quotes(expected, 0, len(expected))
+            shown = _quotes(attached, start, len(attached)-1, compare=not same)
+            for wanted, actual in zip_longest(src, shown):
+                if actual is None:
+                    totals["missing_prices"] += 1
+                    continue
+                field, app, valid, _ = actual
+                books = prices[field]
+                books[app if app in books or len(books) < _MAX_SOURCES else "other"] += 1
+                if not valid:
+                    totals["invalid_prices"] += 1
+                elif not same and actual != wanted:
+                    totals["changed_prices"] += 1
+        except (ValueError, TypeError, OverflowError):
+            totals["invalid_prices"] += 1
+        prices = {k: dict(v) for k, v in prices.items()}
+        _PRICE_CACHE[sport] = (token, totals, prices)
+    counts = Counter(data["counts"])
+    counts.update(totals)
+    return dict(data, counts=dict(counts), prices=prices, price_checked=True)
 
 
 def _observe(sport, now, grader):
@@ -366,16 +530,20 @@ def _observe(sport, now, grader):
     built = _obj(grader._OUT.get((sport, None))) if on else {}
     raw = built.get("src") if on else snap.get("body")
     final = built.get("body") if on else raw
-    if not raw or not final:
+    if not raw or not final or built.get("failures"):
         return {"state": "waiting"}
     aligned, index, marker = _origin(sport, raw, snap, now)
+    warming = snap.get("warming") or ()
+    proof = _served(sport, built, now) if on and not aligned else None
+    if proof:
+        aligned, index, warming, marker = True, proof[2], proof[3], ("served", id(proof))
     token = (on, built.get("id"), built.get("at"), snap.get("gen"), snap.get("at") if not on else None,
              id(final), id(raw), marker)
     cached = _CACHED.get(sport)
     if not cached or cached[0] != token:
         meta = {}
         data = measure(sport, raw, final, empty=grader.empty if on else None, index=index,
-                       warming=snap.get("warming") or (), envelope=meta)
+                       warming=warming, envelope=meta)
         feeds = _obj(meta.get("feeds"))
         _CACHED[sport] = (token, data, feeds)
     else:
@@ -385,10 +553,13 @@ def _observe(sport, now, grader):
     at = built.get("at") if on else snap.get("at")
     if aligned and on and _number(built.get("seen")):
         at = max(at or 0, built["seen"])
+    if aligned:
+        data = _with_prices(sport, data, final, now, grader if on else None)
     return {**data, "source_times": _fresh(feeds, now),
             "states": {k: _tag(_obj(feeds.get(k)).get("state")) for k in PRIMARY},
             "state": "read" if aligned else "waiting", "at": at,
-            "index_checked": index is not None, "build": built.get("id", snap.get("gen"))}
+            "index_checked": index is not None, "build": built.get("id", snap.get("gen")),
+            "evidence": "served" if proof else "current" if aligned else "unmatched"}
 
 
 def collect(now):
@@ -409,6 +580,7 @@ def status():
 
 
 HARD = ("before_missing", "missing", "unexpected", "mismatched", "bad_source", "duplicate_source", "duplicate",
+        "missing_forecasts", "missing_prices", "changed_prices", "invalid_prices",
         "wrong_feed", "not_indexed", "malformed", "history_invalid", "invalid_estimate",
         "unsafe_units", "slip_without_evidence")
 
@@ -453,6 +625,26 @@ def _breaks(item, mem, now):
     return missing, degraded
 
 
+def _forecast_breaks(item, mem, now):
+    """A historical sample can survive the loss of a forecast or payout. Keep no row identities."""
+    prior, current, lost = _obj(mem.get("forecasts")), {}, Counter()
+    for key, metrics in _obj(item.get("markets")).items():
+        if not metrics.get("tracked") or metrics.get("last_start", 0) <= now + 120:
+            continue
+        previous = _obj(prior.get(key))
+        checked = {"tracked": metrics["tracked"], "start": metrics["last_start"]}
+        same_slate = previous.get("start") == checked["start"] and previous.get("tracked", 0) <= checked["tracked"]
+        for signal in ("projected", "estimated", "forecast_dated", "payouts"):
+            if metrics.get(signal):
+                checked[signal] = True
+            elif same_slate and previous.get(signal):
+                checked[signal] = True
+                lost[signal] += 1
+        current[key] = checked
+    mem["forecasts"] = current
+    return lost
+
+
 def assess(sport, data, mem, now, up):
     """One issue per sport. Never clear a real loss on an unread or obsolete snapshot."""
     item = _obj(data)
@@ -464,7 +656,8 @@ def assess(sport, data, mem, now, up):
     clocks = {k: recent.get(k) for k in required}
     n = Counter(_obj(item.get("counts")))
     since = mem.setdefault("blind", now)
-    if (item.get("state") != "read" or not current or item.get("index_checked") is False or
+    if (item.get("state") != "read" or not current or item.get("index_checked") is not True or
+            type(n.get("listed")) is not int or n["listed"] < 0 or
             _regressed(_obj(mem.get("observed")), clocks)):
         if up > SHIFT_S and now - since >= SHIFT_S:
             return "wrong", "Board or source verification overdue", True
@@ -472,6 +665,7 @@ def assess(sport, data, mem, now, up):
     mem.pop("blind", None)
     mem["observed"] = clocks
     removed, degraded = _breaks(item, mem, now)
+    missing = _forecast_breaks(item, mem, now)
     text = f"{n['listed']:,} listed, {n['history_ready']:,} with history, {n['no_projection']:,} without a projection"
     losses = sum(n[k] for k in HARD)
     if losses:
@@ -485,6 +679,11 @@ def assess(sport, data, mem, now, up):
                  f"no estimate {n['no_estimate']}, missing time {n['no_quote_time']}")
     if n["population_only"]:
         text += f". Population only {n['population_only']}"
+    if missing:
+        labels = dict(projected="projections", estimated="estimates", forecast_dated="saved forecasts", payouts="payouts")
+        text += ". Markets losing " + ", ".join(f"{labels[k]} {v}" for k, v in missing.items())
+    if item.get("price_pending"):
+        text += ". Comparison prices awaiting a matched publication"
     if removed:
         text += f". Markets withdrawn {len(removed)} ({', '.join(removed[:3])})"
     if degraded:
@@ -495,10 +694,12 @@ def assess(sport, data, mem, now, up):
     if not empty:
         mem["nonempty"] = True
         mem.pop("empty", None)
-    if losses or degraded:
+    if losses or degraded or missing:
         mem["loss"] = clocks
+        if any(n[k] for k in ("missing_prices", "changed_prices", "invalid_prices")):
+            mem["price_loss"] = now
         if degraded:
-            mem["lost_history"] = degraded
+            mem["lost_history"] = sorted(set(mem.get("lost_history", ())).union(degraded))[:MAX_GROUPS]
         mem.pop("empty", None)
         return "wrong", text, True
     still_missing = [k for k in mem.get("lost_history") or [] if k in mem["markets"] and not mem["markets"][k][1]]
@@ -507,6 +708,9 @@ def assess(sport, data, mem, now, up):
     mem.pop("lost_history", None)
     if not _advanced(_obj(mem.get("loss")), clocks):
         return "unknown", "Waiting for fresh evidence of recovery", True
+    if not empty and mem.get("price_loss") and not item.get("price_checked"):
+        level = "wrong" if now - mem["price_loss"] >= SHIFT_S else "unknown"
+        return level, "Waiting for a matching board to verify comparison prices", True
     # Empty after an outage is evidence only when both source clocks advance twice.
     if empty and (mem.get("nonempty") or mem.get("loss")):
         first = mem.setdefault("empty", clocks)
@@ -515,9 +719,10 @@ def assess(sport, data, mem, now, up):
         mem.pop("nonempty", None)
         mem.pop("empty", None)
     mem.pop("loss", None)
+    mem.pop("price_loss", None)
     if empty:
         return "off", "No listed lines on current source reads", False
-    if removed or any(n[k] for k in ("overflow", "pending_history", "history_absent", "no_games", "no_projection", "no_estimate",
+    if item.get("price_pending") or removed or any(n[k] for k in ("overflow", "pending_history", "history_absent", "no_games", "no_projection", "no_estimate",
                           "no_quote_time", "no_decision", "no_side", "population_only")):
         return "look", text, False
     return "good", text, False

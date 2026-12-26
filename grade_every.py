@@ -1343,6 +1343,7 @@ def _make(key, body, cut=0):
     """cut: only what comes after this byte can hold price-only rows (the board before it is graded already)."""
     sport, book = key
     zero_unsupported = _zero_unsupported()
+    failures = 0
     t = time.perf_counter()
     base, of = (_OUT.get((sport, None)) or {}).get("reads") if book is not None else None, _std_of(key)
     try:
@@ -1358,14 +1359,22 @@ def _make(key, body, cut=0):
             out, reads, rows = build(sport, body, base, drop=book is None)
     except Exception:                                        # noqa: BLE001 - never a broken board: the body goes out as it was
         STATS["errors"] += 1
+        last = _OUT.get(key) or {}
+        failures = (last.get("failures", 0) if last.get("src") is body else 0) + 1
         out, reads, rows = body, {}, {}
     STATS["built"] += 1
     STATS["ms"] = round((time.perf_counter() - t) * 1000, 1)
     # std-2: a tab's own ladders (props the board does not list, more than one number) stay readable for the cards opened from it
     own = reads if book is None else {k: r for k, r in reads.items() if k not in (base or ()) and len({*r.model, *r.own, *r.books, *r.both}) > 1}
-    _OUT[key] = {"id": next(_SERIAL), "src": body, "body": out, "reads": own, "rows": rows if book is None else {},
-                 "zero_unsupported": zero_unsupported,
-                 "n": len(rows), "at": time.time(), "tail": book == "+", "std": _numbers(reads) if book is None else of}
+    result = {"id": next(_SERIAL), "src": body, "body": out, "reads": own, "rows": rows if book is None else {},
+              "zero_unsupported": zero_unsupported,
+              "n": len(rows), "at": time.time(), "tail": book == "+", "std": _numbers(reads) if book is None else of}
+    if failures:
+        # A transient exception is not a finished grade. Coalesce requests
+        # during a short retry delay even if the provider keeps returning 304.
+        # Never let a failed body delay a *different* snapshot.
+        result.update(failures=failures, retry_at=time.monotonic() + 2 ** min(failures - 1, 4))
+    _OUT[key] = result
     if book not in (None, "+"):                              # an app's tab nobody opened for a while; its further pages: the last few
         gone = [k for k, v in list(_OUT.items()) if k[1] not in (None, "+") and time.time() - v["at"] > TAB_KEEP_S]
         pages = [k for k in list(_OUT) if "#" in str(k[1] or "")]
@@ -1410,6 +1419,20 @@ def origin(sport, body):
     """The answer whose price-only rows `body` carries graded (their deadlines are known by that object), else `body` itself."""
     hit = _OUT.get((sport, "+"))
     return hit["src"] if hit and hit["body"] is body else body
+
+
+def failed_until(sport, body, base=None):
+    """Bound the lifetime of the *same* ungraded response in the outer board and first-page caches."""
+    if not enabled():
+        return float("inf")
+    due = float("inf")
+    for key in ((sport, None), (sport, "+")):
+        hit = _OUT.get(key)
+        if not hit or not hit.get("failures"):
+            continue
+        if hit.get("body") is body or (base is not None and hit.get("body") is base):
+            due = min(due, time.time() + max(0., hit["retry_at"] - time.monotonic()))
+    return due
 
 
 def forget_tail(sport):
@@ -1495,6 +1518,8 @@ def _made(hit, body, key=None):
     if not hit or hit.get("zero_unsupported", False) != _zero_unsupported() or not (
             hit["src"] is body or hit["body"] is body and hit.get("tail") is True):
         return False
+    if hit.get("failures"):
+        return time.monotonic() < hit["retry_at"]
     return key is None or hit.get("std") == _std_of(key) or key[1] in (None, "+") or time.time() - hit["at"] < TAB_STD_S
 
 
@@ -1511,7 +1536,8 @@ def board_body(sport, body, book=None, wait=False, cut=0):
     with _LOCK:
         lk = _LOCKS.setdefault(key, threading.Lock())
         old_ok = False
-        if hit is not None and hit.get("zero_unsupported", False) == _zero_unsupported() and not (wait or _wait()):
+        if (hit is not None and not (wait or _wait() or hit.get("failures"))
+                and hit.get("zero_unsupported", False) == _zero_unsupported()):
             # boards-1223: and only a copy whose board was current moments ago. After a quiet hour the first reader was handed the
             # board of an hour before.
             old_ok = (time.time() - hit.setdefault("next_at", time.time()) < SERVE_OLD_S
@@ -1525,12 +1551,19 @@ def board_body(sport, body, book=None, wait=False, cut=0):
                 try:
                     with lk:
                         cur = _OUT.get(key)
-                        if cur and not _made(cur, body, key):    # forgotten meanwhile: the next reader makes its own
+                        if cur is hit and not _made(cur, body, key):    # reset or a newer foreground build supersedes this work
                             _make(key, body, cut)
                 finally:
                     with _LOCK:
                         _BUSY.discard(key)
-            threading.Thread(target=run, name=f"grade-every-{sport}", daemon=True).start()
+            try:
+                threading.Thread(target=run, name=f"grade-every-{sport}", daemon=True).start()
+            except (RuntimeError, OSError):
+                # On a busy worker a failed thread start used to leave the
+                # board marked busy indefinitely. Allow the next read to retry.
+                with _LOCK:
+                    _BUSY.discard(key)
+                    STATS["errors"] += 1
         return hit["body"]
     with lk:
         hit = _OUT.get(key)
@@ -1740,5 +1773,7 @@ def receipt(sport, payload, rec=None):
 def state():
     """For the admin page: is it on, how many rows it graded and how long the last copy took."""
     return {"version": VERSION, "on": enabled(), **STATS,
-            "boards": {f"{s}{'/' + b if b else ''}": {"graded": v["n"], "age_s": round(time.time() - v["at"])}
+            "boards": {f"{s}{'/' + b if b else ''}": {"graded": v["n"], "age_s": round(time.time() - v["at"]),
+                        **({"consecutive_failures": v["failures"], "retry_in_s": max(0, math.ceil(v["retry_at"] - time.monotonic()))}
+                           if v.get("failures") else {})}
                        for (s, b), v in list(_OUT.items())}}
