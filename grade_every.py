@@ -517,27 +517,86 @@ def _stat_key(rec, m):
 
 
 def prop_key(rec):
-    m = rec.get("market") or {}
-    return ((rec.get("event") or {}).get("id"), (rec.get("player") or {}).get("key"), _stat_key(rec, m), m.get("period"))
+    m, pl, sport = rec.get("market") or {}, rec.get("player") or {}, rec.get("sport")
+    key = pl.get("key")
+    # CS2's display key strips punctuation and all non-Latin letters. A collision
+    # here would skip person() entirely, including for the slip and quote paths.
+    if sport == "cs2":
+        key = (key, str(pl.get("id") or ""), _name(sport, pl.get("name") or ""))
+    elif sport == "dota" and pl.get("source_id"):
+        key = (key, str(pl["source_id"]))
+    elif pl.get("id") and pl["id"] != key and (proof := _person_id(sport, pl)) and proof != key:
+        key = (key, proof)
+    elif not key:
+        offer = rec.get("offer") or {}
+        norm = _name(sport, pl.get("name") or "")
+        key = pl.get("id") or ((pl.get("team"), norm) if norm else (offer.get("platform"), offer.get("offer_id")))
+    elif not pl.get("id") and not str(pl.get("name") or "").isascii() and not _person_id(sport, pl):
+        key = (key, _name(sport, pl["name"]))
+    return ((rec.get("event") or {}).get("id"), key, _stat_key(rec, m), m.get("period"))
 
 
 _NAMES, _GROUPS = {}, {}
 _SUFFIX = re.compile(r"[ ,]+(jr|sr|ii|iii|iv|v)\.?$", re.I)
 
 
-def person(rec):
+_HANDLES = frozenset(("cs2", "dota", "lol", "valorant", "cod"))
+_SOURCES = {
+    "cfb": "cfb:espn:", "cbb": "cbb:espn:", "wnba": "wnba:espn:", "mlb": "mlb:mlb:", "nhl": "nhl:nhl:",
+    "nba": "nba:player:espn:", "nfl": "nfl:player:espn:", "soccer": "soccer:player:espn:",
+    "tennis": ("atp:player:espn:", "wta:player:espn:"), "valorant": "valorant:vlr:", "cod": "cod:breakingpoint:",
+}
+
+
+def _person_id(sport, pl):
+    """A source identity can veto a name match. Two different books' listing IDs cannot."""
+    if sport == "dota":
+        return str(pl.get("source_id") or "")
+    if sport in ("cs2", "lol"):
+        return str(pl.get("id") or "")
+    prefix = _SOURCES.get(sport)
+    if prefix:
+        for value in (pl.get("id"), pl.get("key")):
+            if isinstance(value, str) and value.startswith(prefix) and not value.endswith(":"):
+                return value
+    return ""
+
+
+def person(rec, bindings=None):
     """The same player under another app's spelling ("Dierre Hill" and "Dierre Hill Jr."): name without its suffix, team, start and
     prop. Only the numbers of the two are shared; nothing else about either row changes. None where the team or start is missing."""
     pl, ev, m, sport = rec.get("player") or {}, rec.get("event") or {}, rec.get("market") or {}, rec.get("sport")
     name, team, start = pl.get("name"), str(pl.get("team") or "").strip().upper(), _epoch(ev.get("start_utc"))
     if not name or not team or start is None or " + " in name:
         return None
-    return _name(sport, name), team, int(start // 600), _stat_key(rec, m), m.get("period")
+    norm, start = _name(sport, name), int(start // 600)
+    if not norm:
+        return None
+    identity = _person_id(sport, pl)
+    # Keep a provider-only spelling connected to the same verified player.
+    # Scope the binding to this pass, never a previous slate or another team.
+    if sport in _HANDLES or bindings is None:
+        if identity:
+            norm = (norm, identity)
+    else:
+        group = norm, team, start
+        if identity and bindings.setdefault(group, identity) != identity:
+            bindings[group] = None
+        if bindings.get(group, "") is None:
+            if not identity:
+                return None
+            norm = (norm, identity)
+    return norm, team, start, _stat_key(rec, m), m.get("period")
 
 
 def _plain(name):
-    text = unicodedata.normalize("NFKD", str(name)).encode("ascii", "ignore").decode("ascii").strip()
-    return re.sub(r"[^a-z0-9]", "", _SUFFIX.sub("", text).lower())
+    # Fold Latin accents without throwing away entire alphabets or leaving
+    # e.g. two different Cyrillic names with only their common jersey number.
+    text = _SUFFIX.sub("", unicodedata.normalize("NFKC", str(name)).strip()).casefold()
+    if text.isascii():
+        return re.sub(r"[^a-z0-9]", "", text)
+    return "".join(unicodedata.normalize("NFKD", c)[0] if unicodedata.name(c, "").startswith("LATIN ") else c
+                   for c in text if c.isalnum() or unicodedata.category(c).startswith("M"))
 
 
 def _name(sport, name):
@@ -553,7 +612,7 @@ def _name(sport, name):
                     _GROUPS.update({_plain(n): _plain(g[0]) for n in g})
             except (OSError, ValueError):
                 pass
-        key = _plain(name)
+        key = unicodedata.normalize("NFKC", str(name)).strip().casefold() if sport in _HANDLES else _plain(name)
         key = _NAMES[sport, name] = _GROUPS.get(key, key) if sport in ("nba", "nfl") else key
     return key
 
@@ -1563,7 +1622,8 @@ def _both_players(rec, people, reads=None):
         for name, pid in zip(names, ids):
             read = reads.get((event, pid, stat, "full_game"))
             if (read is None or read.centre() is None or
-                    not any(people.get((_name(sport, name), t, int(start // 600), stat, "full_game")) is read for t in teams)):
+                    not any(people.get((key, t, int(start // 600), stat, "full_game")) is read
+                            for key in (_name(sport, name), (_name(sport, name), pid)) for t in teams)):
                 return None
             total += read.centre()
             games.append(read.form[1] if read.form else 0)
@@ -1603,6 +1663,15 @@ def build(sport, body, base=None, now=None, drop=True):
     what every app says about each prop, then each row's own grade. base: the board's reads, for an extra app's tab (a prop the
     board knows keeps the board's read, so the tab never disagrees with it). drop: leave out lines nobody can take now."""
     now = time.time() if now is None else now
+    bindings = {}
+    result = _build(sport, body, base, now, drop, bindings, False)
+    # A namesake found late must not let an earlier provider-only row inherit
+    # either athlete. Only ambiguous boards repeat the read pass, after its
+    # first allocations have been released. No snapshot is kept for retries.
+    return result if result is not None else _build(sport, body, base, now, drop, bindings, True)
+
+
+def _build(sport, body, base, now, drop, bindings, retry):
     text = body.decode("utf-8")
     start = _rows(text)
     if start is None:
@@ -1625,7 +1694,7 @@ def build(sport, body, base=None, now=None, drop=True):
                         known[k].lead(rec)
                 else:
                     if k not in reads:
-                        m, who = rec.get("market") or {}, person(rec)
+                        m, who = rec.get("market") or {}, person(rec, bindings)
                         read = people.get(who) if who else None
                         if read is None:
                             read = Read(rec.get("sport") or sport, m.get("stat"), m.get("stat_label") or "")
@@ -1642,6 +1711,8 @@ def build(sport, body, base=None, now=None, drop=True):
         i = j
         while i < n and text[i] in ", \n\r\t":
             i += 1
+    if not retry and None in bindings.values():
+        return None
     _standard(found)
     _parts(sport, people)
     for k, rec in pairs:
@@ -1698,15 +1769,31 @@ def lowered(rec, own):
     return u, (PAYS_LESS if sc.get("paid_from") else "") + _stake_text(sc.get("grade"), u)
 
 
-def _leads(sport, recs):
+def _slip_bindings(recs):
+    """Slip rows are already in memory. Resolve namesakes before grouping any lines."""
+    bindings = {}
+    for r in recs:
+        try:
+            if r.get("sport") not in _HANDLES and _person_id(r.get("sport"), r.get("player") or {}):
+                person(r, bindings)
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            continue
+    return bindings
+
+
+def _leads(sport, recs, bindings=None):
     """one-1: {prop: Read} with only the row each line is read from, for rows picked before any board was graded."""
+    if bindings is None:
+        if not isinstance(recs, (list, tuple)):
+            recs = list(recs)
+        bindings = _slip_bindings(recs)
     out, people = {}, {}
     for r in recs:
         try:
             if _num((r.get("offer") or {}).get("line")) and graded(r):
                 k = prop_key(r)
                 if k not in out:
-                    who = person(r)
+                    who = person(r, bindings)
                     out[k] = people.setdefault(who, Read(sport, k[2])) if who else Read(sport, k[2])
                 out[k].lead(r)
         except Exception:                                    # noqa: BLE001 - an odd row stands by itself
@@ -1726,15 +1813,15 @@ def for_slips(sport, recs):
         if any(isinstance(r, dict) and r.get("sleeper_listing_only") for r in recs):
             recs = [_listed_quote(r) if isinstance(r, dict) and r.get("sleeper_listing_only") else r for r in recs]
         return [offer_sizing.apply(r) for r in recs] if offer_sizing.enabled() else recs
-    by, people, props = {}, {}, []
-    ones, board = _leads(sport, recs) if one_on() else {}, ((_OUT.get((sport, None)) or {}).get("reads") or {}) if one_on() else {}
+    by, people, props, bindings = {}, {}, [], _slip_bindings(recs)
+    ones, board = _leads(sport, recs, bindings) if one_on() else {}, ((_OUT.get((sport, None)) or {}).get("reads") or {}) if one_on() else {}
     for r in recs if standard_line.on() else ():
         if isinstance(r, dict) and r.get("sleeper_listing_only"):
             continue
         k = prop_key(r)
         if k not in by:
             try:
-                who = person(r)
+                who = person(r, bindings)
             except Exception:                                # noqa: BLE001 - an odd row stands by its own key
                 STATS["errors"] += 1
                 who = None
