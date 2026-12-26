@@ -107,30 +107,32 @@
   let observed = -1, turn = 0, asking = null, busy = null, misses = 0;
   // The fetch may stall even after the server received it. Never let a late response update
   // the page or clear the account after this operation timed out or lost the foreground.
-  async function request(task, logout, timeout) {
+  async function request(task, path, timeout) {
     const signal = task.signal;
     if (signal.aborted) return null;
     let stop;
     const cancelled = new Promise(resolve => { stop = () => resolve(null); signal.addEventListener('abort', stop); });
     const timer = setTimeout(() => task.abort(), timeout);
     try {
-      const reply = logout
-        ? fetch('/auth/logout', {signal, redirect: 'manual', cache: 'no-store'}).then(r => r.type === 'opaqueredirect')
-        : fetch('/auth/apple/check', {signal, cache: 'no-store'}).then(r => r.ok ? r.json() : null);
+      const reply = path === '/auth/logout'
+        ? fetch(path, {signal, redirect: 'manual', cache: 'no-store'}).then(r => r.type === 'opaqueredirect')
+        : fetch(path, {signal, cache: 'no-store'}).then(r => r.ok && !r.redirected ? r.json() : null);
       return await Promise.race([reply, cancelled]);
     } catch (e) { return null; }
     finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
   }
   function stopCheck() {
+    stopStatus();
     if (!asking) return;
     clearTimeout(asking.timer); asking.abort(); asking = null;
   }
   function check() {
-    if (asking || busy && !busy.signal.aborted || document.hidden || !offering()) return;
+    if (asking || entering || ordering() || busy && !busy.signal.aborted || document.hidden || !offering()) return;
+    stopStatus();
     // Whop serializes queries for the same user. Give an immediate tap priority over a background refresh.
     const task = asking = new AbortController();
     task.timer = setTimeout(async () => {
-      const a = !document.hidden && offering() ? await request(task, false, CHECK) : null;
+      const a = !document.hidden && offering() ? await request(task, '/auth/apple/check', CHECK) : null;
       if (asking !== task) return;
       asking = null;
       if (document.hidden || !offering()) return;
@@ -196,7 +198,17 @@
       // If the return check is unsettled, keep the account when the gesture is about to expire.
       const deadline = turn && observed !== turn && asking ? LIMIT - 100 : CHECK;
       stopCheck();
-      const task = busy = new AbortController(), words = b.innerHTML;
+      const task = busy = new AbortController();
+      let words = b.innerHTML;
+      // Price updates rebuild the dock. A restore has no price; keep its
+      // original tap and deadline only on this same screen and plan.
+      if (action === 'restore' && T.dock.contains(b)) task.rebind = () => {
+        if (b.isConnected || elsewhere() || task.signal.aborted) return;
+        const next = T.dock.querySelector('[data-act=restore]');
+        if (!next) return;
+        words = next.innerHTML; next.textContent = b.textContent;
+        next.disabled = true; b = next;
+      };
       task.stale = () => elsewhere() || !b.isConnected;
       b.disabled = true; b.textContent = 'One moment';
       if (signedIn) task.progress = setTimeout(() => {
@@ -205,7 +217,7 @@
       let said = '';
       try {
         if (signedIn) observed = turn;
-        const membership = signedIn ? request(task, false, deadline) : null;
+        const membership = signedIn ? request(task, '/auth/apple/check', deadline) : null;
         if (unquoted) {
           // Wait only for this tap. A fresh price or an interruption means starting over.
           const come = new Promise(resolve => {
@@ -227,7 +239,7 @@
           } else {
             // A valid, slow answer can finish sign-out on this screen. Never save a denial for another tap.
             misses = 0; task.leaving = true;
-            const gone = await request(task, true, 1600);
+            const gone = await request(task, '/auth/logout', 1600);
             if (mine !== turn || !none()) return;
             if (gone) delete page.dataset.account;
             else said = 'That took too long. Tap again.';
@@ -249,6 +261,7 @@
     // to answer to, and opens its own sheet, which has both.
     const straight = action === 'subscribe' && direct() && shown === 'price';
     if (action === 'subscribe' && direct()) window.pgPurchase = straight ? purchase : undefined;
+    if (!$('opened')) stopCheck();
     if (!send('pgPurchase', {action, plan: APPLE.includes(plan) ? plan : 'monthly', next: BOARD})) { delete page.dataset.restore; if (S.step === T.LAST) dock(); return; }
     if (straight) { ordered = plan; quiet(); turnTo('asked'); }
     else if (!b.closest('#opened')) {
@@ -318,9 +331,10 @@
   }
 
   // ---- paid: the tag lands on the line, and the board opens. The app puts the board over this screen; if that takes long, there is a button
-  let slow = 0;
+  let slow = 0, retry = 0, statusTask = null;
   function enter() {
     if ($('opened')) return;
+    stopCheck(); cancelSignIn();
     const box = document.createElement('section'), {root, icon} = T;
     box.id = 'opened'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-labelledby', 'opened-t');
     box.innerHTML = '<div class="light" aria-hidden="true"><i></i><i></i></div><div class="wire" aria-hidden="true"><svg><path/></svg><p>' + '<i></i>'.repeat(10) + '</p><span class="tag"><span class="g A">' + icon('ok') + '</span></span></div>' +
@@ -334,13 +348,34 @@
       look();
     }, 8000);
   }
-  function look() {                                         // the sign-in may be here without the app having said so
-    if (!$('opened')) return;
-    fetch('/auth/me', {cache: 'no-store'}).then(r => r.json()).then(s => { if (s.member && $('opened')) { history.replaceState(null, '', BOARD); location.reload(); } else slow = setTimeout(look, 5000); }).catch(() => { slow = setTimeout(look, 5000); });
+  function stopStatus() {
+    clearTimeout(retry); retry = 0;
+    statusTask?.abort(); statusTask = null;
+  }
+  function look() {
+    const box = $('opened');
+    if (box && !retry) readStatus(box);
+  }
+  // The phone may finish signing in while this page is still visible. Poll
+  // just the session, never the order. Stop on exit, including a suspended tab.
+  // An idle account and the paid overlay share a single request slot.
+  async function readStatus(box) {
+    if (statusTask || document.hidden || (!box && (busy || asking || entering || ordering() || sheetWait || $('opened')))) return;
+    const task = statusTask = new AbortController(), account = page.dataset.account;
+    const result = await request(task, '/auth/me', box ? 8000 : CHECK);
+    if (task !== statusTask) return;
+    statusTask = null;
+    if (document.hidden || account !== page.dataset.account || box !== $('opened') ||
+        (!box && (ordering() || sheetWait || busy || entering))) return;
+    if (result?.member === true) {
+      if (box) history.replaceState(null, '', BOARD);
+      location.reload();
+    } else if (box) retry = setTimeout(() => { retry = 0; look(); }, 5000);
   }
   function shutIn() {
     clearTimeout(slow);
     if (!$('opened')) return;
+    stopStatus();
     $('opened').remove(); T.root.querySelector('.frame').inert = S.in; $('in').inert = !S.in;
   }
 
@@ -459,6 +494,7 @@
   function cancelSignIn() { if (entering) entering(); }
   async function signIn(a) {
     if (entering || !S.in || busy?.leaving || ordering()) return;
+    stopCheck();
     if (busy) interrupt();
     const words = a.innerHTML, end = Date.now() + 90000;
     let stop;
@@ -487,7 +523,7 @@
     quote(); if (tags() || !T.rails.firstChild && !alone()) return redraw();      // Apple's offer came or went, or the plans may be chosen again: show() draws the line anew and ends here
     if (shown === 'wait' && !waits) waits = setTimeout(() => { late = true; if (S.step === T.LAST && !(phase in SAYS)) dock(); }, WAIT);
     const at = document.activeElement, held = T.dock.contains(at) && at.dataset.act === 'apple';
-    lay(); fit(); stopStaleTap();
+    lay(); busy?.rebind?.(); fit(); stopStaleTap();
     if (sheetWait) sheetButtons(true);
     T.rails.querySelectorAll('[role=radio]').forEach(b => { b.tabIndex = b.getAttribute('aria-checked') === 'true' ? 0 : -1; });
     const on = ordering();                                  // the dock replaces its sign-in link whenever it redraws
@@ -666,9 +702,16 @@
         tick('light');
         if ('out' in a.dataset) { S.out = Last.plan().key; T.store(); stopStaleTap(); } else { e.preventDefault(); openIn(); }       // kept with the page: the phone may close it while the browser is in front
       });
-      const back = () => { returned(); if (!document.hidden) quote(); if (!document.hidden && (S.out || apple()) && S.step === T.LAST) dock(); };
+      const back = () => {
+        if (!document.hidden && $('opened')) return look();
+        returned();
+        if (!document.hidden) quote();
+        if (!document.hidden && (S.out || apple()) && S.step === T.LAST) dock();
+      };
       document.addEventListener('visibilitychange', back);
       addEventListener('pagehide', interrupt);
+      addEventListener('offline', stopStatus);
+      addEventListener('online', look);
       addEventListener('pageshow', e => { if (e.persisted) back(); });       // from our pay page, which this same view shows
       $('whop').addEventListener('click', e => { e.preventDefault(); tick('light'); signIn($('whop')); });
       addEventListener('pointerdown', forget, true); addEventListener('pointerdown', touch, true);
@@ -677,10 +720,7 @@
         const ask = () => {
           if (busy || document.hidden || !('account' in page.dataset)) return;
           if (offering()) return check();
-          const at = turn, account = page.dataset.account;
-          fetch('/auth/me', {cache: 'no-store'}).then(r => r.json()).then(s => {
-            if (s.member && !busy && at === turn && account === page.dataset.account) location.reload();
-          }).catch(() => {});
+          readStatus(null);
         };
         setInterval(ask, 20000); document.addEventListener('visibilitychange', ask);
       }
