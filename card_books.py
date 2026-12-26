@@ -51,6 +51,7 @@ _TAIL = {}                                       # sport -> (tail bytes, [line],
 TURN_S = 30.0                                     # a background index lets a board pass finish first for at most this long
 _MAKING = set()                                  # sports whose next index is being made behind a kept one
 _BACKGROUND = threading.local()
+_PRESSURE_UNTIL = 0.0                             # a denied index attempt applies to all optional index builds
 _ONE = threading.Lock()                          # ... one after the other: never two at once beside members' requests
 
 
@@ -573,15 +574,20 @@ def prepare(srv, sport, older=TTL):
     if not on() or not ready_on() or got and time.time() - got[1] < older:
         return False
     with _LOCK:
-        if sport in _MAKING:
+        if sport in _MAKING or time.monotonic() < _PRESSURE_UNTIL:
             return False
         _MAKING.add(sport)
 
     def run():
+        global _PRESSURE_UNTIL
         try:
             with background_turn.turn(TURN_S), _ONE:
                 with background_turn.allocation(440, optional=True) as admitted:
-                    if admitted:
+                    if not admitted:
+                        # Avoid starting another refused thread for each reader of the kept copy.
+                        with _LOCK:
+                            _PRESSURE_UNTIL = time.monotonic() + 1.0
+                    else:
                         _BACKGROUND.preparing = True
                         try:
                             index(srv, sport)

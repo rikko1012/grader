@@ -1984,7 +1984,7 @@ def board_body(sport, body, book=None, wait=False, cut=0):
             # board of an hour before.
             old_ok = (time.time() - hit.setdefault("next_at", time.time()) < SERVE_OLD_S
                       and time.time() - hit.get("seen", hit["at"]) < SERVE_OLD_S)
-        kick = old_ok and key not in _BUSY
+        kick = old_ok and key not in _BUSY and time.monotonic() >= hit.get("pressure_until", 0)
         if kick:
             _BUSY.add(key)
     if old_ok:
@@ -2000,6 +2000,9 @@ def board_body(sport, body, book=None, wait=False, cut=0):
                             with background_turn.allocation(350, optional=True) as admitted:
                                 if admitted:
                                     _make(key, body, cut)
+                                else:
+                                    # Throttle only optional spawns. Never extend seen or next_at.
+                                    cur["pressure_until"] = time.monotonic() + 1.0
                 finally:
                     with _LOCK:
                         _BUSY.discard(key)

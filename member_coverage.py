@@ -573,7 +573,8 @@ def preparing(sport, snap, listing, base, grader):
     or grading on the request path, and no surviving record after this step.
     """
     token = None
-    if sport in ("nba", "nfl", "soccer", "tennis") and os.getenv("SCOUT_MEMBER_COVERAGE") != "0":
+    if (sport in SPORTS and sport not in ("cs2", "lol", "dota")
+            and os.getenv("SCOUT_MEMBER_COVERAGE") != "0"):
         built = _obj(_obj(getattr(grader, "_OUT", None)).get((sport, None)))
         if built and built.get("body") is base and built.get("id") is not None and not built.get("failures"):
             token = (built["id"], id(built), id(built.get("src")), id(base), snap, listing)
@@ -599,6 +600,16 @@ def _preparing(sport, built, now, grader):
     age = owner.BOARD_S if major else owner._limits(sport)[0]
     if not 0 <= now - at < age:
         return None
+    if sport not in _MODULE:
+        # A newer league has its own document clock and first price expiry.
+        # Never confirm an empty slate, omitted source or expired input from
+        # an unfinished publication. The normal ready path still checks it.
+        module = sys.modules.get("workspace_newsports")
+        created, end = _ts(snap.get("built_at")), snap.get("good_until")
+        if (not created or not 0 <= now - created < getattr(module, "SNAPSHOT_MAX_AGE_S", 0)
+                or not _number(end) or not now < end or not snap.get("index")
+                or _obj(snap.get("primary_parity")).get("state") != "read"):
+            return None
     if listing and (listing.get("gen") != snap.get("gen") or
                     not listing.get("at", math.inf) <= now < listing.get("stop", 0)):
         return None
@@ -811,12 +822,48 @@ def reader_ready():
     return callable(getattr(sys.modules.get("grade_every"), "enabled", None))
 
 
+def _in_transition(sport, now, grader):
+    """An ordering hint only. The observer rechecks every byte and clock."""
+    if not grader or sport in _PREPARING:
+        return False
+    built = _obj(_obj(getattr(grader, "_OUT", None)).get((sport, None)))
+    raw = built.get("src")
+    if not raw or built.get("failures"):
+        return False
+    cached = getattr(sys.modules.get("self_audit"), "_CACHE", {}).get(("board", sport))
+    if cached and cached[2] is raw:
+        raw = cached[0]
+    if raw is _snap(sport).get("body"):
+        return False
+    if sport in ("nba", "nfl"):
+        listing = getattr(sys.modules.get("workspace_listings"), "LIVE", {}).get(sport)
+        if raw is _obj(listing).get("body"):
+            return False
+    _, reason = _served(sport, built, now)
+    return reason in ("grade_changed", "ready_expired", "no_ready_index", "no_ready_board")
+
+
+def _scan_order(now, grader):
+    # A refresh can finish while we check the other leagues. Delay unmatched
+    # grades once instead of decoding them twice. Keep only the sport names.
+    later = []
+    for sport in SPORTS:
+        try:
+            if _in_transition(sport, now, grader):
+                later.append(sport)
+                continue
+        except Exception:
+            pass  # The ordinary read below reports its own errors per league.
+        yield sport
+    yield from later
+
+
 def collect(now):
     global _LAST
     import publication_watch
     grader = sys.modules.get("grade_every")
     report = {}
-    for sport in SPORTS:
+    for sport in _scan_order(now, grader):
         try:
             try:
                 report[sport] = _observe(sport, now, grader)
