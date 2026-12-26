@@ -996,9 +996,12 @@ def view(srv, lg, snap):
             # One upstream read per sport, independent of which browser,
             # price-age rebuild or UI generation got here first. Re-bind to
             # THIS board and re-check kickoff, withdrawal and quote age.
-            code, raw = srv.shared(key + ("source",), fetch, ttl=READ_TTL)
+            reply = srv.shared(key + ("source",), fetch, ttl=READ_TTL)
+            code, raw = reply
             if code != 200:
-                return code, b""
+                # Preserve the identity of a skipped optional read through
+                # both shared keys. A provider failure keeps its backoff.
+                return reply if reply is getattr(srv, "_ADMISSION_BUSY", None) else (code, b"")
             src = _SOURCES.get(lg)
             tag = src[0] if src and src[1] is raw else None
             new = _again(LIVE.get(lg), gen, tag, time.time())
