@@ -125,7 +125,13 @@ def tracked(fx, l, user="u1"):
 
 
 # ---------------------------------------------------------------------------------------------------------------- the check
-def test_every_graded_line_passes_with_the_boards_own_numbers(ap):
+@pytest.mark.parametrize("historical_floor", [True, False], ids=["legacy", "default"])
+def test_every_graded_line_passes_with_the_boards_own_numbers(ap, monkeypatch, historical_floor):
+    if historical_floor:
+        monkeypatch.setenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", "0")
+    else:
+        monkeypatch.delenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", raising=False)
+    personal = []
     rows = board(ap)
     assert {r["offer"]["offer_id"][:2] for r in rows} >= {"i-"} and len(rows) >= 7
     for r in rows:
@@ -133,7 +139,34 @@ def test_every_graded_line_passes_with_the_boards_own_numbers(ap):
         assert got["ok"], (r["market"]["stat"], got["problems"])
         assert got["current"]["shown"] == dict(grade=s["grade"], units=s["units"], p=s["p_side"], side=s["side"], projection=s["projection"],
                                                stake_reason=s["stake_reason"], version=grade_every.VERSION)
-        assert s["units"] > 0
+        if not historical_floor and s.get("no_stake") == "missing_history":
+            personal.append(r)
+            assert s["units"] == 0 and s["ap"] == "usual" and s["projection"] is None
+            assert all(not r["history"][k] for k in ("l5", "l10", "l20"))
+            assert r["research_only"] is True and r["slip_ok"] is False
+        else:
+            assert s["units"] > 0
+    assert bool(personal) is not historical_floor
+
+
+def test_zero_prior_logs_only_a_personal_pick_without_ev(ap, monkeypatch):
+    monkeypatch.delenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", raising=False)
+    r = pick(ap, "rebounds", "underdog")
+    assert r["scout"]["no_stake"] == "missing_history" and r["scout"]["units"] == 0
+    leg, now = wire(r), datetime.now(timezone.utc)
+    mine_only = workspace_api._check_one(server, leg, None, {}, now, {"nba": True})
+    assert mine_only["ok"] and mine_only["_ev"]["p"] is None
+    assert mine_only["current"]["shown"]["units"] == 0
+    for generated in (False, True):
+        assert not workspace_api._check_one(server, leg, None, {}, now, {"nba": True},
+                                            automated=True, generated=generated)["ok"]
+    assert not one(ap, r, shown_units=0.5)["ok"]
+    rid = tracked(ap, leg)
+    v = next(x for x in mine(ap)["receipts"] if x["id"] == rid)
+    assert v["units"] == v["units_model"] == 0 and v["every"]["settles"] is True
+    assert v["every"]["no_stake"] == "missing_history" and "no_result" not in v
+    monkeypatch.setenv("SCOUT_EVERY_TRACK", "0")
+    assert not one(ap, r)["ok"]
 
 
 def test_the_phones_numbers_are_only_compared(ap):

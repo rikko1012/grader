@@ -758,7 +758,7 @@
   /* et-1 (features.every_track; rollback SCOUT_EVERY_TRACK=0): a PrizePicks / Underdog line the every-line layer graded is a full slip
      leg: the server checks it (every_track.py) and answers with the board's grade, chance and stake. The member's own Add only -
      gaBlocked keeps every automated leg and alert to the tested grades. NBA / NFL letters of the model itself keep their own check. */
-  const layerLeg = (r) => { const s = r && r.scout; return !!(R.me?.features?.every_track === true && s && (s.ga || r.sport === "soccer" && r.offer.platform === "underdog" && r.slip_ok === true && !s.chance_withheld && !!r.offer.over?.offered !== !!r.offer.under?.offered && r.offer[s.side]?.offered) && (s.units > 0 || s.sizing?.manual === true) && !s.hold && !r.extra && slipOffer(r) && (s.ap || !["nba", "nfl", "cs2", "lol", "dota"].includes(r.sport) || r.sport === "dota" && R.me.features.gen_board === true)); };
+  const layerLeg = (r) => { const s = r && r.scout; return !!(R.me?.features?.every_track === true && s && (s.ga || r.sport === "soccer" && r.offer.platform === "underdog" && r.slip_ok === true && !s.chance_withheld && !!r.offer.over?.offered !== !!r.offer.under?.offered && r.offer[s.side]?.offered) && (s.units > 0 || s.sizing?.manual === true || s.units === 0 && s.ga === "ga-1" && s.ap === "usual" && s.no_stake === "missing_history" && r.research_only === true && r.slip_ok === false && !s.std && !s.chance_withheld && !s.letter_held) && !s.hold && !r.extra && slipOffer(r) && (s.ap || !["nba", "nfl", "cs2", "lol", "dota"].includes(r.sport) || r.sport === "dota" && R.me.features.gen_board === true)); };
   /* A draft can outlive a row, and a provider can reuse a row ID and line.
      Never borrow a new side, a new price or another read for a saved pick.
      The board's offer revision includes its side availability and multipliers.
@@ -955,7 +955,7 @@
      whatever features.ga_guards says (it exists only under SCOUT_GA_ROW_FLAGS), so each rollback restores #499 on its own. */
   const gaGuards = () => R.me?.features?.ga_guards === true;
   const gaRow = (r) => { const s = (r && r.scout) || {}; return !!(s.ga || s.no_stake === 'grade_only' || (r && r.research_only && r.slip_ok !== true)); };
-  const gaBlocked = (r) => gaGuards() && gaRow(r);
+  const gaBlocked = (r) => r?.scout?.no_stake === "missing_history" || gaGuards() && gaRow(r);
   /* gen-1 (features.gen_all; rollback SCOUT_GEN_ALL_SPORTS=0): in the newer sports the generator picks from the board's own grades, so
      a slip takes these rows there. Alerts, highlights and the released sports keep gaBlocked. */
   const newerGen = (r) => R.me?.features?.gen_all === true && !!R.me.features.new_sports?.[r && r.sport];
@@ -966,7 +966,7 @@
     && ["A+", "A", "A-", "B+", "B"].includes(s.grade) && s.units > 0 && !s.hold && !s.std && !s.letter_held && !s.chance_withheld && !r.extra && r.state?.kind === "ok"
     && (r.market?.line_type || "standard") === "standard" && o.over?.offered && o.under?.offered && slipOffer(r)
     && !(r.inventory_only && (r.view_only || !r.history?.l10 || !/^(nba|nfl):espn:\d+$/.test(String(r.event?.id))))); };
-  const autoBlocked = (r) => !!(r.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));
+  const autoBlocked = (r) => r?.scout?.no_stake === "missing_history" || !!(r?.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));
   function addRefusal(rec, side) {
     const open = layerLeg(rec);                /* et-1: the every-line layer's grade is a slip pick; each older reason below stays for every other row */
     if (!open && rec.scout?.ga && rec.slip_ok === false && rec.manual_track !== true) return 'Model grade only. This line is excluded from slips.';
