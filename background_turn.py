@@ -69,7 +69,7 @@ COUNTS = {"running": 0, "high": 0, "delayed": 0, "admitted": 0, "deferred": 0}
 _WAITING = 0
 _COUNTER_LOCK = threading.Lock()
 _BY_KIND = {"cold": {}, "optional": {}}
-_KINDS = ("boards", "edge", "sheet", "ev", "cards", "grade", "prices")
+_KINDS = ("boards", "edge", "sheet", "cut", "ev", "cards", "grade", "prices")
 
 
 def _row(kind, optional):

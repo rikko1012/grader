@@ -23,7 +23,17 @@ def sheet(monkeypatch):
     monkeypatch.setattr(wm, "_log", lambda doc: None)
     monkeypatch.setattr(workspace_live_prices, "suffix", lambda srv, now: ("edge-open-test", id(built)))
     monkeypatch.delenv("SCOUT_EDGE_OPEN", raising=False)
-    return built, gate, ("ws_market_sheet", "edge-open-test", id(built))
+    key = ("ws_market_sheet", "edge-open-test", id(built))
+    try:
+        yield built, gate, key
+    finally:
+        # A stale page intentionally returns before its refresh. Wait for
+        # this key before removing the fake builder, source and log.
+        gate.set()
+        with server._RG:
+            flight = server._INFLIGHT.get(key)
+        if flight is not None:
+            assert flight.wait(5)
 
 
 def older(key, seconds):

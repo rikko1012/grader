@@ -2196,16 +2196,22 @@ def get_market_tools(h, srv, q, member, scratch, name):
     import workspace_markets
     import book_providers
     book_providers.start(data_dir())
-    st, body = workspace_markets.shared(srv, True)
+    def scope():
+        return access(h, srv, q), bool(scratch) or bool(h._sports_owner())
+
+    with workspace_markets.preparing(scope):
+        st, body = workspace_markets.shared(srv, True)
     if st == 503 and body == b'{"error":"temporarily_busy"}':
         return h.send(503, {"error": "busy"})
     if st != 200:
         return h.send(503, {"error": "market_tools_unavailable"})
     # S1 (2026-11-30): the member cut is made once per shared build and sport set (workspace_markets.member_bytes), and sent
     # with its once-made ETag / gzip copy, so 700 members reading one build share one parse instead of one each
-    allowed, owner = access(h, srv, q), bool(scratch) or bool(h._sports_owner())
+    allowed, owner = scope()  # always authorize the actual reply, even after preparing a different view
     try:
         out = workspace_markets.member_bytes(body, allowed, owner=owner)
+    except workspace_markets.CutExpired:
+        return h.send(503, {"error": "market_tools_unavailable"})
     except workspace_markets.CutBusy:
         return h.send(503, {"error": "busy"})
     seen = tuple(sorted(k for k, v in allowed.items() if v))
@@ -5798,7 +5804,7 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
     # An older browser tab may still have a draft after another tab signed
     # into a different account. The signed-in session alone grants access.
     # This optional consistency check can only refuse a mismatched request.
-    if name in ("state", "mine", "track", "card-track", "pick-events", "my-review", "slip-explain", "genie-slip", "community-slips"):
+    if name in ("state", "mine", "track", "card-track", "pick-events", "my-review", "slip-explain", "genie-slip", "community-slips", "team-odds"):
         expected = getattr(h, "headers", {}).get("X-Upgrade-Member")
         if expected is not None and expected != member:
             if method == "POST":

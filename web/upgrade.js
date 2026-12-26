@@ -99,7 +99,8 @@
   };
   // Optional suggestions never outlive their tab. Keep the member's draft save independent.
   const adviceReads = new Set();
-  async function apiOnce(path, body, keepalive) {
+  async function apiOnce(path, body, keepalive, teamClock) {
+    const priceMember = teamClock && R.me?.member;
     if (SESSION.changed) throw accountChanged();
     if (SESSION.ended) throw sessionError();
     // These two shared GETs can wait for a cold build. Price age checks still use the original timestamps.
@@ -115,7 +116,7 @@
       // The cookie still authenticates the request. Send only the opaque
       // account handle on the same-origin reads and writes that need it.
       const distinct = /^(?:pick-events|my-review|slip-explain|genie-slip)(?:\?|$)/.test(path);
-      const expected = (distinct || /^(?:state|mine|track|card-track|community-slips)(?:\?|$)/.test(path)) && R.me?.member;
+      const expected = (teamClock || distinct || /^(?:state|mine|track|card-track|community-slips)(?:\?|$)/.test(path)) && R.me?.member;
       if (expected) {
         headers["X-Upgrade-Member"] = expected;
         opt.redirect = "error";
@@ -124,6 +125,7 @@
       if (path === "slip-advice") adviceReads.add(ctl);
       const r = pre || await fetch(API + path, opt);
       noteServerTime(r);
+      const receipt = teamClock && { at: Date.now(), served: Date.parse(r.headers.get("X-Served-At") || "") || serverNow() };
       let doc = prefs?.doc ?? null;
       if (!prefs) {
         try { doc = await r.json(); } catch (e) { if (priceRead && r.ok) throw e; }
@@ -134,9 +136,12 @@
       if (!r.ok) {
         if (r.status === 401 || r.status === 403) firstClear();
         const err = await failed(r.status, doc);
+        if (receipt) throw withRetryTime({status:r.status, headers:r.headers, scoutAt:receipt.at}, err);
         throw distinct || path.startsWith("sport-lines?") || path.startsWith("card-lines?") || path.startsWith("market-edge?") ? withRetryTime(r, err) : err;
       }
       if (path === "me") askPrefs(doc?.member);
+      if (receipt && (SESSION.ended || priceMember !== R.me?.member)) throw sessionError();
+      if (receipt) return { ...receipt, doc };
       return doc;
     } finally { if (path === "slip-advice") adviceReads.delete(ctl); clearTimeout(t); }
   }
@@ -184,6 +189,7 @@
   function accountChanged() {
     if (!SESSION.changed) {
       SESSION.changed = true;
+      window.ScoutV3?.teamPrices?.stop?.();
       window.scoutCardsReady = false;
       forgetMine();
       // Keep this tab's unsynced draft in its original account's storage.
@@ -3270,6 +3276,8 @@
     /* ns-member-1: a hidden new sport (WNBA ... CoD) is named only when the server sends it (its SCOUT_NEWSPORT_MEMBER_<SPORT> switch is
        on and its snapshot is current); never a key the page already has */
     registerSports(R.me);
+    // A display read shares one receipt between the card and research. Ticket checks still use their own API call.
+    window.scoutTeamRead = sport => apiOnce("team-odds?sport=" + encodeURIComponent(sport), undefined, false, true);
     window.scoutCardsReady = R.me.features?.cards_ready !== false;      /* cards-1222: the card files follow the same switch */
     try {
       await window.scoutStylesReady;

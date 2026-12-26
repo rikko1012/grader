@@ -389,6 +389,7 @@
    const archive=()=>data('research-index?sport='+encodeURIComponent(activeSp()));
    const archiveFor=sp=>data('research-index?sport='+encodeURIComponent(sp));
    function request(path,ttl,force=false){
+     if(path.startsWith('team-odds?')&&W.ScoutV3?.teamPrices?.paused())return;
      if(pending.has(path)||(!force&&(cache.get(path)?.retry||0)>Date.now()))return;
      pending.add(path);queue.push({path,ttl});pump();
    }
@@ -405,12 +406,16 @@
      if(jobs>=2||!queue.length)return;
      const {path,ttl}=queue.shift();
      jobs++;
-     const read=path.startsWith('market-column?')&&W.ScoutConsensus?.load ? W.ScoutConsensus.load(api,path) : api(path);
+     const teamSport=path.startsWith('team-odds?sport=')&&W.scoutTeamRead&&W.ScoutV3?.teamPrices ? path.split('=')[1] : null;
+     const read=teamSport ? W.ScoutV3.teamPrices.read(teamSport) :
+       path.startsWith('market-column?')&&W.ScoutConsensus?.load ? W.ScoutConsensus.load(api,path) : api(path);
      read.then(doc=>{
+       if(teamSport&&W.ScoutV3.teamPrices.get(teamSport)?.doc!==doc)return;
        /* an index not built yet (the service has just started) is asked for again within a minute, also on a board nobody touches */
        const wait=askAgain(path,ttl,!doc?.at);
        cache.set(path,{data:doc,retry:Date.now()+(wait||(doc?.pending?12000:ttl))});
      },err=>{
+       if(teamSport&&!W.ScoutV3.teamPrices.get(teamSport))return;
        if(err?.status!==404)askAgain(path,ttl,true);
        cache.set(path,{error:true,retry:Date.now()+(err?.status===404?300000:30000)});
      }).finally(()=>{
@@ -419,6 +424,22 @@
      });
    }
    const oddsPath=sp=>'team-odds?sport='+encodeURIComponent(sp);
+   if(W.ScoutV3?.teamPrices){
+     const watching=sp=>H.section==='board'&&!document.hidden&&bar.isConnected&&allowed().includes(sp)&&
+       (H.sport===sp||H.sport==='all'&&pool.some(r=>r.sport===sp));
+     W.ScoutV3.teamPrices.clear=()=>{
+       for(const k of cache.keys())if(k.startsWith('team-odds?'))cache.delete(k);
+     };
+     W.ScoutV3.teamPrices.retry=sp=>{
+       if(watching(sp)&&cache.has(oddsPath(sp)))request(oddsPath(sp),55000,true);
+     };
+     W.ScoutV3.teamPrices.changed=(sp,e)=>{
+       const path=oddsPath(sp);
+       if(!cache.has(path)||pending.has(path))return;
+       cache.set(path,{data:e.doc,error:!!e.error,retry:e.due});
+       if(watching(sp)){clearTimeout(timeout);timeout=setTimeout(()=>{if(watching(sp))refresh();},80);}
+     };
+   }
    function fetchTeam(){
      const names=H.sport==='all'?new Set(pool.map(r=>r.sport)):[H.sport];
      for(const sp of names)if(allowed().includes(sp))request(oddsPath(sp),55000);
@@ -432,9 +453,12 @@
      refreshPrice=setTimeout(()=>{nextExpiry=Infinity;refreshQuotes();},Math.max(30,at-currentTime+5));
    }
    const team=r=>{
-     const quote=data(oddsPath(r.sport))?.events?.[r.event.id];
-     const priced=M.price(quote,currentTime);
-     if(priced)recheckAt(priced.until);
+     const shared=W.ScoutV3?.teamPrices?.get(r.sport);
+     const quote=(shared?shared.doc:data(oddsPath(r.sport)))?.events?.[r.event.id];
+     if(!quote)return null;
+     const now=shared?.at?shared.served+Date.now()-shared.at:Math.max(currentTime,C.serverNow());
+     const priced=C.started(r)?null:M.price(quote,now);
+     if(priced){quickExpiry=Math.min(quickExpiry,Date.parse(priced.until));recheckAt(priced.until);}
      return priced;
    };
    const unavailable=r=>C.started(r)||!!env.unavailableReason(r);

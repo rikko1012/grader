@@ -58,6 +58,7 @@ import math
 import os
 import threading
 import time
+from contextlib import contextmanager
 from functools import lru_cache
 
 import book_providers as bp
@@ -1050,9 +1051,47 @@ def _lifetime(doc, limit):
     return max(.001, end - now)
 
 
+_REQUEST = threading.local()
+
+
+@contextmanager
+def preparing(scope):
+    """Only the cold page leader can prepare a cut. Background refreshes never receive the request."""
+    prior = getattr(_REQUEST, "scope", None)
+    _REQUEST.scope = scope
+    try:
+        yield
+    finally:
+        _REQUEST.scope = prior
+
+
+def _first_cut(body):
+    import background_turn as bt
+    scope = getattr(_REQUEST, "scope", None)
+    if (not scope or not getattr(bt.LOCAL, "building", False) or getattr(bt.LOCAL, "optional", False)
+            or len(body) > CUT_MAX_BYTES // 2):
+        return
+    # This is only an optimization. A failure here cannot fail the source
+    # for a different reader. The actual handler checks access again.
+    try:
+        allowed, owner = scope()
+        member_bytes(body, allowed, owner, preparing=True)
+    except Exception:
+        pass
+
+
+def _posted_prices(srv):
+    """Publication clocks only. No provider call or wait behind an in-progress read."""
+    from workspace_live_prices import cached, revision
+    now = time.time()
+    return tuple(revision(cached(srv, league, now)) for league in ("nba", "nfl"))
+
+
 def shared(srv, view=False):
     on = os.environ.get("SCOUT_EDGE_OPEN", "1").strip().lower() not in ("0", "false", "off", "no")
 
+    from workspace_live_prices import suffix
+    live = suffix(srv, time.time())
     source = _published()
 
     def compute():
@@ -1060,11 +1099,23 @@ def shared(srv, view=False):
         _log(doc)
         # kept for the page whoever built it (the slip builder reads the same sheet); a reader without view still takes it for TTL s only
         body = json.dumps(doc, default=str, separators=(",", ":")).encode()
-        keep = _lifetime(doc, TTL + VIEW_STALE if on else TTL) if source == _published() else .001
+        started = time.time()
+        lifetime = _lifetime(doc, TTL + VIEW_STALE if on else TTL)
+        if view and lifetime <= .001 and getattr(_REQUEST, "scope", None):
+            # .001 prevents a zero TTL falling back to the default. It never
+            # licenses a positive quote already closed during the raw build.
+            return 503, b'{"error":"sheet_expired"}'
+        keep = lifetime if source == _published() else .001
+        del doc       # never retain two parsed sheets to make the member response
+        if view and keep > .001 and getattr(_REQUEST, "scope", None):
+            prices = _posted_prices(srv)
+            _first_cut(body)
+            if source != _published() or prices != _posted_prices(srv):
+                return 503, b'{"error":"sheet_revised"}'
+            return 200, body, keep, started
         return 200, body, keep
-    from workspace_live_prices import suffix
     quick = {"stale": VIEW_STALE} if view and on else {}
-    return srv.shared(("ws_market_sheet",) + suffix(srv, time.time()) + source, compute, ttl=TTL, **quick)
+    return srv.shared(("ws_market_sheet",) + live + source, compute, ttl=TTL, **quick)
 
 
 MEMBER_HIDDEN = ("flagged", "excluded", "excluded_lines", "lag")
@@ -1129,7 +1180,7 @@ def for_member(body, allowed, owner=False, name_books=False):
     return doc
 
 
-_CUT = {}                            # current -> (raw bytes, all sports in those bytes, responses by access)
+_CUT = {}                            # current -> (raw bytes, all sports, responses by access, quote deadline)
 _CUT_LOCK = threading.Lock()
 _CUT_LOADING = None
 CUT_MAX_BYTES = 16_000_000            # current source plus every serialized member response outside srv.shared
@@ -1137,6 +1188,10 @@ CUT_MAX_BYTES = 16_000_000            # current source plus every serialized mem
 
 class CutBusy(Exception):
     """The member view could not be made within the web memory budget."""
+
+
+class CutExpired(Exception):
+    """A positive quote closed before delivery. This is not an admission failure."""
 
 
 def _cut_key(sports, allowed, owner):
@@ -1152,11 +1207,13 @@ def _cut_hit(body, allowed, owner):
     current = _CUT.get("current")
     if current is None or current[0] is not body:
         return None
-    _, sports, cuts = current
+    _, sports, cuts, until = current
+    if time.time() >= until:
+        raise CutExpired
     return cuts.get(_cut_key(sports, allowed, owner))
 
 
-def member_bytes(body, allowed, owner=False):
+def member_bytes(body, allowed, owner=False, *, preparing=False):
     """Serialize each member view once. A membership change in an unrelated
     sport cannot change this sheet. Always take the sports from the actual
     payload so a newly supported sport gets its own permission check.
@@ -1178,7 +1235,13 @@ def member_bytes(body, allowed, owner=False):
                     return hit
                 flight = _CUT_LOADING = threading.Event()
                 break
-        if not flight.wait(5) or getattr(flight, "busy", False):
+        if preparing:   # never wait behind a second cut with the sheet permit in hand
+            return None
+        if not flight.wait(5):
+            background_turn.cold_failure("cut", "wait_timeouts")
+            raise CutBusy
+        if getattr(flight, "busy", False):
+            background_turn.cold_failure("cut", "joined_503", admission=True)
             raise CutBusy
         reply = getattr(flight, "oversized", None)
         if reply and reply[0] is body and reply[1] == _flight_access(allowed, owner):
@@ -1186,12 +1249,15 @@ def member_bytes(body, allowed, owner=False):
         # Don't retain another caller's sheet while joining a different flight.
         flight = reply = None
     try:
-        # The sheet builder released its permit before this first member
-        # response. Budget the parsed object, filtering, JSON text and bytes.
+        # A first cut rechecks actual headroom inside the current turn.
+        # A later reader of another scope gets a separate full admission.
         reserve = max(16, math.ceil(len(body) * (membudget.PY_OVER_JSON + 4) / 1e6))
-        with background_turn.allocation(reserve) as admitted:
+        with background_turn.allocation(reserve, kind="cut") as admitted:
             if not admitted:
+                if preparing:
+                    return None
                 flight.busy = True
+                background_turn.cold_failure("cut", "leader_503", admission=True)
                 raise CutBusy
             # The bytes and their access key must use the same grant snapshot.
             grants = dict(allowed)
@@ -1217,16 +1283,25 @@ def _new_cut(body, allowed, owner):
         _CUT.clear()
         current = None
         source = _FreshSheet(json.loads(body))
+        # A slip or background job may have built this sheet. Read its own
+        # clocks once, before for_member filters the parsed document in place.
+        started = time.time()
+        lifetime = _lifetime(source, TTL + VIEW_STALE)
+        if lifetime <= .001:
+            raise CutExpired
+        until = started + lifetime
         sports, cuts = tuple(source["sports"]), {}
     else:
-        _, sports, cuts = current
+        _, sports, cuts, until = current
     key = _cut_key(sports, allowed, owner)
     out = json.dumps(for_member(source, allowed, owner), default=str, separators=(",", ":")).encode()
+    if time.time() >= until:
+        raise CutExpired
     required = len(body) + len(out)
     if required <= CUT_MAX_BYTES:
         used = required + sum(map(len, cuts.values()))
         while cuts and (len(cuts) >= 64 or used > CUT_MAX_BYTES):
             used -= len(cuts.pop(next(iter(cuts))))
         cuts[key] = out
-        _CUT["current"] = (body, sports, cuts)
+        _CUT["current"] = (body, sports, cuts, until)
     return out

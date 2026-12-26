@@ -525,17 +525,73 @@
      One small shared answer per sport ({board event id: prices}, team_odds.py), re-read at most once a minute while a card is open.
      A price shows only while it is current and the match has not started (the server's clock); no price = nothing is said. Display only. */
   var TO = {}, TO_SPORTS = {cs2: 1, lol: 1, nba: 1, nfl: 1, soccer: 1, tennis: 1, dota: 1, valorant: 1, cod: 1, nhl: 1, cbb: 1, cfb: 1, mlb: 1, wnba: 1};
-  function toLoad(sport) {
-    if (!TO_SPORTS[sport] || typeof nativeFetch !== 'function') return;
-    var e = TO[sport] || (TO[sport] = {at: 0, tried: 0, served: 0, doc: null, busy: false});
-    if (e.busy || Date.now() - e.tried < 60000) return;
-    e.busy = true; e.tried = Date.now();
-    nativeFetch.call(window, '/api/upgrade/team-odds?sport=' + encodeURIComponent(sport), {credentials: 'same-origin'}).then(function (res) {
-      if (!res.ok) throw new Error(String(res.status));
-      var served = Date.parse(res.headers.get('X-Served-At') || '');
-      return res.json().then(function (d) { e.doc = d; e.at = Date.now(); e.served = isNaN(served) ? e.at : served; });
-    }).catch(function () { /* the last answer stays until its own prices expire */ }).then(function () { e.busy = false; schedule(); });
+  var toExpiry = 0, toPaused = false, toEnded = false;
+  function toClear() {
+    toPaused = true;
+    clearTimeout(toExpiry);
+    Object.keys(TO).forEach(function (sport) {
+      var e = TO[sport];
+      clearTimeout(e.timer);
+      e.doc = null; e.error = {status: 401};
+      delete TO[sport];
+    });
+    if (V.teamPrices.clear) V.teamPrices.clear();
+    schedule();
   }
+  function toOpen() {
+    var box = document.getElementById('hub-detail');
+    return box && box.dataset.id && !document.hidden && box.getClientRects().length ? box.dataset.id.split('|')[0] : '';
+  }
+  function toRetry(sport, e) {
+    clearTimeout(e.timer);
+    e.timer = setTimeout(function () {
+      if (e.due > Date.now()) return toRetry(sport, e);
+      if (document.hidden || !e.error || e.busy) return;
+      if (toOpen() === sport) toLoad(sport);
+      else if (V.teamPrices.retry) V.teamPrices.retry(sport);
+    }, Math.min(2147483600, Math.max(0, e.due - Date.now())));
+  }
+  function toLoad(sport) {
+    if (toPaused || !TO_SPORTS[sport] || !window.scoutTeamRead) return Promise.resolve(null);
+    var e = TO[sport] || (TO[sport] = {at: 0, served: 0, due: 0, misses: 0, doc: null});
+    if (e.busy) return e.busy;
+    if (Date.now() < e.due || document.hidden) return Promise.resolve(e);
+    clearTimeout(e.timer);
+    e.busy = window.scoutTeamRead(sport).then(function (answer) {
+      if (TO[sport] !== e) return;
+      var d = answer.doc;
+      if (!d || d.sport !== sport || !d.events || typeof d.events !== 'object' || Array.isArray(d.events)) throw new Error('Invalid team prices');
+      e.doc = d; e.at = answer.at; e.served = answer.served;
+      e.error = null; e.misses = 0; e.due = Date.now() + 60000;
+    }).catch(function (err) {
+      if (TO[sport] !== e) return;
+      e.error = err; e.due = Date.now() + 60000;
+      if (err.status === 401 || err.status === 403 || err.status === 404) {
+        e.doc = null; e.due = err.status === 404 ? Date.now() + 300000 : Infinity;
+      } else if (err.status === 503 || err.status === 429 || err.name === 'AbortError') {
+        if (++e.misses <= 3) {
+          e.due = Math.max(err.retryAt || 0, Date.now() + 4000 * Math.pow(2, e.misses - 1) + Math.random() * 500);
+          toRetry(sport, e);
+        } else e.due = Math.max(e.due, err.retryAt || 0);
+      }
+    }).then(function () {
+      if (TO[sport] !== e) return null;
+      e.busy = null;
+      if (toOpen() === sport) schedule();
+      if (V.teamPrices.changed) V.teamPrices.changed(sport, e);
+      return e;
+    });
+    return e.busy;
+  }
+  V.teamPrices = {
+    read: function (sport) { return toLoad(sport).then(function (e) {
+      if (!e || e !== TO[sport] || e.error || !e.doc) throw (e && e.error) || new Error('No team prices');
+      return e.doc;
+    }); },
+    stop: function () { toEnded = true; toClear(); },
+    paused: function () { return toPaused; },
+    get: function (sport) { return TO[sport]; }
+  };
   function toText(kind, v) {
     if (!num(v)) return '';
     if (kind === 'chance') {
@@ -555,14 +611,20 @@
   /* -> {a: the player's team, b: the opponent, draw, src, age (min)} or null */
   function teamOdds(r) {
     var e = TO[r.sport], o = e && e.doc && e.doc.events && e.doc.events[r.event && r.event.id];
-    if (!o || !o.teams || !o.prices) return null;
-    var now = e.served + (Date.now() - e.at);
-    if (!(Date.parse(o.expires_at) > now)) return null;
+    if (!o || !Array.isArray(o.teams) || o.teams.length !== 2 || !Array.isArray(o.prices) || o.prices.length !== 2) return null;
+    if (Array.isArray(r.event.teams) && r.event.teams.length === 2 && !o.teams.every(function (t) { return r.event.teams.indexOf(t) >= 0; })) return null;
+    var now = e.served + (Date.now() - e.at), end = Date.parse(o.expires_at);
+    if (r.event.start_utc) end = Math.min(end, Date.parse(r.event.start_utc));
+    if (r.event.lock_utc) end = Math.min(end, Date.parse(r.event.lock_utc));
+    if (!(Date.parse(o.seen_at) <= now + 5000 && now < end) || r.event.status === 'started') return null;
+    if (window.ScoutMetrics && !window.ScoutMetrics.price(o, now)) return null;
     var low = function (s) { return String(s || '').trim().toLowerCase(); };
     var team = low(r.player.team || (r.sport === 'tennis' ? r.player.name : '')), i = low(o.teams[0]) === team ? 0 : low(o.teams[1]) === team ? 1 : -1;
     if (i < 0 || low(o.teams[0]) === low(o.teams[1])) return null;
     var a = toText(o.kind, o.prices[i]), b = toText(o.kind, o.prices[1 - i]);
     if (!a || !b) return null;
+    clearTimeout(toExpiry);
+    toExpiry = setTimeout(schedule, Math.min(2147483600, end - now + 1));
     return {a: a, b: b, draw: o.draw == null ? '' : toText(o.kind, o.draw), chance: o.kind === 'chance', src: o.source,
       age: Math.max(0, Math.round((now - Date.parse(o.seen_at)) / 60000))};
   }
@@ -573,11 +635,28 @@
     var ago = o.age < 1 ? 'just now' : o.age < 60 ? o.age + ' min ago' : Math.round(o.age / 60) + ' h ago';
     return '<small class="v3p-odds-src">' + (o.draw ? '<span>Draw ' + esc(o.draw) + '</span> ' : '') + '<span>' + esc(o.src) + '</span> ' + (o.chance ? '<span>win chance</span> ' : '') + '<span>' + ago + '</span></small>';
   }
-  setInterval(function () {                /* an open card: a fresh read once a minute, and an expired price leaves by itself */
-    var box = document.getElementById('hub-detail'), sport = box && box.dataset.id && box.offsetParent && !document.hidden ? box.dataset.id.split('|')[0] : '';
+  function toResume() {
+    if (toPaused) return;
+    var sport = toOpen();
     if (!TO_SPORTS[sport]) return;
     toLoad(sport); schedule();
-  }, 30000);
+  }
+  setInterval(toResume, 30000);
+  function toForeground() {
+    if (document.hidden) return;
+    toResume();
+    if (V.teamPrices.retry) Object.keys(TO).forEach(function (sport) {
+      var e = TO[sport];
+      if (e.error && e.misses && !e.busy && e.due <= Date.now()) V.teamPrices.retry(sport);
+    });
+  }
+  document.addEventListener('visibilitychange', toForeground);
+  window.addEventListener('online', toForeground);
+  document.addEventListener('scout:session-ended', V.teamPrices.stop);
+  window.addEventListener('pagehide', toClear);
+  window.addEventListener('pageshow', function (ev) {
+    if (ev.persisted && !toEnded) { toPaused = false; toForeground(); }
+  });
 
   /* ---------------------------------------------------------------- the lead: match strip, meta, stat grid, pick summary */
   function rankHtml(rk) {

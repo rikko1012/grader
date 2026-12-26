@@ -243,6 +243,17 @@ def _result_size(value):
     return size
 
 
+def _current_sheet(entry, now, room):
+    """An eviction hint only. No import, lock, second copy or lookup outside shared."""
+    if (len(entry) < 4 or entry[1] != 200 or not isinstance(entry[2], bytes) or now >= entry[3]
+            or _result_size(entry) > min(8_000_000, RESULTS_MAX_BYTES // 12, room)):
+        return False
+    wm = sys.modules.get("workspace_markets")
+    current = getattr(wm, "_CUT", {}).get("current")
+    return (current is not None and current[0] is entry[2] and bool(current[2])
+            and 0 <= now - entry[0] < wm.TTL)
+
+
 def _store_result(key, status, body, ttl, keep, cost=None):
     """(caller holds _RG) Keep one answer; expired answers leave on insert (2026-10-13 audit: they were evicted by count only,
     so up to 20,000 old grade bodies stayed in memory) - a sweep at most every 5 s, never more than RESULTS_MAX kept."""
@@ -261,16 +272,23 @@ def _store_result(key, status, body, ttl, keep, cost=None):
     incoming = size(value) if cost is None else cost
     value += (incoming,)
     while _RESULTS and (len(_RESULTS) >= RESULTS_MAX or _RES_BYTES[0] + incoming > RESULTS_MAX_BYTES):
-        victims = iter(_RESULTS)
-        victim = next(victims)
-        if victim == ("ws_slip_cal",):
-            # A few board responses can rotate the whole cache in seconds. Losing
-            # this small calibration rereads several histories and invalidates
-            # every sport's picks. Skip just this key, never its expiry or size.
-            cal = _RESULTS[victim]
-            if (len(cal) >= 4 and cal[1] == 200 and isinstance(cal[2], dict) and now < cal[3]
-                    and size(cal) <= min(1_000_000, RESULTS_MAX_BYTES // 20, RESULTS_MAX_BYTES - incoming)):
-                victim = next(victims, victim)      # last entry also leaves if the new answer needs its room
+        room = RESULTS_MAX_BYTES - incoming
+        sheet = None
+        for victim in _RESULTS:  # at most the small calibration and one ready sheet can yield to a third
+            if victim == ("ws_slip_cal",):
+                # Losing this small calibration rereads several histories and invalidates every sport's picks.
+                cal = _RESULTS[victim]
+                if (len(cal) >= 4 and cal[1] == 200 and isinstance(cal[2], dict) and now < cal[3]
+                        and size(cal) <= min(1_000_000, RESULTS_MAX_BYTES // 20, room)):
+                    continue
+            elif (sheet is None and isinstance(victim, tuple) and victim[:1] == ("ws_market_sheet",)
+                  and not (isinstance(key, tuple) and key[:1] == ("ws_market_sheet",))
+                  and _current_sheet(_RESULTS[victim], now, room)):
+                sheet = victim
+                continue
+            break
+        else:
+            victim = sheet or victim  # calibration wins if both cannot fit
         _RES_BYTES[0] -= size(_RESULTS.pop(victim))
     # Retain a single oversized response for single-flight waiters, as before; it
     # cannot coexist with other answers and is now visible in the byte accounting.
@@ -454,6 +472,15 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
         if status in (200, 404):
             cost = _result_size((0, status, body, 0))     # sizing a parsed document must not hold the global cache lock
             with _RG:
+                if (len(out) == 4 and isinstance(key, tuple) and
+                        (key[:1] == ("ws_market_sheet",) or key[:2] == ("test_ns", "ws_market_sheet"))):
+                    # Market tools alone can prepare a first filtered view after
+                    # pricing. Charge that time to BOTH the slip and page clocks.
+                    elapsed = max(0., time.time() - out[3])
+                    if elapsed >= min(ttl, keep):
+                        failed = (503, b'{"error":"sheet_expired"}')
+                        return failed
+                    ttl, keep = max(ttl, keep), keep - elapsed
                 _store_result(key, status, body, ttl, keep, cost=cost)
         else:
             if out is _ADMISSION_BUSY:
