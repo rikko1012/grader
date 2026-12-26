@@ -140,6 +140,15 @@ def _data(doc, now):
         providers = []
         for key, row in sorted((snap.get("books") or {}).items()):
             providers.append(f'{escape(str(key))} {row.get("listed", 0):,}')
+        prices = sum(sum(v.values()) for v in (snap.get("prices") or {}).values())
+        if prices:
+            providers.append(f"{prices:,} comparison price" + ("" if prices == 1 else "s"))
+        if snap.get("price_pending"):
+            details.append("<li>Comparison prices await a matching board.</li>")
+        for key in ("missing_forecasts", "missing_prices", "changed_prices", "invalid_prices"):
+            if n.get(key):
+                label = key.replace("_", " ")
+                details.append(f'<li>{n[key]:,} {label[:-1] if n[key] == 1 else label}</li>')
         state = escape(str(snap.get("state", "waiting")))
         totals = (f'{n.get("listed", 0):,} lines · {n.get("history_ready", 0):,} with games · '
                   f'{n.get("no_projection", 0):,} without projections') if state == "read" else "Waiting for a matching board"

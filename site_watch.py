@@ -1195,8 +1195,9 @@ def forget_future(st, now):
     for evidence in _d(mem.get("member_boards")).values():
         if not isinstance(evidence, dict):
             continue
-        if "blind" in evidence and not was(evidence["blind"]):
-            evidence.pop("blind")
+        for timer in ("blind", "price_loss"):
+            if timer in evidence:
+                evidence[timer] = _past(evidence[timer], now) or now
         for key in ("observed", "empty", "loss"):
             if key in evidence:
                 evidence[key] = {k: v for k, v in _d(evidence[key]).items() if k in PICKEM and was(v)}
@@ -1463,6 +1464,10 @@ def _publish():
             wrong[rid] = (NEUTRAL.get(rid) or r.wrong, since, max(told, p["told"]), times, read)
         elif p and r.wrong and rid not in watching:
             watching.append(rid)
+        elif rid.startswith("coverage_") and isinstance(st["seen"].get(rid), list) and st["seen"][rid][:1] == ["unknown"]:
+            # A missing state file must not close an existing outside issue.
+            # Hold it without opening a new one until this board can be checked.
+            watching.append(rid)
     _MEM["public"] = (st["looked_at"], wrong, tuple(watching), {k: v[0] for k, v in st["ended"].items() if k not in OUTSIDE})
 
 
@@ -1704,7 +1709,10 @@ def _walkovers():
 def _board_totals(now):
     if not _on("SCOUT_MEMBER_COVERAGE", None):
         return False
-    return _side("member-coverage").read(lambda: member_coverage.collect(now), 3.0).get("value", {})
+    # A cold pass on a busy Render process can take more than 3s. This
+    # background-only deadline avoids reporting an entire missing cycle,
+    # without making a second scan or blocking any reader of the board.
+    return _side("member-coverage").read(lambda: member_coverage.collect(now), 18.0).get("value", {})
 
 
 def gather(srv, now):
@@ -1816,8 +1824,7 @@ def look(srv, now=None):
         _publish()
     for kind, rid, text in lines:
         note(kind, rid, text, now)
-    save()
-    _MEM["error"] = None
+    _MEM["error"] = None if save() else "Watch record not saved"
     return seen
 
 

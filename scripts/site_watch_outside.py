@@ -238,6 +238,14 @@ def _marks(words):
     return out
 
 
+def _assigned(issue):
+    """Only the returned assignee list confirms routing. GitHub cannot confirm email delivery here."""
+    owner = (os.environ.get("GITHUB_REPOSITORY_OWNER") or "").strip().casefold()
+    people = issue.get("assignees") if isinstance(issue, dict) else None
+    return bool(owner and isinstance(people, list) and any(
+        isinstance(user, dict) and str(user.get("login") or "").casefold() == owner for user in people))
+
+
 def load_issues():
     """This job's own issues, the open ones first, or None when GitHub does not give the list. Issues by anybody else are never touched.
     rows: {row id: when it was told or put on the list}; mails: when this issue sent one; fine: good again since (still open); seen: the
@@ -259,7 +267,8 @@ def load_issues():
         if not rows:
             continue
         mails = many if many is not None else [t for v in rows.values() for t in v]
-        out.append({"number": i["number"], "open": i.get("state") == "open", "title": str(i.get("title") or ""), "rows": rows, "many": many is not None,
+        out.append({"number": i["number"], "open": i.get("state") == "open", "assigned": _assigned(i),
+                    "title": str(i.get("title") or ""), "rows": rows, "many": many is not None,
                     "mails": sorted(mails) or [gh._ts(i["created_at"])], "fine": fine[-1] if fine else None,
                     "seen": seen[-1] if seen else None, "closed": gh._ts(i["closed_at"]) if i.get("closed_at") else None})
     return out
@@ -294,9 +303,13 @@ class Desk:
         if not self.issues:
             gh._req("POST", "/labels", {"name": LABEL, "color": "d73a4a", "description": "Opened and closed by the site watch"})
         owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
-        code, _ = gh._req("POST", "/issues", {**doc, **({"assignees": [owner]} if owner else {})})
+        code, issue = gh._req("POST", "/issues", {**doc, **({"assignees": [owner]} if owner else {})})
         if code == 422 and owner:                       # refused, so not created: once more without the assignee
-            code, _ = gh._req("POST", "/issues", doc)
+            code, issue = gh._req("POST", "/issues", doc)
+        if code == 201 and not _assigned(issue):
+            self.log("Issue created, owner assignment unconfirmed. Check the site-watch issue assignees.")
+            self.ok = False
+            return False
         return self._say(code, code == 201, "Told", doc["title"])
 
     def _edit(self, i, words, **change):
@@ -444,6 +457,10 @@ def sync(alarms, over, issues, now, log):
     open_ = sorted((i for i in issues if i["open"]), key=lambda i: -i["mails"][-1])     # the newest first: only it speaks for its row
     for i in open_:
         left = {r: t for r, t in i["rows"].items() if not over(r)}
+        if left and not i["assigned"]:
+            # Keep the issue as the record. Never duplicate it to retry delivery.
+            desk.log(f"Issue #{i['number']} still has no confirmed owner assignment.")
+            desk.ok = False
         if i["many"] and many is None:
             many = (i, left)
             known.update(left)

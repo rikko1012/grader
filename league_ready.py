@@ -226,14 +226,19 @@ def _keep(srv, sport, body, snap, src):
         until = cur[6]                                              # the end of the first price row on the board or on its cards
     elif cur or b'"novig_rows":' in body or b'"comparison_rows":' in body:
         until = now + UNKNOWN_S
-    hard = _hard(sport, snap)
+    import member_coverage
+    base = cur[0] if cur and cur[5] is rows else None
+    retry = grade_every.failed_until(sport, body, base)
+    coverage = member_coverage.bind(sport, snap, None, base or body, now, grade_every)
+    hard = min(_hard(sport, snap), retry)
+    until = min(until, retry)
     del rows, cur
     grade_every.forget_tail(sport)                                  # the graded copy with the price rows: compressed now, not needed as text
     etag, br = srv.compress_br(body, "application/json")
     old = _READY.get(sport)
     e = {"etag": etag, "br": br, "gz": None, "raw": body if len(body) < srv.GZIP_MIN else None, "size": len(body), "lock": threading.Lock(),
          "at": now, "snap_at": snap["at"], "src": hash(snap["body"]), "until": max(until, now + 1), "hard": hard, "same": src[0], "have": src[1],
-         "prices": src[2]}
+         "prices": src[2], "coverage": coverage}
     if old and old["etag"] == etag:
         e.update(br=old["br"], gz=old["gz"])
     elif br is None and e["raw"] is None:                           # no brotli on this machine

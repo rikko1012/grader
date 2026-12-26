@@ -1703,6 +1703,20 @@ def origin(sport, body):
     return hit["src"] if hit and hit["body"] is body else body
 
 
+def failed_until(sport, body, base=None):
+    """Bound the lifetime of the *same* ungraded response in the outer board and first-page caches."""
+    if not enabled():
+        return float("inf")
+    due = float("inf")
+    for key in ((sport, None), (sport, "+")):
+        hit = _OUT.get(key)
+        if not hit or not hit.get("failures"):
+            continue
+        if hit.get("body") is body or (base is not None and hit.get("body") is base):
+            due = min(due, time.time() + max(0., hit["retry_at"] - time.monotonic()))
+    return due
+
+
 def forget_tail(sport):
     """boards-1223: that answer was compressed and is kept that way (league_ready); the text is made again if somebody needs it."""
     _OUT.pop((sport, "+"), None)
