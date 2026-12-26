@@ -51,7 +51,7 @@ def reconcile(game, feed, rail):
             if wins[p]+losses[p]>0]
 
 
-def fallback(batch, scores, client):
+def fallback(batch, scores, client, *, gamecenter=None):
     out = {}
     for eid, _, _ in batch:
         if eid not in scores:
@@ -63,6 +63,8 @@ def fallback(batch, scores, client):
         try:
             feed = json.loads(client.get(prefix+'play-by-play'))
             rail = json.loads(client.get(prefix+'right-rail'))
+            if gamecenter is not None:
+                gamecenter[eid] = feed, rail
             out[eid] = reconcile(game,feed,rail)
         except HTTPError as exc:
             if getattr(exc.response, 'status_code', None) not in (400,404,410):

@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from requests import HTTPError
 
-from . import history_capacity, settle, splits, store, source_archive
+from . import history_capacity, nhl_first_period, settle, splits, store, source_archive
 from .archive import save
 from .collect import Client
 from .identity import instant
@@ -69,6 +69,24 @@ def _faceoffs(day,client):
     raise ValueError("faceoff report overflow")
 
 
+def _keep_period(path, eid, facts, at):
+    """Skip only exact, weaker rereads during a period-report outage.
+
+    Never copy earlier values into a new observation. A corrected game,
+    changed box binding, or changed full-game fact must still supersede it.
+    """
+    prior = {r["player_id"]: r for r in settle.event_rows(path, "nhl", eid, at)
+             if r["scope"] == splits.SCOPE and nhl_first_period.packet(r)}
+    updates = []
+    for fact in facts:
+        row = prior.get(fact["player_id"])
+        if (row and row["context"]["base"] == fact["context"]["base"]
+                and {k:v for k,v in row["stats"].items() if k != nhl_first_period.FIELD} == fact["stats"]):
+            continue
+        updates.append(fact)
+    return updates
+
+
 def batch(sport, day, root, *, max_details=4, client=None, clock=None):
     if sport not in splits.KEYS or not 1<=max_details<=6:
         raise ValueError("invalid split collector")
@@ -93,13 +111,22 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
             old=state.get(e[0],{})
             if old.get("revision")!=e[2]:
                 return 0
-            if old.get("quarter_proof")==2:
+            if old.get("quarter_proof")==2 and old.get("scorer_proof")==1:
                 return 3
             return 1 if not old.get("verified") else 2
         events.sort(key=priority)
+    # A first-period backfill cannot outrank a new or corrected full-game result.
+    def current(e):
+        old = state.get(e[0]) or {}
+        return (old.get("revision") == e[2] and old.get("checked_faces")
+                and old.get("next", 0) > at.timestamp())
+    if sport == "nhl":
+        events.sort(key=lambda e: bool(current(e)))
     for eid,start,rev in events:
         old=state.get(eid) or {}
-        checked_stat=old.get("checked_faces") if sport=="nhl" else old.get("quarter_proof")==2
+        checked_stat=old.get("checked_faces") if sport=="nhl" else (old.get("quarter_proof")==2 and old.get("scorer_proof")==1)
+        if sport == "nhl" and nhl_first_period.active(eid) and not old.get("period_checked"):
+            checked_stat = False
         if old.get("revision")==rev and old.get("next",0)>at.timestamp() and checked_stat:
             continue
         key=instant(start).astimezone(eastern).date().isoformat() if eastern else eid
@@ -110,8 +137,11 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
     reasons=Counter()
     for key,batch in list(pending.items())[:max_details]:
         if (clock()-at).total_seconds()>75:break
+        if sport == "nhl" and getattr(client, "remaining", 7) < 7:
+            break  # reserve a complete index and its original faceoff budget
         absent=False
         scores={}
+        gamecenter, periods = {}, {}
         try:
             if sport=="cfb":
                 a,b=_football(key,client)
@@ -134,7 +164,17 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
                     if len(batch)>2:
                         pending[key+"-deferred"]=batch[2:]
                         batch=batch[:2]
-                    faces=fallback(batch,scores,client)
+                    faces=fallback(batch,scores,client,gamecenter=gamecenter)
+                # No new calls on a member request. The background collector
+                # stays within its existing absolute request and wall budgets.
+                for event in batch:
+                    eid = event[0]
+                    if eid not in scores or not nhl_first_period.active(eid):
+                        continue
+                    cost = 2 if eid in gamecenter else 4
+                    if (getattr(client, "remaining", 0) < cost or (clock() - at).total_seconds() > 65):
+                        break
+                    periods[eid] = nhl_first_period.collect(scores[eid], client, gamecenter.get(eid))
         except HTTPError as exc:
             if getattr(exc.response,"status_code",None) not in (404,410):
                 raise  # shared source holds include 403, 429 and Retry-After
@@ -143,6 +183,13 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
         at_iso=checked.isoformat()
         for eid,start,rev in batch:
             reason=None
+            if sport == "nhl" and not absent and eid in scores and nhl_first_period.active(eid) and eid not in periods:
+                # Keep any existing verified period until its own box changes.
+                # Resume this game on the next pass without resetting its cursor.
+                pending[key+"-period"] = True
+                if current((eid, start, rev)) or ((state.get(eid) or {}).get("period_checked")
+                                                  and (state.get(eid) or {}).get("revision") == rev):
+                    continue
             try:
                 boxes=settle.event_rows(path,sport,eid,at_iso)
                 if absent or (sport=="nhl" and eid not in scores):
@@ -151,7 +198,7 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
                 elif sport=="cfb":
                     facts=splits.football(a,b,boxes,at_iso)
                 else:
-                    facts=splits.hockey(scores[eid],boxes,at_iso,faces.get(eid,()))
+                    facts=splits.hockey(scores[eid],boxes,at_iso,faces.get(eid,()),first_period=periods.get(eid))
                     if facts and not any("full_game:faceoffs_won" in x["stats"] for x in facts):
                         reason="faceoffs_pending"
                         reasons[reason]+=1
@@ -160,7 +207,12 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
                 facts=[]
             if facts:
                 destination = folder / "history.db"
-                total += store.append(destination, facts, max_mb=history_capacity.split_limit(destination, sport))
+                updates = facts
+                if (sport == "nhl" and eid in periods and not periods[eid]
+                        and (state.get(eid) or {}).get("revision") == rev and destination.exists()):
+                    updates = _keep_period(destination, eid, facts, at_iso)
+                if updates:
+                    total += store.append(destination, updates, max_mb=history_capacity.split_limit(destination, sport))
             else:
                 reason=reason or "unreconciled"
                 reasons[reason]+=1
@@ -173,6 +225,16 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
                         "reason":reason,"checked":at_iso,"checked_faces":sport=="nhl","checked_longest":sport=="cfb"}
             if sport=="cfb":
                 state[eid]["quarter_proof"]=2
+                state[eid]["scorer_proof"]=1
+            elif absent or eid not in scores:
+                # The index cannot supply a report for an unlisted game.
+                # Observe the retry delay above, even on a migrated cursor.
+                state[eid]["period_checked"] = True
+            elif eid in periods:
+                state[eid]["period_checked"] = True
+                if not any("first_period" in f["context"] for f in facts):
+                    reasons["period_pending"] += 1
+                    state[eid]["next"] = checked.timestamp() + (6 * 3600 if age < 172800 else 86400)
         save(cursor,state)
         attempted+=1
     return dict(sport=sport,cycle_complete=attempted>=len(pending),new_rows=total,pages=attempted,

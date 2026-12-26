@@ -11,6 +11,10 @@ from pathlib import Path
 MIB = 1024**2
 DEFAULT = 512
 COLLEGE = 1024
+# speed-storage-1217: Valorant (323 MiB, +33 a day) and college football (253, +25) were days from 512. The source archive cannot help
+# yet: it seals only rows imported more than 30 days ago (source_archive.QUIET_DAYS) and older than 430 days, and these were
+# imported this month. Same room, same free-disk rule as college basketball; SPORTS_VLR_CFB_HISTORY_ROOM=0 = 512 again.
+ROOM = {"cbb": "SPORTS_CBB_HISTORY_ROOM", "valorant": "SPORTS_VLR_CFB_HISTORY_ROOM", "cfb": "SPORTS_VLR_CFB_HISTORY_ROOM"}
 RESERVE = 4096 * MIB
 SPLITS = 192
 NHL_SPLITS = 512
@@ -38,15 +42,20 @@ def split_limit(path, sport):
 
 
 def limit(path, sport):
-    """Only extend CBB full games on a volume able to absorb the entire increase."""
+    """Only extend the full-game files in ROOM, on a volume able to absorb the entire increase."""
     p = Path(path)
-    if (sport != "cbb" or p.name != "history.db" or p.parent.name != sport
-            or os.environ.get("SPORTS_CBB_HISTORY_ROOM","1") == "0"):
+    if not sport and p.parent.name in ("valorant", "cfb"):      # store.append names only cbb; it is hashed into a trial version
+        sport = p.parent.name
+    if (sport not in ROOM or p.name != "history.db" or p.parent.name != sport
+            or os.environ.get(ROOM[sport],"1") == "0"):
         return DEFAULT
     try:
         space = shutil.disk_usage(p.parent)
         if space.free >= max(RESERVE, space.total//5) + (COLLEGE-DEFAULT)*MIB:
-            return COLLEGE
+            # storage-room-1222: the full 1 GiB is only the start; with real room left the limit follows the disk
+            from .. import disk_room
+            stored = p.stat().st_size if p.exists() else 0
+            return max(COLLEGE, disk_room.limit(stored, "history", disk_room.room(p.parent), disk_room.HISTORY_MOST) // MIB)
     except OSError:
         pass
     return DEFAULT

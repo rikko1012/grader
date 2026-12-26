@@ -14,6 +14,7 @@ from .identity import instant
 
 
 SCOPE = "verified_splits_v1"
+ANYTIME = "full_game:pp_anytime_td"
 KEYS = {
     "cfb": {("full_game", "first_td_scorer"), ("full_game", "rush_rec_td"), ("full_game", "longest_completion")} |
            {(scope, stat) for scope in ("q1", "first_half") for stat in (
@@ -22,6 +23,7 @@ KEYS = {
 }
 FIXED = {"nhl": ("goals","assists","pp_goals","minutes","points"),
          "cfb": ("pass_att","pass_cmp","pass_yds","pass_td","rush_att","rush_yds","rush_td","rec","rec_yds","rec_td")}
+RETURNS = {"Punt Return Touchdown":"punt_return_td", "Kickoff Return Touchdown":"kick_return_td"}
 
 
 def supported(sport, offer):
@@ -35,17 +37,32 @@ def whole(x):
 def binding(row):
     """Normalise identical box scores from two captures of the same source."""
     stats = [row["stats"].get(k) for k in FIXED[row["sport"]]]
+    if row["sport"] == "cfb" and any(k in row["stats"] for k in RETURNS.values()):
+        # Preserve the existing binding for boxes without return entries.
+        stats.extend(row["stats"].get(k) for k in ("punt_returns","punt_return_td","kick_returns","kick_return_td"))
     evidence = [row[k] for k in ("sport","source","event_id","player_id","scope","team","opponent")]
     evidence.extend([instant(row["start"]).isoformat(), [float(v) if v is not None else None for v in stats]])
     return hashlib.sha256(json.dumps(evidence, allow_nan=False, separators=(",",":")).encode()).hexdigest()
 
 
 def _detail(base, stats, at):
-    assert stats and all(tuple(k.split(":")) in KEYS[base["sport"]] and whole(v) for k,v in stats.items())
+    assert stats and all((tuple(k.split(":")) in KEYS[base["sport"]] or
+                          base["sport"] == "cfb" and k == ANYTIME) and whole(v) for k,v in stats.items())
     row = {k:base[k] for k in ("sport","source","event_id","player_id","team","opponent","start")}
     row.update(scope=SCOPE, stats=stats, observed_at=at, known_at=at,
                context={"completed":True,"base":binding(base)})
     return row
+
+
+def anytime_packet(row):
+    """A full official scoring ledger is required even when its result is zero."""
+    result = row["stats"].get(ANYTIME)
+    conventional = row["stats"].get("full_game:rush_rec_td", 0)
+    return (row.get("sport") == "cfb" and row.get("source") == "espn" and row.get("scope") == SCOPE
+            and all(isinstance(row.get(k), str) and re.fullmatch(r"cfb:espn:[1-9][0-9]{0,19}", row[k])
+                    for k in ("event_id", "player_id"))
+            and row["context"].get("pp_td_proof") == "espn.scorer.1"
+            and whole(result) and whole(conventional) and 0 <= conventional <= result <= 30)
 
 
 def _boxes(rows, sport, eid, start, at):
@@ -137,7 +154,7 @@ def faceoffs(game, rows):
     return {(tid,pid):n for pid,(tid,n) in counts.items()}
 
 
-def hockey(game, rows, at, report=()):
+def hockey(game, rows, at, report=(), *, first_period=None):
     """Power-play points require the scorer AND assists, excluding shootout attempts."""
     if game.get("gameState") not in ("FINAL","OFF"):
         return []
@@ -205,7 +222,11 @@ def hockey(game, rows, at, report=()):
             vals["full_game:faceoffs_won"]=wins[key]
         if first is not None:
             vals["full_game:first_goal_scorer"]=int(key==first)
-        out.append(_detail(b,vals,at))
+        row = _detail(b, vals, at)
+        if first_period:
+            from . import nhl_first_period
+            nhl_first_period.add(row, b, first_period.get(b["player_id"]))
+        out.append(row)
     return out
 
 
@@ -289,8 +310,12 @@ def football(summary, page, rows, at):
         return []
     score_index={str(x["id"]):x for x in scoring}
     first=None
+    first_kind=None
+    returns=defaultdict(Counter)
     totals=defaultdict(lambda:defaultdict(Counter))
     scoring_tds=Counter()
+    all_tds=Counter()
+    scoring_ok=True
     longest={}
     seen=set()
     for p in plays:
@@ -317,7 +342,17 @@ def football(summary, page, rows, at):
         if td:
             who=roles.get("scorer")
             if not who or who[0]!=str(result["team"]["id"]):return []
-            if first is None:first=who
+            # PP pays the official scorer on every type of TD, including
+            # returns and recoveries. A contradictory passing credit is held.
+            if ((who == passer and who not in (receiver, rusher))
+                    or (kind == "Passing Touchdown" and who != receiver)
+                    or (kind == "Rushing Touchdown" and who != rusher)):
+                scoring_ok=False
+            all_tds[who]+=1
+            if first is None:
+                first, first_kind = who, kind
+            if kind in RETURNS:
+                returns[who][RETURNS[kind]] += 1
             if who in (receiver,rusher):
                 scoring_tds[who]+=1
         yards=p.get("statYardage")
@@ -345,8 +380,7 @@ def football(summary, page, rows, at):
         if not team or not opponent or team==opponent or str(b["context"].get("opponent_id") or opponent)!=opponent:
             continue
         key=(team,pid)
-        quarters=totals.get(key)
-        if not quarters:continue
+        quarters=totals.get(key) or {}
         box=b["stats"]
         game=Counter()
         for parts in quarters.values():game.update(parts)
@@ -363,7 +397,14 @@ def football(summary, page, rows, at):
                 for field in fields:
                     if (period,field) in KEYS["cfb"]:
                         vals[period+":"+field]=sum(c[field] for i,c in quarters.items() if i<=limit)
-        if not vals:continue
+        # A recorded rush, pass attempt or reception proves action. A return
+        # or recovery TD is itself a relevant stat under the special-teams
+        # exception. Missing offensive boxes alone never establish a zero.
+        attempts = ("rush_att", "pass_att", "rec")
+        action = ((any(game[k] > 0 and whole(box.get(k)) and box[k] > 0 for k in attempts)
+                   and all(not game[k] or whole(box.get(k)) for k in attempts))
+                  or all_tds[key] > scoring_tds[key])
+        if not vals and not action:continue
         # Only a game's actual TD scorer can receive a TD. A passing QB is not credited.
         # A missing box category is never assumed zero: require the complete scoring
         # feed to agree with every category the box does provide.
@@ -373,15 +414,25 @@ def football(summary, page, rows, at):
             # when a sack or a return keeps yardage from reconciling.
             # Only add period TDs when that category is explicit in the
             # athlete's official box and has at least one recorded attempt.
-            for field,attempt in (("rush_td","rush_att"), ("rec_td","rec")):
+            for field,attempt in ((("rush_td","rush_att"), ("rec_td","rec")) if vals else ()):
                 if not (whole(box.get(attempt)) and box[attempt]>0 and whole(box.get(field))
                         and game[attempt]>0 and box[field]==game[field]):
                     continue
                 for period,limit in (("q1",1),("first_half",2)):
                     if (period,field) in KEYS["cfb"]:
                         vals[period+":"+field]=sum(c[field] for i,c in quarters.items() if i<=limit)
-            vals["full_game:rush_rec_td"]=scoring_tds[key]
-            if first is not None:
-                vals["full_game:first_td_scorer"]=int(key==first and scoring_tds[key]>0)
-        out.append(_detail(b,vals,at))
+            if vals:
+                vals["full_game:rush_rec_td"]=scoring_tds[key]
+            return_ok = all(field not in box or box[field] == returns[key][field] for field in RETURNS.values())
+            if scoring_ok and return_ok:
+                # Underdog CFB First TD includes the actual returner on a
+                # first special-teams score. Rushing + receiving stays separate.
+                if first is not None and (vals or key == first and first_kind in RETURNS):
+                    vals["full_game:first_td_scorer"]=int(key==first)
+                vals[ANYTIME]=all_tds[key]
+        if vals:
+            fact = _detail(b,vals,at)
+            if ANYTIME in vals:
+                fact["context"]["pp_td_proof"] = "espn.scorer.1"
+            out.append(fact)
     return out
