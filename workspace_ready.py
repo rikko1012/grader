@@ -273,6 +273,9 @@ def _patience(srv, sport):
 
 def _run(srv, sport, make, token, first=False):
     try:
+        if first:
+            import board_handoff
+            board_handoff.mark_primary(srv, sport, token)
         with background_turn.turn(_patience(srv, sport)):
             if not first and not membudget.optional_room():
                 return False
@@ -306,6 +309,8 @@ def refresh(srv, sport, make, optional=False, token=None):
     _BEHIND.on = True
     try:
         snap = ws.snapshot(srv, sport)
+        if token is not None and not optional:
+            token.primary = None             # remaining work may be period listings alone
         if background_turn.discovery_deferred():
             return None                         # no optional pack, no member failure or backoff
         seen = snap["at"] if snap else 0                            # a number: an unchanged board's own dict gets its new time in place

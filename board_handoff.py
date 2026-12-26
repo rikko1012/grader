@@ -315,6 +315,36 @@ def wait_first(ev):
         raise NotYet()
 
 
+def primary_key(sport):
+    import smoke_ns
+    if sport in ("nba", "nfl", "soccer", "tennis"):
+        import units_all
+        name = "ws_sports" if sport in ("nba", "nfl") else "ws_expansion"
+        return smoke_ns.shared_key((name, sport, units_all.key()))
+    return smoke_ns.shared_key(("ws_newsports", sport))
+
+
+def mark_primary(srv, sport, ev):
+    """Only a worker that actually started can cover the queue before shared()."""
+    try:
+        ev.primary = (id(srv), primary_key(sport), time.monotonic() + FIRST_WAIT_S + RETRY_S)
+    except Exception:                         # a failed hint must not cancel the member's build
+        pass
+
+
+def queued_primary(srv, sport, key):
+    """A short hint, never a snapshot. Ignore unstarted, ended and optional passes."""
+    if not on():
+        return False
+    import league_ready as lr
+    import workspace_ready as wr
+    for ev in (_RUNS.get(sport), lr.on() and lr._RUNS.get(sport), wr.on() and wr._RUNNING.get(sport)):
+        mark = getattr(ev, "primary", None)
+        if mark and mark[:2] == (id(srv), key) and time.monotonic() < mark[2] and not ev.is_set():
+            return True
+    return False
+
+
 def early(srv, sport, read, carried=True):
     """A board other than NBA / NFL, before this process has one: the carried answer (while `read` makes the own one behind it), else at
     most FIRST_WAIT_S for that build (NotYet). None = go on as always: there is a board, or the first try is over."""
@@ -332,6 +362,7 @@ def early(srv, sport, read, carried=True):
 
     def run():
         try:
+            mark_primary(srv, sport, ev)
             read()
         except Exception:                                # noqa: BLE001 - the reader's own path says what is wrong
             pass

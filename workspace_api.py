@@ -2335,20 +2335,22 @@ def _hint_starting(srv, sport):
         return False
     if sport not in ("nba", "nfl", "soccer", "tennis", *NEW_SPORTS):
         return False
-    import smoke_ns
+    import board_handoff
     adapter = _adapter(sport)
-    if sport in NEW_SPORTS:
-        if sport not in adapter.enabled():
-            return False
-        key = ("ws_newsports", sport)
-    else:
-        name = "ws_sports" if sport in ("nba", "nfl") else "ws_expansion"
-        key = (name, sport, units_all.key())
-    key = smoke_ns.shared_key(key)
+    if sport in NEW_SPORTS and sport not in adapter.enabled():
+        return False
+    key = board_handoff.primary_key(sport)
     with srv._RG:
         event = srv._INFLIGHT.get(key)
         current = (getattr(adapter, "_SNAP", None) or {}).get(sport)
-        return bool(event and not event.is_set() and (current or {}).get("body") is None)
+        if (current or {}).get("body") is not None:
+            return False
+        if event and not event.is_set():
+            return True
+        fail = getattr(srv, "_RESULTS", {}).get(("!fail", key))
+        if fail and time.time() < fail[3] and fail[1] is not getattr(srv, "_REFRESH_SKIPPED", None):
+            return False
+    return background_turn.discovering() and board_handoff.queued_primary(srv, sport, key)
 
 
 def get_sport_lines(h, srv, q, member, scratch, name):
@@ -2441,7 +2443,8 @@ def _sport_lines(h, srv, sport):
                 continue
             if {"prizepicks", "underdog"} <= books:
                 break
-    if not books and (starting or (snap is not None and background_turn.discovery_stale())):
+    if not books and (starting or (snap is not None and background_turn.discovery_stale()) or
+                      (deferred and snap is None and _hint_starting(srv, sport))):
         return h.send(202, {"sport": sport, "warming": True}, headers={"Retry-After": "5"})
     if deferred and not books:
         return h.send(503, {"error": "temporarily_busy"}, headers={"Retry-After": "5"})

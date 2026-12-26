@@ -178,6 +178,7 @@ def _first(srv, sport, make, now):
 
     def work():
         try:
+            board_handoff.mark_primary(srv, sport, run)
             with _LOCKS[sport]:
                 if _READY.get(sport) is None:
                     STATS["inline"] += 1
