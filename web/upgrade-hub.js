@@ -1287,16 +1287,41 @@ export function mount(C) {
   }
   // Bound the expensive reads even on All. Only the board the member taps can
   // use a third slot. First-page packs and card reads stay independent.
-  function readQueue(foreground=false){
+  function readQueue(foreground=false,hints=false){
     const pending=[];
-    let active=0;
+    let active=0, wake=0, pressure=0, reserved=null, until=0;
     function drain(){
+      if(wake){clearTimeout(wake);wake=0;}
       while(pending.length){
         const i=pending.findIndex(t=>t.sport===H.sport);
-        if(active>=(foreground&&i>=0?3:2))return;
+        const tapped=foreground&&i>=0;
+        if(active>=(tapped?3:2))return;
+        // Keep one request moving. Defer only the second unrelated cold read
+        // during a direct open or while its sport is still missing from /me.
+        if(active&&!tapped&&(foreground||hints)&&H.section==='board'){
+          const next=R.boards[pending[Math.max(0,i)].sport], b=R.boards[H.sport];
+          const missing=foreground&&H.sport==='all'&&waitingSport&&waitingSport!=='all'&&R.me?.features?.discovery_pending;
+          const target=missing?waitingSport:b&&!b.at&&!b.early?H.sport:null;
+          const now=Date.now();
+          if(reserved!==target){reserved=target;until=target?now+(missing?5000:2000):0;}
+          const wait=Math.max(pressure,until)-now;
+          if(wait>0&&!next?.at&&!next?.early){wake=setTimeout(drain,wait);return;}
+        }
         const t=pending.splice(Math.max(0,i),1)[0];
         active++;
-        Promise.resolve().then(t.read).then(t.resolve,t.reject).finally(()=>{active--;drain();});
+        Promise.resolve().then(t.read).then(t.resolve,e=>{
+          // Only a first board's explicit pressure response can slow other
+          // starts. The caller keeps the original error and full Retry-After.
+          const b=R.boards[t.sport];
+          if(foreground&&!b?.at&&!b?.early&&e?.status===503&&['board_starting','temporarily_busy'].includes(e.doc?.error)){
+            const limit=Date.now()+2000;
+            pressure=Math.max(pressure,Math.min(e.retryAt||limit,limit));
+          }
+          t.reject(e);
+        }).finally(()=>{
+          active--;drain();
+          if(foreground&&t.sport===H.sport)readHint.drain();
+        });
       }
     }
     const run=(sport,read)=>new Promise((resolve,reject)=>{
@@ -1306,7 +1331,7 @@ export function mount(C) {
     return run;
   }
   R.readBoard=readQueue(true);
-  const readHint=readQueue(), readPrice=readQueue();
+  const readHint=readQueue(false,true), readPrice=readQueue();
   // A direct link loads only one board. Request book names for the others.
   const slateHints=new Map(), hintBusy=new Set();
   // Empty expansion sports are intentionally absent from the boot response.
