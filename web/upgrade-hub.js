@@ -4164,7 +4164,7 @@ export function mount(C) {
       <div class="h-gem-row"><button type="button" data-hub="genie-ok" data-id="0">Not now</button><button type="button" data-hub="genie-ok" data-id="1">Allow</button></div>
       <p class="h-gem-note"><a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></p></div>`;
   const permLine=()=>{const s=R.me.features?.genie_ai;return s!=='yes'&&s!=='no'?'':`<p class="h-gem-line"><span id="hub-ask-ai-s">Google’s Gemini ${s==='yes'?'reads':'does not read'} what you type here.</span> <button type="button" id="hub-ask-ai" data-hub="genie-ai" aria-describedby="hub-ask-ai-s">${s==='yes'?'Turn off':'Change'}</button></p>`;};
-  const plainSay=x=>(C.localSay||String)(x).replace(/That wish is outside my lamp\.\s*/,'').replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu,'').trim();
+  const plainSay=x=>(C.localSay||String)(x).replace(/That wish is outside my lamp\.\s*/,'').replace(/\s*Model\s+[0-9a-f]{6,}\.?/gi,'').replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu,'').trim();
   const phoneSheet=()=>launched('share')&&typeof navigator.share==='function'&&matchMedia('(pointer: coarse)').matches;
   const SUGGEST=['What is the projection?','How often did this line hit?','What is the head-to-head?','Is there a better line elsewhere?'];
   const ASKS=[['Should I take it?','Grader’s pick'],['How often did this line hit?','Past results'],['Who’s the best player on the team?','Best on team'],['What is the head-to-head?','Head-to-head'],['Is there a better line elsewhere?','Better line'],['What are the best props on the board?','Top on board'],['What is the projection?','Projection']];
@@ -4182,13 +4182,13 @@ export function mount(C) {
     const u=`<div class="h-chat-u"><span>${esc(turn.q)}</span></div>`;
     const body=turn.err?`<div class="h-chat-say"><p>${esc(turn.err)}</p></div>`:
       (persona&&turn.intro?`<p class="h-genie-intro">${esc(turn.intro)}</p>`:'')+
-      (turn.ans?.length?`<div class="h-chat-say"><p>${esc(turn.ans.map(x=>plain?plainSay(x):x).join(' '))}</p></div>`:'')+
-      (plain&&turn.cards?.length&&!turn.err?turn.cards.map(ansCard).join(''):'');
+      (turn.ans?.length?`<div class="h-chat-say"><p>${esc(turn.ans.map(x=>plain?plainSay(x):x).filter(Boolean).join(' '))}</p></div>`:'')+
+      (plain&&turn.cards?.length&&!turn.err?turn.cards.slice(0,1).map(ansCard).join(''):'');
     return `<div class="h-chat-turn">${u}<div class="h-chat-g"><span class="h-chat-av" aria-hidden="true">✦</span><div class="h-chat-b"><span class="h-chat-name">Genie</span>${body}</div></div></div>`;
   }
   function askHtml(r) {
     const side=H.histSide, k=key(r)+'|'+r.offer.revision+'|'+side;
-    if(G.key!==k){Object.assign(G,{key:k,ans:null,err:null,busy:false,perm:null,thread:[]});G.cache.clear();G.seq++;}
+    if(G.key!==k){Object.assign(G,{key:k,ans:null,err:null,busy:false,perm:null,thread:[],guide:G.guide&&G.guideOffer===key(r),guideOffer:key(r)});G.cache.clear();G.seq++;}
     const genie=R.me.features?.genie===true, s=r.scout, t=hltvOnly(r)?windowTally(r,(H.detailDoc?.history?.series||[]).filter(g=>num(g.value)),10):C.tallies(r).l10, other=C.siblings(r).filter(x=>x.offer.platform!==r.offer.platform), chance=C.printedChanceOf(r,side), xs=r.scout.shown&&C.chanceNote(r)?r.scout.shown:null;
     // SCOUT_\u{1F9DE}_PERSONA (features.genie_persona): a light genie voice in the intro and the answer opener; the checked sentences are unchanged
     /* launch 2.9: the plain voice of the rest of the app. The checked sentences are the same; only the picture and the talk of wishes stay out */
@@ -4201,34 +4201,33 @@ export function mount(C) {
     const out=hist+(G.busy?waitHtml:alert);
     const form=genie?`${persona?`<p class="h-genie-intro">\u{1F9DE} Ask the Genie. I grant answers from this line's saved Grader data only, never a made-up stat.</p>`:''}<form class="h-ask" id="hub-ask" novalidate>${plain?'':`<label for="hub-ask-q">${persona?'Make a wish about this line':'Ask about this line'}</label>`}<div class="h-ask-row"><input id="hub-ask-q" type="text" maxlength="300" autocomplete="off"${plain?' placeholder="Ask Genie about this line, team, or board" aria-label="Ask Genie about this line, team, or board"':''} value="${esc(G.q)}"><button type="submit"${G.busy?' aria-disabled="true"':''}>${G.busy?'Checking…':'Ask'}</button></div>
       ${G.perm?permHtml():`<div class="h-ask-sugg" role="group" aria-label="Suggested questions">${(plain?ASKS:SUGGEST.map(x=>[x,x])).map(([x,w])=>`<button type="button" data-hub="genie-ask" data-id="${esc(x)}"${plain?` aria-pressed="${G.q===x&&(!!G.ans||G.busy)}"`:''}${G.busy?' aria-disabled="true"':''}>${esc(w)}</button>`).join('')}</div>
-      ${plain&&!out?`<div class="h-ask-out">${greet}</div>`:''}<div class="h-ask-out" id="hub-ask-out"${G.quota?` data-left="${Number(G.quota.remaining_questions)}"`:''} role="status" aria-live="polite" tabindex="-1">${out}</div>${G.quota&&(!plain||G.quota.remaining_questions<=5)?`<p class="h-history-note">${Number(G.quota.remaining_questions)} of ${Number(G.quota.questions_limit)} questions left today.</p>`:''}${permLine()}`}</form>`:'';
-    return `${form}<details class="h-guide"${genie?'':' open'}><summary>Grader evidence guide</summary><p class="h-history-note">Answers use this offer's saved forecast and research data only.</p>
+      ${plain&&!out?`<div class="h-ask-out">${greet}</div>`:''}<div class="h-ask-out" id="hub-ask-out"${G.quota?` data-left="${Number(G.quota.remaining_questions)}"`:''} role="status" aria-live="polite" tabindex="-1">${out}</div>${G.quota&&(!plain||G.quota.remaining_questions<=5)?`<p class="h-history-note">${Number(G.quota.remaining_questions)} of ${Number(G.quota.questions_limit)} questions left today.</p>`:''}`}</form>`:'';
+    return `${form}<details class="h-guide"${!genie||G.guide?' open':''}><summary>Grader evidence guide${genie&&permLine()?' &amp; AI settings':''}</summary><p class="h-history-note">Answers use this offer's saved forecast and research data only.</p>${permLine()}
       <h5>${s.reliability?'What does this projection use?':'What supports this pick?'}</h5><p>${esc(r.player.name)} has a saved projection of ${num(s.projection)?esc(s.projection.toFixed(1)):'unavailable'} for ${esc(r.market.period_label)} ${esc(r.market.stat_label)}. ${s.chance_withheld?'Grader shows no chance on this line.':chance==null?'No probability was saved for the selected side.':`The saved chance for ${sideWord(side)} ${esc(r.offer.line)}${xs?', excluding pushes,':''} is ${pct(chance)}${xs?` (push ${pct(xs.p_push)})`:''}.`}${s.hold&&s.hold.reason?' '+esc(String(s.hold.reason).replace(/[.\s]+$/,''))+'.':''}</p>
       <h5>How often did this line hit?</h5><p>${t?.n?`${countOf(t,side)} of ${decidedOf(t)} decided results in the last ${t.n} hit ${sideWord(side)} at today's line of ${esc(r.offer.line)}; ${t.push||0} pushed.`:'Comparable past-game results are not available for this line.'} <button class="h-link" data-hub="card-tab" data-id="overview">See each result</button></p>
       <h5>Is there a better line elsewhere?</h5><p>${other.length?other.slice(0,8).map(x=>`${esc(x.offer.platform_label)} lists ${esc(x.offer.line)} (${esc(x.market.line_type)}), seen ${esc(when(x.offer.seen_at))}.`).join(' '):'No other platform offer is available for this exact event, player, stat and period.'} <button class="h-link" data-hub="card-tab" data-id="lines">Compare lines</button></p>
       <h5>What should I verify before tracking?</h5><p>Confirm ${esc(r.market.period_label)}, the ${esc(r.offer.platform_label)} line and offered side, the start time, and any player context. Grader rechecks the exact revision when you track.${s.stake_reason?' '+esc(s.stake_reason):''} <button class="h-link" data-hub="card-tab" data-id="stats">See saved stats</button></p></details>`;
   }
+  const pushGenieTurn=(item)=>{G.thread=[...G.thread.filter(x=>x.q.toLowerCase()!==item.q.toLowerCase()),item].slice(-4);};
   async function genieAsk(text,allow) {
     const r=rec(H.detail);if(!r||G.busy)return;
     const box=$('hub-ask-q'), q=(text||(box?box.value:'')||'').trim();
     G.q=q;
     if(!q){G.err='Type a question about this line first.';G.perm=null;paintBody();return;}
-    if(allow===undefined&&G.perm?.q===q)return permShow(G.at);                         /* this question waits for its answer already */
+    if(allow===undefined&&G.perm?.q===q)return permShow(G.at);
     if(allow===undefined)G.at=$('hub-ask')?.querySelector('[type=submit]').getBoundingClientRect();
-    const pushTurn=(item)=>{G.thread=[...G.thread.filter(x=>x.q.toLowerCase()!==item.q.toLowerCase()),item].slice(-4);};
     const ck=q.toLowerCase(), hit=allow===undefined&&G.cache.get(ck);
-    if(hit&&Date.now()-hit.t<90000){Object.assign(G,{busy:false,err:null,perm:null,ans:hit.ans,cards:hit.cards,intro:hit.intro});pushTurn({q,ans:hit.ans,cards:hit.cards,intro:hit.intro,err:null});paintBody();return;}
-    const tok=++G.seq;
-    const touch=matchMedia('(pointer: coarse)').matches;
-    if(touch)box?.blur();                                                              /* the keyboard would lie over the answer */
+    if(hit&&Date.now()-hit.t<90000){Object.assign(G,{busy:false,err:null,perm:null,ans:hit.ans,cards:hit.cards,intro:hit.intro});pushGenieTurn({q,ans:hit.ans,cards:hit.cards,intro:hit.intro,err:null});paintBody();return;}
+    const tok=++G.seq, touch=matchMedia('(pointer: coarse)').matches;
+    if(touch)box?.blur();
     Object.assign(G,{busy:true,err:null,ans:null,cards:null,perm:null});paintBody();
     try {
       const d=await api('genie',{sport:r.sport,book:r.offer.platform,id:r.offer.offer_id,revision:r.offer.revision,side:H.histSide,question:q,...(allow===undefined?{ask_first:true}:{ai_permission:allow})});
       if(R.me.features)R.me.features.genie_ai=d.ai_permission;
-      if(G.seq!==tok)return void(!G.busy&&!G.perm&&H.cardTab==='ask'&&paintBody());   /* another side or line by now: only the switch is new */
+      if(G.seq!==tok)return void(!G.busy&&!G.perm&&H.cardTab==='ask'&&paintBody());
       if(d.ai_permission==='ask'&&!d.sentences){G.perm={q};return;}
       G.ans=Array.isArray(d.sentences)?d.sentences.map(x=>(C.localSay||String)(x)):[];G.cards=Array.isArray(d.cards)?d.cards:null;G.quota=d.quota||null;G.intro=typeof d.intro==='string'?d.intro:null;
-      pushTurn({q,ans:G.ans,cards:G.cards,intro:G.intro,err:null});
+      pushGenieTurn({q,ans:G.ans,cards:G.cards,intro:G.intro,err:null});
       if(d.matched&&G.ans.length)G.cache.set(ck,{t:Date.now(),ans:G.ans,cards:G.cards,intro:G.intro});
     } catch(e) {
       if(G.seq!==tok)return;
@@ -4236,7 +4235,7 @@ export function mount(C) {
       if(c===429&&e.doc?.quota)G.quota=e.doc.quota;
       G.err=c===429?(e.doc?.error==='daily_limit_reached'?(R.me.features?.genie_persona&&!launched('ask')?"\u{1F9DE} Your wishes are spent for today. They reset at midnight UTC.":"You have used today's questions. They reset at midnight UTC."):'Too many questions in a minute. Try again shortly.')
         :c===409?'This line changed. Reopen it to ask about the current offer.':c===413?'Keep the question under 300 characters.':launched('ask')?'Answers are not available right now. Try again.':'The Genie is unavailable right now.';
-      pushTurn({q,ans:[],cards:null,intro:null,err:G.err});
+      pushGenieTurn({q,ans:[],cards:null,intro:null,err:G.err});
     } finally {if(G.seq===tok){G.busy=false;paintBody();if(G.perm)permShow(G.at);else{const o=$('hub-ask-out');if(touch)o?.focus({preventScroll:true});o?.lastElementChild?.scrollIntoView({block:'nearest'});}}}
   }
   /* at: the button just pressed. A second tap on that point must not land on an answer, and a press in the first moments is none (genie-ok) */
@@ -4414,6 +4413,10 @@ export function mount(C) {
     const restore=focusAfter(el);if(SWITCH())$('hub-detail').__hold?.();
     el.innerHTML=el.__h=decisionHtml(r);syncPendingLine();restore();
   }
+  // Keep the chosen disclosure open when a permission change repaints this question.
+  document.addEventListener('toggle',e=>{
+    if(e.target?.matches?.('#hub-card-body details.h-guide')&&H.cardTab==='ask')G.guide=e.target.open;
+  },true);
   function paintBody() {
     const el=$('hub-card-body'), r=rec(H.detail);
     if(!el||!r||!cardOpen())return;
@@ -6184,7 +6187,7 @@ export function mount(C) {
     'card-tab'(id){if(!CARD_TABS.some(t=>t[0]===id))return;if(id!=='lines')clearPendingLine();H.cardTab=id;paintDetail();$('hub-card-body').scrollTop=0;$('hub-tab-'+id)?.focus({preventScroll:true});},
     'genie-ask'(q){genieAsk(q);},
     'genie-ok'(yes){if(performance.now()-G.perm?.at<700){G.perm.at=performance.now();return;}genieAllow(yes==='1');},   /* the finger that pressed Ask, not an answer; Escape does not come this way */
-    'genie-ai'(){if(R.me.features?.genie_ai==='yes')return void genieSwitch(false);if(G.busy)return;const at=$('hub-ask-ai')?.getBoundingClientRect();G.perm={q:null};paintBody();permShow(at);},
+    'genie-ai'(){G.guide=true;if(R.me.features?.genie_ai==='yes')return void genieSwitch(false);if(G.busy)return;const at=$('hub-ask-ai')?.getBoundingClientRect();G.perm={q:null};paintBody();permShow(at);},
     'detail-line':chooseCardLine,'detail-retry'(){selectDetail(H.detail);},'history-side'(id){H.histSide=id==='under'?'under':'over';paintDetail();},'history-window'(id){H.histN=Number(id);paintDetail();},'dota-games'(){H.dotaAll=!H.dotaAll;paintBody();},
     'detail-add-other'(){const r=rec(H.detail);if(!r||r.extra||C.oneSided(r)||!r.scout.side||notOffered(r))return;const o=r.scout.side==='over'?'under':'over';
       if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[o]?.offered||r.offer[r.scout.side]?.offered)return;C.addLeg(r,o);refreshSlip();},

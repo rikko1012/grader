@@ -982,7 +982,7 @@ html[data-ui-tokens] #u-hub.h-board-mode .h-top{position:static;width:auto;heigh
 #u-hub .h-ask .h-gem-row button{min-height:46px;font-size:15px;font-weight:600;background:transparent;color:var(--n-t1);border:1px solid var(--n-line3)}
 #u-hub .h-gem-note a{display:inline-flex;align-items:center;min-height:44px;font-size:15px;text-decoration:underline}
 #u-hub .h-gem-line{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;margin:0;font-size:15px;line-height:1.4;color:var(--n-t2)}
-#u-hub .h-ask .h-gem-line button{min-height:44px;padding:0;border:0;background:transparent;box-shadow:none;color:var(--n-t1);font-size:15px;font-weight:600;text-decoration:underline}
+#u-hub :is(.h-ask,.h-guide) .h-gem-line button{min-height:44px;padding:0;border:0;background:transparent;box-shadow:none;color:var(--n-t1);font-size:15px;font-weight:600;text-decoration:underline}
 #u-hub .h-ask-out:focus{outline:0!important}
 #u-hub .h-alert-new{min-height:40px;margin:2px 0 8px}
 #u-hub .h-guide h5{margin:12px 0 2px;font-size:12px;color:var(--n-t2)}

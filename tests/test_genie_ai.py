@@ -37,6 +37,7 @@ WITHHELD = line(p_over=None, p_under=None, chance_withheld="cw-1204", grade=None
 
 @pytest.fixture
 def stub(monkeypatch):
+    monkeypatch.setenv("SCOUT_GENIE_CHAT", "0")
     s = Stub().install(monkeypatch)
     yield s
     s.close()
@@ -741,7 +742,13 @@ def test_only_the_members_route_can_ask():
     src = (ROOT / "workspace_api.py").read_text(encoding="utf-8")
     assert src.count("genie_ai.route(") == 1 and "genie_ai.route(" in src[src.index("def post_genie("):src.index("GENIE_ASK_PER_MIN =")]
     body = src[src.index("def post_genie("):src.index("GENIE_ASK_PER_MIN =")]
-    assert body.index("genie_ai.permission(") < body.index('if allowed == "yes" and not known:') < body.index("genie_ai.route(")
+    assert src.count("genie_ai.chat(") == 1
+    check = body.index("genie_ai.permission(")
+    enabled = body.index('want_chat = allowed == "yes" and genie_ai.chat_on()')
+    gate = body.index('if want_chat or (allowed == "yes" and not known):')
+    last = body.index('allow_fn = lambda: genie_ai.permission(data_dir(), member) == "yes" and genie_ai.reserve(')
+    for call in ("genie_ai.chat(question, doc, side, allow=allow_fn)", "genie_ai.route(question, labels, allow=allow_fn)"):
+        assert check < enabled < gate < last < body.index(call)
     typed = src[src.index("def post_genie_ask("):src.index("def _record_for(")]
     slip = (ROOT / "distinct_api.py").read_text(encoding="utf-8")
     assert src.count("genie_ai.choose(") == typed.count("genie_ai.choose(") == slip.count("genie_ai.pick(") == 1 and "genie_ai.choose" not in slip and "genie_ai.pick" not in src
@@ -768,8 +775,9 @@ def test_the_tour_makes_no_call(stub, monkeypatch):
 # sha256 of every answer to the 92 questions, both sides, without and with the persona. First pinned on main 16e524605; pinned again on
 # 2026-12-25, when the pushes are said only when there are any and the stat list only when it was asked for; and with twelve more questions, when
 # "in this game" and "on the board" stopped adding a list to a question about this line, and a board nobody read stopped being an empty one;
-# and with nine more questions (the other lines of this prop, 3-pointers): the answers to the ones before did not change.
-MAIN = {"graded": "bfb7fafb069c22848d6281e48de9f32f3cd24e835a601dee4c33b4c9e20d814b", "withheld": "c473d4c347ab6a939c6f02f6eaa7cfe87f1a53fd443f0467386e8a0dec177b28"}
+# and with nine more questions (the other lines of this prop, 3-pointers), and two more (player quality: "How good is he", "Is he any good?"):
+# the answers to the ones before did not change.
+MAIN = {"graded": "96fb344721522bab7032d9b1567018839678cb5961251d1178d1d2ec1ac13f98", "withheld": "26ce3ec0207ef345ed3f9f392d83da83c5500faf79ef52851db5cb6ea26e789a"}
 
 
 # What is said differently since, on purpose, and main's words for it (checked on 519e2e265: a member could read the stake as the one for
@@ -916,8 +924,52 @@ def test_the_question_list_and_its_score(stub, monkeypatch):
     assert len(rows) >= 60 and all(len(r["q"]) <= genie.QUESTION_MAX and len(r["topics"]) <= 3 for r in rows)
     assert {t for r in rows for t in r["topics"] + r["also"]} == set(genie_ai.ABOUT) and {r["side"] for r in rows} == {None, "over", "under"}
     s = genie_ai_check.score(genie_ai_check.by_rules(rows))
-    assert (s["right"], s["asked"]) == (58, 117)          # today's keyword rules, the number the model is compared with
+    assert (s["right"], s["asked"]) == (60, 119)          # today's keyword rules, the number the model is compared with
     perfect = {r["q"]: topics(*(r["topics"] or ["off_topic"]), side=r["side"]) for r in rows}
     stub.reply = lambda c, r: c.sendall(http_bytes(perfect[json.loads(r["body"]["contents"][0]["parts"][0]["text"].removeprefix("Question: "))]))
     s = genie_ai_check.score(genie_ai_check.by_model(rows[:20] + rows[-12:], 0))
     assert s["right"] == s["side"] == s["main_topic"] == 32
+
+
+def test_conversational_chat_answers_naturally_and_blocks_hallucinations(web, monkeypatch):
+    monkeypatch.setenv("SCOUT_GENIE_CHAT", "1")
+    reply = "s1mple has been solid lately, clearing Over 38.5 in 6 of his last 10 with a 40.3 projection."
+    web.stub.reply = lambda c, r: c.sendall(http_bytes(said(json.dumps({"reply": reply}))))
+    st, out = web.ask("How good is he?")
+    assert st == 200 and out["matched"] and out.get("chat") is True and out["cards"] == []
+    assert out["sentences"] == [reply]
+    # Zero member PII sent to Google
+    sent = json.dumps(web.stub.requests[-1]["body"])
+    assert "u1" not in sent and "whop:" not in sent
+
+    # Hallucinated number (99.9%) is strictly blocked
+    fake = "He is unstoppable at 99.9% and averages 75 kills."
+    web.stub.reply = lambda c, r: c.sendall(http_bytes(said(json.dumps({"reply": fake}))))
+    st, out2 = web.ask("How good is he?")
+    assert st == 200 and "99.9" not in " ".join(out2["sentences"]) and "75" not in " ".join(out2["sentences"])
+
+    # Withheld line never leaks a percent chance
+    web.doc = WITHHELD
+    web.stub.reply = lambda c, r: c.sendall(http_bytes(said(json.dumps({"reply": "The chance is 61.2% on this line."}))))
+    st, out3 = web.ask("How good is he?")
+    assert st == 200 and "%" not in " ".join(out3["sentences"])
+
+
+def test_chat_must_check_current_hold_even_on_an_immediate_answer(web, monkeypatch):
+    monkeypatch.setenv("SCOUT_GENIE_CHAT", "1")
+    def change(question, doc, side, allow):
+        assert allow()
+        web.doc = WITHHELD
+        return {"reply": ["The chance is 61.2%."]}
+    monkeypatch.setattr(genie_ai, "chat", change)
+    assert web.ask("How good is he?") == (409, {"error": "offer_changed"})
+
+
+def test_exhausted_chat_must_not_make_a_call_for_a_known_question(web, monkeypatch):
+    monkeypatch.setenv("SCOUT_GENIE_CHAT", "1")
+    monkeypatch.setenv("SCOUT_GENIE_DAILY", "1")
+    question = "What is the projection for this player?"
+    assert web.ask("What is the projection?")[0] == 200
+    before = len(web.stub.requests)
+    assert web.ask(question)[0] == 429
+    assert len(web.stub.requests) == before
