@@ -58,7 +58,7 @@ jobs:
         with:
           # Pinned collector includes explicit TBD handling and strict sender exit (any state but
           # caught_up fails) + delivery-auto-1211. Same pin as the backfill.
-          ref: fb1402aed28a034e16a83eb4fbddc0ce13c28636
+          ref: a0f60c652664e54e4cc097085a8dfceaaee331ac
       - name: Record the collector actually running
         run: |
           echo "Collector build $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
@@ -80,6 +80,9 @@ jobs:
           git grep -q 'espn.scorer.1' -- sports/new_sports/splits.py
           git grep -q 'scorer_proof' -- sports/new_sports/split_collect.py
           git grep -q 'period_checked' -- sports/new_sports/split_collect.py
+          git grep -q 'period_missing_skaters' -- sports/new_sports/split_collect.py
+          git grep -q 'def unchanged(' -- sports/new_sports/nhl_first_period.py
+          git grep -q 'handoff-pending.json' -- scripts/upload_sport_history.py
           git grep -q 'def reconcile(' -- sports/new_sports/nhl_first_period.py
           git grep -q 'nhl_first_period.packet' -- sports/new_sports/handoff.py
           git grep -q 'hitByPitch' -- sports/new_sports/history.py

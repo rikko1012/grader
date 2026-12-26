@@ -23,6 +23,9 @@ def test_isolated_collect_and_resume_use_one_reviewed_build():
         assert "git grep -q 'espn.scorer.1' -- sports/new_sports/splits.py" in text
         assert "git grep -q 'scorer_proof' -- sports/new_sports/split_collect.py" in text
         assert "git grep -q 'period_checked' -- sports/new_sports/split_collect.py" in text
+        assert "git grep -q 'period_missing_skaters' -- sports/new_sports/split_collect.py" in text
+        assert "git grep -q 'def unchanged(' -- sports/new_sports/nhl_first_period.py" in text
+        assert "git grep -q 'handoff-pending.json' -- scripts/upload_sport_history.py" in text
         assert "git grep -q 'def reconcile(' -- sports/new_sports/nhl_first_period.py" in text
         assert "git grep -q 'nhl_first_period.packet' -- sports/new_sports/handoff.py" in text
         assert "git grep -q 'hitByPitch' -- sports/new_sports/history.py" in text
@@ -62,6 +65,9 @@ def test_pinned_collector_has_expected_capabilities():
         ("sports/new_sports/splits.py", "espn.scorer.1"),
         ("sports/new_sports/split_collect.py", "scorer_proof"),
         ("sports/new_sports/split_collect.py", "period_checked"),
+        ("sports/new_sports/split_collect.py", "period_missing_skaters"),
+        ("sports/new_sports/nhl_first_period.py", "def unchanged("),
+        ("scripts/upload_sport_history.py", "handoff-pending.json"),
         ("sports/new_sports/nhl_first_period.py", "def reconcile("),
         ("sports/new_sports/handoff.py", "nhl_first_period.packet"),
         ("sports/new_sports/history.py", "hitByPitch"),
