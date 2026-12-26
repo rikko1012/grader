@@ -2845,18 +2845,25 @@
      exact offer's recorded price basis. No conversion of a slip into odds. */
   function gradeRead(r, side) {
     var sc = r.scout || {}, o = r.offer || {}, v = sc.validation || {}, z = sc.sizing || {};
-    if (!side || side !== sc.side || !sc.grade || sc.hold || sc.std || sc.letter_held ||
+    // Native CS2 can publish a grade or Lean without an allocation. Those
+    // records have no entry-sizing explanation and no app-derived read.
+    var research = r.sport === 'cs2' && !r.extra && !sc.ap && sc.no_stake === 'model_zero' &&
+      sc.units === 0 && sc.units_model === 0 && num(sc.p_side) && sc.p_side > 0 && sc.p_side < 1 &&
+      !sc.offer_fact && r.state && r.state.kind === 'ok';
+    if (!side || side !== sc.side || (!sc.grade && !research) || sc.hold || sc.std || sc.letter_held ||
         sc.chance_withheld || sc.unavailable || sc.side_unavailable || !o[side] || o[side].offered !== true) return '';
     var named = {'form':'Recent results','books':'Market prices','model+books':'Model and prices',
       'model':'Sport model','payout':'Payout reference','usual':'Historical baseline','share':'History and payout'};
     var source = Object.prototype.hasOwnProperty.call(named, sc.ap) ? named[sc.ap] : 'Sport model';
     var sized = z.version === 'value-1' && z.side === side && num(sc.units) && sc.units === 0;
     var message = sc.ap && typeof v.detail === 'string' ? v.detail : '';
+    if (research && !sized) message = (/^[A-D][+-]?$/.test(sc.grade) ? 'The grade describes the model’s estimate.' :
+      'The lean shows which side the model favors.') + ' No stake is recommended on this line.';
     if (!sized && !message) return '';
     var basis = sized && num(z.be) && z.be>0 && z.be<1 && z.basis && z.reason !== 'entry_price'
       ? '<span>' + esc(z.basis) + ' · ' + esc((z.be * 100).toFixed(1)) + '% break-even</span>' : '';
     return '<div class="v3p-basis"><div><b>' + esc(source) + '</b>' +
-      (sized ? '<b class="sc-num">0U</b>' : '') + '</div>' + (message ? '<p>' + esc(message) + '</p>' : '') +
+      (sized || research ? '<b class="sc-num">0U</b>' : '') + '</div>' + (message ? '<p>' + esc(message) + '</p>' : '') +
       (sized && sc.stake_reason ? '<p>' + esc(sc.stake_reason.replace(/\s*Stake 0U\.$/, '')) + '</p>' : '') +
       basis + '</div>';
   }
