@@ -23,6 +23,7 @@ distinct builds stays small. Display filters (sport, search, odds-to-hit range, 
 For 700 members: one priced build per (parameters, sports the member sees) every TTL s through srv.shared; the fair chances
 behind it are memoised per (board generation, fair parameters), so changing only the entry type re-prices nothing.
 This module imports no lol or sports package."""
+from collections import Counter
 import contextvars
 import json
 from itertools import count
@@ -643,6 +644,11 @@ class _Plays(dict):
         super().__init__(dict.fromkeys(APPS, 0))
         self.windows = {}
 
+    def expiries(self):
+        # Small count deltas let the other tab age in place while the member
+        # is filtering. Never duplicate (or disclose) the other app's rows.
+        return {app: sorted(Counter(ends).items()) for app, ends in self.windows.items() if ends}
+
 
 def build(srv, p, allowed, now=None):
     from gradecore import ev_board, fair, payouts
@@ -674,6 +680,7 @@ def build(srv, p, allowed, now=None):
         return memo[key]
     rows, model_rows, hidden, plays = [], [], {}, _Plays()
     base_time = wb._ts(wb._iso(now))
+    other_expiry = base_time + max(limits.values(), default=LAST_S)
     stale_newest = None
     refs = {}
     for i, leg in enumerate(legs, 1):
@@ -699,7 +706,7 @@ def build(srv, p, allowed, now=None):
             obe = None if leg.get("unpriced_pp") else pbe(leg["app"], *dflt, leg["multiplier"])
             if obe is not None and round(fair.leg_ev(f["p"], obe), 4) > 0:
                 other = leg["app"]
-                end = base_time + LAST_S
+                end = other_expiry
                 for field in ("start_utc", "offer_until"):
                     if leg.get(field):
                         end = min(end, wb._ts(leg[field]) or 0)
@@ -1169,6 +1176,8 @@ def _board(srv, p, seen, ns, *, retry=None):
                                                                                               p[8], p[9], ",".join(seen))))
         except Exception:                              # noqa: BLE001 - the record never breaks the board
             pass
+        if isinstance(doc.get("plays"), _Plays) and doc["plays"].windows:
+            doc["play_expiries"] = doc["plays"].expiries()
         body = _PricedAnswer(json.dumps(doc, default=str, separators=(",", ":")), "utf8")
         body.window = (observed, deadline, source)
         now = time.time()

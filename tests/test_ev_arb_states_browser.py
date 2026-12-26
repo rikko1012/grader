@@ -359,7 +359,7 @@ def _ev_rows(board, state):
             left = state.get('left', {}).get(k, state['left_s'])
             d['rows'].append(dict(key=k, sport='cs2', player=r['player']['name'], team=r['player']['team'], event=r['event']['label'],
                                   stat_label=r['market']['stat_label'], period_label=r['market']['period_label'], start_utc=r['event']['start_utc'],
-                                  side=r['scout']['side'], line=r['offer']['line'], basis='market', ev=ev, p_market=.65, books=2, books_label='2 books',
+                                  side=r['scout']['side'], line=r['offer']['line'], revision=r['offer']['revision'], basis='market', ev=ev, p_market=.65, books=2, books_label='2 books',
                                   sources=[dict(kind='sportsbook', age_s=max(0, lim - left), label='FanDuel', line=r['offer']['line'], p=.65, weight=1)],
                                   american=-150, be=.58, p_model=r['scout']['p_side']))
         d['rows_total'] = len(d['rows'])
@@ -414,6 +414,9 @@ def test_generated_ev_slip_valid_changed_and_expired(browser, env, monkeypatch, 
         p = _ev_page(c, env, none)
         p.route('**/api/upgrade/ev-slips*', lambda r: r.fulfill(json=slips))
         p.route('**/api/upgrade/recheck', _ok_recheck)
+        # The fixture supplies a two-pick Power entry, not the automatic Flex 6 default.
+        p.locator('#ev-entry').select_option('power-2')
+        p.wait_for_function("document.querySelector('#ev-entry').value==='power-2' && !document.querySelector('[data-ev=generate]').disabled")
         p.locator('#ev-slip-count').select_option('1')
         p.locator('[data-ev="generate"]').first.click()
         p.wait_for_selector('.ev-generated-card', timeout=30000)

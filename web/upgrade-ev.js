@@ -223,6 +223,16 @@ function generatedHtml() {
   const fresh=dead?`<p class="ev-gen-state is-expired">${dead===b.slips.length?(b.slips.length===1?'This slip has':'Every slip here has'):dead+' of '+b.slips.length+' slips here have'} book prices past their age limit. <button data-ev="generate"${generating||S.loading||!S.doc?' disabled':''}>Generate a fresh batch</button></p>`:'';
   return `<section class="ev-generated" aria-label="Generated EV slips"><header><h3>${b.slips.length} generated EV ${b.slips.length===1?'slip':'slips'}</h3><p>${esc(app)} · ${esc(b.options.entryType)} · ${b.options.size} picks each · generated ${esc(C.when(b.created_at))}</p><p>${esc(b.note||'Each entry was rechecked against current offers.')} The book comparison uses the base table. Check the actual entry payout in the app. Generated slips stay here during this visit. Chances shown are Grader’s model chances at generation.</p>${fresh}</header><div class="ev-generated-grid">${b.slips.map(card).join('')}</div><p role="status">${esc(draftMessage)}</p></section>`;
 }
+// The unopened app only sends counts. Count losses by deadline so the tab
+// stays accurate even while a member is typing or a refresh fails.
+function otherBeats(d, app, now, schedule) {
+  let beats = d?.plays?.[app] || 0;
+  for (const [at, n] of d?.play_expiries?.[app] || []) {
+    if (at * 1000 <= now) beats -= n;
+    else { schedule?.(at * 1000); break; }
+  }
+  return Math.max(0, beats);
+}
 /* One deadline timer. A field in focus pauses network refresh, never expiry. */
 let expiryTimer = 0;
 function armExpiry() {
@@ -247,8 +257,15 @@ function armExpiry() {
     use(Date.parse(s.expires_at));
     for (const l of s.legs) use(offerDeadline(l));
   }
+  const readyEnd = next;
+  for (const button of box.querySelectorAll('.ev-apps button[aria-pressed="false"]')) {
+    const chip = button.querySelector('.ev-chip');
+    const text = otherBeats(d, button.dataset.id, now, use) + ' beat the entry';
+    if (chip && chip.textContent !== text) chip.textContent = text;
+  }
   if (next < Infinity) expiryTimer = setTimeout(() => {
     if (!onScreen() || !d || S.doc !== d || nowMs() >= pageEnd) return render();
+    if (nowMs() < readyEnd) return armExpiry(); // Off-tab count alone changed. Leave focus and results intact.
     // A ready-slip scan can expire while someone searches unrelated live prices.
     // Replace only its cards. Keep the search field and every market row in place.
     const ready = box.querySelector('.ev-ready'), jump = box.querySelector('[data-ev=ready]');
@@ -377,7 +394,6 @@ function render() {
 /* review 2026-11-20: the ready slips carry their own build time (ev.as_of) and each slip the time its oldest book price passes the
    price-age rule (expires_at). A copy older than ev.max_age_s, or a slip past expires_at, is never shown - also when the minute
    re-read failed and the page still holds the last answer. */
-const past = t => !!t && Date.parse(t) <= nowMs();
 function offerDeadline(r) {
   const values = [r.start_utc, r.lock_utc, r.offer_until].filter(Boolean).map(Date.parse);
   return values.some(x => !Number.isFinite(x)) ? 0 : Math.min(...values);
@@ -387,7 +403,8 @@ function offerDeadline(r) {
 function rowExpiry(r, d) {
   const lim = (d && d.options && d.options.freshness_s) || {}, at = Date.parse(d && d.as_of);
   if (!Number.isFinite(at)) return 0;
-  const ex = (r.sources || []).filter(s => typeof s.age_s === 'number' && typeof lim[s.kind] === 'number').map(s => at + (lim[s.kind] - s.age_s) * 1000);
+  const ex = (r.sources || []).map(s => Number.isFinite(s.age_s) && s.age_s >= 0 && Number.isFinite(lim[s.kind])
+    ? at + (lim[s.kind] - s.age_s) * 1000 : 0);
   return Math.min(offerDeadline(r), ...ex);
 }
 const rowLive = (r, d) => { const t = rowExpiry(r, d); return t == null || t > nowMs(); };
@@ -396,6 +413,7 @@ const rowLive = (r, d) => { const t = rowExpiry(r, d); return t == null || t > n
 const legKey = l => [l.sport, l.book, l.row_id].join('|');
 function slipExpiry(slip, d) {
   const own = Date.parse(slip?.expires_at), offer = Math.min(...(slip?.legs || []).map(offerDeadline));
+  if (slip?.expires_at && !Number.isFinite(own)) return 0;
   if (Number.isFinite(own)) return Math.min(own, offer);
   if (!d || !Array.isArray(d.rows)) return null;
   const ex = [];
@@ -411,27 +429,35 @@ function slipExpiry(slip, d) {
    own minute read, so no new build), every leg still a book-priced leg that beats the entry at the same line, with current prices */
 async function recheckPrices(slip, evQuery) {
   const request = evQuery || query(), d = await C.api('pickem-ev?' + request);
-  const minimum = Number(new URLSearchParams(request).get('min_books')) || 2;
+  const settings = new URLSearchParams(request), minimum = Number(settings.get('min_books')) || 2;
+  if (d.app !== slip.platform || d.entry !== slip.entry_type || d.n !== slip.legs.length)
+    throw new Error('These prices are for a different entry. Generate again.');
+  let until = slipExpiry(slip, d) ?? Infinity;
   for (const l of slip.legs || []) {
     const r = (d.rows || []).find(x => x.key === legKey(l) && x.side === l.side);
     const what = `${l.player} ${side(l.side)} ${l.line}`;
-    if (!r || r.reference_only || r.basis !== 'market' || (r.independent_books ?? r.books) < minimum)
+    if (!r || r.reference_only || r.basis !== 'market' || !Array.isArray(r.sources) || !r.sources.length ||
+        !Number.isInteger(r.independent_books ?? r.books) || (r.independent_books ?? r.books) < minimum)
       throw new Error(`${what} no longer has a current book price. Generate again.`);
     if (r.line !== l.line) throw new Error(`${what}: the line is now ${r.line}. Generate again.`);
     const revision = l.revision ?? l.rev;
-    if (revision != null && r.revision != null && r.revision !== revision) throw new Error(`${what} changed. Refresh prices and generate again.`);
+    if (revision != null && (r.revision ?? r.rev) !== revision) throw new Error(`${what} changed. Refresh prices and generate again.`);
     if (!(typeof r.ev === 'number' && r.ev > 0)) throw new Error(`${what} no longer beats the entry at the books' price. Generate again.`);
-    if (!rowLive(r, d)) throw new Error(`The book prices behind ${what} are older than their limit. Generate again.`);
+    until = Math.min(until, rowExpiry(r, d));
+    if (until <= nowMs()) throw new Error(`The book prices behind ${what} are older than their limit. Generate again.`);
   }
-  return d;
+  // The app-side check, draft recheck and OS handoff can each finish later.
+  // Only retain the deadline, never the full board, across those waits.
+  return until;
 }
 function autoPart() {
   const ev = A.doc && A.doc.ev;
   if (!ev || ev.state !== 'ok') return null;
-  if (ev.as_of && ev.max_age_s && nowMs() - Date.parse(ev.as_of) >= ev.max_age_s * 1000) return null;
+  if (ev.max_age_s != null && (!Number.isFinite(ev.max_age_s) || ev.max_age_s <= 0 ||
+      !(Date.parse(ev.as_of) + ev.max_age_s * 1000 > nowMs()))) return null;
   return ev;
 }
-const autoLive = s => !!s && !past(s.expires_at) && s.legs.every(l => offerDeadline(l) > nowMs());
+const autoLive = s => !!s && (!s.expires_at || Date.parse(s.expires_at) > nowMs()) && s.legs.every(l => offerDeadline(l) > nowMs());
 function autoSlips(d) {
   const ev = autoPart();
   if (!ev) return null;
@@ -505,25 +531,32 @@ function autoFind(id) {
 }
 async function autoAct(a, id) {
   const s = autoFind(id); if (!s || A.busy) return;
-  const k = sigOf(s), sameAuto = () => autoFind(id) === s;
+  const k = sigOf(s), selected = S.p.app;
+  let until = Infinity;
+  const sameAuto = () => onScreen() && S.p.app === selected && autoFind(id) === s;
+  const usable = () => sameAuto() && nowMs() < until;
   A.busy = id; A.msg[k] = 'Checking current offers…'; render();
   try {
     // The automatic scan uses default book rules, irrespective of the user's current filters.
-    await recheckPrices(s, new URLSearchParams({app: s.platform, entry: s.entry_type, n: String(s.legs.length), min_books: '2'}));
-    if (!sameAuto()) return;
+    until = await recheckPrices(s, new URLSearchParams({app: s.platform, entry: s.entry_type, n: String(s.legs.length), min_books: '2'}));
+    if (!usable()) return;
     const slip = await C.autoSlip(s);
-    if (!sameAuto()) return;
-    if (a === 'auto-add') { const res = await C.useGenerated(slip, sameAuto); if (res && sameAuto()) A.msg[k] = 'Added. Your ' + (slip.platform === 'prizepicks' ? 'PrizePicks' : 'Underdog') + ' slip now holds these picks.'; }
-    else if (a === 'auto-open') { const res = await C.openEV(slip, sameAuto); if (res && sameAuto()) A.msg[k] = 'Current offers checked. Review the app before submitting.'; }
+    if (!usable()) return;
+    if (a === 'auto-add') { const res = await C.useGenerated(slip, usable); if (res && sameAuto()) A.msg[k] = 'Added. Your ' + (slip.platform === 'prizepicks' ? 'PrizePicks' : 'Underdog') + ' slip now holds these picks.'; }
+    else if (a === 'auto-open') { const res = await C.openEV(slip, usable); if (res && sameAuto()) A.msg[k] = 'Current offers checked. Review the app before submitting.'; }
     else {
       await C.checkEV(slip);
-      if (!sameAuto()) return;
+      if (!usable()) return;
       const text = [`${slip.platform === 'prizepicks' ? 'PrizePicks' : 'Underdog'} ${ENTRY[slip.entry_type] || slip.entry_type} · ${slip.legs.length} picks`,
         ...slip.legs.map(l => `${l.player}: ${side(l.side)} ${l.line} ${l.stat_label} · ${l.period_label} · ${l.event_label}`)].join('\n');
       await navigator.clipboard.writeText(text); if (sameAuto()) A.msg[k] = 'Rechecked and copied. No entry has been placed.';
     }
   } catch (e) { if (!sameAuto()) return; A.msg[k] = (e && (e.doc && e.doc.error || e.message)) || 'A line changed. A new slip is built within a minute.'; fetchAuto(); }
-  finally { if (!sameAuto()) delete A.msg[k]; A.busy = ''; render(); }
+  finally {
+    if (!sameAuto()) delete A.msg[k];
+    else if (!usable() && A.msg[k] === 'Checking current offers…') A.msg[k] = 'A price expired during the check. Refresh for a new slip.';
+    A.busy = ''; render();
+  }
 }
 /* "not enough eligible legs for this entry" (2026-11-30): book-priced legs that beat this entry, counted once per game (an entry
    takes one leg per game), against the entry size; '' when the count is enough or the board is not loaded */
@@ -745,7 +778,7 @@ function paintBox() {
   modelPage = Math.min(modelPage, Math.max(0, Math.ceil(model.length / PAGE_SIZE) - 1));
   const banner = d.hidden && d.hidden.text ? `<p class="ev-banner" role="status">${esc(d.hidden.text)} Old, one-sided or wide prices never set a chance.</p>` : '';
   const beats = live.filter(r => r.ev > 0).length;
-  const apps = `<div class="ev-apps" role="group" aria-label="App">${(d.apps || [d.app]).map(a => `<button data-ev="app" data-id="${a}" aria-pressed="${d.app === a}">${a === 'prizepicks' ? 'PrizePicks' : 'Underdog'} <span class="ev-chip">${a === d.app ? beats : d.plays[a] || 0} beat the entry</span></button>`).join('')}</div>`;
+  const apps = `<div class="ev-apps" role="group" aria-label="App">${(d.apps || [d.app]).map(a => `<button data-ev="app" data-id="${a}" aria-pressed="${d.app === a}">${a === 'prizepicks' ? 'PrizePicks' : 'Underdog'} <span class="ev-chip">${a === d.app ? beats : otherBeats(d, a, nowMs())} beat the entry</span></button>`).join('')}</div>`;
   const bar = `<div class="ev-bar"><label>Entry<select id="ev-entry">${entries.map(e => `<option value="${e.entry}-${e.n}"${e.entry === d.entry && e.n === d.n ? ' selected' : ''}>${ENTRY[e.entry] || e.entry} ${e.n}-pick · each leg needs ${pct(e.break_even)} (${odds(Math.round(e.american))})</option>`).join('')}</select></label>`
     + (EVTOP ? '' : findHtml(d)) + `</div>`;
   const told = (S.error ? `<p class="ev-banner ev-err" role="alert">${esc(S.error)} Showing the prices checked at ${esc(C.when(d.as_of))}. Use Refresh to try again.</p>` : '')   // bug #54
@@ -892,29 +925,44 @@ function onClick(e) {
   if (a === 'auto-add' || a === 'auto-copy' || a === 'auto-open') return autoAct(a, id);
   if (a === 'copy-generated' || a === 'open-generated') {
     const batch=generatedBatch, idx=Number(id), slip=batch?.slips[idx];if(!slip||draftBusy)return;
-    const sameBatch=()=>generatedBatch===batch&&generatedBatch?.slips[idx]===slip, evQuery=batch.options?.evQuery;
+    const selected=S.p.app, evQuery=batch.options?.evQuery;
+    const sameBatch=()=>generatedBatch===batch&&generatedBatch?.slips[idx]===slip;
     const exp=slipExpiry(slip,S.doc);
+    let until=exp??Infinity;
+    const usable=()=>sameBatch()&&onScreen()&&selected===S.p.app&&nowMs()<until;
     if(exp!=null&&exp<=nowMs()){draftMessage='The book prices behind this slip are too old. Generate again for current prices.';return render();}
     draftBusy=true;draftMessage='Checking current book prices and offers…';render();
     Promise.resolve().then(async()=>{
-      await recheckPrices(slip,evQuery);      /* book prices first (C10), then the app's offer and entry */
-      if(!sameBatch())return;
+      until=Math.min(until,await recheckPrices(slip,evQuery));
+      if(!usable())return;
       await C.checkEV(slip);
-      if(!sameBatch())return;
-      if(a==='open-generated'){const res=await C.openEV(slip,sameBatch);if(res&&sameBatch())draftMessage='Current offers checked. Review the app before submitting.';}
+      if(!usable())return;
+      if(a==='open-generated'){const res=await C.openEV(slip,usable);if(res&&sameBatch())draftMessage='Current offers checked. Review the app before submitting.';}
       else {
         const text=[`${slip.platform==='prizepicks'?'PrizePicks':'Underdog'} ${slip.entry_type} · ${slip.legs.length} picks`,
           ...slip.legs.map(l=>`${l.player}: ${side(l.side)} ${l.line} ${l.stat_label} · ${l.period_label} · ${l.event_label}`)].join('\n');
         await navigator.clipboard.writeText(text);if(sameBatch())draftMessage='Rechecked and copied. No entry has been placed.';
       }
     }).catch(e=>{if(sameBatch())draftMessage=e.doc?.error||e.message||'Could not verify this slip. Generate again.';})
-      .finally(()=>{draftBusy=false;render();});return;
+      .finally(()=>{
+        if(sameBatch()&&draftMessage==='Checking current book prices and offers…')
+          draftMessage=nowMs()>=until?'A price expired during the check. Generate a fresh batch.':'Check this slip again to continue.';
+        draftBusy=false;render();
+      });return;
   }
   if (a === 'generate') {
+    if (generating || draftBusy || S.loading || !S.doc) return;
     generating=true;generatedBatch=null;draftMessage='';generateMessage='Reading current offers and entry rules…';render();
     const sports=S.f.sport==='all'?S.doc.sports:[S.f.sport];
-    Promise.resolve(C.generateEV({platform:S.doc.app,entryType:S.doc.entry,size:S.doc.n,count:slipCount,
-      sports,noRepeatProps:noRepeats,evQuery:query()})).then(batch=>{generatedBatch=batch;generateMessage=(batch.slips.length===1?'1 slip':batch.slips.length+' slips')+' generated below.';})
+    const {app,entry,n}=S.doc, requested=query(), sport=S.f.sport;
+    Promise.resolve(C.generateEV({platform:app,entryType:entry,size:n,count:slipCount,
+      sports,noRepeatProps:noRepeats,evQuery:requested})).then(batch=>{
+        if(query()!==requested||S.f.sport!==sport)throw new Error('Your filters changed. Generate a slip for the current view.');
+        if(!batch?.slips?.length||batch.slips.some(s=>s.platform!==app||s.entry_type!==entry||s.legs?.length!==n||s.legs.some(l=>l.book!==app||!sports.includes(l.sport))))
+          throw new Error('The slip does not match this entry. Refresh and generate again.');
+        generatedBatch=batch;
+        generateMessage=(batch.slips.length===1?'1 slip':batch.slips.length+' slips')+' generated below.';
+      })
       .catch(e=>{generateMessage=e.message||'Could not verify current offers. Try again.';const n=eligScope(S.doc)?'':shortNote(S.doc,sports);if(n)generateMessage+=' '+n;})
       .finally(()=>{generating=false;render();});return;
   }

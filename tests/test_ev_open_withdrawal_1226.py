@@ -452,9 +452,21 @@ def test_other_chip_count_only_covers_eligible_underdog_sides(board):
         key=("underdog",r["offer"]["offer_id"])
         active=[book(b,13.5,1.4,3.05,120) for b in ("fanduel","betrivers")]
         board.snapshot["index"][key]={"books":(active,[]),"st":"points"}
-    assert ask()["plays"]["underdog"]==2
-    board.now+=3
-    assert ask()["plays"]["underdog"]==1
+    doc = ask()
+    assert doc["plays"]["underdog"] == 2
+    losses = doc["play_expiries"]["underdog"]
+    assert losses[0] == [board.now + 2, 1]
+    assert sum(count for end, count in losses) == 2
+    board.now += 3
+    after = ask()
+    assert after["plays"]["underdog"] == 1
+    assert after["play_expiries"]["underdog"] == losses[1:]
+
+
+def test_off_tab_counts_share_a_single_timer_per_deadline():
+    counts = ev._Plays()
+    counts.windows["prizepicks"] = [105, 105, 103, 105]
+    assert counts.expiries() == {"prizepicks": [(103, 1), (105, 3)]}
 
 
 @pytest.mark.parametrize("age",[ev.LAST_S+1,-120])
