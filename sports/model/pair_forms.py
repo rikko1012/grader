@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import time
 import history_point
-from history_point import paired
+from history_point import paired, paired_games, ladders
 from forecast_feedback import opportunity as op
 from .. import listed, listed_research as lr, listed_stats as st
 from . import period_roles as roles, slate_scope
@@ -18,6 +18,8 @@ MODEL = op.version(
     "paired-1",
     __file__,
     paired.__file__,
+    paired_games.__file__,
+    ladders.__file__,
     history_point.__file__,
     listed.__file__,
     lr.__file__,
@@ -44,6 +46,31 @@ def enabled():
         and DOC.is_file()
         and hashlib.sha256(DOC.read_bytes().replace(b"\r\n", b"\n")).hexdigest() == DIGEST
     )
+
+
+def _special_teams(raw, past, now):
+    """Use current PP special-teams identities, never the alternate's price.
+
+    A missing primary slot still needs a native PP reference, its sealed
+    same-club box record and the usual membership and schedule checks.
+    """
+    if not past.get("pair_games"):
+        return {}
+    try:
+        from history_point import offer_stats
+        rows = raw["rows"] + [r for r in ladders.additional(raw, now)
+                              if not r[14] and offer_stats.accepts("nfl", r, "prizepicks")]
+        requests = paired_games.requests(rows, past["series"], now, "nfl", raw.get("nfl_punters", ()))
+        out = {}
+        for key, (stat, slots, persons) in requests.items():
+            if stat not in ("punts", "field_goals", "kicking_points") or key not in past["pair_games"]:
+                continue
+            proof = paired_games.unpack(key, persons, past, "nfl")
+            if proof and all(proof[1]):
+                out[key] = proof[0]
+        return out
+    except (KeyError, AttributeError, IndexError, TypeError, ValueError, OverflowError):
+        return {}
 
 
 def collect(root, lg, now, counters):
@@ -105,11 +132,19 @@ def collect(root, lg, now, counters):
             and not (seen[2] or {}).get("previous_clubs_only")
         ):
             espn[k].add(seen[0])
+    extra = _special_teams(raw, past, now) if lg == "nfl" else {}
     out = []
     for r, stat, positions in candidates:
         people = []
-        for name, team in positions:
+        refs = extra.get(paired_games.key(r, lg)) if extra else None
+        for slot, (name, team) in enumerate(positions):
             k = r[1], r[2], name, team
+            if refs and not aids[k] and not espn[k]:
+                aid, pid = refs[slot]
+                if owners[r[2], aid] or aid == r[3] or len(pid) > 18:
+                    break
+                people.append(dict(name=name, team=team, club=lr.team(lg, team), pid=pid, app_id=aid))
+                continue
             if len(aids[k]) != 1 or len(espn[k]) != 1:
                 break
             aid, opponent = next(iter(aids[k]))

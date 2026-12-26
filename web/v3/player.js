@@ -1269,7 +1269,9 @@
     var ln = lineNum(line), decimals = pair || (form && num(proj) && Math.abs(proj)<10) ? 2 : 1;
     var factor = decimals === 2 ? 100 : 10;
     var gap = num(proj) && ln != null ? Math.round((proj - ln) * factor) / factor : null;
-    var out = [tile(pair ? 'Form total' : form && form.previous_clubs_only ? 'Prior team form' : form ? 'Form projection' : 'Projection', num(proj) ? esc(proj.toFixed(decimals)) : '—', r.market.period_label || '')];
+    var verified = pair && r.sport === 'nfl' && r.scout && r.scout.ap === 'usual';
+    if (verified) gap = null;
+    var out = [tile(pair ? (verified ? 'History only' : 'Form total') : form && form.previous_clubs_only ? 'Prior team form' : form ? 'Form projection' : 'Projection', num(proj) ? esc(proj.toFixed(decimals)) : '—', r.market.period_label || '')];
     if (gap == null) out.push(tile('Gap to line', '—', ''));
     else out.push(tile('Gap to line', (gap > 0 ? '+' : gap < 0 ? MINUS : '') + Math.abs(gap).toFixed(decimals), gap > 0 ? 'above the line' : gap < 0 ? 'below the line' : 'at the line'));
     var mc = marketChance(r, doc, side);

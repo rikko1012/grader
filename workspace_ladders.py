@@ -129,7 +129,57 @@ def _standard_owner(lg, at, r, x, native, event, proof):
     return player
 
 
-def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, room):
+_QB = {"pass_att":"Pass Attempts", "pass_cmp":"Pass Comp", "pass_rush_yds":"Pass+Rush Yds",
+       "pass_yds":"Pass Yards", "pass_td":"Pass TDs", "rush_yds":"Rush Yards"}
+
+
+def _rechecked(lg, at, snap, primary, ids, events, proof, renewed):
+    """Two unchanged standards from this same PP read can prove an NFL QB's identity.
+
+    Only consider native rows already independently refreshed by the regular
+    board. Never use their timestamps as the observation time of a new price.
+    """
+    import workspace_listings as w
+    if (lg != "nfl" or not renewed or not w.seen_again_on()
+            or os.getenv("SCOUT_PP_LADDER_RECHECK", "1") != "1"
+            or (snap.get("feeds") or {}).get(APP, {}).get("state") != "ok"):
+        return {}
+    players, seen, rejected = {}, {}, set()
+    for r in primary.values():
+        if (not r or r[14] != 0 or r[7] != "QB" or r[10] != "full_game"
+                or _QB.get(r[8]) != r[9] or ids[r[0]] != 1):
+            continue
+        key = APP, w._base_id(APP,r[0])
+        if key not in renewed:
+            continue
+        binding = r[2], r[3]
+        try:
+            x = snap["index"][key]
+            old = w._seen(x["rec"])
+            if (not old or not old[2] or not w.FRESH <= at-old[2] < w.keep_s()
+                    or not x.get("r") or not w._same(x,r,snap,APP)
+                    or w._restamp(x["rec"],at) != (renewed[key], True)):
+                continue
+            current = json.loads(renewed[key])
+            event = events[r[1], tuple(sorted(w._team(lg,t) for t in r[5:7]))]
+            if (not event or current["player"]["role"] != "QB" or current["state"]["kind"] != "ok"
+                    or current["player"]["name"] != r[4]):
+                rejected.add(binding)
+                continue
+            owner = _standard_owner(lg, at, r, x, current, event, proof)
+            mark = (owner["id"],event["id"],*r[4:7],r[1],old[2]) if owner else None
+            if not mark or seen.setdefault(binding,mark) != mark:
+                rejected.add(binding)
+                continue
+            players.setdefault(binding,{}).setdefault(r[8],[]).append((r[0],owner))
+        except (KeyError, TypeError, AttributeError, ValueError, IndexError, OverflowError):
+            rejected.add(binding)
+    return {lines[0][0]:lines[0][1] for key,markets in players.items()
+            if key not in rejected and len(markets) >= 2 and all(len(v)==1 for v in markets.values())
+            for lines in markets.values()}
+
+
+def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, room, *, renewed=None):
     """Build after all regular slots. An oversized extension cannot evict any of them."""
     import workspace_listings as w
     if (not source or not ladders.enabled() or not source.get("ladders")
@@ -146,7 +196,8 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
             primary[k] = r if k not in primary else None
     out, linked, images = [], {}, {}
     blocked = Counter()
-    cost = used = total = confirmed = 0
+    cost = used = total = confirmed = reconfirmed = 0
+    checked = None
     until = float("inf")
     for ident, rows in ladders.unpack(source, now):
         try:
@@ -168,6 +219,7 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
                 continue
             main = None
             by_standard = False
+            rechecked = False
             if standard:
                 original = APP, w._base_id(APP, standard[0])
                 if (APP, ordinary_id) in cards:
@@ -179,6 +231,11 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
                         main = original[1]
                     elif ids[standard[0]] == 1 and exposed == (None, [], None):
                         owner = _standard_owner(lg, at, standard, index[original], native, event, proof)
+                        if not owner and renewed:
+                            if checked is None:
+                                checked = _rechecked(lg,at,snap,primary,ids,events,proof,renewed)
+                            owner = checked.get(standard[0])
+                            rechecked = bool(owner)
                         if owner:
                             player, exposed = owner, (owner["id"], [], None)
                             main, by_standard = original[1], True
@@ -229,6 +286,8 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
             total += len(choices)
             if by_standard:
                 confirmed += len(choices)
+            if rechecked:
+                reconfirmed += len(choices)
             cost += len(blob)
             until = min(until, expires)
         except (KeyError, TypeError, ValueError, IndexError, OverflowError, AttributeError):
@@ -236,6 +295,8 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
     stats = dict(lines=total, extra_markets=len(out), board_bytes=used, catalog_bytes=cost, ignored=dict(blocked))
     if confirmed:
         stats["standard_confirmed"] = confirmed
+    if reconfirmed:
+        stats["standard_rechecked"] = reconfirmed
     return linked, out, images, until, stats
 
 

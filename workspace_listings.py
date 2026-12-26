@@ -768,6 +768,12 @@ def build(lg, snap, src, now):
                     if duo and (detail := duo.get(paired.signature(lg, r))):
                         chart = detail[1]
                         if lg == "nfl":
+                            # Individual NFL rows use JAX. Keep the exact PP fixture,
+                            # pair, price and revision while joining these same slots.
+                            if "JAC" in r[5].split("/") and paired.parse(lg, r, now):
+                                clubs = "/".join(p["team"] for p in chart["players"])
+                                if clubs == "/".join(_team(lg, c) for c in r[5].split("/")):
+                                    rec["player"].update(team=clubs, team_abbr=clubs)
                             chart = dict(chart, valid_until=detail[0], offer_id=rid, market=r[8],
                                          revision=rec["offer"]["revision"], event=rec["event"]["id"])
                         pair_details[app, rid] = detail[0], _dump(chart)
@@ -775,6 +781,9 @@ def build(lg, snap, src, now):
                     if form:
                         hold = min(hold, form["valid_until"] - READ_TTL)
                     if form and form["valid_until"] > now + READ_TTL and allocated + 1800*len(rows) < MAX_BYTES:
+                        if lg == "nfl":
+                            form = dict(form, offer_id=rid, revision=rec["offer"]["revision"],
+                                        event=rec["event"]["id"], market=r[8], line=r[11])
                         rec["pair_form"]=form
                         why="Sum of two players’ recent form for this stat. No grade or stake."
                         rec["scout"]["hold"].update(label="Form total",short="Form total",reason=why)
@@ -838,7 +847,7 @@ def build(lg, snap, src, now):
         import workspace_ladders
         try:
             pack = workspace_ladders.collect(lg, pp_extra, snap, events, proof, now, names, ruled,
-                                             cards, moved, MAX_BYTES - allocated)
+                                             cards, moved, MAX_BYTES - allocated, renewed=stamped)
             if pack:
                 ladders, additional, pictures, expiry, result = pack
                 if display_games:

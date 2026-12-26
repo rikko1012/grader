@@ -183,10 +183,8 @@ def _date(t):
     return datetime.fromtimestamp(t, timezone.utc).date().isoformat()
 
 
-def card(row, request, proof, event, members, normalize, league="nba"):
-    """Require the board to independently confirm both members of this matchup."""
-    k = key(row, league)
-    stat, slots, persons = request
+def unpack(k, persons, proof, league):
+    """Verify both native slots and the worker's exact ESPN observations."""
     payload = proof["pair_games"][k]
     if league == "nfl":
         stamp, games, resolved = payload
@@ -199,9 +197,18 @@ def card(row, request, proof, event, members, normalize, league="nba"):
     else:
         stamp, games = payload
     at = proof["at"]
-    if not (len(games) == 2 and stamp == _digest([k, at, persons, games])
-            and event.startswith(league + ":espn:") and _id(event.split(":")[-1])):
+    if len(games) == 2 and stamp == _digest([k, at, persons, games]):
+        return persons, games
+
+
+def card(row, request, proof, event, members, normalize, league="nba"):
+    """Require the board to independently confirm both members of this matchup."""
+    stat, slots, persons = request
+    payload = unpack(key(row, league), persons, proof, league)
+    if not payload or not event.startswith(league + ":espn:") or not _id(event.split(":")[-1]):
         return
+    persons, games = payload
+    at = proof["at"]
     players = []
     logs = []
     for (_, pid), (name, team), raw in zip(persons, slots, games):
