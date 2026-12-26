@@ -43,6 +43,8 @@
    link:'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',
    explore:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',build:'M12 3l9 4.8-9 4.8-9-4.8zM3 12.4l9 4.8 9-4.8M3 17l9 4.8 9-4.8',
    send:'M12 15V4m-4 4 4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5',
+   periodClock:'M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 1 1 17 0M12 7v5l3.5 2',
+   marketLens:'M17.2 10.6a6.9 6.9 0 1 1-13.8 0 6.9 6.9 0 1 1 13.8 0M15.5 15.5l5 5',
    close:'M6 6l12 12M18 6L6 18', down:'M5 8l7 7 7-7',arrow:'M5 12h14m-6-6 6 6-6 6',
    chart:'M3 19h18M6 15v-4m6 4V5m6 10V9',star:'M12 2l3.09 6.26L22 9.27l-5 4.88L18.18 21 12 17.75 5.82 21 7 14.15 2 9.27l6.91-1.01z'
  };
@@ -994,15 +996,19 @@
          if((!period||period===item.period)&&(!q||marketMatches(item,q)))add(item);
        }
      }
-     const rows=[...seen].map(([sp,items])=>'<section><h3>'+e(SPORTS[sp]||sp.toUpperCase())+'</h3>'+
+     const countLabel=n=>n.toLocaleString('en-US')+(n===1?' line':' lines');
+     const rows=[...seen].map(([sp,items])=>'<section><h3>'+e(SPORTS[sp]||sp.toUpperCase())+
+       (items.length>1?'<span>'+countLabel(items.reduce((n,x)=>n+x.n,0))+'</span>':'')+'</h3>'+
        items.map(x=>{
          const tag=(x.pair&&!/combo/i.test(x.name)?' · Duo':'')+(x.period?' · '+x.period_label:'');
          const pressed=x.id===H.stat&&x.period===f.marketPeriod?.period;
          const detail=(x.apps.size===1?[...x.apps][0]:x.apps.size+' apps')+(x.projected?' · '+x.projected.toLocaleString('en-US')+' projected':'');
-         return button('market',(x.ids.size===1?marketLogos(x.ids):'')+'<span class="rx-market-copy">'+text(x.name+tag,detail)+'</span><span class="rx-market-size">'+x.n.toLocaleString('en-US')+(x.n===1?' line':' lines')+icon('arrow',15)+'</span>',x.id,(x.period?'data-period="'+e(x.period)+'" ':'')+'aria-pressed="'+pressed+'"');
+         return button('market',marketLogos(x.ids)+'<span class="rx-market-copy">'+text(x.name+tag,detail)+'</span><span class="rx-market-size">'+countLabel(x.n)+icon('arrow',15)+'</span>',x.id,(x.period?'data-period="'+e(x.period)+'" ':'')+'aria-pressed="'+pressed+'"');
        }).join('')+'</section>').join('');
-     const moreLinks=marketTab==='all'&&!q?(H.sport==='all'?allowed():[H.sport]).map(moreLink).join(''):'';
-     setMarkup(results,(moreLinks?'<section class="rx-browse-more">'+moreLinks+'</section>':'')+(rows||(!moreLinks?'<p role="status">No matching markets in this view.</p>':'')));
+     const moreLinks=marketTab==='all'&&!q&&!period?(H.sport==='all'?allowed():[H.sport]).map(moreLink).join(''):'';
+     const empty='<p role="status">No matching markets in this view.</p>'+
+       (period?button('market-all-periods','Search all periods','','class="rx-remove-period"'):'');
+     setMarkup(results,(moreLinks?'<section class="rx-browse-more">'+moreLinks+'</section>':'')+(rows||(!moreLinks?empty:'')));
      const summary=dlg.querySelector('#rx-market-total');
      if(summary){
        const n=results.querySelectorAll('[data-rx=market]').length;
@@ -1112,8 +1118,9 @@
      const periods=new Map();
      for(const x of directory)for(const [key,p]of x.periods)if(!periods.has(key))periods.set(key,p.period_label);
      const tabs=[['all','All'],...(directory.some(fantasyMarket)?[['fantasy','Fantasy']]:[]),...(directory.some(x=>x.pair)?[['pairs','Duos']]:[])];
-     openSheet('<h2 id="rx-title">Find a market</h2><div class="rx-market-tools"><input type="search" aria-label="Search markets" autocomplete="off" autocorrect="off" autocapitalize="off" enterkeyhint="search" aria-controls="rx-market-results" aria-describedby="rx-market-total" placeholder="Stat, period, sport or app" data-rxf="market-search">'+
-       (periods.size>1?sel('market-period','',[['','All periods'],...periods],'Market period'):'')+
+     openSheet('<h2 id="rx-title">Find a market</h2><div class="rx-market-tools"><label class="rx-market-field">'+icon('marketLens',18)+'<input type="search" aria-label="Search markets" autocomplete="off" autocorrect="off" autocapitalize="off" enterkeyhint="search" aria-controls="rx-market-results" aria-describedby="rx-market-total" placeholder="Stat, period, sport or app" data-rxf="market-search"></label>'+
+       (periods.size>1?'<label class="rx-market-field">'+icon('periodClock',18)+
+         sel('market-period','',[['','All periods'],...periods],'Market period')+icon('down',15)+'</label>':'')+
        (tabs.length>1?'<div>'+tabs.map(([k,name])=>button('market-tab',name,k)).join('')+'</div>':'')+'</div><span id="rx-market-total" class="u-sr" role="status"></span><div class="rx-market-results" id="rx-market-results"></div>',
        '<div class="rx-market-rates" role="group" aria-label="Past hits on the board"><span>Past hits</span>'+
        button('market-format','Count','count','aria-pressed="'+(!H.marketRates)+'"')+
@@ -2044,6 +2051,11 @@
      switch(action){
        case 'markets':marketSheet(id);return;
        case 'market':selectMarket(id,btn.dataset.period);return;
+       case 'market-all-periods':{
+         const field=dlg.querySelector('[data-rxf=market-period]');
+         if(field){field.value='';marketOptions();field.focus();}
+         return;
+       }
        case 'market-period-clear':update({...f,marketPeriod:null});page=H.page=0;break;
        case 'market-tab':marketTab=id;marketOptions();return;
        case 'more-lines':browseMore(id);return;

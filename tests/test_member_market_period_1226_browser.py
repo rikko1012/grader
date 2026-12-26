@@ -50,6 +50,7 @@ def test_period_picker_and_exact_filter(phone, width):
     assert p.locator('#hub-stat option[value="nba|points"]').text_content() == "Points"
     open_sheet.click()
     assert picker.is_visible()
+    assert "4 lines" in modal.locator(".rx-market-results h3").first.inner_text()
     search.fill("1Q points")
     assert rows.count() == 1 and "1st quarter" in rows.first.inner_text()
     assert rows.first.get_attribute("data-period") == "q1"
@@ -67,6 +68,10 @@ def test_period_picker_and_exact_filter(phone, width):
     assert rows.count() == 1 and "1st half" in rows.first.inner_text()
     search.fill("UD points")
     assert not rows.count()
+    modal.get_by_role("button", name="Search all periods").click()
+    assert not picker.input_value() and search.input_value() == "UD points"
+    assert rows.count() == 1 and "Points" in rows.first.inner_text()
+    picker.select_option("firsthalf")
     search.fill("PP points")
     assert rows.count() == 1
     if width == 390:

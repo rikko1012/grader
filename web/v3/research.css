@@ -1494,11 +1494,39 @@ html[data-ui-v3] #u-hub .rx-markets-nav button:active::before{background:var(--s
 /* In the compact board the pinned All control clears this exact filter. */
 #u-hub #hub-board-section:not([data-pg-tools=open],[hidden],[data-af-frame],#_#_#_#_#_):has(.rx-markets-nav:not([hidden]) [data-rx=market][aria-pressed=true]:not([data-rid=all]))>.h-table-title:has(#hub-chips>[data-id=stat]:only-child){display:none!important}
 html[data-ui-v3] body dialog.rx-sheet[data-kind=markets]{width:min(490px,100%);font-variant-numeric:tabular-nums}
-dialog.rx-sheet[data-kind=markets] .rx-market-tools{display:grid;gap:10px;margin:15px 0}
+dialog.rx-sheet[data-kind=markets] .rx-market-tools{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;margin:15px 0 0}
 dialog.rx-sheet:is([data-kind=markets],[data-kind=more-lines]) input[type=search],dialog.rx-sheet[data-kind=more-lines] select{
   width:100%;min-height:44px;padding:8px 12px;color:var(--sc-text);border-radius:12px;background:var(--sc-bg);
   border:1px solid var(--sc-edge);font:400 16px/1.4 var(--sc-font)
 }
+dialog.rx-sheet[data-kind=markets] .rx-market-field{
+  position:relative;display:flex;align-items:center;min-width:0;margin:0;color:var(--sc-muted)
+}
+dialog.rx-sheet[data-kind=markets] .rx-market-field>svg{position:absolute;inset-inline-start:13px;pointer-events:none}
+dialog.rx-sheet[data-kind=markets] .rx-market-field>svg:last-child{inset-inline-start:auto;inset-inline-end:13px}
+dialog.rx-sheet[data-kind=markets] .rx-market-field:is(:focus-within,:has(option:checked:not([value=""]))){color:var(--pg-left,#72c6ff)}
+dialog.rx-sheet[data-kind=markets] .rx-market-field input[type=search],
+dialog.rx-sheet[data-kind=markets] .rx-market-field select{
+  box-sizing:border-box;display:block;min-width:0;width:100%;min-height:46px;
+  font:520 16px/1.3 var(--sc-font);padding:10px 12px 10px 40px;border-radius:12px;
+  color:var(--sc-text);background:var(--sc-s2);border:1px solid var(--sc-edge)
+}
+dialog.rx-sheet[data-kind=markets] .rx-market-field input::placeholder{color:var(--sc-muted);opacity:1}
+dialog.rx-sheet[data-kind=markets] .rx-market-field select{
+  -webkit-appearance:none;appearance:none;cursor:pointer;padding-inline-end:36px;text-overflow:ellipsis
+}
+dialog.rx-sheet[data-kind=markets] .rx-market-field select:has(option:checked:not([value=""])){
+  border-color:color-mix(in srgb,var(--pg-left,#72c6ff) 55%,var(--sc-edge));
+  background:color-mix(in srgb,var(--pg-left,#72c6ff) 9%,var(--sc-s2))
+}
+dialog.rx-sheet[data-kind=markets] .rx-market-field :is(input,select):focus-visible{
+  outline:2px solid var(--pg-left,#72c6ff);outline-offset:1px
+}
+dialog.rx-sheet[data-kind=markets] .rx-market-results h3{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:17px 1px 8px}
+dialog.rx-sheet[data-kind=markets] .rx-market-results h3 span{text-transform:none;letter-spacing:0;font-weight:520}
+dialog.rx-sheet[data-kind=markets] .rx-market-results .rx-market-marks{justify-content:center;width:48px}
+dialog.rx-sheet[data-kind=markets] .rx-market-marks .pg-book-logo+.pg-book-logo{margin-inline-start:-6px;box-shadow:0 0 0 2px var(--sc-s2)}
+dialog.rx-sheet[data-kind=markets] .rx-market-results button.rx-remove-period{justify-content:center;min-height:46px;color:var(--pg-left,#72c6ff)}
 html[data-ui-v3] body dialog.rx-sheet[data-kind=more-lines]{width:min(490px,100%);font-variant-numeric:tabular-nums}
 dialog.rx-sheet[data-kind=more-lines] .rx-group-note{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--sc-muted)}
 dialog.rx-sheet[data-kind=more-lines] .rx-market-tools{display:grid;grid-template-columns:1.2fr 1fr;gap:8px;margin:12px 0}
