@@ -330,7 +330,7 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         parts = dict(re.findall(r"<!--part:([a-z]+)-->\s*(.*?)\s*(?=<!--part:|\Z)", files["tour/app.html"].decode("utf-8"), re.S))
         icon = _uri(files["tour/door-mark.webp"], "image/webp")
         poster = _poster(parts["poster"], data)
-        early_nav = parts["early"]
+        early_nav = "<script>" + files["tour/early-app.js"].decode("utf-8") + "</script>"
         parts = {k: parts[k].replace("__AGE__", legal.AGE_LINE).replace("__ICON__", icon) for k in PARTS}
     # Page code first, then the pictures, the data last: nothing inside the data is ever read as a placeholder.
     code = lambda *names: "\n".join(files[n].decode("utf-8") for n in names if n in files)      # noqa: E731
@@ -386,7 +386,7 @@ def _build(web_file, app: bool, account=False) -> bytes:
     sports = tuple(s for s in sports if s in landing_multi2.PROPS)     # the sports the home page names, so both say the same number
     apps = tuple(a for a in apps if a[0] not in landing_multi3.lm.DEAD_FEEDS)       # the landing pages' own list
     names = ["tour/tour.html", "tour/tour.css", "tour/tour.js", "tour/plans.js", "tour/day.json"]
-    names += ["tour/app.html", "tour/app.css", "tour/app.js", "tour/app-replay.css", "tour/app-replay.js",
+    names += ["tour/app.html", "tour/early-app.js", "tour/app.css", "tour/app.js", "tour/app-replay.css", "tour/app-replay.js",
               "tour/compare-app.css", "tour/compare-app.js", "tour/receipt-app.css", "tour/receipt-app.js",
               "tour/cover-app.css", "tour/study-app.css", "tour/cover-app.js", "tour/studio-app.css", "tour/door-face.webp", "tour/door-mark.webp"] if app else []
     files = tuple((n, web_file(n)) for n in (*names, *(v[0] for v in INLINE.values())))

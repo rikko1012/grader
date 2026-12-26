@@ -112,3 +112,23 @@ def test_swiping_across_the_grade_switches_players_without_opening_the_chart(pho
     assert grade.is_visible() and not p.locator("#cover .inspect").count()
     grade.tap()
     assert p.locator("#cover .histogram").is_visible()
+
+
+@pytest.mark.parametrize("release", ["loading", "halfway", "hidden"])
+def test_swiping_the_first_portrait_never_becomes_a_click(phone, site, release):
+    p, finish = paused(phone, site, (390, 790))
+    rect = p.locator("#cover .arena").bounding_box()
+    y = rect["y"] + rect["height"] / 2
+    p.mouse.move(285, y)
+    p.mouse.down()
+    p.mouse.move(192, y, steps=4)
+    if release == "halfway":
+        finish()
+    if release == "hidden":
+        p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    p.mouse.move(100, y, steps=4)
+    p.mouse.up()
+    if release != "halfway":
+        finish()
+    assert p.locator("#cover").get_attribute("data-sport") == ("nba" if release == "hidden" else "nfl")
+    assert not p.locator("#cover .inspect").count()

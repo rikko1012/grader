@@ -356,84 +356,14 @@ window.pgCover = function(t) {
     },
     poster: closeView
   });
-  // The card and its highlight track the finger. Let vertical scrolling and
-  // edge gestures cancel the drag without changing the selected sport.
-  const stack = get('.arena'), foil = get('.foil');
-  const still = matchMedia('(prefers-reduced-motion: reduce)');
-  const tilt = dx => 'translateX(' + dx + 'px) rotate(' + dx * .038 + 'deg)';
-  let press, travel, shine, swiped = false, tapAfterSwipe = false;
-  function settle(dx) {
-    travel?.cancel(); shine?.cancel();
-    stack.style.transform = foil.style.backgroundPosition = '';
-    if (still.matches || !dx) return;
-    const timing = {duration:280, easing:'cubic-bezier(.16,.78,.25,1)'};
-    travel = stack.animate([{transform:tilt(dx)}, {transform:tilt(0)}],timing);
-    shine = foil.animate([{backgroundPosition:(dx > 0 ? '85%' : '15%')}, {backgroundPosition:'50%'}],timing);
-  }
-  cover.addEventListener('pointerdown', e => {
-    tapAfterSwipe = false;
-    if (!e.isPrimary || e.button !== 0) {
-      if (press) press.nextTap = false;
-      return;
-    }
-    const nextTap = swiped && e.pointerType === 'touch' && e.target.closest('.sample');
-    swiped = false;
-    press = null;
-    if (!stack.contains(e.target) || chapters.length < 2) return;
-    settle(0);
-    press = {pointerId:e.pointerId, x:e.clientX, y:e.clientY, dx:0, nextTap, start:e.timeStamp};
-  });
-  cover.addEventListener('pointermove', e => {
-    if (press?.pointerId !== e.pointerId) return;
-    const dx = e.clientX - press.x;
-    if (Math.hypot(dx, e.clientY - press.y) >= 8) press.nextTap = false;
-    if (!swiped && Math.abs(dx) < Math.max(8,Math.abs(e.clientY - press.y))) return;
-    if (!swiped && stack.hasPointerCapture !== undefined) stack.setPointerCapture(e.pointerId);
-    swiped = true;
-    if (still.matches) return;
-    press.dx = Math.max(-96,Math.min(96,dx * .64));
-    stack.style.transform = tilt(press.dx);
-    foil.style.backgroundPosition = (50 + press.dx * .45) + '%';
-  });
-  function cancel(e) {
-    if (press?.pointerId !== e.pointerId) return;
-    settle(press.dx); press = null;
-  }
-  cover.addEventListener('pointercancel', cancel);
-  // A touch already has implicit capture on the button. Its transfer to the
-  // stack also fires lostpointercapture, but does not end the swipe.
-  stack.addEventListener('lostpointercapture', e => { if (e.target === stack) cancel(e); });
-  cover.addEventListener('pointerup', e => {
-    if (press?.pointerId !== e.pointerId) return;
-    const delta = press.x - e.clientX;
-    if (Math.abs(delta) > Math.max(42,Math.abs(press.y - e.clientY))) {
-      swiped = true;
-      const dir = Math.sign(delta);
+  const settle = window.pgBindCover(cover, {
+    count: chapters.length,
+    turn(dir) {
       const index = (chapters.indexOf(team()) + dir + chapters.length) % chapters.length;
-      show(chapters[index]); settle(36 * dir); t.buzz(8);
+      show(chapters[index]); t.buzz(8);
       t.speak(get('.sample').getAttribute('aria-label'));
-    } else {
-      tapAfterSwipe = press.nextTap && !swiped && e.timeStamp - press.start < 450 &&
-        Math.hypot(delta, e.clientY - press.y) < 8 && press.nextTap === e.target.closest('.sample');
-      settle(press.dx);
     }
-    press = null;
   });
-  // After a flick some browsers deliver the next tap without a click.
-  // Accept only a separate short, stationary touch on the new card.
-  get('.sample').addEventListener('touchend', e => {
-    if (!tapAfterSwipe) return;
-    tapAfterSwipe = false;
-    if (!e.isTrusted || !e.cancelable || e.touches.length) return;
-    e.preventDefault();
-    enter(false);
-  }, {passive:false});
-  // A drag can send clicks to both the capture surface and the button.
-  // Only a fresh pointerdown begins a tap. Keyboard clicks still work.
-  cover.addEventListener('click', e => {
-    if (!swiped || !e.detail || !e.target.closest('.arena')) return;
-    e.preventDefault(); e.stopPropagation();
-  },true);
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') closeView();
   });

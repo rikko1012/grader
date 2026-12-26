@@ -592,6 +592,9 @@
     return paid() ? '' : why === 'Open' ? 'Someone has to approve this purchase first. Then your board opens here.' + then : why === 'Took' ? 'Apple may have taken your order. Look it up first: tap Restore purchases. That does not charge you.' :
       why === 'Due' ? 'Apple is still trying to take your last payment. Check your payment method with Apple.' : shut ? closed() : '';
   }
+  // A weekly Whop plan can stay selected even after StoreKit prices arrive.
+  const throughApple = plan => Boolean(shown) && APPLE.includes(plan.key);
+  const planCaption = plan => throughApple(plan) ? 'Prop Grader Pro, billed by Apple.' : 'Prop Grader plus the 1Time Esports plays.';
   function lay() {
     if (S.step === T.LAST && drawn !== neat()) return cards();      // an order waits, or no longer does: the words and the list change with the buttons
     const why = held(), about = D.plans.find(x => why && APPLE.includes(x.key) && x.key === mark(why)[1]);      // the plan that was ordered, also if another one was tapped since or the app started anew
@@ -628,7 +631,10 @@
         (asks ? '<button type="button" class="have" data-act="ask">Was it declined? <b>Ask again</b></button>' : '') + (sells ? terms : '') + links;      // Apple tells nobody that a request was declined
       return;
     }
-    if (sells && APPLE.includes(p.key)) {
+    // Changing tabs updates the buttons without rebuilding the heading.
+    const caption = T.sub.firstElementChild;
+    if (neat() && caption && caption.textContent !== planCaption(p)) caption.textContent = planCaption(p);
+    if (throughApple(p)) {
       if (offering() && observed !== turn && !asking) check();
       T.dock.innerHTML = note + '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + buys('alt') : buys('cta')) + plus + '</div>' + terms + foot;       // back from Whop: the sign-in on top, Apple's button under it
       return;
@@ -670,7 +676,7 @@
 
   const pick = Last.acts.plan, line = Last.show, whole = Last.gives, MOVES = 'Line moves', due = () => page.dataset.account === 'apple-due', whopDue = () => page.dataset.account === 'due';       // no "alerts" beside Apple's plan: its members get no notifications
   Object.assign(Last, {
-    gives: () => due() || paid() ? ['Your plan through Apple is Prop Grader.', paid() ? 'Track your picks' : '', false, MOVES] : neat() ? [shown ? 'Prop Grader Pro, billed by Apple.' : 'Prop Grader plus the 1Time Esports plays.', '', false, MOVES] : shown || held() ? ['The side, the chance and the letter.', 'Track your picks', false, MOVES] : [...whole().slice(0, 2), !apple()],      // the rating is the Whop store's, not Apple's plan's
+    gives: () => due() || paid() ? ['Your plan through Apple is Prop Grader.', paid() ? 'Track your picks' : '', false, MOVES] : neat() ? [planCaption(Last.plan()), '', false, MOVES] : shown || held() ? ['The side, the chance and the letter.', 'Track your picks', false, MOVES] : [...whole().slice(0, 2), !apple()],      // the rating is the Whop store's, not Apple's plan's
     title: () => paid() ? ['You’re in.', 'Open today’s board.'] : due() ? ['Apple could not take', 'your last payment.'] : whopDue() ? ['Your last payment', 'did not go through.'] : neat() ? ['Get today’s board.', ''] : [Object.keys(S.calls).length ? 'That was a replay.' : 'Player props, graded.', 'Get today’s board.'],      // straight from the opening screen there was no replay
     enter: 'Get today’s board',
     door, dock, tick, show: cards, modes: {door: rest}, pulls: {door: next},

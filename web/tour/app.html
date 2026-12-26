@@ -3,42 +3,6 @@ Player props, graded.
 <!--part:words-->
 Pick a side. See what moves the grade.
 <!--part:who-->
-<!--part:early-->
-<script>
-// Honor the last navigation tap on either opening screen while the tour code arrives.
-// Subscriptions, restores, sign-out and authentication never go through this listener.
-(() => {
-  if (document.documentElement.dataset.open !== '') return;
-  let pending;
-  const clear = () => {
-    pending?.removeAttribute('aria-busy');
-    pending = null;
-  };
-  const capture = e => {
-    if (!e.isTrusted) return;
-    clear();
-    const b = e.target.closest('button[data-act],a[data-act],a[data-login]');
-    if (!b?.closest('#tour[data-app][data-stage=door] .frame') ||
-        !(['edition','inspect','start','compare','auto','players','skip'].includes(b.dataset.act) ||
-          b.matches('#dock a[data-login]'))) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    pending = b;
-    b.setAttribute('aria-busy','true');
-  };
-  document.addEventListener('click',capture,true);
-  document.addEventListener('visibilitychange',clear);
-  document.addEventListener('DOMContentLoaded',() => {
-    document.removeEventListener('click',capture,true);
-    document.removeEventListener('visibilitychange',clear);
-    const b = pending;
-    clear();
-    // The app marks the sign-in panel inert once the opening screen is ready.
-    if (b?.isConnected && !document.hidden && b.offsetWidth && !b.closest('[inert]') &&
-        document.querySelector('#tour[data-app][data-stage=door] #in[inert]')) b.click();
-  },{once:true});
-})();
-</script>
 <!--part:poster-->
 <section id="cover" data-sport="nba" aria-label="Explore grades from the board replay">
   <div class="arena">

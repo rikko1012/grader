@@ -111,3 +111,45 @@ def test_auto_build_receipt_stays_exact_for_each_mode(phone):
             assert path.bounding_box()["y"] + path.bounding_box()["height"] <= p.locator("#dock").bounding_box()["y"]
             assert path.evaluate("p => p.scrollWidth <= p.clientWidth + 1")
     assert not p.context.away
+
+
+@pytest.mark.parametrize("in_app", [True, False])
+def test_selected_plan_stays_in_step_with_late_prices_and_taps(phone, sells, monkeypatch, in_app):
+    import tour_v2
+    monkeypatch.setattr(tour_v2, "pay_on", lambda: in_app)
+    make, show = phone
+    p = show(make((393, 790), state={"step": 4, "plan": "weekly"}, shell="priceless", direct=True))
+    head = p.locator("#head")
+    apple = "Prop Grader Pro, billed by Apple."
+    bundle = "Prop Grader plus the 1Time Esports plays."
+
+    def check(key):
+        assert p.locator("#rails .stop[aria-checked=true]").get_attribute("data-id") == key
+        if key == "weekly":
+            assert bundle in head.inner_text() and apple not in head.inner_text()
+            if in_app:
+                assert p.locator("#dock .cta").get_attribute("href") == "/pay?plan=weekly&from=app"
+                assert "Whop" in p.locator("#dock .have[data-out]").inner_text()
+            else:
+                assert "Pay on Whop for $9.99 a week" in p.locator("#dock .cta[data-out]").inner_text()
+            assert not p.locator("#dock .cta[data-act=apple]").count()
+        else:
+            assert apple in head.inner_text() and bundle not in head.inner_text()
+            assert "Subscribe" in p.locator("#dock .cta[data-act=apple]").inner_text()
+        clean(p)
+
+    check("weekly")
+    p.evaluate("pgPrices({monthly: '$19.99', yearly: '$199.99'})")
+    check("weekly")
+    for key in ("monthly", "weekly", "yearly"):
+        p.locator(f'#rails .stop[data-id="{key}"]').tap()
+        check(key)
+    assert not p.context.away and not p.evaluate("__sent.some(([k,m]) => k==='buy' && m.action!=='prices')")
+
+
+def test_replay_headline_distinguishes_the_sample_from_the_full_count(phone):
+    make, show = phone
+    p = show(make((390, 790), state={"step": 3}, shell="lab"))
+    headline = p.locator("#head").inner_text()
+    assert "A sample from " in headline and " graded lines." in headline
+    clean(p)

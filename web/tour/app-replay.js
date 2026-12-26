@@ -72,7 +72,7 @@ window.pgReplay = function (t) {
       $('#when').textContent = stage ? stage + '  ·  Replay' : 'Replay';
     }
   };
-  Last.boardTitle = total => t.talk('Explore the board.', '', 'A sample of <b>' + total + '</b> graded lines. Tap a player for the evidence.');
+  Last.boardTitle = total => t.talk('Explore the board.', '', 'A sample from <b>' + total + '</b> graded lines. Tap a player for the evidence.');
   Last.recap = () => {
     const m = built.find(x => x.id === S.mode);
     if (m) return window.pgBuildReceipt(t, m);
