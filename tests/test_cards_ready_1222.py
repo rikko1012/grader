@@ -159,8 +159,11 @@ def test_a_lines_block_is_renewed_with_the_index_and_never_sent_old_or_under_a_c
     cr._keep_books(server, now)
     assert e["books"] is first                                       # the same index: nothing is made again
     card_books._IDX["nba"] = (card_books._IDX["nba"][0], now + 1)     # all members' next index
-    cr._keep_books(server, now)
-    assert e["books"] is not first and name in one()["books"]
+    # Advance the reader too. A future publication is not a usable price snapshot.
+    with monkeypatch.context() as m:
+        m.setattr(time, "time", lambda: now + 1)
+        cr._keep_books(server, now + 1)
+        assert e["books"] is not first and name in one()["books"]
     cr._keep_books(server, now + cr.BOOKS_ASKED_S + 5)                # nobody asks for the card any more: left alone
     e["books"]["at"] -= cr.BOOKS_S + 1
     doc = one()

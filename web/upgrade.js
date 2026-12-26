@@ -134,7 +134,7 @@
       if (!r.ok) {
         if (r.status === 401 || r.status === 403) firstClear();
         const err = await failed(r.status, doc);
-        throw distinct || path.startsWith("sport-lines?") || path.startsWith("market-edge?") ? withRetryTime(r, err) : err;
+        throw distinct || path.startsWith("sport-lines?") || path.startsWith("card-lines?") || path.startsWith("market-edge?") ? withRetryTime(r, err) : err;
       }
       if (path === "me") askPrefs(doc?.member);
       return doc;
@@ -168,7 +168,7 @@
     for (let i = 0; ; i++) {
       try { return await apiOnce(path, body, keepalive); }
       catch (e) {
-        if (body !== undefined || path.startsWith("market-edge?") || e?.retryAt || i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
+        if (body !== undefined || path.startsWith("card-lines?") || path.startsWith("market-edge?") || e?.retryAt || i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
         await new Promise((r) => setTimeout(r, 2000 + Math.random() * 1500));
       }
     }

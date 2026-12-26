@@ -2240,9 +2240,9 @@ def get_market_edge(h, srv, q, member, scratch, name):
     try:
         st, body = wme.shared(srv, sport)
     except Exception:                                  # noqa: BLE001 - the board stays usable without it
-        return h.send(503, {"error": "market_edge_unavailable"})
+        st = 503
     if st != 200:
-        return h.send(503, {"error": "market_edge_unavailable"})
+        return h.send(503, {"error": "market_edge_unavailable"}, headers={"Retry-After": "4"})
     return h.send_shared(("ws_market_edge", sport), 200, body, keep=60)
 
 

@@ -160,34 +160,46 @@
   if (!V) return;
   var DOCS = {}, UI = {}, timer = 0, next = 0, redraw = null, shown = null, card = null, sideOn = 'over';
   var propOf = function (r) { return [r.event && r.event.id, r.player && r.player.key, r.market && r.market.stat, r.market && r.market.period].join('|'); };
-  var isDoc = function (d) { return !!d && Array.isArray(d.lines) && !!d.over && !!d.under; };
+  var isDoc = function (d) { return !!d && Array.isArray(d.lines) && !!d.over && Array.isArray(d.over.order) && !!d.under && Array.isArray(d.under.order); };
   /* cards-1222: the lines that came with a card's early copy (player.js many). The card opens with its block in place; later it reads its
      own, as ever. The newest answer is kept, and never one for another prop. */
   V.bookLinesHeld = function (r, d, at) {
     var prop = propOf(r), key = r.sport + '|' + prop, e = DOCS[key];
-    if (!isDoc(d) || d.prop !== prop || d.sport !== r.sport || e && (e.busy || e.at >= at)) return;
+    if (!isDoc(d) || d.prop !== prop || d.sport !== r.sport || e && (e.busy || e.refused || e.retryAt || (e.received || e.at) >= at)) return;
+    var received = at;   /* again moves only the next read, never the receipt used to reject an older preview */
     if (d.again > 0) at += d.again * 1000 - FRESH;      /* made from a copy a few minutes old: shown as the card opens, and read again then */
     delete DOCS[key];
-    DOCS[key] = {doc: d, at: at, tried: at, busy: false, fail: false};
+    DOCS[key] = {doc: d, at: at, received: received, tried: at, busy: false, fail: false};
     var keys = Object.keys(DOCS), open = shown && shown.sport + '|' + propOf(shown);
     keys.slice(0, Math.max(0, keys.length - KEEP)).forEach(function (k) { if (!DOCS[k].busy && k !== open) delete DOCS[k]; });
   };
   function load(key, sport, prop, model) {
     var e = DOCS[key] || (DOCS[key] = {doc: null, at: 0, tried: 0, busy: false});
-    if (e.busy || Date.now() - e.tried < (e.doc ? FRESH : RETRY) && e.tried) return e;
+    if (e.busy || e.refused || (e.retryAt ? Date.now() < e.retryAt : e.tried && Date.now() - e.tried < (e.doc ? FRESH : RETRY))) return e;
     if (e.doc && Date.now() - e.at < FRESH) return e;
-    e.busy = true; e.tried = Date.now();
+    e.busy = true; e.tried = Date.now(); e.retryAt = 0;
     model.api('card-lines?sport=' + encodeURIComponent(sport) + '&prop=' + encodeURIComponent(prop)).then(function (d) {
-      if (isDoc(d)) {
-        e.doc = d; e.at = Date.now(); e.fail = false;
+      if (isDoc(d) && d.sport === sport && d.prop === prop) {
+        e.doc = d; e.received = e.at = Date.now(); e.fail = false; e.misses = 0;
         if (!(d.again > 0)) e.asks = 0;
         else if ((e.asks = (e.asks || 0) + 1) < 5) e.at = e.tried = Date.now() - FRESH + d.again * 1000;      /* a copy from a few minutes ago: the newest one is seconds away */
       } else e.fail = true;
-    }, function () { e.fail = true; }).then(function () {      /* the last answer stays until its own quotes expire */
+    }, function (err) {
+      e.fail = true;
+      if (err && (err.status === 401 || err.status === 403)) {
+        e.doc = null; e.refused = true; return;
+      }
+      if (!err || !(err.name === 'AbortError' || err.status === 429 || err.status === 503 && err.doc &&
+          ['lines_unavailable', 'temporarily_busy', 'busy'].indexOf(err.doc.error) >= 0)) return;
+      e.misses = (e.misses || 0) + 1;
+      var delay = e.misses <= 3 ? 4000 * Math.pow(2, e.misses - 1) + Math.random() * 500 : (e.doc ? FRESH : RETRY);
+      e.retryAt = Math.max(err.retryAt || 0, Date.now() + delay);
+    }).then(function () {      /* the last answer stays until its own quotes expire */
       e.busy = false;
       var keys = Object.keys(DOCS);
-      keys.slice(0, Math.max(0, keys.length - KEEP)).forEach(function (k) { if (!DOCS[k].busy) delete DOCS[k]; });
-      if (redraw) redraw();
+      var open = shown && shown.sport + '|' + propOf(shown);
+      keys.slice(0, Math.max(0, keys.length - KEEP)).forEach(function (k) { if (!DOCS[k].busy && k !== open) delete DOCS[k]; });
+      if (redraw && key === open) redraw();
     });
     return e;
   }
@@ -198,7 +210,14 @@
   /* the open card asks again as soon as that newest copy may be there (its own answer's, or the one that came with the early copy) */
   function soon(e) {
     clearTimeout(next);
-    if (!e.busy && e.doc && e.doc.again > 0 && (e.asks || 0) < 5) next = setTimeout(function () { var card = document.getElementById('hub-card'); if (redraw && card && !card.hidden) redraw(); }, Math.max(0, e.tried + FRESH - Date.now()) + 40);
+    if (e.busy || e.refused) return;
+    var due = e.retryAt ? (e.misses <= 3 && e.retryAt) : (!e.fail && e.doc && e.doc.again > 0 && (e.asks || 0) < 5 && e.tried + FRESH);
+    if (!due) return;
+    next = setTimeout(function () {
+      var box = document.getElementById('hub-card');
+      if (!redraw || !box || box.hidden || document.hidden || !shown || DOCS[shown.sport + '|' + propOf(shown)] !== e) return;
+      if (due > Date.now()) soon(e); else redraw();
+    }, Math.min(2147483600, Math.max(0, due - Date.now()) + 40));
   }
   /* r = the line on screen, model = the card's own model, side = the side on screen */
   V.bookLines = function (r, model, side, odds, again) {
@@ -207,6 +226,8 @@
     var prop = propOf(r), key = r.sport + '|' + prop, e = load(key, r.sport, prop, model), ui = UI[key] || {};
     tick();
     soon(e);
+    if (!e.doc && e.misses && !e.refused) return '<section class="bl" role="status"><header><h4>Lines</h4></header><p class="bl-say">' +
+      (e.misses <= 3 ? 'Book lines are delayed. Checking again…' : 'Book lines are temporarily unavailable.') + '</p></section>';
     if (!e.doc) return e.fail ? '' : waiting((model.offers || []).length);
     var mine = model.mine ? model.mine() : [];
     return html(e.doc, {side: sideOn, track: ui.track, tracked: function (x, sd) {

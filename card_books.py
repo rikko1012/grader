@@ -563,9 +563,18 @@ def ready(srv, sport):
     if got and ready_on() and 0 <= time.time() - got[1] <= READY_S:
         prepare(srv, sport)
         return got
-    idx = index(srv, sport)
-    got = _IDX.get(sport)
-    return (idx, got[1]) if idx is not None and got else (None, 0.0)
+    try:
+        idx = index(srv, sport)
+    except getattr(srv, "SharedWaitTimeout", ()):
+        # The producer keeps running. It may have published as this reader timed out.
+        idx = None
+    current = _IDX.get(sport)
+    # A shared success token is not a dated copy. Take the rows and time from one
+    # publication, including a replacement that arrived while we waited.
+    if current and 0 <= time.time() - current[1] <= READY_S:
+        if current[0] is idx or (current is not got and ready_on()):
+            return current
+    return None, 0.0
 
 
 def prepare(srv, sport, older=TTL):
@@ -738,12 +747,31 @@ def _text(x, side):
     return f"{v:.2f}x" if x["price_kind"] == "multiplier" else f"{v:.2f}"
 
 
+def _can_defer(srv):
+    return ready_on() and background_turn.pressure_on() and callable(getattr(srv, "shared_refresh", None))
+
+
+def peek_ready(srv, sport):
+    """Snapshot for a secondary read. Warm one copy without waiting behind a card build."""
+    if not _can_defer(srv):
+        return ready(srv, sport)
+    # Include a refresh published while we queue. Never splice its timestamp onto older rows.
+    prepare(srv, sport)
+    got = _IDX.get(sport)
+    if got and 0 <= time.time() - got[1] <= READY_S:
+        return got
+    return None, 0.0
+
+
 def on_board(srv, sport, props, now):
-    """The board's count and best lines from the card's index; the board's own summary as it was when that index cannot be read."""
+    """The board already compared its current prices. Never block those on a second full price build."""
     import copy
     try:
-        idx = ready(srv, sport)[0]
-        return summarise(copy.copy(props), idx, now) if idx else props
+        idx, _ = peek_ready(srv, sport)
+        if not idx:
+            return props
+        cut = max(now, time.time()) if _can_defer(srv) else now
+        return summarise(copy.copy(props), idx, cut)
     except Exception as e:                       # noqa: BLE001 - the board never waits on this
         print("[card-books] board", sport, type(e).__name__, str(e)[:120], flush=True)
         return props
@@ -842,5 +870,7 @@ def get(h, srv, sport, prop):
     try:
         st, doc = card(srv, sport, prop)
     except Exception:                            # noqa: BLE001 - the card stays usable without it
-        return h.send(503, {"error": "lines_unavailable"})
+        st, doc = 503, {"error": "lines_unavailable"}
+    if st == 503:
+        return h.send(st, doc, headers={"Retry-After": str(AGAIN_S)})
     return h.send(st, doc)
