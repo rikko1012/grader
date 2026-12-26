@@ -89,7 +89,7 @@
     return {rec: r, key: keyOf(r), pid: r.player.id, name: r.player.name, team: r.player.team, opp: r.player.opponent, role: r.player.role, start: r.event.start_utc, bo: r.event.best_of, event: r.event.competition,
       stat: r.market.stat, scope: r.market.period_label, line: r.offer.line, type: typeOf(r), app: r.offer.platform, side: off ? null : s.side, p: s.side ? s.p_side : null, push: s.p_push,
       letter: std && !off && LETTER.test(s.grade || '') ? s.grade : '', stake: !std || look.stake == null ? null : look.stake, proj: s.projection, refuse: B() ? B().refuse(r) : 'not offered',
-      l10: ten((r.history || {}).l10, off ? null : s.side), note: off && s.side ? Side(s.side) + ' is not offered on this line.' : !s.side ? 'This line is being graded. Look again in a minute.' : ''};
+      l10: ten(B()?.tallies?.(r)?.l10, off ? null : s.side), note: off && s.side ? Side(s.side) + ' is not offered on this line.' : !s.side ? 'This line is being graded. Look again in a minute.' : ''};
   }
   const ten = (h, side) => (h && h.n && side ? h[side] + ' of ' + h.n : '–');
   const home = (q) => recs().filter((r) => nameIs(r, q.p) && r.market.stat === q.t && r.market.period === SCOPE[q.sc][0] && typeOf(r) === 'standard' && (!q.vs || q.vs === r.player.opponent))
@@ -101,7 +101,7 @@
     const at = at0 && !same ? [0, at0.offer.line] : /line, ([\d.]+)/.exec(v.stake_reason || '');
     return {rec: null, pid: hisId(q.p) || d.hltv && d.hltv.hltv_id || ((pb.data_source || d.data_source) === 'hltv' && pb.player ? pb.player.id : null), name: pb.player && pb.player.nick || q.p, team: pb.playing_for || pb.current_team, opp: nm.opponent, role: d.role_label, start: nm.start, bo: nm.bo, event: nm.event,
       stat: g.prop || q.t, scope: SCOPE[g.scope || q.sc][1], line: num(g.line) ? g.line : Number(q.l), type: g.line_type || q.lt, app: q.bk, side, p: v.p, push: d.dist_view && d.dist_view.push, letter,
-      stake: own ? own.stake : !aside && side && num(v.units) && !v.side_unavailable ? String(v.units) : null, proj: g.withheld ? null : g.lambda_final, refuse: 'not listed', l10: ten(count(series(d), Number(g.line || q.l)), side), nomatch: v.state === 'SCOUT',
+      stake: own ? own.stake : !aside && side && num(v.units) && !v.side_unavailable ? String(v.units) : null, proj: g.withheld ? null : g.lambda_final, refuse: 'not listed', l10: own ? own.l10 : ten(count(series(d), Number(g.line || q.l)), side), nomatch: v.state === 'SCOUT',
       note: v.side_unavailable && side ? Side(side) + ' is not offered on this line.' : at ? 'The letter is given at the standard line, ' + at[1] + '. Here you see the chance only.' : ''};
   }
   const word = (a) => (a.side ? (a.letter ? '' : 'Lean ') + Side(a.side) : '');

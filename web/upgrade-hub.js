@@ -110,7 +110,8 @@ export function mount(C) {
   /* tools-new-1224: a moved tool's link, and what the tools may ask of the board */
   const TOOLS_NEW=R.me?.features?.tools_new===true&&V3UI();
   const toolHref=(tool,old='',q='')=>TOOLS_NEW?`/#/tools?v3=${tool}${q}`:old;
-  if(TOOLS_NEW)window.GraderBoard={sports:()=>allowed(),load:async s=>{if(!allowed().includes(s))return false;const b=await C.loadBoard(s);collectBoards();return !b.error;},
+  if(TOOLS_NEW)window.GraderBoard={sports:()=>allowed(),load:async s=>{if(!allowed().includes(s))return false;const b=await C.loadBoard(s);if(s==='cs2'&&!b.error)await C.loadHits();collectBoards();return !b.error;},
+    tallies:r=>C.tallies(r),
     look:r=>({kind:cardSeal(r).kind,stake:cardStake(r)}),card:()=>cardOpen()?H.expanded:null,open:openCard,game(s,e){H.sport=s;H.stat=H.league='all';load(false,[s]);actions['game-board'](s+'|'+e);},on:r=>!!C.onSlip(r),
     refuse:r=>r.extra||C.oneSided(r)||offFact(r)||notOffered(r)||!r.scout.side?'not offered':C.started(r)?'started':unavailableReason(r)||'',
     add(r){if(this.refuse(r)||C.onSlip(r))return false;C.addLeg(r,r.scout.side);refreshSlip();return !!C.onSlip(r);}};
@@ -806,7 +807,7 @@ export function mount(C) {
     const list=pool.filter(r=>matches(r,f)&&(!H.research||H.research.matches(r)));
     const sort=SORT_KEYS.includes(H.sort)?H.sort:DEFAULT_SORT;
     /* ap-1: a row graded by the every-prop layer shows its edge but never moves the board's order: the models' own edges lead it */
-    H.sortFallback=(sort==='edge'&&!list.some(r=>sortEdge(r)!=null))||(sort==='medge'&&!list.some(r=>mxValue(r)!=null))||(sort==='hit'&&!list.some(r=>parOf(r)?.hit))||((WINDOWS.has(sort)||sort==='grade'||sort==='stake')&&!list.some(r=>sortValue(r,sort)!=null));
+    H.sortFallback=(sort==='edge'&&!list.some(r=>sortEdge(r)!=null))||(sort==='medge'&&!list.some(r=>mxValue(r)!=null))||(sort==='hit'&&!list.some(r=>pastEdge(r)))||((WINDOWS.has(sort)||sort==='grade'||sort==='stake')&&!list.some(r=>sortValue(r,sort)!=null));
     H.sortBy=H.sortFallback?'start':sort;
     const asc=H.sortFallback?true:H.sortDir==='asc';
     const starts=new Map();
@@ -839,7 +840,7 @@ export function mount(C) {
         return x==null&&y==null?byStart(a,b):x==null?1:y==null?-1:(noStakeTier(a)-noStakeTier(b))||(eb-ea)||(asc?x-y:y-x)||byValue(mxSide(a),mxSide(b))||byStart(a,b);}
       /* SCOUT_PARITY_HIT_SORT: hit rate minus break-even (the server's key); a line whose hit rate is under its break-even sorts after
          every line above it, and a line with no key after both, so 100% hit rates at a price that cannot pay never flood the top */
-      if(H.sortBy==='hit'){const x=parOf(a)?.hit,y=parOf(b)?.hit,rk=h=>!h?2:h.below?1:0;return rk(x)-rk(y)||(x&&y?y.key-x.key:0)||byStart(a,b);}
+      if(H.sortBy==='hit'){const x=pastEdge(a),y=pastEdge(b),rk=h=>!h?2:h.below?1:0;return rk(x)-rk(y)||(x&&y?y.key-x.key:0)||byStart(a,b);}
       return byStart(a,b);
     }));
   }
@@ -851,7 +852,7 @@ export function mount(C) {
     const rows=list.map(r=>{const gk=gameKey(r);return {r,t:start(r),gk,re:researched.size&&researched.has(gk)?1:0,vo:r.view_only?1:0,n:r.player.name,
       v:by==='chance'||by==='grade'||by==='stake'?sortValue(r,by):win?sortValue(r,by):by==='medge'?mxValue(r):by==='edge'?sortEdge(r):null,
       mx:by==='edge'?mxSide(r):null,
-      tier:by==='chance'?chanceTier(r):by==='edge'?noStakeTier(r):win&&by!=='line'?apTier(r):0, ev:by==='edge'&&useEv&&evOf(r)?1:0, h:by==='hit'?parOf(r)?.hit:null};});
+      tier:by==='chance'?chanceTier(r):by==='edge'?noStakeTier(r):win&&by!=='line'?apTier(r):0, ev:by==='edge'&&useEv&&evOf(r)?1:0, h:by==='hit'?pastEdge(r):null};});
     const byStart=(a,b)=>a.t-b.t||b.re-a.re||(a.gk===b.gk?0:a.gk.localeCompare(b.gk))||a.vo-b.vo||(a.n===b.n?0:a.n.localeCompare(b.n));
     const byValue=(x,y)=>x==null&&y==null?0:x==null?1:y==null?-1:(asc?x-y:y-x);
     const rk=h=>!h?2:h.below?1:0;
@@ -1386,6 +1387,16 @@ export function mount(C) {
   }
   /* ---- 4.16 parity helpers: display of the server's numbers only ---- */
   const parOf = r => !unpricedPP(r) && r.parity && typeof r.parity === 'object' && num(r.parity.be) ? r.parity : null;
+  // The forecast can use LAN-only form. Sort by the exact last ten the
+  // member sees on the row, including the same treatment of pushes.
+  function pastEdge(r){
+    const p=parOf(r);
+    if(!p||!C.hltvL10?.(r))return p?.hit;
+    const t=C.tallies(r).l10, side=r.scout?.side;
+    if(!t?.n||!['under','over'].includes(side)||!num(t[side]))return null;
+    const key=t[side]/t.n-p.be;
+    return {hits:t[side],n:t.n,key,below:key<0};
+  }
   function unpricedPP(r) { return r.offer?.platform==='prizepicks' && (r.offer.over?.offered!==true || r.offer.under?.offered!==true); }
   /* the server sends ev / band / sizes only for a line the live slip check would rate (CS2, letter not held, half-point line,
      a chance band that passed the settled-results check); every other row keeps the points gap and gets no band */
