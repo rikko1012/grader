@@ -59,7 +59,7 @@ def test_sports_rows_split_the_source_read_from_the_board_build(monkeypatch):
             "index": {("prizepicks", "1"): {"rec": _rec("prizepicks", _iso(NOW - 38 * 60))},
                       ("prizepicks", "2"): {"rec": _rec("prizepicks", _iso(NOW - 40 * 60))},
                       ("underdog", "3"): {"rec": _rec("underdog", _iso(NOW - 20 * 60))}}}
-    monkeypatch.setattr(workspace_sports, "snapshot", lambda srv, lg: snap)
+    monkeypatch.setitem(workspace_sports._SNAP, "nba", dict(snap, body=b"cached"))
     rows = ac._sports(None, "nba", NOW)
     fr = rows[0]
     assert fr["source"].startswith("Freshness") and fr["state"] == "stale"
@@ -75,7 +75,7 @@ def test_sports_rows_split_the_source_read_from_the_board_build(monkeypatch):
 def test_esports_boards_get_a_freshness_row(monkeypatch):
     import workspace_api as api
     snap = {"at": NOW - 20, "index": {}, "feeds": {b: {"state": "ok", "at": _iso(NOW - 120)} for b in api.BOOKS}}
-    monkeypatch.setattr(api, "snapshot", lambda srv: snap)
+    monkeypatch.setattr(api, "_SNAP", dict(snap, body=b"cached"))
     rows = ac._cs2(None, NOW)
     assert rows[0]["group"] == "CS2" and rows[0]["state"] == "ok"
     assert (rows[0]["source_age_s"], rows[0]["snapshot_age_s"], rows[0]["page_age_s"]) == (120.0, 20.0, 20.0)

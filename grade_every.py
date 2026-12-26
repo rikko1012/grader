@@ -1994,7 +1994,12 @@ def board_body(sport, body, book=None, wait=False, cut=0):
                     with lk:
                         cur = _OUT.get(key)
                         if cur is hit and not _made(cur, body, key):    # reset or a newer foreground build supersedes this work
-                            _make(key, body, cut)
+                            # A reader already got the in-window result. Avoid simultaneous
+                            # large regrades while other slates or price sheets are building.
+                            import background_turn
+                            with background_turn.allocation(350, optional=True) as admitted:
+                                if admitted:
+                                    _make(key, body, cut)
                 finally:
                     with _LOCK:
                         _BUSY.discard(key)

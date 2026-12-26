@@ -503,7 +503,8 @@
     if (!force && !b.error && !b.refreshFailed && Date.now() - b.at < BOARD_KEEP) return b;
     const readOnce = async () => {
       try {
-        const read = await boardRead(sport === "cs2" ? "board" : "board?sport=" + sport, b.at && !b.error ? b.etag : null, () => firstHold(sport));
+        const fetchBoard = () => boardRead(sport === "cs2" ? "board" : "board?sport=" + sport, b.at && !b.error ? b.etag : null, () => firstHold(sport));
+        const read = await (R.readBoard ? R.readBoard(sport, fetchBoard) : fetchBoard());
         if (read.same) {
           Object.assign(b, { at: Date.now(), error: false, refreshFailed: false, retry: Boolean(b.coverage?.quote_only) });
           return b;

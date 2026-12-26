@@ -1918,7 +1918,8 @@ def test_memory_is_judged_by_ten_minutes_not_by_one_high_or_low_minute():
     level = lambda *mb, **k: sw.read_memory(memory(T0, *mb), T0, **k).level      # noqa: E731
     assert level(*[3650] * 11) == "look" and level(*[3652] * 11) == "wrong", "85% of 4,295 MB is 3,650.75"
     assert level(*[3436] * 11) == "good" and level(*[3437] * 11) == "look"
-    assert level(*[3000] * 6, *[4200] * 4) == "good", "four high minutes are not ten"
+    assert level(*[3000] * 6, *[4050] * 4) == "good", "four high minutes are not ten"
+    assert level(*[3000] * 6, *[4200] * 4) == "look", "the peak warns below the emergency threshold"
     assert level(*[3900] * 5, 3100, *[3900] * 5) == "wrong", "one clean-up in between hides nothing"
     assert level(*[3500] * 11, was_wrong=True) == "wrong" and level(*[3400] * 11, was_wrong=True) == "good"
     assert level(*[4000] * 7) == "unknown", "just started"

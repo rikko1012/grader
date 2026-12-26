@@ -90,7 +90,8 @@ SILENT_S = 15 * M               # a worker that has not reported for this long h
 RESTART_S = H                   # a restart without a release stays on the list until the site has run this long
 MEM_LOOK, MEM_WRONG = 0.8, 0.85 # memory the processes hold / the limit (what the system can take back at once is not counted)
 MEM_WINDOW_S = 10 * M           # judged by the middle one of the one-minute samples of this long: a clean-up in between hides nothing
-MEM_SAMPLES = 8                 # fewer samples than this in the window = not known yet
+MEM_SAMPLES = 8                 # fewer samples than this in the window = sustained level not known yet
+MEM_PEAK_LOOK, MEM_PEAK_WRONG = 0.95, 0.98     # near exhaustion, one minute is enough
 
 PULSE_S, PULSE_WAIT_S = M, 30   # between two looks the watch asks the site's own front door for its smallest answer, once a minute
 PACE_LOOK, PACE_WRONG = 2, 5    # seconds that answer takes in more than half of the last ones (it is a few milliseconds of work)
@@ -566,11 +567,18 @@ def read_memory(doc, now, was_wrong=False):
     back under the first limit, so a value that swings around the second one is one problem and not ten."""
     limit = _num(_d(doc).get("limit_mb"))
     got = sorted(mb for t, mb in _d(doc).get("samples") or () if _num(mb) is not None and _num(t) and now - MEM_WINDOW_S - 30 <= t <= now + M)
-    if not limit or len(got) < MEM_SAMPLES:
+    if not limit or limit <= 0 or not got:
+        return UNKNOWN
+    peak = got[-1] / limit
+    note = f"{round(peak * 100, 1)}% at the highest"
+    if len(got) < MEM_SAMPLES:
+        if peak >= MEM_PEAK_LOOK:
+            return Seen("wrong" if peak >= MEM_PEAK_WRONG else "look", None, note, still=True)
         return UNKNOWN
     share = got[(len(got) - 1) // 2] / limit                # more than half of the ten minutes was at or above this
-    return Seen("wrong" if share > (MEM_LOOK if was_wrong else MEM_WRONG) else "look" if share > MEM_LOOK else "good", None,
-                f"{round(share * 100)}% of the limit over the last ten minutes, {round(got[-1] / limit * 100)}% at the highest")
+    wrong = peak >= MEM_PEAK_WRONG or share > (MEM_LOOK if was_wrong else MEM_WRONG)
+    return Seen("wrong" if wrong else "look" if peak >= MEM_PEAK_LOOK or share > MEM_LOOK else "good", None,
+                f"{round(share * 100)}% of the limit over the last ten minutes, {note}", still=peak >= MEM_PEAK_LOOK)
 
 
 def _happened(times, now):
@@ -2047,7 +2055,8 @@ def _memory():
     """The newest one-minute samples of membudget (the ones /admin/memprof.json shows) and the container's limit."""
     import membudget
     last = [membudget.HISTORY[-k] for k in range(min(12, len(membudget.HISTORY)), 0, -1)]
-    return {"limit_mb": membudget.process_memory().get("container_limit_mb"), "samples": [(_ts(s.get("t")), s.get("anon")) for s in last]}
+    return {"limit_mb": membudget.process_memory().get("container_limit_mb"),
+            "samples": [(_ts(s.get("t")), s.get("held", s.get("anon"))) for s in last]}
 
 
 def _failing(srv, since):

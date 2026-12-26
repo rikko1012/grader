@@ -412,16 +412,23 @@ def wanted_sports(root,now=None):
     return out
 
 
-def live_rows(srv,sports=None):
+class _Deferred(Exception):
+    """No partial alert pass. Keep the cursor and try at the next ordinary tick."""
+
+
+def live_rows(srv,sports=None,optional=False):
     """The rows the job reads: every sport's shared snapshot (or only `sports`), fresh feeds only, one parsed board at a time."""
     import workspace_api as api
+    import membudget
     records=[]
     for sport in api.SPORTS:
         if sports is not None and sport not in sports:continue
         if sport=='lol' and not srv.lol_public():continue
         if sport in ('nba','nfl') and os.getenv('SPORTS_UI','0') not in ('1','true','on'):continue
+        if optional and not membudget.optional_room():raise _Deferred()
         snap=api.snapshot(srv) if sport=='cs2' else api._adapter(sport).snapshot(srv,*(() if sport=='lol' else (sport,)))
         if snap:
+            if optional and not membudget.optional_room():raise _Deferred()
             doc=json.loads(snap['body'])
             feeds=doc.get('feeds') or {}
             import self_audit  # sa-1221: a line the self-audit holds is never alerted (no hold = no change)
@@ -430,6 +437,7 @@ def live_rows(srv,sports=None):
             records.extend(slim_row(r,shared) if slim else r for r in grade_every.for_slips(sport,doc.get('records',[]))
                            if (feeds.get(r['offer']['platform']) or {}).get('state')=='ok' and not self_audit.held_record(sport,r))
             del doc,feeds,shared                      # before the next board is parsed
+        del snap
     return records
 
 
@@ -441,15 +449,21 @@ def start(srv):
         def run():
             import workspace_api as api
             import whop_auth
+            import membudget
             cursor=''
             while configured():
                 try:
                     sports=wanted_sports(api.data_dir()) if slim_on() else None
-                    rows=live_rows(srv,sports)
-                    result=tick(api.data_dir(),api.store().get_state,rows,whop_auth.has_access,after=cursor,sports=sports)
-                    del rows                          # nothing is held until the next minute
+                    with membudget.optional_turn() as allowed:
+                        if not allowed:raise _Deferred()
+                        rows=live_rows(srv,sports,optional=True)
+                        try:
+                            if not membudget.optional_room():raise _Deferred()
+                            result=tick(api.data_dir(),api.store().get_state,rows,whop_auth.has_access,after=cursor,sports=sports)
+                        finally:del rows                 # release even if tick raised
                     cursor=result['cursor'] if result['scanned']==100 else ''
                     _STATUS.update(state='running',checked_at=time.time(),**result)
+                except _Deferred:_STATUS.update(state='deferred')
                 except Exception as exc:_STATUS.update(state='error',error=type(exc).__name__)
                 time.sleep(60)
         _THREAD=threading.Thread(target=run,name='saved-filter-alerts',daemon=True);_THREAD.start()

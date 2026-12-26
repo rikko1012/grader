@@ -21,6 +21,7 @@ import threading
 import time
 
 import background_turn
+import membudget
 
 SPORTS = ("nba", "nfl")
 FRESH_S = 15.0           # an answer older than this is served and made again behind it (5 s kept one of the two processors busy, Dec 23)
@@ -249,7 +250,9 @@ def _patience(srv, sport):
 def _run(srv, sport, make, token, first=False):
     try:
         with background_turn.turn(_patience(srv, sport)):
-            refresh(srv, sport, make)
+            if not first and not membudget.optional_room():
+                return False
+            return refresh(srv, sport, make, not first) is not None
     finally:
         if first:                                       # not a refresh: the next one is due by the answer's own age
             _ENDED.pop(sport, None)
@@ -265,7 +268,7 @@ def behind():
     return getattr(_BEHIND, "on", False)
 
 
-def refresh(srv, sport, make):
+def refresh(srv, sport, make, optional=False):
     """One pass: the current board (a build that is due is waited for here, not by a member), then the answer. A failure keeps the
     last answer until its own limits end (transient-failure rule)."""
     import workspace_sports as ws
@@ -280,6 +283,8 @@ def refresh(srv, sport, make):
                 time.sleep(0.05)
         src = _sources(sport, time.time())                    # read before the build: a change meanwhile is a mismatch later
         with ONE:
+            if optional and not membudget.optional_room():
+                return None                         # the snapshot or the shared lock took time
             body, snap, listing = make(srv, sport)
             if body is None:
                 raise ValueError("no board")
@@ -306,19 +311,27 @@ def warm_once(srv, make, now=None):
         why = _why_not(srv, sport, e, now)
         if now - _ENDED.get(sport, 0) < AGAIN_S if why else not _due(srv, sport, e, now, WARM_AGE_S):
             continue
-        with _GUARD:
-            if sport in _RUNNING:
-                continue
-            _RUNNING[sport] = token = threading.Event()
-        _run(srv, sport, make, token)
+        with membudget.optional_turn() as allowed:
+            if not allowed:
+                break
+            with _GUARD:
+                if sport in _RUNNING:
+                    continue
+                _RUNNING[sport] = token = threading.Event()
+            if not _run(srv, sport, make, token):
+                break
         done.append(sport)
     for sport in done:                                              # after every board: pictures, then the cards opened from one
         try:
             import img_index
-            with background_turn.turn(TURN_S):
+            with background_turn.turn(TURN_S), membudget.optional_turn() as allowed:
+                if not allowed:
+                    break
                 img_index.index(srv, sport, wait=True)
         except Exception:                                           # noqa: BLE001 - pictures are optional
             pass
+        if not membudget.optional_room():
+            break
         _cards(srv, sport)
     return done
 

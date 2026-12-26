@@ -42,6 +42,18 @@ _LAST = {}
 _PREPARING = {}
 
 
+class _Pressure(Exception):
+    """Defer this diagnostic without turning an interrupted scan into evidence."""
+
+
+def _headroom(held=0):
+    # A replacement can land during the scan. Leave room for another copy
+    # of the exact byte buffers we pin, plus row decoding and reconciliation.
+    import membudget
+    if not membudget.optional_room(16 + math.ceil(held / 1_000_000)):
+        raise _Pressure
+
+
 def _obj(value):
     return value if isinstance(value, dict) else {}
 
@@ -151,7 +163,15 @@ def _items(data, offset):
         yield row
         pos, need_comma, after_comma = end, True, False
         if read % 512 == 0:
+            _headroom()
             time.sleep(0)  # yield to request handling, not a busy wait
+
+
+def _card_key(pair):
+    app, rid = pair
+    if type(pair) is tuple and type(app) is str and type(rid) is str:
+        return pair
+    return str(app), str(rid)
 
 
 def _key(row):
@@ -354,7 +374,7 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
     totals, records, groups, books = Counter(before=0, listed=0), {}, defaultdict(Counter), defaultdict(Counter)
     same = original is body
     if index is not None:
-        index = {(str(app), str(rid)) for keys in (index, warming) for app, rid in keys}
+        index = {_card_key(pair) for keys in (index, warming) for pair in keys}
     source_meta, result_meta = {}, {}
     if not same:
         for row in _records(original, source_meta):
@@ -669,12 +689,16 @@ def _with_prices(sport, data, base, now, grader):
             return dict(data, price_pending=True)
         attached = hit.get("body")
     token = (id(base), id(expected), id(attached), cache[3], cache[6])
+    # A new attachment can replace this one while we read. Do not pin the
+    # larger card inventory or the pre-grade version of the attachment.
+    del cache, hit
     old = _PRICE_CACHE.get(sport)
     if old and old[0] == token:
         _, totals, prices = old
     else:
         totals, prices = Counter(), defaultdict(Counter)
         try:
+            _headroom(len(expected) + len(attached) + len(base))
             if not (isinstance(attached, bytes) and attached.endswith(b"}") and
                     attached.startswith(memoryview(base)[:-1])):
                 raise ValueError("different price publication")
@@ -726,15 +750,25 @@ def _observe(sport, now, grader):
         source = "preparing"
     if proof:
         aligned, index, warming, marker = True, proof[2], proof[3], (source, id(proof))
+    if not aligned or index is None:
+        # No result of parsing these bytes could count as a verified read.
+        return {"state": "waiting", "index_checked": False, "evidence": "unmatched",
+                "cause": reason or "missing_index"}
+    # A loan of card identities need not keep a superseded board's records,
+    # price tables or research history alive during a scan.
+    snap = {k: snap.get(k) for k in ("at", "gen", "primary_parity")}
     token = (on, built.get("id"), built.get("at"), snap.get("gen"), snap.get("at") if not on else None,
              id(final), id(raw), marker)
     temporary = proof and source == "preparing"
     cached = None if temporary else _CACHED.get(sport)
     if not cached or cached[0] != token:
+        _headroom(len(raw) + (0 if raw is final else len(final)))
+        index, warming = tuple(index), tuple(warming)
         meta = {}
         data = measure(sport, raw, final, empty=grader.empty if on else None, index=index,
                        warming=warming, envelope=meta)
-        feeds = _obj(meta.get("feeds"))
+        feeds = {k: {"at": _ts(f.get("at")), "state": _tag(f.get("state"))}
+                 for k in PRIMARY if (f := _obj(_obj(meta.get("feeds")).get(k)))}
         if temporary:
             inventory = _obj(meta.get("coverage"))
             if inventory.get("quote_only") or inventory.get("refreshing_sources"):
@@ -744,6 +778,7 @@ def _observe(sport, now, grader):
             _CACHED[sport] = (token, data, feeds)
     else:
         _, data, feeds = cached
+    del index, warming
     # A new scrape is not proof of a regrade. Use only the clocks in the actual
     # member answer, never the latest clocks in an unrelated snapshot.
     at = built.get("at") if on else snap.get("at")
@@ -767,8 +802,7 @@ def _observe(sport, now, grader):
     return {**data, "source_times": _fresh(feeds, now),
             "states": {k: _tag(_obj(feeds.get(k)).get("state")) for k in PRIMARY},
             "state": "read" if aligned else "waiting", "at": at,
-            "index_checked": index is not None, "build": built.get("id", snap.get("gen")),
-            **({"cause": reason or "missing_index"} if index is None else {}),
+            "index_checked": True, "build": built.get("id", snap.get("gen")),
             "evidence": source if aligned else "unmatched"}
 
 
@@ -784,7 +818,10 @@ def collect(now):
     report = {}
     for sport in SPORTS:
         try:
-            report[sport] = _observe(sport, now, grader)
+            try:
+                report[sport] = _observe(sport, now, grader)
+            except _Pressure:
+                report[sport] = {"state": "waiting", "cause": "memory_pressure", "index_checked": False}
             signal = publication_watch.summary(_snap(sport))
             if signal:
                 report[sport]["publication"] = signal

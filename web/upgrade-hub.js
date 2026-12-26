@@ -1117,6 +1117,28 @@ export function mount(C) {
     if(H.section==='board')paintBoardSoon();else syncBooks();
     if(H.section==='books')paintBookStrip();
   }
+  // Bound the expensive reads even on All. Only the board the member taps can
+  // use a third slot. First-page packs and card reads stay independent.
+  function readQueue(foreground=false){
+    const pending=[];
+    let active=0;
+    function drain(){
+      while(pending.length){
+        const i=pending.findIndex(t=>t.sport===H.sport);
+        if(active>=(foreground&&i>=0?3:2))return;
+        const t=pending.splice(Math.max(0,i),1)[0];
+        active++;
+        Promise.resolve().then(t.read).then(t.resolve,t.reject).finally(()=>{active--;drain();});
+      }
+    }
+    const run=(sport,read)=>new Promise((resolve,reject)=>{
+      pending.push({sport,read,resolve,reject});drain();
+    });
+    run.drain=drain;
+    return run;
+  }
+  R.readBoard=readQueue(true);
+  const readHint=readQueue(), readPrice=readQueue();
   // A direct link loads only one board. Request book names for the others.
   const slateHints=new Map(), hintBusy=new Set();
   // Empty expansion sports are intentionally absent from the boot response.
@@ -1262,7 +1284,13 @@ export function mount(C) {
       if(!force.includes(sport)&&!warmingSports.get(sport)?.due&&began-Math.max(b?.at||0,last?.at||0)<(b?.error?10000:60000))continue;
       if((hintFailures.get(sport)||0)>began)continue;
       hintBusy.add(sport);
-      api('sport-lines?sport='+encodeURIComponent(sport)).then(d=>{
+      readHint(sport,()=>{
+        // The member might have selected this sport or opened All while it waited.
+        if(!isOpen()||H.section!=='board'||document.hidden||H.sport==='all'||sport===H.sport||
+           b?.busy||b?.retryAt>Date.now()||(b?.at||0)>began)return null;
+        return api('sport-lines?sport='+encodeURIComponent(sport));
+      }).then(d=>{
+        if(d===null)return;
         if(d?.sport!==sport||!Array.isArray(d.books))throw new Error('Invalid sport inventory');
         if((b?.at||0)>began)return; // a newer full board owns the next check
         slateHints.set(sport,{books:d.books,at:began});
@@ -1845,25 +1873,42 @@ export function mount(C) {
   /* bandwidth 2026-11-13: the market-edge docs (NBA / NFL ~63 KB each) are read only while something on screen shows them: the board
      section or an open card. Coming back to the board reads them again when they are older than a minute. */
   const edgeVisible = () => H.section==='board'||cardOpen();
-  function edgeIfStale(sports=visibleSports()) {
+  const mxBoardAt=new Map();
+  function edgeIfStale(sports=visibleSports(),force=false) {
     if(!MX||!edgeVisible())return;
-    const old=sports.filter(s=>Date.now()-(H.mxAt[s]||0)>60000&&!(FAST&&boardRequests.has(s)&&!R.boards[s]?.at));   /* speed-1217: a first board read asks for it when its lines land (load), so the lines come first */
+    const old=sports.filter(s=>!boardRequests.has(s)&&
+      (force||mxBoardAt.get(s)!==R.boards[s]?.at||Date.now()-(H.mxAt[s]||0)>60000));
     if(old.length)loadMarketEdge(old);
   }
   /* speed-1217: one read per sport at a time. A read asked for while an older one is still on its way (the board just changed) is not
      dropped: it goes out the moment that one lands, so the books' lines are never left at the older copy */
-  const mxBusy=new Set(), mxNext=new Set();
+  const mxBusy=new Set(), mxNext=new Set(), mxQueued=new Set();
   async function loadMarketEdge(sports) {
     if(!MX)return;
-    sports=sports.filter(s=>{if(['soccer','tennis'].includes(s)&&!R.me?.features?.card_lines)return false;if(FAST&&mxBusy.has(s)){mxNext.add(s);return false;}return true;});
-    if(FAST&&!sports.length)return;
-    sports.forEach(s=>{H.mxAt[s]=Date.now();mxBusy.add(s);});
-    const res=await Promise.allSettled(sports.map(s=>api('market-edge?sport='+encodeURIComponent(s)).then(d=>[s,d]).finally(()=>mxBusy.delete(s))));
-    const next=sports.filter(s=>mxNext.delete(s));if(next.length&&edgeVisible())queueMicrotask(()=>loadMarketEdge(next));
-    let got=false;const miss=[];
     const tries=H.mxTries||(H.mxTries={});
-    res.forEach((x,i)=>{if(x.status==='fulfilled'&&x.value[1]&&typeof x.value[1]==='object'){H.mx[x.value[0]]=x.value[1];tries[x.value[0]]=0;got=true;}else miss.push(sports[i]);});
-    if(got){if(H.section==='board')paintBoardSoon();if(cardOpen()&&H.cardTab==='lines')paintDetail();}
+    sports=sports.filter(s=>{if(['soccer','tennis'].includes(s)&&!R.me?.features?.card_lines)return false;if(mxQueued.has(s))return false;if(mxBusy.has(s)){mxNext.add(s);return false;}return true;});
+    if(FAST&&!sports.length)return;
+    const res=await Promise.allSettled(sports.map(s=>{
+      mxQueued.add(s);
+      return readPrice(s,()=>{
+        mxQueued.delete(s);
+        H.mxAt[s]=Date.now();mxBoardAt.set(s,R.boards[s]?.at);mxBusy.add(s);
+        return api('market-edge?sport='+encodeURIComponent(s)).then(d=>{
+          if(!d||typeof d!=='object')return false;
+          // Commit before releasing this sport. An older All batch waiting on
+          // another sport must never overwrite the next refresh of this one.
+          H.mx[s]=d;tries[s]=0;
+          if(H.section==='board'&&H.sport===s)paintBoardSoon();
+          if(cardOpen()&&H.cardTab==='lines'&&H.detail?.startsWith(s+'|'))paintDetail();
+          return true;
+        }).finally(()=>{
+          mxBusy.delete(s);
+          if(mxNext.delete(s)&&edgeVisible())queueMicrotask(()=>loadMarketEdge([s]));
+        });
+      });
+    }));
+    if(H.section==='board'&&H.sport==='all'&&res.some(x=>x.value))paintBoardSoon();
+    const miss=sports.filter((s,i)=>!res[i].value);
     /* 2026-11-30: a failed read (a 503 while the server's board rebuilds, or the 15 s abort) with no copy yet left the Market edge
        cells waiting until the next board load; read those sports again while the board or a card shows them, after 5, 10 then 20 s
        (three tries, then the next board load reads them as before: a lasting outage never becomes a 5 s poll from every member).
@@ -3251,6 +3296,7 @@ export function mount(C) {
     sports=[...new Set(sports.filter(s=>allowed().includes(s)))];
     const reuse=tabPainted&&!force&&!isExtra(H.book)&&sports.every(s=>R.boards[s]?.at&&!R.boards[s].error);
     const tasks=sports.map(s=>requestBoard(s,force));
+    R.readBoard.drain(); // promote a tapped sport already queued by All
     // Fetch the CS2 windows alongside the board. On All, waiting for the
     // slowest sport first left complete rows with empty hit windows.
     const hitRead=sports.includes('cs2')?Promise.resolve().then(()=>C.loadHits()):null;
@@ -3310,7 +3356,7 @@ export function mount(C) {
     refreshHints();checkAlerts();
     if(isExtra(H.book))loadExtra();else loadMore();
     loadBookLines();
-    if(edgeVisible())loadMarketEdge(sports);
+    edgeIfStale(sports,force);
     openPending();
     if(hitRead){
       const before=R.hits,complete=R.hitsComplete;
@@ -6343,7 +6389,7 @@ export function mount(C) {
     $('u-hub').classList.toggle('h-studio-mode',name==='studio');document.documentElement.classList.toggle('sc-studio',name==='studio');
     $('u-hub').classList.toggle('h-board-mode',name==='board');
     $('hub-title').textContent=TITLES[name]||'Player props';hubTitle();
-    if(name==='board'){paintBoard();edgeIfStale();if(from!=='board'&&H.boardScroll!=null&&center){if(!!H.boardScrollGames===games)center.scrollTop=H.boardScroll;H.boardScroll=null;}}else if(name==='studio'){paintStudio();paintBatch();C.loadMine();}else if(name==='record')showRecord();else if(name==='picks'){paintPicks();C.loadMine();}else if(name==='tools'){paintTools();paintMarkets(true);paintAlerts();}else if(name==='ev'){paintEv();paintMarkets(true);}else if(name==='arb')paintMarkets(true);else if(name==='books'){paintBookStrip();loadBookLines();
+    if(name==='board'){paintBoard();queueMicrotask(()=>edgeIfStale());if(from!=='board'&&H.boardScroll!=null&&center){if(!!H.boardScrollGames===games)center.scrollTop=H.boardScroll;H.boardScroll=null;}}else if(name==='studio'){paintStudio();paintBatch();C.loadMine();}else if(name==='record')showRecord();else if(name==='picks'){paintPicks();C.loadMine();}else if(name==='tools'){paintTools();paintMarkets(true);paintAlerts();}else if(name==='ev'){paintEv();paintMarkets(true);}else if(name==='arb')paintMarkets(true);else if(name==='books'){paintBookStrip();loadBookLines();
       /* audit-books-1210: PrizePicks / Underdog rows count every sport's board (the All tab's own reads, kept BOARD_KEEP) */
       Promise.allSettled(allowed().map(s=>C.loadBoard(s))).then(()=>{if(H.section==='books')paintBookStrip();});
       const rich=allowed().filter(s=>['nba','nfl'].includes(s)),panel=$('hub-book-board');

@@ -61,7 +61,9 @@ def _safe(rows, group, source, fn):
 def _cs2(srv, now):
     import workspace_api as api
     out = []
-    snap = api.snapshot(srv)
+    snap = dict(api._SNAP)
+    if snap.get("body") is None:
+        return [_row("CS2", "PrizePicks / Underdog boards", "unknown", None, "board not read yet", now)]
     feeds = (snap or {}).get("feeds") or {}
     for bk in api.BOOKS:
         f = feeds.get(bk) or {}
@@ -127,8 +129,8 @@ def _moneyline(now):
 
 def _lol(srv, now):
     import workspace_api as api
-    snap = api._adapter("lol").snapshot(srv)
-    if not snap:
+    snap = dict(api._adapter("lol")._SNAP)
+    if snap.get("body") is None:
         return [_row("LoL", "LoL board", "unknown", None, "board not read yet", now)]
     out = []
     for bk, f in (snap.get("feeds") or {}).items():
@@ -183,9 +185,10 @@ def freshness_row(group, source_at, snapshot_at, page_at, now, source_stale_s=PI
 def _sports(srv, lg, now):
     import workspace_sports
     import workspace_books as wb
-    snap = workspace_sports.snapshot(srv, lg)
-    if not snap:
-        return [_row(lg.upper(), "Sports service board", "failing", None, "the sports service has not answered", now)]
+    # Never start a board build (or expire / re-encode one) for the diagnostic page.
+    snap = workspace_sports._SNAP.get(lg) or {}
+    if snap.get("body") is None:
+        return [_row(lg.upper(), "Sports service board", "unknown", None, "board not read yet", now)]
     out = []
     newest = {}
     for p, f in (snap.get("feeds") or {}).items():
@@ -221,7 +224,7 @@ def _sports(srv, lg, now):
 def _extra(srv, now):
     import book_providers as bp
     import workspace_books as wb
-    cov = wb.coverage(srv) if bp.enabled_ids() else {}
+    cov = wb.coverage(srv, now=now) if bp.enabled_ids() else {}
     out = []
     import novig_quotes
     if novig_quotes.running():
@@ -276,8 +279,9 @@ def build(srv, now=None):
     doc = {"at": _iso(now), "summary": counts, "rows": rows}
     try:
         import supplemental_quotes
-        if supplemental_quotes.health(now):
-            doc["comparisons"] = supplemental_quotes.health(now)
+        comparisons = supplemental_quotes.health(now)
+        if comparisons:
+            doc["comparisons"] = comparisons
     except Exception:
         pass
     return doc
@@ -309,13 +313,14 @@ def page(doc):
         cov_txt = "; ".join(f"{s.upper()}: {c.get('covered_subjects', 0)}/{c.get('board_subjects', 0)} markets "
                             f"({c.get('coverage_pct') if c.get('coverage_pct') is not None else '—'}%), median {_age(c.get('median_staleness_s'))}"
                             for s, c in cov.items() if isinstance(c, dict) and "error" not in c)
+        pending = [s.upper() for s, c in cov.items() if isinstance(c, dict) and "error" in c]
         extra = " · ".join(x for x in (
             f"median staleness {_age(r['median_staleness_s'])}" if r.get("median_staleness_s") is not None else "",
             f"failures {r['failures']}" if r.get("failures") else "",
             f"backoff until {r['backoff_until']}" if r.get("backoff_until") else "",
             f"next poll in {_age(r['next_poll_in_s'])}" if r.get("next_poll_in_s") is not None else "",
             f"checked {r['checked_at']}, evidence {r.get('evidence') or '—'}" if r.get("checked_at") else "",
-            cov_txt) if x)
+            cov_txt, "No recent tab summary for " + ", ".join(pending) if pending else "") if x)
         rows.append(f"<tr><td>{e(r['group'])}</td><td>{e(r['source'])}</td><td><b style='color:{COLOR.get(r['state'], '#ccc')}'>{e(r['state'])}</b></td>"
                     f"<td>{e(_age(r.get('age_s')))}</td><td>{e(str(r['count'])) if r.get('count') is not None else '—'}</td>"
                     f"<td>{e(str(r.get('detail') or ''))}{('<br><small>' + e(extra) + '</small>') if extra else ''}</td></tr>")

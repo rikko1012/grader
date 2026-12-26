@@ -20,7 +20,7 @@ EVERY_S = 5.0
 HOLD_S = 20.0
 PARTS = ("event", "player", "market", "state", "history", "point_estimate")
 STATS = {"dropped": 0, "by": {}, "last": None, "errors": 0, "waiting": 0}
-_SEEN = {}                                       # (store name, key) -> (the refused entry, when it was first refused)
+_SEEN = {}                                       # (store name, key) -> (identity only, when first refused). Never pin an obsolete board here.
 
 
 def on():
@@ -173,8 +173,11 @@ def sweep(srv, now=None):
         k = (name, key)
         seen.add(k)
         first = _SEEN.get(k)
-        if first is None or first[0] is not c:
-            _SEEN[k] = (c, now)
+        # A cache overwrite can retire a whole 100 MB generation before the next sweep.
+        # Remember only its id. Every sweep revalidates refusal and exact store identity
+        # before a drop, even in the event of an id being reused.
+        if first is None or first[0] != id(c):
+            _SEEN[k] = (id(c), now)
             continue
         if now - first[1] < HOLD_S or store.get(key) is not c:
             continue

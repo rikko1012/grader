@@ -21,6 +21,7 @@ import os
 import threading
 import time
 
+import membudget
 import workspace_ready as wr
 
 LEAGUES = ("cfb", "soccer", "cbb", "nhl", "wnba", "mlb", "valorant", "cod", "tennis")     # the biggest first
@@ -339,6 +340,7 @@ def refresh(srv, sport, make, snapshot):
     changed = only the time moves on. A failure keeps the last answer until its own limits end."""
     t0 = time.time()
     wr._BEHIND.on = True                                            # workspace_ready.behind(): work a reader never waits for
+    deferred = False
     try:
         if sport == "cs2" and _feeds_due(srv):
             return False
@@ -351,6 +353,9 @@ def refresh(srv, sport, make, snapshot):
                 time.sleep(0.05)
                 snap = snapshot(srv, sport) or snap
         with wr.ONE, _LOCKS[sport]:
+            if not membudget.optional_room():
+                deferred = True                 # the snapshot or shared lock took time, keep the original due date
+                return None
             now, e = time.time(), _READY.get(sport)
             if e and now < e["until"] - wr.LEAD_S and e["src"] == hash(snap["body"]) and _sources(sport, now) == (e["same"], e["have"], e["prices"]):
                 e.update(at=now, snap_at=snap["at"], hard=_hard(sport, snap))
@@ -367,7 +372,8 @@ def refresh(srv, sport, make, snapshot):
         return False
     finally:
         wr._BEHIND.on = False
-        _DUE.discard(sport)
+        if not deferred:
+            _DUE.discard(sport)
 
 
 def _open(sport):
@@ -395,8 +401,12 @@ def warm_once(srv, make, snapshot, ready=lambda: True, now=None):
     own = lambda s: now - _ASKED.get(s, 0) < ASKED_S
     todo = [s for s in SPORTS if _wanted(s, now) and _open(s) and _next(s, now) <= now and now >= _LATER.get(s, 0) and (own(s) or ready())]
     todo.sort(key=lambda s: not own(s))
-    for sport in todo:
-        if not refresh(srv, sport, make, snapshot):
+    for i, sport in enumerate(todo):
+        with membudget.optional_turn() as allowed:
+            result = refresh(srv, sport, make, snapshot) if allowed else None
+        if result is None:
+            return todo[:i]                         # next normal pass, no failure penalty
+        if not result:
             _LATER[sport] = time.time() + FAIL_S * (1 if own(sport) else 15)
     return todo
 

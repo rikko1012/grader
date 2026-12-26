@@ -1167,7 +1167,7 @@ def line_doc(srv, sport, pid, oid):
     return 200, doc
 
 
-_LINES = {}                                       # (sport, pid) -> (body bytes, feed state, [lock epoch per record], feed at) beside each board build
+_LINES = {}                                       # (sport, pid) -> (body, state, lock epochs, feed at[, built, valid until, counters])
 HEALTHY = ("ok", "empty", "not_offered")          # feed states whose record count is a real answer (0 included)
 
 
@@ -1182,9 +1182,24 @@ def _lock_epoch(r):
     return t
 
 
-def _note_lines(sport, pid, body, doc):
+def _note_lines(sport, pid, body, doc, *, restored=False):
     feed = doc.get("feed") or {}
-    _LINES[(sport, pid)] = (body, feed.get("state"), [_lock_epoch(r) for r in doc.get("records") or []], feed.get("at"))
+    locks = [_lock_epoch(r) for r in doc.get("records") or []]
+    note = (body, feed.get("state"), locks, feed.get("at"))
+    # Only a real build can stamp a summary. Recounting an old cached body
+    # cannot give it a new lifetime. Never hold a second body or any records.
+    cov = doc.get("coverage") or {}
+    if not restored and "board_subjects" in cov and "covered_subjects" in cov:
+        built = time.time()
+        counters = {k: cov[k] for k in ("offers", "matched", "same_line", "stale", "with_history",
+                    "line_chance", "board_subjects", "covered_subjects", "coverage_pct", "median_staleness_s")
+                    if k in cov and (cov[k] is None or type(cov[k]) in (float, int))}
+        end = min((t for t in locks if t is not None and t > built), default=built + TTL)
+        stamp = _ts(feed.get("at"))
+        if stamp and type(feed.get("stale_after_s")) in (float, int):
+            end = min(end, stamp + feed["stale_after_s"])
+        note += (built, min(end, built + TTL), counters)
+    _LINES[(sport, pid)] = note
 
 
 def withdrawn(pid):
@@ -1227,7 +1242,7 @@ def open_lines(srv, sport, pid, now=None):
         return None
     c = _LINES.get((sport, pid))
     if not c or c[0] is not body:                  # a body built before this process noted it: parse once and note it
-        _note_lines(sport, pid, body, json.loads(body))
+        _note_lines(sport, pid, body, json.loads(body), restored=True)
         c = _LINES[(sport, pid)]
     if c[1] not in HEALTHY:
         return None
@@ -1242,21 +1257,24 @@ def feed_note(sport, pid):
     return (c[1], c[3]) if c and len(c) > 3 else (None, None)
 
 
-def coverage(srv, sports=("cs2", "lol", "nba", "nfl")):
-    """Admin: coverage of every enabled extra book on every sport it lists (offers, matched, % of board markets, staleness)."""
+def coverage(srv, sports=("cs2", "lol", "nba", "nfl"), *, now=None):
+    """Admin only. Never create a tab or parse member data for a diagnostic."""
+    now = time.time() if now is None else now
     out = {}
     for pid in bp.enabled_ids():
-        for sport in bp.providers()[pid]["sports"]:
+        provider = bp.providers()[pid]
+        for sport in provider["sports"]:
             if sport not in sports:
                 continue
-            try:
-                if srv is not None and hasattr(srv, "shared"):
-                    st, body = board(srv, sport, pid)
-                    doc = json.loads(body)
-                else:
-                    st, doc = build(srv, sport, pid)
-            except Exception as e:                 # noqa: BLE001 - one sport failing never hides the others
-                out.setdefault(pid, {})[sport] = {"error": type(e).__name__}
+            note = _LINES.get((sport, pid))
+            by_sport = out.setdefault(pid, {})
+            by_sport[sport] = {"error": "no_recent_summary"}
+            if not note or len(note) < 7 or note[1] not in HEALTHY or not note[4] <= now < note[5]:
                 continue
-            out.setdefault(pid, {})[sport] = doc.get("coverage") if st == 200 else {"error": doc.get("error")}
+            if provider.get("source") == "direct":
+                state = bp.state(pid)
+                if (state.get("withdrawn") or _iso(state.get("at")) != note[3]
+                        or bp.freshness(state, provider["feed"], now) != note[1]):
+                    continue
+            by_sport[sport] = dict(note[6], measured_at=_iso(note[4]))
     return out

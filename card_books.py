@@ -50,6 +50,7 @@ _BOARD = {}                                      # sport -> (records list, snaps
 _TAIL = {}                                       # sport -> (tail bytes, [line], read time, extra listing publication)
 TURN_S = 30.0                                     # a background index lets a board pass finish first for at most this long
 _MAKING = set()                                  # sports whose next index is being made behind a kept one
+_BACKGROUND = threading.local()
 _ONE = threading.Lock()                          # ... one after the other: never two at once beside members' requests
 
 
@@ -536,7 +537,14 @@ def index(srv, sport):
         with _LOCK:
             _IDX[sport] = (built, now)
         return 200, str(now).encode()
-    st, _ = srv.shared(("ws_card_books", sport), compute, ttl=TTL, wait=WAIT, stale=STALE_S)
+    key = ("ws_card_books", sport)
+    if getattr(_BACKGROUND, "preparing", False) and hasattr(srv, "shared_refresh"):
+        # This is already the refresh thread. Do not schedule a detached copy,
+        # release its reservation and immediately wait on it from the next pass.
+        # A concurrent real reader owns its key until it finishes.
+        srv.shared_refresh(key, compute, TTL, TTL)
+        return None
+    st, _ = srv.shared(key, compute, ttl=TTL, wait=WAIT, stale=STALE_S)
     got = _IDX.get(sport)
     return got[0] if st == 200 and got else None
 
@@ -572,7 +580,13 @@ def prepare(srv, sport, older=TTL):
     def run():
         try:
             with background_turn.turn(TURN_S), _ONE:
-                index(srv, sport)
+                with background_turn.allocation(440, optional=True) as admitted:
+                    if admitted:
+                        _BACKGROUND.preparing = True
+                        try:
+                            index(srv, sport)
+                        finally:
+                            _BACKGROUND.preparing = False
         except Exception as e:                   # noqa: BLE001 - the kept copy stands; the next ask tries again
             print("[card-books]", sport, "not made", type(e).__name__, str(e)[:120], flush=True)
         finally:

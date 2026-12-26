@@ -294,12 +294,30 @@ class SharedWaitTimeout(Exception):
 STALE_BOARDS = ("ws_sports", "ws_expansion", "ws_newsports", "ws_period_listings")
 
 
-LARGE = STALE_BOARDS + ("ws_market_sheet", "ws_market_edge", "ws_team_odds", "ws_card_books", "ws_more_props")
+LARGE = STALE_BOARDS + ("ws_market_sheet", "ws_market_edge", "ws_team_odds", "ws_card_books", "ws_more_props", "ws_books", "ws_books_cut")
 
 
 def _large(key):
     """An answer that lays tens of MB of rows side by side while it is made (a test request's key starts with "test_ns")."""
     return isinstance(key, tuple) and any(k in LARGE for k in key[:2] if isinstance(k, str))
+
+
+def _build_shared(key, compute, *, optional=False):
+    """Protect the web process, including cold requests that do not use a warmer.
+
+    A declined refresh is a transient failure, never an empty successful board.
+    shared's existing expiry, failure backoff and waiter wake-up all still apply.
+    """
+    if not _large(key):
+        return compute()
+    # Budget a complete raw snapshot, pricing and indexing for a large slate.
+    # A small sport should not be stuck behind every large sport's reservation.
+    big = any(isinstance(k, str) and k in ("nba", "nfl", "nhl", "cfb", "cbb") for k in key[:4])
+    reserve = 650 if "ws_market_sheet" in key[:2] else 440 if big else 210
+    with background_turn.allocation(reserve, optional=optional) as admitted:
+        if admitted:
+            return compute()
+        return 503, b'{"error":"temporarily_busy"}'
 
 
 def _board_stale(key):
@@ -327,6 +345,7 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
     stale window ends (transient-failure rule); after it, callers wait for a computation as before. None = no stale serving.
     A request in the smoke-test namespace gets its own key for a build that appends to a production log (smoke_ns.LOGGED_KEYS)."""
     stale = _board_stale(key) if stale is None else stale
+    original = key
     key = smoke_ns.shared_key(key)
     now = time.time()
     bg = served = None
@@ -369,7 +388,7 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
         if not ev.wait(900 if wait is None else wait):
             if wait is not None:
                 raise SharedWaitTimeout(key)            # this caller gives up; the leader keeps the key and stores its answer
-            return shared(key, compute, ttl, stale=stale)   # still running after 15 min: wait for it again
+            return shared(original, compute, ttl, stale=stale)   # still running after 15 min: wait for it again
         failed = getattr(ev, "failed", None)            # the leader's failure, handed to everyone who waited for it
         if failed is not None:
             try:
@@ -378,21 +397,24 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
                 failed = ev = None
         with _RG:
             hit = _RESULTS.get(key)
-        if hit:
+        # A best-effort warmer may have declined the work. Its old
+        # cache entry is not evidence that this caller's refresh succeeded.
+        if hit and (not getattr(ev, "retry", False) or
+                    (len(hit) > 3 and time.time() < min(hit[3], hit[0] + ttl))):
             return hit[1], hit[2]
-        return shared(key, compute, ttl, wait, stale)
+        return shared(original, compute, ttl, wait, stale)
     try:
         return _lead(key, compute, ttl, ev, stale)
     finally:
         ev = fail = None
 
 
-def _lead(key, compute, ttl, ev, stale=None):
+def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
     """The one computation of `key` (shared's leader, or a stale-while-revalidate refresh): store a 200 / 404 answer for ttl
     (+ the stale window), hand a failure to the waiters and keep it FAIL_KEEP s, then wake everyone waiting on ev."""
     failed = None
     try:
-        out = compute()
+        out = _build_shared(key, compute, optional=optional)
         status, body = out[0], out[1]
         asked = out[2] if len(out) > 2 and out[2] else None
         keep = asked or ttl + (stale or 0)              # a result may ask to be reused for less time (outage grades): no stale window
@@ -424,7 +446,7 @@ def _lead_quietly(key, compute, ttl, ev, stale):
     try:
         if _large(key):
             with background_turn.refresh():
-                _lead(key, compute, ttl, ev, stale)
+                _lead(key, compute, ttl, ev, stale, optional=True)
         else:
             _lead(key, compute, ttl, ev, stale)
     except Exception as e:                              # noqa: BLE001 - never an unhandled thread exception
@@ -447,7 +469,7 @@ def shared_refresh(key, compute, ttl, after):
         ev = _INFLIGHT[key] = threading.Event()
     stored = False
     try:
-        out = compute()
+        out = _build_shared(key, compute, optional=True)
         status, body = out[0], out[1]
         keep = out[2] if len(out) > 2 and out[2] else ttl
         if status in (200, 404):
@@ -462,6 +484,7 @@ def shared_refresh(key, compute, ttl, after):
         with _RG:
             _INFLIGHT.pop(key, None)
         ev.failed = None
+        ev.retry = not stored
         ev.set()
     return stored
 
@@ -3421,7 +3444,8 @@ def memprof(action):
         return {"tracing": True, "memory": _memory_report()}
     if action == "history":                       # the server's own minute samples (last 24 h) - read-only
         import membudget
-        return {"memory": _memory_report(), "history": list(membudget.HISTORY)}
+        return {"memory": _memory_report(), "history": list(membudget.HISTORY),
+                "pressure_history": membudget.pressure_history()}
     if action == "jobs":                          # helper jobs: who runs, who waits since when, the last durations
         import membudget
         return {"one_at_a_time": membudget.one_job(), "jobs": membudget.jobs()}
@@ -3536,6 +3560,8 @@ def _memory_report():
     learning_module = sys.modules.get("learning")
     out["learning_memory_admission"] = dict(getattr(learning_module, "STATE", {}).get("memory_admission") or {})
     out["jobs"] = membudget.jobs()
+    out["large_builds"] = dict(background_turn.COUNTS, cap=background_turn.MAX_LEADERS,
+                               enabled=background_turn.pressure_on())
     out["caches"] = {"bo3_finished": bo3._MEM.stats(), "bo3_expiring": bo3._TMEM.stats(), "contexts": cs2_scout._CONTEXT.stats(),
                      "hltv_source": (sys.modules["hltv_source"]._MEM.stats() if "hltv_source" in sys.modules else None),
                      "results": {"entries": len(_RESULTS), "mb": round(_RES_BYTES[0] / 1e6, 1),

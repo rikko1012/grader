@@ -157,6 +157,43 @@ def worker_headroom(memory, reserve_mb=578):
             "required_mb": reserve_mb, "reason": "ready" if headroom >= reserve_mb else "memory pressure"}
 
 
+_OPTIONAL_LOCK, _OPTIONAL_HERE = threading.Lock(), threading.local()
+_OPTIONAL_RESERVED = 0
+
+
+def _optional_check(reserve_mb, claim):
+    global _OPTIONAL_RESERVED
+    # A worker may check again after a wait or call another helper. Charge that thread's
+    # largest request only once. Other threads must fit alongside every outstanding claim.
+    own = getattr(_OPTIONAL_HERE, "mb", 0)
+    extra = max(0, reserve_mb - own)
+    with _OPTIONAL_LOCK:
+        room = worker_headroom(process_memory(), _OPTIONAL_RESERVED + extra)["allowed"]
+        if room and claim:
+            _OPTIONAL_RESERVED += extra
+            _OPTIONAL_HERE.mb = own + extra
+    return room, extra
+
+
+def optional_room(reserve_mb=350):
+    """A fresh, non-reserving check for optional work in this process. No sleeping or queuing."""
+    return _optional_check(reserve_mb, False)[0]
+
+
+@contextmanager
+def optional_turn(reserve_mb=350):
+    """Share in-process headroom across optional jobs. On False, skip until the next normal pass."""
+    global _OPTIONAL_RESERVED
+    allowed, extra = _optional_check(reserve_mb, True)
+    try:
+        yield allowed
+    finally:
+        if allowed:
+            with _OPTIONAL_LOCK:
+                _OPTIONAL_RESERVED -= extra
+                _OPTIONAL_HERE.mb -= extra
+
+
 def must_yield(memory):
     """True while a running job that can repeat its work has to stop: process memory passed 90% of the limit."""
     limit, held = memory.get("container_limit_mb"), held_mb(memory)
@@ -594,6 +631,49 @@ def processes():
 # memory must not depend on someone polling /health at the right minute) + the highest total / process memory seen.
 HISTORY = deque(maxlen=1440)
 PEAK = {}
+_PRESSURE_KEYS = ("at", "held", "limit", "total", "anon", "file", "inactive_file", "dirty", "max_events",
+                  "full_avg60", "rss_web", "rss_lol", "rss_learning", "rss_dota", "rss_other", "reserved")
+
+
+def _pressure_row(row):
+    """Explicitly numeric fields only, both before writing and after reading the persistent disk."""
+    return {k: row[k] for k in _PRESSURE_KEYS if type(row.get(k)) in (int, float) and 0 <= row[k] < 10**14}
+
+
+def pressure_history():
+    """Owner diagnostics only. Never replay pre-restart pressure as a current measurement."""
+    try:
+        with (jobs_dir() / "pressure.sample").open("rb") as fh:
+            raw = fh.read(8193)
+        records = json.loads(raw) if len(raw) <= 8192 else []
+        if not isinstance(records, list):
+            return []
+        now = int(time.time())
+        rows = (_pressure_row(r) for r in records[-8:] if isinstance(r, dict))
+        return [r for r in rows if now - 86400 <= r.get("at", -1) <= now and r.get("limit") and r.get("held")]
+    except (OSError, ValueError, RecursionError):
+        return []
+
+
+def _record_pressure(s, limit):
+    """Single writer, at most once a minute. Keep the most severe reading and seven recent ones."""
+    if not limit or s.get("held") is None or s["held"] < 0.80 * limit:
+        return
+    tmp = None
+    try:
+        path = jobs_dir() / "pressure.sample"           # outside the *.json job registry
+        rows = pressure_history()
+        rows.append(_pressure_row(dict(s, at=int(time.time()), limit=limit, reserved=_OPTIONAL_RESERVED)))
+        if len(rows) > 8:
+            worst = max(rows, key=lambda r: r["held"] / r["limit"])
+            rows = rows[-8:] if worst in rows[-8:] else [worst] + rows[-7:]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(rows, allow_nan=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:
+        if tmp is not None:
+            _remove(tmp)                               # diagnostic failures never stop sampling or trims
 
 
 def sample():
@@ -602,11 +682,13 @@ def sample():
          "file": m.get("container_file_cache_mb"), "dirty": (m.get("container_detail_mb") or {}).get("dirty"),
          "inactive_file": (m.get("container_detail_mb") or {}).get("inactive_file"), "peak": m.get("container_peak_mb"),
          "max_events": (m.get("container_events") or {}).get("max"), "full_avg60": (m.get("container_pressure") or {}).get("full_avg60")}
+    s["held"] = held_mb(m)
     s.update({f"rss_{k}": v for k, v in processes().items()})
     HISTORY.append(s)
     for k in ("total", "anon"):
         if s.get(k) is not None and s[k] > (PEAK.get(k) or {}).get("mb", -1.0):
             PEAK[k] = {"mb": s[k], "at": s["t"]}
+    _record_pressure(s, m.get("container_limit_mb"))
     return s
 
 

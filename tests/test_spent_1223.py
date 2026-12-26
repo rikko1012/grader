@@ -60,7 +60,9 @@ def fill(body, index):
     card_books._BOARD["nba"] = (recs, {"feeds": {}}, [("k", {"book": "prizepicks"})], 7)
     distinct_api._BOARDS["nba"] = (recs, object(), 1)
     workspace_api._LINE_TYPE_CACHE["nba"] = (recs, {("prizepicks", "1"): "standard"})
-    workspace_api._SLIP_POOL["nba"] = (body, None, legs, {}, {}, index)
+    # Live pools also carry the exact displayed grade generation and source hold switch.
+    stamp = grade_every.mark("nba") if workspace_api.gen_sports.board_on() else "off"
+    workspace_api._SLIP_POOL["nba"] = (body, None, legs, {}, {}, index, stamp, workspace_api.sq.source_holds_on())
     workspace_api._SLIP_RESERVE["nba"] = (legs, [])
     return weakref.ref(recs)
 

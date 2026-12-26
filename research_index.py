@@ -293,10 +293,14 @@ def _read_esports(srv, sport, now):
 
 def refresh(srv, sport):
     """One background producer. Member lookups never wait for this lock."""
+    import membudget
     if sport not in _SPORTS or os.environ.get("SCOUT_RESEARCH_1220") == "0" or not _REFRESH.acquire(False):
         return False
     try:
-        return _refresh(srv, sport)
+        with membudget.optional_turn() as allowed:
+            if not allowed:
+                raise _Deferred()
+            return _refresh(srv, sport)
     finally:
         _REFRESH.release()
 

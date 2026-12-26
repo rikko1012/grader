@@ -54,3 +54,75 @@ def _alone(lock, stats, most):
     finally:
         if mine:
             lock.release()
+
+
+# mem-1226. A timeout on _ONE or _REFRESH used to let *every* waiter
+# allocate at once. Check real process headroom after those waits. Never
+# hold a lock while a caller waits for a related key, and never queue hits.
+# A tab and the snapshots it calls share one reservation on the same thread.
+LOCAL = threading.local()
+COLD_WAIT_S = 3.0
+RECHECK_S = .10
+MAX_LEADERS = 3
+_HEAVY = threading.BoundedSemaphore(MAX_LEADERS)
+COUNTS = {"running": 0, "high": 0, "delayed": 0, "admitted": 0, "deferred": 0}
+_COUNTER_LOCK = threading.Lock()
+
+
+def pressure_on():
+    return on() and os.environ.get("SCOUT_WEB_HEADROOM", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+@contextmanager
+def allocation(reserve_mb, *, optional=False):
+    """Limit only allocation *leaders*. Cache hits and coalesced readers take no permit.
+
+    An optional refresh already handed back the current copy. A cold request
+    gets a short chance for an earlier build to finish. A nested input must
+    never queue behind its own caller. All limits are released on failure.
+    """
+    if not pressure_on():
+        yield True
+        return
+    import membudget
+    if getattr(LOCAL, "building", False):
+        # A small parent can need a larger child. Increase only by the
+        # difference, without competing with this thread for another slot.
+        with membudget.optional_turn(reserve_mb) as allowed:
+            if not allowed:
+                with _COUNTER_LOCK:
+                    COUNTS["deferred"] += 1
+            yield allowed
+        return
+    end = time.monotonic() + (0 if optional else COLD_WAIT_S)
+    waited = False
+    while True:
+        if _HEAVY.acquire(blocking=False):
+            try:
+                with membudget.optional_turn(reserve_mb) as allowed:
+                    if allowed:
+                        LOCAL.building = True
+                        with _COUNTER_LOCK:
+                            COUNTS["running"] += 1
+                            COUNTS["high"] = max(COUNTS["running"], COUNTS["high"])
+                            COUNTS["admitted"] += 1
+                        try:
+                            yield True
+                        finally:
+                            LOCAL.building = False
+                            with _COUNTER_LOCK:
+                                COUNTS["running"] -= 1
+                        return
+            finally:
+                _HEAVY.release()
+        left = end - time.monotonic()
+        if left <= 0:
+            with _COUNTER_LOCK:
+                COUNTS["deferred"] += 1
+            yield False
+            return
+        if not waited:
+            with _COUNTER_LOCK:
+                COUNTS["delayed"] += 1
+            waited = True
+        time.sleep(min(RECHECK_S, left))
