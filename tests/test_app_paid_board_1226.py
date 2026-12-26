@@ -230,3 +230,25 @@ def test_sign_in_stops_idle_apple_checks_until_the_login_result(phone, sells, wh
     p.clock.run_for(22000)
     assert p.evaluate('probes.filter(p=>p.path==="/auth/apple/check").length') == 1
     assert not bought(p) and not p.context.away
+
+
+@pytest.mark.parametrize('event', ["document.dispatchEvent(new Event('visibilitychange'))",
+                                   "dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}))"])
+def test_completed_sign_in_returns_inside_the_duplicate_tap_guard(phone, site, event):
+    make, show = phone
+    ctx = make(session=cookie(False, 'user_quick_login'))
+    ctx.clock.install()
+    p = show(ctx)
+    with p.expect_response("**/auth/login?*"):
+        p.locator('#whop').tap()
+    assert p.locator('#whop').get_attribute('aria-busy') == 'true'
+    site.access['user_quick_login'] = True
+    try:
+        with p.expect_event('load'):
+            p.evaluate(event)
+        assert not p.locator('#in').count()
+        # The signed-in board requests its own fonts after the local reload.
+        assert [u for u in ctx.away if not u.startswith('https://fonts.googleapis.com/')] == [
+            '/auth/login?next=%2F%23%2Fboard']
+    finally:
+        site.access.pop('user_quick_login', None)

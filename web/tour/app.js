@@ -512,6 +512,7 @@
     clearTimeout(slow);
     if (!current()) return;
     if (!ok) { free(); tell('Prop Grader is not answering. Check your connection, then tap again.'); return; }
+    free.sent = true;
     setTimeout(free, 2500);                                // the shell opens its own sheet over this page, which is still here when that closes
     remember();
     location.assign(a.getAttribute('href'));
@@ -704,6 +705,9 @@
       });
       const back = () => {
         if (!document.hidden && $('opened')) return look();
+        // Whop can return before the duplicate-tap guard expires. Recheck the
+        // account immediately, but keep a sign-in still waiting for the server.
+        if (!document.hidden && entering?.sent) cancelSignIn();
         returned();
         if (!document.hidden) quote();
         if (!document.hidden && (S.out || apple()) && S.step === T.LAST) dock();
@@ -723,6 +727,8 @@
           readStatus(null);
         };
         setInterval(ask, 20000); document.addEventListener('visibilitychange', ask);
+        addEventListener('pageshow', e => { if (e.persisted) ask(); });
+        addEventListener('online', ask);
       }
     },
     shown(quiet) {
