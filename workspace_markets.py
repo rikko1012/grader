@@ -597,9 +597,30 @@ def _pricing_view(gs, sport, now, eligible):
         return (int(depth >= 3) + int(len(by_line) > 1), depth, min(standard, 3),
                 max(q["seen"] for q, _ in m["quotes"].values()))
 
-    ranked = [(score, m) for m in markets.values() if (score := rank(m)) is not None]
-    out, used, count, trimmed = [], set(), 0, len(ranked) > PRICING_MARKETS
-    for _, m in heapq.nlargest(PRICING_MARKETS, ranked, key=lambda row: row[0]):
+    # Reserve the best complete market per stat before a busy prop family
+    # fills either worksheet budget. Only the ordinary top slice and one
+    # market per supported stat need to be retained for this selection.
+    leaders = {}
+
+    def candidates():
+        for i, m in enumerate(markets.values()):
+            score = rank(m)
+            if score is None:
+                continue
+            row = score, -i, m
+            stat = m["stat"]
+            if stat not in leaders or leaders[stat][0] < score:
+                leaders[stat] = row
+            yield row
+
+    top = heapq.nlargest(PRICING_MARKETS + 1, candidates())
+    ordered = sorted(leaders.values(), reverse=True)
+    ordered.extend(row for row in top if row is not leaders[row[2]["stat"]])
+    out, used, count, trimmed = [], set(), 0, False
+    for score, order, m in ordered:
+        if len(out) >= PRICING_MARKETS or count + 2 > PRICING_QUOTES:
+            trimmed = True
+            break
         entries = list(m["quotes"].values())
         if len(entries) > PRICING_PER_MARKET:
             # Preserve the first revision of each family even if one book has
@@ -616,7 +637,7 @@ def _pricing_view(gs, sport, now, eligible):
             trimmed = True
         if count + len(entries) > PRICING_QUOTES:
             trimmed = True
-            break
+            continue                 # a later complete, smaller market may still fit
         if len({catalog[q["book"]]["family"] for q, _ in entries}) < 2:
             continue
         prices, models = [], {}
@@ -635,7 +656,9 @@ def _pricing_view(gs, sport, now, eligible):
                     entry["model"] = models[line]
             prices.append(entry)
         count += len(prices)
-        out.append(dict(m, quotes=prices))
+        out.append((score, order, dict(m, quotes=prices)))
+    # Keep the original depth, freshness and stable tie order for display.
+    out = [m for _, _, m in sorted(out, reverse=True)]
     return {"books": {b: catalog[b] for b in sorted(used)}, "markets": out, "trimmed": trimmed,
             "gaps": sorted(flags) if not out else [], "source_max_age_s": CONSENSUS_MAX_AGE_S}
 
