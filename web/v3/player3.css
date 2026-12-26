@@ -2001,3 +2001,30 @@ html[data-ui-v3][data-theme=light] #u-hub #hub-detail.v3p-l3>.v3p-ladder{--ld-ok
     & [role=group] button{flex:1}
   }
 }
+
+/* Three stats need a balanced third row on compact cards. Use the actual
+   available width, including the desktop rail and the native app's scale. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-support-strip[data-n="3"] {
+  container-type:inline-size;
+}
+@container (max-width:325px) {
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-support-strip[data-n="3"] > div:last-child {
+    grid-column:1 / -1; grid-template-columns:minmax(0,1fr) auto;
+    align-items:center;gap:3px 10px;
+  }
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-support-strip[data-n="3"] > div:last-child b {
+    grid-area:1 / 2 / 3 / 3; font-size:18px;
+  }
+}
+
+/* Keep the scrolled tab strip legible even when Line Lab occupies the end. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in button[data-tab-edge][aria-selected="false"]:not(:focus-visible){
+  position:relative;color:transparent;
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in button[data-tab-edge][aria-selected="false"]:not(:focus-visible)::after{
+  content:"";position:absolute;top:calc(50% - 3px);width:6px;height:6px;
+  border:solid var(--c-muted);border-width:1.6px 1.6px 0 0;transform:rotate(45deg);left:7px;
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in button[data-tab-edge="back"][aria-selected="false"]:not(:focus-visible)::after{
+  transform:rotate(-135deg);left:auto;right:7px;
+}

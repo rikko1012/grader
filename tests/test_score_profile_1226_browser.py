@@ -174,8 +174,18 @@ def test_fantasy_reconciles_and_updates_on_touch(phone,monkeypatch,w):
     assert head.inner_text()=="8" and profile.locator("li b").all_text_contents()==["+10","-2"]
     assert box.locator('[data-v3p-bar="3"]:visible').first.get_attribute("aria-pressed")=="true"
     assert picker.bounding_box()["y"]==pytest.approx(y,abs=3)
+    nav = box.locator(".v3s-browse")
+    newer = nav.locator('[data-split-action="newer"]')
+    assert newer.get_attribute("aria-label") == "Newer result"
+    newer.click()
+    assert picker.input_value() == "2" and head.inner_text() == "14"
+    assert nav.locator("[data-split-action=older]").get_attribute("aria-disabled") == "false"
     picker.select_option("-1")
     assert head.inner_text()=="12"
+    assert newer.get_attribute("aria-label") == "Newest result"
+    newer.click()
+    assert picker.input_value() == "0" and head.inner_text() == "17"
+    assert newer.get_attribute("aria-disabled") == "true"
     assert not p.errors
 
 

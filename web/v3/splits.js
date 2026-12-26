@@ -783,18 +783,39 @@
     }
     const detail = plot.closest('.v3p-c2')?.querySelector('.v3p-c2__detail');
     if (!detail || bars.length < 2) return;
-    const at = bars.findIndex(el => el.getAttribute('aria-pressed') === 'true');
     const nav = document.createElement('div');
     nav.className = 'v3s v3s-browse';
-    const move = (direction, index, label) => button(direction,
+    const move = direction => button(direction,
       '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none"><path d="'
       + (direction === 'older' ? 'M12.5 4 6.5 10l6 6' : 'M7.5 4l6 6-6 6')
-      + '" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-      'data-index="' + index + '" aria-label="' + label + ' result" aria-disabled="' + (index < 0 || index >= bars.length) + '"');
-    nav.innerHTML = move('older', at < 0 ? 0 : at - 1, at < 0 ? 'Oldest' : 'Older')
-      + move('newer', at < 0 ? bars.length - 1 : at + 1, at < 0 ? 'Newest' : 'Newer');
+      + '" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+    nav.innerHTML = move('older') + move('newer');
     detail.before(nav);
     nav.lastElementChild.before(detail);
+    browseTargets(nav, bars);
+  }
+  function browseTargets(nav, bars) {
+    const at = bars.findIndex(el => el.getAttribute('aria-pressed') === 'true');
+    const set = (b, index, label) => {
+      b.dataset.index = index;
+      b.setAttribute('aria-disabled', String(index < 0 || index >= bars.length));
+      b.setAttribute('aria-label', label + ' result');
+    };
+    set(nav.firstElementChild, at < 0 ? 0 : at - 1, at < 0 ? 'Oldest' : 'Older');
+    set(nav.lastElementChild, at < 0 ? bars.length - 1 : at + 1, at < 0 ? 'Newest' : 'Newer');
+  }
+  // A game selected in the fantasy detail, on the chart or via the arrows must
+  // also be the one we rematch if the full history arrives after the tap.
+  function picked(box, index, bars) {
+    if (!active || active.box !== box || active.id !== box.dataset.id) return;
+    active.selectedIndex = index;
+    const nav = box.querySelector('.v3p-top2 .v3s-browse');
+    if (nav) browseTargets(nav, bars);
+    const chart = bars[0]?.closest('.v3s-scroll');
+    if (chart?.__grid?.dates) {
+      showSelectedDate(chart);
+      rangePosition(chart);
+    }
   }
   function rangePosition(chart) {
     const grid = chart.__grid, {n, range, visible, stride} = grid;
@@ -810,6 +831,29 @@
     }
     range.style.setProperty('--window-start', (100 * first / n) + '%');
     range.lastElementChild.firstChild.data = 'Swipe · ' + (first + 1) + '–' + (first + visible) + ' of ' + n;
+  }
+  // A chart tap moves the set of labelled dates. Reuse widths from layout
+  // and avoid remeasuring bars when the selected result changes.
+  function showSelectedDate(chart) {
+    const grid = chart.__grid;
+    if (!grid?.dates) return;
+    const {dates, spacing, word, n, apart} = grid;
+    const activeIndex = dates.findIndex(el => el.parentElement.getAttribute('aria-pressed') === 'true');
+    const anchor = activeIndex < 0 ? n - 1 : activeIndex;
+    grid.shownDates = [];
+    grid.first = null;
+    dates.forEach((el, i) => {
+      const show = (anchor - i) % spacing === 0 && !(i === 0 && grid.hideFirst);
+      if (show) grid.shownDates.push([i, el]);
+      const visibility = show ? 'visible' : 'hidden';
+      if (el.style.visibility !== visibility) el.style.visibility = visibility;
+    });
+    if (word) {
+      const date = dates[n - 1];
+      const separate = apart && date.style.visibility !== 'hidden';
+      date.style.translate = separate ? -apart / 2 + 'px' : '';
+      word.style.translate = separate ? apart / 2 + 'px' : '';
+    }
   }
   function layoutHistory(chart) {
     const width = chart.clientWidth;
@@ -827,29 +871,17 @@
     const stride = Math.max(step, usable / visible);
     plot.style.minWidth = (stride * n + own + line) + 'px';
     const dates = [...plot.querySelectorAll('[data-v3p-bar] small')];
-    const activeIndex = dates.findIndex(el => el.parentElement.getAttribute('aria-pressed') === 'true');
-    const anchor = activeIndex < 0 ? n - 1 : activeIndex;
-    const spacing = Math.max(1, Math.ceil((Math.max(...dates.map(el => el.offsetWidth)) + 7) / stride));
-    const shownDates = [];
-    dates.forEach((el,i) => {
-      /* the oldest game's date is wider than its bar: half of the first letter stood behind the numbers on the left */
-      const show = (anchor - i) % spacing === 0 && !(i === 0 && chart.__grid.narrow && el.offsetWidth > stride + 4);
-      if (show) shownDates.push([i, el]);
-      el.style.visibility = show ? 'visible' : 'hidden';
-    });
-    if (proj) {
-      // On a narrow phone the newest date is wider than its bar: it and the word under the projection give way to each other.
-      const word = plot.querySelector('.v3p-c2__proj small'), date = dates[n - 1];
-      plot.style.setProperty('--split-proj', own + 'px');
-      const apart = date.style.visibility === 'hidden' ? 0
-        : Math.max(0, (date.offsetWidth - stride) / 2 + 7 - (own - word.offsetWidth) / 2);
-      date.style.translate = apart ? -apart / 2 + 'px' : '';
-      word.style.translate = apart ? apart / 2 + 'px' : '';
-    }
+    if (proj) plot.style.setProperty('--split-proj', own + 'px');
+    const word = proj ? plot.querySelector('.v3p-c2__proj small') : null;
+    const widths = dates.map(el => el.offsetWidth);
+    const spacing = Math.max(1, Math.ceil((Math.max(...widths) + 7) / stride));
+    const apart = !word ? 0 : Math.max(0, (widths[n - 1] - stride) / 2 + 7 - (own - word.offsetWidth) / 2);
+    Object.assign(chart.__grid, {stride, visible, dates, word, spacing, apart,
+      hideFirst: chart.__grid.narrow && widths[0] > stride + 4});
+    showSelectedDate(chart);
     const canScroll = chart.scrollWidth > width + 1;
     chart.tabIndex = canScroll ? 0 : -1;
     if (end) chart.scrollLeft = chart.scrollWidth;
-    Object.assign(chart.__grid, {stride, visible, shownDates, first:null});
     range.hidden = !canScroll;
     range.style.setProperty('--window-size', (100 * visible / n) + '%');
     rangePosition(chart);
@@ -1647,5 +1679,5 @@
     if (c.r.sport === 'soccer') Object.assign(extras, soccerPanel(c, data.soccer));
     return extras;
   }
-  V.splits = {prepare, release, panels, controls, log, segments, flags, capture, restore};
+  V.splits = {prepare, release, picked, panels, controls, log, segments, flags, capture, restore};
 })();

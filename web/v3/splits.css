@@ -463,3 +463,20 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll table{border
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll tr>:first-child{position:sticky;left:0;background:var(--c-raise);box-shadow:1px 0 0 var(--c-line);z-index:1}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll tr>th{z-index:2}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll tr>th:first-child{z-index:3;box-shadow:1px 1px 0 var(--c-line)}
+
+/* Fit Splits, Tonight, and the line control in the chart itself. At narrow
+   widths give the line its own row and keep both tap targets full-sized. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools{container:quick-line / inline-size}
+@container quick-line (max-width:345px) {
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-row>button{padding-inline:6px;gap:4px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-row>button:nth-last-child(2) svg{display:none}
+}
+@container quick-line (max-width:303px) {
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-row>button svg{display:none}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-row>button{padding-inline:5px}
+}
+@container quick-line (max-width:281px) {
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-row>button{flex:1 0 auto}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-row:has(>button+button) .v3s-step{flex-basis:100%;justify-content:space-between}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-step button{min-width:52px}
+}

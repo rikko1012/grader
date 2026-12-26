@@ -1523,6 +1523,22 @@
       select.add(new Option(b.textContent, b.dataset.v3pTab, false, b.getAttribute('aria-selected') === 'true'));
     });
     picker.__strip = strip;
+    // Clip only the text on a partly visible tab. Its label, focus, swipe area
+    // and picker option remain available. No layout reads on a scroll event.
+    if (picker.__edges) picker.__edges.disconnect();
+    if (window.IntersectionObserver) {
+      picker.__edges = new IntersectionObserver(function (changes) {
+        changes.forEach(function (entry) {
+          var b = entry.target, r = entry.boundingClientRect, area = entry.intersectionRect;
+          if (!entry.rootBounds || !area.width || area.width >= r.width * .9 || r.width > entry.rootBounds.width) {
+            b.removeAttribute('data-tab-edge');
+          } else {
+            b.dataset.tabEdge = r.left < entry.rootBounds.left - 1 ? 'back' : 'more';
+          }
+        });
+      }, {root:strip, threshold:[0, .9, 1]});
+      [].forEach.call(strip.children, function (b) { picker.__edges.observe(b); });
+    }
     strip.addEventListener('scroll', function () { tabEdges3(strip); }, {passive: true});
     if (!cardsOn()) fitTabPicker(strip);          /* cards-1222: measured with the tab in view, on the next frame (paint3) */
   }
@@ -2194,16 +2210,15 @@
       + (profile ? '<p><b>' + esc(raw(fs.projection)) + '</b> weighted average over ' + fs.n + ' games. Recent games count more.</p>' : '')
       + '<small>' + esc([fs.source, rule].filter(Boolean).join(' · ')) + '</small></section>';
   }
-  function chart2Html(r, doc, st, id, study) {
+  function chart2Html(r, doc, st, id, study, selection) {
     var title = '<h4>Recent results</h4>';
     if (!doc) return '<section class="v3p-c2 is-loading" aria-busy="true" aria-label="Recent results">' + title + '<div class="v3p-c2__skel"></div></section>';
-    var all = series(doc), line = lineNum(r.offer.line), side = sideOf(r, st), stat = L3 ? stat3(r) : r.market.stat_label || '', per = L3 ? per3(r) : r.market.period_label || '';
+    var all = study ? study.filtered : series(doc), line = lineNum(r.offer.line), side = sideOf(r, st), stat = L3 ? stat3(r) : r.market.stat_label || '', per = L3 ? per3(r) : r.market.period_label || '';
     /* A soccer full-match line can have regulation-only history. Keep the offer's
        period on the selection while labelling every result with its actual scope. */
     var rh = r.history || {};
     if (rh.scope && rh.scope_label && rh.scope !== r.market.period) per = rh.scope_label;
     if (study) {
-      all = study.filtered;
       line = study.line;
       if (!study.comparable && study.scope) per = study.scope;
     }
@@ -2222,10 +2237,31 @@
       var why = doc.history && typeof doc.history.unavailable === 'string' ? doc.history.unavailable : 'No completed ' + unitOf(r, 2) + ' of ' + (stat || 'this stat') + (per ? ', ' + per : '') + ' on file.';
       return '<section class="v3p-c2 is-empty" aria-label="Recent results"><header><div>' + title + sub + '</div></header><p class="v3p-c2__none">' + esc(why) + '</p></section>';
     }
+    var w = chartN(id, all), n = w.n, sizes = w.sizes;
+    var list = all.slice(0, n);
+    var sel = CHSEL[id] != null && CHSEL[id] < n ? CHSEL[id] : -1;   /* no bar picked until the member taps one */
+    var state = function (v) { return line == null ? '' : v === line ? 'is-push' : L3 ? (v > line ? 'is-over' : 'is-under') : side ? ((side === 'over' ? v > line : v < line) ? 'is-hit' : 'is-miss') : v > line ? 'is-over' : 'is-under'; };
+    var word = function (v) { return line == null ? '' : v === line ? 'Push at ' + line : (v > line ? 'Over ' : 'Under ') + line + ' by ' + raw(Math.abs(v - line)); };
+    var detail;
+    if (sel < 0) detail = '<div class="v3p-c2__detail is-hint" aria-live="polite"><p>Tap a bar to see that ' + esc(unitOf(r, 1)) + '.</p></div>';
+    else {
+      var g = list[sel], sc = state(g.value);
+      var maps = (g.maps || []).map(function (m, i) { return g.values && g.values[i] != null ? mapName(m) + ' ' + raw(g.values[i]) : mapName(m); }).filter(Boolean);
+      detail = '<div class="v3p-c2__detail" aria-live="polite"><p class="v3p-c2__who"><b>' + esc(niceDate(g.date) || String(g.date || '')) + '</b>' + (g.opponent ? ' vs ' + esc(g.opponent) : '') + (study && V.splits.flags(g) ? ' · ' + esc(V.splits.flags(g)) : '') + '</p>'
+        + '<p class="v3p-c2__res"><b class="sc-num">' + esc(raw(g.value)) + '</b> ' + esc(stat) + (word(g.value) ? ' <span class="v3p-c2__st ' + sc + '">' + esc(word(g.value)) + '</span>' : '') + '</p>'
+        + (g.champs && g.champs.some(Boolean)
+          ? '<p class="v3p-c2__more">' + esc(per) + '</p><ul class="v3p-c2__games">' + (g.maps || []).map(function (m, i) { var c = g.champs[i]; return '<li>' + (c ? artHtml('champ', c, 'is-sm') : '') + '<span><small>' + esc(mapName(m)) + '</small><b>' + esc(c || '—') + '</b></span>' + (g.values && g.values[i] != null ? '<i class="sc-num">' + esc(raw(g.values[i])) + '</i>' : '') + '</li>'; }).join('') + '</ul></div>'
+          : '<p class="v3p-c2__more">' + esc([per].concat(maps).filter(Boolean).join(' · ')) + '</p></div>');
+    }
+    var parts = function () { return study && study.changed ? '' : fantasyParts(r, doc, list, sel); };
+    var inspect = function () { return (L3 && V.inspectLine && !(study && study.changed) ? V.inspectLine({r: r, doc: doc, line: line, side: side, list: list, sel: sel, stat: stat, period: per,
+          grade: !r.extra && doc.grade_inputs && doc.grade_inputs.sport === r.sport && sameBlock(r, doc.grade_inputs) ? doc.grade_inputs : null}) : ''); };
+    // A finger can pass ten bars before the next frame. Render just the selected
+    // observation while dragging. The settled view still uses the full renderer.
+    if (selection) return detail + parts() + (selection === 'change' ? inspect() : '');
+    var vals = list.map(function (g) { return g.value; });
     var thru = historyThrough(study ? {history: {series: study.rows}} : doc);
     if (thru) sub += '<p class="v3p-c2__ctx v3p-thru" data-v3p-thru>' + esc(thru + '. ' + afterThrough(r, doc, study ? study.rows : null)) + '</p>';
-    var w = chartN(id, all), n = w.n, sizes = w.sizes;
-    var list = all.slice(0, n), vals = list.map(function (g) { return g.value; });
     var proj = chartProj(r, study);
     var extent = vals.concat(line != null ? [line] : [], proj != null ? [proj] : []);
     var signed = L3 && (extent.some(function (v) { return v < 0; }) || (r.sport === 'nhl' && r.market.stat === 'plus_minus'));
@@ -2235,9 +2271,6 @@
       if (!signed) return '--h:' + Math.max(3, Math.min(100, pos(v) * 100)).toFixed(1) + '%';
       return '--magnitude:' + (Math.abs(v) / hi / 2).toFixed(6) + ';--base:' + Math.min(.5, pos(v)).toFixed(6);
     };
-    var sel = CHSEL[id] != null && CHSEL[id] < n ? CHSEL[id] : -1;   /* no bar picked until the member taps one */
-    var state = function (v) { return line == null ? '' : v === line ? 'is-push' : L3 ? (v > line ? 'is-over' : 'is-under') : side ? ((side === 'over' ? v > line : v < line) ? 'is-hit' : 'is-miss') : v > line ? 'is-over' : 'is-under'; };
-    var word = function (v) { return line == null ? '' : v === line ? 'Push at ' + line : (v > line ? 'Over ' : 'Under ') + line + ' by ' + raw(Math.abs(v - line)); };
     var pick = r.sport === 'lol' && POOLSEL[id] && window.ScoutArt ? window.ScoutArt.key('champ', POOLSEL[id]) : null;
     var hasPick = function (g) { return (g.champs || []).some(function (c) { return c && window.ScoutArt.key('champ', c) === pick; }); };
     if (pick && !list.some(hasPick)) pick = null;
@@ -2405,17 +2438,6 @@
       }
     }
     var short = study ? (n === all.length ? (study.changed ? ', all matching results' : ', all available results') : '') : [5, 10, 20].indexOf(n) < 0 ? ', every result on file' : '';
-    var detail;
-    if (sel < 0) detail = '<div class="v3p-c2__detail is-hint" aria-live="polite"><p>Tap a bar to see that ' + esc(unitOf(r, 1)) + '.</p></div>';
-    else {
-      var g = list[sel], sc = state(g.value);
-      var maps = (g.maps || []).map(function (m, i) { return g.values && g.values[i] != null ? mapName(m) + ' ' + raw(g.values[i]) : mapName(m); }).filter(Boolean);
-      detail = '<div class="v3p-c2__detail" aria-live="polite"><p class="v3p-c2__who"><b>' + esc(niceDate(g.date) || String(g.date || '')) + '</b>' + (g.opponent ? ' vs ' + esc(g.opponent) : '') + (study && V.splits.flags(g) ? ' · ' + esc(V.splits.flags(g)) : '') + '</p>'
-        + '<p class="v3p-c2__res"><b class="sc-num">' + esc(raw(g.value)) + '</b> ' + esc(stat) + (word(g.value) ? ' <span class="v3p-c2__st ' + sc + '">' + esc(word(g.value)) + '</span>' : '') + '</p>'
-        + (g.champs && g.champs.some(Boolean)
-          ? '<p class="v3p-c2__more">' + esc(per) + '</p><ul class="v3p-c2__games">' + (g.maps || []).map(function (m, i) { var c = g.champs[i]; return '<li>' + (c ? artHtml('champ', c, 'is-sm') : '') + '<span><small>' + esc(mapName(m)) + '</small><b>' + esc(c || '—') + '</b></span>' + (g.values && g.values[i] != null ? '<i class="sc-num">' + esc(raw(g.values[i])) + '</i>' : '') + '</li>'; }).join('') + '</ul></div>'
-          : '<p class="v3p-c2__more">' + esc([per].concat(maps).filter(Boolean).join(' · ')) + '</p></div>');
-    }
     var seg = sizes.length > 1 ? '<div class="v3p-c2__seg" role="group" aria-label="Results shown">' + sizes.map(function (s) { return '<button type="button" data-v3p-n="' + s + '" aria-pressed="' + (s === w.chosen) + '">' + (s === 'all' ? 'All' : 'L' + s) + '</button>'; }).join('') + '</div>' : '';
     var leg = function (c, label) { return '<span><i class="' + c + '"></i>' + esc(label) + '</span>'; };
     var legend = line == null ? '' : L3 ? leg('is-over', 'Over ' + line) + leg('is-under', 'Under ' + line) + (t && t.push ? leg('is-push', 'Push') : '') : (side ? leg('is-hit', cap1(side) + ' ' + line) + leg('is-miss', (side === 'over' ? 'Under ' : 'Over ') + line) : leg('is-over', 'Over ' + line) + leg('is-under', 'Under ' + line)) + (t && t.push ? leg('is-push', 'Push') : '');
@@ -2434,11 +2456,11 @@
       + '<div class="v3p-c2__plot' + (signed ? ' is-signed' : '') + (years ? ' has-years' : '') + (projBar ? ' has-proj' : '') + '"' + (line != null || n > 20 ? ' style="' + (line != null ? '--ln:' + (pos(line) * 100).toFixed(1) + '%;--line-height:' + pos(line).toFixed(6) + ';' : '') + (n > 20 ? 'min-width:' + (n * 28 + 60) + 'px' : '') + '"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars' + (n > 12 ? ' is-many' : n > 6 ? ' is-some' : '') + '" data-n="' + n + '">' + bars + '</div>' + projBar + '</div>'
       + (study && n > 20 ? '</div>' : '')
       + '<p class="v3p-c2__cap">Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + ', oldest to newest' + (line != null ? ' · dashed line = ' + esc(line) : '') + (stacked ? ' · Maps stack from the bottom.' : '') + (marked ? ' · ● Long map or blowout' : '') + '</p>'
+      + detail
       + parlayStrip
       + supportStrip
-      + detail + (study && study.changed ? '' : fantasyParts(r, doc, list, sel))
-      + (L3 && V.inspectLine && !(study && study.changed) ? V.inspectLine({r: r, doc: doc, line: line, side: side, list: list, sel: sel, stat: stat, period: per,
-          grade: !r.extra && doc.grade_inputs && doc.grade_inputs.sport === r.sport && sameBlock(r, doc.grade_inputs) ? doc.grade_inputs : null}) : '')
+      + parts()
+      + inspect()
       + (study ? V.splits.log(study, list, stat) : L3 ? '<details class="v3p-c2__tbl"><summary>View as a table</summary><div class="v3p-c2__scroll"><table><thead><tr><th>Date</th><th>Opponent</th><th>' + esc(per || 'Period') + '</th><th class="r">' + esc(stat) + '</th><th class="r">Result</th></tr></thead><tbody>'
         + list.map(function (g) { return '<tr><td>' + esc(niceDate(g.date) || '') + '</td><td>' + esc(g.opponent || '—') + '</td><td>' + esc((g.maps || []).map(mapName).join(', ') || '—') + '</td><td class="r sc-num">' + esc(raw(g.value)) + '</td><td class="r">' + esc(line == null ? '—' : g.value === line ? 'Push' : g.value > line ? 'Over' : 'Under') + '</td></tr>'; }).join('') + '</tbody></table></div></details>' : '')
       + '<p class="v3p-c2__foot"><span class="v3p-c2__legend">' + legend + '</span><span>' + (study && study.changed ? 'Historical results only. Your selected offer and forecast are unchanged.' : line == null ? 'Historical results only.' : 'Results use today’s line. The forecast is shown separately.') + '</span></p></section>'
@@ -3005,7 +3027,7 @@
     if (panels.markets) aboveTabs = put(box, 'v3p-market-links', panels.markets, aboveTabs);
     else drop(box, 'v3p-market-links');
     var tabs = put(box, 'v3p-tabs3', tabs3Html(box, r, cur, g, panels), aboveTabs);
-    last.chart = function () { return chart2Html(r, doc, st, id, study); };
+    last.chart = function (selection) { return chart2Html(r, doc, st, id, study, selection); };
     if (!study || study.researchState !== 'loading') { last.tabs = {}; EXTRA_TABS.forEach(function (t) { if (panels[t[0]]) last.tabs[t[0]] = panels[t[0] + 'Label'] || t[1]; }); }
     tabPicker3(tabs);
     if (cardsOn() && strip0 !== tabs.firstElementChild) {
@@ -3366,9 +3388,13 @@
     }
     if (t.hasAttribute('data-v3p-bar')) {
       var bi = +t.getAttribute('data-v3p-bar'), barY = t.getBoundingClientRect().top;
-      if (CHSEL[id] === bi && box.querySelector('.v3p-top2 .v3p-fantasy')) delete CHSEL[id];
-      else CHSEL[id] = bi;
-      paint();
+      var targetIndex = CHSEL[id] === bi && box.querySelector('.v3p-top2 .v3p-fantasy') ? -1 : bi;
+      if (L3 && id === last.id && last.chart && t.closest('.v3p-top2') && box.querySelector('.v3p-top2 .v3p-c2__detail')) {
+        pickBar(box, targetIndex, true);
+      } else {
+        if (targetIndex < 0) delete CHSEL[id]; else CHSEL[id] = bi;
+        paint();
+      }
       var nb = box.querySelector('[data-v3p-bar="' + bi + '"]');
       if (nb) {
         var dy = nb.getBoundingClientRect().top - barY;
@@ -3582,7 +3608,7 @@
     var box = el.closest('#hub-detail'), i = Number(el.value);
     if (!box || !last.chart || box.dataset.id !== last.id || !Number.isInteger(i) || i < -1 || i >= el.options.length-1) return;
     var y = el.getBoundingClientRect().top;
-    pickBar(box, i);
+    pickBar(box, i, true);
     var fresh = box.querySelector('.v3p-top2 select[data-fantasy-game]');
     if (!fresh) return;
     fresh.focus({preventScroll:true});
@@ -3590,15 +3616,30 @@
     if (Math.abs(delta) > .5) box.scrollTop += delta;
     last.top = box.scrollTop;
   });
-  function pickBar(box, i) {
+  function pickBar(box, i, change) {
     if (i >= 0) CHSEL[box.dataset.id] = i; else delete CHSEL[box.dataset.id];
-    box.querySelectorAll('.v3p-top2 [data-v3p-bar]').forEach(function (b) { b.setAttribute('aria-pressed', String(+b.getAttribute('data-v3p-bar') === i)); });
+    var bars = [].slice.call(box.querySelectorAll('.v3p-top2 [data-v3p-bar]'));
+    bars.forEach(function (b) {
+      var pressed = String(+b.dataset.v3pBar === i);
+      if (b.getAttribute('aria-pressed') !== pressed) b.setAttribute('aria-pressed', pressed);
+    });
+    if (V.splits && V.splits.picked) V.splits.picked(box, i, bars);
     var now = box.querySelector('.v3p-top2 .v3p-c2__detail'), t = document.createElement('template');
-    t.innerHTML = last.chart ? last.chart() : '';
+    t.innerHTML = last.chart ? last.chart(change ? 'change' : 'drag') : '';
     var next = t.content.querySelector('.v3p-c2__detail');
-    if (now && next) { now.className = next.className; now.innerHTML = next.innerHTML; }
+    if (now && next) {
+      now.className = next.className;
+      now.innerHTML = next.innerHTML;
+      // Discard the old HTML fingerprint. A subsequent filter or window change
+      // can render the original string with a newly unselected chart.
+      now.closest('.v3p-top2').__html = null;
+    }
     var oldScore = box.querySelector('.v3p-top2 .v3p-fantasy'), nextScore = t.content.querySelector('.v3p-fantasy');
     if (oldScore && nextScore) oldScore.replaceWith(nextScore);
+    if (change) {
+      var oldStudy = box.querySelector('.v3p-top2 .li-study'), nextStudy = t.content.querySelector('.li-study');
+      if (oldStudy && nextStudy) { nextStudy.open = oldStudy.open; oldStudy.replaceWith(nextStudy); }
+    }
     if (observer) observer.takeRecords();
   }
   function slide(e) {
