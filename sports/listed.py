@@ -201,6 +201,8 @@ class Observer:
         self.leagues = {}
         self.nfl_clocks = {}
         self.nba_clocks = {}
+        self.nba_single_ids = set()
+        self.nba_flagged_clocks = {}
         self.punter_refs = {}
         self.punter_slots = []
         self.drops = Counter()
@@ -300,11 +302,12 @@ class Observer:
                         and all(re.fullmatch(r"[1-9][0-9]{0,19}", x) for x in (offer[0], offer[2][1], offer[3][1]))):
                     self.nfl_clocks[offer[0]] = a.get("game_id")
                 if (a.get("league_ppid") == "NBA" and offer[-1] and a.get("is_promo") is False
-                        and a.get("event_type") == "team" and a.get("projection_type") == "Single Stat"
+                        and a.get("event_type") in ("team", "combo") and a.get("projection_type") == "Single Stat"
                         and isinstance(a.get("description"), str) and len(a["description"]) <= 48
                         and isinstance(a.get("game_id"), str) and len(a["game_id"]) <= 90
                         and all(re.fullmatch(r"[1-9][0-9]{0,19}", x) for x in (offer[0], offer[2][1], offer[3][1]))):
-                    self.nba_clocks[offer[0]] = (a["game_id"], a["description"])
+                    clocks = self.nba_clocks if a["event_type"] == "team" else self.nba_flagged_clocks
+                    clocks[offer[0]] = (a["game_id"], a["description"])
                 self.buffer.append(offer)
         elif k == "included":
             name = r["type"]
@@ -322,6 +325,10 @@ class Observer:
             if name in ("league", "duration"):
                 value = a["name"]
             elif name == "new_player":
+                if (a.get("combo") is True and a.get("league") == "NBA"
+                        and re.fullmatch(r"NBA_player_[A-Za-z0-9]{6,64}", str(a.get("ppid", "")))
+                        and a.get("name") and (a.get("display_name") or a["name"]) == a["name"]):
+                    self.nba_single_ids.add(pair)
                 value = (
                     a.get("display_name") or a["name"],
                     a.get("team"),
@@ -596,13 +603,28 @@ class Observer:
         """Same response, exact fixture, team and full player name. No player ID substitutions."""
         from history_point import paired
 
-        singles = {}
-        for key, league, person, *rest in self.buffer:
+        singles, flagged = {}, {}
+        for key, league, person, game, *rest in self.buffer:
             r = rows.get(key)
             player = self.refs.get(person)
-            if (r and not r[14] and r[10] == "full_game" and rest[-1]
-                    and player and player[3] is False and player[4] == self.refs[league] == "NBA"):
-                singles.setdefault((r[2], r[1], r[4], r[5]), set()).add(r[3])
+            if (not r or r[14] or r[10] != "full_game" or not rest[-1] or not player
+                    or player[4] != "NBA" or self.refs[league] != "NBA"):
+                continue
+            who = (r[2], r[1], r[4], r[5])
+            if player[3] is False:
+                singles.setdefault(who, set()).add(r[3])
+            # A provider can flag a single player's entire full-game inventory
+            # as combo. Only corroborate the already normalized individual if
+            # the native player namespace, fixture, clock and opponent agree
+            # independently for two distinct stats. Never use a pair as proof.
+            elif (player[3] is True and person in self.nba_single_ids
+                  and self.nba_clocks.get(game) and r[1] == timestamp(self.refs[game][0])
+                  and self.nba_flagged_clocks.get(key) == (self.nba_clocks[game], r[6])
+                  and os.getenv("SPORTS_PP_FLAGGED_ANCHOR_1226", "1") == "1"):
+                flagged.setdefault((who, r[3]), set()).add(r[8])
+        for (who, pid), stats in flagged.items():
+            if len(stats) >= 2:
+                singles.setdefault(who, set()).add(pid)
         for key in tips:
             r = rows.get(key)
             if not r:
