@@ -980,6 +980,10 @@ def record_of(lg, doc, m, q, view):
          "lean": lean, "start": ev.get("start_utc"), "started": bool(ev.get("started") or ev.get("locked")), "e": m.get("e"), "pid": m.get("pid"), "name": m.get("n") or "", "team": team, "st": m.get("st"),
          "scope": scope, "rev": rec["offer"]["revision"], "read_rev": rec["scout"]["read_rev"], "rid": rid, "pkey": pkey, "variant":q.get('v'),
          "line_type": rec["market"]["line_type"], "oid": oid}
+    if wh and signal.get("wh"):
+        x["gen_wh"] = signal["wh"]            # wh=1 below loses the distinction between cw-1204 and cw-1204b
+    if signal.get("b"):
+        x["gen_hold"] = signal["b"]            # private source reason for Auto-build, never in member board bytes
     if rec["scout"].get("ga"):
         x["ga"] = rec["scout"]["ga"]
     if str(signal.get("b") or "").startswith("av_"):

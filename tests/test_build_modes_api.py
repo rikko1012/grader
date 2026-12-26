@@ -205,7 +205,9 @@ def test_the_flag_off_and_the_default_build_are_byte_identical(fx, monkeypatch):
         on, top = raw(q), raw(q + "&mode=top")
         monkeypatch.setenv("SCOUT_BUILD_MODES", "0")
         off, asked = raw(q), raw(q + "&mode=corr&window=3")
-        assert on[0] == 200 and on == off == top == asked and b'"mode"' not in on[1] and len(on[2][0]) == 16
+        assert on[0] == 200 and on == off == top == asked and b'"mode"' not in on[1]
+        # The source eligibility decision partitions builds independently of mode.
+        assert len(on[2]) == 1 and len(on[2][0]) == 17 and on[2][0][-1] is sq.source_holds_on()
     assert calls and all(c == (2, {}) for c in calls)
     assert get(fx, "build-games?platform=underdog")[0] == 404
 

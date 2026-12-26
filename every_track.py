@@ -257,7 +257,12 @@ def picked(srv, leg, now):
     then the sport's own check decides (it takes only its model's own slip letters)."""
     wa = _wa()
     got = _find(srv, leg["sport"], leg["book"], leg["row_id"])
+    import slip_quality as sq
+    if got and sq.source_exclusion(got["rec"], got.get("x")):
+        return {"ok": False, "problems": [wa._pr(2, "not_gradable", NOT_NOW)], "current": None}
     rec = grade_every.member_row(leg["sport"], got["rec"]) if got else None
+    if rec and sq.source_exclusion(rec):
+        return {"ok": False, "problems": [wa._pr(2, "not_gradable", NOT_NOW)], "current": None}
     side_line = bool(rec) and bool((rec.get("scout") or {}).get("std"))
     res = None if side_line else check(srv, leg, now)
     if side_line:
@@ -298,6 +303,8 @@ def board_pick(srv, leg, snap, feeds, now):
         if not got:
             return check(srv, leg, now)
         raw = got["rec"]
+    if sq.source_exclusion(raw, x):
+        return {"ok": False, "problems": [wa._pr(2, "not_gradable", NOT_NOW)], "current": None}
     snap = dict(snap or {})
     if not gen_sports.needs_board(sport, raw, now):
         return None

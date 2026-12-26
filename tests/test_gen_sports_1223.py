@@ -70,6 +70,18 @@ def recheck(fx, legs, automated=True, user="u1"):
 
 @pytest.fixture
 def gen(ns, every, monkeypatch):  # noqa: F811
+    # The generic receipt projects 15.2 for all sports. Positive CFB controls
+    # need a comparable projection for 2.5 receptions. The old outlier is
+    # exercised separately in test_gen_native_holds_1226.
+    from sports.tests import test_new_sports_member_1211 as source
+    receipt = source.receipt
+
+    def projected(o, *args, **kwargs):
+        if o["sport"] == "cfb" and o["stat"] == "rec" and o["line"] == 2.5:
+            kwargs.setdefault("projection", 3.2)
+        return receipt(o, *args, **kwargs)
+
+    monkeypatch.setattr(source, "receipt", projected)
     monkeypatch.setenv("SCOUT_GEN_ALL_SPORTS", "1")
     return ns
 

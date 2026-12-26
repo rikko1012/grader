@@ -68,10 +68,14 @@ def row_of(sport, x):
     """One index row as members read it, with the two facts slip_quality.exclusion asks for: pick_ok (its model's own slip letter, or a
     line the board graded and staked) and result_ok (Grader can read how it ends)."""
     raw = x["rec"]
+    if sq.source_exclusion(raw, x):
+        return raw
     o = raw.get("offer") or {}
     if not ((o.get("over") or {}).get("offered") and (o.get("under") or {}).get("offered")):
         return raw                                          # a one-sided line is never on a slip: nothing more to work out
     rec = grade_every.member_row(sport, raw)
+    if why := sq.source_exclusion(rec):
+        return dict(rec, gen_why=why, pick_ok=False, result_ok=False)
     sc = rec.get("scout") or {}
     if sc.get("ga"):
         ok = sc["ga"] == grade_every.MARK and (sc.get("units") or 0) > 0 and every_track.on()
@@ -98,13 +102,13 @@ def raw_of(sport, x):
     return wa.record_of(x) if sport == "cs2" else x if sport == "dota" else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
 
 
-def letter_ok(rec):
+def letter_ok(rec, *, generated=True):
     """The board shows B or better with a stake on this line, on a side the app offers."""
     sc, o = rec.get("scout") or {}, rec.get("offer") or {}
     units = sc.get("units")
     return (sc.get("grade") in sq.NEWER_GRADES and sq._num(units) and units > 0 and sc.get("side") in ("over", "under")
             and bool((o.get(sc["side"]) or {}).get("offered")) and (rec.get("state") or {}).get("kind") == "ok"
-            and not any(sc.get(k) for k in ("hold", "std", "letter_held", "chance_withheld")))
+            and (not generated or not sq.source_exclusion(rec)) and not any(sc.get(k) for k in ("hold", "std", "letter_held", "chance_withheld")))
 
 
 def readable(sport, x, raw, rec, snap=None):
@@ -143,7 +147,11 @@ def board_row(sport, x, raw, snap=None):
         return None, None
     if (sc.get("offer_fact") or {}).get("actionable") is False:
         return None, "side"
+    if why := sq.source_exclusion(raw, x):
+        return None, why
     rec = grade_every.member_row(sport, raw)
+    if why := sq.source_exclusion(rec):
+        return None, why
     if not letter_ok(rec):
         shown = rec.get("scout") or {}
         return None, "grade" if shown.get("grade") and not shown.get("std") and not shown.get("hold") else None
@@ -162,6 +170,9 @@ def with_board(sport, recs, rows, snap, now):
     out = []
     for rec, (x, raw) in zip(recs, rows):
         try:
+            if why := sq.source_exclusion(raw, x):
+                out.append(dict(rec, gen_why=why))
+                continue
             if not (rec.get("scout") or {}).get("std") and sq.exclusion(rec, now, None, True) in OWN and sq.exclusion(rec, now, None, True, relaxed=True) is not None:
                 new, why = board_row(sport, x, raw, snap)
                 if new is not None:

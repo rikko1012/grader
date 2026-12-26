@@ -388,6 +388,47 @@ def slip_team(rec):
     return p.get("team") or ""
 
 
+def source_holds_on():
+    import os
+    return os.environ.get("SCOUT_GEN_SOURCE_HOLDS", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def source_exclusion(rec, x=None):
+    """Auto-build only. Consult the native record before a board read can replace it,
+    and the displayed estimate afterwards. Closed letters alone remain eligible."""
+    if not source_holds_on():
+        return None
+    sc, x = rec.get("scout") or {}, x or {}
+    fact, hold = sc.get("offer_fact") or {}, sc.get("hold")
+    hold = hold if isinstance(hold, dict) else {}
+    if fact.get("actionable") is False:
+        return "side"
+    # cw-1204b marks every held NBA/NFL row, including a closed letter.
+    # cw-1204 instead identifies an extreme estimate even behind a gate.
+    gate_only = (rec.get("sport") in ("nba", "nfl") and x.get("gen_hold") == "gate"
+                 and x.get("gen_wh") == "cw-1204b")
+    if (sc.get("reliability") or sc.get("source_hold")
+            or (not gate_only and (sc.get("chance_withheld") or fact.get("chance_withheld")
+                                   or x.get("wh") or x.get("gen_wh") == "cw-1204"))):
+        return "held"
+    # Primary sports keep the unaltered q.x.b in their private index. Shared
+    # records and older snapshots carry the corresponding published short label.
+    code = str(x.get("gen_hold") or x.get("av") or hold.get("code") or hold.get("b") or "")
+    if (code.startswith(("role_", "ratio_", "av_"))
+            or code in ("small_low", "unsupported", "certain", "books_disagree", "starter_change", "ruled_out")
+            or hold.get("short") in ("Projection far below line", "Projection far above line", "Outside tested range",
+                                     "Forecast out of range", "Books disagree", "Starting lineup changed", "Ruled out",
+                                     "Injured reserve", "Suspended", "Inactive", "Low initial estimate",
+                                     "High initial estimate", "One-sided forecast")):
+        return "held"
+    # rg-1203 boundaries. Compare the projection on the shown grade, including
+    # a book-only listing with no original model estimate.
+    line, mu = (rec.get("offer") or {}).get("line"), sc.get("projection")
+    if sc.get("ga") and sc.get("ap") and _num(line) and line >= 1 and _num(mu) and (mu < .5 * line or mu > 2 * line):
+        return "degenerate"
+    return None
+
+
 def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
     """None when this record is a pool leg, else the reason it is not. feeds: {platform: {"state"}} of the record's sport.
     relaxed: also accept an NBA / NFL C letter and a side the books put between 47% and the app's own floor (pool's reserve only)."""
@@ -401,6 +442,8 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
     newer = board or sport in NEWER_SPORTS and gen_all_on()
     if sport not in SPORTS and not newer:
         return "sport"
+    if why := source_exclusion(rec):
+        return why
     if rec.get("gen_why"):                          # gen-2: what the board shows for this line is why it stays off (no B or better there)
         return rec["gen_why"]
     if newer and not ((offer.get("over") or {}).get("offered") and (offer.get("under") or {}).get("offered")):

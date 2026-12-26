@@ -3712,7 +3712,7 @@ def _slugless_canon(index, canon):
 def _pool_matches(hit, snap, sport, grades=True):
     """The kept pool is the one of this board. grades (gen-2): and of the grades its members read now; the number of that board, never the
     board, so nothing old stays in memory. A build that already holds the pool's legs asks without them (_reserve_legs)."""
-    if not hit or hit[0] is not snap["body"]:
+    if not hit or hit[0] is not snap["body"] or hit[-1] != sq.source_holds_on():
         return False
     if grades and sport not in NEW_SPORTS and len(hit) > 6 and hit[6] != (grade_every.mark(sport) if gen_sports.board_on() else "off"):
         return False
@@ -3771,6 +3771,8 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
                 rec = (gen_sports.row_of(sport, x) if sport in NEW_SPORTS else record_of(x) if sport == "cs2" else x if sport == "dota"
                        else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"]))
                 raw = rec
+                if sport in ("nba", "nfl") and (why := sq.source_exclusion(rec, x)):
+                    rec = dict(rec, gen_why=why)
                 if sport in ("nba", "nfl") and x.get("ab_profile"):
                     rec = dict(rec, _ab_profile=x["ab_profile"])
                 if canon:
@@ -3824,7 +3826,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
                         leg["source_event"] = source_event
         _SLIP_RESERVE[sport] = (legs, spare)
         _SLIP_POOL[sport] = (body, table, legs, why, books, made if sport in NEW_SPORTS else snap.get("index") if sport in ("nba", "nfl") else None,
-                             *(() if sport in NEW_SPORTS else (made if gen_sports.board_on() else "off",)))
+                             *(() if sport in NEW_SPORTS else (made if gen_sports.board_on() else "off",)), sq.source_holds_on())
         _pool_time(sport, laps + [time.perf_counter()])
         if books_out is not None:
             books_out.update(books)
@@ -4590,7 +4592,7 @@ def get_generate(h, srv, q, member, scratch, name, *, view=None):
         return None
     key = ("ws_gen", o["platform"], o["entry_type"], o["count"], o["size"], o["sports"], o["mix"], o["same_match"], o["no_repeat"], o.get("no_repeat_players", False), o["lines"],
            o["research"], o["side"], o["awp_hs"], hashlib.sha256("\n".join(o["exclude"]).encode()).hexdigest()[:16] if o["exclude"] else "",
-           ",".join(o["stats"]))
+           ",".join(o["stats"]), sq.source_holds_on())
     t0, built, st_ = time.perf_counter(), [False], None
     view_cuts = None
 

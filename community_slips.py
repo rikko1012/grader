@@ -378,17 +378,28 @@ def _layer(rec):
     s = seen.get("scout") or {}
     if board and not s.get("ga") and not gen_sports.is_newer(sport):
         return None                                 # the sport's own letter: its own rules below
-    if not known and not (gen_sports.letter_ok(seen) and all((seen["offer"].get(k) or {}).get("offered") for k in ("over", "under"))):
+    if not known and not (gen_sports.letter_ok(seen, generated=False) and all((seen["offer"].get(k) or {}).get("offered") for k in ("over", "under"))):
         return None                                 # only what the generator itself would use: B or better, both sides offered
     open_ = (core.num(s.get("units")) and s["units"] > 0 and not s.get("hold") and not s.get("std")
              and (s.get("ap") or sport not in ("nba", "nfl", "cs2", "lol", "dota") or board and sport == "dota"))
     return seen if open_ else None
 
 
-def _why_not(rec, side, now):
+def _why_not(rec, side, now, *, generated=False):
     """(code, text) when the slip builder would refuse this line (web/upgrade.js addRefusal, read on the server), else None."""
     import gen_sports
     import workspace_api as wa
+    import slip_quality as sq
+    x = None
+    if generated and rec.get("sport") in LISTED and sq.source_holds_on():
+        # Match the private hold marker to this exact held or shared revision.
+        import workspace_sports
+        offer, sc = rec.get("offer") or {}, rec.get("scout") or {}
+        key = (offer.get("platform"), offer.get("offer_id"))
+        item = workspace_sports._SNAP.get(rec["sport"], {}).get("index", {}).get(key)
+        if item and item.get("rev") == offer.get("revision") and item.get("read_rev") == sc.get("read_rev"):
+            x = item
+    native = generated and sq.source_exclusion(rec, x)
     layer = _layer(rec)
     rec = layer or rec
     s, of, sport = rec.get("scout") or {}, rec.get("offer") or {}, rec.get("sport")
@@ -414,6 +425,8 @@ def _why_not(rec, side, now):
         return "one_side", "this line is offered on one side only and cannot go on a slip."
     if not sides[side == "under"]:
         return "side", f"{core.SIDE[side]} is not offered on {wa.LABEL.get(app, app)}."
+    if native or (generated and layer and sq.source_exclusion(layer)):
+        return "view_only", "this line cannot go on a generated slip right now."
     if (rec.get("state") or {}).get("kind") != "ok":
         return "held", "the grade on this line is held right now."
     return None
@@ -734,7 +747,7 @@ def _ours(st, lines, feeds_ok, now):
             for sport, oid, side, line in picks:
                 have = lines.get(sport)
                 rec = _row(have[0], sport, app, oid) if have else None
-                if rec is None or core.scout_side(rec) != side or (rec.get("offer") or {}).get("line") != line or _why_not(rec, side, now):
+                if rec is None or core.scout_side(rec) != side or (rec.get("offer") or {}).get("line") != line or _why_not(rec, side, now, generated=True):
                     break
                 leg = _leg(rec, side)
                 if not _whole(leg):
