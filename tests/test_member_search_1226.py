@@ -171,6 +171,39 @@ assert.deepEqual(nameRows.map(x=>x.name),['Kills · Maps 1-2','Kills · Map 3','
 assert.equal(nameRows[0].short,nameRows[0].name);
 assert.equal(nameRows[1].period,'MAP 3');
 
+const offer=(r,platform)=>({...r,offer:{...r.offer,platform}});
+const luka={...row('nba','points','Points'),player:{name:'Luka Dončić',team:'LAL',aka:['Luka Magic']}};
+const pp=offer(luka,'prizepicks'),ud=offer(luka,'underdog');
+for(const q of ['PP points','Luka PP','NBA PP Luka points','PrizePicks Luka Magic','PP doncic pts']){
+  assert(searchLine(pp,q),q);
+  assert(!searchLine(ud,q),q);
+}
+assert(searchLine(ud,'Underdog Luka'));
+assert(!searchLine(pp,'Underdog Luka'));
+assert(!searchLine(pp,'PP'));
+assert(!searchLine(pp,'PP UD pts'));
+assert(!searchLine(pp,'PP points first half'));
+assert(!searchLine({...pp,market:{stat:'pra',stat_label:'PRA'}},'PP points'));
+assert(!searchLine(pp,'P points'));
+assert(searchLine(offer(hs,'underdog'),'UD HS maps 1-2'));
+assert(!searchLine(offer(hs,'prizepicks'),'UD HS maps 1-2'));
+assert(searchLine(offer(receiver,'fanduel'),'FD Amon-Ra rec yds'));
+const fantasy=row('nfl','fantasy','Fantasy Score');
+const dk={...fantasy,player:{name:'DK Metcalf',team:'PIT'}};
+assert(searchLine(offer(dk,'prizepicks'),'DK Metcalf fantasy score'));
+assert(!searchLine(offer({...dk,player:{name:'Ty Metcalf'}},'draftkings'),'DK Metcalf'));
+assert(searchLine(offer(fantasy,'draftkings'),'DK fantasy score'));
+assert(!searchLine(offer(dk,'underdog'),'DK fantasy score'));
+assert(!searchLine(offer(fantasy,'pick6'),'DK fantasy score'));
+const kia=offer({...row('lol','kills','Kills'),player:{name:'Pro',team:'Dplus KIA',team_abbr:'DK'}},'prizepicks');
+assert(searchLine(kia,'Dplus KIA kills'));
+assert(searchLine(kia,'LoL DK kills'));
+assert(!searchLine(kia,'DraftKings kills'));
+assert(searchLine(offer({...row('soccer','goals','Goals'),player:{name:'Pro',team:'UD Las Palmas'}},'fanduel'),'UD Las Palmas goals'));
+assert(!searchDirectory({...market,labels:['PP Fantasy Points'],ids:['underdog']},'PP fantasy',['UD']));
+assert(searchDirectory({...market,ids:new Set(['draftkings'])},'DK fantasy score',['DK']));
+assert(!searchDirectory({...market,ids:new Set(['pick6'])},'DK fantasy score',['Pick6']));
+
 const skater={...row('nhl','shots_on_goal','Shots On Goal'),player:{name:'Brayden Point'}};
 assert(searchLine(skater,'Brayden Point'));
 assert(searchLine(skater,'NHL Brayden Point SOG'));

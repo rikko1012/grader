@@ -982,6 +982,12 @@ export function mount(C) {
     }
     return value;
   }
+  // A provider qualifies this search only. It never changes the selected app,
+  // loads another feed, or supplies a missing price. Short codes are the ones
+  // printed in the app. HS, PA, QB and similar terms remain stats or roles.
+  const SEARCH_BOOKS=new Map([['pp','prizepicks'],['ud','underdog'],['dk','draftkings'],['fd','fanduel'],
+    ...'prizepicks underdog draftkings fanduel bovada betrivers betmgm fliff betr sleeper dabble thunderpick hardrockbet caesars splash epick hotstreak novig kalshi polymarket'.split(' ').map(id=>[id,id]),
+    ['unibet','unibet_au'],['pointsbet','pointsbet_au']]);
   let lastQuery;
   const searchBox=terms=>new Set(terms.flatMap(o=>o.stats).filter(w=>BOX_STATS.has(w)));
   function lineQuery(text){
@@ -991,6 +997,24 @@ export function mount(C) {
     const period=geniePeriodOf(t), rest=t.replace(GENIE_PERIOD,' '), repeat=period&&geniePeriodOf(rest);
     const raw=synonym(searchFold(repeat===period&&period?rest.replace(GENIE_PERIOD,' '):rest)).split(' ').filter(Boolean);
     const sports=raw.filter(w=>Object.hasOwn(SPORTS,w)), words=raw.filter(w=>!sports.includes(w));
+    const q={text,period:repeat&&repeat!==period?'unsupported':period,...searchParts(sports,words),results:new WeakMap()};
+    // Keep single-token searches and initials (DK Metcalf), and the LoL
+    // team tag DK. A full book name also works with a player alone.
+    const key=SEARCH_BOOKS.has(words[0])?words[0]:words.at(-1);
+    const book=words.length>1&&SEARCH_BOOKS.get(key);
+    if(book){
+      const other=key===words[0]?words.slice(1):words.slice(0,-1);
+      const head=other[0],stat=statToken(head);
+      const market=BOX_STATS.has(stat)||EXACT_SEARCH.has(stat)||Object.hasOwn(STAT_QUERY,head)||
+        /^(fantasy|kills|deaths|headshots|yards|touchdowns|shots|targets|saves|turnovers|aces|receptions|interceptions|tackles)$/.test(head);
+      if(key!=='dk'||market&&!sports.includes('lol')){
+        const phrase=key.length===2&&!market?(key===words[0]?words.slice(0,2):words.slice(-2)).join(' '):'';
+        q.provider={book,phrase,...searchParts(sports,other)};
+      }
+    }
+    return lastQuery=q;
+  }
+  function searchParts(sports,words){
     const terms=words.map(w=>({word:w,stats:statToken(w).split(' ')}));
     const box=searchBox(terms);
     // In "Amon-Ra St. Brown" the second token is part of the name, not the
@@ -1007,7 +1031,7 @@ export function mount(C) {
     // being typed. Restrict the prefix to the player's own name, never a mix
     // of short tokens from the opponent, market and event.
     const playerPrefix=words.length>1&&words.at(-1).length<=2&&!box.size?words.join(' '):'';
-    return lastQuery={text,period:repeat&&repeat!==period?'unsupported':period,sports,terms,box,playerPrefix,namePart,results:new WeakMap()};
+    return {sports,terms,box,playerPrefix,namePart};
   }
   function searchFits(q,sport,market,who){
     if(q.sports.length&&!q.sports.every(s=>sport===s))return false;
@@ -1035,8 +1059,12 @@ export function mount(C) {
     const q=lineQuery(text);
     let hit=q.results.get(r);
     if(hit===undefined){
-      hit=!!(q.period||q.sports.length||q.terms.length)&&geniePeriodMatches(r,q.period)&&
-        searchFits(q,r.sport,searchMarket(r.market.stat,r.market.stat_label),r);
+      // An explicit multi-word identity such as UD Las Palmas is still a team.
+      const named=q.provider?.phrase&&within(searchNames(r),q.provider.phrase);
+      const filter=named?q:q.provider||q;
+      hit=(!filter.book||filter.book===r.offer?.platform)&&
+        !!(q.period||q.sports.length||q.terms.length)&&geniePeriodMatches(r,q.period)&&
+        searchFits(filter,r.sport,searchMarket(r.market.stat,r.market.stat_label),r);
       q.results.set(r,hit);
     }
     return hit;
@@ -1044,6 +1072,10 @@ export function mount(C) {
   function searchDirectory(x,text,bookNames){
     const q=lineQuery(text);
     if(q.period?(!x.period||!geniePeriodMatches({market:x},q.period)):(!q.terms.length&&!q.sports.length))return false;
+    if(q.provider){
+      if(!(x.ids.has?.(q.provider.book)??x.ids.includes(q.provider.book)))return false;
+      return [...x.labels].some(label=>searchFits(q.provider,x.sport,searchMarket(x.stat,label),searchFold(x.short)));
+    }
     const who=searchFold([x.short,...x.apps,...x.ids,...bookNames].join(' '));
     if([...x.labels].some(label=>searchFits(q,x.sport,searchMarket(x.stat,label),who)))return true;
     return !q.period&&q.terms.length===1&&!q.box.size&&!q.sports.length&&!EXACT_SEARCH.has(q.terms[0].stats[0])?null:false;

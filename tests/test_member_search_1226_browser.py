@@ -111,3 +111,32 @@ def test_market_search(phone, width, theme):
     assert p.locator("#hub-stat").input_value() == "nba|pr"
     assert p.locator(ROW).count() == 1 and "Pts + Rebs" in p.locator(ROW).first.inner_text()
     assert not p.errors
+
+
+def test_board_search_uses_current_offers_and_respects_app_filter(phone, monkeypatch):
+    from tests.test_member_navigation_1226_browser import app
+
+    monkeypatch.setenv("SCOUT_GENIE", "1")
+    p = phone(path="/#/board?sport=nba", w=320, theme="light", setup=setup, wait=".rx-markets-open")
+    p.set_default_timeout(4500)
+
+    def expect(query, key):
+        find(p, query)
+        p.wait_for_function("""([sel,key])=>{
+            const rows=document.querySelectorAll(sel);
+            return key?rows.length===1&&rows[0].dataset.record===key:rows.length===0;
+        }""", arg=[ROW, key], timeout=4500)
+
+    expect("PP fantasy score", "nba|prizepicks|p4")
+    expect("Underdog Jokić fantasy score", "nba|underdog|u5")
+    expect("UD 1Q AST", "nba|underdog|u3")
+    assert p.locator('#hub-platform [data-id="all"]').get_attribute("aria-pressed") == "true"
+    find(p, "")
+    app(p, "underdog")
+    expect("PP fantasy score", "")
+    assert p.locator('#hub-platform [data-id="underdog"]').get_attribute("aria-pressed") == "true"
+    expect("UD fantasy score", "nba|underdog|u5")
+    p.keyboard.press("ArrowDown")
+    assert p.locator(f"{ROW} .h-player").first.evaluate("e=>document.activeElement===e")
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not p.errors
