@@ -1028,7 +1028,8 @@ def reader(srv, sport, s):
     return read
 
 
-_BY_ID = {}                                       # (sport, pid) -> (body bytes, {offer id: record}) of the last book board parsed
+_BY_ID = {}                                       # (sport, pid) -> (original bytes, {offer id: byte range})
+_ID_LOCKS = {}                                    # one lock per supported sport / provider
 _BY_PROP = {}                                     # (sport, pid) -> (body bytes, {prop key: [line rows]}) of the last book board parsed
 
 
@@ -1091,16 +1092,73 @@ def _props_of(sport, pid, body):
         return c[1]
 
 
+def _id_offsets(body):
+    """Walk our book JSON one record at a time. No second board tree is kept.
+
+    Use the standard decoder to find the end of each value, including embedded
+    arrays and strings. The normal wire format is ASCII. UTF-8 bodies need a
+    character-to-byte adjustment for names containing non-ASCII characters.
+    """
+    text = body.decode("utf-8")
+    ascii_only = text.isascii()
+    read = json.JSONDecoder().raw_decode
+    space = json.decoder.WHITESPACE.match
+    i = space(text, 0).end()
+
+    def after(pos, expected):
+        if text[pos:pos + 1] != expected:
+            raise ValueError("invalid book board")
+        return space(text, pos + 1).end()
+
+    i = after(i, "{")
+    while text[i:i + 1] != "}":
+        name, i = read(text, i)
+        i = after(space(text, i).end(), ":")
+        if name == "records":
+            break
+        _, i = read(text, i)
+        i = space(text, i).end()
+        if text[i:i + 1] != "}":
+            i = after(i, ",")
+    else:
+        return {}
+    i = after(i, "[")
+    index = {}
+    prev = byte = 0
+    while text[i:i + 1] != "]":
+        rec, end = read(text, i)
+        if ascii_only:
+            lo, hi = i, end
+        else:
+            lo = byte + len(text[prev:i].encode())
+            hi = lo + len(text[i:end].encode())
+            prev, byte = end, hi
+        index[rec["offer"]["offer_id"]] = (lo, hi)
+        i = space(text, end).end()
+        if text[i:i + 1] != "]":
+            i = after(i, ",")
+    return index
+
+
 def record_by_id(srv, sport, pid, oid):
     """(status, record or None) of one extra-book line on the shared book board."""
     st, body = board(srv, sport, pid)
     if st != 200:
         return st, None
-    c = _BY_ID.get((sport, pid))
+    key = (sport, pid)
+    c = _BY_ID.get(key)
     if not c or c[0] is not body:
-        doc = json.loads(body)
-        c = _BY_ID[(sport, pid)] = (body, {r["offer"]["offer_id"]: r for r in doc.get("records") or []})
-    hit = c[1].get(oid)
+        import background_turn
+        with _ID_LOCKS.setdefault(key, threading.Lock()):
+            c = _BY_ID.get(key)
+            if not c or c[0] is not body:
+                with background_turn.allocation(max(8, math.ceil(6 * len(body) / 1e6))) as admitted:
+                    if not admitted:
+                        return 503, None
+                    c = _BY_ID[key] = (body, _id_offsets(body))
+    span = c[1].get(oid)
+    # Only the requested record is mutable and belongs to this caller alone.
+    hit = json.loads(body[span[0]:span[1]]) if span is not None else None
     if hit is None and sport in ("nba", "nfl"):
         hit = cut_record(srv, sport, pid, oid)     # audit-nbacap-1210: a row paged in from the cap's left-out rows
     return 200, hit

@@ -9,6 +9,8 @@ These tabs are for reading: no slip, no stake, no price tool (book_rules has no 
 Off: SCOUT_ALL_PROPS=0, or the book's own SCOUT_BOOK_<BOOK>=0."""
 import hashlib
 import json
+import math
+import threading
 
 import prop_lines_all
 from scout_flags import all_props
@@ -18,6 +20,7 @@ LEAGUES = ("nhl", "soccer", "cfb", "cbb", "wnba", "mlb")
 BOOKS = {"fanduel": LEAGUES, "betrivers": LEAGUES, "unibet_au": LEAGUES, "bovada": ("nhl", "cfb", "wnba", "mlb")}
 NO_BOARD_LINE = {"kind": "research", "label": "Line only", "detail": "No app on this board lists this stat, so there is no projection for it."}
 _TAIL = {}                                       # sport -> (tail bytes, {book: rows}): one parse for the four books' tabs, and when it was last current
+_READERS = {sport: threading.Lock() for sport in LEAGUES}
 _GAMES = {}                                      # (sport, book) -> {offer id: past games} of the last build's line-only rows
 _WIDE = {}                                       # "last" -> (table, widened table)
 
@@ -45,23 +48,37 @@ def _rows(srv, sport, snap, pid, now):
     """This book's matched rows from the board's last attach, brought up to date first (the board's own shared build). None = that
     build failed or its inputs changed: unknown now, never "no lines"."""
     import card_books
-    tail, held, at = card_books.attached(srv, sport, snap), _TAIL.get(sport), now
+    tail = card_books.attached(srv, sport, snap)
+    # A tab and the other books' counts can reach a cold publication together.
+    # Serialize only the shared parse, never the underlying board read.
+    with _READERS.setdefault(sport, threading.Lock()):
+        return _book_rows(sport, pid, tail, now, card_books.STALE_S)
+
+
+def _book_rows(sport, pid, tail, now, stale_s):
+    import background_turn
+    import membudget
+    held, at = _TAIL.get(sport), now
     if tail is False:                            # between two builds: the last rows (the caller cuts each at its own expiry)
-        tail = held[0] if held and now - held[2] < card_books.STALE_S else None
+        tail = held[0] if held and 0 <= now - held[2] < stale_s else None
         if tail is None:
             return None
         at = held[2]
     if not tail:
         return []
     if held is None or held[0] is not tail:
-        by = {}
-        for r in json.loads(b"{" + tail[1:] + b"}").get("comparison_rows") or []:
-            if r["offer"]["platform"] in BOOKS:
-                by.setdefault(r["offer"]["platform"], []).append(r)
-        import spent
-        for rows in by.values():
-            spent.equal(rows, ())                # one match and one player lie on dozens of lines
-        held = (tail, by)
+        reserve = max(8, math.ceil(len(tail) * (membudget.PY_OVER_JSON + 4) / 1e6))
+        with background_turn.allocation(reserve) as admitted:
+            if not admitted:
+                return None                      # unknown, preserve the last good count
+            by = {}
+            for r in json.loads(b"{" + tail[1:] + b"}").get("comparison_rows") or []:
+                if r["offer"]["platform"] in BOOKS:
+                    by.setdefault(r["offer"]["platform"], []).append(r)
+            import spent
+            for rows in by.values():
+                spent.equal(rows, ())            # one match and one player lie on dozens of lines
+            held = (tail, by)
     held = _TAIL[sport] = (held[0], held[1], at)
     return held[1].get(pid) or []
 
