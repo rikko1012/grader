@@ -1805,7 +1805,8 @@ export function mount(C) {
      Grader's side not offered, or a one-sided line whose graded side is the offered one while the model favours the side the app
      leaves out (soccer / tennis: "Only Over offered", Model: Under 88.2%). Such a row reads like "Not offered": the model's own
      side and chance, a definite fact, no stake, no add, never "Lean Over" at 11.8%. nfSide = the side that fact is about. */
-  const offFact=r=>r&&r.scout&&r.scout.offer_fact&&r.scout.offer_fact.actionable===false?r.scout.offer_fact:null;
+  const personalSide=r=>!!r?.scout?.personal_side&&!!C.personalSide?.(r);
+  const offFact=r=>r&&r.scout&&r.scout.offer_fact&&r.scout.offer_fact.actionable===false&&!personalSide(r)?r.scout.offer_fact:null;
   const nfSide=r=>offFact(r)?.model_side||r.scout.side;
   const nfP=r=>{const f=offFact(r);return f?.chance_withheld?null:f&&num(f.model_p)?f.model_p:disp(r.scout).p_side;};
   const notOffered=r=>!!r&&NOT_OFFERED_SPORTS.includes(r.sport)&&(!r.extra||!!r.extra.graded&&!r.extra.reference_only)&&!C.oneSided(r)&&(r.scout.side==='over'||r.scout.side==='under')&&(!r.offer[r.scout.side]?.offered||!!offFact(r));
@@ -1843,6 +1844,7 @@ export function mount(C) {
   }
   function gradeChip(r, detail=false) {
     const s=r.scout;
+    if(personalSide(r)) return '<span class="h-grade-text" title="Only this side is offered. Personal tracking only.">Track only · 0U</span>';
     if(C.oneSided(r)) return `<span class="h-grade-text h-one-sided">${esc(C.oneSided(r))}</span>`;
     if(notOffered(r)) return `<span class="h-grade-text h-not-offered" title="${esc(notOfferedWhy(r))}">${esc(nfText(r))}</span>`;
     const band=estimateBand(r);
@@ -5682,7 +5684,7 @@ export function mount(C) {
     paintModes([`Building from ${g.label}.`,note].filter(Boolean).join(' '));
     return generate();
   }
-  const bmPool=()=>allowed().flatMap(s=>R.boards[s]?.recs?[...R.boards[s].recs.values()]:[]).filter(r=>C.PLATFORMS[r.offer?.platform]&&r.scout?.side&&r.offer[r.scout.side]?.offered&&!C.started(r)&&!unavailableReason(r)&&!offFact(r));
+  const bmPool=()=>allowed().flatMap(s=>R.boards[s]?.recs?[...R.boards[s].recs.values()]:[]).filter(r=>C.PLATFORMS[r.offer?.platform]&&r.scout?.side&&r.offer[r.scout.side]?.offered&&!C.started(r)&&!unavailableReason(r)&&!offFact(r)&&!personalSide(r));
   /* the choice panel closes under the focus: the build's own button takes it */
   function bmFocus(id){if($('hub-build-panel').contains(document.activeElement))document.querySelector(`#hub-build-modes .bm-b[data-id="${id}"]`)?.focus({preventScroll:true});}
   const bmLeg=r=>`${r.player.name} ${sideWord(r.scout.side)} ${r.offer.line} ${r.market.stat_label||r.market.stat}`;

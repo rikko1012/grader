@@ -20,7 +20,8 @@ def test_board_and_tools_do_not_substitute_lan_or_previous_line_history():
     const assert = require('node:assert/strict');
     const num = Number.isFinite, document = {documentElement:{dataset:{hltvOnly:'cs2'}}};
     const offerKey = (b,id) => b+'|'+id, R = {hits:{}};
-    """ + part('upgrade.js', 'const hltvL10 =', '/* ---- offer helpers') + """
+    """ + part('upgrade.js', 'function sameHits(', '/* the shared pass') + part(
+        'upgrade.js', 'const hltvL10 =', '/* ---- offer helpers') + """
     const C = {tallies, hltvL10};
     const keyOf = r => r.offer.offer_id, typeOf = r => r.market.line_type;
     const LETTER = /^[ABC]/, Side = x => x, B = () => ({...C, look:() => ({}), refuse:() => ''});

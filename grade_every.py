@@ -1341,7 +1341,7 @@ def _restricted_view(rec, decision):
         if len(sides) == 1 and fact.get("model_side") in SIDES and sides[0] != fact["model_side"]:
             p = s.get("p_" + sides[0])
             if _num(p) and 0 < p < 1:
-                s.update(ga=MARK, ap="model", hold=None, side=sides[0], p_side=p)
+                s.update(ga=MARK, ap="model", hold=None, side=sides[0], p_side=p, personal_side=sides[0])
                 reason = "Only this side is offered. Personal tracking only. Stake 0U."
     s.update(units=0., units_model=0., no_stake="model_zero", stake_reason=reason)
     out = dict(rec, scout=s)

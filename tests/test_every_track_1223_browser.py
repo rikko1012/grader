@@ -66,6 +66,10 @@ def way(browser, env, monkeypatch, sport, r, size, settle, from_card=False):
         row.first.wait_for(timeout=10000)
         text = row.first.inner_text()
         assert pct(s["p_side"]) in text, text
+        personal = bool(s.get("personal_side"))
+        if personal:
+            assert s["personal_side"] == s["side"] == "over" and s["units"] == 0
+            assert "Track only" in text and "Lean " not in text and "0U" in text
         add = row.first.locator('[data-hub="add"]')
         assert "Info" not in add.inner_text() and add.is_enabled()
         shot(p, f"et-board-{sport}-{size['width']}")
@@ -94,7 +98,10 @@ def way(browser, env, monkeypatch, sport, r, size, settle, from_card=False):
         text = leg.first.inner_text()
         assert pct(s["p_side"]) in text and re.search(rf"Stake\s+{s['units']:g}U", text), text
         grade = s["grade"]
-        assert (grade in text.split() if grade and grade != "Lean" else f"Lean {word}" in text), text
+        if personal:
+            assert f"Model estimate {word}" in text and "Lean " not in text, text
+        else:
+            assert (grade in text.split() if grade and grade != "Lean" else f"Lean {word}" in text), text
         assert leg.count() == 1 and "bad" not in leg.first.get_attribute("class")
         body = p.locator("#hub-studio-body").inner_text()
         assert not re.search(r"no grade|not graded|undefined|NaN", body, re.I), body
@@ -122,7 +129,8 @@ def way(browser, env, monkeypatch, sport, r, size, settle, from_card=False):
         assert "Pending" in pick.first.inner_text()
         pick.first.locator("button[data-u=pick]").click()
         open_ = p.locator("#hub-picks-body .u-pick-body").inner_text()
-        assert f"{s['units']:g}U on {word}" in open_ and (grade or "Lean") in open_, open_
+        expected_read = f"Model estimate {word}" if personal else (grade or "Lean")
+        assert f"{s['units']:g}U on {word}" in open_ and expected_read in open_, open_
         p.wait_for_timeout(800)
         page = p.locator("#hub-picks-section").inner_text()
         assert "no longer lists" not in page and "side is now" not in page, page
@@ -186,6 +194,8 @@ def test_college_football_line_the_whole_way(browser, ns, every, monkeypatch):
 def test_soccer_over_only_line_the_whole_way(browser, exp, every, monkeypatch):
     against(exp, "soccer", 0)
     r = next(x for x in rows_of(exp, "soccer") if x["scout"].get("ap"))
+    assert r["scout"]["personal_side"] == "over" and r["scout"]["offer_fact"]["actionable"] is False
+    assert r["scout"]["p_side"] == .4 and r["scout"]["grade"] is None and r["slip_ok"] is False
 
     def settle():
         exp.exp["settle"]["fc-soccer-0"] = {"line": 2.5, "actual": 4, "known_at": "2026-12-24T01:00:00Z", "review_id": "r1"}

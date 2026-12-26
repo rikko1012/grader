@@ -17,6 +17,8 @@ def setup(monkeypatch):
     monkeypatch.setenv("SCOUT_GRADE_EVERY_WAIT", "1")
     monkeypatch.setattr(g.time, "time", lambda: NOW)
     g.reset()
+    # Malformed-input tests exercise the session counter. Each hold must still raise zero new errors.
+    monkeypatch.setattr(g, "STATS", dict(g.STATS, errors=0))
     yield
     g.reset()
 

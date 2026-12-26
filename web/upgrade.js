@@ -702,10 +702,22 @@
   const ONE_SIDED = ["Over only", "Under only"];
   const oneSided = (rec) => { const l = rec && rec.scout && rec.scout.hold && rec.scout.hold.label; return ONE_SIDED.includes(l) ? l : null; };
   const oneSidedNote = (rec) => `${oneSided(rec)}: Grader grades lines that offer both sides.`;
+  // Only an explicitly verified personal side has its own probability. The
+  // original, unavailable model direction is still excluded from generated picks.
+  function personalSide(r) {
+    const s=r?.scout,d=s?.personal_side,f=s?.offer_fact;
+    return !!((d==='over'||d==='under')&&s.side===d&&s.ga==='ga-1'&&s.ap==='model'&&
+      s.units===0&&s.no_stake==='model_zero'&&!s.hold&&!s.grade&&!s.chance_withheld&&
+      f?.kind==='side_not_offered'&&f.actionable===false&&!f.chance_withheld&&f.model_side!==d&&
+      (r.sport==='soccer'||r.sport==='tennis')&&r.research_only&&r.slip_ok===false&&
+      r.offer?.[d]?.offered===true&&r.offer?.[f.model_side]?.offered===false&&
+      s.p_side>0&&s.p_side<1&&s.p_side===s['p_'+d]&&layerLeg(r));
+  }
   function verdictText(rec, side) {
     const s = rec.scout, sd = side || s.side;
     if (s.reliability && s.chance_withheld) return 'No pick · History only';
     if (oneSided(rec)) return oneSided(rec);
+    if (s.personal_side && sd === s.personal_side && personalSide(rec)) return "Model estimate " + cap(sd);
     if (s.offer_fact && s.offer_fact.actionable === false) return s.offer_fact.label || s.offer_fact.text;     /* os-3: no pick on this line */
     if (!sd) return "No lean";
     if (s.side && sd !== s.side) return `Grader side is ${cap(s.side)}`;
@@ -1985,6 +1997,11 @@
       return info.row ? verdictText(info.row, l.side) : info.why;
     }
     const seen = layerShown(l);
+    if (seen && seen.units === 0 && !seen.grade && seen.side === l.side && ["soccer", "tennis"].includes(l.sport)) {
+      const source = R.boards[l.sport]?.recs.get(offerKey(l.book, l.row_id));
+      if (source?.event.id === l.event_id && source.offer.revision === l.rev && source.offer.line === l.line &&
+          source.scout.side === l.side && personalSide(source)) return "Model estimate " + cap(l.side);
+    }
     if (seen) return seen.side !== l.side ? `Grader side is ${cap(seen.side)}` : seen.grade && seen.grade !== "Lean" ? `${seen.grade} ${cap(l.side)}` : `Lean ${cap(l.side)}`;
     const r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id));
     if (r && r.event.id === l.event_id) return verdictText(r, l.side);
@@ -3289,7 +3306,7 @@
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        showClear, research, researchDoc, cachedResearch, keptResearch, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        showClear, research, researchDoc, cachedResearch, keptResearch, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load
