@@ -1396,6 +1396,28 @@ def _deferred_relinks(prior):
             and deferred > 0 and found <= total and 0 < found - done <= unlinked <= total)
 
 
+def _soccer_recovery_hint(state):
+    """Keep the last positive queue count through a graceful worker stop.
+
+    This can restore spare time only. Keep the original publication time,
+    including across repeated stops. Never mark a market checked here.
+    """
+    if os.getenv("SPORTS_SOCCER_RECOVERY_1226", "1") != "1":
+        return {}
+    try:
+        prior = state.get("research")
+        if prior is None and state.get("stopped") == "sigterm":
+            prior = state.get("soccer_pending")
+        missing, markets, at = prior["member_missing"], prior["member_markets"], prior["at"]
+        if (type(missing) is int and type(markets) is int and 0 < missing <= markets
+                and isinstance(at, str) and len(at) <= 40
+                and 0 <= (parse_utc(now_utc()) - parse_utc(at)).total_seconds() < 1800):
+            return dict(member_missing=missing, member_markets=markets, at=at)
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+        pass
+    return {}
+
+
 def research_budget(sport, previous, remaining):
     """Briefly reuse idle time on a crowded soccer slate with outstanding
     research. Leave room for normal upkeep, serialization and scheduler exit.
@@ -1403,6 +1425,8 @@ def research_budget(sport, previous, remaining):
     """
     try:
         prior = previous.get("research") or {}
+        if sport == "soccer" and "research" not in previous and previous.get("stopped") == "sigterm":
+            prior = _soccer_recovery_hint(previous)
         # Until the first run with explicit counters, a large gap between
         # offers and cached markets also qualifies for a recovery pass.
         if "member_missing" in prior:
@@ -1687,6 +1711,13 @@ def collect(sport, max_requests=16, max_seconds=150):
                         if persist(records, actual):    # declined at the budget: still unchecked, read again later
                             soccer_final.stamp(match, now_utc(), complete, quarantine)
                             if complete is True:
+                                # Display-only evidence from this same committed final.
+                                # Keep it out of every forecast and settlement store.
+                                try:
+                                    from . import soccer_starter_log
+                                    soccer_starter_log.capture(directory / actual, summary, match, observed, records.records)
+                                except Exception as exc:
+                                    box['starter_log_error'] = type(exc).__name__
                                 try:
                                     from . import soccer_period_results
                                     period = soccer_period_results.on_final(directory,summary,match,now_utc())
@@ -1782,7 +1813,10 @@ def collect(sport, max_requests=16, max_seconds=150):
     if stopping():                                           # SIGTERM: save the cursor now, leave the rest to the next run
         counts['stopped'] = 'sigterm'
         counts['finished_at'] = now_utc()
-        atomic_json(state_path, {**counts, 'offset': next_offset()})
+        saved = {**counts, 'offset': next_offset()}
+        if sport == "soccer" and (hint := _soccer_recovery_hint(state)):
+            saved["soccer_pending"] = hint
+        atomic_json(state_path, saved)
         return counts
     remaining = deadline - max_seconds + JOB_S - time.monotonic()
     seconds = research_budget(sport, state, remaining)

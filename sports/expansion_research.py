@@ -639,6 +639,7 @@ def _publish(sport, budget_s=20, results_at=None):
     prior = saved(sport)
     previous = prior.get('players', {})
     half_logs = {}
+    half_pages = {}
     prior_halves = prior.get("soccer_first_half") if sport == "soccer" else None
     previous_events = prior.get('events') or {}
     lineups = {}
@@ -1154,7 +1155,9 @@ def _publish(sport, budget_s=20, results_at=None):
             if k in active_keys and not entry.get("error") and len(half_logs) < 128:
                 from . import soccer_starter_log
                 page = history._PLAYER_ROWS.get((str(path), signature, identity["player_id"], before))
-                block = soccer_starter_log.collect(offer, entry, page, catalogs[comp])
+                if page and comp not in half_pages and len(half_pages) < 4:
+                    half_pages[comp] = soccer_starter_log.read(path.parent)
+                block = soccer_starter_log.collect(offer, entry, page, catalogs[comp], half_pages.get(comp))
                 if block:
                     half_logs[k] = block
         if identity and entry['games'] and not entry.get('error'):
