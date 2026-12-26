@@ -4,6 +4,7 @@ Read final game ids from preserved history. Never create new games, copy play
 descriptions to disk, or change the tables used to fit and settle forecasts.
 """
 import json
+import time
 from collections import defaultdict, Counter
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -69,7 +70,7 @@ def _faceoffs(day,client):
     raise ValueError("faceoff report overflow")
 
 
-def _keep_period(path, eid, facts, at):
+def _keep_period(path, eid, facts, at, *, boxes, unreported=None, no_faceoff_report=False):
     """Skip only exact, weaker rereads during a period-report outage.
 
     Never copy earlier values into a new observation. A corrected game,
@@ -77,14 +78,93 @@ def _keep_period(path, eid, facts, at):
     """
     prior = {r["player_id"]: r for r in settle.event_rows(path, "nhl", eid, at)
              if r["scope"] == splits.SCOPE and nhl_first_period.packet(r)}
+    skaters = _skaters(boxes) if unreported is not None else {}
+    absent_fields = {nhl_first_period.FIELD}
+    if no_faceoff_report:
+        # A second missing report does not revise the earlier faceoff count.
+        # A present report, including an explicit zero, is still compared.
+        absent_fields.add("full_game:faceoffs_won")
     updates = []
     for fact in facts:
         row = prior.get(fact["player_id"])
-        if (row and row["context"]["base"] == fact["context"]["base"]
-                and {k:v for k,v in row["stats"].items() if k != nhl_first_period.FIELD} == fact["stats"]):
+        if unreported is not None and row:
+            pid = fact["player_id"]
+            if not nhl_first_period.unchanged(skaters.get(pid), row, unreported.get(pid)):
+                row = None
+        if (row and "first_period" not in fact["context"] and row["context"]["base"] == fact["context"]["base"]
+                and {k:v for k,v in row["stats"].items() if k not in absent_fields} == fact["stats"]):
             continue
         updates.append(fact)
     return updates
+
+
+def _skaters(boxes):
+    return {b["player_id"]: b for b in boxes
+            if b["scope"] == "full_game" and b["source"] == "nhl"
+            and (b.get("context") or {}).get("role") == "skater"
+            and b["context"].get("completed") is True and not b["context"].get("did_not_play")
+            and type(b["stats"].get("minutes")) in (int, float) and b["stats"]["minutes"] > 0}
+
+
+def _period_backlog(events, state):
+    """Carry open reports across quiet runs. A missing log never means zero shots."""
+    remaining = unverifiable = incomplete = players = 0
+    for eid, _, rev in events:
+        if not nhl_first_period.active(eid):
+            continue
+        row = state.get(eid) or {}
+        if row.get("revision") != rev or row.get("period_audit") != 1:
+            remaining += 1
+        elif row.get("period_missing") is None:
+            unverifiable += 1
+        elif row["period_missing"]:
+            incomplete += 1
+            players += row["period_missing"]
+    return dict(period_audit_pending=remaining, period_unverified_games=unverifiable,
+                period_incomplete_games=incomplete, period_missing_skaters=players)
+
+
+def _audit_saved_periods(path, cursor, events, state, at):
+    """Migrate game-level successes in small local batches. Do not refetch
+    a complete source day just to establish what was already on disk.
+    Never alter a player's fact or observation time while measuring it.
+    """
+    started = time.monotonic()
+    changed = 0
+    for eid, start, rev in events:
+        if changed >= 24 or time.monotonic() - started >= 1:
+            break
+        old = state.get(eid) or {}
+        if (not nhl_first_period.active(eid) or old.get("revision") != rev
+                or not old.get("period_checked") or old.get("period_audit") == 1
+                or old.get("next", 0) <= at.timestamp()):
+            continue
+        if old.get("reason") or not old.get("verified"):
+            # Keep a failed source's retry window even when no stats were saved.
+            old.update(period_audit=1, period_missing=None)
+            changed += 1
+            continue
+        skaters = _skaters(settle.event_rows(path, "nhl", eid, at.isoformat()))
+        proved = set()
+        for r in settle.event_rows(cursor.parent / "history.db", "nhl", eid, at.isoformat()):
+            b = skaters.get(r["player_id"])
+            if (b and r["scope"] == splits.SCOPE and r["context"].get("completed") is True
+                    and not r["context"].get("did_not_play") and r["context"].get("base") == splits.binding(b)
+                    and all(r[k] == b[k] for k in ("source", "team", "opponent"))
+                    and instant(r["start"]) == instant(b["start"]) and nhl_first_period.status(b, r) is not None):
+                proved.add(r["player_id"])
+        missing = len(skaters) - len(proved) if skaters else None
+        old.update(period_audit=1, period_missing=missing)
+        if missing or missing is None:
+            retry = 6 * 3600 if (at - instant(start)).total_seconds() < 172800 else 86400
+            try:
+                checked = instant(old.get("checked")).timestamp()
+            except (ValueError, TypeError, AttributeError, OverflowError):
+                checked = at.timestamp()
+            old["next"] = min(old["next"], checked + retry)
+        changed += 1
+    if changed:
+        save(cursor, state)
 
 
 def batch(sport, day, root, *, max_details=4, client=None, clock=None):
@@ -121,6 +201,7 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
         return (old.get("revision") == e[2] and old.get("checked_faces")
                 and old.get("next", 0) > at.timestamp())
     if sport == "nhl":
+        _audit_saved_periods(path, cursor, events, state, at)
         events.sort(key=lambda e: bool(current(e)))
     for eid,start,rev in events:
         old=state.get(eid) or {}
@@ -134,6 +215,7 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
     client=client or Client(max_details*(2 if sport=="cfb" else 7))
     total=0
     attempted=0
+    expected = verified = 0
     reasons=Counter()
     for key,batch in list(pending.items())[:max_details]:
         if (clock()-at).total_seconds()>75:break
@@ -141,7 +223,7 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
             break  # reserve a complete index and its original faceoff budget
         absent=False
         scores={}
-        gamecenter, periods = {}, {}
+        gamecenter, periods, unreported = {}, {}, {}
         try:
             if sport=="cfb":
                 a,b=_football(key,client)
@@ -174,7 +256,8 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
                     cost = 2 if eid in gamecenter else 4
                     if (getattr(client, "remaining", 0) < cost or (clock() - at).total_seconds() > 65):
                         break
-                    periods[eid] = nhl_first_period.collect(scores[eid], client, gamecenter.get(eid))
+                    unreported[eid] = {}
+                    periods[eid] = nhl_first_period.collect(scores[eid], client, gamecenter.get(eid), unreported[eid])
         except HTTPError as exc:
             if getattr(exc.response,"status_code",None) not in (404,410):
                 raise  # shared source holds include 403, 429 and Retry-After
@@ -183,6 +266,7 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
         at_iso=checked.isoformat()
         for eid,start,rev in batch:
             reason=None
+            boxes = []
             if sport == "nhl" and not absent and eid in scores and nhl_first_period.active(eid) and eid not in periods:
                 # Keep any existing verified period until its own box changes.
                 # Resume this game on the next pass without resetting its cursor.
@@ -208,9 +292,11 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
             if facts:
                 destination = folder / "history.db"
                 updates = facts
-                if (sport == "nhl" and eid in periods and not periods[eid]
+                if (sport == "nhl" and eid in periods and (not periods[eid] or unreported[eid])
                         and (state.get(eid) or {}).get("revision") == rev and destination.exists()):
-                    updates = _keep_period(destination, eid, facts, at_iso)
+                    updates = _keep_period(destination, eid, facts, at_iso, boxes=boxes,
+                                           unreported=unreported[eid] or None,
+                                           no_faceoff_report=reason == "faceoffs_pending" and not faces.get(eid))
                 if updates:
                     total += store.append(destination, updates, max_mb=history_capacity.split_limit(destination, sport))
             else:
@@ -221,6 +307,7 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
             age=(checked-instant(start)).total_seconds()
             delay=(3*3600 if age<172800 else 86400) if reason else (
                 12*3600 if age<259200 else 30*86400)
+            prior = state.get(eid) or {}
             state[eid]={"revision":rev,"next":checked.timestamp()+delay,"verified":len(facts),
                         "reason":reason,"checked":at_iso,"checked_faces":sport=="nhl","checked_longest":sport=="cfb"}
             if sport=="cfb":
@@ -229,15 +316,35 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
             elif absent or eid not in scores:
                 # The index cannot supply a report for an unlisted game.
                 # Observe the retry delay above, even on a migrated cursor.
-                state[eid]["period_checked"] = True
+                state[eid].update(period_checked=True, period_audit=1, period_missing=None)
             elif eid in periods:
                 state[eid]["period_checked"] = True
-                if not any("first_period" in f["context"] for f in facts):
-                    reasons["period_pending"] += 1
-                    state[eid]["next"] = checked.timestamp() + (6 * 3600 if age < 172800 else 86400)
+                # An official no-ice period is accounted for. No report is not
+                # a zero, and one verified player cannot clear the entire game.
+                state[eid]["period_audit"] = 1
+                skaters = set(_skaters(boxes))
+                proved = skaters.intersection(f["player_id"] for f in facts if nhl_first_period.packet(f))
+                expected += len(skaters)
+                verified += len(proved)
+                missing = state[eid]["period_missing"] = len(skaters) - len(proved)
+                if not skaters:
+                    state[eid]["period_missing"] = None
+                if not proved or missing:
+                    reasons["period_partial" if proved else "period_pending"] += 1
+                    retry = 6 * 3600 if age < 172800 else 86400
+                    if proved and age >= 259200:
+                        # Two earlier looks for a partial archive game, then
+                        # fall back to the normal cadence until a correction.
+                        waits = (1, 7, 30)
+                        tries = prior.get("partial_retries", 0) if prior.get("revision") == rev else 0
+                        tries = tries if type(tries) is int and 0 <= tries <= 2 else 0
+                        retry = waits[tries] * 86400
+                        state[eid]["partial_retries"] = min(2, tries + 1)
+                    state[eid]["next"] = checked.timestamp() + min(delay, retry)
         save(cursor,state)
         attempted+=1
     return dict(sport=sport,cycle_complete=attempted>=len(pending),new_rows=total,pages=attempted,
+                **(dict(period_expected=expected, period_verified=verified, **_period_backlog(events, state)) if sport == "nhl" else {}),
                 queued_pages=len(pending)-attempted,source_games=len(events),verified_games=sum(
                     1 for r in state.values() if r["verified"]),deferred=dict(reasons),
                 deferred_total=sum(1 for r in state.values() if not r["verified"]))

@@ -3,6 +3,7 @@ import argparse
 from email.utils import parsedate_to_datetime
 import json
 import os
+import re
 import sqlite3
 import time
 import urllib.request
@@ -51,6 +52,21 @@ def _retry_delay(headers, minimum):
         return minimum
 
 
+def _window(path):
+    """A bounded retry hint, never a receipt. Repack and compare before every use."""
+    try:
+        if path is not None and path.is_file() and path.stat().st_size <= 8192:
+            saved=json.loads(path.read_bytes())
+            if isinstance(saved,dict) and len(saved)<=WINDOW:
+                return {k:v for k,v in saved.items() if re.fullmatch(r'0|[1-9][0-9]{0,18}',k)
+                        and isinstance(v,list) and len(v)==2
+                        and type(v[0]) is int and 1<=v[0]<=handoff.MAX_ROWS
+                        and isinstance(v[1],str) and re.fullmatch('[0-9a-f]{64}',v[1])}
+    except (ValueError, OSError, RecursionError):
+        pass
+    return {}
+
+
 def upload(root,sport,seconds=HANDOFF_SECONDS,send=request,pause=time.sleep,*,supplement=False):
     if sport not in NEW_SPORTS:raise ValueError('unsupported handoff sport')
     root=Path(root)
@@ -60,21 +76,50 @@ def upload(root,sport,seconds=HANDOFF_SECONDS,send=request,pause=time.sleep,*,su
         folder=folder/'splits'
     source=folder/'history.db'
     statefile=folder/'handoff-cursor.json'
+    hints=folder/'handoff-pending.json' if sport in ('cfb','nhl','mlb') else None
+    previous=_window(hints)
     state=json.loads(statefile.read_text()) if statefile.exists() else {'rowid':0,'revision':None}
     if not source.exists():return {'state':'no_history','uploaded':0}
     deadline=time.monotonic()+seconds;uploaded=0
+    def remember(start,last,count,packet_id):
+        # Save the exact boundary before POST. A lost reply or interrupted run
+        # must not merge a previously delivered short tail with new source rows.
+        # Keep unvisited hints across short retries. All are repacked on read.
+        known={str(offset):[size,body['id']] for body,offset,size,*_ in pending}
+        known[str(start)]=[count,packet_id]
+        for k in sorted(previous,key=int):
+            if int(k)>=last and len(known)<WINDOW:
+                known[k]=previous[k]
+        handoff._atomic(hints,known)
+
+    def waiting():
+        return {'state':'awaiting_commit','uploaded':uploaded,'rowid':state['rowid']}
+
     def deliver(**kwargs):
         # Replaying the same content-addressed packet is safe even when the
         # server committed it but its response was lost during a restart.
         delay=2
         while time.monotonic()<deadline:
             wait = delay
-            try:return send(**kwargs)
+            try:
+                answer=send(**kwargs)
+                if not isinstance(answer,dict):
+                    raise ValueError('invalid history receipt')
+                if 'packet_id' in kwargs and answer.get('id')!=kwargs['packet_id']:
+                    if hints is not None or 'id' in answer or answer.get('state')!='queued':
+                        raise ValueError('history polling identity mismatch')
+                if 'body' in kwargs and ('id' in answer or answer.get('state')=='not_received'):
+                    if answer.get('id')!=kwargs['body']['id']:
+                        raise ValueError('history receipt identity mismatch')
+                return answer
             except urllib.error.HTTPError as exc:
                 if exc.code not in (408,429,500,502,503,504):raise
                 wait = _retry_delay(exc.headers, delay)
             except (urllib.error.URLError,TimeoutError,ConnectionError):
-                pass
+                # The writer may have received this POST. Check its status
+                # first and use the normal confirmed-absence resend rule.
+                if hints is not None and 'body' in kwargs:
+                    kwargs={'packet_id':kwargs['body']['id']}
             remaining=deadline-time.monotonic()
             if remaining<=0:break
             pause(min(wait,remaining));delay=min(delay*2,30)
@@ -94,29 +139,48 @@ def upload(root,sport,seconds=HANDOFF_SECONDS,send=request,pause=time.sleep,*,su
                 if not rows:break
                 if handoff._packet_version(sport,[r[1:] for r in rows])!=(2 if supplement else 1):
                     raise ValueError('unexpected store scope')
+                hint=previous.get(str(read_cursor))
+                if hint and hint[0]<len(rows):
+                    # The last packet may have been short before the next
+                    # collection appended rows. Restore only an exact prefix.
+                    try:
+                        if handoff.pack(sport,[r[1:] for r in rows[:hint[0]]])['id']==hint[1]:
+                            rows=rows[:hint[0]]
+                    except ValueError:
+                        pass
                 while True:
                     try:body=handoff.pack(sport,[r[1:] for r in rows]);break
                     except ValueError:
                         if len(rows)==1:raise
                         rows=rows[:max(1,len(rows)//2)]
-                answer=deliver(body=body)
-                if answer is None:
-                    return {'state':'awaiting_commit','uploaded':uploaded,'rowid':state['rowid']}
-                pending.append((body,rows,answer,time.monotonic()));read_cursor=rows[-1][0]
+                if hint==[len(rows),body['id']]:
+                    answer=deliver(packet_id=body['id'])
+                else:
+                    if hints is not None:
+                        remember(read_cursor,rows[-1][0],len(rows),body['id'])
+                    answer=deliver(body=body)
+                # Keep compressed packets and cursor boundaries, not up to
+                # 24 raw SQLite batches. Honor a confirmed prefix even if a
+                # later send consumed the last of the deadline.
+                pending.append((body,read_cursor,len(rows),rows[-1][0],rows[-1][1],answer,time.monotonic()))
+                read_cursor=rows[-1][0]
+                if answer is None:break
             if not pending:
                 state_name='caught_up' if time.monotonic()<deadline else 'partial'
                 return {'state':state_name,'uploaded':uploaded,'rowid':state['rowid']}
             # Commit progress only in source order. A later packet completing
             # first can never make the cursor skip an uncommitted earlier one.
-            for body,rows,answer,posted in pending:
-                absent = retries = 0
+            for body,_,count,last,revision,answer,posted in pending:
+                if answer is None:return waiting()
+                absent = int(answer.get('state')=='not_received')
+                retries = 0
                 # The worker drains siblings together. Count time since this POST,
                 # not since the preceding receipt. Back off on a still-pending receipt.
                 check_after = posted + 2
                 interval = 2
                 while answer.get('state')!='applied':
                     if time.monotonic()>=deadline:
-                        return {'state':'awaiting_commit','uploaded':uploaded,'rowid':state['rowid']}
+                        return waiting()
                     now = time.monotonic()
                     if now < check_after:
                         pause(min(check_after, deadline) - now)
@@ -129,18 +193,26 @@ def upload(root,sport,seconds=HANDOFF_SECONDS,send=request,pause=time.sleep,*,su
                         retries+=1
                     else:
                         answer=deliver(packet_id=body['id'])
-                        if answer and answer.get('id',body['id'])!=body['id']:
-                            raise ValueError('history polling identity mismatch')
                         absent=absent+1 if answer and answer.get('state')=='not_received' else 0
-                    interval = 2 if absent else min(10, interval * 2)
-                    check_after = time.monotonic() + interval
-                    if answer is None:
-                        return {'state':'awaiting_commit','uploaded':uploaded,'rowid':state['rowid']}
-                if answer.get('id')!=body['id'] or answer.get('rows')!=len(rows):
+                    if answer is None:return waiting()
+                    # A durable queued packet needs a worker turn. Use fewer
+                    # reads while retaining a final opportunity before timeout.
+                    queued = hints is not None and answer.get('state')=='queued'
+                    interval = 2 if absent else min(30 if queued else 10, interval * 2)
+                    now=time.monotonic()
+                    check_after = now + interval
+                    if queued and interval==30 and now+5<deadline<=check_after:
+                        check_after = deadline-5
+                if answer.get('id')!=body['id'] or type(answer.get('rows')) is not int or answer['rows']!=count:
                     raise ValueError('history receipt identity/count mismatch')
-                state={'rowid':rows[-1][0],'revision':rows[-1][1]}
+                state={'rowid':last,'revision':revision}
                 handoff._atomic(statefile,state)
-                uploaded+=len(rows)
+                uploaded+=count
+        # A slow final HTTP response can cross the deadline with a verified
+        # receipt. A local end-of-source read cannot skip a pending packet.
+        if (hints is not None and uploaded and not con.execute(
+                'SELECT 1 FROM observations WHERE rowid>? LIMIT 1',(state['rowid'],)).fetchone()):
+            return {'state':'caught_up','uploaded':uploaded,'rowid':state['rowid']}
     return {'state':'partial','uploaded':uploaded,'rowid':state['rowid']}
 
 
