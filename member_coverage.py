@@ -185,7 +185,7 @@ def _history(row):
     return "history_ready"
 
 
-def _findings(sport, row, key, signature, start, evidence=None):
+def _findings(sport, row, key, signature, start, evidence=None, forms=None):
     s, o = _obj(row.get("scout")), _obj(row.get("offer"))
     _, line, stat, period, pid, _, _, over, under = signature
     offered = over[0] is True or under[0] is True
@@ -202,6 +202,22 @@ def _findings(sport, row, key, signature, start, evidence=None):
         yield "research"
     status = _history(row)
     yield status
+    if forms is not None:
+        view = bool(row.get("view_only"))
+        ladder = bool(row.get("price_ladder_only"))
+        if view:
+            yield "view_only"
+            if ladder:
+                yield "view_ladder"
+        if (key and key[0] in PRIMARY and not reference and not ladder and offered
+                and stat and period and start and _number(line)):
+            # A lost link replaces *both* internal IDs with provider IDs.
+            # Match the app's offer independently of that mapping.
+            token = (key[1], line, start, _obj(row.get("player")).get("name"))
+            digest = hashlib.blake2b(repr(token).encode("utf8", "surrogatepass"), digest_size=16)
+            ready = status == "history_ready"
+            flags = int(ready and not view) | int(view and not ready) << 1
+            forms.append((int.from_bytes(digest.digest(), "big") << 5) | flags)
     numeric = _number(s.get("projection"))
     # An app multiplier can be converted into a display estimate even
     # when an athlete's forecast is missing. Never use that conversion
@@ -343,6 +359,7 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
                 totals["duplicate_source"] += 1
             records[key] = _signature(row)
     seen, evidence = set(), defaultdict(list)
+    provider = defaultdict(list) if sport in ("soccer", "tennis") else None
     for row in _records(body, result_meta):
         key = _key(row)
         signature = _signature(row)
@@ -373,12 +390,17 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
             group["last_start"] = max(group["last_start"], start)
         book["listed"] += 1
         flags = evidence[name] if name != "other" else None
-        for k in _findings(sport, row, key, signature, start, flags):
+        forms = provider[name] if provider is not None and name != "other" else None
+        for k in _findings(sport, row, key, signature, start, flags, forms):
             group[k] += 1
             book[k] += 1
     for name, values in evidence.items():
         if values:
             groups[name]["membership"], groups[name]["flags"] = _evidence(values, groups[name])
+    for name, values in (provider or {}).items():
+        if values:
+            members, flags = _evidence(values, {})
+            groups[name]["provider_forms"] = {"n": len(values), "members": members, "flags": flags}
     for book in books.values():
         totals.update(book)
     if same:
@@ -868,6 +890,49 @@ def _sample_losses(item, mem, now):
     return lost, review, severe
 
 
+def _provider_losses(item, mem, now):
+    """Keep view-only losses visible even if the linked sample itself shrinks."""
+    previous, current = _obj(mem.get("provider_forms")), {}
+    lost, review, severe = 0, 0, False
+    for key, market in _obj(item.get("markets")).items():
+        forms = _obj(market.get("provider_forms"))
+        end = market.get("last_start", 0)
+        if not forms or end <= now + 120:
+            continue
+        prior = _obj(previous.get(key))
+        if prior.get("until", 0) <= now + 120:
+            prior = {}
+        saved = {}
+        current[key] = dict(forms, until=end, flags=saved)
+        same = prior.get("n") == forms["n"] and prior.get("members") == forms["members"]
+        ready, missing = 0, 0
+        for part, block in forms["flags"].items():
+            saved[part] = block
+            old = _obj(prior.get("flags")).get(part)
+            size = len(block) - 8
+            if (not isinstance(old, str) or len(old) != len(block) or old[:8] != block[:8]
+                    or size < (1 if same else 2) or size > MAX_ROWS):
+                continue
+            # Bits record prior history, an unlinked row and a possible
+            # regression. A rotation permits review on stable sections only.
+            one = int("1" * size, 16)
+            past, present = int(old[8:], 16), int(block[8:], 16)
+            gap = (present >> 1) & one
+            ready += (past & one).bit_count()
+            confirmed = past & gap if same else 0
+            possible = (past | (past >> 2)) & gap & ~confirmed
+            missing += confirmed.bit_count()
+            review += possible.bit_count()
+            if confirmed or possible:
+                bits = present | confirmed | possible << 2
+                saved[part] = block[:8] + format(bits, f"0{size}x")
+        lost += missing
+        severe |= missing >= 5 and 4 * missing >= ready
+    if previous or current:
+        mem["provider_forms"] = current
+    return lost, review, severe
+
+
 def assess(sport, data, mem, now, up):
     """One issue per sport. Never clear a real loss on an unread or obsolete snapshot."""
     item = _obj(data)
@@ -906,6 +971,7 @@ def assess(sport, data, mem, now, up):
     mem.pop("blind", None)
     mem["observed"] = clocks
     empty = not n["listed"]
+    linked_lost = linked_review = 0
     if empty:
         # A failed or unconfirmed empty publication is not a new population.
         # Preserve all comparison evidence until the empty check below succeeds.
@@ -914,6 +980,9 @@ def assess(sport, data, mem, now, up):
         removed, degraded = _breaks(item, mem, now)
         missing = _forecast_breaks(item, mem, now)
         lost, review, severe = _sample_losses(item, mem, now)
+        if sport in ("soccer", "tennis"):
+            linked_lost, linked_review, link_alarm = _provider_losses(item, mem, now)
+            severe |= link_alarm
         # Both tables now contain only the new definition. Unverified reads
         # and unconfirmed empty boards never finish this migration.
         mem["projection_basis"] = "athlete"
@@ -927,6 +996,10 @@ def assess(sport, data, mem, now, up):
         text += f". Payout-based estimates only {n['payout_only']}"
     if n["units_without_evidence"]:
         text += f". {n['units_without_evidence']} with units but incomplete history or projection"
+    if linked_lost:
+        text += f". Unchanged app offers that lost history and became view-only {linked_lost}"
+    if linked_review:
+        text += f". Check view-only history on changed markets ({linked_review} affected)"
     for name, count in lost.items():
         text += f". Lost {name} {count} on unchanged offers"
     for name, count in review.items():
@@ -947,7 +1020,13 @@ def assess(sport, data, mem, now, up):
         text += f". Markets withdrawn {len(removed)} ({', '.join(removed[:3])})"
     if degraded:
         text += f". History disappeared for {len(degraded)} markets ({', '.join(degraded[:3])})"
-    if n["pending_history"]:
+    if n["view_only"]:
+        text += f". {n['view_only']} view-only"
+        if n["view_ladder"]:
+            text += f", including {n['view_ladder']} ladder-only"
+        if n["pending_history"] > n["view_only"]:
+            text += f". {n['pending_history'] - n['view_only']} pending off board"
+    elif n["pending_history"]:
         text += f". Awaiting history {n['pending_history']}"
     if n["source_invalid"]:
         text += f". Input rows needing review {n['source_invalid']}"
@@ -982,10 +1061,10 @@ def assess(sport, data, mem, now, up):
     mem.pop("loss", None)
     mem.pop("price_loss", None)
     if empty:
-        for key in ("markets", "samples", "forecasts", "withdrawn", "lost_history"):
+        for key in ("markets", "samples", "forecasts", "withdrawn", "lost_history", "provider_forms"):
             mem.pop(key, None)
         return "off", "No listed lines on current source reads", False
-    if lost or review or item.get("price_pending") or removed or any(n[k] for k in ("overflow", "source_invalid", "pending_history", "history_absent", "no_games", "no_projection", "no_estimate",
+    if linked_lost or linked_review or lost or review or item.get("price_pending") or removed or any(n[k] for k in ("overflow", "source_invalid", "pending_history", "history_absent", "no_games", "no_projection", "no_estimate",
                           "no_quote_time", "no_decision", "no_side", "population_only", "payout_only", "unmatched_forecast")):
         return "look", text, False
     return "good", text, False
