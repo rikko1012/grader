@@ -7,7 +7,7 @@ import time
 from functools import lru_cache
 from time import process_time
 
-from offer_contracts import pp_final
+from offer_contracts import nhl_period, pp_final
 from . import discover, identity, research, settle, store
 
 
@@ -77,12 +77,47 @@ def _vlr_research(o, events, players, as_of):
     return {k: result[k] for k in ("event_id","player_id","team_id","opponent_id","source","source_start")}
 
 
+def _nhl_earlier_start(o, events, as_of):
+    """An official puck drop can close a price even after player resolution stops.
+
+    Use exact opponent pairs within the resolver's time tolerance. This cannot
+    authorize a quote, bind a player or supply any history or grade.
+    """
+    tags = {identity.key(o.get(k)) for k in ("team", "opponent")} - {""}
+    if len(tags) != 2:
+        return
+    found = {}
+    for e in events:
+        if (not isinstance(e, dict) or e.get("sport") != "nhl" or e.get("source") != "nhl"
+                or not nhl_period.OFFICIAL.fullmatch(str(e.get("id") or "")) or len(e.get("teams") or ()) != 2):
+            continue
+        try:
+            if (not 0 <= (identity.instant(as_of) - identity.instant(e["observed_at"])).total_seconds() <= 21600
+                    or abs((identity.instant(o["start"]) - identity.instant(e["start"])).total_seconds()) > 900):
+                continue
+            sides = []
+            for club in e["teams"]:
+                aliases = identity.team_keys(e, club)
+                if str(club["id"]) == "1" and "njd" in aliases:
+                    aliases.add("nj")
+                sides.append(aliases & tags)
+            if (all(len(s) == 1 for s in sides) and sides[0] != sides[1]
+                    and str(e["teams"][0]["id"]) != str(e["teams"][1]["id"])):
+                found[e["id"], e["start"]] = e["start"]
+        except (ValueError, AttributeError, KeyError, TypeError):
+            continue
+    if len(found) == 1:
+        start = next(iter(found.values()))
+        if identity.instant(start) < identity.instant(o["start"]):
+            return start
+
+
 def _nhl_order(ordered):
     """Group current history reads only. Each offer must still resolve independently."""
     first = {}
     def position(item):
         index, row = item
-        if "forecast" in row:
+        if "forecast" in row or (row.get("price_ladder_only") and row["offer"].get("scope") == "first_period"):
             return index
         hint = row.get("link") or {}
         player, event, start = hint.get("player_id"), hint.get("event_id"), row["offer"].get("start")
@@ -158,7 +193,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     events, players = discover.load(directory, as_of)
     if sport == "cfb" and cfb_calendar is not None:
         cfb_calendar.extend(events[:512])  # references only, for the optional post-pass
-    if not events or not players:
+    if not events or (not players and not (sport == "nhl" and nhl_prices)):
         return 0
     if sport == "cod":
         from . import cod_slots, cod_extra
@@ -172,9 +207,16 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # data. A sparse log, exhausted space or a different market on the same
     # game must not allow play after an earlier verified start.
     locks = {}
+    nhl_events = set()
     for row in rows:
         o = row["offer"]
         lock = row.get("source_lock")
+        if (nhl_prices and sport == "nhl" and o.get("platform") == "prizepicks"
+                and o.get("scope") == "first_period" and o["event_id"] not in nhl_events):
+            nhl_events.add(o["event_id"])
+            earlier = _nhl_earlier_start(o, events, as_of)
+            if earlier:
+                lock = min(lock or earlier, earlier, key=identity.instant)
         if sport == "cod":
             paired = swaps.get(cod_slots.person(o)) or thirds.get(cod_slots.person(o))
             if paired and identity.instant(paired["source_start"]) < identity.instant(o["start"]):
@@ -182,6 +224,14 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         if lock:
             k = (o["platform"], o["event_id"])
             locks[k] = min(locks.get(k, lock), lock, key=identity.instant)
+    if not players:
+        # The calendar can close expired prices without proving any skater.
+        for row in rows:
+            o = row["offer"]
+            earlier = locks.get((o["platform"], o["event_id"]))
+            if earlier and identity.instant(earlier) < identity.instant(o["start"]):
+                row["source_lock"] = earlier
+        return 0
     titles = {e["id"]: (e.get("context") or {}).get("title_id") for e in events}
     # Alternate-only rows transport a log and an event lock. H2H and
     # line-specific card summaries never cross this wire.
@@ -258,7 +308,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # full game log only to read it again for the next market. No pricing order changes.
     def priority(row):
         o = row["offer"]
-        return "forecast" in row, str(o.get("event_id")), str(o.get("player_id"))
+        # Period pricing is optional even within the separate PP batch.
+        late = sport == "nhl" and bool(row.get("price_ladder_only")) and o.get("scope") == "first_period"
+        return late, "forecast" in row, str(o.get("event_id")), str(o.get("player_id"))
     ordered = sorted(rows, key=priority)
     large_nhl = cold and len(ordered) >= 400 and os.getenv("SPORTS_NHL_SHARED_PAGES_1226", "1") == "1"
     if large_nhl:
@@ -352,11 +404,15 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 pass
             continue
         extra = sport=="cod" and o.get("stat") in ("combo_kills","kd_ratio")
-        detail = split_ready and splits.supported(sport,o) and "forecast" not in row
+        period = sport == "nhl" and o.get("scope") == "first_period" and o.get("platform") == "prizepicks"
+        if period and (not row.get("price_ladder_only") or "forecast" in row
+                       or not nhl_period.eligible(o)):
+            continue  # Never route these to a full-game or forecast reader.
+        detail = split_ready and (period or splits.supported(sport,o)) and "forecast" not in row
         final = o.get("stat") in pp_final.ALL
         if final and ("forecast" in row or not pp_final.eligible(o) or o["stat"] == pp_final.ANY and not detail):
             continue
-        if (not detail and not extra and not final and o.get("stat") not in research.MARKETS.get(sport, {})
+        if (not detail and not extra and not final and not period and o.get("stat") not in research.MARKETS.get(sport, {})
                 and o.get("stat") not in research.LOG_ONLY.get(sport, {})):
             continue
         try:
@@ -392,12 +448,18 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 continue
             if sport == "cod" and not titles.get(eid):
                 continue
-            if (shift or final) and identity.instant(proof["source_start"]) < identity.instant(o["start"]):
+            if (shift or final or period) and identity.instant(proof["source_start"]) < identity.instant(o["start"]):
                 k = (o["platform"], o["event_id"])
                 stamp = proof["source_start"]
                 locks[k] = min(locks.get(k, stamp), stamp, key=identity.instant)
+            if period and not detail:
+                continue
             if detail:
-                if sport == "nhl" and o["stat"] in ("pp_skater_fantasy", "power_play_points", "shots_on_goal"):
+                if period:
+                    evidence = nhl_period.target(o, proof, as_of)
+                    if not evidence:
+                        continue
+                if sport == "nhl" and (period or o["stat"] in ("pp_skater_fantasy", "power_play_points", "shots_on_goal")):
                     from offer_contracts import nhl_market
                     if o["stat"] == nhl_market.STAT and not nhl_market.eligible(o):
                         continue
@@ -408,7 +470,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                                 or proof["team_id"] == proof["opponent_id"]):
                             continue
                 card = {"games": splits.games(sport, o, proof, prior_games(pid), split_games(pid), as_of,
-                                               _pairs=split_pairs)}
+                                               _pairs=split_pairs, pp_research=period)}
             elif final:
                 from . import final_values
                 card = {"games":final_values.games(o,proof,prior_games(pid),as_of)}
@@ -452,11 +514,15 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             games = games[:20]
             record = {"player_id": pid, "event_id": eid, "stat": o["stat"], "scope": o["scope"], "games": games}
             import history_point
-            point = history_point.estimate(((g[0],g[1],g[3]) for g in games), eid, before=as_of)
+            point = None if period else history_point.estimate(((g[0],g[1],g[3]) for g in games), eid, before=as_of)
             if point:
                 record["point"] = point
             if detail:
                 record["verified_splits"] = True
+            if period:
+                record["nhl_1p"] = [nhl_period.seal(o, record, as_of, evidence), evidence]
+                if not nhl_period.checked(o, record, as_of):
+                    continue
             skater = sport == "nhl" and detail and o["stat"] == "pp_skater_fantasy"
             if skater:
                 parts = [g["parts"] for g in card["games"][:20]]

@@ -229,9 +229,16 @@ def extra(sport, seen, data, now):
             if lock:
                 until = min(until, ts(lock))
                 row["source_lock"] = lock
+            if log and sport == "nhl" and o["scope"] == "first_period":
+                from . import nhl_period
+                if not nhl_period.checked(o, log, checked):
+                    return
+                if now >= ts(checked) + ANALYSIS_LIFE:
+                    log = None  # A quote can outlive its optional evidence.
+                else:
+                    row["period_until"] = ts(checked) + ANALYSIS_LIFE
             if log:
-                if ((sport == "nhl" and o["scope"] == "first_period")
-                        or log.get("scope") != o["scope"] or log.get("stat") != o["stat"]
+                if (log.get("scope") != o["scope"] or log.get("stat") != o["stat"]
                         or not isinstance(log.get("games"), list) or not 0 < len(log["games"]) <= 20
                         or any(log.get(k) for k in ("schedule_difference","participants","late_roster_at","prior_only"))):
                     return

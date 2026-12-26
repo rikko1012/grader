@@ -340,6 +340,11 @@ def _past_games(row, sport):
     o = row["offer"]
     if o["stat"] in pp_final.ALL and pp_final.checked(row) is None:
         return []
+    if sport == "nhl" and o.get("scope") == "first_period" and o.get("platform") == prices.PP:
+        from offer_contracts import nhl_period
+        if (not row.get("price_ladder_only") or not row.get("link")
+                or not nhl_period.checked(o, log, (row.get("quote") or {}).get("evaluated_at"))):
+            return []
     if sport == "nhl" and o["stat"] == "pp_skater_fantasy":
         from offer_contracts import nhl_market
         if not nhl_market.checked(row):
@@ -837,6 +842,7 @@ def _held_until(rows, checked, now):
             return 0
     gaps = [_ts(((r.get("quote") or {}).get("history_requirement") or {}).get("until")) for r in rows
             if isinstance((r.get("quote") or {}).get("history_requirement"), dict)]        # when that count's own sentence ends
+    gaps.extend(r["period_until"] for r in rows if "period_until" in r)
     return min([_tab_deadline(r) for r in rows] + [t for t in gaps if t and t > now], default=float("inf"))
 
 
@@ -1095,8 +1101,12 @@ def price_state(snap, book, rid):
     if not x or not x.get("price_data"):
         return ()
     row = x["row"]
-    current = prices.public(x["price_data"], row["offer"], time.time(), _tab_deadline(row))
-    return (("prices", x["price_data"][0], len(current)),)
+    now = time.time()
+    current = prices.public(x["price_data"], row["offer"], now, _tab_deadline(row))
+    key = (("prices", x["price_data"][0], len(current)),)
+    if now < row.get("period_until", 0):
+        key += (("period", row["research_log"]["nhl_1p"][0]),)
+    return key
 
 
 def line_doc(srv, sport, book, rid, snap=None):
@@ -1110,6 +1120,14 @@ def line_doc(srv, sport, book, rid, snap=None):
     ladder = prices.public(x["price_data"], row["offer"], now, _tab_deadline(row)) if x.get("price_data") else []
     if extra and not ladder:
         return 404, {"error": "offer_unavailable"}
+    if extra and "period_until" in row and now >= row["period_until"]:
+        # Drop only expired evidence, leaving the same still-open price.
+        import workspace_ladders
+        row = {k:v for k,v in row.items() if k not in ("research_log", "link", "period_until")}
+        r = _bare_record(row, sport)
+        r["market"]["line_type"] = row["offer"]["variant"]
+        r["inventory_until"] = int(_tab_deadline(row))
+        workspace_ladders._terms(r, len(ladder))
     options = {"price_ladder": ladder} if ladder else {}
     import workspace_h2h
     opp = r["player"].get("opponent")
@@ -1160,6 +1178,8 @@ def line_doc(srv, sport, book, rid, snap=None):
                         if market=="pp_skater_fantasy"
                         else "First-period shots on goal, including goals. Only games with verified first-period ice time count."
                         if market=="shots_on_goal" and row["offer"]["scope"]=="first_period"
+                        else f"First-period {market} from the NHL scoring log. Only games with verified first-period ice time count."
+                        if market in ("goals", "assists", "points") and row["offer"]["scope"]=="first_period"
                         else "Goals and assists on the power play, excluding shootouts.")
                 context.append({"label":"NHL scoring log","value":desc,"group":"Game log"})
         if games and sport == "cod":

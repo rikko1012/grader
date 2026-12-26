@@ -115,9 +115,13 @@ def _skater_parts(row, split):
         return parts
 
 
-def games(sport, offer, proof, boxes, detail, at, *, include_void=False, _pairs=None):
+def games(sport, offer, proof, boxes, detail, at, *, include_void=False, _pairs=None, pp_research=False):
     """Read a bounded set of already-imported facts. Never request data from a member call."""
-    if not supported(sport,offer):
+    if pp_research:
+        from offer_contracts import nhl_period
+        if sport != "nhl" or include_void or not nhl_period.target(offer, proof, at):
+            return []
+    elif not supported(sport,offer):
         return []
     field = offer["scope"] + ":" + offer["stat"]
     who = proof["player_id"]
@@ -160,7 +164,8 @@ def games(sport, offer, proof, boxes, detail, at, *, include_void=False, _pairs=
             v = nhl_market.score(parts)
         elif sport == "nhl" and offer["scope"] == "first_period":
             from . import nhl_first_period
-            v = nhl_first_period.status(r, x)
+            v = (nhl_first_period.period_value(r, x, offer["stat"]) if pp_research
+                 else nhl_first_period.status(r, x))
             if v == "void" and include_void:
                 if x["event_id"] in found:
                     return []

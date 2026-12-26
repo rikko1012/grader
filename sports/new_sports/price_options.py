@@ -4,7 +4,7 @@ import json
 import time
 
 from history_point import ladders, ud_prices
-from offer_contracts import new_sports_prices as wire
+from offer_contracts import new_sports_prices as wire, nhl_period
 from .offers import _pregame_link
 
 ERRORS = (TypeError, AttributeError, ValueError, OSError, KeyError, IndexError, OverflowError)
@@ -180,7 +180,22 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     taken = {r["row_id"] for r in doc["rows"]}
     past = _past(sport, previous, at, now.timestamp()) if previous else {}
     prior_locks, locks = _locks(locks_from), _locks(doc)
-    out, refs, bare = [], [], []
+    out, refs, bare, renewals = [], [], [], []
+
+    def renew_periods():
+        # Reserve all current prices and full-game histories first. An exact
+        # renewal retains its original evidence time, never a new timestamp.
+        nonlocal room
+        for fresh, checked, log in renewals:
+            if not fresh[0] or fresh[2]:
+                continue
+            stamp = wire.digest([sport, at, fresh[0], checked, None, log])
+            extra = [stamp, checked, None, log]
+            size = _size(extra) + 5
+            if size <= room:
+                fresh[2] = extra
+                room -= size
+
     for item in wire.groups(sport, block["other"]):
         compact, prices, _ = item
         result = wire.extra(sport, at, [compact, prices, None], now.timestamp())
@@ -201,6 +216,11 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if prior and prior[0] == compact and prior[1][1] == prices[1]:
             if 0 <= now.timestamp() - wire.ts(prior[2][1]) <= wire.ANALYSIS_LIFE:
                 checked, log = prior[2][1], prior[2][3]
+        period = sport == "nhl" and o["scope"] == "first_period"
+        if period and log:
+            if not lock and (directory is None or deadline <= time.monotonic()):
+                renewals.append((fresh, checked, log))
+            checked, log = at, None
         if log or lock:
             stamp = wire.digest([sport, at, compact, checked, lock, log])
             fresh[2] = [stamp, checked, lock, log]
@@ -211,9 +231,11 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         taken.add(rid)
         out.append(fresh)
         room -= size
-        if directory is not None and not (sport == "nhl" and o["scope"] == "first_period"):
+        if directory is not None and (not period or nhl_period.eligible(o)):
             refs.append(fresh)
             tmp = member._bare_row(sport, rid, o, now)
+            if period:
+                tmp["price_ladder_only"] = True
             if lock:
                 tmp["source_lock"] = lock
             bare.append(tmp)
@@ -223,6 +245,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     if not bare or room < 400 or deadline <= time.monotonic():
         if counts is not None and bare:
             counts["nhl_pp_size_deferred" if room < 400 else "nhl_pp_time_deferred"] = len(bare)
+        renew_periods()
         return out
     from . import member_research
     try:
@@ -237,10 +260,14 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     except Exception:  # A broken optional history store must never block a fresh offer.
         if counts is not None:
             counts["nhl_pp_unavailable"] = len(bare)
+        # A failed read cannot establish that an earlier match is still valid.
         return out
     for entry, row in zip(refs, bare):
         log = row.get("research_log")
         lock = row.get("source_lock")
+        if sport == "nhl" and lock and wire.ts(lock) <= now.timestamp():
+            entry[0] = None
+            continue
         if log and any(log.get(k) for k in ("schedule_difference", "participants", "late_roster_at", "prior_only")):
             log = None
         if not log and not lock:
@@ -248,12 +275,21 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         checked = member._iso(now)
         stamp = wire.digest([sport, at, entry[0], checked, lock, log])
         extra = [stamp, checked, lock, log]
-        size = len(_encode(extra)) + 5
+        if sport == "nhl":
+            # The original envelope (including any known earlier lock) has
+            # already been charged. Replacing it costs only the difference.
+            size = _size(extra) - _size(entry[2])
+            if size > room and lock and log:
+                extra = [wire.digest([sport, at, entry[0], checked, lock, None]), checked, lock, None]
+                size = _size(extra) - _size(entry[2])
+        else:
+            size = len(_encode(extra)) + 5
         if size <= room:
             entry[2] = extra
             room -= size
         elif lock:
             entry[0] = None  # never drop an earlier lock to fit an optional market
+    # A fresh join is authoritative, including missing, revised and void data.
     if counts is not None:
         counts["nhl_pp_logs"] = sum(bool(e[0] and e[2] and e[2][3]) for e in refs)
     return [r for r in out if r[0] is not None]
