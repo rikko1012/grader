@@ -47,7 +47,7 @@ _LOCK = threading.Lock()
 _IDX = {}                                        # sport -> (index, built at)
 _EXTRA = {}                                      # (sport, book) -> (body bytes, [line])
 _BOARD = {}                                      # sport -> (records list, snapshot, [(prop key, line)])
-_TAIL = {}                                       # sport -> (tail bytes, [line])
+_TAIL = {}                                       # sport -> (tail bytes, [line], read time, extra listing publication)
 TURN_S = 30.0                                     # a background index lets a board pass finish first for at most this long
 _MAKING = set()                                  # sports whose next index is being made behind a kept one
 _ONE = threading.Lock()                          # ... one after the other: never two at once beside members' requests
@@ -389,14 +389,27 @@ def _comparison_lines(srv, sport, s, now):
         tail, at = (hit[0], hit[2]) if hit and now - hit[2] < STALE_S else (None, now)
     if not tail:
         return
-    if not hit or hit[0] != tail:
+    source = None
+    if sport == "nfl":
+        import supplemental_quotes as sq
+        c = sq.CACHE.get(sport)
+        if (c and len(c) > 7 and c[7] is tail and c[2] and len(c[2]) == 5
+                and sq._has_listing(c[2][4]) and c[2][4][-1][1] == s.get("gen")):
+            source = c[2][4]
+    if not hit or hit[0] != tail or len(hit) < 4 or hit[3] != source:
         doc, rows = json.loads(b"{" + tail[1:] + b"}"), []
         for r in (doc.get("novig_rows") or []) + (doc.get("comparison_rows") or []):
             x = line_of(r, r["offer"].get("price_kind") or "decimal", main=True)
             if x:
+                if r.get("sleeper_listing_only"):
+                    # A listing does not outlive either input. Keep the original
+                    # generation on the line, including during stale-index reads.
+                    if not source:
+                        continue
+                    x["_sleeper_listing"] = source
                 rows.append((_key(r), x))
         hit = (tail, _thin(rows))
-    hit = _TAIL[sport] = (hit[0], hit[1], at)
+    hit = _TAIL[sport] = (hit[0], hit[1], at, source)
     yield from hit[1]
 
 
@@ -504,7 +517,7 @@ def collect(srv, sport, recs, s, now):
                 reads.setdefault(x["line"], x)
         for x in lines:
             got = reads.get(x["line"])
-            if got and not x["id"]:
+            if got and not x["id"] and not x.get("_sleeper_listing"):
                 x["p_over"], x["p_under"] = got.get("p_over"), got.get("p_under")
         _mains(lines)
     return out
@@ -599,7 +612,7 @@ def _wide(x):
 
 def usable(x, side):
     """This line can be called a better line on this side: the book's main line, offered on this side, on ordinary terms."""
-    if not x["main"] or not x[side] or _wide(x):
+    if not x["main"] or not x[side] or x.get("_sleeper_listing") or _wide(x):
         return False
     if x["line_type"] not in ("standard", "main", "balanced", "book line", "alternate"):
         return False                             # goblins, demons, promos and one-sided boosts pay differently
@@ -655,6 +668,19 @@ def _public(x):
     return {k: v for k, v in x.items() if v is not None and not k.startswith("_")}
 
 
+def _still_listed(x, now):
+    """An app move or provider withdrawal beats every card cache."""
+    if not x.get("_sleeper_listing"):
+        return True
+    try:
+        import supplemental_quotes as sq
+        board = _BOARD.get("nfl")
+        source = x["_sleeper_listing"]
+        return bool(board and board[1].get("gen") == source[-1][1] and source == sq._sleeper_input("nfl", now))
+    except Exception:
+        return False
+
+
 def card(srv, sport, prop, now=None):
     """The card's Lines block for one prop: {"lines": [...], "over": {"order": [i], "say"}, "under": {...}, "books": n}."""
     idx, made = ready(srv, sport)
@@ -662,7 +688,7 @@ def card(srv, sport, prop, now=None):
         return 503, {"error": "lines_unavailable"}
     old = ready_on() and time.time() - made >= TTL
     now = time.time() if now is None else now
-    lines = [x for x in idx.get(prop) or () if now < x["_end"]]
+    lines = [x for x in idx.get(prop) or () if now < x["_end"] and _still_listed(x, now)]
     keep, doc = [], {"sport": sport, "prop": prop, "as_of": wb._iso(now), "ttl": TTL}
     if old:
         doc["again"] = AGAIN_S                   # the next copy is being made: the card asks once more in this many seconds
@@ -712,6 +738,9 @@ def summarise(props, idx, now):
         return {"book": x["book"], "label": x["book_label"], "short": wme._short(x["book"], x["book_label"]), "line": x["line"],
                 "price": _text(x, side), "needs": None if c is None else round(c, 6)}
     for pk, lines in idx.items():
+        if any(x.get("_sleeper_listing") for x in lines):
+            # Reference-only terms belong on the card, never the board's best-line summary.
+            lines = [x for x in lines if not x.get("_sleeper_listing")]
         n = len({x["book"] for x in lines if x["main"] and now < x["_end"]})
         if not n or pk not in props and (n == 1 or not any(x["id"] for x in lines)):
             continue                             # one book: the board row already names it

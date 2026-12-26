@@ -26,7 +26,10 @@ def test_underdog_unsupported_labels_stay_unsupported():
     variants = [("kills", "Kills"),                                   # no map set: not assumed Maps 1-2 any more
                 ("awp_kills_on_maps_1_2", "AWP Kills on Maps 1+2"),
                 ("kills_plus_assists_on_maps_1_2", "Kills + Assists on Maps 1+2"),
-                ("kills_on_map_2", "Kills on Map 2")]
+                ("kills_on_map_2", "Kills on Map 2"),
+                ("kills_on_maps_1_2_3_4", "Kills on Maps 1+2+3+4"),
+                ("kills_on_maps_1_2", "Kills on Maps 1+2+3"),
+                ("kills_on_maps_1_2_3", "Kills on Map 1")]
     for code, label in variants:                                     # SYNTHETIC label variants of a captured line
         ln = copy.deepcopy(base)
         ln["over_under"]["appearance_stat"].update(stat=code, display_stat=label)
@@ -36,6 +39,20 @@ def test_underdog_unsupported_labels_stay_unsupported():
     ln["over_under"]["appearance_stat"].update(stat="kills_on_maps_1_2_3", display_stat="Kills on Maps 1+2+3")
     body["over_under_lines"] = [ln]
     assert [r["scope"] for r in UD.parse(copy.deepcopy(body))] == ["123"]     # its own scope, never Maps 1-2
+
+
+def test_cs2_never_admits_the_same_kill_code_from_another_esport():
+    assert UD.parse(json.loads((FX / "underdog_dota_2026-12-03.json").read_text(encoding="utf-8"))) == []
+    for change in (dict(sport_id="LOL"), dict(sport_id="VAL"), dict(sport_id="ESPORTS"),
+                   dict(match_type="SoloGame"), dict(match_id="unrelated")):
+        body = copy.deepcopy(UD_BODY)
+        for item in body["over_under_lines"]:
+            item["over_under"]["appearance_stat"].update(change)
+        assert not UD.parse(body)
+    body = copy.deepcopy(UD_BODY)
+    for player in body["players"]:
+        player["team_id"] = "stale-profile"
+    assert UD.parse(body) == UD.parse(UD_BODY)
 
 
 def _pp_rows():

@@ -395,6 +395,8 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
     book, side = offer.get("platform"), sc.get("side")
     if book not in PLATFORMS:
         return "platform"
+    if rec.get("price_ladder_only") or rec.get("sleeper_listing_only"):
+        return "no_stake"
     # gen-2: a released sport's line with the letter members see on the board (gen_sports.board_row made this copy and nothing else sets the
     # mark); every rule below that asks for the sport's own letter or stake asks the board's instead, all the others stay
     board = rec.get("gen_board") is True and sport in SPORTS
@@ -407,8 +409,10 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
         return "side"                               # first here, so that a sport whose lines are all one-sided can say just that
     if (rec.get("state") or {}).get("kind") != "ok":
         return "held"
-    if sc.get("hold"):
+    if sc.get("hold") or sc.get("source_hold") or sc.get("reliability") or sc.get("chance_withheld"):
         return "held"
+    if sc.get("sizing") and sc.get("no_stake"):
+        return "no_stake"                           # binding in both the ranked pool and the relaxed reserve
     if sc.get("letter_held"):                       # letter containment lc-1: a held letter has no rating, never a leg
         return "contained"
     if sc.get("ga") and not newer:                  # ga-1 (owner 2026-12-21, letters only): an opened letter is 0U, never a leg

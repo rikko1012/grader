@@ -100,11 +100,13 @@ def raw_of(sport, x):
 
 def letter_ok(rec):
     """The board shows B or better with a stake on this line, on a side the app offers."""
+    if rec.get("price_ladder_only"):
+        return False
     sc, o = rec.get("scout") or {}, rec.get("offer") or {}
     units = sc.get("units")
     return (sc.get("grade") in sq.NEWER_GRADES and sq._num(units) and units > 0 and sc.get("side") in ("over", "under")
             and bool((o.get(sc["side"]) or {}).get("offered")) and (rec.get("state") or {}).get("kind") == "ok"
-            and not any(sc.get(k) for k in ("hold", "std", "letter_held", "chance_withheld")))
+            and not any(sc.get(k) for k in ("hold", "std", "letter_held", "chance_withheld", "source_hold", "reliability")))
 
 
 def readable(sport, x, raw, rec, snap=None):

@@ -1437,3 +1437,88 @@ html[data-ui-v3] #u-hub .rx-body .rx-pager button{min-height:44px;min-width:44px
   html[data-ui-v3] #u-hub .rx-bar{gap:6px;max-width:100%}
   html[data-ui-v3] #u-hub .rx-body{max-width:100%;overflow-x:clip}
 }
+
+/* Markets belong to the existing board filter. Keep the row scroll separate from the page. */
+html[data-ui-v3] #u-hub .rx-markets-nav[hidden]{display:none!important}
+#u-hub .rx-markets-nav{
+  display:flex;align-items:center;gap:10px;max-width:100%;min-width:0;margin:4px 0 8px;
+  color:var(--sc-text);font:500 13px/1.25 var(--sc-font);font-variant-numeric:tabular-nums;
+}
+#u-hub .rx-markets-nav button{
+  appearance:none;font:inherit;color:var(--sc-muted);background:none;min-height:42px;padding:0 11px;
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;
+  border:0;cursor:pointer;position:relative;isolation:isolate;flex:none
+}
+#u-hub .rx-markets-nav button::before{
+  content:"";position:absolute;inset:5px 0;border:1px solid var(--sc-edge);
+  z-index:-1;border-radius:9px;background:var(--sc-s1)
+}
+#u-hub .rx-markets-nav .rx-markets-open{color:var(--sc-text);font-weight:600;padding-inline:10px}
+#u-hub .rx-markets-nav .rx-markets-open b{color:var(--sc-muted);font-size:12px;font-weight:500}
+#u-hub .rx-markets-nav .rx-markets-open svg{color:var(--pg-left,#72c6ff)}
+#u-hub .rx-markets-nav button:is([aria-pressed=true],:hover){color:var(--pg-left,#72c6ff)}
+#u-hub .rx-markets-nav button:is([aria-pressed=true],:hover)::before{
+  border-color:color-mix(in srgb,var(--pg-left,#72c6ff) 46%,transparent);
+  background:color-mix(in srgb,var(--pg-left,#72c6ff) 11%,transparent)
+}
+#u-hub .rx-markets-nav button:focus-visible{outline:2px solid var(--pg-left,#72c6ff);outline-offset:-2px;border-radius:9px}
+#u-hub .rx-market-rail{
+  min-width:0;display:flex;align-items:center;gap:5px;overflow-x:auto;scrollbar-width:none;
+  overscroll-behavior-inline:contain;position:relative;padding-right:18px;mask-image:linear-gradient(to right,#000 calc(100% - 16px),transparent)
+}
+#u-hub .rx-market-rail::-webkit-scrollbar{display:none}
+#u-hub .rx-market-wait{color:var(--sc-muted);font-size:13px;padding-inline:6px}
+html[data-ui-v3] dialog.rx-sheet[data-kind=markets] footer{gap:8px}
+dialog.rx-sheet .rx-market-rates{display:flex;align-items:center;gap:4px;letter-spacing:-.01em;font-size:13px;color:var(--sc-muted)}
+dialog.rx-sheet .rx-market-rates span{margin-right:4px}
+html[data-ui-v3] dialog.rx-sheet[data-kind=markets] footer button{padding-inline:11px;min-width:43px}
+html[data-ui-v3] dialog.rx-sheet[data-kind=markets] footer button[data-rx=market-format]{font-size:14px;border-radius:11px}
+html[data-ui-v3] dialog.rx-sheet[data-kind=markets] footer button[aria-pressed=true]{
+  color:var(--pg-left,#72c6ff);border-color:color-mix(in srgb,var(--pg-left,#72c6ff) 40%,transparent);
+  background:color-mix(in srgb,var(--pg-left,#72c6ff) 11%,transparent)
+}
+#u-hub .rx-market-marks,dialog.rx-sheet[data-kind=markets] .rx-market-marks{display:inline-flex;gap:2px;align-items:center;flex:none}
+#u-hub .rx-markets-nav .rx-market-marks .pg-book-logo{display:inline-block;width:16px;height:16px;border-radius:5px;margin:0}
+dialog.rx-sheet[data-kind=markets] .rx-market-marks .pg-book-logo{display:inline-block;margin:0;width:26px;height:26px;border-radius:7px}
+html[data-ui-v3] #u-hub .rx-markets-nav button{font-weight:550;letter-spacing:-.01em}
+html[data-ui-v3] #u-hub .rx-markets-nav .rx-markets-open{font-weight:650}
+html[data-ui-v3] #u-hub .rx-markets-nav button:active::before{background:var(--sc-s3)}
+/* In the compact board the pinned All control clears this exact filter. */
+#u-hub #hub-board-section:not([data-pg-tools=open],[hidden],[data-af-frame],#_#_#_#_#_):has(.rx-markets-nav:not([hidden]) [data-rx=market][aria-pressed=true]:not([data-rid=all]))>.h-table-title:has(#hub-chips>[data-id=stat]:only-child){display:none!important}
+html[data-ui-v3] body dialog.rx-sheet[data-kind=markets]{width:min(490px,100%);font-variant-numeric:tabular-nums}
+dialog.rx-sheet[data-kind=markets] .rx-market-tools{display:grid;gap:10px;margin:15px 0}
+dialog.rx-sheet:is([data-kind=markets],[data-kind=more-lines]) input[type=search],dialog.rx-sheet[data-kind=more-lines] select{
+  width:100%;min-height:44px;padding:8px 12px;color:var(--sc-text);border-radius:12px;background:var(--sc-bg);
+  border:1px solid var(--sc-edge);font:400 16px/1.4 var(--sc-font)
+}
+html[data-ui-v3] body dialog.rx-sheet[data-kind=more-lines]{width:min(490px,100%);font-variant-numeric:tabular-nums}
+dialog.rx-sheet[data-kind=more-lines] .rx-group-note{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--sc-muted)}
+dialog.rx-sheet[data-kind=more-lines] .rx-market-tools{display:grid;grid-template-columns:1.2fr 1fr;gap:8px;margin:12px 0}
+dialog.rx-sheet[data-kind=more-lines] .rx-market-tools>*{min-width:0}
+dialog.rx-sheet[data-kind=more-lines] .rx-more-offer{display:grid;justify-items:end;gap:2px}
+dialog.rx-sheet[data-kind=more-lines] .rx-more-offer b{color:var(--pg-left,#72c6ff);font:740 20px/1.1 PGBoardDisplay,var(--sc-font)}
+dialog.rx-sheet[data-kind=more-lines] .rx-market-copy>*{overflow-wrap:anywhere;white-space:normal}
+dialog.rx-sheet[data-kind=more-lines] .rx-market-copy b{font-size:16px}
+dialog.rx-sheet[data-kind=more-lines] footer{display:grid;grid-template-columns:1fr minmax(72px,auto) 1fr;gap:8px;align-items:center}
+dialog.rx-sheet[data-kind=more-lines] footer span{text-align:center;font-size:12px;color:var(--sc-muted)}
+dialog.rx-sheet[data-kind=more-lines] footer button{min-width:0;min-height:44px;padding:5px 8px}
+dialog.rx-sheet .rx-market-tools>div{display:flex;gap:5px}
+dialog.rx-sheet .rx-market-tools button{min-height:41px;flex:1}
+dialog.rx-sheet .rx-market-tools button[aria-pressed=true]{color:var(--pg-left,#72c6ff);border-color:var(--pg-left,#72c6ff)}
+dialog.rx-sheet .rx-market-results h3{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--sc-muted);margin:17px 0 7px}
+dialog.rx-sheet .rx-market-results section{display:grid;gap:6px}
+dialog.rx-sheet .rx-market-results button{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;width:100%;
+  min-height:59px;padding:10px 13px;text-align:left;background:var(--sc-s2);border:1px solid var(--sc-edge);border-radius:12px
+}
+dialog.rx-sheet .rx-market-results button[aria-pressed=true]{border-color:var(--pg-left,#72c6ff);background:color-mix(in srgb,var(--pg-left,#72c6ff) 9%,transparent)}
+dialog.rx-sheet .rx-market-results .rx-market-copy{min-width:0;display:grid;gap:3px;flex:1}
+html[data-ui-v3] dialog.rx-sheet[data-kind=markets] .rx-market-results b{font-size:15px;font-weight:650;letter-spacing:-.018em;overflow-wrap:anywhere;white-space:normal;line-height:1.25}
+dialog.rx-sheet .rx-market-results small{font:450 12px/1.4 var(--sc-font);color:var(--sc-muted);white-space:normal}
+dialog.rx-sheet .rx-market-size{display:flex;align-items:center;gap:4px;color:var(--pg-left,#72c6ff);font-weight:600;font-size:13px;white-space:nowrap}
+@media(max-width:640px){
+  #u-hub .rx-markets-nav{gap:6px;margin:0 0 4px}
+  #u-hub .rx-markets-nav button{padding-inline:10px;min-height:44px}
+  #u-hub .rx-markets-nav button::before{inset:6px 0}
+  #u-hub .rx-markets-nav .rx-markets-open{padding-inline:8px}
+}

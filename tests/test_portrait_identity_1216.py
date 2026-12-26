@@ -105,12 +105,14 @@ def test_exact_league_hotlink_and_local_image_swap():
     base = (root / "upgrade.js").read_text(encoding="utf8")
     faces = (root / "v3" / "faces.js").read_text(encoding="utf8")
     code = base[base.index("const FACE_LG =") : base.index("const headshotUrl =")]
+    code += "const root={dataset:{}},setTimeout=()=>{},schedule=()=>{};\n"
+    code += faces[faces.index("  var CREST =") : faces.index("  window.ScoutV3.pictureTries =")]
     code += faces[faces.index("  function loaded(") : faces.index("  function newBox(")]
     code += faces[faces.index("  function boardRows(") : faces.index("  function playerCard(")]
     code += r"""
 const assert = require('node:assert/strict');
 const FIRST = false;
-const D = {createElement() {return {events:{},classList:{add(){},contains(){return true;}},setAttribute(){},
+const D = {createElement() {return {events:{},getAttribute(k){return this[k];},classList:{add(){},contains(){return true;}},setAttribute(){},
   addEventListener(k,f){this.events[k]=f;},remove(){this.parentNode=null;}};}};
 const native = {present:true,remove(){this.present=false;}};
 const box = {classList:{add(){},remove(){},contains(){return true;}},getAttribute(){return '';},setAttribute(){},
@@ -120,6 +122,11 @@ paint(box,{i:'/img/p/nba/1.webp',t:''});
 assert.equal(native.present,true,'do not remove a working picture while replacement loads');
 box.local.events.error();
 assert.equal(native.present,true,'failed local image must retain original');
+const missed=box.local;
+assert.equal(resting('/img/p/nba/1.webp'), true);
+paint(box,{i:'/img/p/nba/1.webp',t:''});
+assert.equal(box.local,missed,'a repaint cannot bypass the retry delay');
+CRASH['/img/p/nba/1.webp'].at = 0;
 paint(box,{i:'/img/p/nba/1.webp',t:''});
 box.local.events.load();
 assert.equal(native.present,false,'successful local copy takes over');

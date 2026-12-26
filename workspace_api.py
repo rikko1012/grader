@@ -35,6 +35,7 @@ import board_parity
 import every_track
 import gen_sports
 import grade_every
+import offer_sizing
 import payout_modifiers
 import smoke_ns
 import letter_containment as lc
@@ -1175,7 +1176,65 @@ def _one_and_own(srv, l, snap):
         return None
 
 
+def _recommendation_scout(sport, raw, side, now):
+    """Size the actual offer a recommendation uses, including any newer local listing."""
+    import offer_sizing
+    if not isinstance(raw, dict) or raw.get("sport") != sport or side not in ("over", "under"):
+        return None
+    o, event = raw.get("offer") or {}, raw.get("event") or {}
+    if (grade_every.closed(raw, now.timestamp()) or event.get("started") or event.get("locked")
+            or any(o.get(k) for k in ("closed", "suspended", "locked", "promotional"))
+            or (raw.get("market") or {}).get("promo")):
+        return None
+    for stamp in (event.get("start_utc"), event.get("lock_utc"), o.get("expires_at")):
+        if stamp is not None and (_ts(stamp) or now) <= now:
+            return None
+    if sport in ("nba", "nfl"):
+        import workspace_listings
+        import workspace_sports
+        leg = {"book": o.get("platform"), "row_id": o.get("offer_id"), "revision": o.get("revision")}
+        if not workspace_listings.drop_legs(sport, [leg]):
+            return None
+        # A fresh feed can still carry one old quote. Only an actual reread
+        # of this same listing can extend its observation time.
+        if o.get("seen_at") is not None:
+            seen = _ts(o["seen_at"])
+            again = workspace_listings.confirmed(sport, leg["book"], leg["row_id"])
+            if not seen or seen > now:
+                return None
+            stamp = max(seen.timestamp(), again) if again and again <= now.timestamp() else seen.timestamp()
+            if now.timestamp() - stamp >= workspace_sports.STALE_S:
+                return None
+    member = grade_every.member_row(sport, raw)
+    sc = (offer_sizing.for_selection(member, raw) or {}).get("scout") or {}
+    if sc.get("side") != side or sc.get("std") or not sc.get("grade") or sc.get("no_stake"):
+        return None
+    # A priced native research grade may still appear in a requested NBA/NFL
+    # research batch. It cannot authorize a positive stake or a daily pick.
+    research = sport in ("nba", "nfl") and (sc.get("sizing") or {}).get("reason") == "research"
+    return sc if research or units_all.approved(sc) else None
+
+
 def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False, generated=False):
+    """Reapply the price decision to the checked record, even on a sport's own fallback route."""
+    result = _check_sport(srv, l, snap, feeds, now, allowed, automated=automated, generated=generated)
+    if not automated:
+        return result
+    import offer_sizing
+    if not offer_sizing.selection_enabled() or not result.get("ok"):
+        return result
+    x = result.get("_x")
+    try:
+        rec = x if "_every" in result else _leg_record(l["sport"], x)
+        sc = _recommendation_scout(l["sport"], rec, l["side"], now)
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        sc = None
+    if not sc:
+        return {"ok": False, "problems": [_pr(2, "not_gradable", every_track.NOT_NOW)], "current": None}
+    return dict(result, _recommendation_units=sc["units"])
+
+
+def _check_sport(srv, l, snap, feeds, now, allowed, *, automated=False, generated=False):
     """One leg by its sport. A sport this member cannot see answers like a line that is not on the board.
     automated (ga-guards-1221): the leg was chosen by Grader (POTD, generated slips), not by the member - an NBA / NFL ga letter
     is refused (workspace_sports.check_leg); a member's own tracking passes False (#499: 0U, no EV).
@@ -1576,6 +1635,10 @@ def _line_body_timed(srv, x, tm, snap=None):
            "h2h": h2h,
            "books": books, "context": ctx, "market": _market(x), "map_chances": mch,
            "cs2_card": card, "veto": _veto(x)}
+    if _book(x) == "underdog" and (snap.get("feeds") or {}).get("underdog", {}).get("state") == "ok":
+        import underdog
+        if ladder := underdog.price_ladder(x):
+            doc["price_ladder"] = ladder
     if getattr(srv, "BOARD", None):
         import cs2_member_positions
         if alt := cs2_member_positions.comparison(srv.BOARD, x, rec):
@@ -1783,6 +1846,10 @@ def _reviews_page_on():
     return reviews.page_on()
 
 
+def draft_terms_on():
+    return os.environ.get("SCOUT_DRAFT_TERMS", "").strip() == "1"
+
+
 def ui_1209_features():
     """ui-1209 (owner 2026-12-09 "UI upgrades, auto build upgrades"), member display only, each part ON by default (=0 turns it off):
       SCOUT_BOARD_1209      board: one-tap quick filters on the toolbar (the hub's own Minimum grade / Starts within 1h / Line moved /
@@ -1862,6 +1929,9 @@ def get_me(h, srv, q, member, scratch, name):
                                      **(workspace_market_edge.features() if workspace_market_edge.enabled() else {}),
                                      **(card_books.features() if card_books.on() else {}),   # bl-1222: rollback SCOUT_BOOKS_ON_CARDS=0
                                      **({"grade_every": True} if grade_every.enabled() else {}),     # ap-1: rollback SCOUT_GRADE_EVERY=0
+                                     **({"price_guard": True} if offer_sizing.enabled() else {}),
+                                     **({"draft_terms": True} if draft_terms_on() else {}),
+                                     **({"entry_check": True} if os.getenv("SCOUT_ENTRY_CHECK") == "1" else {}),
                                      **({"gen_all": True} if gen_sports.on() else {}),               # gen-1: rollback SCOUT_GEN_ALL_SPORTS=0
                                      **({"gen_board": True} if gen_sports.board_on() else {}),       # gen-2: rollback SCOUT_GEN_BOARD_LETTERS=0
                                      **({"every_track": True} if every_track.on() else {}),          # et-1: rollback SCOUT_EVERY_TRACK=0
@@ -2531,6 +2601,12 @@ def _line_shared(h, srv, q):
 def _line_answer(srv, sport, book, rid):
     """GET line's answer for one card, the same for every member (cards-1222: card_ready makes its early copies through this)."""
     got = _line_for(srv, sport, book, rid)
+    if got is not None and sport in ("nba", "nfl") and book == "prizepicks" and str(rid).startswith("s-"):
+        # The base card cache can outlive a set of special offers. Only attach
+        # choices from the currently bound, unexpired listing at response time.
+        import workspace_listings
+        import workspace_ladders
+        got = workspace_ladders.attach(workspace_listings.LIVE.get(sport), rid, got)
     if got is not None:
         std_ready(srv, sport)
     return got if got is None else _held_card(sport, book, rid, got)
@@ -2585,8 +2661,19 @@ def _line_for(srv, sport, book, rid):
         if sport in ("nba","nfl") and book in BOOKS and str(rid).startswith("i-"):
             import workspace_listings
             return workspace_listings.line(workspace_listings.view(srv,sport,snap),book,rid)
-        if snap is None or ((book, rid) not in snap["index"] and (book, rid) not in snap.get("pending_cards", {})):
+        if snap is None:
             return None
+        if (book, rid) not in snap["index"]:
+            card = snap.get("pending_cards", {}).get((book, rid))
+            if sport in ("soccer", "tennis"):
+                import workspace_expansion_ladder
+                if card is None:
+                    card = workspace_expansion_ladder.item(snap, book, rid, time.time())
+                if card and (card.get("rec") or {}).get("price_ladder_only") and not (
+                        workspace_expansion_ladder.open_card(card, sport, time.time())):
+                    return None
+            if card is None:
+                return None
         if sport in NEW_SPORTS or sport in ("soccer","tennis"):
             # A retained provider id may already be a different number or have
             # changed forecast status during the cache lifetime of its card.
@@ -2602,6 +2689,8 @@ def _line_for(srv, sport, book, rid):
             fn = lambda: mod.line_doc(srv, sport, book, rid, snap=snap)
         else:
             fn = lambda: mod.line_doc(srv, sport, book, rid)
+        if sport in NEW_SPORTS and hasattr(mod, "price_state"):
+            state += mod.price_state(snap, book, rid)
 
     def compute():
         st, doc = fn()
@@ -2637,6 +2726,34 @@ def get_line(h, srv, q, member, scratch, name):
     __import__("card_ready").note(q.get("sport") or "cs2", "whole_line", (time.perf_counter() - t) * 1000)   # diagnostics only
     st, body = got
     return h.send(st, body)
+
+
+def get_market_more(h, srv, q, member, scratch, name):
+    """More pregame, research-only groups from the already authorized board."""
+    import self_audit
+    import workspace_expansion_ladder as ladders
+    sport = _sport_q(h, srv, q)
+    if sport not in ("soccer", "tennis") or not ladders.enabled():
+        return h.send(404, {"error": "not found"})
+    stat, player = q.get("stat", ""), q.get("player", "")
+    start, size = q.get("offset", "0"), q.get("limit", "32")
+    if (any(not isinstance(s, str) or len(s) > 80 or (s and not s.isprintable()) for s in (stat, player))
+            or any(not isinstance(s, str) or not s.isascii() or not s.isdecimal() or len(s) > 5 for s in (start, size))
+            or int(start) > 18000 or not 1 <= int(size) <= 48):
+        return h.send(400, {"error": "invalid market filter"})
+    snap = _adapter(sport).snapshot(srv, sport)
+    if not snap or snap.get("sport", sport) != sport:
+        return h.send(503, {"error": "board unavailable"})
+    page = ladders.page(snap, stat=stat.strip(), player=player.strip(), offset=int(start), limit=int(size))
+    records = []
+    for row in page["records"]:
+        if (row.get("sport") != sport or not row.get("price_ladder_only") or row.get("slip_ok")
+                or row["offer"].get("platform") != "prizepicks"):
+            continue
+        if self_audit.held_record(sport, row):
+            row = self_audit.hide(row, self_audit.holds_of(sport).get(self_audit.rkey(row)))
+        records.append(grade_every.member_row(sport, row))
+    return h.send(200, dict(page, records=records, sport=sport))
 
 
 def get_research_index(h, srv, q, member, scratch, name):
@@ -3049,7 +3166,8 @@ def _hits_sig(x, cols):
     return (x.get("line"), x.get("l10_n"), x.get("l10_over"), x.get("l10_push"),
             x.get("player_id"), _nick(x), x.get("team_name") or x.get("team"),
             x.get("opp_name") or x.get("opponent"), event_id(x)[0], x.get("start"),
-            x.get("prop"), x.get("scope") or "12", cols, os.environ.get("SCOUT_RESEARCH_1220") != "0")
+            x.get("prop"), x.get("scope") or "12", cols, os.environ.get("SCOUT_RESEARCH_1220") != "0",
+            offer_rev(x) if draft_terms_on() else None)
 
 
 def _hits_key(snap):
@@ -3119,6 +3237,12 @@ def _hits_pass(srv, items, key, cols, budget, board=None):
                 # l10: the HLTV count of the same series (the v3 CS2 row shows it, never the saved BO3.gg + HLTV L10, so row = card)
                 row = {"line": x.get('line'), "l5": _tally_of(ser, x.get("line"), 5), "l10": _tally_of(ser, x.get("line"), 10),
                        "l20": _tally_of(ser, x.get("line"), 20), **research_trends.fields(ser, x.get("line"))}
+                if draft_terms_on():
+                    # A late /hits response must identify the same record the
+                    # browser is painting, including the exact provider offer.
+                    scope = x.get("scope") or "12"
+                    row.update(revision=offer_rev(x), event=event_id(x)[0], player=_norm(_nick(x)),
+                               stat=x.get("prop"), period=SCOPE.get(scope, (scope, scope))[0])
                 if cols:                    # the history just read is passed on: one history read per row (700-load test)
                     hh = _core_h2h(srv, x, x.get("opp_name") or x.get("opponent"), x.get("line"), board=True, full=full)
                     if hh is CORE_PENDING:
@@ -3793,6 +3917,16 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
                 if laid:                                   # and the lines only the apps' newest lists have
                     more, extra = gen_sports.listed(sport, laid, now)
                     recs = recs + more
+        if offer_sizing.selection_enabled():
+            # Do this after the shared and listing-only rows have been added.
+            # The presentation layer also serves cards, saved views and manual
+            # receipts. It must never inherit this more restrictive pool.
+            for i, candidate in enumerate(recs):
+                original = None
+                if i < len(rows):
+                    x, raw = rows[i]
+                    original = x["rec"] if sport in NEW_SPORTS else raw
+                recs[i] = offer_sizing.for_selection(candidate, original)
         del rows
         legs, why = sq.pool(recs, feeds={sport: snap.get("feeds") or {}}, research_ok=True, table=table, by_book=per, reserve=spare)
         if sport == "cs2":
@@ -5009,8 +5143,10 @@ def post_genie(h, srv, q, member, scratch, name, n):
         if _v3_request(h) and qq["sport"] == "cs2":
             import v3_hltv                     # v3 HLTV only (owner 2026-11-20): the answer never states a BO3.gg number
             doc = v3_hltv.scrub(doc)
-        rev = d.get("revision")
-        if rev is not None and rev != ((doc.get("record") or {}).get("offer") or {}).get("revision"):
+        rev, read_rev = d.get("revision"), d.get("read_rev")
+        current = doc.get("record") or {}
+        if ((rev is not None and rev != (current.get("offer") or {}).get("revision")) or
+                (read_rev is not None and read_rev != (current.get("scout") or {}).get("read_rev"))):
             h.send(409, {"error": "offer_changed"})
             return None
         return doc
@@ -5025,11 +5161,19 @@ def post_genie(h, srv, q, member, scratch, name, n):
     if choice is False and allowed == "yes":        # "Not now" that could not be saved over an older "Allow" still holds for this question
         allowed = "ask"
     ask_first = allowed == "ask" and choice is None and d.get("ask_first") is True
-    x, mk = doc.get("record") or {}, (doc.get("record") or {}).get("market") or {}
-    known = genie.sure(question, str(mk.get("stat_label") or ""), (x.get("offer") or {}).get("line"), str(x.get("sport") or ""),      # a plain question needs no
-                       str((x.get("player") or {}).get("opponent") or ""))              # one's help and no permission: nothing leaves the server
-    if known:
-        topics, side = known[0], known[1] or side
+    # Older clients expect only sentences and evidence cards. New sheets explicitly
+    # request a conversation, even before they have a previous turn.
+    turn = route = None
+    if d.get("dialog") is True or isinstance(d.get("context"), dict):
+        import genie_dialog
+        turn = genie_dialog.Turn(doc, question, side, d.get("context"))
+        known = turn.known
+    else:
+        x = doc.get("record") or {}
+        known = genie.sure(question, str((x.get("market") or {}).get("stat_label") or ""), (x.get("offer") or {}).get("line"),
+                           str(x.get("sport") or ""), str((x.get("player") or {}).get("opponent") or ""))
+        if known:
+            topics, side = known[0], known[1] or side
     if not known and (allowed == "yes" or ask_first) and genie_ai.needs_call(question, labels):
         try:
             quota = genie.quota(data_dir(), member)
@@ -5045,21 +5189,37 @@ def post_genie(h, srv, q, member, scratch, name, n):
             route = genie_ai.route(question, labels, allow=lambda: genie_ai.permission(data_dir(), member) == "yes" and genie_ai.reserve(data_dir(), member))
         except Exception:                           # noqa: BLE001 - the keyword rules answer
             route = None
-        if route == genie_ai.OFF:
-            topics = []
-        elif route:
-            topics, side = route["topics"], route["side"] or side
         if time.monotonic() - t0 > 0.25:            # a call was waited for: answer from the line as it is after it
             doc = read_line()
             if doc is None:
                 return None
+    if turn:
+        if route == genie_ai.OFF:
+            turn.topics, route = [], None
+        topics, side = turn.resolve(route)
+    elif route == genie_ai.OFF:
+        topics = []
+    elif route:
+        topics, side = route["topics"], route["side"] or side
     rec = doc.get("record") or {}
     sport = qq["sport"]
-    try:                                        # site audit N9: every book's line, read-only
-        import workspace_books
-        doc["extra_books"] = workspace_books.prop_lines(srv, sport, rec)
-    except Exception:                           # noqa: BLE001 - the answer stands on the line's own payload
-        doc["extra_books"] = []
+    if not turn or "books" in topics:
+        # This member already has access to this exact card. Keep comparisons
+        # on its own current index and fall back if the index is unavailable.
+        cards = None
+        if turn:
+            try:
+                cards = genie_dialog.with_card_lines(srv, sport, doc, side)
+            except Exception:                   # noqa: BLE001 - the line itself is still readable
+                pass
+        if cards is not None:
+            doc = cards
+        else:
+            try:
+                import workspace_books
+                doc["extra_books"] = workspace_books.prop_lines(srv, sport, rec)
+            except Exception:                   # noqa: BLE001 - the answer stands on the line's own payload
+                doc["extra_books"] = []
     need_board = (set(topics) if isinstance(topics, list) else set(genie.topics_of(question))) & _GENIE_BOARD_TOPICS
     if need_board:
         try:
@@ -5067,7 +5227,7 @@ def post_genie(h, srv, q, member, scratch, name, n):
             doc["board_context"] = _genie_board_context(srv, sport, rec, question, need_board, {s for s in read_sports() if s == "cs2" or acc.get(s)})
         except Exception:                       # noqa: BLE001 - never break a line answer on board context lookup
             doc["board_context"] = None         # the answer says the board could not be read, free
-    out = genie.answer(doc, question, side, topics)
+    out = turn.answer(doc) if turn else genie.answer(doc, question, side, topics)
     if out["matched"]:
         try:
             ok, quota = genie.reserve(data_dir(), member)
@@ -5303,10 +5463,10 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         fn = GENIE["GET" if method == "GET" else "POST"]
     if fn is None and method == "POST" and name == "genie-ask" and genie_all_on():      # launch part "genieall": off = the unknown-route answer
         fn = post_genie_ask
-    if (fn is None and method == "GET" and name in ("player-research", "player-split", "research-index", "community", "research-games")
+    if (fn is None and method == "GET" and name in ("player-research", "player-split", "research-index", "community", "research-games", "market-more")
             and os.environ.get("SCOUT_RESEARCH_1220") != "0" and _v3_request(h)):
         fn = {"player-research": get_player_research, "player-split": get_player_split, "research-index": get_research_index,
-              "community": get_community, "research-games": get_research_games}[name]
+              "community": get_community, "research-games": get_research_games, "market-more": get_market_more}[name]
     if fn is None and name == "research-focus" and method == "GET" and _v3_request(h):
         import research_focus
         if research_focus.enabled():

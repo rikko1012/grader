@@ -104,7 +104,7 @@ def _reader():
     p = db_path()
     if not p.exists():
         return None
-    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
+    con = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
     con.row_factory = sqlite3.Row
     return con
 

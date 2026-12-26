@@ -20,3 +20,5 @@ html[data-launch~=genieall] #u-hub #hub-genie :is(button,a):focus-visible{outlin
   html[data-launch~=genieall] #u-hub #hub-genie .h-gq-row::-webkit-scrollbar{display:none}
   html[data-launch~=genieall] #u-hub #hub-genie .h-gq-b{flex:none;white-space:nowrap}
 }
+html[data-launch~=genieall] #u-hub #hub-genie .h-gq-choice{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:8px;max-height:36vh;overflow:auto}
+html[data-launch~=genieall] #u-hub #hub-genie .h-gq-choice button{white-space:normal;overflow-wrap:anywhere;padding:10px 14px}

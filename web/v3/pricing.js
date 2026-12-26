@@ -267,6 +267,7 @@
     return String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   }
   function matches(filters, m, legs) {
+    if (filters.stat && filters.stat !== 'all' && m.stat_label !== filters.stat) return false;
     if (filters.book && filters.book !== 'all' && !legs.some(x => x.book === filters.book)) return false;
     if (filters.side && filters.side !== 'all' && !legs.some(x => x.side === filters.side)) return false;
     if (filters.q) {
@@ -294,7 +295,7 @@
       positive(Number(filters.minEv)) ? Number(filters.minEv) : -Infinity);
     function current(l) {
       const t = timestamp(l.seen_at);
-      if (!finite(t) || t > now || now - t > lifetime * 1000) {
+      if (!finite(t) || t > now || now - t >= lifetime * 1000) {
         why.add('Quotes are missing a valid time or have expired.'); return false;
       }
       next = Math.min(next, t + lifetime * 1000 + 1);
@@ -303,7 +304,7 @@
       return true;
     }
     function upcoming(m) {
-      const t = timestamp(m.start_utc);
+      const t = Math.min(timestamp(m.start_utc), timestamp(m.lock_utc || m.start_utc));
       if (!finite(t) || t <= now) { why.add('A start time is missing or the market has locked.'); return false; }
       next = Math.min(next, t);
       return true;
@@ -937,7 +938,7 @@
     v.ctx = ctx;
     const ids = resetBooks(v), changed = v.ids !== ids;
     v.ids = ids;
-    const key = JSON.stringify(['q', 'league', 'book', 'side', 'minEv', 'alt', 'sort', 'fresh'].map(k => ctx.filters?.[k]));
+    const key = JSON.stringify(['q', 'league', 'book', 'stat', 'side', 'minEv', 'alt', 'sort', 'fresh'].map(k => ctx.filters?.[k]));
     if (key !== v.key) { v.page = 0; v.key = key; }
     if (!v.edited && v.total !== String(ctx.filters?.stake ?? '')) {
       v.total = String(ctx.filters?.stake ?? '');

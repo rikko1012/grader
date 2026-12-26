@@ -11,10 +11,14 @@ reached, the last board is kept (and nothing else changes).
                          higher, lower, alt, updated_at (Underdog's change time), seen_at (Scout's read time)}], "error"}
 - line_for(nick, prop) -> the board row for that player + prop, or None
 """
+import math
+import os
 import re
+from collections import Counter
 import threading
 import time
 import unicodedata
+from history_point import ud_prices
 
 URL = "https://api.underdogfantasy.com/v1/over_under_lines?sport_id=CS"
 HEADERS = {"Origin": "https://underdogfantasy.com", "Referer": "https://underdogfantasy.com/",
@@ -48,18 +52,21 @@ def _sides(title):
 
 def _scope(code, label):
     """Which maps a line covers: "12" Maps 1+2, "123" Maps 1+2+3 / 1-3, "1" Map 1 (BO1); None = other."""
-    t = (code or label or "").lower().replace(" ", "")
-    if "map" not in t:
-        # 2026-10-14 owner: an unsupported label stays unsupported - a stat without a map set is not assumed to be
-        # Maps 1-2 (the live feed sends exact codes: kills_on_maps_1_2 / headshots_on_maps_1_2, checked 2026-10-14)
+    def read(text):
+        sets = re.findall(r"maps?_?(\d+(?:[_+&-]\d+)*)", text.lower().replace(" ", ""))
+        if len(sets) != 1:
+            return None
+        if sets[0] in ("1-3", "1_3"):
+            return "123"
+        numbers = re.split(r"[_+&-]", sets[0])
+        return "".join(numbers) if numbers in (["1"], ["1", "2"], ["1", "2", "3"]) else None
+
+    # Never truncate a longer period or combine a label naming one set of
+    # maps with a stat code naming a different set.
+    scope = read(code or label or "")
+    if code and label and "map" in label.lower() and read(label) != scope:
         return None
-    if re.search(r"maps?_?1(_|\+|-|&)2(_|\+|-|&)3|maps?_?1(_|-)3", t):
-        return "123"
-    if re.search(r"maps?_?1(_|\+|-|&)2$", t) or re.search(r"maps?1\+2(?![+\-&]?3)", t):
-        return "12"
-    if re.search(r"maps?_?1$", t):
-        return "1"
-    return None
+    return scope
 
 
 _CODE = re.compile(r"^([a-z]+)(?:_on)?_maps?_?\d(?:[_+&-]\d)*$")         # "kills_on_maps_1_2"
@@ -79,15 +86,78 @@ def _prop(code, label):
     return by_label
 
 
+def balanced_on():
+    return os.environ.get("SCOUT_CS2_UD_BALANCED", "1").strip().lower() in ("1", "yes", "true", "on")
+
+
+def _balanced(ln, app, pl, game, row):
+    """A balanced pick can have different payouts on its two sides.
+
+    The feed identifies the base line. A price alone cannot identify it.
+    Only restore a verifiable pregame pick with an unambiguous set of prices.
+    """
+    ou = ln.get("over_under") or {}
+    stat = ou.get("appearance_stat") or {}
+    market = ln.get("over_under_id") or ou.get("id")
+    if (ln.get("line_type") != "balanced" or not ln.get("id") or not market
+            or ln.get("live_event") or ln.get("expires_at") or ln.get("non_discounted_stat_value") is not None
+            or ou.get("boost") or ou.get("supercharge_type") or ou.get("prediction_market")
+            or ou.get("category") not in (None, "player_prop")
+            or ou.get("id") not in (None, market) or ln.get("stable_id") not in (None, f"{market}|balanced")
+            or game.get("status") not in (None, "scheduled") or not row["start"] or not row["player"]
+            or game.get("sport_id") != "CS" or not pl.get("id")
+            or any(d.get("sport_id") not in (None, "CS") for d in (pl, app, stat, ou, ln))
+            or app.get("match_type") not in (None, "Game") or stat.get("match_type") not in (None, "Game")
+            or stat.get("graded_by") not in (None, "high_score")
+            or stat.get("match_id") is not None and str(stat["match_id"]) != str(game.get("id"))
+            or isinstance(ln.get("stat_value"), bool) or not math.isfinite(row["line"]) or row["line"] < 0):
+        return False
+    picks = set()
+    for opt in ln.get("options") or ():
+        if not isinstance(opt, dict) or opt.get("status") not in (None, "active"):
+            continue
+        choice = opt.get("choice")
+        if (choice not in ("higher", "lower") or choice in picks
+                or opt.get("over_under_line_id") not in (None, ln["id"])
+                or isinstance(opt.get("payout_multiplier"), bool)
+                or not row[choice] or not 0 < row[choice] < math.inf):
+            return False
+        picks.add(choice)
+    return picks == {"higher", "lower"}
+
+
+def _restore_balanced(rows, candidates):
+    # One line per player, fixture, map scope and stat. A pre-existing
+    # standard wins. Otherwise use std-1's distance from even and lowest
+    # number, then source ID, so changing feed order cannot move the line.
+    def key(r):
+        return (r["ud_match_id"], r["ud_player_id"], r["scope"], r["prop"])
+    def rank(r):
+        hi, lo = r["higher"], r["lower"]
+        return (round(abs(1 / (1 + hi / lo) - .5), 4), r["line"], str(r["id"]))
+    ids = Counter(r["id"] for r in rows)
+    taken = {key(r) for r in rows if not r["alt"]}
+    preferred = {}
+    for r in rows:
+        if r["id"] in candidates and ids[r["id"]] == 1 and key(r) not in taken:
+            old = preferred.get(key(r))
+            if old is None or rank(r) < rank(old):
+                preferred[key(r)] = r
+    for r in preferred.values():
+        r["alt"] = False
+
+
 def parse(body):
     apps = {a["id"]: a for a in body.get("appearances", [])}
     players = {p["id"]: p for p in body.get("players", [])}
     games = {g["id"]: g for g in body.get("games", [])}
-    rows = []
+    rows, balanced = [], set()
+    read_base = balanced_on()
     for ln in body.get("over_under_lines", []):
         if ln.get("status") not in (None, "active"):
             continue
-        stat = (ln.get("over_under") or {}).get("appearance_stat") or {}
+        market = ln.get("over_under") or {}
+        stat = market.get("appearance_stat") or {}
         label = (stat.get("display_stat") or "").lower()
         code = (stat.get("stat") or "").lower()
         # Maps 1+2 only (what the grader grades). Underdog's stat code is exact ("kills_on_maps_1_2");
@@ -101,11 +171,19 @@ def parse(body):
             value = float(ln.get("stat_value"))
         except (TypeError, ValueError):
             continue
-        if not prop or not app:
+        if not prop or not app or isinstance(ln.get("stat_value"), bool) or not math.isfinite(value):
             continue
         pl = players.get(app.get("player_id"), {})
         name = " ".join(x for x in (pl.get("first_name"), pl.get("last_name")) if x).strip()
         game = games.get(app.get("match_id")) or {}
+        # VAL, Dota and LoL use the same kill codes. A stale profile team can
+        # differ for a stand-in, but the match and sport cannot.
+        if (any(x.get("sport_id") not in (None, "CS") for x in (game, pl, app, stat, market, ln))
+                or ln.get("live_event") or game.get("status") not in (None, "scheduled")
+                or app.get("match_type") not in (None, "Game") or stat.get("match_type") not in (None, "Game")
+                or stat.get("graded_by") not in (None, "high_score")
+                or (stat.get("match_id") is not None and str(stat["match_id"]) != str(app.get("match_id")))):
+            continue
         title = game.get("full_team_names_title") or game.get("title") or ""
         away, home = _sides(title)
         team = home if app.get("team_id") == game.get("home_team_id") else away if app.get("team_id") == game.get("away_team_id") else ""
@@ -113,16 +191,14 @@ def parse(body):
         # the sides Underdog offers on this line (2026-10-21 audit #9, the LoL parser's rule for the same API): an option
         # that is present with status None / "active"; a missing or suspended side is not offered (no payout, *_available
         # False), so the grader never stakes it and the board, card and slips agree
-        offered = {o.get("choice") for o in ln.get("options") or [] if o.get("status") in (None, "active")}
-        pay = {o.get("choice"): o.get("payout_multiplier") for o in ln.get("options") or [] if o.get("choice") in offered}
-        dec = {}
-        for o in ln.get("options") or []:              # Underdog's displayed per-pick price (decimal), when shown
-            try:
-                dec[o.get("choice")] = float(o.get("decimal_price")) if o.get("decimal_price") not in (None, "") else None
-            except (TypeError, ValueError):
-                dec[o.get("choice")] = None
-        hi, lo = pay.get("higher"), pay.get("lower")
-        alt = not (str(hi) in ("1.0", "1", "None") and str(lo) in ("1.0", "1", "None"))
+        offered = ud_prices.active_options(ln)
+        if offered is None:
+            continue
+        hi, hi_price = offered.get("higher", (None, None))
+        lo, lo_price = offered.get("lower", (None, None))
+        alt = any(str(o.get("payout_multiplier")) not in ("1.0", "1", "None")
+                  for o in ln.get("options") or () if isinstance(o, dict) and o.get("choice") in offered
+                  and o.get("status") in (None, "active"))
         if ln.get("line_type") not in (None, "balanced"):     # an adjusted line (as lol/center/markets.py): never standard
             alt = True
         rows.append({"id": ln.get("id"), "scope": scope, "player": name, "team": team, "opponent": opp, "matchup": title,
@@ -132,7 +208,11 @@ def parse(body):
                      "over_available": "higher" in offered, "under_available": "lower" in offered,
                      # comparison layer (2026-10-09): Underdog's own ids, per-side price and the line's update time
                      "ud_player_id": app.get("player_id"), "ud_match_id": app.get("match_id"),
-                     "price_higher": dec.get("higher"), "price_lower": dec.get("lower"), "updated_at": ln.get("updated_at")})
+                     "price_higher": hi_price, "price_lower": lo_price, "updated_at": ln.get("updated_at")})
+        if read_base and alt and _balanced(ln, app, pl, game, rows[-1]):
+            balanced.add(ln["id"])
+    if balanced:
+        _restore_balanced(rows, balanced)
     return rows
 
 
@@ -342,6 +422,8 @@ def _refresh():
         seen = stamp()
         for x in rows:
             x["seen_at"] = seen
+        prices = ud_prices.ladders(body, "CS", (x["id"] for x in rows if not x["alt"]), seen, STALE_S,
+                                   balanced_anchors=balanced_on())
         try:
             ids = ids_of(body)
         except Exception:
@@ -349,8 +431,13 @@ def _refresh():
         _log_moves(rows)
         _opening(rows)
         with _LOCK:
-            _BOARD.update(at=time.time(), rows=rows, error=None, fails=0, retry_after=0.0, held=False)
+            _BOARD.update(at=time.time(), rows=rows, error=None, fails=0, retry_after=0.0, held=False, ladders=prices)
             _IDS = ids                                  # one swap: a reader sees the old or the new map, never half
+        try:
+            import cs2_line_watch
+            cs2_line_watch.observe("underdog", body, rows, ids)
+        except Exception:                             # a watch failure cannot invalidate this feed
+            pass
     except Exception as e:                              # keep the last board; the next read waits next_wait()
         with _LOCK:
             if getattr(e, "held", False) and hasattr(e, "until"):
@@ -410,6 +497,21 @@ def board(wait=False):
             threading.Thread(target=_refresh, daemon=True, name="underdog").start()
     with _LOCK:
         return {"at": _BOARD["at"], "rows": list(_BOARD["rows"]), "error": _BOARD["error"]}
+
+
+def price_ladder(row, now=None):
+    """Read only the cached alternatives for this exact current CS2 anchor."""
+    if row.get("alt") or row.get("book") not in (None, "underdog") or not row.get("id"):
+        return []
+    with _LOCK:
+        prices = (_BOARD.get("ladders") or {}).get(str(row["id"]))
+        if not prices or _BOARD.get("error"):
+            return []
+        hits = [r for r in _BOARD["rows"] if r.get("id") == row["id"]]
+    keys = ("seen_at", "player", "ud_player_id", "ud_match_id", "team", "opponent", "prop", "scope", "line", "start")
+    if len(hits) != 1 or any(row.get(k) is None or row[k] != hits[0].get(k) for k in keys):
+        return []
+    return ud_prices.fresh(prices, row.get("lock_at") or row.get("start"), now)
 
 
 def line_for(nick, prop):

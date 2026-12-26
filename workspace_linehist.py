@@ -164,7 +164,7 @@ def _tail_ud(now):
         return
     cut = now - KEEP_PAST_S
     try:
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
     except sqlite3.Error:
         return
     try:

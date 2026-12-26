@@ -60,7 +60,22 @@ def test_known_match_waits_past_clock_then_uses_exact_completed_scope(db, mi, mo
     assert check(db) == ("settled", expected, int(expected > 35.5))
 
 
-@pytest.mark.parametrize("case", ["partial", "missing_headshots", "confirmed_game_no_stats"])
+@pytest.mark.parametrize("scope", ["1", "12", "123"])
+def test_headshot_grade_requires_each_selected_map_to_agree_with_kills(db, mi, monkeypatch, scope):
+    mi(schedule=[fixture.sched(901, START)])
+    rows = fixture.fake_hltv(
+        monkeypatch, fixture.hltv_rows(901, "2026-10-10", kills=(11, 13, 14), hs=(12, 4, 3), maps=(1, 2, 3))
+    )
+    fixture.add_pick(scope=scope, prop="hs")
+    # Two-map total fits under combined kills, but the first map is impossible.
+    assert check(db) == ("open", None, None)
+    rows[0]["headshots"] = 0
+    if scope != "123":
+        rows[2]["headshots"] = 20  # outside the selected period
+    assert check(db) == ("settled", {"1": 0, "12": 4, "123": 7}[scope], 0)
+
+
+@pytest.mark.parametrize("case", ["partial", "missing_headshots", "confirmed_game_no_stats", "impossible_headshots"])
 def test_direct_hltv_missing_totals_wait_then_recover(db, mi, monkeypatch, case):
     mi(schedule=[fixture.sched(901, START)])
     fixture.fake_hltv(monkeypatch, [])
@@ -68,7 +83,7 @@ def test_direct_hltv_missing_totals_wait_then_recover(db, mi, monkeypatch, case)
     totals = {
         "found": case != "confirmed_game_no_stats",
         "kills": 31,
-        "headshots": None,
+        "headshots": 32 if case == "impossible_headshots" else None,
         "maps": ["m1", "m2"],
         "partial": case == "partial",
     }

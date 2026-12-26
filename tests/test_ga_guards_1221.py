@@ -265,7 +265,7 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                        isinstance(n, ast.Constant) and n.value == "grade_every" for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))))}
     assert readers <= {"server.py", "workspace_api.py", "workspace_ready.py", "book_tabs.py", "card_books.py",
                        # what members read (a shared slip, the side a market edge belongs to), the kept copies of it, one line of page text
-                       "community_slips.py", "workspace_market_edge.py",
+                       "community_slips.py", "workspace_market_edge.py", "workspace_market_research.py",
                        # cards-1222: the finished copies of the cards members open
                        "card_ready.py",
                        # et-1: the slip check and receipt of a member's own pick, and (gen-1) of a pick they generated in a newer sport
@@ -288,8 +288,17 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
     # board's copy before the first card or tracked pick reads it
     assert users == {"_member_tab", "get_board", "_league_board", "_priced_body", "_member_body", "_held_card", "get_me", "_slip_pool_of", "_pool_matches", "_ready_board",
                      "shown_letters", "_frozen", "std_ready", "_first_board",
+                     "get_market_more",                        # read-only, unstaked pregame alternate groups
+                     "_recommendation_scout",                  # a withdrawn or unpriced item can only be removed
                      "_board_mark",                            # gen-2: the number of the graded board a pool was built from
                      "_one_and_own"}, users                    # one-1: the leg check's two chances of one line; it picks and letters nothing
+    guard = next(f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == "_recommendation_scout")
+    page = next(f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == "get_market_more")
+    research = ast.parse((ROOT / "workspace_market_research.py").read_text(encoding="utf-8"))
+    for scope, expected in ((guard, {"closed", "member_row"}), (page, {"member_row"}),
+                            (research, {"closed", "_fantasy", "_listed"})):
+        assert {n.attr for n in ast.walk(scope) if isinstance(n, ast.Attribute)
+                and isinstance(n.value, ast.Name) and n.value.id == "grade_every"} == expected
 
 
 # ------------------------------------------------------------------------------------------------ (3) units 0, (4) unoffered side
@@ -413,7 +422,7 @@ def test_client_automated_and_alert_paths_read_the_guard():
     assert "${r.research_only&&!r.slip_ok&&r.manual_track!==true&&!layerLeg(r)?`<div class=\"h-dec-act h-dec-view\">" in hub
     # gen-1: the newer sports' board grades may be generated (C.autoBlocked); every other automated leg reads gaBlocked, with the switch off all do
     assert "const blocked=r=>(r.slip_ok===false&&!newer(r)&&!C.boardGen?.(r))||!!(C.autoBlocked||C.gaBlocked)?.(r);" in build and "||blocked(r)||" in build
-    assert "const autoBlocked = (r) => gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r);" in UPG
+    assert "const autoBlocked = (r) => !!(r.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));" in UPG
     assert "R.me?.features?.gen_all === true && !!R.me.features.new_sports?.[r && r.sport]" in UPG
     assert bell.count("(H.ga && H.ga(r))") == 3          # saved-view notices, starred players, board-drop matches / best
     assert "gaRow, gaBlocked, autoBlocked, checkGenerated" in UPG

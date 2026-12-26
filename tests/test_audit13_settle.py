@@ -553,6 +553,43 @@ def test_d13_quick_scoreboard_without_headshots_never_settles_an_hs_pick(db, mon
     assert got == {"hs": ("open", None), "kills": ("settled", 39)}
 
 
+@pytest.mark.parametrize("quick", [True, False])
+@pytest.mark.parametrize("first,actual", [(21, None), (-1, None), (7.5, None), (0, 6), (20, 26)])
+def test_bo3_map_headshots_are_bounded_before_summing(db, monkeypatch, quick, first, actual):
+    monkeypatch.setattr(picklog, "_hltv_totals", lambda r, same_day_only=False: None)
+    add_pick(key="hs", prop="hs", line=14.5, pick="Less")
+    add_pick(key="kills", prop="kills", line=35.5, pick="More")
+    games = [{"id": n, "number": n, "state": "done", "map_name": f"de_{n}",
+              "winner_clan_score": 13, "loser_clan_score": 8} for n in (1, 2)]
+    maps = [{"map": f"de_{n}", "game_id": n, "number": n, "rounds": 21, "kills": 21-n,
+             "headshots": first if n == 1 else 6, "team": "Vitality"} for n in (1, 2)]
+    short = {x["number"]: [{"player_id": 11893, "kills_sum": x["kills"], "headshots_sum": x["headshots"]}]
+             for x in maps}
+    at(monkeypatch, START + timedelta(hours=3))
+    b = B(status="finished", games=games, short=short)
+    picklog.settle(b, NO_MAPS if quick else lambda *args: maps)
+    got = {r["prop"]: (r["status"], r["actual"]) for r in picklog.export()}
+    assert got == {"hs": ("open" if actual is None else "settled", actual), "kills": ("settled", 39)}
+    review = picklog._bo3_totals(b, lambda *args: maps, dict(prop="hs", player_id=11893, match_slug=SLUG, team=None))
+    if actual is None:
+        assert isinstance(review, str)
+    else:
+        assert review["full"] == review["quick"] == actual
+
+
+@pytest.mark.parametrize("defect", ["number", "id", "duplicate-player", "pending"])
+def test_quick_score_requires_distinct_completed_maps_and_unique_player(defect):
+    games = [{"id": n, "number": n, "state": "done"} for n in (1, 2)]
+    short = {n: [{"player_id": 11893, "kills_sum": 15, "headshots_sum": 7}] for n in (1, 2)}
+    if defect == "duplicate-player":
+        short[1].append(dict(short[1][0]))
+    elif defect == "pending":
+        games[0]["state"] = "live"
+    else:
+        games[1][defect] = games[0][defect]
+    assert picklog._quick_rows(B(short=short), 11893, {"games": games}) == []
+
+
 # ------------------------------------------------------------------------------------------------ timestamps
 def test_pre_match_check_compares_times_not_strings():
     cur = {"match_start": "2026-10-13T17:00:00+02:00"}                         # = 15:00 UTC

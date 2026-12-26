@@ -316,6 +316,10 @@ const paintTray = () => { trayPaints++; };
 const say = msg => { says.push(msg); };
 const dialog = { innerHTML: '', showModal() { dialogOpens++; } };
 const $ = id => (id === 'u-book-open' ? dialog : null);
+const document = { documentElement: { dataset: { launch: 'slip' } } };
+"""
+        + _slice(hub, "  const launched=part=>", "\n")
+        + """
 
 const rechecks = [];
 function recheckSlip(slip) {
@@ -692,28 +696,45 @@ const makeRec = line => ({
 def test_ev_autoslip_expired_or_replaced_during_recheck(tmp_path):
     """Even if identical legs are priced again, old checks cannot copy or open them."""
     src = _src("upgrade-ev.js")
+    helpers = "\n".join([_slice(src, "const nowMs =", "\n"), _slice(src, "const sigOf =", "\n"),
+                         _slice(src, "const side =", "\n"), _slice(src, "const past =", "function autoSlips(")])
     js = """
 const assert = require('node:assert/strict');
-const A = {msg:{}}, render = () => {}, sigOf = s => s.legs[0].id;
-let current, used = 0, fetched = 0, copied = 0;
-const autoFind = () => current, fetchAuto = () => fetched++;
+const A = {msg:{}}, render = () => {};
+let clock = Date.parse('2026-12-21T20:00:00Z'), used = 0, fetched = 0, copied = 0, priced = 0, prepared = 0;
+const fetchAuto = () => fetched++;
 const navigator = { clipboard:{writeText:async () => copied++} };
-const C = { autoSlip: async s => s, useGenerated: async () => used++ };
-""" + _slice(src, 'async function autoAct(', '/* "not enough eligible legs') + """
+const C = { serverNow: () => clock, useGenerated: async () => used++ };
+""" + helpers + "\n" + _slice(src, 'function autoFind(', '/* "not enough eligible legs') + """
 (async () => {
   for (const action of ['auto-add','auto-open','auto-copy']) {
-    for (const expire of [true,false]) {
-      const original = {platform:'prizepicks', legs:[{id:'x'}]};
-      current = original;
-      const replace = () => { current = expire ? null : {...original}; };
+    for (const stage of ['prices','action']) for (const expire of [true,false]) {
+      const iso = ms => new Date(clock+ms).toISOString();
+      const legs = ['A','B'].map((id,i) => ({sport:'nba',book:'prizepicks',row_id:id,revision:'r'+i,
+        player:id,side:'over',line:8.5+i,start_utc:iso(3600000)}));
+      const original = {platform:'prizepicks', entry_type:'power', expires_at:iso(60000), legs};
+      const entry = {slips:[original]};
+      A.doc = {ev:{state:'ok',as_of:iso(0),max_age_s:180,entries:[entry]}};
+      const replace = () => { if(expire) clock+=61000; else entry.slips[0]={...original}; };
+      C.api = async url => {
+        assert.equal(url, 'pickem-ev?app=prizepicks&entry=power&n=2&min_books=2');
+        priced++;
+        const prices = {as_of:iso(0),options:{freshness_s:{sportsbook:300}},rows:legs.map(l => ({...l,
+          key:legKey(l),basis:'market',ev:.03,independent_books:2,sources:[{kind:'sportsbook',age_s:15}]}))};
+        if(stage==='prices') replace();
+        return prices;
+      };
       C.checkEV = async () => replace();
       C.openEV = async (slip, valid) => { replace(); if (valid()) used++; };
-      C.autoSlip = async s => { if(action==='auto-add') replace(); return s; };
+      C.autoSlip = async s => { prepared++; if(action==='auto-add') replace(); return s; };
       await autoAct(action,'0:0');
       assert.deepEqual(A.msg,{});
       assert.equal(A.busy,'');
+      assert.notEqual(autoFind('0:0'), original);
     }
   }
+  assert.equal(priced,12);
+  assert.equal(prepared,6);
   console.log(JSON.stringify([used,fetched,copied]));
 })().catch(err=>{console.error(err);process.exitCode=1;});
 """

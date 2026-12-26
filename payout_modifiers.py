@@ -219,7 +219,12 @@ def attach(rec):
         return rec
     try:
         blk = classify(rec)
-        if rec.get("sport") in ("nba", "nfl") and blk.get("assumed"):
+        modified = blk.get("assumed")
+        skip_assumption = rec.get("sport") in ("nba", "nfl")
+        if modified and rec.get("sport") == "cs2":
+            import underdog
+            skip_assumption = underdog.balanced_on()
+        if modified and skip_assumption:
             # Preserve the observed multipliers. Do not publish the hypothetical
             # threshold or an implied standard threshold on the other leg.
             blk.update(break_even={}, reason="Underdog does not publish how modified picks combine")

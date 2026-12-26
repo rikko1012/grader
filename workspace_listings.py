@@ -14,6 +14,8 @@ import time
 
 import workspace_sports as core
 import workspace_points
+from history_point import offer_stats, weighted
+from history_point.offer_stats import binding as _binding
 
 
 LIVE = {}
@@ -92,10 +94,6 @@ def _side(a):
     return {"offered": _offered(a), "payout": a if _val(a) and a > 0 else None, "price": None}
 
 
-def _binding(lg, r):
-    return hashlib.sha256(_dump([lg, r[1], r[4], r[5], r[6], r[7], r[8], r[10]])).hexdigest()[:24]
-
-
 def _maps(lg, snap):
     pairs = {}
     identities = {}
@@ -128,7 +126,7 @@ def _support(r, proof, now):
     try:
         if r[14] or r[10] != "full_game" or os.environ.get("SPORTS_LISTED_NFL_BOXES", "1").strip().lower() not in ("1","true","on","yes"):
             return
-        if (r[8], r[9]) == ("ud_7540d786231be34e", "Fantasy Points"):
+        if (r[8], r[9]) == (offer_stats.UD_POINTS, "Fantasy Points"):
             view = {"QB": "passer", "RB": "runner", "FB": "runner", "WR": "receiver", "TE": "receiver"}.get(r[7])
         elif (r[8], r[9]) == ("rush_rec_td", "Anytime TD") and r[7] in (
             "S", "SS", "FS", "SAF", "CB", "DB", "LB", "ILB", "OLB", "DE", "DT", "NT", "DL"
@@ -180,7 +178,7 @@ def _box_rows(data, opponent):
 
 def _history(lg, r, proof, now, app=None):
     """history-p1 is computed upstream. No guessing at previously unbound facts."""
-    if r[14] or not isinstance(proof, dict):
+    if r[14] or not isinstance(proof, dict) or not offer_stats.accepts(lg, r, app):
         return None, [], None
     item = (proof.get("series") or {}).get(_binding(lg, r))
     if item is None and lg == "nba" and app == "prizepicks":
@@ -226,10 +224,15 @@ def _history(lg, r, proof, now, app=None):
         and point.get("through") == games[0][0]
     ):
         point = None
+    if point and r[8] in offer_stats.EXACT:
+        expected = weighted([game[2] for game in games])
+        if expected is None or point.get("projection") != round(expected, 2):
+            point = None
     return lg + ":player:espn:" + str(pid), games, point
 
 
-def _record(lg, app, at, r, events, proof, now, names=None):
+def _record(lg, app, at, r, events, proof, now, names=None, *,
+            variant="standard", public_id=None, verified=None):
     key, start, gid, aid, who, club, opp, role, stat, label, period, line, o, u, combo = r[:15]
     lock = r[15] if len(r) == 16 else start
     if not _val(lock) or not now < lock <= start:
@@ -271,16 +274,17 @@ def _record(lg, app, at, r, events, proof, now, names=None):
         }
     if lock < start and lock < _ts(event.get("lock_utc") or event.get("start_utc")):
         event = {**event, "lock_utc": _iso(lock)}
-    pid, series, point = _history(lg, r, proof, now, app)
+    pid, series, point = verified if verified is not None else _history(lg, r, proof, now, app)
     bound = pid is not None
     pid = pid or lg + ":" + app + ":" + aid
     pkey = core._norm(pid)
     if bound and names:
         # The app may drop a suffix or accents (Nikola Jokic, Marvin Harrison). Same id, same name.
         who = names.get(pkey) or who
-    side_kind = core.line_type_of(dict(p=app, v="standard", o=[_offered(o), _offered(u)]))
-    rid = "i-" + hashlib.sha256(_dump([lg, app, key, aid, gid, stat, period])).hexdigest()[:24]
-    revision = "d-" + core._hash(key, line, o, u, start, lock)
+    side_kind = core.line_type_of(dict(p=app, v=variant, o=[_offered(o), _offered(u)]))
+    rid = public_id or "i-" + hashlib.sha256(_dump([lg, app, key, aid, gid, stat, period])).hexdigest()[:24]
+    revision = "d-" + (core._hash(key, line, o, u, start, lock) if variant == "standard"
+                       else core._hash(key, line, o, u, start, lock, variant))
     offer = {
         "platform": app,
         "platform_label": core.book_label(app),
@@ -636,6 +640,10 @@ def build(lg, snap, src, now):
     again, stamped, stats, payouts, at_of = {}, {}, {}, {}, {}
     cards = {}
     supporting = {}
+    pair_details = {}
+    fantasy_details = {}
+    pp_extra = None
+    ladders = {}
     extra = []
     allocated = 0
     portraits = {}
@@ -664,6 +672,12 @@ def build(lg, snap, src, now):
         ):
             continue
         counts[app] = 0
+        if app == "prizepicks" and entry.get("ladders"):
+            pp_extra = entry
+        duo = {}
+        if lg == "nba" and app == "prizepicks" and proof.get("pair_games"):
+            from history_point import paired_games
+            duo = paired_games.cards(rows, proof, index, events, now, lambda t: _team("nba", t), _ts)
         got = stats[app] = dict(read_at=int(at), listed=len(rows), again=0, replaced=0, payout_moved=0)
         at_of[app] = at
         last = LIVE.get(lg) or {}                   # the same read against the same board: its payout changes are known already
@@ -699,6 +713,8 @@ def build(lg, snap, src, now):
                     # The worker has already computed both components. A missing
                     # extension must leave the original line-only record intact.
                     from history_point import paired
+                    if duo and paired.parse(lg, r, now) and (detail := duo.get(paired.signature(lg, r))):
+                        pair_details[app, rid] = detail[0], _dump(detail[1])
                     form=paired.checked(lg,app,r,src.get("pair_forms"),now)
                     if form:
                         hold = min(hold, form["valid_until"] - READ_TTL)
@@ -733,6 +749,11 @@ def build(lg, snap, src, now):
                     moved[orig] = rid
                     got["replaced"] += 1
                 cards[app, rid] = (blob, _dump(series), r[0])     # r[0]: the app's own id of this offer (a link only)
+                if series and r[8] in offer_stats.FANTASY and proof.get("fantasy_parts"):
+                    from history_point import fantasy
+                    evidence_row = fantasy.capture(lg, app, r, proof, rec, cards[app, rid], now, _team)
+                    if evidence_row:
+                        fantasy_details[app, rid] = evidence_row
                 extra.append(blob)
                 # Keep artwork separate from the member record, keyed by the ID we actually displayed.
                 if isinstance(entry.get("images"), dict):
@@ -753,7 +774,25 @@ def build(lg, snap, src, now):
                 continue
     missing, pulled = _pulled(lg, index, stats, seen, at_of)
     omit |= pulled
-    if not cards and not stamped and not missing:
+    if pp_extra:
+        # First assemble ordinary lines, activity and withdrawal decisions. A
+        # discounted line must not change any of those or evict another app.
+        import workspace_ladders
+        try:
+            pack = workspace_ladders.collect(lg, pp_extra, snap, events, proof, now, names, ruled,
+                                             cards, moved, MAX_BYTES - allocated)
+            if pack:
+                ladders, additional, pictures, expiry, result = pack
+                counts["prizepicks"] += len(additional)
+                stats["prizepicks"]["ladders"] = result
+                extra.extend(additional)
+                for pid, urls in pictures.items():
+                    if urls:
+                        portraits.setdefault(pid, urls)
+                limit = min(limit, expiry)
+        except (TypeError, ValueError, KeyError, AttributeError, IndexError, OverflowError):
+            stats["prizepicks"]["ladders"] = {"error": "invalid_inventory"}
+    if not cards and not stamped and not missing and not ladders:
         return None
     if snap and snap.get("body"):
         raw = snap["body"]
@@ -789,7 +828,10 @@ def build(lg, snap, src, now):
         "images": portraits,
         "period_portraits": verified,
         "cards": cards,
+        "ladders": ladders,
         "supporting": supporting,
+        "fantasy_details": fantasy_details,
+        "pair_details": pair_details,
         "stop": min(now + FRESH, limit),
         "limit": limit,
         "hold": min(hold, limit),
@@ -908,6 +950,17 @@ def view(srv, lg, snap):
 
 
 def line(view, book, rid):
+    if book == "prizepicks" and (str(rid).startswith("i-v-") or (view and rid in (view.get("ladders") or {}))):
+        import workspace_ladders
+        if workspace_ladders.special(rid):
+            view = workspace_ladders.resolve(view, rid, time.time())
+            if view is None:
+                return None
+        return workspace_ladders.attach(view, rid, _line(view, book, rid))
+    return _line(view, book, rid)
+
+
+def _line(view, book, rid):
     entry = (view or {}).get("cards", {}).get((book, rid))
     if not entry or time.time() >= view["stop"]:
         return None
@@ -977,5 +1030,21 @@ def line(view, book, rid):
     if other and not games:
         doc["related_boxes"] = json.loads(other)
         doc["history"]["unavailable"] = r["scout"]["validation"]["detail"]
+    audit = view.get("fantasy_details", {}).get((book, rid))
+    if audit and games:
+        from history_point import fantasy
+        fantasy.explain(doc, entry, audit, time.time())
+        if detail := doc["history"].get("fantasy"):
+            for row in context:
+                if row["label"] == "Source":
+                    row["value"] = detail["source"]
+    detail = view.get("pair_details", {}).get((book, rid))
+    if detail and not games and time.time() < detail[0]:
+        doc["pair_history"] = pair = json.loads(detail[1])
+        if pair["common"]:
+            context.append(dict(group="Shared games", label="Combined totals",
+                                value=" · ".join(str(g["value"]) for g in pair["common"])))
+        context.extend(dict(group="Individual games", label=p["name"],
+                            value=" · ".join(str(g["value"]) for g in p["games"])) for p in pair["players"])
     import role_context
     return 200, _dump(role_context.enrich(workspace_h2h.enrich(doc)))

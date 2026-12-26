@@ -175,7 +175,7 @@ def subjects(recs):
 
 
 # Full names and abbreviations listed together in the Dabble CS2/LoL
-# details fixtures. Only compare opponents here, never expand a player name.
+# details fixtures. Only compare verified clubs here, never expand a player name.
 _CLUB_CODES = {"cs2": {"navi": "natusvincere", "prv": "parivision"},
                "lol": {"blg": "bilibiligaming", "dk": "dpluskia"}}
 
@@ -215,6 +215,22 @@ def _same_event(recs, o, tol):
     return bool(recs)
 
 
+def _dabble_club(recs, team, o):
+    """An abbreviated player's club counts only on a fully confirmed Dabble esports fixture."""
+    sport = o.get("sport")
+    if o.get("provider") != "dabble" or sport not in _CLUB_CODES or not team:
+        return False
+    club = _event_team(sport, team)
+    if club != _event_team(sport, o.get("team_norm")):
+        return False
+    pair = {_event_team(sport, t) for t in o.get("event_teams") or () if t}
+    if len(pair) != 2 or club not in pair:
+        return False
+    return all(r.get("sport") == sport and
+               {_event_team(sport, bp.norm(t)) for t in (r.get("event") or {}).get("teams") or () if t} == pair
+               for r in recs)
+
+
 def match(subj, o, rule=None):
     """-> (records, None) or (None, reason). Exact name; the team decides only between two players of the same name.
     With a provider match rule (book_providers.json "match", Dabble), the offer's team must be the board player's team and its
@@ -240,7 +256,7 @@ def match(subj, o, rule=None):
     if rule:
         if not o.get("team_norm"):
             return None, "team missing"
-        same_team = {k: v for k, v in found.items() if k[1] and k[1] == o["team_norm"]}
+        same_team = {k: v for k, v in found.items() if k[1] and (k[1] == o["team_norm"] or _dabble_club(v, k[1], o))}
         if not same_team:
             return None, "team does not match"
         tol = rule.get("start_tolerance_s", 5400)

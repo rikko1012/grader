@@ -936,7 +936,7 @@ def backfill_obs(force=False):
     ud = DB.parent / ".cache" / "ud_moves.db"
     if ud.exists():
         try:
-            uc = sqlite3.connect(f"file:{ud}?mode=ro", uri=True, timeout=10)
+            uc = sqlite3.connect(ud.resolve().as_uri() + "?mode=ro", uri=True, timeout=10)
             try:
                 for at, start, lid in uc.execute("SELECT at, start, line_id FROM moves WHERE line_id IS NOT NULL ORDER BY at"):
                     for pid in lines.get(("underdog", str(lid)), ()):
@@ -1072,20 +1072,39 @@ def _reschedule_hold(r, obs=None):
 def _quick_rows(b, player_id, mt):
     """Maps 1-2 kills/headshots from BO3.gg's quick scoreboard (published right after the match)."""
     out = []
-    for g in sorted((g for g in mt.get("games") or [] if (g.get("number") or 9) <= 2),
-                    key=lambda g: g.get("number") or 0):
+    games = sorted((g for g in mt.get("games") or [] if g.get("number") in (1, 2)), key=lambda g: g["number"])
+    if ([g["number"] for g in games] != [1, 2] or any(g.get("state") != "done" or not g.get("id") for g in games)
+            or games[0]["id"] == games[1]["id"]):
+        return []
+    for g in games:
         try:
-            row = next((x for x in b.game_short_stats(g["id"]) or [] if x.get("player_id") == player_id), None)
+            rows = [x for x in b.game_short_stats(g["id"]) or [] if x.get("player_id") == player_id]
         except Exception:
-            row = None
-        if not row or row.get("kills_sum") is None:
             return []
+        if len(rows) != 1 or rows[0].get("kills_sum") is None:
+            return []
+        row = rows[0]
         if 0 < (g.get("winner_clan_score") or 0) + (g.get("loser_clan_score") or 0) < 13:
             return []                                  # a map can't end under 13 rounds: forfeit / technical win
         # 2026-10-13 audit D13: a quick scoreboard without headshots has not published them yet - never 0 (an HS pick
         # used to settle as a big Under); the caller waits for them (or HLTV)
-        out.append({"map": g.get("map_name"), "kills": row["kills_sum"], "headshots": row.get("headshots_sum")})
-    return out if len(out) == 2 else []
+        out.append({"map": g.get("map_name"), "kills": row["kills_sum"], "headshots": row.get("headshots_sum"),
+                    "game_id": g["id"], "number": g["number"]})
+    return out
+
+
+def _bo3_total(maps, stat):
+    """One shared check for initial settlement, provisional review and corrections."""
+    if len(maps) != 2 or any(x.get("partial") or x.get(stat) is None for x in maps):
+        return None
+    if any("number" in x for x in maps) and {x.get("number") for x in maps} != {1, 2}:
+        return None
+    if any("game_id" in x for x in maps) and (not all(x.get("game_id") for x in maps)
+                                             or maps[0]["game_id"] == maps[1]["game_id"]):
+        return None
+    if stat == "headshots" and not all(cs2_late_scores.supported_headshots(x) for x in maps):
+        return None
+    return sum(x[stat] for x in maps)
 
 
 def settle(b, map_rows):
@@ -1281,10 +1300,10 @@ def _settle_one(b, map_rows, r, now):
         if len(maps) < 2 or any(x.get(stat) is None for x in maps):
             qr = _quick_rows(b, r["player_id"], mt)       # full stats not out yet
             maps, quick = (qr, True) if qr else (maps, False)
-        if len(maps) == 2 and all(x.get(stat) is not None and not x.get("partial") for x in maps):
+        actual = _bo3_total(maps, stat)
+        if actual is not None:
             # quick=True: settled from BO3.gg's quick scoreboard - recheck_bo3_quick() re-derives it from the full
             # scoreboard once that is out (2026-10-12 audit: the quick one can be a kill short)
-            actual = sum(x[stat] for x in maps)
             if actual == r["line"]:                   # whole-number line landed exactly: push
                 upd = ("push", json.dumps([x["map"] for x in maps]), actual, None)
             else:
@@ -1517,10 +1536,10 @@ def recheck_bo3_quick(b, map_rows, now=None, apply=True, days=QUICK_RECHECK_D, l
         for r, old in picks:
             out["checked"] += 1
             stat = "headshots" if r["prop"] == "hs" else "kills"
-            if any(x.get(stat) is None for x in maps) or r["actual"] is None:
+            full = _bo3_total(maps, stat)
+            if full is None or r["actual"] is None:
                 out["waiting"] += 1
                 continue
-            full = sum(x[stat] for x in maps)
             new = dict(old, rounds=[x["rounds"] for x in maps], won=[x.get("won") for x in maps], full_checked=True,
                        quick=True, full_per_map=[[x.get("kills"), x.get("headshots")] for x in maps], rule=SOURCE_RULE)
             if full == r["actual"]:
@@ -2032,6 +2051,9 @@ def scope_result(r, same_day_only=False):
         return {"status": "wait", "reason": "HLTV map scoreboard incomplete (captured before the map finished)"}
     maps = [{"number": x["number"], "kills": x["kills"], "headshots": x["headshots"], "won": x["won"]} for x in ms]
     total, used = scope_total(maps, sc, r["prop"], best_of=best_of)
+    if total is not None and r["prop"] == "hs" and any(
+            not cs2_late_scores.supported_headshots(x) for x in ms if x["number"] in used):
+        return {"status": "wait", "reason": "Headshot count conflicts with kills on a required map"}
     if (bo2_void and total is None and sc == "123" and best_of == 2 and len(ms) == 2
             and {x["number"] for x in ms} == {1, 2} and _bo2_backed(bo2_state)):
         if _bo2_map3_void(_col(r, "book")):
@@ -2276,10 +2298,9 @@ def _bo3_totals(b, map_rows, r):
         if r["team"] and not (hltv.same_team(r["team"], maps[0].get("team") or "")
                               or (maps[0].get("team_slug") or "#") in (r["match_slug"] or "")):
             return f"BO3.gg team {maps[0].get('team')!r} is not the pick's team"
-        if all(x.get(stat) is not None for x in maps):
-            full = sum(x[stat] for x in maps)
+        full = _bo3_total(maps, stat)
     qr = _quick_rows(b, r["player_id"], mt)
-    quick = sum(x[stat] for x in qr) if len(qr) == 2 and all(x[stat] is not None for x in qr) else None   # D13: missing != 0
+    quick = _bo3_total(qr, stat)   # D13: missing != 0
     if quick is None and full is None:
         return "BO3.gg scoreboards for maps 1-2 not available"
     names = [x.get("map") for x in maps] if len(maps) == 2 else [x.get("map") for x in qr]
@@ -2361,6 +2382,8 @@ def _settle_hltv(r, now, start):
         tot = dict(tot, transient=True)
     previous = cs2_policy_hold.pending(r)
     actual = tot.get("headshots" if r["prop"] == "hs" else "kills") if tot.get("found") and not tot.get("partial") else None
+    if r["prop"] == "hs" and actual is not None and not cs2_late_scores.supported_headshots(tot):
+        actual = None   # keep checking verified forfeits, otherwise wait for a corrected scoreboard
     late_evidence = {}
     if actual is None and tot.get("transient"):
         return None                                   # HLTV unreachable: never a void on that (2026-10-11 audit)

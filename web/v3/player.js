@@ -1806,6 +1806,87 @@
   var STATE_WORD = {'is-hit': 'Hit', 'is-miss': 'Miss', 'is-push': 'Push', 'is-over': 'Over', 'is-under': 'Under'};
   /* The Underdog NFL line and actual components have different units. Never
      put the offered line across a chart of yards, catches or tackles. */
+  /* A two-player line is one contract. Only the worker can certify that two
+     results were from the same game. Never zip the two most recent lists. */
+  function pairGames(r, doc) {
+    var d = doc && doc.pair_history, o = r && r.offer, m = r && r.market, raw = doc && doc.record;
+    var cfb = r && r.sport === 'cfb';
+    if (!d || !o || !m || !raw || !raw.offer || !raw.market || !raw.player || !r.player || (!cfb && r.sport !== 'nba')
+        || raw.sport !== r.sport || raw.player.id !== r.player.id || !o.offer_id || o.offer_id !== raw.offer.offer_id
+        || o.revision !== raw.offer.revision || raw.offer.line !== o.line || raw.offer.platform !== o.platform
+        || m.stat !== raw.market.stat || m.period !== raw.market.period ||
+          (cfb ? m.stat !== 'combo_' + d.stat : !/^pp_combo_[0-9a-f]{16}$/.test(m.stat))
+        || m.period !== 'full_game' || d.period !== m.period || o.platform !== 'prizepicks' || d.platform !== o.platform
+        || !num(o.line) || d.line !== o.line || d.source !== 'ESPN final box scores' || doc.kept
+        || !Array.isArray(d.players) || d.players.length !== 2 || !Array.isArray(d.common) || d.common.length > 10) return '';
+    var labels = cfb ? {pass_yds:'Pass Yards (Combo)', rush_yds:'Rush Yards (Combo)', rec_yds:'Receiving Yards (Combo)'} :
+      {points:'Points', assists:'Assists', rebounds:'Rebounds', threes:'3PTM'};
+    if (!Object.prototype.hasOwnProperty.call(labels, d.stat) || labels[d.stat] !== m.stat_label) return '';
+    function before(x) {
+      return typeof x === 'string' && /^\d{4}-\d\d-\d\d$/.test(x) && !!r.event && x < String(r.event.start_utc).slice(0,10)
+        && !isNaN(Date.parse(x)) && new Date(x).toISOString().slice(0,10) === x;
+    }
+    function value(x) {return Number.isInteger(x) && (cfb ? Math.abs(x) <= 1500 : x >= 0 && x < 200);}
+    function date(x) {
+      return '<time datetime="'+esc(x)+'">'+esc(new Date(x).toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'}))+'</time>';
+    }
+    var ps = d.players, same = d.common;
+    if (!ps.every(function(p) {
+      return p && (cfb ? /^cfb:espn:\d+$/ : /^nba:player:espn:\d+$/).test(p.id) && typeof p.name === 'string' && p.name.trim()
+        && typeof p.team === 'string' && p.team && Array.isArray(p.games) && p.games.length > 0 && p.games.length <= 5
+        && p.games.every(function(g,i) {return g && before(g.date) && (!i || g.date < p.games[i-1].date)
+          && typeof g.opponent === 'string' && g.opponent && value(g.value);});
+    }) || ps[0].id === ps[1].id || ps.map(function(p){return p.name;}).join(' + ') !== r.player.name) return '';
+    if (cfb && (!Array.isArray(r.pair_verified) || r.pair_verified.length !== 2 ||
+        ps.some(function(p,i) {return r.pair_verified[i] !== p.id;}))) return '';
+    if (!same.every(function(g,i) {
+      return g && before(g.date) && (!i || g.date < same[i-1].date) && Array.isArray(g.parts)
+        && g.parts.length === 2 && g.parts.every(value) && g.parts[0] + g.parts[1] === g.value;
+    })) return '';
+    var ceiling = Math.max(1, o.line, ...same.map(function(g){return g.value;}));
+    var floor = Math.min(0, o.line, ...same.map(function(g){return g.value;}));
+    var numbers = ps.flatMap(function(p){return p.games.map(function(g){return g.value;});});
+    var top = Math.max(1, ...numbers), low = Math.min(0, ...numbers);
+    var signed = low < 0;
+    function position(v) {return ((v - floor)/(ceiling - floor)*100).toFixed(3)+'%';}
+    function plate(p, index) {
+      var n = p.games.length;
+      var avg = p.games.reduce(function(a,g){return a+g.value;},0)/n;
+      var bars = p.games.slice().reverse().map(function(g){
+        var label = g.date+' vs '+g.opponent+' · '+g.value;
+        var height = Math.round(Math.abs(g.value)/(top-low)*32);
+        var mark = '<i style="--stat:'+height+'px"></i>';
+        if (signed) mark = '<span class="v3p-pair__signed'+(g.value < 0 ? ' negative':'')+'" style="--origin:'+Math.round(top/(top-low)*32)+'px">'+mark+'</span>';
+        return '<span title="'+esc(label)+'"><b>'+esc(g.value)+'</b>'+mark+'<small>'+esc(g.opponent)+'</small></span>';
+      }).join('');
+      return '<div class="v3p-pair__side is-'+index+'"><strong>'+esc(p.name)+'</strong><div class="v3p-pair__team"><span>'+esc(p.team)+'</span><b>'+avg.toFixed(1)+' <small>avg</small></b></div>'
+        +'<div class="v3p-pair__form" aria-hidden="true">'+bars+'</div></div>';
+    }
+    function meeting(g) {
+      var bars = g.parts.map(function(v,i){return '<i class="is-'+i+'" style="width:'+(v/ceiling*100).toFixed(3)+'%"></i>';}).join('');
+      // With a yardage loss, draw the net total from zero instead of
+      // inventing a positive segment. Keep both exact contributions above.
+      if (floor < 0 || g.parts.some(function(v){return v < 0;})) {
+        bars = '<i style="position:absolute;height:100%;left:'+position(Math.min(0,g.value))+';right:calc(100% - '+position(Math.max(g.value,0))+')"></i>';
+      }
+      return '<div class="v3p-pair__meeting"><div>'+date(g.date)+'<span><b class="is-0">'+g.parts[0]+'</b>'+(g.parts[1] < 0 ? ' − ' : ' + ')+'<b class="is-1">'+Math.abs(g.parts[1])+'</b></span><strong>'+g.value+' <small>'
+        +(g.value === o.line ? 'At line' : g.value > o.line ? 'Over' : 'Under')+'</small></strong></div><div class="v3p-pair__range" aria-hidden="true">'
+        +bars+'<span style="left:'+position(o.line)+'"></span></div></div>';
+    }
+    var single = ps.every(function(p) {return p.games.length === 1;});
+    var sample = single ? '1 game each' : ps[0].games.length === ps[1].games.length ? 'Last '+ps[0].games.length+' each' : 'Recent games';
+    var both = same.length ? '<div class="v3p-pair__past"><div><strong>Played in the same game</strong><span>Line '+esc(o.line)+'</span></div>'
+      +same.map(meeting).join('')+'<small>'+same.length+(same.length===1?' game':' games')+' on file at today’s line</small></div>' : '';
+    return '<section class="v3p-c2 v3p-pair" aria-label="Two-player results"><header><div><h4>Two-player form</h4>'
+      +'<p>'+esc(labels[d.stat])+' · Full game</p></div><span>'+sample+'</span></header>'
+      +'<div class="v3p-pair__both">'+ps.map(plate).join('')+'</div>'
+      +(single ? '' : '<div class="v3p-pair__caption">Each player’s games, latest on the right</div>')+both
+      +'<details><summary>Game log <span>ESPN</span></summary><div class="v3p-pair__both">'+ps.map(function(p,i){
+        return '<div class="is-'+i+'"><strong>'+esc(p.name)+'</strong>'+p.games.map(function(g){
+          return '<div class="v3p-pair__match">'+date(g.date)+' <span>'+esc(g.opponent)+'</span> <b>'+g.value+'</b></div>';
+        }).join('')+'</div>';
+      }).join('')+'</div></details></section>';
+  }
   function componentGames(r, doc) {
     var d = doc && doc.related_boxes, gs = d && d.games, labels = d && d.labels;
     if (!r || !r.inventory_only || r.sport !== 'nfl' || !Array.isArray(gs) || !gs.length ||
@@ -1882,10 +1963,216 @@
   var NO_PROJ = /ruled out|injured|suspend|not in the lineup|role change|price/i;
   function chartProj(r, study) {
     var s = r.scout || {}, h = s.hold || {}, scope = (r.history || {}).scope;
-    if (!L3 || !num(s.projection) || s.projection <= 0 || s.chance_withheld || (s.offer_fact || {}).chance_withheld || r.forecast_pending) return null;
+    var signed = (r.sport === 'nhl' && r.market.stat === 'plus_minus') || /fantasy/i.test(r.market.stat_label || '');
+    if (!L3 || !num(s.projection) || (!signed && s.projection <= 0) || s.chance_withheld || (s.offer_fact || {}).chance_withheld || r.forecast_pending) return null;
     if (!s.std && NO_PROJ.test(h.short || h.label || '')) return null;
     if (study ? study.changed || !study.comparable : scope && r.market.period && scope !== r.market.period) return null;
     return s.projection;
+  }
+  /* Provider-specific scoring. Never carry a profile across a player, period,
+     offer, lineup or custom history filter. The bars above choose the game. */
+  /* Compare available thresholds on the same game log. Research never mutates
+     the selected wager or a player's choice of maps, split, app or side. */
+  var ladderChoice = null, ladderExpiry = null;
+  function ladderTime() { return window.scoutNow ? window.scoutNow() : Date.now(); }
+  function ladderHtml(r, doc, id, side, cur) {
+    if (!doc || !Array.isArray(doc.price_ladder) || doc.price_ladder.length > 96 || !doc.record ||
+        !doc.record.offer || !r.offer || !r.event || !r.market || !r.player || !doc.record.player ||
+        !doc.record.event || !doc.record.market || keyOf(doc.record) !== id || keyOf(r) !== id ||
+        r.offer.line !== doc.record.offer.line || r.offer.revision !== doc.record.offer.revision ||
+        r.event.id !== doc.record.event.id || r.player.id !== doc.record.player.id ||
+        r.market.stat !== doc.record.market.stat || r.market.period !== doc.record.market.period) return '';
+    var o = r.offer, app = o.platform, tick = ladderTime();
+    var end = Date.parse(r.event.lock_utc || r.event.start_utc);
+    if (!Number.isFinite(end) || tick >= end || ['prizepicks','underdog'].indexOf(app) < 0) return '';
+    var entries = [], used = new Set(), types = {goblin:'Goblin', demon:'Demon', alternate:'Alternate', standard:'Standard'};
+    var words = app === 'prizepicks' ? 'PrizePicks' : 'Underdog';
+    var hasId = function (key) { return typeof key === 'string' && /^[A-Za-z0-9._:\-]{1,128}$/.test(key); };
+    doc.price_ladder.forEach(function (v) {
+      if (!v || v.platform !== app || !num(v.line) || Math.abs(v.line) > 1000000 ||
+          (v.line_type !== 'goblin' && v.line_type !== 'demon' && v.line_type !== 'alternate') ||
+          typeof v.over !== 'boolean' || typeof v.under !== 'boolean' || (!v.over && !v.under) ||
+          typeof v.seen_at !== 'string' || typeof v.expires_at !== 'string' ||
+          !(Date.parse(v.seen_at) <= tick && tick < Date.parse(v.expires_at))) return;
+      var k = v.line_type + '|' + v.line;
+      if (used.has(k)) return;
+      used.add(k); end = Math.min(end, Date.parse(v.expires_at));
+      entries.push(v);
+    });
+    if (!entries.length) return '';
+    var standard = !r.price_ladder_only && (r.market.line_type === 'standard' || !r.market.line_type);
+    if (standard || hasId(doc.primary_offer_id) && num(doc.primary_line) && (doc.primary_over === true || doc.primary_under === true)) {
+      entries.push({line_type:'standard', platform:app, line:standard ? o.line : doc.primary_line,
+        offer_id:standard ? o.offer_id : doc.primary_offer_id,
+        over:standard ? !!(o.over && o.over.offered) : doc.primary_over === true, under:standard ? !!(o.under && o.under.offered) : doc.primary_under === true});
+    }
+    entries.sort(function (a,b) {return a.line-b.line || a.line_type.localeCompare(b.line_type);});
+    var choice = ladderChoice && ladderChoice.id === id ? ladderChoice : null;
+    var picked = entries.find(function (v) { return v.offer_id === o.offer_id; });
+    var which = choice && choice.side || (side === 'under' ? 'under' : 'over');
+    if (!entries.some(function(v) { return v[which]; })) which = which === 'over' ? 'under' : 'over';
+    var rows = entries.filter(function(v) { return v[which]; });
+    var history = doc.history || {}, source = history.scope || (r.history || {}).scope;
+    var games = source && source !== r.market.period ? [] : series(doc).slice(0,10);
+    var name = which === 'over' ? 'Over' : 'Under';
+    var button = function (value) {
+      var n = entries.filter(function(v) { return v[value]; }).length;
+      return '<button type="button" data-ladder-side="' + value + '" aria-pressed="' + (value === which) +
+        '"' + (n ? '' : ' disabled') + '>' + cap1(value) + '<small>(' + n + ')</small></button>';
+    };
+    function control(v) {
+      var current = picked === v, log = split(games,v.line), hits = log[which], pushes = log.push;
+      var multiplier = app === 'underdog' && v[which + '_multiplier'];
+      var factor = num(multiplier) && multiplier > 0 ? raw(multiplier) + '×' : '';
+      var reference = v.line_type === 'standard';
+      var dots = games.slice().reverse().map(function (g) {
+        var state = g.value === v.line ? 'push' : (g.value > v.line) === (which === 'over') ? 'hit' : 'miss';
+        return '<i class="' + state + '"></i>';
+      }).join('');
+      var text = (current ? 'Current ' : '') + types[v.line_type] + ' ' + name + ' ' + raw(v.line)
+        + (factor ? ', ' + factor : '') + (log.n ? ', ' + hits + ' of ' + log.dec + ' decided, ' + pushes + ' pushes' : '');
+      var live = !current && hasId(v.offer_id);
+      var tag = live ? 'button' : 'div';
+      return '<' + tag + ' class="v3p-ladder__rung' + (current ? ' is-current' : '') + (reference ? ' is-standard' : '') +
+        '" aria-label="' + esc(text) + '"' + (current ? ' aria-current="true"' : '') +
+        (live ? ' type="button" data-hub="card-line" data-ladder-open="' + which + '" data-cut="' + esc(String(v.line)) + '" data-id="' + esc([r.sport,app,v.offer_id].join('|')) + '"' : '') + '>' +
+        '<span><b>' + esc(raw(v.line)) + '</b><small>' + types[v.line_type] + '</small></span>' +
+        '<span class="v3p-ladder__dots" aria-hidden="true">' + dots + '</span>' +
+        '<span><b>' + (log.n ? log.dec ? hits + '<small>/' + log.dec + '</small>' : 'Push' : '') + '</b>' +
+        (pushes ? '<small>' + pushes + (pushes === 1 ? ' push' : ' pushes') + '</small>' : '') + '</span>' +
+        '<span class="v3p-ladder__move">' + (factor ? '<small>' + esc(factor) + '</small>' : '') +
+        (live ? '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg>' :
+        current ? '<span>Here</span>' : '') + '</span></' + tag + '>';
+    }
+    var sub = (games.length ? 'Last ' + games.length + ' ' + unitOf(r,games.length) + ' · ' + name : 'Available lines · ' + name);
+    var note = games.length ? 'Green shows hits. Ties stay out of the count. ' : '';
+    var expiry = Math.floor(end);
+    return '<details data-ladder-until="' + expiry + '" data-ladder-id="' + esc(id) + '"' +
+      (cur === 'lines' || r.price_ladder_only || (choice && choice.open) ? ' open' : '') + '>' +
+      '<summary>' + (V.bookLogo ? V.bookLogo(app) : '') + '<span><b>Compare lines</b><small>' +
+      esc(words + ' · ' + entries.length + (entries.length === 1 ? ' option' : ' options')) + '</small></span><b>' +
+      esc(raw(entries[0].line)) + (entries.length > 1 ? '<i aria-label=" through "></i>' + esc(raw(entries[entries.length-1].line)) : '') +
+      '</b><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></summary>' +
+      '<div class="v3p-ladder__body"><div class="v3p-ladder__head"><strong>' + esc(sub) + '</strong>' +
+      '<div role="group" aria-label="Compare offered sides">' + button('over') + button('under') + '</div></div>' +
+      '<div class="v3p-ladder__rows" aria-live="polite">' + rows.map(control).join('') + '</div>' +
+      '<p>' + esc(note + (app === 'prizepicks' ? 'Check the full entry payout in PrizePicks.' : 'Check the full entry payout in Underdog.')) +
+      '</p></div></details>';
+  }
+
+  function ladderPanel(box, r, doc, id, side, cur, after) {
+    var html = '';
+    clearTimeout(ladderExpiry);
+    if (cur === 'results' || cur === 'lines') {
+      try { html = ladderHtml(r, doc, id, side, cur); } catch (ignore) { html = ''; }
+    }
+    if (!html) { drop(box, 'v3p-ladder'); return after; }
+    var node = put(box, 'v3p-ladder', html, after);
+    var until = Number(node.firstElementChild.dataset.ladderUntil);
+    ladderExpiry = setTimeout(function expire() {
+      if (!node.isConnected || id !== box.dataset.id) return;
+      if (ladderTime() < until) { ladderExpiry = setTimeout(expire, until-ladderTime()+20); return; }
+      drop(box,'v3p-ladder');
+    }, Math.max(10, until-ladderTime()+20));
+    return node;
+  }
+  document.addEventListener('click', function (evt) {
+    var target = evt.target.closest && evt.target.closest('#hub-detail .v3p-ladder [data-ladder-side], #hub-detail .v3p-ladder [data-ladder-open]');
+    if (!target) return;
+    var parent = target.closest('details'), box = target.closest('#hub-detail');
+    if (!parent || !box || parent.dataset.ladderId !== box.dataset.id ||
+        !(ladderTime() < Number(parent.dataset.ladderUntil))) {
+      evt.preventDefault(); evt.stopImmediatePropagation();
+      if (box) drop(box, 'v3p-ladder');
+      return;
+    }
+    if (!target.hasAttribute('data-ladder-side')) return;
+    var requested = target.dataset.ladderSide;
+    ladderChoice = {id:box.dataset.id, side:requested, open:true};
+    var y = target.getBoundingClientRect().top;
+    paint();
+    var active = box.querySelector('.v3p-ladder [data-ladder-side="' + requested + '"]');
+    if (active) { active.focus({preventScroll:true}); box.scrollTop += active.getBoundingClientRect().top-y; }
+  }, true);
+
+  function scoringContract(fs) {
+    if (fs.sport === 'nba' || fs.sport === 'nfl') return true;
+    if (fs.book !== 'prizepicks' || fs.scope !== 'full_game') return false;
+    if (fs.sport === 'nhl') return fs.role === 'skater' && fs.stat === 'pp_skater_fantasy';
+    if (fs.sport === 'wnba' || fs.sport === 'cbb') return fs.role === 'player' && fs.stat === 'pp_fantasy';
+    if (fs.sport === 'mlb') return (fs.role === 'pitcher' && fs.stat === 'pp_pitcher_fantasy') ||
+      (fs.role === 'hitter' && fs.stat === 'pp_hitter_fantasy');
+    return false;
+  }
+  function fantasyParts(r, doc, list, sel) {
+    var fs = doc && doc.history && doc.history.fantasy, m = r.market, o = r.offer;
+    if (!L3 || !fs || !m || !o || !r.event || !r.player || !doc.record || !doc.record.offer ||
+        !o.offer_id || !o.revision || o.offer_id !== doc.record.offer.offer_id || o.revision !== doc.record.offer.revision ||
+        fs.event_id !== r.event.id || fs.player_id !== r.player.id || !fs.event_id || !fs.player_id ||
+        fs.book !== o.platform || fs.sport !== r.sport || fs.scope !== m.period || fs.stat !== m.stat ||
+        ['prizepicks','underdog'].indexOf(fs.book) < 0 ||
+        !scoringContract(fs) ||
+        !Array.isArray(fs.components) || !fs.components.length || fs.components.length > 25) return '';
+    var games = doc.history.series, parts = fs.components, seen = new Set();
+    if (!Array.isArray(games) || games.length !== fs.n || !games.length || games.length > 20 || !list.length) return '';
+    if (!parts.every(function (a) {
+      if (!a || typeof a.stat !== 'string' || !a.stat || seen.has(a.stat) ||
+          !num(a.weight) || a.weight === 0 || typeof a.label !== 'string' || !a.label) return false;
+      seen.add(a.stat); return true;
+    })) return '';
+    var byId = new Map();
+    if (!games.every(function (g) {
+      if (!g || !g.event_id || byId.has(g.event_id) || g.event_id === fs.event_id ||
+          !num(g.value) || !Array.isArray(g.parts) || g.parts.length !== parts.length || !g.parts.every(num)) return false;
+      byId.set(g.event_id, g);
+      return Math.abs(g.parts.reduce(function (sum,v,i) { return sum + parts[i].weight * v; }, 0) - g.value) < .00501;
+    })) return '';
+    if (!list.every(function (g) { var item = byId.get(g.event_id); return item && item.value === g.value && item.date === g.date; })) return '';
+    var pick = sel >= 0 && list[sel] ? byId.get(list[sel].event_id) : null;
+    var show = pick ? [pick] : list.map(function (g) { return byId.get(g.event_id); });
+    var value = function (x) { return raw(Math.round(x * 100) / 100); };
+    var total = show.reduce(function (n, x) { return n + x.value; }, 0) / show.length;
+    var rows = parts.map(function (a, i) {
+      var v = show.reduce(function (s, g) { return s + g.parts[i]; }, 0) / show.length;
+      return {label:a.label, weight:a.weight, count:v, points:a.weight * v};
+    });
+    var peak = Math.max.apply(null, rows.map(function (v) {return Math.abs(v.points);}).concat([1]));
+    var app = fs.book === 'prizepicks' ? 'PrizePicks' : 'Underdog';
+    var title = function (g) {
+      return [niceDate(g.date), g.opponent ? 'vs ' + g.opponent : ''].filter(Boolean).join(' ');
+    };
+    var game = function (i, label) {
+      return '<option value="' + i + '"' + (i === sel ? ' selected' : '') + '>' + esc(label) + '</option>';
+    };
+    var menu = '<div class="v3p-fantasy__picker"><select data-fantasy-game aria-label="Fantasy score by game">'
+      + game(-1, list.length === 1 ? 'Last game' : 'Last ' + list.length + ' games')
+      + list.map(function (g, i) { return game(i, title(g)); }).join('') + '</select>'
+      + '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></div>';
+    var rule = fs.sport === 'nfl' && fs.role !== 'K' ? (fs.book === 'prizepicks' ? '1 point per catch' : '0.5 points per catch') : '';
+    if (fs.sport === 'nhl') rule = 'Includes overtime. Shootouts excluded.';
+    // One verified appearance is a result, not a choice of several games.
+    if (list.length === 1) menu = '<p class="v3p-fantasy__single">' + esc(title(list[0])) + '</p>';
+    var summary = pick || list.length === 1 ? 'Game score' : 'Average';
+    var profile = !pick && fs.model === 'history-p1' && num(fs.projection) && fs.n >= 3 &&
+      rows.every(function (_,i) {return num(parts[i].mean) && num(parts[i].points) && Math.abs(parts[i].mean*parts[i].weight-parts[i].points) <= .01;}) &&
+      Math.abs(parts.reduce(function (v, it) {return v + it.points;},0) - fs.projection) <= .025;
+    var render = function (x) {
+        return '<li' + (x.points < 0 ? ' class="deduct"' : '') + '><span>' + esc(x.label) + '</span><small>'
+          + esc(value(x.count)) + ' × ' + esc(value(x.weight)) + '</small><b class="sc-num">'
+          + (x.points > 0 ? '+' : '') + esc(value(x.points)) + '</b>'
+          + '<i aria-hidden="true"><i style="width:' + (Math.abs(x.points)/peak*100).toFixed(2) + '%"></i></i></li>';
+    };
+    var zero = fs.sport === 'nfl' || fs.sport === 'mlb' ? rows.filter(function (x) {return x.points === 0;}) : [];
+    var active = zero.length ? rows.filter(function (x) {return x.points !== 0;}) : rows;
+    if (!active.length) { active = rows; zero = []; }
+    return '<section class="v3p-fantasy" aria-label="Fantasy breakdown"><div class="v3p-fantasy__head"><div>'
+      + '<span>' + (V.bookLogo ? V.bookLogo(fs.book) : '') + esc(app) + '</span><h5>Fantasy breakdown</h5></div>'
+      + '<div aria-live="polite" aria-atomic="true"><span>' + summary + '</span><b class="sc-num">' + esc(value(total)) + '</b></div></div>'
+      + menu
+      + '<ul>' + active.map(render).join('') + '</ul>'
+      + (zero.length ? '<details><summary>Other scoring categories (' + zero.length + ')</summary><ul>' + zero.map(render).join('') + '</ul></details>' : '')
+      + (profile ? '<p><b>' + esc(raw(fs.projection)) + '</b> weighted average over ' + fs.n + ' games. Recent games count more.</p>' : '')
+      + '<small>' + esc([fs.source, rule].filter(Boolean).join(' · ')) + '</small></section>';
   }
   function chart2Html(r, doc, st, id, study) {
     var title = '<h4>Recent results</h4>';
@@ -1906,6 +2193,8 @@
         + V.splits.controls(study, []) + '<p class="v3p-c2__none">No results match these filters. Widen a range or clear the split.</p></section>';
     }
     if (!all.length) {
+      var joint = pairGames(r, doc);
+      if (joint) return joint;
       var paired = window.GraderPairForm && window.GraderPairForm.detail(doc.record);
       if (paired) return '<div class="v3p-c2">' + paired + '</div>';
       var related = componentGames(r, doc);
@@ -1918,7 +2207,14 @@
     var w = chartN(id, all), n = w.n, sizes = w.sizes;
     var list = all.slice(0, n), vals = list.map(function (g) { return g.value; });
     var proj = chartProj(r, study);
-    var hi = niceTop(Math.max.apply(null, vals.concat(line != null ? [line] : [], proj != null ? [proj] : [])) * 1.08);
+    var extent = vals.concat(line != null ? [line] : [], proj != null ? [proj] : []);
+    var signed = L3 && (extent.some(function (v) { return v < 0; }) || (r.sport === 'nhl' && r.market.stat === 'plus_minus'));
+    var hi = niceTop(signed ? Math.max.apply(null, extent.map(Math.abs)) * 1.35 : Math.max.apply(null, extent) * 1.08);
+    var pos = function (v) { return signed ? (1 + v / hi) / 2 : v / hi; };
+    var barStyle = function (v) {
+      if (!signed) return '--h:' + Math.max(3, Math.min(100, pos(v) * 100)).toFixed(1) + '%';
+      return '--magnitude:' + (Math.abs(v) / hi / 2).toFixed(6) + ';--base:' + Math.min(.5, pos(v)).toFixed(6);
+    };
     var sel = CHSEL[id] != null && CHSEL[id] < n ? CHSEL[id] : -1;   /* no bar picked until the member taps one */
     var state = function (v) { return line == null ? '' : v === line ? 'is-push' : L3 ? (v > line ? 'is-over' : 'is-under') : side ? ((side === 'over' ? v > line : v < line) ? 'is-hit' : 'is-miss') : v > line ? 'is-over' : 'is-under'; };
     var word = function (v) { return line == null ? '' : v === line ? 'Push at ' + line : (v > line ? 'Over ' : 'Under ') + line + ' by ' + raw(Math.abs(v - line)); };
@@ -1938,7 +2234,7 @@
       var flag = study && V.splits.flags(g);
       if (flag) marked = true;
       if (parts) stacked = true;
-      return '<button type="button" class="v3p-c2__bar ' + state(g.value) + (pick ? (hasPick(g) ? ' is-pool' : ' is-off') : '') + '" data-v3p-bar="' + i + '" aria-pressed="' + (i === sel) + '" style="--h:' + Math.max(3, g.value / hi * 100).toFixed(1) + '%"'
+      return '<button type="button" class="v3p-c2__bar ' + state(g.value) + (pick ? (hasPick(g) ? ' is-pool' : ' is-off') : '') + (signed && g.value < 0 ? ' is-negative' : '') + '" data-v3p-bar="' + i + '" aria-pressed="' + (i === sel) + '" style="' + barStyle(g.value) + '"'
         + ' aria-label="' + esc([niceDate(g.date), g.opponent ? 'vs ' + g.opponent : '', raw(g.value) + ' ' + stat, word(g.value), parts && parts.label, flag].filter(Boolean).join(', ')) + '"><b class="sc-num">' + esc(raw(g.value)) + '</b><i>' + (parts ? parts.html : '') + (flag ? '<span class="v3s-flag" title="' + esc(flag) + '" aria-hidden="true"></span>' : '') + '</i><small>' + axisDay(g) + '</small></button>';
     }).reverse().join('');
     var t = line != null ? split(list, line) : null, avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length, med = median(vals);
@@ -1982,7 +2278,7 @@
         if (h20) pCells.push(pCell('L' + n20, h20.txt, h20.hits + '/' + h20.dec + ' · Avg ' + esc(fx(h20.avg, dp)), h20.tone, n20 === 20 ? 20 : null, h20.pct));
       } else {
         var mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals);
-        pCells.push(pCell('Range', esc(raw(mn)) + '–' + esc(raw(mx)), 'Med ' + esc(raw(med)), '', null, null));
+        pCells.push(pCell('Range', esc(raw(mn)) + (mn < 0 ? ' to ' : '–') + esc(raw(mx)), 'Med ' + esc(raw(med)), '', null, null));
       }
       /* Streak on Over / Under from most recent non-push game */
       var strkSide = null, strkN = 0;
@@ -2103,9 +2399,9 @@
     var seg = sizes.length > 1 ? '<div class="v3p-c2__seg" role="group" aria-label="Results shown">' + sizes.map(function (s) { return '<button type="button" data-v3p-n="' + s + '" aria-pressed="' + (s === w.chosen) + '">' + (s === 'all' ? 'All' : 'L' + s) + '</button>'; }).join('') + '</div>' : '';
     var leg = function (c, label) { return '<span><i class="' + c + '"></i>' + esc(label) + '</span>'; };
     var legend = line == null ? '' : L3 ? leg('is-over', 'Over ' + line) + leg('is-under', 'Under ' + line) + (t && t.push ? leg('is-push', 'Push') : '') : (side ? leg('is-hit', cap1(side) + ' ' + line) + leg('is-miss', (side === 'over' ? 'Under ' : 'Over ') + line) : leg('is-over', 'Over ' + line) + leg('is-under', 'Under ' + line)) + (t && t.push ? leg('is-push', 'Push') : '');
-    var axis = '<div class="v3p-c2__axis" aria-hidden="true"><span style="--y:100%">' + esc(raw(hi)) + '</span><span style="--y:50%">' + esc(raw(hi / 2)) + '</span><span style="--y:0%">0</span></div>';
+    var axis = '<div class="v3p-c2__axis" aria-hidden="true"><span style="--y:100%">' + esc(raw(hi)) + '</span><span style="--y:50%">' + (signed ? '0' : esc(raw(hi / 2))) + '</span><span style="--y:0%">' + (signed ? esc(raw(-hi)) : '0') + '</span></div>';
     var projBar = proj != null && hi > 0
-      ? '<span class="v3p-c2__proj" role="img" style="--h:' + Math.max(3, Math.min(100, proj / hi * 100)).toFixed(1) + '%" aria-label="Projection ' + proj.toFixed(1) + (stat ? ' ' + esc(stat) : '') + '"><b class="sc-num">' + proj.toFixed(1) + '</b><i></i><small>Proj</small></span>'
+      ? '<span class="v3p-c2__proj' + (signed && proj < 0 ? ' is-negative' : '') + '" role="img" style="' + barStyle(proj) + '" aria-label="Projection ' + proj.toFixed(1) + (stat ? ' ' + esc(stat) : '') + '"><b class="sc-num">' + proj.toFixed(1) + '</b><i></i><small>Proj</small></span>'
       : '';
     return '<section class="v3p-c2" aria-label="Recent results against the line">'
       + '<header><div>' + title + sub + '</div>' + seg + '</header>'
@@ -2115,12 +2411,13 @@
       + '<div class="v3p-c2__sum' + (parlayStrip && !(t && t.push) ? ' is-compact' : '') + '" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
       + factBar
       + (study && n > 20 ? '<div class="v3s-scroll" tabindex="0" role="region" aria-label="All results, scroll to view older games">' : '')
-      + '<div class="v3p-c2__plot' + (years ? ' has-years' : '') + (projBar ? ' has-proj' : '') + '"' + (line != null || n > 20 ? ' style="' + (line != null ? '--ln:' + (line / hi * 100).toFixed(1) + '%;' : '') + (n > 20 ? 'min-width:' + (n * 28 + 60) + 'px' : '') + '"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars' + (n > 12 ? ' is-many' : n > 6 ? ' is-some' : '') + '" data-n="' + n + '">' + bars + '</div>' + projBar + '</div>'
+      + '<div class="v3p-c2__plot' + (signed ? ' is-signed' : '') + (years ? ' has-years' : '') + (projBar ? ' has-proj' : '') + '"' + (line != null || n > 20 ? ' style="' + (line != null ? '--ln:' + (pos(line) * 100).toFixed(1) + '%;--line-height:' + pos(line).toFixed(6) + ';' : '') + (n > 20 ? 'min-width:' + (n * 28 + 60) + 'px' : '') + '"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars' + (n > 12 ? ' is-many' : n > 6 ? ' is-some' : '') + '" data-n="' + n + '">' + bars + '</div>' + projBar + '</div>'
       + (study && n > 20 ? '</div>' : '')
       + '<p class="v3p-c2__cap">Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + ', oldest to newest' + (line != null ? ' · dashed line = ' + esc(line) : '') + (stacked ? ' · Maps stack from the bottom.' : '') + (marked ? ' · ● Long map or blowout' : '') + '</p>'
       + parlayStrip
       + supportStrip
-      + detail + (L3 && V.inspectLine && !(study && study.changed) ? V.inspectLine({r: r, doc: doc, line: line, side: side, list: list, sel: sel, stat: stat, period: per,
+      + detail + (study && study.changed ? '' : fantasyParts(r, doc, list, sel))
+      + (L3 && V.inspectLine && !(study && study.changed) ? V.inspectLine({r: r, doc: doc, line: line, side: side, list: list, sel: sel, stat: stat, period: per,
           grade: !r.extra && doc.grade_inputs && doc.grade_inputs.sport === r.sport && sameBlock(r, doc.grade_inputs) ? doc.grade_inputs : null}) : '')
       + (study ? V.splits.log(study, list, stat) : L3 ? '<details class="v3p-c2__tbl"><summary>View as a table</summary><div class="v3p-c2__scroll"><table><thead><tr><th>Date</th><th>Opponent</th><th>' + esc(per || 'Period') + '</th><th class="r">' + esc(stat) + '</th><th class="r">Result</th></tr></thead><tbody>'
         + list.map(function (g) { return '<tr><td>' + esc(niceDate(g.date) || '') + '</td><td>' + esc(g.opponent || '—') + '</td><td>' + esc((g.maps || []).map(mapName).join(', ') || '—') + '</td><td class="r sc-num">' + esc(raw(g.value)) + '</td><td class="r">' + esc(line == null ? '—' : g.value === line ? 'Push' : g.value > line ? 'Over' : 'Under') + '</td></tr>'; }).join('') + '</tbody></table></div></details>' : '')
@@ -2398,6 +2695,25 @@
     return '<div class="v3p-tabs3__in" role="tablist" aria-label="Research">' + list.map(function (t) { return '<button type="button" role="tab" data-v3p-tab="' + esc(t[0]) + '" aria-selected="' + (t[0] === cur) + '">' + esc(t[1]) + '</button>'; }).join('') + '</div>';
   }
   /* evidence: what supports the side, what works against it, and context. Every item says its sample and whether it moved the grade. */
+  /* Keep an estimated chance separate from scored results. Show only the
+     exact offer's recorded price basis. No conversion of a slip into odds. */
+  function gradeRead(r, side) {
+    var sc = r.scout || {}, o = r.offer || {}, v = sc.validation || {}, z = sc.sizing || {};
+    if (!side || side !== sc.side || !sc.grade || sc.hold || sc.std || sc.letter_held ||
+        sc.chance_withheld || sc.unavailable || sc.side_unavailable || !o[side] || o[side].offered !== true) return '';
+    var named = {'form':'Recent results','books':'Market prices','model+books':'Model and prices',
+      'model':'Sport model','payout':'Payout reference','usual':'Historical baseline','share':'History and payout'};
+    var source = Object.prototype.hasOwnProperty.call(named, sc.ap) ? named[sc.ap] : 'Sport model';
+    var sized = z.version === 'value-1' && z.side === side && num(sc.units) && sc.units === 0;
+    var message = sc.ap && typeof v.detail === 'string' ? v.detail : '';
+    if (!sized && !message) return '';
+    var basis = sized && num(z.be) && z.be>0 && z.be<1 && z.basis && z.reason !== 'entry_price'
+      ? '<span>' + esc(z.basis) + ' · ' + esc((z.be * 100).toFixed(1)) + '% break-even</span>' : '';
+    return '<div class="v3p-basis"><div><b>' + esc(source) + '</b>' +
+      (sized ? '<b class="sc-num">0U</b>' : '') + '</div>' + (message ? '<p>' + esc(message) + '</p>' : '') +
+      (sized && sc.stake_reason ? '<p>' + esc(sc.stake_reason.replace(/\s*Stake 0U\.$/, '')) + '</p>' : '') +
+      basis + '</div>';
+  }
   function ev3Html(r, doc, st, id, brief) {
     if (!doc) return '';
     var all = series(doc), line = lineNum(r.offer.line), side = sideOf(r, st), sc = r.scout || {}, up = side === 'under' ? -1 : 1;
@@ -2435,6 +2751,7 @@
     if (!body && (brief || !part('evidence'))) return '';
     if (!body && !used) body = '<p class="v3p-ev3__used">No past results for this prop yet.</p>';
     if (!brief && part('evline')) { body = used + body; used = ''; }
+    if (!brief) body = gradeRead(r,side) + body;
     return '<section class="v3p-ev3" aria-label="Evidence"><header><h4>Evidence</h4><p>' + (side ? 'What the record says about ' + esc(S + ' ' + line) + '.' : 'What the record says at this line.') + '</p></header>' + body + used
       + (brief ? '<button type="button" class="v3p-more3" data-v3p-tab="evidence">All evidence and model inputs</button>' : publicRecord(r)) + '</section>';
   }
@@ -2682,7 +2999,7 @@
       var found = tabs.querySelector('[data-v3p-tab="' + focusedTab + '"]');
       if (found) found.focus({preventScroll: true});
     }
-    var afterTabs = tabs;
+    var afterTabs = ladderPanel(box, r, doc, id, side, cur, tabs);
     if (cur === 'duo') {
       afterTabs = put(box, 'v3p-duo', '', tabs);
       var duoUrl = hmUrl(r, doc), one = SWITCH && head.__v3Card && head.__v3Card.card;
@@ -2786,6 +3103,7 @@
     held = null;
     if (V.splits) V.splits.release();
     box.setAttribute('data-v3wait', '');
+    drop(box, 'v3p-ladder');
     paintLine(box, r, null, st);
     box.querySelectorAll(':scope > .v3p-market-links [data-hub="player-market"]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.id === box.dataset.id)); });
     if (V.bookLines && box.querySelector(':scope > .v3p-lines')) {
@@ -3028,7 +3346,9 @@
     }
     if (t.hasAttribute('data-v3p-bar')) {
       var bi = +t.getAttribute('data-v3p-bar'), barY = t.getBoundingClientRect().top;
-      CHSEL[id] = bi; paint();
+      if (CHSEL[id] === bi && box.querySelector('.v3p-top2 .v3p-fantasy')) delete CHSEL[id];
+      else CHSEL[id] = bi;
+      paint();
       var nb = box.querySelector('[data-v3p-bar="' + bi + '"]');
       if (nb) {
         var dy = nb.getBoundingClientRect().top - barY;
@@ -3236,6 +3556,20 @@
     /* there before the finger is: Safari decides at the touch whether a move may be taken from the scroll */
     if (!c.__v3pSlide) { c.__v3pSlide = true; c.addEventListener('touchmove', function (e) { if (sliding && e.cancelable) e.preventDefault(); }, {passive: false}); }
   }
+  document.addEventListener('change', function (e) {
+    var el = e.target;
+    if (!el.matches || !el.matches('#hub-detail .v3p-top2 select[data-fantasy-game]')) return;
+    var box = el.closest('#hub-detail'), i = Number(el.value);
+    if (!box || !last.chart || box.dataset.id !== last.id || !Number.isInteger(i) || i < -1 || i >= el.options.length-1) return;
+    var y = el.getBoundingClientRect().top;
+    pickBar(box, i);
+    var fresh = box.querySelector('.v3p-top2 select[data-fantasy-game]');
+    if (!fresh) return;
+    fresh.focus({preventScroll:true});
+    var delta = fresh.getBoundingClientRect().top-y;
+    if (Math.abs(delta) > .5) box.scrollTop += delta;
+    last.top = box.scrollTop;
+  });
   function pickBar(box, i) {
     if (i >= 0) CHSEL[box.dataset.id] = i; else delete CHSEL[box.dataset.id];
     box.querySelectorAll('.v3p-top2 [data-v3p-bar]').forEach(function (b) { b.setAttribute('aria-pressed', String(+b.getAttribute('data-v3p-bar') === i)); });
@@ -3243,6 +3577,8 @@
     t.innerHTML = last.chart ? last.chart() : '';
     var next = t.content.querySelector('.v3p-c2__detail');
     if (now && next) { now.className = next.className; now.innerHTML = next.innerHTML; }
+    var oldScore = box.querySelector('.v3p-top2 .v3p-fantasy'), nextScore = t.content.querySelector('.v3p-fantasy');
+    if (oldScore && nextScore) oldScore.replaceWith(nextScore);
     if (observer) observer.takeRecords();
   }
   function slide(e) {

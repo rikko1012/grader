@@ -326,7 +326,7 @@ function block(src, start, end) { const i = src.indexOf(start); if (i < 0) throw
 const pct = p => (typeof p !== "number" ? "--" : (p * 100).toFixed(1) + "%"), isNum = v => typeof v === "number" && Number.isFinite(v);
 const helpers = [block(up, "  const chanceOf = (rec, side) =>", ";\n"), block(up, "  const shownBasis = (rec) =>", "};\n"),
                  block(up, "  const printedChanceOf = (rec, side) =>", "};\n"), block(up, "  function legWithheld(l) {", "\n  }\n"),
-                 block(up, "  function legPrinted(l) {", "\n  }\n")].join("");
+                 block(up, "  function layerShown(l) {", "\n  }\n"), block(up, "  function legPrinted(l) {", "\n  }\n")].join("");
 const rec = (wh) => ({event: {id: "ev"}, scout: wh ? {p_over: null, p_under: null, chance_withheld: true} : {p_over: 0.14, p_under: 0.86}});
 const leg = {sport: "nfl", book: "prizepicks", row_id: "r", event_id: "ev", side: "under", shown_p: 0.86};
 const run = (r) => new Function("pct", "isNum", "R", "offerKey", helpers + "\nreturn {legPrinted, legWithheld};")(

@@ -327,11 +327,20 @@ def test_the_break_even_follows_the_side_now_shown(monkeypatch):
     assert (s["o2"].get("parity") or {}).get("be") != s["o1"]["parity"]["be"]                     # a 0.7x side has its own number or none
 
 
-def test_new_rows_never_move_the_boards_order():
-    from pathlib import Path
-    hub = (Path(__file__).resolve().parents[1] / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
-    assert "sortEdge=r=>r.scout?.ap?null:edgeValue(r)" in hub and "sort==='edge'&&!list.some(r=>sortEdge(r)!=null)" in hub
-    assert hub.count("edgeValue(r):null") == 0 and "by==='edge'?sortEdge(r):null" in hub
+def test_estimated_gaps_rank_after_primary_positive_gaps_and_cannot_inherit_ev():
+    import board_first
+    r = row(scout={"ap": "form", "ga": g.MARK, "side": "under", "p_side": .56})
+    r["parity"] = {"be": .54, "ev": .12}
+    s, o = r["scout"], r["offer"]
+    v, rated = board_first._edge(r, s, o, False, True, .54)
+    assert v == pytest.approx(2) and rated == 0
+    assert board_first._edge_tier({}, 1) < board_first._edge_tier(s, v) < board_first._edge_tier({}, -1)
+    assert board_first._edge_tier(s, -1) < board_first._edge_tier({"no_stake": True}, 5)
+    for source in ("payout", "share", "usual"):
+        assert board_first._edge(r, dict(s, ap=source), o, False, True, .54) == (None, 0)
+    assert board_first._edge(r, s, o, True, True, .54) == (None, 0)
+    o["under"]["payout"] = .8
+    assert board_first._edge(r, s, o, False, True, .54) == (None, 0)
 
 
 def test_the_page_opens_the_card_for_these_lines_and_names_d():

@@ -642,6 +642,11 @@ def _load():
         rows = _first_seen(rows_from(records), now, observe=status.get("source") == DIRECT_SOURCE)
         prev = _S["status"] or {}
         _S.update(at=now, rows=rows, status=status, error=None)
+        try:
+            import cs2_line_watch
+            cs2_line_watch.observe("prizepicks", body if status.get("source") == DIRECT_SOURCE else None, rows, records)
+        except Exception:                             # a watch failure cannot invalidate this feed
+            pass
         ev = []
         if status.get("ok"):
             # the line history diffs like with like (2026-10-13 audit D12: the hourly scraper copy diffed against the
