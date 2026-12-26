@@ -75,6 +75,10 @@ tr.pg-card:not(#_#_#_#_#_) :is(.h-player,.h-star,.h-add,.h-compare,.h-prop-toggl
   outline:2px solid var(--pc-link)!important;outline-offset:-2px!important;border-radius:6px!important
 }
 /* where to take it */
+tr.pg-card:not(#_#_#_#_#_) .pc-quote-pair{display:flex!important;align-items:center!important;min-width:0!important;gap:6px!important}
+tr.pg-card:not(#_#_#_#_#_) .pc-quote-pair .pg-book-logo{width:18px!important;height:18px!important;flex:none!important;border-radius:5px!important}
+tr.pg-card:not(#_#_#_#_#_) .pc-quote-pair>span{display:flex!important;flex-wrap:wrap!important;gap:0 9px!important;white-space:nowrap!important;font:500 12px/17px Inter,system-ui,sans-serif!important;color:var(--pc-soft)!important}
+tr.pg-card:not(#_#_#_#_#_) .pc-quote-pair b{color:var(--pc-ink)!important;font-weight:600!important;font-variant-numeric:tabular-nums!important}
 tr.pg-card:not(#_#_#_#_#_)>td.h-c-compare{display:flex!important;align-items:center!important;margin:11px -14px 0!important;padding:0 4px 0 14px!important;height:40px!important;border-top:1px solid var(--pc-hair)!important}
 tr.pg-card:not(#_#_#_#_#_) .h-compare{position:relative!important;flex:1 1 auto!important;min-width:44px!important;height:46px!important;margin:-3px 0!important;display:flex!important;align-items:center!important;gap:10px!important;cursor:pointer!important}
 tr.pg-card:not(#_#_#_#_#_) .pc-list{display:flex!important;flex:0 1 auto!important;flex-wrap:wrap!important;align-items:center!important;gap:0 10px!important;height:20px!important;min-width:0!important;overflow:hidden!important}

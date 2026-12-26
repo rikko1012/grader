@@ -187,7 +187,13 @@ def test_exchange_opt_out_server_and_picker(phone, env, monkeypatch):
 
     assert "exchange_filters" not in features()
     assert not p.locator(APPS + ':is([data-id=polymarket],[data-id=kalshi])').count()
-    assert p.locator(APPS + "[data-id=prizepicks]").is_visible()
+    # Mobile uses the same app picker whether exchange contracts are on or off.
+    assert not p.locator(ROW + " .pc-list [data-book=kalshi]").count()
+    p.locator(".rx-book-list").click()
+    picker = p.locator("dialog[open] .rx-book-menu")
+    assert picker.locator("[data-rid=prizepicks]").is_visible()
+    assert not picker.locator(":is([data-rid=polymarket],[data-rid=kalshi])").count()
+    p.locator("dialog[open] [data-rx=close]").last.click()
     monkeypatch.setenv("SCOUT_MARKET_COLUMN", "1")
     doc = features()
     assert doc.get("exchange_filters") is True

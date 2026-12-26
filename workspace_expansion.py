@@ -1038,6 +1038,84 @@ def _good_until(offers, clocks, now):
     return min(ends)
 
 
+def _soccer_board_games(records, index, cards, sources, now):
+    """Display-only game filters, never a player, prediction, or receipt join."""
+    if os.getenv("SCOUT_SOCCER_BOARD_GAMES", "1") != "1":
+        return records
+
+    def stamp(value):
+        d = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if not d.tzinfo:
+            raise ValueError
+        return d.timestamp()
+
+    games, out = {}, {}
+    for r in records:
+        try:
+            shown = r["offer"]
+            book = shown["platform"]
+            key = book, shown["offer_id"]
+            item = index.get(key) or cards.get(key)
+            if (book not in ("prizepicks", "underdog") or sources[book].get("ok") is not True
+                    or sources[book].get("carried") or not item or item["rec"] is not r
+                    or (key not in index and not r.get("price_ladder_only"))):
+                continue
+            o = item["offer"]
+            gid = o["event_id"]
+            prefix = "soccer:" + book + ":"
+            teams = tuple(o["teams"])
+            if (not gid.startswith(prefix) or not gid[len(prefix):].isdigit() or not all(teams)
+                    or len(teams) != 2 or len(set(teams)) != 2):
+                continue
+            games.setdefault(gid, []).append((o, r, key in index))
+        except (TypeError, ValueError, KeyError, AttributeError):
+            continue
+    for gid, group in games.items():
+        try:
+            if not any(r["event"]["id"] == gid for _, r, _ in group):
+                continue
+            evidence, targets, clubs, aliases, canonical = set(), [], set(), {}, set()
+            for o, r, regular in group:
+                quote, event = r["offer"], r["event"]
+                book, team, pair = o["platform"], o["team"], tuple(o["teams"])
+                kickoff, seen = stamp(o["start"]), stamp(o["observed_at"])
+                evidence.add((book, pair, kickoff, seen, o.get("competition"), o.get("competition_code")))
+                if (o["sport"] != "soccer" or r["sport"] != "soccer" or quote["platform"] != book
+                        or quote["revision"] != o["revision"] or quote["line"] != o["line"]
+                        or r["market"]["stat"] != o["stat"] or r["market"]["period"] != o["scope"]
+                        or quote["offer_id"] != "e-" + hashlib.sha256(o["offer_id"].encode()).hexdigest()[:24]
+                        or not 0 <= now - seen < 300 or not kickoff > now or event["status"] != "scheduled"
+                        or stamp(event["start_utc"]) != kickoff or stamp(event["lock_utc"]) != kickoff):
+                    break
+                if event["id"] == gid:
+                    if (event["id_kind"] == book and r.get("view_only") is True and r.get("slip_ok") is False
+                            and r["player"]["id"] == o["player_id"] and r["player"]["team"] == team):
+                        targets.append((r, team, o["stat"] == "goalie_saves_combo"))
+                elif regular and event["id_kind"] == "canonical":
+                    comp = event["competition"]
+                    if (not comp or o.get("competition_code") not in (None, comp)
+                            or not event["id"].startswith("soccer:espn:" + comp + ":")):
+                        break
+                    canonical.add(event["id"])
+                    names = {team, *(o.get("team_names") or ())}
+                    hits = names.intersection(pair)
+                    if len(hits) == 1 and r["player"]["team"] == team:
+                        club, = hits
+                        if aliases.setdefault(team, club) != club:
+                            break
+                        clubs.add(club)
+            else:
+                if len(canonical) == len(evidence) == 1 and clubs == set(pair):
+                    for row, team, combo in targets:
+                        parts = team.split("/")
+                        sides = {aliases.get(t, t) for t in parts}
+                        if (combo and len(parts) == 2 and sides == clubs) or (not combo and len(parts) == 1 and sides <= clubs):
+                            out[id(row)] = next(iter(canonical))
+        except (TypeError, ValueError, KeyError, AttributeError, OSError, OverflowError):
+            continue
+    return [dict(r, board_game=out[id(r)]) if id(r) in out else r for r in records] if out else records
+
+
 def _build(srv, sport):
     # boards-1223: an unchanged document (304) keeps the board made from it, until one of its lines ends (workspace_newsports._build)
     prev = _SNAP.get(sport)
@@ -1216,6 +1294,8 @@ def _build(srv, sport):
             records.append(r)
             shown_view += 1
     extras, pages = ladder.add(doc, now, index, cards, records) if not quote_only else ([], None)
+    if sport == "soccer" and not quote_only:
+        records = _soccer_board_games(records, index, cards, sources, now)
     eligible += len(extras)
     shown_view += len(extras)
     # remembered only while the offer is current (bounded by the board itself)

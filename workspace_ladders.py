@@ -8,7 +8,9 @@ them. No grade, movement, payout or availability is inferred from a sibling.
 from collections import Counter
 import hashlib
 import json
+import os
 import time
+import unicodedata
 
 from history_point import ladders, offer_stats
 
@@ -85,6 +87,48 @@ def _entry(info, selected, now):
     return blobs, proof
 
 
+def _standard_owner(lg, at, r, x, native, event, proof):
+    """A current standard quote can confirm the athlete, never a log or a grade.
+
+    The caller already checked the exact source grouping and the primary
+    index's market, line, period, sides, fixture time and feed health.
+    """
+    import workspace_listings as w
+
+    def name(value):
+        # Preserve all initials, suffixes, punctuation and token boundaries.
+        return "".join(c for c in unicodedata.normalize("NFD", value) if not unicodedata.combining(c))
+
+    if (os.getenv("SCOUT_PP_LADDER_OWNER", "1") != "1" or lg not in ("nba", "nfl")
+            or r[14] != 0 or not all(v.isascii() and v.isdigit() and 1 <= len(v) <= 20 for v in (r[0], r[2], r[3]))
+            or offer_stats.binding(lg, r) in (proof.get("series") or {})):
+        return
+    offer, player, fixture, market = native["offer"], native["player"], native["event"], native["market"]
+    pid, eid = player["id"], event["id"]
+    rid = w._base_id(APP, r[0])
+    seen = w._ts(offer["seen_at"])
+    if (not seen or not 0 <= at - seen < w.FRESH or x.get("started") is not False
+            or x.get("rid") != rid or x.get("p") != APP or x.get("pid") != pid or x.get("e") != eid
+            or x.get("variant", "standard") != "standard" or x.get("line_type", "standard") != "standard"
+            or (x.get("r") and w.core.offer_id(x["r"], APP) != "pp:" + r[0])
+            or native["sport"] != lg or offer["platform"] != APP or offer["offer_id"] != rid
+            or offer["line"] != r[11] or market["line_type"] != "standard"
+            or market["stat"] != r[8] or market["period"] != r[10]
+            or any(offer[k]["offered"] is not True or r[i] is not True for k, i in (("over", 12), ("under", 13)))
+            or not eid.startswith(lg + ":espn:") or not eid.removeprefix(lg + ":espn:").isdigit()
+            or not pid.startswith(lg + ":player:espn:") or not pid.removeprefix(lg + ":player:espn:").isdigit()
+            or fixture["id"] != eid or fixture["id_kind"] != "canonical" or event["id_kind"] != "canonical"
+            or any(f["status"] != "scheduled" or w._ts(f["start_utc"]) != r[1] or w._ts(f["lock_utc"]) != r[1]
+                   for f in (fixture, event))):
+        return
+    clubs = w._team(lg, r[5]), w._team(lg, r[6])
+    if (not all(clubs) or clubs[0] == clubs[1] or clubs != (player["team"], player["opponent"])
+            or any(sorted(w._team(lg, t) for t in f["teams"]) != sorted(clubs) for f in (fixture, event))
+            or name(player["name"]) != name(r[4]) or player["key"] != w.core._norm(pid)):
+        return
+    return player
+
+
 def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, room):
     """Build after all regular slots. An oversized extension cannot evict any of them."""
     import workspace_listings as w
@@ -94,13 +138,15 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
     at = source["at"]
     index = (snap or {}).get("index") or {}
     primary = {}
+    ids = Counter()
     for r in source["rows"]:
         if isinstance(r, list) and len(r) == 15:
+            ids[r[0]] += 1
             k = ladders.identity(r)
             primary[k] = r if k not in primary else None
     out, linked, images = [], {}, {}
     blocked = Counter()
-    cost = used = total = 0
+    cost = used = total = confirmed = 0
     until = float("inf")
     for ident, rows in ladders.unpack(source, now):
         try:
@@ -121,6 +167,7 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
             if expires <= now:
                 continue
             main = None
+            by_standard = False
             if standard:
                 original = APP, w._base_id(APP, standard[0])
                 if (APP, ordinary_id) in cards:
@@ -130,6 +177,11 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
                     if (native["event"]["id"] == event["id"] and native["player"]["id"] == player["id"]
                             and native["market"]["line_type"] == "standard" and not index[original].get("started")):
                         main = original[1]
+                    elif ids[standard[0]] == 1 and exposed == (None, [], None):
+                        owner = _standard_owner(lg, at, standard, index[original], native, event, proof)
+                        if owner:
+                            player, exposed = owner, (owner["id"], [], None)
+                            main, by_standard = original[1], True
                 if not main:
                     blocked["unlinked_primary"] += len(rows)
                     continue
@@ -175,11 +227,15 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
             for choice in choices:
                 linked[choice[0]] = blob
             total += len(choices)
+            if by_standard:
+                confirmed += len(choices)
             cost += len(blob)
             until = min(until, expires)
         except (KeyError, TypeError, ValueError, IndexError, OverflowError, AttributeError):
             blocked["shape"] += len(rows)
     stats = dict(lines=total, extra_markets=len(out), board_bytes=used, catalog_bytes=cost, ignored=dict(blocked))
+    if confirmed:
+        stats["standard_confirmed"] = confirmed
     return linked, out, images, until, stats
 
 

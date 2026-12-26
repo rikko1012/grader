@@ -795,7 +795,7 @@ export function mount(C) {
   const gradeMatches = (r,minimum) => !minimum||minimum==='all'||(gradeAll.includes(minimum)&&!r.scout.hold&&pickOn(r)&&gradeAll.indexOf(r.scout.grade)>=gradeAll.indexOf(minimum));
   // Verified same-game PP combinations belong in the fixture filter. Keep
   // the original identity for slips, receipts and the first-page ordering.
-  const gameKey = r => r.sport+'|'+(r.board_game && r.inventory_only && r.slip_ok===false && !firstOf(r.sport) ? r.board_game : r.event.id);
+  const gameKey = r => r.sport+'|'+(r.board_game && (r.inventory_only || r.sport==='soccer' && r.view_only) && r.slip_ok===false && !firstOf(r.sport) ? r.board_game : r.event.id);
   const statKey = r => r.sport+'|'+r.market.stat;
   /* soccer-epl (owner 2026-11-20 "add EPL league for soccer"): League filter for soccer / tennis boards, keyed by the competition code
      (sport|eng.1), labelled by the server's competition_label. Premier League first, then the other leagues by name. */
@@ -2238,12 +2238,14 @@ export function mount(C) {
      line is named. Which one is best is the server's answer (props[key][side]) and nothing here re-ranks it; a line on the row's own number
      shows no second number. */
   /* the footer's room for books: the card's inner width less the props link, the star and the add button */
-  const cardRoom=(more,sub,open)=>{const w=Math.min(innerWidth,1100);return (w>=700?(w-30)/2:w-20)-(w<390?16:20)-(more?emOf(open?'Hide props':`+${more} props`)*12.5+8:0)-(sub?24:40)-44;};
+  const cardRoom=(more,sub,open)=>{const w=Math.min(innerWidth,1100);return (w>=700?(w-30)/2:w-20)-(w<390?16:20)-(more?Math.max(44,emOf(open?'Hide props':`+${more} props`)*12.5)+8:0)-(sub?24:44)-(sub||R.me.features?.genie!==true?0:44)-44;};
   function cardBooks(r,room=212) {
     const cmp=compareCell(r), tag=/^<button [^>]*>/.exec(cmp)[0].replace('class="h-compare','class="pc-books h-compare'), count=/<b[^>]*>([^<]*)<\/b>/.exec(cmp)?.[1]||'';
     const own=r.offer.platform, L=Number(r.offer.line), b=bestOf(r), sd=r.scout.side?nfSide(r):null, list=[], seen=new Set();
     const mine=(q,x)=>{const v=q.offer[x];return !v?.offered?null:num(v.price)?String(v.price):num(v.ask)?String(v.ask):num(v.payout)&&Math.abs(v.payout-1)>1e-9?v.payout.toFixed(2)+'x':'';};
-    const put=(book,label,line,over,under)=>{const id=book+'|'+Number(line);if(seen.has(id)||(sd?(sd==='over'?over:under)==null:over==null&&under==null))return;seen.add(id);list.push({book,label,line:Number(line),over,under});};
+    const put=(book,label,line,over,under)=>{
+      if(['kalshi','polymarket','novig'].includes(book)&&!isExchange(book))return;
+      const id=book+'|'+Number(line);if(seen.has(id)||(sd?(sd==='over'?over:under)==null:over==null&&under==null))return;seen.add(id);list.push({book,label,line:Number(line),over,under});};
     for(const [label,line,book,over,under] of b?.bk||[])put(book,BOOK_SHORT[book]||label,line,over,under);
     if(!r.comparison_only)for(const q of b?[r]:[r,...C.siblings(r)])if(q.market.line_type==='standard'||q===r)put(q.offer.platform,BOOK_SHORT[q.offer.platform]||q.offer.platform_label,q.offer.line,mine(q,'over'),mine(q,'under'));
     const best=sd&&b?b[sd]:null, better=!!best&&(sd==='over'?best.line<L:best.line>L), top=x=>!!best&&x.book===best.book&&x.line===best.line&&(better||best.line===L)&&(list.length>1);
@@ -2258,9 +2260,26 @@ export function mount(C) {
     const wideOf=(x,short)=>[x.line!==L?String(x.line):'',short?'':priceOf(x),markOf(x,short)].filter(Boolean).reduce((s,t)=>s+5+emOf(t)*12.5,logoOf(x)?18:emOf(x.label)*12.5);
     const quote=priceRow(r)?`<span class="pc-b">${H.research?.bookLogo?.(own)||''}</span>`:'';
     const n=Math.max(/^(\d+) (?:books?|apps)$/.exec(count)?.[1]||0,new Set(list.map(x=>x.book)).size), read=age(r.offer.seen_at).replace(' ago','').replace('Just now','now').replace('Time unavailable','');
-    const say=[n>1?placeCount(n,list.map(x=>x.book)):quote||H.research?.bookLogo?.(own)?r.offer.platform_label:'',read].filter(Boolean).join(' · ');
+    const say=[quote?r.offer.platform_label:n>1?placeCount(n,list.map(x=>x.book)):H.research?.bookLogo?.(own)?r.offer.platform_label:'',read].filter(Boolean).join(' · ');
     const said=()=>{if(!ageCut||!read)return esc(say);ageCut.push(read);return esc(say.slice(0,-read.length))+AGE_CUT;};      /* the age alone never makes the card again (rowPart); its width still decides below what fits */
     if(quote)return `${tag}<span class="pc-list">${quote}</span><strong>${said()}</strong></button>`;
+    // Preserve BOTH live sides for a sportsbook listing, not just the model's
+    // side. Use the offer itself, never a sibling line or a pick'em multiplier.
+    if(!PICKEM.includes(own)&&!r.extra?.reference_only&&r.extra?.kind!=='pickem'&&!r.extra?.price_chance&&
+       r.extra?.price_comparable!==false&&!r.offer.suspended&&!r.offer.closed&&!r.offer.locked&&!unavailableReason(r)&&
+       (r.offer.price_kind==null||r.offer.price_kind==='decimal')&&!['novig','kalshi','polymarket','epick','dabble'].includes(own)){
+      const odds=['over','under'].flatMap(sd=>{
+        const side=r.offer[sd];
+        if(side?.offered!==true||side.suspended||side.locked||side.closed||!num(side.price)||side.price<=1)return [];
+        return [`<span>${sideWord(sd)[0]} <b>${esc(fmtDec(side.price).replace('−','-'))}</b></span>`];
+      });
+      if(odds.length){
+        const label=r.offer.platform_label||own;
+        const spare=room>222&&say?`<strong>${said()}</strong>`:'';
+        const brand=H.research?.bookLogo?.(own)||`<b>${esc(BOOK_SHORT[own]||label)}</b>`;
+        return `${tag}<span class="pc-quote-pair" title="${esc(label)}">${brand}<span>${odds.join('')}</span></span>${spare}</button>`;
+      }
+    }
     /* what fits, in this order: this row's app, the best one, the count with the time of the last read, further books */
     const lead=list.filter((x,i)=>!i||top(x)), short=lead.reduce((s,x)=>s+10+wideOf(x),-10)>room, shown=new Set(lead);
     let left=room-lead.reduce((s,x)=>s+10+wideOf(x,short&&!mineAt(x)),-10);

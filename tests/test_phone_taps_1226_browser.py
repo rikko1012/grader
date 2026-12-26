@@ -24,7 +24,10 @@ def test_compact_card_actions_do_not_steal_adjacent_taps(site, engine, theme, wi
     row.wait_for()
     p.evaluate("document.fonts.ready")
     props, star = row.locator(".h-prop-toggle"), row.locator(".h-star")
-    props.scroll_into_view_if_needed()
+    # Adding the asynchronously loaded book prices can replace the initial
+    # card. Ask the engine to wait for a tappable target, including scrolling
+    # and a fresh lookup after a replacement, before measuring its hit area.
+    props.tap(trial=True, timeout=5500)
     no_h_scroll(p)
     layout_width = p.evaluate("document.documentElement.clientWidth")
     shot(p, "compact")
