@@ -248,6 +248,8 @@ RULES = (
     Rule("outside_look", WATCH, "The look from outside", "", 45 * M),       # GitHub's job, about every 10 minutes; never sent: it is the sender
 )
 BY_ID = {r.id: r for r in RULES}
+COVERAGE_ROWS = frozenset("coverage_" + sport for sport in member_coverage.SPORTS)
+RECENT_PER_SPORT = 12  # after two same-day incidents CLEAR_S already requires three hours
 
 # What the public answer and the public issues say instead of the sentences of these rows (Dec 23, 2026; /health stopped showing the same
 # things to strangers on Dec 10). Every new start of one of them is still told by itself: public() gives the time and the number of them.
@@ -1204,9 +1206,26 @@ def _effect(rid, rows):
     return ((BY_ID[rid].side == _S or rid == "sports_checks") and any(x in rows for x in PARENTS)) or (rid.startswith("book_") and "books_all" in rows)
 
 
+def _recoveries(state, now):
+    """Bounded confirmed and closed incidents. Never retain a private observation here."""
+    saved = _d(state["mem"].get("coverage_recovered"))
+    out = {}
+    for key in sorted(COVERAGE_ROWS):
+        pairs = saved.get(key)
+        if not isinstance(pairs, list):
+            continue
+        for pair in pairs[-RECENT_PER_SPORT:]:
+            if (isinstance(pair, list) and len(pair) == 2 and all(type(t) in (int, float) for t in pair)
+                    and 0 < pair[0] < pair[1] <= now and now - pair[0] < DAY
+                    and pair[1] - pair[0] >= CLEAR_S[0]):
+                out.setdefault(key, []).append(pair)
+    return out
+
+
 def update(state, seen, now, repairs=False):
     """One look folded into the record. -> [(kind, row id)] with kind "wrong" (the owner is told), "over", "refused" or "off"."""
     events, rows = [], state["open"]
+    recovered = _recoveries(state, now)
     for rid, s in seen.items():
         r, p = BY_ID[rid], rows.get(rid)
         if s.level == "unknown":
@@ -1232,6 +1251,9 @@ def update(state, seen, now, repairs=False):
             elif now - p["good"] >= wait:
                 del rows[rid]
                 events.append((how, rid))
+                if (rid in COVERAGE_ROWS and how == "over" and s.level in ("good", "look")
+                        and p["told"] and 0 <= now - p["told"] < DAY):
+                    recovered[rid] = [*recovered.get(rid, ()), [p["told"], now]][-RECENT_PER_SPORT:]
                 if how != "over":                       # the closing message says so, for as long as GitHub may need to fetch it
                     state["ended"][rid] = [how, now]
         if s.level not in ("refused", "off"):
@@ -1250,6 +1272,10 @@ def update(state, seen, now, repairs=False):
             events.append(("wrong", rid))
     state["told"] = {k: v for k, v in ((k, _told(state, k, now)) for k in state["told"]) if v}
     state["ended"] = {k: v for k, v in state["ended"].items() if now - v[1] < 7 * DAY}
+    if recovered:
+        state["mem"]["coverage_recovered"] = recovered
+    else:
+        state["mem"].pop("coverage_recovered", None)
     return events
 
 
@@ -1268,6 +1294,8 @@ def forget_future(st, now):
             if _num(p.get(k)) is not None:
                 p[k] = min(p[k], now)
     mem = st["mem"]
+    if "coverage_recovered" in mem:
+        mem["coverage_recovered"] = _recoveries(st, now)
     for part in ("site", "ok", "first", "built", "listed", "reads"):
         if part in mem:
             mem[part] = {k: t for k, t in _d(mem[part]).items() if was(t)}
@@ -1543,7 +1571,11 @@ def _publish():
     st, wrong, watching, going, past = _MEM["state"], {}, [], {}, {}
     for r in RULES:
         p, rid = _d(st["open"].get(r.id)), OUTSIDE.get(r.id, r.id)
-        if p and p.get("told"):
+        if p and p.get("told") and r.id in COVERAGE_ROWS and p.get("good"):
+            # Both old and new outside jobs keep an existing issue open, but
+            # must not start a current-loss message after good reads resume.
+            watching.append(rid)
+        elif p and p.get("told"):
             times = sorted(t for k in BEHIND.get(rid, (r.id,)) for t in st["told"].get(k) or [])
             if r.once:
                 past.setdefault(rid, []).append(max(st["told"].get(r.id) or [p["since"]]))
@@ -1559,26 +1591,34 @@ def _publish():
             # A missing state file must not close an existing outside issue.
             # Hold it without opening a new one until this board can be checked.
             watching.append(rid)
-    _MEM["public"] = (st["looked_at"], wrong, tuple(watching), {k: v[0] for k, v in st["ended"].items() if k not in OUTSIDE})
+    resolved = {k: tuple(map(tuple, v)) for k, v in _recoveries(st, st["looked_at"] or 0).items()
+                if k not in st["open"] and k not in watching and k not in st["ended"]
+                and isinstance(st["seen"].get(k), list) and st["seen"][k][:1] in (["good"], ["look"])}
+    _MEM["public"] = (st["looked_at"], wrong, tuple(watching),
+                      {k: v[0] for k, v in st["ended"].items() if k not in OUTSIDE}, resolved)
 
 
 def public(up_s=None, now=None):
     """GET /health/watch: safe for anyone. Fixed sentences from RULES and NEUTRAL, how long, and when the last look was. No notes, no numbers
     from inside, no uptime, no addresses, no error text. Answered from memory: it never waits for a look or for the disk.
     wrong = due to be told (last_s = since it was last told, times = how often within a day, read_s = since a look last read it as wrong: a
-    record from before a restart may still name what was over by then); watching = seen, not told yet (a problem that is
-    watched is not over); ended = told, and closed although it is not fine again; starting = a new process that has not looked yet."""
+    record from before a restart may still name what was over by then); watching = pending confirmation or recovery;
+    recovered = previously confirmed coverage checks, now cleared; ended = closed although it is not fine again;
+    starting = a new process that has not looked yet."""
     if not enabled():
         return {"on": False}
     if _MEM["public"] is None:
         state()
-    looked, wrong, watching, ended = _MEM["public"]
+    looked, wrong, watching, ended, resolved = _MEM["public"]
     now = time.time() if now is None else now
     ago = lambda t: max(0, round(now - t))              # noqa: E731
+    recovered = [{"id": k, "day": _iso(end)[:10], "confirmed_s": ago(begin), "closed_s": ago(end)}
+                 for k, events in resolved.items() for begin, end in events if end <= now and now - begin < DAY]
     return {"on": True, "repairs": repairs_on(), "looked_at": _iso(looked), "look_age_s": None if looked is None else ago(looked),
             "starting": up_s is not None and up_s < YOUNG_S and (looked is None or now - looked > up_s), "state": "wrong" if wrong else "ok",
             "wrong": [{"id": i, "text": text, "for_s": ago(since), "last_s": ago(told), "times": sum(now - t < DAY for t in times) or 1,
-                       "read_s": None if read is None else ago(read)} for i, (text, since, told, times, read) in wrong.items()], "watching": list(watching), "ended": dict(ended)}
+               "read_s": None if read is None else ago(read)} for i, (text, since, told, times, read) in wrong.items()],
+            "watching": list(watching), "ended": dict(ended), **({"recovered": recovered} if recovered else {})}
 
 
 def note_outside(now=None):
@@ -1797,13 +1837,20 @@ def _walkovers():
     return _quiet(lambda: sys.modules["cs2_walkover"].STATUS, {})
 
 
-def _board_totals(now):
+def _board_totals(now, wait=45.0):
     if not _on("SCOUT_MEMBER_COVERAGE", None):
         return False
-    # A cold pass on a busy Render process can take more than 3s. This
-    # background-only deadline avoids reporting an entire missing cycle,
-    # without making a second scan or blocking any reader of the board.
-    return _side("member-coverage").read(lambda: member_coverage.collect(now), 18.0).get("value", {})
+    # A previous scan can finish after its deadline. Its source clocks and
+    # prices belong to that old look. Drain it before asking for today's
+    # evidence, sharing a single wait budget and never running two scans.
+    side = _side("member-coverage")
+    if side.thread is not None:
+        started = time.monotonic()
+        side.read(None, wait)
+        wait -= time.monotonic() - started
+        if side.thread is not None or wait <= 0:
+            return {}
+    return side.read(lambda: member_coverage.collect(now), wait).get("value", {})
 
 
 def gather(srv, now):
@@ -1919,15 +1966,62 @@ def look(srv, now=None):
     return seen
 
 
+def _startup_coverage(srv, now):
+    """Inspect only local board caches. Never advance the full watch or run a repair."""
+    if (not enabled() or not _on("SCOUT_MEMBER_COVERAGE", None)
+            or not callable(getattr(sys.modules.get("grade_every"), "enabled", None))):
+        return
+    coverage = _board_totals(now, wait=18.0)
+    since = _num(_d(getattr(srv, "STATS", None)).get("since"))
+    if coverage is False or since is None or not enabled():
+        return
+    with _LOCK:
+        st = state()
+        seen = _coverage({"coverage": coverage}, st["mem"], max(0, now - since), now)
+        events = update(st, seen, now)
+        st["seen"].update({k: [s.level, None, s.note] for k, s in seen.items()})
+        _publish()
+    for kind, rid in events:
+        note(kind, rid, _said(kind, rid), now)
+    _MEM["error"] = None if save() else "Watch record not saved"
+
+
+def _warm_wait(srv, ready, sleep, clock):
+    """Use the existing watch thread during warmup. Preserve the full-check deadline."""
+    now = start = clock()
+    full = None
+    launched = _num(_d(getattr(srv, "STATS", None)).get("since"))
+    due = start + PULSE_S if launched is not None else float("inf")
+    while enabled():
+        if full is None and (ready() or now - start >= 20 * M):
+            full = now + FIRST_S
+        if full is not None and max(due, now) >= full - PULSE_S:
+            if now < full:
+                sleep(full - now)
+            return
+        tick = now
+        if now >= due:
+            due = now + LOOK_S
+            try:
+                _startup_coverage(srv, now)
+            except Exception as exc:  # noqa: BLE001 - an unavailable cache cannot prevent a full check
+                _MEM["error"] = type(exc).__name__
+                traceback.print_exc()
+            now = clock()
+        target = min(due, tick + 10 if full is None else full)
+        if target > now:
+            sleep(target - now)
+        if target == full:
+            return
+        now = clock()
+
+
 def forever(srv, ready=lambda: True, sleep=time.sleep, clock=time.time):
     try:
         boot(srv)
     except Exception:                                   # noqa: BLE001 - noting the start never keeps the watch from looking
         traceback.print_exc()
-    t0 = clock()
-    while not ready() and clock() - t0 < 20 * M:        # a warm start that never ends does not keep the watch away
-        sleep(10)
-    sleep(FIRST_S)
+    _warm_wait(srv, ready, sleep, clock)
     while enabled():
         t0 = clock()
         try:

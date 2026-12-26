@@ -687,7 +687,7 @@ def build(lg, snap, src, now):
     fantasy_details = {}
     pp_extra = None
     display_games = {}
-    ladders = {}
+    ladders, ladder_cards = {}, {}
     extra = []
     allocated = 0
     portraits = {}
@@ -847,7 +847,7 @@ def build(lg, snap, src, now):
         import workspace_ladders
         try:
             pack = workspace_ladders.collect(lg, pp_extra, snap, events, proof, now, names, ruled,
-                                             cards, moved, MAX_BYTES - allocated, renewed=stamped)
+                                             cards, moved, MAX_BYTES - allocated, renewed=stamped, lead_index=ladder_cards)
             if pack:
                 ladders, additional, pictures, expiry, result = pack
                 if display_games:
@@ -910,6 +910,7 @@ def build(lg, snap, src, now):
         "period_portraits": verified,
         "cards": cards,
         "ladders": ladders,
+        "ladder_cards": ladder_cards,
         "supporting": supporting,
         "fantasy_details": fantasy_details,
         "pair_details": pair_details,

@@ -70,6 +70,12 @@ LABEL, BOT, SEVERAL = "site-watch", "github-actions[bot]", "several"
 WORDS = {"seen", "fine", SEVERAL}   # words of the mark in an issue that are no row
 MARK = re.compile(r"<!-- site-watch: ([a-z0-9_ ]+) -->")
 ID = re.compile(r"[a-z][a-z0-9_]{1,39}")
+COVERAGE = frozenset(k for k in BY_ID if k.startswith("coverage_"))
+HISTORY_TITLE = "Recovered player data checks on {} UTC"
+HISTORY_DAY = re.compile(HISTORY_TITLE.format(r"([0-9]{4}-[0-9]{2}-[0-9]{2})"))
+HISTORY = re.compile(r"<!-- site-watch-recovered: (coverage_[a-z0-9_]{1,28}) ([0-9]{1,11}) ([0-9]{1,11}) -->")
+DAILY_LIMIT = 12 * len(COVERAGE)  # the site limits each row to its latest 12 confirmed incidents
+NOTIFIED = re.compile(r"<!-- site-watch-notified: ([a-z0-9_ ]{1,3072}) -->")
 
 TEXT = {
     "site_down": "The site does not answer",
@@ -201,7 +207,13 @@ def decide(best, doc, read, keeper_ok, hardrock_ok, now, on_main=None):
     alarms = {}
     for rid, w in wrong.items():
         # what a new process notes as it starts counts before that process has looked for the first time
-        if fresh or (doc.get("on") is True and rid in NEUTRAL):
+        # During warmup the local board checks can run before the full watch.
+        # Only a fresh positive read of that row counts. Never infer recovery
+        # or freshness of any other check from a partial observation.
+        age = _seconds(w.get("read_s"))
+        current_board = (doc.get("starting") is True and rid in BY_ID and rid.startswith("coverage_")
+                         and age is not None and age <= STOPPED_S)
+        if fresh or (doc.get("on") is True and (rid in NEUTRAL or current_board)):
             alarms[rid] = {"since": when(_seconds(w.get("for_s"))), "fired": when(_seconds(w.get("last_s"))), "times": _seconds(w.get("times")),
                            "read": when(_seconds(w.get("read_s", 0)))}     # a site of an older release does not say: then it counts as just read
     up = {k: b is not None for k, b in best.items()}
@@ -246,7 +258,20 @@ def _assigned(issue):
         isinstance(user, dict) and str(user.get("login") or "").casefold() == owner for user in people))
 
 
-def load_issues():
+def _receipt(body):
+    """Each previously mailed interval is retained even when a group shrinks twice in a day."""
+    mark = NOTIFIED.search(body)
+    if not mark:
+        return {}
+    rows = _marks(mark[1])
+    return {r: [s for s in times[-12:] if 0 < s < 10**11] for r, times in rows.items() if r in COVERAGE}
+
+
+def _stamp(rows):
+    return " ".join(r + " " + " ".join(str(round(t)) for t in times) for r, times in sorted(rows.items()))
+
+
+def load_issues(history=None, now=None):
     """This job's own issues, the open ones first, or None when GitHub does not give the list. Issues by anybody else are never touched.
     rows: {row id: when it was told or put on the list}; mails: when this issue sent one; fine: good again since (still open); seen: the
     newest time the site had to tell it that a mail of this issue covers."""
@@ -255,12 +280,28 @@ def load_issues():
         code, body = gh._req("GET", f"/issues?labels={LABEL}&state={state}&sort=updated&direction=desc&per_page=100")
         if code != 200 or not isinstance(body, list):
             return None
+        if history is not None and len(body) >= 100:
+            # A full page extending past the retention window still covers all
+            # relevant deliveries. Otherwise avoid creating a duplicate digest.
+            try:
+                last = gh._ts(body[-1]["updated_at"])
+            except (KeyError, ValueError, TypeError, AttributeError, OverflowError, OSError):
+                last = None
+            if now is None or last is None or now - last <= DAY + SAME_S:
+                history["incomplete"] = True
         for i in body:
             found[i["number"]] = i
     out = []
     for i in found.values():
-        mark = MARK.search(str(i.get("body") or ""))
-        if not mark or "pull_request" in i or (i.get("user") or {}).get("login") != BOT:
+        if "pull_request" in i or (i.get("user") or {}).get("login") != BOT:
+            continue
+        body = str(i.get("body") or "")
+        mark = MARK.search(body)
+        if not mark:
+            if history is not None and (day := HISTORY_DAY.fullmatch(str(i.get("title") or ""))):
+                history[day[1]] = None if day[1] in history else {
+                    "number": i["number"], "open": i.get("state") == "open", "assigned": _assigned(i),
+                    "rows": _digest_rows(body)}
             continue
         rows = _marks(mark[1])
         fine, seen, many = rows.pop("fine", None), rows.pop("seen", None), rows.pop(SEVERAL, None)
@@ -271,6 +312,8 @@ def load_issues():
                     "title": str(i.get("title") or ""), "rows": rows, "many": many is not None,
                     "mails": sorted(mails) or [gh._ts(i["created_at"])], "fine": fine[-1] if fine else None,
                     "seen": seen[-1] if seen else None, "closed": gh._ts(i["closed_at"]) if i.get("closed_at") else None})
+        if many is not None:
+            out[-1]["notified"] = _receipt(body)
     return out
 
 
@@ -313,6 +356,18 @@ class Desk:
         return self._say(code, code == 201, "Told", doc["title"])
 
     def _edit(self, i, words, **change):
+        if i["many"] and "body" in change:
+            # A group can lose a covered row while other alarms continue. Material
+            # added after the last mail is still waiting, not a delivery receipt.
+            known = {}
+            for rid in COVERAGE:
+                times = set(i.get("notified", {}).get(rid, ()))
+                times.update(t for t in i["rows"].get(rid, ()) if t <= i["mails"][-1])
+                recent = sorted(t for t in times if 0 <= self.now - t < DAY)
+                if recent:
+                    known[rid] = recent[-12:]
+            if known:
+                change["body"] += f"\n\n<!-- site-watch-notified: {_stamp(known)} -->"
         code, _ = gh._req("PATCH", f"/issues/{i['number']}", change)
         return self._say(code, code == 200, "Changed", words)
 
@@ -497,6 +552,124 @@ def sync(alarms, over, issues, now, log):
     return desk.ok
 
 
+def _day(t):
+    return time.strftime("%Y-%m-%d", time.gmtime(t))
+
+
+def _resolved(doc, at, over):
+    """A fresh site can report confirmed intervals that fell entirely between outside looks."""
+    rows = doc.get("recovered")
+    if (not _fresh(doc) or doc.get("starting") is not False or not isinstance(rows, list)
+            or len(rows) > DAILY_LIMIT):
+        return {}
+    found, recent = {}, {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        rid, begin, end = row.get("id"), row.get("confirmed_s"), row.get("closed_s")
+        if (isinstance(rid, str) and rid in COVERAGE and over(rid) == "over"
+                and type(begin) is int and type(end) is int and 0 <= end < begin < DAY
+                and end >= doc["look_age_s"] and begin - end >= 9 * M):
+            start, stop = round(at - begin), round(at - end)
+            day = row.get("day")
+            if day not in (_day(stop), _day(stop - SAME_S), _day(stop + SAME_S)):
+                continue
+            # One row has at most one open interval. Never accept duplicate or overlapping records.
+            if start <= recent.get(rid, 0):
+                return {}
+            recent[rid] = stop
+            found.setdefault(day, []).append((rid, start, stop))
+    return found
+
+
+def _covered(i, rid, begin, end):
+    times = i["rows"].get(rid, ())
+    if not i["many"] and times and i["seen"] and abs(i["seen"] - begin) <= SAME_S:
+        return True
+    if i["many"]:
+        times = [t for t in times if t <= i["mails"][-1]] + i.get("notified", {}).get(rid, [])
+    return any(begin - SAME_S <= t <= end + SAME_S for t in times)
+
+
+def _digest_body(rows):
+    def utc(t):
+        return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(t))
+
+    lines = ["These checks crossed the alert threshold and later cleared it. See /admin/watch for details.", ""]
+    for rid, start, stop in rows:
+        lines.append(f"- {BY_ID[rid].name} was confirmed affected at {utc(start)} and cleared at {utc(stop)}."
+                     f" <!-- site-watch-recovered: {rid} {start} {stop} -->")
+    return "\n".join(lines)
+
+
+def _digest_rows(body):
+    """Never overwrite an edited issue or copy free text into a request."""
+    if len(body) > 60000:
+        return None
+    rows = [(r, int(b), int(e)) for r, b, e in HISTORY.findall(body) if r in COVERAGE and 0 < int(b) < int(e)]
+    if rows and len(rows) <= DAILY_LIMIT and _digest_body(rows) == body.replace("\r\n", "\n").strip():
+        return rows
+    return None
+
+
+def _digest(day, rows, old, log):
+    """One assigned issue per UTC recovery date. Append on the closed issue, never comment or reopen."""
+    if old is None:
+        owner = (os.environ.get("GITHUB_REPOSITORY_OWNER") or "").strip()
+        if not owner:
+            log("Cannot assign a historical report without the repository owner.")
+            return False
+        code, issue = gh._req("POST", "/issues", {"title": HISTORY_TITLE.format(day), "body": _digest_body(rows),
+                                                 "labels": [LABEL], "assignees": [owner]})
+        if code != 201 or not _assigned(issue) or type(issue.get("number")) is not int:
+            log(f"Historical report or owner assignment unconfirmed (HTTP {code}).")
+            return False
+        old = {"number": issue["number"], "open": True, "rows": rows}
+    change = {"state": "closed", "state_reason": "completed"} if old["open"] else {}
+    if len(rows) > len(old["rows"]):
+        change["body"] = _digest_body(rows)
+    if change:
+        code, reply = gh._req("PATCH", f"/issues/{old['number']}", change)
+        if code != 200 or not isinstance(reply, dict) or reply.get("state", "closed") != "closed":
+            log(f"Could not finish historical report #{old['number']} (HTTP {code}).")
+            return False
+        log(f"Historical report #{old['number']} covers {len(rows)} recovered checks for {day} UTC.")
+    return True
+
+
+def sync_history(doc, at, over, issues, history, now, log):
+    """Active alarms take priority. The closed issue is also the durable delivery receipt."""
+    grouped = _resolved(doc, at, over)
+    for day in {_day(now), _day(now - DAY)}:
+        if (history.get(day) or {}).get("open"):
+            grouped.setdefault(day, [])   # repair a lost close response even after the site stops listing it
+    pending = {}
+    for day, events in grouped.items():
+        old = history.get(day)
+        if day in history and (not old or not old["rows"] or not old["assigned"]):
+            log("Historical report has no confirmed owner assignment or its contents changed.")
+            return False
+        rows = list(old["rows"]) if old else []
+        for rid, begin, end in events:
+            if any(r == rid and abs(b - begin) <= SAME_S for r, b, e in rows):
+                continue
+            previous = [i for i in issues if _covered(i, rid, begin, end)]
+            if any(i["assigned"] for i in previous):
+                continue
+            if previous:
+                log("A previous coverage issue has no confirmed owner assignment.")
+                return False
+            rows.append((rid, begin, end))
+        if rows and (not old or len(rows) > len(old["rows"]) or old["open"]):
+            if len(rows) > DAILY_LIMIT or history.get("incomplete"):
+                log("Too many records for a safe historical update.")
+                return False
+            pending[day] = rows
+    if pending and not issues and not history:
+        gh._req("POST", "/labels", {"name": LABEL, "color": "d73a4a", "description": "Opened and closed by the site watch"})
+    return all(_digest(day, rows, history.get(day), log) for day, rows in sorted(pending.items()))
+
+
 def main(argv=(), get=fetch, sleep=time.sleep, clock=time.time):
     lines, ok = [], True
 
@@ -522,7 +695,8 @@ def main(argv=(), get=fetch, sleep=time.sleep, clock=time.time):
         for k in range(3):                              # a list that does not load once is asked for again before the run ends red
             if k:
                 sleep(10)
-            issues = load_issues()
+            history = {}
+            issues = load_issues(history, now)
             if issues is not None:
                 break
         if issues is None:
@@ -530,6 +704,8 @@ def main(argv=(), get=fetch, sleep=time.sleep, clock=time.time):
             log("GitHub did not give the list of issues. NOT told: " + (", ".join(alarms) or "nothing was wrong") + ".")
         else:
             ok = sync(alarms, over, issues, now, log)
+            if ok:
+                ok = sync_history(doc or {}, read["at"] or now, over, issues, history, now, log)
         log("Wrong now: " + (", ".join(alarms) or "nothing"))
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:

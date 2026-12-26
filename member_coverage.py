@@ -258,20 +258,23 @@ def _findings(sport, row, key, signature, start, evidence=None):
     model = s.get("units_model", s.get("units"))
     explicit = not reference and not row.get("research_only") and not row.get("inventory_only")
     prior = _obj(row.get("history")).get("prior_only") is True
-    unmatched = s.get("read_rev") == "no-forecast" and not s.get("forecast_at")
+    unmatched = (not s.get("forecast_at") and
+                 (s.get("read_rev") == "no-forecast" or (sport == "dota" and s.get("read_rev") == "history-only")))
+    dated_zero = (sport == "dota" and s.get("forecast_at") and s.get("model_version") and
+                  _number(model) and model == 0 and _number(s.get("units")) and s["units"] > 0)
     if unmatched:
         yield "unmatched_forecast"
     pair = (sport in ("nba", "nfl") and row.get("inventory_only") is True
             and str(_obj(row.get("market")).get("stat") or "").startswith("pp_combo_")
             and (not _number(model) or not model))
-    if _number(s.get("units")) and s["units"] > 0 and (unmatched or prior or pair or status != "history_ready" or not projected):
+    if _number(s.get("units")) and s["units"] > 0 and (unmatched or prior or pair or dated_zero or status != "history_ready" or not projected):
         yield "units_without_evidence"
         # A projected research estimate can have no recent games of its own. Avoid
         # treating its display floor as a model allocation or a recommended pick.
         h = _obj(row.get("history"))
         empty = (not projected and not h.get("recent") and not _number(h.get("avg"))
                  and all(k in h and (h[k] is None or _obj(h[k]).get("n") == 0) for k in ("l5", "l10", "l20")))
-        if not reference and (unmatched or prior or pair or empty or row.get("slip_ok") is True or
+        if not reference and (unmatched or prior or pair or dated_zero or empty or row.get("slip_ok") is True or
                               (eligible and explicit and _number(model) and model > 0)):
             yield "unsupported_stakes"
     if explicit and _number(model) and model > 0 and (not projected or not side_ok or held or not _number(prob)):
@@ -450,7 +453,15 @@ def _origin(sport, raw, snap, now, listing=None):
     view = listing or getattr(sys.modules.get("workspace_listings"), "LIVE", {}).get(sport)
     if (sport in ("nba", "nfl") and view and _same_document(view.get("body"), raw) and
             view.get("gen") == snap.get("gen") and view.get("at", math.inf) <= now < view.get("stop", 0)):
-        return True, ChainMap(view.get("cards") or {}, index or {}), (id(index), id(view), id(view.get("cards")))
+        # A PrizePicks alternate-only market is opened by workspace_ladders,
+        # not the ordinary listing table. Require the exact group from the
+        # published generation. A missing group must still trip not_indexed.
+        extra = {}
+        if view.get("ladder_cards"):
+            import workspace_ladders
+            extra = workspace_ladders.board_keys(view, now)
+        return (True, ChainMap(view.get("cards") or {}, extra, index or {}),
+                (id(index), id(view), id(view.get("cards")), id(view.get("ladders")), len(extra)))
     return False, None, None
 
 
@@ -853,9 +864,15 @@ def assess(sport, data, mem, now, up):
         return "unknown", "Awaiting current board and feed evidence", True
     mem.pop("blind", None)
     mem["observed"] = clocks
-    removed, degraded = _breaks(item, mem, now)
-    missing = _forecast_breaks(item, mem, now)
-    lost, review, severe = _sample_losses(item, mem, now)
+    empty = not n["listed"]
+    if empty:
+        # A failed or unconfirmed empty publication is not a new population.
+        # Preserve all comparison evidence until the empty check below succeeds.
+        removed, degraded, missing, lost, review, severe = (), (), {}, {}, {}, False
+    else:
+        removed, degraded = _breaks(item, mem, now)
+        missing = _forecast_breaks(item, mem, now)
+        lost, review, severe = _sample_losses(item, mem, now)
     text = f"{n['listed']:,} listed, {n['history_ready']:,} with history, {n['no_projection']:,} without a projection"
     losses = sum(n[k] for k in HARD)
     if losses:
@@ -888,7 +905,6 @@ def assess(sport, data, mem, now, up):
         text += f". Awaiting history {n['pending_history']}"
     if n["source_invalid"]:
         text += f". Input rows needing review {n['source_invalid']}"
-    empty = not n["listed"]
     if not empty:
         mem["nonempty"] = True
         mem.pop("empty", None)
@@ -900,10 +916,11 @@ def assess(sport, data, mem, now, up):
             mem["lost_history"] = sorted(set(mem.get("lost_history", ())).union(degraded))[:MAX_GROUPS]
         mem.pop("empty", None)
         return "wrong", text, True
-    still_missing = [k for k in mem.get("lost_history") or [] if k in mem["markets"] and not mem["markets"][k][1]]
-    if still_missing:
-        return "wrong", text + f". Missing recent form for {len(still_missing)} previous markets", True
-    mem.pop("lost_history", None)
+    if not empty:
+        still_missing = [k for k in mem.get("lost_history") or [] if k in mem["markets"] and not mem["markets"][k][1]]
+        if still_missing:
+            return "wrong", text + f". Missing recent form for {len(still_missing)} previous markets", True
+        mem.pop("lost_history", None)
     if not _advanced(_obj(mem.get("loss")), clocks):
         return "unknown", "Waiting for fresh evidence of recovery", True
     if not empty and mem.get("price_loss") and not item.get("price_checked"):
@@ -919,6 +936,8 @@ def assess(sport, data, mem, now, up):
     mem.pop("loss", None)
     mem.pop("price_loss", None)
     if empty:
+        for key in ("markets", "samples", "forecasts", "withdrawn", "lost_history"):
+            mem.pop(key, None)
         return "off", "No listed lines on current source reads", False
     if lost or review or item.get("price_pending") or removed or any(n[k] for k in ("overflow", "source_invalid", "pending_history", "history_absent", "no_games", "no_projection", "no_estimate",
                           "no_quote_time", "no_decision", "no_side", "population_only", "unmatched_forecast")):

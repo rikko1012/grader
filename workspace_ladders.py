@@ -179,7 +179,7 @@ def _rechecked(lg, at, snap, primary, ids, events, proof, renewed):
             for lines in markets.values()}
 
 
-def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, room, *, renewed=None):
+def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, room, *, renewed=None, lead_index=None):
     """Build after all regular slots. An oversized extension cannot evict any of them."""
     import workspace_listings as w
     if (not source or not ladders.enabled() or not source.get("ladders")
@@ -276,6 +276,11 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
                 linked[main] = blob
             else:
                 out.append(lead)
+                if lead_index is not None:
+                    # The actual lead passed _entry and the publication limits.
+                    # Remember the immutable group by reference only. Neither
+                    # other rungs nor standard grades enter this card index.
+                    lead_index[APP, leading[0]] = blob
                 used += len(lead)
                 photos = (source.get("images") or {}).get(f"{lg}:{APP}:{base[3]}")
                 if isinstance(photos, list):
@@ -298,6 +303,15 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
     if reconfirmed:
         stats["standard_rechecked"] = reconfirmed
     return linked, out, images, until, stats
+
+
+def board_keys(view, now):
+    """Keys for the visible alternate leads the current card resolver owns."""
+    if not view or not ladders.enabled() or not view["at"] <= now < view["stop"]:
+        return {}
+    groups = view.get("ladders") or {}
+    return {key: True for key, group in (view.get("ladder_cards") or {}).items()
+            if key[0] == APP and special(key[1]) and group and groups.get(key[1]) is group}
 
 
 def _info(view, rid, now):
