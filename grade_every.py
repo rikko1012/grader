@@ -198,6 +198,44 @@ def enabled():
     return os.environ.get("SCOUT_GRADE_EVERY", "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _zero_unsupported():
+    """A population-only estimate with explicit empty windows is research. Disable to restore the letter floor."""
+    return os.environ.get("SCOUT_ZERO_UNSUPPORTED_HISTORY", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _supported_stake(rec, original):
+    if not isinstance(rec, dict):
+        return rec
+    s = rec.get("scout") or {}
+    if not (s.get("ap") == "usual" and s.get("ga") == MARK and _num(s.get("units")) and s["units"] > 0
+            and not _num(s.get("projection")) and _zero_unsupported() and enabled()):
+        return rec
+    raw = (original or rec).get("scout") or {}
+    for model in (s, raw):
+        own = model.get("units_model", model.get("units") if not model.get("ap") else None)
+        if _num(own) and own > 0:
+            return rec
+    # A compact record can omit history entirely. Require explicit empty samples on this exact offer.
+    h = rec.get("history")
+    if not isinstance(h, dict) or _num(h.get("avg")) or h.get("recent"):
+        return rec
+    for window in ("l5", "l10", "l20"):
+        sample = h.get(window, False)
+        if sample is not None and not (isinstance(sample, dict) and sample.get("n") == 0
+                                       and all(sample.get(k, 0) == 0 for k in ("over", "under", "push"))):
+            return rec
+    # Keep the chance and letter available for research. No claim of a model allocation or slip eligibility.
+    scout = dict(s, units=0.0, no_stake="missing_history",
+                 stake_reason="No verified recent sample or player projection for this market. Stake 0U.")
+    scout.pop("featured", None)
+    out = dict(rec, scout=scout, slip_ok=False, research_only=True)
+    if (original or {}).get("manual_track") is True:
+        out["manual_track"] = True
+    if isinstance(rec.get("parity"), dict) and "sizes_pct" in rec["parity"]:
+        out["parity"] = {k: v for k, v in rec["parity"].items() if k != "sizes_pct"}
+    return out
+
+
 def _num(x):
     return type(x) in (int, float) and math.isfinite(x)
 
@@ -867,7 +905,7 @@ def view(rec, read=None, now=None):
     raw = rec
     if read is not None and isinstance(rec, dict):
         rec = as_one(rec, read.one.get((rec.get("offer") or {}).get("line")) if one_on() else None)
-    out = _view(rec, read, now)
+    out = _supported_stake(_view(rec, read, now), raw)
     lines = getattr(read, "lines", None)
     if not isinstance(rec, dict):
         return out
@@ -1304,6 +1342,7 @@ def for_slips(sport, recs):
 def _make(key, body, cut=0):
     """cut: only what comes after this byte can hold price-only rows (the board before it is graded already)."""
     sport, book = key
+    zero_unsupported = _zero_unsupported()
     t = time.perf_counter()
     base, of = (_OUT.get((sport, None)) or {}).get("reads") if book is not None else None, _std_of(key)
     try:
@@ -1325,6 +1364,7 @@ def _make(key, body, cut=0):
     # std-2: a tab's own ladders (props the board does not list, more than one number) stay readable for the cards opened from it
     own = reads if book is None else {k: r for k, r in reads.items() if k not in (base or ()) and len({*r.model, *r.own, *r.books, *r.both}) > 1}
     _OUT[key] = {"id": next(_SERIAL), "src": body, "body": out, "reads": own, "rows": rows if book is None else {},
+                 "zero_unsupported": zero_unsupported,
                  "n": len(rows), "at": time.time(), "tail": book == "+", "std": _numbers(reads) if book is None else of}
     if book not in (None, "+"):                              # an app's tab nobody opened for a while; its further pages: the last few
         gone = [k for k, v in list(_OUT.items()) if k[1] not in (None, "+") and time.time() - v["at"] > TAB_KEEP_S]
@@ -1452,7 +1492,8 @@ TAB_STD_S = 60                       # a tab whose own list stayed the same foll
 def _made(hit, body, key=None):
     """This kept answer is the one of `body` (or `body` is that finished answer itself). key: an app's tab also names the board's standard
     lines, so it is made again when those changed."""
-    if not hit or not (hit["src"] is body or hit["body"] is body and hit.get("tail") is True):
+    if not hit or hit.get("zero_unsupported", False) != _zero_unsupported() or not (
+            hit["src"] is body or hit["body"] is body and hit.get("tail") is True):
         return False
     return key is None or hit.get("std") == _std_of(key) or key[1] in (None, "+") or time.time() - hit["at"] < TAB_STD_S
 
@@ -1470,7 +1511,7 @@ def board_body(sport, body, book=None, wait=False, cut=0):
     with _LOCK:
         lk = _LOCKS.setdefault(key, threading.Lock())
         old_ok = False
-        if hit is not None and not (wait or _wait()):        # from the moment the next board arrived, not from when this one was made
+        if hit is not None and hit.get("zero_unsupported", False) == _zero_unsupported() and not (wait or _wait()):
             # boards-1223: and only a copy whose board was current moments ago. After a quiet hour the first reader was handed the
             # board of an hour before.
             old_ok = (time.time() - hit.setdefault("next_at", time.time()) < SERVE_OLD_S
@@ -1501,7 +1542,8 @@ def board_body(sport, body, book=None, wait=False, cut=0):
 def mark(sport):
     """The number of the board the current grades were made from, or None: for caches built from member_row (compare with ==). A number
     and not the board, so that nothing kept with it holds an old board in memory."""
-    return (_OUT.get((sport, None)) or {}).get("id") if enabled() else None
+    board = _OUT.get((sport, None)) or {}
+    return board.get("id") if enabled() and board.get("zero_unsupported", False) == _zero_unsupported() else None
 
 
 def shown_side(sport, app, rid):
@@ -1570,7 +1612,7 @@ def card_body(sport, book, rid, body):
     """A line's card with the same grade and stake the board shows for it (its own record, and the other apps' rows it lists)."""
     if not enabled() or not isinstance(body, (bytes, bytearray)):
         return body
-    key, made = (sport, str(book), str(rid)), mark(sport)
+    key, made = (sport, str(book), str(rid)), (mark(sport), _zero_unsupported())
     kept = _CARDS.get(key)
     if kept and kept[0] is body and kept[1] == made and time.time() - kept[3] < 60:
         return kept[2]
@@ -1671,6 +1713,11 @@ def receipt(sport, payload, rec=None):
     Grader's side. rec: the board's own record, for the sports whose own graded rows are read again here (ap-3)."""
     if not enabled() or not isinstance(payload, dict) or not payload.get("on_side") or payload.get("scout_side") not in SIDES:
         return payload
+    if _zero_unsupported() and isinstance(rec, dict) and not (_num(payload.get("units")) and payload["units"] > 0):
+        s = member_row(sport, rec).get("scout") or {}
+        if (s.get("no_stake") == "missing_history" and s.get("side") == payload["scout_side"]
+                and not (_num(payload.get("units_model")) and payload["units_model"] > 0)):
+            return dict(payload, units=0.0, stake_reason=s["stake_reason"])
     if (reread(sport) or half(sport)) and isinstance(rec, dict) and graded(rec):
         read = _read_of(sport, prop_key(rec))
         s, own = view(rec, read).get("scout") or {}, rec.get("scout") or {}
