@@ -288,10 +288,18 @@ def _row_base(g, sport):
 def start_of(g):
     """The game's lock (or start) time for this group, None when the board does not carry one."""
     ev = (g["recs"][0].get("event") or {}) if g.get("recs") else {}
-    if ev.get("status") == "started":
+    # The provider may close a game before its scheduled kickoff. Use
+    # the same open states as the price worksheet on every surface.
+    if ev.get("started") or ev.get("locked") or ev.get("status") not in (None, "scheduled", "upcoming", "pregame"):
         return 0.0
-    times = [wb._ts(ev[k]) for k in ("lock_utc", "start_utc") if ev.get(k)]
-    return min(times) if times and all(t is not None for t in times) else None
+    try:
+        start = wb._ts(ev.get("start_utc"))
+        lock = wb._ts(ev["lock_utc"]) if ev.get("lock_utc") not in (None, "") else start
+    except (OverflowError, OSError, ValueError):
+        return None
+    if start is None or lock is None or not math.isfinite(start) or not math.isfinite(lock):
+        return None
+    return min(start, lock)
 
 
 def _own_withheld(g, book):
