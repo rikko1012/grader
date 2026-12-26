@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from tests.test_app_tour_1223 import clean, env, kit, phone, site  # noqa: F401
+from tests.test_app_tour_1223 import choose_path, clean, env, kit, phone, site  # noqa: F401
 
 
 def start(phone, size=(393, 852)):
@@ -20,8 +20,11 @@ def chapter(p, sport):
     assert tab.get_attribute("aria-pressed") == "true"
     assert p.locator("#cover .editions [aria-pressed=true]").count() == 1
     assert p.locator("#cover").get_attribute("data-sport") == sport
-    label = {"nba": "Check the numbers", "nfl": "Compare the grades", "cs2": "View matchup"}[sport]
+    label = {"nba": "Why a B?", "nfl": "Compare", "cs2": "Matchup"}[sport]
     assert p.locator("#cover").get_by_role("button", name=label, exact=True).count() == 1
+    assert p.locator("#cover .card-grade").is_visible()
+    assert p.locator("#dock .tools").is_hidden()
+    assert p.locator("#dock .cta").inner_text() == "Get started"
 
 
 def numbers(text):
@@ -51,11 +54,14 @@ def test_nba_windows_touch_and_keyboard_follow_the_same_games(phone):
     assert " ".join(p.locator("#cover .athlete-name").inner_text().split()) == "Kyrie IRVING"
     assert p.locator("#cover .subject b").inner_text() == "3-pointers"
     assert p.locator("#cover .estimate").inner_text() == "Proj. 2.3"
-    assert "Six straight unders." in p.locator("#cover .hook").inner_text()
+    assert " ".join(p.locator("#cover .hook").inner_text().split()) == "Every player prop. One board."
     assert p.locator("#cover .film").inner_text() == "Replay"
     p.locator("#cover .sample").tap()
     assert p.locator("#cover .return:focus").count() == 1
     assert p.locator("#cover .source").inner_text() == "NBA · Replay"
+    assert p.locator("#cover .form-head b").inner_text() == "Six straight unders."
+    assert p.locator("#cover .card-grade").is_hidden()
+    assert p.locator("#dock .continue-study").inner_text() == "See Irving in Auto-build"
     assert "The 56.0% forecast earns a B." in p.locator("#cover .whygrade").inner_text()
     assert "70% of these games" in p.locator("#cover .whygrade").inner_text()
     games = [7, 1, 3, 4, 1, 1, 0, 2, 0, 1]
@@ -69,6 +75,7 @@ def test_nba_windows_touch_and_keyboard_follow_the_same_games(phone):
       Math.max(...[...el.querySelectorAll('i')].map(i => i.offsetHeight)) > el.offsetHeight * .5""")
     assert games[-7] >= 2.5
     p.locator("#cover [data-act=games][data-id='5']").tap()
+    assert p.locator("#cover .form-head b").inner_text() == "Last 5 games"
     assert p.locator("#cover .lines [aria-pressed=true]:focus").get_attribute("data-id") == "5"
     chart = history(p, games[-5:], 2.5, 5, 0, 2.3, 56, "B")
 
@@ -120,8 +127,8 @@ def test_streak_counts_only_the_trailing_run_and_never_invents_another_game(phon
     if not label:
         assert p.locator("#cover").count() == 0 and p.locator("#dock [data-act=start]").is_visible()
         return
-    assert f"{label} straight unders." in p.locator("#cover .hook").inner_text()
-    p.locator("#cover .storylink").tap()
+    p.locator("#cover .card-grade").tap()
+    assert p.locator("#cover .form-head b").inner_text() == f"{label} straight unders."
     buttons = p.locator("#cover [data-act=games]")
     assert buttons.count() == len({5, n, 10})
     p.locator(f"#cover [data-act=games][data-id='{n}']").tap()
@@ -132,7 +139,7 @@ def test_streak_counts_only_the_trailing_run_and_never_invents_another_game(phon
 def test_nfl_switching_books_changes_two_games_to_ties_and_keeps_the_grade(phone):
     p = start(phone)
     chapter(p, "nfl")
-    p.locator("#cover .storylink").tap()
+    p.locator("#cover .card-grade").tap()
     assert p.locator("#cover .source").inner_text() == "NFL · Replay"
     games = [5, 3, 4, 0, 1, 4, 5, 2, 6, 6]
     history(p, games, 5.5, 8, 0, 4.7, 60.4, "A")
@@ -153,8 +160,9 @@ def test_nfl_switching_books_changes_two_games_to_ties_and_keeps_the_grade(phone
     history(p, games, 5.5, 8, 0, 4.7, 60.4, "A")
 
 
-def test_cs2_has_five_opponents_and_more_returns_to_the_same_player(phone):
-    p = start(phone)
+@pytest.mark.parametrize("size", [(320, 568), (393, 852)])
+def test_cs2_has_five_opponents_and_more_returns_to_the_same_player(phone, size):
+    p = start(phone, size)
     chapter(p, "cs2")
     p.locator("#cover .sample").tap()
     assert p.locator("#cover .source").inner_text() == "CS2 · Replay"
@@ -162,13 +170,21 @@ def test_cs2_has_five_opponents_and_more_returns_to_the_same_player(phone):
     assert rows.locator("span:not(.face)").evaluate_all("cells => cells.map(e => e.firstChild.textContent)") == [
         "nilo", "leakz", "NickyB", "MistR", "IceBerg", "salazar"]
     assert [float(v) for v in rows.locator("b").all_inner_texts()] == [9.2, 8.7, 7.6, 7.2, 6.9, 5.3]
+    rivals = rows.get_by_role("button")
+    assert rivals.count() == 5
+    panel = p.locator("#cover .inspect")
+    if size == (320, 568):
+        assert panel.evaluate("e => e.scrollHeight > e.clientHeight")
     for i, (opponent, gap) in enumerate(zip(["leakz", "NickyB", "MistR", "IceBerg", "salazar"], ["+0.5", "+1.6", "+2.0", "+2.3", "+3.9"])):
-        rival = p.locator(f"#cover [data-act=rival][data-id='{i}']")
+        rival = panel.get_by_role("button", name=f"Compare nilo with {opponent}", exact=True)
+        assert rival.get_attribute("data-id") == str(i)
         rival.tap()
         assert rival.get_attribute("aria-pressed") == "true"
         assert p.locator("#cover .versus button[aria-pressed=true]").count() == 1
         assert p.locator("#cover .contest .gap b").inner_text() == gap
         assert opponent in p.locator("#cover .contest").inner_text()
+    if size == (320, 568):
+        assert panel.evaluate("e => e.scrollTop > 0")
     # The matchup portraits use a shared local image, with a different offset for each player.
     faces = rows.locator(".face i")
     assert len(set(faces.evaluate_all("els => els.map(e => getComputedStyle(e).backgroundPosition)"))) == 6
@@ -197,21 +213,43 @@ def test_cs2_has_five_opponents_and_more_returns_to_the_same_player(phone):
     assert p.locator("#cover .subject b").inner_text() == "Headshots"
 
 
-@pytest.mark.parametrize("action,scene", [("compare", 1), ("auto", 2), ("start", 0)])
-def test_expanded_replay_survives_a_shortcut_and_back(phone, action, scene):
+@pytest.mark.parametrize("sport,choice,scene", [
+    ("nfl", "[data-act=price][data-id=prizepicks]", 1),
+    ("nba", "[data-act=games][data-id='6']", 2),
+    ("cs2", "[data-act=rival][data-id='4']", 3),
+])
+def test_expanded_replay_survives_continue_and_back(phone, sport, choice, scene):
     p = start(phone)
-    chapter(p, "nfl")
+    chapter(p, sport)
     p.locator("#cover .sample").tap()
-    p.locator("#cover [data-id=prizepicks]").tap()
-    p.locator(f"#dock [data-act={action}]").tap()
+    p.locator("#cover " + choice).tap()
+    assert p.locator("#dock").get_by_role("button").count() == 1
+    assert p.locator("#dock").get_by_role("link").count() == 0
+    p.locator("#dock .continue-study[data-act=carry]").tap()
     p.wait_for_selector(f"#tour[data-scene='{scene}']")
     assert p.locator("#cover").is_hidden()
-    if action == "compare":
+    if sport == "nfl":
         assert p.locator("#rails [aria-pressed=true]").get_attribute("data-id") == "prizepicks"
+    elif sport == "nba":
+        # Mixed sports is the only archived build with Irving's exact PrizePicks offer.
+        assert p.locator(".modes [aria-pressed=true]").get_attribute("data-id") == "mixed"
+        assert "PrizePicks" in p.locator("#slip .panel").get_attribute("aria-label")
+        pick = p.locator("#slip [data-act=leg][aria-expanded=true]")
+        assert pick.count() == 1 and pick.locator(".rn b").inner_text() == "Kyrie Irving"
+        assert "Under 2.5 3-pointers made, model chance 56.0%, B" in pick.get_attribute("aria-label")
+        assert "DAL at PHI" in p.locator("#leg-note").inner_text()
+    else:
+        assert p.locator(".sports [aria-pressed=true]").get_attribute("data-id") == "cs2"
     p.locator("#top [data-act=back]").tap()
     p.wait_for_selector("#tour[data-scene=door] #cover .inspect")
-    assert p.locator("#cover .lines [aria-pressed=true]").get_attribute("data-id") == "prizepicks"
-    assert p.locator("#cover .model .g").inner_text() == "Lean"
+    assert p.locator("#cover .return:focus").count() == 1
+    assert p.locator("#cover " + choice).get_attribute("aria-pressed") == "true"
+    if sport == "nfl":
+        assert p.locator("#cover .model .g").inner_text() == "Lean"
+    elif sport == "nba":
+        assert p.locator("#cover .counts").inner_text() == "6 of 6 below 2.5"
+    else:
+        assert "salazar" in p.locator("#cover .contest").inner_text()
     assert p.context.away == []
 
 
@@ -219,11 +257,45 @@ def test_expanded_replay_survives_a_shortcut_and_back(phone, action, scene):
 # narrow player name column can cover the probability in the adjacent column.
 LAYOUT = """cover => {
   const rect = e => e.getBoundingClientRect(), bad = [];
-  const viewport = rect(cover), dock = rect(document.querySelector('#dock'));
+  const study = cover.querySelector('.inspect'), pane = study || cover;
+  const viewport = rect(pane), dock = rect(document.querySelector('#dock'));
+  const initial = pane.scrollTop;
+  pane.scrollTop = 0;
+  const content = {...viewport.toJSON(), bottom: viewport.top + pane.scrollHeight};
   const inside = (r, s) => r.left >= s.left - 1 && r.right <= s.right + 1 &&
       r.top >= s.top - 1 && r.bottom <= s.bottom + 1;
   const touches = (a,b) => Math.min(a.right,b.right) - Math.max(a.left,b.left) > 1 &&
       Math.min(a.bottom,b.bottom) - Math.max(a.top,b.top) > 1;
+  const seen = el => el && rect(el).width && rect(el).height && getComputedStyle(el).visibility === 'visible';
+  const hit = (el, r) => el.contains(document.elementFromPoint(r.left + r.width/2, r.top + r.height/2));
+  const scrolls = el => /auto|scroll/.test(getComputedStyle(el).overflowY);
+  if (pane.scrollHeight > pane.clientHeight + 1 && !scrolls(pane)) bad.push('cannot scroll replay');
+  if (study && cover.scrollHeight > cover.clientHeight + 1) bad.push('outer cover also overflows');
+  for (const el of pane.querySelectorAll('*')) {
+    if (seen(el) && el.scrollHeight > el.clientHeight + 1 && scrolls(el)) bad.push(['nested scroll', el.className]);
+  }
+  for (const el of new Set([document.documentElement,cover,pane])) {
+    if (el.scrollWidth > el.clientWidth + 1) bad.push(['horizontal overflow', el.id || el.className || el.tagName,
+      el.scrollWidth, el.clientWidth]);
+  }
+  const fixed = [...document.querySelectorAll('#top :is(button,a,.brand), #dock :is(button,a), #cover :is(.return,.source)')]
+    .filter(seen).map(e => [e, rect(e)]);
+  const screen = {left:0,top:0,right:innerWidth,bottom:innerHeight};
+  for (const selector of ['#top [data-act=question]', ...(study ? ['.return','.source','#dock .continue-study'] :
+      ['#dock .cta','#dock [data-login]'])]) {
+    if (!seen(document.querySelector(selector))) bad.push(['missing fixed control',selector]);
+  }
+  const checkFixed = () => {
+    for (const [el, original] of fixed) {
+      const r = rect(el);
+      if (!inside(r, screen) || !inside(r,original) || !inside(original,r)) bad.push(['moved', el.outerHTML.slice(0,80)]);
+      if (el.matches('button,a') && (r.height < 43.5 || !hit(el,r))) bad.push(['blocked action',el.outerHTML.slice(0,80)]);
+      for (const [other,q] of fixed) {
+        if (other !== el && touches(r,q)) bad.push(['actions overlap', el.innerText, other.innerText]);
+      }
+    }
+  };
+  checkFixed();
   const group = selector => {
     const cells = [];
     for (const el of cover.querySelectorAll(selector)) {
@@ -231,7 +303,7 @@ LAYOUT = """cover => {
       range.selectNodeContents(el);
       for (const r of range.getClientRects()) {
         if (!r.width || !r.height) continue;
-        if (!inside(r,viewport)) bad.push(['clipped', el.innerText, r.toJSON()]);
+        if (!inside(r,content)) bad.push(['clipped', el.innerText, r.toJSON()]);
         for (const [other, q] of cells) {
           if (other !== el && touches(r,q)) bad.push(['overlap', other.innerText, el.innerText]);
         }
@@ -239,9 +311,9 @@ LAYOUT = """cover => {
       }
     }
   };
-  if (viewport.bottom > dock.top + 1) bad.push('dock covers replay');
+  if (!inside(viewport,rect(cover)) || viewport.bottom > dock.top + 1) bad.push('replay outside cover or under dock');
   group('.sample > *');
-  group('.surname small, .athlete-name, .surname span, .film, .sample');
+  group('.surname small, .athlete-name, .surname span, .film, .card-grade span, .sample');
   // Range includes blank ascent and descent outside the line box. Compare
   // visible letter extents between adjacent lines of the display headline.
   const ctx = document.createElement('canvas').getContext('2d');
@@ -258,13 +330,23 @@ LAYOUT = """cover => {
     lastY=baseline + m.actualBoundingBoxDescent;
   }
   group('.return, .source, .contest > div, .research h3, .versus > div');
-  group('.model > span, .counts, .histogram i b, .histogram .rule b, .versus > div');
-  for (const b of cover.querySelectorAll('button')) {
-    const r = rect(b);
-    if (!r.width || !r.height) continue;
-    if (!inside(r,viewport) || !b.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2)))
-        bad.push(['unreachable', b.innerText]);
+  group('.model > span, .counts, .histogram i b, .histogram .rule b, .versus > div, .whygrade, .grade-scale > div');
+  // Bring each target fully between the pinned controls using only the intended scroll area.
+  const top = Math.max(viewport.top, ...fixed.filter(([e]) => !e.closest('#dock')).map(([,r]) => r.bottom));
+  const visible = {...viewport.toJSON(), top};
+  for (const el of pane.querySelectorAll('button:not(.return), .hook, .contest, .dossier, .histogram, .verdict, .versus > div')) {
+    if (!seen(el)) continue;
+    const before = rect(el);
+    pane.scrollTop += before.top - top - (visible.bottom - top - before.height)/2;
+    const r = rect(el);
+    if (!inside(r,visible) || (el.matches('button,.histogram,.verdict,.versus > div') && !hit(el,r)))
+      bad.push(['unreachable', el.getAttribute('aria-label') || el.innerText, r.toJSON()]);
+    if (el.matches('button') && r.height < 43.5) bad.push(['small button', el.innerText]);
   }
+  pane.scrollTop = pane.scrollHeight;
+  if (pane.scrollHeight - pane.clientHeight - pane.scrollTop > 1 || scrollX || scrollY) bad.push('cannot reach end');
+  checkFixed();
+  pane.scrollTop = initial;
   return bad;
 }"""
 
@@ -315,7 +397,18 @@ def test_auto_build_shows_the_threshold_for_the_exact_leg_and_clears_the_previou
     data = json.loads(p.locator("#pg-tour-data").text_content())
     modes = [m for m in data["modes"] if m["legs"]]
     assert {m["id"] for m in modes} == {"top", "around", "soon", "mixed"}
-    p.locator("#dock [data-act=auto]").tap()
+    choose_path(p, "auto")
+    pane = p.locator("#tour[data-builder] .tour-scroll")
+    assert pane.locator("#head, #field, #slip, #more").count() == 4
+    head = p.locator("#top").bounding_box()
+    action = p.locator("#dock .cta").bounding_box()
+    assert head["y"] >= top - 1 and action["y"] + action["height"] <= size[1] - bottom + 1
+    assert pane.evaluate("""e => {
+        const r = e.getBoundingClientRect(), top = document.querySelector('#top'), dock = document.querySelector('#dock');
+        return r.top >= top.getBoundingClientRect().bottom - 1 && r.bottom <= dock.getBoundingClientRect().top + 1 &&
+          /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollWidth <= e.clientWidth + 1 &&
+          [...e.querySelectorAll('#slip,#more')].every(c => c.scrollHeight <= c.clientHeight + 1);
+    }""")
     for m in modes:
         p.locator(f"[data-act=generate][data-id='{m['id']}']").tap()
         assert p.locator("#slip [aria-expanded=true]").count() == 0
@@ -323,17 +416,23 @@ def test_auto_build_shows_the_threshold_for_the_exact_leg_and_clears_the_previou
             row = p.locator(f"#slip [data-act=leg][data-id='{i}']")
             row.tap()
             assert row.get_attribute("aria-expanded") == "true"
+            assert row.get_attribute("aria-controls") == "leg-note"
             note = p.locator("#leg-note")
+            assert note.get_attribute("aria-live") == "polite"
             text = note.inner_text()
             assert leg["name"] in text and leg["match"] in text and leg["per"] in text
             threshold = (f"{math.floor(leg['line']) + 1} or more" if leg["side"] == "over"
                          else f"{math.ceil(leg['line']) - 1} or fewer")
             assert threshold in text and leg["stat"].lower() in text
-            rect = note.bounding_box()
-            area = p.locator("#more").bounding_box()
-            assert rect["y"] >= area["y"] - 1
-            assert rect["y"] + rect["height"] <= min(area["y"] + area["height"], p.locator("#dock").bounding_box()["y"]) + 1
-            assert p.locator("#more").evaluate("el => el.scrollTop") == 0
+            # Tapping a leg reveals its note automatically, above the controls and clear of the dock.
+            assert note.evaluate("""el => {
+                const pane = el.closest('.tour-scroll'), box = pane.getBoundingClientRect(), r = el.getBoundingClientRect();
+                return r.top >= Math.max(box.top, pane.querySelector('#slip').getBoundingClientRect().bottom) - 1 &&
+                  r.bottom <= Math.min(box.bottom, pane.querySelector('.modes').getBoundingClientRect().top) + 1 &&
+                  el.scrollWidth <= el.clientWidth + 1 && pane.scrollWidth <= pane.clientWidth + 1 &&
+                  el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+            }"""), (size, m["id"], i)
+            assert p.locator("#top").bounding_box() == head and p.locator("#dock .cta").bounding_box() == action
         row.tap()
         assert p.locator("#slip [aria-expanded=true]").count() == 0
     assert p.context.away == []

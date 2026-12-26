@@ -5,7 +5,7 @@
 #tour[data-app] .continue-study,#tour[data-app] .acts .guide{display:none}
 #tour[data-cover][data-stage=door]{background:var(--base)}
 #tour[data-cover][data-stage=door] #top{padding-inline:20px;align-items:center}
-#tour[data-cover][data-stage=door] #top .brand{font-size:18px}
+#tour[data-cover][data-stage=door] #top .brand{font-size:16px}
 #tour[data-cover][data-stage=door] #skip{font-size:14px;color:#edf4ff}
 #tour[data-cover][data-stage=door] #cover{--trim:#80cdff;--hue:#1484f8;--wash:#0950b3;--baseplate:#112944;--soft:20,114,231;
  --paper:#e3f5ff;--ticket:clamp(68px,9.5vh,85px)}
@@ -33,6 +33,7 @@
  box-shadow:inset 0 0 0 1px #f6ffff45,inset 0 1px #ffffff6b,inset 0 -1px #030713b8;
  background:linear-gradient(120deg,transparent 16%,#fff1 32%,transparent 49%);background-size:200% 100%;background-position:50%}
 #cover .arena .shade{pointer-events:none;position:absolute;inset:0;border-radius:inherit;z-index:0;background:linear-gradient(to top,var(--baseplate) 2%,transparent calc(var(--ticket) + 30px))}
+#cover .arena .portrait-crop{position:absolute;inset:0;overflow-x:clip;pointer-events:none}
 #cover[data-sport] .arena .athlete:not([hidden]){display:block;position:absolute;max-height:98cqw;height:calc(102% - var(--ticket) + 6px);
  width:auto;max-width:none;left:74%;top:auto;bottom:calc(var(--ticket) - 3px);transform:translateX(-50%);mask-image:none;animation:none;pointer-events:none;
  clip-path:inset(0 max(0px,calc(50% - 26cqw)) 0 0 round 0 22px 0 0)}
@@ -57,10 +58,10 @@
 #cover .arena .sample:after{content:'';position:absolute;bottom:0;left:0;width:100%;height:100cqh;cursor:pointer}
 #cover .arena .sample:focus-visible:after{outline:3px solid var(--paper);outline-offset:2px;border-radius:22px}
 #cover .arena{-webkit-user-select:none;user-select:none}
-#cover .sample .stamp{height:clamp(38px,13cqw,50px);width:clamp(38px,13cqw,50px);border-radius:11px;background:var(--trim);
- color:#041526;border:0;box-shadow:inset 0 1px #ffffff6e;font:850 clamp(26px,9cqw,36px)/1 var(--press);letter-spacing:-.02em}
+#cover .sample .stamp{height:clamp(34px,12cqw,41px);width:clamp(34px,12cqw,41px);border-radius:11px;background:var(--trim);
+ color:#041526;border:0;box-shadow:inset 0 1px #ffffff6e;font:850 clamp(23px,8.3cqw,29px)/1 var(--press);letter-spacing:-.02em}
 #cover .sample .stamp.compact{font:800 14px/1 var(--athlete)}
-#cover .sample b{font:800 clamp(16px,5.1cqw,21px)/1.12 var(--athlete);letter-spacing:-.035em}
+#cover .sample b{font:770 clamp(15px,5cqw,17px)/1.14 var(--athlete);letter-spacing:-.035em}
 #cover .sample .rightnote b{color:var(--trim)}
 #cover .sample .rightnote small{font-size:clamp(11px,3.4cqw,13px);color:#e0eafa}
 #cover .sample .market,#cover .sample .estimate{font:520 clamp(12px,4.1cqw,15px)/1.25 var(--body);--lg:16px;color:#dce5f0}
@@ -74,19 +75,19 @@
 #cover .hook em{display:block;color:var(--trim);letter-spacing:-.04em}
 #cover .storylink,#tour[data-cover][data-expanded][data-stage=door] #dock .continue-study{
  display:flex;align-items:center;justify-content:center;gap:9px;font:800 17px/1.1 var(--athlete);letter-spacing:-.024em;color:#07101a;
- background:linear-gradient(160deg,#fff,var(--paper));box-shadow:inset 0 1px #fff,0 3px 23px rgba(var(--soft),.11);border-radius:16px;min-height:50px;height:clamp(50px,6.5vh,60px);width:100%;
+ background:linear-gradient(160deg,#fff,var(--paper));box-shadow:inset 0 1px #fff,0 3px 23px rgba(var(--soft),.11);border-radius:16px;min-height:50px;height:clamp(48px,6.2dvh,52px);width:100%;
  transition:transform .18s var(--e),background .18s}
 #cover .storylink:active,#tour .continue-study:active{transform:scale(.975);background:var(--paper,#c6ebff)}
 #cover .storylink svg,.continue-study svg{width:18px;height:18px}
 #cover .storylink svg{width:20px}
 #tour[data-cover][data-stage=door] #dock{display:grid;grid-template-columns:.86fr 2fr;align-items:center;padding-top:3px}
-#tour[data-cover][data-stage=door] #dock :is(.have,.links,.law,.continue-study){grid-column:1/-1}
+#tour[data-cover][data-stage=door] #dock :is(.have,.member-access,.links,.law,.continue-study){grid-column:1/-1}
 #tour[data-cover][data-stage=door] #dock .cta{background:none;box-shadow:none;border-radius:8px;color:#d1dbe9;flex-direction:row-reverse;
  font:600 13px/1 var(--body);letter-spacing:-.02em;gap:5px;min-width:0;padding:0;height:44px}
 #tour[data-cover][data-stage=door] #dock .cta .guide{display:inline}
 #tour[data-cover][data-stage=door] #dock .cta .begin{display:none}
 #tour[data-cover][data-stage=door] #dock .cta svg{height:15px;width:15px;color:#91c9ff}
-#tour[data-cover][data-stage=door] #dock .tools{margin:0;display:flex;align-items:center;justify-content:space-around}
+#tour[data-cover][data-stage=door] #dock .tools{margin:0;display:var(--slip-tools,flex);align-items:center;justify-content:space-around}
 #tour[data-cover][data-stage=door] #dock .tools button{font-size:13px;letter-spacing:-.02em;gap:5px;flex:1;white-space:nowrap}
 #tour[data-cover][data-stage=door] #dock .tools:after{display:none}
 #tour[data-cover][data-stage=door] #dock .acts{margin:0;min-width:0}
@@ -122,6 +123,28 @@
  #tour[data-cover][data-stage=door] #dock .tools svg{width:13px}
  #tour[data-cover][data-stage=door] #dock .tools{gap:6px}
 }
+/* A single call to action and one place to investigate the current player. */
+#cover .card-grade{display:flex;align-items:center;height:44px;position:absolute;z-index:3;left:calc(5.6% + 69px);top:calc(5.1% - 15px)}
+#cover .card-grade span{display:flex;align-items:center;gap:2px;padding:0 9px 0 11px;height:29px;border-radius:30px;
+ color:white;font:640 13px/1 var(--body);background:#05172eae;box-shadow:inset 0 0 0 1px #c0e3ff70}
+#cover .card-grade svg{width:14px;height:14px;color:#9cd9ff}
+#cover .card-grade:active span{background:#1763a6}
+@container card (height < 275px){
+ #cover .card-grade span{height:25px;padding-inline:8px 5px;font-size:12px}
+}
+#dock .tools .slip-tail,#tour[data-cover] #cover .storylink,#tour[data-cover][data-stage=door] #dock .tools{display:none}
+#tour[data-cover][data-stage=door]:not([data-expanded]) #dock .acts{
+ grid-area:1 / 1 / 2 / -1;width:100%}
+#tour[data-cover][data-stage=door]:not([data-expanded]) #dock .acts .cta{
+ width:100%;height:clamp(48px,6.2dvh,52px);gap:9px;border-radius:14px;flex-direction:row;
+ font:760 16px/1.15 var(--athlete);letter-spacing:-.02em;color:#071426;
+ background:linear-gradient(115deg,#f5fcff,#a6deff);box-shadow:inset 0 1px #fff,0 4px 24px #359cff21;
+ transition:transform .18s var(--e)}
+#tour[data-cover][data-stage=door]:not([data-expanded]) #dock .acts .cta :is(.guide,svg){display:none}
+#tour[data-cover][data-stage=door]:not([data-expanded]) #dock .acts .cta .begin{display:inline}
+#tour[data-cover][data-stage=door]:not([data-expanded]) #dock .acts .cta:after{content:'';width:8px;height:8px;transform:rotate(45deg);border:solid currentColor;border-width:2px 2px 0 0}
+#tour[data-cover][data-stage=door]:not([data-expanded]) #dock .acts .cta:active{transform:scale(.975)}
+#tour[data-expanded] #cover[data-sport=nba] .form-head b{font-size:min(5cqw,clamp(15px,2.8cqh,21px))}
 #cover .editions button svg{width:17px;height:17px;stroke-width:1.6}
 #cover .editions .more-players{gap:2px}
 #cover .editions .more-players svg{width:13px}

@@ -6,7 +6,7 @@ import pytest
 
 import server
 import tour_v2
-from tests.test_app_tour_1223 import env, kit, phone, site  # noqa: F401
+from tests.test_app_tour_1223 import choose_path, env, kit, phone, site  # noqa: F401
 
 
 def test_only_the_app_marks_a_valid_archived_starting_pick():
@@ -42,12 +42,31 @@ def launch(phone, size=(393, 790), edit=None, site=None):
             route.fulfill(response=response, body=html[:part.start(1)] + content + html[part.end(1):])
         ctx.route(site.base + "/", fixture)
     p = show(ctx)
-    p.locator("#dock [data-act=auto]").tap()
+    choose_path(p, "auto")
     return p
 
 
 def mode(p):
     return p.evaluate("history.state.pgTour.mode")
+
+
+def mode_grid(p):
+    """Check every tap target after scrolling the shared pane. The grid can move vertically."""
+    grid = p.locator(".modes")
+    grid.evaluate("e => e.scrollIntoView({block:'center',behavior:'instant'})")
+    assert grid.evaluate("""e => {
+        const pane = e.closest('.tour-scroll'), view = pane.getBoundingClientRect();
+        const top = document.querySelector('#top'), dock = document.querySelector('#dock');
+        const buttons = [...e.querySelectorAll('[data-act=generate]')];
+        return pane.scrollWidth <= pane.clientWidth + 1 && view.top >= top.getBoundingClientRect().bottom - 1 &&
+          view.bottom <= dock.getBoundingClientRect().top + 1 && buttons.length === 4 && buttons.every(b => {
+            const r = b.getBoundingClientRect(), x = r.x + r.width/2;
+            return r.height >= 44 && r.width >= 44 && r.top >= view.top && r.bottom <= view.bottom + 1 &&
+              b.scrollWidth <= b.clientWidth + 1 && b.scrollHeight <= b.clientHeight + 1 &&
+              [r.top + 2, r.bottom - 2].every(y => b.contains(document.elementFromPoint(x,y)));
+          });
+    }""")
+    return grid.locator("button").evaluate_all("bs => bs.map(b => [b.offsetLeft,b.offsetWidth,b.offsetHeight])")
 
 
 def assert_pin(root, rows, key):
@@ -70,10 +89,49 @@ def assert_selected_build(p, key):
         assert "LeBron James" not in description
 
 
-def test_manual_swap_keeps_all_four_build_buttons_above_the_dock(phone):
+@pytest.mark.parametrize("size,moving", [((320, 568), False), ((393, 790), True)])
+def test_auto_build_deals_a_whole_slip_before_any_player_is_chosen(phone, size, moving):
+    make, show = phone
+    p = show(make(size, shell="lab", moving=moving))
+    choose_path(p, "auto")
+    assert mode(p) == "top" and p.evaluate("history.state.pgTour.calls") == {}
+    assert p.locator(".modes button").evaluate_all("bs => bs.map(b=>b.dataset.id)") == ["top", "soon", "mixed", "around"]
+    assert "Replay" in p.locator("#when").inner_text()
+    assert "Grader chose all 3 picks for you" in p.locator("#built").inner_text()
+    assert p.locator("#more .build h2").inner_text() == "Still building by hand?"
+    assert "rebuild the slip" in p.locator("#built").inner_text()
+    assert "Top picks replay on PrizePicks" in p.locator("#say").text_content()
+    names = p.locator("#slip .rn b")
+    assert names.all_text_contents() == ["Jayson Kent", "Dean Wade", "IceBerg"]
+    assert p.locator("#slip [aria-expanded=true], #slip .pick-pin").count() == 0
+    assert p.locator("#slip .rn").evaluate_all("els => els.map(e=>getComputedStyle(e).animationName)") == [
+        "slip-pick" if moving else "none"] * 3
+    assert p.locator("#slip [data-act=leg]").evaluate_all("""rows => rows.length === 3 && rows.every(b=>{
+        const r = b.getBoundingClientRect();
+        return getComputedStyle(b).animationName === 'none' && r.height >= 44 &&
+          b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    })""")
+    before = mode_grid(p)
+    for key, sports, words in [("top", "NBA + CS2", "all 3 picks"), ("soon", "CS2", "next few hours"),
+                               ("mixed", "CS2 + NBA + NFL", "3 sports"), ("around", "NBA", "Built around")]:
+        button = p.locator(f".modes [data-id='{key}']")
+        button.press("Enter")
+        assert button.evaluate("b => document.activeElement === b") and mode(p) == key
+        assert words in p.locator("#built").inner_text()
+        assert p.locator("#slip .slip-count").inner_text() == "3 picks · " + sports
+        assert p.locator("#slip .cols, #more, #built").evaluate_all("""els => els.every(
+            e => e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1)""")
+        assert mode_grid(p) == before
+    p.reload()
+    assert mode(p) == "around" and p.locator("#slip .row.deal").count() == 0
+    assert_selected_build(p, "around")
+    assert not p.context.away
+
+
+def test_manual_swap_scrolls_to_all_four_build_buttons_with_the_dock_fixed(phone):
     make, show = phone
     p = show(make((320, 568), shell="lab"))
-    p.locator("#dock [data-act=start]").tap()
+    choose_path(p, "full")
     p.locator(".half[data-id=under]").tap()
     p.locator("#dock .cta").tap()
     p.locator("#rails [data-id=prizepicks]").tap()
@@ -85,19 +143,15 @@ def test_manual_swap_keeps_all_four_build_buttons_above_the_dock(phone):
     p.locator("[data-builder] .modes").wait_for()
     assert " ".join(p.locator("#head h1").inner_text().split()) == "Swapped. No Leans left."
     assert "Explore the board" in p.locator("#dock .cta").inner_text()
-    choices = p.locator(".modes [data-act=generate]")
-    assert choices.count() == 4
-    # Check the lower edges before Playwright can scroll a clipped button into view.
-    assert choices.evaluate_all("""buttons => buttons.every(b => {
-        const r = b.getBoundingClientRect();
-        return r.height >= 44 && r.bottom <= document.querySelector('#dock').getBoundingClientRect().top &&
-          b.contains(document.elementFromPoint(r.x + r.width/2, r.bottom - 2));
-    })""")
-    before = p.locator(".modes").bounding_box()
+    head, cta = p.locator("#top"), p.locator("#dock .cta")
+    fixed = head.bounding_box(), cta.bounding_box()
+    before = mode_grid(p)
+    assert p.locator(".tour-scroll").evaluate("e => e.scrollTop > 0 && !window.scrollY")
     for key in ("mixed", "soon", "around", "top"):
         p.locator(f".modes [data-id={key}]").tap()
         assert mode(p) == key
-        assert p.locator(".modes").bounding_box() == before
+        assert mode_grid(p) == before
+        assert (head.bounding_box(), cta.bounding_box()) == fixed
         assert p.locator("#more").evaluate("e => !e.scrollTop && e.scrollHeight <= e.clientHeight + 1")
 
 
@@ -205,13 +259,18 @@ def test_projection_and_history_match_the_exact_offer(phone):
         ("mixed", 1, "Projection 2.3 · Under in 7 of the last 10"),
     ]:
         p.locator(f".modes [data-id='{key}']").tap()
-        before = p.locator(".modes").bounding_box()
+        before = mode_grid(p)
         pick = p.locator(f"#slip [data-id='{index}']")
         pick.tap()
         assert expected in proof.inner_text()
-        assert p.locator(".modes").bounding_box() == before
+        assert p.locator("#leg-note").evaluate("""e => {
+            const r = e.getBoundingClientRect(), pane = e.closest('.tour-scroll').getBoundingClientRect();
+            return r.top >= pane.top - 1 && r.bottom <= pane.bottom + 1 &&
+              e.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+        }""")
         pick.tap()
         assert "lines checked" in proof.inner_text()
+        assert mode_grid(p) == before
 
 
 def test_lookalikes_cannot_inherit_a_projection_or_count_as_retained(phone, site):

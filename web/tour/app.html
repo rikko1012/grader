@@ -2,6 +2,9 @@
 Player props, graded.
 <!--part:words-->
 Pick a side. See what moves the grade.
+<!--part:ask-->
+<button class="tour-about" data-act="tourInfo" type="button" aria-label="About Prop Grader" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.7v.25"/></svg></button>
+<button type="button" class="ask-open" data-act="question" aria-haspopup="dialog" aria-label="Ask Genie"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3C9 9 8 11 2 12c6 1 7 3 8 9 1-6 2-8 8-9-6-1-7-3-8-9Z"/><path d="M19 2v6m-3-3h6"/></svg><span>Ask Genie</span></span></button>
 <!--part:who-->
 <!--part:poster-->
 <section id="cover" data-sport="nba" aria-label="Explore grades from the board replay">
@@ -26,9 +29,10 @@ Pick a side. See what moves the grade.
       </svg>
     </div>
     <div class="surname"><small>{kicker}</small><div class="athlete-name">{title}</div><span>{match}</span></div>
-    <img draggable="false" class="athlete" alt="" fetchpriority="high" src="{photo}">
+    <div class="portrait-crop"><img draggable="false" class="athlete" alt="" fetchpriority="high" src="{photo}"></div>
     <div class="shade" aria-hidden="true"></div>
     <span class="film"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10L1 8zm7 0v10L8 8z"/></svg>Replay</span>
+    <button type="button" class="card-grade" data-act="inspect" aria-describedby="story-detail"><span>Why a B?{arrow}</span></button>
     <button type="button" class="sample" data-act="inspect" aria-label="See the breakdown for {name}, Under {line} 3-pointers made, B, {chance}% model chance">
       <span class="stamp">B</span><span class="subject"><b>3-pointers</b></span>
       <small class="market"><i class="lg" style="--n:{app}" aria-hidden="true"></i>Under {line}</small>
@@ -40,7 +44,7 @@ Pick a side. See what moves the grade.
     {chapters}<button type="button" class="more-players" data-act="players">More{arrow}</button>
   </div>
   <div class="copy">
-    <div class="hook" role="heading" aria-level="1" tabindex="-1">{run} straight unders. <em>Why a B?</em></div>
+    <div class="hook" role="heading" aria-level="1" tabindex="-1">{lead} <em>{question}</em></div>
     <button data-act="inspect" class="storylink" type="button" aria-describedby="story-detail">Check the numbers<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
     <span id="story-detail" hidden>Compare the projection with the last 10 games.</span>
   </div>
@@ -50,11 +54,13 @@ Pick a side. See what moves the grade.
 <div class="acts"><button type="button" class="cta" data-act="start"><span class="begin">Get started</span><span class="guide">Full tour</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m10 8.5 5 3.5-5 3.5z"/></svg></button></div>
 <div class="tools" role="group" aria-label="Try a tool">
   <button type="button" data-act="compare"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m6 0h7M3 17h9m6 0h3"/><circle cx="11" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>Compare lines</button>
-  <button type="button" data-act="auto"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"/></svg>Auto-build</button>
+  <button type="button" data-act="auto"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"/></svg><span>Auto-build<span class="slip-tail"> a slip</span></span></button>
 </div>
-<a class="have" data-login href="/auth/login?next=%2F%23%2Fboard">Already have Prop Grader? <b>Sign in</b></a>
-<p class="law">__AGE__</p>
-<nav class="links" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Support</a></nav>
+<div class="member-access">__WHOP_REVIEWS__<a class="have" data-login href="/auth/login?next=%2F%23%2Fboard"><b>Sign in</b></a></div>
+<template id="tour-information">
+  <p>__AGE__</p>
+  <nav aria-label="Information"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Support</a></nav>
+</template>
 <!--part:in-->
 <section id="in" aria-labelledby="in-title">
   <div class="light" aria-hidden="true"><i></i><i></i></div>

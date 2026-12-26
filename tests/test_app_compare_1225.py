@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from tests.test_app_tour_1223 import SIZES, clean, env, kit, phone, site  # noqa: F401
+from tests.test_app_tour_1223 import SIZES, choose_path, clean, env, kit, phone, site  # noqa: F401
 
 
 def offer(page, app):
@@ -159,10 +159,11 @@ def test_after_a_call_the_comparison_waits_for_the_player(phone):
     assert p.evaluate("history.state.pgTour.calls") == {"nfl": "under"}
 
 
-def test_compare_directly_from_home_and_back(phone):
+def test_compare_from_get_started_and_back(phone):
     make, show = phone
     p = show(make((320, 568), shell="lab"))
-    p.locator("#dock [data-act=compare]").tap()
+    assert p.locator("#dock [data-act=compare]").is_hidden()
+    choose_path(p, "compare")
     p.wait_for_selector("#tour[data-scene='1']")
     check_offer(p, "underdog")
     assert p.evaluate("history.state.pgTour.calls") == {}
@@ -171,7 +172,14 @@ def test_compare_directly_from_home_and_back(phone):
     clean(p)
     p.locator("#top [data-act=back]").tap()
     p.wait_for_selector("#tour[data-scene='door']")
-    assert p.locator("#dock [data-act=compare]").is_visible()
+    assert p.locator("#dock .tools").is_hidden()
+    assert not p.locator("dialog.tour-path[open]").count()
+    p.locator("#dock [data-act=start]").press("Enter")
+    menu = p.get_by_role("dialog", name="Where do you want to start?")
+    assert menu.get_by_role("button", name="Compare two lines").is_visible()
+    p.keyboard.press("Escape")
+    p.wait_for_selector("#dock [data-act=start]:focus")
+    assert not p.context.away
 
 
 @pytest.mark.parametrize("from_compare", [True, False])
@@ -179,9 +187,9 @@ def test_agreement_uses_only_the_lines_the_visitor_called(phone, from_compare):
     make, show = phone
     p = show(make((320, 568), shell="lab"))
     if from_compare:
-        p.locator("#dock [data-act=compare]").tap()
+        choose_path(p, "compare")
     else:
-        p.locator("#dock [data-act=start]").tap()
+        choose_path(p, "full")
         p.locator(".half.under").tap()
         p.locator("#dock [data-act=next]").tap()
     p.locator("#dock [data-act=next]").tap()

@@ -54,7 +54,7 @@ def test_enabled_books_and_the_correct_billing_route_are_shown_together(phone, s
     make, show = phone
     p = show(make(size, shell="apple", direct=True))
     p.locator("#cover [data-id=nfl]").tap()
-    p.locator("#cover .storylink").tap()
+    p.locator("#cover .card-grade").tap()
     p.locator("#skip").tap()
     p.wait_for_selector("#dock [data-act=apple]")
     data = json.loads(p.locator("#pg-tour-data").text_content())
@@ -82,7 +82,7 @@ def test_enabled_books_and_the_correct_billing_route_are_shown_together(phone, s
 def test_auto_build_receipt_stays_exact_for_each_mode(phone):
     make, show = phone
     p = show(make((390, 790), shell="lab"))
-    p.locator("#cover .storylink").tap()
+    p.locator("#cover .card-grade").tap()
     p.locator(".continue-study").tap()
     data = json.loads(p.locator("#pg-tour-data").text_content())
     # This fixture deliberately has history only for exact matches on the board.

@@ -17,6 +17,10 @@ window.pgCover = function(t) {
   for (let i = kyrie.vals.length - 1; i >= 0 && kyrie.vals[i] < k.line; --i) streak++;
   if (streak < 5) return unavailable();
   const run = ['Five','Six','Seven','Eight','Nine','Ten'][streak - 5] + ' straight unders.';
+  // Match the opening HTML, then recheck the actual replay before offering
+  // a whole slip. A saved build around one selection cannot stand in for it.
+  const fullSlip = D.modes.some(m => m.id === 'top' && m.legs.length);
+  root.toggleAttribute('data-full-slip', fullSlip);
   const windows = [...new Set([5,streak,10])];
   S.nbaWindow = windows.includes(t.saved?.nbaWindow) ? t.saved.nbaWindow : 10;
   const high = offer('nfl','underdog'), low = offer('nfl','prizepicks');
@@ -51,7 +55,8 @@ window.pgCover = function(t) {
   function statement(sp) {
     if (sp === 'nfl') return ['Same player.', 'Two grades.', 'Compare the lines on Underdog and PrizePicks.'];
     if (sp === 'cs2') return ['How does ' + P.cs2.name, 'stack up?', 'Compare ' + P.cs2.name + ' with the full opposing lineup.'];
-    return [run, 'Why a B?', 'Compare the projection with the last 10 games.'];
+    return [...(fullSlip ? ['Every player prop.', 'One board.'] : [run, 'Why a B?']),
+      'Compare the projection with the last 10 games.'];
   }
   const replay = 'Replay';
   function create() {
@@ -80,6 +85,7 @@ window.pgCover = function(t) {
     if (get('.hook').textContent !== start + ' ' + end)
       get('.hook').innerHTML = esc(start) + ' <em>' + esc(end) + '</em>';
     get('.storylink').firstChild.nodeValue = sp === 'nba' ? 'Check the numbers' : sp === 'cs2' ? 'View matchup' : 'Compare the grades';
+    get('.card-grade span').firstChild.nodeValue = sp === 'nba' ? 'Why a B?' : sp === 'nfl' ? 'Compare' : 'Matchup';
     set('#story-detail',sub);
     const img = get('.athlete');
     if (img.getAttribute('src') !== D.covers[sp]) {
@@ -99,6 +105,7 @@ window.pgCover = function(t) {
   }
   function open() {
     S.expanded = true;
+    cover.scrollTop = 0;
     const sp = team(), p = P[sp], l = current();
     S.study = sp;
     const next = sp === 'nfl' ? 'Move the line' : sp === 'nba' && matched ? 'See Irving in Auto-build' :
@@ -212,7 +219,7 @@ window.pgCover = function(t) {
     };
     get('.research').innerHTML =
       '<div class="lines" role="group" aria-label="' + (books ? 'Change book' : 'Games to show') + '">' + options.join('') + '</div>' +
-      '<div class="form-head"><b>Last ' + n + ' games</b><p class="hint">' +
+      '<div class="form-head"><b>' + (!books && n >= streak ? run : 'Last ' + n + ' games') + '</b><p class="hint">' +
       icon('', '<path d="M3 12h18M8 7l-5 5 5 5m8-10 5 5-5 5"/>') + 'Slide across the bars</p></div>' +
       '<div class="histogram" role="slider" aria-label="Game history" tabindex="0" aria-valuemin="0" aria-valuemax="' + n +
       '" aria-valuenow="0" aria-valuetext="' + record + '">' + p.vals.map(column).join('') +
@@ -234,11 +241,34 @@ window.pgCover = function(t) {
       const i = Math.floor((e.clientX - first.left) / first.width);
       return i < 0 || i >= n ? 0 : i + 1;
     };
+    // The chart allows vertical panning. Commit a tap on release, and only
+    // preview games once the finger has clearly started a horizontal scrub.
+    const slop = 8;
+    let press;
+    function cancel() {
+      if (press.travel >= slop) select(press.before);
+      press = null;
+    }
     graph.onpointerdown = e => {
+      if (!e.isPrimary || e.button !== 0 || press) return;
       graph.setPointerCapture(e.pointerId);
-      const i = hitTest(e); select(i === +graph.getAttribute('aria-valuenow') ? 0 : i);
+      press = {id:e.pointerId, x:e.clientX, y:e.clientY, travel:0, at:hitTest(e), before:+graph.getAttribute('aria-valuenow')};
     };
-    graph.onpointermove = e => { if(graph.hasPointerCapture(e.pointerId)) select(hitTest(e)); };
+    graph.onpointermove = graph.onpointerup = e => {
+      if (press?.id !== e.pointerId) return;
+      // Keep the largest horizontal displacement so a scrub can double back.
+      press.travel = Math.max(press.travel, Math.abs(e.clientX - press.x));
+      if (Math.abs(e.clientY - press.y) >= Math.max(slop,press.travel)) return cancel();
+      if (press.travel >= slop) select(hitTest(e));
+      if (e.type === 'pointerup') {
+        if (press.travel < slop) select(press.at === press.before ? 0 : press.at);
+        press = null;
+      }
+    };
+    graph.onpointercancel = graph.onlostpointercapture = e => {
+      if (press?.id !== e.pointerId || (e.type === 'lostpointercapture' && e.target !== graph)) return;
+      cancel();
+    };
     graph.onkeydown = e => {
       const pos = +graph.getAttribute('aria-valuenow');
       if(['ArrowLeft','ArrowDown','ArrowUp','ArrowRight','Home','End'].includes(e.key)) {
@@ -365,6 +395,6 @@ window.pgCover = function(t) {
     }
   });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') closeView();
+    if (e.key === 'Escape' && !e.repeat && !e.defaultPrevented && !document.querySelector('dialog[open]')) closeView();
   });
 };

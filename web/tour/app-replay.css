@@ -112,6 +112,14 @@
 }
 
 /* Replay the board's four complete builds and keep the two prices apart. */
+[data-builder] .slip-count{margin-right:auto;color:#96d8ff;font-weight:650;letter-spacing:-.01em;white-space:nowrap}
+/* Deal the contents only. All three buttons are in their final positions
+   from the first frame, including when a finger lands during the reveal. */
+[data-builder] #slip .row.deal .rmain{animation:none}
+@media (prefers-reduced-motion:no-preference){
+ [data-builder] #slip .row.deal .rmain>*{animation:slip-pick .36s var(--e) calc(var(--i,0)*65ms) both}
+ @keyframes slip-pick{from{opacity:.3;transform:translateY(9px)}}
+}
 [data-builder] #more{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
 [data-builder] .build{padding:20px 16px 4px}
 [data-builder] .build h2{font-size:18px;line-height:23px}
@@ -130,8 +138,7 @@
  [data-builder] .build{padding-top:10px}
  [data-builder] .modes .chip{min-height:44px;font-size:13px;padding:6px 10px}
  [data-builder] #head{min-height:0;padding-bottom:4px}
- /* After a manual swap the two short title phrases fit on the same line. */
- [data-builder] #head h1 span{display:inline-block}
+ [data-builder] #head h1 span{display:block}
 }
 @media (max-height:615px){
  [data-builder] .modes{margin-top:6px;gap:6px}
@@ -216,7 +223,7 @@ dialog.build-diff{width:min(100%,474px);max-width:100%;max-height:calc(100dvh - 
 
 /* Space permitting, keep the origin of the build on screen while inspecting a pick. */
 .build-path{display:none}
-@container legs ((min-height:268px) and (max-height:324.99px)) or (min-height:373px){
+@media (min-width:0px){
  .build:has(.leg-open) .build-path:not(:empty){display:flex;justify-content:space-between;align-items:center;
   gap:4px;margin:16px 0 0;padding:12px 10px;border-top:1px solid #9dc8eb2b;color:#b9cadd;font:500 13px/1.15 var(--body)}
  .build-path b{font:800 18px/1 var(--athlete);margin-right:4px;letter-spacing:-.02em;color:var(--text)}

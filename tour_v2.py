@@ -272,12 +272,16 @@ def _poster(template, data):
         "nfl": '<path d="M20.6 3.4C8.7 1.9 1.9 8.7 3.4 20.6 15.3 22.1 22.1 15.3 20.6 3.4ZM9 15l6-6m-6 3 3 3m0-6 3 3M4 14l6 6m4-16 6 6"/>',
         "cs2": '<circle cx="12" cy="12" r="8"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6M11 12h2"/>',
     }
+    run = ("Five", "Six", "Seven", "Eight", "Nine", "Ten")[streak - 5]
+    full_slip = any(m["id"] == "top" and m["legs"] for m in data.get("modes", ()))
     return template.format(
         name=escape(p["name"]), title=" ".join(f"<b>{escape(w)}</b>" for w in p["name"].split()),
         kicker=escape(" · ".join(filter(None, ["NBA", p.get("role")]))),
         match=escape(p["team"] + " vs " + p["opp"]), photo=escape(photos["nba"]),
         line=f'{leg["line"]:.1f}', projection=f'{p["proj"]:.1f}', chance=f'{leg["p"]:.1f}',
-        app=data["logos"].index(leg["app"]), run=("Five", "Six", "Seven", "Eight", "Nine", "Ten")[streak - 5],
+        app=data["logos"].index(leg["app"]), run=run,
+        lead="Every player prop." if full_slip else run + " straight unders.",
+        question="One board." if full_slip else "Why a B?",
         arrow='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
         chapters="".join(f'<button type="button" data-act="edition" data-id="{s}" aria-pressed="{str(s == "nba").lower()}"><svg viewBox="0 0 24 24" aria-hidden="true">{icons[s]}</svg>{s.upper()}</button>'
                          for s in chapters))
@@ -315,6 +319,7 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
     if not data["props"] or app and not _door(board):
         raise ValueError("no saved prop is left for the tour: its sports or apps are switched off")
     parts = dict.fromkeys(PARTS, "")
+    bar, full_slip = "", False
     early_nav = poster = ""
     if app:
         data.update(door=_door(board), pay=pay, pick=plans.FEATURED)
@@ -339,15 +344,41 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         parts = dict(re.findall(r"<!--part:([a-z]+)-->\s*(.*?)\s*(?=<!--part:|\Z)", files["tour/app.html"].decode("utf-8"), re.S))
         icon = _uri(files["tour/door-mark.webp"], "image/webp")
         poster = _poster(parts["poster"], data)
+        full_slip = bool(poster and any(m["id"] == "top" and m["legs"] for m in data["modes"]))
+        # Only use reviewed public Whop quotes here. Site reviews require the
+        # current author's publication consent, which a cached replay cannot check.
+        data["whop_quotes"] = [{"text": q, "by": by} for q, by, site in start_v2.QUOTES if not site]
+        bar = parts["ask"]
+        review_link = ""
+        if data["whop_quotes"] or data["store"]:
+            label = '<span aria-hidden="true">★</span> ' + escape(str(data["store"][0])) + ' · ' if data["store"] else ''
+            review_link = ('<button type="button" class="member-reviews" data-act="reviews" aria-haspopup="dialog">'
+                           + label + 'Whop store reviews</button>')
+        parts["dock"] = parts["dock"].replace("__WHOP_REVIEWS__", review_link)
+        if not any(m["legs"] for m in data["modes"]):
+            parts["dock"] = parts["dock"].replace('data-act="auto"', 'data-act="auto" hidden')
         early_nav = "<script>" + files["tour/early-app.js"].decode("utf-8") + "</script>"
-        parts = {k: parts[k].replace("__AGE__", legal.AGE_LINE).replace("__ICON__", icon) for k in PARTS}
+        parts = {k: parts[k].replace("__AGE__", legal.PLAY_NOTICE).replace("__ICON__", icon) for k in PARTS}
     # Page code first, then the pictures, the data last: nothing inside the data is ever read as a placeholder.
-    code = lambda *names: "\n".join(files[n].decode("utf-8") for n in names if n in files)      # noqa: E731
-    fill = {"/*TOUR_CSS*/": code("tour/tour.css", "tour/app.css", "tour/app-replay.css", "tour/compare-app.css", "tour/receipt-app.css", "tour/cover-app.css", "tour/study-app.css", "tour/studio-app.css"),
-            "/*TOUR_JS*/": code("tour/plans.js", "tour/app.js", "tour/app-replay.js", "tour/compare-app.js", "tour/receipt-app.js", "tour/cover-app.js", "tour/tour.js"),
-            "__HEAD__": APP_HEAD + early_nav if app else SITE_HEAD, "__BAR__": "", "__SCREEN__": SCREEN[app] + (" data-cover" if poster else ""),
+    def code(*names):
+        body = "\n".join(files[n].decode("utf-8") for n in names if n in files)
+        if app:
+            # Only the source includes these stand-alone development notes.
+            if names[0].endswith(".css"):
+                body = re.sub(r"/\*.*?\*/", " ", body, flags=re.S)
+            else:
+                body = re.sub(r"(?m)^[ \t]*//[^\n]*$", "", body)
+        return body
+
+    fill = {"/*TOUR_CSS*/": code("tour/tour.css", "tour/app.css", "tour/app-replay.css", "tour/compare-app.css", "tour/receipt-app.css", "tour/cover-app.css", "tour/study-app.css", "tour/studio-app.css", "tour/genie-app.css", "tour/membership-app.css", "tour/flow-app.css"),
+            "/*TOUR_JS*/": code("tour/plans.js", "tour/app.js", "tour/app-replay.js", "tour/compare-app.js", "tour/receipt-app.js", "tour/cover-app.js", "tour/ask-replay.js", "tour/genie-app.js", "tour/flow-app.js", "tour/tour.js"),
+            "__HEAD__": APP_HEAD + early_nav if app else SITE_HEAD, "__BAR__": bar,
+            "__SCREEN__": SCREEN[app] + (" data-cover" if poster else "") + (" data-full-slip" if full_slip else ""),
             **{"__" + k.upper() + "__": v for k, v in parts.items()}}
     html = files["tour/tour.html"].decode("utf-8")
+    if app:
+        html = html.replace('<div id="head">', '<div class="tour-scroll"><div id="head">', 1)
+        html = html.replace('<footer id="dock">', '</div><footer id="dock">', 1)
     for mark, text in fill.items():
         html = html.replace(mark, text)
     if app:                                                 # its first screens are written out above: nothing to hide without a script
@@ -397,7 +428,9 @@ def _build(web_file, app: bool, account=False) -> bytes:
     names = ["tour/tour.html", "tour/tour.css", "tour/tour.js", "tour/plans.js", "tour/day.json"]
     names += ["tour/app.html", "tour/early-app.js", "tour/app.css", "tour/app.js", "tour/app-replay.css", "tour/app-replay.js",
               "tour/compare-app.css", "tour/compare-app.js", "tour/receipt-app.css", "tour/receipt-app.js",
-              "tour/cover-app.css", "tour/study-app.css", "tour/cover-app.js", "tour/studio-app.css", "tour/door-face.webp", "tour/door-mark.webp"] if app else []
+              "tour/cover-app.css", "tour/study-app.css", "tour/cover-app.js", "tour/studio-app.css", "tour/door-face.webp", "tour/door-mark.webp",
+              "tour/ask-replay.js", "tour/genie-app.js", "tour/genie-app.css", "tour/membership-app.css",
+              "tour/flow-app.css", "tour/flow-app.js"] if app else []
     files = tuple((n, web_file(n)) for n in (*names, *(v[0] for v in INLINE.values())))
     face = web_file("iphone/" + iphone_welcome._PORTRAITS[("nfl", "LAC", "Ladd McConkey")])
     args = (sports, apps, files, web_file("v3/landing-multi3.json"), face, json.dumps(_plans_payload(), separators=(",", ":")),

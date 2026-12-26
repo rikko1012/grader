@@ -4,7 +4,10 @@ window.pgReplay = function (t) {
   'use strict';
   const {S, D, F, root, field, legend, one, esc, Side, logo, appName, icon, more, slip} = t;
   const $ = s => root.querySelector(s);
-  const built = D.modes.filter(m => m.legs.length);
+  // Keep the hands-free builds together. The one that starts with a
+  // member's own pick is optional, and its archived order stays intact.
+  const built = D.modes.filter(m => m.legs.length)
+    .sort((a,b) => Number(a.id === 'around') - Number(b.id === 'around'));
   const best = built.find(m => m.id === 'top') || built[0];
   const line = p => p.lines.find(x => x.app === p.app);
   const count = n => n.toLocaleString('en-US');
@@ -58,6 +61,7 @@ window.pgReplay = function (t) {
     auto() {
       if (!best) return;
       reset(); S.route = 'auto'; S.mode = best.id; S.k = t.turns + 2; t.buzz(8); t.go(2);
+      announceBuild(best);
     }
   });
   Last.afterScene = () => {
@@ -85,11 +89,12 @@ window.pgReplay = function (t) {
   Last.builder = () => {
     root.dataset.builder = '';
     t.foot({cta: 'Explore the board'});
-    more.innerHTML = '<div class="build"><h2>Choose a build</h2><p id="built"></p>' +
-      '<div class="modes" role="group" aria-label="Replay an Auto-build">' + built.map(m =>
-        '<button class="chip" type="button" data-act="generate" data-id="' + esc(m.id) + '">' +
+    more.innerHTML = '<div class="build"><div id="leg-note" aria-live="polite"></div><div class="build-path"></div>' +
+      '<h2>A full slip in one tap</h2><p id="built"></p>' +
+      '<div class="modes" role="group" aria-label="Replay an Auto-build" aria-describedby="built">' + built.map(m =>
+        '<button class="chip" type="button" data-act="generate" aria-controls="slip" data-id="' + esc(m.id) + '">' +
         icon('', m.icon) + '<span>' + esc(m.name) + '</span></button>').join('') + '</div>' +
-        '<div id="leg-note" aria-live="polite"></div><div class="build-path"></div></div>';
+        '</div>';
     showBuild(S.mode, true);
     const m = built.find(x => x.id === S.mode);
     const i = m?.legs.findIndex(l => S.replayLeg === null ?
@@ -126,6 +131,18 @@ window.pgReplay = function (t) {
     wrap.insertAdjacentHTML('beforeend',
       '<span class="pick-pin" role="img" aria-label="Starting pick" title="Starting pick">' + icon('',m.icon) + '</span>');
   }
+  function announceBuild(m) {
+    t.speak(m.name + ' replay on ' + appName(m.app) + '. ' + m.legs.length + ' picks. ' +
+      m.legs.map(l => l.name + ' ' + Side(l.side) + ' ' + one(l.line) + ' ' + l.stat).join(', '));
+  }
+  function describeBuild(m, first, sports) {
+    if (first) return 'Built around ' + first.name + ' ' + first.side + ' ' + one(first.line) + ' ' + first.stat.toLowerCase() + '.';
+    if (m.id === 'around') return 'Pick one line and Grader fills the rest of the slip.';
+    if (m.id === 'top') return 'Grader chose all ' + m.legs.length + ' picks for you. Tap another mode to rebuild the slip.';
+    if (m.id === 'mixed') return 'Grader combined ' + sports.length + ' sports in one PrizePicks slip.';
+    if (m.id === 'soon') return 'Grader picked only from games starting in the next few hours.';
+    return m.description;
+  }
   function showBuild(id, quiet) {
     const m = built.find(b => b.id === id);
     if (!m && !quiet) return;
@@ -135,7 +152,7 @@ window.pgReplay = function (t) {
     more.querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === S.mode)));
     if (!m) {
       t.talk('Swapped.', 'No Leans left.', 'Try another way to build this slip.');
-      $('#built').textContent = 'Choose a mode to replay a real build.';
+      $('#built').textContent = 'Tap a mode to let Grader build a whole new slip.';
       return;
     }
     t.talk('Auto-build.', '', checks(m));
@@ -144,7 +161,15 @@ window.pgReplay = function (t) {
       t.sub.insertAdjacentHTML('beforeend', '<button type="button" class="compare-builds" data-act="compareBuilds" aria-haspopup="dialog">' +
         icon('', '<path d="M3 7h17l-4-4m5 14H4l4 4"/>') + 'Compare builds</button>');
     }
-    t.hang(m.legs.map(l => [l, l]), m.app, appName(m.app), -1, quiet ? '' : 'deal');
+    // The shared renderer skips the deal on Back, reload and reduced motion.
+    // A fresh shortcut tap gets all its rows immediately, just like a mode tap.
+    t.hang(m.legs.map(l => [l, l]), m.app, appName(m.app), -1, 'deal');
+    const sports = [...new Set(m.legs.map(l => t.SPORT[l.sport]))];
+    const summary = m.legs.length + ' picks · ' + sports.join(' + ');
+    const panel = slip.querySelector('.panel');
+    panel.setAttribute('role', 'group');
+    panel.setAttribute('aria-label', m.name + ' replay on ' + appName(m.app) + ', ' + summary);
+    panel.querySelector('.cols').insertAdjacentHTML('afterbegin', '<b class="slip-count">' + esc(summary) + '</b>');
     // Show the exact team, period and threshold on demand. Each leg stays
     // attached to its original book, even if a name appears in two builds.
     const first = startingPick(m);
@@ -159,12 +184,12 @@ window.pgReplay = function (t) {
     });
     pinPick(slip, '.rmain', m);
     showLeg(null);
-    $('#built').textContent = first
-      ? 'Built around ' + first.name + ' ' + first.side + ' ' + one(first.line) + ' ' + first.stat.toLowerCase() + '.'
-      : m.id === 'around' ? 'Auto-build fills the slip around one selection.' : m.description;
+    more.querySelector('.build h2').textContent = m.id === 'top' ? 'Still building by hand?' :
+      m.id === 'around' ? 'Start with one pick' : 'A full slip in one tap';
+    $('#built').textContent = describeBuild(m, first, sports);
     if (!quiet) {
       t.pluck(950, F.W * .62); t.buzz(10);
-      t.speak(m.name + ' on ' + appName(m.app) + '. ' + m.legs.map(l => l.name + ' ' + Side(l.side) + ' ' + one(l.line)).join(', '));
+      announceBuild(m);
     }
   }
   // Only repeat the build totals when its header has changed to a player's
@@ -200,14 +225,23 @@ window.pgReplay = function (t) {
     note.className = 'leg-open';
     note.innerHTML = t.face(leg) + '<div><small>' + esc(match) + '</small><b>' + esc(leg.name) + '</b> ' + esc(desc) +
       (proof ? '<span class="sr"> ' + proof + '</span>' : '') + '</div>';
-    more.scrollTop = 0;
+    if (remember) note.scrollIntoView({block:'nearest',behavior:t.calm ? 'instant' : 'smooth'});
   }
   Last.acts.leg = (id,b) => {
     if (!root.hasAttribute('data-builder') || !b.closest('#slip')) return;
     showLeg(b.getAttribute('aria-expanded') === 'true' ? null : Number(id), true);
     t.buzz(7);
   };
-  Last.acts.generate = id => { if (id !== S.mode) { t.drop(); showBuild(id, false); } };
+  Last.acts.generate = (id,button,event) => {
+    if (id === S.mode || !built.some(m => m.id === id)) return;
+    t.drop(); showBuild(id, false);
+    const page = root.querySelector('.tour-scroll');
+    // Reveal the changed picks after a touch below the fold. Keyboard users
+    // stay on the focused mode switch and hear the full slip announcement.
+    if (event?.detail && page?.scrollTop && slip.getBoundingClientRect().top < page.getBoundingClientRect().top) {
+      page.scrollTo({top:0,behavior:t.calm ? 'instant' : 'smooth'});
+    }
+  };
 
   // Compare two whole builds. A preview never edits the slip or its receipt.
   // The same offer can occur at a different position in another build.

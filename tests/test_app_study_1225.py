@@ -10,8 +10,22 @@ from tests.test_app_tour_1223 import clean, env, kit, phone, site  # noqa: F401
 
 def assert_study(p, chance, grade):
     panel = p.locator("#cover .inspect")
-    assert panel.evaluate("e => e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth + 1")
     assert p.locator("#cover").evaluate(LAYOUT) == []
+    # The full explanation must be readable at the end of the study, including the last line.
+    assert panel.evaluate("""e => {
+        const y = e.scrollTop;
+        e.scrollTop = e.scrollHeight;
+        const bottom = document.querySelector('#dock').getBoundingClientRect().top;
+        const top = Math.max(...[...e.querySelectorAll('.source,.return')].map(el => el.getBoundingClientRect().bottom));
+        const verdict = e.querySelector('.verdict'), r = verdict.getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(verdict.querySelector('.whygrade'));
+        const lines = [...text.getClientRects()].filter(b => b.width && b.height);
+        const visible = r.top >= top - 1 && r.bottom <= bottom + 1 && lines.length && lines.every(b =>
+          b.left >= r.left - 1 && b.right <= r.right + 1 && b.top >= r.top - 1 && b.bottom <= r.bottom + 1);
+        e.scrollTop = y;
+        return visible;
+    }""")
     assert p.locator("#cover .hint").is_visible()
     scale = p.locator("#cover .grade-scale")
     assert scale.locator(".current").inner_text().split()[0] == grade
@@ -41,6 +55,9 @@ def test_ten_games_stay_put_while_the_active_window_or_line_changes(phone, site,
     values = json.loads(p.locator("#pg-tour-data").text_content())["props"]["nba"]["vals"]
     p.locator("#cover .sample").tap()
     chart = p.locator("#cover .histogram")
+    panel = p.locator("#cover .inspect")
+    if size == (320, 568):
+        assert panel.evaluate("e => e.scrollHeight > e.clientHeight")
     rule = chart.locator(".rule").bounding_box()
     bars = chart.locator("i")
     before = bars.evaluate_all("nodes => nodes.map(b => b.getBoundingClientRect().toJSON())")
@@ -54,11 +71,22 @@ def test_ten_games_stay_put_while_the_active_window_or_line_changes(phone, site,
         assert [int(v) for v in chart.locator(".game b").all_text_contents()] == values[-n:]
         assert chart.get_attribute("aria-valuemax") == str(n)
     # Inactive bars never speak or count as the first selected game.
+    chart.evaluate("e => e.scrollIntoView({block:'center', behavior:'instant'})")
     for selector, index in [(".history", 0), (".game", 1)]:
         box = chart.locator(selector).first.bounding_box()
         p.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         assert chart.get_attribute("aria-valuenow") == str(index)
     chart.press("End")
+    assert chart.get_attribute("aria-valuetext") == f"Game 5 of 5 · {values[-1]:g} · Under 2.5"
+    # A vertical drag starting over a different game must leave the selected game alone.
+    assert chart.evaluate("e => /auto|manipulation|pan-y/.test(getComputedStyle(e).touchAction)")
+    first = chart.locator(".game").first.bounding_box()
+    x, y = first["x"] + first["width"] / 2, first["y"] + first["height"] / 2
+    p.mouse.move(x, y)
+    p.mouse.down()
+    p.mouse.move(x + 2, y - 24, steps=4)
+    p.mouse.up()
+    assert chart.get_attribute("aria-valuenow") == "5"
     assert chart.get_attribute("aria-valuetext") == f"Game 5 of 5 · {values[-1]:g} · Under 2.5"
     p.locator("#cover .return").tap()
     p.locator("#cover [data-act=edition][data-id=nfl]").tap()

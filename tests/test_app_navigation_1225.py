@@ -42,7 +42,7 @@ def test_more_and_study_each_take_one_history_entry(phone):
     p = show(make(shell="lab", moving=True))
     initial = p.evaluate("history.length")
     p.locator("#cover [data-id=nfl]").tap()
-    p.locator("#cover .storylink").tap()
+    p.locator("#cover .card-grade").tap()
     p.locator("#cover [data-act=price][data-id=prizepicks]").tap()
     p.go_back()
     p.wait_for_selector("#cover .sample:focus")
@@ -78,8 +78,8 @@ def test_sign_in_and_shortcuts_leave_the_underlying_view_intact(phone):
     p.keyboard.press("Escape")
     p.wait_for_function("!history.state.inside")
     p.locator("#cover .sample").tap()
-    p.locator("#dock [data-act=start]").tap()
-    p.wait_for_selector("#tour[data-scene='0']")
+    p.locator("#dock [data-act=carry]").tap()
+    p.wait_for_selector("#tour[data-scene='2']")
     p.go_back()
     p.wait_for_selector("#cover .return:focus")
     p.keyboard.press("Escape")
@@ -88,7 +88,7 @@ def test_sign_in_and_shortcuts_leave_the_underlying_view_intact(phone):
     p.go_forward()
     p.wait_for_selector("#cover .return:focus")
     p.go_forward()
-    p.wait_for_selector("#tour[data-scene='0']")
+    p.wait_for_selector("#tour[data-scene='2']")
     assert not p.context.away
 
 

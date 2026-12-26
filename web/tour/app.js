@@ -151,10 +151,24 @@
   }
   function returned() { interrupt(); if (!document.hidden && offering()) check(); }
   let hint = '', back = 0;
+  // The checkout can scroll. Inserting or clearing a connection message
+  // must not slide a different action under a finger already on a button.
+  function actionTop() {
+    if (!T.root.hasAttribute('data-neat') || S.in) return;
+    return T.dock.querySelector('.acts')?.getBoundingClientRect().top;
+  }
+  function keepActions(y) {
+    const top = actionTop();
+    if (top == null || y == null) return;
+    const page = T.root.querySelector('.frame');
+    page.scrollTop += top - y;
+  }
   function tell(words) {                                    // for a few seconds, over the buttons: every way to pay, to restore and to sign in stays where it is
     if (S.in) { $('note').innerHTML = MARK + '<div><b>' + words + '</b></div>'; return; }
     if (S.step !== T.LAST) return;
+    const y = actionTop();
     clearTimeout(back); hint = words; dock();
+    keepActions(y);
     // A press may have started before the message disappears. Keep its original button until release.
     back = setTimeout(() => {
       if (hint !== words) return;
@@ -162,10 +176,11 @@
       if (S.step !== T.LAST || fault) return;
       const notice = T.dock.querySelector('.told[role=alert]'), text = notice?.querySelector('p');
       if (text?.textContent !== words) return;
-      const status = paymentStatus(held());
+      const y = actionTop(), status = paymentStatus(held());
       if (status) { notice.setAttribute('role', 'status'); text.textContent = status; }
       else notice.remove();
       quote(); fit(); T.place();
+      keepActions(y);
     }, 6000);
   }
   // Restore and the older app's purchase sheet have no completion callback. Protect the
@@ -527,12 +542,19 @@
     quote(); if (tags() || !T.rails.firstChild && !alone()) return redraw();      // Apple's offer came or went, or the plans may be chosen again: show() draws the line anew and ends here
     if (shown === 'wait' && !waits) waits = setTimeout(() => { late = true; if (S.step === T.LAST && !(phase in SAYS)) dock(); }, WAIT);
     const at = document.activeElement, held = T.dock.contains(at) && at.dataset.act === 'apple';
+    const prior = fault && !T.dock.querySelector('.told[role=alert]') ? actionTop() : null;
     lay(); busy?.rebind?.(); fit(); stopStaleTap();
     if (sheetWait) sheetButtons(true);
     T.rails.querySelectorAll('[role=radio]').forEach(b => { b.tabIndex = b.getAttribute('aria-checked') === 'true' ? 0 : -1; });
     const on = ordering();                                  // the dock replaces its sign-in link whenever it redraws
     T.rails.inert = on; T.dock.querySelectorAll('[data-login], .plus, .have, .alt[data-act], .two:not([data-act]), .links').forEach(x => { x.inert = on; });
+    T.lockPreview?.(on || !neat());
     T.place();                                             // a word more or less at the buttons moves the line, and the light goes with it
+    if (prior != null) {
+      keepActions(prior);
+      const retry = T.dock.querySelector('.acts .cta');
+      if (retry) retry.scrollIntoView({block:'nearest',behavior:'instant'});
+    }
     if (held) { const b = T.dock.querySelector('[data-act=apple]'); if (b) b.focus({preventScroll: true}); }
   }
   // Move among the currently offered plans. Only the separate checkout button buys.
@@ -552,7 +574,11 @@
     e.preventDefault();
     const id = choices[index].dataset.id;
     if (id !== S.plan) Last.acts.plan(id);
-    T.rails.querySelector('[role=radio][aria-checked=true]')?.focus({preventScroll:true});
+    // On explicit key navigation, reveal the whole new price on short screens.
+    // Background price refreshes keep their previous position in redraw().
+    const selected = T.rails.querySelector('[role=radio][aria-checked=true]');
+    selected?.focus({preventScroll:true});
+    selected?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
   }
   // Choosing a plan in the app: one headline, three gains, a card for each plan, one button (owner, Dec 25: "the pay page looks messy"). The line with
   // the tag on it stays where nothing is to be chosen. Beside Apple's plans the one Apple does not sell has no card, unless it was tapped before.
@@ -575,9 +601,18 @@
     const strip = featured.length ? '<span class="plan-apps" role="img" aria-label="' +
       T.esc(featured.map(T.appName).join(', ')) + '">' + featured.map(T.logo).join('') + '</span>' : '';
     const scope = D.sports.length + (D.sports.length === 1 ? ' sport' : ' sports') + ' · ' +
-      apps.length + (apps.length === 1 ? ' platform' : ' apps and books');
-    T.more.innerHTML = (Last.recap() || peek()) + '<ul class="gets">' + [scope, 'Auto-build around a pick', 'Ask Genie why a pick got its grade']
-      .map((t,i) => '<li>' + T.icon('', marks[i]) + '<span>' + T.esc(t) + '</span>' + (i ? '' : strip) + '</li>').join('') + '</ul>';
+      apps.length + (apps.length === 1 ? ' platform' : ' platforms');
+    const preview = Last.recap() || peek();
+    const gain = (text, i, act) => {
+      const body = T.icon('', marks[i]) + '<span>' + T.esc(text) + '</span>';
+      return '<li>' + (act ? '<button type="button" class="plan-try" data-act="' + act + '" aria-haspopup="dialog">' +
+        body + (i ? '' : strip) + T.icon('', '<path d="m9 6 6 6-6 6"/>') + '</button>' : body) + '</li>';
+    };
+    T.more.innerHTML = '<ul class="gets">' + gain(scope,0,'coverage') +
+      gain('Auto-build full slips in one tap',1,D.modes.some(m => m.legs.length) ? 'planBuild' : '') +
+      gain('Ask Genie about the board or any player',2,'question') + '</ul>' +
+      (preview ? '<section class="plan-proof" aria-label="From your tour">' + preview + '</section>' : '');
+    T.planFooter?.();
     fit(); T.place();
   }
   // The product itself over the three gains: a few rows of the tour's saved board, one for each sport, drawn as the board draws them.
@@ -644,7 +679,7 @@
     if (neat() && caption && caption.textContent !== planCaption(p)) caption.textContent = planCaption(p);
     if (throughApple(p)) {
       if (offering() && observed !== turn && !asking) check();
-      T.dock.innerHTML = note + '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + buys('alt') : buys('cta')) + plus + '</div>' + terms + foot;       // back from Whop: the sign-in on top, Apple's button under it
+      T.dock.innerHTML = note + '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + buys('alt') : buys('cta')) + (neat() ? terms + plus + '</div>' : plus + '</div>' + terms) + foot;       // back from Whop: the sign-in on top, Apple's button under it
       return;
     }
     const other = D.plans.find(x => x.key === 'monthly' && APPLE.includes(x.key)) || D.plans.find(x => APPLE.includes(x.key));
@@ -655,24 +690,19 @@
       '</div>' + (!been ? lead : D.pay ? '<a class="have" href="' + here + '">Not yet? <b>Pay here in the app</b></a>' : '') +
       '<p class="fine">' + esc(p.whop || p.text) + '. ' + esc(p.terms) + '</p>' + foot;
   }
-  // The list between the plans and the buttons takes the room that is left. What does not fit goes as a whole, from the bottom up: nothing is cut in
-  // half, and nothing is pushed up under the plans' own words. Long prices of other countries get smaller letters, never a second line.
+  // The available offers scroll as one page. Limit the fixed-height treatment
+  // to transaction states where there is no plan to choose.
   function fit() {
     const {more, rails, F} = T;
     if (F.big || S.step !== T.LAST) return;
     const cards = neat();
-    const rows = [...more.querySelectorAll('.gets li')], blocks = [more.querySelector('.voice'), more.querySelector('.logos'), more.querySelector('.names')].filter(Boolean);
-    if (cards) {
-      const peek = more.querySelector('.peek');
-      if (peek) {
-        if (!peek.classList.contains('recap')) { const third = peek.querySelectorAll('.row')[2]; if (third) blocks.push(third); }
-        blocks.push(peek);
-      }
+    if (!cards) {
+      const rows = [...more.querySelectorAll('.gets li')], blocks = [more.querySelector('.voice'), more.querySelector('.logos'), more.querySelector('.names')].filter(Boolean);
+      for (let i = rows.length - 1 - (rows.length + 1) % 2; i >= 0; i -= 2) blocks.push(rows.slice(i, i + 2));
+      [...more.children, ...blocks.flat()].forEach(e => { e.style.display = ''; });
+      const full = () => [...more.children].reduce((sum, e) => sum + (e.offsetHeight ? e.offsetHeight + 6 : 0), 0) > more.clientHeight - parseFloat(getComputedStyle(more).paddingTop);
+      for (const b of blocks) { if (!full()) break; [b].flat().forEach(e => { e.style.display = 'none'; }); }
     }
-    for (let i = rows.length - 1 - (rows.length + 1) % 2; i >= 0; i -= 2) blocks.push(rows.slice(i, i + 2));
-    [...more.children, ...blocks.flat()].forEach(e => { e.style.display = ''; });
-    const full = () => [...more.children].reduce((sum, e) => sum + (e.offsetHeight ? e.offsetHeight + 6 : 0), 0) > more.clientHeight - parseFloat(getComputedStyle(more).paddingTop);
-    for (const b of blocks) { if (!full()) break; [b].flat().forEach(e => { e.style.display = 'none'; }); }
     [...rails.querySelectorAll(cards ? '.stop em' : '.stop span, .stop em'), ...T.dock.querySelectorAll('.two b, .plus b, .have[data-act]')].forEach(e => {
       e.style.fontSize = e.style.visibility = '';
       const button = e.closest('.two, .plus'), arrow = button && button.querySelector('svg'), room = button ? button.clientWidth - 20 - (arrow && arrow.clientWidth ? 30 : 0) : e.clientWidth - (e.tagName === 'BUTTON' ? 0 : 4);
@@ -706,11 +736,14 @@
       window.pgLineCompare?.(t);
       window.pgReplay?.(t);
       window.pgCover?.(t);
+      window.pgAskTour?.(t);
+      window.pgFlow?.(t);
       T.rails.addEventListener('keydown', planKeys);
       const mark = T.root.querySelector('#top .brand img')?.cloneNode(false);
       if (mark) {
         const name = document.createElement('div');
-        name.className = 'prohead'; name.append(mark, 'Prop Grader');
+        name.className = 'prohead';
+        name.append(mark, 'Prop Grader');
         T.root.querySelector('#top').append(name);
       }
       words = [T.h1.innerHTML, T.sub.innerHTML, T.dock.innerHTML];

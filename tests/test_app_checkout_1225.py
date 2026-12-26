@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import pytest
 
 from tests.test_app_journey_1225 import BOARD, PAY, PRICES, QUICK, plan, say, tapped  # noqa: F401
-from tests.test_app_tour_1223 import bought, clean, cookie, kit, late, phone, sells, site, whop  # noqa: F401
+from tests.test_app_tour_1223 import bought, choose_path, clean, cookie, kit, late, phone, sells, site, whop  # noqa: F401
 from tests.test_upgrade_gate import env  # noqa: F401
 
 DELIVERY_FAILURE = "You’re subscribed, but your board didn’t open yet. Opening it again never charges you."
@@ -305,12 +305,22 @@ def test_press_across_the_six_second_message_expiry(phone, sells, whop, act, hol
     before = whop.asked
     p.clock.run_for(6000 - hold // 2)
     button = p.locator(f"#dock [data-act={act}]")
+    # Restore is further down the scrollable plan page on a short phone.
+    # Use the original on-screen touch point through expiry, with no re-targeting.
+    button.scroll_into_view_if_needed()
     box = button.bounding_box()
-    p.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+    def under_finger():
+        return button.evaluate("(b, xy) => b.contains(document.elementFromPoint(...xy))", [x, y])
+
+    assert under_finger()
+    p.mouse.move(x, y)
     assert p.locator("#dock .told").is_visible()
     p.mouse.down()
     p.clock.run_for(hold)
     assert not p.locator("#dock .told").count() and not bought(p)
+    assert under_finger()
     if reprice:
         p.evaluate("pgPrices({monthly: '$17.99', yearly: '$179.99'})")
     p.mouse.up()
@@ -399,7 +409,9 @@ def test_a_stalled_logout_can_be_retried_and_its_late_reply_has_no_authority(pla
 def test_a_shortcut_allows_cancelling_switching_plans_and_restoring_paid_access(phone, sells, tool, size):
     make, show = phone
     p = show(make(size=size, shell="priceless", direct=True))
-    p.locator(f"#dock [data-act={tool}]").tap()
+    choose_path(p, tool)
+    assert p.locator("#tour").get_attribute("data-scene") == {"auto": "2", "compare": "1"}[tool]
+    assert bought(p) == []
     p.locator("#skip").tap()
     p.locator(".stop[data-id=yearly]").tap()
     p.evaluate(PRICES)

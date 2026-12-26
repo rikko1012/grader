@@ -240,7 +240,8 @@ def test_it_only_says_what_is_true(site, monkeypatch):
         assert word not in said, word
     assert "/api/" not in said and "t.whop.tw" not in said
     assert set(re.findall(r"https?://[a-z0-9.\-]+", said)) == {"https://whop.com"} and len(re.findall(r"https?://", said)) == 4      # the three plans' own pages and the member's card there, as links; nothing is loaded from anyone else
-    assert legal.AGE_LINE in html and "4.83" in said
+    assert legal.PLAY_NOTICE in html and "4.83" in said
+    assert "not affiliated" not in said and 'href="tel:18004262537"' in html
     assert [(p["key"], p["price"], p["text"]) for p in data["plans"]] == [
         (k, plans.money(plans.get(k).price_cents), plans.price_text(plans.get(k))) for k in plans.DEFAULT_SHOWN]
     assert [p["price"] for p in data["plans"]] == ["$9.99", "$24.99", "$249.99"] and data["pick"] == plans.FEATURED
@@ -361,11 +362,20 @@ CHECK = """() => {
   const W = innerWidth, H = innerHeight, bad = [], way = document.documentElement.dataset.open === 'in', live = document.querySelector(way ? '#in' : '.frame');
   const seen = e => { const c = getComputedStyle(e), r = e.getBoundingClientRect(); return c.visibility !== 'hidden' && r.width > 0 && r.height > 0 && e.checkVisibility({opacityProperty: true}); };
   if (document.documentElement.scrollWidth > W || scrollY) bad.push('the page scrolls');
+  const within = (e,r) => {
+    for (let parent=e.parentElement; parent && parent!==document.body; parent=parent.parentElement) {
+      if (!['auto','scroll'].includes(getComputedStyle(parent).overflowY) || !parent.clientHeight) continue;
+      const top = parent.getBoundingClientRect().top + parent.clientTop - parent.scrollTop;
+      if (getComputedStyle(e).position==='sticky' || e.closest('#top')) break;
+      return r.top >= top - 3 && r.bottom <= top + parent.scrollHeight + 3;
+    }
+    return r.top >= -1 && r.bottom <= H + 6;
+  };
   for (const e of live.querySelectorAll('a, button')) {
     if (!seen(e) || e.closest('.modes, .sports, .scroll, [inert]')) continue;
     const r = e.getBoundingClientRect(), t = (e.textContent.trim() || e.getAttribute('aria-label') || '').slice(0, 30);
     if (r.height < 43.5 || r.width < 40) bad.push('small: ' + t + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
-    if (r.left < -.5 || r.right > W + .5 || r.top < -.5 || r.bottom > H + 6) bad.push('outside: ' + t + ' ' + Math.round(r.bottom));
+    if (r.left < -.5 || r.right > W + .5 || !within(e, r)) bad.push('outside: ' + t + ' ' + Math.round(r.bottom));
   }
   const walk = document.createTreeWalker(live, NodeFilter.SHOW_TEXT);
   for (let n; (n = walk.nextNode());) {
@@ -373,18 +383,34 @@ CHECK = """() => {
     if (!n.data.trim() || !seen(e) || e.closest('.sr, script, style, .scroll, .modes, .sports, svg, .bead, [aria-hidden=true]:not(.vd):not(.vd *)')) continue;
     if (parseFloat(getComputedStyle(e).fontSize) < 11) bad.push('tiny: ' + n.data.trim().slice(0, 30));
     const g = document.createRange(); g.selectNodeContents(n);
-    for (const r of g.getClientRects()) if (r.left < -.5 || r.right > W + .5 || r.bottom > H + 2) bad.push('cut: ' + n.data.trim().slice(0, 30));
+    for (const r of g.getClientRects()) if (r.left < -.5 || r.right > W + .5 || !within(e,r)) bad.push('cut: ' + n.data.trim().slice(0, 30));
   }
   const parts = (way ? ['.hello', '#note', '.go'] : ['#top', '#head', '#who', '#field', '#slip', '#more', '#dock']).map(s => [s, document.querySelector(s)]).filter(([, e]) => e && seen(e) && e.childElementCount)
-    .map(([s, e]) => [s, e.getBoundingClientRect()]).sort((a, b) => a[1].top - b[1].top);
-  parts.forEach(([s, r], i) => { if (i && r.top < parts[i - 1][1].bottom - 1) bad.push(s + ' lies on ' + parts[i - 1][0]); });
+    .map(([s, e]) => {
+      const r = e.getBoundingClientRect();
+      // Compare the header's layout space with the other sections. Its
+      // painted position stays pinned while a plan scrolls underneath it.
+      if (s === '#top' && live.scrollTop && getComputedStyle(e).position === 'sticky') {
+        if (r.top < -1 || r.bottom > H) bad.push('header not pinned');
+        return [s, {top:r.top-live.scrollTop,bottom:r.bottom-live.scrollTop}];
+      }
+      return [s,r];
+    }).sort((a, b) => a[1].top - b[1].top);
+  parts.forEach(([s, r], i) => { if (i && r.top < parts[i - 1][1].bottom - 1 &&
+    !(parts[i-1][0] === '#top' && document.querySelector('.tour-scroll')?.scrollTop) &&
+    !(s === '#dock' && document.querySelector('.tour-scroll')?.clientHeight)) bad.push(s + ' lies on ' + parts[i - 1][0]); });
   return bad;
 }"""
 
 
 # rows of "what you get" that are cut in half by the edge above the buttons (a row wholly below it is not seen at all)
-HALF = """() => { const edge = document.querySelector('.gets').parentElement.getBoundingClientRect().bottom;
+HALF = """() => { const list = document.querySelector('.gets'), edge = (getComputedStyle(list.parentElement).display === 'contents' ? list : list.parentElement).getBoundingClientRect().bottom;
   return [...document.querySelectorAll('.gets li')].map(e => e.getBoundingClientRect()).filter(r => r.height && r.top < edge - 3 && r.bottom > edge + 3).length; }"""
+
+
+def choose_path(p, key):
+    p.locator("#dock [data-act=start]").tap()
+    p.locator(f"dialog.tour-path[open] [data-go={key}]").tap()
 
 
 def clean(p):
@@ -393,7 +419,7 @@ def clean(p):
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_every_screen_fits_the_phone_without_scrolling(phone, monkeypatch, size):
+def test_every_screen_fits_its_phone_or_scroll_area(phone, monkeypatch, size):
     monkeypatch.setattr(tour_v2, "pay_on", lambda: True)
     make, show = phone
     ctx = make(size)
@@ -419,7 +445,7 @@ def test_the_first_picture_needs_no_script(site):
     """The words and both buttons are in the page itself, so nothing is blank while the script starts."""
     html = get(site)[2].decode("utf-8")
     first = html[:html.index("<script type=\"application/json\"")]
-    for words in ("Player props, graded.", "Get started", "Already have Prop Grader?", "Sign in", "18+"):
+    for words in ("Player props, graded.", "Get started", "About Prop Grader", "Sign in", "18+"):
         assert words in first, words
     assert "<noscript>" not in html
 
@@ -515,7 +541,7 @@ def test_both_doors_and_the_way_back(phone):
     p.locator("[data-act='back']").first.tap()
     p.wait_for_selector("#tour[data-scene='door']")
     assert "Player props, graded." in p.locator("h1").inner_text()
-    p.locator("#dock [data-act='start']").tap()
+    choose_path(p, "full")
     p.wait_for_selector("#tour[data-scene='0']")
 
 
@@ -578,8 +604,9 @@ def test_the_phone_keeps_a_yes_and_a_day_and_nothing_else(phone):
     assert p2.evaluate("document.documentElement.dataset.open") == "in" and p2.locator("#in-title").inner_text() == "Welcome back"
     p2.locator("#in .back").tap()
     p2.wait_for_function("document.documentElement.dataset.open === ''")
-    assert p2.locator("#cover .storylink").inner_text() == "Check the numbers"
-    assert p2.locator("#dock .cta").inner_text() == "Full tour"
+    assert p2.locator("#cover .card-grade").inner_text() == "Why a B?"
+    assert p2.locator("#dock [data-act=auto]").is_hidden()
+    assert p2.locator("#dock .cta").inner_text() == "Get started"
     p.wait_for_timeout(1300)                               # Whop's window was closed again: this phone has not signed in after all
     p.locator("#in .hello").tap()
     p.wait_for_function("localStorage.length === 0")
@@ -1139,7 +1166,7 @@ def test_the_whole_way_and_what_the_app_is_told(phone):
     p = show(make(shell="lab"))
     next_ = lambda act="next": p.locator(f"#dock [data-act='{act}']").tap()
     scene = lambda n: p.wait_for_selector(f"#tour[data-scene='{n}']")
-    p.locator("#dock [data-act='start']").tap(); scene(0)
+    choose_path(p, "full"); scene(0)
     p.locator(".half.under").tap()
     assert "So did the grader." in p.locator("h1").inner_text()
     clean(p)
@@ -1223,7 +1250,8 @@ def test_reload_and_our_own_pages_bring_the_same_screen_back(phone):
     p.locator(".more-players").tap()
     p.locator(".again").tap()
     p.wait_for_function("document.querySelector('.who-t b').textContent === 'IceBerg'")
-    p.locator("#dock .links a").first.tap()                # the privacy page, in the same web view
+    p.locator("#top [data-act=tourInfo]").tap()
+    p.locator("dialog.tour-info nav a").first.tap()        # the privacy page, in the same web view
     p.wait_for_url("**/privacy")
     p.go_back()
     p.wait_for_function("document.querySelector('.who-t b') && document.querySelector('.who-t b').textContent === 'IceBerg'")
@@ -1233,8 +1261,12 @@ def test_reload_and_our_own_pages_bring_the_same_screen_back(phone):
     p.wait_for_function("document.documentElement.dataset.open === 'in' && document.querySelector('.vd')")
     p.locator("#in .back").tap()
     p.wait_for_function("document.documentElement.dataset.open === ''")
-    p.locator("#dock [data-act='start']").tap()
+    # More already offers the individual tools. Its Start button enters the tour directly.
+    assert p.locator("#tour[data-players] .who-t b").inner_text() == "IceBerg"
+    assert p.locator("#dock .tools").is_visible()
+    p.locator("#dock [data-act=start]").tap()
     p.wait_for_selector("#tour[data-scene='0']")
+    assert p.locator("dialog.tour-path[open]").count() == 0
     p.locator(".half.over").tap()
     p.reload()
     p.wait_for_selector("#tour[data-scene='0']")

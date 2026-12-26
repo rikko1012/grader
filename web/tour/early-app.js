@@ -6,13 +6,13 @@
   const navigation = el => {
     const b = el.closest('button[data-act],a[data-act],a[data-login]');
     if (!b?.closest('#tour[data-app][data-stage=door] .frame') ||
-        !(['edition','inspect','start','compare','auto','players','skip'].includes(b.dataset.act) ||
+        !(['edition','inspect','start','compare','auto','players','skip','question','reviews','tourInfo'].includes(b.dataset.act) ||
           b.matches('#dock a[data-login]'))) return null;
     return b;
   };
   const remember = b => {
     // An explicit tap after an early swipe belongs to the new player.
-    if (b?.dataset.act !== 'inspect') requested = null;
+    if (!['inspect','question'].includes(b?.dataset.act)) requested = null;
     else if (pending?.dataset.act === 'edition') requested = pending;
     pending?.removeAttribute('aria-busy');
     pending = b;
