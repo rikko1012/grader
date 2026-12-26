@@ -1583,6 +1583,41 @@ def card_body(sport, book, rid, body):
     return out
 
 
+def _cs2_payout_evidence(doc, rec):
+    """Keep the card's existing evidence, but give its summary the final price-aware decision.
+
+    A payout changes the letter, not the probability. The unadjusted chance
+    band and the stake for that band must not be presented as the rule.
+    Never attach a different model read to this row's evidence.
+    """
+    g, s, o = doc.get("grade_inputs"), rec.get("scout") or {}, rec.get("offer") or {}
+    side, name = s.get("side"), s.get("grade")
+    if (not isinstance(g, dict) or g.get("sport") != "cs2" or rec.get("sport") != "cs2"
+            or o.get("platform") != "underdog" or rec.get("extra") or s.get("std")
+            or not s.get("pays_less") or not graded(rec) or s.get("letter_held") or s.get("chance_withheld")
+            or not _short(rec, side) or name not in RANK or not _num(s.get("units"))
+            or g.get("side") != side or g.get("line") != o.get("line")
+            or g.get("chance") != s.get("p_side") or g.get("projection") != s.get("projection")):
+        return
+    original = g.get("letter")
+    if original not in RANK or RANK.index(name) <= RANK.index(original):
+        return
+    final = name if name != "Lean" else f"Lean {WORD[side]}"
+    g.pop("letter" if name == "Lean" else "lean", None)
+    g["lean" if name == "Lean" else "letter"] = final
+    g["letter_rule"] = {"label": final, "basis": "payout"}
+    reason = s.get("stake_reason")
+    if not isinstance(reason, str) or not reason.strip():
+        reason = _stake_text(name, s["units"])
+    if not reason.startswith(PAYS_LESS):
+        reason = PAYS_LESS + reason
+    prior = g.get("stake")
+    # Retain the underlying model's caution without attributing its old units to the board.
+    if isinstance(prior, dict) and isinstance(prior.get("rule"), str) and prior["rule"].startswith(("FORM FIGHT", "TAPE FIGHT")):
+        reason += " " + prior["rule"]
+    g["stake"] = {"units": s["units"], "rule": reason}
+
+
 def _card(sport, body):
     try:
         doc = json.loads(body)
@@ -1595,6 +1630,8 @@ def _card(sport, body):
         if hit:
             doc["record"] = new
             s, f = new["scout"], doc.get("forecast")
+            if sport == "cs2" and s.get("pays_less"):
+                _cs2_payout_evidence(doc, new)
             if reread(sport) and isinstance(f, dict) and f.get("grade") and not s.get("ap"):     # ap-3: the card's own line reads as the board's
                 f.update({k: s[k] for k in ("grade", "p_side") if k in f and k in s})
         for q in doc.get("books") or ():
