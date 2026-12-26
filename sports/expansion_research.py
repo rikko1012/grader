@@ -780,11 +780,27 @@ def _publish(sport, budget_s=20, results_at=None):
             if k in old_sigs:
                 new_sigs[k] = old_sigs[k]
     member_deadline = time.monotonic() + max(0, budget_s) / 2
+    # After a large fixture rebind, favour never-read member markets within
+    # the same deadline. Leave the last 15% for never-read alternates.
+    recovering = (sport == 'soccer' and len(active_keys - previous.keys()) >= 100
+                  and os.getenv('SPORTS_SOCCER_RECOVERY_1226', '1') == '1')
+    if recovering:
+        from collections import Counter
+        member_deadline = deadline - max(0, budget_s) * .15
+        def sibling(o):
+            return tuple(str(o.get(x) or '') for x in ('start', 'platform', 'event_id', 'player_id'))
+        sizes = Counter(sibling(unique[k]) for k in active_keys - previous.keys())
+
     def next_market(k):
         # Keep oldest-checked fairness. For new soccer lines work through
         # related stats together while the same player's rows are in memory.
         o = unique[k]
         group = tuple(str(o.get(x) or '') for x in ('start', 'event_id', 'player_id')) if sport == 'soccer' else ()
+        if recovering:
+            # Ordering only. Verify each market independently below.
+            start, book, event, player = actor = sibling(o)
+            group = (k not in previous and k in active_keys, start,
+                     -sizes[actor] if k not in previous else 0, book, event, player)
         return previous.get(k, {}).get('checked_at', ''), group, k
 
     for k in sorted(unique, key=next_market):
@@ -930,6 +946,11 @@ def _publish(sport, budget_s=20, results_at=None):
             before = parse_utc(before).replace(second=0, microsecond=0).isoformat().replace('+00:00', 'Z')
             try:
                 comp = identity['competition']
+                if recovering and not component:
+                    # Read the same complete player page needed by the facts
+                    # below before the first count query. Oversized pages
+                    # still use the ordinary per-stat path.
+                    history.research_stats(str(path), history._file_signature(path), identity['player_id'], before)
                 if component:
                     if comp not in catalogs:
                         catalog = path.parent / 'matches.json'
