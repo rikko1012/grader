@@ -307,6 +307,23 @@ def _mark_fit_interrupted(reason):
 
 # ------------------------------------------------------------------------------------------------------------ capture
 
+def _empty_capture(con, now):
+    """Use the two latest journal headers only. A failed or uncertain read stays urgent."""
+    empty = cap.digest([])
+    for platform in ('prizepicks', 'underdog'):
+        row = con.execute('SELECT observed_at,state,n,set_digest FROM reads WHERE platform=? ORDER BY id DESC LIMIT 1',
+                          (platform,)).fetchone()
+        if not row or row[1:] != ('ok', 0, empty):
+            return False
+        try:
+            seen = datetime.fromisoformat(row[0].replace('Z', '+00:00'))
+            if seen.tzinfo is None or not 0 <= now - seen.timestamp() < LISTED_MAX_AGE:
+                return False
+        except (TypeError, AttributeError, ValueError, OverflowError, OSError):
+            return False
+    return True
+
+
 class Capture:
     """The worker's capture state: last PrizePicks board captured, last Underdog read, last listed-set digests."""
 
@@ -337,6 +354,7 @@ class Capture:
     def once(self, now=None):
         now = time.time() if now is None else now
         con = cap.lines_db()
+        saved = None
         try:
             try:
                 saved = self.pp_board()
@@ -364,6 +382,7 @@ class Capture:
                     self.errors['underdog'] += 1
                     self.last_error = cap.safe_error(e)
                     cap.record_read(con, 'underdog', seen, [], state='failed', error=type(e).__name__)
+            return bool(saved and dota_underdog.enabled() and _empty_capture(con, time.time()))
         finally:
             con.close()
 
@@ -1494,8 +1513,9 @@ def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.g
             if check_parent and getppid() != parent:
                 worker['exit'] = 'parent_gone'
                 break
+            empty = False
             try:
-                capture.once()
+                empty = capture.once() is True
             except Exception as e:
                 capture.errors['capture'] += 1
                 capture.last_error = cap.safe_error(e)
@@ -1536,7 +1556,9 @@ def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.g
             if child is None and now >= next_pass:
                 try:
                     adm = admission(PASS_RESERVE_MB)
-                    turn = _take_turn('dota-pass', PASS_RESERVE_MB, max_wait_s=PASS_WAIT, urgent=True)
+                    # A confirmed empty pass still runs cleanup and any due fit.
+                    # Only its right to interrupt learning changes, one tick at a time.
+                    turn = _take_turn('dota-pass', PASS_RESERVE_MB, max_wait_s=PASS_WAIT, urgent=not empty)
                     if adm['allowed'] and turn is not None:
                         child, child_at, next_pass = spawn(), now, now + PASS_EVERY
                         worker['passes'] += 1
