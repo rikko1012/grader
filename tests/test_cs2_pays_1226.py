@@ -21,7 +21,7 @@ const real=[
   ...['esc','cap','isNum','offerKey','chanceOf','shownBasis','printedChanceOf','legId','lineKind','lineKindHtml'].map(n=>block(up,'  const '+n+' = ',';\n')),
   ...['cs2Pays','makeLeg','layerShown','legWithheld','legLabel','legPrinted','legHtml','batchStatus'].map(n=>fn(up,n)),
   ...['genRec','cardPrice','legPay','batchReads'].map(n=>block(hub,'  const '+n+'=',';\n')),
-  ...['bookPriceSummary','cardBooks','decisionHtml','readRow','legRead1209','paintBatch'].map(n=>fn(hub,n))
+  ...['bookPriceSummary','cardBooks','decisionHtml','readRow','legRead1209','paintBatch','slipAnswer'].map(n=>fn(hub,n))
 ].join('\n');
 eval('('+check.toString().replace('function check(){',()=> 'function check(){\n'+real+'\n')+')()');
 function check(){
@@ -60,7 +60,15 @@ function check(){
       T.check.legs[l.id].current={...cur,[field]:'wrong'};assert(!checked().includes('Pays '));
     }
     T.check.legs[l.id]={ok:false,problems:[],current:cur};assert(!checked().includes('Pays '));
-    T.check=null;
+    // Both automatic expiry and explicit Retry enter running. Retry also clears T.check.
+    T.checkSig='checked';assert(!tray().includes('Pays '));
+    T.check=null;assert(!tray().includes('Pays '));
+    T.check={legs:{}};assert(!checked().includes('Pays '));
+    T.check.legs[l.id]={ok:true,current:{...cur,rev:'changed'}};assert(!checked().includes('Pays '));
+    T.check.legs[l.id]={ok:true,current:cur};assert(checked().includes(expected));
+    T.check=null;T.checkSig='';
+    H.detailReload='changed';assert(!card().includes('Pays '));H.detailReload=null;
+    H.detailState='error';assert(!card().includes('Pays '));H.detailState='ready';assert(card().includes(expected));
     assert(!cs2Pays(r,other,l));assert(!cs2Pays(r,sd,{...l,side:other}));
     assert(!legHtml(l,'down',null,1).includes('Pays '));
     // Exercise both possible model sides in the generated renderer, without sending a pick.
@@ -69,6 +77,12 @@ function check(){
     H.batch={built_at:new Date(now).toISOString(),slips:[{legs:[gen],platform:'underdog'}]};
     const generated=()=>{paintBatch();return box.innerHTML;};
     assert(phone().includes(expected));assert(desktop().includes(expected));assert(generated().includes(expected));
+    // The same pick may recur. A later slip must not overwrite the first slip's retry.
+    H.batch.slips.push(structuredClone(H.batch.slips[0]));
+    H.batchCheck={0:{legs:{[gen.id]:{state:'retry'}}}};
+    const [first,second]=generated().split('</article>');
+    assert(!first.includes('Pays '));assert(second.includes(expected));
+    H.batch.slips.pop();H.batchCheck={};
     // A clean one-sided feed may still quote a non-standard active price.
     const paused=structuredClone(r);
     paused.offer[other]={offered:false,price:null,payout:null};
@@ -82,7 +96,12 @@ function check(){
     paused.offer[other].price=1.9;
     assert.strictEqual(cs2Pays(paused,sd),'');
     b.recs.set(k,r);
-    H.batchCheck={0:{legs:{[gen.id]:{state:'moved'}}}};assert(!generated().includes('Pays '));H.batchCheck={};
+    for(const state of ['moved','withdrawn','side','refused','retry']){
+      H.batchCheck={0:{legs:{[gen.id]:{state}}}};
+      assert(!generated().includes('Pays '));
+      slipAnswer(0,{check:{transport:true}});assert(!generated().includes('Pays '));
+    }
+    H.batchCheck={0:{legs:{[gen.id]:{state:'unchanged'}}}};assert(generated().includes(expected));H.batchCheck={};
     for(const mutate of [
       x=>x.offer.revision+='moved',x=>x.offer.line++,x=>x.offer.offer_id+='moved',x=>x.scout.read_rev+='moved',
       x=>x.event.id+='changed',x=>x.market.period+='changed',x=>x.market.stat+='changed',x=>x.player.key+='changed',
