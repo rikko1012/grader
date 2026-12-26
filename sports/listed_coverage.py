@@ -69,14 +69,15 @@ class Read:
                         self.unlabelled_n += 1
                     return
             elif self.book == PP and k == "included" and r.get("type") == "game":
-                # NBA periods and NFL second halves can still say pre_game
+                # Later NBA and NFL periods can still say pre_game
                 # after play begins. Require independent proof of actual play.
                 a = r["attributes"]
                 meta = a.get("metadata") or {}
                 gid, external = _name(str(r["id"])), a.get("external_game_id")
                 if gid in self.live_games:
                     self.live_games[gid] = None
-                elif (a.get("is_live") is True and a.get("status") == meta.get("status") == "in-progress"
+                elif (a.get("is_live") is True and a.get("status") == meta.get("status")
+                        and a.get("status") in ("in-progress", "halftime")
                         and meta.get("league_name") in ("NBA", "NFL") and meta.get("game_id") == external
                         and isinstance(external, str) and len(external) <= 90
                         and external.startswith(meta["league_name"] + "_game_")
@@ -223,12 +224,15 @@ class Read:
                 refs = self.obs.refs if terms[0] == "standard" else self.obs.ladder_refs
                 game = refs.get(("game", terms[1]))
                 scope = listed.DURATIONS.get(refs.get(("duration", terms[3])))
-                if lg == "nfl":
-                    player = refs.get(("new_player", terms[2]))
-                    if (scope != "second_half" or refs.get(("league", league)) != "NFL2H"
-                            or not player or player[4] != "NFL2H"):
-                        continue
-                if game and game[1] == "in-progress" and scope in ("q1", "q2", "q3", "q4", "first_half", "second_half"):
+                # The same player can also have a full game or another period.
+                # Require agreement across the player, league and duration.
+                tab = refs.get(("league", league))
+                match = listed.PP_NAMES.fullmatch(tab or "")
+                player = refs.get(("new_player", terms[2]))
+                if (not match or match[1].lower() != lg or not match[2] or listed.PARTS[match[2]] != scope
+                        or not player or player[4] != tab):
+                    continue
+                if game and game[1] in ("in-progress", "halftime"):
                     # Count this once as inactive. A leaked live row would
                     # now be unexpected and continue to raise the alarm.
                     del self.pending[lg][rid]
