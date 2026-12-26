@@ -73,6 +73,15 @@ _WAITING = 0
 _BOARD_WAITING = 0
 _COUNTER_LOCK = threading.Lock()
 _BY_KIND = {"cold": {}, "optional": {}}
+_COLD_FAILURES = {}
+# These labels describe shared builds. A board may also be requested by another view.
+_ROUTES = {"ws_sports": "board", "ws_expansion": "board", "ws_newsports": "board",
+           "ws_period_listings": "period-listings", "ws_market_edge": "market-edge",
+           "ws_market_sheet": "market-tools", "ws_pickem_ev": "pickem-ev",
+           "ws_team_odds": "team-odds", "ws_card_books": "card-lines",
+           "ws_more_props": "more-props", "ws_books": "book-board", "ws_books_cut": "book-board"}
+_SPORTS = ("cs2", "lol", "dota", "valorant", "cod", "nba", "nfl", "nhl",
+           "cbb", "cfb", "wnba", "mlb", "soccer", "tennis")
 _KINDS = ("boards", "edge", "sheet", "cut", "ev", "cards", "grade", "prices")
 
 
@@ -91,22 +100,47 @@ def _wait_peak(row, started):
     row["max_wait_ms"] = max(row.get("max_wait_ms", 0), round(1000 * (time.monotonic() - started)))
 
 
-def cold_failure(kind, event, *, admission=False):
+def _failure_labels(key):
+    # Read only the two fixed fields. Do not inspect filters, providers, players or revisions.
+    if type(key) is not tuple or not key:
+        return "other", "other"
+    i = int(type(key[0]) is str and key[0] == "test_ns")
+    if len(key) <= i or type(key[i]) is not str or len(key[i]) > 32 or key[i] not in _ROUTES:
+        return "other", "other"
+    route = _ROUTES[key[i]]
+    if route in ("market-tools", "pickem-ev"):
+        return route, "multi"
+    sport = key[i + 1] if len(key) > i + 1 else None
+    return route, sport if type(sport) is str and sport in _SPORTS else "other"
+
+
+def cold_failure(kind, event, *, admission=False, key=None, reason=None):
     """One outer shared() result. A child used to build another answer isn't a second reader."""
-    if getattr(LOCAL, "building", False) or event not in ("leader_503", "joined_503", "cached_503", "wait_timeouts"):
+    if (getattr(LOCAL, "building", False) or type(event) is not str or
+            event not in ("leader_503", "joined_503", "cached_503", "wait_timeouts")):
         return
+    route, sport = _failure_labels(key)
+    cause = "wait" if event == "wait_timeouts" else "read_503"
+    if admission:
+        cause = reason if type(reason) is str and reason in ("capacity", "memory") else "admission_unknown"
     with _COUNTER_LOCK:
         row = _row(kind, False)
         _add(row, event)
         if admission:
             _add(row, "admission_503")
+        if not getattr(LOCAL, "discovery", False):
+            reasons = _COLD_FAILURES.setdefault(route, {}).setdefault(sport, {})
+            _add(reasons.setdefault(cause, {}), event)
 
 
 def report():
     """Private counters since this process started. No per-request storage."""
     with _COUNTER_LOCK:
         detail = {mode: {kind: dict(row) for kind, row in rows.items()} for mode, rows in _BY_KIND.items()}
-        return dict(COUNTS, cap=MAX_LEADERS, enabled=pressure_on(), by_class=detail, waiting_capacity=_WAITING)
+        failures = {route: {sport: {cause: dict(counts) for cause, counts in reasons.items()}
+                            for sport, reasons in sports.items()} for route, sports in _COLD_FAILURES.items()}
+        return dict(COUNTS, cap=MAX_LEADERS, enabled=pressure_on(), by_class=detail,
+                    cold_failures=failures, waiting_capacity=_WAITING)
 
 
 def pressure_on():
@@ -164,7 +198,7 @@ def _take_slot(optional, kind, waited):
 
 
 @contextmanager
-def allocation(reserve_mb, *, optional=False, kind="other"):
+def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None):
     """Limit only allocation *leaders*. Cache hits and coalesced readers take no permit.
 
     An optional refresh already handed back the current copy. A cold request
@@ -184,6 +218,8 @@ def allocation(reserve_mb, *, optional=False, kind="other"):
                 with _COUNTER_LOCK:
                     COUNTS["deferred"] += 1
                     _add(_row(kind, optional or getattr(LOCAL, "optional", False)), "nested_memory")
+                if failure_event is not None:
+                    failure_event.refused = "memory"
             yield allowed
         return
     started = time.monotonic()
@@ -244,6 +280,8 @@ def allocation(reserve_mb, *, optional=False, kind="other"):
                 _add(row, "deferred_" + reason)
                 if not optional:
                     _wait_peak(row, started)
+            if failure_event is not None and not optional:
+                failure_event.refused = reason
             yield False
             return
         if not waited:

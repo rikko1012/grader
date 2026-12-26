@@ -342,17 +342,18 @@ def _large_kind(key):
     return "other"
 
 
-def _cold_result(key, result, event):
+def _cold_result(key, result, event, reason=None):
     if result[0] == 503 and _large(key):
         if background_turn.discovering():
             if result is _ADMISSION_BUSY:
                 background_turn.discovered_busy()
         else:
-            background_turn.cold_failure(_large_kind(key), event, admission=result is _ADMISSION_BUSY)
+            background_turn.cold_failure(_large_kind(key), event, admission=result is _ADMISSION_BUSY,
+                                         key=key, reason=reason)
     return result
 
 
-def _build_shared(key, compute, *, optional=False):
+def _build_shared(key, compute, *, optional=False, failure_event=None):
     """Protect the web process, including cold requests that do not use a warmer.
 
     A declined refresh is a transient failure, never an empty successful board.
@@ -370,7 +371,8 @@ def _build_shared(key, compute, *, optional=False):
     # A small sport should not be stuck behind every large sport's reservation.
     big = any(isinstance(k, str) and k in ("nba", "nfl", "nhl", "cfb", "cbb") for k in key[:4])
     reserve = 650 if "ws_market_sheet" in key[:2] else 440 if big or "ws_pickem_ev" in key[:2] else 210
-    with background_turn.allocation(reserve, optional=optional, kind=_large_kind(key)) as admitted:
+    with background_turn.allocation(reserve, optional=optional, kind=_large_kind(key),
+                                    failure_event=failure_event) as admitted:
         if admitted:
             return compute()
         return _ADMISSION_BUSY
@@ -451,20 +453,20 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
         return served
     if failed is not None:
         try:
-            return _cold_result(key, _raise_or_return(failed), "cached_503")
+            return _cold_result(key, _raise_or_return(failed), "cached_503", fail[2])
         finally:
             failed = fail = None                        # see _raise_or_return
     if not leader:
         if not ev.wait(900 if wait is None else wait):
             if wait is not None:
                 if _large(key):
-                    background_turn.cold_failure(_large_kind(key), "wait_timeouts")
+                    background_turn.cold_failure(_large_kind(key), "wait_timeouts", key=key)
                 raise SharedWaitTimeout(key)            # this caller gives up; the leader keeps the key and stores its answer
             return shared(original, compute, ttl, stale=stale)   # still running after 15 min: wait for it again
         failed = getattr(ev, "failed", None)            # the leader's failure, handed to everyone who waited for it
         if failed is not None:
             try:
-                return _cold_result(key, _raise_or_return(failed), "joined_503")
+                return _cold_result(key, _raise_or_return(failed), "joined_503", getattr(ev, "refused", None))
             finally:
                 failed = ev = None
         with _RG:
@@ -481,7 +483,8 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
             if result is _ADMISSION_BUSY:
                 background_turn.discovered_busy()
             return result
-        return _cold_result(key, _lead(key, compute, ttl, ev, stale), "leader_503")
+        result = _lead(key, compute, ttl, ev, stale)
+        return _cold_result(key, result, "leader_503", getattr(ev, "refused", None))
     finally:
         ev = fail = None
 
@@ -491,7 +494,7 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
     (+ the stale window), hand a failure to the waiters and keep it FAIL_KEEP s, then wake everyone waiting on ev."""
     failed = None
     try:
-        out = _build_shared(key, compute, optional=optional)
+        out = _build_shared(key, compute, optional=optional, failure_event=ev)
         status, body = out[0], out[1]
         asked = out[2] if len(out) > 2 and out[2] else None
         keep = asked or ttl + (stale or 0)              # a result may ask to be reused for less time (outage grades): no stale window
@@ -521,7 +524,11 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
         with _RG:
             _INFLIGHT.pop(key, None)
             if failed is not None:                      # bounds retries of a failing upstream to one per key per FAIL_KEEP s
-                _store_result(("!fail", key), failed, None, FAIL_KEEP, FAIL_KEEP)
+                # Only the two denial labels travel with the existing short backoff.
+                # Keep the identical failure object, expiry and original memory charge.
+                reason = getattr(ev, "refused", None) if failed is _ADMISSION_BUSY else None
+                _store_result(("!fail", key), failed, reason, FAIL_KEEP, FAIL_KEEP,
+                              cost=_result_size((0, failed, None, 0)))
             else:
                 _RESULTS.pop(("!fail", key), None)
         if failed is _REFRESH_SKIPPED:
