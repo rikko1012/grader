@@ -1151,6 +1151,14 @@ def as_one(rec, one):
     if not one or not graded(rec) or _soccer_decision(rec) or _binding_offer(rec) or all(sc.get(k) == (None if v is _NONE else v) for k, v in zip(ONE, one[1])):
         return rec
     new = {**{k: v for k, v in sc.items() if k not in ONE}, **{k: v for k, v in zip(ONE, one[1]) if v is not _NONE}}
+    if rec.get("sport") == "cs2":
+        # A line shares a chance and letter, but the match exposure budget
+        # belongs to this app. Never borrow another app's stake or veto.
+        for key in ("units", "units_model", "no_stake", "stake_reason"):
+            if key in sc:
+                new[key] = sc[key]
+            else:
+                new.pop(key, None)
     if new.get("side") != sc.get("side") or (new.get("grade") in (None, "Lean", "D") and sc.get("grade") not in (None, "Lean", "D")):
         new.pop("featured", None)
     rec = dict(rec, scout=new)

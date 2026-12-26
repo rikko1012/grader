@@ -620,6 +620,16 @@ def record_of(x):
     ga = held and _sel_opened(x)                # ga-1: a sel-1-only hold shows the letter at 0U (never a leg)
     if ga:
         held, grade = False, x.get("model_grade") or x.get("grade")
+    # The board can size an ordinary 0U model letter independently. A veto
+    # or an actual cut to zero by _cap_same_result is binding on this app.
+    cut = x.get("cap_n") and units_all.positive(x.get("units_full")) and not units_all.positive(units_all.model_units(x))
+    unavailable = x.get("available") is False or x.get("side_unavailable")
+    veto = x.get("exposure_hold") or cut or x.get("hltv_retry") or unavailable
+    units = (units_all.FLOOR if units_all.enabled() and "units_model" in x else 0.0) if held else 0.0 if ga else units_all.current_units(x)
+    reason = None if held else GA_STAKE_TEXT if ga else x.get("stake_reason") or x.get("cap_reason")
+    if veto:
+        units = None if unavailable else 0.0
+        reason = x.get("exposure_hold") or reason
     p = x.get("p")
     n, over, push = x.get("l10_n"), x.get("l10_over"), x.get("l10_push") or 0
     l10 = {"over": over, "under": n - over, "push": push, "n": n + push} if n and over is not None else None
@@ -643,10 +653,10 @@ def record_of(x):
             "scout": {"side": side, "read_rev": read_rev(x), "p_side": p, "p_over": p if side == "over" else None, "p_under": p if side == "under" else None, "p_push": _push(x),
                       **({"p_raw": x["p_raw"]} if x.get("cal_v") and x.get("p_raw") is not None else {}),
                       "projection": x.get("proj"), "range80": None, "grade": grade if grade in ("A+", "A", "A-", "B+", "B", "B-") else None,
-                      "units": (units_all.FLOOR if units_all.enabled() and "units_model" in x else 0.0) if held else 0.0 if ga else units_all.current_units(x),
+                      "units": units, **({"no_stake": "model_zero"} if veto else {}),
                       # ua-1: the model's own stake beside the shown one (selection and My Picks checks read it)
-                      **({"units_model": 0.0 if held or ga else x["units_model"]} if "units_model" in x else {}),
-                      "stake_reason": None if held else GA_STAKE_TEXT if ga else x.get("stake_reason") or x.get("cap_reason"), "hold": None, "model_version": x.get("graded_model"), "forecast_at": x.get("graded_at"),
+                      **({"units_model": 0.0 if veto or held or ga else x["units_model"]} if "units_model" in x else {}),
+                      "stake_reason": reason, "hold": None, "model_version": x.get("graded_model"), "forecast_at": x.get("graded_at"),
                       "validation": {"kind": "live"}, **({"letter_held": True} if held else {}), **({"ga": GA_MARK} if ga else {})},
             "history": {"l5": None, "l10": l10, "l20": None, "avg": x.get("l10_avg"), "recent": None}, "market_chance": None,
             "state": {"kind": "ok" if not x.get("unavailable") and not x.get("hltv_retry") else "held",
