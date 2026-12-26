@@ -1357,6 +1357,7 @@ class Scheduler:
         self._load_next()
         self._load_table()
         self._member_until = 0.
+        self._sheets_member_turn = None
         self._recover_member_start(t)
 
     def _recover_member_start(self, t):
@@ -1437,6 +1438,27 @@ class Scheduler:
         window = 125. - (t - st["last_start"])
         duration = max(JOBS[name].get("recent_ran_s") or [self.specs[name]["timeout_s"]])
         if duration < window:
+            # A 25s sheets fill took 137s after two cheap checks. Protect
+            # one immediate, already-funded restart after a successful
+            # overrun, only if even clearing all light readers won't help.
+            if (name == "sheets" and _flag_on("SPORTS_MEMBER_TURN_1226", True)
+                    and held + max(self.specs[name]["cap_mb"], self.specs[member]["cap_mb"]) <= self.budget
+                    and sum(self.specs[n]["cap_mb"] for n in busy if self.specs[n]["cls"] != LIGHT)
+                    + self.specs[name]["cap_mb"] + self.specs[member]["cap_mb"] > self.budget):
+                done = st.get("last_exit") or {}
+                due = JOBS[name].get("next_start")
+                if (isinstance(done, dict) and done.get("code") == 0
+                        and all(type(v) in (int, float) for v in (done.get("at"), done.get("ran_s"),
+                                    st.get("every_s"), st.get("next_start"), due))
+                        and 0 <= t - done["at"] < 2
+                        and done["ran_s"] >= st["every_s"]
+                        and st["next_start"] <= done["at"] + 1.2
+                        and due <= t and not self._urgent(name, t)):
+                    turn = (due, st["last_start"])
+                    prior = self._sheets_member_turn
+                    if prior is None or prior[0] != due or prior == turn:
+                        self._sheets_member_turn = turn
+                        return True
             return False
         active = sum(self.specs[n]["cap_mb"] for n in busy if max(40., self._left_s([n])) >= window)
         return active + self.specs[name]["cap_mb"] + self.specs[member]["cap_mb"] > self.budget
