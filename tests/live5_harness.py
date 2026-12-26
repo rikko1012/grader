@@ -169,14 +169,18 @@ def fresh_words(engine, w, size, sport, key=None):
             g.p.wait_for_timeout(1800)
             own = g.p.evaluate("()=>document.querySelector('#hub-decision .h-side-toggle [aria-pressed=true]')?.dataset.id")
             tabs = g.p.evaluate("()=>[...document.querySelectorAll('#hub-detail [data-v3p-tab]')].map(b=>b.dataset.v3pTab)")
-            got = {}
-            for side in dict.fromkeys([own, "over", "under"] if own else [None]):
-                if side:
-                    g.p.evaluate(SIDE, side)
-                for t in tabs:
-                    g.p.evaluate(TAB, t)
-                    g.p.wait_for_timeout(260)
-                    got[f"{side}|{t}"] = words(g.p.evaluate(CARD))
+            got, before = {}, None
+            for _ in range(4):                                     # until two walks say the same: on a slow machine a part comes late
+                for side in dict.fromkeys([own, "over", "under"] if own else [None]):
+                    if side:
+                        g.p.evaluate(SIDE, side)
+                    for t in tabs:
+                        g.p.evaluate(TAB, t)
+                        g.p.wait_for_timeout(260)
+                        got[f"{side}|{t}"] = words(g.p.evaluate(CARD))
+                if got == before:
+                    break
+                before = dict(got)
             return {"key": key, "row": row, "card": sorted({x for v in got.values() for x in v}), "by": got, "own": own, "tabs": tabs, "errs": g.errs}
     finally:
         w.env.mp.setenv("SCOUT_LIVE_LINES", "1")

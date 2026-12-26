@@ -3466,6 +3466,9 @@ export function mount(C) {
     if(!LINES_ON()||!doc?.record||!r||r.extra||r.exchange_only||key(doc.record)!==key(r)||detailRev(doc.record)!==detailRev(r)||alike(doc.record,r))return doc;
     const at=[key(r),r.scout.projection,r.scout.p_side].join('|'), n=H.unlike?.at===at?H.unlike.n+1:0;
     H.unlike={at,n};
+    /* read three times and still another word on the hold, the letter or the stake, with one side, chance and projection: the two say it in ways of
+       their own, and the card keeps its document rather than stay without parts of it */
+    if(n>1&&['side','p_side','p_over','p_under','projection'].every(k=>{const x=doc.record.scout[k]??null,y=r.scout[k]??null;return x===y||num(x)&&num(y)&&Math.abs(x-y)<5e-5;}))return doc;
     const kept={...onRow(doc,r),ahead:doc};if(n>1)delete kept.kept;       /* asked for again with the next board, twice at most for the same numbers */
     return kept;
   };
