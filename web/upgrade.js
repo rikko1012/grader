@@ -2018,8 +2018,14 @@
     const evText = leg2 ? "" : legEv && c && c.ok && legEv.index === position - 1 && Number(legEv.line) === Number(l.line) ? ` · <span class="u-leg-ev">Pick EV ${pct(legEv.ev)}</span>` : "";
     const below = leg2 && leg2.below, need2 = below ? `<p class="u-below">Below the ${pct(leg2.need)} each leg needs</p>` : "";
     const problems = c && !c.ok ? `<div class="u-problems">${c.problems.map((p) => `<p>${esc(p.text)}${p.swap ? ` <button class="u-btn" type="button" data-u="swap" data-id="${esc(l.id)}">Use current offer</button>` : ""}${p.retry ? ` <button class="u-btn" type="button" data-u="check">Check again</button>` : ""}</p>`).join("")}</div>` : "";
-    const label = refused && !info.withheld ? "Recheck this pick" : legLabel(l), against = refused || /^(?:Grader|Scout) side/.test(label), read = against || legWithheld(l) ? esc(label) : `${esc(label)} ${pct(legPrinted(l))}`;
-    const seen = info ? null : layerShown(l), stake = info ? (refused ? null : info.stake) : seen && !against && seen.units ? seen.units : null;
+    // A checked personal estimate is display-only. Keep the draft withheld for EV, links and automated picks.
+    const personal = info?.row?.scout?.personal_side === l.side && !l.gen && c?.ok === true &&
+      current?.row_id === l.row_id && current.rev === l.rev && current.line === l.line && l.read_rev && current.read_rev === l.read_rev &&
+      current.shown?.side === l.side && current.shown.units === 0 && !current.shown.grade &&
+      current.shown.p === info.row.scout.p_side && personalSide(info.row);
+    const label = refused && !info.withheld ? "Recheck this pick" : legLabel(l), against = refused || /^(?:Grader|Scout) side/.test(label);
+    const read = personal ? `${esc(label)} ${pct(current.shown.p)}` : against || legWithheld(l) ? esc(label) : `${esc(label)} ${pct(legPrinted(l))}`;
+    const seen = info ? null : layerShown(l), stake = personal ? 0 : info ? (refused ? null : info.stake) : seen && !against && seen.units ? seen.units : null;
     const plain = stake != null && !document.documentElement.dataset.uiV3 ? ` · Stake ${esc(stake)}U` : "";     /* the v3 slip draws the stake itself (slips.js legStake) */
     const term = !refused && info?.term ? " · " + esc(info.term) : "";
     const stamp = info ? ` data-draft-terms="1" data-draft-lock="${esc(info.row?.event?.lock_utc || l.start_utc || "")}"` : "";
