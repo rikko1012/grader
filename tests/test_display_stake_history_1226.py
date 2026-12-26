@@ -128,6 +128,49 @@ def test_a_revisited_member_copy_cannot_regrow_a_stake_or_erase_positive_model_u
     assert g.view(paid)["scout"]["units"] == 1.0
 
 
+@pytest.mark.parametrize("sport", ["nfl", "soccer", "cfb", "nhl", "dota"])
+@pytest.mark.parametrize("evidence", [
+    {"scout": {"projection": 15.25}}, {"market": {"p_over": .6, "p_under": .4, "sources": 3}},
+    {"over": 1.2, "under": .8}])
+def test_price_or_projection_does_not_restore_an_empty_research_stake(sport, evidence):
+    rec = row(sport=sport, history=EMPTY, research_only=True, slip_ok=False, **evidence)
+    frozen = deepcopy(rec)
+    result = shown(rec)
+    for r in (result, g.member_row(sport, rec), g.view(result)):
+        s = r["scout"]
+        assert s["units"] == 0 and s["no_stake"] == "missing_history"
+        assert s["p_side"] and s["grade"] and not gen_sports.letter_ok(r)
+        assert s["stake_reason"].endswith("Stake 0U.") and not s.get("featured")
+    assert rec == frozen
+
+
+def test_a_pair_has_no_joint_stake_even_with_a_recent_sample():
+    r = row(sport="nfl", app="prizepicks", stat="pp_combo_1", player="A + B", research_only=True,
+            view_only=True, slip_ok=False, inventory_only=True, history=hist(15, 5, 13.))
+    result = shown(r)
+    s = result["scout"]
+    assert s["units"] == 0 and s["no_stake"] == "pair_research" and not result["slip_ok"]
+    assert s.get("grade") and not gen_sports.letter_ok(result)
+    receipt = {"on_side":True, "scout_side":s["side"], "units":0., "every":every_track.mark_of(s)}
+    assert g.receipt("nfl", receipt, r) == receipt
+    assert "joint" in s["stake_reason"]
+
+
+def test_previous_club_only_cannot_supply_a_second_player_forecast():
+    r = row(sport="nfl", app="prizepicks", stat="pp_combo_1", player="One + Two")
+    r["market"]["stat_label"] = "Pass Yards (Combo)"
+    r["player"]["team"] = "NYG / DAL"
+    bucket=int(g._epoch(r["event"]["start_utc"])//600)
+    people = {}
+    for name, tm in (("One","NYG"),("Two","DAL")):
+        read = g.Read("nfl","pass_yds")
+        read.form = (210, 7, 1)
+        people[g._name("nfl",name),tm,bucket,"pass_yds","full_game"]=read
+    assert g._both_players(r,people) == (420,7,1)
+    read.add(row(sport="nfl",stat="pass_yds",point_estimate={"previous_clubs_only":True}))
+    assert g._both_players(r,people) is None
+
+
 def test_cache_cannot_reapply_a_pre_switch_stake(monkeypatch):
     rec = row(history=EMPTY)
     raw, detail = body(rec), json.dumps({"record": rec}).encode()

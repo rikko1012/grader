@@ -17,7 +17,9 @@ from tests.test_workspace_dota_ud import isolated, join_ud_threads, ud_loaded  #
 
 
 @pytest.mark.parametrize("known", [True, False])
-def test_a_dota_line_the_layer_graded_is_tracked_and_scored_only_by_a_known_rule(show, env, every, monkeypatch, known):  # noqa: F811
+@pytest.mark.parametrize("legacy", [True, False])
+def test_a_dota_line_the_layer_graded_is_tracked_and_scored_only_by_a_known_rule(show, env, every, monkeypatch, known, legacy):  # noqa: F811
+    monkeypatch.setenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", "0" if legacy else "1")
     monkeypatch.setenv("SCOUT_DOTA_ENABLED", "1")
     monkeypatch.setenv("GRADE_ALL_OPEN", "0")
     records, snap = dota._http_snap(monkeypatch, show)
@@ -30,8 +32,13 @@ def test_a_dota_line_the_layer_graded_is_tracked_and_scored_only_by_a_known_rule
     snap["body"] = json.dumps(dict(json.loads(snap["body"]), records=records)).encode()
     workspace_api.reset()
     grade_every.reset()
-    seen = [et.member_record(server, "dota", r, snap) for r in records]
-    assert all(r and r["scout"]["ap"] and r["scout"]["units"] > 0 for r in seen)
+    seen = [et.member_record(server, "dota", r, snap, personal=True) for r in records]
+    assert all(r and r["scout"]["ap"] for r in seen)
+    if legacy:
+        assert all(r["scout"]["units"] > 0 for r in seen)
+    else:
+        assert all(et._personal_only(r) and r["scout"]["units"] == 0 for r in seen)
+        assert not any(et.member_record(server, "dota", r, snap) for r in records)
     legs = [dict(dota.wire(r, r["scout"]["side"]), shown_p=r["scout"]["p_side"], shown_grade=r["scout"]["grade"], shown_units=r["scout"]["units"]) for r in seen]
     st, doc = dota.call(env, "POST", dota.API + "track", {"idem": "idem-dota-ap-1", "legs": legs, "entry_key": "underdog", "entry_type": "standard"}, user="u1")
     assert st == 200 and doc["ok"], doc

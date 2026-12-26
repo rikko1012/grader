@@ -209,26 +209,39 @@ def _supported_stake(rec, original):
     if not isinstance(rec, dict):
         return rec
     s = rec.get("scout") or {}
-    if not (s.get("ap") == "usual" and s.get("ga") == MARK and _num(s.get("units")) and s["units"] > 0
-            and not _num(s.get("projection")) and _zero_unsupported() and enabled()):
+    if not (_num(s.get("units")) and s["units"] > 0 and _zero_unsupported() and enabled()):
         return rec
-    raw = (original or rec).get("scout") or {}
+    source = original or rec
+    raw = source.get("scout") or {}
+    usual = s.get("ga") == MARK and s.get("ap") == "usual" and not _num(s.get("projection"))
+    # The every-line adapter itself adds research_only and slip_ok=False.
+    # Require an original source restriction here, not one it just manufactured.
+    research = source.get("slip_ok") is False and any(source.get(k) is True for k in
+                                                       ("research_only", "inventory_only", "view_only"))
+    if not usual and not research:
+        return rec
     for model in (s, raw):
         own = model.get("units_model", model.get("units") if not model.get("ap") else None)
         if _num(own) and own > 0:
             return rec
+    # A sum of separate estimates for two players is not a joint model allocation.
+    pair = (research and rec.get("sport") in ("nba", "nfl") and rec.get("inventory_only") is True
+            and str((rec.get("market") or {}).get("stat") or "").startswith("pp_combo_"))
     # A compact record can omit history entirely. Require explicit empty samples on this exact offer.
     h = rec.get("history")
-    if not isinstance(h, dict) or _num(h.get("avg")) or h.get("recent"):
+    if not pair and (not isinstance(h, dict) or _num(h.get("avg")) or h.get("recent")):
         return rec
-    for window in ("l5", "l10", "l20"):
+    for window in (() if pair else ("l5", "l10", "l20")):
         sample = h.get(window, False)
         if sample is not None and not (isinstance(sample, dict) and sample.get("n") == 0
                                        and all(sample.get(k, 0) == 0 for k in ("over", "under", "push"))):
             return rec
     # Keep the chance and letter available for research. No claim of a model allocation or slip eligibility.
-    scout = dict(s, units=0.0, no_stake="missing_history",
-                 stake_reason="No verified recent sample or player projection for this market. Stake 0U.")
+    detail = ("This player pair has no joint model allocation." if pair else
+              "No verified recent sample or player projection for this market." if usual else
+              "No verified recent sample for this market.")
+    scout = dict(s, units=0.0, no_stake="pair_research" if pair else "missing_history",
+                 stake_reason=detail + " Stake 0U.")
     scout.pop("featured", None)
     out = dict(rec, scout=scout, slip_ok=False, research_only=True)
     if (original or {}).get("manual_track") is True:
@@ -592,13 +605,14 @@ def _two_sided_price(rec, plat):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given", "one", "said", "_quotes", "modifiers", "from_full")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given", "one", "said", "_quotes", "modifiers", "from_full", "previous_only")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
         self.books, self.own, self.model, self.form, self.both, self.mid = {}, {}, {}, None, set(), ()
         self._quotes = None
         self.from_full = False
+        self.previous_only = False
         self.modifiers = None
         self.lines, self.given = None, None                  # std-1: the prop's standard numbers, and the letter given at its standard line
         self.one, self.said = {}, {}                         # one-1: {line: (order, the published pick there)}, {line: the chance worked out there}
@@ -678,6 +692,8 @@ class Read:
     def add(self, rec, now=None):
         if rec.get("sleeper_listing_only"):
             return
+        if self.sport == "nfl" and (rec.get("point_estimate") or {}).get("previous_clubs_only") is True:
+            self.previous_only = True
         sc, line = rec.get("scout") or {}, (rec.get("offer") or {}).get("line")
         if not _num(line):
             return
@@ -1416,7 +1432,7 @@ def _both_players(rec, people, reads=None):
     for name in names:
         got = [r for t in teams
                if (r := people.get((_name(sport, name), t, int(start // 600), stat, m.get("period")))) and r.centre() is not None]
-        if len(got) != 1:
+        if len(got) != 1 or (sport == "nfl" and got[0].previous_only):
             return None
         total += got[0].centre()
         games.append(got[0].form[1] if got[0].form else 0)
@@ -2039,12 +2055,12 @@ def receipt(sport, payload, rec=None):
         return payload
     # ET receipts carry the checked value, even with rec=None or after a feature switch.
     every = payload.get("every")
-    if (isinstance(every, dict) and every.get("mark") == MARK and every.get("how") == "usual"
-            and every.get("no_stake") == "missing_history" and payload.get("units") == 0):
+    if (isinstance(every, dict) and every.get("mark") == MARK
+            and every.get("no_stake") in ("missing_history", "pair_research") and payload.get("units") == 0):
         return payload
     if _zero_unsupported() and isinstance(rec, dict) and not (_num(payload.get("units")) and payload["units"] > 0):
         s = member_row(sport, rec).get("scout") or {}
-        if (s.get("no_stake") == "missing_history" and s.get("side") == payload["scout_side"]
+        if (s.get("no_stake") in ("missing_history", "pair_research") and s.get("side") == payload["scout_side"]
                 and not (_num(payload.get("units_model")) and payload["units_model"] > 0)):
             return dict(payload, units=0.0, stake_reason=s["stake_reason"])
     if offer_sizing.enabled() and isinstance(rec, dict):
