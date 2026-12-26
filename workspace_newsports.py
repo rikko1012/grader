@@ -1002,7 +1002,9 @@ def _build(srv, sport):
         x["offer"] = x["row"]["offer"]
     if prev and prev["body"] == body:
         body = prev["body"]                             # the same bytes = the same object: nothing is graded or compressed again
+    import primary_offer_parity
     _SNAP[sport] = {"body": body, "index": index, "props": props, "at": now, "built_at": built, "feeds": feeds,
+                    "primary_parity": primary_offer_parity.check(doc, records, index, now, checked=checked),
                     "etag": etag if isinstance(etag, str) else None, "query": query, "price_flags": price_flags,
                     "good_until": _held_until([x["row"] for x in index.values()], checked, now),
                     # Private input for /img/index only. Neither the offer nor the public card includes upstream URLs.

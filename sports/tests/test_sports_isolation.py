@@ -79,6 +79,9 @@ _CONTRACTS = {
     "tests/test_app_study_1225.py": {"sports.model.grade_policy"},
     # Check identical aggregate evidence at the sports emitter and web watch.
     "tests/test_pp_price_watch_1226.py": {"sports.new_sports.capture_health"},
+    # The web monitor accepts a scheduled empty slate only from the real
+    # service publication, then invalidates it at a per-book refresh.
+    "tests/test_primary_offseason_1226.py": {"sports.new_sports.member", "sports.new_sports.current_quotes"},
 }
 
 

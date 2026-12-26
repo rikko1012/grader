@@ -741,6 +741,32 @@ def same_prop(a, b):
         return False
 
 
+def _publish_for_coverage(out):
+    """Finish the member view on the existing Dota read, even between visitors.
+
+    The auditor reads the published response and its matching index. Dota
+    doesn't participate in league_ready's background pass, so a raw refresh
+    alone can otherwise leave the last graded document for another fixture.
+    No new source reads. Keep the normal raw response for all existing callers.
+    """
+    snap = _SNAP
+    if (os.getenv("SCOUT_MEMBER_COVERAGE") == "0" or os.getenv("SCOUT_DOTA_MEMBER_WARM") == "0"
+            or not snap or out[0] != 200 or snap.get("body") is not out[1]):
+        return
+    try:
+        import grade_every
+        import self_audit
+        if grade_every.enabled():
+            held = self_audit.board_body("dota", out[1], snap)
+            if _SNAP is snap:
+                grade_every.board_body("dota", held, wait=True)
+    except Exception as exc:
+        # Keep the valid source document. A mismatched or missing graded
+        # generation remains visible to the monitor and retriable by readers.
+        import logging
+        logging.getLogger(__name__).warning("Dota member refresh failed (%s)", type(exc).__name__)
+
+
 def _build_shared():
     """_build for srv.shared: the same answer, kept SHORT_KEEP s instead of the 60 s TTL while Underdog is loading or its history
     read is running (so its rows and numbers show soon after a restart). Never shortened on a failure (each build reads the
@@ -748,6 +774,7 @@ def _build_shared():
     board shows within seconds instead of after the 60 s cache."""
     _SHORT[0] = False
     out = _build()
+    _publish_for_coverage(out)
     return (out[0], out[1], SHORT_KEEP) if _SHORT[0] else out
 
 

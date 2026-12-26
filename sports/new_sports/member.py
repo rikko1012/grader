@@ -226,6 +226,10 @@ def read_offers(root, sport, now, counts, feeds, price_sources=None):
         recent = 0 <= age <= QUOTE_MAX_AGE_S
         if not recent and platform == "prizepicks" and not offers:
             recent = _confirmed_empty(path,board,built,sport,now)
+            if recent:
+                # The status file independently confirms zero raw and zero
+                # parsed quotes for this exact scheduled offseason pause.
+                counts["confirmed_empty_pp_at"] = int(built.timestamp())
         feeds[platform] = {"state": "ok" if recent else "stale", "at": _iso(built)}
         if feeds[platform]["state"] != "ok":
             counts["offers_stale"] = counts.get("offers_stale", 0) + len(offers)
@@ -709,7 +713,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         keep.append((p, o))
     offers = keep
     offers.sort(key=lambda po: (str(po[1]["start"]), str(po[1]["platform"]), str(po[1]["offer_id"])))
-    rows, bare, seen = [], [], set()
+    from . import row_parity
+    rows, bare, seen, unexamined = [], [], {}, {}
     gaps = {}
     rescheduled = []
     check_val = (sport == "valorant" and env.get("SCOUT_NEWSPORT_CURRENT_QUOTES", "1") != "0"
@@ -735,12 +740,13 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         for platform, o in offers:
             if clock() - t0 > budget_s:
                 count("not_examined_budget")
+                unexamined[platform] = unexamined.get(platform, 0) + 1
                 continue
             rid = row_id(sport, platform, o["offer_id"])
             if rid in seen:
                 count("duplicate_offer")
                 continue
-            seen.add(rid)
+            seen[rid] = row_parity.price(o)
             latest = None
 
             def unjoined(why=None, refusal=None):
@@ -748,6 +754,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 # under its reason, as before); it never becomes a "No forecast" row
                 if why in TRANSIENT and has_ok_receipt(con, sport, platform, o["offer_id"]):
                     count("withheld_transient")
+                    seen[rid] = None
                     # The inventory bridge shows these current quotes as Updating.
                     # Stage a fresh history check only for a change of start.
                     if check_val and why == "quote_differs" and latest and platform == "underdog":
@@ -757,8 +764,10 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 # the member key of a row with no identity proof is this sport's provider event / player ids; a line must be a number
                 if not all(str(o.get(k) or "").startswith(sport + ":") for k in ("event_id", "player_id")):
                     count("unjoined_ids_missing")
+                    seen[rid] = None
                 elif not _num(number(o.get("line"))):
                     count("unjoined_line_missing")
+                    seen[rid] = None
                 else:
                     bare.append(_bare_row(sport, rid, o, now))
                     if why in ("quote_differs", "forecast_stale", "forecast_not_ok", "other_model", "identity_not_bound"):
@@ -824,6 +833,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 expires = min(expires, _instant(ident["source_start"]))
                 if now >= expires:
                     count("started")
+                    seen[rid] = None
                     continue
             probs = r["outcome_probs"]
             rows.append({
@@ -895,6 +905,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             count("unjoined_linked")
     # bounds: joined rows first, then the soonest start (both lists are already in start order); unjoined rows leave first
     rows.extend(bare)
+    row_parity.record(counts, rows, seen, feeds, unexamined)
     doc = {"schema": SCHEMA, "version": VERSION, "sport": sport, "built_at": _iso(now),
            "expires_at": _iso(now + timedelta(seconds=SNAPSHOT_MAX_AGE_S)),
            "model": {"version": forecast.VERSION, "artifact_sha256": forecast.ARTIFACT_SHA256},

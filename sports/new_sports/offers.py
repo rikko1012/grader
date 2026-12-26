@@ -135,12 +135,12 @@ def prizepicks(body,sport,observed_at,league=None,*,period_tab=False):
             r=ref(k);return (inc.get((r.get('type'),str(r.get('id')))) or {}).get('attributes') or {}
         player=item('new_player');game=item('game');duration=item('duration').get('name')
         if str(ref('league').get('id'))!=want or str(player.get('league_id'))!=want:
-            audit.observe(None,None,a.get('stat_type'),duration)
+            audit.observe(None,None,a.get('stat_type'),duration,identity=(p.get('id'),a.get('line_score')))
             skip('league_mismatch');continue
         if partial:
             verified = pp_period_prices.confirmed(sport,p,inc,conflicts) if pp_period_prices.enabled() else None
             if not verified:
-                audit.observe(None,None,a.get('stat_type'),duration)
+                audit.observe(None,None,a.get('stat_type'),duration,identity=(p.get('id'),a.get('line_score')))
                 skip('unverified_period_price');continue
             scope, period_opp = verified
             stat = PP_MARKETS[sport].get(a.get('stat_type'))
@@ -152,7 +152,7 @@ def prizepicks(body,sport,observed_at,league=None,*,period_tab=False):
         duo=(sport=="cfb" and player.get("combo") is True and duration=="Full"
              and a.get("stat_type") in cfb_pairs.BY_LABEL)
         if duo:stat,scope=cfb_pairs.BY_LABEL[a["stat_type"]],"full_game"
-        audit.observe(stat,scope,a.get('stat_type'),duration)
+        audit.observe(stat,scope,a.get('stat_type'),duration,identity=(p.get('id'),a.get('line_score')))
         if not stat:skip('unsupported_market_period');continue
         if stat in pp_final.ALL and not pp_final.role_ok(stat, player.get('position')):
             skip('unverified_position');continue

@@ -218,26 +218,30 @@ def _supported_stake(rec, original):
     # Require an original source restriction here, not one it just manufactured.
     research = source.get("slip_ok") is False and any(source.get(k) is True for k in
                                                        ("research_only", "inventory_only", "view_only"))
-    if not usual and not research:
+    # Identity-only results can be useful on the card when the book and
+    # schedule disagree. They never establish the fixture or its stake.
+    h = rec.get("history")
+    prior = isinstance(h, dict) and h.get("prior_only") is True
+    if not usual and not research and not prior:
         return rec
     for model in (s, raw):
         own = model.get("units_model", model.get("units") if not model.get("ap") else None)
-        if _num(own) and own > 0:
+        if not prior and _num(own) and own > 0:
             return rec
     # A sum of separate estimates for two players is not a joint model allocation.
     pair = (research and rec.get("sport") in ("nba", "nfl") and rec.get("inventory_only") is True
             and str((rec.get("market") or {}).get("stat") or "").startswith("pp_combo_"))
     # A compact record can omit history entirely. Require explicit empty samples on this exact offer.
-    h = rec.get("history")
-    if not pair and (not isinstance(h, dict) or _num(h.get("avg")) or h.get("recent")):
+    if not pair and not prior and (not isinstance(h, dict) or _num(h.get("avg")) or h.get("recent")):
         return rec
-    for window in (() if pair else ("l5", "l10", "l20")):
+    for window in (() if pair or prior else ("l5", "l10", "l20")):
         sample = h.get(window, False)
         if sample is not None and not (isinstance(sample, dict) and sample.get("n") == 0
                                        and all(sample.get(k, 0) == 0 for k in ("over", "under", "push"))):
             return rec
     # Keep the chance and letter available for research. No claim of a model allocation or slip eligibility.
     detail = ("This player pair has no joint model allocation." if pair else
+              "Player history only. Match details are unverified." if prior else
               "No verified recent sample or player projection for this market." if usual else
               "No verified recent sample for this market.")
     scout = dict(s, units=0.0, no_stake="pair_research" if pair else "missing_history",
@@ -692,7 +696,8 @@ class Read:
     def add(self, rec, now=None):
         if rec.get("sleeper_listing_only"):
             return
-        if self.sport == "nfl" and (rec.get("point_estimate") or {}).get("previous_clubs_only") is True:
+        point = rec.get("point_estimate")
+        if self.sport == "nfl" and isinstance(point, dict) and point.get("previous_clubs_only") is True:
             self.previous_only = True
         sc, line = rec.get("scout") or {}, (rec.get("offer") or {}).get("line")
         if not _num(line):

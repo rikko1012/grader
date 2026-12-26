@@ -1,12 +1,26 @@
 """Per-read diagnostics for the existing quote worker. No raw IDs, names or calls."""
 from collections import Counter
 from datetime import datetime
+import math
 import re
 
 
 MAX_GROUPS = 64
 KEY = re.compile(r"[a-z0-9_]{1,64}")
 EXTRA = ("_overflow", "_overflow")
+MAX_PRICES = 16000
+
+
+def _price(stat, scope, offer_id, line):
+    try:
+        value = float(line)
+        if not math.isfinite(value):
+            return None
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if type(offer_id) not in (str, int) or not offer_id or len(str(offer_id)) > 256:
+        return None
+    return (stat, scope, str(offer_id), value)
 
 
 def _raw(value):
@@ -21,6 +35,9 @@ class Capture:
         self.received = Counter()
         self.excluded = {}
         self.current = EXTRA
+        self.prices = Counter()
+        self.tracked = self.overflow = False
+        self.price = None
 
     def _group(self, stat, scope):
         k = (stat, scope)
@@ -28,13 +45,44 @@ class Capture:
             return EXTRA
         return k
 
-    def observe(self, stat, scope, label=None, period=None):
+    def observe(self, stat, scope, label=None, period=None, *, identity=None):
         self.current = self._group(stat or "raw_" + _raw(label), scope or _raw(period))
         self.received[self.current] += 1
+        self.price = None
+        if identity is not None:
+            self.tracked = True
+            self.price = _price(stat, scope, *identity)
+            if len(self.prices) >= MAX_PRICES:
+                self.overflow = True
+            else:
+                self.prices[self.price] += 1
 
     def reject(self, why, row=None):
         k = self.current if row is None else self._group(row["stat"], row["scope"])
         self.excluded.setdefault(k, Counter())[why] += 1
+        if self.tracked and not self.overflow:
+            price = self.price if row is None else _price(row["stat"], row["scope"], row["offer_id"], row["line"])
+            self.prices[price] -= 1
+            if not self.prices[price]:
+                del self.prices[price]
+
+    def _parity(self, rows):
+        # Only the counts leave this call. Compare the multiset, including the
+        # exact price, so a second copy of A cannot replace B in the same market.
+        if not self.tracked:
+            return {}
+        if self.overflow or len(rows) > MAX_PRICES or self.prices.get(None):
+            return {"price_ids_checked": False}
+        remaining = self.prices.copy()
+        extra = 0
+        for row in rows:
+            k = _price(row["stat"], row["scope"], row.get("offer_id"), row.get("line"))
+            if remaining[k] > 0:
+                remaining[k] -= 1
+            else:
+                extra += 1
+        return {"price_ids_checked": True, "price_ids_missing": sum(max(0, n) for n in remaining.values()),
+                "price_ids_extra": extra + sum(max(0, -n) for n in remaining.values())}
 
     def report(self, rows, raw_count):
         accepted = Counter(self._group(r["stat"], r["scope"]) for r in rows)
@@ -53,6 +101,7 @@ class Capture:
             "market_offers_truncated": sum(accepted[k] for k in hidden),
             "unaccounted": sum(max(0, x) for x in gaps),
             "overcounted": sum(max(0, -x) for x in gaps),
+            **self._parity(rows),
         }
 
 
@@ -91,6 +140,13 @@ def status(data):
         total, offered = count(data["received"]), count(data["offers"])
         reasons = exclusions(data["excluded"])
         good = total == offered + sum(reasons.values()) and not (missing or extra)
+        prices = {}
+        if "price_ids_checked" in data:
+            if data["price_ids_checked"] is not True:
+                raise ValueError("incomplete price accounting")
+            prices = dict(price_ids_checked=True, price_ids_missing=count(data["price_ids_missing"]),
+                          price_ids_extra=count(data["price_ids_extra"]))
+            good &= not (prices["price_ids_missing"] or prices["price_ids_extra"])
         seen, declined = set(), Counter()
         checked = []
         for row, why in zip(counts, excluded):
@@ -109,6 +165,6 @@ def status(data):
         good &= hidden <= omitted and all(n <= reasons.get(k, 0) for k, n in declined.items())
         return dict(observed_at=t.isoformat(), market_counts=counts, market_exclusions=checked,
                     market_truncated=omitted, market_offers_truncated=hidden, unaccounted=missing,
-                    overcounted=extra, accounted=(None if omitted else True) if good else False)
+                    overcounted=extra, accounted=(None if omitted else True) if good else False, **prices)
     except (AttributeError, TypeError, ValueError, KeyError, OverflowError, OSError):
         return {"accounted": None, "market_counts_invalid": True}

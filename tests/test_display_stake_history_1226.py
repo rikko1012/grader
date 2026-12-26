@@ -46,6 +46,19 @@ def test_missing_projection_and_history_cannot_turn_into_a_half_unit(sport):
     assert rec == before
 
 
+@pytest.mark.parametrize("sport", ["valorant", "cfb", "tennis"])
+def test_prior_only_identity_history_cannot_substitute_for_a_verified_match(sport):
+    h = dict(hist(15,5,14.0), prior_only=True)
+    rec = row(sport=sport, app="prizepicks", history=h, slip_ok=False, research_only=True)
+    result = shown(rec)
+    assert result["history"] == h
+    scout = result["scout"]
+    assert scout["units"] == scout["units_model"] == 0
+    assert "Player history only" in scout["stake_reason"]
+    assert scout["no_stake"] == "missing_history" and not result["slip_ok"]
+    assert not gen_sports.letter_ok(result)
+
+
 @pytest.mark.parametrize("history", [EMPTY, dict(EMPTY,l10={"n":0,"over":0,"under":0,"push":0})])
 def test_explicit_empty_windows_do_not_support_a_population_stake(history):
     rec = row(sport="nfl", history=history)

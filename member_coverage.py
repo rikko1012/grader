@@ -16,6 +16,8 @@ from collections import ChainMap, Counter, defaultdict
 from datetime import datetime
 from itertools import zip_longest
 
+import primary_offer_parity
+
 SPORTS = {"nba": "NBA", "nfl": "NFL", "nhl": "NHL", "cbb": "CBB", "cfb": "CFB",
           "soccer": "Soccer", "tennis": "Tennis", "mlb": "MLB", "wnba": "WNBA",
           "cs2": "CS2", "lol": "LoL", "dota": "Dota 2", "valorant": "Valorant", "cod": "CoD"}
@@ -242,19 +244,23 @@ def _findings(sport, row, key, signature, start):
     side_ok = (selected == "over" and over[0] is True) or (selected == "under" and under[0] is True)
     model = s.get("units_model", s.get("units"))
     explicit = not reference and not row.get("research_only") and not row.get("inventory_only")
-    if _number(s.get("units")) and s["units"] > 0 and (status != "history_ready" or not projected):
+    prior = _obj(row.get("history")).get("prior_only") is True
+    pair = (sport in ("nba", "nfl") and row.get("inventory_only") is True
+            and str(_obj(row.get("market")).get("stat") or "").startswith("pp_combo_")
+            and (not _number(model) or not model))
+    if _number(s.get("units")) and s["units"] > 0 and (prior or pair or status != "history_ready" or not projected):
         yield "units_without_evidence"
         # A projected research estimate can have no recent games of its own. Avoid
         # treating its display floor as a model allocation or a recommended pick.
         h = _obj(row.get("history"))
         empty = (not projected and not h.get("recent") and not _number(h.get("avg"))
                  and all(k in h and (h[k] is None or _obj(h[k]).get("n") == 0) for k in ("l5", "l10", "l20")))
-        if not reference and (empty or row.get("slip_ok") is True or
+        if not reference and (prior or pair or empty or row.get("slip_ok") is True or
                               (eligible and explicit and _number(model) and model > 0)):
             yield "unsupported_stakes"
     if explicit and _number(model) and model > 0 and (not projected or not side_ok or held or not _number(prob)):
         yield "unsafe_units"
-    if row.get("slip_ok") is True and (not projected or not offered or
+    if row.get("slip_ok") is True and (prior or pair or not projected or not offered or
                                       (selected and not side_ok and explicit)):
         yield "slip_without_evidence"
     if not _ts(o.get("seen_at")):
@@ -402,6 +408,10 @@ def _origin(sport, raw, snap, now, listing=None):
         raw = cached[0]
     index = snap.get("index")
     if _same_document(snap.get("body"), raw):
+        cards = snap.get("pending_cards")
+        if sport in ("soccer", "tennis") and index is not None and cards:
+            # Same fallback as workspace_expansion's member card lookup.
+            return True, ChainMap(index, cards), (id(index), id(cards))
         return True, index, id(index)
     view = listing or getattr(sys.modules.get("workspace_listings"), "LIVE", {}).get(sport)
     if (sport in ("nba", "nfl") and view and _same_document(view.get("body"), raw) and
@@ -427,7 +437,8 @@ def bind(sport, snap, listing, base, now, grader):
         aligned, index, _ = _origin(sport, built["src"], snap, now, listing)
         if not aligned or index is None or len(index) > MAX_ROWS:
             return None
-        return (built["id"], id(built), tuple(index), tuple(snap.get("warming") or ()))
+        return (built["id"], id(built), tuple(index), tuple(snap.get("warming") or ()),
+                snap.get("primary_parity"))
     except Exception:
         # Never put diagnostics on the critical path of serving a member.
         # A missing proof leaves this board subject to the normal blind timer.
@@ -574,6 +585,18 @@ def _observe(sport, now, grader):
         at = max(at or 0, built["seen"])
     if aligned:
         data = _with_prices(sport, data, final, now, grader if on else None)
+        report = (proof[4] if len(proof) > 4 else None) if proof else snap.get("primary_parity")
+        if report is not None:
+            # Never mutate the cached measurement. Keep the exact receipt with
+            # its own generation, including when a newer snapshot has arrived.
+            counts = Counter(data["counts"])
+            evidence = _obj(report.get("counts"))
+            for key in (*primary_offer_parity.LOSSES, "source_invalid"):
+                if evidence.get(key):
+                    counts[key] += evidence[key]
+            if evidence.get("held") and counts["before_missing"]:
+                counts["before_missing"] = max(0, counts["before_missing"] - evidence["held"])
+            data = dict(data, counts=dict(counts), primary_parity=report)
     return {**data, "source_times": _fresh(feeds, now),
             "states": {k: _tag(_obj(feeds.get(k)).get("state")) for k in PRIMARY},
             "state": "read" if aligned else "waiting", "at": at,
@@ -598,7 +621,8 @@ def status():
     return _LAST
 
 
-HARD = ("before_missing", "missing", "unexpected", "mismatched", "bad_source", "duplicate_source", "duplicate",
+HARD = (*primary_offer_parity.LOSSES, "before_missing", "missing", "unexpected", "mismatched", "bad_source",
+        "duplicate_source", "duplicate",
         "missing_forecasts", "missing_prices", "changed_prices", "invalid_prices",
         "wrong_feed", "not_indexed", "malformed", "history_invalid", "invalid_estimate",
         "unsafe_units", "unsupported_stakes", "slip_without_evidence")
@@ -715,6 +739,22 @@ def assess(sport, data, mem, now, up):
                all(_number(recent.get(k)) and -90 <= now - recent[k] <= SHIFT_S for k in required))
     clocks = {k: recent.get(k) for k in required}
     n = Counter(_obj(item.get("counts")))
+    parity = _obj(item.get("primary_parity"))
+    if "primary_parity" in item and parity.get("state") != "read":
+        current = False
+    if current and _MODULE.get(sport, "workspace_newsports") in ("workspace_newsports", "workspace_expansion"):
+        # A price disappears from the published board at five minutes. A
+        # twenty-minute-old source timestamp cannot prove this book is empty.
+        books = _obj(parity.get("books"))
+        for k in required:
+            book = _obj(books.get(k))
+            if (k == "prizepicks" and sport not in _MODULE and _obj(item.get("states")).get(k) == "empty"
+                    and book.get("verified_empty_at") == int(recent[k]) and not book.get("received")
+                    and not book.get("ladder_groups") and now - recent[k] <= 1200):
+                continue  # The worker verified a scheduled empty response, never an expired quote.
+            if (not n["listed"] or (k in books and not book.get("kept") and not book.get("ladder_groups"))):
+                if round(now - recent[k], 6) >= 300:
+                    current = False
     since = mem.setdefault("blind", now)
     if (item.get("state") != "read" or not current or item.get("index_checked") is not True or
             type(n.get("listed")) is not int or n["listed"] < 0 or
@@ -757,6 +797,8 @@ def assess(sport, data, mem, now, up):
         text += f". History disappeared for {len(degraded)} markets ({', '.join(degraded[:3])})"
     if n["pending_history"]:
         text += f". Awaiting history {n['pending_history']}"
+    if n["source_invalid"]:
+        text += f". Input rows needing review {n['source_invalid']}"
     empty = not n["listed"]
     if not empty:
         mem["nonempty"] = True
@@ -789,7 +831,7 @@ def assess(sport, data, mem, now, up):
     mem.pop("price_loss", None)
     if empty:
         return "off", "No listed lines on current source reads", False
-    if lost or review or item.get("price_pending") or removed or any(n[k] for k in ("overflow", "pending_history", "history_absent", "no_games", "no_projection", "no_estimate",
+    if lost or review or item.get("price_pending") or removed or any(n[k] for k in ("overflow", "source_invalid", "pending_history", "history_absent", "no_games", "no_projection", "no_estimate",
                           "no_quote_time", "no_decision", "no_side", "population_only")):
         return "look", text, False
     return "good", text, False

@@ -95,7 +95,8 @@ def alerts(rows, uptime_s=0):
         if state in ('fresh', 'empty') and (row.get('accounted') is False
                 or row.get('market_counts_invalid') or row.get('market_truncated')):
             detail = {k: row[k] for k in ('platform', 'sport', 'observed_at', 'received', 'offers',
-                      'unaccounted', 'overcounted', 'market_truncated', 'market_counts_invalid') if k in row}
+                      'unaccounted', 'overcounted', 'market_truncated', 'market_counts_invalid',
+                      'price_ids_missing', 'price_ids_extra') if k in row}
             code = 'new_sports_capture_loss' if row.get('accounted') is False else 'new_sports_capture_incomplete'
             out.append({'level': 'warn', 'code': code, 'detail': detail})
         if state in ('fresh','empty') or (state == 'missing' and uptime_s <= 1800):

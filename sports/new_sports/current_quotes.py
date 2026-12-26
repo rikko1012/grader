@@ -297,17 +297,27 @@ def _combine(sport, base, prior, captures, now):
         latest = max(latest, m._instant(base["built_at"]))
     if not 0 <= (now-latest).total_seconds() <= m.SNAPSHOT_MAX_AGE_S:
         return None
+    from . import row_parity
+    expected = {}
     for p, (at, inventory) in captures.items():
         feeds[p] = {"state": "ok", "at": m._iso(at)}
         for rid, o in inventory.items():
             try:
-                row = _reconcile(sport, rid, o, old.get(rid), locks.get((p, o["event_id"])), now)
+                lock = locks.get((p, o["event_id"]))
+                # The collector has already checked freshness and start. A
+                # verified earlier venue lock can still close this quote.
+                if lock is None or lock > now:
+                    expected[rid] = row_parity.price(o)
+                row = _reconcile(sport, rid, o, old.get(rid), lock, now)
             except (KeyError, ValueError, TypeError, OverflowError):
                 continue
             if row:
                 rows.append(row)
     rows.sort(key=lambda r: (r["offer"]["start"], r["offer"]["platform"], str(r["offer"]["offer_id"])))
     counts = dict((base or {}).get("counts", {}))
+    if "prizepicks" in captures:
+        counts.pop("confirmed_empty_pp_at", None)
+    row_parity.record(counts, rows, expected, captures)
     doc = {**(base or {}), "sport": sport, "schema": m.SCHEMA, "version": m.VERSION,
            "built_at": m._iso(latest), "expires_at": m._iso(latest + timedelta(seconds=m.SNAPSHOT_MAX_AGE_S)),
            "analysis_at": (base or {}).get("built_at"), "feeds": feeds, "rows": rows, "counts": counts}
@@ -329,6 +339,7 @@ def _cbb_base(base, captures, enabled, now):
     inventory = captures.get("underdog", (None, {}))[1]
     rows = []
     changed = False
+    closed = 0
     for row in base["rows"]:
         old, rid = row["offer"], row["row_id"]
         if "forecast" in row and old["platform"] == "underdog":
@@ -342,12 +353,16 @@ def _cbb_base(base, captures, enabled, now):
                     pending = _reconcile("cbb", rid, old, None, lock, now)
                     if pending:
                         rows.append(pending)
+                    else:
+                        closed += 1
                 continue
         rows.append(row)
     if not changed:
         return base
     counts = dict(base.get("counts", {}), rows=len(rows), rows_joined=sum("forecast" in r for r in rows),
                   awaiting_analysis=sum(r.get("quote", {}).get("missing_reason") == "refresh_pending" for r in rows))
+    if closed and "prices_underdog_expected" in counts:
+        counts["prices_underdog_expected"] = max(0, counts["prices_underdog_expected"] - closed)
     return dict(base, rows=rows, counts=counts)
 
 

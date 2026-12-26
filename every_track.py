@@ -103,7 +103,8 @@ def one_side(rec):
 def _personal_only(rec):
     """A named population estimate can be logged by hand with 0U. It never supplies EV or a generated pick."""
     sc = rec.get("scout") or {}
-    return (sc.get("ga") == grade_every.MARK and bool(sc.get("ap")) and rec.get("manual_track") is not False
+    return (sc.get("ga") == grade_every.MARK and rec.get("manual_track") is not False
+            and sc.get("ap") in ("usual", "model", "model+books", "books", "payout", "share", "form")
             and sc.get("no_stake") in ("missing_history", "pair_research") and sc.get("units") == 0
             and rec.get("research_only") is True and rec.get("slip_ok") is False
             and not sc.get("hold") and not sc.get("letter_held") and not sc.get("chance_withheld")

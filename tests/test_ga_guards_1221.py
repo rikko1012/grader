@@ -273,6 +273,9 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                        # gen-1, on purpose: slips a member generates in the newer sports, and the check of those picks. Pick of the day,
                        # alerts and the default batches above still read the models' own grades
                        "gen_sports.py", "workspace_newsports.py",
+                       # Dota warms only the held member copy after publication. Its raw source and
+                       # slip paths must remain independent of grades for display (asserted below).
+                       "workspace_dota.py",
                        # std-1 (for_slips, which only takes letters away): alerts, the bell, the slip explanation, the classic pages, the
                        # sheet, the public page and the softest-defenses list read the same letters as the board; never a new one
                        "workspace_alerts.py", "bell_feed.py", "distinct_api.py", "letter_containment.py", "workspace_lol.py", "workspace_markets.py",
@@ -458,7 +461,7 @@ def test_client_automated_and_alert_paths_read_the_guard():
     assert "${r.research_only&&!r.slip_ok&&r.manual_track!==true&&!layerLeg(r)?`<div class=\"h-dec-act h-dec-view\">" in hub
     # gen-1: the newer sports' board grades may be generated (C.autoBlocked); every other automated leg reads gaBlocked, with the switch off all do
     assert "const blocked=r=>(r.slip_ok===false&&!newer(r)&&!C.boardGen?.(r))||!!(C.autoBlocked||C.gaBlocked)?.(r);" in build and "||blocked(r)||" in build
-    assert 'const autoBlocked = (r) => r?.scout?.no_stake === "missing_history" || !!(r?.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));' in UPG
+    assert 'const autoBlocked = (r) => ["missing_history", "pair_research"].includes(r?.scout?.no_stake) || !!(r?.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));' in UPG
     assert "R.me?.features?.gen_all === true && !!R.me.features.new_sports?.[r && r.sport]" in UPG
     assert bell.count("(H.ga && H.ga(r))") == 3          # saved-view notices, starred players, board-drop matches / best
     assert "gaRow, gaBlocked, autoBlocked, checkGenerated" in UPG

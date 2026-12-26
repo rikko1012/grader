@@ -210,7 +210,9 @@ def _make(srv, sport, make):
 
 
 def _hard(sport, snap):
-    """The sports service's own document ends here (new sports only): past it there is no board at all."""
+    """End the compressed answer at the first quote expiry or service deadline."""
+    if sport in ("soccer", "tennis") and snap.get("price_due") is not None:
+        return snap["price_due"]
     if sport not in LEAGUES or not snap.get("built_at"):
         return float("inf")
     import workspace_newsports as wn
@@ -231,7 +233,7 @@ def _keep(srv, sport, body, snap, src):
     retry = grade_every.failed_until(sport, body, base)
     coverage = member_coverage.bind(sport, snap, None, base or body, now, grade_every)
     hard = min(_hard(sport, snap), retry)
-    until = min(until, retry)
+    until = min(until, hard, retry)
     del rows, cur
     grade_every.forget_tail(sport)                                  # the graded copy with the price rows: compressed now, not needed as text
     etag, br = srv.compress_br(body, "application/json")

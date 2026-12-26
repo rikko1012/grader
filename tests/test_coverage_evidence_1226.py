@@ -135,6 +135,24 @@ def test_positive_unsupported_stakes_are_reported_without_marking_projected_rese
     assert read([r], {})[0] == "look"
 
 
+@pytest.mark.parametrize("case", ["prior", "pair"])
+def test_an_average_cannot_cover_an_event_mismatch_or_missing_joint_allocation(case):
+    r = sample()
+    r["scout"].update(units=.5, units_model=0)
+    r.update(slip_ok=False, research_only=True)
+    if case == "prior":
+        r["history"]["prior_only"] = True
+    else:
+        r.update(inventory_only=True)
+        r["market"]["stat"] = "pp_combo_points"
+    level, note, pending = read([r], {})
+    assert level == "wrong" and "unsupported stakes 1" in note and pending
+    r["scout"]["units"] = 0
+    assert read([r], {})[0] != "wrong"
+    r["slip_ok"] = True
+    assert "slip without evidence 1" in read([r], {})[1]
+
+
 def test_single_transient_read_recovers_before_public_announcement():
     rows, state = offers(), sw.fresh_state()
     clean = deepcopy(rows)

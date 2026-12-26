@@ -26,6 +26,18 @@ def test_zero_prior_has_a_member_add_without_unlocking_any_automatic_picker():
 
 
 @pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_manual_tracks_only_documented_methods_and_never_generates():
+    rows = []
+    for method in ("usual", "model", "model+books", "books", "payout", "share", "form"):
+        r = unsupported("nfl")
+        r["scout"]["ap"] = method
+        rows.append(r)
+    assert all(et._personal_only(r) for r in rows)
+    results = _client({"every_track": True, "ga_guards": True}, rows)
+    assert all(r["add"] is None and r["blocked"] and not r["build"] for r in results)
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
 def test_browser_and_server_refuse_other_zero_unit_rows_holds_and_alternate_lines():
     bad = []
     for field, value in [("hold", {"reason": "held"}), ("letter_held", True), ("chance_withheld", True),

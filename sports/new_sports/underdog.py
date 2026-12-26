@@ -65,7 +65,7 @@ def parse(body,sport,observed_at):
         mk,scope=EXACT_MARKETS[sport].get(stat.get('stat'),(None,None)) if sport in EXACT_MARKETS else (markets.UD[family].get(stat.get('stat')),'full_game')
         if not mk:
             mk,scope=ud_periods.resolve(sport,stat.get('stat'))
-        audit.observe(mk,scope,stat.get('stat'),stat.get('match_type'))
+        audit.observe(mk,scope,stat.get('stat'),stat.get('match_type'),identity=(line.get('id'),line.get('stat_value')))
         if player.get('sport_id')!=SPORT_IDS[sport] or game.get('sport_id')!=SPORT_IDS[sport]:skip('league_mismatch');continue
         if any(row.get('sport_id') not in (None, SPORT_IDS[sport]) for row in (app, stat, ou, line)):
             skip('league_mismatch');continue

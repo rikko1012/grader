@@ -1030,7 +1030,11 @@ def _fixture_clock(offer, research, now):
 
 def _good_until(offers, clocks, now):
     """When the first of these current lines ends (its start or lock, or 300 s after it was read), at most SAME_S from now."""
-    ends = [now + SAME_S]
+    return min(now + SAME_S, _quote_deadline(offers, clocks))
+
+
+def _quote_deadline(offers, clocks):
+    ends = [float("inf")]
     for o in offers:
         for t, more in ((o['start'], 0), (clocks.get((o['platform'], o['offer_id']), (None, None))[1], 0), (o['observed_at'], 300)):
             if t:
@@ -1144,15 +1148,18 @@ def _build(srv, sport):
     records, index, props = [], {}, {}
     eligible = no_identity = no_history = shown_view = 0
     pending, linked_now, current = set(), set(), set()
+    import primary_offer_parity
+    admitted = []
     refreshing = {}
     clocks = {}
     now = time.time()
-    rejected = damaged = 0
+    rejected = damaged = invalid = closed = 0
     for o in doc.get('offers', []):
         if not _eligible(o, sport, now):
             continue
         if not _price_ok(o):
             rejected += 1
+            invalid += 1
             continue
         try:
             facts = (doc.get('research') or {}).get(_key(o)) or {}
@@ -1160,11 +1167,14 @@ def _build(srv, sport):
         except (ValueError, KeyError, TypeError, AttributeError):
             fixture = None
         if not fixture:
+            closed += 1
             continue
         if fixture != (o['start'], o['start']):
             clocks[o['platform'], o['offer_id']] = fixture
         eligible += 1
         current.add((o['platform'], o['offer_id']))
+        if eligible <= primary_offer_parity.LIMIT:
+            admitted.append(o)
         if quote_only or o['platform'] in carried:
             pending.add((o['platform'], 'e-' + hashlib.sha256(o['offer_id'].encode()).hexdigest()[:24]))
             if view_only_on():
@@ -1326,9 +1336,16 @@ def _build(srv, sport):
     spent.equal(held, (), ('research', 'forecast', 'events', 'lu'))
     if prev and prev['body'] == body:
         body = prev['body']                     # the same bytes = the same object: nothing is graded or compressed again
+    # The sports service can refresh one book between the full worker passes.
+    # Keep that book's original expiry through every cache, even without an ETag.
+    deadline = _quote_deadline(extras + [o for o in doc.get('offers', []) if isinstance(o, dict)
+                               and (o.get('platform'), o.get('offer_id')) in current], clocks)
     _SNAP[sport] = {'etag': etag if isinstance(etag, str) else None,
-                    'good_until': _good_until(extras + [o for o in doc.get('offers', []) if isinstance(o, dict) and
-                                               (o.get('platform'), o.get('offer_id')) in current], clocks, now) if etag else 0,
+                    'primary_parity': primary_offer_parity.check(
+                        doc, records, index, now, admitted=admitted, cards=cards, clocks=clocks,
+                        pending=pending, show_pending=view_only_on(), invalid=invalid, closed=closed),
+                    'good_until': min(deadline, now + SAME_S) if etag else 0,
+                    'price_due': deadline if deadline < float("inf") else None,
                     'body': body, 'index': index, 'props': props, 'at': now, 'images': images, 'feeds': feeds,   # feeds: slip pool + recheck
                     'ua': units_all.key(), 'pending': pending, 'pending_cards': cards, 'ladder_pages': pages,
                     'ladder_links': ladder.siblings(index, cards),
@@ -1344,8 +1361,14 @@ def snapshot(srv, sport):
     try:
         srv.shared(('ws_expansion', sport, units_all.key()), lambda: _build(srv, sport), ttl=20)
         s_ = _SNAP.get(sport)
-        if s_ is not None and s_.get('ua') != units_all.key():     # ua-1: the one snapshot slot was last built under the other stake flag (a toggle inside the TTL): one shared rebuild
+        if s_ is not None and (s_.get('ua') != units_all.key() or
+                               (s_.get("price_due") is not None and s_["price_due"] <= time.time())):
+            # A switch or expiry inside the shared TTL needs one new read, not
+            # another 20 seconds of the previous board for each arriving user.
             srv.shared(('ws_expansion', sport, units_all.key(), 'again', s_.get('at')), lambda: _build(srv, sport), ttl=20)
+            current = _SNAP.get(sport) or {}
+            if current.get("price_due") is not None and current["price_due"] <= time.time():
+                return None
     except Exception:
         # A failed read must not keep a once-fresh quote tradable or silently current.
         return None
