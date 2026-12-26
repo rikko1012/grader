@@ -86,8 +86,45 @@ def balanced_on():
     return os.environ.get("SCOUT_CS2_UD_BALANCED", "1").strip().lower() in ("1", "yes", "true", "on")
 
 
+def _listed_lines(body, read_base):
+    lines = body.get("over_under_lines", [])
+    if not read_base:
+        return lines
+    # Check IDs before filtering status. A second copy marked suspended or
+    # deleted must not leave an older active quote or its link in circulation.
+    ids = Counter(str(ln.get("id")) for ln in lines if isinstance(ln, dict))
+    return [ln for ln in lines if isinstance(ln, dict) and isinstance(ln.get("id"), (str, int)) and ln["id"]
+            and ids[str(ln["id"])] == 1 and ln.get("status") in (None, "active")]
+
+
+def _open_options(ln):
+    """Return the offered sides, [] for a pause, or None for malformed active terms."""
+    options = ln.get("options")
+    if options is None:
+        return []
+    if not isinstance(options, list):
+        return None
+    active = {}
+    for opt in options:
+        if not isinstance(opt, dict):
+            return None
+        if opt.get("status") not in (None, "active"):
+            continue
+        choice, pay = opt.get("choice"), opt.get("payout_multiplier")
+        if (choice not in ("higher", "lower") or choice in active
+                or opt.get("over_under_line_id") not in (None, ln.get("id")) or isinstance(pay, bool)):
+            return None
+        try:
+            if not 0 < float(pay) < math.inf:
+                return None
+        except (TypeError, ValueError, OverflowError):
+            return None
+        active[choice] = opt
+    return list(active.values())
+
+
 def _balanced(ln, app, pl, game, row):
-    """A balanced pick can have different payouts on its two sides.
+    """A balanced pick can have different payouts or temporarily closed sides.
 
     The feed identifies the base line. A price alone cannot identify it.
     Only restore a verifiable pregame pick with an unambiguous set of prices.
@@ -108,34 +145,25 @@ def _balanced(ln, app, pl, game, row):
             or stat.get("match_id") is not None and str(stat["match_id"]) != str(game.get("id"))
             or isinstance(ln.get("stat_value"), bool) or not math.isfinite(row["line"]) or row["line"] < 0):
         return False
-    picks = set()
-    for opt in ln.get("options") or ():
-        if not isinstance(opt, dict) or opt.get("status") not in (None, "active"):
-            continue
-        choice = opt.get("choice")
-        if (choice not in ("higher", "lower") or choice in picks
-                or opt.get("over_under_line_id") not in (None, ln["id"])
-                or isinstance(opt.get("payout_multiplier"), bool)
-                or not row[choice] or not 0 < row[choice] < math.inf):
-            return False
-        picks.add(choice)
-    return picks == {"higher", "lower"}
+    return True
 
 
 def _restore_balanced(rows, candidates):
     # One line per player, fixture, map scope and stat. A pre-existing
-    # standard wins. Otherwise use std-1's distance from even and lowest
-    # number, then source ID, so changing feed order cannot move the line.
+    # standard wins. Prefer open sides to paused ones, then distance
+    # from even, lowest number and source ID, independent of feed order.
     def key(r):
         return (r["ud_match_id"], r["ud_player_id"], r["scope"], r["prop"])
     def rank(r):
         hi, lo = r["higher"], r["lower"]
-        return (round(abs(1 / (1 + hi / lo) - .5), 4), r["line"], str(r["id"]))
-    ids = Counter(r["id"] for r in rows)
+        missing = (hi is None) + (lo is None)
+        distance = abs(1 / (1 + hi / lo) - .5) if not missing else abs((hi or lo or 1) - 1)
+        modified = any(p is not None and p != 1 for p in (hi, lo))
+        return (missing, modified, round(distance, 4), r["line"], str(r["id"]))
     taken = {key(r) for r in rows if not r["alt"]}
     preferred = {}
     for r in rows:
-        if r["id"] in candidates and ids[r["id"]] == 1 and key(r) not in taken:
+        if r["id"] in candidates and key(r) not in taken:
             old = preferred.get(key(r))
             if old is None or rank(r) < rank(old):
                 preferred[key(r)] = r
@@ -149,7 +177,7 @@ def parse(body):
     games = {g["id"]: g for g in body.get("games", [])}
     rows, balanced = [], set()
     read_base = balanced_on()
-    for ln in body.get("over_under_lines", []):
+    for ln in _listed_lines(body, read_base):
         if ln.get("status") not in (None, "active"):
             continue
         stat = (ln.get("over_under") or {}).get("appearance_stat") or {}
@@ -164,7 +192,7 @@ def parse(body):
         app = apps.get(stat.get("appearance_id"))
         try:
             value = float(ln.get("stat_value"))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if not prop or not app:
             continue
@@ -178,21 +206,9 @@ def parse(body):
         # the sides Underdog offers on this line (2026-10-21 audit #9, the LoL parser's rule for the same API): an option
         # that is present with status None / "active"; a missing or suspended side is not offered (no payout, *_available
         # False), so the grader never stakes it and the board, card and slips agree
-        options = ln.get("options") or []
-        if read_base:
-            # A suspended price must never overwrite the offered one. A bad
-            # line also must not abort this whole five-minute feed refresh.
-            options = [o for o in options if isinstance(o, dict) and o.get("status") in (None, "active")
-                       and o.get("choice") in ("higher", "lower")]
-            try:
-                if (not options or len({o["choice"] for o in options}) != len(options)
-                        or not math.isfinite(value) or isinstance(ln["stat_value"], bool)
-                        or any(isinstance(o.get("payout_multiplier"), bool)
-                               or o.get("payout_multiplier") not in (None, "")
-                               and not 0 < float(o["payout_multiplier"]) < math.inf for o in options)):
-                    continue
-            except (TypeError, ValueError, OverflowError):
-                continue
+        options = _open_options(ln) if read_base else (ln.get("options") or [])
+        if read_base and (options is None or not math.isfinite(value) or isinstance(ln["stat_value"], bool)):
+            continue
         offered = {o.get("choice") for o in options if o.get("status") in (None, "active")}
         pay = {o.get("choice"): o.get("payout_multiplier") for o in options if o.get("choice") in offered}
         dec = {}
@@ -206,6 +222,12 @@ def parse(body):
         hi, lo = pay.get("higher"), pay.get("lower")
         alt = not (str(hi) in ("1.0", "1", "None") and str(lo) in ("1.0", "1", "None"))
         if ln.get("line_type") not in (None, "balanced"):     # an adjusted line (as lol/center/markets.py): never standard
+            alt = True
+        if read_base and (not offered or ln.get("line_type") == "balanced"):
+            # A missing price does not establish a 1x standard. Apply the
+            # same market checks at every payout and during option pauses.
+            if not offered and ln.get("status") != "active":
+                continue
             alt = True
         rows.append({"id": ln.get("id"), "scope": scope, "player": name, "team": team, "opponent": opp, "matchup": title,
                      "start": game.get("scheduled_at"), "prop": prop, "line": value,
@@ -229,7 +251,7 @@ def ids_of(body):
     snapshots and slip records stay exactly as they were)."""
     apps = {a.get("id"): a for a in body.get("appearances", []) if isinstance(a, dict)}
     out = {}
-    for ln in body.get("over_under_lines", []):
+    for ln in _listed_lines(body, balanced_on()):
         if not isinstance(ln, dict) or not ln.get("id"):
             continue
         ou = ln.get("over_under") or {}
@@ -430,6 +452,12 @@ def _refresh():
             x["seen_at"] = seen
         try:
             ids = ids_of(body)
+            if balanced_on():
+                # The cached grade may stay through an option pause. The
+                # member link must follow the offers in this read only.
+                offered = {str(x["id"]) for x in rows if not x["alt"]
+                           and (x["over_available"] or x["under_available"])}
+                ids = {k: v for k, v in ids.items() if k in offered}
         except Exception:
             ids = {}
         _log_moves(rows)

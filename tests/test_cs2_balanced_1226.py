@@ -88,12 +88,14 @@ def test_one_sided_stays_one_sided_and_active_price_wins():
     options = d["over_under_lines"][0]["options"]
     options[0]["status"] = "suspended"
     r, = underdog.parse(d)
-    assert r["alt"] and not r["over_available"] and r["higher"] is None
+    assert available(r) and not r["over_available"] and r["higher"] is r["price_higher"] is None
+    assert r["under_available"] and (r["lower"], r["price_lower"]) == (1.05, 2.03)
     options.append(dict(options[0], status="active"))
     options.reverse()
     options[-1]["payout_multiplier"] = "0.71"
+    options[-1]["decimal_price"] = "1.21"
     base, = underdog.parse(d)
-    assert base["higher"] == .91 and available(base)
+    assert (base["higher"], base["price_higher"]) == (.91, 1.8) and available(base)
 
 
 def test_second_balanced_quote_never_creates_two_standards():
