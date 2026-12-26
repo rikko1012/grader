@@ -35,6 +35,7 @@ def kept(log, end):
 @pytest.mark.parametrize("sport", ["cs2", "nba", "nfl", "lol", "soccer", "tennis", "dota"])
 def test_ask(engine, expansion, world, size, sport, monkeypatch, capfd):
     monkeypatch.setenv("SCOUT_GENIE", "1")
+    monkeypatch.setenv("SCOUT_GENIE_DAILY", "9000")
     import workspace_genie
     monkeypatch.setattr(workspace_genie, "PER_MIN", 10000)
     if sport == "dota":
