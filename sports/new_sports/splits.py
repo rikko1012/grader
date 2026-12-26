@@ -115,26 +115,39 @@ def _skater_parts(row, split):
         return parts
 
 
-def games(sport, offer, proof, boxes, detail, at, *, include_void=False):
+def games(sport, offer, proof, boxes, detail, at, *, include_void=False, _pairs=None):
     """Read a bounded set of already-imported facts. Never request data from a member call."""
     if not supported(sport,offer):
         return []
     field = offer["scope"] + ":" + offer["stat"]
     who = proof["player_id"]
-    before = min(instant(at), instant(offer["start"]), instant(proof["source_start"]))
+    cutoff = instant(at)
+    before = min(cutoff, instant(offer["start"]), instant(proof["source_start"]))
     def valid(row, scope):
         return (row["sport"]==sport and row["player_id"]==who and row["scope"]==scope
                 and row["event_id"]!=proof["event_id"] and row["context"].get("completed") is True
                 and not row["context"].get("did_not_play") and instant(row["start"])<before
-                and instant(row["known_at"])<=instant(at))
-    indexed = {x["event_id"]: x for x in boxes if valid(x, "full_game")}
+                and instant(row["known_at"])<=cutoff)
+    # Only the worker passes a one-player slot. Reuse the verified source
+    # pairs for adjacent markets on the very same immutable reader pages.
+    # Every period, stat, void rule and score is still evaluated below.
+    key = (sport, who, proof["event_id"], at, offer["start"], proof["source_start"])
+    if _pairs and _pairs[0] == key and _pairs[1] is boxes and _pairs[2] is detail:
+        indexed, matched = _pairs[3:]
+    else:
+        indexed = {x["event_id"]: x for x in boxes if valid(x, "full_game")}
+        matched = []
+        for x in detail:
+            r = indexed.get(x["event_id"])
+            if (not r or not valid(x,SCOPE) or x["context"].get("base") != binding(r)
+                    or instant(r["start"]) != instant(x["start"]) or
+                    any(r[k]!=x[k] for k in ("source","team","opponent"))):
+                continue
+            matched.append((r, x))
+        if _pairs is not None:
+            _pairs[:] = [key, boxes, detail, indexed, matched]
     found = {}
-    for x in detail:
-        r = indexed.get(x["event_id"])
-        if (not r or not valid(x,SCOPE) or x["context"].get("base") != binding(r)
-                or instant(r["start"]) != instant(x["start"]) or
-                any(r[k]!=x[k] for k in ("source","team","opponent"))):
-            continue
+    for r, x in matched:
         parts = None
         if offer["stat"] == pp_final.ANY:
             if not anytime_packet(x):

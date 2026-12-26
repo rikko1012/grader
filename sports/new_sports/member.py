@@ -1510,6 +1510,45 @@ def settle_route(root, sport, q):
     return 200, {"sport": sport, "results": settle_answers(root, sport, list(dict.fromkeys(ids)))}
 
 
+# Only private comparisons rotate. The two pair sidecars, listed research,
+# member snapshots and refits run on every eligible pass as before.
+_TRIAL_GROUPS = (
+    ('pg09', 'roles_nba'),
+    ('usage_cfb', 'td_split', 'period_nhl'),
+    ('period_cfb', 'roles_nfl', 'power_play'),
+    ('usage_nhl', 'published', 'receiving'),
+)
+
+
+def _trial_turn(root, elapsed):
+    """Stay ahead of the 60 s member cadence when the primary pass ran long."""
+    all_trials = {name for group in _TRIAL_GROUPS for name in group}
+    if not 35 <= elapsed < 65 or os.getenv('SPORTS_MEMBER_TRIAL_ROTATION_1226', '1') != '1':
+        return all_trials
+    # New child process each run. Advance on busy passes only, independent
+    # of wall-clock phase or restarts. No athlete data or quote state.
+    path = Path(root) / 'member-trial-turn.json'
+    try:
+        turn = 0
+        if path.is_file() and path.stat().st_size <= 64:
+            try:
+                value = json.loads(path.read_bytes())
+                if type(value) is int and 0 <= value < 24:
+                    turn = value
+            except (ValueError, RecursionError):
+                pass
+        group = _TRIAL_GROUPS[turn % 4]
+        write(path, (turn + 1) % 24)
+    except OSError:
+        return all_trials
+    # At most 4.5 s of private work per busy turn. Even on consecutive
+    # late starts each comparison gets a turn within 12 passes, subject
+    # to its existing deadline, enablement and storage checks.
+    if elapsed >= 55:
+        return {group[(turn // 4) % len(group)]}
+    return set(group)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="python -m sports.new_sports.member")
     p.add_argument("--root", type=Path, default=None)
@@ -1547,7 +1586,8 @@ def main(argv=None):
         # /mw-1220 refit
         # PG-09 pass is read-only on all normal stores and runs after both publications.
         spare = 68 - (time.monotonic() - started)
-        if spare >= 3 and report["status"] == "ok":
+        trials = _trial_turn(a.root or _default_root(), 68 - spare) if report["status"] == "ok" else set()
+        if "pg09" in trials and 68 - (time.monotonic() - started) >= 3:
             try:
                 from . import period_trials
                 trial = period_trials.run(a.root or _default_root())
@@ -1560,6 +1600,8 @@ def main(argv=None):
             for sport in ("cfb", "nhl"):
                 if 68 - (time.monotonic() - started) < 1.5:
                     break
+                if "usage_" + sport not in trials:
+                    continue
                 try:
                     from . import usage_trials
                     output = usage_trials.run_one(a.root or _default_root(), sport)
@@ -1568,7 +1610,7 @@ def main(argv=None):
                 except Exception as exc:
                     print(json.dumps({"usage": sport, "error": type(exc).__name__}))
             # Reuse earlier official boxes only after member publication.
-            if 68 - (time.monotonic() - started) >= 2.5:
+            if "td_split" in trials and 68 - (time.monotonic() - started) >= 2.5:
                 try:
                     from ..model import td_split
                     spare = 68 - (time.monotonic() - started)
@@ -1580,6 +1622,8 @@ def main(argv=None):
             for sport in ("cfb", "nhl"):
                 if 68 - (time.monotonic() - started) < 1.5:
                     break
+                if "period_" + sport not in trials:
+                    continue
                 try:
                     from . import usage_trials
                     output = usage_trials.run_one(a.root or _default_root(), sport, supplemental=True)
@@ -1587,7 +1631,7 @@ def main(argv=None):
                         print(json.dumps({"period_workload": sport, "trial": output}, sort_keys=True))
                 except Exception as exc:
                     print(json.dumps({"period_workload": sport, "error": type(exc).__name__}))
-            if 68 - (time.monotonic() - started) >= 3:
+            if "published" in trials and 68 - (time.monotonic() - started) >= 3:
                 try:
                     from . import published_trials
                     saved = published_trials.run(a.root or _default_root(), report)
@@ -1601,6 +1645,8 @@ def main(argv=None):
                 spare = 68 - (time.monotonic() - started)
                 if spare < 1.6:
                     break
+                if "roles_" + league not in trials:
+                    continue
                 try:
                     from ..model import period_book
                     recorded = period_book.run_one(a.root or _default_root(), league, seconds=min(2.4, spare-.6))
@@ -1621,7 +1667,7 @@ def main(argv=None):
                     print(json.dumps({"pair_forms":league,"error":type(exc).__name__}))
             # A private CFB comparison may use the remaining worker time.
             # It runs after every existing capture and never changes a board.
-            if 68 - (time.monotonic() - started) >= 1.6:
+            if "receiving" in trials and 68 - (time.monotonic() - started) >= 1.6:
                 try:
                     from . import cfb_receiving_trial
                     output = cfb_receiving_trial.run(a.root or _default_root())
@@ -1629,7 +1675,7 @@ def main(argv=None):
                         print(json.dumps({"cfb_receiving": output}, sort_keys=True))
                 except Exception as exc:
                     print(json.dumps({"cfb_receiving": type(exc).__name__}))
-            if 68 - (time.monotonic() - started) >= 1.6:
+            if "power_play" in trials and 68 - (time.monotonic() - started) >= 1.6:
                 try:
                     from . import nhl_power_play_trial
                     output = nhl_power_play_trial.run(a.root or _default_root())

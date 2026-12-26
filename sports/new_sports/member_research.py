@@ -139,6 +139,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     titles = {e["id"]: (e.get("context") or {}).get("title_id") for e in events}
     tags = _history_tags(events)
     memo = {}
+    split_pairs = []
     attached = 0
     # Keep only references to already-loaded boxes. Never read another store
     # or spend a byte of an existing log's allowance on optional QB form.
@@ -297,7 +298,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                                 or not proof.get("team_id") or not proof.get("opponent_id")
                                 or proof["team_id"] == proof["opponent_id"]):
                             continue
-                card = {"games":splits.games(sport,o,proof,prior_games(pid),split_games(pid),as_of)}
+                card = {"games": splits.games(sport, o, proof, prior_games(pid), split_games(pid), as_of,
+                                               _pairs=split_pairs)}
             elif final:
                 from . import final_values
                 card = {"games":final_values.games(o,proof,prior_games(pid),as_of)}
