@@ -147,6 +147,10 @@ class Denied(Exception):
     """Invalid proof, or Apple says the subscription is not running. args[0]: "ended" or "due" (Apple could not charge)."""
 
 
+class SessionChanged(Exception):
+    """The open Apple session does not own this background renewal."""
+
+
 class Busy(Exception):
     """Too many purchases at this moment, or no seat left for a test subscription."""
 
@@ -547,9 +551,16 @@ def state_now(value):
 
 
 # ---------------------------------------------------------------- the two addresses that take something
-def exchange(jws):
+def exchange(jws, *, renewing=None):
     """The phone's signed record -> (cookie value, seconds). The app sends it at every start too, so a yes of the last RECHECK_S is good here as
     in session(); after a no, a notice from Apple or a longer time Apple is asked."""
+    # Only the phone's *silent* refresh carries its existing cookie. A deliberate restore
+    # on a new phone still needs only Apple's verified proof and current subscription status.
+    prior = None
+    if renewing is not None:
+        prior = _read(renewing)
+        if not prior or not prior[1].get("i"):
+            raise SessionChanged
     config = _pick(jws)
     lane = _lane(config)
     if not lane.reading.acquire(timeout=lane.wait):          # mostly milliseconds (now and then the library asks whether Apple's certificate still counts): a crowd passes
@@ -559,7 +570,9 @@ def exchange(jws):
         tx = _transaction(verifier, jws, config[0])
     finally:
         lane.reading.release()
-    original, now, sid = tx.originalTransactionId, time.time(), secrets.token_hex(8)
+    original, now = tx.originalTransactionId, time.time()
+    if prior and (config[0] != prior[0][0] or original != prior[1]["apple"]):
+        raise SessionChanged
     with lane.guard:
         if len(lane.tries) > lane.kept:
             lane.tries.clear()
@@ -580,14 +593,21 @@ def exchange(jws):
             # its cookie now and Apple is asked behind it. "chk" 0 = every request keeps asking until there is an answer, and a no closes it.
             # (Not for test purchases beside the live store: those open only with Apple's own answer.)
             _later(config, original)
-            return _cookie(config, original, hit or (0, "yes", tx.expiresDate / 1000), sid, whop_auth.signed_in_now()), SESSION_S
-        try:
-            hit = _ask(config, original, fresh=True)
-        finally:
-            lane.buying.release()
+            hit = hit or (0, "yes", tx.expiresDate / 1000)
+        else:
+            try:
+                hit = _ask(config, original, fresh=True)
+            finally:
+                lane.buying.release()
     if hit[1] != "yes":
-        raise Denied(hit[1])
-    return _cookie(config, original, hit, sid, whop_auth.signed_in_now()), SESSION_S
+        raise Denied("renewal_ended" if prior and hit[1] == "ended" else hit[1])
+    # As on each app launch a verified StoreKit proof counts as a recent sign-in
+    # for account deletion. A passive session() renewal keeps the original time.
+    since = whop_auth.signed_in_now()
+    if prior and not _read(renewing):
+        raise SessionChanged  # signed out or deleted while awaiting status
+    sid = prior[1]["i"] if prior else secrets.token_hex(8)
+    return _cookie(config, original, hit, sid, since), SESSION_S
 
 
 def notified(payload):
@@ -688,10 +708,12 @@ def _facts(env):
 
 
 def handle_post(handler, n, notice=False):
-    def refuse(code):
+    def refuse(code, reason=None):
         handler.close_connection = True
-        return handler.send(code, {"error": {400: "invalid_request", 403: "not_entitled",
-                            429: "busy", 503: "unavailable"}.get(code, "unavailable")}, headers={"Connection": "close"})
+        error = {400: "invalid_request", 403: "not_entitled", 409: "session_changed",
+                 429: "busy", 503: "unavailable"}.get(code, "unavailable")
+        return handler.send(code, {"error": error, **({"reason": reason} if reason else {})},
+                            headers={"Connection": "close", "Cache-Control": "private, no-store"})
 
     h = handler.headers
     if not 0 < n <= (MAX_NOTICE if notice else MAX_BODY) or h.get("Transfer-Encoding") or len(h.get_all("Content-Length", [])) != 1:
@@ -717,13 +739,22 @@ def handle_post(handler, n, notice=False):
         if notice:
             notified(jws)
             return handler.send(200, {"ok": True}, headers={"Cache-Control": "private, no-store"})
-        value, ttl = exchange(jws)
-    except Denied:
-        return refuse(403)
+        refresh = h.get_all("X-PropGrader-Renew", [])
+        if refresh and refresh != ["1"]:
+            return refuse(400)
+        if refresh:
+            value, ttl = exchange(jws, renewing=handler.cookie(whop_auth.COOKIE) or "")
+        else:
+            value, ttl = exchange(jws)
+    except SessionChanged:
+        return refuse(409)
+    except Denied as no:
+        reason = "billing_retry" if no.args == ("due",) else "renewal_ended" if no.args == ("renewal_ended",) else None
+        return refuse(403, reason)
     except Busy:
         return refuse(429)
     except Exception:                            # never the reason: it could quote what was sent
         return refuse(503)
-    return handler.send(200, {"ok": True}, headers={
+    return handler.send(200, {"ok": True, **({"renewed": True} if refresh else {})}, headers={
         "Set-Cookie": whop_auth.set_cookie(value, ttl),
         "Cache-Control": "private, no-store"})

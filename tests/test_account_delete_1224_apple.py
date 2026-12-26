@@ -54,6 +54,25 @@ def test_the_cookie_says_since_when_and_keeps_it(bought, monkeypatch):
     assert ap.session(renewed)["ok"]
 
 
+def test_app_verified_renewal_counts_as_recent_but_keeps_signout_id(bought):
+    client, url, buy = bought
+    old = aged(buy(), 40 * 86400)
+
+    def page(token):
+        return client.get(url + ad.PAGE, headers={"Cookie": f"{w.COOKIE}={token}"}, allow_redirects=False).text
+
+    assert "Open the app again first" in page(old)
+    response = client.post(url + "/auth/apple/purchase", json={"transaction": "a.b.c"},
+                           headers={"Cookie": f"{w.COOKIE}={old}", "X-PropGrader-Renew": "1"})
+    assert response.status_code == 200 and response.json()["renewed"] is True
+    renewed = response.cookies.get(w.COOKIE)
+    assert w.signed_in_at(renewed) == pytest.approx(time.time(), abs=5)
+    assert ap._read(renewed)[1]["i"] == ap._read(old)[1]["i"]
+    assert 'id="w"' in page(renewed)
+    w.end_session(old)
+    assert not ap.session(renewed)
+
+
 def test_the_way_of_an_apple_subscriber(bought):
     client, url, buy = bought
     held, user = buy(), None

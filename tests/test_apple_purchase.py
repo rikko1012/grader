@@ -335,6 +335,87 @@ def test_concurrent_requests_share_one_question(apple, monkeypatch):
     assert apple.calls == 2
 
 
+def test_billing_retry_is_not_reported_as_expiration(apple, http):
+    client, url = http
+    apple.row.status = Status.BILLING_RETRY
+    response = client.post(url + "/auth/apple/purchase", json={"transaction": "a.b.c"})
+    assert response.status_code == 403
+    assert response.json() == {"error": "not_entitled", "reason": "billing_retry"}
+    assert "Set-Cookie" not in response.headers
+
+
+def test_background_renewal_only_refreshes_its_current_member(apple, http):
+    client, url = http
+    original, _ = ap.exchange("a.b.c")
+    headers = {"X-PropGrader-Renew": "1", "Cookie": "cs2s=" + original}
+    post = lambda h: client.post(url + "/auth/apple/purchase", headers=h, json={"transaction": "a.b.c"})
+    # A new phone still restores the subscription with its signed record and a fresh session.
+    restored = post({})
+    assert restored.json() == {"ok": True}
+    other = restored.cookies.get("cs2s")
+    assert ap.user_of(other) == ap.user_of(original)
+    assert ap._read(other)[1]["i"] != ap._read(original)[1]["i"]
+
+    renewed = post(headers)
+    assert renewed.status_code == 200 and renewed.json() == {"ok": True, "renewed": True}
+    now = renewed.cookies.get("cs2s")
+    assert ap._read(now)[1]["i"] == ap._read(original)[1]["i"]
+    apple.tx.originalTransactionId = "22222"
+    for h in (headers, {"X-PropGrader-Renew": "1"}, {**headers, "Cookie": "cs2s=expired"}):
+        refused = post(h)
+        assert refused.status_code == 409 and refused.json() == {"error": "session_changed"}
+        assert "Set-Cookie" not in refused.headers
+    assert apple.calls == 1
+    apple.tx.originalTransactionId = "12345"
+    assert client.get(url + "/auth/logout", headers=headers, allow_redirects=False).status_code in (302,303)
+    assert post(headers).status_code == 409
+    assert not whop.session(now) and whop.session(other)["ok"]
+
+
+def test_background_ended_refusal_is_bound_to_the_old_session(apple, http):
+    client, url = http
+    cookie, _ = ap.exchange("a.b.c")
+    with ap._main.guard:
+        ap._main.known.clear()
+    headers = {"X-PropGrader-Renew": "1", "Cookie": "cs2s=" + cookie}
+    apple.row.status = Status.REVOKED
+    res = client.post(url + "/auth/apple/purchase", headers=headers, json={"transaction": "a.b.c"})
+    assert res.status_code == 403
+    assert res.json() == {"error": "not_entitled", "reason": "renewal_ended"}
+    assert "Set-Cookie" not in res.headers
+    apple.tx.bundleId = "mismatched"
+    bad = client.post(url + "/auth/apple/purchase", headers=headers, json={"transaction": "a.b.c"})
+    assert bad.status_code == 403 and bad.json() == {"error": "not_entitled"}
+
+
+def test_sign_out_during_apple_status_check_cannot_reopen_session(apple, monkeypatch):
+    old, _ = ap.exchange("a.b.c")
+    with ap._main.guard:
+        ap._main.known.clear()
+    ask = apple.get_all_subscription_statuses
+
+    def status(original):
+        whop.end_session(old)
+        return ask(original)
+    monkeypatch.setattr(apple, "get_all_subscription_statuses", status)
+    with pytest.raises(ap.SessionChanged):
+        ap.exchange("a.b.c", renewing=old)
+
+
+def test_renewal_preserves_session_after_restart_under_load(apple, monkeypatch):
+    old, _ = ap.exchange("a.b.c")
+    with ap._main.guard:
+        ap._main.known.clear()
+    monkeypatch.setattr(ap._main, "buying", threading.Semaphore(0))
+    asked = []
+    monkeypatch.setattr(ap, "_later", lambda config, original: asked.append(original))
+    fresh, _ = ap.exchange("a.b.c", renewing=old)
+    assert asked == ["12345"]
+    assert ap._read(fresh)[1]["i"] == ap._read(old)[1]["i"]
+    whop.end_session(old)
+    assert not ap.session(fresh)
+
+
 def test_signing_out_ends_this_phone_and_no_other(apple, http):
     """An answer that was under way at the sign-out puts the cookie back: it does not sign them in again. The other phone and a restore do."""
     client, url = http
