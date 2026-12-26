@@ -775,7 +775,13 @@ html[data-ui-v3] #u-hub #hub-board-section .h-q9{display:inline-flex;align-items
 html[data-ui-v3] #u-hub #hub-board-section .h-q9:hover{background:color-mix(in srgb,var(--sc-accent) 16%,var(--sc-s1))!important}
 html[data-ui-v3] #u-hub #hub-board-section .h-q9 small{min-width:18px;padding:3px 6px;border-radius:999px;background:color-mix(in srgb,var(--sc-accent) 18%,transparent);color:var(--sc-accent);
   font:600 11.5px/1 var(--sc-font);font-variant-numeric:tabular-nums;text-align:center}
-html[data-ui-v3] #u-hub #hub-board-section .h-q9[data-zero="true"]{opacity:.55}
+/* A zero-count filter is still usable. Soften its ink, not the whole control. */
+html[data-ui-v3] #u-hub #hub-board-section .h-q9[data-zero="true"]:not([aria-pressed="true"]){color:color-mix(in srgb,var(--sc-text) 75%,var(--sc-s1))!important}
+html[data-ui-v3] #u-hub #hub-board-section .h-q9[data-zero="true"] small{color:inherit;background:transparent}
+html[data-ui-v3][data-theme=light] #u-hub #hub-board-section .h-q9:not([data-zero="true"]) small{color:color-mix(in srgb,var(--sc-accent) 65%,var(--sc-text))}
+@media (prefers-color-scheme: light){
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-board-section .h-q9:not([data-zero="true"]) small{color:color-mix(in srgb,var(--sc-accent) 65%,var(--sc-text))}
+}
 html[data-ui-v3] #u-hub #hub-board-section .h-q9[aria-pressed="true"]{background:var(--sc-cta-bg)!important;color:var(--sc-cta-ink)!important;box-shadow:none!important}
 html[data-ui-v3] #u-hub #hub-board-section .h-q9[aria-pressed="true"] b{font:600 11px/1 var(--sc-font);opacity:.75}
 html[data-ui-v3] #u-hub #hub-board-section .h-q9:focus-visible{outline:2px solid var(--sc-accent);outline-offset:2px}
@@ -1079,6 +1085,16 @@ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] 
 }
 /* desktop: the same rounded pill as before, drawn on the chip alone (28% / 26% = the two layers of tint it replaces) */
 @media (min-width:1101px) {
+  /* Keep the small text readable over the desktop history and action tints. */
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] :is(.h-hit em,.h-model-band small,.h-edge-books i) {
+    color:color-mix(in srgb,var(--sc-text) 79%,var(--sc-s1))!important;
+  }
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-hit.sc-hit-g b {
+    color:color-mix(in srgb,var(--sc-good) 65%,var(--sc-text))!important;
+  }
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-hit.sc-hit-p b {
+    color:color-mix(in srgb,var(--sc-poor) 65%,var(--sc-text))!important;
+  }
   html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-hit.sc-hit-g {
     background:color-mix(in srgb,var(--sc-good) 28%,transparent)!important;
     box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-good) 28%,transparent)!important;
@@ -1112,6 +1128,11 @@ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] 
 }
 html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-c-add button:not(.is-on):hover {
   background:color-mix(in srgb,var(--sc-good) 24%,transparent)!important;
+}
+@media (min-width:1101px) {
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-c-add button:is(.h-add-info,.h-add-alt,.selected):not(.is-on) {
+    color:color-mix(in srgb,var(--sc-good) 70%,var(--sc-text))!important;
+  }
 }
 @media (min-width:1101px) {
   html[data-ui-v3] #u-hub #hub-board-section #hub-table > thead th {

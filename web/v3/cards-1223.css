@@ -216,6 +216,8 @@ html[data-theme=light] tr.pg-card:not(#_#_#_#_#_) .h-add.is-on{color:#fff!import
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-actions>button[data-rx=filters]>span{display:none!important}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-actions>button[data-rx=filters] b{min-width:16px;height:16px;padding:0 4px;border-radius:8px;box-sizing:border-box;background:var(--ph-main);color:var(--ph-on-main);font:600 11px/16px var(--ph-b);text-align:center}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.pg-board-tools{grid-area:2/4/3/5!important;position:relative;z-index:1;display:inline-flex!important;align-items:center;justify-content:center;gap:4px;box-sizing:border-box;width:auto;height:34px;min-height:0;margin:0;padding:0 9px 0 7px;border:0;border-radius:10px;cursor:pointer;background:var(--ph-btn);box-shadow:inset 0 0 0 1px var(--ph-ring);color:var(--ph-ink);font:600 13px/1 var(--ph-b);letter-spacing:-.01em}
+/* Invert foreground and background together so the sort icon stays visible on tap. */
+#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.pg-board-tools{transition-property:border-color,transform}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.pg-board-tools[aria-expanded=true]{background:var(--ph-ink);color:var(--ph-bg);box-shadow:none}
 /* with the Community tab: every view and button stays whole. The order's name goes first (the open tools say it), then Explore's arrow, then Build's word */
 @media (max-width:459px){
