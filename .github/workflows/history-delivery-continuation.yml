@@ -58,7 +58,7 @@ jobs:
         with:
           # Pinned collector includes explicit TBD handling and strict sender exit (any state but
           # caught_up fails) + delivery-auto-1211. Same pin as the backfill.
-          ref: f84fd773cfb57d6fe56d792e45d65f3d361b4860
+          ref: fb1402aed28a034e16a83eb4fbddc0ce13c28636
       - name: Record the collector actually running
         run: |
           echo "Collector build $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
@@ -77,6 +77,20 @@ jobs:
           git grep -q 'def split_limit(' -- sports/new_sports/history_capacity.py
           git grep -q 'history_capacity.split_limit' -- sports/new_sports/split_collect.py
           git grep -q 'history_capacity.split_limit' -- scripts/github_sport_backfill.py
+          git grep -q 'espn.scorer.1' -- sports/new_sports/splits.py
+          git grep -q 'scorer_proof' -- sports/new_sports/split_collect.py
+          git grep -q 'period_checked' -- sports/new_sports/split_collect.py
+          git grep -q 'def reconcile(' -- sports/new_sports/nhl_first_period.py
+          git grep -q 'nhl_first_period.packet' -- sports/new_sports/handoff.py
+          git grep -q 'hitByPitch' -- sports/new_sports/history.py
+          git grep -q 'VLR map link disagrees' -- sports/new_sports/history.py
+          git grep -q 'A veto, deleted restart' -- sports/new_sports/history.py
+          git grep -q 'def _unique_player_maps(' -- sports/new_sports/history.py
+          git grep -q 'player_clock = ' -- sports/new_sports/history.py
+          git grep -q 'puntReturnTouchdowns' -- sports/new_sports/history.py
+          git grep -q 'def _recent(' -- sports/new_sports/discover.py
+          git grep -q 'SPORTS_VLR_CFB_HISTORY_ROOM' -- sports/new_sports/history_capacity.py
+          git grep -q 'def _last_season(' -- sports/expansion_tennis.py
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

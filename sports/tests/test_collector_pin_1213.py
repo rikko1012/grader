@@ -19,6 +19,21 @@ def test_isolated_collect_and_resume_use_one_reviewed_build():
         (pin,) = re.findall(r"(?m)^ +ref: ([0-9a-f]{40}) *$", text)
         revisions.append(pin)
         assert "git grep -q 'def split_limit('" in text
+        assert pin != "f84fd773cfb57d6fe56d792e45d65f3d361b4860"
+        assert "git grep -q 'espn.scorer.1' -- sports/new_sports/splits.py" in text
+        assert "git grep -q 'scorer_proof' -- sports/new_sports/split_collect.py" in text
+        assert "git grep -q 'period_checked' -- sports/new_sports/split_collect.py" in text
+        assert "git grep -q 'def reconcile(' -- sports/new_sports/nhl_first_period.py" in text
+        assert "git grep -q 'nhl_first_period.packet' -- sports/new_sports/handoff.py" in text
+        assert "git grep -q 'hitByPitch' -- sports/new_sports/history.py" in text
+        assert "git grep -q 'VLR map link disagrees' -- sports/new_sports/history.py" in text
+        assert "git grep -q 'A veto, deleted restart' -- sports/new_sports/history.py" in text
+        assert "git grep -q 'def _unique_player_maps(' -- sports/new_sports/history.py" in text
+        assert "git grep -q 'player_clock = ' -- sports/new_sports/history.py" in text
+        assert "git grep -q 'puntReturnTouchdowns' -- sports/new_sports/history.py" in text
+        assert "git grep -q 'def _recent(' -- sports/new_sports/discover.py" in text
+        assert "git grep -q 'SPORTS_VLR_CFB_HISTORY_ROOM' -- sports/new_sports/history_capacity.py" in text
+        assert "git grep -q 'def _last_season(' -- sports/expansion_tennis.py" in text
         assert pin != "ef70f1bb8f56814ebcee0850e7a30ede91ab2849"
         assert pin not in (OLD, "53a422d78fc19d7b9bdd40df4feef876bb532327")
         assert "Collector build $(git rev-parse HEAD)" in text
@@ -44,6 +59,20 @@ def test_pinned_collector_has_expected_capabilities():
     (pin,) = re.findall(r"(?m)^ +ref: ([0-9a-f]{40}) *$", text)
     for name, needle in (
         ("sports/new_sports/history_capacity.py", "def split_limit("),
+        ("sports/new_sports/splits.py", "espn.scorer.1"),
+        ("sports/new_sports/split_collect.py", "scorer_proof"),
+        ("sports/new_sports/split_collect.py", "period_checked"),
+        ("sports/new_sports/nhl_first_period.py", "def reconcile("),
+        ("sports/new_sports/handoff.py", "nhl_first_period.packet"),
+        ("sports/new_sports/history.py", "hitByPitch"),
+        ("sports/new_sports/history.py", "VLR map link disagrees"),
+        ("sports/new_sports/history.py", "A veto, deleted restart"),
+        ("sports/new_sports/history.py", "def _unique_player_maps("),
+        ("sports/new_sports/history.py", "player_clock = "),
+        ("sports/new_sports/history.py", "puntReturnTouchdowns"),
+        ("sports/new_sports/discover.py", "def _recent("),
+        ("sports/new_sports/history_capacity.py", "SPORTS_VLR_CFB_HISTORY_ROOM"),
+        ("sports/expansion_tennis.py", "def _last_season("),
         ("sports/new_sports/split_collect.py", "history_capacity.split_limit"),
         ("scripts/github_sport_backfill.py", "history_capacity.split_limit"),
         ("sports/new_sports/handoff.py", "history_capacity.split_limit"),
