@@ -200,6 +200,9 @@ class Observer:
         self.ladder_buffer = [] if app == "prizepicks" and ladders.enabled() else None
         self.leagues = {}
         self.nfl_clocks = {}
+        self.nfl_quarters = {}
+        self.nfl_kickers = {}
+        self.confirmed_quarters = set()
         self.nba_clocks = {}
         self.nba_single_ids = set()
         self.nba_flagged_clocks = {}
@@ -293,6 +296,15 @@ class Observer:
             )
             if special:
                 self.ladder_buffer.append((kind, offer))
+                if (kind == "goblin" and a.get("league_ppid") == "NFL"
+                        and offer[5] == offer[6] == "FG Made (Combo)" and offer[-1]
+                        and a.get("is_promo") is False and a.get("allowed_wager_types") == "over"
+                        and a.get("event_type") == "team_with_duration" and a.get("projection_type") == "Single Stat"
+                        and isinstance(a.get("game_id"), str) and len(a["game_id"]) <= 90
+                        and isinstance(a.get("description"), str) and len(a["description"]) <= 48
+                        and all(re.fullmatch(r"[1-9][0-9]{0,19}", x) for x in (offer[0], offer[2][1], offer[3][1]))
+                        and len(self.nfl_quarters) < 64):
+                    self.nfl_quarters[offer[0]] = (a["game_id"], a["description"])
             else:
                 # Retain the independent external game reference for the
                 # second-half FG market and its full-game corroboration.
@@ -325,6 +337,11 @@ class Observer:
             if name in ("league", "duration"):
                 value = a["name"]
             elif name == "new_player":
+                if (a.get("position") == "K" and a.get("league") in ("NFL", "NFL1Q")
+                        and a.get("name") and (a.get("display_name") or a["name"]) == a["name"]
+                        and re.fullmatch(r"(?:CMBO_group|NFL_player)_[A-Za-z0-9]{6,64}", str(a.get("ppid", "")))
+                        and len(self.nfl_kickers) < 512):
+                    self.nfl_kickers[pair] = a["ppid"]
                 if (a.get("combo") is True and a.get("league") == "NBA"
                         and re.fullmatch(r"NBA_player_[A-Za-z0-9]{6,64}", str(a.get("ppid", "")))
                         and a.get("name") and (a.get("display_name") or a["name"]) == a["name"]):
@@ -429,6 +446,8 @@ class Observer:
         who, team, pos, combo, player_league = refs[person]
         begins, status, away, home, cross, fixture_league = refs[game]
         combo = cross or pp_wager.is_combo(combo, who, team, away, home, stat) if combo else combo
+        if refs is self.ladder_refs and key in self.confirmed_quarters:
+            combo = True
         created_ok = (
             status == "created" and self.created and upcoming and fixture_league == match[1]
             and player_league == refs[league] and not cross
@@ -569,8 +588,67 @@ class Observer:
             row.append(exp)
         return lg, row
 
+    def _verify_quarters(self, at):
+        """An NFL1Q Goblin can carry combo=false despite its team-pair identity.
+        Require the same full-game group and two unique standard kicker rows
+        in this response. Only the native Q1 price joins the research ladder.
+        """
+        from history_point import paired
+        full, actors = {}, {}
+        occurrences = Counter(t[0] for _, t in self.ladder_buffer
+                              if t[0] in self.nfl_quarters or t[0] in self.nfl_clocks)
+        occurrences.update(t[0] for t in self.buffer if t[0] in self.nfl_quarters or t[0] in self.nfl_clocks)
+        for t in self.buffer:
+            key, league, person, game = t[:4]
+            if key not in self.nfl_clocks or occurrences[key] != 1:
+                continue
+            try:
+                player, pid = self.refs[person], self.nfl_kickers.get(person, "")
+                if (self.refs[league] != "NFL" or player[4] != "NFL" or not self.nfl_clocks.get(game)
+                        or self.nfl_clocks[game] != self.nfl_clocks[key] or self.refs[game][1] != "scheduled"
+                        or t[8] != self.refs[game][0] or not player[1]):
+                    continue
+                _, row = self._pp_row(t, at)
+                if row[10] != "full_game" or row[7] != "K":
+                    continue
+                if (player[3] is False and not row[14] and row[8] == "kicking_points"
+                        and pid.startswith("NFL_player_")):
+                    actors.setdefault((game, row[4], row[5]), []).append((person, pid))
+                elif player[3] is True and row[14] and pid.startswith("CMBO_group_"):
+                    pair = paired.parse("nfl", row, at)
+                    if pair and pair[0] == "field_goals":
+                        full.setdefault((game, row[4], row[5]), []).append((person, pid, pair[1]))
+            except (KeyError, ValueError, TypeError, AttributeError, IndexError, OverflowError):
+                continue
+        refs = self.ladder_refs
+        for kind, t in self.ladder_buffer:
+            key, league, person, game, duration = t[:5]
+            if key not in self.nfl_quarters or occurrences[key] != 1 or kind != "goblin":
+                continue
+            try:
+                name, team, pos, combo, lg = refs[person]
+                start, state, away, home, cross, parent = refs[game]
+                group = full.get((game, name, team), ())
+                if (lg != "NFL1Q" or refs[league] != lg or refs[duration] != "1Q" or parent != "NFL"
+                        or combo is not False or pos != "K" or state != "scheduled" or cross or t[8] != start
+                        or team != f"{away}/{home}" or not 0 < (num(t[7]) or 0) < 5000 or len(group) != 1
+                        or self.nfl_quarters[key] != (self.nfl_clocks[game], f"{home}/{away} 1Q")):
+                    continue
+                sibling, pid, components = group[0]
+                if sibling == person or pid != self.nfl_kickers.get(person):
+                    continue
+                ids = [actors.get((game, who, club), ()) for who, club in components]
+                if (len(ids) == 2 and all(len(a) == 1 for a in ids) and ids[0][0][1] != ids[1][0][1]
+                        and len({sibling, person, ids[0][0][0], ids[1][0][0]}) == 4):
+                    self.confirmed_quarters.add(key)
+            except (KeyError, ValueError, TypeError, AttributeError, IndexError, OverflowError):
+                continue
+
     def extra_groups(self, at):
         result = {lg: [] for lg in LEAGUES}
+        self.confirmed_quarters.clear()
+        if (self.ladder_buffer and self.nfl_quarters and os.getenv("SPORTS_PP_NFL_Q1_PAIR_1226", "1") == "1"):
+            self._verify_quarters(at)
         for kind, t in self.ladder_buffer or ():
             try:
                 item = self._pp_row(t, at, self.ladder_refs)

@@ -18,7 +18,7 @@ PP, UD = listed.APPS
 MAX_CHOICES = 24000                 # per league, including optional prices
 MAX_STATUS = 4096
 FIELDS = ("received","inactive","no_side","disabled","invalid","duplicate","truncated",
-          "expected","published","same","missing","unexpected","changed","incomplete")
+          "expected","published","same","missing","unexpected","changed","incomplete","started_fixture")
 FAILURES = ("invalid","duplicate","truncated","missing","unexpected","changed","incomplete","source_gap")
 
 
@@ -52,6 +52,7 @@ class Read:
         self.pending = {lg:{} for lg in listed.LEAGUES}
         self.unlabelled = {}
         self.unlabelled_n = 0
+        self.period_ids, self.live_games = {}, {}
 
     def accept(self, k, r):
         """Observe before any optional parser filtering, in the existing stream."""
@@ -60,12 +61,32 @@ class Read:
             if self.book == PP and k == "data":
                 a = r["attributes"]
                 lg = {"NBA":"nba","NFL":"nfl"}.get(a.get("league_ppid"))
+                if (lg == "nba" and a.get("event_type") == "team_with_duration"
+                        and isinstance(a.get("game_id"), str) and a["game_id"].startswith("NBA_game_")
+                        and 9 < len(a["game_id"]) <= 90 and len(self.period_ids) < 4096):
+                    self.period_ids[_name(str(r["id"]))] = a["game_id"]
                 if not lg and not a.get("league_ppid"):
                     lid = _name(str(r["relationships"]["league"]["data"]["id"]))
                     if self.unlabelled_n < 1024:
                         self.unlabelled.setdefault(lid,[]).append((_name(str(r["id"])), self._pp(r,a)))
                         self.unlabelled_n += 1
                     return
+            elif self.book == PP and k == "included" and r.get("type") == "game":
+                # NBA can advertise a later quarter as pre_game after
+                # tipoff. Require independent proof the fixture started.
+                a = r["attributes"]
+                meta = a.get("metadata") or {}
+                gid, external = _name(str(r["id"])), a.get("external_game_id")
+                if gid in self.live_games:
+                    self.live_games[gid] = None
+                elif (a.get("is_live") is True and a.get("status") == meta.get("status") == "in-progress"
+                        and meta.get("league_name") == "NBA" and meta.get("game_id") == external
+                        and isinstance(external, str) and len(external) <= 90
+                        and 0 < (listed.timestamp(a.get("start_time")) or 0) <= self.at
+                        and 0 < (listed.timestamp((meta.get("timing") or {}).get("started_at")) or 0) <= self.at
+                        and len(self.live_games) < 256):
+                    self.live_games[gid] = external
+                return
             elif self.book == PP and k == "included" and r.get("type") == "league":
                 tab = listed.PP_NAMES.fullmatch(r["attributes"].get("name") or "")
                 if tab:
@@ -169,6 +190,9 @@ class Read:
             player = refs[("new_player",pid)]
             scope = listed.DURATIONS[refs[("duration",dur)]]
             duo = player[3] and (game[4] or pp_wager.is_combo(True,player[0],player[1],game[2],game[3],raw))
+            if (lg == "nfl" and variant == "goblin" and scope == "q1" and raw == label == "FG Made (Combo)"
+                    and row[0] in self.obs.confirmed_quarters):
+                duo = True
             stat = listed.stat_key(lg,raw,label,True,duo)
             start = listed.timestamp(game[0])
             terms = variant,gid,pid,scope,stat,label,value,over,under,start,start
@@ -183,6 +207,21 @@ class Read:
         path = listed._path(root,lg,self.book)
         if self.obs.failed or path.stat().st_size > listed.MAX_BYTES:
             raise ValueError("incomplete")
+        if self.book == PP and lg == "nba" and self.live_games:
+            for rid, external in self.period_ids.items():
+                terms = self.pending[lg].get(rid)
+                if not terms or self.live_games.get(terms[1]) != external:
+                    continue
+                refs = self.obs.refs if terms[0] == "standard" else self.obs.ladder_refs
+                game = refs.get(("game", terms[1]))
+                scope = listed.DURATIONS.get(refs.get(("duration", terms[3])))
+                if game and game[1] == "in-progress" and scope in ("q1", "q2", "q3", "q4", "first_half", "second_half"):
+                    # Count this once as inactive. A leaked live row would
+                    # now be unexpected and continue to raise the alarm.
+                    del self.pending[lg][rid]
+                    self.counts[lg]["expected"] -= 1
+                    self.counts[lg]["inactive"] += 1
+                    self.counts[lg]["started_fixture"] += 1
         header = {}
         with path.open("rb") as f:
             for key, array, item in jsonstream.members(iter(lambda:f.read(65536),b"")):
@@ -249,10 +288,11 @@ def status(root, sources, now=None):
             if d.get("book")!=app or d.get("at")!=at:
                 raise ValueError("old")
             for lg in listed.LEAGUES:
-                c = {k:d["sports"][lg][k] for k in FIELDS}
+                raw_counts = d["sports"][lg]
+                c = {k:raw_counts.get(k, 0) if k == "started_fixture" else raw_counts[k] for k in FIELDS}
                 if any(type(v) is not int or not 0 <= v <= 100000 for v in c.values()):
                     raise ValueError("counts")
-                if (c["received"]!=sum(c[k] for k in FIELDS[1:8]) or (not c["incomplete"] and
+                if (c["started_fixture"] > c["inactive"] or c["received"]!=sum(c[k] for k in FIELDS[1:8]) or (not c["incomplete"] and
                         (c["published"]!=c["same"]+c["changed"]+c["unexpected"] or
                          c["expected"]!=c["same"]+c["changed"]+c["missing"]))):
                     raise ValueError("accounting")

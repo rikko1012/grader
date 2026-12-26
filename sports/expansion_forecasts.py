@@ -811,7 +811,19 @@ def connect(sport):
     return c
 
 
+def _previous_publication(path, sport):
+    try:
+        if path.stat().st_size <= 4_000_000:
+            old = json.loads(path.read_text(encoding='utf-8'))
+            if old.get('sport') == sport and isinstance(old.get('forecasts'), dict):
+                return old['forecasts']
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {}
+
+
 def publish(sport, now=None, budget_s=8):
+    import os
     from types import SimpleNamespace
     now = now or now_utc()
     deadline = time.monotonic()+budget_s
@@ -822,15 +834,24 @@ def publish(sport, now=None, budget_s=8):
     counts, current, detail = {}, {}, {}
     reached = set()             # F1 (sweep 2026-11-23): every offer key this run processed, published or declined
     full = storage(sport)['full']
+    path = boards.root(sport)/'forecasts.json'
+    previous = None
+    ordered = sorted(board['offers'],key=lambda x:(stats.model_of(x) is not None, x['start']))
+    turn = None
+    if (sport == 'soccer' and not full and len(ordered) >= 512
+            and os.getenv('SPORTS_SOCCER_FORECAST_TURN_1226', '1') == '1'):
+        from .soccer_forecast_turn import Turn
+        previous = _previous_publication(path, sport)
+        turn = Turn(ordered, facts, previous, now)
     with closing(connect(sport)) as c:
-        # Component-model offers go after every count-model offer, so the budget never drops an existing grade.
-        for offer in sorted(board['offers'],key=lambda x:(stats.model_of(x) is not None, x['start'])):
+        # Preserve the normal count-first order between the bounded member turns.
+        for offer in (turn if turn else ordered):
             if time.monotonic() >= deadline:
                 counts['budget'] = counts.get('budget',0)+1
                 break
-            reached.add(offer_key(offer))
             fact = facts.get(research.key(offer),{})
             forecast, reason = make_forecast(offer, fact, now)
+            reached.add(offer_key(offer))
             if forecast is None:
                 counts[reason] = counts.get(reason,0)+1
                 # sg-scope: the competition / stat / platform of each pending reason (learning-status.json, ops)
@@ -854,20 +875,17 @@ def publish(sport, now=None, budget_s=8):
                 counts['archived_conflict'] = counts.get('archived_conflict',0)+1
                 continue
             current[key] = {k:v for k,v in frozen.items() if k not in ('inputs', PAYOUT_CAPTURE_KEY)}
+            if turn:
+                turn.published(offer, fact, forecast, current[key])
         if sport == 'tennis':        # tennis-sides-1 (SCOUT_TENNIS_SIDES, recorded out of sight by default; 0 = `current` itself)
             from . import expansion_forecasts as fc, tennis_sides
             current = tennis_sides.second_pass(fc, c, current, board['offers'], lambda o: facts.get(research.key(o), {}), now, counts)
         c.commit()
-    path = boards.root(sport)/'forecasts.json'
     eligible = {offer_key(o) for o in board['offers']}
-    previous = {}
-    try:
-        if path.stat().st_size <= 4_000_000:
-            old = json.loads(path.read_text(encoding='utf-8'))
-            if old.get('sport') == sport and isinstance(old.get('forecasts'), dict):
-                previous = old['forecasts']
-    except (OSError, ValueError, AttributeError):
-        previous = {}
+    if previous is None:
+        previous = _previous_publication(path, sport)
+    if turn and turn.moved:
+        counts['member_turns'] = turn.moved
     if counts.get('budget'):
         # sg-stability: a run cut by its time budget keeps the previous publication of every offer it did not reach
         # (same offer revision = the same frozen forecast) instead of dropping those grades for a cycle.

@@ -141,7 +141,7 @@ def save_stream(path, blocks, at, wanted=None):
                 raise ValueError("next page")
             continue
         if observer is not None:
-            if checks is not None and (k == "data" or (k == "included" and r.get("type")=="league")):
+            if checks is not None and (k == "data" or (k == "included" and r.get("type") in ("league", "game"))):
                 checks.accept(k,r)
             observer.accept(k,r)
         if k=="data":
