@@ -176,12 +176,53 @@ def ga_row(r):
     return bool(sc.get('ga') or sc.get('no_stake')=='grade_only' or (r.get('research_only') and r.get('slip_ok') is not True))
 
 
+def _target_match(r, f):
+    """A target follows one player's standard line across reprices, never an alternate or a lookalike."""
+    from math import isfinite
+    target=f['lineTarget']
+    if not isinstance(target,dict) or type(target.get('v')) is not int or target['v']!=1:return False
+    m,o,s=r['market'],r['offer'],r['scout']
+    if (m.get('line_type')!='standard' or m.get('promo') or r.get('comparison_only') or r.get('inventory_only')
+            or r.get('extra') or r.get('view_only') or s.get('hold') or s.get('chance_withheld') or ga_row(r) or not actionable(r)):return False
+    side=f.get('side')
+    if side not in ('over','under') or s.get('side')!=side or (o.get(side) or {}).get('offered') is not True:return False
+    if not all(isinstance(v,str) and v.strip() for v in
+               (r['sport'],o['platform'],r['event']['id'],r['player']['key'],m['stat'],m['period'])):return False
+    if (f.get('sport')!=r['sport'] or f.get('book')!=o['platform'] or f.get('game')!=r['sport']+'|'+r['event']['id']
+            or f.get('stat')!=r['sport']+'|'+m['stat'] or target.get('player')!=r['player']['key']
+            or target.get('period')!=m['period']):return False
+    line,limit=o['line'],target['limit']
+    try:
+        if not all(type(n) in (int,float) and isfinite(n) for n in (line,limit)):return False
+    except OverflowError:return False
+    return line<=limit if side=='over' else line>=limit
+
+
 def match(r,f,watch,rows,now,differences=None):
     try:
         from datetime import datetime
+        # Skip other sports and apps before parsing timestamps or resolving target conditions.
+        if f.get('sport','all') not in ('all',r['sport']) or f.get('book','all') not in ('all',r['offer']['platform']):return False
+        for k,v in (('side',r['scout']['side']),('stat',r['sport']+'|'+r['market']['stat']),('game',r['sport']+'|'+r['event']['id'])):
+            if f.get(k,'all') not in ('all',v):return False
         if ga_alert_guard_on() and ga_row(r):return False
+        # Same non-actionable rows as gaBlocked() in web/upgrade.js, even if letters are displayed.
+        if (r.get('scout') or {}).get('no_stake') in ('missing_history','pair_research','unmatched_forecast','model_zero'):return False
+        if (r['event'].get('started') or r['event'].get('locked')
+                or r['event'].get('status') not in (None,'scheduled','upcoming','pregame')):return False
         start=datetime.fromisoformat(r['event']['start_utc'].replace('Z','+00:00')).timestamp()
         if start<=now or r['state']['kind'] not in ('fresh','ok','ready','live'):return False
+        league=f.get('league')
+        if league and league!='all' and league!=r['sport']+'|'+(r['event'].get('competition') or ''):return False
+        lock=r['event'].get('lock_utc')
+        if lock and lock!=r['event']['start_utc'] and datetime.fromisoformat(lock.replace('Z','+00:00')).timestamp()<=now:return False
+        offer=r['offer']
+        expiry=offer.get('expires_at')
+        if expiry is not None or offer['platform']=='dabble':
+            seen=datetime.fromisoformat(offer['seen_at'].replace('Z','+00:00')).timestamp()
+            if seen>now or (offer['platform']=='dabble' and now>=seen+900):return False
+            if expiry is not None and datetime.fromisoformat(expiry.replace('Z','+00:00')).timestamp()<=now:return False
+        if 'lineTarget' in f and not _target_match(r,f):return False
         minimum=f.get('minGrade','all')
         if (minimum!='all' or f.get('side','all')!='all') and not actionable(r):
             # Codex decision 4 (2026-12-03): a grade or side rule names a pick; a line whose Grader side the app does not offer
@@ -192,9 +233,6 @@ def match(r,f,watch,rows,now,differences=None):
             grade=r['scout'].get('grade')
             if minimum not in order or grade not in order or r['scout'].get('hold') or order.index(grade)<order.index(minimum):return False
             if r['scout'].get('ga'):return False   # ga-1 (owner 2026-12-21, letters only): an opened letter never alerts as a pick
-        for k,v in (('sport',r['sport']),('book',r['offer']['platform']),('side',r['scout']['side']),
-                    ('stat',r['sport']+'|'+r['market']['stat']),('game',r['sport']+'|'+r['event']['id'])):
-            if f.get(k,'all') not in ('all',v):return False
         if f.get('soonOnly') and start-now>3600:return False
         if f.get('movedOnly') and r['offer'].get('moved_from') is None:return False
         if f.get('watched') and r['sport']+'|'+r['player']['key'] not in watch:return False
@@ -364,8 +402,8 @@ def preview(root,state_for,rows,access=lambda d:True,now=None,limit=100,base=Non
 
 # mem-1223: what the matching, the message and the link read of a row. Everything else of a board row (factors, history, book tables)
 # was held for every sport at once each minute. SCOUT_ALERT_SLIM=0 = whole rows of every sport, as before.
-_FIELDS={'event':('id','start_utc','label'),'player':('key','name','team'),'state':('kind',),
-         'offer':('platform','line','offer_id','revision','moved_from'),
+_FIELDS={'event':('id','start_utc','label','lock_utc','competition','status','started','locked'),'player':('key','name','team'),'state':('kind',),
+         'offer':('platform','line','offer_id','revision','moved_from','expires_at'),
          'scout':('side','grade','hold','ga','no_stake','reliability','chance_withheld')}
 
 
@@ -385,6 +423,8 @@ def slim_row(r,shared=None):
         try:return shared.setdefault(json.dumps(v),v)
         except (TypeError,ValueError):return v
     out={k:r[k] for k in ('sport','research_only','slip_ok') if k in r}
+    for k in ('extra','comparison_only','inventory_only','view_only'):
+        if r.get(k):out[k]=True
     for name,fields in _FIELDS.items():
         if name in r:out[name]=_keep(r[name],fields)
     if 'market' in r:out['market']=once(r['market'])
@@ -392,6 +432,8 @@ def slim_row(r,shared=None):
         if name in out:out[name]=once(out[name])
     offer,scout=r.get('offer'),out.get('scout')
     if isinstance(offer,dict):
+        if offer.get('expires_at') is not None or offer.get('platform')=='dabble':
+            out['offer']['seen_at']=offer.get('seen_at')
         for side in ('over','under'):
             if isinstance(offer.get(side),dict):out['offer'][side]=once(_keep(offer[side],('offered',)))
     if isinstance(scout,dict):

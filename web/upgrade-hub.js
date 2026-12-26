@@ -119,7 +119,7 @@ export function mount(C) {
      Bell reads use the same session checks as My picks, including the /mine account handle. */
   window.GraderBell=()=>({records:isExchange(H.book)?H.records:(isExtra(H.book)?boardSource():H.records).filter(r=>!r.comparison_only&&!r.extra?.more),notices:H.notices.slice(),alerts:H.alerts.slice(),watch:H.watch.slice(),
     member:R.me?.member,read:path=>['mine','bell','potd'].includes(path)?api(path):Promise.resolve(null),
-    matches:(r,f)=>matches(r,{sport:'all',book:'all',side:'all',minGrade:'all',...f}),key,playerKey,graded:r=>graded(r),
+    matches:(r,f)=>alertEligible(r,{sport:'all',book:'all',side:'all',minGrade:'all',...f}),key,playerKey,graded:r=>graded(r),
     unavailable:r=>!!unavailableReason(r)||C.started(r),ga:r=>!!(C.gaBlocked&&C.gaBlocked(r)),   /* ga-guards-1221: never a bell alert */
     edge:r=>{const v=edgeValue(r);if(v==null)return null;const ev=P('edge')&&!!evOf(r),par=ev?evOf(r):edgeBe(r);   /* the board's own Edge cell */
       return {v,kind:ev?'ev':'pts',entry:par?(par.entry||''):(COLS?.entry||'Underdog standard')+' entry'};},
@@ -3548,6 +3548,7 @@ export function mount(C) {
       const clean = values => !Array.isArray(values)?[]:values.filter(v=>v&&typeof v.name==='string'&&v.filters&&typeof v.filters==='object').slice(0,12).map((v,i)=>{
         const f=v.filters;
         return {id:typeof v.id==='string'?v.id.slice(0,100):'saved-'+i,name:v.name.slice(0,80),filters:{...(f.research&&H.research?{research:H.research.clean(f.research)}:{}),
+          ...('lineTarget' in f?{lineTarget:f.lineTarget||null}:{}),
           minGrade:gradeAll.includes(f.minGrade)?f.minGrade:'all',freshOnly:f.freshOnly===true,soonOnly:f.soonOnly===true,movedOnly:f.movedOnly===true,
           sport:['all',...allowed()].includes(f.sport)?f.sport:'all',book:boardBook(f.book)?f.book:'all',
           q:typeof f.q==='string'?f.q.slice(0,100):'',side:['all','over','under'].includes(f.side)?f.side:'all',
@@ -3584,21 +3585,69 @@ export function mount(C) {
       if(R.me.features?.background_alerts)api('alert-delivery').then(d=>{H.delivery=d;paintAlerts();}).catch(()=>{H.saveError=true;});
     } catch(e) {H.saveError=true;}
   }
+  /* A saved alert uses the literal board search it was saved with. Price targets are
+     bound to a player and event, never to a text query or to a moving offer ID. */
+  function standardTarget(r) {
+    const o=r?.offer, m=r?.market, s=r?.scout;
+    return !!(o && m && s && !r.extra && !r.view_only && !r.inventory_only && !r.comparison_only
+      && m.line_type==='standard' && !m.promo && num(o.line)
+      && !s.hold && !s.chance_withheld && !s.ga && s.no_stake!=='grade_only'
+      && !(r.research_only && r.slip_ok!==true) && s.offer_fact?.actionable!==false
+      && ['over','under'].includes(s.side) && o[s.side]?.offered===true
+      && gameKey(r).length<=150 && statKey(r).length<=150 && boardBook(o.platform)
+      && [r.sport,o.platform,r.player?.key,r.event?.id,m.stat,m.period].every(x=>typeof x==='string'&&x.trim()));
+  }
+  function targetIdentity(r,f) {
+    const t=f.lineTarget;
+    return t?.v===1 && num(t.limit)
+      && f.sport===r.sport && f.book===r.offer.platform && f.game===gameKey(r) && f.stat===statKey(r)
+      && t.player===r.player.key && t.period===r.market.period;
+  }
+  function alertCurrent(r) {
+    return !unavailableReason(r) && !C.started(r)
+      && ['fresh','ok','ready','live'].includes(r.state.kind)
+      && Date.parse(r.event.lock_utc||r.event.start_utc)>C.serverNow();
+  }
+  function alertMatches(r,f) {
+    if('lineTarget' in f) {
+      if(!targetIdentity(r,f)||!standardTarget(r)||r.scout.side!==f.side)return false;
+      if(f.side==='over'?r.offer.line>f.lineTarget.limit:r.offer.line<f.lineTarget.limit)return false;
+    }
+    return matches(r,f,true);
+  }
+  function alertEligible(r,f) {
+    return alertMatches(r,f) && !(C.gaBlocked&&C.gaBlocked(r)) && alertCurrent(r);
+  }
+  function targetCondition(f) {
+    const t=f.lineTarget;
+    return t?.v===1&&num(t.limit)&&['over','under'].includes(f.side)
+      ? sideWord(f.side)+' at '+t.limit+(f.side==='over'?' or lower':' or higher') : 'Target unavailable';
+  }
   function checkAlerts() {
-    for(const alert of H.alerts) {
-      // No alert for a stale or unavailable source; baseline only once per visit.
-      const found=H.records.filter(r=>!unavailableReason(r)&&!C.started(r)&&!(C.gaBlocked&&C.gaBlocked(r))&&matches(r,alert.filters));   /* ga-guards-1221: a ga row is never a Live highlight / bell alert, any filter */
-      const now=new Set(found.map(r=>key(r)+'|'+r.offer.revision));
-      const prev=H.seen.get(alert.id);
-      if(prev) for(const r of found) if(!prev.has(key(r)+'|'+r.offer.revision)) H.notices.unshift({id:key(r),name:r.player.name,text:`${r.offer.platform_label}: ${r.offer.line} ${r.market.stat_label}`,at:Date.now(),view:alert.name});
+    const blocked=r=>C.gaBlocked&&C.gaBlocked(r);
+    if(!H.alerts.length){H.notices=[];paintAlerts();return;}
+    const fresh=[], loaded=new Set(visibleSports().filter(s=>R.boards[s]?.at&&!R.boards[s].error&&!firstOf(s)));
+    for(let i=H.alerts.length-1;i>=0;i--) {
+      const alert=H.alerts[i];
+      const now=new Set(), prev=H.seen.get(alert.id);
+      // Only remember revisions. A busy feed must never build thousands of discarded notice objects.
+      for(let j=H.records.length-1;j>=0;j--) {
+        const r=H.records[j];
+        if(!alertMatches(r,alert.filters)||blocked(r)||!alertCurrent(r))continue;
+        const id=key(r), rev=id+'|'+r.offer.revision;
+        if(fresh.length<30 && prev && H.alertSports?.has(r.sport) && loaded.has(r.sport) && !prev.has(rev) && !now.has(rev)){
+          const o=r.offer, move=num(o.moved_from)&&o.moved_from!==o.line
+            ? ' · '+(o.line>o.moved_from?'Up':'Down')+' from '+o.moved_from:'';
+          fresh.push({id,rev,rule:alert.id,name:r.player.name,text:`${o.platform_label} · ${alert.filters.lineTarget?sideWord(r.scout.side)+' ':''}${o.line} ${r.market.stat_label}${move}`,at:Date.now(),view:alert.name});
+        }
+        now.add(rev);
+      }
       H.seen.set(alert.id,now);
     }
-    // An earlier alert can become ineligible when a live grade changes.
-    if(H.notices.length && C.gaBlocked){
-      const blocked=new Set(H.records.filter(C.gaBlocked).map(r=>key(r)));
-      H.notices=H.notices.filter(n=>!blocked.has(n.id));
-    }
-    H.notices=H.notices.slice(0,30); paintAlerts();
+    // Retire a notice as soon as that quote is replaced, withdrawn, locked or no longer eligible.
+    H.alertSports=loaded;
+    H.notices=fresh.concat(H.notices.filter(n=>n.rule && H.seen.get(n.rule)?.has(n.rev))).slice(0,30);
+    paintAlerts();
   }
   /* line alerts: one body, shown on the Tools page (managed right there) and on its own #/alerts route */
   function alertsHtml(full) {
@@ -3606,7 +3655,7 @@ export function mount(C) {
       ${full?(R.me.features?.background_alerts?`<div class="h-alert"><div><b>Whop notifications</b><p>${H.delivery?.enabled?`Enabled for this account, including when Grader is closed. At most ${H.delivery.daily_cap??12} a day, one every ${Math.round((H.delivery.cooldown_s??900)/60)} minutes; each opens the prop. Every message has a one-tap stop link.`:'Opt in to personal Whop notifications while Grader is closed. Uses your Whop account for delivery; consent expires after 30 days.'}</p>${H.delivery?.status?.startsWith('delivery_')?'<p class="h-warning">The last delivery could not be confirmed. Live highlight still works on this screen.</p>':''}</div><button data-hub="toggle-delivery" ${H.deliveryBusy?'disabled':''}>${H.delivery?.enabled?'Turn off':'Enable Whop alerts'}</button></div>`:''):''}
       ${full&&H.deliveryError?`<p class="h-warning" role="status">${esc(H.deliveryError)}</p>`:''}
       ${H.saveError?'<p class="h-warning">Preferences have not synced. <button data-hub="save-retry">Retry save</button></p>':''}
-      <h3>${BG?'Your alerts':'Your saved filters'}</h3>${H.alerts.length?H.alerts.map((a,i)=>`<div class="h-alert"><b>${esc(a.name)}</b><span>${esc(a.filters.sport==='all'?'All sports':SPORTS[a.filters.sport]||a.filters.sport)} · ${esc(!a.filters.book||a.filters.book==='all'?'All apps':C.PLATFORMS[a.filters.book]?.label||EXTRA?.find(x=>x.id===a.filters.book)?.label||a.filters.book)}</span><button data-hub="delete-alert" data-id="${i}" aria-label="Remove ${esc(a.name)}">Remove</button></div>`).join(''):`<p>Nothing saved yet. Set your board filters, then choose Views › ${BG?'Alert me on these filters':'Live highlight these filters'}.</p><button class="h-alert-new" data-hub="alerts-new">Set filters on the board</button>`}
+      <h3>${BG?'Your alerts':'Your saved filters'}</h3>${H.alerts.length?H.alerts.map((a,i)=>`<div class="h-alert"><b>${esc(a.name)}</b><span>${esc(a.filters.sport==='all'?'All sports':SPORTS[a.filters.sport]||a.filters.sport)} · ${esc(!a.filters.book||a.filters.book==='all'?'All apps':C.PLATFORMS[a.filters.book]?.label||EXTRA?.find(x=>x.id===a.filters.book)?.label||a.filters.book)}${'lineTarget' in a.filters?`<br>${esc(String(a.filters.lineTarget?.label||'').slice(0,200))}<br><strong>${esc(targetCondition(a.filters))}</strong>`:''}</span><button data-hub="delete-alert" data-id="${i}" aria-label="Remove ${esc(a.name)}">Remove</button></div>`).join(''):`<p>Nothing saved yet. Set your board filters, then choose Views › ${BG?'Alert me on these filters':'Live highlight these filters'}.</p><button class="h-alert-new" data-hub="alerts-new">Set filters on the board</button>`}
       <h3>Live highlight · this visit</h3>${H.notices.length?H.notices.map(n=>`<button class="h-notice" data-hub="research" data-id="${esc(n.id)}"><b>${esc(n.name)}</b><span>${esc(n.text)}</span><small>${esc(n.view)} · ${new Date(n.at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}</small></button>`).join(''):'<p>New matches will appear here after the next refresh. The first load establishes your baseline.</p>'}`;
   }
   function paintAlerts() {
@@ -4463,7 +4512,7 @@ export function mount(C) {
     /* books-4: a Sleeper / Dabble line's read and seen time as its own tab prints them (workspace_market_edge._fact, the row's 6th element) */
     const factRead=f=>!f?'—':f.h?(f.st?f.h:f.sd&&f.g?`${f.g} ${sideWord(f.sd)} · ${f.h}`:`No grade: ${f.h}`):!f.sd?'No lean':`${f.g||'Lean'} ${sideWord(f.sd)}${num(f.p)?' '+pct(f.p):''}`;
     const moreRows=more.map(([label,line,book,o,u,f])=>`<tr><td><span>${H.research?.bookLogo?.(base(book))||''}${esc(label)}</span> <b>${esc(line)}</b></td><td>${esc(side(o))}</td><td>${esc(side(u))}</td><td>${esc(factRead(f))}</td><td${f?.t?` title="${esc(f.t)}"`:''}>${f?.t?esc(age(f.t)):'—'}</td></tr>`).join('');
-    return `${PX().odds(r,doc,pxCtx(r))}${comparisonLines(r)}${MX?bestLinesHtml(r):''}<section class="h-line-shop"><div class="h-sec-head"><h4>Books and lines</h4><small>Same event · stat · period</small></div><div class="h-scroll-x"><table><thead><tr><th>Book / line</th><th>Over</th><th>Under</th><th>Grader</th><th>Seen</th></tr></thead><tbody>${quotes.map(q=>`<tr class="${key(q)===H.detail?'is-selected':''}"><td><button data-hub="detail-line" data-id="${esc(key(q))}" aria-pressed="${key(q)===H.detail}"><span>${H.research?.bookLogo?.(q.offer.platform)||''}${esc(q.offer.platform_label)}${kindOf(q)?` <small>${esc(kindOf(q))}</small>`:q.market.line_type!=='standard'?` <small>${esc(C.lineLabel(q))}</small>`:''}</span><b>${esc(q.offer.line)}</b></button></td><td>${esc(quoteText(q,'over'))}</td><td>${esc(quoteText(q,'under'))}</td><td>${C.oneSided(q)?esc(C.oneSided(q)):notOffered(q)?`${offFact(q)?.kind==='model_side_not_offered'?'Model '+sideWord(nfSide(q))+' · ':''}${esc(nfText(q))}`:q.scout.hold?esc(holdText(q.scout)):esc(C.verdictText(q))}${num(nfP(q))?q.scout.hold&&!C.oneSided(q)&&!notOffered(q)&&nfSide(q)?` · <b>${sideWord(nfSide(q))} ${pct(nfP(q))}</b>`:` <b>${pct(nfP(q))}</b>`:''}</td><td title="${esc(q.offer.seen_at||'')}">${q.offer.seen_at?esc(age(q.offer.seen_at)):'—'}</td></tr>`).join('')}${moreRows}</tbody></table></div>
+    return `${targetTrigger(r)}${PX().odds(r,doc,pxCtx(r))}${comparisonLines(r)}${MX?bestLinesHtml(r):''}<section class="h-line-shop"><div class="h-sec-head"><h4>Books and lines</h4><small>Same event · stat · period</small></div><div class="h-scroll-x"><table><thead><tr><th>Book / line</th><th>Over</th><th>Under</th><th>Grader</th><th>Seen</th></tr></thead><tbody>${quotes.map(q=>`<tr class="${key(q)===H.detail?'is-selected':''}"><td><button data-hub="detail-line" data-id="${esc(key(q))}" aria-pressed="${key(q)===H.detail}"><span>${H.research?.bookLogo?.(q.offer.platform)||''}${esc(q.offer.platform_label)}${kindOf(q)?` <small>${esc(kindOf(q))}</small>`:q.market.line_type!=='standard'?` <small>${esc(C.lineLabel(q))}</small>`:''}</span><b>${esc(q.offer.line)}</b></button></td><td>${esc(quoteText(q,'over'))}</td><td>${esc(quoteText(q,'under'))}</td><td>${C.oneSided(q)?esc(C.oneSided(q)):notOffered(q)?`${offFact(q)?.kind==='model_side_not_offered'?'Model '+sideWord(nfSide(q))+' · ':''}${esc(nfText(q))}`:q.scout.hold?esc(holdText(q.scout)):esc(C.verdictText(q))}${num(nfP(q))?q.scout.hold&&!C.oneSided(q)&&!notOffered(q)&&nfSide(q)?` · <b>${sideWord(nfSide(q))} ${pct(nfP(q))}</b>`:` <b>${pct(nfP(q))}</b>`:''}</td><td title="${esc(q.offer.seen_at||'')}">${q.offer.seen_at?esc(age(q.offer.seen_at)):'—'}</td></tr>`).join('')}${moreRows}</tbody></table></div>
       <p class="h-history-note">Choose a line to recount its past results. Each line is its own pick with its own forecast; payouts and availability differ.</p>
       ${extra.length||other.length?`<div class="h-sec-head"><h4>Market books</h4></div><div class="h-scroll-x"><table><thead><tr><th>Book</th><th>Over</th><th>Under</th><th>Its chance</th></tr></thead><tbody>${extra.map(b=>mrow(b,false)).join('')}${other.map(b=>mrow(b,true)).join('')}</tbody></table></div>`:''}${market}</section>`;
   }
@@ -6767,6 +6816,7 @@ export function mount(C) {
     'market-alt'(){H.mt.alt=!H.mt.alt;$('hub-mt-alt')?.setAttribute('aria-pressed',String(H.mt.alt));paintMarkets();},
     'mt-clear'(){Object.assign(H.mt,{q:'',book:'all',stat:'all',side:'all',minEv:'0',fresh:'all',alt:false});mtRemember();paintMarkets();$('hub-mt-q')?.focus({preventScroll:true});},
     /* QOL 2026-11-07: the empty alerts list's button opens the board with the Views menu open on "Alert me on these filters" */
+    'line-target':openTarget,
     'alerts-new'(){if(cardOpen())closeCard(false);H.view='list';section('board');togglePop('views');$('hub-views-pop').querySelector('[data-hub="save-alert"]')?.focus({preventScroll:true});},
     async 'toggle-delivery'(){
       H.deliveryBusy=true;H.deliveryError=null;paintAlerts();
@@ -6774,7 +6824,7 @@ export function mount(C) {
       catch(e){H.deliveryError=e.message||'Could not update delivery. Try again.';}
       finally{H.deliveryBusy=false;paintAlerts();}
     },
-    'delete-alert'(i){const a=H.alerts.splice(Number(i),1)[0];if(a)H.seen.delete(a.id);savePreferences();paintAlerts();if(a)C.say(`Removed ${a.name}.`);},
+    'delete-alert'(i){const a=H.alerts.splice(Number(i),1)[0];if(a)H.seen.delete(a.id);H.notices=H.notices.filter(n=>n.rule!==a?.id);savePreferences();paintAlerts();if(a)C.say(`Removed ${a.name}.`);},
     'record-retry':showRecord,
     'report-open'(){const r=rec(H.detail);if(!P('report')||!r)return;H.reportFor=r;$('hub-report-what').textContent=`${r.player.name} · ${r.market.stat_label} ${r.offer.line} · ${r.offer.platform_label}`;$('hub-report-reason').value='line';$('hub-report-note').value='';$('hub-report-dialog').showModal();$('hub-report-reason').focus();},
   };
@@ -6792,7 +6842,85 @@ export function mount(C) {
   function scrollTop(){const c=$('hub-center');if(c)c.scrollTop=0;if(document.scrollingElement)document.scrollingElement.scrollTop=0;}
   const sectionFocus=(action,id)=>document.querySelector(`#u-hub [data-hub="${action}"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});
   const PAGE_BACK=location.pathname==='/sports'?'#/board':location.pathname==='/lol'?'':'#board';
-  function openSave(kind) {H.saveKind=kind;$('hub-save-title').textContent=kind==='alert'?(BG?'Alert on these filters':'Live highlight these filters'):'Save this research view';$('hub-save-note').textContent=kind!=='alert'?'Saved to your account.':BG?'Saved to your account. Whop delivers matches when Grader is closed once delivery is on under Alerts; this screen highlights them live.':'Saved to your account. New matches are highlighted while this research screen is open. Nothing is sent when it is closed.';$('hub-save-name').value='';if(QOL())saveHelp(kind);$('hub-save-dialog').showModal();$('hub-save-name').focus();$('hub-save-name').select();}
+  function targetTrigger(r) {
+    if(!standardTarget(r)||!alertCurrent(r)||C.gaBlocked?.(r)||!H.records.some(x=>key(x)===key(r)))return '';
+    return `<button type="button" class="h-target-open" data-hub="line-target" data-id="${esc(key(r))}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2 6 2 8H4c0-2 2-2 2-8M10 20a2.5 2.5 0 0 0 4 0"/></svg>Set a line alert</button>`;
+  }
+  const targetId=f=>JSON.stringify([f.sport,f.game,f.book,f.stat,f.lineTarget?.player,f.lineTarget?.period,f.side,f.lineTarget?.limit]);
+  function targetFilters(r) {
+    // Keep the complete filter shape on the first save. Background baselines hash the rule across reloads.
+    return {q:'',sort:'start',sortDir:sortDirOf('start'),league:'all',watched:false,onlyDiff:false,movedOnly:false,freshOnly:false,soonOnly:false,
+      sport:r.sport,book:r.offer.platform,game:gameKey(r),stat:statKey(r),side:$('hub-target-side').value,
+      minGrade:'all',lineTarget:{v:1,player:r.player.key,period:r.market.period,limit:$('hub-target-limit').valueAsNumber,
+      label:[r.player.name,r.market.stat_label,r.market.period_label,r.event.label].filter(Boolean).join(' · ').slice(0,200)}};
+  }
+  function targetPreview() {
+    const note=$('hub-alert-preview'), draft=H.targetDraft;
+    if(!draft)return;
+    const r=H.records.find(x=>key(x)===draft.id && x.offer.revision===draft.rev);
+    $('hub-target-label').textContent=$('hub-target-side').value==='over'?'Line at or below':'Line at or above';
+    let why='', f;
+    if(!r||!standardTarget(r)||!alertCurrent(r)||C.gaBlocked?.(r))why='This quote changed. Reopen the latest line.';
+    else {
+      f=targetFilters(r);
+      if(!num(f.lineTarget.limit))why='Enter a target line.';
+      else if(r.offer[f.side]?.offered!==true)why='That side is unavailable.';
+      else if(H.alerts.some(a=>a.filters.lineTarget&&targetId(a.filters)===targetId(f)))why='You already have this alert.';
+      else if(H.alerts.length>=12)why='You have 12 alerts. Remove one under Alerts to add another.';
+    }
+    const name=$('hub-save-name');
+    if(f&&num(f.lineTarget.limit)&&name.value===draft.name){
+      const suffix=' · '+sideWord(f.side)+(f.side==='over'?' ≤ ':' ≥ ')+f.lineTarget.limit;
+      draft.name=(r.player.name+' '+r.market.stat_label).slice(0,Math.max(0,48-suffix.length)).trim()+suffix;
+      name.value=draft.name;
+    }
+    $('hub-save-confirm').disabled=!!why;
+    note.textContent=why||`Grader must favor ${targetCondition(f)}. ${alertEligible(r,f)?'Already matches. Only new quotes count.':'Waiting for a matching quote.'}`;
+    note.dataset.state=why?'warning':'ready';
+    return why?null:f;
+  }
+  function openTarget(id,button) {
+    const r=H.records.find(x=>key(x)===id);
+    if(!r||!standardTarget(r)||!alertCurrent(r)||C.gaBlocked?.(r))return C.say('This line changed. Reopen the latest quote.');
+    const o=r.offer, m=r.market, side=$('hub-target-side');
+    const move=num(o.moved_from)&&o.moved_from!==o.line?' · '+(o.line>o.moved_from?'Up':'Down')+' from '+o.moved_from:'';
+    $('hub-target-player').textContent=r.player.name;
+    $('hub-target-market').textContent=[m.stat_label,m.period_label,r.event.label].filter(Boolean).join(' · ');
+    $('hub-target-now').textContent=`${o.platform_label} · Current line ${o.line}${move}`;
+    for(const opt of side.options)opt.disabled=o[opt.value]?.offered!==true;
+    side.value=r.scout.side;
+    $('hub-target-limit').value=String(o.line);
+    openSave('alert',{id,rev:o.revision,button,name:(r.player.name+' · '+m.stat_label).slice(0,48)});
+  }
+  function openSave(kind,draft=null) {
+    const alert=kind==='alert', dlg=$('hub-save-dialog'), name=$('hub-save-name'), note=$('hub-alert-preview');
+    H.saveKind=kind; H.targetDraft=draft; H.savedFilters=null; dlg.returnValue='';
+    $('hub-target-settings').hidden=!draft;
+    $('hub-target-settings').disabled=!draft;
+    $('hub-save-title').textContent=draft?'Set a line alert':alert?(BG?'Alert on these filters':'Live highlight these filters'):'Save this research view';
+    $('hub-save-note').textContent=!alert?'Saved to your account.':BG?'Whop delivery is optional. Manage it under Alerts.':'New matches appear while this research screen is open.';
+    $('hub-save-confirm').disabled=false;
+    $('hub-save-confirm').textContent=draft?'Save alert':'Save';
+    if($('q-save-list'))$('q-save-list').hidden=!!draft;
+    name.value=draft?.name||'';
+    note.hidden=!alert;
+    if(draft)targetPreview();
+    else {
+      if(QOL())saveHelp(kind);
+      if(alert){
+        const f=H.savedFilters={...filters(),minGrade:gradeFilterOn()?H.minGrade:'all'};
+        const total=H.records.reduce((n,r)=>n+Number(alertEligible(r,f)),0);
+        const full=H.alerts.length>=12;
+        $('hub-save-confirm').disabled=full;
+        note.dataset.state=full?'warning':'ready';
+        note.textContent=full?'You have 12 alerts. Remove one under Alerts to add another.':
+          `${total.toLocaleString()} eligible ${total===1?'line':'lines'} on the loaded board. Alerts start with new matching quotes.`;
+      }
+    }
+    dlg.showModal();
+    if(draft)$('hub-target-side').focus();
+    else {name.focus();name.select();}
+  }
   /* qol-1223: the name is filled in (typing replaces it), and the filters that will be saved are read out */
   function saveHelp(kind){
     const f=boardFilter(), parts=[H.sport==='all'?'':SPORTS[H.sport]||H.sport, H.book==='all'?'':appName(H.book), H.stat==='all'?'':$('hub-stat').selectedOptions[0]?.textContent, H.league==='all'?'':$('hub-league')?.selectedOptions[0]?.textContent, H.game==='all'?'':H.records.find(r=>gameKey(r)===H.game)?.event.label, f.minGrade==='all'?'':f.minGrade+' or better', H.side==='all'?'':sideWord(H.side), ...[['onlyDiff','Different lines'],['watched','Watchlist'],['freshOnly','Fresh only'],['soonOnly','Starting soon'],['movedOnly','Moved lines']].filter(([k])=>H[k]).map(x=>x[1]), String(H.q||'').trim()?`“${String(H.q).trim()}”`:''].filter(Boolean);
@@ -6838,7 +6966,14 @@ export function mount(C) {
     <nav class="h-tabbar" aria-label="Sections"><button data-hub="section" data-id="board">Board</button><button id="hub-tab-slip" data-hub="section" data-id="studio">Slip <span id="hub-tab-slip-n" class="h-count-badge">0</span></button><button data-hub="section" data-id="picks">My picks</button>${RECORD?'<button data-hub="section" data-id="record">Public Record</button>':''}<button id="hub-more-toggle" data-hub="more" aria-expanded="false" aria-controls="hub-more">More <span id="hub-alert-count-m" class="h-count-badge" aria-label="New filter matches"></span></button></nav>
     <div id="hub-more" class="h-more-sheet" role="group" aria-label="More" hidden>${BOOKS_ON?'<button data-hub="section" data-id="books">Sportsbooks</button>':''}<button data-hub="view" data-id="games">By game</button><button data-hub="section" data-id="tools">Tools</button><button data-hub="section" data-id="alerts">${ALERT_WORD}</button><button data-hub="studio-open" data-id="build">Auto-build slips</button><button data-hub="studio-open" data-id="tracked">Tracked slips</button>${TOOLS_NEW?[['moneylines','Moneylines'],...(allowed().some(s=>s==='nba'||s==='nfl')?[['sheets','Sheets'],['compare','Compare props']]:[]),['grader','Single prop grader'],['slate','Slate'],['matches','Match research']].map(x=>`<a href="${toolHref(x[0])}">${x[1]}</a>`).join(''):'<a href="/?view=classic#moneylines">Moneylines ↗</a><a href="/?view=classic#one">Single prop grader ↗</a><a href="/?view=classic#matches">Match research ↗</a>'}${CLASSIC?'<button data-hub="close">Classic board ↗</button>':''}</div>
     <aside id="hub-card" class="h-card-panel" role="dialog" aria-modal="false" aria-labelledby="hub-card-title" hidden><div id="hub-detail" class="h-card"></div></aside></section>
-    <dialog id="hub-save-dialog" class="h-save u-dialog" aria-labelledby="hub-save-title"><form method="dialog"><h2 id="hub-save-title">Save view</h2><label>Name<input id="hub-save-name" maxlength="48" required autocomplete="off"></label><p id="hub-save-note">Saved to your account.</p><div><button value="cancel" formnovalidate>Cancel</button><button id="hub-save-confirm" value="save">Save</button></div></form></dialog>`);
+    <dialog id="hub-save-dialog" class="h-save u-dialog" aria-labelledby="hub-save-title"><form method="dialog"><h2 id="hub-save-title">Save view</h2><fieldset id="hub-target-settings" hidden disabled>
+        <legend class="h-target-name" id="hub-target-player"></legend>
+        <span id="hub-target-market"></span><strong id="hub-target-now"></strong>
+        <section class="h-target-controls">
+          <label>Grader side<select id="hub-target-side" aria-describedby="hub-alert-preview"><option value="over">Over</option><option value="under">Under</option></select></label>
+          <label><span id="hub-target-label">Target line</span><input id="hub-target-limit" type="number" inputmode="decimal" step="any" required aria-describedby="hub-alert-preview"></label>
+        </section>
+      </fieldset><p id="hub-alert-preview" role="status" hidden></p><label>Name<input id="hub-save-name" maxlength="48" required autocomplete="off"></label><p id="hub-save-note">Saved to your account.</p><div><button value="cancel" formnovalidate>Cancel</button><button id="hub-save-confirm" value="save">Save</button></div></form></dialog>`);
   // audit 2026-11-05 A1: a full path, so the link opens the research board on All sports from every classic page (CS2, LoL, Sports)
   const entry=document.createElement('a');entry.href='/#all-sports';entry.className='h-entry';entry.textContent='All sports research';
   installV2();
@@ -6961,20 +7096,39 @@ export function mount(C) {
     if(set&&p&&!p.hidden&&p.dataset.for==='game'){clearTimeout(H.bmGamesT);H.bmGamesT=setTimeout(()=>{if(!p.hidden&&p.dataset.for==='game'&&!H.generating)gamesPanel(true);},400);}
   });
   generationSummary();
-  $('hub-save-name').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();$('hub-save-confirm').click();}});
+  for(const id of ['hub-save-name','hub-target-limit'])$(id).addEventListener('keydown',e=>{
+    if(e.key==='Enter'&&!e.isComposing){e.preventDefault();$('hub-save-confirm').click();}
+  });
+  $('hub-target-limit').addEventListener('input',targetPreview);
+  $('hub-target-side').addEventListener('change',targetPreview);
+  $('hub-save-dialog').querySelector('form').addEventListener('submit',e=>{
+    if(e.submitter?.value!=='save')return;
+    if(!$('hub-save-name').value.trim()){e.preventDefault();$('hub-save-name').focus();return;}
+    if(H.targetDraft){
+      H.savedFilters=targetPreview();
+      if(!H.savedFilters)e.preventDefault();
+    }
+  });
   $('hub-save-dialog').addEventListener('close',()=>{
-    /* focus returns to the Views button the dialog was opened from (its menu item is hidden by then) */
-    if(isOpen()&&H.section==='board')$('hub-views-toggle').focus({preventScroll:true});
+    const draft=H.targetDraft;
+    H.targetDraft=null;
+    if(draft)draft.button?.focus({preventScroll:true});
+    else if(isOpen()&&H.section==='board')$('hub-views-toggle').focus({preventScroll:true});
     if($('hub-save-dialog').returnValue!=='save')return;
-    const name=$('hub-save-name').value.trim();if(!name)return;
-    /* N6: a view or alert saved where Minimum grade is hidden (no letters on the tab) saves what the board applies there */
-    const v={id:Date.now().toString(36),name,filters:{...filters(),minGrade:gradeFilterOn()?H.minGrade:'all'}};
-    if(H.research?.active()){
+    const name=$('hub-save-name').value.trim();if(!name||draft&&!H.savedFilters)return;
+    /* Save the exact conditions previewed. A card target is independent of board research filters. */
+    const v={id:Date.now().toString(36),name,filters:H.savedFilters||{...filters(),minGrade:gradeFilterOn()?H.minGrade:'all'}};
+    if(!draft&&H.research?.active()){
       if(H.saveKind==='alert')return C.say('Advanced research filters apply to saved views. Clear them to create an alert with the board filters.');
       v.filters.research=H.research.snapshot();
     }
-    if(H.saveKind==='alert'){H.alerts=[...H.alerts,v].slice(-12);checkAlerts();}else H.views=[...H.views,v].slice(-12);
-    savePreferences();paintBoard();C.say(H.saveKind==='alert'?(BG?'Alert saved. Turn on Whop delivery under Alerts to get it when Grader is closed.':'Live highlight saved for this research screen.'):'Research view saved.',...(QOL()&&H.saveKind==='alert'?[()=>section('alerts'),'Open Alerts']:[]));
+    if(H.saveKind==='alert'){
+      if(H.alerts.length>=12)return C.say('Remove an alert to add another.');
+      H.alerts=[...H.alerts,v];checkAlerts();
+    }else H.views=[...H.views,v].slice(-12);
+    savePreferences();
+    if(draft)return C.say('Alert saved. '+targetCondition(v.filters)+'.');
+    paintBoard();C.say(H.saveKind==='alert'?(BG?'Alert saved. Turn on Whop delivery under Alerts to get it when Grader is closed.':'Live highlight saved for this research screen.'):'Research view saved.',...(QOL()&&H.saveKind==='alert'?[()=>section('alerts'),'Open Alerts']:[]));
   });
   if(P('report')){   /* SCOUT_PARITY_REPORT: one report per line and reason; it goes to the Grader team's data issues list */
     const reasons=Array.isArray(PAR.reasons)?PAR.reasons:[];
