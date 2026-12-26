@@ -89,7 +89,7 @@ OUTSIDE = "#dock .acts [data-out]"
 @pytest.mark.parametrize("size", SIZES)
 def test_from_the_first_screen_to_paid_in_the_app_and_signed_in(way, size):
     w = way(size=size)
-    w.tap("#dock [data-act='start']"); w.scene(0)
+    w.tap("#dock [data-act='start']"); w.tap("[data-go=full]"); w.scene(0)
     w.tap("#skip"); w.scene(4)
     w.tap("[data-act='plan'][data-id='yearly']"); w.fits()
     assert w.names(ACTS) == TWO
@@ -153,7 +153,7 @@ def test_the_screen_after_coming_back_fits_every_phone(way, size):
 
 def test_back_leads_through_the_pay_page_to_the_same_plan_and_to_the_start(way):
     w = way()
-    w.tap("#dock [data-act='start']"); w.scene(0)
+    w.tap("#dock [data-act='start']"); w.tap("[data-go=full]"); w.scene(0)
     w.tap("#skip"); w.scene(4)
     w.tap("[data-act='plan'][data-id='weekly']")
     w.tap("#dock .cta")
@@ -167,7 +167,10 @@ def test_back_leads_through_the_pay_page_to_the_same_plan_and_to_the_start(way):
     w.paid({"result": "payment", "paymentId": "pay_abcdef1"})
     w.on("body[data-state='done']")
     p.go_back(); w.scene(4)
-    w.tap("#signin"); w.on("html[data-open='in']")
+    # A recent payment returns to sign-in only. Do not offer another purchase.
+    p.locator("#dock .cta[data-login]").wait_for()
+    assert not p.locator("#rails [data-act=plan], #dock [data-act=apple], #dock [data-out]").count()
+    w.tap("#dock .cta[data-login]"); w.on("html[data-open='in']")
     p.go_back(); w.on("html[data-open='']")
     w.tap("#top [data-act='back']"); w.scene(0)
     w.tap("#top [data-act='back']"); w.scene("door")

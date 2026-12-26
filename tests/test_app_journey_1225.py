@@ -29,7 +29,7 @@ LATER = "(h => { const now = Date.now.bind(Date); Date.now = () => now() + h * 3
 WAITED = "(n => { performance.now = () => n() + 7000; })(performance.now.bind(performance))"
 # words of the plans printed over words of the list under them, and list rows, sports or logos cut by the edge above the buttons
 MIXED = """() => { const box = s => [...document.querySelectorAll(s)].filter(e => e.checkVisibility({opacityProperty: true}) && e.textContent.trim()).map(e => { const g = document.createRange(); g.selectNodeContents(e); return [e.textContent, g.getBoundingClientRect()]; });
-  const bad = [], more = document.querySelector('#more').getBoundingClientRect(), list = [...box('.gets li span'), ...box('.names')], plans = [...box('.stop b, .stop span, .stop small, .stop em'), ...box('.knob span')];
+  const bad = [], more = document.querySelector('#tour[data-neat] .gets, #tour:not([data-neat]) #more').getBoundingClientRect(), list = [...box('.gets li span'), ...box('.names')], plans = [...box('.stop b, .stop span, .stop small, .stop em'), ...box('.knob span')];
   for (const [a, r] of plans) for (const [b, q] of list) if (Math.min(r.right, q.right) - Math.max(r.left, q.left) > 0 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 1) bad.push(a + ' on ' + b);
   for (const [a, r] of plans) for (const [b, q] of plans) if (a !== b && !a.includes(b) && !b.includes(a) && Math.min(r.right, q.right) - Math.max(r.left, q.left) > 0 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 4) bad.push(a + ' on ' + b);
   for (const e of document.querySelectorAll('.gets li, .names, .logos')) { const r = e.getBoundingClientRect(); if (r.height && (r.top < more.top - 1 || r.bottom > more.bottom + 1)) bad.push('cut: ' + e.textContent.slice(0, 20)); }
@@ -65,6 +65,24 @@ def tapped(p):
 
 
 # ---------------------------------------------------------------- the way there
+def test_plan_keys_change_only_the_selected_offer_without_ordering(plan):
+    p = plan()
+    assert "Auto-build full slips in one tap" in p.locator("#more .gets").text_content()
+    assert "Ask Genie about the board or any player" in p.locator("#more .gets").text_content()
+    assert "7 ways" not in p.locator("#more").text_content()
+    for key, expected in [("ArrowDown", "yearly"), ("ArrowRight", "monthly"),
+                          ("ArrowLeft", "yearly"), ("ArrowUp", "monthly"),
+                          ("End", "yearly"), ("Home", "monthly")]:
+        current = p.locator("#rails [role=radio][aria-checked=true]")
+        assert current.get_attribute("tabindex") == "0"
+        assert p.locator("#rails [role=radio][tabindex='0']").count() == 1
+        current.press(key)
+        assert current.get_attribute("data-id") == expected
+        assert current.evaluate("el => el === document.activeElement")
+        assert p.locator(PAY).inner_text() == SUB[expected]
+    assert not p.evaluate("__sent.some(([,m]) => ['subscribe','restore'].includes(m.action))")
+
+
 def test_from_the_opening_screen_to_apples_sheet_in_two_taps(phone, sells):
     make, show = phone
     p = show(make(shell="priceless", direct=True))
@@ -162,7 +180,12 @@ def test_the_plan_step_says_price_period_apple_and_how_to_leave(plan, size):
         p.locator(f"[data-act='plan'][data-id='{key}']").tap()
         assert dock(p)[0] == SUB[key]
         b, small = p.locator(PAY).bounding_box(), " ".join(p.locator("#dock .fine").inner_text().split())
-        assert b["height"] >= 44 and b["y"] + b["height"] <= size[1]                             # there without scrolling
+        assert b["height"] >= 44 and (size[1] < 640 or b["y"] + b["height"] <= size[1])
+        p.locator(PAY).scroll_into_view_if_needed()
+        assert p.locator(PAY).evaluate("""el => {
+          const r = el.getBoundingClientRect();
+          return r.top >= 0 && r.bottom <= innerHeight && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        }""")
         price = {"month": "$19.99 a month", "year": "$199.99 a year"}[every]
         assert small == f"Prop Grader Pro, {price}. Renews through Apple every {every} until you cancel in Settings, at least 24 hours before."
         assert p.locator("#dock .links a").evaluate_all("l => l.map(a => a.getAttribute('href'))") == ["/privacy", "/terms", "/contact"]
@@ -287,6 +310,12 @@ def test_a_fault_says_the_sentence_and_the_way_on_works(plan, size):
     text = "Prop Grader didn't answer. Check your connection and tap Subscribe again. No <b>purchase</b> was started."
     tapped(p); say(p, "checking"); say(p, "failed", text)
     note = p.locator("#dock [role='alert']")
+    assert note.evaluate("""n => {
+        const alert = n.getBoundingClientRect(), retry = document.querySelector('#dock [data-act=apple]');
+        const r = retry.getBoundingClientRect(), top = document.querySelector('#top').getBoundingClientRect().bottom;
+        return alert.top >= top && alert.bottom <= r.top && r.bottom <= innerHeight + 1 &&
+          retry.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+    }""")
     assert note.inner_text().strip() == text and note.locator("b").count() == 0                  # words, never markup
     assert dock(p)[0] == SUB["monthly"].replace("Subscribe", "Try again") and p.locator("#dock [data-act='restore']").is_visible()
     clean(p)
@@ -584,7 +613,7 @@ def test_a_plan_on_whop_that_waits_for_its_payment_finds_no_way_round_to_the_pla
     p = show(make(shell="priceless", direct=True, session=cookie(False)))
     p.evaluate(PRICES)
     p.locator("#in .back").tap(); p.wait_for_function("document.documentElement.dataset.open === ''")
-    p.locator("#dock [data-act='start']").tap(); p.wait_for_selector("#tour[data-scene='0']")
+    p.locator("#dock [data-act='start']").tap(); p.locator("[data-go=full]").tap(); p.wait_for_selector("#tour[data-scene='0']")
     p.locator("#skip").tap(); p.wait_for_selector("#tour[data-scene='4']")
     assert dock(p) == ["Update your card on Whop"] and out(p) == 0 and p.locator(".stop").count() == 0
 
@@ -731,14 +760,24 @@ def test_the_headline_can_be_seen_and_the_list_stands_inside_its_box(plan, size)
     assert min(gap) >= (6 if boxed else 0), gap
 
 
-@pytest.mark.parametrize("size,want", [((430, 839), 3), ((402, 778), 2), ((320, 568), 0)])
-def test_a_piece_of_the_board_stands_over_the_gains_where_there_is_room(plan, size, want):
-    """owner, 2026-12-25: "This looks terrible". Saved examples, called a replay, an ordinary mix; whole rows or none."""
+@pytest.mark.parametrize("size", [(430, 839), (402, 778), (320, 568)])
+def test_every_replay_row_remains_reachable_below_the_plans(plan, size):
     p = plan(size=size)
-    p.wait_for_timeout(300)
+    want = 3
+    top = p.locator("#top").bounding_box()
+    p.locator(".frame").evaluate("e => e.scrollTop = e.scrollHeight")
+    p.wait_for_function("document.querySelector('.frame').scrollTop > 0")
+    assert p.locator("#top").bounding_box() == top
+    for row in p.locator(".peek .row").all():
+        row.evaluate("e => e.scrollIntoView({block:'center'})")
+        assert row.evaluate("""e => {
+          const r = e.getBoundingClientRect();
+          return r.top >= document.querySelector('#top').getBoundingClientRect().bottom &&
+            r.bottom <= innerHeight && e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        }""")
     rows = p.evaluate("""() => [...document.querySelectorAll('.peek .row')].filter(e => e.getClientRects().length).map(e => {
       const r = e.getBoundingClientRect(), b = document.querySelector('.peek').getBoundingClientRect(), g = document.querySelector('.gets').getBoundingClientRect(), h = document.querySelector('#head').getBoundingClientRect();
-      return {t: e.innerText, in: r.top >= b.top && r.bottom <= b.bottom + 1 && b.bottom <= g.top && b.top >= h.bottom}; })""")
+      return {t: e.innerText, in: r.top >= b.top && r.bottom <= b.bottom + 1 && b.top >= g.bottom && b.top >= h.bottom}; })""")
     assert len(rows) == want and all(x["in"] for x in rows), rows
     assert p.locator(".gets li:visible").count() == 3
     if want:

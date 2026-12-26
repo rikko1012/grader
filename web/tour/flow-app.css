@@ -1,0 +1,222 @@
+/* A reading surface and a thumb action. The vertical drag on the line
+   comparison keeps its own viewport. It never competes with a page scroll. */
+.tour-scroll{display:contents}
+#tour[data-app] :is(.tour-scroll,.inspect,.path-menu,.build-scroll,.ask-log,.frame,#cover){
+ overscroll-behavior-y:contain;scrollbar-width:thin;scrollbar-color:#739bbe66 transparent}
+/* Proportions are in CSS pixels at the device's native width. Short phones
+   can scroll instead of shrinking all of the artwork and type to fit. */
+#tour[data-cover][data-stage=door]:not([data-expanded]) #cover{
+ overflow-y:auto;overflow-x:hidden;scroll-padding-block:18px;justify-content:safe center}
+#tour[data-cover]:not([data-expanded]) #cover .arena{
+ --ticket:clamp(60px,16.4vw,68px);--bounds:max(0px,calc((100% - clamp(264px,77vw,338px)) / 2));
+ margin-top:clamp(12px,3.2dvh,30px);min-height:clamp(203px,min(70vw,36dvh),290px);
+ max-height:min(94vw,44dvh,390px)}
+#tour[data-cover] #cover .editions{flex:none;margin:16px auto 0;gap:clamp(5px,1.6vw,10px)}
+#tour[data-cover] #cover .copy{flex:none}
+#tour[data-cover] #cover .copy .hook{font:770 clamp(25px,7.3vw,32px)/1.11 var(--athlete);letter-spacing:-.042em}
+#tour[data-cover] #cover .copy .hook em{display:block}
+#tour[data-cover] #cover[data-sport] .copy{margin-block:clamp(22px,4dvh,44px) clamp(22px,4.4dvh,45px)}
+#tour[data-cover][data-stage=door]:not([data-expanded]) #dock{padding-inline:clamp(20px,7vw,34px)}
+@media(max-height:685px){
+ #tour[data-cover] #cover[data-sport] .copy{margin-block:16px 17px}
+ #tour[data-cover]:not([data-expanded]) #cover .arena{margin-top:11px}
+ #tour[data-cover] #cover .editions{margin-top:9px}
+}
+#tour[data-cover] #cover .arena .surname small{display:block}
+#tour[data-cover] #cover .arena .card-grade{top:max(1px,calc(5% - 12px))}
+#tour[data-cover][data-stage=door] #dock{background:#080b11;box-shadow:0 -14px 18px -10px #080b11;z-index:3;padding-top:10px}
+#tour[data-cover][data-stage=door] #dock .member-access{margin-block:5px 6px;min-height:48px;border-top:0}
+#tour[data-cover][data-stage=door] #dock .tools button:not([hidden]){min-height:48px}
+#tour[data-cover][data-stage=door][data-expanded] #dock :is(.acts,.tools,.member-access){display:none}
+#tour[data-cover][data-expanded][data-stage=door] #dock{padding:14px var(--pad) 15px;border-top:1px solid #b5dbff17}
+#tour[data-cover][data-expanded][data-stage=door] #dock .continue-study{height:auto;min-height:49px;font-size:16px}
+#tour[data-cover][data-expanded][data-stage=door] #top{z-index:5}
+#tour[data-cover][data-expanded] #cover .inspect{
+ --space:22px;display:block;position:relative;isolation:isolate;scroll-padding:62px 0 19px;
+ padding:0 var(--pad) 26px;overflow:auto;background:radial-gradient(100% 330px at 10% 0,#14283c,transparent),#090f17}
+#tour[data-cover][data-expanded] .inspect:before{content:"";display:block;position:sticky;top:0;z-index:3;height:49px;
+ margin:0 calc(-1 * var(--pad)) -49px;background:#0c1521;border-bottom:1px solid #cbe5ff14}
+#tour[data-cover][data-expanded] #cover .inspect .return{position:sticky;top:2px;z-index:4;margin-block:2px;font-size:15px}
+#tour[data-cover][data-expanded] #cover .inspect .source{position:sticky;float:right;top:2px;left:auto;transform:none;z-index:4;
+ height:44px;line-height:44px;margin:2px calc(50% - 10px) 0 0;transform:translateX(50%);font-size:12px}
+#tour[data-cover][data-expanded] #cover .dossier{--f:49px;padding:24px 0;gap:13px}
+#tour[data-cover][data-expanded] #cover .dossier b{font-size:clamp(21px,5.6vw,25px)}
+#tour[data-cover][data-expanded] #cover .dossier small{font-size:14px}
+#tour[data-cover][data-expanded] #cover .research{display:flex;flex-direction:column}
+#tour[data-cover][data-expanded] #cover .lines button{min-height:46px;font-size:14px}
+#tour[data-cover][data-expanded] #cover .form-head{margin:28px 0 17px;gap:6px;flex-wrap:wrap}
+#tour[data-cover][data-expanded] #cover .form-head b{font-size:17px}
+#tour[data-cover][data-expanded] #cover .histogram{flex:none;height:clamp(164px,45vw,206px)}
+#tour[data-cover][data-expanded] #cover .research .counts{margin-block:14px 26px;font-size:15px}
+#tour[data-cover][data-expanded] #cover .verdict{padding:20px 16px}
+#tour[data-cover][data-expanded] #cover .grade-scale{margin:21px 0 16px}
+#tour[data-cover][data-expanded] #cover .whygrade{font-size:15px;line-height:1.5}
+#tour[data-cover][data-expanded] #cover .model b{font-size:clamp(24px,6.3vw,28px)}
+#tour[data-cover][data-expanded] #cover .model span:not(.g){font-size:13px}
+#tour[data-expanded] #cover[data-sport=cs2] .contest{margin:18px 0 26px;height:auto;min-height:132px}
+#tour[data-expanded] #cover[data-sport=cs2] .duel-market{margin-bottom:29px}
+#tour[data-expanded] #cover .duel-market>div{margin-top:10px;gap:10px}
+#tour[data-expanded] #cover .duel-market small{font-size:14px}
+#tour[data-expanded] #cover .duel-market button{min-height:52px}
+#tour[data-expanded] #cover[data-sport=cs2] .research h3{font-size:20px}
+#tour[data-expanded] #cover[data-sport=cs2] .research p{font-size:15px;margin:5px 0 10px}
+#tour[data-expanded] #cover[data-sport=cs2] .versus>div{--f:38px;height:64px;padding-inline:7px}
+#tour[data-expanded] #cover .versus small{font-size:12px}
+#tour[data-expanded] #cover .versus>div span:not(.face){font-size:15px}
+@media(max-height:600px){
+ #tour[data-cover][data-stage=door] #dock .member-access{margin-block:0 2px;min-height:44px}
+}
+@media(max-width:359px){
+ #tour[data-cover][data-expanded] #cover .inspect .source{margin-right:54%;font-size:11px}
+ #tour[data-cover][data-expanded] #cover .dossier{--f:43px;gap:11px}
+ #tour[data-cover][data-expanded] #cover .lines button,#tour[data-cover][data-expanded] #cover .dossier small{font-size:13px}
+ #tour[data-cover][data-expanded] #cover .form-head{display:grid;gap:7px}
+ #tour[data-cover][data-expanded] #cover .form-head .hint{font-size:12px}
+}
+@media(max-width:899px){
+ #tour[data-app]:is([data-builder],[data-stage=board]) .frame{
+   grid-template-areas:"top" "book" "dock";grid-template-rows:auto minmax(0,1fr) auto}
+ #tour[data-app]:is([data-builder],[data-stage=board]) .tour-scroll{
+   grid-area:book;min-height:0;display:flex;flex-direction:column;overflow-y:auto;overflow-x:hidden;
+   isolation:isolate;scroll-padding-block:12px 20px;position:relative;overflow-anchor:none}
+ #tour[data-app]:is([data-builder],[data-stage=board]) .tour-scroll>*{flex:none}
+ #tour[data-app]:is([data-builder],[data-stage=board]) #field{height:44px;touch-action:pan-y;margin-top:16px}
+ #tour[data-app]:is([data-builder],[data-stage=board]) #head{min-height:auto;padding:20px var(--pad) 3px}
+ #tour[data-app]:is([data-builder],[data-stage=board]) #head h1{font-size:clamp(24px,6.6vw,29px);line-height:1.14}
+ #tour[data-app]:is([data-builder],[data-stage=board]) #head p{font-size:14px;line-height:1.5;margin-top:9px}
+ /* The glow travels with the content, including after changing sports or resizing. */
+ #tour[data-app]:is([data-builder],[data-stage=board]) .sky i:not(.grain){opacity:0}
+ #tour[data-app]:is([data-builder],[data-stage=board]) #field:before{content:"";position:absolute;z-index:-1;
+   pointer-events:none;inset:50% 0 auto;height:min(40dvh,250px);
+   background:radial-gradient(96% 98% at 50% 0,#309cff61,transparent 80%),linear-gradient(#1c7af62b,transparent)}
+ #tour[data-app]:is([data-builder],[data-stage=board]) #dock{padding:14px var(--pad);border-top:1px solid #e7edff16;background:#090e15}
+ #tour[data-app]:is([data-builder],[data-stage=board]) #dock .cta{min-height:49px;font-size:16px}
+ #tour[data-app]:is([data-builder],[data-stage=board]) .tour-scroll .rmain{height:auto;min-height:62px;padding-block:11px}
+ #tour[data-app]:is([data-builder],[data-stage=board]) .tour-scroll .rmain .rn small{margin-top:3px}
+ #tour[data-app][data-builder] #more{overflow:visible;container-type:normal}
+ #tour[data-builder] #head .compare-builds{top:16px}
+ #tour[data-builder] .build{padding:0 var(--pad) 28px}
+ #tour[data-builder] .build h2{font-size:20px;line-height:1.26;margin:29px 0 0}
+ #tour[data-builder] .build #built{margin-top:8px;min-height:0;line-height:1.5;font-size:14px}
+ #tour[data-builder] .modes{gap:12px;margin-top:19px}
+ #tour[data-builder] .build .chip{min-height:57px;font-size:14px;padding:11px;gap:8px}
+ #tour[data-builder] .build .chip svg{width:19px}
+ #tour[data-builder] #leg-note{scroll-margin:18px 0}
+ #tour[data-builder] #leg-note.leg-open{border:0;border-radius:15px;padding:17px;background:#14202e;gap:14px;min-height:92px}
+ #tour[data-builder] #leg-note small{margin-bottom:4px;line-height:1.4}
+ #tour[data-builder] #leg-note.leg-idle{margin-top:16px}
+ #tour[data-stage=board] #slip{padding-top:0}
+ #tour[data-stage=board] #slip .panel{overflow:visible;flex:none}
+ #tour[data-stage=board] #slip .scroll{overflow:visible;flex:none;mask:none;-webkit-mask:none;padding-bottom:0}
+ #tour[data-app][data-stage=board] .tour-scroll{scroll-padding-block-start:70px}
+ #tour[data-stage=board] .sports{position:sticky;top:0;z-index:4;background:#0c131c;padding-block:12px;margin-block:0 12px}
+ #tour[data-stage=board] .sports .chip{height:44px;min-width:44px}
+ #tour[data-stage=board] .sports .chip:after{inset:0}
+ #tour[data-stage=board] .row{scroll-margin-top:7px}
+}
+
+
+/* An optional starting point with real images from the current replay. */
+dialog:is(.tour-path,.trial-build)[open]{display:flex;flex-direction:column;max-height:min(94dvh,var(--limit))}
+.app-sheet.tour-path>header{flex:none;padding-block:25px 22px;align-items:start;position:relative;z-index:1;box-shadow:0 14px 15px -12px #0e151fa1}
+.app-sheet.tour-path .path-bottom{position:relative;flex:none;box-shadow:0 -11px 14px -8px #0e151fe0}
+.app-sheet.tour-path .path-menu{scroll-padding-block:20px}
+#tour-path-title{text-wrap:balance;max-width:11em;font-size:clamp(23px,6.4vw,27px);line-height:1.14;letter-spacing:-.035em}
+.tour-path>header button{flex:none}
+.path-menu,.build-scroll{overflow-y:auto;min-height:0}
+.path-menu{padding-inline:var(--space)}
+.path-menu button{display:grid;align-items:center;width:100%;grid-template-columns:53px minmax(0,1fr) 16px;
+ min-height:85px;padding:17px 0;gap:14px;border-bottom:1px solid #9ac5ff25}
+.path-menu button:active{background:#132236}
+.path-menu button>span:first-child{display:flex;align-items:center;justify-content:center;--f:39px;--lg:26px}
+.path-menu button>span:first-child:has(.face+.face){--f:25px}
+.path-menu button .lg+.lg{margin:14px 0 0 -7px}
+.path-menu .face+.face{margin-left:-11px}
+.path-menu button>span:nth-child(2){display:grid;gap:5px}
+.path-menu b{font:730 clamp(15px,4.1vw,17px)/1.2 var(--athlete);letter-spacing:-.022em}
+.path-menu small{font:450 14px/1.42 var(--body);color:#b7c7d8}
+.path-menu span svg{width:27px;stroke:#92d6ff;stroke-width:1.6}
+.path-menu button>svg{width:16px;color:#a4c3db}
+.path-bottom{padding:17px var(--space) var(--lower)}
+.path-bottom button{display:flex;align-items:center;justify-content:center;background:#c3e5ff;color:#051627;
+ border-radius:14px;min-height:49px;width:100%;gap:10px;font:750 16px/1.2 var(--athlete);letter-spacing:-.03em}
+.path-bottom svg{width:18px;height:18px}
+.build-scroll{padding-block:8px var(--lower)}
+.trial-result p,.trial-result>small{margin:22px var(--space) 0;display:block;font:650 16px/1.35 var(--body);color:#f1f6ff}
+.trial-result>small{font:450 15px/1.45 var(--body);margin-top:5px;color:#bcd3e9}
+.trial-modes{margin:20px var(--space) 6px;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.trial-modes button{display:flex;align-items:center;gap:9px;min-height:56px;border-radius:15px;padding:12px;box-shadow:0 0 0 1px #c2e3ff30 inset;
+ background:#121f2d;font:590 14px/1.2 var(--body)}
+.trial-modes button[aria-pressed=true]{box-shadow:0 0 0 2px #7acfff inset;background:#203a53}
+.trial-modes button svg{width:20px;flex:none;stroke-width:1.8;color:#9cd8ff}
+
+/* Checkout reads in chapters: inclusion, period, payment, and replay.
+   Keep the quoted price and the purchase-specific notice in normal flow. */
+#tour[data-app][data-neat][data-stage=last] .frame{
+ display:flex;flex-direction:column;position:relative;min-height:0;overflow-x:hidden;overflow-y:auto;overflow-anchor:none;
+ max-width:560px;margin:0 auto;isolation:isolate;scroll-padding-block:calc(62px + env(safe-area-inset-top)) 22px}
+#tour[data-neat][data-stage=last] .frame>*,
+#tour[data-neat][data-stage=last] .tour-scroll>*{flex:none}
+#tour[data-neat][data-stage=last] #top{position:sticky;top:env(safe-area-inset-top);height:53px;z-index:6;
+ background:#0b1420;border-bottom:1px solid #aad7ff17}
+#tour[data-neat] #top:before{content:'';position:absolute;bottom:100%;width:100%;height:env(safe-area-inset-top);background:#0b1420}
+#tour[data-app][data-neat][data-stage=last] .frame:has(#dock .told) #head{display:block}
+#tour[data-neat][data-stage=last] #head{padding:29px var(--pad) 0;min-height:0;order:1}
+#tour[data-neat][data-stage=last] #head h1{font-size:clamp(25px,6.9vw,30px);line-height:1.14}
+#tour[data-neat][data-stage=last] #head p{font-size:15px;line-height:1.5;margin-top:9px}
+#tour[data-neat][data-stage=last] #more{display:contents;container-type:normal}
+#tour[data-neat][data-stage=last] #more .gets{order:2;flex:none;gap:0;margin:20px 0 26px;padding-inline:var(--pad)}
+#tour[data-neat][data-stage=last] #more .gets li{font:550 clamp(14px,3.85vw,16px)/1.4 var(--body);
+ min-height:53px;white-space:normal;gap:12px}
+#tour[data-neat] #more .gets li+li{border-top:1px solid #d2e5ff1a}
+#tour[data-neat] .plan-try{width:100%;display:flex;gap:12px;align-items:center;padding:14px 0;letter-spacing:-.018em}
+#tour[data-neat] .plan-try span:not(.plan-apps){flex:1;min-width:0;text-wrap:balance}
+#tour[data-neat] .plan-try[data-act=coverage]{gap:8px}
+#tour[data-neat] .plan-try .plan-apps{flex:none;gap:3px}
+@media(max-width:374px){#tour[data-neat] .plan-try .plan-apps .lg:nth-child(n+3){display:none}}
+#tour[data-neat] .plan-try svg:last-child{margin-left:auto;width:17px}
+#tour[data-neat] .plan-try:active{color:#89d5ff}
+#tour[data-app][data-neat][data-stage=last] #field{order:3;text-align:left;touch-action:pan-y;margin:0;overflow:visible}
+#tour[data-neat][data-stage=last] #rails>div{gap:12px;padding-inline:var(--pad)}
+#tour[data-app][data-neat][data-stage=last] .stop{min-height:69px;padding-block:13px}
+#tour[data-neat][data-stage=last] .stop :is(small,em){font-size:14px}
+#tour[data-neat][data-stage=last] .stop span{font-size:17px}
+#tour[data-app][data-neat][data-stage=last] #dock{order:4;padding:20px var(--pad) 6px;width:100%}
+#tour[data-app][data-neat][data-stage=last] #dock .acts{gap:12px}
+#tour[data-app][data-neat][data-stage=last] #dock .cta{min-height:50px;height:auto;padding-block:14px;font-size:16px}
+#tour[data-app][data-neat][data-stage=last] #dock .acts .fine{margin:0 3px 7px;font-size:13px;line-height:1.52;text-wrap:pretty}
+#tour[data-app][data-neat][data-stage=last] #dock .acts:has(.fine){display:flex;flex-direction:column;align-items:stretch}
+#tour[data-app][data-neat][data-stage=last] #dock .plus{height:auto;min-height:68px;border-radius:15px;padding:12px 6px 13px;gap:6px;background:#121d2b;
+ box-shadow:inset 0 0 0 1px #b3dfff29}
+#tour[data-neat] #dock .links{margin-block:8px}
+#tour[data-neat][data-stage=last] .plan-proof{order:5;flex:none;padding:42px 0 22px;margin-top:14px;border-top:1px solid var(--hair)}
+#tour[data-neat][data-stage=last] .plan-proof:before{content:"From your tour";display:block;margin:0 var(--pad) 16px;
+ font:740 21px/1.2 var(--athlete);letter-spacing:-.03em}
+#tour[data-neat] #more .peek .rmain{min-height:65px}
+#tour .plan-footer{display:none}
+#tour[data-neat] .plan-footer{order:6;flex:none;display:grid;justify-items:center;gap:12px;margin:12px var(--pad) 0;
+ border-top:1px solid #c2dcfa20;text-align:center;padding-block:30px 22px}
+.plan-footer figure{display:grid;gap:10px}
+.plan-footer blockquote{font:750 20px/1.3 var(--athlete);letter-spacing:-.035em}
+.plan-footer figcaption{font-size:14px;color:#bccbdf}
+@media(max-width:359px){
+ #tour[data-neat][data-stage=last] #head h1{font-size:24px}
+ #tour[data-neat][data-stage=last] #more .gets li{gap:7px}
+ #tour[data-neat][data-stage=last] #more .gets li:first-child{flex-wrap:wrap}
+ #tour[data-neat][data-stage=last] .stop{column-gap:6px}
+ #tour[data-neat][data-stage=last] .stop span{font-size:17px}
+ #tour[data-neat] #more .gets .plan-apps{gap:2px}
+ .path-menu button{gap:9px;grid-template-columns:52px minmax(0,1fr) 16px}
+ .trial-modes button{padding:9px;font-size:13px}
+}
+
+
+dialog.tour-coverage[open]{display:flex;flex-direction:column;max-height:min(92dvh,var(--limit))}
+.tour-coverage>header,.tour-coverage>.ask-switch{flex:none}
+.tour-coverage .catalog{min-height:0;overflow-y:auto;overscroll-behavior-y:contain;padding:0 var(--space) var(--lower);margin-top:15px}
+.tour-coverage .catalog p{color:#c4d8e9;font:480 15px/1.44 var(--body);margin:5px 0 18px}
+.tour-coverage .catalog ul{display:grid;padding:0;grid-template-columns:repeat(2,minmax(0,1fr));list-style:none;column-gap:16px}
+.tour-coverage .catalog li{--lg:27px;display:flex;gap:10px;align-items:center;min-height:62px;
+ font:640 clamp(14px,4vw,17px)/1.3 var(--body);letter-spacing:-.022em;border-top:1px solid #b4d8fe22;padding:10px 0}
+.tour-coverage .catalog li svg{width:26px;height:26px;stroke-width:1.65;color:#8fd7ff}
+@media(max-width:359px){.tour-coverage .catalog li{--lg:23px;gap:7px}}
