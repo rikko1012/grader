@@ -9,6 +9,8 @@ from collections import Counter, defaultdict
 import json
 from math import isfinite
 
+from history_point import fantasy, offer_stats
+
 NFL_FIELDS = {
     "rush_yds": "rushing.rushingYards",
     "rush_att": "rushing.rushingAttempts",
@@ -61,6 +63,7 @@ PERIODS = {"q1": (1,), "q2": (2,), "q3": (3,), "q4": (4,), "first_half": (1, 2),
 RECEIVED = ("Passing Touchdown", "Pass Reception")
 THROWN = (*RECEIVED, "Pass Incompletion", "Pass Interception Return", "Interception Return Touchdown")
 RAN = ("Rush", "Rushing Touchdown")
+SNAP = frozenset((*THROWN, *RAN, "Sack"))
 
 
 def number(x):
@@ -106,15 +109,63 @@ def valid_plays(plays, expected):
     )
 
 
-def football(plays, boxes):
+def _presence(appeared, roles, period):
+    for role in ("passer", "receiver", "rusher"):
+        for athlete in roles.get(role, ()):
+            appeared[athlete].add(period)
+
+
+def _clean_before(total, series, part, flagged, by_q, extra):
+    """A later bad yardage must not erase a player's verified first carry or Q1.
+
+    The event feed reports the *play's* net gain on some accepted penalties
+    and lost fumbles. Only use earlier, unchanged snaps. Never use a yardage
+    inferred by subtraction in any result. The final totals, designation,
+    count, and TD ledger must allow exactly one exceptional play.
+    """
+    if len(flagged) != 1:
+        return
+    i = flagged[0]
+    q, _, scored = series[i]
+    yards = total.get(part + "_yds")
+    if (scored or not number(yards) or int(yards) != yards
+            or any(y != int(y) or abs(y) > 99 for _, y, _ in series)):
+        return
+    rest = [v for idx, (_,v,_) in enumerate(series) if idx != i]
+    balance = yards - sum(rest)
+    if not -99 <= balance <= 99:
+        return
+    longest = total.get({"rush":"longest_rush","rec":"longest_reception","pass":"longest_completion"}[part])
+    if (longest is not None and longest != max([balance, *rest])) or (part == "rush" and longest is None):
+        return
+    if part == "rush" and i > 0:
+        extra[offer_stats.FIRST_RUSH] = series[0][1]
+        if i >= 5:
+            extra["first_5_rush"] = sum(p[1] for p in series[:5])
+    if part == "rec" and i > 0:
+        extra["first_reception_yds"] = series[0][1]
+    for scope, periods in PERIODS.items():
+        if max(periods) >= q:
+            continue
+        section = [p for p in series[:i] if p[0] in periods]
+        by_q[scope][{"rush":"rush_att","rec":"rec","pass":"pass_cmp"}[part]] = len(section)
+        by_q[scope][part + "_yds"] = sum(p[1] for p in section)
+        by_q[scope][part + "_td"] = sum(p[2] for p in section)
+
+
+def football(plays, boxes, *, with_fantasy=False, parts=False):
     # Use provider roles, never text abbreviations. Bind counts AND yardage
     # to the official final before assigning anything to a quarter.
     log = defaultdict(lambda: defaultdict(list))
+    anomalies = defaultdict(list)
+    checked = None
+    appeared = defaultdict(set)
     first_td = None
     for p in plays:
         kind = p["type"]
         td = "Touchdown" in (kind or "") or str(p.get("scoring_type")).lower() == "touchdown"
-        if not td and kind not in RAN and kind not in THROWN:
+        fumble = kind in ("Fumble Recovery (Own)", "Fumble Recovery (Opponent)")
+        if not td and not fumble and kind not in RAN and kind not in THROWN and not (with_fantasy and kind == "Sack"):
             continue
         roles = defaultdict(list)
         for a in json.loads(p["athletes"] or "[]"):
@@ -124,19 +175,40 @@ def football(plays, boxes):
         def single(k):
             return roles[k][0] if len(roles[k]) == 1 else None
 
+        # A completion can be filed under its terminal fumble. Require a
+        # unique passer and receiver on the same play. A recovery on a run,
+        # sack, lateral or special team play cannot establish a reception.
+        if fumble:
+            if (td or p.get("scoring") or p.get("penalty") or not single("passer") or not single("receiver")
+                    or single("passer") == single("receiver") or roles["rusher"] or roles["lateral"]
+                    or single("fumbler") not in (single("receiver"), single("passer"))):
+                continue
+            if checked is None:
+                checked = valid_plays(plays, len(plays))
+            if not checked:
+                continue
+            kind = "Pass Reception"
         if td and first_td is None:
             first_td = single("scorer") or False
+        if with_fantasy and kind in SNAP:
+            _presence(appeared, roles, p["period"])
         y = p.get("yards")
         if not number(y):
             continue
         q = p["period"]
         if kind in RAN and single("rusher"):
+            if p.get("penalty"):
+                anomalies[single("rusher"), "rush"].append(len(log[single("rusher")]["rush"]))
             log[single("rusher")]["rush"].append((q, y, int(kind == "Rushing Touchdown")))
         if kind in THROWN and single("passer"):
             log[single("passer")]["attempt"].append((q, int(kind in RECEIVED)))
             if kind in RECEIVED:
+                if fumble or p.get("penalty"):
+                    anomalies[single("passer"), "pass"].append(len(log[single("passer")]["pass"]))
                 log[single("passer")]["pass"].append((q, y, int(kind == "Passing Touchdown")))
         if kind in RECEIVED and single("receiver"):
+            if fumble or p.get("penalty"):
+                anomalies[single("receiver"), "rec"].append(len(log[single("receiver")]["rec"]))
             log[single("receiver")]["rec"].append((q, y, int(kind == "Passing Touchdown")))
 
     out = {}
@@ -154,12 +226,21 @@ def football(plays, boxes):
             scores = part + "_td"
             if (
                 len(series) != total.get(check)
-                or sum(p[1] for p in series) != total.get(yds)
                 or sum(p[2] for p in series) != total.get(scores)
             ):
                 continue
+            if sum(p[1] for p in series) != total.get(yds):
+                flagged = anomalies.get((pid, part))
+                if flagged:
+                    if checked is None:
+                        checked = valid_plays(plays, len(plays))
+                    if checked and (part != "pass" or total.get("pass_att") == len(groups.get("attempt", ()))):
+                        _clean_before(total, series, part, flagged, by_q, extra)
+                continue
             if part == "pass" and series:
                 extra["longest_completion"] = max(r[1] for r in series)
+            if part == "rush" and series and all(y == int(y) for _, y, _ in series):
+                extra[offer_stats.FIRST_RUSH] = series[0][1]
             if part == "rush" and len(series) >= 5:
                 extra["first_5_rush"] = sum(r[1] for r in series[:5])
             if part == "rec" and series:
@@ -183,7 +264,9 @@ def football(plays, boxes):
                 by_q[scope][yds] = sum(r[1] for r in period)
                 by_q[scope][scores] = sum(r[2] for r in period)
         for name, key, low, n in (
+            (offer_stats.PASS_20, "pass_yds", 20, 4),
             ("q25_pass", "pass_yds", 25, 4),
+            (offer_stats.PASS_30, "pass_yds", 30, 4),
             ("q5_rush", "rush_yds", 5, 4),
             ("q1_reception", "rec", 1, 4),
             ("h25_rush", "rush_yds", 25, 2),
@@ -192,14 +275,27 @@ def football(plays, boxes):
         ):
             periods = ("q1", "q2", "q3", "q4") if n == 4 else ("first_half", "second_half")
             if all(key in by_q[v] for v in periods):
+                if name in (offer_stats.PASS_20, offer_stats.PASS_30):
+                    # Never call a game with no pass attempts a zero. Omit a
+                    # game if folding overtime into Q4 would change the count.
+                    final_q = by_q["q4"][key]
+                    overtime = sum(y for q, y, _ in groups.get("pass", ()) if q > 4)
+                    attempts = groups.get("attempt", ())
+                    if (not attempts or len(attempts) != total.get("pass_att")
+                            or sum(v for _, v in attempts) != len(groups.get("pass", ()))
+                            or any(y != int(y) for _, y, _ in groups.get("pass", ()))
+                            or (final_q >= low) != (final_q + overtime >= low)):
+                        continue
                 extra[name] = sum(by_q[v][key] >= low for v in periods)
         for stats in by_q.values():
             add_components("nfl", stats)
         out[pid] = {"full_game": extra, **by_q}
+    if with_fantasy:
+        football_scores(plays, boxes, out, appeared=appeared, parts=parts)
     return out
 
 
-def basketball(plays, boxes, starters):
+def basketball(plays, boxes, starters, parts=False):
     from . import nba_observed as nba
 
     extra = nba.extra_enabled() and nba.enabled() and any(
@@ -273,6 +369,8 @@ def basketball(plays, boxes, starters):
             ):
                 first = {k: sum(qtr[pid][i][k] for i in (1, 2)) for k in six}
                 half[nba.PP_SCORE] = nba.fantasy(first)
+                if parts:
+                    half["_parts"] = [first[k] for k, _, _ in fantasy.NBA]
     return out
 
 
@@ -331,9 +429,27 @@ def reconcile(boxes, players, teams):
     return valid
 
 
-def pp_scores(plays, boxes, extra):
-    """PrizePicks NFL only. No inference from a pricing multiplier or another
-    platform's fantasy line. See docs/period-inventory.md for source rules.
+def _valid_offense(stats):
+    for k in ("rush_att", "pass_att", "pass_cmp", "targets"):
+        if k in stats and (not number(stats[k]) or stats[k] < 0 or int(stats[k]) != stats[k]):
+            return False
+    attempts, catches = stats.get("pass_att", 0), stats.get("pass_cmp", 0)
+    return (
+        stats["pass_td"] <= catches <= attempts - stats["pass_int"]
+        and (catches > 0 or stats["pass_yds"] == 0)
+        and stats["rush_td"] <= stats.get("rush_att", 0)
+        and (stats.get("rush_att", 0) > 0 or stats["rush_yds"] == 0)
+        and stats["rec_td"] <= stats["rec"] <= stats.get("targets", stats["rec"])
+        and (stats["rec"] > 0 or stats["rec_yds"] == 0)
+        and stats["rush_td"] + stats["rec_td"] == stats["rush_rec_td"]
+    )
+
+
+def football_scores(plays, boxes, extra, *, appeared=None, parts=False):
+    """NFL fantasy from the same final box and verified scoring events.
+
+    PrizePicks full PPR and Underdog Pick'em half PPR have different fumble
+    and special-teams rules. See docs/period-inventory.md for provider sources.
     """
     # Split the scoring extras out of the normal yards. An interception, fumble,
     # conversion or special score must be attached to its actual play/period.
@@ -341,6 +457,9 @@ def pp_scores(plays, boxes, extra):
 
     scores = defaultdict(lambda: defaultdict(Counter))
     bad = set()
+    collect_presence = appeared is None
+    if collect_presence:
+        appeared = defaultdict(set)
     unknown_conversions = False
     tds = defaultdict(Counter)
     for p in plays:
@@ -348,7 +467,8 @@ def pp_scores(plays, boxes, extra):
         td = p.get("scoring_type") == "touchdown" or "Touchdown" in kind
         kick = kind in ("Field Goal Good", "Field Goal Missed", "Blocked Field Goal")
         interception = kind in ("Pass Interception Return", "Interception Return Touchdown")
-        if not (td or kick or interception or "Fumble" in kind):
+        snap = collect_presence and kind in SNAP
+        if not (td or kick or interception or "Fumble" in kind or snap):
             continue
         roles = defaultdict(list)
         for a in json.loads(p["athletes"] or "[]"):
@@ -361,21 +481,27 @@ def pp_scores(plays, boxes, extra):
 
         q = p["period"]
         text = (p.get("text") or "").upper()
+        if snap:
+            _presence(appeared, roles, q)
         if interception:
             scores[only("passer")][q]["pass_int"] += 1
         if "Fumble" in kind and ("Opponent" in kind or "Opp" in kind):
             scores[only("fumbler")][q]["fumbles_lost"] += 1
+            if any(part in text.partition("FUMBLE")[0] for part in ("PUNT", "KICK", "FIELD GOAL")):
+                bad.add(only("fumbler"))
         if kick:
             kicker = only("kicker")
             entry = scores[kicker][q]
             entry["fg_att"] += 1
             if kind == "Field Goal Good":
                 length = p.get("yards")
-                if not number(length) or not 10 <= length <= 85:
+                if not number(length) or length != int(length) or not 10 <= length <= 85:
                     bad.add(kicker)
                 else:
                     entry["fg"] += 1
                     entry["kick"] += 5 if length >= 50 else 4 if length >= 40 else 3
+                    if parts:
+                        entry["fg_50_plus" if length >= 50 else "fg_40_49" if length >= 40 else "fg_0_39"] += 1
             else:
                 entry["kick"] -= 1
         if not td:
@@ -389,11 +515,21 @@ def pp_scores(plays, boxes, extra):
             "Kickoff Return Touchdown",
             "Punt Return Touchdown",
             "Field Goal Return Touchdown",
-            "Fumble Recovery (Own)",
         ):
             if not scorer:
                 unknown_conversions = True
-            scores[scorer][q]["extra"] += 6
+            scores[scorer][q]["return_points"] += 6
+            if parts:
+                scores[scorer][q]["return_td"] += 1
+        elif kind == "Fumble Recovery (Own)":
+            if not scorer:
+                unknown_conversions = True
+            elif any(part in text.partition("TOUCHDOWN")[0] for part in ("PUNT", "KICK", "FIELD GOAL")):
+                bad.add(scorer)
+            else:
+                scores[scorer][q]["extra"] += 6
+                if parts:
+                    scores[scorer][q]["recovery_td"] += 1
         elif kind not in (
             "Interception Return Touchdown",
             "Sack Opp Fumble Recovery",
@@ -413,6 +549,8 @@ def pp_scores(plays, boxes, extra):
                     unknown_conversions = True
                 for pid in actors:
                     scores[pid][q]["extra"] += 2
+                    if parts:
+                        scores[pid][q]["two_pt"] += 1
             elif "ATTEMPT FAILS" not in text:
                 unknown_conversions = True
         elif only("kicker") or only("patScorer"):
@@ -442,12 +580,12 @@ def pp_scores(plays, boxes, extra):
 
         full = counts(list(events))
 
-        def save(scope, value):
-            extra.setdefault(pid, {}).setdefault(scope, {})["pp_fantasy"] = round(value, 2)
+        def save(scope, value, stat=offer_stats.PP_NFL):
+            extra.setdefault(pid, {}).setdefault(scope, {})[stat] = round(value, 2)
 
         if "field_goals" in stats:
             if not all(
-                stats.get(k) == full[v]
+                number(stats.get(k)) and stats[k] == full[v]
                 for k, v in (
                     ("field_goals", "fg"),
                     ("fg_att", "fg_att"),
@@ -456,36 +594,53 @@ def pp_scores(plays, boxes, extra):
                 )
             ):
                 continue
-            save("full_game", full["kick"])
-            for scope, qs in PERIODS.items():
-                save(scope, counts(qs)["kick"])
+            for scope in ("full_game", "first_half", "q1"):
+                period = full if scope == "full_game" else counts(PERIODS[scope])
+                if period["fg_att"] or period["xp_att"]:
+                    save(scope, period["kick"])
+                    if parts:
+                        extra[pid][scope]["_parts"] = [
+                            period["fg_0_39"], period["fg_40_49"], period["fg_50_plus"], period["xp"],
+                            period["fg_att"] - period["fg"], period["xp_att"] - period["xp"]]
             continue
         keys = ("pass_yds", "pass_td", "rush_yds", "rush_td", "rec", "rec_yds", "rec_td")
         if (
             unknown_conversions
             or not any(stats.get(k, 0) > 0 for k in ("rush_att", "pass_att", "rec", "targets"))
-            or not all(k in stats for k in keys)
+            or not all(number(stats.get(k)) and stats[k] == int(stats[k])
+                       and (k.endswith("_yds") or stats[k] >= 0)
+                       for k in (*keys, "pass_int", "fumbles_lost", "rush_rec_td"))
+            or not _valid_offense(stats)
             or not all(full[k] == stats.get(k) for k in ("pass_int", "fumbles_lost"))
             or not all(tds[pid][k] == stats.get(k) for k in ("pass_td", "rush_rec_td"))
         ):
             continue
 
-        def fantasy(d, others):
-            return (
-                d["pass_yds"] * 0.04
-                + d["pass_td"] * 4
-                + d["rush_yds"] * 0.1
-                + d["rush_td"] * 6
-                + d["rec"]
-                + d["rec_yds"] * 0.1
-                + d["rec_td"] * 6
-                - others["pass_int"]
-                - others["fumbles_lost"]
-                + others["extra"]
-            )
+        def save_offense(scope, d, events):
+            # Keep integer hundredths through the last operation. A catch
+            # and a lost fumble each count differently on the two books.
+            common = (4 * d["pass_yds"] + 400 * d["pass_td"]
+                      + 10 * (d["rush_yds"] + d["rec_yds"])
+                      + 600 * (d["rush_td"] + d["rec_td"])
+                      + 100 * (events["extra"] - events["pass_int"]))
+            pp = common + 100 * (d["rec"] - events["fumbles_lost"] + events["return_points"])
+            save(scope, pp / 100)
+            if parts:
+                # The UD vector drops the last column, a return TD. Never
+                # derive either event count from a residual fantasy score.
+                extra[pid][scope]["_parts"] = [
+                    d[k] if k in keys else events[k] for k, _, _ in fantasy.PP_OFFENSE]
+            if scope == "full_game":
+                ud = common + 50 * d["rec"] - 200 * events["fumbles_lost"]
+                save(scope, ud / 100, offer_stats.UD_POINTS)
 
-        save("full_game", fantasy(stats, full))
-        for scope, qs in PERIODS.items():
+        save_offense("full_game", stats, full)
+        for scope in ("first_half", "q1"):
+            qs = PERIODS[scope]
             detail = extra.get(pid, {}).get(scope, {})
-            if all(k in detail for k in keys):
-                save(scope, fantasy(detail, counts(qs)))
+            if all(k in detail for k in keys) and appeared[pid].intersection(qs):
+                save_offense(scope, detail, counts(qs))
+
+
+# Backwards-compatible name for offline consumers of the PrizePicks routine.
+pp_scores = football_scores

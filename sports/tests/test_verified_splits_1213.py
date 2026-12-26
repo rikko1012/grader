@@ -65,7 +65,9 @@ def test_whole_game_evidence_subperiod_zero_negative_and_first_score():
     qb,wr=splits.football(a,b,c,ASOF)
     assert qb["stats"]=={"q1:pass_yds":0,"q1:pass_td":0,"first_half:pass_yds":13,"first_half:pass_td":1,
                          "q1:rush_yds":-5,"q1:rush_td":0,"first_half:rush_yds":-5,"first_half:rush_td":0,
-                         "full_game:first_td_scorer":0,"full_game:rush_rec_td":0,"full_game:longest_completion":13}
+                         "full_game:first_td_scorer":0,"full_game:rush_rec_td":0,"full_game:longest_completion":13,
+                         "full_game:pp_anytime_td":0}
+    assert wr["stats"]["full_game:pp_anytime_td"] == 1 and splits.anytime_packet(wr)
     assert wr["stats"]["q1:rec"]==0 and wr["stats"]["first_half:rec_yds"]==13
     assert wr["stats"]["first_half:rec_td"]==wr["stats"]["full_game:first_td_scorer"]==1
     assert wr["stats"]["full_game:rush_rec_td"]==1 and wr["stats"]["first_half:rush_yds"]==0

@@ -71,8 +71,7 @@ def _game(db, sport, g):
                     starters = {pid for pid in boxes if roster[pid]["starter"] == 1}
                     extra = scores.basketball(plays, boxes, starters)
                 else:
-                    extra = scores.football(plays, boxes)
-                    scores.pp_scores(plays, boxes, extra)
+                    extra = scores.football(plays, boxes, with_fantasy=True)
         except (ValueError, TypeError, AttributeError, IndexError, KeyError, zlib.error):
             extra = {}
     out = {}

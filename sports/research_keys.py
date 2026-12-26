@@ -9,6 +9,8 @@ import json
 import math
 import os
 
+from history_point import offer_stats
+
 
 KEY_BYTES = 2_000_000
 
@@ -22,8 +24,13 @@ def _number(x):
 
 
 def _valid(fields, now, max_age):
-    if not isinstance(fields, list) or len(fields) != 10:
+    if not isinstance(fields, list) or len(fields) not in (10, 11):
         return False
+    if len(fields) == 11:
+        tag = fields[-1]
+        if (fields[7] not in offer_stats.EXACT or not isinstance(tag, str)
+                or len(tag) != 24 or not all(c in "0123456789abcdef" for c in tag)):
+            return False
     seen, start, *strings = fields
     return (
         _number(seen) and _number(start) and 0 <= now - seen < max_age and start > now
@@ -78,6 +85,8 @@ def extend(root, league, rows, source_times, now, max_age, limit, binding):
         k = binding(league, r)
         active.add(k)
         compact = [ts, r[1], r[2], *r[4:11]]
+        if r[8] in offer_stats.EXACT:
+            compact.append(offer_stats.athlete_tag(r[3]))
         if _valid(compact, now, max_age) and (k not in current or current[k][0] < ts):
             current[k] = compact
     if not enabled() or len(active) >= limit:
@@ -91,7 +100,8 @@ def extend(root, league, rows, source_times, now, max_age, limit, binding):
         if k in active:
             continue
         # No offer ID, provider player ID, line, payout or offered side.
-        request = [None, v[1], v[2], None, *v[3:], None, None, None, 0]
+        athlete = offer_stats.ArchivedAthlete(v[10]) if len(v) == 11 else None
+        request = [None, v[1], v[2], athlete, *v[3:10], None, None, None, 0]
         if binding(league, request) != k:
             continue
         current[k] = v

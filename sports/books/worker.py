@@ -381,14 +381,23 @@ def _league_reads(db, name, prov, leagues, now, info, sink=None, fixed=True, lea
             store.set_due(db, name, key, "league", now + _td(minutes=prov.interval_min(db, len(with_games), now)))
 
 
-def _games(db, prov, lg, now):
+def _games(db, prov, lg, now, timeout=None):
     """The provider's upcoming games: re-listed when the list is older than EVENTS_EVERY_MIN, else from storage."""
     key = f"events_at:{prov.name}:{lg['key']}"
     last = store.setting(db, key)
     if not last or dt(last) < now - timedelta(minutes=schedule.EVENTS_EVERY_MIN):
         fid = store.start_fetch(db, prov.name, lg["key"], "events", now=now)
-        res = _bounded(prov.events, lg)                 # booksfix-1210: hard wall-clock cap (network only)
-        keys = canon.keys_for(lg, prov.name, res.events) if res.events else {}
+        keys = {}
+
+        def listing():
+            # Both network steps share the deadline. Only this caller writes
+            # the completed result, never a thread abandoned at the deadline.
+            answer = prov.events(lg)
+            if answer.error is None and answer.events:
+                keys.update(canon.keys_for(lg, prov.name, answer.events))
+            return answer
+
+        res = _bounded(listing, timeout=timeout)
         if res.error is None:
             store.record_events(db, prov.name, lg["key"], res.events, keys, now=now)
             store.set_setting(db, key, iso(now), now=now)
@@ -520,15 +529,31 @@ def _collection_order(db, provs):
     return sorted(provs.items(), key=lambda item: (_tier(item[0]), attempted(item)))
 
 
-def _due_work(db, group, key, lg, now, failed):
+def _pair_limits(group, key, failed, lease):
+    """A slow US book cannot use the whole shared slice waiting for one response.
+
+    Limit one listing to a quarter and a game to half the initial slice, with
+    floors for short slices so the normally paced five-tab pull can finish.
+    Never increase a configured timeout or re-enable a disabled wall clock.
+    """
+    budget = getattr(lease, "budget", None)
+    if (not budget or budget.end is None or CALL_TIMEOUT_S <= 0
+            or {name for name, prov, *_ in group if key in prov.leagues and name not in failed}
+            != {"fanduel", "betrivers"}):
+        return None, None
+    left = budget.left(lease.until)
+    return min(CALL_TIMEOUT_S, max(3., left / 4)), min(CALL_TIMEOUT_S, max(12., left / 2))
+
+
+def _due_work(db, group, key, lg, now, failed, list_timeout=None):
     """The games due now of each provider in `group` for one league, interleaved game by game: sorted by (start, ESPN
     event, tier order), so FanDuel's and BetRivers' reads of the same game run back to back. A provider whose game list
     fails is put in `failed` (its backoff is noted by the caller, as before)."""
-    work = []
+    work, pairs = [], {}
     for rank, (name, prov, ladder, info) in enumerate(group):
         if name in failed or key not in prov.leagues:
             continue
-        games, err = _games(db, prov, lg, now)
+        games, err = _games(db, prov, lg, now, timeout=list_timeout)
         if err is not None:
             failed[name] = err
             continue
@@ -538,7 +563,21 @@ def _due_work(db, group, key, lg, now, failed):
             if not is_due(store.due(db, name, key, ev.provider_event_id), ladder, ev.start, now):
                 continue
             game = event_key if event_key and event_key.startswith("espn:") else f"~{name}:{ev.provider_event_id}"
+            if game.startswith("espn:") and _tier(name) == PAIR_TIER:
+                pairs.setdefault(game, []).append((name, ev.start))
             work.append(((ev.start, game, rank), name, prov, ladder, info, ev, event_key))
+    # Kambi's listed tip can precede FanDuel's by ten minutes. Use the earlier
+    # time only to order a unique pair on the same canonical event. Both books'
+    # listed starts, due times and timestamps remain their own.
+    anchors = {}
+    for game, entries in pairs.items():
+        if len(entries) != 2:
+            continue
+        (name_a, start_a), (name_b, start_b) = entries
+        if name_a != name_b and abs(dt(start_a) - dt(start_b)) <= timedelta(minutes=30):
+            anchors[game] = min(start_a, start_b)
+    if anchors:
+        work = [((anchors.get(game, start), game, rank), *item) for (start, game, rank), *item in work]
     work.sort(key=lambda w: w[0])
     return work
 
@@ -564,7 +603,8 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
                         g[3].setdefault("time_skipped", {})[key] = "time budget"
                 continue
         before = set(failed)
-        work = _due_work(db, group, key, lg, now, failed)
+        list_timeout, props_timeout = _pair_limits(group, key, failed, lease)
+        work = _due_work(db, group, key, lg, now, failed, list_timeout=list_timeout)
         if budget is not None:                          # a game list that never answered: named in the summary too
             for n in sorted(set(failed) - before):
                 if getattr(failed[n], "hung", False):
@@ -602,7 +642,7 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
             if not held:
                 return failed
             t0 = budget.clock() if budget is not None else None
-            res = _bounded(prov.props, lg, ev)          # booksfix-1210: hard wall-clock cap (network only)
+            res = _bounded(prov.props, lg, ev, timeout=props_timeout)
             t1 = budget.clock() if budget is not None else None
             done.add((name, ev.provider_event_id))
             last_game = _k[:2]
@@ -737,8 +777,9 @@ def run_once(db, leagues=LEAGUES, now=None, provs=None, probe=True, sink=None, t
                 for name, failed in _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared).items():
                     info = summary["providers"][name]
                     fails = store.provider_state(db, name)["failures"]
-                    until_ = _cooldown(fails, failed.blocked, now, failed.not_before)
-                    store.note_result(db, name, failed, now=now, cooldown_until=iso(until_))
+                    failed_at = _seen_at(now, fixed)
+                    until_ = _cooldown(fails, failed.blocked, failed_at, failed.not_before)
+                    store.note_result(db, name, failed, now=failed_at, cooldown_until=iso(until_))
                     info["error"] = failed.error
                     info["cooling_down_until"] = iso(until_)
             if lease.lost:

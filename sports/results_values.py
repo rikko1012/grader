@@ -19,6 +19,8 @@ import zlib
 from contextlib import closing
 from datetime import datetime, timezone
 
+from history_point import offer_stats
+
 ITEMS, GAMES, KEEP = 40, 12, 24
 FINAL_S, OPEN_S = 900, 60
 OPEN = {"status": "open"}
@@ -88,8 +90,7 @@ def game(db, lg, eid):
                 if lg == "nba":
                     extra = scores.basketball(plays, boxes, {pid for pid, r in played.items() if r["starter"] == 1})
                 else:
-                    extra = scores.football(plays, boxes)
-                    scores.pp_scores(plays, boxes, extra)
+                    extra = scores.football(plays, boxes, with_fantasy=True)
         except Exception:                                     # noqa: BLE001 - a damaged play log costs the periods, never the box score
             extra = {}
     values = {}
@@ -144,9 +145,10 @@ def _cached(key, make, held):
     return held[key]
 
 
-def _league_value(lg, event, player, stat, scope, held):
-    e, p = _LEAGUE[lg].match(event), _LEAGUE[lg].match(player)
-    if not e or not p:
+def _league_value(lg, platform, event, player, stat, scope, held):
+    e, p = _LEAGUE[lg].fullmatch(event), _LEAGUE[lg].fullmatch(player)
+    if (not e or not p or ":player:" in event or ":player:" not in player
+            or not offer_stats.can_settle(lg, platform, stat, scope)):
         return OPEN
     got = _cached((lg, e[1]), lambda: _league_game(lg, e[1]), held)
     if not got:
@@ -157,23 +159,77 @@ def _league_value(lg, event, player, stat, scope, held):
     return {"status": "final", "value": v, "at": got["at"]} if v is not None else OPEN
 
 
+def _final_rows(path, sport, event, at, held):
+    """One physical fixture, including committed corrections and import availability."""
+    from .new_sports import nhl_sources, settle
+    key = (path, sport, event)
+    if key not in held:
+        def read():
+            return settle.event_rows(path, sport, event, at)
+        # An explicit as-of calculation gets its own snapshot. Shared current
+        # results are reusable only while both the DB and its WAL are unchanged.
+        stamp = None
+        if not held.get("as_of"):
+            try:
+                stamp = tuple(nhl_sources._stamp(path))
+            except (OSError, ValueError, RuntimeError):
+                pass
+        held[key] = _cached((sport,event,stamp),read,held) if stamp else read()
+    return held[key]
+
+
 def _sport_value(root, sport, platform, event, player, stat, scope, start, now, held):
-    from .new_sports import research, settle, splits, store
+    from .new_sports import research, settle, splits
+    from offer_contracts import physical_results, pp_final
+    if not physical_results.allowed(sport,platform,stat,scope):
+        return OPEN
     path = root / sport / "history.db"
-    if scope != "full_game" and not splits.supported(sport, {"scope": scope, "stat": stat}):
+    market = {"platform": platform, "scope": scope, "stat": stat}
+    if stat in pp_final.ALL and not pp_final.result_key(sport, platform, event, player, stat, scope):
+        return OPEN
+    if sport == "nhl":
+        from offer_contracts import nhl_market
+        if (nhl_market.precise(platform, stat, scope)
+                and not nhl_market.result_key(platform, event, player, stat, scope)):
+            return OPEN
+    if scope != "full_game" and not splits.supported(sport, market):
         return OPEN
     at = _iso(now)
-    rows = _cached((sport, event), lambda: settle.event_rows(path, sport, event, at), held)
+    rows = _final_rows(path, sport, event, at, held)
+    if sport == "cfb":
+        from offer_contracts import cfb_pairs
+        if stat in cfb_pairs.LABELS:
+            if not cfb_pairs.result_key(platform, event, player, stat, scope):
+                return OPEN
+            from .new_sports.cfb_pairs import result
+            return result(rows or (), event, player, stat, start, at) or OPEN
     mine = next((r for r in rows or () if r.get("player_id") == player and r.get("scope") == "full_game"), None)
     if mine is None:
         return OPEN
+    if stat in pp_final.ALL:
+        from .new_sports import final_values
+        if (mine.get("event_id") != event or not final_values.valid(mine, sport, at)
+                or abs((settle.instant(mine["start"]) - settle.instant(start)).total_seconds()) > settle.START_TOLERANCE_S):
+            return OPEN
+        if settle._dnp_row(sport, mine):
+            return {"status":"void", "at":mine["known_at"]}
+        if stat != pp_final.ANY:
+            result = final_values.value(mine, stat)
+            return {k:v for k,v in result.items() if k != "parts"} if result else OPEN
     offer = {"sport": sport, "platform": platform, "offer_id": "-", "stat": stat, "scope": "full_game", "line": 0.5, "sides": {"over": {}},
              "start": start}
     if stat in research.MARKETS.get(sport, {}) and scope == "full_game":
         r = settle.settle(offer, {"event_id": event, "player_id": player}, "over", rows, settled_at=at, bound=True)
         if r["status"] == "void":
             return {"status": "void", "at": mine.get("known_at")}
-        return {"status": "final", "value": r["value"], "at": mine.get("known_at")} if r["status"] in settle.DECIDED and _number(r["value"]) else OPEN
+        if r["status"] in settle.DECIDED and _number(r["value"]):
+            return {"status": "final", "value": r["value"], "at": mine.get("known_at")}
+        # The ESPN college box usually omits the longest completed pass.
+        # Only the same proof used by the player card may fill that absence.
+        if not (sport == "cfb" and stat == "longest_completion" and r["reason"] == "stat_not_recorded"
+                and stat not in mine["stats"] and mine.get("source") == "espn"
+                and pp_final.source_id(sport, event) and pp_final.source_id(sport, player)):
+            return OPEN
     if settle._dnp_row(sport, mine):
         return {"status": "void", "at": mine.get("known_at")}
     if sport == "nhl" and not (settle.number((mine.get("stats") or {}).get("minutes")) or 0) > 0:
@@ -184,21 +240,27 @@ def _sport_value(root, sport, platform, event, player, stat, scope, start, now, 
         v = settle.number((mine.get("stats") or {}).get(research.LOG_ONLY[sport][stat][0]))
         return {"status": "final", "value": v, "at": mine.get("known_at")} if v is not None else OPEN
     split_db = root / sport / "splits" / "history.db"
-    if not splits.supported(sport, {"scope": scope, "stat": stat}) or not split_db.is_file():
+    if not splits.supported(sport, market) or not split_db.is_file():
         return OPEN
-    detail = store.history(split_db, sport, player, 40, as_of=at)
-    for g in splits.games(sport, dict(offer, scope=scope, start=at), {"player_id": player, "event_id": "", "source_start": at}, [mine], detail, at):
+    # Read the requested event even after forty newer appearances. One
+    # as-of read per fixture serves every player and period in this batch.
+    detail = _final_rows(split_db, sport, event, at, held)
+    for g in splits.games(sport, dict(offer, scope=scope, start=at), {"player_id": player, "event_id": "", "source_start": at},
+                          [mine], detail, at, include_void=True):
         if g["event_id"] == event:
-            return {"status": "final", "value": g["value"], "at": mine.get("known_at")}
+            if g.get("void"):
+                return {"status": "void", "at": g["known_at"]}
+            return {"status": "final", "value": g["value"], "at": g.get("known_at", mine.get("known_at"))}
     return OPEN
 
 
 def answers(sport, items, *, root=None, now=None):
+    held = {"as_of": now is not None}
     now = time.time() if now is None else now
     if root is None:
         from . import config
         root = config.DATA_DIR / "new_sports"
-    out, games, held = [], set(), {}
+    out, games = [], set()
     for platform, event, player, stat, scope, start in items:
         games.add(event)
         if len(games) > GAMES:
@@ -206,7 +268,7 @@ def answers(sport, items, *, root=None, now=None):
             out.append(OPEN)
             continue
         try:
-            out.append(_league_value(sport, event, player, stat, scope, held) if sport in _LEAGUE else
+            out.append(_league_value(sport, platform, event, player, stat, scope, held) if sport in _LEAGUE else
                        _sport_value(root, sport, platform, event, player, stat, scope, start, now, held))
         except (KeyError, TypeError, ValueError):             # one odd row stays open; a store that cannot be read raises (no result moves)
             out.append(OPEN)
@@ -217,6 +279,7 @@ SPORTS = ("nba", "nfl", "wnba", "cbb", "cfb", "mlb", "nhl")
 
 
 def values(req):
+    from offer_contracts import physical_results
     sport = req.query.get("sport")
     try:
         items = json.loads(req.query.get("items") or "")
@@ -225,4 +288,12 @@ def values(req):
     if (sport not in SPORTS or not isinstance(items, list) or not 1 <= len(items) <= ITEMS
             or any(not isinstance(i, list) or len(i) != 6 or any(not isinstance(v, str) or not 0 < len(v) <= 90 for v in i) for i in items)):
         return 400, {"error": "bad items"}
-    return 200, {"sport": sport, "values": answers(sport, items)}
+    results = answers(sport, items)
+    for i, (item, result) in enumerate(zip(items, results)):
+        if sport in physical_results.SPORTS and result["status"] in ("final", "void"):
+            results[i] = dict(result, source=item)
+        if sport in _LEAGUE and item[3] in offer_stats.EXACT and result["status"] in ("final", "void"):
+            # The two books can have a different total for the very same player.
+            # Echo the exact question so even reordered batches cannot cross-settle.
+            results[i] = dict(result, source=item[:5])
+    return 200, {"sport": sport, "values": results}

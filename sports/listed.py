@@ -1,4 +1,4 @@
-"""Standard NBA/NFL offers in the existing multi-league reads.
+"""NBA/NFL offers in the existing multi-league reads.
 
 The official projection store only maps supported full-game stats. This file
 does not extend that contract or register anything for grading. An optional
@@ -16,6 +16,7 @@ import re
 import time
 
 from . import board_images, markets, pp_wager
+from history_point import ladders
 
 
 LEAGUES = ("nba", "nfl")
@@ -171,12 +172,13 @@ def end_at(row):
 
 
 def _pregame_league(game):
-    """A created record is not sufficient. Require the provider's own independent fixture identity."""
+    """Require the provider's independent fixture identity and matching status."""
     metadata = game.get("metadata") or {}
     code = metadata.get("league_name")
     gid = game.get("external_game_id")
     if (code in ("NBA", "NFL") and game.get("is_live") is False and game.get("end_time") is None
-            and metadata.get("status") == "created" and isinstance(gid, str)
+            and metadata.get("status") == game.get("status") and game.get("status") in ("created", "scheduled")
+            and isinstance(gid, str)
             and gid == metadata.get("game_id") and gid.startswith(code + "_game_") and len(gid) > 9):
         return code
     return None
@@ -192,6 +194,10 @@ class Observer:
         self.games = {}
         self.players = {}
         self.refs = {}
+        # A special price is never a standard offer. Give this optional
+        # inventory its own bounds so it cannot evict a single ordinary row.
+        self.ladder_refs = {}
+        self.ladder_buffer = [] if app == "prizepicks" and ladders.enabled() else None
         self.leagues = {}
         self.drops = Counter()
         self.created = os.environ.get("SPORTS_PP_CREATED_1213", "1").strip().lower() in ("1", "on", "true", "yes")
@@ -216,8 +222,10 @@ class Observer:
     def _pp(self, k, r):
         if k == "data":
             a = r["attributes"]
+            kind = a.get("odds_type")
+            special = kind != "standard"
             if (
-                a.get("odds_type") != "standard"
+                (special and (self.ladder_buffer is None or kind not in ladders.TYPES))
                 or a.get("is_live")
                 or a.get("in_game")
                 or a.get("status") != "pre_game"
@@ -225,7 +233,17 @@ class Observer:
                 or a.get("flash_sale_line_score") is not None
             ):
                 return
-            sides = pp_wager.from_attributes(a, "standard")
+            # A research ladder names the actual side. The product name
+            # alone cannot tell us which way this specific quote is open.
+            if special and pp_wager.classify(a.get("allowed_wager_types"))[0] != "known":
+                self.drops["ladder_wager"] += 1
+                return
+            if special and (len(self.ladder_buffer) >= 2 * ladders.LIMIT or len(self.ladder_refs) > 24000):
+                self.drops["ladder_capacity"] += 1
+                self.ladder_buffer = None
+                self.ladder_refs = {}
+                return
+            sides = pp_wager.from_attributes(a, kind)
             if not sides:
                 return
             rel = r["relationships"]
@@ -235,39 +253,43 @@ class Observer:
                 pair = obj["type"], str(obj["id"])
                 if pair[0] != key or not obj["id"]:
                     raise ValueError("role mismatch")
-                self.refs[pair] = None
+                (self.ladder_refs if special else self.refs)[pair] = None
                 return pair
 
-            self.buffer.append(
-                (
-                    str(r["id"]),
-                    ref("league"),
-                    ref("new_player"),
-                    ref("game"),
-                    ref("duration"),
-                    a.get("stat_type"),
-                    a.get("stat_display_name"),
-                    a.get("line_score"),
-                    a.get("start_time"),
-                    sides,
-                    a.get('is_live') is False and a.get('in_game') is False and a.get('end_time') is None,
-                )
+            offer = (
+                str(r["id"]),
+                ref("league"),
+                ref("new_player"),
+                ref("game"),
+                ref("duration"),
+                a.get("stat_type"),
+                a.get("stat_display_name"),
+                a.get("line_score"),
+                a.get("start_time"),
+                sides,
+                a.get('is_live') is False and a.get('in_game') is False and a.get('end_time') is None,
             )
+            if special:
+                self.ladder_buffer.append((kind, offer))
+            else:
+                self.buffer.append(offer)
         elif k == "included":
             name = r["type"]
             if name == "new_player":
                 self.pictures.accept(r)
             pair = name, str(r["id"])
-            if pair not in self.refs:
+            targets = [d for d in (self.refs, self.ladder_refs) if pair in d]
+            if not targets:
                 return
-            if self.refs[pair] is not None:
-                self.refs[pair] = False
+            if any(d[pair] is not None for d in targets):
+                for d in targets:
+                    d[pair] = False
                 return
             a = r["attributes"]
             if name in ("league", "duration"):
-                self.refs[pair] = a["name"]
+                value = a["name"]
             elif name == "new_player":
-                self.refs[pair] = (
+                value = (
                     a.get("display_name") or a["name"],
                     a.get("team"),
                     a.get("position"),
@@ -276,7 +298,7 @@ class Observer:
                 )
             elif name == "game":
                 teams = a["metadata"]["game_info"].get("teams") or {}
-                self.refs[pair] = (
+                value = (
                     a.get("start_time"),
                     a.get("status"),
                     (teams.get("away") or {}).get("abbreviation"),
@@ -284,6 +306,10 @@ class Observer:
                     str(a.get("external_game_id", "")).startswith("CMBO_combo_"),
                     _pregame_league(a),
                 )
+            else:
+                return
+            for d in targets:
+                d[pair] = value
 
     def _ud(self, k, r):
         if k == "appearances" and r.get("match_type") == "Game":
@@ -345,29 +371,39 @@ class Observer:
                 )
             )
 
-    def _pp_row(self, t, at):
+    def _pp_row(self, t, at, refs=None, tips=None):
+        refs = self.refs if refs is None else refs
         key, league, person, game, dur, stat, label, n, start, sides, upcoming = t
-        match = PP_NAMES.fullmatch(self.refs[league] or "")
+        match = PP_NAMES.fullmatch(refs[league] or "")
         if not match:
             return
         lg = match[1].lower()
         expected = PARTS.get(match[2], "full_game")
-        scope = DURATIONS.get(self.refs[dur])
+        scope = DURATIONS.get(refs[dur])
         if not scope or scope != expected:
             raise ValueError("duration")
-        who, team, pos, combo, player_league = self.refs[person]
-        begins, status, away, home, cross, fixture_league = self.refs[game]
+        who, team, pos, combo, player_league = refs[person]
+        begins, status, away, home, cross, fixture_league = refs[game]
         combo = cross or pp_wager.is_combo(combo, who, team, away, home, stat) if combo else combo
         created_ok = (
             status == "created" and self.created and upcoming and fixture_league == match[1]
-            and player_league == self.refs[league] and not cross
+            and player_league == refs[league] and not cross
         )
         start = timestamp(start)
         # This is the exact JSON:API game id for this offer, not a fuzzy schedule join.
         # Some NBA props carry the tip clock instead of the fixture clock.
         # Lock at the earlier verified fixture time in this one observed case.
         scheduled = timestamp(begins)
-        if created_ok and lg == "nba" and scheduled and start == scheduled + 600:
+        # Some scheduled NBA combo projections carry tipoff, ten minutes
+        # after the fixture. Hold them until BOTH singles are verified below.
+        if (tips is not None and status == "scheduled" and scheduled and start == scheduled + 600
+                and upcoming and not cross and combo is True and scope == "full_game"
+                and fixture_league == player_league == refs[league] == "NBA"
+                and (datetime.fromisoformat(t[8].replace("Z", "+00:00"))
+                     - datetime.fromisoformat(begins.replace("Z", "+00:00"))).total_seconds() == 600):
+            tips.add(key)
+            start = scheduled
+        elif created_ok and lg == "nba" and scheduled and start == scheduled + 600:
             start = scheduled
         if (
             not start
@@ -465,12 +501,48 @@ class Observer:
             row.append(exp)
         return lg, row
 
+    def extra_groups(self, at):
+        result = {lg: [] for lg in LEAGUES}
+        for kind, t in self.ladder_buffer or ():
+            try:
+                item = self._pp_row(t, at, self.ladder_refs)
+                if item:
+                    lg, row = item
+                    result[lg].append((kind, row))
+            except (KeyError, ValueError, TypeError, AttributeError, IndexError, OverflowError):
+                self.drops["ladder_unresolved"] += 1
+        return result
+
+    def _check_tips(self, rows, tips, at):
+        """Same response, exact fixture, team and full player name. No player ID substitutions."""
+        from history_point import paired
+
+        singles = {}
+        for key, league, person, *rest in self.buffer:
+            r = rows.get(key)
+            player = self.refs.get(person)
+            if (r and not r[14] and r[10] == "full_game" and rest[-1]
+                    and player and player[3] is False and player[4] == self.refs[league] == "NBA"):
+                singles.setdefault((r[2], r[1], r[4], r[5]), set()).add(r[3])
+        for key in tips:
+            r = rows.get(key)
+            if not r:
+                continue
+            pair = paired.parse("nba", r, at)
+            if pair:
+                ids = [singles.get((r[2], r[1], name, team), set()) for name, team in pair[1]]
+                if all(len(group) == 1 for group in ids) and ids[0].isdisjoint(ids[1]) and all(r[3] not in g for g in ids):
+                    continue
+            rows[key] = None
+            self.drops["unresolved"] += 1
+
     def records(self, at):
-        decode = self._pp_row if self.app == "prizepicks" else self._ud_row
+        pp = self.app == "prizepicks"
+        tips = set() if pp and os.getenv("SPORTS_PP_NBA_COMBO_TIP", "1") == "1" else None
         groups = {k: {} for k in LEAGUES}
         for t in self.buffer:
             try:
-                item = decode(t, at)
+                item = self._pp_row(t, at, tips=tips) if pp else self._ud_row(t, at)
                 if not item:
                     continue
                 lg, row = item
@@ -482,6 +554,8 @@ class Observer:
                     d[row[0]] = row
             except (KeyError, ValueError, TypeError, AttributeError, IndexError):
                 self.drops["unresolved"] += 1
+        if tips:
+            self._check_tips(groups["nba"], tips, at)
         for lg, rows in groups.items():
             if len(rows) <= LIMIT:
                 yield lg, [r for r in rows.values() if r is not None]
@@ -502,9 +576,18 @@ def save(observer, root, at):
     if observer is None or observer.failed:
         return
     try:
+        extras = observer.extra_groups(at) if getattr(observer, "ladder_buffer", None) else {}
         for lg, rows in observer.records(at):
             doc = dict(v=1, league=lg, book=observer.app, at=at, rows=rows, skipped=dict(observer.drops))
-            images = observer.pictures.images(lg, rows)
+            image_rows = rows
+            if extras.get(lg):
+                try:
+                    doc["ladders"] = ladders.pack(extras[lg], rows)
+                    image_rows = rows + list(ladders.additional(doc, at))
+                except (TypeError, ValueError, OverflowError):
+                    doc.pop("ladders", None)
+                    doc["skipped"]["ladder_capacity"] = len(extras[lg])
+            images = observer.pictures.images(lg, image_rows)
             if images:
                 doc["images"] = images
             try:
@@ -524,6 +607,10 @@ def save(observer, root, at):
 def write(root, lg, book, doc):
     path = _path(root, lg, book)
     raw = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
+    if len(raw) > MAX_BYTES and "ladders" in doc:
+        doc = {k: v for k, v in doc.items() if k != "ladders"}
+        doc["skipped"] = dict(doc.get("skipped") or {}, ladder_bytes=1)
+        raw = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
     if len(raw) > MAX_BYTES and "images" in doc:
         raw = json.dumps({k: v for k, v in doc.items() if k != "images"}, separators=(",", ":"), allow_nan=False).encode()
     if len(raw) > MAX_BYTES:

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import re
 import threading
 
 from . import member as m
@@ -27,7 +28,7 @@ def _stamp(path):
     return None
 
 
-def _capture(path, sport, platform, now, base_at, *, repair=False):
+def _capture(path, sport, platform, now, base_at, *, repair=False, price_sources=None):
     """Only atomic, complete collector responses may supersede a member feed.
     An explicit empty array retracts a slate. Missing or invalid never does.
     """
@@ -67,6 +68,8 @@ def _capture(path, sport, platform, now, base_at, *, repair=False):
             continue
     for rid in conflicts:
         current.pop(rid, None)
+    if price_sources is not None:
+        price_sources[platform] = doc.get("research_prices")
     return at, current
 
 
@@ -80,7 +83,8 @@ def _reconcile(sport, rid, offer, previous, lock, now):
         expiry = min(expiry, lock)
     if expiry <= now:
         return None
-    if previous and all(previous["offer"].get(k) == offer.get(k) for k in m.OFFER_KEYS if k != "observed_at"):
+    if (previous and previous["offer"].get("pair") == offer.get("pair")
+            and all(previous["offer"].get(k) == offer.get(k) for k in m.OFFER_KEYS if k != "observed_at")):
         field = "join" if "forecast" in previous else "quote"
         info = dict(previous[field])
         old_seen = m._instant(previous["offer"]["observed_at"])
@@ -125,7 +129,68 @@ def _reconcile(sport, rid, offer, previous, lock, now):
     return row
 
 
-def _past(sport, row, previous, now):
+def _nhl_key(row):
+    offer = row.get("offer") or {}
+    # A display name is never a fallback for a missing provider identifier.
+    keys = tuple(offer.get(k) for k in ("platform", "event_id", "player_id", "stat", "scope"))
+    if all(isinstance(k, str) and k for k in keys) and keys[0] == "underdog" and keys[-1] == "full_game":
+        return keys
+
+
+def _unique(rows):
+    index = {}
+    for row in rows:
+        key = _nhl_key(row)
+        if key:
+            index[key] = None if key in index else row
+    return index
+
+
+def _relisted(doc, old, pending):
+    """An NHL line move may retire one ID and create another. No sibling or alternate may compete."""
+    if (doc["counts"].get("over_row_cap") or doc["counts"].get("over_byte_cap")
+            or not any(r["row_id"] not in old and _nhl_key(r) for r in pending)):
+        return {}
+    prior = _unique(old.values())
+    current = _unique(doc["rows"])
+    live = {r["row_id"] for r in doc["rows"]}
+    found = {}
+    for row in pending:
+        k = _nhl_key(row)
+        before = prior.get(k)
+        if (row["row_id"] not in old and before and current.get(k) is row and before["row_id"] not in live):
+            found[row["row_id"]] = before
+    return found
+
+
+def _retired(old, row, now):
+    a, b = old["offer"], row["offer"]
+    if (a["platform"] != "underdog" or a["scope"] != "full_game" or a["variant"] != "standard"
+            or a["stat"] not in ("shots_on_goal", "points", "goals", "assists", "blocked_shots", "plus_minus")
+            or a["role"] not in ("C", "LW", "RW", "D") or not a["label"] or not a["player"]
+            or a["line"] == b["line"] or a["revision"] == b["revision"] or a["offer_id"] == b["offer_id"]
+            or not re.fullmatch(r"nhl:underdog:[1-9][0-9]*", a["event_id"])
+            or not re.fullmatch(r"nhl:underdog:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", a["player_id"])
+            or not a["team"] or not a["opponent"] or a["team"] == a["opponent"]
+            or len(a["teams"]) != 2 or set(a["teams"]) != {a["team"], a["opponent"]}
+            or a["match"] != " @ ".join(a["teams"])
+            or any(r["row_id"] != m.row_id("nhl", "underdog", r["offer"]["offer_id"])
+                   or not m._offer_ok("nhl", "underdog", r["offer"], now, {}) for r in (old, row))):
+        return False
+    if "forecast" in old:
+        identity = old["identity"]
+        if (identity["source"] != "nhl" or not identity.get("proof_sha256")
+                or old["join"]["quote_observed_at"] != a["observed_at"]
+                or not 0 <= (now - m._instant(identity["checked_at"])).total_seconds() < m.SOURCE_MAX_AGE_S):
+            return False
+    else:
+        identity = old["link"]
+        if old["quote"]["observed_at"] != a["observed_at"]:
+            return False
+    return all(re.fullmatch(r"nhl:nhl:[1-9][0-9]*", identity[k]) for k in ("player_id", "event_id"))
+
+
+def _past(sport, row, previous, now, *, relisted=False):
     """Copy completed game values only. A repriced row is never an exact forecast.
 
     The caller has already built a fresh, non-actionable quote and retained
@@ -135,14 +200,17 @@ def _past(sport, row, previous, now):
     if not previous or previous.get("inferred_roster") or row.get("source_lock"):
         return
     old, o = previous["offer"], row["offer"]
+    if relisted and (sport != "nhl" or not _retired(previous, row, now)):
+        return
     if (old["sport"] != sport or o["sport"] != sport
-            or row["row_id"] != previous["row_id"] or previous.get("source_lock")
+            or (not relisted and row["row_id"] != previous["row_id"]) or previous.get("source_lock")
             or any(old.get(k) != o.get(k) for k in m.OFFER_KEYS
-                   if k not in ("observed_at","line","revision","sides"))
+                   if k not in ("observed_at","line","revision","sides") and not (relisted and k == "offer_id"))
             or not old.get("player_id") or not old.get("event_id") or not old.get("revision")
             or not o.get("revision") or not m._num(old["line"]) or not m._num(o["line"])
             or (old["line"] == o["line"] and old.get("sides") == o.get("sides"))
-            or old.get("stat") in ("combo_kills","fantasy_points")
+            or old.get("stat") in ("combo_kills","fantasy_points","pp_skater_fantasy")
+            or (previous.get("research_log") or {}).get("pp_final")
             or not 0 < (m._instant(o["observed_at"]) - m._instant(old["observed_at"])).total_seconds()
             or not m._instant(o["observed_at"]) <= now < m._instant(o["start"])):
         return
@@ -177,6 +245,7 @@ def _past(sport, row, previous, now):
     until = evaluated
     for key, start, rival, value in games:
         if (not key.startswith(sport+":") or key in seen or not m._num(value)
+                or (relisted and not re.fullmatch(r"nhl:nhl:[1-9][0-9]*", key))
                 or m._instant(start) >= until or (rival is not None and type(rival) not in (str,int))):
             return
         seen.add(key)
@@ -191,12 +260,14 @@ def _restore(sport, doc, old, now):
     if not pending:
         return
     free = m.MAX_BYTES - 512 - len(m._canon(doc).encode())
+    relisted = _relisted(doc, old, pending) if sport == "nhl" and free >= 256 else {}
     n = 0
     for row in pending:
         if free < 256:
             break
         try:
-            item = _past(sport, row, old.get(row["row_id"]), now)
+            rid = row["row_id"]
+            item = _past(sport, row, old.get(rid) or relisted.get(rid), now, relisted=rid in relisted)
             if item:
                 size = len(m._canon(item).encode()) + 24
                 if size <= free:
@@ -243,6 +314,7 @@ def _combine(sport, base, prior, captures, now):
     doc.pop("research_weather", None)  # Leave every line and optional historical log its full budget.
     doc.pop("research_maps", None)
     doc.pop("research_boxes", None)
+    doc.pop("research_prices", None)
     m.fit_rows(doc, m.MAX_ROWS, m.MAX_BYTES)
     counts.update(rows=len(rows), rows_joined=sum("forecast" in r for r in rows),
                   awaiting_analysis=sum(r.get("quote", {}).get("missing_reason") == "refresh_pending" for r in rows))
@@ -302,12 +374,12 @@ def current(root, sport, env, now=None):
         # Reconcile that exact inventory too. Older captures never qualify.
         gap = (base or {}).get("counts") or {}
         repair = any(gap.get(k) for k in ("withheld_transient", "not_examined_budget", "over_byte_cap"))
-        captures = {}
+        captures, price_sources = {}, {}
         for p, name, stamp in stamps:
             if stamp:
                 source = feeds.get(p) or {}
                 capture = _capture(directory/name, sport, p, now, source.get("at") if source.get("state") == "ok" else None,
-                                   repair=repair)
+                                   repair=repair, price_sources=price_sources)
                 if capture is not None:
                     captures[p] = capture
         if sport == "cbb":
@@ -323,6 +395,9 @@ def current(root, sport, env, now=None):
         if sport in ("wnba","cbb","cfb","nhl","mlb") and captures and base and result and base.get("research_boxes") and research_on:
             from offer_contracts import research_maps
             research_maps.attach(result, base["research_boxes"], m.MAX_BYTES, m._canon, field="research_boxes")
+        if captures and result and research_on and (any(price_sources.values()) or (base or {}).get("research_prices")):
+            from . import price_options
+            price_options.attach(result, price_sources, now, m.MAX_BYTES, previous=base, locks_from=prior)
         if result:
             _CACHE[sport] = (key, prior, result)
         else:

@@ -83,7 +83,7 @@ def prepare(pending, row, receipt, now, env):
             or receipt["market"] != o["stat"]
             or receipt["period"] != o["scope"]
             or q["variant"] != "standard"
-            or sorted(q["sides"]) != ["over", "under"]
+            or q["sides"] != o["sides"]
             or q["fresh"] is not True
             or q["platform"] != receipt["platform"]
             or q["platform"] != o["platform"]
@@ -127,10 +127,13 @@ def attach(path, doc, pending, room, seconds):
     start = time.monotonic()
     sport, counts = doc["sport"], doc["counts"]
     groups = defaultdict(list)
-    for row in doc["rows"]:
-        data = pending.get((row.get("forecast") or {}).get("id"))
-        if data:
-            groups[data[:2]].append((row, data))
+    # Keep two-way groups first under the existing time/byte budgets. A
+    # one-sided quote on the same player and clock reuses that exact read.
+    for single in (False, True):
+        for row in doc["rows"]:
+            data = pending.get((row.get("forecast") or {}).get("id"))
+            if data and (len(row["offer"].get("sides") or {}) == 1) == single:
+                groups[data[:2]].append((row, data))
     allowance = _window(sport, len(groups), seconds)
     end = start + allowance
     stats = {

@@ -12,6 +12,7 @@ import json
 import time
 from pathlib import Path
 
+from offer_contracts import expansion_context
 from . import expansion_board as boards
 from . import expansion_wire as wire
 from .contracts import now_utc
@@ -117,6 +118,9 @@ def fit(players, starts, limit=RESEARCH_BYTES, priority=()):
     if total <= limit:
         return players
     # Enrichment cannot evict a saved research key, grade input or sibling market.
+    if any('athlete_log' in p for p in players.values()):
+        base = {k: {a:b for a,b in p.items() if a != 'athlete_log'} for k,p in players.items()}
+        return fit(base, starts, limit=limit, priority=priority)
     if any('schedule_history' in p for p in players.values()):
         base = {k: {a:b for a,b in p.items() if a != 'schedule_history'} for k,p in players.items()}
         return fit(base, starts, limit=limit, priority=priority)
@@ -315,7 +319,7 @@ def _resolver(history, sport, matches, links):
         return lambda o: history.resolve(o, matches, links)
     near = history.kickoff_filter(matches)
     memo = {}
-    fields = ("sport","platform","event_id","player_id","player","team","teams",
+    fields = ("sport","platform","event_id","player_id","player","team","teams","role",
               "team_aliases","team_names","start","competition","competition_code")
 
     def one(offer):
@@ -537,6 +541,71 @@ def history_point_for(offer, entry):
     return history_point.estimate(samples, identity['event_id'], before=entry.get('checked_at'))
 
 
+def _tennis_player_log(offer, checked, catalogs, ramps, now, registry=None):
+    """An athlete's prior tour results only. Never make an unlisted draw a fixture."""
+    from offer_contracts import tennis_player_log
+    from . import expansion_history as history, expansion_ingest as ingest, expansion_stats
+    from .contracts import parse_utc
+    player = tennis_player_log.athlete(offer)
+    evidence = registry.proofs(offer) if registry and not player else ()
+    if not player and (len(evidence) < 2 or offer.get("player_id") in tennis_player_log._PLAYERS):
+        return
+    tour = (player or evidence[0]["athlete"])[:3]
+    when = parse_utc(now)
+    if (not 0 <= (when - parse_utc(offer["observed_at"])).total_seconds() < 300
+            or parse_utc(offer["start"]) <= when
+            or (ramps is not None and ingest.incomplete(ramps, tour))):
+        return
+    path = checked(tour)
+    if tour not in catalogs:
+        catalog = path.parent / "matches.json"
+        catalogs[tour] = json.loads(catalog.read_text(encoding="utf-8")) if (
+            catalog.exists() and catalog.stat().st_size <= 5_000_000) else {}
+    fixtures = catalogs[tour]
+    signature = history._file_signature(path)
+    proof = None
+    if not player:
+        from . import tennis_research_links
+        if time.monotonic() >= registry.deadline:
+            return
+        candidate = evidence[0]["athlete"]
+        finals = history.history_games(str(path), signature, candidate, "games_won", "full_game", now)
+        proof = tennis_research_links.confirmed(offer, evidence, fixtures, when.timestamp(), finals)
+        player = tennis_player_log.athlete(offer, proof, when.timestamp())
+        if not player or time.monotonic() >= registry.deadline:
+            return
+    if offer["stat"] == "fantasy_tennis":
+        with _research_reader(history, path, signature) as con:
+            rows = expansion_stats.games(con, _MemoStore(history, path, signature), offer, player, now, fixtures)
+    elif proof and offer["stat"] == "games_won":
+        rows = finals
+    else:
+        rows = history.history_games(str(path), signature, player, offer["stat"], "full_game", now)
+    verified = []
+    for g in rows:
+        match = fixtures.get(g["event_id"]) or {}
+        people = match.get("participants") or []
+        if (match.get("status") != "final" or match.get("competition") != tour
+                or match.get("source_status") not in (None, "STATUS_FINAL")
+                or match.get("doubles") or match.get("is_double") or match.get("canceled")
+                or match.get("known_at") and parse_utc(match["known_at"]) > when
+                or match.get("start") != g["date"] or match.get("event_id") != g["event_id"]
+                or len(people) != 2 or not match.get("set_scores")
+                or {p["id"] for p in people} != set(match["set_scores"])):
+            continue
+        me = [p for p in people if p["id"] == player and p["name"] == offer["player"]]
+        other = [p for p in people if p["id"] != player]
+        if (len(me) != 1 or len(other) != 1 or not tennis_player_log._TOUR_PLAYER.fullmatch(other[0]["id"])
+                or not other[0]["id"].startswith(tour + ":") or not tennis_player_log.full_name(other[0]["name"])):
+            continue
+        verified.append(dict(g, opponent=other[0]["name"]))
+    block = dict(athlete=player, as_of=now, binding=expansion_context.binding(offer), games=verified)
+    if proof:
+        block["proof"] = proof
+    if tennis_player_log.games(offer, block, when.timestamp()):
+        return block
+
+
 def _publish(sport, budget_s=20, results_at=None):
     from . import expansion_history as history
     from .contracts import parse_utc
@@ -557,8 +626,19 @@ def _publish(sport, budget_s=20, results_at=None):
     players, unique, fact_cache, catalogs = {}, {}, {}, {}
     formats = {}
     stages = None
+    bindings, conflicts = {}, set()
     for offer in board['offers']:
-        unique.setdefault(key(offer), offer)
+        k = key(offer)
+        fingerprint = expansion_context.binding(offer)
+        if bindings.setdefault(k, fingerprint) != fingerprint:
+            conflicts.add(k)
+        unique.setdefault(k, offer)
+    # The source can change an opponent while retaining the event/player
+    # IDs. Discard the previous binding even if the read budget runs out.
+    previous = {k: v for k, v in previous.items()
+                if k not in bindings or (k not in conflicts and v.get("fixture_binding") == bindings[k])}
+    for k in conflicts:
+        unique.pop(k)
     from .expansion_stats import model_of, history_scope, games as component_games
     # sg-fair (soccer-grades-1120): research is shared fairly. Before, count-model offers always went first and could
     # use the whole budget run after run, so component-model offers (fantasy scores, shots assisted, ...) never got a
@@ -602,6 +682,11 @@ def _publish(sport, budget_s=20, results_at=None):
                     sig_cache[name] += '|fmz1'          # fm-zero-1: flipping the flag re-reads carried entries at once
                 if sport == 'tennis' and history.tennis_history_depth_on():
                     sig_cache[name] += '|thd1'          # th-depth-1: same
+                    if not pair and name in history.FORMAT_COMPETITIONS:
+                        formats_file = db.parent / history.FORMAT_FILE
+                        if formats_file.is_file():
+                            info = formats_file.stat()
+                            sig_cache[name] += f'|formats:{info.st_mtime_ns}:{info.st_size}'
                 if sport == 'soccer' and name in ('ksa.1', 'ita.1', 'esp.1', 'eng.league_cup') and os.environ.get('SOCCER_CLOCK_LINKS_1215', '1') == '1':
                     sig_cache[name] += '|kickoff1'
                 if sport == 'soccer' and _gated_links_on() and _coverage_on():
@@ -640,7 +725,7 @@ def _publish(sport, budget_s=20, results_at=None):
                        (o.get('platform') == 'underdog' and o.get('variant') == 'balanced'))
                    and o.get('start', '') > now_utc()}
     member_starts.update(current_starts)
-    active_keys = set(current_starts)
+    active_keys = set(current_starts) - conflicts
     matches_path = boards.root(sport) / 'current-matches.json'
     try:
         st = matches_path.stat()
@@ -650,6 +735,10 @@ def _publish(sport, budget_s=20, results_at=None):
     draw_links = None
     if sport == 'tennis':
         from . import tennis_draw_links
+        # A dynamic log needs a fresh conflict check even on a budget-limited pass.
+        previous = {k: ({n: x for n, x in v.items() if n != "athlete_log"}
+                        if isinstance(v.get("athlete_log"), dict) and v["athlete_log"].get("proof") else v)
+                    for k, v in previous.items()}
         members = {key(o):o for o in board["offers"] if o.get("variant") in ("standard", "balanced")}
         draw_links = tennis_draw_links.checked(board["offers"], matches, now_utc())
         protected = {k for k, v in previous.items() if v.get("current_draw_link") or v.get("draw_withdrawn")}
@@ -792,6 +881,16 @@ def _publish(sport, budget_s=20, results_at=None):
             except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, history.sqlite3.Error):
                 pass
             draw_left -= time.monotonic() - t_draw
+        if (sport == "tennis" and not identity and k in active_keys and k not in protected
+                and not entry.get("schedule_history") and draw_left > 0):
+            t_log = time.monotonic()
+            try:
+                log = _tennis_player_log(members.get(k, offer), checked, catalogs, ramps, now_utc())
+                if log:
+                    entry["athlete_log"] = log  # isolated from games, identity, points and all forecasts
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, history.sqlite3.Error):
+                pass
+            draw_left -= time.monotonic() - t_log
         if identity:
             path = checked(identity['competition'])
             match = next((m for m in matches if m['event_id'] == identity['event_id']), {})
@@ -895,19 +994,19 @@ def _publish(sport, budget_s=20, results_at=None):
                         entry['history_extra'] = extra             # forecast input; member pages read 'games' only
                 ck = (str(path), history._file_signature(path), identity['event_id'], before)
                 if ck not in context_cache:
-                    # The optional lineup uses the existing match read, including both sides' role and
-                    # status rows. The ordinary research and forecast paths keep their original 64 rows.
+                    # Roles and starters share a page, sorted by source key. Both
+                    # squads together commonly have over 64 facts. Keep the
+                    # same bounded event read even if the optional panel is off.
                     load_xi = show_lineups and identity['event_id'] not in lineups and len(lineups) < 128
                     with _research_reader(history, path, ck[1]) as con:
                         contexts = history.store._latest_rows(con, 'context', 'event_id=?', [identity['event_id']], before,
-                                                              128 if load_xi else 64)
+                                                              128 if sport == 'soccer' else 64)
                     if load_xi:
                         try:
                             lineups[identity['event_id']] = player_research_lineups.roster(
                                 match, (history.store._rec(row) for row in contexts), before)
                         except Exception:
                             lineups[identity['event_id']] = None
-                        contexts = contexts[:64]
                     if sport == 'soccer' or batch_tennis:
                         if len(context_cache) >= 8:
                             context_cache.clear()
@@ -920,8 +1019,12 @@ def _publish(sport, budget_s=20, results_at=None):
                     if fact.subject_id != identity['player_id']:
                         continue
                     if fact.kind == 'starter' and fact.present in ('yes', 'no'):
-                        entry['context_rows'].append({'label':'Starting lineup', 'value':'Confirmed starter' if fact.present=='yes' else 'Listed substitute',
-                                                      'group':'Match', 'source':fact.source, 'known_at':fact.known_at})
+                        row = {'label':'Starting lineup', 'value':'Confirmed starter' if fact.present=='yes' else 'Listed substitute',
+                               'group':'Match', 'source':fact.source, 'known_at':fact.known_at}
+                        if (sport == 'soccer' and fact.source == 'espn'
+                                and fact.event_id == identity['event_id'] and fact.status == 'source_listed'):
+                            row.update(starter=fact.present, event_id=fact.event_id, player_id=fact.subject_id)
+                        entry['context_rows'].append(row)
                     elif fact.kind == 'role' and fact.detail:
                         entry['role'] = fact.detail
                 # hc-1 B1 (card) / ir-1: rows a gated player's incomplete link or an open ramp leaves out of the games are
@@ -997,8 +1100,37 @@ def _publish(sport, budget_s=20, results_at=None):
     except (OSError, ValueError, KeyError, TypeError):
         events = {}                                   # research rows never block the player research
     researched = len(players)
+    for k in players.keys() & unique.keys():
+        if bindings.get(k):
+            players[k] = dict(players[k], fixture_binding=bindings[k])
     for k in players.keys() & member_keys:
         players[k] = dict(players[k], _member_start=member_starts[k])
+    if sport == "tennis" and active_keys and draw_left > 0 and time.monotonic() < deadline:
+        # After the normal research pass: a confirmed pregame join is evidence
+        # for a later card only. This cannot resolve today's draw or feed a model.
+        from . import tennis_research_links
+        until = min(deadline, time.monotonic() + draw_left)
+        try:
+            registry = tennis_research_links.Registry(root, parse_utc(now_utc()).timestamp(), until)
+            current = {k: o for k, o in members.items() if k in active_keys}
+            registry.observe(current, players, matches, board["offers"])
+            registry.save()
+            for k, offer in current.items():
+                if not registry.good or time.monotonic() >= until:
+                    break
+                entry = players.get(k)
+                if (not entry or k in protected or entry.get("identity") or entry.get("error") or entry.get("doubles")
+                        or entry.get("draw_withdrawn") or entry.get("schedule_history") or entry.get("athlete_log")
+                        or entry.get("games") or entry.get("fixture_binding") != expansion_context.binding(offer)):
+                    continue
+                try:
+                    log = _tennis_player_log(offer, checked, catalogs, ramps, now_utc(), registry)
+                    if log and time.monotonic() < until:
+                        players[k] = dict(entry, athlete_log=log)
+                except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, history.sqlite3.Error):
+                    continue
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
+            pass  # a damaged optional player index must not block research publication
     doc, players = _publication(sport, players, {k: unique.get(k, {}).get('start') or member_starts.get(k, '') for k in players}, events,
                    results_at or history.results_at(sport), priority=active_keys)
     lu_stats = _line_usual(sport, board['offers'], players, doc)
@@ -1083,9 +1215,15 @@ def _published(sport):
 def attach(sport, data):
     doc = saved(sport)
     players = doc.get('players', {})
-    relevant = {key(o) for o in data['offers']}
+    relevant, conflicts = set(), set()
+    for offer in data["offers"]:
+        k = key(offer)
+        relevant.add(k)
+        if not expansion_context.matches(offer, players.get(k) or {}):
+            conflicts.add(k)
+    relevant -= conflicts
     research = {k: v for k, v in players.items() if k in relevant}
-    from .expansion_forecasts import attach as attach_forecasts
+    from .expansion_forecasts import attach as attach_forecasts, offer_key
     out = {**data, 'research': research, 'research_at': doc.get('at'), 'results_at': doc.get('results_at')}
     blocks = doc.get('line_usual') or {}
     if blocks and os.environ.get('SCOUT_LINE_USUAL', '1') != '0':                                        # lu-1: absent when empty (flag off): the research=1 bytes stay as before
@@ -1094,7 +1232,7 @@ def attach(sport, data):
         for o in data['offers']:
             if is_standard(o) and isinstance(o.get('line'), (int, float)):
                 lines.setdefault(key(o), set()).add(float(o['line']))
-        served = {k: v for k, v in blocks.items() if v.get('dir') and v.get('line') in lines.get(k, ())}
+        served = {k: v for k, v in blocks.items() if k not in conflicts and v.get('dir') and v.get('line') in lines.get(k, ())}
         if served:                                    # moved lines only, each at the line on the board now
             out['research_line_usual'] = served
     events = doc.get('events') or {}
@@ -1102,4 +1240,10 @@ def attach(sport, data):
         ids = {(v.get('identity') or {}).get('event_id') for v in research.values()}
         out['research_events'] = {k: v for k, v in events.items() if k in ids}
     from . import price_projection
-    return price_projection.attach(sport, attach_forecasts(sport, out))
+    out = price_projection.attach(sport, attach_forecasts(sport, out))
+    if conflicts:
+        bad = {offer_key(o) for o in data["offers"] if key(o) in conflicts and o.get("offer_id") and o.get("revision")}
+        for group in ("forecasts", "model_points"):
+            if out.get(group):
+                out[group] = {k: f for k, f in out[group].items() if k not in bad}
+    return out

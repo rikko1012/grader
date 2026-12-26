@@ -86,6 +86,11 @@ def _prior(o, names, history, as_of):
     if len(choices) != 1:
         return
     pid, tag = choices.pop()
+    return _log(o, pid, tag, history, as_of)
+
+
+def _log(o, pid, tag, history, as_of, normalize=key):
+    player = normalize(o["player"])
     now = instant(as_of)
     if not now < instant(o["start"]) or not 0 <= (now - instant(o["observed_at"])).total_seconds() <= 300:
         return
@@ -105,8 +110,8 @@ def _prior(o, names, history, as_of):
         return
     last = max(logs, key=lambda r: (instant(r["start"]), instant(r["known_at"])))
     if (
-        key(last["name"]) != player
-        or key(last["team"]) != key(tag)
+        normalize(last["name"]) != player
+        or normalize(last["team"]) != normalize(tag)
         or now - instant(last["start"]) > timedelta(days=42)
         or last["context"].get("completed") is not True
     ):
@@ -160,10 +165,8 @@ def attach(directory, rows, as_of, room, seconds):
             and (row.get("quote") or {}).get("fresh") is True
         ):
             todo.append(row)
-    if not todo:
-        return 0
     deadline = time.monotonic() + min(0.5, seconds)
-    names = _directory(directory, instant(as_of), deadline)
+    names = _directory(directory, instant(as_of), deadline) if todo else {}
     count = 0
     with store.history_batch() as read:
 
@@ -190,4 +193,10 @@ def attach(directory, rows, as_of, room, seconds):
                     count += 1
             except (KeyError, TypeError, ValueError, OSError, sqlite3.Error):
                 continue
+    if any((r.get("offer") or {}).get("platform") == "prizepicks" for r in rows):
+        try:
+            from . import vlr_pp
+            count += vlr_pp.attach(directory, rows, as_of, room, deadline)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, sqlite3.Error):
+            pass
     return count

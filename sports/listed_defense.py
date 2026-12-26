@@ -11,12 +11,13 @@ import sqlite3
 import time
 import zlib
 
+from history_point import offer_stats
 from .listed_roster import exact_name
 
 # Equivalent depth-chart families on the two sources. Never guess a missing
 # position or merge across the secondary, line and linebacker units.
 ROLES = {
-    "NT": "line", "DT": "line",
+    "NT": "line", "DT": "line", "CB": "corner",
     "LB": "backer", "OLB": "backer", "ILB": "backer", "MLB": "backer",
 }
 TITLES = {
@@ -25,11 +26,19 @@ TITLES = {
 }
 
 
+CORNER_TITLES = {**TITLES, "defensive_ints": "Defensive INTs"}
+KICKER_TITLES = {"kicking_points": "Kicking Points", "extra_points": "XP Made", "field_goals": "FG Made"}
+
+
 def on():
     return os.environ.get("SPORTS_NFL_DEFENSE_ID_1213", "1").strip().lower() in ("1", "true", "yes", "on")
 
 
 def market(row):
+    if row[7] == "CB":
+        return (not row[14] and row[10] == "full_game"
+                and ((row[8] in CORNER_TITLES and CORNER_TITLES[row[8]] == row[9])
+                     or (row[8], row[9]) == ("tackles", "Tackles+Ast")))
     return (not row[14] and row[10] == "full_game" and row[7] in ROLES
             and row[8] in TITLES and TITLES[row[8]] == row[9])
 
@@ -41,7 +50,7 @@ def _base(name):
     return name
 
 
-OFFENSE = frozenset(("QB", "RB", "FB", "WR", "TE"))
+OFFENSE = offer_stats.OFFENSE
 
 
 def moves_enabled():
@@ -49,6 +58,11 @@ def moves_enabled():
 
 
 def transition(row):
+    if row[7] == "K":
+        return (not row[14] and row[10] == "full_game"
+                and row[8] in KICKER_TITLES and KICKER_TITLES[row[8]] == row[9])
+    if row[8] in offer_stats.EXACT:
+        return row[7] in OFFENSE and offer_stats.accepts("nfl", row)
     return (not row[14] and row[7] in OFFENSE and row[10] in ("full_game","q1","first_half","second_half")
             and row[8] in {"rush_att","rush_yds","rush_td","rush_rec_td","rush_rec_yds","rec","rec_yds",
                            "rec_td","targets","longest_reception","longest_rush","pass_att","pass_cmp","pass_td",
@@ -60,7 +74,8 @@ def confirms_move(row,club,pid,roster):
     if not moves_enabled() or not transition(row):
         return False
     proof = [t for t in roster if t[3]==pid]
-    return proof == [(club,exact_name(row[4]),"offense:"+row[7],pid)]
+    role = "kicker" if row[7] == "K" else "offense:" + row[7]
+    return proof == [(club, exact_name(row[4]), role, pid)]
 
 
 def _fresh(body, window):
@@ -73,7 +88,7 @@ def _fresh(body, window):
         return False
 
 
-def _team(key, blob, *, offense_window=None):
+def _team(key, blob, *, offense_window=None, defense_window=None):
     z = zlib.decompressobj()
     raw = z.decompress(blob, 2_000_001)
     if not z.eof or z.unused_data or len(raw) > 2_000_000:
@@ -89,6 +104,9 @@ def _team(key, blob, *, offense_window=None):
         raise ValueError("no distinct defense")
     offense = (_fresh(body, offense_window) and
                sum(g.get("position")=="offense" for g in groups)==1)
+    corners = _fresh(body, defense_window)
+    kickers = (_fresh(body, offense_window) and
+               sum(g.get("position") == "specialTeam" for g in groups) == 1)
     records = []
     for group in groups:
         items = group["items"]
@@ -100,12 +118,20 @@ def _team(key, blob, *, offense_window=None):
                 raise ValueError("no exact identity")
             pos = (entry.get("position") or {}).get("abbreviation")
             role = ROLES.get(pos) if group.get("position") == "defense" else None
-            if offense and group.get("position")=="offense" and pos in OFFENSE:
+            if role == "corner":
+                role = None
+            corner = corners and group.get("position") == "defense" and pos == "CB"
+            kicker = kickers and group.get("position") == "specialTeam" and pos == "PK"
+            if corner or kicker or (offense and group.get("position") == "offense" and pos in OFFENSE):
                 status=entry.get("status")
                 if (entry.get("active") is not False and isinstance(status,dict) and
                     str(status.get("type","")).lower()=="active" and
                     str(status.get("name","active")).lower()=="active"):
-                    role="offense:"+pos
+                    if corner or kicker:
+                        if len(_base(name).split()) >= 2:
+                            role = "corner" if corner else "kicker"
+                    else:
+                        role = "offense:" + pos
             records.append((club, name, role, pid))
     if not 1 <= len(records) <= 150:
         raise ValueError("invalid roster size")
@@ -131,7 +157,8 @@ def read(path, at, *, publish_ttl, include_offense=False):
             )):
                 if idx >= 32 or time.monotonic() >= deadline or not start <= seen <= at:
                     return ()
-                club, roster = _team(key, blob, offense_window=(start,at) if include_offense else None)
+                club, roster = _team(key, blob, offense_window=(start,at) if include_offense else None,
+                                     defense_window=(start, at))
                 if club in clubs:
                     return ()
                 clubs.add(club)

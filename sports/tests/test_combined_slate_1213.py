@@ -126,6 +126,9 @@ def test_cod_multigame_group_requires_provider_game_title_and_exact_map():
     parsed=read()
     assert [(x['player'],x['scope']) for x in parsed]==[("Exact","map1"),("Exact","map2")]
     assert all(x['team']==x["team_name"] and x["opponent"]==x["opponent_name"] for x in parsed)
+    b["appearances"][0]["sport_id"] = "VAL"
+    assert not read()
+    b["appearances"][0].pop("sport_id")
     p["first_name"]="OTHER:"
     assert not read()
     p.update(first_name="CoD:",team_id="conflict")

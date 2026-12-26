@@ -975,7 +975,7 @@ def ops_with_alerts():
     from .new_sports.capture_health import receipt_alerts, shadow_status
     o["new_sports_shadow"] = shadow_status(DATA_DIR / "new_sports")
     try:
-        from .new_sports.side_record import read as side_counts
+        from .new_sports.side_record import status as side_counts
         o["model_side_record"] = side_counts(DATA_DIR / "new_sports")
     except Exception:
         o["model_side_record"] = {}

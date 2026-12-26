@@ -187,22 +187,70 @@ def batch(sport,day,root,max_details=4,client=None):
             **({'needs_calendar_followup':True} if followup else {})}
 
 
+def _recent(path, field, at):
+    """A partial local file cannot make a different team's catalog unavailable."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        stamp = instant(data["observed_at"])
+        if isinstance(data[field], list) and 0 <= (at - stamp).total_seconds() <= 21600:
+            return data, stamp
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        pass
+    return {}, None
+
+
+def _latest(index, key, row, stamp):
+    """One source identity per clock. Do not choose between conflicting copies."""
+    old = index.get(key)
+    if old is None or stamp > old[0]:
+        index[key] = (stamp, row)
+    elif stamp == old[0] and row != old[1]:
+        index[key] = (stamp, None)
+
+
 def load(directory,now):
     """Only bounded recent catalog snapshots; no member request fetches sources."""
     directory=Path(directory);at=datetime.fromisoformat(now.replace('Z','+00:00'))
     if directory.name in ('cod','valorant'):
         from .esports_discover import load as esports_load
         return esports_load(directory,now)
+    sport = directory.name
+    source = "espn" if sport in ESPN else sport
+    prefix = f"{sport}:{source}:"
     events={};players={}
     for p in sorted((directory/'calendar').glob('*.json'))[-16:]:
-        data=json.loads(p.read_text())
-        if not 0<=(at-datetime.fromisoformat(data['observed_at'])).total_seconds()<=21600:continue
-        for e in data['events']:events[e['id']]=e
-    team_ids={str(t['id']) for e in events.values() for t in e['teams']}
+        data, stamp = _recent(p, "events", at)
+        for e in data.get("events", ()):
+            if not isinstance(e, dict) or not str(e.get("id") or "").startswith(prefix):
+                continue
+            try:
+                teams = e["teams"]
+                valid = (e["sport"] == sport and e["source"] == source and e["status"] == "scheduled"
+                         and instant(e["observed_at"]) == stamp and instant(e["start"]) > stamp
+                         and isinstance(teams, list) and len(teams) == 2
+                         and all(t["id"] and str(t["id"]).isalnum() and isinstance(t["aliases"], list)
+                                 for t in teams) and str(teams[0]["id"]) != str(teams[1]["id"]))
+            except (ValueError, TypeError, KeyError, OverflowError):
+                valid = False
+            # An official reschedule can cross midnight or the year boundary.
+            # The capture clock wins over the date on the filename.
+            _latest(events, e["id"], e if valid else None, stamp)
+    live = [e for _, e in events.values() if e is not None]
+    team_ids={str(t['id']) for e in live for t in e['teams']}
     for tid in sorted(team_ids):
         p=directory/'rosters'/(tid+'.json')
-        if not p.exists():continue
-        data=json.loads(p.read_text())
-        if not 0<=(at-datetime.fromisoformat(data['observed_at'])).total_seconds()<=21600:continue
-        for player in data['players']:players[(player['id'],str(player['team_id']))]=player
-    return list(events.values()),list(players.values())
+        data, stamp = _recent(p, "players", at)
+        if "team" in data and (not isinstance(data["team"], dict) or str(data["team"].get("id")) != tid):
+            continue
+        for player in data.get("players", ()):
+            if not isinstance(player, dict) or not str(player.get("id") or "").startswith(prefix):
+                continue
+            try:
+                valid = (player["sport"] == sport and str(player["team_id"]) == tid
+                         and instant(player["observed_at"]) == stamp
+                         and isinstance(player["name"], str) and player["name"].strip()
+                         and isinstance(player.get("aliases", []), list))
+            except (ValueError, TypeError, KeyError, OverflowError):
+                valid = False
+            _latest(players, (player["id"],tid), player if valid else None, stamp)
+    return live, [p for _, p in players.values() if p is not None]

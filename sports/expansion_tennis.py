@@ -204,6 +204,36 @@ def save_contexts(directory, contexts, now):
     atomic_json(directory / 'match-context.json', {v['event_id']: v for v in keep[:CONTEXT_MAX]})
 
 
+def _last_season(tour, get, cutoff, today):
+    """The default calendar can roll into next season before new stores have finals."""
+    from datetime import date
+    first, last = date.fromisoformat(cutoff[:10]), date.fromisoformat(today[:10])
+    seasons = get(f"https://api.thescore.com/{tour}/seasons", {})
+    if not isinstance(seasons, list) or len(seasons) > 128:
+        return []
+    candidates = []
+    for s in seasons:
+        if not isinstance(s, dict) or type(s.get("id")) is not int or s["id"] <= 0:
+            continue
+        if s.get("api_uri") != f"/{tour}/seasons/{s['id']}":
+            continue
+        try:
+            starts, ends = date.fromisoformat(s["start_date"]), date.fromisoformat(s["end_date"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if first <= ends < last and starts <= ends:
+            candidates.append(s["id"])
+    if len(candidates) != 1:
+        return []
+    season = candidates[0]
+    body = get(f"https://api.thescore.com/{tour}/events", {"season_id": season})
+    if not isinstance(body, list) or len(body) > 512:
+        return []
+    return [e for e in body if isinstance(e, dict) and isinstance(e.get("season"), dict)
+            and e["season"].get("id") == season and isinstance(e.get("league"), dict)
+            and e["league"].get("slug") == tour]
+
+
 def collect_details(catalogs, get, persist, directory, research=True):
     """Resume a bounded queue through the caller's request/time budget.
 
@@ -249,6 +279,32 @@ def collect_details(catalogs, get, persist, directory, research=True):
                     key = f"{tour}:{row['id']}"
                     tournaments[key] = {**tournaments.get(key, {}), 'tour':tour, 'id':row['id'], 'start':start, 'end':end}
                 state[tour + '_checked_at'] = now_utc()
+        # A clean cache during the off-season can otherwise omit every older
+        # serve report. One tour per run, within the same get() time/request
+        # budget and after both current calendars. Never invent a season ID.
+        if research:
+            today = utc(now)
+            for tour in ('atp', 'wta'):
+                mark = tour + '_previous_checked_at'
+                if (not due(state.get(mark), 21600)
+                        or any(t['tour'] == tour and cutoff <= t['end'] < today for t in tournaments.values())
+                        or not any(m.get("status") == "final" and m.get("set_scores")
+                                   and cutoff <= (m.get("start") or "") < today
+                                   for m in (catalogs.get(tour) or {}).values())):
+                    continue
+                try:
+                    for row in _last_season(tour, get, cutoff, today):
+                        start, end = source_time(row.get("start_date")), source_time(row.get("end_date"))
+                        if (type(row.get("id")) is int and row["id"] > 0 and start and end
+                                and start <= end < today and end >= cutoff
+                                and "singles" in str(row.get("match_type")).lower()):
+                            tournaments.setdefault(f"{tour}:{row['id']}", dict(
+                                tour=tour, id=row['id'], start=start, end=end))
+                    state[mark] = now_utc()
+                except (net.HttpError, ValueError, OSError) as e:
+                    state[mark] = now_utc()
+                    errors.append(type(e).__name__)
+                break
         # Two tournament lists per batch reserve most requests for actual stats.
         todo = [t for t in tournaments.values() if due(t.get('checked_at'), 1800 if t['end'] >= utc(now) else 86400)]
         # Running tournaments first (their upcoming matches feed the pre-match context), then the old backlog.

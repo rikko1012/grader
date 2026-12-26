@@ -87,6 +87,19 @@ _CFB_UCONN = {
     'cfb:espn:5125750': ('JD Willoughby', ('Jediyah Willoughby', 'Jediyah Willoughby Willoughby')),
 }
 
+# ESPN rosters checked 2026-12-26. Pittsburgh's own roster lists Cataurus
+# "Blue" Hicks. Minnesota lists TJ Thomas, with the suffix on his Elon
+# roster. Each spelling needs its own provider ID, role and current club.
+# https://pittsburghpanthers.com/sports/football/roster/cataurus--blue--hicks/15003
+# https://gophersports.com/sports/football/roster/tj-thomas/24009
+# https://elonphoenix.com/sports/football/roster/tj-thomas-jr-/10851
+_CFB_ROSTER_NAMES = {
+    'cfb:prizepicks:260541': ('PITT', '221', 'WR', 'Blue Hicks', 'cfb:espn:5102556', 'Cataurus Hicks'),
+    'cfb:underdog:3c612ba5-e59a-484a-a19d-fb50f4113d35':
+        ('PITT', '221', 'WR', 'Blue Hicks', 'cfb:espn:5102556', 'Cataurus Hicks'),
+    'cfb:prizepicks:342464': ('MINN', '135', 'RB', 'TJ Thomas Jr.', 'cfb:espn:5224792', 'TJ Thomas'),
+}
+
 
 def team_keys(event, team):
     aliases = team.get('aliases') or []
@@ -297,7 +310,7 @@ def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900,mem
     person = tuple(offer.get(k) for k in (
         "sport", "platform", "player_id", "event_id", "player", "team",
         "team_name", "opponent", "opponent_name", "start")) + (
-            (str(offer.get('role')), str(offer.get('match'))) if offer.get('sport') in ('nhl', 'cbb') else ())
+            (str(offer.get('role')), str(offer.get('match'))) if offer.get('sport') in ('nhl', 'cbb', 'cfb') else ())
     if offer.get("sport") == 'cbb' and offer.get('platform') == 'underdog':
         person += (repr(offer.get("cbb_number")),)
     token = (person, tuple(offer.get("teams", [])), now, max_age_s, start_tolerance_s,
@@ -345,6 +358,14 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
         sport == 'nhl' or (sport == 'cbb' and ('camp' in pair or pair == {'rutg', 'spc'}))) else None
     if spelling and sport == 'nhl' and offer.get('player') == spelling[5]:
         spelling = None  # Exact roster spelling takes the normal path.
+    college = _CFB_ROSTER_NAMES.get(offer.get('player_id')) if sport == 'cfb' else None
+    if college:
+        tag, team_id, role, book_name, source_id, roster_name = college
+        prefix = f"cfb:{offer.get('platform')}:"
+        if (not offer['player_id'].startswith(prefix) or not str(offer.get('event_id')).startswith(prefix)
+                or (offer.get('team'), offer.get('role')) != (tag, role)
+                or offer.get('player') not in (book_name, roster_name)):
+            return {'resolved':False, 'reason':'unverified_player_event_team'}
     abbr_owner=catalog.owners if catalog else {}
     if (opponent_name or nj or ud_nj or spelling) and not catalog:
         for e in events:
@@ -371,6 +392,9 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
         sets=catalog.keys[id(e)] if catalog else [team_keys(e, t) for t in teams]
         for index,team in enumerate(teams):
             if not own & sets[index]:continue
+            if college and (delay != 0 or e.get('source') != 'espn' or not e['id'].startswith('cfb:espn:')
+                            or str(team['id']) != team_id or (team.get('aliases') or [None])[0] != tag):
+                continue
             other=1-index
             if delayed:
                 if (key(offer.get('team')) not in sets[index] or opponent not in sets[other]
@@ -430,6 +454,8 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
                 # registered player and role can pass the final check.
                 if spelling and key(spelling[5]) in names:
                     names.add(key(spelling[2]))
+                if college and key(roster_name) in names:
+                    names.add(key(book_name))
                 if vlr_names and pair and named:
                     verified = _val_name(offer, e, team, p)
                     if verified:
@@ -465,6 +491,8 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
     # Natural names also enter the collision check above. A lone namesake
     # cannot substitute when the registered player is missing or stale.
     if spelling and (p['id'], p.get('role'), p.get('name')) != spelling[3:]:
+        return {'resolved':False,'reason':'unverified_player_event_team'}
+    if college and (p['id'], p.get('role'), p.get('name')) != (source_id, role, roster_name):
         return {'resolved':False,'reason':'unverified_player_event_team'}
     # Research only. This is the scoreboard snapshot at capture, never a current prop quote.
     market = (e.get('context') or {}).get('match_market')

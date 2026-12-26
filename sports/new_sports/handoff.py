@@ -77,8 +77,20 @@ def decode(body, now=None):
             if packet['version']==2:
                 from .splits import KEYS
                 obs=json.loads(record[7])
+                allowed = KEYS[packet["sport"]]
+                if packet["sport"] == "cfb":
+                    from . import splits
+                    if splits.ANYTIME in obs["stats"]:
+                        if not splits.anytime_packet(obs):
+                            raise ValueError("invalid CFB scoring ledger")
+                        allowed = allowed | {tuple(splits.ANYTIME.split(":"))}
+                if packet["sport"] == "nhl" and "first_period" in (obs.get("context") or {}):
+                    from . import nhl_first_period
+                    if not nhl_first_period.packet(obs):
+                        raise ValueError("invalid NHL first-period proof")
+                    allowed = allowed | {("first_period", "shots_on_goal")}
                 if (not re.fullmatch('[0-9a-f]{64}',str((obs.get('context') or {}).get('base','')))
-                        or any(tuple(k.split(':')) not in KEYS[packet['sport']] for k in obs['stats'])):
+                        or any(tuple(k.split(':')) not in allowed for k in obs['stats'])):
                     raise ValueError('invalid research facts')
         if hashlib.sha256(raw).hexdigest()!=body['id']:
             raise ValueError('packet checksum mismatch')

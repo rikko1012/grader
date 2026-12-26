@@ -35,6 +35,7 @@ import sqlite3
 import threading
 import time
 from contextlib import closing
+from offer_contracts import expansion_results
 
 from . import expansion_board as boards
 
@@ -130,8 +131,17 @@ def results(sport, ids):
         dnp = actual is None and rv.get("participation") == ["did_not_play"]
         if not _num(actual) and not dnp:
             continue
+        proof = None
+        if expansion_results.required(f) or "result_evidence" in rv:
+            proof = expansion_results.evidence(f)
+            if (not proof or proof["sport"] != sport or proof["forecast_id"] != fid
+                    or rv.get("forecast_id") != fid or proof != rv.get("result_evidence")
+                    or not rv.get("result_ids") or (not dnp and rv.get("participation") != ["played"])):
+                continue
         out[fid] = {"actual": actual if _num(actual) else None, "void": dnp, "line": f.get("line"), "side": f.get("side"),
                     "review_id": rid, "known_at": rv.get("known_at")}
+        if proof:
+            out[fid]["result_evidence"] = proof
     return out
 
 

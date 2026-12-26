@@ -26,12 +26,24 @@ def fetch(sport):
                         timeout=25,tries=1,max_bytes=8_000_000)
 
 
+def _index(rows,sport):
+    """A conflicting entity ID in a physical slate cannot choose a player by order."""
+    out={}
+    for item in rows:
+        key=str(item["id"])
+        if sport not in ("cod","valorant") and key in out and out[key]!=item:
+            out[key]=None
+        else:
+            out[key]=item
+    return out
+
+
 def parse(body,sport,observed_at):
     if sport not in SPORT_IDS or not utc(observed_at):raise ValueError('unsupported sport/time')
     if any(not isinstance(body.get(k),list) for k in ('appearances','games','players','over_under_lines')):
         raise ValueError('Underdog index schema missing')
-    now=utc(observed_at);apps={str(a['id']):a for a in body['appearances']};players={str(p['id']):p for p in body['players']}
-    games={str(g['id']):g for g in body['games']};rows=[];excluded={}
+    now=utc(observed_at);apps=_index(body['appearances'],sport);players=_index(body['players'],sport)
+    games=_index(body['games'],sport);rows=[];excluded={}
     # lc-1212: which provider markets were dropped as unsupported (stat|match type), so a fully excluded board names its cause
     # without storing raw provider bodies. Bounded; counts only, never a grade input.
     markets_out={}
@@ -48,6 +60,8 @@ def parse(body,sport,observed_at):
         if not mk:
             mk,scope=ud_periods.resolve(sport,stat.get('stat'))
         if player.get('sport_id')!=SPORT_IDS[sport] or game.get('sport_id')!=SPORT_IDS[sport]:skip('league_mismatch');continue
+        if any(row.get('sport_id') not in (None, SPORT_IDS[sport]) for row in (app, stat, ou, line)):
+            skip('league_mismatch');continue
         # ESPORTS is a multi-title provider hub. Exact CoD tag + same team
         # across player, appearance and event are required for this adapter.
         if sport=='cod' and (player.get('first_name')!='CoD:' or player.get('team_id')!=app.get('team_id')
@@ -57,6 +71,8 @@ def parse(body,sport,observed_at):
             k=f"{stat.get('stat')}|{stat.get('match_type')}|{app.get('match_type')}"[:80]
             if k in markets_out or len(markets_out)<40:markets_out[k]=markets_out.get(k,0)+1
             skip('unsupported_market_period');continue
+        if not ud_periods.consistent(sport,stat['stat'],stat.get('display_stat'),mk,scope):
+            skip('conflicting_market_label');continue
         start=utc(game.get('scheduled_at'));value=number(line.get('stat_value'))
         if not start or start<=now or game.get('status')!='scheduled' or line.get('status')!='active' or line.get('live_event'):
             skip('not_pregame');continue
@@ -73,6 +89,12 @@ def parse(body,sport,observed_at):
         separator = ' vs ' if neutral else ' @ '
         pair = short_title.split(separator)
         full = full_title.split(separator)
+        if sport=='nhl' and scope=='first_period' and (
+                stat.get('display_stat')!='1st Period Shots on Goal'
+                or player.get('position_name') not in ('C','D','LW','RW')
+                or player.get('team_id')!=app.get('team_id') or not all(team_ids)
+                or len(set(team_ids))!=2 or len(pair)!=2 or len(set(pair))!=2 or not all(pair)):
+            skip('unverified_period_skater');continue
         if neutral:
             if (' @ ' in short_title or ' @ ' in full_title
                     or any(len(labels)!=2 or not all(t.strip() for t in labels)
@@ -85,6 +107,9 @@ def parse(body,sport,observed_at):
         index=team_ids.index(app['team_id']);sides={};invalid=False
         for option in line.get('options') or []:
             if option.get('status')!='active':continue
+            if (sport not in ('valorant','cod') and option.get('over_under_line_id') is not None
+                    and str(option['over_under_line_id']) != str(line.get('id'))):
+                invalid=True;break
             side={'higher':'over','lower':'under'}.get(option.get('choice'))
             mult=number(option.get('payout_multiplier'))
             if side is None or side in sides or mult is None or mult<=0:invalid=True;break
@@ -118,4 +143,8 @@ def parse(body,sport,observed_at):
             if number_seen is not None:
                 row['cbb_number']=number_seen
         rows.append(row)
-    return {'offers':rows,'excluded':excluded,'excluded_markets':markets_out,'received':len(body['over_under_lines'])}
+    parsed={'offers':rows,'excluded':excluded,'excluded_markets':markets_out,'received':len(body['over_under_lines'])}
+    if any(r.get('line_type')=='alternate' for r in body['over_under_lines']):
+        from . import price_options
+        price_options.underdog(parsed,body,sport,SPORT_IDS[sport],now)
+    return parsed

@@ -170,26 +170,59 @@ def ingest(db, now):
                 except (ValueError, TypeError, KeyError, OverflowError):
                     pass                   # stale/bad frames cannot refresh stored odds
             store.set_setting(db, key, str(offset), now=now)
+    available = {}
     rows = db.all("SELECT key,value FROM sports_book_settings WHERE key LIKE ? OR key LIKE ?",
                   (_event_prefix("nfl") + "%", _event_prefix("nba") + "%"))
     for row in rows:
-        entry = json.loads(row["value"])
-        if (now - stamp(entry["observed_at"])).total_seconds() > MAX_AGE:
+        try:
+            entry = json.loads(row["value"])
+            at = stamp(entry["observed_at"])
+        except (ValueError, TypeError, AttributeError, KeyError, OverflowError):
+            continue
+        if (now - at).total_seconds() > MAX_AGE:
             db.execute("DELETE FROM sports_book_settings WHERE key=?", (row["key"],))
             db.commit()
+        elif at <= now + timedelta(seconds=30):
+            available[row["key"]] = store.iso(at)
+    return available
+
+
+def _ordered(db, league, now, available):
+    """Give each pending game a turn before replaying an unchanged capture.
+
+    A time-limited worker can take only the first game of a pass. Use the
+    observation it actually recorded for this league, even when the same
+    low-numbered event gets a new capture every pass. Keep retries possible.
+    """
+    prefix = _event_prefix(league)
+    keys = [key for key in available if key.startswith(prefix)]
+    if not keys:
+        return
+    served = {prefix + r["provider_event_id"]: r["last_seen_at"] for r in db.all(
+        "SELECT provider_event_id,last_seen_at FROM sports_book_events "
+        "WHERE provider=? AND league=? AND last_seen_at>=?",
+        ("hardrockbet", league, store.iso(now - timedelta(seconds=MAX_AGE))))}
+
+    def rank(key):
+        last = served.get(key, "")
+        return last >= available[key], last, key
+
+    keys = sorted(keys, key=rank)[:40]
+    query = "SELECT key,value FROM sports_book_settings WHERE key IN (" + ",".join("?" for _ in keys) + ")"
+    rows = {r["key"]: r["value"] for r in db.all(query, tuple(keys))}
+    for key in keys:
+        if key in rows:
+            yield key, rows[key]
 
 
 def read_batches(db, league, now):
     if league not in hardrock.relay_leagues():
         return
-    ingest(db, now)
-    rows = db.all("SELECT value FROM sports_book_settings WHERE key LIKE ? ORDER BY key LIMIT 40",
-                  (_event_prefix(league) + "%",))
-    for row in rows:
-        entry = json.loads(row["value"])
+    for key, raw in _ordered(db, league, now, ingest(db, now)):
         try:
+            entry = json.loads(raw)
             validated, ev, offers = _decode_full(entry, now=now, max_age=MAX_AGE)
-            if validated["league"] != league:
+            if validated["league"] != league or key != _event_prefix(league) + validated["event_id"]:
                 continue
             yield FetchResult(events=[ev], offers=offers, http_status=200, observed_at=validated["observed_at"])
         except (ValueError, TypeError, KeyError, OverflowError):

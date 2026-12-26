@@ -6,6 +6,7 @@ from datetime import datetime,timezone
 from .. import markets,pp_wager
 from . import college_fixture
 from .history import number
+from offer_contracts import pp_final, cfb_pairs
 
 PP_LEAGUES={'mlb':2,'nhl':8,'wnba':3,'cbb':20,'cfb':15,'valorant':159,'cod':145}
 PP_MARKETS={
@@ -14,13 +15,16 @@ PP_MARKETS={
         'Longest Reception':'longest_reception','Longest Completion':'longest_completion',
         'FG Made':'field_goals','PAT Made':'extra_points','Kicking Points':'kicking_points'},
  'nhl':{'Time On Ice':'minutes','Faceoffs Won':'faceoffs_won','Goals':'goals','Assists':'assists','Points':'points','Shots On Goal':'shots_on_goal',
-        'Blocked Shots':'blocked_shots','Saves':'saves','Goalie Saves':'saves','Hits':'hits','Plus/Minus':'plus_minus'},
+        'Blocked Shots':'blocked_shots','Saves':'saves','Goalie Saves':'saves','Hits':'hits','Plus/Minus':'plus_minus',
+        'Power Play Points':'power_play_points','Skater Fantasy Score':'pp_skater_fantasy'},
  'mlb':{'Hits':'hits','Total Bases':'total_bases','Home Runs':'home_runs','Runs':'runs','RBIs':'rbi',
         'Hits+Runs+RBIs':'hits_runs_rbi','Stolen Bases':'stolen_bases','Pitcher Strikeouts':'pitcher_strikeouts',
         'Pitching Outs':'pitcher_outs','Earned Runs Allowed':'earned_runs','Hits Allowed':'hits_allowed','Walks Allowed':'walks_allowed'},
  'valorant':{'Kills':'kills','Assists':'assists','Deaths':'deaths','Headshots':'headshots'},
  'cod':{'Kills':'kills','Assists':'assists','Deaths':'deaths','Damage':'damage'},
 }
+for (_sport, _stat), _label in pp_final.TITLES.items():
+    PP_MARKETS[_sport][_label] = _stat
 
 
 def utc(value):
@@ -47,14 +51,61 @@ def period(sport,label,duration):
     return None,None
 
 
+def _pregame_link(sport, projection, game):
+    """A created CFB game needs exact, matching pregame evidence on both resources."""
+    if game.get("status") in ("scheduled", "pre-game"):
+        return not game.get("is_live")
+    meta = game.get("metadata")
+    event = game.get("external_game_id")
+    return (sport == "cfb" and game.get("status") == "created"
+            and game.get("is_live") is False and game.get("end_time") is None
+            and isinstance(meta, dict) and meta.get("league_name") == "CFB" and meta.get("status") == "created"
+            and isinstance(event, str) and event.startswith("NCAAFB_game_") and len(event) > len("NCAAFB_game_")
+            and event == meta.get("game_id") == projection.get("game_id")
+            and projection.get("league_ppid") == "NCAAFB" and projection.get("status") == "pre_game"
+            and projection.get("is_live") is False and projection.get("in_game") is False
+            and bool(utc(projection.get("start_time")))
+            and utc(game.get("start_time")) == utc(projection.get("start_time")))
+
+
+def _physical_terms(sport, prop, included, conflicts, start, *, required):
+    """Check typed source links before their names or lines can reach a card."""
+    a, rel = prop['attributes'], prop['relationships']
+    # Earlier basic feeds have just the literal full-game label. A supplied
+    # relationship must always agree, including the individual game and time.
+    if 'stat_type' not in rel:
+        return not required
+    try:
+        links = {}
+        for name in ('stat_type','duration','new_player','game','league'):
+            ref = rel[name]['data']
+            key = name, str(ref['id'])
+            if ref.get('type') != name or not ref['id'] or key in conflicts:
+                return False
+            if name != 'league':
+                links[name] = included[key]['attributes']
+        game = links['game']
+        return (links['stat_type']['name'] == a['stat_type'] and links['duration']['name'] == 'Full'
+                and _pregame_link(sport, a, game)
+                and utc(game.get('start_time')) == start and a.get('game_id')
+                and a['game_id'] == game.get('external_game_id'))
+    except (KeyError, TypeError, AttributeError, ValueError, OverflowError):
+        return False
+
+
 def prizepicks(body,sport,observed_at,league=None):
     """league: the number the rows are listed under when PrizePicks moved this sport (pp_slate.moved); else the known one."""
     now=utc(observed_at);want=str(league or PP_LEAGUES.get(sport))
     if sport not in PP_LEAGUES or not now or not isinstance(body.get('data'),list):
         raise ValueError('invalid source index/sport/time')
-    inc={(x.get('type'),str(x.get('id'))):x for x in body.get('included',[])}
+    inc, conflicts = {}, set()
+    for x in body.get('included',[]):
+        key = x.get('type'), str(x.get('id'))
+        if key in inc and inc[key] != x:
+            conflicts.add(key)
+        inc[key] = x
     unique = college_fixture.unique_resources(sport, body.get("included", []))
-    rows=[];excluded={}
+    rows=[];extras=[];duos=[];excluded={}
     def skip(why):excluded[why]=excluded.get(why,0)+1
     # ns-refusals-1212: each game's teams as the provider itself labels them (abbreviation -> market + nickname, e.g.
     # IND -> 'Indiana Hoosiers'), read from the players it lists in that same game. Exact provider labels, identity only;
@@ -77,17 +128,33 @@ def prizepicks(body,sport,observed_at,league=None):
         combo=(sport=='cod' and player.get('combo') is True and a.get('stat_type')=='MAPS 1-2 Kills (Combo)'
                and duration=='MAPS 1-2' and len(str(player.get('display_name') or player.get('name') or '').split(' + '))==2)
         if combo:stat,scope='combo_kills','maps1_2'
+        duo=(sport=="cfb" and player.get("combo") is True and duration=="Full"
+             and a.get("stat_type") in cfb_pairs.BY_LABEL)
+        if duo:stat,scope=cfb_pairs.BY_LABEL[a["stat_type"]],"full_game"
         if not stat:skip('unsupported_market_period');continue
+        if stat in pp_final.ALL and not pp_final.role_ok(stat, player.get('position')):
+            skip('unverified_position');continue
+        if (sport=='nhl' and stat in ('pp_skater_fantasy','power_play_points')
+                and player.get('position') not in ('F','D')):
+            skip('unverified_skater');continue
         start=utc(a.get('start_time') or game.get('start_time'));line=number(a.get('line_score'))
         if not start or start<=now or line is None:skip('invalid_or_started');continue
-        if a.get('status')!='pre_game' or a.get('is_live') or a.get('in_game') or a.get('is_promo') or a.get('flash_sale_line_score') is not None or (player.get('combo') and not combo):
+        if sport not in ('valorant','cod') and not _physical_terms(
+                sport,p,inc,conflicts,start,required=duo or stat in pp_final.ALL or stat in ('pp_skater_fantasy','power_play_points')):
+            skip('conflicting_market_link');continue
+        if a.get('status')!='pre_game' or a.get('is_live') or a.get('in_game') or a.get('is_promo') or a.get('flash_sale_line_score') is not None or (player.get('combo') and not (combo or duo)):
             skip('not_standard_pregame');continue
         variant=a.get('odds_type')
-        if variant!='standard':skip('alternate_line');continue
+        if variant!='standard':
+            skip('alternate_line')
+            if variant not in pp_wager.ONE_SIDED or combo or duo:continue
         sides=pp_wager.sides(a.get('allowed_wager_types'),variant)
-        if not sides:skip('unknown_offered_sides');continue
+        if not sides:
+            if variant=='standard':skip('unknown_offered_sides')
+            continue
         if not p.get('id') or not ref('game').get('id') or not ref('new_player').get('id'):
-            skip('missing_identity');continue
+            if variant=='standard':skip('missing_identity')
+            continue
         teams=((game.get('metadata') or {}).get('game_info') or {}).get('teams') or {}
         pair=[(teams.get(k) or {}).get('abbreviation') for k in ('away','home')]
         opponent=a.get('description')
@@ -117,5 +184,15 @@ def prizepicks(body,sport,observed_at,league=None):
             if label:
                 row["opponent_name"] = label
         row['revision']=hashlib.sha256(json.dumps({k:v for k,v in row.items() if k not in ('observed_at','source_updated_at','opponent_name')},sort_keys=True).encode()).hexdigest()
-        rows.append(row)
-    return {'offers':rows,'excluded':excluded,'received':len(body['data'])}
+        (duos if duo else rows if variant=='standard' else extras).append(row)
+    if duos:
+        from .cfb_pairs import bind
+        verified=bind(duos,rows+extras,body)
+        rows.extend(verified)
+        if len(duos)>len(verified):
+            excluded["unverified_combo"]=len(duos)-len(verified)
+    parsed={'offers':rows,'excluded':excluded,'received':len(body['data'])}
+    if extras:
+        from . import price_options
+        price_options.prizepicks(parsed,extras,body,sport,now)
+    return parsed

@@ -10,10 +10,12 @@ from collections import Counter, defaultdict
 from math import isfinite
 import re
 
+from offer_contracts import nhl_market, pp_final
 from .identity import instant
 
 
 SCOPE = "verified_splits_v1"
+ANYTIME = "full_game:pp_anytime_td"
 KEYS = {
     "cfb": {("full_game", "first_td_scorer"), ("full_game", "rush_rec_td"), ("full_game", "longest_completion")} |
            {(scope, stat) for scope in ("q1", "first_half") for stat in (
@@ -22,9 +24,19 @@ KEYS = {
 }
 FIXED = {"nhl": ("goals","assists","pp_goals","minutes","points"),
          "cfb": ("pass_att","pass_cmp","pass_yds","pass_td","rush_att","rush_yds","rush_td","rec","rec_yds","rec_td")}
+RETURNS = {"Punt Return Touchdown":"punt_return_td", "Kickoff Return Touchdown":"kick_return_td"}
 
 
 def supported(sport, offer):
+    if offer.get("stat") == pp_final.ANY:
+        return (sport == "cfb" and offer.get("sport", sport) == sport
+                and offer.get("platform") == pp_final.PP and offer.get("scope") == "full_game")
+    if sport == "nhl" and offer.get("stat") == nhl_market.STAT:
+        return (offer.get("platform") == "prizepicks" and offer.get("scope") == "full_game"
+                and offer.get("sport", sport) == sport)
+    if sport == "nhl" and offer.get("scope") == "first_period":
+        return (offer.get("platform") == "underdog" and offer.get("stat") == "shots_on_goal"
+                and offer.get("sport", sport) == sport)
     return (offer["scope"], offer["stat"]) in KEYS.get(sport, ())
 
 
@@ -35,17 +47,32 @@ def whole(x):
 def binding(row):
     """Normalise identical box scores from two captures of the same source."""
     stats = [row["stats"].get(k) for k in FIXED[row["sport"]]]
+    if row["sport"] == "cfb" and any(k in row["stats"] for k in RETURNS.values()):
+        # Preserve the existing binding for boxes without return entries.
+        stats.extend(row["stats"].get(k) for k in ("punt_returns","punt_return_td","kick_returns","kick_return_td"))
     evidence = [row[k] for k in ("sport","source","event_id","player_id","scope","team","opponent")]
     evidence.extend([instant(row["start"]).isoformat(), [float(v) if v is not None else None for v in stats]])
     return hashlib.sha256(json.dumps(evidence, allow_nan=False, separators=(",",":")).encode()).hexdigest()
 
 
 def _detail(base, stats, at):
-    assert stats and all(tuple(k.split(":")) in KEYS[base["sport"]] and whole(v) for k,v in stats.items())
+    assert stats and all((tuple(k.split(":")) in KEYS[base["sport"]] or
+                          base["sport"] == "cfb" and k == ANYTIME) and whole(v) for k,v in stats.items())
     row = {k:base[k] for k in ("sport","source","event_id","player_id","team","opponent","start")}
     row.update(scope=SCOPE, stats=stats, observed_at=at, known_at=at,
                context={"completed":True,"base":binding(base)})
     return row
+
+
+def anytime_packet(row):
+    """A full official scoring ledger is required even when its result is zero."""
+    result = row["stats"].get(ANYTIME)
+    conventional = row["stats"].get("full_game:rush_rec_td", 0)
+    return (row.get("sport") == "cfb" and row.get("source") == "espn" and row.get("scope") == SCOPE
+            and all(isinstance(row.get(k), str) and re.fullmatch(r"cfb:espn:[1-9][0-9]{0,19}", row[k])
+                    for k in ("event_id", "player_id"))
+            and row["context"].get("pp_td_proof") == "espn.scorer.1"
+            and whole(result) and whole(conventional) and 0 <= conventional <= result <= 30)
 
 
 def _boxes(rows, sport, eid, start, at):
@@ -67,7 +94,28 @@ def _boxes(rows, sport, eid, start, at):
         yield pid.rsplit(":",1)[1], r
 
 
-def games(sport, offer, proof, boxes, detail, at):
+def _skater_parts(row, split):
+    """Every skater count is explicit. Power-play assists require the separate official scoring log."""
+    stats, ctx = row["stats"], row["context"]
+    if (row["source"] != "nhl" or ctx.get("role") != "skater" or ctx.get("position") not in ("C", "L", "R", "D")
+            or not re.fullmatch(r"nhl:nhl:[1-9][0-9]{0,19}", row["event_id"])
+            or not re.fullmatch(r"nhl:nhl:[1-9][0-9]{0,19}", row["player_id"])
+            or not row["team"] or not row["opponent"] or row["team"] == row["opponent"]
+            or type(stats.get("minutes")) not in (int, float) or not 1 <= stats["minutes"] * 60 <= 24 * 3600):
+        return
+    pp = split["stats"].get("full_game:power_play_points")
+    raw = [pp if k == "power_play_points" else stats.get(k) for k, _ in nhl_market.PP_SKATER]
+    if (not all(whole(v) for v in raw + [stats.get("pp_goals"), stats.get("points")])
+            or stats["points"] != stats["goals"] + stats["assists"]
+            or not 0 <= stats["pp_goals"] <= stats["goals"]
+            or not stats["pp_goals"] <= pp <= stats["pp_goals"] + stats["assists"]):
+        return
+    parts = list(map(int, raw))
+    if nhl_market.score(parts) is not None:
+        return parts
+
+
+def games(sport, offer, proof, boxes, detail, at, *, include_void=False):
     """Read a bounded set of already-imported facts. Never request data from a member call."""
     if not supported(sport,offer):
         return []
@@ -87,8 +135,30 @@ def games(sport, offer, proof, boxes, detail, at):
                 or instant(r["start"]) != instant(x["start"]) or
                 any(r[k]!=x[k] for k in ("source","team","opponent"))):
             continue
-        v=x["stats"].get(field)
-        if not whole(v) or (offer["stat"].endswith("_scorer") and v not in (0,1)):
+        parts = None
+        if offer["stat"] == pp_final.ANY:
+            if not anytime_packet(x):
+                continue
+            v = x["stats"][field]
+        elif sport == "nhl" and offer["stat"] == nhl_market.STAT:
+            parts = _skater_parts(r, x)
+            if not parts:
+                continue
+            v = nhl_market.score(parts)
+        elif sport == "nhl" and offer["scope"] == "first_period":
+            from . import nhl_first_period
+            v = nhl_first_period.status(r, x)
+            if v == "void" and include_void:
+                if x["event_id"] in found:
+                    return []
+                found[x["event_id"]] = dict(event_id=r["event_id"], start=r["start"], void=True,
+                                            known_at=max(r["known_at"], x["known_at"], key=instant))
+                continue
+            if v is None:
+                continue
+        else:
+            v=x["stats"].get(field)
+        if not parts and (not whole(v) or (offer["stat"].endswith("_scorer") and v not in (0,1))):
             continue
         if not offer["stat"].endswith("_yds") and offer["stat"]!="longest_completion" and v<0:
             continue
@@ -96,6 +166,9 @@ def games(sport, offer, proof, boxes, detail, at):
             return []
         found[x["event_id"]]=dict(event_id=r["event_id"],start=r["start"],opponent=r["opponent"],
                                     context=r["context"],value=v)
+        if parts:
+            found[x["event_id"]]["parts"] = parts
+        found[x["event_id"]]["known_at"] = max(r["known_at"], x["known_at"], key=instant)
     if sport=="cfb" and offer["stat"]=="longest_completion":
         # Keep direct source values whenever a box includes this field. On
         # correction it always has precedence over a previously derived split.
@@ -105,7 +178,7 @@ def games(sport, offer, proof, boxes, detail, at):
             v=r["stats"]["longest_completion"]
             if whole(v) and r["stats"].get("pass_cmp",1)>0:
                 found[eid]=dict(event_id=eid,start=r["start"],opponent=r["opponent"],
-                                context=r["context"],value=v)
+                                context=r["context"],value=v,known_at=r["known_at"])
     return sorted(found.values(), key=lambda g:instant(g["start"]), reverse=True)
 
 
@@ -137,7 +210,7 @@ def faceoffs(game, rows):
     return {(tid,pid):n for pid,(tid,n) in counts.items()}
 
 
-def hockey(game, rows, at, report=()):
+def hockey(game, rows, at, report=(), *, first_period=None):
     """Power-play points require the scorer AND assists, excluding shootout attempts."""
     if game.get("gameState") not in ("FINAL","OFF"):
         return []
@@ -205,7 +278,11 @@ def hockey(game, rows, at, report=()):
             vals["full_game:faceoffs_won"]=wins[key]
         if first is not None:
             vals["full_game:first_goal_scorer"]=int(key==first)
-        out.append(_detail(b,vals,at))
+        row = _detail(b, vals, at)
+        if first_period:
+            from . import nhl_first_period
+            nhl_first_period.add(row, b, first_period.get(b["player_id"]))
+        out.append(row)
     return out
 
 
@@ -289,8 +366,12 @@ def football(summary, page, rows, at):
         return []
     score_index={str(x["id"]):x for x in scoring}
     first=None
+    first_kind=None
+    returns=defaultdict(Counter)
     totals=defaultdict(lambda:defaultdict(Counter))
     scoring_tds=Counter()
+    all_tds=Counter()
+    scoring_ok=True
     longest={}
     seen=set()
     for p in plays:
@@ -317,7 +398,17 @@ def football(summary, page, rows, at):
         if td:
             who=roles.get("scorer")
             if not who or who[0]!=str(result["team"]["id"]):return []
-            if first is None:first=who
+            # PP pays the official scorer on every type of TD, including
+            # returns and recoveries. A contradictory passing credit is held.
+            if ((who == passer and who not in (receiver, rusher))
+                    or (kind == "Passing Touchdown" and who != receiver)
+                    or (kind == "Rushing Touchdown" and who != rusher)):
+                scoring_ok=False
+            all_tds[who]+=1
+            if first is None:
+                first, first_kind = who, kind
+            if kind in RETURNS:
+                returns[who][RETURNS[kind]] += 1
             if who in (receiver,rusher):
                 scoring_tds[who]+=1
         yards=p.get("statYardage")
@@ -345,8 +436,7 @@ def football(summary, page, rows, at):
         if not team or not opponent or team==opponent or str(b["context"].get("opponent_id") or opponent)!=opponent:
             continue
         key=(team,pid)
-        quarters=totals.get(key)
-        if not quarters:continue
+        quarters=totals.get(key) or {}
         box=b["stats"]
         game=Counter()
         for parts in quarters.values():game.update(parts)
@@ -363,7 +453,14 @@ def football(summary, page, rows, at):
                 for field in fields:
                     if (period,field) in KEYS["cfb"]:
                         vals[period+":"+field]=sum(c[field] for i,c in quarters.items() if i<=limit)
-        if not vals:continue
+        # A recorded rush, pass attempt or reception proves action. A return
+        # or recovery TD is itself a relevant stat under the special-teams
+        # exception. Missing offensive boxes alone never establish a zero.
+        attempts = ("rush_att", "pass_att", "rec")
+        action = ((any(game[k] > 0 and whole(box.get(k)) and box[k] > 0 for k in attempts)
+                   and all(not game[k] or whole(box.get(k)) for k in attempts))
+                  or all_tds[key] > scoring_tds[key])
+        if not vals and not action:continue
         # Only a game's actual TD scorer can receive a TD. A passing QB is not credited.
         # A missing box category is never assumed zero: require the complete scoring
         # feed to agree with every category the box does provide.
@@ -373,15 +470,25 @@ def football(summary, page, rows, at):
             # when a sack or a return keeps yardage from reconciling.
             # Only add period TDs when that category is explicit in the
             # athlete's official box and has at least one recorded attempt.
-            for field,attempt in (("rush_td","rush_att"), ("rec_td","rec")):
+            for field,attempt in ((("rush_td","rush_att"), ("rec_td","rec")) if vals else ()):
                 if not (whole(box.get(attempt)) and box[attempt]>0 and whole(box.get(field))
                         and game[attempt]>0 and box[field]==game[field]):
                     continue
                 for period,limit in (("q1",1),("first_half",2)):
                     if (period,field) in KEYS["cfb"]:
                         vals[period+":"+field]=sum(c[field] for i,c in quarters.items() if i<=limit)
-            vals["full_game:rush_rec_td"]=scoring_tds[key]
-            if first is not None:
-                vals["full_game:first_td_scorer"]=int(key==first and scoring_tds[key]>0)
-        out.append(_detail(b,vals,at))
+            if vals:
+                vals["full_game:rush_rec_td"]=scoring_tds[key]
+            return_ok = all(field not in box or box[field] == returns[key][field] for field in RETURNS.values())
+            if scoring_ok and return_ok:
+                # Underdog CFB First TD includes the actual returner on a
+                # first special-teams score. Rushing + receiving stays separate.
+                if first is not None and (vals or key == first and first_kind in RETURNS):
+                    vals["full_game:first_td_scorer"]=int(key==first)
+                vals[ANYTIME]=all_tds[key]
+        if vals:
+            fact = _detail(b,vals,at)
+            if ANYTIME in vals:
+                fact["context"]["pp_td_proof"] = "espn.scorer.1"
+            out.append(fact)
     return out

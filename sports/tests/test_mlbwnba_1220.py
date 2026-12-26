@@ -379,9 +379,13 @@ def test_member_build_never_refits_and_reuses_a_file_up_to_24h(wnba_root):
     assert doc["counts"]["mw1_refit_deferred"] == 1 and not (wnba_root / "wnba" / mw.TABLES_FILE).exists()
     assert mw.refit(wnba_root, NOW, env={}, sports=("wnba",)) == {"wnba": "refit"}
     later = NOW + timedelta(hours=8)                                                 # past 6 h, inside 24 h
-    doc = _doc()
+    # Keep the same upcoming fixture valid for both population cache checks.
+    fid = "nsf-" + "e" * 32
+    _receipts(wnba_root, fid, dict(IDENT, event_id="wnba:espn:LATER", source_start=iso(NOW + timedelta(hours=36))))
+    _event_facts(wnba_root / "wnba", "wnba:espn:LATER", iso(NOW))
+    doc = _doc(fid=fid)
     assert mw.attach(wnba_root, "wnba", doc, later, env={}) == 1 and "mw1_tables_refit" not in doc["counts"]
-    doc = _doc()
+    doc = _doc(fid=fid)
     assert mw.attach(wnba_root, "wnba", doc, NOW + timedelta(hours=25), env={}) == 0      # older than 24 h: not served
 
 
@@ -541,7 +545,15 @@ def test_mlb_rows_with_real_format_ids_are_shown(tmp_path, monkeypatch):
     for f_ in (tmp_path / "mlb").glob("mw1-proj*"):
         f_.unlink()
     assert mw.refit(tmp_path, NOW + timedelta(days=10), env={}, sports=("mlb",)) == {"mlb": "refit"}
-    doc = _doc(stat="hits", sport="mlb", line=0.5, fid="nsf-" + "c" * 32)
+    # The first fixture already started. Check the role gate on a fresh
+    # pregame receipt for the same player and opponent ten days later.
+    later = NOW + timedelta(days=10)
+    body["dates"][0]["games"][0].update(gamePk=900002, gameDate=iso(later + timedelta(hours=4)))
+    ev = entities.schedule(body, "mlb", iso(later - timedelta(hours=3)))[0]
+    facts.append(tmp_path / "mlb", "mlb", "event", ev["id"], ev, iso(later - timedelta(hours=3)))
+    _receipts(tmp_path, "nsf-" + "d" * 32, dict(ident, event_id=ev["id"], source_start=ev["start"]),
+              sport="mlb", stat="hits", line=0.5)
+    doc = _doc(stat="hits", sport="mlb", line=0.5, fid="nsf-" + "d" * 32)
     assert mw.attach(tmp_path, "mlb", doc, NOW + timedelta(days=10), env={}) == 0, doc["counts"]
     assert doc["counts"]["mw1_not_regular"] == 1 and "shown_model" not in doc["rows"][0]["forecast"]
     assert "mw1_no_matchup" not in doc["counts"] and "mw1_no_club_opponent" not in doc["counts"]
