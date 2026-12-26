@@ -370,7 +370,10 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
                 totals["duplicate_source"] += 1
             records[key] = _signature(row)
     seen, evidence = set(), defaultdict(list)
-    provider = defaultdict(list) if sport in ("soccer", "tennis") else None
+    # NBA/NFL extra listings are appended after publication_watch reads the
+    # primary snapshot. They never enter the eligible forecast population.
+    listed = sport in ("nba", "nfl")
+    provider = defaultdict(list) if listed or sport in ("soccer", "tennis") else None
     for row in _records(body, result_meta):
         key = _key(row)
         signature = _signature(row)
@@ -401,7 +404,8 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
             group["last_start"] = max(group["last_start"], start)
         book["listed"] += 1
         flags = evidence[name] if name != "other" else None
-        forms = provider[name] if provider is not None and name != "other" else None
+        forms = (provider[name] if provider is not None and name != "other"
+                 and (not listed or (row.get("inventory_only") is True and not row.get("price_ladder_only"))) else None)
         for k in _findings(sport, row, key, signature, start, flags, forms):
             group[k] += 1
             book[k] += 1
@@ -1063,9 +1067,11 @@ def assess(sport, data, mem, now, up):
         removed, degraded = _breaks(item, mem, now)
         missing = _forecast_breaks(item, mem, now)
         lost, review, severe = _sample_losses(item, mem, now)
-        if sport in ("soccer", "tennis"):
+        if sport in ("soccer", "tennis", "nba", "nfl"):
             linked_lost, linked_review, link_alarm = _provider_losses(item, mem, now)
-            severe |= link_alarm
+            # A single expired athlete link can affect one or two future
+            # offers in each of many different periods and stat markets.
+            severe |= link_alarm or (sport in ("nba", "nfl") and linked_lost >= 5)
         # Both tables now contain only the new definition. Unverified reads
         # and unconfirmed empty boards never finish this migration.
         mem["projection_basis"] = "athlete"
