@@ -2127,7 +2127,7 @@
     const out = G.busy ? '<div class="u-skel"></div>' : G.err ? `<p>${esc(G.err)}</p>` : G.ans ? (persona && G.intro ? `<p class="u-genie-intro">${esc(G.intro)}</p>` : "") + G.ans.map((x) => `<p>${esc(x)}</p>`).join("") : "";
     return `<form class="u-ask" id="u-ask" novalidate>${persona ? `<p class="u-genie-intro">\u{1F9DE} Ask the Genie. I grant answers from this line's saved Grader data only, never a made-up stat.</p>` : ""}<label for="u-ask-q">${persona ? "Make a wish about this line" : "Ask about this line"}</label><div class="u-ask-row"><input id="u-ask-q" name="q" type="text" maxlength="300" autocomplete="off" value="${esc(G.q)}"><button class="u-btn u-gold" type="submit" data-u="genie-ask"${G.busy ? ' aria-disabled="true"' : ""}>Ask</button></div>
       ${G.perm ? permHtml() : `<div class="u-ask-sugg" role="group" aria-label="Suggested questions">${sugg.map((x) => `<button class="u-btn" type="button" data-u="genie-ask" data-id="${esc(x)}">${esc(x)}</button>`).join("")}</div>
-      <div class="u-ask-out" id="u-ask-out" role="status" aria-live="polite" tabindex="-1">${out}</div>${left}${permLine()}`}</form>`;
+      <div class="u-ask-out" id="u-ask-out" role="status" aria-live="polite" tabindex="-1">${out}</div>${left}`}</form>`;
   }
   async function genieAsk(text, allow) {
     const rec = P.rec, box = $("u-ask-q"), q = (text || (box ? box.value : "") || "").trim();
