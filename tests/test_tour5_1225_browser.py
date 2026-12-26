@@ -136,6 +136,21 @@ def test_sideways_the_card_covers_nothing_of_what_is_lit(visit, size, theme):
     p.wait_for_selector(".sc-tour", state="hidden")
 
 
+@pytest.mark.parametrize("size", [(1280, 470), (1500, 420)])
+def test_a_low_window_on_a_computer_keeps_the_card_of_before(visit, size):
+    """half of a computer's screen is no phone: the row is lit in step 2, the pick in step 3"""
+    p = visit(size)
+    for step, part in (("sports", None), ("read", "#hub-rows tr[data-record]"), ("open", "#hub-decision")):
+        p.wait_for_function(READY % step)
+        p.wait_for_timeout(500)
+        assert p.locator(".sc-tour__card[data-low]").count() == 0
+        if part:
+            x, y, w, h = p.evaluate(SEE)["spot"]
+            r = p.locator(part).first.bounding_box()
+            assert w > 8 and h > 8 and x < r["x"] + r["width"] and r["x"] < x + w and y <= r["y"] + 40 < y + h, (step, (x, y, w, h), r)
+        press(p, "next")
+
+
 def test_turned_back_upright_the_card_is_the_one_of_before(visit):
     p = visit()
     p.wait_for_function(READY % "sports")

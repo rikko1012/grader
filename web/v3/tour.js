@@ -449,8 +449,9 @@
     return fit.length ? fit : d;
   }
   /* a phone turned sideways: the five steps' card is one low strip (tour.css data-low). It stands above or below what is lit, over the bar at the
-     top or at the bottom when that is not lit itself, because between the two there is no room for both */
-  function sideways() { return FIVE && !T.page && innerWidth >= 560 && innerWidth > innerHeight && innerHeight <= 480; }
+     top or at the bottom when that is not lit itself, because between the two there is no room for both. Not from 1101 px on: there the board is
+     the wide table of a computer, and a low window keeps the card of before */
+  function sideways() { return FIVE && !T.page && innerWidth >= 560 && innerWidth <= 1100 && innerWidth > innerHeight && innerHeight <= 480; }
   function inBars(t) {
     var els = Array.isArray(t) ? t : [t];
     return els.some(function (el) { return el && el.closest && el.closest('.sc-v3-bar, .sc-v3-tabs'); });
