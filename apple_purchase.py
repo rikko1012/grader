@@ -52,6 +52,7 @@ from collections import OrderedDict
 from functools import lru_cache
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -363,6 +364,7 @@ def _ask(config, original, fresh=False):
                 return hit                       # answered while this one was on its way here
             if flight is None:
                 flight = lane.flights[original] = threading.Event()
+                previous_notice = lane.stale.get(original)
                 break
         flight.wait(20)
         if not fresh:
@@ -382,7 +384,8 @@ def _ask(config, original, fresh=False):
                 raise Busy
             lane.remember(original, hit)
             lane.quiet.pop(original, None)
-            if lane.stale.get(original, 0) <= began:
+            # A new notice can arrive during the status call, even on the same clock tick.
+            if lane.stale.get(original) == previous_notice and (previous_notice or 0) <= began:
                 lane.stale.pop(original, None)
         return hit
     except Exception:
@@ -597,15 +600,29 @@ def exchange(jws, *, renewing=None):
         else:
             try:
                 hit = _ask(config, original, fresh=True)
+                if _changed(config, original, hit):
+                    # Apple notified us after this lookup began. Recheck once under
+                    # the same capacity limit, without turning a busy account into a loop.
+                    hit = _ask(config, original, fresh=True)
             finally:
                 lane.buying.release()
-    if hit[1] != "yes":
-        raise Denied("renewal_ended" if prior and hit[1] == "ended" else hit[1])
     # As on each app launch a verified StoreKit proof counts as a recent sign-in
     # for account deletion. A passive session() renewal keeps the original time.
     since = whop_auth.signed_in_now()
     if prior and not _read(renewing):
         raise SessionChanged  # signed out or deleted while awaiting status
+    # Another status check can finish while this request verifies the session.
+    # The latest status wins. If a newer notice remains unresolved, do not renew
+    # or call the plan ended on the strength of the older reply.
+    with lane.guard:
+        latest = lane.known.get(original)
+        if latest and latest[0] >= hit[0]:
+            hit = latest
+        changed = lane.stale.get(original)
+        if changed is not None and changed >= hit[0]:
+            raise Busy
+    if hit[1] != "yes":
+        raise Denied("renewal_ended" if prior and hit[1] == "ended" else hit[1])
     sid = prior[1]["i"] if prior else secrets.token_hex(8)
     return _cookie(config, original, hit, sid, since), SESSION_S
 
@@ -635,7 +652,10 @@ def notified(payload):
     with lane.guard:
         if len(lane.stale) > lane.kept:
             lane.stale.clear()                   # every answer is asked again within RECHECK_S anyway
-        lane.stale[original] = time.time()
+        # Two notices can share a clock tick. Keep the second distinct so an
+        # in-flight lookup can only clear a notice it saw before it began.
+        previous = lane.stale.get(original, 0)
+        lane.stale[original] = max(time.time(), math.nextafter(previous, math.inf))
         lane.quiet.pop(original, None)
     return True
 
