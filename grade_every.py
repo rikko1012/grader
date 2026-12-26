@@ -235,8 +235,15 @@ def _supported_stake(rec, original):
     # The board layer may add a letter but must never turn an explicit zero
     # into a recommendation. Do not use its own synthetic zero as evidence.
     allocation = raw.get("units_model") if _num(raw.get("units_model")) else raw.get("units")
-    zero = (dota and raw.get("forecast_at") and raw.get("model_version") and
-            _num(allocation) and allocation == 0)
+    # offer_sides clears units to None if only the opposite side is on
+    # sale. It clears units_model only when that key already exists. The
+    # every-line estimate must not turn either representation into 0.1U.
+    fact = raw.get("offer_fact")
+    unavailable = (isinstance(fact, dict) and fact.get("actionable") is False
+                   and fact.get("kind") in ("side_not_offered", "model_side_not_offered"))
+    zero = (unavailable or raw.get("no_stake") == "model_zero" or
+            (dota and raw.get("forecast_at") and raw.get("model_version") and
+             (not _num(allocation) or allocation <= 0)))
     # The raw line can permit manual entry even though the native model
     # picked the unavailable side. A fallback reading still needs its own
     # evidence. Check the explicit windows below, never a compact omission.
@@ -267,9 +274,16 @@ def _supported_stake(rec, original):
                                        and all(sample.get(k, 0) == 0 for k in ("over", "under", "push"))):
             return rec
     # Keep the chance and letter available for research. No claim of a model allocation or slip eligibility.
+    # A missing sample is the most specific warning on a manual research
+    # card. Keep it if the opposite side is missing as well.
+    if (unavailable and not dota and isinstance(h, dict) and not h.get("recent") and not _num(h.get("avg"))
+            and all(k in h and (h[k] is None or (isinstance(h[k], dict) and h[k].get("n") == 0))
+                    for k in ("l5", "l10", "l20"))):
+        unavailable = zero = False
     reason = ("model_zero" if zero else "pair_research" if pair else
               "unmatched_forecast" if unmatched and not prior else "missing_history")
-    detail = ("The Dota model assigned no stake to this line." if zero else
+    detail = ("The model's side is unavailable on this offer." if unavailable else
+              "The model assigned no stake to this line." if zero else
               "This player pair has no joint model allocation." if pair else
               "Player history only. Match details are unverified." if prior else
               "Research only. No sport model forecast matches this offer." if unmatched else

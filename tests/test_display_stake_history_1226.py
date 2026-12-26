@@ -67,15 +67,29 @@ def test_explicit_empty_windows_do_not_support_a_population_stake(history):
 
 @pytest.mark.parametrize("override", [
     {"history": {}}, {"history": {"l10": None}}, {"history": dict(EMPTY, l5={"n": 1, "over": 1, "under":0})},
-    {"history": EMPTY, "scout": {"projection": 15.25}}, {"history": EMPTY, "under": None, "over": 2.0},
-    {"history": EMPTY, "market": {"p_over": .6, "p_under": .4, "sources": 3}},
 ])
-def test_omitted_windows_direct_projection_market_and_payout_keep_their_decision(override, monkeypatch):
+def test_omitted_or_populated_windows_keep_their_decision(override, monkeypatch):
     rec = row(sport="nfl", **override)
     guarded = shown(rec)
     monkeypatch.setenv(FLAG, "0")
     assert shown(rec) == guarded
     assert guarded["scout"]["units"] > 0
+
+
+@pytest.mark.parametrize("override", [
+    {"history": EMPTY, "scout": {"projection": 15.25}}, {"history": EMPTY, "under": None, "over": 2.0},
+    {"history": EMPTY, "market": {"p_over": .6, "p_under": .4, "sources": 3}},
+])
+def test_empty_sample_has_no_stake_even_with_projection_payout_or_price(override, monkeypatch):
+    rec = row(sport="nfl", **override)
+    guarded = shown(rec)
+    monkeypatch.setenv(FLAG, "0")
+    baseline = shown(rec)
+    assert guarded["scout"]["units"] == 0 < baseline["scout"]["units"]
+    assert guarded["scout"]["no_stake"] == "missing_history"
+    assert guarded["slip_ok"] is False
+    for key in ("projection", "grade", "p_side", "side"):
+        assert guarded["scout"][key] == baseline["scout"][key]
 
 
 def test_original_personal_tracking_is_never_revoked_or_added_to_a_different_line():

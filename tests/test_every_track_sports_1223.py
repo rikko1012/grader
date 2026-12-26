@@ -58,7 +58,10 @@ def test_soccer_and_tennis_lines_check_track_and_settle_on_their_saved_forecast(
         got, s = one(exp, r), r["scout"]
         assert got["ok"], got["problems"]
         assert (got["current"]["shown"]["grade"], got["current"]["shown"]["units"], got["current"]["shown"]["p"]) == (s["grade"], s["units"], s["p_side"])
-        assert s["units"] > 0
+        # An unavailable model side can be tracked manually on the
+        # offered side, but carries no allocation from the model.
+        assert s["units"] == 0 and s["no_stake"] in ("model_zero", "missing_history")
+        assert r["slip_ok"] is False and r["research_only"] is True
     r = rows[0]
     rid = tracked(exp, wire(r))
     v = next(x for x in mine(exp)["receipts"] if x["id"] == rid)

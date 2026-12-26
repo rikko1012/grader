@@ -6,6 +6,7 @@ import pytest
 import every_track
 import gen_sports
 import grade_every as g
+import offer_sides
 from tests.test_display_stake_history_1226 import on, shown  # noqa: F401
 from tests.test_grade_every_1223 import hist, row
 from tests.test_member_watch_1226 import sample, summary, NOW
@@ -22,7 +23,7 @@ def native(**fields):
 
 @pytest.mark.parametrize("values", [
     {}, {"units":None, "units_model":0.0, "ga":"ga-1"}, {"units":1.0, "units_model":0.0},
-    {"units":None, "units_model":0.0}, {"units":0.0, "units_model":None},
+    {"units":None, "units_model":0.0}, {"units":0.0, "units_model":None}, {"units":None},
 ])
 def test_worker_zero_survives_member_repricing_even_with_history(values):
     rec = native(**values)
@@ -47,6 +48,29 @@ def test_native_stake_and_history_only_receipt_keep_different_rights():
     assert out["scout"]["units"] == 0 and out["scout"]["no_stake"] == "unmatched_forecast"
     assert not gen_sports.letter_ok(out) and not out["slip_ok"]
     assert out["history"] == rec["history"]
+
+
+@pytest.mark.parametrize("sport", ["dota", "cfb", "cs2", "soccer", "nba", "nfl", "nhl", "valorant"])
+@pytest.mark.parametrize("with_field", [False, True])
+def test_opposite_side_withdrawn_board_and_card(sport, with_field):
+    rec = native(units=.5, p_over=.266, p_under=.734, p_side=.266, grade="Lean", projection=5.84)
+    rec.update(sport=sport)
+    rec["offer"].update(platform="underdog", line=7.5,
+                        over=dict(offered=True, payout=1., price=None), under=dict(offered=False, payout=None, price=None))
+    if with_field:
+        rec["scout"]["units_model"] = .5
+    offer_sides.apply(rec)
+    assert rec["scout"]["offer_fact"]["actionable"] is False
+    assert rec["scout"]["units"] is None
+    before = deepcopy(rec)
+    item = shown(rec)
+    for out in (item, g.view(rec), g.view(item)):
+        assert out["slip_ok"] is False and out["research_only"] is True
+        sc = out["scout"]
+        assert sc["units"] == sc["units_model"] == 0 and sc["no_stake"] == "model_zero"
+        assert sc["side"] == "over" and sc["grade"] and sc["p_side"] < .5 and sc["projection"] == 5.84
+        assert not gen_sports.letter_ok(out) and "0U" in sc["stake_reason"]
+    assert rec == before
 
 
 @pytest.mark.parametrize("dated", [False, True])
