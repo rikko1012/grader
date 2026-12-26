@@ -65,7 +65,7 @@ def test_no_room_for_prices_keeps_exact_counts_and_no_extra_cards(tmp_path, sour
     assert limited["state"] == "limited"
     assert not any(limited.get(k) for k in ("linked", "extra", "more"))
     counts = limited["counts"]
-    assert counts["omitted_groups"] == 4 and counts["omitted_prices"] == 8
+    assert counts["omitted_groups"] == 4 and counts["omitted_prices"] == 4
     assert not any(v for k, v in counts.items() if not k.startswith("omitted_"))
 
 

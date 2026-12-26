@@ -107,8 +107,12 @@ def test_capture_and_delivery_report_verified_quotes_separately_from_groups(tmp_
     assert source_receipt == {"state":"read", "at":stamp(0), "groups":4, "prices":8}
     delivery = sent(tmp_path, d, 3)
     assert delivery["state"] == "read"
-    assert delivery["counts"] == dict(linked_groups=1, linked_prices=2, extra_groups=1, extra_prices=2,
-                                      more_groups=2, more_prices=4, omitted_groups=0, omitted_prices=0)
+    assert delivery["counts"] == dict(linked_groups=1, linked_prices=1, extra_groups=1, extra_prices=1,
+                                      more_groups=2, more_prices=2, omitted_groups=0, omitted_prices=0)
+    assert all([r[0] for r in group[-1]] == ["demon"] for group in delivery["extra"] + delivery["linked"])
+    import base64, zlib
+    more = zlib.decompress(base64.b64decode(delivery["more"])).splitlines()
+    assert len(more) == 2 and all([r[0] for r in json.loads(line)[-1]] == ["demon"] for line in more)
 
 
 @pytest.mark.parametrize("why", ["missing", "bad_json", "other_sport", "different_time", "wrong_count"])
@@ -171,7 +175,7 @@ def test_size_limit_counts_only_the_groups_and_prices_actually_attached(tmp_path
     smaller = sent(tmp_path, doc, 5)
     assert smaller["state"] == "limited" and "more" not in smaller
     assert smaller["counts"]["more_groups"] == smaller["counts"]["more_prices"] == 0
-    assert smaller["counts"]["omitted_groups"] == 2 and smaller["counts"]["omitted_prices"] == 4
+    assert smaller["counts"]["omitted_groups"] == 2 and smaller["counts"]["omitted_prices"] == 2
     assert len(smaller["extra"]) == len(smaller["linked"]) == 1
     monkeypatch.setattr(ladder, "MAX_APPEND", 5)
     assert not sent(tmp_path, doc, 5)
@@ -183,3 +187,16 @@ def test_neither_old_slot_nor_counts_can_authorize_a_carried_or_failed_source(tm
     source(100)
     d["sources"]["prizepicks"].update(bad)
     assert not sent(tmp_path, d, 150)
+
+
+def test_goblin_only_capture_is_healthy_and_does_not_consume_a_soccer_slot(tmp_path, source, monkeypatch):
+    def only(self, body, lid):
+        fill(self, body, lid)
+        for _, rungs in self.groups.values():
+            rungs.pop()
+    monkeypatch.setattr(ladder.Capture, "add", only)
+    doc = source(0)
+    assert doc["sources"]["prizepicks"]["ladder"]["prices"] == 4
+    marker = sent(tmp_path, doc, 5)
+    assert marker["state"] == "empty"
+    assert not any(marker["counts"].values())

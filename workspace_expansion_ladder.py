@@ -45,6 +45,7 @@ def open_card(item, sport, now):
     try:
         o = item["offer"]
         return (enabled() and o["sport"] == sport and o["platform"] == APP and o["variant"] in KINDS
+                and (sport != "soccer" or o["variant"] == "demon")
                 and item["rec"].get("price_ladder_only") is True and item.get("ladder")
                 and 0 <= now - _ts(o["observed_at"]) < 300
                 and now < min(_ts(o["start"]), _ts(item["ladder"][0]["expires_at"])))
@@ -75,6 +76,11 @@ def _read(fields, rows, now, seen, lock, native_ids, selected=None):
             return
         native_ids.add(native)
         unique.add((kind, line))
+        # Old workers and in-flight snapshots can still send mixed groups.
+        # Check the entire group but never create an ID, link or index entry
+        # for a soccer Goblin, even on a direct request for its revision.
+        if fields["sport"] == "soccer" and kind == "goblin":
+            continue
         rid = _id(native)
         if first is None and (selected is None or rid == selected):
             first = dict(quote, observed_at=seen, revision=rev)
@@ -315,6 +321,8 @@ def current(item, now):
     if not enabled():
         return []
     try:
-        return [row for row in item["ladder"] if _ts(row["seen_at"]) <= now < _ts(row["expires_at"])]
+        soccer = (item.get("offer") or {}).get("sport") == "soccer"
+        return [row for row in item["ladder"] if _ts(row["seen_at"]) <= now < _ts(row["expires_at"])
+                and (not soccer or row.get("line_type") == "demon")]
     except _BAD:
         return []

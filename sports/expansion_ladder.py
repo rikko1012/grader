@@ -192,6 +192,12 @@ def _join(sport, data, instant, stamp, raw):
     for k, (fields, rungs) in unique.items():
         if k in conflicts:
             continue
+        # Keep the provider receipt intact. Exclude soccer Goblins before
+        # allocating the board/page budget or attaching any card siblings.
+        if sport == "soccer":
+            rungs = [r for r in rungs if r[0] == "demon"]
+            if not rungs:
+                continue
         if k in standards:
             if len(standards[k]) == 1:
                 o = standards[k][0]
