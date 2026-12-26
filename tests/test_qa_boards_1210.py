@@ -123,7 +123,53 @@ def test_cf1_rows_sort_with_the_no_stake_rows():
     assert "const noStakeTier=r=>r.scout&&(r.scout.no_stake||r.scout.uncalibrated||r.scout.ga)?1:0;" in hub   # ga-1: opened letters (0U)
     # std-1: the chance sort's tier holds these rows and the sides that pay less than a standard pick
     assert "const chanceTier=r=>r.scout?.pays_less||noStakeTier(r)?1:0;" in hub
-    assert hub.count("(noStakeTier(a)-noStakeTier(b))") == 1 and hub.count("(chanceTier(a)-chanceTier(b))") == 1
+    assert hub.count("(edgeTier(a,x,asc)-edgeTier(b,y,asc))") == 1 and hub.count("(chanceTier(a)-chanceTier(b))") == 1
+    assert "by==='edge'?edgeTier(r,edge,asc)" in hub
+
+
+@NODE
+def test_hub_edge_and_chance_tiers_in_both_sort_paths():
+    """Run the two real hub comparators and check first-paint Edge tier parity."""
+    from board_first import _edge_tier
+    # name, points of edge, scout, expected first-paint tier
+    cases = [
+        ("ordinary", 2, {}, 0), ("below", -2, {}, 2),
+        ("comparison", 7, {"no_stake": "comparison", "sizing": {"reason": "comparison"}}, 0),
+        ("entry", 6, {"no_stake": "entry_price", "sizing": {"reason": "entry_price"}}, 0),
+        ("cheap", 5, {"pays_less": True}, 0),
+        ("research", 9, {"ga": True, "ap": True}, 1), ("ap_below", -1, {"ap": True}, 3),
+        ("push", -8, {"no_stake": "push"}, 4), ("raw", 10, {"uncalibrated": True}, 4),
+        ("opened", 11, {"ga": True}, 4),
+        ("mismatch", 12, {"no_stake": "comparison", "sizing": {"reason": "entry_price"}}, 4),
+        ("blank", None, {}, 0),
+    ]
+    for name, value, scout, tier in cases:
+        assert _edge_tier(scout, value) == tier, name
+    js = r"""
+const fs=require('fs'), hub=fs.readFileSync(process.argv[1],'utf8');
+const first=hub.indexOf('  function rows() {'), last=hub.indexOf('  const noStakeTier=',first);
+if(first<0||last<0)throw Error('missing hub sort');
+const run=new Function('FAST','H','list',`
+  const SORT_KEYS=['edge','chance'],WINDOWS=new Set(),boardFilter=()=>({}),boardSource=()=>list;
+  const liveOf=x=>x,matches=()=>true,gameKey=()=>'',P=()=>true,evOf=r=>r.ev,mxSide=()=>null;
+  const edgeValue=r=>r.v,sortValue=r=>r.v==null?null:.5+r.v/100;
+  ${hub.slice(first,hub.indexOf(';',last)+1)}
+  return rows().map(r=>r.player.name).join(' ');
+`);
+const list=JSON.parse(fs.readFileSync(0,'utf8')).map(([name,v,scout,tier])=>
+  ({player:{name},event:{start_utc:'2026-12-26T00:00:00Z'},scout,v,ev:tier===4}));
+for(const fast of [false,true])for(const sort of ['edge','chance'])for(const sortDir of ['desc','asc'])
+  console.log(run(fast,{sort,sortDir,sortChosen:true},list));
+"""
+    res = subprocess.run(["node", "-e", js, str(ROOT / "web" / "upgrade-hub.js")], input=json.dumps(cases),
+                         capture_output=True, text=True, encoding="utf-8", timeout=15)
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.splitlines() == [
+        "comparison entry cheap ordinary research below ap_below mismatch opened raw push blank",
+        "below ap_below ordinary cheap entry comparison research push raw opened mismatch blank",
+        "ordinary ap_below below mismatch opened raw research comparison entry cheap push blank",
+        "below ap_below ordinary push cheap entry comparison research raw opened mismatch blank",
+    ] * 2
 
 
 HEADER_JS = r"""

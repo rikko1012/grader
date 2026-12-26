@@ -436,9 +436,11 @@ def test_board_legend_hub_copy_and_hub_sort_name_the_0u_sides():
     assert "const noStakeTier=r=>r.scout&&(r.scout.no_stake||r.scout.uncalibrated||r.scout.ga)?1:0;" in hub     # qa-boards-1210: + cf-1 rows; ga-1 opened letters
     edge = re.search(r"if\(H\.sortBy==='edge'\)\{.*?\n.*?\n", hub).group(0)
     chance = re.search(r"if\(H\.sortBy==='chance'\)\{.*?\n.*?\n", hub).group(0)
-    for body in (edge, chance):                    # the tier sits before the value compare, outside the asc / desc flip
-        tier = "noStakeTier" if body is edge else "chanceTier"      # std-1: chanceTier = noStakeTier or a side that pays less
-        assert body.index(f"{tier}(a)-{tier}(b)") < body.index("asc" if body is edge else "byValue(x,y)")
+    # Edge now separates priced comparisons from hard 0U holds. Both sorts
+    # must apply the tier before EV or direction can promote a held side.
+    assert edge.index("edgeTier(a,x,asc)-edgeTier(b,y,asc)") < edge.index("(eb-ea)") < edge.index("(asc?x-y:y-x)")
+    assert chance.index("chanceTier(a)-chanceTier(b)") < chance.index("byValue(x,y)")
+    assert "if((s.no_stake&&!soft)||s.uncalibrated||(s.ga&&!s.ap))return 4;" in hub
     assert "const chanceTier=r=>r.scout?.pays_less||noStakeTier(r)?1:0;" in hub
     assert "no_stake:'at 0U on the board'" in hub
 

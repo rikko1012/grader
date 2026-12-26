@@ -619,7 +619,7 @@ def _timed(monkeypatch, clk, during=None):
     return commits
 
 
-def test_lock_wait_activation_is_sampled_after_the_lock(tmp_path, nba_game):
+def test_lock_wait_activation_is_sampled_after_the_lock(tmp_path, nba_game, monkeypatch):
     """Both transactions wait for the write lock; the availability is sampled after the STAGE commit, so after the
     other writer released the lock."""
     import threading
@@ -627,20 +627,35 @@ def test_lock_wait_activation_is_sampled_after_the_lock(tmp_path, nba_game):
     prod, body, packet = _games_packet(tmp_path, [nba_game])
     holder = sqlite3.connect(prod, timeout=30, check_same_thread=False)
     holder.execute("BEGIN IMMEDIATE")
-    released = {}
+    # This game left LeagueData's 430-day window in December 2026. Keep the
+    # actual SQLite wait and elapsed time, anchored to the fixture's import date.
+    start = _time.monotonic()
+    released, samples = {}, []
+
+    def elapsed():
+        return NOW + timedelta(seconds=_time.monotonic() - start)
+
+    def clock():
+        samples.append(elapsed())
+        return samples[-1]
+
+    monkeypatch.setattr(hh, "_clock", clock)
 
     def release():
         _time.sleep(1.5)
-        released["at"] = datetime.now(timezone.utc)
+        released["at"] = elapsed()
         holder.rollback()
     th = threading.Thread(target=release)
     th.start()
-    receipt = hh.apply_games(packet, body["id"], path=prod)                  # waits for the lock, real clock
+    receipt = hh.apply_games(packet, body["id"], path=prod)                  # no fixed now= bypass
     th.join()
     holder.close()
     stamp = datetime.fromisoformat(receipt["available_from"].replace("Z", "+00:00"))
     assert receipt["state"] == "applied" and receipt["added"] == 1 and stamp > released["at"]
-    assert _visible_games(prod, released["at"]) == [] and _visible_games(prod, stamp) == ["401809234"]
+    assert released["at"] < samples[-1] <= stamp < samples[-1] + timedelta(seconds=1)
+    assert _visible_games(prod, released["at"]) == []
+    assert _visible_games(prod, stamp - timedelta(microseconds=1)) == []
+    assert _visible_games(prod, stamp) == ["401809234"]
 
 
 def test_slow_stage_write_activation_after_the_durable_stage(tmp_path, nba_game, monkeypatch):
