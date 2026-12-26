@@ -84,11 +84,16 @@ def decode(body, now=None):
                         if not splits.anytime_packet(obs):
                             raise ValueError("invalid CFB scoring ledger")
                         allowed = allowed | {tuple(splits.ANYTIME.split(":"))}
-                if packet["sport"] == "nhl" and "first_period" in (obs.get("context") or {}):
+                if packet["sport"] == "nhl" and any(k in (obs.get("context") or {})
+                                                      for k in ("first_period", "first_period_score")):
                     from . import nhl_first_period
                     if not nhl_first_period.packet(obs):
                         raise ValueError("invalid NHL first-period proof")
                     allowed = allowed | {("first_period", "shots_on_goal")}
+                    if "first_period_score" in obs["context"]:
+                        if not nhl_first_period.score_packet(obs):
+                            raise ValueError("invalid NHL first-period scoring")
+                        allowed = allowed | {("first_period", k) for k in nhl_first_period.SCORING}
                 if (not re.fullmatch('[0-9a-f]{64}',str((obs.get('context') or {}).get('base','')))
                         or any(tuple(k.split(':')) not in allowed for k in obs['stats'])):
                     raise ValueError('invalid research facts')

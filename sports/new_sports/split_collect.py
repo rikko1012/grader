@@ -79,7 +79,7 @@ def _keep_period(path, eid, facts, at, *, boxes, unreported=None, no_faceoff_rep
     prior = {r["player_id"]: r for r in settle.event_rows(path, "nhl", eid, at)
              if r["scope"] == splits.SCOPE and nhl_first_period.packet(r)}
     skaters = _skaters(boxes) if unreported is not None else {}
-    absent_fields = {nhl_first_period.FIELD}
+    absent_fields = {nhl_first_period.FIELD, *nhl_first_period.SCORE_FIELDS}
     if no_faceoff_report:
         # A second missing report does not revise the earlier faceoff count.
         # A present report, including an explicit zero, is still compared.

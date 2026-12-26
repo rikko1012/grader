@@ -276,6 +276,12 @@ def hockey(game, rows, at, report=(), *, first_period=None):
         return []
     out=[]
     wins=faceoffs(game,report)
+    if first_period:
+        from . import nhl_first_period
+        proof = getattr(first_period, "scoring", None)
+        if proof and proof[:2] != (game["id"], game["startTimeUTC"]):
+            first_period = None
+        scoring = nhl_first_period.scoring(game, first_period)
     for pid,b in _boxes(rows,"nhl",game["id"],game["startTimeUTC"],at):
         if b["context"].get("role")!="skater" or set(teams.values())!={b["team"],b["opponent"]}:
             continue
@@ -293,8 +299,9 @@ def hockey(game, rows, at, report=(), *, first_period=None):
             vals["full_game:first_goal_scorer"]=int(key==first)
         row = _detail(b, vals, at)
         if first_period:
-            from . import nhl_first_period
             nhl_first_period.add(row, b, first_period.get(b["player_id"]))
+            if scoring is not None:
+                nhl_first_period.add_score(row, b, scoring.get(key, (0, 0)))
         out.append(row)
     return out
 

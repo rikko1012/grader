@@ -14,6 +14,8 @@ import re
 from requests import HTTPError
 
 FIELD = "first_period:shots_on_goal"
+SCORING = ("goals", "assists", "points")
+SCORE_FIELDS = tuple("first_period:" + k for k in SCORING)
 HEAD = ["Per", "SHF", "AVG", "TOI", "EV TOT", "PP TOT", "SH TOT"]
 
 
@@ -113,6 +115,7 @@ def _shots(game, feed, rail):
         players[pid] = (team, num, p["positionCode"])
         sweaters.add((team, num))
     totals, first, by_period = Counter(), Counter(), Counter()
+    first_goals = []
     seen = set()
     start = end = False
     for event in feed["plays"]:
@@ -145,6 +148,9 @@ def _shots(game, feed, rail):
         by_period[teams[team], n] += 1
         if n == 1:
             first[pid] += 1
+            if kind == "goal":
+                first_goals.append((event["timeInPeriod"], team, pid, details.get("assist1PlayerId"),
+                                    details.get("assist2PlayerId")))
     require(end)
     checked = set()
     for row in rail["shotsByPeriod"]:
@@ -158,7 +164,12 @@ def _shots(game, feed, rail):
     require({1, 2, 3} <= checked)
     for side in teams.values():
         require(sum(by_period[side, n] for n in checked) == game[side+"Team"]["sog"])
-    return teams, players, totals, first
+    return teams, players, totals, first, (game["id"], game["startTimeUTC"], first_goals)
+
+
+class _Period(dict):
+    """Transient game proof. Preserve the existing player -> seven-field shot packets."""
+    scoring = None
 
 
 def reconcile(game, feed, rail, reports, *, unreported=None):
@@ -168,8 +179,10 @@ def reconcile(game, feed, rail, reports, *, unreported=None):
 
 
 def _join(checked, ice, unreported):
-    teams, roster, totals, first = checked
-    evidence = {}
+    teams, roster, totals, first = checked[:4]
+    evidence = _Period()
+    if len(checked) == 5:
+        evidence.scoring = (*checked[4], roster)
     for pid, (team, num, position) in roster.items():
         if position not in ("C", "D", "L", "R"):
             continue
@@ -299,3 +312,84 @@ def status(box, fact):
             or type(stats.get("minutes")) not in (int, float) or not max(played, 1) <= stats["minutes"] * 60 + .00001 <= 86400):
         return
     return fact["stats"][FIELD] if played else "void"
+
+
+
+def scoring(game, evidence):
+    """Compare the official scoring summary to first-period play-by-play.
+    An unavailable or conflicting scoring log cannot invalidate verified shots.
+    """
+    if not getattr(evidence, "scoring", None):
+        return None
+    try:
+        gid, start, plays, roster = evidence.scoring
+        require((game["id"], game["startTimeUTC"]) == (gid, start))
+        teams = {game[side]["abbrev"]: game[side]["id"] for side in ("homeTeam", "awayTeam")}
+        first = (g for g in game["goals"] if g["period"] == 1)
+        counts = {}
+        for goal, (time, team, scorer, a1, a2) in zip(first, plays, strict=True):
+            require(goal["timeInPeriod"] == time and teams[goal["teamAbbrev"]] == team
+                    and goal["playerId"] == scorer and isinstance(goal["assists"], list))
+            ids = [scorer] + [a["playerId"] for a in goal["assists"]]
+            # Some GameCenter plays omit assist IDs. In that case the official
+            # scoring summary still supplies IDs and must reconcile to each box.
+            if a1 is not None or a2 is not None:
+                require(_count(a1) and (a2 is None or _count(a2))
+                        and ids[1:] == ([a1, a2] if a2 is not None else [a1]))
+            for i, pid in enumerate(ids):
+                require(_count(pid) and pid and roster[pid][0] == team)
+                shifts = evidence.get(f"nhl:nhl:{pid}")
+                require(shifts is None or shifts[5] > 0)
+                counts.setdefault((team, str(pid)), [0, 0])[int(i > 0)] += 1
+        return counts
+    except (KeyError, ValueError, TypeError, AttributeError, IndexError):
+        return None
+
+
+def add_score(fact, box, values):
+    """Require positive verified first-period ice and the final player's own scoring totals."""
+    if not packet(fact) or not fact["context"]["first_period"][0]:
+        return
+    s = box["stats"]
+    g, a = s.get("goals"), s.get("assists")
+    if not all(type(v) in (int, float) and 0 <= v <= 200 and int(v) == v for v in (g, a)):
+        return
+    goals, assists = values
+    shots = fact["stats"][FIELD]
+    if (goals > shots or not 0 <= g - goals <= fact["context"]["first_period"][1] - shots
+            or assists > a or type(s.get("points")) not in (int, float) or s["points"] != g + a):
+        return
+    fact["context"]["first_period_score"] = [int(g), int(a)]
+    fact["stats"].update(zip(SCORE_FIELDS, (goals, assists, goals + assists)))
+
+
+def score_packet(fact):
+    """Optional atomic addition, independent of old shots-only packets."""
+    pair = fact.get("context", {}).get("first_period_score")
+    if not (isinstance(pair, list) and len(pair) == 2 and packet(fact)):
+        return False
+    stats = fact["stats"]
+    goals, assists, points = (stats.get(field) for field in SCORE_FIELDS)
+    shots = stats.get(FIELD)
+    return (all(_count(v) for v in (*pair, shots, goals, assists, points))
+            and goals <= shots and 0 <= pair[0] - goals <= fact["context"]["first_period"][1] - shots
+            and assists <= pair[1] <= 200 and points == goals + assists)
+
+
+def period_value(box, fact, stat):
+    """The caller checks as-of time and box revision. Missing period evidence stays unknown."""
+    if not all(isinstance(row, dict) and isinstance(row.get("stats"), dict)
+               and isinstance(row.get("context"), dict) for row in (box, fact)):
+        return None
+    if stat not in ("shots_on_goal", *SCORING) or any(
+            box.get(k) != fact.get(k) for k in ("event_id", "player_id", "team", "opponent", "source")):
+        return None
+    shots = status(box, fact)
+    if stat == "shots_on_goal" or shots is None or shots == "void":
+        return shots
+    if not score_packet(fact):
+        return None
+    g, a = fact["context"]["first_period_score"]
+    if all(type(box["stats"].get(k)) in (int, float) and box["stats"][k] == v
+           for k, v in (("goals", g), ("assists", a), ("points", g + a))):
+        return fact["stats"]["first_period:" + stat]
