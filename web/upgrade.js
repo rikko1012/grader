@@ -634,7 +634,8 @@
       lock = { raw, at: new Date(raw).getTime() };
       locks.set(event, lock);
     }
-    return lock.at <= Date.now();
+    // The board, Auto-build sport counts and saved results share the service clock.
+    return lock.at <= serverNow();
   };
   const startWord = (r) => (r.sport === "nba" || r.sport === "nfl" ? "Game started" : "Match started");
   const held = (r) => r.state.kind === "held";
