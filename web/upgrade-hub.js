@@ -793,7 +793,9 @@ export function mount(C) {
   /* qol-1223: the C letters can be asked for too (workspace_alerts.match reads the same list); gradeOrder stays the board's own cut */
   const gradeAll = ['C-','C','C+',...gradeOrder];
   const gradeMatches = (r,minimum) => !minimum||minimum==='all'||(gradeAll.includes(minimum)&&!r.scout.hold&&pickOn(r)&&gradeAll.indexOf(r.scout.grade)>=gradeAll.indexOf(minimum));
-  const gameKey = r => r.sport+'|'+r.event.id;
+  // Verified same-game PP combinations belong in the fixture filter. Keep
+  // the original identity for slips, receipts and the first-page ordering.
+  const gameKey = r => r.sport+'|'+(r.board_game && r.inventory_only && r.slip_ok===false && !firstOf(r.sport) ? r.board_game : r.event.id);
   const statKey = r => r.sport+'|'+r.market.stat;
   /* soccer-epl (owner 2026-11-20 "add EPL league for soccer"): League filter for soccer / tennis boards, keyed by the competition code
      (sport|eng.1), labelled by the server's competition_label. Premier League first, then the other leagues by name. */

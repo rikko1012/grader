@@ -199,6 +199,7 @@ class Observer:
         self.ladder_refs = {}
         self.ladder_buffer = [] if app == "prizepicks" and ladders.enabled() else None
         self.leagues = {}
+        self.nfl_clocks = {}
         self.drops = Counter()
         self.created = os.environ.get("SPORTS_PP_CREATED_1213", "1").strip().lower() in ("1", "on", "true", "yes")
 
@@ -272,6 +273,13 @@ class Observer:
             if special:
                 self.ladder_buffer.append((kind, offer))
             else:
+                # Retain the independent external game reference for the
+                # second-half FG market and its full-game corroboration.
+                if (a.get("league_ppid") == "NFL" and offer[-1] and a.get("is_promo") is False
+                        and a.get("projection_type") == "Single Stat" and offer[5] == offer[6]
+                        and (a.get("event_type"), offer[5]) in (("combo", "FG Made (Combo)"), ("team", "Kicking Points"))
+                        and all(re.fullmatch(r"[1-9][0-9]{0,19}", x) for x in (offer[0], offer[2][1], offer[3][1]))):
+                    self.nfl_clocks[offer[0]] = a.get("game_id")
                 self.buffer.append(offer)
         elif k == "included":
             name = r["type"]
@@ -306,6 +314,8 @@ class Observer:
                     str(a.get("external_game_id", "")).startswith("CMBO_combo_"),
                     _pregame_league(a),
                 )
+                if value[-1] == "NFL":
+                    self.nfl_clocks[pair] = a["external_game_id"]
             else:
                 return
             for d in targets:
@@ -371,7 +381,7 @@ class Observer:
                 )
             )
 
-    def _pp_row(self, t, at, refs=None, tips=None):
+    def _pp_row(self, t, at, refs=None, tips=None, halves=None):
         refs = self.refs if refs is None else refs
         key, league, person, game, dur, stat, label, n, start, sides, upcoming = t
         match = PP_NAMES.fullmatch(refs[league] or "")
@@ -402,6 +412,17 @@ class Observer:
                 and (datetime.fromisoformat(t[8].replace("Z", "+00:00"))
                      - datetime.fromisoformat(begins.replace("Z", "+00:00"))).total_seconds() == 600):
             tips.add(key)
+            start = scheduled
+        elif (halves is not None and scope == "second_half" and start and scheduled and start == scheduled + 6600
+              and fixture_league == "NFL" and player_league == refs[league] == "NFL2H"
+              and status == "scheduled" and upcoming and not cross and refs[person][3] is True and pos == "K"
+              and team and stat == label == "FG Made (Combo)" and self.nfl_clocks.get(game)
+              and self.nfl_clocks.get(key) == self.nfl_clocks[game] and 0 < (num(n) or 0) < 5000
+              and (datetime.fromisoformat(t[8].replace("Z", "+00:00"))
+                   - datetime.fromisoformat(begins.replace("Z", "+00:00"))).total_seconds() == 6600):
+            # The period quote's clock is 110 minutes after kickoff. Keep
+            # the original second-half scope, lock at kickoff, verify below.
+            halves.add(key)
             start = scheduled
         elif created_ok and lg == "nba" and scheduled and start == scheduled + 600:
             start = scheduled
@@ -536,13 +557,46 @@ class Observer:
             rows[key] = None
             self.drops["unresolved"] += 1
 
+    def _check_halves(self, rows, halves, at):
+        """Require the exact same-game FG pair and two unique kickers on this slate."""
+        from history_point import paired
+
+        singles, pairs = {}, {}
+        for key, league, person, game, *_ in self.buffer:
+            r = rows.get(key)
+            player = self.refs.get(person)
+            if (not r or r[10] != "full_game" or r[7] != "K" or not player or not player[1]
+                    or not (player[4] == self.refs[league] == "NFL")
+                    or not self.nfl_clocks.get(game) or self.nfl_clocks.get(key) != self.nfl_clocks[game]):
+                continue
+            if player[3] is False and not r[14] and r[8] == "kicking_points":
+                singles.setdefault((r[2], r[1], r[4], r[5]), set()).add(r[3])
+            elif player[3] is True and r[14]:
+                pair = paired.parse("nfl", r, at)
+                if pair and pair[0] == "field_goals":
+                    pairs.setdefault((r[2], r[1], r[4], r[5], r[6]), []).append((r[3], pair[1]))
+        for key in halves:
+            r = rows.get(key)
+            if not r:
+                continue
+            anchors = pairs.get((r[2], r[1], r[4], r[5], r[6]), [])
+            if len(anchors) == 1:
+                combo, components = anchors[0]
+                ids = [singles.get((r[2], r[1], name, team), set()) for name, team in components]
+                if (all(len(group) == 1 for group in ids) and ids[0].isdisjoint(ids[1])
+                        and all(group.isdisjoint((combo, r[3])) for group in ids)):
+                    continue
+            rows[key] = None
+            self.drops["unresolved"] += 1
+
     def records(self, at):
         pp = self.app == "prizepicks"
         tips = set() if pp and os.getenv("SPORTS_PP_NBA_COMBO_TIP", "1") == "1" else None
+        halves = set() if pp and os.getenv("SPORTS_PP_NFL_2H_COMBO", "1") == "1" else None
         groups = {k: {} for k in LEAGUES}
         for t in self.buffer:
             try:
-                item = self._pp_row(t, at, tips=tips) if pp else self._ud_row(t, at)
+                item = self._pp_row(t, at, tips=tips, halves=halves) if pp else self._ud_row(t, at)
                 if not item:
                     continue
                 lg, row = item
@@ -556,6 +610,8 @@ class Observer:
                 self.drops["unresolved"] += 1
         if tips:
             self._check_tips(groups["nba"], tips, at)
+        if halves:
+            self._check_halves(groups["nfl"], halves, at)
         for lg, rows in groups.items():
             if len(rows) <= LIMIT:
                 yield lg, [r for r in rows.values() if r is not None]

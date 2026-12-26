@@ -1452,6 +1452,8 @@
        if(state(oddsPath(sport))==='ready')request(gamePath(sport),45000);
      }
      const games=[...events].map(([k,rs])=>{
+       // Use a fixture row, when present, for event odds and team details.
+       if(rs[0].board_game)rs.sort((a,b)=>Number(!!a.board_game)-Number(!!b.board_game));
        const r=rs[0], p=team(r), info=summary(r);
        const insight=G.analyze(p,info,rs,currentTime,unavailable);
        return {k,rs,info,insight,graded:insight.graded,grade:insight.grade,at:Date.parse(r.event.start_utc), close:p?Math.abs(p.ps[0]-p.ps[1]):null, move:info.movement,value:info.bestValue,
@@ -1778,7 +1780,7 @@
      const games=new Map(),teams=new Map(),types=new Set(),tiers=new Map();
      const data=pool.filter(r=>H.sport==='all'||H.sport===r.sport);
      data.forEach(r=>{
-       games.set(gameKey(r),[r.event.label,when(r.event.start_utc)].join(' · '));
+       if(!r.board_game||!games.has(gameKey(r)))games.set(gameKey(r),[r.event.label,when(r.event.start_utc)].join(' · '));
        if(r.player.team)teams.set(r.sport+'|'+r.player.team,r.player.team+' · '+spName(r.sport));
        types.add(category(r));if(r.event.tier)tiers.set(String(r.event.tier),String(r.event.tier));
      });

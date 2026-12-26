@@ -68,6 +68,13 @@ _CONTRACTS = {
     "sports/std_lines.py": {"grade_every"},
     "sports/tests/test_std_lines_1223.py": {"standard_line", "workspace_sports"},     # compares its words with the web side's own
     "sports/tests/test_site_watch_contract_1223.py": {"site_watch"},      # the watch on cs2-scout reads this service's ops document
+    # Exercise exactly the two league rosters used to audit all active sources.
+    "tests/test_site_watch_evidence_1226.py": {
+        "sports.new_sports.offers.PP_LEAGUES", "sports.new_sports.underdog.SPORT_IDS"},
+    # Verify the real second-half quoting contract and kickoff lock through the member adapter.
+    "sports/tests/test_nfl_2h_combo_1226.py": {"workspace_listings"},
+    # Exercise the player-only Valorant history on an unmatched game, through the member and grade adapters.
+    "sports/tests/test_val_prior_pp_1226.py": {"grade_every", "workspace_newsports"},
 }
 
 

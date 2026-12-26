@@ -113,6 +113,49 @@ def _maps(lg, snap):
     return identities
 
 
+def _combo_groups(lg, rows, events, now):
+    """Board filter only. A pair keeps its own event, line, and history identities."""
+    if not events or lg not in ("nba", "nfl") or os.getenv("SCOUT_PP_COMBO_GAMES", "1") != "1":
+        return {}
+    fixtures, sides, pairs = {}, {}, []
+    try:
+        for r in rows:
+            if not isinstance(r, list) or len(r) != 15 or not _val(r[1]) or r[1] <= now:
+                continue
+            gid = r[2]
+            if not (isinstance(gid, str) and gid.isascii() and gid.isdigit() and len(gid) <= 20
+                    and r[12] is True and r[13] is True):
+                continue
+            if r[14] == 1:
+                if (r[8].startswith("pp_combo_") and " + " in r[4] and " @ " in r[6]
+                        and len(r[5].split("/")) == 2 and sorted(r[5].split("/")) == sorted(r[6].split(" @ "))):
+                    pairs.append(r)
+                continue
+            if r[14] != 0 or r[10] != "full_game":
+                continue
+            teams = tuple(sorted((r[5], r[6])))
+            stamp = r[1], teams
+            if fixtures.setdefault(gid, stamp) != stamp:
+                fixtures[gid] = None
+            sides.setdefault(gid, set()).add(r[5])
+        out = {}
+        for r in pairs:
+            gid, clubs = r[2], tuple(sorted(r[5].split("/")))
+            if fixtures.get(gid) != (r[1], clubs) or len(sides[gid]) != 2:
+                continue
+            key = r[1], tuple(sorted(_team(lg, t) for t in clubs))
+            event = events.get(key)
+            if (not event or event.get("id_kind") != "canonical" or event.get("status") != "scheduled"
+                    or _ts(event.get("start_utc")) != r[1] or _ts(event.get("lock_utc")) != r[1]):
+                continue
+            eid = event["id"]
+            if eid.startswith(lg + ":espn:") and eid.split(":")[-1].isdigit() and eid.count(":") == 2:
+                out[r[0], gid, r[1], r[5], r[6]] = eid
+        return out
+    except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+        return {}
+
+
 _NFIELDS = {
     "runner": ("Carries", "Rush yds", "Targets", "Catches", "Rec yds", "Rush + rec TD"),
     "receiver": ("Targets", "Catches", "Rec yds", "Rec TD", "Rush yds", "Rush TD"),
@@ -643,6 +686,7 @@ def build(lg, snap, src, now):
     pair_details = {}
     fantasy_details = {}
     pp_extra = None
+    display_games = {}
     ladders = {}
     extra = []
     allocated = 0
@@ -672,6 +716,9 @@ def build(lg, snap, src, now):
         ):
             continue
         counts[app] = 0
+        groups = _combo_groups(lg, rows, events, now) if (
+            app == "prizepicks" and now - at < FRESH and not src.get("_no_groups")
+        ) else {}
         if app == "prizepicks" and entry.get("ladders"):
             pp_extra = entry
         duo = {}
@@ -709,6 +756,11 @@ def build(lg, snap, src, now):
                 if not item:
                     continue
                 rid, rec, series = item
+                if r[14] and groups:
+                    game = groups.get((r[0], r[2], r[1], r[5], r[6]))
+                    if game:
+                        rec["board_game"] = game
+                        display_games[rec["event"]["id"]] = game
                 if r[14] and app=="prizepicks" and not series:
                     # The worker has already computed both components. A missing
                     # extension must leave the original line-only record intact.
@@ -739,6 +791,8 @@ def build(lg, snap, src, now):
                     _apply_ruled_out(rec, ruled)
                 blob = _dump(rec)
                 if allocated + len(blob) > MAX_BYTES:
+                    if display_games:
+                        return build(lg, snap, dict(src, _no_groups=True), now)
                     if src.get("pair_forms"):
                         # Preserve the whole ordinary board before any optional extension.
                         return build(lg, snap, dict(src, pair_forms=None), now)
@@ -783,6 +837,20 @@ def build(lg, snap, src, now):
                                              cards, moved, MAX_BYTES - allocated)
             if pack:
                 ladders, additional, pictures, expiry, result = pack
+                if display_games:
+                    # Alternate-only leads share the provider event ID only
+                    # when game, clock and team order all agree. No re-keying.
+                    for i, raw in enumerate(additional):
+                        if b':combo:' not in raw:
+                            continue
+                        rec = json.loads(raw)
+                        game = display_games.get(rec["event"]["id"])
+                        if game:
+                            additional[i] = _dump(dict(rec, board_game=game))
+                            result["board_bytes"] += len(additional[i]) - len(raw)
+                    if (result["ignored"].get("board_room")
+                            or result["board_bytes"] > min(MAX_BYTES - allocated, workspace_ladders.MAX_BOARD)):
+                        return build(lg, snap, dict(src, _no_groups=True), now)
                 counts["prizepicks"] += len(additional)
                 stats["prizepicks"]["ladders"] = result
                 extra.extend(additional)
