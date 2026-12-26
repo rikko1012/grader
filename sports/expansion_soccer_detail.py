@@ -13,6 +13,7 @@ import json
 from .contracts import StatObservation, now_utc, parse_utc, utc
 from .expansion import Feed, _number
 from . import net, soccer_pass_recovery as recovery, soccer_roster_link as roster_link
+from . import soccer_club_links as club_links
 
 # Source team name verified against the Nov 2 fixture in both feeds.
 TEAM_ALIASES = {109705: ('RB Bragantino', 'Red Bull Bragantino', 'Bragantino'),
@@ -61,7 +62,7 @@ PLAYER_LINKS = {
 GATED_LINKS = {
     '1422593': ('soccer:player:espn:409541', 'Joshua King', 'Josh King'),
 }
-GATED_PLAYERS = frozenset(v[0] for v in GATED_LINKS.values())
+GATED_PLAYERS = frozenset(v[0] for v in GATED_LINKS.values()) | club_links.PLAYERS
 
 
 def gated_links_on():
@@ -300,6 +301,7 @@ def parse_detail(body, competition, matches, observed_at):
     observed_at=utc(observed_at)
     seen=set()
     roster_check = roster_link.applies(match)
+    club_check = competition in ("eng.1", "eng.2") and gated_links_on()
     if recovering:
         names = Counter((str(p.get('teamId')), normalized(p.get('name'))) for p in players.values())
     for row_id, player in players.items():
@@ -315,8 +317,13 @@ def parse_detail(body, competition, matches, observed_at):
             candidates = roster_link.identify(match, general, header, row_id, player, team, candidates, players)
         if recovering:
             candidates = recovery.candidates(row_id, player, team, match.get('players', []), candidates)
+        linked_club = club_check and not candidates and str(row_id) in club_links.LINKS
+        if linked_club:
+            candidates = club_links.identify(match, general, header, row_id, player, team, players)
         values={v.get('key'):v.get('stat') or {} for group in player.get('stats') or []
                 for v in (group.get('stats') or {}).values()}
+        if linked_club and candidates:
+            values = club_links.verified_fields(player, FIELDS)
         if len(candidates)!=1 or candidates[0]['id'] in seen:
             if not candidates and team:
                 # soccer-history-1203: a FotMob player of a matched team with no exact-name ESPN player (Josh King was
@@ -349,6 +356,7 @@ def collect_details(catalogs,get,persist,directory,recent=None):
     """recent: competitions with an offer in the last 30 days (beyond the original six); None = all mapped;
     {} = the original six only (53dad0b's collection: the run with every research phase switched off)."""
     from .expansion_history import atomic_json
+    from . import soccer_club_cursor as clubs
     path=directory/'detail-history-state.json'
     try:state=json.loads(path.read_text(encoding='utf-8'))
     except (OSError,ValueError):state={}
@@ -427,6 +435,8 @@ def collect_details(catalogs,get,persist,directory,recent=None):
         return out
     try:
         write_gated_since(directory, gated_links_on(), now_utc())
+        club_doc = clubs.begin(directory, gated_links_on(), now_utc())
+        updated_clubs = False
         ingest.collector_pass(directory, fotmob_finals(), 'fotmob', now_utc())
     except (OSError, ValueError, TypeError) as e:
         return errors + ['ingest_' + type(e).__name__]
@@ -440,6 +450,7 @@ def collect_details(catalogs,get,persist,directory,recent=None):
              not needs_repair(m),
              '' if needs_repair(m) or needs_alias(m) else state.get(m['event_id']) or '',
              -parse_utc(m['start']).timestamp()))
+    clubs.priority(due, club_doc, now, GATED_HORIZON_DAYS, state)
     try:
         # One date per batch prevents broad league discovery from consuming the
         # entire request allowance; pending matches resume on the next run.
@@ -478,8 +489,12 @@ def collect_details(catalogs,get,persist,directory,recent=None):
         # The page holds the competition's whole season, so every due match of it can resolve: requested in `due` order
         # (never read first, newest first), unrequested ones stay pending for the next run.
         # A linked appearance must identify only one source fixture in both directions.
-        aliases = Counter(m['event_id'] for _, _, m in pending if recovery.affected(m) or roster_link.applies(m))
+        aliases = Counter(m['event_id'] for _, _, m in pending if recovery.affected(m) or roster_link.applies(m)
+                          or (club_doc and clubs.players_for(m)))
+        source_ids = Counter(str(row['id']) for row, _, _ in pending)
         pending = [p for p in pending if aliases[p[2]['event_id']] <= 1]
+        if club_doc:
+            pending = [p for p in pending if source_ids[str(p[0]["id"])] == 1 or not clubs.players_for(p[2])]
         rank={m['event_id']:i for i,m in enumerate(due)}
         pending.sort(key=lambda p:rank[p[2]['event_id']])
         matched={m['event_id'] for _,_,m in pending}
@@ -502,6 +517,8 @@ def collect_details(catalogs,get,persist,directory,recent=None):
                 feed=parse_detail(detail,competition,[match],now_utc())
                 note_unlinked(unlinked, feed, competition, now_utc())
                 accepted = persist(feed,competition)
+                if clubs.record(club_doc, match, feed, accepted, now_utc()):
+                    updated_clubs = True
                 attempted(match)
                 complete = not roster_link.applies(match) or (accepted is True and any(
                     r.participant_id == roster_link.PLAYER and r.stat == 'passes_attempted' for r in feed.records))
@@ -528,6 +545,8 @@ def collect_details(catalogs,get,persist,directory,recent=None):
         errors.append(net.error_label(e))
     finally:
         atomic_json(path,{k:v for k,v in state.items() if (now-parse_utc(v)).total_seconds()<100*86400})
+        if updated_clubs:
+            atomic_json(directory / clubs.FILE, club_doc)
         try:
             ingest.settle_pass(directory, fotmob_finals(), 'fotmob', now_utc())   # ir-1: latch finished ramps
         except (OSError, ValueError, TypeError):

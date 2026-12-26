@@ -66,8 +66,13 @@ def gated_link_games(history, path, player, before, games, cursor=None):
             for g in history._history(str(path), sig, player, stat, 'regulation', before, 20):
                 if g.get('source') == 'espn':
                     espn[g['event_id']] = g['date']
-        fotmob = {g['event_id'] for g in history._history(str(path), sig, player, 'minutes', 'regulation', before, 2000)
-                  if g.get('source') == 'fotmob'}
+        minutes = history._history(str(path), sig, player, 'minutes', 'regulation', before, 2000)
+        fotmob = {g['event_id'] for g in minutes if g.get('source') == 'fotmob'}
+        from . import soccer_club_cursor as clubs
+        if player in clubs.PLAYERS:
+            since, verified = clubs.cursor(boards.root("soccer"), player, before)
+            fotmob = {g['event_id'] for g in minutes if g.get('source') == 'fotmob'
+                      and g["event_id"] in verified and verified[g["event_id"]] == g.get("value")}
         mark = gated_link_complete(espn, fotmob, since, read_at, before)
     except Exception:                                    # noqa: BLE001 - any failure keeps the link out of the forecast
         mark = {'version': 'hc-1', 'complete': False, 'espn': None, 'fotmob': None, 'error': 'check_failed'}
@@ -633,6 +638,8 @@ def _publish(sport, budget_s=20, results_at=None):
         return {'state': 'quotes_unavailable'}
     prior = saved(sport)
     previous = prior.get('players', {})
+    half_logs = {}
+    prior_halves = prior.get("soccer_first_half") if sport == "soccer" else None
     previous_events = prior.get('events') or {}
     lineups = {}
     from . import player_research_lineups
@@ -723,6 +730,13 @@ def _publish(sport, budget_s=20, results_at=None):
         """input_sig, plus (xc-1 on) the signature of every other store listed for this player: a new result there
         re-reads the entry. Flag off: exactly input_sig."""
         sig = input_sig(identity, pair)
+        if sport == "soccer" and sig and identity and _gated_links_on():
+            from . import soccer_club_cursor as clubs
+            if identity.get("player_id") in clubs.PLAYERS:
+                try:
+                    sig += "|club:" + str((root / clubs.FILE).stat().st_mtime_ns)
+                except OSError:
+                    return None
         if sig is None or pair or not xc_target(identity):
             return sig
         others = [c for c in xc_index.get(identity.get('player_id')) or () if c != identity.get('competition')]
@@ -780,6 +794,8 @@ def _publish(sport, budget_s=20, results_at=None):
             sig = entry_sig(old.get('identity'), bool(old.get('doubles')))
             if sig is not None and old_sigs.get(k) == sig:
                 players[k] = old
+                if isinstance(prior_halves, dict) and k in prior_halves:
+                    half_logs[k] = prior_halves[k]
                 new_sigs[k] = sig
                 continue
         queues[model_of(unique[k]) is not None].append(k)
@@ -1093,8 +1109,14 @@ def _publish(sport, budget_s=20, results_at=None):
             except (OSError, ValueError, history.sqlite3.Error):
                 entry['error'] = 'history_unavailable'
         if component == 'first_half_goals' and entry['games']:
-            # regulation goals feed the thinned model; the member-visible list stays empty (no 1H results stored)
+            # Keep the regulation sample strictly separate from verified first-half results.
             entry['model_games'], entry['games'] = entry['games'], []
+            if k in active_keys and not entry.get("error") and len(half_logs) < 128:
+                from . import soccer_starter_log
+                page = history._PLAYER_ROWS.get((str(path), signature, identity["player_id"], before))
+                block = soccer_starter_log.collect(offer, entry, page, catalogs[comp])
+                if block:
+                    half_logs[k] = block
         if identity and entry['games'] and not entry.get('error'):
             point = history_point_for(offer, entry)
             if point:
@@ -1159,6 +1181,9 @@ def _publish(sport, budget_s=20, results_at=None):
                                                min(deadline, time.monotonic() + .18))
         except Exception:
             pass  # Optional regulation team boxes never block player history.
+    if sport == "soccer" and half_logs:
+        from . import soccer_starter_log
+        soccer_starter_log.append(doc, players, unique, half_logs, parse_utc(now_utc()).timestamp(), READ_LIMIT)
     history.atomic_json(boards.root(sport) / 'research.json', doc)
     history.atomic_json(carry_path, {k: v for k, v in new_sigs.items() if k in players})
     out = {'offers': len(board['offers']), 'markets': len(players),
@@ -1257,6 +1282,10 @@ def attach(sport, data):
         out['research_events'] = {k: v for k, v in events.items() if k in ids}
     from . import price_projection
     out = price_projection.attach(sport, attach_forecasts(sport, out))
+    if sport == "soccer" and isinstance(doc.get("soccer_first_half"), dict):
+        from offer_contracts import soccer_first_half
+        if soccer_first_half.enabled():
+            out["soccer_first_half"] = {k:v for k,v in doc["soccer_first_half"].items() if k in research}
     if conflicts:
         bad = {offer_key(o) for o in data["offers"] if key(o) in conflicts and o.get("offer_id") and o.get("revision")}
         for group in ("forecasts", "model_points"):

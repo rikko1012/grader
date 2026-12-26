@@ -433,7 +433,8 @@ ELIG_DISPLAY_VERSION = 'elig-1d'                          # = units_all.ELIG_ZER
 # The web process never imports sports/ (server isolation: sports/tests/test_isolation_server.py), so the two forecast-side
 # rules the card series must follow are mirrored here; sports/tests/test_soccer_history_1203.py pins them equal.
 XCOMP_PASSED_TARGETS = frozenset()                       # = sports.expansion_forecasts.XCOMP_PASSED_TARGETS
-GATED_FOTMOB_PLAYERS = frozenset({'soccer:player:espn:409541'})  # = sports.expansion_soccer_detail.GATED_PLAYERS
+GATED_FOTMOB_PLAYERS = frozenset({'soccer:player:espn:409541', 'soccer:player:espn:236322', 'soccer:player:espn:297370',
+                                  'soccer:player:espn:238318', 'soccer:player:espn:395625'})  # mirrors the sports service
 
 
 def member_games(research):
@@ -1257,6 +1258,10 @@ def _build(srv, sport):
             k = (o['platform'], r['offer']['offer_id'])
             item = {'rec': r, 'research': research, 'offer': o, 'forecast': forecast,
                     'events': (doc.get('research_events') or {}).get(research['identity'].get('event_id')) or []}
+            if sport == 'soccer' and o.get('scope') == 'first_half' and isinstance(doc.get('soccer_first_half'), dict):
+                proof = doc['soccer_first_half'].get(_key(o))
+                if proof:
+                    item['first_half_log'] = proof
             if (sport == 'tennis' and view_only == 'unlinked' and facts.get('athlete_log')
                     and not facts.get('draw_withdrawn') and not facts.get('error')):
                 # Card research only. Never put an unlinked match into the
@@ -1578,6 +1583,13 @@ def line_doc(srv, sport, book, rid, snap=None):
     if sport == 'tennis' and x.get('athlete_log') and not x.get('forecast') and not research.get('games'):
         from offer_contracts import tennis_player_log
         recovered = tennis_player_log.games(x['offer'], x['athlete_log'], now)
+    half = []
+    if sport == 'soccer' and x.get('first_half_log') and not research.get('games'):
+        from offer_contracts import soccer_first_half
+        half = soccer_first_half.games(x['offer'], research, x['first_half_log'], now)
+        if half:
+            recovered = half
+            research = dict(research, scope='first_half')
     games = [{**g, 'opponent': g.get('opponent') or '', 'date': g['date'][:10]}
              for g in recovered or member_games(research)]
     context = [{'label': 'History period', 'value': PERIODS.get(research['scope'], research['scope']), 'group': 'Game log'},
@@ -1633,6 +1645,8 @@ def line_doc(srv, sport, book, rid, snap=None):
         hist.update(tally=_tally(games, x['offer']['line'], 10),
                     avg=sum(g['value'] for g in games[:10]) / len(games[:10]),
                     research_note='Recent games are shown for research only.')
+        if half:
+            hist['research_note'] = "First-half goals in verified starts only. Some matches may be missing."
         if sport == 'tennis':
             hist['research_note'] = ("Past tour matches for this player. The upcoming match and format "
                                      "are unverified, so these results do not feed a projection.")

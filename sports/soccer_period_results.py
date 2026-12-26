@@ -122,6 +122,10 @@ def first_half(summary, match):
         beneficiary = _digits(item["team"]["id"])
         half = item["period"]["number"]
         kind = item["type"]["type"]
+        # ESPN 401878738, 401878739 and 401879204 report a headed goal
+        # as 137. Both source tokens and the ordinary scoring checks apply.
+        if kind == "goal---header" and item["type"].get("id") == "137":
+            kind = "goal"
         if (
             key in seen
             or type(half) is not int

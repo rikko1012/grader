@@ -4,6 +4,19 @@ sports/tests may not import root modules (sports/tests/test_sports_isolation.py)
 from pathlib import Path
 
 KING = 'soccer:player:espn:409541'
+CLUB_PLAYERS = {'soccer:player:espn:' + k for k in ('236322', '297370', '238318', '395625')}
+
+
+def test_club_links_roll_back_only_the_detail_source(monkeypatch):
+    import workspace_expansion as wx
+    espn = {"source":"espn", "event_id":"s", "value":2}
+    detail = {"source":"fotmob", "event_id":"t", "value":3}
+    for athlete in CLUB_PLAYERS:
+        evidence = {"identity":{"player_id":athlete}, "games":[detail,espn]}
+        monkeypatch.setenv("SOCCER_FM_LINK_1203", "0")
+        assert wx.member_games(evidence) == [espn]
+        monkeypatch.setenv("SOCCER_FM_LINK_1203", "1")
+        assert wx.member_games(evidence) == [detail,espn]
 
 
 def test_card_series_drops_what_the_forecast_may_not_read(monkeypatch):
@@ -35,7 +48,7 @@ def test_card_rules_mirror_the_forecast_side_and_import_nothing_from_sports():
     import sys
     import workspace_expansion as wx
     # equality with the sports-side values: sports/tests/test_soccer_history_1203.py (reads this module's source)
-    assert wx.XCOMP_PASSED_TARGETS == frozenset() and wx.GATED_FOTMOB_PLAYERS == frozenset({KING})
+    assert wx.XCOMP_PASSED_TARGETS == frozenset() and wx.GATED_FOTMOB_PLAYERS == frozenset({KING} | CLUB_PLAYERS)
     code = ("import sys, workspace_expansion as wx; "
             "wx.member_games({'identity': {'player_id': 'soccer:player:espn:409541', 'competition': 'eng.1'}, "
             "'games': [{'source': 'fotmob', 'competition': 'ita.1'}]}); "
