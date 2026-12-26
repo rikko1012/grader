@@ -211,9 +211,12 @@ def _index(view, encoded, doc, seen, now, native_ids, deny):
     sport = doc["sport"]
     entries, stats, players, facts, siblings = {}, defaultdict(list), defaultdict(list), {}, {}
     markets = {}
+    raw_groups = raw_prices = 0
     for line in data.splitlines():
         try:
             fields, rungs = json.loads(line)
+            raw_groups += 1
+            raw_prices += len(rungs)
             key = view._key(fields)
             if key in deny or fields["sport"] != sport:
                 continue
@@ -243,6 +246,7 @@ def _index(view, encoded, doc, seen, now, native_ids, deny):
             continue
     if entries:
         return dict(all=list(entries), entries=entries, siblings=siblings, stats=dict(stats), players=dict(players),
+                    source_groups=raw_groups, source_prices=raw_prices,
                     markets=[dict(stat=k, label=markets[k]) for k in sorted(markets, key=markets.get)],
                     at=seen, end=_ts(seen) + 300, doc=dict(sport=sport, research=facts))
 

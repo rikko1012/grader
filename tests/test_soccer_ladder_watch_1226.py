@@ -12,7 +12,9 @@ def feed(state):
     return {"sources":{"prizepicks":{"ok":True, "combined":True, "checked_at":STAMP,
             "ladder":{"at":Z, "state":"read", "groups":5023, "prices":7205}}},
             "pp_ladder":{"at":Z, "state":state,
-                         "counts":{"linked_groups":42,"extra_groups":192,"more_groups":3534}}}
+                         "linked":[["example","r", [1,2]]], "extra":[[{},[3]],[{},[4]]],
+                         "counts":{"linked_groups":1,"extra_groups":2,"more_groups":3,
+                                   "linked_prices":2,"extra_prices":2,"more_prices":5}}}
 
 
 def emit(state, now, prev=None, *, show=True, replace=None, linked=True):
@@ -21,7 +23,7 @@ def emit(state, now, prev=None, *, show=True, replace=None, linked=True):
         replace(doc)
     data = pw.advance(prev, [], now)
     index = {1:{"ladder":[{}]}} if linked else {}
-    pw.alternates(data, prev, doc, now, index, [{}] if show else [], {"all":["1"]}, True)
+    pw.alternates(data, prev, doc, now, index, [{}] if show else [], {"all":["1"],"source_groups":3,"source_prices":5}, True)
     return {"publication_watch":data,"at":now}
 
 
@@ -68,6 +70,13 @@ def test_missing_delivery_and_corrupt_receipt_have_no_impact_on_members():
                  lambda d:d["pp_ladder"].update(at="bad"),lambda d:d.update(omitted_offers=4)):
         assert judge(emit("read",T+2,replace=edit),{},T+80)[0]=="wrong"
     assert judge(emit("read",T+5,linked=False),{},T+80)[0]=="wrong"
+
+
+def test_partial_delivery_measured_before_lock_and_identity_filters():
+    for edit in (lambda d:d["pp_ladder"]["extra"].pop(),
+                 lambda d:d["pp_ladder"]["linked"][0][-1].pop(),
+                 lambda d:d["pp_ladder"]["counts"].update(more_prices=6)):
+        assert judge(emit("read",T+2,replace=edit),{},T+80)[0]=="wrong"
 
 
 def test_rollback_stops_both_publication_and_ladder_checks(monkeypatch):

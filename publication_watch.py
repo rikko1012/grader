@@ -109,6 +109,16 @@ def _alternates(doc, now, index, extras, pages, views):
     if state != "read" or any(type(counts.get(k)) is not int or counts[k] < 0
                               for k in ("linked_groups", "extra_groups", "more_groups")):
         return "unread"
+    # Verify transport against the selected groups before removing locked
+    # events. Search counts come from the existing single decompression.
+    for channel in ("linked", "extra"):
+        rows = selection.get(channel) or []
+        if (len(rows) != counts[channel+"_groups"] or
+                sum(len(r[-1]) for r in rows) != counts.get(channel+"_prices")):
+            return "incomplete"
+    if pages and (pages.get("source_groups") != counts["more_groups"] or
+                  pages.get("source_prices") != counts.get("more_prices")):
+        return "incomplete"
     # Exact eligibility may narrow between capture and render. A whole
     # category absent needs investigation, not automatic re-admission.
     if views and ((counts["extra_groups"] and not extras) or
