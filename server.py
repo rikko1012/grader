@@ -439,7 +439,8 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
         if bg is not None:
             ctx = contextvars.copy_context()           # the request's smoke namespace travels with its refresh
             try:
-                threading.Thread(target=ctx.run, args=(_lead_quietly, key, compute, ttl, bg, stale),
+                refresh = _discover_quietly if background_turn.discovering() else _lead_quietly
+                threading.Thread(target=ctx.run, args=(refresh, key, compute, ttl, bg, stale),
                                  name="shared-refresh", daemon=True).start()
             except BaseException:                       # rel-1210b review: no thread (e.g. "can't start new thread" under load)
                 with _RG:                               # -> give the key back, or no refresh ever starts and callers past the
@@ -529,6 +530,13 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
         ev.failed = failed
         ev.set()
         failed = ev = None
+
+
+def _discover_quietly(key, compute, ttl, ev, stale):
+    # A new thread has its own admission state. An optional inventory
+    # refresh must still leave the last slot for a foreground board.
+    with background_turn.discovery():
+        _lead_quietly(key, compute, ttl, ev, stale)
 
 
 def _lead_quietly(key, compute, ttl, ev, stale):

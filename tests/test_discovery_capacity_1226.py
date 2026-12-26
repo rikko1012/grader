@@ -141,3 +141,27 @@ def test_direct_link_inventory_yields_to_selected_board(pool, monkeypatch, sport
         503, {"error": "temporarily_busy"}, {"Retry-After": "5"})
     assert not bt.discovering()
     assert server.shared(key, lambda: (200, b"member board")) == (200, b"member board")
+
+
+def test_async_stale_inventory_refresh_preserves_the_last_slot(pool, monkeypatch):
+    import time
+    key = ("ws_newsports", "valorant")
+    for _ in range(2):
+        assert bt._HEAVY.acquire(False)
+    old = (time.time() - 30, 200, b"original", time.time() + 30)
+    server._RESULTS[key] = old
+    done = threading.Event()
+    lead = server._lead_quietly
+    def marked(*args):
+        try:
+            return lead(*args)
+        finally:
+            done.set()
+    monkeypatch.setattr(server, "_lead_quietly", marked)
+    with bt.discovery():
+        assert server.shared(key, lambda: (200, b"discarded"), ttl=10, stale=60) == (200, b"original")
+        assert bt.discovery_stale()
+    assert done.wait(3)
+    assert server._RESULTS[key] is old
+    assert server._RESULTS[("!fail", key)][1] is server._REFRESH_SKIPPED
+    assert server.shared(("ws_newsports", "cbb"), lambda: (200, b"opened")) == (200, b"opened")

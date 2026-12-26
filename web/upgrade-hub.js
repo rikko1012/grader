@@ -1356,15 +1356,22 @@ export function mount(C) {
   function retryHint(sport,error){
     if([401,403,404].includes(error?.status))return;
     const prior=hintAttempts.get(sport)||0;
-    if(prior>=3)return; // normal visible polling continues after the early recovery window
+    const now=Date.now(),sent=error?.retryAt||(error?.status===429?now+60000:0);
+    if(prior>=3){
+      // No extra timers after the early recovery window. Even a normal
+      // visible poll must respect the latest Retry-After.
+      if(sent>now)hintFailures.set(sport,{at:sent,passive:true});
+      return;
+    }
     const base=[3500,10000,23000][prior];
-    const wait=Math.max(base,error?.retryAt?error.retryAt-Date.now():error?.status===429?60000:0)+Math.random()*700;
-    const wake=Date.now()+wait;
+    const wait=Math.max(base,sent-now)+Math.random()*700;
+    const wake={at:now+wait,boardAt:R.boards[sport]?.at||0};
     hintAttempts.set(sport,prior+1);
     hintFailures.set(sport,wake);
     setTimeout(()=>{
       if(hintFailures.get(sport)!==wake)return;
-      hintFailures.delete(sport);
+      // Keep a due retry until the queued read actually starts. The page
+      // can be hidden or covered when this timer fires.
       refreshHints([sport]);
     },Math.min(2147480000,wait+20));
   }
@@ -1394,14 +1401,19 @@ export function mount(C) {
       }
       if(b?.retryAt>began)continue;
       const warm=warmingSports.get(sport);
-      if(!force.includes(sport)&&!warm?.due&&(warm?.hintUntil||0)>began)continue;
-      if(!force.includes(sport)&&!warmingSports.get(sport)?.due&&began-Math.max(b?.at||0,last?.at||0)<(b?.error?10000:60000))continue;
-      if((hintFailures.get(sport)||0)>began)continue;
+      let wake=hintFailures.get(sport);
+      if(wake?.at>began)continue;
+      if(wake?.passive){hintFailures.delete(sport);wake=undefined;}
+      if(wake&&(b?.at||0)>wake.boardAt){hintFailures.delete(sport);hintAttempts.delete(sport);continue;}
+      if(!wake&&!force.includes(sport)&&!warm?.due&&(warm?.hintUntil||0)>began)continue;
+      if(!wake&&!force.includes(sport)&&!warm?.due&&began-Math.max(b?.at||0,last?.at||0)<(b?.error?10000:60000))continue;
       hintBusy.add(sport);
       readHint(sport,()=>{
         // The member might have selected this sport or opened All while it waited.
         if(!isOpen()||H.section!=='board'||document.hidden||H.sport==='all'||sport===H.sport||
            b?.busy||b?.retryAt>Date.now()||(b?.at||0)>began)return null;
+        if(hintFailures.get(sport)!==wake)return null;
+        if(wake)hintFailures.delete(sport);
         return api('sport-lines?sport='+encodeURIComponent(sport));
       }).then(d=>{
         if(d===null)return;
@@ -6686,7 +6698,8 @@ export function mount(C) {
     if(name==='board'){
       resumeDiscovery();
       if(from!=='board'&&visibleSports().some(boardStarting))queueMicrotask(resumeBoards);
-      else if(from!=='board'&&[...warmingSports.values()].some(w=>w.due))queueMicrotask(pollBoards);
+      else if(from!=='board'&&([...warmingSports.values()].some(w=>w.due)||
+          [...hintFailures.values()].some(w=>!w.passive&&w.at<=Date.now())))queueMicrotask(pollBoards);
     }
     const games=name==='board'&&H.view==='games';if(name==='board')H.lastGames=games;
     if(navigate){const hash=(V2?'#/'+(games?'games':({studio:'slips'}[name]||name)):'#scout/'+(games?'games':name))+(name==='board'&&!games?'?sport='+H.sport:'');if(location.hash!==hash)history.pushState(null,'',hash);H.routeHash=location.pathname+location.hash;}
