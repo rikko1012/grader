@@ -113,6 +113,7 @@ def _late_ok(e, why, now):
     """Dec 23, 2026: a price that ended while the server was busy made whoever opened the board wait 13 to 38 s for the next build. They
     get the board of a moment ago, each row with its own read time, and the new one as soon as it is made."""
     return (why in SOFT and now - e["until"] < GRACE_S and now - e["snap_at"] < BOARD_S
+            and (e.get("proof_until") is None or now < e["proof_until"])
             and os.environ.get("SCOUT_BOARD_GRACE", "1").strip().lower() not in ("0", "false", "off", "no"))
 
 
@@ -207,7 +208,7 @@ def keep(srv, sport, body, snap, listing, src):
         else:
             etag, br = srv.compress_br(body, "application/json")
         e = {"body": body, "etag": etag, "br": br, "at": now, "snap_at": snap["at"], "gen": snap["gen"], "until": until, "same": same,
-             "have": have, "prices": prices, "coverage": coverage}
+             "proof_until": (listing or {}).get("proof_until"), "have": have, "prices": prices, "coverage": coverage}
         if old is None or (old["gen"], old["at"]) <= (e["gen"], now):   # a slower pass never replaces a newer board
             _READY[sport] = e
     try:                                                # board-instant 1222: the small first page is cut from these same bytes

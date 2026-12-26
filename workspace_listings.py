@@ -675,8 +675,11 @@ def build(lg, snap, src, now):
     limit = math.inf                                     # the first moment a shown extra line has to leave
     # the first moment anything here can come out differently: a list or a history gets too old, a game day begins, a line locks
     hold = (now // 86400 + 1) * 86400
-    if proof:
-        hold = min(hold, proof["at"] + 2400)
+    proof_until = proof["at"] + 2400 if proof else None
+    if proof_until is not None:
+        # An already assembled view must not extend its proof across a cache hit.
+        # Rebuilding can keep the same open offers without the expired research.
+        limit = min(limit, proof_until)
     seen = set()
     omit = set()
     moved = {}                                           # board row -> the extra row that stands in its place (the app's new number)
@@ -914,6 +917,7 @@ def build(lg, snap, src, now):
         "supporting": supporting,
         "fantasy_details": fantasy_details,
         "pair_details": pair_details,
+        "proof_until": proof_until,
         "stop": min(now + FRESH, limit),
         "limit": limit,
         "hold": min(hold, limit),

@@ -126,7 +126,7 @@ def _answers(srv, now):
         if e.get("br"):
             until = e["until"]
             out.append((sport, {"body": e["body"], "br": e["br"], "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"],
-                                "until": until if until < 1e12 else None}))
+                                "until": until if until < 1e12 else None, "proof_until": e.get("proof_until")}))
     for sport, e in list(league_ready._READY.items()):   # every other league's (its text is not kept: save() unpacks it)
         if e.get("br") and sport in league_ready.LEAGUES and now < e["hard"]:
             until = min(e["until"], e["hard"])
@@ -167,7 +167,7 @@ def save(srv, folder, now=None):
                 import brotli
                 body = brotli.decompress(e["br"])
             row = {"sport": sport, "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"], "until": e["until"],
-                   "lock": first_lock(body, e["at"]), "state": state_of(sport), "size": len(body),
+                   "proof_until": e.get("proof_until"), "lock": first_lock(body, e["at"]), "state": state_of(sport), "size": len(body),
                    "bytes": len(e["br"]), "sha": hashlib.sha256(e["br"]).hexdigest()}
         except Exception:                                # noqa: BLE001 - this one is not carried over
             continue
@@ -261,6 +261,8 @@ def _why_not(sport, e, now):
         return "too old"
     if e["lock"] is not None and now >= e["lock"]:
         return "a game started"
+    if e.get("proof_until") is not None and now >= e["proof_until"]:
+        return "research expired"
     if e["until"] is not None and now >= e["until"] + grace:
         return "a price ended"
     if now - e.get("same_at", 0) >= 1:                    # 700 readers in a second: one look at the switches and holds
