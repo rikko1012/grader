@@ -356,6 +356,12 @@ def _build_shared(key, compute, *, optional=False):
     """
     if not _large(key):
         return compute()
+    # A cold CS2 team display can join two completed snapshots in a bounded
+    # local turn. Misses still need normal admission, as do all refreshes.
+    if key == ("ws_team_odds", "cs2") and not optional and background_turn.pressure_on():
+        local = getattr(compute, "local_cs2", None)
+        if local and (answer := local()) is not None:
+            return answer
     # Budget a complete raw snapshot, pricing and indexing for a large slate.
     # A small sport should not be stuck behind every large sport's reservation.
     big = any(isinstance(k, str) and k in ("nba", "nfl", "nhl", "cfb", "cbb") for k in key[:4])

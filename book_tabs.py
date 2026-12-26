@@ -291,6 +291,32 @@ def more_props(srv, sport, now=None):
     return 200, {"sport": sport, "records": out}
 
 
+def _more_pending(srv, sport, timeout=None):
+    """A refused slot alone means unavailable. Only report work already under way."""
+    import card_books
+    import smoke_ns
+    import time
+    if not hasattr(srv, "_RG") or not hasattr(srv, "_INFLIGHT"):
+        return False
+    more = smoke_ns.shared_key(("ws_more_props", sport))
+    card = smoke_ns.shared_key(("ws_card_books", sport))
+    if timeout is not None and timeout.args != (more,):
+        return False  # a failure inside another source
+    with srv._RG:
+        flight = srv._INFLIGHT.get(more)
+        if flight is not None and not flight.is_set():
+            return True
+        index = srv._INFLIGHT.get(card)
+    if timeout is not None or not card_books._can_defer(srv):
+        return False
+    with card_books._LOCK:
+        got = card_books._IDX.get(sport)
+        if got and 0 <= time.time() - got[1] <= card_books.READY_S:
+            return False  # a refresh of usable data cannot explain this refusal
+        queued = card == ("ws_card_books", sport) and sport in card_books._MAKING
+    return queued or (index is not None and not index.is_set())
+
+
 def send_more(h, srv, sport):
     """GET /api/upgrade/more-props: the All board reads it after it is on screen. One shared build a minute for every member."""
     if sport is None or sport not in more_sports():
@@ -300,7 +326,12 @@ def send_more(h, srv, sport):
         st, doc = more_props(srv, sport)
         return st, json.dumps(doc, separators=(",", ":")).encode()
     try:
-        st, body = srv.shared(("ws_more_props", sport), compute, ttl=60, wait=10, stale=120)
+        reply = srv.shared(("ws_more_props", sport), compute, ttl=60, wait=10, stale=120)
+        st, body = reply
+        if reply is getattr(srv, "_ADMISSION_BUSY", None) and _more_pending(srv, sport):
+            st = 202
+    except getattr(srv, "SharedWaitTimeout", ()) as exc:
+        st = 202 if _more_pending(srv, sport, exc) else 503
     except Exception:                            # noqa: BLE001 - the board stays usable without them
         st = 503
     if st == 202:

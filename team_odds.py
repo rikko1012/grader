@@ -15,6 +15,8 @@ SCOUT_TEAM_ODDS=0 turns it off (the route is then the unknown route and the card
 import json
 import os
 import re
+import threading
+import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -398,6 +400,64 @@ def payload(srv, sport, snap, record, now=None):
     return {"sport": sport, "events": games(sport, events, doc, fit, now)}
 
 
+# A cold CS2 card need not queue behind three full slates if both its inputs
+# already exist. One bounded local join, with its own memory admission. Never
+# call snapshot(), shared(), moneylines_payload() or a provider from here.
+_LOCAL_CS2 = threading.Lock()
+_LOCAL_MB = 32
+_MAX_PRICES = 512 * 1024
+
+
+def _local_cs2(srv, record):
+    import membudget
+    import workspace_api as api
+    if record is not api.record_of or not _LOCAL_CS2.acquire(blocking=False):
+        return None
+    try:
+        ua = api.units_all.key()
+        board, prices = ("ws_board", ua), ("moneylines",)
+        snap = api._SNAP.copy()
+        if snap.get("ua") != ua or not 0 < len(snap["index"]) <= 512:
+            return None
+
+        def current():
+            with srv._RG:
+                b, m = srv._RESULTS.get(board), srv._RESULTS.get(prices)
+            now = time.time()
+            for hit, ttl in ((b, srv.BOARD_TTL), (m, srv.ML_TTL)):
+                if not hit or hit[1] != 200 or not hit[0] <= now < min(hit[3], hit[0] + ttl):
+                    return None
+            if (b[2] is snap["body"] is api._SNAP["body"] and api._SNAP["index"] is snap["index"] and
+                    snap["gen"] == api._SNAP["gen"] and
+                    0 <= now - snap["at"] < srv.BOARD_TTL and
+                    isinstance(m[2], bytes) and 0 < len(m[2]) <= _MAX_PRICES):
+                return m[2]
+
+        raw = current()
+        if raw is None:
+            return None
+        with membudget.optional_turn(_LOCAL_MB) as admitted:
+            if not admitted:
+                return None
+            doc = json.loads(raw)
+            now = datetime.now(timezone.utc)
+            if not isinstance(doc.get("matches"), list) or not 0 <= (now - _ts(doc["at"])).total_seconds() < srv.ML_TTL:
+                return None
+
+            def event(x):
+                # The three fields consumed from record_of; no alias or grade lookups.
+                return {"event": {"id": api.event_id(x)[0], "teams": api._teams(x), "start_utc": x.get("start")}}
+
+            rows = cs2(board_events(snap, event), doc, srv._norm_team(), now)
+            body = json.dumps({"sport": "cs2", "events": rows}, separators=(",", ":")).encode()
+            if current() is raw and api.units_all.key() == ua:
+                return 200, body
+    except Exception:
+        return None  # no usable local pair; the normal guarded loader decides
+    finally:
+        _LOCAL_CS2.release()
+
+
 def shared(srv, sport, snapshot, record):
     """(status, body): one build per sport per TTL however many cards are open. A failed read is a 503 the card ignores."""
     def compute():
@@ -405,6 +465,8 @@ def shared(srv, sport, snapshot, record):
             return 200, json.dumps(payload(srv, sport, snapshot(), record), separators=(",", ":")).encode()
         except Exception:
             return 503, b'{"error":"team_odds_unavailable"}'
+    if sport == "cs2":
+        compute.local_cs2 = lambda: _local_cs2(srv, record)
     try:                                   # a slow read never parks a crowd of cards: they ask again a minute later
         return srv.shared(("ws_team_odds", sport), compute, ttl=TTL, wait=8, stale=90)
     except Exception:
