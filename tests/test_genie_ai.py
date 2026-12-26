@@ -848,6 +848,7 @@ def test_the_easiest_line_is_one_its_app_takes():
 def test_without_a_key_the_route_is_todays(web, monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY")
     monkeypatch.setenv("SCOUT_GENIE_DAILY", "1")
+    monkeypatch.setenv("SCOUT_LIVE_LINES", "0")         # on, the answer also says which numbers it was made of ("read", live5-1225)
     st, out = web.ask("projecting please")
     plain = rules("projection please")
     assert st == 200 and out == dict(plain, quota=out["quota"], key="k", side="over") and list(out) == [*plain, "quota", "key", "side"]

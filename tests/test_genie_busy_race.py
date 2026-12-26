@@ -26,6 +26,8 @@ const C = {tallies: () => ({l10: null}), siblings: () => [], chanceOf: () => nul
            printedChanceOf: () => null, chanceNote: () => '', localSay: x => String(x)};   // pb-2 print helpers upgrade.js passes to mount (hub falls back if absent)
 const matchMedia = () => ({matches: false});                 // a mouse, not a finger
 const launched = () => false;                                // the launch parts (Dec 24): off here
+const LINES_ON = () => false;                                // live lines: off here
+C.numbersOf = () => ''; C.sameNumbers = () => true; R.boards = {};
 const RECS = {A: {sport: 'nba', scout: {projection: null}, player: {name: 'P'}, market: {period_label: 'G', stat_label: 'pts'},
                   offer: {platform: 'pp', offer_id: 'o1', revision: 1, line: 20.5, platform_label: 'PP'}}};
 const rec = id => RECS[id], key = r => r.offer.offer_id;

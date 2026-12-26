@@ -5100,9 +5100,10 @@ def post_genie(h, srv, q, member, scratch, name, n):
             return h.send(429, {"error": "daily_limit_reached", "quota": quota})
     else:
         quota = genie.quota(data_dir(), member)
-    # read: the numbers this answer was made of. The open page shows it only beside a row that says the same ones (live5-1225).
+    # read (live lines on): the numbers this answer was made of. The open page shows it only beside a row that says the same ones (live5-1225).
+    import live_lines
     read = {"offer": {k: (rec.get("offer") or {}).get(k) for k in ("line", "revision")}, **{k: rec[k] for k in ("scout", "dota_estimate", "point_estimate") if rec.get(k)}}
-    return h.send(200, dict(out, quota=quota, key=rec.get("key"), side=side, read=read, **({"ai_permission": allowed} if asks else {})))
+    return h.send(200, dict(out, quota=quota, key=rec.get("key"), side=side, **({"read": read} if live_lines.on() else {}), **({"ai_permission": allowed} if asks else {})))
 
 
 _GENIE_BOARD_TOPICS = frozenset(("team", "match", "player_props", "board_top"))
