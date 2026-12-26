@@ -211,21 +211,35 @@ def open_count(srv, sport, pid, now):
     return n
 
 
+def _warming(sport):
+    return {"sport": sport, "warming": True, "retry_s": 4}
+
+
 def more_props(srv, sport, now=None):
     """The props only sportsbooks list, for the All board: one row per player and stat, at the first book's line of its card. The page
     reads them after the board is on screen, so no board load carries them. -> (status, doc)."""
     import card_books
     import workspace_books as wb
+    # Each extra row must match a real main line in the card's current index.
+    # Don't pin a parsed board and a scarce build slot waiting for that index.
+    idx, _ = card_books.peek_ready(srv, sport)
+    if idx is None:
+        if card_books._can_defer(srv):
+            return 202, _warming(sport)
+        return 503, {"error": "prices_unavailable"}
     now = now or wb.time.time()
     recs, snap = wb.records(srv, sport)
     if recs is None:
         return 503, {"error": "board_unavailable"}
-    idx, props, people, by = card_books.ready(srv, sport)[0] or {}, {wb._prop_key(r): r for r in recs}, {}, {}
+    props, people, by = {wb._prop_key(r): r for r in recs}, {}, {}
     for r in recs:
         people.setdefault((r["event"]["id"], r["player"]["key"]), r)
     for pid in BOOKS:
         if bp_enabled(pid):
-            rows = [q for q in _rows(srv, sport, snap, pid, now) or () if wb._prop_key(q) not in props]
+            held = _rows(srv, sport, snap, pid, now)
+            if held is None:                   # changed input without a still-valid copy
+                return 503, {"error": "prices_unavailable"}
+            rows = [q for q in held if wb._prop_key(q) not in props]
             for q in _once(sport, rows, props, wb._prop_key):
                 by.setdefault(wb._prop_key(q), {})[pid, q["offer"]["line"]] = q
     past, out = History(sport, recs, snap), []
@@ -256,6 +270,11 @@ def send_more(h, srv, sport):
         st, body = srv.shared(("ws_more_props", sport), compute, ttl=60, wait=10, stale=120)
     except Exception:                            # noqa: BLE001 - the board stays usable without them
         st = 503
+    if st == 202:
+        # shared keeps only its two-second retry throttle. No successful empty
+        # result, fake prices or grades while the card is being prepared.
+        info = _warming(sport)
+        return h.send(202, info, headers={"Retry-After": str(info["retry_s"])})
     if st == 200:
         import grade_every
         body = grade_every.board_body(sport, body, "more")      # ap-1: a grade and a stake on these too

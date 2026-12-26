@@ -3169,14 +3169,31 @@ export function mount(C) {
     return `<details class="h-extra-state"><summary>${label} lines · read ${esc(x.at?age(x.at):'time unavailable')} · view only</summary><p>Each row shows Grader's read of that exact ${label} line, the same one the All board shows: its side, chance and letter, or why it has none (for example a price last checked more than 30 minutes ago). Slips stay PrizePicks or Underdog entries.</p>${facts}</details>`;
   }
   /* the props only sportsbooks list, on the All board of one sport: read after the board is on screen (book_tabs.more_props) */
-  const moreAt={};
+  const moreAt={},moreLoading=new Set();
   async function loadMore() {
     const sp=H.sport;if(H.book!=='all'||!R.me.features?.more_props?.includes(sp))return;
-    if(H.extraRecs.some(isMore)&&Date.now()-(moreAt[sp]||0)<120000)return;
-    moreAt[sp]=Date.now();
-    let d;try{d=await api('more-props?sport='+encodeURIComponent(sp));}catch(e){return;}
-    if(H.book!=='all'||H.sport!==sp||!Array.isArray(d?.records)||!d.records.length&&!H.extraRecs.length)return;
-    H.extraRecs=d.records;paintBoard();
+    if(moreLoading.has(sp)||(H.extraRecs.some(isMore)&&Date.now()-(moreAt[sp]||0)<120000))return;
+    const owner=R.me?.member;
+    const here=()=>isOpen()&&H.section==='board'&&!document.hidden&&H.book==='all'&&H.sport===sp&&
+      owner===R.me?.member&&R.me?.features?.more_props?.includes(sp);
+    moreLoading.add(sp);
+    try{
+      for(let n=0;here();n++){
+        let d;
+        try{d=await api('more-props?sport='+encodeURIComponent(sp));}
+        catch(e){if(e?.status!==503)return;}
+        if(!here()||(d&&d.sport!==sp))return;
+        if(!d||d.warming===true){
+          if(n>=3)return;
+          await new Promise(done=>setTimeout(done,[4000,10000,20000][n]+Math.random()*500));
+          continue;
+        }
+        if(!Array.isArray(d.records))return;
+        moreAt[sp]=Date.now();
+        if(d.records.length||H.extraRecs.length){H.extraRecs=d.records;paintBoard();}
+        return;
+      }
+    }finally{moreLoading.delete(sp);}
   }
   async function loadExtra() {
     const b=H.book;if(!isExtra(b))return;
