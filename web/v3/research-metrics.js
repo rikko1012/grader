@@ -91,6 +91,9 @@
   }
   const sortKeys=['avg','diff','pct','streak','team','book','l15','residual','versus'];
   const strings=(a,n=24)=>Array.isArray(a)?[...new Set(a.filter(v=>typeof v==='string'&&v.length>0&&v.length<=160&&!/[\x00-\x1f]/.test(v)))].slice(0,n):[];
+  // Normalize display variants of an identical map scope, never the stat or line.
+  const periodKey=value=>String(value||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+  const familyName=label=>String(label||'').replace(/^(?:[1-4][hqp]|(?:1st|2nd|3rd|4th|first|second|third|fourth) (?:half|quarter|period)|full (?:game|match)|maps? \d(?:[-+]\d)?)\s+/i,'')||label;
   function clean(x){
     const f={};
     if(!x||typeof x!=='object'||Array.isArray(x))return f;
@@ -111,6 +114,9 @@
         if(strings([x.role]).length)f.role=x.role;
       }
     }
+    const p=x.marketPeriod;
+    if(p&&strings([p.stat]).length&&strings([p.label]).length&&strings([p.period]).length&&p.period===periodKey(p.period))
+      f.marketPeriod={stat:p.stat,period:p.period,label:p.label};
     if(x.above===true)f.above=true;
     if(x.agree===true)f.agree=true;
     if(sortKeys.includes(x.order)){f.order=x.order;if(x.asc===true)f.asc=true;}
@@ -132,6 +138,8 @@
     return out;
   }
   function matches(r,f,get,now,classify=kind){
+    if(f.marketPeriod&&(f.marketPeriod.stat!==r.sport+'|'+r.market.stat||
+       f.marketPeriod.period!==periodKey(r.market.period)))return false;
     if(f.apps&&!f.apps.includes(r.offer.platform))return false;
     if(f.type&&classify(r)!==f.type)return false;
     if(f.alts&&((f.alts==='primary')!==(classify(r)==='standard')))return false;
@@ -236,7 +244,7 @@
     }
     return total.n?total:null;
   }
-  const kit={replay,quoteUntil,consistent,payoutGap,active,pick,chance,grade,kind,lineTypes,entry,book,price,win,favorite,day,strings,ranges,sortKeys,clean,metrics,matches,order,gaps,lineKey,fold};
+  const kit={periodKey,familyName,replay,quoteUntil,consistent,payoutGap,active,pick,chance,grade,kind,lineTypes,entry,book,price,win,favorite,day,strings,ranges,sortKeys,clean,metrics,matches,order,gaps,lineKey,fold};
   if(typeof module==='object'&&module.exports)module.exports=kit;
   else root.ScoutMetrics=kit;
 })(globalThis);

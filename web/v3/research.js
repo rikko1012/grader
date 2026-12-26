@@ -523,8 +523,28 @@
      if(!memo.has(r))memo.set(r,financials(r,M.metrics(r,ctx)));
      return memo.get(r);
    }
-   function update(x){f=M.clean(x);active=!!Object.keys(f).length;}
+   let periodBook='';
+   function update(x,restoring=false){
+     f=M.clean(x);active=!!Object.keys(f).length;
+     if(!f.marketPeriod)periodBook='';
+     else if(restoring||!periodBook)periodBook=H.book;
+   }
    function prepare(src){
+     const p=f.marketPeriod;
+     if(p){
+       if(p.stat!==H.stat||H.sport!=='all'&&!p.stat.startsWith(H.sport+'|'))update({...f,marketPeriod:null});
+       else if(periodBook!==H.book){
+         // Only relax an impossible period after the new app supplies this stat.
+         let any=false,exact=false;
+         for(const r of src)if((H.book==='all'?!hide.includes(r.offer.platform):H.book===r.offer.platform)&&
+              p.stat===r.sport+'|'+r.market.stat){
+           any=true;
+           if(M.periodKey(r.market.period)===p.period){exact=true;break;}
+         }
+         if(exact)periodBook=H.book;
+         else if(any){update({...f,marketPeriod:null});C.say('Showing all periods available for this market.');}
+       }
+     }
      pool=src;quickExpiry=Infinity;priceIndex=null;classify=null;currentTime=C.serverNow();memo=new WeakMap();
      fetchColumns();
      if(f.team||f.match||f.order==='team'||H.view==='games'||(pane==='board'&&inlineLook==='form'))fetchTeam();
@@ -628,8 +648,8 @@
      try{tickets=W.ScoutTickets.create(env);}catch{/* Optional research tool. */}
    }
    let selectedForBuild=[];
-   function matches(r){
-     return (H.book!=='all'||!hide.includes(r.offer.platform))&&(!active||M.matches(r,f,meta,currentTime,category));
+   function matches(r,view=f){
+     return (H.book!=='all'||!hide.includes(r.offer.platform))&&(!active||M.matches(r,view,meta,currentTime,category));
    }
    function sorted(rows){
      if(!f.order)return false;
@@ -846,7 +866,7 @@
      // the old shortcuts synchronously, including the directory behind them.
      directory=[];lastMarket='';marketNav.hidden=true;marketNav.replaceChildren();
      page=0;crowdMode='';situation='any';club=market=position=competition=search=chosen='';
-     const {games,teams,tiers,rival,role,periods,...rest}=f;focusDefense='';update(rest);
+     const {games,teams,tiers,rival,role,periods,marketPeriod,...rest}=f;focusDefense='';update(rest);
    }
    function clear(){update({});page=0;situation='any';crowdMode='';}
    function resetOrder(){const {order,asc,...rest}=f;update(rest);}
@@ -875,25 +895,44 @@
      const marks=Array.from(ids).slice(0,2).map(bookLogo).join('');
      return marks?'<span class="rx-market-marks" aria-hidden="true">'+marks+'</span>':'';
    };
+   function collectMarket(x,r){
+     x.n++;
+     if(finite(r.scout?.projection))x.projected++;
+     x.apps.add(r.offer.platform_label||display(r.offer.platform));
+     x.ids.add(r.offer.platform);
+     x.labels.add(r.market.stat_label||x.name);
+     if(x.name!==r.market.stat_label&&r.market.stat_label)x.alias=r.market.stat_label;
+   }
    function loadMarkets(){
      const groups=new Map(), stat=H.stat||'all';
+     // Reopening the same family can change its period. Keep every other filter.
+     const view=f.marketPeriod?{...f,marketPeriod:null}:f;
      const scope=stat==='all'?null:{...env.boardFilter(),stat:'all'};
      for(const r of scope?pool:list){
-       if(scope&&(!env.matches(r,scope)||!matches(r)))continue;
+       if(scope&&(!env.matches(r,scope)||!matches(r,view)))continue;
        const id=r.sport+'|'+r.market.stat;
        let x=groups.get(id);
        if(!x){
          const name=String(r.market.stat_label||r.market.stat),pair=String(r.player.name||'').includes(' + ');
          const short=pair?name.replace(/\s*\(combo\)$/i,'')+' duo':shortMarkets[r.market.stat]||name;
          x={id,name,short,pair,stat:r.market.stat,sport:r.sport,n:0,projected:0,apps:new Set(),ids:new Set(),labels:new Set(),alias:''};
+         x.periods=new Map();
          groups.set(id,x);
        }
-       x.n++;
-       if(finite(r.scout?.projection))x.projected++;
-       x.apps.add(r.offer.platform_label||display(r.offer.platform));
-       x.ids.add(r.offer.platform);
-       x.labels.add(r.market.stat_label||x.name);
-       if(x.name!==r.market.stat_label&&r.market.stat_label)x.alias=r.market.stat_label;
+       collectMarket(x,r);
+       const period=M.periodKey(r.market.period);
+       if(!period)continue;
+       let bucket=x.periods.get(period);
+       if(!bucket){
+         const name=M.familyName(r.market.stat_label||x.name);
+         bucket={id,name,short:name,pair:x.pair,stat:x.stat,sport:x.sport,period,period_label:r.market.period_label||r.market.period,
+           n:0,projected:0,apps:new Set(),ids:new Set(),labels:new Set(),alias:''};
+         x.periods.set(period,bucket);
+       }
+       collectMarket(bucket,r);
+     }
+     for(const x of groups.values())if(x.periods.size>1){
+       x.name=M.familyName(x.name);x.short=M.familyName(x.short);
      }
      return [...groups.values()].sort((a,b)=>Number(fantasyMarket(b))-Number(fantasyMarket(a))||b.n-a.n||a.id.localeCompare(b.id));
    }
@@ -915,7 +954,7 @@
      }
      directory=loadMarkets();
      const current=directory.find(x=>x.id===H.stat);
-     marketNav.hidden=directory.length<2&&H.stat==='all'&&!moreCount(H.sport)&&!directory.some(x=>x.id==='cs2|hs');
+     marketNav.hidden=directory.length<2&&!(directory[0]?.periods.size>1)&&H.stat==='all'&&!moreCount(H.sport)&&!directory.some(x=>x.id==='cs2|hs');
      if(marketNav.hidden&&marketNav.firstElementChild){lastMarket='';marketNav.replaceChildren();}
      if(!marketNav.hidden){
        const all=button('markets',icon('explore',15)+'<span>Markets</span><b>'+directory.length+'</b>','',
@@ -946,17 +985,21 @@
    }
    function marketOptions(){
      const results=dlg.querySelector('.rx-market-results');if(!results)return;
-     const q=marketText(marketSearch),seen=new Map();
+     const q=marketText(marketSearch),seen=new Map(),period=dlg.querySelector('[data-rxf=market-period]')?.value;
+     const add=x=>{if(!seen.has(x.sport))seen.set(x.sport,[]);seen.get(x.sport).push(x);};
      for(const x of directory){
-       if((marketTab==='fantasy'&&!fantasyMarket(x))||(marketTab==='pairs'&&!x.pair)||q&&!marketMatches(x,q))continue;
-       if(!seen.has(x.sport))seen.set(x.sport,[]);
-       seen.get(x.sport).push(x);
+       if((marketTab==='fantasy'&&!fantasyMarket(x))||(marketTab==='pairs'&&!x.pair))continue;
+       if(!period&&(!q||marketMatches(x,q)))add(x);
+       else for(const item of x.periods.values()){
+         if((!period||period===item.period)&&(!q||marketMatches(item,q)))add(item);
+       }
      }
      const rows=[...seen].map(([sp,items])=>'<section><h3>'+e(SPORTS[sp]||sp.toUpperCase())+'</h3>'+
        items.map(x=>{
-         const tag=x.pair&&!/combo/i.test(x.name)?' · Duo':'';
+         const tag=(x.pair&&!/combo/i.test(x.name)?' · Duo':'')+(x.period?' · '+x.period_label:'');
+         const pressed=x.id===H.stat&&x.period===f.marketPeriod?.period;
          const detail=(x.apps.size===1?[...x.apps][0]:x.apps.size+' apps')+(x.projected?' · '+x.projected.toLocaleString('en-US')+' projected':'');
-         return button('market',(x.ids.size===1?marketLogos(x.ids):'')+'<span class="rx-market-copy">'+text(x.name+tag,detail)+'</span><span class="rx-market-size">'+x.n.toLocaleString('en-US')+(x.n===1?' line':' lines')+icon('arrow',15)+'</span>',x.id,'aria-pressed="'+(x.id===H.stat)+'"');
+         return button('market',(x.ids.size===1?marketLogos(x.ids):'')+'<span class="rx-market-copy">'+text(x.name+tag,detail)+'</span><span class="rx-market-size">'+x.n.toLocaleString('en-US')+(x.n===1?' line':' lines')+icon('arrow',15)+'</span>',x.id,(x.period?'data-period="'+e(x.period)+'" ':'')+'aria-pressed="'+pressed+'"');
        }).join('')+'</section>').join('');
      const moreLinks=marketTab==='all'&&!q?(H.sport==='all'?allowed():[H.sport]).map(moreLink).join(''):'';
      setMarkup(results,(moreLinks?'<section class="rx-browse-more">'+moreLinks+'</section>':'')+(rows||(!moreLinks?'<p role="status">No matching markets in this view.</p>':'')));
@@ -1066,8 +1109,11 @@
    }
    function marketSheet(tab){
      marketSearch='';marketTab=tab||'all';
+     const periods=new Map();
+     for(const x of directory)for(const [key,p]of x.periods)if(!periods.has(key))periods.set(key,p.period_label);
      const tabs=[['all','All'],...(directory.some(fantasyMarket)?[['fantasy','Fantasy']]:[]),...(directory.some(x=>x.pair)?[['pairs','Duos']]:[])];
-     openSheet('<h2 id="rx-title">Find a market</h2><div class="rx-market-tools"><input type="search" aria-label="Search markets" autocomplete="off" autocorrect="off" autocapitalize="off" enterkeyhint="search" aria-controls="rx-market-results" aria-describedby="rx-market-total" placeholder="Stat, sport or app" data-rxf="market-search">'+
+     openSheet('<h2 id="rx-title">Find a market</h2><div class="rx-market-tools"><input type="search" aria-label="Search markets" autocomplete="off" autocorrect="off" autocapitalize="off" enterkeyhint="search" aria-controls="rx-market-results" aria-describedby="rx-market-total" placeholder="Stat, period, sport or app" data-rxf="market-search">'+
+       (periods.size>1?sel('market-period','',[['','All periods'],...periods],'Market period'):'')+
        (tabs.length>1?'<div>'+tabs.map(([k,name])=>button('market-tab',name,k)).join('')+'</div>':'')+'</div><span id="rx-market-total" class="u-sr" role="status"></span><div class="rx-market-results" id="rx-market-results"></div>',
        '<div class="rx-market-rates" role="group" aria-label="Past hits on the board"><span>Past hits</span>'+
        button('market-format','Count','count','aria-pressed="'+(!H.marketRates)+'"')+
@@ -1075,19 +1121,20 @@
        '</div>'+button('close','Done','','class="rx-primary"'),'markets');
      marketOptions();
    }
-   function selectMarket(id){
-     const field=$('hub-stat');
-     if(id!=='all'&&!directory.some(x=>x.id===id)){C.say('This market has closed. Choose another market.');return;}
-     if(dlg.open)dlg.close();
-     // Use the existing filter so saved views, chips, Build from view and clear all stay in sync.
-     const next=H.stat===id?'all':id;
+   function selectMarket(id,period){
+     const field=$('hub-stat'),family=directory.find(x=>x.id===id),scope=period&&family?.periods.get(period);
+     if(id!=='all'&&(!family||period&&!scope)){C.say('This market has closed. Choose another market.');return;}
+     // The standard stat filter stays intact for saved views, alerts and Build.
+     const next=H.stat===id&&!period&&!f.marketPeriod?'all':id;
      if(![...field.options].some(o=>o.value===next)){C.say('The board changed. Choose a current market.');return;}
+     if(dlg.open)dlg.close();
+     if(scope||f.marketPeriod)update({...f,marketPeriod:scope?{stat:id,period,label:scope.period_label}:null});
      page=0;field.value=next;field.dispatchEvent(new Event('change',{bubbles:true}));
    }
    function drawBar(){
      const mode=H.view==='games'?'games':pane, near=front().includes(mode), word=near?'Explore':compact[mode]||panes[mode];
      const feed=mode==='community'&&!!slips&&!slips.tracked();       // members' slips: Build and Refine act on board lines, sharing takes their place
-     const count=Object.keys(f).filter(x=>!['asc','periods','role'].includes(x)).length;
+     const count=Object.keys(f).filter(x=>!['asc','periods','role','marketPeriod'].includes(x)).length;
      const tabs=paneIds().map(id=>button('pane',panes[id],id,'aria-pressed="'+(id===mode)+'" title="'+paneText(id,labels)+'"')).join('');
      const links=(!feed&&!env.exchanges?.has(H.book)&&!(list.length&&list.every(r=>r.comparison_only))&&buildFrom?.allows(mode)?button('use-view',(slips?'<i class="rx-build-mark">'+icon('build',18)+'</i>':'')+'Build<span> from view</span>','','aria-label="Build from this view" aria-haspopup="dialog" title="Auto-build from these lines"'):'')+button('share',icon('link'),'','aria-label="Copy link to this view" title="Copy link to this view"');
      const mobile=button('more',(slips?'<i class="rx-explore-mark">'+icon(near?'explore':mode,18)+'</i><span>'+word+'</span>':word)+icon('down',14),'','aria-haspopup="dialog" aria-label="Explore research views" class="rx-explore" aria-expanded="'+(dlg.open&&dlg.dataset.kind==='pages')+'" aria-pressed="'+!near+'"');
@@ -1101,7 +1148,9 @@
      const chips=$('hub-chips');
      if(chips){
        chips.querySelectorAll('[data-rx]').forEach(b=>b.remove());
-       if(active)chips.insertAdjacentHTML('beforeend',button('reset',e(f.rival?'vs '+f.rival+(f.role?' · '+f.role:''):'Research')+' · '+count+' ×','','class="rx-clear" aria-label="Clear research filters"'));
+       if(f.marketPeriod)chips.insertAdjacentHTML('beforeend',button('market-period-clear',e(f.marketPeriod.label)+' ×','',
+         'class="rx-clear" aria-label="Show all periods for this market"'));
+       if(count)chips.insertAdjacentHTML('beforeend',button('reset',e(f.rival?'vs '+f.rival+(f.role?' · '+f.role:''):'Research')+' · '+count+' ×','','class="rx-clear" aria-label="Clear research filters"'));
      }
    }
    function setMarkup(node,html){
@@ -1150,7 +1199,7 @@
      const v=decode(x);if(!v){C.say('This view link is invalid.');return;}
      Object.assign(H,v.base,{page:0,view:v.pane==='games'?'games':'list'});
      H.sortChosen=true;
-     update(v.refine);pane=v.pane==='games'?'board':v.pane;
+     update(v.refine,true);pane=v.pane==='games'?'board':v.pane;
    }
    async function share(){
      const opt={v:1,base:filters(),refine:f,pane:H.view==='games'?'games':pane};
@@ -1898,6 +1947,7 @@
        next[k]=Array.from(dlg.querySelectorAll('input[name='+k+']:checked'),i=>i.value);
        if(next[k].length>24)return fail('Choose up to 24 '+k+' or leave the group clear for all.');
      }
+     if(f.marketPeriod)next.marketPeriod=f.marketPeriod;
      if(f.rival&&next.games.length){next.rival=f.rival;next.role=f.role;next.periods=f.periods;}
      for(const k of ['above','agree'])next[k]=dlg.querySelector('input[name='+k+']').checked;
      if(!draftApps.some(x=>x.on))return fail('Keep at least one app visible.');
@@ -1938,14 +1988,15 @@
      if(!rows.length)return;
      if(ev.target===field&&ev.key==='Enter'&&rows.length===1){
        ev.preventDefault();
-       if(rows[0].dataset.rid===H.stat)dlg.close();
-       else selectMarket(rows[0].dataset.rid);
+       if(rows[0].dataset.rid===H.stat&&rows[0].dataset.period===f.marketPeriod?.period)dlg.close();
+       else selectMarket(rows[0].dataset.rid,rows[0].dataset.period);
      }else if(ev.target===field&&ev.key==='ArrowDown'){
        ev.preventDefault();rows[0].focus();
      }else if(ev.target===rows[0]&&ev.key==='ArrowUp'){
        ev.preventDefault();field.focus();
      }
    });
+   dlg.addEventListener('change',ev=>{if(ev.target.dataset.rxf==='market-period')marketOptions();});
    dlg.addEventListener('input',ev=>{
      const target=ev.target;
      if(target.dataset.rxf==='more-player'||target.dataset.rxf==='more-stat'){moreInput(target);return;}
@@ -1992,7 +2043,8 @@
      const id=btn.dataset.rid, action=btn.dataset.rx;
      switch(action){
        case 'markets':marketSheet(id);return;
-       case 'market':selectMarket(id);return;
+       case 'market':selectMarket(id,btn.dataset.period);return;
+       case 'market-period-clear':update({...f,marketPeriod:null});page=H.page=0;break;
        case 'market-tab':marketTab=id;marketOptions();return;
        case 'more-lines':browseMore(id);return;
        case 'more-prev':if(moreState())requestMore(Math.max(0,more.offset-32));return;
@@ -2126,7 +2178,7 @@
    // launch-1225: the player card reads the board card's own facts (opponent allows, place in the match, win) through this
    if(W.ScoutV3)W.ScoutV3.matchFacts=card;
    return {matches,prepare,sorted,paint,home,sport,route,clear,resetOrder,exchange,bookLogo,backToMore,clean:M.clean,resetUI:removeExtras,active:()=>active,
-     snapshot:()=>M.clean(f),restore:x=>{update(x);page=0;},apps:()=>({order,hide,density,inlineLook}),desktopTile,
+     snapshot:()=>M.clean(f),restore:x=>{update(x,true);page=0;},apps:()=>({order,hide,density,inlineLook}),desktopTile,
      tileLabel:()=>inlineLook==='none'?'':'<span class="rx-inline-title">'+(inlineLook==='form'?'Recent form':'Lines · Start')+'</span>',
      setApps,ordered,preference,gradeLink,card,startBoard,sportPriority,awaitingDiscovery:()=>discovery&&entry.pending,pane:()=>pane};
  }

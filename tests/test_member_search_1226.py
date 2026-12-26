@@ -134,6 +134,27 @@ assert(searchLine(quarter,'CFB 1Q Receptions · 1st quarter'));
 assert(!searchLine(quarter,'CFB 1Q Receptions · 1st half'));
 assert(!searchLine(quarter,'CFB 1Q Receptions · 2nd quarter'));
 
+const first={...market,...quarter.market,sport:'cfb',labels:['1Q Receptions'],short:'Receptions'};
+assert(searchDirectory(first,'CFB PP 1Q Receptions',['PP']));
+assert(!searchDirectory(first,'CFB UD 1Q Receptions',['PP']));
+assert(!searchDirectory(first,'CFB PP 1H Receptions',['PP']));
+assert(!searchDirectory({...first,period:'fullgame',period_label:'Full game'},'CFB PP 1Q Receptions',['PP']));
+const M=require('./web/v3/research-metrics.js');
+const scope={stat:'cfb|rec',label:'1st quarter',period:'q1'};
+const saved=M.clean(JSON.parse(JSON.stringify({marketPeriod:scope,apps:['prizepicks']})));
+assert.deepEqual(saved,{marketPeriod:scope,apps:['prizepicks']});
+quarter.offer={platform:'prizepicks'};
+assert(M.matches(quarter,saved));
+assert(!M.matches({...quarter,market:{...quarter.market,period:'first_half'}},saved));
+assert(!M.matches({...quarter,sport:'nfl'},saved));
+assert(!M.matches({...quarter,market:{...quarter.market,stat:'rec_td'}},saved));
+assert(!M.matches({...quarter,offer:{platform:'underdog'}},saved));
+assert.deepEqual(M.clean({marketPeriod:{...scope,period:'q1  invalid'}}),{});
+assert.equal(M.familyName('1H Rush TDs'),'Rush TDs');
+assert.equal(M.familyName('First TD Scorer'),'First TD Scorer');
+assert.equal(M.periodKey('maps1-2'),'maps12');
+assert.notEqual(M.periodKey('maps1-2'),M.periodKey('maps1-3'));
+
 const skater={...row('nhl','shots_on_goal','Shots On Goal'),player:{name:'Brayden Point'}};
 assert(searchLine(skater,'Brayden Point'));
 assert(searchLine(skater,'NHL Brayden Point SOG'));

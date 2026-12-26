@@ -1043,10 +1043,10 @@ export function mount(C) {
   }
   function searchDirectory(x,text,bookNames){
     const q=lineQuery(text);
-    if(q.period||!q.terms.length&&!q.sports.length)return false;
+    if(q.period?(!x.period||!geniePeriodMatches({market:x},q.period)):(!q.terms.length&&!q.sports.length))return false;
     const who=searchFold([x.short,...x.apps,...x.ids,...bookNames].join(' '));
     if([...x.labels].some(label=>searchFits(q,x.sport,searchMarket(x.stat,label),who)))return true;
-    return q.terms.length===1&&!q.box.size&&!q.sports.length&&!EXACT_SEARCH.has(q.terms[0].stats[0])?null:false;
+    return !q.period&&q.terms.length===1&&!q.box.size&&!q.sports.length&&!EXACT_SEARCH.has(q.terms[0].stats[0])?null:false;
   }
   const additionalCount=(id,sports)=>H.research?.exchange?.count?.(id,sports)||0;
   const isMore=r=>r.extra?.more===true&&r.sport===H.sport;   /* a prop only sportsbooks list (loadMore) */
@@ -1601,7 +1601,14 @@ export function mount(C) {
     // A book-only prop must have an option in the same filter the member used.
     const sportRows=(isExchange(H.book)||isExtra(H.book)||H.book==='all'&&!H.shown?boardSource():H.records)
       .filter(r=>!C.started(r)&&(H.sport==='all'||r.sport===H.sport));
-    const markets=[...new Map(sportRows.map(r=>[statKey(r),r.market.stat_label+(H.sport==='all'?' · '+SPORTS[r.sport]:'')])).entries()];
+    const families=new Map();
+    for(const r of sportRows){
+      const id=statKey(r), family=families.get(id);
+      if(!family)families.set(id,{name:r.market.stat_label||r.market.stat,period:r.market.period,sport:r.sport});
+      else if(family.period!==r.market.period)family.mixed=true;
+    }
+    const markets=Array.from(families,([id,x])=>[id,(x.mixed&&window.ScoutMetrics?.familyName?window.ScoutMetrics.familyName(x.name):x.name)+
+      (H.sport==='all'?' · '+SPORTS[x.sport]:'')]);
     if(QOL()&&new Set(markets.map(m=>m[1])).size<markets.length){      /* "Points" and the Points of two players together read as two names */
       const pairs=new Map(sportRows.filter(r=>/ \+ /.test(r.player.name)).map(r=>[statKey(r),r.player.name.split(' + ').length]));
       for(const m of markets)if(pairs.has(m[0])&&markets.some(x=>x!==m&&x[1]===m[1]))m[1]=m[1].replace(/( · [^·]*)?$/,` (${pairs.get(m[0])} players)$1`);
