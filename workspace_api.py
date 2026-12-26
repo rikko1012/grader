@@ -3916,10 +3916,16 @@ def _slugless_canon(index, canon):
     return out
 
 
+def _gen_feeds(snap):
+    """The same per-app state the pool uses to accept or reject each leg."""
+    feeds = snap.get("feeds") or {}
+    return tuple((feeds.get(book) or {}).get("state") for book in sq.PLATFORMS)
+
+
 def _pool_matches(hit, snap, sport, grades=True):
     """The kept pool is the one of this board. grades (gen-2): and of the grades its members read now; the number of that board, never the
     board, so nothing old stays in memory. A build that already holds the pool's legs asks without them (_reserve_legs)."""
-    if not hit or hit[0] is not snap["body"] or hit[-1] != sq.source_holds_on():
+    if not hit or hit[0] is not snap["body"] or hit[-1] != sq.source_holds_on() or hit[-2] != _gen_feeds(snap):
         return False
     if grades and sport not in NEW_SPORTS and len(hit) > 6 and hit[6] != (grade_every.mark(sport) if gen_sports.board_on() else "off"):
         return False
@@ -4013,6 +4019,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
                     original = x["rec"] if sport in NEW_SPORTS else raw
                 recs[i] = offer_sizing.for_selection(candidate, original)
         del rows
+        feed_states = _gen_feeds(snap)
         legs, why = sq.pool(recs, feeds={sport: snap.get("feeds") or {}}, research_ok=True, table=table, by_book=per, reserve=spare)
         if sport == "cs2":
             import entry_comparison
@@ -4043,7 +4050,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
                         leg["source_event"] = source_event
         _SLIP_RESERVE[sport] = (legs, spare)
         _SLIP_POOL[sport] = (body, table, legs, why, books, made if sport in NEW_SPORTS else snap.get("index") if sport in ("nba", "nfl") else None,
-                             *(() if sport in NEW_SPORTS else (made if gen_sports.board_on() else "off",)), sq.source_holds_on())
+                             *(() if sport in NEW_SPORTS else (made if gen_sports.board_on() else "off",)), feed_states, sq.source_holds_on())
         _pool_time(sport, laps + [time.perf_counter()])
         if books_out is not None:
             books_out.update(books)
@@ -4481,6 +4488,88 @@ def _why_not_leg(snap, sport, book, rid):
     return code or "stale"                  # an eligible record outside the pool: its sport's age rule left it out
 
 
+class _GeneratedBatch(bytes):
+    """Internal cache receipt. No additional fields in the member JSON.
+    Only a short fingerprint and an absolute deadline survive the build."""
+    pass
+
+
+def _gen_aged(sport, snap, now):
+    limit = None
+    if sport in AGED_SPORTS and aged_out_on():
+        limit = POOL_MAX_AGE_S
+    elif sport in AGED_MORE and pool_age_more_on():
+        limit = AGED_MORE[sport]
+    elif sport in NEW_SPORTS:
+        limit = gen_sports.MAX_AGE_S
+    return limit is not None and now - (snap.get("at") or 0) > limit
+
+
+def _gen_publication(sports, sources=None):
+    """Fingerprint the participating publications without opening a board.
+    Use the exact shallow copies the leader used, or just the published slots
+    on a cache hit. An absent board does not trigger a cold read here."""
+    import self_audit
+    import workspace_listings as listing
+    now = time.time()
+    stamp = [self_audit.gen()]
+    for sport in sports:
+        if sources is not None and sport in sources:
+            snap = sources[sport]
+        elif sport == "cs2":
+            snap = _SNAP
+        else:
+            slots = getattr(_adapter(sport), "_SNAP", None) or {}
+            snap = slots if sport in ("dota", "lol") else slots.get(sport)
+        snap = snap or {}
+        aged = _gen_aged(sport, snap, now)
+        due = snap.get("price_due")
+        view = listing._now(sport) if sport in AGED_SPORTS else None
+        app = (id(view.get("cards")), id(view.get("omit")), id(view.get("payouts")),
+               view.get("full_at"), now < (view.get("stop") or 0)) if view else None
+        feeds = _gen_feeds(snap)
+        stamp.append((sport, snap.get("gen"), id(snap.get("body")), id(snap.get("index")),
+                      grade_every.mark(sport), feeds, app, aged, due is not None and now >= due))
+    return hashlib.sha256(repr(stamp).encode()).digest()
+
+
+def _gen_batch(doc, sports, sources, *, selected_slips=None):
+    # A definitive withdrawal while the search ran already supersedes its
+    # answer. Recheck just the selected legs before recording the batch.
+    stamp = _gen_publication(sports, sources)
+    end, selected = float("inf"), {}
+    # Display fields can be omitted from the wire without weakening a lock.
+    for slip in (doc["slips"] if selected_slips is None else selected_slips):
+        for leg in slip["legs"]:
+            selected.setdefault(leg["sport"], []).append(leg)
+            start = sq._ts(leg.get("start"))
+            end = min(end, start.timestamp() - sq.LEAD_S if start else 0)
+            if leg["sport"] == "lol" and pool_age_lol_on():
+                import workspace_lol
+                index = (sources.get("lol") or {}).get("index") or {}
+                checked = sq._ts((index.get((leg["book"], leg["row_id"])) or {}).get("checked"))
+                end = min(end, checked.timestamp() + workspace_lol.QUOTE_MAX_AGE_S if checked else 0)
+    now = time.time()
+    for sport, legs in selected.items():
+        snap = sources.get(sport)
+        if snap and _gen_aged(sport, snap, now):
+            return None
+        if len(_held_legs(sport, legs)) != len(legs):
+            return None
+    if end < datetime.now(timezone.utc).timestamp():
+        return None
+    result = _GeneratedBatch(json.dumps(doc, default=str, separators=(",", ":")), "utf8")
+    result.receipt = (stamp, end)
+    return result
+
+
+def _gen_current(body, sports):
+    if not isinstance(body, _GeneratedBatch):
+        return True
+    stamp, end = body.receipt
+    return datetime.now(timezone.utc).timestamp() <= end and stamp == _gen_publication(sports)
+
+
 def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=None):
     """mode (bm-1, /generate with a build mode only): workspace_build_modes.settings' own; None = the batch as it always was."""
     now = datetime.now(timezone.utc)
@@ -4644,6 +4733,10 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
             comparison = entry_comparison.compare(draft, legs, now)
             if comparison:
                 public["why"] = f"{public['why']} {comparison['note']}"
+    if ev_doc is None:
+        batch = _gen_batch(doc, o["sports"], sources, selected_slips=b["slips"])
+        if batch is None:
+            return 503, b'{"error":"These lines changed. Refresh and generate again."}'
     if log:                                 # workspace_auto's background scan builds unlogged: the record keeps member-generated slips only
         _log_generated(srv, o, b["slips"], now, "ev-slips" if ev_doc is not None else "generate", table, sources, mode, b["shortage"])
     if ev_doc is not None:
@@ -4660,6 +4753,8 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
             slip['expires_at'] = datetime.fromtimestamp(exp, timezone.utc).isoformat(timespec="seconds") if exp is not None else None
             for leg in slip['legs']:
                 leg['record'] = 'Ranked by book consensus at this exact line'
+    else:
+        return 200, batch
     return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
 
 
@@ -4836,13 +4931,29 @@ def get_generate(h, srv, q, member, scratch, name, *, view=None):
                 view_cuts[sport] = None if snap is None else dict(snap)
             versions = tuple((s, _research_cut(cut)) for s, cut in view_cuts.items())
             key += ("from_view", research_pool.fingerprint(view), versions)
-            st_, body = build_modes.kept(smoke_ns.shared_key(key), compute, GEN_TTL, wait_s=1.25)
-        elif mode and mode["mode"] in build_modes.OWN_STORE:
-            st_, body = build_modes.kept(smoke_ns.shared_key(key), compute, GEN_TTL)
-        else:
-            st_, body = srv.shared(key, compute, ttl=GEN_TTL)
-            if not mode:
-                _community_note(o, (st_, body))
+
+        def fetch(ttl):
+            if view is not None:
+                return build_modes.kept(smoke_ns.shared_key(key), compute, ttl, wait_s=1.25)
+            if mode and mode["mode"] in build_modes.OWN_STORE:
+                return build_modes.kept(smoke_ns.shared_key(key), compute, ttl)
+            if not ttl:
+                # The stale response is bypassed, but its replacement keeps
+                # the regular lifetime through the next shared-cache sweep.
+                return srv.shared(key, lambda: (*compute(), GEN_TTL), ttl=0)
+            return srv.shared(key, compute, ttl=ttl)
+
+        st_, body = fetch(GEN_TTL)
+        if st_ == 200 and not _gen_current(body, o["sports"]):
+            # Bypass the stale answer once, still coalescing same-option
+            # callers on their original key. Never replay this caller's build.
+            if not built[0]:
+                st_, body = fetch(0)
+            if st_ == 200 and not _gen_current(body, o["sports"]):
+                st_ = 503
+                return h.send(503, {"error": "These lines changed. Refresh and generate again."})
+        if view is None and not mode:
+            _community_note(o, (st_, body))
     except Exception:
         return h.send(503, {"error": "Grader could not build slips just now. Try again."})
     finally:
