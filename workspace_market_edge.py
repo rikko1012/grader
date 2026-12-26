@@ -149,21 +149,9 @@ def _quote_end(r, sides, priced, priced_at, now):
     does not renew the original payout or the book quotes behind the price.
     """
     from gradecore import fair
-    import workspace_sports as ws
-    end = min(wb._lock_epoch(r) or 0, priced_at + TTL + STALE_S)
+    end = min(wb._app_deadline(r, now), priced_at + TTL + STALE_S)
     if not 0 < priced_at <= now < end:
         return 0
-    seen = r["offer"].get("seen_at")
-    if seen is not None:
-        stamp = wb._ts(seen)
-        if stamp is None or not 0 <= now - stamp < ws.STALE_S:
-            return 0
-        end = min(end, stamp + ws.STALE_S)
-    inventory_end = r.get("inventory_until")
-    if inventory_end is not None:
-        if not _num(inventory_end) or not now < inventory_end:
-            return 0
-        end = min(end, inventory_end)
     for side, leg in sides.items():
         if leg.get("offer_until") is not None:
             end = min(end, wb._ts(leg["offer_until"]) or 0)
@@ -458,7 +446,7 @@ def best_lines(srv, sport, recs, s, now):
     cfg = payouts.pickem_config()
     limits = we.price_limits()
     feeds = (s or {}).get("feeds") or {}
-    per = {}
+    per, facts = {}, {}
 
     def add(pk, offers):
         d = per.setdefault(pk, {})
@@ -472,8 +460,21 @@ def best_lines(srv, sport, recs, s, now):
         if (feeds.get(o.get("platform")) or {}).get("state", "ok") != "ok":
             continue                                     # the board hides a feed that is not current; so does this
         pk = prop_key(r)
-        add(pk, _offers_of_record(r, cfg, limits, now))
+        # Even if the app price expired, the exact player's independent
+        # book quotes can still be current. Evaluate those on their own.
         rows_of.setdefault(pk, []).append(r)
+        if sport in MARKET_SPORTS and o.get("platform") in APPS:
+            end = wb._app_deadline(r, now)
+            if end <= now:
+                continue
+            # Omit unnecessary metadata on a full board: the whole document
+            # expires after 90s. Compact exceptions drive the next best line.
+            if end <= now + TTL + STALE_S and _num(o.get("line")):
+                key = pk, o["platform"], float(o["line"])
+                old = facts.get(key)
+                if not old or end < wb._ts(old["expires_at"]):
+                    facts[key] = {"expires_at": wb._iso(end)}
+        add(pk, _offers_of_record(r, cfg, limits, now))
     if sport in MARKET_SPORTS:
         index = (s or {}).get("index") or {}
         for pk, rs in rows_of.items():
@@ -492,7 +493,6 @@ def best_lines(srv, sport, recs, s, now):
                 if (book, float(b["line"]) if _num(b.get("line")) else None) in per.get(pk, {}):
                     continue                             # the same book and line as a board row (a FanDuel row): counted once
                 add(pk, offers)
-    facts = {}
     extra = _extra_records(srv, sport)
     import grade_every                                       # std-1: no letter on a side line, a lower one where the side pays less
     # Only supplementary rows need a display fact here. Keep the full

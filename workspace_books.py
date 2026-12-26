@@ -1262,6 +1262,36 @@ def _lock_epoch(r):
     return end
 
 
+def _app_deadline(record, now=None):
+    """First hard end of an NBA/NFL pick'em price, in UTC epoch seconds.
+
+    A listing confirmation doesn't refresh an older payout. Retain the
+    event boundary for older snapshots with no quote field, but reject
+    invalid supplied clocks. Callers with a read clock also reject future
+    observations and already expired lines.
+    """
+    import workspace_sports as ws
+    end = _lock_epoch(record)
+    if not end:
+        return 0.0
+    offer = record.get("offer") or {}
+    if any(offer.get(k) for k in ("closed", "locked", "suspended")):
+        return 0.0
+    for raw, lifetime in ((offer.get("seen_at"), ws.STALE_S), (record.get("inventory_until"), 0)):
+        if raw is None:
+            continue
+        try:
+            t = _ts(raw)
+        except (OverflowError, TypeError, OSError, ValueError):
+            return 0.0
+        if t is None or isinstance(raw, bool) or not 0 < t < 253402300800:
+            return 0.0
+        if lifetime and now is not None and t > now:
+            return 0.0
+        end = min(end, t + lifetime)
+    return end if now is None or now < end else 0.0
+
+
 def _note_lines(sport, pid, body, doc, *, restored=False):
     feed = doc.get("feed") or {}
     locks = [_lock_epoch(r) for r in doc.get("records") or []]

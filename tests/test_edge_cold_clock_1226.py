@@ -81,3 +81,35 @@ now=base+11000;
 assert(!mxRow(r)?.fav);
 assert.equal(form.book(r,'over',row,now),null);
 """, tmp_path)
+
+
+@pytest.mark.parametrize("sport", ["nba", "nfl"])
+@pytest.mark.parametrize("app", ["underdog", "prizepicks"])
+@pytest.mark.parametrize("case", ["fresh", "stale", "future", "invalid", "boundary", "seven_left", "expired", "locked"])
+def test_best_line_keeps_independent_quotes_without_extending_the_app(monkeypatch, sport, app, case):
+    r, doc, _ = slow_board(monkeypatch, sport, app, case)
+    prop = doc["props"].get(edge.prop_key(r)) or {}
+    quotes = {x[2]: x for x in prop.get("bk", ())}
+    if case in ("expired", "locked"):
+        assert app not in quotes
+        return
+    assert {"fanduel", "betrivers"} <= quotes.keys()
+    if case in ("fresh", "seven_left"):
+        assert app in quotes
+        if case == "seven_left":
+            assert quotes[app][5]["expires_at"] == prop["expires_at"] == wb._iso(NOW + 11)
+    else:
+        assert app not in quotes and all(prop[side]["book"] != app for side in ("over", "under"))
+
+
+@pytest.mark.parametrize("field", ["inventory_until", "expires_at", "start_utc", "lock_utc"])
+def test_app_deadline_uses_first_boundary_even_for_a_single_price(monkeypatch, field):
+    r = offer()
+    t = NOW + 3
+    where = r if field == "inventory_until" else r["offer"] if field == "expires_at" else r["event"]
+    where[field] = t if field == "inventory_until" else wb._iso(t)
+    assert wb._app_deadline(r, NOW) == t
+    assert wb._app_deadline(r, t) == 0
+    for invalid in ("bad", False, float("inf"), float("nan")):
+        where[field] = invalid
+        assert wb._app_deadline(r, NOW) == 0
