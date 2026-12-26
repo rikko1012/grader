@@ -277,6 +277,8 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                        # sheet, the public page and the softest-defenses list read the same letters as the board; never a new one
                        "workspace_alerts.py", "bell_feed.py", "distinct_api.py", "letter_containment.py", "workspace_lol.py", "workspace_markets.py",
                        "landing_v3.py", "research_api.py",
+                       # Owner-only checks of the finished board. Neither reader builds a board or selects a pick.
+                       "cs2_line_watch.py", "member_coverage.py",
                        # 2026-12-25: Ask Genie names a board's props with the letters members read on it; it picks and saves nothing
                        "genie_board.py"}, readers
     tree = ast.parse((ROOT / "workspace_api.py").read_text(encoding="utf-8"))
@@ -290,6 +292,40 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                      "shown_letters", "_frozen", "std_ready", "_first_board",
                      "_board_mark",                            # gen-2: the number of the graded board a pool was built from
                      "_one_and_own"}, users                    # one-1: the leg check's two chances of one line; it picks and letters nothing
+
+
+def test_monitors_only_compare_the_finished_member_copy(monkeypatch):
+    """The diagnostic readers can't grade, pick, or edit the shared board. Missing copies stay missing."""
+    from copy import deepcopy
+    import sys
+    from types import MappingProxyType, SimpleNamespace
+
+    import cs2_line_watch as watch
+    import member_coverage as coverage
+    from tests.test_member_coverage_audit_1226 import NOW as at, offer, packet, snap
+
+    row = offer()
+    raw = packet(row)
+    row["scout"].update(units=0, units_model=0, ga="ga-1")
+    final = packet(row)
+    source = snap(raw)
+    built = {"src": raw, "body": final, "id": 44, "at": at - 1}
+    before = deepcopy((source, built))
+    data = {}
+    reader = SimpleNamespace(enabled=lambda: True, empty=lambda _: False, _OUT=MappingProxyType(data))
+    monkeypatch.setitem(sys.modules, "grade_every", reader)
+    monkeypatch.setattr(coverage, "SPORTS", ("cs2",))
+    monkeypatch.setattr(coverage, "_snap", lambda sport: source)
+    monkeypatch.setattr(coverage, "_CACHED", {})
+    monkeypatch.setattr(coverage, "_LAST", {})
+
+    assert watch._member(source) is None
+    assert coverage.collect(at)["cs2"]["state"] == "waiting"
+    data[("cs2", None)] = built
+    assert watch._member(source) == {("underdog", "alpha"): row}
+    measured = coverage.collect(at)["cs2"]
+    assert measured["state"] == "read" and measured["build"] == 44
+    assert (source, built) == before and list(data) == [("cs2", None)]
 
 
 # ------------------------------------------------------------------------------------------------ (3) units 0, (4) unoffered side
@@ -413,7 +449,8 @@ def test_client_automated_and_alert_paths_read_the_guard():
     assert "${r.research_only&&!r.slip_ok&&r.manual_track!==true&&!layerLeg(r)?`<div class=\"h-dec-act h-dec-view\">" in hub
     # gen-1: the newer sports' board grades may be generated (C.autoBlocked); every other automated leg reads gaBlocked, with the switch off all do
     assert "const blocked=r=>(r.slip_ok===false&&!newer(r)&&!C.boardGen?.(r))||!!(C.autoBlocked||C.gaBlocked)?.(r);" in build and "||blocked(r)||" in build
-    assert "const autoBlocked = (r) => gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r);" in UPG
+    assert ('const autoBlocked = (r) => r?.scout?.no_stake === "missing_history" || '
+            'gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r);') in UPG
     assert "R.me?.features?.gen_all === true && !!R.me.features.new_sports?.[r && r.sport]" in UPG
     assert bell.count("(H.ga && H.ga(r))") == 3          # saved-view notices, starred players, board-drop matches / best
     assert "gaRow, gaBlocked, autoBlocked, checkGenerated" in UPG

@@ -97,7 +97,17 @@ def one_side(rec):
             and not sc.get("hold") and not sc.get("chance_withheld"))
 
 
-def member_record(srv, sport, rec, snap=None):
+def _personal_only(rec):
+    """A named population estimate can be logged by hand with 0U. It never supplies EV or a generated pick."""
+    sc = rec.get("scout") or {}
+    return (sc.get("ga") == grade_every.MARK and sc.get("ap") == "usual"
+            and sc.get("no_stake") == "missing_history" and sc.get("units") == 0
+            and rec.get("research_only") is True and rec.get("slip_ok") is False
+            and not sc.get("hold") and not sc.get("letter_held") and not sc.get("chance_withheld")
+            and not sc.get("std") and not rec.get("extra"))
+
+
+def member_record(srv, sport, rec, snap=None, *, personal=False):
     """The record as the board shows it (held rows first, as _member_body does), or None when the every-line layer left it alone."""
     import self_audit
     if grade_every.mark(sport) is None:                       # after a restart: this sport's board has not been graded yet
@@ -106,6 +116,8 @@ def member_record(srv, sport, rec, snap=None):
         rec = self_audit.hide(json.loads(json.dumps(rec, default=str)), self_audit.holds_of(sport).get(self_audit.rkey(rec)))
     new = grade_every.member_row(sport, rec)
     sc = new.get("scout") or {}
+    if personal and on() and _personal_only(new):
+        return new
     return new if (sc.get("ga") == grade_every.MARK or one_side(new)) and (sc.get("units") or 0) > 0 else None
 
 
@@ -225,7 +237,7 @@ def check(srv, leg, now):
             return {"ok": False, "problems": [_pr(1, "retry", "Grader could not check this line just now.", retry=True)], "current": None}
         return None                                           # the sport's own check names it
     snap, x = got["snap"], got["x"]
-    rec = member_record(srv, sport, got["rec"], snap)
+    rec = member_record(srv, sport, got["rec"], snap, personal=True)
     if rec is None or (sport in ("nba", "nfl") and not rec["scout"].get("ap")):
         return None                                           # NBA / NFL own letters keep their own check (manual_track)
     o, label = rec["offer"], rec["offer"].get("platform_label") or book
@@ -269,6 +281,8 @@ def picked(srv, leg, now):
         return {"ok": False, "problems": [wa._pr(1, "side", "This is no longer the standard line for the prop.")], "current": None}
     if res is None:
         return None
+    if _personal_only(rec) or _personal_only(res.get("_x") or {}):
+        return {"ok": False, "problems": [wa._pr(2, "not_gradable", NOT_NOW)], "current": None}
     o, extra = rec["offer"], []
     if leg["side"] != rec["scout"].get("side"):
         extra.append(wa._pr(2, "not_gradable", "Grader grades the other side of this line."))
@@ -356,7 +370,8 @@ def _answer(rec, leg, got, view, problems):
             "_rule": {"sport": sport, "book": o["platform"], "team": f"{sport}:{team}" if team else "", "nick": name, "side": side,
                       "event": event if sport in ("nba", "nfl") else f"{sport}|{event}"},
             "_ev": {"name": name, "sport": sport, "match": event, "line": o["line"], "multiplier": (o.get(side) or {}).get("payout"),
-                    "on_side": side == sc.get("side"), "p": view["p"], "tag": sc.get("model_version"), "prop": m["stat"], "scope": m["period"],
+                    "on_side": side == sc.get("side"), "p": None if _personal_only(rec) else view["p"],
+                    "tag": sc.get("model_version"), "prop": m["stat"], "scope": m["period"],
                     "line_type": m.get("line_type") or "standard"}}
 
 
@@ -481,6 +496,8 @@ def receipt_fields(rec, leg, res, e):
 def mark_of(sc, settle=None, own=None):
     """payload.every: which layer the shown grade and stake came from, so these results can be told apart later."""
     out = {"version": grade_every.VERSION, "mark": grade_every.MARK, "how": sc.get("ap") or "own"}
+    if sc.get("no_stake") == "missing_history":
+        out["no_stake"] = "missing_history"
     if own:
         out["model"] = own
     if settle is not None:
@@ -509,7 +526,7 @@ def esport(srv, leg, res):
         snap = wa._adapter(sport).snapshot(srv) if sport == "lol" else wa._adapter(sport).snapshot(srv, sport)
         rec = json.loads(x["rec"]) if sport == "lol" else x["rec"]
         fid = x["fid"] if sport == "lol" else (x.get("est") or {}).get("forecast_id")
-    rec = member_record(srv, sport, rec, snap)
+    rec = member_record(srv, sport, rec, snap, personal=True)
     if rec is None:
         return res
     view, layer = shown(rec, side), bool(rec["scout"].get("ap"))
@@ -532,7 +549,7 @@ def esport(srv, leg, res):
     settle = {"kind": "forecast" if fid else None, "ref": None, "forecast_id": fid or NO_ID, "why": None if fid else why,
               "key": f"every|none|{sport}|{o['platform']}|{o['offer_id']}|{side}|{o['line']}"}
     now = dict(res["current"], shown=view, scout_side=view["side"], p_side=view["p"], **({} if fid else {"no_result": why}))
-    ev = dict(res["_ev"], on_side=side == view["side"], p=None if sport == "cs2" else view["p"])
+    ev = dict(res["_ev"], on_side=side == view["side"], p=None if sport == "cs2" or _personal_only(rec) else view["p"])
     return dict(res, ok=not problems, problems=problems, current=now, _ev=ev, _shown=rec, _settle=settle)
 
 

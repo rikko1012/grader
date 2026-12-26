@@ -1713,6 +1713,11 @@ def receipt(sport, payload, rec=None):
     Grader's side. rec: the board's own record, for the sports whose own graded rows are read again here (ap-3)."""
     if not enabled() or not isinstance(payload, dict) or not payload.get("on_side") or payload.get("scout_side") not in SIDES:
         return payload
+    # ET receipts carry the checked value, even with rec=None or after a feature switch.
+    every = payload.get("every")
+    if (isinstance(every, dict) and every.get("mark") == MARK and every.get("how") == "usual"
+            and every.get("no_stake") == "missing_history" and payload.get("units") == 0):
+        return payload
     if _zero_unsupported() and isinstance(rec, dict) and not (_num(payload.get("units")) and payload["units"] > 0):
         s = member_row(sport, rec).get("scout") or {}
         if (s.get("no_stake") == "missing_history" and s.get("side") == payload["scout_side"]
