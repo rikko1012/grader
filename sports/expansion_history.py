@@ -2074,6 +2074,26 @@ _RESEARCH_READERS = {}  # bounded, read-only, worker-run lifetime; never used by
 _PLAYER_ROWS = {}
 
 
+def _soccer_stat_rows(con, player, before, limit):
+    # Preserve the hot + archived revision selection, as-of and page limit.
+    # SQLite can otherwise scan every cold stat in the league for one player.
+    # Kind is common, player_id is selective. Read only what the worker uses
+    # for grouping and store._rec, through the same archive views.
+    if 'stat' not in store.archived_kinds(con):
+        return store._latest_rows(con, 'stat', 'player_id=?', [player], before, limit)
+    where = f'likelihood(kind = ?, 0.25) AND {store.CURRENT_SQL} AND player_id=? AND known_at <= ?'
+    heads = store._archive_heads(con, where, ['stat', player, before], limit)
+    rids = [row[0] for row in heads]
+    del heads
+    from . import archive
+    found = {}
+    for part in archive.fetch_order(con, rids):
+        query = f"SELECT rid, stat, payload FROM records_all WHERE rid IN ({','.join('?' * len(part))})"
+        for row in con.execute(query, part):
+            found[row['rid']] = row
+    return [found[rid] for rid in rids if rid in found]
+
+
 def research_stats(path, signature, player, before, *, keep_previous=False):
     key = (path, signature, player, before)
     paired = keep_previous and _EVENTS_ON[0]
@@ -2093,11 +2113,16 @@ def research_stats(path, signature, player, before, *, keep_previous=False):
     limit = 2000 - sum(len(rows) for page in _PLAYER_ROWS.values() for rows in page.values())
     con, owned = _history_reader(path, signature)
     try:
-        rows = store._latest_rows(con, 'stat', 'player_id=?', [player], before, limit)
+        def read(count):
+            if (paired and before and isinstance(con, sqlite3.Connection)
+                    and os.getenv('SPORTS_SOCCER_STAT_SEEK_1226', '1') == '1'):
+                return _soccer_stat_rows(con, player, before, count)
+            return store._latest_rows(con, 'stat', 'player_id=?', [player], before, count)
+        rows = read(limit)
         if limit < 2000 and len(rows) >= limit:
             del rows
             _PLAYER_ROWS.clear()
-            rows = store._latest_rows(con, 'stat', 'player_id=?', [player], before, 2000)
+            rows = read(2000)
         by_stat = {}
         for row in rows:
             by_stat.setdefault(row['stat'], []).append(row)

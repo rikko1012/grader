@@ -793,6 +793,15 @@ def _publish(sport, budget_s=20, results_at=None):
         def sibling(o):
             return tuple(str(o.get(x) or '') for x in ('start', 'platform', 'event_id', 'player_id'))
         sizes = Counter(sibling(unique[k]) for k in active_keys - previous.keys())
+        peers = {}
+        if os.getenv('SPORTS_SOCCER_WARM_MARKETS_1226', '1') == '1':
+            # A label only narrows the queue scan. The fresh resolver below
+            # must independently confirm the exact player, fixture and league.
+            def peer_label(o):
+                return o.get('start'), history.normalized(o.get('player'))
+            for k in sorted(active_keys - previous.keys()):
+                if bindings.get(k):
+                    peers.setdefault(peer_label(unique[k]), []).append(k)
 
     def next_market(k):
         # Keep oldest-checked fairness. For new soccer lines work through
@@ -852,6 +861,7 @@ def _publish(sport, budget_s=20, results_at=None):
     # Keep first reads ahead of the previously attempted rows in either queue.
     for g in queues:
         new_members[g].update(k for k in queues[g] if k in recovered)
+    warm, warm_until = [], 0
     while queues[False] or queues[True]:
         member_window = time.monotonic() < member_deadline
         waiting = new_members if member_window else unseen
@@ -865,6 +875,12 @@ def _publish(sport, budget_s=20, results_at=None):
         if member_window:
             wanted = new_members[group] or active_keys
             position = next((i for i, candidate in enumerate(queues[group]) if candidate in wanted), 0)
+            while warm and time.monotonic() < warm_until:
+                peer = warm.pop()
+                g = model_of(unique[peer]) is not None
+                if peer in new_members[g]:
+                    group, position = g, queues[g].index(peer)
+                    break
         k = queues[group].pop(position)
         unseen[group].discard(k)
         new_members[group].discard(k)
@@ -1146,6 +1162,21 @@ def _publish(sport, budget_s=20, results_at=None):
             if point:
                 entry['point'] = point
         players[k] = entry
+        if (recovering and peers and member_window and k not in previous and k in active_keys
+                and bindings.get(k) and identity and not entry.get('error')
+                and (str(path), page_sig, identity['player_id'], before) in history._PLAYER_ROWS):
+            # For 20 ms allow at most six siblings to start while the exact
+            # page is hot. Each market keeps its own checks and queue cost.
+            # Never extend the member window or the publication deadline.
+            pending = peers.pop(peer_label(offer), ())
+            if pending:
+                warm, warm_until = [], min(member_deadline, time.monotonic() + .02)
+                for other in pending[:16]:
+                    if time.monotonic() >= warm_until or len(warm) == 6:
+                        break
+                    if ((other in new_members[True] or other in new_members[False])
+                            and resolve(unique[other]) == identity):
+                        warm.append(other)
         spent[group] += time.monotonic() - started
     if sport == 'tennis':
         # Invalidate the old publication even if this pass runs out of time
