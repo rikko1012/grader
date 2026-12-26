@@ -35,6 +35,7 @@ let paints = 0; const paintBody = () => { paints++; };
 
 DRAWER_STUBS = r"""
 const esc = s => String(s == null ? '' : s), $ = () => null, localSay = x => String(x);
+const document = new EventTarget();   // the drawer listens for AI settings toggles
 class ApiError extends Error {}
 const R = {me: {features: {genie: true}}};
 const P = {side: 'over', rec: {key: 'recA', sport: 'nba', offer: {platform: 'pp', offer_id: 'o1', revision: 1}}};
@@ -87,7 +88,8 @@ def _check(out, busy_marker):
 @needs_node
 def test_hub_card_genie_survives_a_side_switch_mid_question(tmp_path):
     src = (WEB / "upgrade-hub.js").read_text(encoding="utf-8")
-    code = _slice(src, "const G={key:null", "function tabHtml(")
+    code = _slice(src, "const detailRev = r =>", "\n") + "\n"
+    code += _slice(src, "const G={key:null", "function tabHtml(")
     js = (HUB_STUBS + code + DRIVER.replace("PAINT()", "askHtml(rec(H.detail))")
           .replace("SWITCH()", "H.histSide = 'under'"))
     _check(_run(tmp_path, js), "Checking this line")

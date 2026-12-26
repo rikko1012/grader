@@ -173,8 +173,11 @@ attempted dribbles: dribbles
 clearances
 crosses
 fouls
-goalie fantasy score: goalkeeper fantasy score
-outfield fantasy score
+goalie fantasy score: goalkeeper fantasy score, goalkeeper fantasy points, goalie fantasy points
+outfield fantasy score: outfield fantasy points
+pitcher fantasy score: pitcher fantasy points
+batter fantasy score: batter fantasy points, hitter fantasy score, hitter fantasy points
+skater fantasy score: skater fantasy points
 shots assisted
 shots attempted
 hits+runs+rbis: h+r+rbi, h+r+rbis, hrr
@@ -519,9 +522,25 @@ def _one_slip(items):
 _HOLDS = ("sport", "side", "stat", "book", "grade", "letter", "soon", "sort", "entry", "picks", "slips", "both")      # words that set something
 
 
+def _board_words(text):
+    """Remove whole conversational phrases, never individual potential player names.
+    Unsupported numbers and periods still reach the normal uncertainty path.
+    """
+    q = " ".join(str(text)[:TEXT_MAX].lower().replace("’", "'").split())
+    q = re.sub(r"^(?:hey genie[, ]+|please )", "", q)
+    q = re.sub(r"^(?:what|how) about (.+?)(?: instead)?([?!.,]*)$", r"\1\2", q)
+    q = re.sub(r"^(?:what do you (?:think (?:about|of)|have for)|what does grader like (?:for|in)|"
+               r"who do you think (?:is|will)|do you think|how is(?= .+ looking\b)) ", "", q)
+    q = re.sub(r"^(?:who|which (?:player|prop)) (?:has|have) (?:the )?(?=(?:best|top|highest|strongest|most) )", "", q)
+    q = re.sub(r"\b(?:can |will |should )?(?:clear|go over) (?:his|her|their) ", "over ", q)
+    q = re.sub(r"\b(?:go|going) (over|under) (?:his |her |their )?", r"\1 ", q)
+    q = re.sub(r"\b(?:who looks good|what would you take|what are your favou?rite|are there any good picks)\b", "best picks", q)
+    return re.sub(r" (?:worth (?:taking|playing)|a good (?:pick|play)|worth it)([?!.]*)$", r"\1", q)
+
+
 def read(text, surface="board"):
     build = surface == "build"
-    items = _counts(_numbers_in_names(_items(text)), build)
+    items = _counts(_numbers_in_names(_items(text if build else _board_words(text))), build)
     if not build:                                     # the board has no count: "top 5" is the best first
         if len(items) == 1 and items[0][0] in ("number", "neg", "or"):       # "910" is a player, NO and NOR a team
             items = [("name", None, items[0][2])]

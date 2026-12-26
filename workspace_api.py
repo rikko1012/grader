@@ -5415,10 +5415,7 @@ def post_genie(h, srv, q, member, scratch, name, n):
                            str(x.get("sport") or ""), str((x.get("player") or {}).get("opponent") or ""))
         if known:
             topics, side = known[0], known[1] or side
-    _CHIPS = frozenset(("Should I take it?", "How often did this line hit?", "Who’s the best player on the team?",
-                        "Who's the best player on the team?", "What is the head-to-head?", "Is there a better line elsewhere?",
-                        "What are the best props on the board?", "What is the projection?"))
-    want_chat = allowed == "yes" and genie_ai.chat_on() and (not known or (not turn and len(question.split()) >= 3 and question not in _CHIPS))
+    want_chat = allowed == "yes" and genie_ai.chat_on() and not known and genie_ai.needs_call(question, labels)
     if want_chat or (not known and (allowed == "yes" or ask_first) and genie_ai.needs_call(question, labels)):
         try:
             quota = genie.quota(data_dir(), member)
@@ -5428,37 +5425,18 @@ def post_genie(h, srv, q, member, scratch, name, n):
             return h.send(429, {"error": "daily_limit_reached", "quota": quota})
         if ask_first:
             return h.send(200, {"ai_permission": "ask"})
-    chat_reply = None
     if want_chat or (allowed == "yes" and not known):
-        rec = doc.get("record") or {}
-        sport = qq["sport"]
-        try:
-            import workspace_books
-            doc["extra_books"] = workspace_books.prop_lines(srv, sport, rec)
-        except Exception:
-            doc["extra_books"] = []
-        try:
-            acc = access(h, srv, q)
-            doc["board_context"] = _genie_board_context(srv, sport, rec, question, {"team", "player_props"}, {s for s in read_sports() if s == "cs2" or acc.get(s)})
-        except Exception:
-            doc["board_context"] = None
         t0 = time.monotonic()
         try:                                        # the permission is read again right before a call: it may just have been taken back
             allow_fn = lambda: genie_ai.permission(data_dir(), member) == "yes" and genie_ai.reserve(data_dir(), member)
             if want_chat:
                 ch = genie_ai.chat(question, doc, side, allow=allow_fn)
-                if ch and ch.get("reply"):
-                    chat_reply = ch["reply"]
-                    route = None
-                elif ch and "route" in ch:
-                    route = ch["route"]
-                else:
-                    route = None
+                route = ch.get("route") if ch else None
             else:
                 route = genie_ai.route(question, labels, allow=allow_fn)
         except Exception:                           # noqa: BLE001 - the keyword rules answer
             route = None
-        if chat_reply:
+        if want_chat:
             # A response written for an earlier number or a newly held line must
             # never outrun the board. The shared lookup does not refresh a feed.
             latest = read_line()
@@ -5476,47 +5454,45 @@ def post_genie(h, srv, q, member, scratch, name, n):
             doc = read_line()
             if doc is None:
                 return None
-    if chat_reply:
-        rec = doc.get("record") or {}
-        out = {"sentences": chat_reply, "topics": ["chat"], "matched": True, "removed_numbers": 0, "cards": [], "chat": True}
+    if turn:
+        if route == genie_ai.OFF:
+            turn.topics, route = [], None
+        topics, side = turn.resolve(route)
+    elif route == genie_ai.OFF:
+        topics = []
+    elif route:
+        topics, side = route["topics"], route["side"] or side
+    rec = doc.get("record") or {}
+    sport = qq["sport"]
+    # Looking up all attached book rows can load an entire cold comparison.
+    # Only a question about lines needs that data, including on older clients.
+    resolved = set(topics if topics is not None else genie.topics_of(question))
+    if "books" in resolved and (turn or "extra_books" not in doc):
+        # This member already has access to this exact card. Keep comparisons
+        # on its own current index and fall back if the index is unavailable.
+        cards = None
         if turn:
-            out.update(reply=chat_reply, followups=list(genie_dialog._DEFAULT))
-    else:
-        if turn:
-            if route == genie_ai.OFF:
-                turn.topics, route = [], None
-            topics, side = turn.resolve(route)
-        elif route == genie_ai.OFF:
-            topics = []
-        elif route:
-            topics, side = route["topics"], route["side"] or side
-        rec = doc.get("record") or {}
-        sport = qq["sport"]
-        if (not turn and "extra_books" not in doc) or (turn and "books" in topics):
-            # This member already has access to this exact card. Keep comparisons
-            # on its own current index and fall back if the index is unavailable.
-            cards = None
-            if turn:
-                try:
-                    cards = genie_dialog.with_card_lines(srv, sport, doc, side)
-                except Exception:                   # noqa: BLE001 - the line itself is still readable
-                    pass
-            if cards is not None:
-                doc = cards
-            else:
-                try:
-                    import workspace_books
-                    doc["extra_books"] = workspace_books.prop_lines(srv, sport, rec)
-                except Exception:                   # noqa: BLE001 - the answer stands on the line's own payload
-                    doc["extra_books"] = []
-        need_board = (set(topics) if isinstance(topics, list) else set(genie.topics_of(question))) & _GENIE_BOARD_TOPICS
-        if need_board:
             try:
-                acc = access(h, srv, q)
-                doc["board_context"] = _genie_board_context(srv, sport, rec, question, need_board, {s for s in read_sports() if s == "cs2" or acc.get(s)})
-            except Exception:                       # noqa: BLE001 - never break a line answer on board context lookup
-                doc["board_context"] = None         # the answer says the board could not be read, free
-        out = turn.answer(doc) if turn else genie.answer(doc, question, side, topics)
+                cards = genie_dialog.with_card_lines(srv, sport, doc, side)
+            except Exception:                   # noqa: BLE001 - the line itself is still readable
+                pass
+        if cards is not None:
+            doc = cards
+        else:
+            try:
+                import workspace_books
+                doc["extra_books"] = workspace_books.prop_lines(srv, sport, rec)
+            except Exception:                   # noqa: BLE001 - the answer stands on the line's own payload
+                doc["extra_books"] = []
+    need_board = resolved & _GENIE_BOARD_TOPICS
+    if need_board:
+        try:
+            acc = access(h, srv, q)
+            doc["board_context"] = _genie_board_context(srv, sport, rec, turn.board_question if turn else question,
+                                                             need_board, {s for s in read_sports() if s == "cs2" or acc.get(s)})
+        except Exception:                       # noqa: BLE001 - never break a line answer on board context lookup
+            doc["board_context"] = None         # the answer says the board could not be read, free
+    out = turn.answer(doc) if turn else genie.answer(doc, question, side, topics)
     if out["matched"]:
         try:
             ok, quota = genie.reserve(data_dir(), member)

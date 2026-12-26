@@ -933,11 +933,23 @@ def test_the_question_list_and_its_score(stub, monkeypatch):
 
 def test_conversational_chat_answers_naturally_and_blocks_hallucinations(web, monkeypatch):
     monkeypatch.setenv("SCOUT_GENIE_CHAT", "1")
-    reply = "s1mple has been solid lately, clearing Over 38.5 in 6 of his last 10 with a 40.3 projection."
-    web.stub.reply = lambda c, r: c.sendall(http_bytes(said(json.dumps({"reply": reply}))))
+    # A profile is now answered directly. It needs neither another book
+    # download nor an external language call, even on an older client.
+    import workspace_books
+    calls = []
+    monkeypatch.setattr(workspace_books, "prop_lines", lambda *a: calls.append(True) or [])
     st, out = web.ask("How good is he?")
-    assert st == 200 and out["matched"] and out.get("chat") is True and out["cards"] == []
-    assert out["sentences"] == [reply]
+    assert st == 200 and out["matched"] and out["topics"] == ["stats", "history"]
+    facts = " ".join(out["sentences"])
+    assert "0.81" in facts and "1.12" in facts and "6 of the last 10" in facts
+    assert "Over 38.5" in facts and "1 pushed" in facts
+    assert not web.stub.requests and not calls
+    # Unfamiliar wording can be routed by consent. Only a topic may
+    # come back. Player facts and the words shown still come from our card.
+    web.stub.reply = lambda c, r: c.sendall(http_bytes(topics("pick")))
+    st, out = web.ask("Talk me outta this")
+    assert st == 200 and out["matched"] and out["topics"] == ["pick"]
+    assert "B+ Over" in " ".join(out["sentences"]) and len(web.stub.requests) == 1
     # Zero member PII sent to Google
     sent = json.dumps(web.stub.requests[-1]["body"])
     assert "u1" not in sent and "whop:" not in sent
@@ -945,13 +957,15 @@ def test_conversational_chat_answers_naturally_and_blocks_hallucinations(web, mo
     # Hallucinated number (99.9%) is strictly blocked
     fake = "He is unstoppable at 99.9% and averages 75 kills."
     web.stub.reply = lambda c, r: c.sendall(http_bytes(said(json.dumps({"reply": fake}))))
-    st, out2 = web.ask("How good is he?")
+    st, out2 = web.ask("Give me the lowdown please")
+    assert len(web.stub.requests) == 2 and not out2["matched"]
     assert st == 200 and "99.9" not in " ".join(out2["sentences"]) and "75" not in " ".join(out2["sentences"])
 
     # Withheld line never leaks a percent chance
     web.doc = WITHHELD
     web.stub.reply = lambda c, r: c.sendall(http_bytes(said(json.dumps({"reply": "The chance is 61.2% on this line."}))))
-    st, out3 = web.ask("How good is he?")
+    st, out3 = web.ask("Can you weigh in on this?")
+    assert len(web.stub.requests) == 3 and not out3["matched"]
     assert st == 200 and "%" not in " ".join(out3["sentences"])
 
 
@@ -962,7 +976,8 @@ def test_chat_must_check_current_hold_even_on_an_immediate_answer(web, monkeypat
         web.doc = WITHHELD
         return {"reply": ["The chance is 61.2%."]}
     monkeypatch.setattr(genie_ai, "chat", change)
-    assert web.ask("How good is he?") == (409, {"error": "offer_changed"})
+    assert web.ask("Talk me outta this") == (409, {"error": "offer_changed"})
+    assert genie.quota(workspace_api.data_dir(), who("u1"))["questions_used"] == 0
 
 
 def test_exhausted_chat_must_not_make_a_call_for_a_known_question(web, monkeypatch):

@@ -303,7 +303,7 @@ export function mount(C) {
     return new Set((STAT_SET[t.replace(/[ +]/g,'_')]||t).split(/[^a-z0-9]+/).map(w=>STAT_WORD[w]??w).filter(Boolean));};
   /* words of a market's name that make it no other market, and the wider asks: "yards" is every yards market, "touchdowns" every kind but the first */
   const STAT_NOISE=/^(?:\d.*|maps?|on|in|the|combo|pitchers?|goalies?|goalkeepers?|half|quarter|period)$/;
-  const STAT_WIDE={yards:['pass','rush','receiving','receptions'],touchdowns:['pass','rush','receiving','receptions','anytime','scorer'],shots:['goals'],completions:['pass'],fantasy:['points','score','outfield','keeper'],int:['pass','thrown'],runs:['scored'],'earned runs':['allowed']};
+  const STAT_WIDE={yards:['pass','rush','receiving','receptions'],touchdowns:['pass','rush','receiving','receptions','anytime','scorer'],shots:['goals'],completions:['pass'],fantasy:['points','score','outfield','keeper','batter','hitter','skater'],int:['pass','thrown'],runs:['scored'],'earned runs':['allowed']};
   const STAT_SEEN=new Map();
   function statFits(r,word) {
     const id=r.sport+'|'+r.market.stat+'|'+r.market.stat_label;

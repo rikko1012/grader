@@ -12,6 +12,7 @@ import re
 import time
 from datetime import datetime
 
+import genie_conversation
 import genie_scoring
 import workspace_genie as g
 
@@ -353,6 +354,7 @@ class Turn:
     def __init__(self, doc, question, selected, hint=None):
         rec = doc["record"]
         self.question, self.selected = question, selected
+        self.board_question, self.position, self.detail, self.previous_board = question, 0, "", None
         self.prev = _previous(rec, selected, hint)
         self.scope = _scope(rec, selected)
         mk, pl = rec.get("market") or {}, rec.get("player") or {}
@@ -382,6 +384,8 @@ class Turn:
         self.side = self.explicit or (("under" if last_side == "over" else "over") if other else last_side)
         self.topics = self.component = None
         self.stop = ""
+        if genie_conversation.resume(self, rec, hint):
+            return
         self.known = g.sure(question, str(mk.get("stat_label") or ""), (rec.get("offer") or {}).get("line"), str(rec.get("sport") or ""),
                             str(pl.get("opponent") or ""))
         if self.known:
@@ -403,6 +407,15 @@ class Turn:
             self.known, self.topics = ([], None), []
             return
         local = _local(intent, self.focus, self.prev, self.explicit or other)
+        direct = genie_conversation.player(intent, self.prev)
+        if direct:
+            local, self.focus = direct
+            self.known, self.topics = ([local], self.side), [local]
+            if self.focus in ("summary", "risk"):
+                # "Pass on it" is a decision, not a football passing market.
+                self.q = "what could go wrong" if self.focus == "risk" else "would you take this"
+            elif self.focus == "gap" and not re.search(r"\b(?:take|go) (?:over|under)\b", self.q):
+                self.side = last_side
         if self.prev and intent == "show me the numbers":
             self.focus = "results" if local in ("history", "h2h") else "explain"
         fantasy = "fantasy" in title
@@ -475,7 +488,7 @@ class Turn:
             self.n = 1
         if topic in ("history", "h2h") and self.prev.get("topic") == topic and not self.n and (
                 self.q in _SAME_LINE or _OTHER.search(self.q) or set(self.q.split()) <= _FOLLOW_SIDE or
-                self.focus in ("explain", "average", "miss", "results", "games", "source", "streak")):
+                self.focus in ("explain", "average", "miss", "results", "games", "source", "streak", "sample", "vs_projection")):
             self.n = self.prev.get("n")
         return self.topics, self.side
 
@@ -561,13 +574,25 @@ class Turn:
         if scout.get("chance_withheld"):
             safe = dict(scout, p_over=None, p_under=None, p_side=None, shown=None, units=None)
             doc = dict(doc, record=dict(record, scout=safe))
+        if set(self.topics or ()) & {"pick", "grade", "chance", "projection"}:
+            offer = record.get("offer") or {}
+            if record.get("stale") or offer.get("available") is False or any(
+                    offer.get(k) for k in ("stale", "locked", "closed", "started", "suspended")):
+                return self.free(doc, "I can’t verify an open line here. Check the current offer before using it.")
+            if set(self.topics) & {"pick", "grade"}:
+                if g._offers(offer, self.side) is False:
+                    return self.free(doc, f"{offer.get('platform_label') or 'This app'} doesn’t offer {self.side.title()} on this line.")
+                if record.get("slip_ok") is False and any(record.get(k) for k in ("research_only", "view_only", "inventory_only")):
+                    name, stat = _subject(record)
+                    return self.free(doc, f"{name}’s {stat} line is for research only. I can check the projection or recent results.",
+                                     ("What’s the projection?", "How often did it hit?"))
         if self.focus == "fantasy_choice":
             name, stat = _subject(record)
             return self.free(doc, f"For {name}’s {stat}, do you mean the projection, past scores, or how the scoring works?",
                              ("What’s the projection?", "Show me the last five results", "How is this fantasy score calculated?"))
         if self.focus == "gaps":
             return self._gaps(doc)
-        prior = _prior_only(scout)
+        prior = g.prior_only(scout)
         if prior and set(self.topics or ()) & {"pick", "grade", "chance", "projection"}:
             name, stat = _subject(record)
             ask = "a player projection" if topic == "projection" else (
@@ -582,6 +607,14 @@ class Turn:
                 follow.append("How is this fantasy score calculated?")
             return self.free(doc, f"I don’t have {ask} for {name} · {stat}. {reason}",
                              (follow + ["What’s missing?", "Is there a better line?"])[:2], about=topic)
+        if self.focus in ("vs_projection", "vs_recent", "gap", "threshold"):
+            if prior and self.focus in ("gap", "vs_projection"):
+                return self.free(doc, "I don’t have a player projection for that comparison. " + prior)
+            if self.focus == "vs_projection":
+                doc, error = _history_window(doc, topic, self.n)
+                if error:
+                    return self.free(doc, error)
+            return genie_conversation.direct(self, doc, _subject(record))
         if topic == "stats":
             rows = _requested_stats(doc, self.q)
             if rows is not None:
@@ -600,7 +633,7 @@ class Turn:
                 return self.free(doc, reason or "I don’t have matching game results for the app and period on this line. I can check the saved forecast instead.")
         if topic in ("pick", "grade") and self.focus == "risk" and self.prev.get("topic") == "history" and self.prev.get("n"):
             doc, _ = _history_window(doc, "history", self.prev["n"])
-        out = g.answer(doc, self.question, self.side, self.topics)
+        out = g.answer(doc, self.board_question if topic in _BOARD else self.question, self.side, self.topics)
         if not out["matched"]:
             out["reply"] = out["sentences"]
             if not out.get("topics"):
@@ -677,6 +710,12 @@ class Turn:
                 return self.free(doc, "I don’t have player stats for this line. I can still check for a forecast or recent results.")
             reply = [f"For {name}, I have " + ", ".join(f"{r['label']} at {r['value']}" for r in rows) + "."]
         elif topic in _BOARD:
+            if topic == "board_top" and not (doc.get("board_context") or {}).get("board_top"):
+                return self.free(doc, "I don’t have a graded player forecast that matches those filters. Try another app or stat.",
+                                 ("What are the best props on the board?", "How often did this line hit?"))
+            answer = genie_conversation.response(self, doc, topic, out)
+            if answer:
+                return answer
             reply = _board_reply(doc, topic, out)
         else:
             reply = out["sentences"]
@@ -685,6 +724,10 @@ class Turn:
             checked, removed = g.verify(reply, g.allowed_numbers({"sentences": out["sentences"], "cards": out["cards"]}))
         if removed or not checked:
             checked = out["sentences"]
+        if self.focus == "summary":
+            out.update(sentences=checked)
+            if not g._num(scout.get("units")) or scout["units"] <= 0 or scout.get("no_stake"):
+                out["cards"] = []
         next_steps = _FOLLOW.get(topic, _DEFAULT)
         if self.focus == "explain" and topic in ("pick", "grade", "chance", "projection"):
             next_steps = ("What could go wrong?", "How often did it hit?")
@@ -719,7 +762,7 @@ class Turn:
             missing.append("the exact entry payout")
         if not history.get("series"):
             missing.append("individual results behind the summary" if summary.get("n") else "matching past results")
-        prior = _prior_only(s)
+        prior = g.prior_only(s)
         if prior:
             missing.append("a player-specific projection or chance")
         elif not g._num(s.get("projection")):
@@ -796,15 +839,6 @@ def _history_window(doc, topic, n):
     return (doc if h2h else g._window(doc, n)), ""
 
 
-def _prior_only(scout):
-    """Older board snapshots can include a price-only or baseline estimate."""
-    if (scout.get("ga") != "ga-1" or scout.get("model_version") != "ap-3" or
-            scout.get("forecast_at") or scout.get("chance_withheld") or scout.get("hold")):
-        return ""
-    return {"payout": "The estimate comes from payout terms alone.",
-            "usual": "The estimate uses the usual rate across lines in this sport."}.get(scout.get("ap"), "")
-
-
 def _distance(proj, line):
     if not g._num(line):
         return ""
@@ -834,6 +868,23 @@ def _pick(doc, turn, sources):
         if h.get("push"):
             recent += f" Another {h['push']} pushed."
     reply = []
+    if turn.focus == "summary":
+        if not g._num(s.get("units")) or s["units"] <= 0 or s.get("no_stake"):
+            reply = [f"I’d pass on {name} at {at}. There’s no stake on this line."]
+            if s.get("stake_reason"):
+                reply.append(str(s["stake_reason"]))
+            return reply
+        if own != side:
+            reply = [f"I’d pass on {side.title()} {at} for {name}. Grader favors {own.title()}."]
+        else:
+            reply = [f"I’d lean {own.title()} {at} {stat} for {name}."]
+        if g._num(chance):
+            reply.append(f"Grader puts {own.title()} at {g._pct(chance)}.")
+            if (s.get("shown") or {}).get("basis") == "excl_push":
+                reply.append("That excludes pushes.")
+        if proj:
+            reply.append(f"The projection is {proj}, {relation} the line.")
+        return reply
     if turn.focus == "risk":
         before = offer.get("moved_from")
         contrary = recent and g._num(h.get(side)) and h[against] > h[side]
