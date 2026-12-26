@@ -1013,13 +1013,17 @@ def _member_from(text):
     return "Other books (" + ", ".join(kept) + (" and " if kept else "") + ("1 more" if more == 1 else f"{more} more") + ")"
 
 
+class _FreshSheet(dict):
+    """Unshared, already parsed input that for_member may consume in place."""
+
+
 def for_member(body, allowed, owner=False, name_books=False):
     """The shared build cut to the sports this member sees (a dict), with the book list cut to those sports.
     A member who is not the owner gets sportsbook and prediction-market price rows (a pick'em multiplier is not a single bet), clean
     both-sides pairs only, no flagged pair or its margin, no exclusion counts and no formula strings. The owner keeps everything.
     name_books: the member cut, but a fair chance's "Other books (...)" keeps every book's name (the owner's slip dialog,
     workspace_api.get_market_slips: the rows a slip may use stay the member cut; only that one display string is the owner's)."""
-    doc = json.loads(body)
+    doc = body if isinstance(body, _FreshSheet) else json.loads(body)
     doc["sports"] = {s: d for s, d in doc["sports"].items() if allowed.get(s)}
     doc["owner"] = bool(owner)
     if not owner:
@@ -1048,24 +1052,54 @@ def for_member(body, allowed, owner=False, name_books=False):
     return doc
 
 
-_CUT = {}                       # (sports seen, owner) -> (the shared body it was cut from, the member body bytes)
+_CUT = {}                            # current -> (raw bytes, all sports in those bytes, responses by access)
 _CUT_LOCK = threading.Lock()
+CUT_MAX_BYTES = 16_000_000            # current source plus every serialized member response outside srv.shared
+
+
+def _cut_key(sports, allowed, owner):
+    return tuple(s for s in sports if allowed.get(s)), bool(owner)
+
+
+def _cut_hit(body, allowed, owner):
+    current = _CUT.get("current")
+    if current is None or current[0] is not body:
+        return None
+    _, sports, cuts = current
+    return cuts.get(_cut_key(sports, allowed, owner))
 
 
 def member_bytes(body, allowed, owner=False):
-    """for_member as response bytes, made ONCE per shared build and member sport set (S1, 2026-11-30): 700 members reading the
-    same build share one parse and one dump per sport set instead of one each. The answer is tied to the body object it was cut
-    from (srv.shared hands every caller the same object until the next build), so a new build is never served an old cut."""
-    key = (tuple(sorted(s for s, v in (allowed or {}).items() if v)), bool(owner))
-    hit = _CUT.get(key)
-    if hit is not None and hit[0] is body:
-        return hit[1]
+    """Serialize each member view once. A membership change in an unrelated
+    sport cannot change this sheet. Always take the sports from the actual
+    payload so a newly supported sport gets its own permission check.
+    """
+    allowed = allowed or {}
+    hit = _cut_hit(body, allowed, owner)
+    if hit is not None:
+        return hit
     with _CUT_LOCK:
-        hit = _CUT.get(key)
-        if hit is not None and hit[0] is body:
-            return hit[1]
-        out = json.dumps(for_member(body, allowed, owner), default=str, separators=(",", ":")).encode()
-        if len(_CUT) >= 64:
+        hit = _cut_hit(body, allowed, owner)
+        if hit is not None:
+            return hit
+        current = _CUT.get("current")
+        source = body
+        if current is None or current[0] is not body:
+            # Retire every prior cut, including infrequently used owner views.
+            # Decode only once and never cache the mutable parsed document.
             _CUT.clear()
-        _CUT[key] = (body, out)
+            current = None
+            source = _FreshSheet(json.loads(body))
+            sports, cuts = tuple(source["sports"]), {}
+        else:
+            _, sports, cuts = current
+        key = _cut_key(sports, allowed, owner)
+        out = json.dumps(for_member(source, allowed, owner), default=str, separators=(",", ":")).encode()
+        required = len(body) + len(out)
+        if required <= CUT_MAX_BYTES:
+            used = required + sum(map(len, cuts.values()))
+            while cuts and (len(cuts) >= 64 or used > CUT_MAX_BYTES):
+                used -= len(cuts.pop(next(iter(cuts))))
+            cuts[key] = out
+            _CUT["current"] = (body, sports, cuts)
         return out
