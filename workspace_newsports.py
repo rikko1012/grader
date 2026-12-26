@@ -887,6 +887,13 @@ def _price_rows(doc, sport, index, now):
             if not decoded:
                 continue
             row, opts = decoded
+            # An exact quote renewal may carry a shorter-lived period log.
+            # Shared and ready boards can keep their original body until the
+            # snapshot deadline. Never let that extend the evidence clock.
+            if "period_until" in row:
+                published = _ts(doc.get("built_at")) or now
+                if row["period_until"] < min(published + SNAPSHOT_MAX_AGE_S, _tab_deadline(row)):
+                    row = {k:v for k,v in row.items() if k not in ("research_log", "link", "period_until")}
             o, rid = row["offer"], row["row_id"]
             if ((app, rid) in index or key(o) in covered or _bare_problem(row, sport, now, alternative=True)):
                 continue
