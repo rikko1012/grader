@@ -71,6 +71,8 @@ _CONTRACTS = {
     # Exercise exactly the two league rosters used to audit all active sources.
     "tests/test_site_watch_evidence_1226.py": {
         "sports.new_sports.offers.PP_LEAGUES", "sports.new_sports.underdog.SPORT_IDS"},
+    # The signed-out study uses the actual sports policy for its ten-game example.
+    "tests/test_app_study_1225.py": {"sports.model.grade_policy"},
 }
 
 
