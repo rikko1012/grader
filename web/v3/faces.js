@@ -90,11 +90,29 @@
     LOADING[sport] = 1; retryVisible(sport);
     var early = window.scoutEarlyImg && window.scoutEarlyImg[sport];
     if (early) delete window.scoutEarlyImg[sport];
-    var req = early || fetch('/img/index/' + sport + '.json', {credentials: 'same-origin'}).then(function (r) {
+    // A stalled index must not block every later request for this sport. A
+    // borrowed startup promise cannot be cancelled, so ignore any late reply.
+    var control = !early && window.AbortController ? new AbortController() : null;
+    var started = Date.now(), settled = false;
+    function finish(ok) {
+      if (settled) return false;
+      settled = true;
+      clearTimeout(deadline);
+      LOADING[sport] = 0;
+      // Keep the existing visible-only retry at 22.5s eligible after failure.
+      LAST[sport] = ok ? Date.now() : started;
+      return true;
+    }
+    var deadline = setTimeout(function () {
+      if (finish(false) && control) control.abort();
+    }, 12000);
+    var opts = {credentials: 'same-origin'};
+    if (control) opts.signal = control.signal;
+    var req = early || fetch('/img/index/' + sport + '.json', opts).then(function (r) {
       return r.ok ? r.json() : null;
     });
     req.then(function (d) {
-      LOADING[sport] = 0; LAST[sport] = Date.now();
+      if (!finish(d && d.p && d.n)) return;
       if (d && d.p && d.n) {
         /* right after a start the list is empty while its first build runs: the first board's pictures stay for that one answer.
            Not for CS2, where an empty list can mean a portrait was taken back */
@@ -105,7 +123,7 @@
         if (!Object.keys(d.p).length) LAST[sport] = Date.now() - REFRESH_MS + EMPTY_RETRY_MS;
         schedule();
       }
-    }, function () { LOADING[sport] = 0; LAST[sport] = Date.now(); });
+    }, function () { finish(false); });
   }
   /* the sport's list. The first board's pictures go with it: once the page has dropped them (sign-out) they are gone here too */
   function list(sport) {
