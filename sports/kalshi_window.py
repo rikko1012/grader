@@ -144,6 +144,17 @@ def scheduled(leagues, now):
     if (not limits or type(limits[0][0]) not in (float, int)
             or not 0 < limits[0][0] <= now or limits[0][0] < previous["checked_at"] - 900):
         return None
+    if state == "partial" and pace.resume_enabled():
+        # Other workers can reprice both leagues after the last sweep. If the
+        # first league has no completed series in six hours, leave its first
+        # normal turn for discovery. Never trade away an earned one-shot retry.
+        sports = cycle.summary().get("sports", {})
+        completed = sports.get(leagues[0], {}).get("last_series_ok")
+        prices = [sports.get(lg, {}).get("last_player_price") for lg in leagues]
+        if (type(completed) in (int, float) and 0 < completed < now - 6 * 3600
+                and all(type(t) in (int, float) and previous["checked_at"] < t <= now
+                        and now - t < 7200 for t in prices)):
+            return None
     pools = [list(listed(lg, now).items()) for lg in leagues]
     if not all(pools):
         return None
