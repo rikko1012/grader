@@ -36,7 +36,7 @@ def kept(log, end):
 def test_ask(engine, expansion, world, size, sport, monkeypatch, capfd):
     monkeypatch.setenv("SCOUT_GENIE", "1")
     import workspace_genie
-    monkeypatch.setattr(workspace_genie, "DAILY", 10000, raising=False)
+    monkeypatch.setattr(workspace_genie, "PER_MIN", 10000)
     if sport == "dota":
         from tests.test_dota_grades_on_browser import _board
         expansion = _board(monkeypatch)
