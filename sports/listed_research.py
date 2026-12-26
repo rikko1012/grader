@@ -500,6 +500,23 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
     return results
 
 
+def _recent_nfl_file(final, at):
+    """Bounded header read only. Never copy, merge or refresh the old data."""
+    try:
+        if not 0 < final.stat().st_size <= WIRE_LIMIT:
+            return False
+        with final.open("rb") as f:
+            header, marker, start = f.read(210).partition(b',"series":{')
+            if not marker or not start.startswith(b'"') or f.seek(-2, os.SEEK_END) < 0 or f.read(2) not in (b'}}', b']}'):
+                return False
+        doc = json.loads(header + b"}")
+        return (doc.get("v") == 1 and doc.get("league") == "nfl" and type(doc["at"]) is int
+                and 0 <= at - doc["at"] < CACHE_AGE // 2 and isinstance(doc.get("token"), str)
+                and len(doc["token"]) == 64 and all(c in "0123456789abcdef" for c in doc["token"]))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def _prepare(root, lg, at, stats, final, photo_rows=None, punters=None):
     from . import pp_slate, research_keys
     from history_point import ladders
@@ -577,7 +594,8 @@ def _prepare(root, lg, at, stats, final, photo_rows=None, punters=None):
         if defense or moves or receivers:
             # One shared cache read. Never fetch extra roster pages from the publisher.
             rosters = listed_defense.read(
-                root.parent / "cache.db", at, publish_ttl=CACHE_AGE, include_offense=moves or receivers
+                root.parent / "cache.db", at, publish_ttl=CACHE_AGE, include_offense=moves or receivers,
+                diagnostics=stats if os.getenv("SPORTS_NFL_ROSTER_WAIT", "1") == "1" else None,
             )
             prefix = (b"nfl-defense-1213|" if defense else b"") + (b"nfl-team-change-1214|" if moves else b"")
             if receivers:
@@ -585,6 +603,12 @@ def _prepare(root, lg, at, stats, final, photo_rows=None, punters=None):
     if prefix:
         stats["roster_clubs"] = len({entry[0] for entry in rosters})
         stats["roster_ids"] = len(rosters)
+    # A timed-out read cannot prove every club withdrew. Keep the last
+    # complete file on its original clock for at most two refresh intervals.
+    # Current books remain independent and each row must match its binding.
+    if (lg == "nfl" and not rosters and stats.get("roster_read") in ("deadline", "busy")
+            and _recent_nfl_file(final, at)):
+        return "roster_deferred"
     if lg == "nfl" and photo_rows:
         prefix += paired_games.token(photo_rows.get("prizepicks", ()), at, lg, punters or ())
     if lg == "nfl" and _gap_guard():
@@ -677,8 +701,8 @@ def run(root, at=None, seconds=11):
         try:
             photo_rows = {}
             plan = _prepare(root, lg, at, stats, final, photo_rows, punters)
-            if plan == "current":
-                report[lg] = "current"
+            if plan in ("current", "roster_deferred"):
+                report[lg] = plan
             elif plan:
                 pending[lg] = plan, photo_rows
         except Exception as exc:

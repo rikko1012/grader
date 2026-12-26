@@ -143,40 +143,62 @@ def _team(key, blob, *, offense_window=None, defense_window=None):
     return club, records
 
 
-def read(path, at, *, publish_ttl, include_offense=False):
+def read(path, at, *, publish_ttl, include_offense=False, diagnostics=None):
     """Use the existing ESPN response only while it can outlast the full cache TTL."""
-    if not 0 < publish_ttl < 43200 or not Path(path).is_file():
+    def missing(reason):
+        if diagnostics is not None:
+            diagnostics["roster_read"] = reason
         return ()
+
+    if not 0 < publish_ttl < 43200 or not Path(path).is_file():
+        return missing("absent")
     deadline = time.monotonic() + .65
+    cpu_end = time.process_time() + .65
+
+    def expired():
+        # A cold page read or time off CPU may finish this same read.
+        # No retry. Charge the wait to the worker's shared 11-second limit.
+        now = time.monotonic()
+        return now >= deadline and (diagnostics is None or now >= deadline + 1 or time.process_time() >= cpu_end)
+
     start = at - 43200 + publish_ttl
     records, clubs = [], set()
     try:
         with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=.03)) as db:
             db.execute("PRAGMA query_only=ON")
             db.execute("PRAGMA cache_size=-512")
-            db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 2000)
+            db.set_progress_handler(lambda: int(expired()), 2000)
             for idx, (key, seen, blob) in enumerate(db.execute(
                 "SELECT name,at,CASE WHEN length(data)<=524288 THEN data END FROM kv "
                 "WHERE bucket='espn:roster' AND name GLOB 'nfl:[0-9]*' AND at>=? AND at<=? LIMIT 33",
                 (start, at),
             )):
-                if idx >= 32 or time.monotonic() >= deadline or not start <= seen <= at:
-                    return ()
+                if idx >= 32 or not start <= seen <= at:
+                    return missing("invalid")
+                if expired():
+                    return missing("deadline")
                 club, roster = _team(key, blob, offense_window=(start,at) if include_offense else None,
                                      defense_window=(start, at))
                 if club in clubs:
-                    return ()
+                    return missing("invalid")
                 clubs.add(club)
                 records.extend(roster)
-        if time.monotonic() >= deadline:
-            return ()
+        if expired():
+            return missing("deadline")
         # Both active and inactive duplicate identities invalidate a candidate.
         ids = Counter(r[3] for r in records)
         labels = Counter((r[0], _base(r[1])) for r in records)
-        return tuple(sorted(r for r in records if r[2] and ids[r[3]] == labels[r[0], _base(r[1])] == 1))
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, zlib.error, RecursionError,
-            sqlite3.Error, OverflowError):
-        return ()
+        valid = tuple(sorted(r for r in records if r[2] and ids[r[3]] == labels[r[0], _base(r[1])] == 1))
+        if diagnostics is not None:
+            diagnostics["roster_read"] = "ok" if valid else "empty"
+        return valid
+    except sqlite3.Error as exc:
+        code = getattr(exc, "sqlite_errorname", "") or ""
+        if code == "SQLITE_INTERRUPT":
+            return missing("deadline")
+        return missing("busy" if code.startswith(("SQLITE_BUSY", "SQLITE_LOCKED")) else "invalid")
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, zlib.error, RecursionError, OverflowError):
+        return missing("invalid")
 
 
 def verifies(row, club, pid, roster):
