@@ -730,7 +730,11 @@ def read_apps(rows, mem, now, up_s):
         if waiting and no and (t is None or now - t > DAY):
             out[rid] = Seen("refused", None, note or "This app refuses our reads")
         elif t is None:
-            out[rid] = Seen("unknown" if up_s < GRACE_S else "look", None, "No good read since the restart")
+            retry = _past(r.get("recovery_retry_at"), now) if k == "dabble" and not waiting else None
+            if retry and now - retry > BY_ID[rid].look_s:
+                out[rid] = by_age(rid, now - retry, "Dabble's scheduled recovery check is overdue")
+            else:
+                out[rid] = Seen("unknown" if up_s < GRACE_S else "look", None, "No good read since the restart")
         else:
             out[rid] = by_age(rid, max(0.0, now - t), note or ("Waiting, as the app asked" if waiting else ""))
     return out

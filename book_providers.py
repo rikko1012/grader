@@ -2119,6 +2119,11 @@ def health(now=None):
                 if st.get("withdrawn"):
                     row["withdrawn_retry_at"] = st["next_at"]
             if pid == "dabble" and row["enabled"]:
+                # Keep the real due time visible even after a refusal expires.
+                # A successful discovery changes this to the next scheduled
+                # poll. Neither is a price observation.
+                if st["failures"] and (st.get("probe") or st.get("ramp_step") is not None):
+                    row["recovery_retry_at"] = max(st["next_at"], st["backoff_until"])
                 # A fixture may lock before the next detail poll or while a
                 # refusal is on hold. Count only quotes still visible to readers.
                 current = offers(pid, now=now)

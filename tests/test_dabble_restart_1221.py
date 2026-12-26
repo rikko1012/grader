@@ -202,7 +202,7 @@ def test_one_skipped_fixture_expires_across_app_and_web_caches(tmp_path, monkeyp
     monkeypatch.setattr(wb, "records", lambda *a: ([record], {}))
     monkeypatch.setattr(wb, "reader", lambda *a: None)
     monkeypatch.setattr(wb, "series_of", lambda *a: (None, None))
-    monkeypatch.setattr(wme, "edges", lambda *a: {})
+    monkeypatch.setattr(wme, "edges", lambda srv, sport, recs, now, *, snapshot=None: {})
     monkeypatch.setattr(bp, "enabled_ids", lambda: ["dabble"])
     line = api._line_for
     monkeypatch.setattr(api, "_line_for", lambda *a: (200, b'{"books":[]}'))
