@@ -25,6 +25,7 @@ behind it are memoised per (board generation, fair parameters), so changing only
 This module imports no lol or sports package."""
 import contextvars
 import json
+from itertools import count
 import math
 import os
 import sys
@@ -239,6 +240,7 @@ def quotes_of(rows, sport=None):
 
 
 _LEGS = {}
+_SCAN_ORDER = count()
 
 
 def research_identity(r):
@@ -316,6 +318,7 @@ def _legs(srv):
     import workspace_market_research as research
     import self_audit
     terms_on = research.draft_terms_on()
+    order = next(_SCAN_ORDER)
     boards, token, feeds = [], [("draft_terms", terms_on), ("holds", self_audit.gen())], {}
     now = time.time()
     for sport in MARKET_SPORTS + MODEL_SPORTS:
@@ -346,10 +349,14 @@ def _legs(srv):
             boards.append((sport, recs, s, groups, view, display))
     token = tuple(token)
     with _scan("legs", token):
-        return _materialize(srv, boards, token, feeds, terms_on)
+        return _materialize(srv, boards, token, feeds, terms_on, order)
 
 
-def _materialize(srv, boards, token, feeds, terms_on):
+class _Legs(list):
+    """Keep feed states with this scan when a different sport finishes first."""
+
+
+def _materialize(srv, boards, token, feeds, terms_on, order):
     import workspace_listings as listing
     import workspace_live_prices as live
     import workspace_market_research as research
@@ -358,9 +365,10 @@ def _materialize(srv, boards, token, feeds, terms_on):
     now = time.time()
     with _LOCK:
         hit = _LEGS.get("v")
-        if hit and hit[0] == token and now - hit[1] < TTL:
+        if hit and hit[0] == token and 0 <= now - hit[1] < TTL:
             return token, hit[2]
-    legs = []
+    legs = _Legs()
+    legs.feeds = feeds
     i = 0
     for sport, recs, s, groups, view, display in boards:
         books, one = {}, {}
@@ -467,8 +475,10 @@ def _materialize(srv, boards, token, feeds, terms_on):
                     legs[-1]["_pick_terms"] = terms      # display only, no price, stake or slip input
     with _LOCK:
         hit = _LEGS.get("v")
-        if not hit or hit[1] <= now:
-            _LEGS["v"] = (token, now, legs, feeds)
+        # The caller may have paused between the NBA and NFL reads. Arrival
+        # order of the scans survives same-tick updates and clock corrections.
+        if not hit or len(hit) < 5 or hit[4] <= order:
+            _LEGS["v"] = (token, now, legs, feeds, order)
     return token, legs
 
 
@@ -489,7 +499,7 @@ def _priced(srv, p, now, *, with_time=False):
     with _scan("fair", fkey) as slot:
         # Readers already waiting on the same input share even a result too
         # large to keep. The reference leaves with the final waiting reader.
-        if slot is not None and len(slot) > 2 and now - slot[2][0] < TTL:
+        if slot is not None and len(slot) > 2 and 0 <= now - slot[2][0] < TTL:
             stamp, out = slot[2]
         else:
             _, out, stamp = _scan_prices(fkey, legs, p, now)
@@ -535,7 +545,7 @@ def _scan_prices(fkey, legs, p, now):
     from gradecore import ev_board, fair
     with _LOCK:
         hit = _FAIR.get(fkey)
-        if hit is not None and now - hit[0] < TTL:
+        if hit is not None and 0 <= now - hit[0] < TTL:
             return legs, hit[1], hit[0]
     # The same exact decimal pair recurs on both sides and across players and apps.
     # Keep only the solver's immutable (probability, method) within this scan. All
@@ -589,6 +599,13 @@ def _source(s, sources_label, elapsed=0):
             "weight": s["weight"]}
 
 
+class _Plays(dict):
+    """Keep only the deadlines of off-tab positives until serialization."""
+    def __init__(self):
+        super().__init__(dict.fromkeys(APPS, 0))
+        self.windows = {}
+
+
 def build(srv, p, allowed, now=None):
     from gradecore import ev_board, fair, payouts
     import workspace_market_research as research
@@ -617,7 +634,8 @@ def build(srv, p, allowed, now=None):
         if key not in memo:
             memo[key] = ev_board.pickem_break_even(a, e, k, m, config=cfg)
         return memo[key]
-    rows, model_rows, hidden, plays = [], [], {}, {a: 0 for a in APPS}
+    rows, model_rows, hidden, plays = [], [], {}, _Plays()
+    base_time = wb._ts(wb._iso(now))
     stale_newest = None
     refs = {}
     for i, leg in enumerate(legs, 1):
@@ -631,7 +649,9 @@ def build(srv, p, allowed, now=None):
         # has no EV, including on the other app's positive-leg counter.
         be = pbe(leg["app"], entry, n, leg["multiplier"]) if sel and not leg.get("unpriced_pp") else None
         f, why = priced.get((leg["key"], leg["side"]), (None, None))
-        if f and f["p"] is not None and any(q["age_s"] + elapsed >= limits[q["kind"]] for q in f["sources"]):
+        # The serialized ages have second precision. Use the same conservative
+        # last second as _reuse_until, so one expiring leg cannot block a full board.
+        if f and f["p"] is not None and any(round(q["age_s"] + elapsed) + 1 >= limits[q["kind"]] for q in f["sources"]):
             if sel:
                 hidden["stale"] = hidden.get("stale", 0) + 1
             continue
@@ -640,7 +660,16 @@ def build(srv, p, allowed, now=None):
             dflt = default_entry(leg["app"])
             obe = None if leg.get("unpriced_pp") else pbe(leg["app"], *dflt, leg["multiplier"])
             if obe is not None and round(fair.leg_ev(f["p"], obe), 4) > 0:
-                plays[leg["app"]] += 1
+                other = leg["app"]
+                end = base_time + LAST_S
+                for field in ("start_utc", "offer_until"):
+                    if leg.get(field):
+                        end = min(end, wb._ts(leg[field]) or 0)
+                for q in f["sources"]:
+                    end = min(end, base_time + limits[q["kind"]] - round(q["age_s"] + elapsed) - 1)
+                if end > now:
+                    plays[other] += 1
+                    plays.windows.setdefault(other, []).append(end)
         if leg["app"] != app:
             continue
         p_np = ev_board.no_push(leg["p_model"], leg["p_model_other"])
@@ -692,8 +721,7 @@ def build(srv, p, allowed, now=None):
     as_of = wb._iso(now)
     # Reuse the status of the same board read. An unavailable board must
     # not turn into a claim that a sport has no games or no app lines.
-    held = _LEGS.get("v")
-    feeds = held[3] if held and len(held) > 3 and held[2] is legs else {}
+    feeds = getattr(legs, "feeds", {})
     app_status = {sport: state for (sport, book), state in feeds.items() if book == app and allowed.get(sport)}
     examples = []
     extra = {}
@@ -930,6 +958,8 @@ def _reuse_until(doc):
         # Research-only answers carry absolute expirations, no relative ages.
         at = time.time()
     end = at + LAST_S
+    for deadlines in getattr(doc.get("plays"), "windows", {}).values():
+        end = min(end, min(deadlines, default=end))
     for rows in (doc.get("rows"), doc.get("model_only"), doc.get("research_lines")):
         for row in rows or ():
             for field in ("start_utc", "lock_utc", "offer_until"):
@@ -946,6 +976,36 @@ def _reuse_until(doc):
     return end
 
 
+def _cut_expired(doc, now, srv, seen):
+    """On an already retried slow response, keep still-valid rows and totals.
+    No increase to quote lifetimes, no third trip through the pricing pass."""
+    stamp = doc.get("as_of")
+    if not stamp or (wb._ts(stamp) or 0) + LAST_S <= now:
+        return 0
+    for other, deadlines in getattr(doc.get("plays"), "windows", {}).items():
+        deadlines[:] = [t for t in deadlines if t > now]
+        doc["plays"][other] = len(deadlines)
+
+    def usable(row):
+        return _reuse_until({"as_of": stamp, "rows": [row]}) > now
+
+    for section in ("rows", "model_only", "research_lines"):
+        rows = doc.get(section) or ()
+        kept = [r for r in rows if usable(r)]
+        if len(kept) == len(rows):
+            continue
+        doc[section] = kept
+        if section == "research_lines":
+            continue
+        doc[section + "_total"] = len(kept)
+        if section == "rows":
+            app = doc["app"]
+            doc["plays"][app] = sum((r.get("ev") or 0) > 0 for r in kept)
+            doc["eligibility"] = _eligibility(srv, app, doc["n"], kept, dict.fromkeys(seen, True), stamp)
+            doc["freshness"]["newest_age_s"] = min((s["age_s"] for r in kept for s in r["sources"]), default=None)
+    return _reuse_until(doc)
+
+
 def _open(srv, q, allowed, seen):
     """open=1: the last answer (status, body) at once, or None when there is none to show. One build at a time is started behind it."""
     import smoke_ns
@@ -953,11 +1013,13 @@ def _open(srv, q, allowed, seen):
     if not _plain(p) or q.get("req") or q.get("w"):
         return None
     fit = None if q.get("entry") else _FIT.get((p[0], seen, ns))
+    if fit and not 0 <= now - fit[0] < LAST_S:
+        return None
     if fit and fit[1]:
         p = (p[0], fit[1], fit[2]) + p[3:]
     source = publication(srv, seen, now)
     hit = _LAST.get((p, seen, ns) + source)
-    if (hit is None or now - hit[0] >= LAST_S or (len(hit) > 2 and now >= hit[2])
+    if (hit is None or not 0 <= now - hit[0] < LAST_S or (len(hit) > 2 and now >= hit[2])
             or (not q.get("entry") and fit is None)):
         return None
     if now - hit[0] >= TTL:
@@ -982,7 +1044,7 @@ def _open(srv, q, allowed, seen):
                     _BUSY.discard(busy)
     result = srv.shared(("ws_ev_last", p, seen, ns, hit[0]) + source, lambda: (200, zlib.decompress(hit[1])), ttl=TTL)
     finished = time.time()
-    if (finished - hit[0] >= LAST_S or (len(hit) > 2 and finished >= hit[2])
+    if (not 0 <= finished - hit[0] < LAST_S or (len(hit) > 2 and finished >= hit[2])
             or source != publication(srv, seen, finished)):
         return None
     return result
@@ -1009,7 +1071,7 @@ def _current(srv, q, allowed, seen, fit=False):
     if fit and not q.get("entry") and _plain(p):
         # the entry is worked out from the default entry's own board, at most once in LAST_S; when both are one, that board is the answer
         at = _FIT.get((p[0], seen, ns))
-        if at is None or time.time() - at[0] >= LAST_S:
+        if at is None or not 0 <= time.time() - at[0] < LAST_S:
             st, body = _board(srv, p, seen, ns)
             if st != 200:
                 return st, body
@@ -1024,7 +1086,7 @@ def _current(srv, q, allowed, seen, fit=False):
                 if len(_FIT) >= 32:
                     _FIT.clear()
                 at = _FIT[(p[0], seen, ns)] = (time.time(), e, n)
-            if (e, n) == p[1:3]:
+            if (e, n) == p[1:3] and _valid_reply(srv, seen, body):
                 return st, body
         p = (p[0], at[1], at[2]) + p[3:]
     return _board(srv, p, seen, ns)
@@ -1035,17 +1097,29 @@ def publication(srv, seen, now):
     return _cached_prices(srv, now) + _listing_suffix(seen, now) + _board_suffix(seen)
 
 
-def _board(srv, p, seen, ns, *, retry=False):
+class _PricedAnswer(bytes):
+    """Publication and validity travel with the shared bytes, including to late waiters."""
+
+
+def _valid_reply(srv, seen, body):
+    if not isinstance(body, _PricedAnswer):
+        return bool(body)
+    at, until, source = body.window
+    now = time.time()
+    return at <= now < until and source == publication(srv, seen, now)
+
+
+def _board(srv, p, seen, ns, *, retry=None):
     from workspace_live_prices import suffix
     observed = time.time()
-    source = (publication(srv, seen, observed) if retry else
+    source = (publication(srv, seen, observed) if retry is not None else
               suffix(srv, observed) + _listing_suffix(seen, observed) + _board_suffix(seen))
-    deadline = None
 
     def compute():
-        nonlocal deadline
         doc = build(srv, p, dict.fromkeys(seen, True))
         deadline = _reuse_until(doc)
+        if deadline <= time.time() and retry is not None:
+            deadline = _cut_expired(doc, time.time(), srv, seen)
         # A withdrawal can arrive while the price pass runs. Let the outer
         # caller coalesce a single fresh pass after this reservation is released.
         if source != publication(srv, seen, time.time()):
@@ -1057,20 +1131,32 @@ def _board(srv, p, seen, ns, *, retry=False):
                                                                                               p[8], p[9], ",".join(seen))))
         except Exception:                              # noqa: BLE001 - the record never breaks the board
             pass
-        body = json.dumps(doc, default=str, separators=(",", ":")).encode()
+        body = _PricedAnswer(json.dumps(doc, default=str, separators=(",", ":")), "utf8")
+        body.window = (observed, deadline, source)
         now = time.time()
-        if not retry and _plain(p) and now < deadline and source == publication(srv, seen, now):
+        if (retry is None or retry == "cold") and _plain(p) and observed <= now < deadline and source == publication(srv, seen, now):
             _keep_last((p, seen, ns) + source, body, deadline)
         remaining = deadline - time.time()
         if remaining < TTL:
             # server.shared treats zero as "use the default ttl".
             return 200, body, max(.001, remaining)
         return 200, body
-    reply = srv.shared(("ws_pickem_ev", p, seen) + source, compute, ttl=TTL)
+    key = ("ws_pickem_ev", p, seen) + source
+    # A clock reset can leave the ordinary cache stamped in the future.
+    # Coalesce all such readers on a fresh key without mutating server caches.
+    if isinstance(retry, tuple):
+        key += (retry,)
+    reply = srv.shared(key, compute, ttl=TTL)
+    if reply[0] != 200 or _valid_reply(srv, seen, reply[1]):
+        return reply
+    if retry is not None:
+        return 503, b'{"error":"temporarily_busy"}'
     now = time.time()
-    if reply[0] == 200 and (not reply[1] or source != publication(srv, seen, now)
-                            or (deadline is not None and observed < deadline <= now)):
-        if retry:
-            return 503, b'{"error":"temporarily_busy"}'
-        return _board(srv, p, seen, ns, retry=True)
-    return reply
+    current = publication(srv, seen, now)
+    # A first board may arrive after its prices have already been read.
+    # Only a newly appended board mark, with all prior inputs intact, is cold.
+    cold = current and current[-1][0] == "posted" and current[:-1] == source
+    mode = "cold" if cold else "changed"
+    if source == current and hasattr(reply[1], "window"):
+        mode = ("recut", *reply[1].window[:2])
+    return _board(srv, p, seen, ns, retry=mode)
