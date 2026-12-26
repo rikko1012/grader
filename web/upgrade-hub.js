@@ -983,25 +983,47 @@ export function mount(C) {
     return value;
   }
   let lastQuery;
+  const searchBox=terms=>new Set(terms.flatMap(o=>o.stats).filter(w=>BOX_STATS.has(w)));
   function lineQuery(text){
     if(lastQuery?.text===text)return lastQuery;
-    const t=genieSportWords(fold(text)).replace(/\b([hqp])([1-4])\b/g,'$2$1').replace(/\b([1-4])([hqp])\b/g,(_,n,k)=>['','first','second','third','fourth'][n]+' '+({h:'half',q:'quarter',p:'period'})[k]);
-    const period=geniePeriodOf(t), raw=synonym(searchFold(t.replace(GENIE_PERIOD,' '))).split(' ').filter(Boolean);
+    const t=genieSportWords(fold(text)).replace(/\bfull[ -]match\b/g,'full game').replace(/\b([hqp])([1-4])\b/g,'$2$1').replace(/\b([1-4])([hqp])\b/g,(_,n,k)=>['','first','second','third','fourth'][n]+' '+({h:'half',q:'quarter',p:'period'})[k]);
+    // Some book labels repeat the card's period, e.g. "1Q Receptions · 1st quarter".
+    const period=geniePeriodOf(t), rest=t.replace(GENIE_PERIOD,' '), repeat=period&&geniePeriodOf(rest);
+    const raw=synonym(searchFold(repeat===period&&period?rest.replace(GENIE_PERIOD,' '):rest)).split(' ').filter(Boolean);
     const sports=raw.filter(w=>Object.hasOwn(SPORTS,w)), words=raw.filter(w=>!sports.includes(w));
     const terms=words.map(w=>({word:w,stats:statToken(w).split(' ')}));
-    const box=new Set(terms.flatMap(o=>o.stats).filter(w=>BOX_STATS.has(w)));
+    const box=searchBox(terms);
+    // In "Amon-Ra St. Brown" the second token is part of the name, not the
+    // rebounds + assists market. Only the player's own name can resolve it.
+    // NHL's Brayden Point also has lines for stats other than points.
+    const i=words.findIndex((w,i)=>i>0&&(w==='ra'||w==='pa'||w==='pr'||w==='point'));
+    let namePart;
+    if(i>0){
+      const other=terms.filter((_,k)=>k!==i),otherBox=searchBox(other);
+      namePart={pair:words[i-1]+' '+words[i],terms:other,box:otherBox,
+        prefix:i===words.length-1&&words[i].length<=2&&!otherBox.size?words.join(' '):''};
+    }
     // Preserve a saved multi-word player search while the last word is still
     // being typed. Restrict the prefix to the player's own name, never a mix
     // of short tokens from the opponent, market and event.
     const playerPrefix=words.length>1&&words.at(-1).length<=2&&!box.size?words.join(' '):'';
-    return lastQuery={text,period,sports,terms,box,playerPrefix,results:new WeakMap()};
+    return lastQuery={text,period:repeat&&repeat!==period?'unsupported':period,sports,terms,box,playerPrefix,namePart,results:new WeakMap()};
   }
   function searchFits(q,sport,market,who){
     if(q.sports.length&&!q.sports.every(s=>sport===s))return false;
-    if(q.playerPrefix&&typeof who!=='string'&&searchFold(who.player?.name).startsWith(q.playerPrefix))return true;
+    let filter=q;
+    if(typeof who!=='string'&&(q.playerPrefix||q.namePart)){
+      const name=searchFold(who.player?.name);
+      if(q.playerPrefix&&name.startsWith(q.playerPrefix))return true;
+      if(q.namePart){
+        // Preserve PA, PR and RA as stat searches where those combinations exist.
+        if(q.namePart.prefix&&!['nba','cbb','wnba'].includes(sport)&&name.startsWith(q.namePart.prefix))return true;
+        if(within(name,q.namePart.pair))filter=q.namePart;
+      }
+    }
     const {names,box}=market;
-    if(q.box.size&&box.some(w=>!q.box.has(w)))return false;
-    return q.terms.every(({word,stats})=>{
+    if(filter.box.size&&box.some(w=>!filter.box.has(w)))return false;
+    return filter.terms.every(({word,stats})=>{
       if(stats.every(w=>within(names,w)||(sport==='soccer'&&w==='sog'&&within(names,'sot'))))return true;
       if(stats.length>1||BOX_STATS.has(stats[0])||EXACT_SEARCH.has(stats[0]))return false;
       if(word.length>2&&!Object.hasOwn(STAT_QUERY,word)&&names.includes(word))return true;

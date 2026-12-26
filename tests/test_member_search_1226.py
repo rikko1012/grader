@@ -108,6 +108,39 @@ for(const [period,label,text] of [['q1','1st Quarter','q1'],['first_half','1st H
   assert(!searchLine(row('nba','points','Points'),'nba '+text+' pts'));
   assert(!searchLine(r,'nba '+text+' ast'));
 }
+
+// A short piece of the athlete's name can also be a basketball stat.
+const receiver={...row('nfl','rec_yds','Receiving Yards'),player:{name:'Amon-Ra St. Brown'}};
+for(const q of ['Amon-Ra','Amon Ra St Brown','NFL Amon-Ra St. Brown rec yds','receiving yards amon-ra']){
+  assert(searchLine(receiver,q),q);
+}
+for(const q of ['RA','NBA Amon-Ra','Amon-Ra rushing yards','Amon-Ra rec yards Q1']){
+  assert(!searchLine(receiver,q),q);
+}
+assert(!searchLine({...receiver,player:{name:'Amon Smith',team:'RA'}},'Amon-Ra'));
+assert(searchLine({...receiver,player:{name:'Robin Parker'}},'Robin Pa'));
+const guard={...row('nba','points','Points'),player:{name:'Robin Parker'}};
+assert(!searchLine(guard,'Robin PA'));
+assert(searchLine({...guard,market:{stat:'pa',stat_label:'Points + Assists'}},'Robin PA'));
+assert(!searchLine({...guard,market:{stat:'pra',stat_label:'PRA'}},'Robin PA'));
+for(const sport of ['soccer','tennis']){
+  const full=row(sport,'fantasy','Fantasy Score');
+  assert(searchLine(full,'fantasy score full match'));
+  assert(!searchLine({...full,market:{...full.market,period:'first_half'}},'fantasy full match'));
+}
+const quarter=row('cfb','rec','1Q Receptions','q1');
+quarter.market.period_label='1st quarter';
+assert(searchLine(quarter,'CFB 1Q Receptions · 1st quarter'));
+assert(!searchLine(quarter,'CFB 1Q Receptions · 1st half'));
+assert(!searchLine(quarter,'CFB 1Q Receptions · 2nd quarter'));
+
+const skater={...row('nhl','shots_on_goal','Shots On Goal'),player:{name:'Brayden Point'}};
+assert(searchLine(skater,'Brayden Point'));
+assert(searchLine(skater,'NHL Brayden Point SOG'));
+assert(!searchLine(skater,'NHL point'));
+assert(!searchLine(skater,'Brayden Point goals'));
+assert(!searchLine(skater,'Brayden points'));
+assert(!searchLine({...skater,player:{name:'Brayden Pointer'}},'Brayden point'));
 """
 
 
