@@ -1143,6 +1143,11 @@ def _cut_key(sports, allowed, owner):
     return tuple(s for s in sports if allowed.get(s)), bool(owner)
 
 
+def _flight_access(allowed, owner):
+    # Oversized responses have no persistent cache key or parsed sports list.
+    return frozenset(s for s, enabled in allowed.items() if enabled), bool(owner)
+
+
 def _cut_hit(body, allowed, owner):
     current = _CUT.get("current")
     if current is None or current[0] is not body:
@@ -1175,6 +1180,11 @@ def member_bytes(body, allowed, owner=False):
                 break
         if not flight.wait(5) or getattr(flight, "busy", False):
             raise CutBusy
+        reply = getattr(flight, "oversized", None)
+        if reply and reply[0] is body and reply[1] == _flight_access(allowed, owner):
+            return reply[2]
+        # Don't retain another caller's sheet while joining a different flight.
+        flight = reply = None
     try:
         # The sheet builder released its permit before this first member
         # response. Budget the parsed object, filtering, JSON text and bytes.
@@ -1183,7 +1193,14 @@ def member_bytes(body, allowed, owner=False):
             if not admitted:
                 flight.busy = True
                 raise CutBusy
-            return _new_cut(body, allowed, owner)
+            # The bytes and their access key must use the same grant snapshot.
+            grants = dict(allowed)
+            result = _new_cut(body, grants, owner)
+            if len(body) + len(result) > CUT_MAX_BYTES:
+                # The event belongs only to callers already waiting. It is
+                # detached below before wake-up, never saved in the cache.
+                flight.oversized = body, _flight_access(grants, owner), result
+            return result
     finally:
         with _CUT_LOCK:
             _CUT_LOADING = None
