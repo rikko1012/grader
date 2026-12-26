@@ -12,6 +12,7 @@ import json
 import os
 import re
 import statistics
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -50,12 +51,16 @@ def _row(group, source, state, at=None, detail=None, now=None, count=None, stale
 
 
 def _safe(rows, group, source, fn):
+    start, index = time.monotonic(), len(rows)
     try:
         got = fn()
         rows.extend(got if isinstance(got, list) else [got])
     except Exception as e:                         # noqa: BLE001 - one source failing never hides the rest
         rows.append({"group": group, "source": source, "state": "unknown", "detail": f"status read failed: {type(e).__name__}",
                      "last_good": None, "age_s": None, "count": None})
+    elapsed = time.monotonic() - start
+    if elapsed >= .1 and index < len(rows):
+        rows[index]["read_ms"] = round(1000 * elapsed)   # owner only, first row of a slow section
 
 
 def _cs2(srv, now):
@@ -97,16 +102,43 @@ def error_note(error, error_at, ok_at, now=None):
 
 def _hltv(now):
     import hltv
-    s = hltv.status()
+    # status() also opens the stored-copy database and scans every row. A nonempty
+    # report dictionary never established that any cached answer was available.
+    s = hltv.public_status()
     st = "off" if not s.get("configured") else "failing" if s.get("breaker_on") else "ok"
-    last_err = s.get("last_error_s_ago")      # hltv.py is a frozen model file: it records no good-connect time, so this
-    return _row("CS2", "HLTV database", st, None, (f"last error {last_err}s ago" if last_err is not None else "no recent error")
-                + f"; stored copy: {'yes' if s.get('stored_copy') else 'no'}", now)   # row cannot prove a recovery
+    last_err = (getattr(hltv, "_STATE", None) or {}).get("last_error_at")
+    text = f"last error {round(max(0., now - last_err))}s ago" if last_err else "no recent error"
+    return _row("CS2", "HLTV database", st, None, text, now)
+
+
+_STATUS_WAIT = .20
+_THUNDER_READ = threading.Lock()
 
 
 def _thunderpick(now):
     import thunderpick as T
-    st = T.POLLER.state(now)
+    # state() may wait on the gateway's SQLite lock. Never run two reads or
+    # present a delayed result as current after the request has moved on.
+    st = "unknown" if T.enabled() else "not_configured"
+    if st == "unknown" and _THUNDER_READ.acquire(False):
+        done, result = threading.Event(), []
+
+        def read():
+            try:
+                result.append(T.POLLER.state(now))
+            except Exception:
+                pass
+            finally:
+                _THUNDER_READ.release()
+                done.set()
+
+        try:
+            threading.Thread(target=read, name="coverage-thunderpick", daemon=True).start()
+        except Exception:
+            _THUNDER_READ.release()
+            raise
+        if done.wait(_STATUS_WAIT) and result:
+            st = result[0]
     m = {"ok": "ok", "not_configured": "off", "paused": "off", "rate_limited": "backoff", "auth_failed": "failing",
          "unavailable": "failing", "empty": "ok", "starting": "starting"}
     return _row("CS2", "Thunderpick", m.get(st, "unknown"), now if st in ("ok", "empty") else None, st, now)
@@ -262,28 +294,34 @@ def _alerts(now):
 
 
 def build(srv, now=None):
-    now = time.time() if now is None else now
+    # A sport can publish while a preceding source is still being read.
+    # Use the observation time for each section. A supplied replay clock stays fixed.
+    clock = time.time if now is None else lambda: now
+    started, start = clock(), time.monotonic()
     rows = []
-    _safe(rows, "CS2", "PrizePicks / Underdog boards", lambda: _cs2(srv, now))
-    _safe(rows, "CS2", "HLTV database", lambda: _hltv(now))
-    _safe(rows, "CS2", "Thunderpick", lambda: _thunderpick(now))
-    _safe(rows, "Moneylines", "Moneyline sources", lambda: _moneyline(now))
-    _safe(rows, "LoL", "LoL board", lambda: _lol(srv, now))
+    _safe(rows, "CS2", "PrizePicks / Underdog boards", lambda: _cs2(srv, clock()))
+    _safe(rows, "CS2", "HLTV database", lambda: _hltv(clock()))
+    _safe(rows, "CS2", "Thunderpick", lambda: _thunderpick(clock()))
+    _safe(rows, "Moneylines", "Moneyline sources", lambda: _moneyline(clock()))
+    _safe(rows, "LoL", "LoL board", lambda: _lol(srv, clock()))
     for lg in ("nba", "nfl"):
-        _safe(rows, lg.upper(), "Sports service", lambda lg=lg: _sports(srv, lg, now))
-    _safe(rows, "Extra books", "Extra book providers", lambda: _extra(srv, now))
-    _safe(rows, "Jobs", "Background alerts", lambda: _alerts(now))
+        _safe(rows, lg.upper(), "Sports service", lambda lg=lg: _sports(srv, lg, clock()))
+    _safe(rows, "Extra books", "Extra book providers", lambda: _extra(srv, clock()))
+    _safe(rows, "Jobs", "Background alerts", lambda: _alerts(clock()))
     counts = {}
     for r in rows:
         counts[r["state"]] = counts.get(r["state"], 0) + 1
-    doc = {"at": _iso(now), "summary": counts, "rows": rows}
+    doc = {"at": _iso(started), "summary": counts, "rows": rows}
     try:
         import supplemental_quotes
-        comparisons = supplemental_quotes.health(now)
+        comparisons = supplemental_quotes.health(clock())
         if comparisons:
             doc["comparisons"] = comparisons
     except Exception:
         pass
+    elapsed = time.monotonic() - start
+    if elapsed >= .1:
+        doc["build_ms"] = round(1000 * elapsed)
     return doc
 
 
@@ -306,6 +344,8 @@ COLOR = {"ok": "#3FD07A", "stale": "#f5c842", "backoff": "#f5c842", "starting": 
 
 
 def page(doc):
+    from dabble_resume import _phase
+
     e = html.escape
     rows = []
     for r in doc["rows"]:
@@ -314,7 +354,9 @@ def page(doc):
                             f"({c.get('coverage_pct') if c.get('coverage_pct') is not None else '—'}%), median {_age(c.get('median_staleness_s'))}"
                             for s, c in cov.items() if isinstance(c, dict) and "error" not in c)
         pending = [s.upper() for s, c in cov.items() if isinstance(c, dict) and "error" in c]
+        phase = _phase(r.get("read_phase")) if r.get("source") == "Dabble" else None
         extra = " · ".join(x for x in (
+            f"Stopped at {phase}" if phase and r.get("state") in ("backoff", "refused") else "",
             f"median staleness {_age(r['median_staleness_s'])}" if r.get("median_staleness_s") is not None else "",
             f"failures {r['failures']}" if r.get("failures") else "",
             f"backoff until {r['backoff_until']}" if r.get("backoff_until") else "",

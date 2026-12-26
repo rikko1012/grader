@@ -680,6 +680,23 @@ def errors_seen(prev, cur, where=""):
     return Seen(level, None, f"{bad} of {n} answers failed since the last look" + (f", most on {where}" if where else "") if bad else "")
 
 
+def _dabble_hold(row, now):
+    """Owner diagnostics only. Use the real gate and never echo provider text."""
+    from dabble_resume import _phase
+
+    code = row.get("last_status")
+    if type(code) is not int or code not in (401, 403, 429):
+        return ""
+    phase = _phase(row.get("read_phase"))
+    action = "rate limited the read" if code == 429 else "refused the read"
+    message = f"Dabble {action}" + (f" at {phase}" if phase else "") + f" (HTTP {code})"
+    gate = _num(row.get("backoff_until"))
+    if gate and now < gate <= 253402300799:
+        at = datetime.fromtimestamp(gate, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        message += f". Next check no earlier than {at}"
+    return message
+
+
 def read_apps(rows, mem, now, up_s):
     """The other pick'em apps (book_providers.health): age of the last good read. One that has refused us for a day is not waited for."""
     out, kept = {}, mem.setdefault("site", {})
@@ -707,12 +724,13 @@ def read_apps(rows, mem, now, up_s):
             kept[rid] = t
         waiting = r.get("state") in ("refused", "backoff", "blocked")
         no = r.get("state") in ("refused", "blocked") or r.get("last_status") in (401, 403, 429)     # a pause after a fault is not a refusal
+        note = _dabble_hold(r, now) if waiting and k == "dabble" else ""
         if waiting and no and (t is None or now - t > DAY):
-            out[rid] = Seen("refused", None, "This app refuses our reads")
+            out[rid] = Seen("refused", None, note or "This app refuses our reads")
         elif t is None:
             out[rid] = Seen("unknown" if up_s < GRACE_S else "look", None, "No good read since the restart")
         else:
-            out[rid] = by_age(rid, max(0.0, now - t), "Waiting, as the app asked" if waiting else "")
+            out[rid] = by_age(rid, max(0.0, now - t), note or ("Waiting, as the app asked" if waiting else ""))
     return out
 
 

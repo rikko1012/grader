@@ -127,6 +127,8 @@ def test_dryrun_admin_page_needs_the_token_and_writes_nothing(env, monkeypatch):
 def test_coverage_off_is_404_and_on_lists_every_source(env, monkeypatch):
     monkeypatch.delenv('SCOUT_ADMIN_COVERAGE', raising=False)
     assert raw(env, 'GET', f'/admin/coverage?token={ADMIN}')[0] == 404
+    # Owner reads are observational. Populate the same board a member loads.
+    assert get(env, 'board')[0] == 200
     monkeypatch.setenv('SCOUT_ADMIN_COVERAGE', '1')
     assert raw(env, 'GET', '/admin/coverage.json')[0] in (401, 403, 404)
     st, body = raw(env, 'GET', f'/admin/coverage.json?token={ADMIN}')
