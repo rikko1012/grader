@@ -45,6 +45,7 @@ import urllib.request
 from pathlib import Path
 
 import dabble_resume
+import epick_hold
 import feed_budget
 import pickem_extra
 import pickem_pages
@@ -1450,6 +1451,7 @@ def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.
     p = providers()[pid]
     feed, st = p["feed"], state(pid)
     now = clock() if now is None else now
+    epick_hold.restore(data_dir, st, feed, now)
     if not due(st, feed, now):
         return st
     st["attempt_at"] = now
@@ -1457,6 +1459,10 @@ def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.
         st["requests"] += 1
         status, raw, etag = fetch(feed["board_url"], etag=st["etag"], timeout=feed["timeout_s"], tries=feed["tries"])
         st["last_status"] = status
+        if status == 304 and not st.get("parsed_at"):
+            raise FetchError("no copy", 304)
+        if status not in (200, 304):
+            raise FetchError(f"HTTP {status}", status)
         if status == 304 and st.get("parsed_at"):
             st["not_modified"] += 1
             for o in st["offers"]:
@@ -1466,33 +1472,27 @@ def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.
             doc = _json(raw)
             del raw
             offers, skipped = parse_epick(doc, now, p["stats"], feed["tournaments"])
-            if skipped.get("unreadable board"):
+            if skipped.get("unreadable board") or (st.get("withdrawn") and not isinstance(doc.get("sportEvents"), list)):
                 raise FetchError("unreadable answer")   # never a success with no lines (nor its ETag): last good lines stay until stale
             pickem_pages.epick_publish(st, p, doc, len(offers), now)
             del doc
             st["etag"] = etag
-    except FetchError as e:
-        st["etag"] = None if "no copy" in str(e) else st["etag"]
-        on_failure(st, feed, now, e)
-        # A retired EPICK board (410, withdrawals only) cannot reconfirm
-        # yesterday's quotes. Keep the operator flag and daily recovery poll.
-        if e.status == 410 or st.get("withdrawn"):
-            retry = max(st["next_at"], now + 86400)
-            st.update(withdrawn=True, offers=[], extra_rows={}, extra_status="withdrawn",
-                      etag=None, parsed_at=None, next_at=retry, backoff_until=retry,
-                      last_error="EPICK board withdrawn (HTTP 410)")
-        return st
-    except ValueError:
-        on_failure(st, feed, now, FetchError("unreadable answer"))
-        return st
-    except Exception as e:                    # noqa: BLE001 - any other bad answer is a failure with backoff, never a raise
-        on_failure(st, feed, now, FetchError(f"unreadable answer ({type(e).__name__})"))
+    except Exception as e:  # noqa: BLE001 - a bad answer never kills the worker
+        if isinstance(e, FetchError):
+            err = e
+            if "no copy" in str(e):
+                st["etag"] = None
+        else:
+            err = FetchError("unreadable answer" if isinstance(e, ValueError)
+                             else f"unreadable answer ({type(e).__name__})")
+        on_failure(st, feed, now, err)
+        epick_hold.failed(data_dir, st, feed, now, err)
         return st
     if len(offers) > feed["max_offers"]:
         skipped = dict(skipped, **{"over the row cap": len(offers) - feed["max_offers"]})
         offers = offers[:feed["max_offers"]]
     st.update(offers=offers, skipped=skipped, parsed_at=now)
-    st.pop("withdrawn", None)
+    epick_hold.recovered(data_dir, st)
     on_success(st, feed, now)
     return st
 
@@ -2066,6 +2066,8 @@ def start(data_dir):
         _THREAD["dir"] = data_dir
 
         def run():
+            if enabled("epick"):
+                epick_hold.restore(_THREAD["dir"], state("epick"), providers()["epick"]["feed"], time.time())
             _resume_dabble(_THREAD["dir"], time.time())  # before the first potentially slow Sleeper read
             while novig_quotes.running() or any(enabled(pid) for pid in POLLERS):
                 if novig_quotes.running() and (_THREAD.get("novig") is None or not _THREAD["novig"].is_alive()):
@@ -2112,6 +2114,10 @@ def health(now=None):
                 row["state"] = "refused" if st["last_status"] == 403 else "backoff"
                 if st.get("refusal"):                   # what the refusing server said (admin coverage page only)
                     row["refusal"] = st["refusal"]
+            if pid == "epick" and row["enabled"]:
+                row.update({k: st[k] for k in ("withdrawn", "resumed_at", "resume_error") if st.get(k)})
+                if st.get("withdrawn"):
+                    row["withdrawn_retry_at"] = st["next_at"]
             if pid == "dabble" and row["enabled"]:
                 # A fixture may lock before the next detail poll or while a
                 # refusal is on hold. Count only quotes still visible to readers.

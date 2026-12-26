@@ -42,6 +42,16 @@ def number(value):
     return type(value) in (float, int) and math.isfinite(value)
 
 
+def _phase(value):
+    # Diagnostic only. Never persist arbitrary provider text or fixture identifiers.
+    if value == "competitions":
+        return value
+    for sport in ("cs2", "lol", "nba", "nfl"):
+        if value in ("fixture list " + sport, "fixture details " + sport):
+            return value
+    return None
+
+
 def expiry(row, age):
     """UTC-second precision, matching the board's seen_at. Never round up."""
     seen, start = row.get("observed_at"), row.get("event_start")
@@ -85,6 +95,8 @@ def save(data_dir, st, p):
         if _valid(o, p, at) and p["stats"][o["sport"]][o["raw_stat"]] == [row["stat"], row["period"]]:
             rows.append(o)
     doc = {k: st[k] for k in ("attempt_at", "next_at", "backoff_until", "failures", "last_status")}
+    if doc["failures"] and (phase := _phase(st.get("read_phase"))):
+        doc["read_phase"] = phase
     doc.update(at=at, format=FORMAT, source=identity(p), rows=rows)
     raw = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
     if len(raw) > MAX_BYTES:
@@ -151,4 +163,5 @@ def load(data_dir, p, now, norm):
     # can carry a refusal. Never restore routes, credentials, request headers or ETags.
     return dict(at=at, parsed_at=at, attempt_at=attempt, next_at=d["next_at"], backoff_until=d["backoff_until"],
                 failures=failures, last_status=status, offers=rows,
+                read_phase=_phase(d.get("read_phase")) if failures else None,
                 last_error=(f"HTTP {status}" if status else "previous poll failed") if failures else None)
