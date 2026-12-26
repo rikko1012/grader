@@ -1,6 +1,8 @@
 """Checkout transitions in an iPhone web view. The local fixture supplies every
 HTTP response, and the simulated app only records commands and reports states."""
 
+from datetime import datetime, timezone
+
 import pytest
 
 from tests.test_app_journey_1225 import BOARD, PAY, PRICES, QUICK, plan, say, tapped  # noqa: F401
@@ -175,7 +177,7 @@ def test_returning_while_waiting_for_prices_frees_the_next_restore_tap(plan, who
     ("apple", 1.2, "settled"), ("restore", 1.2, "settled"),
     ("apple", .8, "arrive"), ("apple", .8, "return"),
 ])
-def test_a_slow_fresh_whop_check_still_completes_one_tap(plan, whop, act, slow, when):
+def test_a_slow_fresh_whop_check_still_completes_one_tap(phone, sells, whop, act, slow, when):
     # Playwright may need long enough to tap that the page's automatic check has already started.
     # Count only requests from the user's first tap onwards, including any caused by their double tap.
     record = """(() => {
@@ -191,16 +193,32 @@ def test_a_slow_fresh_whop_check_still_completes_one_tap(plan, whop, act, slow, 
         };
     })()"""
     whop.slow = slow if when == "arrive" else 0
-    p = plan(session=cookie(False, "user_whop_" + when), once=record)
+    make, show = phone
+    ctx = make(state={"step": 4, "calls": {"nfl": "under"}}, shell="priceless", direct=True,
+               session=cookie(False, "user_whop_" + when), once=record)
+    if when == "settled":
+        ctx.clock.install()
+    p = show(ctx)
+    p.evaluate(PRICES)
     if when != "arrive":
         p.wait_for_function("checks.settled")
         p.wait_for_load_state("networkidle")
         whop.slow = slow
     if when == "return":
         p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    if when == "settled":
+        # The server still waits 1.2 s. Advance the phone by that exact delay between the
+        # tap and the reply, so a busy test machine cannot consume the rest of the gesture.
+        ctx.clock.pause_at(datetime.fromtimestamp(p.evaluate("Date.now()") / 1000 + 2, tz=timezone.utc))
+        pause_reply(p, "/auth/apple/check")
     button = p.locator(f"#dock [data-act={act}]")
     button.tap()
     button.tap(force=True)
+    if when == "settled":
+        p.wait_for_function("typeof window.releaseReply === 'function'")
+        assert bought(p) == []
+        ctx.clock.run_for(round(1000 * slow))
+        p.evaluate("window.releaseReply()")
     p.wait_for_function("__sent.some(([name,m]) => name === 'buy' && m.action !== 'prices')")
     assert [m["action"] for m in bought(p)] == ["subscribe" if act == "apple" else "restore"]
     assert p.evaluate("checks.count") == 1 and p.evaluate("document.documentElement.dataset.account") is None
