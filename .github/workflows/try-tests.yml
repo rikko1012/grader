@@ -1,0 +1,27 @@
+name: Picked tests
+on: {push: {branches: ["try/**"]}}
+permissions: {contents: read}
+defaults: {run: {shell: bash}}
+jobs:
+  part1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q -r requirements-test.txt playwright==1.63.0
+      - run: python -m playwright install --with-deps chromium webkit
+      - run: |
+          python -m pytest -q -rfEs -p no:cacheprovider -o faulthandler_timeout=90 tests/test_ui_v3_player_browser.py tests/test_proj_bar_1224_browser.py tests/test_card_why_browser.py tests/test_card_step_1224_browser.py tests/test_card_dock_1222_browser.py
+  part2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q -r requirements-test.txt playwright==1.63.0
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          python -m pytest -q -rfEs -p no:cacheprovider -o faulthandler_timeout=90 tests/test_ui_v3_player_qa_browser.py tests/test_card_factors_browser.py tests/test_card_warm_1222_browser.py tests/test_cards_ready_1222_browser.py
