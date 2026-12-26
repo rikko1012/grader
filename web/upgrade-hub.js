@@ -461,13 +461,16 @@ export function mount(C) {
     const w=plainWords(text).split(' ').filter(Boolean);if(!w.length)return '';
     if(genieChoiceReply(text))return 'hold';
     if(askOn()&&['and ','but ','now ','how about ','what about '].some(p=>p.startsWith(text.toLowerCase())||text.toLowerCase().startsWith(p)))return 'hold';
-    if(asksPlayer(text)||discoverMarkets(text)||/^(?:and |how about |what about )?(?:fantasy|pra|combos?)(?: |$)/i.test(text))return 'hold';
+    if(asksPlayer(text)||discoverMarkets(text))return 'hold';
+    const marketRequest=/^(?:and |how about |what about )?(?:fantasy|pra|combos?)(?: |$)/i.test(text);
     const sports=new Set(Object.entries(SPORTS).flatMap(([k,v])=>[k,...plainWords(v).split(' ')]));
     const weak=w.filter(x=>ASK_WEAK.has(x)).length, also=x=>ASK_ALSO.has(x)||sports.has(x);
-    const hold=w.some(x=>ASK_WORDS.test(x)&&!ASK_WEAK.has(x))&&(w.length>1||/^(?:overs|unders|best|safest)$/.test(w[0]))||w.length>1&&(weak>1||w.some(also));
+    const hold=marketRequest||w.some(x=>ASK_WORDS.test(x)&&!ASK_WEAK.has(x))&&(w.length>1||/^(?:overs|unders|best|safest)$/.test(w[0]))||w.length>1&&(weak>1||w.some(also));
     if(!hold&&!(weak&&w.length>1)&&w.length<3)return '';
-    const q=fold(text);
-    return liveOf(boardSource()).some(r=>searchText(r).includes(q))?'':hold?'hold':'offer';
+    // A direct name + market filters immediately. Instructions such as "NBA
+    // overs" stay with Genie even when a market happens to contain "overs".
+    const q=fold(text), command=w.some(x=>ASK_WORDS.test(x)&&!ASK_WEAK.has(x));
+    return liveOf(boardSource()).some(r=>command?searchText(r).includes(q):searchLine(r,q))?'':hold?'hold':'offer';
   }
   const askSig=()=>JSON.stringify(filters());
   const askOn=()=>!!H.ask&&H.ask.sig===askSig();
@@ -887,7 +890,7 @@ export function mount(C) {
     if(!['fresh','ok','ready','live'].includes(r.state.kind)) return r.state.kind;
     return null;
   };
-  function matches(r, f=H) {
+  function matches(r, f=H, legacySearch=false) {
     return (f.sport==='all'||r.sport===f.sport) && (f.book==='all'||r.offer.platform===f.book)
       && (!f.stat||f.stat==='all'||statKey(r)===f.stat) && (!f.league||f.league==='all'||leagueKey(r)===f.league) && (!f.game||f.game==='all'||gameKey(r)===f.game)
       && (isExchange(f.book)?H.research.exchange.matches(r,f.side):f.side==='all'||sideMatches(r,f.side)) && (!f.onlyDiff||different(r))
@@ -896,7 +899,7 @@ export function mount(C) {
       && (!f.freshOnly||!unavailableReason(r))
       && (!f.movedOnly||r.offer.moved_from!=null)
       && (!f.soonOnly||(Date.parse(r.event.start_utc)>Date.now()&&Date.parse(r.event.start_utc)-Date.now()<=3600000))
-      && (!f.q||!foldQ(f.q)||searchText(r).includes(foldQ(f.q)))
+      && (!f.q||!foldQ(f.q)||(legacySearch?searchText(r).includes(foldQ(f.q)):searchLine(r,foldQ(f.q))))
       && (typeof f.ask!=='function'||f.ask(r));                                     /* genieall: the names and stats of a typed request */
   }
   /* N6 (site audit 2026-11-06): Side reads Grader's lean; a line with no lean (most NBA / NFL rows) is listed under each side its book
@@ -914,6 +917,90 @@ export function mount(C) {
   const SEARCH_TEXT=new WeakMap();
   const searchText=r=>{let t=SEARCH_TEXT.get(r);if(t==null){t=fold([r.player.name,r.player.team,r.event.label,r.market.stat_label,r.event.competition_label,...(Array.isArray(r.player.aka)?r.player.aka:[]),r.sport==='cs2'&&r.market.stat==='hs'?'HS head shots':''].join(' '));SEARCH_TEXT.set(r,t);}return t;};
   const supplemental=(id,sports)=>H.research?.exchange?.rows?.(id,sports)||[];
+  /* Board and market finder. Combine fields on one actual offer. Never borrow a
+     player's name from one line and its market, opponent or period from another. */
+  const searchFold=s=>plainWords(s).replace(/[łøđðßæœ]/g,x=>({ł:'l',ø:'o',đ:'d',ð:'d',ß:'ss',æ:'ae',œ:'oe'})[x]);
+  const CLUB_SEARCH=new Map();
+  for(const [sport,teams] of Object.entries(TEAMS))for(const entry of teams.split('|')){
+    const [name,codes='',...aliases]=entry.split(':'), hints=searchFold(entry);
+    for(const k of [name,...aliases,...codes.toLowerCase().split(',')])CLUB_SEARCH.set(sport+'|'+k,hints);
+  }
+  const SEARCH_NAMES=new WeakMap();
+  function searchNames(r){
+    let names=SEARCH_NAMES.get(r);
+    if(names===undefined){
+      const p=r.player, raw=searchFold(p.name), parts=raw.split(' ');
+      const team=t=>t&&CLUB_SEARCH.get(r.sport+'|'+String(t).toLowerCase())||t;
+      names=searchFold([raw,parts.length>1?parts[0][0]+' '+parts.slice(1).join(' '):'',
+        team(p.team),team(p.team_abbr),p.opponent,r.event.label,r.event.competition_label,
+        ...(Array.isArray(p.aka)?p.aka:[])].join(' '));
+      SEARCH_NAMES.set(r,names);
+    }
+    return names;
+  }
+  // Both spellings use the same market vocabulary. Identity stays sport|stat.
+  const synonym=s=>s.replace(/\bhead shots?\b/g,'headshots').replace(/\bshots? on target\b/g,'shots sot')
+    .replace(/\bshots? on goal\b/g,'shots sog').replace(/\b(?:3|three) (?:pt|pointers?|points?)(?: made)?\b/g,'threes')
+    .replace(/\brec (?=(?:y(?:ar)?ds|tds?|targets?)\b)/g,'receiving ')
+    .replace(/\bfantasy (?:scores?|points?|pts)\b/g,'fantasy')
+    .replace(/\b(?:blocked shots|blocks)\b/g,'blocks');
+  const STAT_QUERY={...STAT_WORD,...STAT_SET,'3pts':'threes',recs:'receptions',sog:'sog',sot:'sot'};
+  const statToken=t=>Object.hasOwn(STAT_QUERY,t)&&STAT_QUERY[t]||t;
+  const marketTerms=text=>synonym(searchFold(text)).split(' ').map(statToken).join(' ');
+  const BOX_STATS=new Set(['points','assists','rebounds','steals','blocks','goals','pass','rush','receiving']);
+  const SEARCH_MARKETS=new Map();
+  function searchMarket(code,label){
+    const k=code+'|'+label;
+    let value=SEARCH_MARKETS.get(k);
+    if(!value){
+      // Provider-specific opaque IDs carry no identity outside their book.
+      const id=/^(?:(?:pp|ud)_[a-z0-9_]*[0-9a-f]{12}|h\d+_)/.test(code)?'':String(code||'').replace(/^(?:pp|ud)_/,'');
+      const names=marketTerms(label)+' '+marketTerms(id);
+      value={names,box:[...BOX_STATS].filter(x=>within(names,x))};
+      if(SEARCH_MARKETS.size>=512)SEARCH_MARKETS.clear();
+      SEARCH_MARKETS.set(k,value);
+    }
+    return value;
+  }
+  let lastQuery;
+  function lineQuery(text){
+    if(lastQuery?.text===text)return lastQuery;
+    const t=genieSportWords(fold(text)).replace(/\b([1-4])([hqp])\b/g,(_,n,k)=>['','first','second','third','fourth'][n]+' '+({h:'half',q:'quarter',p:'period'})[k]);
+    const period=geniePeriodOf(t), raw=synonym(searchFold(t.replace(GENIE_PERIOD,' '))).split(' ').filter(Boolean);
+    const sports=raw.filter(w=>Object.hasOwn(SPORTS,w)), words=raw.filter(w=>!sports.includes(w));
+    const terms=words.map(w=>({word:w,stats:statToken(w).split(' ')}));
+    const box=new Set(terms.flatMap(o=>o.stats).filter(w=>BOX_STATS.has(w)));
+    return lastQuery={text,period,sports,terms,box,results:new WeakMap()};
+  }
+  function searchFits(q,sport,market,who){
+    if(q.sports.length&&!q.sports.every(s=>sport===s))return false;
+    const {names,box}=market;
+    if(q.box.size&&box.some(w=>!q.box.has(w)))return false;
+    return q.terms.every(({word,stats})=>{
+      if(stats.every(w=>within(names,w)))return true;
+      if(stats.length>1||BOX_STATS.has(stats[0]))return false;
+      if(word.length>2&&!Object.hasOwn(STAT_QUERY,word)&&names.includes(word))return true;
+      if(typeof who!=='string')who=searchNames(who);
+      return word.length<=2?within(who,word)||who.startsWith(word):who.includes(word);
+    });
+  }
+  function searchLine(r,text){
+    const q=lineQuery(text);
+    let hit=q.results.get(r);
+    if(hit===undefined){
+      hit=!!(q.period||q.sports.length||q.terms.length)&&geniePeriodMatches(r,q.period)&&
+        searchFits(q,r.sport,searchMarket(r.market.stat,r.market.stat_label),r);
+      q.results.set(r,hit);
+    }
+    return hit;
+  }
+  function searchDirectory(x,text,bookNames){
+    const q=lineQuery(text);
+    if(q.period||!q.terms.length&&!q.sports.length)return false;
+    const who=searchFold([x.short,...x.apps,...x.ids,...bookNames].join(' '));
+    if([...x.labels].some(label=>searchFits(q,x.sport,searchMarket(x.stat,label),who)))return true;
+    return q.terms.length===1&&!q.box.size&&!q.sports.length?null:false;
+  }
   const additionalCount=(id,sports)=>H.research?.exchange?.count?.(id,sports)||0;
   const isMore=r=>r.extra?.more===true&&r.sport===H.sport;   /* a prop only sportsbooks list (loadMore) */
   const boardSource=()=>isExtra(H.book)?H.extraRecs.concat(supplemental(H.book,allowed())):
@@ -2639,7 +2726,7 @@ export function mount(C) {
       if(H.sport!=='all')for(const r of liveOf(H.records)){if(r.sport!==H.sport&&!seen.has(r.sport)&&matches(r,all))seen.set(r.sport,r);if(seen.size>2)break;}
       title=`No ${esc(sport)}player matches “${esc(word)}”${esc(where)}`;note=n+(WAYS.length?'your search and filters':`your search “${esc(word)}”`);
       if(WAYS.length&&mine.some(r=>matches(r,{...all,sport:f.sport})))ways.push(back('Clear the filters, keep the search','qol-keep-search'));
-      for(const [s,r] of seen)ways.push(back(`${esc(fold(r.player.name).includes(foldQ(word))?r.player.name:r.event.label)} · ${esc(SPORTS[s])}`,'sport',s));
+      for(const [s,r] of seen)ways.push(back(`${esc(SPORTS[s])} · ${esc(r.player.name)} · ${esc(r.market.stat_label||r.market.stat)}`,'sport',s));
       if(H.sport!=='all'&&!seen.size)ways.push(back('Search all sports','sport','all'));
       if(f.book!=='all'&&!isExtra(f.book)&&!isExchange(f.book)&&on.some(r=>matches(r,{...f,book:'all'})))ways.push(back('Show all apps','book','all'));
       ways.push(back(WAYS.length?'Clear filters':'Clear search','clear-filters'));
@@ -6721,7 +6808,7 @@ export function mount(C) {
       <section id="hub-board-section">
         <div class="h-toolbar" aria-label="Board controls" role="group">
           <div id="hub-sports" class="h-sports" role="group" aria-label="Sport"></div>
-          <label class="h-search"><span class="u-sr">Search</span><input id="hub-q" type="search" placeholder="Search player, team or game" aria-label="Search all sports"></label>
+          <label class="h-search"><span class="u-sr">Search</span><input id="hub-q" type="search" placeholder="Player, team or stat" aria-label="Search players, teams and stats" aria-controls="hub-rows" aria-describedby="hub-count" autocomplete="off" autocorrect="off" autocapitalize="off"></label>
           <div id="hub-platform" class="h-segment h-platform" role="group" aria-label="Platform"><button data-hub="book" data-id="all" aria-pressed="true">All</button><button data-hub="book" data-id="prizepicks" aria-pressed="false" aria-label="PrizePicks (PP)" title="PrizePicks">PP</button><button data-hub="book" data-id="underdog" aria-pressed="false" aria-label="Underdog (UD)" title="Underdog">UD</button></div>
           <div class="h-pop-wrap"><button id="hub-filters-toggle" class="h-filter-toggle" data-hub="filters" aria-expanded="false" aria-controls="hub-filter-pop">Filters<span id="hub-filter-n" class="h-count-badge"></span></button>
             <div id="hub-filter-pop" class="h-pop" role="group" aria-label="Filters and sort" hidden>
@@ -7066,7 +7153,20 @@ export function mount(C) {
   for(const f of ['q','side','stat','league']) $('hub-'+f).addEventListener(f==='q'?'input':'change',()=>{if(f==='q'&&GENIE())return askTyped();H[f]=$('hub-'+f).value;H.page=0;paintBoard();});
   /* QOL 2026-11-07: the phone keyboard's Search key puts the keyboard away so the results show (the board filters as you type) */
   $('hub-q').enterKeyHint='search';
-  $('hub-q').addEventListener('keydown',e=>{const ask=e.key==='Enter'&&!e.isComposing&&GENIE()&&(H.asking||A.offer);if(ask){e.preventDefault();askBoard(ask);return;}
+  // The app and classic board need the same way back, including layouts where
+  // the optional desktop row-navigation handler is disabled.
+  const firstSearchResult=()=>$('hub-rows').querySelector('tr.h-row[data-record] .h-player');
+  $('hub-rows').addEventListener('keydown',e=>{
+    if(e.key!=='ArrowUp'||!H.q||e.isComposing||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+    if(e.target===firstSearchResult()&&$('hub-q').getClientRects().length){e.preventDefault();$('hub-q').focus();}
+  });
+  $('hub-q').addEventListener('keydown',e=>{
+    if(e.key==='ArrowDown'&&H.q&&!e.isComposing&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){
+      const first=firstSearchResult();
+      if(first&&first.getClientRects().length){e.preventDefault();first.focus();first.scrollIntoView({block:'nearest'});}
+      return;
+    }
+    const ask=e.key==='Enter'&&!e.isComposing&&GENIE()&&(H.asking||A.offer);if(ask){e.preventDefault();askBoard(ask);return;}
     if(e.key==='Enter'&&!e.isComposing&&!DESKTOP.matches){e.preventDefault();$('hub-q').blur();}});
   $('hub-sort').addEventListener('change',()=>{const k=$('hub-sort').value;if(SORT_KEYS.includes(k))setSort(k,sortDirOf(k));});
   $('hub-minGrade').addEventListener('change',()=>{H.minGrade=$('hub-minGrade').value;H.page=0;paintBoard();});
@@ -7232,7 +7332,7 @@ export function mount(C) {
   function mountResearch(late=false){
     if(H.research||!V3UI()||!window.ScoutResearch)return;
     try{
-    H.research=window.ScoutResearch.create({H,R,C,SPORTS,api,esc,when,allowed:()=>mineFirst(allowed()),gradeOrder,SORT_KEYS,EXTRA,key,boardFilter,matches,ready:()=>preferencesReady,
+    H.research=window.ScoutResearch.create({H,R,C,SPORTS,api,esc,when,allowed:()=>mineFirst(allowed()),gradeOrder,SORT_KEYS,EXTRA,key,boardFilter,matches,searchDirectory,ready:()=>preferencesReady,
       welcome:welcome||(MY_ON()?{member:R.me.member,get sports(){return H.my.v;},apps:[],focus:'board',pending:false,finish(){}}:undefined),exchanges,noteDeadline,openBoardLines:()=>liveOf(boardSource()),
       checkingSport:s=>!!(discovering||discoveryTimer||discoveryDeferred)&&waitForSport(s),
       gameKey,playerKey,mxRow,section,unavailableReason,refresh:paintBoard,filters,savePreferences,openCard,actions,cardOpen,

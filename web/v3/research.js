@@ -836,7 +836,14 @@
    const fantasyMarket = r=>/fantasy/i.test(r.name+' '+r.id+' '+r.alias);
    const shortMarkets={pra:'PRA',pr:'PTS + REB',pa:'PTS + AST',ra:'REB + AST',threes:'3PT made',stocks:'STL + BLK'};
    const longMarkets={pra:'Points rebounds assists',pa:'Points assists',ra:'Rebounds assists',pr:'Points rebounds',threes:'Threes 3pt 3 pointers made',stocks:'Steals blocks',hs:'HS Headshots'};
-   const marketMatches=(r,q)=>[r.name,r.short,r.alias,longMarkets[r.stat],SPORTS[r.sport],r.sport,...r.apps,...Array.from(r.ids,labelOf)].some(s=>marketText(s).includes(q));
+   function marketMatches(r,q){
+     const books=Array.from(r.ids,labelOf);
+     // Match words across a sport, one market and its available apps. Keep
+     // the previous compact spellings (such as "3ptmade") for short queries.
+     const hit=env.searchDirectory?.(r,marketSearch,books);
+     if(hit!=null)return hit;
+     return [...r.labels,r.short,longMarkets[r.stat],SPORTS[r.sport],r.sport,...r.apps,...books].some(s=>marketText(s).includes(q));
+   }
    const marketLogos = ids=>{
      const marks=Array.from(ids).slice(0,2).map(bookLogo).join('');
      return marks?'<span class="rx-market-marks" aria-hidden="true">'+marks+'</span>':'';
@@ -851,13 +858,14 @@
        if(!x){
          const name=String(r.market.stat_label||r.market.stat),pair=String(r.player.name||'').includes(' + ');
          const short=pair?name.replace(/\s*\(combo\)$/i,'')+' duo':shortMarkets[r.market.stat]||name;
-         x={id,name,short,pair,stat:r.market.stat,sport:r.sport,n:0,projected:0,apps:new Set(),ids:new Set(),alias:''};
+         x={id,name,short,pair,stat:r.market.stat,sport:r.sport,n:0,projected:0,apps:new Set(),ids:new Set(),labels:new Set(),alias:''};
          groups.set(id,x);
        }
        x.n++;
        if(finite(r.scout?.projection))x.projected++;
        x.apps.add(r.offer.platform_label||display(r.offer.platform));
        x.ids.add(r.offer.platform);
+       x.labels.add(r.market.stat_label||x.name);
        if(x.name!==r.market.stat_label&&r.market.stat_label)x.alias=r.market.stat_label;
      }
      return [...groups.values()].sort((a,b)=>Number(fantasyMarket(b))-Number(fantasyMarket(a))||b.n-a.n||a.id.localeCompare(b.id));
@@ -924,6 +932,11 @@
        }).join('')+'</section>').join('');
      const moreLinks=marketTab==='all'&&!q?(H.sport==='all'?allowed():[H.sport]).map(moreLink).join(''):'';
      setMarkup(results,(moreLinks?'<section class="rx-browse-more">'+moreLinks+'</section>':'')+(rows||(!moreLinks?'<p role="status">No matching markets in this view.</p>':'')));
+     const summary=dlg.querySelector('#rx-market-total');
+     if(summary){
+       const n=results.querySelectorAll('[data-rx=market]').length;
+       summary.textContent=n===1?'1 matching market':n+' matching markets';
+     }
      for(const b of dlg.querySelectorAll('[data-rx=market-tab]'))b.setAttribute('aria-pressed',String(b.dataset.rid===marketTab));
    }
    // Large slates keep the entire alternate catalog on the server. Search all
@@ -1026,8 +1039,8 @@
    function marketSheet(tab){
      marketSearch='';marketTab=tab||'all';
      const tabs=[['all','All'],...(directory.some(fantasyMarket)?[['fantasy','Fantasy']]:[]),...(directory.some(x=>x.pair)?[['pairs','Duos']]:[])];
-     openSheet('<h2 id="rx-title">Find a market</h2><div class="rx-market-tools"><input type="search" aria-label="Search markets" autocomplete="off" placeholder="Search a stat, sport or app" data-rxf="market-search">'+
-       (tabs.length>1?'<div>'+tabs.map(([k,name])=>button('market-tab',name,k)).join('')+'</div>':'')+'</div><div class="rx-market-results"></div>',
+     openSheet('<h2 id="rx-title">Find a market</h2><div class="rx-market-tools"><input type="search" aria-label="Search markets" autocomplete="off" autocorrect="off" autocapitalize="off" enterkeyhint="search" aria-controls="rx-market-results" aria-describedby="rx-market-total" placeholder="Stat, sport or app" data-rxf="market-search">'+
+       (tabs.length>1?'<div>'+tabs.map(([k,name])=>button('market-tab',name,k)).join('')+'</div>':'')+'</div><span id="rx-market-total" class="u-sr" role="status"></span><div class="rx-market-results" id="rx-market-results"></div>',
        '<div class="rx-market-rates" role="group" aria-label="Past hits on the board"><span>Past hits</span>'+
        button('market-format','Count','count','aria-pressed="'+(!H.marketRates)+'"')+
        button('market-format','%','rate','aria-label="Percentage" aria-pressed="'+!!H.marketRates+'"')+
@@ -1889,6 +1902,22 @@
    dlg.addEventListener('dragend',()=>dragging=null);
    dlg.addEventListener('dragover',ev=>{if(dragging!=null&&ev.target.closest('[data-idx]'))ev.preventDefault();});
    dlg.addEventListener('drop',ev=>{const dest=ev.target.closest('[data-idx]');if(dest&&dragging!=null){ev.preventDefault();move(dragging,Number(dest.dataset.idx));dragging=null;}});
+   dlg.addEventListener('keydown',ev=>{
+     if(dlg.dataset.kind!=='markets'||ev.isComposing||ev.ctrlKey||ev.altKey||ev.metaKey||ev.shiftKey)return;
+     const field=dlg.querySelector('[data-rxf=market-search]');
+     if(!field||!field.value.trim()||!['ArrowDown','ArrowUp','Enter'].includes(ev.key))return;
+     const rows=dlg.querySelectorAll('.rx-market-results [data-rx=market]');
+     if(!rows.length)return;
+     if(ev.target===field&&ev.key==='Enter'&&rows.length===1){
+       ev.preventDefault();
+       if(rows[0].dataset.rid===H.stat)dlg.close();
+       else selectMarket(rows[0].dataset.rid);
+     }else if(ev.target===field&&ev.key==='ArrowDown'){
+       ev.preventDefault();rows[0].focus();
+     }else if(ev.target===rows[0]&&ev.key==='ArrowUp'){
+       ev.preventDefault();field.focus();
+     }
+   });
    dlg.addEventListener('input',ev=>{
      const target=ev.target;
      if(target.dataset.rxf==='more-player'||target.dataset.rxf==='more-stat'){moreInput(target);return;}
