@@ -3,6 +3,7 @@
 from collections import defaultdict
 import hashlib
 import json
+import os
 import sqlite3
 import time
 
@@ -97,8 +98,10 @@ def _nfl(facts, stat, plays):
         return sum(distances) if stat == "fg_yards" else min(distances)
 
 
-def _read(db, wanted, at, deadline, team, league="nba", kicks=None):
+def _read(db, wanted, at, deadline, team, league="nba", kicks=None, report=None):
     if not wanted or len(wanted) > (128 if league == "nfl" else 80):
+        if report is not None:
+            report["pair_state"] = "player_limit" if wanted else "no_players"
         return {}
     sql = SQL.format(",".join("?" for _ in wanted))
     logs = defaultdict(dict)
@@ -106,9 +109,13 @@ def _read(db, wanted, at, deadline, team, league="nba", kicks=None):
     seen = set()
     for i, r in enumerate(db.execute(sql, [league, *wanted, listed.iso(at - contract.LOOKBACK), before, before])):
         if i >= 16000 or time.monotonic() >= deadline:
+            if report is not None:
+                report["pair_state"] = "row_limit" if i >= 16000 else "read_deadline"
             return {}
         pid, eid = str(r["athlete_id"]), str(r["event_id"])
         if (pid, eid) in seen:
+            if report is not None:
+                report["pair_state"] = "duplicate_box"
             return {}
         seen.add((pid, eid))
         if not eid.isascii() or not eid.isdigit():
@@ -148,12 +155,21 @@ def _read(db, wanted, at, deadline, team, league="nba", kicks=None):
     return logs
 
 
-def extension(db, rows, series, at, deadline, team, league="nba", kicks=None, people=()):
+def extension(db, rows, series, at, deadline, team, league="nba", kicks=None, people=(), report=None):
     """One indexed batch. Omit optional work before it can displace regular stats."""
-    if not rows or time.monotonic() >= deadline - .08:
-        return b""
+    # Operator-only bounded counts and reason codes. No input, ID or error text.
+    started = time.monotonic()
+    note = {}
     try:
-        deadline = min(deadline - .05, time.monotonic() + .20)
+        if not rows or started >= deadline - .08:
+            note["pair_state"] = "no_rows" if not rows else "reserve"
+            return b""
+        # NFL reads two seasons of final boxes and verified special teams.
+        # Allow a busy worker to finish that one batch within its league's
+        # remaining time. Keep the final reserve and the smaller NBA limit.
+        nfl = league == "nfl" and os.getenv("SPORTS_NFL_PAIR_BUDGET_1226", "1") == "1"
+        deadline = min(deadline - .05, time.monotonic() + (.45 if nfl else .20))
+        note["pair_budget_ms"] = round(1000 * (deadline - started))
         requests = contract.requests(rows, series, at, league, people)
         if league == "nfl":
             resolved = _resolve(db, requests, at, deadline, team)
@@ -163,17 +179,26 @@ def extension(db, rows, series, at, deadline, team, league="nba", kicks=None, pe
                 ids = [(aid, pid or resolved.get(name)) for (name, _), (aid, pid) in zip(slots, persons)]
                 if ids[0][1] and ids[1][1] and ids[0][1] != ids[1][1]:
                     verified[k] = stat if targets[k] == "full_game" else targets[k], slots, ids
+            note.update(pair_targets=len(targets), pair_matched=len(requests), pair_verified=len(verified))
+            if not verified:
+                note["pair_state"] = ("disabled" if not paired.active() else
+                                      "request_limit" if len(targets) > contract.MAX_PAIRS else
+                                      "identity" if targets else "no_eligible")
             requests = verified
         wanted = defaultdict(set)
         for stat, slots, people in requests.values():
             for (_, pid), (_, club) in zip(people, slots):
                 wanted[pid].add((team(league, club), stat))
-        if not wanted or time.monotonic() >= deadline:
+        if time.monotonic() >= deadline:
+            note["pair_state"] = "match_deadline"
             return b""
-        logs = _read(db, wanted, at, deadline, team, league, kicks)
+        if not wanted:
+            return b""
+        logs = _read(db, wanted, at, deadline, team, league, kicks, note)
         pairs = {}
         for k, (stat, slots, people) in requests.items():
             if time.monotonic() >= deadline:
+                note.setdefault("pair_state", "pack_deadline")
                 return b""
             sides = [logs.get((pid, team(league, club), stat)) for (_, pid), (_, club) in zip(people, slots)]
             if not all(sides):
@@ -186,10 +211,19 @@ def extension(db, rows, series, at, deadline, team, league="nba", kicks=None, pe
             pairs[k] = contract.pack(k, at, people, games)
             if league == "nfl":
                 pairs[k].append(people)
+        note["pair_ready"] = len(pairs)
+        note.setdefault("pair_state", "no_matching_boxes")
         if pairs:
             raw = b',"pair_games":' + json.dumps(pairs, separators=(",", ":"), allow_nan=False).encode() + b"}"
             if len(raw) <= contract.MAX_BYTES and time.monotonic() < deadline:
+                note["pair_state"] = "ready"
                 return raw
-    except (sqlite3.Error, TypeError, AttributeError, KeyError, ValueError, IndexError, OverflowError, OSError):
-        pass
+            note["pair_state"] = "payload_limit" if len(raw) > contract.MAX_BYTES else "encode_deadline"
+    except sqlite3.Error as exc:
+        note["pair_state"] = "interrupted" if getattr(exc, "sqlite_errorname", "") == "SQLITE_INTERRUPT" else "sqlite"
+    except (TypeError, AttributeError, KeyError, ValueError, IndexError, OverflowError, OSError):
+        note["pair_state"] = "invalid"
+    finally:
+        if report is not None:
+            report.update(note, pair_elapsed_ms=round(1000 * (time.monotonic() - started)))
     return b""

@@ -553,6 +553,9 @@ def _prepare(root, lg, at, stats, final, photo_rows=None, punters=None):
                              if not r[14] and offer_stats.accepts(lg, r, book)]
                 if lg == "nba" and book == "prizepicks" and nba_forms.enabled():
                     nba_cache = nba_forms.Pregame(capture["rows"] + other, binding)
+            elif (lg == "nfl" and book == "prizepicks" and capture["league"] == lg
+                  and capture["book"] == book and capture["v"] == 1):
+                stats["pair_source"] = "expired" if at > capture["at"] else "future"
         except (OSError, ValueError, KeyError, TypeError):
             pass
     if other:
@@ -753,7 +756,8 @@ def run(root, at=None, seconds=11):
                         stats["fantasy_deadline"] = 1
                         token = ""
                 paired = paired_games.extension(db, photo_rows.get("prizepicks"), out, at, deadline, team,
-                                                lg, kicks, punters if lg == "nfl" else ())
+                                                lg, kicks, punters if lg == "nfl" else (),
+                                                stats if lg == "nfl" else None)
             regular = dict(v=1, league=lg, at=at, token=token, series=out)
             context = {k: v for k, v in context.items() if k in active}
             data = json.dumps(dict(regular, supporting=context) if context else regular,
@@ -798,9 +802,12 @@ def run(root, at=None, seconds=11):
                 if details and len(data) - 1 + len(details) <= WIRE_LIMIT:
                     data = data[:-1] + details
                     stats["fantasy_bytes"] = len(details)
-            if lg == "nfl" and paired and len(data) - 1 + len(paired) <= WIRE_LIMIT:
-                data = data[:-1] + paired
-                stats["pair_bytes"] = len(paired)
+            if lg == "nfl" and paired:
+                if len(data) - 1 + len(paired) <= WIRE_LIMIT:
+                    data = data[:-1] + paired
+                    stats["pair_bytes"] = len(paired)
+                else:
+                    stats["pair_state"] = "wire_limit"
             tmp.write_bytes(data)
             os.replace(tmp, final)
             stats.update(ready=len(out.keys() & active), file_bytes=len(data), age=0)
