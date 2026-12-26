@@ -2067,20 +2067,37 @@ _MISS = object()
 _RESEARCH_READERS = {}  # bounded, read-only, worker-run lifetime; never used by member requests
 
 
-# One soccer player at a time, only in the offline research worker. A
+# Complete player pages only, in the offline research worker. A
 # StatObservation's source_key includes event, player, scope AND stat, so
 # filtering its current revisions after the query is equivalent only when
 # every row for this player fits. Otherwise retain the per-stat queries.
 _PLAYER_ROWS = {}
 
 
-def research_stats(path, signature, player, before):
-    if _EVENTS_ON[0] and (path, signature, player, before) in _PLAYER_ROWS:
-        return sorted(_PLAYER_ROWS[path, signature, player, before])
-    _PLAYER_ROWS.clear()
+def research_stats(path, signature, player, before, *, keep_previous=False):
+    key = (path, signature, player, before)
+    paired = keep_previous and _EVENTS_ON[0]
+    if paired:
+        for previous in list(_PLAYER_ROWS):
+            if previous[:2] != key[:2] or previous[3] != before:
+                del _PLAYER_ROWS[previous]
+    if _EVENTS_ON[0] and key in _PLAYER_ROWS:
+        _PLAYER_ROWS[key] = _PLAYER_ROWS.pop(key)
+        return sorted(_PLAYER_ROWS[key])
+    if not paired:
+        _PLAYER_ROWS.clear()
+    elif len(_PLAYER_ROWS) == 2:
+        del _PLAYER_ROWS[next(iter(_PLAYER_ROWS))]
+    # Two rotating queues share the original 2,000-row limit. If the
+    # requested page may be truncated, discard both and read it alone.
+    limit = 2000 - sum(len(rows) for page in _PLAYER_ROWS.values() for rows in page.values())
     con, owned = _history_reader(path, signature)
     try:
-        rows = store._latest_rows(con, 'stat', 'player_id=?', [player], before, 2000)
+        rows = store._latest_rows(con, 'stat', 'player_id=?', [player], before, limit)
+        if limit < 2000 and len(rows) >= limit:
+            del rows
+            _PLAYER_ROWS.clear()
+            rows = store._latest_rows(con, 'stat', 'player_id=?', [player], before, 2000)
         by_stat = {}
         for row in rows:
             by_stat.setdefault(row['stat'], []).append(row)

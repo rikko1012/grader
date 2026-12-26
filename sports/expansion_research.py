@@ -784,8 +784,11 @@ def _publish(sport, budget_s=20, results_at=None):
     # the same deadline. Leave the last 15% for never-read alternates.
     recovering = (sport == 'soccer' and len(active_keys - previous.keys()) >= 100
                   and os.getenv('SPORTS_SOCCER_RECOVERY_1226', '1') == '1')
+    read_stats = history.research_stats
     if recovering:
         from collections import Counter
+        from functools import partial
+        read_stats = partial(read_stats, keep_previous=True)
         member_deadline = deadline - max(0, budget_s) * .15
         def sibling(o):
             return tuple(str(o.get(x) or '') for x in ('start', 'platform', 'event_id', 'player_id'))
@@ -950,7 +953,7 @@ def _publish(sport, budget_s=20, results_at=None):
                     # Read the same complete player page needed by the facts
                     # below before the first count query. Oversized pages
                     # still use the ordinary per-stat path.
-                    history.research_stats(str(path), history._file_signature(path), identity['player_id'], before)
+                    read_stats(str(path), history._file_signature(path), identity['player_id'], before)
                 if component:
                     if comp not in catalogs:
                         catalog = path.parent / 'matches.json'
@@ -960,7 +963,7 @@ def _publish(sport, budget_s=20, results_at=None):
                     if sport == 'soccer':
                         # The facts block below needs this page anyway. Reuse it
                         # across the component parts and the player's siblings.
-                        history.research_stats(str(path), signature, identity['player_id'], before)
+                        read_stats(str(path), signature, identity['player_id'], before)
                         reader = _SoccerStore
                     with _research_reader(history, path, signature) as con:
                         entry['games'] = component_games(con, reader(history, path, signature), offer,
@@ -1090,7 +1093,7 @@ def _publish(sport, budget_s=20, results_at=None):
                 fk = (comp, page_sig, identity['player_id'], scope, before, frozenset(drop))
                 if fk not in fact_cache:
                     if sport == 'soccer' or batch_tennis:
-                        stats = history.research_stats(str(path), page_sig,
+                        stats = read_stats(str(path), page_sig,
                                                        identity['player_id'], before)
                     else:
                         with _research_reader(history, path, page_sig) as con:
