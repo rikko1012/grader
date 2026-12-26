@@ -418,6 +418,8 @@ def _by_words(q):
 
 def topics_of(question):
     q = " ".join(question.lower().replace("?", " ").split())
+    if _PLAYER_QUALITY.fullmatch(_plain(question)):
+        return ["stats", "history"]
     other, _ = _others(question)
     if other == "none":
         return []
@@ -492,6 +494,13 @@ _UNIT = re.compile(rf"(?:(?:so|ok|hey|please|and|can|could|you|tell me|explain|i
                    rf"|what (?:does|do|did) (?:{_A_UNIT}|the (?:units?|u)) (?:mean|stand for)|what (?:does|do|did) (?:you|u|they|it|this|grader) mean by {_A_UNIT}"
                    rf"|how (?:much|big|large) is {_A_UNIT}(?: worth)?|how (?:does|do) {_A_UNIT} work|(?:explain|define) {_A_UNIT}(?: to me)?"
                    rf"|(?:the )?meaning of {_A_UNIT}|units? (?:meaning|definition))(?: (?:here|on here|in betting))?")
+_PLAYER_QUALITY = re.compile(
+    r"(?:(?:so|ok|hey|please|tell me) )*(?:"
+    r"how good (?:is|are) (?:he|she|they|(?:this|the) player)"
+    r"|(?:is (?:he|she|(?:this|the) player)|are they) (?:any )?good"
+    r"|how(?:'s| is| has| have| does| do) (?:he|she|they|(?:this|the) player) (?:been )?play(?:ing)?"
+    r")"
+)
 
 
 def _plain(question):
@@ -553,6 +562,8 @@ def sure(question, stat="", line=None, sport="", opponent=""):
     q = _plain(question)
     if _UNIT.fullmatch(q):
         return ["unit"], None
+    if _PLAYER_QUALITY.fullmatch(q):
+        return ["stats", "history"], None
     other = _others(question)[0]
     if other:
         left = q
@@ -801,7 +812,12 @@ def _stat_words(doc, q):
 
 
 def _stat_rows(doc, q):
-    return (_stat_words(doc, q) or [r for r in ((doc.get("context") or {}).get("rows") or []) if r.get("label") and r.get("value") is not None])[:6]
+    named = _stat_words(doc, q)
+    if named:
+        return named[:6]
+    rows = [r for r in ((doc.get("context") or {}).get("rows") or []) if r.get("label") and r.get("value") is not None]
+    perf = [r for r in rows if r.get("group") not in ("Matchup", "Matchup research", "Line")]
+    return (perf or rows)[:6]
 
 
 def _cards(topics, doc, side, q, allowed):
@@ -1043,7 +1059,7 @@ def answer(doc, question, side, topics=None):
         if not any(w in ql for w in ("board", "all sports", "across", "tonight", "overall", "slate")):
             topics = [t for t in topics if t != "board_top"]
             asked = topics
-    if len(topics) > 1 and "stats" in topics and not _stat_words(doc, question):     # the whole stat list was not asked for
+    if len(topics) > 1 and "stats" in topics[1:] and not _stat_words(doc, question) and not re.search(r"\bstats?\b", question.lower()):     # trailing stats not asked for
         topics = [t for t in topics if t != "stats"]
     persona = persona_on()
     help_text = PERSONA_HELP if persona else HELP

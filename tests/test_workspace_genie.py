@@ -291,6 +291,42 @@ def test_the_stat_list_comes_only_when_asked():
     out = genie.answer(DOC, "how many times cleared", "over", ["history", "stats"])
     assert "Rating" not in " ".join(out["sentences"]) and [c["topic"] for c in out["cards"]] == ["history"]
     assert "Rating" in " ".join(genie.answer(DOC, "rating and history", "over", ["history", "stats"])["sentences"])
+    assert "Rating" in " ".join(genie.answer(DOC, "what are his stats and last 10", "over", ["history", "stats"])["sentences"])
+
+
+@pytest.mark.parametrize("q", ["How good is he", "How good is he?", "Is he good?", "Is he any good", "How good is this player?", "How has he been playing?"])
+def test_how_good_is_he_answers_with_stats_and_recent_results(q):
+    assert genie.sure(q, "Headshots", 15.5, "cs2", "Opp") == (["stats", "history"], None)
+    assert genie.topics_of(q) == ["stats", "history"]
+    out = genie.answer(DOC, q, "over")
+    text = " ".join(out["sentences"])
+    assert out["matched"] and out["topics"] == ["stats", "history"]
+    assert [c["topic"] for c in out["cards"]] == ["stats", "history"]
+    assert "Rating: 1.12" in text and "6 of the last 10" in text and "Grader's read" not in text
+
+
+def test_player_quality_does_not_steal_pick_or_qualified_questions():
+    assert genie.sure("is this a good pick?", "Headshots", 15.5, "cs2", "Opp") == (["pick"], None)
+    assert genie.sure("is the over any good", "Headshots", 15.5, "cs2", "Opp") is None
+    assert genie.sure("how good is he at home", "Points", 25.5, "nba", "NYK") is None
+    assert genie.sure("how good is he against Boston", "Points", 25.5, "nba", "NYK") is None
+
+
+def test_stat_rows_prefer_player_averages_over_matchup_metadata():
+    doc = dict(DOC, context={"rows": [
+        {"label": "Position", "value": "PG", "group": "Matchup"},
+        {"label": "Opponent", "value": "NYK", "group": "Matchup"},
+        {"label": "Teammates out", "value": 3, "group": "Matchup"},
+        {"label": "Player A", "value": "Out", "group": "Matchup"},
+        {"label": "Player B", "value": "Out", "group": "Matchup"},
+        {"label": "Player C", "value": "Out", "group": "Matchup"},
+        {"label": "Points, L5", "value": 24.2, "group": "Averages"},
+        {"label": "Points, L10", "value": 22.8, "group": "Averages"},
+    ]})
+    out = genie.answer(doc, "How good is he", "over")
+    assert out["cards"][0]["rows"] == [["Points, L5", "24.2"], ["Points, L10", "22.8"]]
+    pos = genie.answer(doc, "what is his position", "over", ["stats"])
+    assert pos["cards"][0]["rows"] == [["Position", "PG"]]
 
 
 @pytest.mark.parametrize("q", ["chance of the other side", "how often does the other side hit", "how many points will the other team get", "what is the projection for the other team",

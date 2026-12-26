@@ -4153,7 +4153,7 @@ export function mount(C) {
       <div class="h-gem-row"><button type="button" data-hub="genie-ok" data-id="0">Not now</button><button type="button" data-hub="genie-ok" data-id="1">Allow</button></div>
       <p class="h-gem-note"><a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></p></div>`;
   const permLine=()=>{const s=R.me.features?.genie_ai;return s!=='yes'&&s!=='no'?'':`<p class="h-gem-line"><span id="hub-ask-ai-s">Google’s Gemini ${s==='yes'?'reads':'does not read'} what you type here.</span> <button type="button" id="hub-ask-ai" data-hub="genie-ai" aria-describedby="hub-ask-ai-s">${s==='yes'?'Turn off':'Change'}</button></p>`;};
-  const plainSay=x=>(C.localSay||String)(x).replace(/That wish is outside my lamp\.\s*/,'').replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu,'').trim();
+  const plainSay=x=>(C.localSay||String)(x).replace(/That wish is outside my lamp\.\s*/,'').replace(/\s*Model\s+[0-9a-f]{6,}\.?/gi,'').replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu,'').trim();
   const phoneSheet=()=>launched('share')&&typeof navigator.share==='function'&&matchMedia('(pointer: coarse)').matches;
   const SUGGEST=['What is the projection?','How often did this line hit?','What is the head-to-head?','Is there a better line elsewhere?'];
   const ASKS=[['Should I take it?','Grader’s pick'],['How often did this line hit?','Past results'],['Who’s the best player on the team?','Best on team'],['What is the head-to-head?','Head-to-head'],['Is there a better line elsewhere?','Better line'],['What are the best props on the board?','Top on board'],['What is the projection?','Projection']];
@@ -4171,8 +4171,8 @@ export function mount(C) {
     const u=`<div class="h-chat-u"><span>${esc(turn.q)}</span></div>`;
     const body=turn.err?`<div class="h-chat-say"><p>${esc(turn.err)}</p></div>`:
       (persona&&turn.intro?`<p class="h-genie-intro">${esc(turn.intro)}</p>`:'')+
-      (turn.ans?.length?`<div class="h-chat-say"><p>${esc(turn.ans.map(x=>plain?plainSay(x):x).join(' '))}</p></div>`:'')+
-      (plain&&turn.cards?.length&&!turn.err?turn.cards.map(ansCard).join(''):'');
+      (turn.ans?.length?`<div class="h-chat-say"><p>${esc(turn.ans.map(x=>plain?plainSay(x):x).filter(Boolean).join(' '))}</p></div>`:'')+
+      (plain&&turn.cards?.length&&!turn.err?turn.cards.slice(0,1).map(ansCard).join(''):'');
     return `<div class="h-chat-turn">${u}<div class="h-chat-g"><span class="h-chat-av" aria-hidden="true">✦</span><div class="h-chat-b"><span class="h-chat-name">Genie</span>${body}</div></div></div>`;
   }
   function askHtml(r) {
@@ -4195,27 +4195,26 @@ export function mount(C) {
       <h5>Is there a better line elsewhere?</h5><p>${other.length?other.slice(0,8).map(x=>`${esc(x.offer.platform_label)} lists ${esc(x.offer.line)} (${esc(x.market.line_type)}), seen ${esc(when(x.offer.seen_at))}.`).join(' '):'No other platform offer is available for this exact event, player, stat and period.'} <button class="h-link" data-hub="card-tab" data-id="lines">Compare lines</button></p>
       <h5>What should I verify before tracking?</h5><p>Confirm ${esc(r.market.period_label)}, the ${esc(r.offer.platform_label)} line and offered side, the start time, and any player context. Grader rechecks the exact revision when you track.${s.stake_reason?' '+esc(s.stake_reason):''} <button class="h-link" data-hub="card-tab" data-id="stats">See saved stats</button></p></details>`;
   }
+  const pushGenieTurn=(item)=>{G.thread=[...G.thread.filter(x=>x.q.toLowerCase()!==item.q.toLowerCase()),item].slice(-4);};
   async function genieAsk(text,allow) {
     const r=rec(H.detail);if(!r||G.busy)return;
     const box=$('hub-ask-q'), q=(text||(box?box.value:'')||'').trim();
     G.q=q;
     if(!q){G.err='Type a question about this line first.';G.perm=null;paintBody();return;}
-    if(allow===undefined&&G.perm?.q===q)return permShow(G.at);                         /* this question waits for its answer already */
+    if(allow===undefined&&G.perm?.q===q)return permShow(G.at);
     if(allow===undefined)G.at=$('hub-ask')?.querySelector('[type=submit]').getBoundingClientRect();
-    const pushTurn=(item)=>{G.thread=[...G.thread.filter(x=>x.q.toLowerCase()!==item.q.toLowerCase()),item].slice(-4);};
     const ck=q.toLowerCase(), hit=allow===undefined&&G.cache.get(ck);
-    if(hit&&Date.now()-hit.t<90000){Object.assign(G,{busy:false,err:null,perm:null,ans:hit.ans,cards:hit.cards,intro:hit.intro});pushTurn({q,ans:hit.ans,cards:hit.cards,intro:hit.intro,err:null});paintBody();return;}
-    const tok=++G.seq;
-    const touch=matchMedia('(pointer: coarse)').matches;
-    if(touch)box?.blur();                                                              /* the keyboard would lie over the answer */
+    if(hit&&Date.now()-hit.t<90000){Object.assign(G,{busy:false,err:null,perm:null,ans:hit.ans,cards:hit.cards,intro:hit.intro});pushGenieTurn({q,ans:hit.ans,cards:hit.cards,intro:hit.intro,err:null});paintBody();return;}
+    const tok=++G.seq, touch=matchMedia('(pointer: coarse)').matches;
+    if(touch)box?.blur();
     Object.assign(G,{busy:true,err:null,ans:null,cards:null,perm:null});paintBody();
     try {
       const d=await api('genie',{sport:r.sport,book:r.offer.platform,id:r.offer.offer_id,revision:r.offer.revision,side:H.histSide,question:q,...(allow===undefined?{ask_first:true}:{ai_permission:allow})});
       if(R.me.features)R.me.features.genie_ai=d.ai_permission;
-      if(G.seq!==tok)return void(!G.busy&&!G.perm&&H.cardTab==='ask'&&paintBody());   /* another side or line by now: only the switch is new */
+      if(G.seq!==tok)return void(!G.busy&&!G.perm&&H.cardTab==='ask'&&paintBody());
       if(d.ai_permission==='ask'&&!d.sentences){G.perm={q};return;}
       G.ans=Array.isArray(d.sentences)?d.sentences.map(x=>(C.localSay||String)(x)):[];G.cards=Array.isArray(d.cards)?d.cards:null;G.quota=d.quota||null;G.intro=typeof d.intro==='string'?d.intro:null;
-      pushTurn({q,ans:G.ans,cards:G.cards,intro:G.intro,err:null});
+      pushGenieTurn({q,ans:G.ans,cards:G.cards,intro:G.intro,err:null});
       if(d.matched&&G.ans.length)G.cache.set(ck,{t:Date.now(),ans:G.ans,cards:G.cards,intro:G.intro});
     } catch(e) {
       if(G.seq!==tok)return;
@@ -4223,7 +4222,7 @@ export function mount(C) {
       if(c===429&&e.doc?.quota)G.quota=e.doc.quota;
       G.err=c===429?(e.doc?.error==='daily_limit_reached'?(R.me.features?.genie_persona&&!launched('ask')?"\u{1F9DE} Your wishes are spent for today. They reset at midnight UTC.":"You have used today's questions. They reset at midnight UTC."):'Too many questions in a minute. Try again shortly.')
         :c===409?'This line changed. Reopen it to ask about the current offer.':c===413?'Keep the question under 300 characters.':launched('ask')?'Answers are not available right now. Try again.':'The Genie is unavailable right now.';
-      pushTurn({q,ans:[],cards:null,intro:null,err:G.err});
+      pushGenieTurn({q,ans:[],cards:null,intro:null,err:G.err});
     } finally {if(G.seq===tok){G.busy=false;paintBody();if(G.perm)permShow(G.at);else{const o=$('hub-ask-out');if(touch)o?.focus({preventScroll:true});o?.lastElementChild?.scrollIntoView({block:'nearest'});}}}
   }
   /* at: the button just pressed. A second tap on that point must not land on an answer, and a press in the first moments is none (genie-ok) */
