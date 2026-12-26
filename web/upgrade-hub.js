@@ -1604,9 +1604,12 @@ export function mount(C) {
     const families=new Map();
     for(const r of sportRows){
       const id=statKey(r), family=families.get(id);
-      if(!family)families.set(id,{name:r.market.stat_label||r.market.stat,period:r.market.period,sport:r.sport});
-      else if(family.period!==r.market.period)family.mixed=true;
+      if(!family)families.set(id,{name:r.market.stat_label||r.market.stat,period:r.market.period,
+        period_label:r.market.period_label,sport:r.sport,pair:String(r.player?.name||'').includes(' + ')});
+      else if(!family.mixed&&family.period!==r.market.period&&
+        (!window.ScoutMetrics?.periodKey||window.ScoutMetrics.periodKey(family.period)!==window.ScoutMetrics.periodKey(r.market.period)))family.mixed=true;
     }
+    window.ScoutMetrics?.labelScopes?.(families);
     const markets=Array.from(families,([id,x])=>[id,(x.mixed&&window.ScoutMetrics?.familyName?window.ScoutMetrics.familyName(x.name):x.name)+
       (H.sport==='all'?' · '+SPORTS[x.sport]:'')]);
     if(QOL()&&new Set(markets.map(m=>m[1])).size<markets.length){      /* "Points" and the Points of two players together read as two names */

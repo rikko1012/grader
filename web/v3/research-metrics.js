@@ -94,6 +94,25 @@
   // Normalize display variants of an identical map scope, never the stat or line.
   const periodKey=value=>String(value||'').toLowerCase().replace(/[^a-z0-9]/g,'');
   const familyName=label=>String(label||'').replace(/^(?:[1-4][hqp]|(?:1st|2nd|3rd|4th|first|second|third|fourth) (?:half|quarter|period)|full (?:game|match)|maps? \d(?:[-+]\d)?)\s+/i,'')||label;
+  // Separate stat keys can share one title, e.g. Dota Kills for Maps 1-2 and Map 3.
+  // Only annotate actual collisions. Never rewrite a market key or combine providers.
+  function labelScopes(families){
+    const byName=new Map();
+    for(const x of families.values()){
+      if(x.mixed||x.periods&&x.periods.size!==1)continue;
+      const scope=x.periods?x.periods.values().next().value:x;
+      if(!scope.period)continue;
+      const key=x.sport+'|'+!!x.pair+'|'+String(x.name).toLowerCase();
+      if(!byName.has(key))byName.set(key,[]);
+      byName.get(key).push({x,id:periodKey(scope.period),label:scope.period_label||scope.period});
+    }
+    for(const group of byName.values())if(group.some(y=>y.id!==group[0].id)){
+      for(const {x,label} of group){
+        x.name+=' · '+label;
+        if(x.short)x.short+=' · '+label;
+      }
+    }
+  }
   function clean(x){
     const f={};
     if(!x||typeof x!=='object'||Array.isArray(x))return f;
@@ -244,7 +263,7 @@
     }
     return total.n?total:null;
   }
-  const kit={periodKey,familyName,replay,quoteUntil,consistent,payoutGap,active,pick,chance,grade,kind,lineTypes,entry,book,price,win,favorite,day,strings,ranges,sortKeys,clean,metrics,matches,order,gaps,lineKey,fold};
+  const kit={periodKey,familyName,labelScopes,replay,quoteUntil,consistent,payoutGap,active,pick,chance,grade,kind,lineTypes,entry,book,price,win,favorite,day,strings,ranges,sortKeys,clean,metrics,matches,order,gaps,lineKey,fold};
   if(typeof module==='object'&&module.exports)module.exports=kit;
   else root.ScoutMetrics=kit;
 })(globalThis);

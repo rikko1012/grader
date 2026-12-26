@@ -936,6 +936,7 @@
      for(const x of groups.values())if(x.periods.size>1){
        x.name=M.familyName(x.name);x.short=M.familyName(x.short);
      }
+     M.labelScopes?.(groups);
      return [...groups.values()].sort((a,b)=>Number(fantasyMarket(b))-Number(fantasyMarket(a))||b.n-a.n||a.id.localeCompare(b.id));
    }
    function drawMarkets(mode){

@@ -155,6 +155,22 @@ assert.equal(M.familyName('First TD Scorer'),'First TD Scorer');
 assert.equal(M.periodKey('maps1-2'),'maps12');
 assert.notEqual(M.periodKey('maps1-2'),M.periodKey('maps1-3'));
 
+const nameRows=[
+  {name:'Kills',short:'Kills',sport:'dota',period:'MAPS 1-2',period_label:'Maps 1-2'},
+  {name:'Kills',short:'Kills',sport:'dota',period:'MAP 3',period_label:'Map 3'},
+  {name:'Kills',sport:'dota',period:'MAP 3',pair:true},
+  {name:'Kills',sport:'cs2',period:'maps12'},
+  {name:'Headshots',sport:'cs2',period:'maps12'},
+  {name:'Points',sport:'nba',period:'full_game'},
+  {name:'Points',sport:'nba',period:'first_half',mixed:true},
+  {name:'Goals',sport:'soccer',period:'full_game'},
+  {name:'Goals',sport:'soccer',period:'Full Game'}
+];
+M.labelScopes(nameRows);
+assert.deepEqual(nameRows.map(x=>x.name),['Kills · Maps 1-2','Kills · Map 3','Kills','Kills','Headshots','Points','Points','Goals','Goals']);
+assert.equal(nameRows[0].short,nameRows[0].name);
+assert.equal(nameRows[1].period,'MAP 3');
+
 const skater={...row('nhl','shots_on_goal','Shots On Goal'),player:{name:'Brayden Point'}};
 assert(searchLine(skater,'Brayden Point'));
 assert(searchLine(skater,'NHL Brayden Point SOG'));

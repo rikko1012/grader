@@ -139,3 +139,52 @@ def test_shared_period_does_not_widen_when_a_book_no_longer_offers_it(phone):
     assert "1st quarter" in chip.inner_text()
     assert p.locator(ROW).count() == 1 and "Player 3" in p.locator(ROW).first.inner_text()
     assert not p.errors
+
+
+def test_dota_stat_labels_cover_raw_map_periods(phone, monkeypatch):
+    monkeypatch.setenv("SCOUT_DOTA_ENABLED", "1")
+    monkeypatch.setenv("SCOUT_BOARD_FIRST", "0")
+
+    def setup_dota(page):
+        now = time.time()
+        bets = [
+            line(1, now, "dota", stat="MAP 3 Kills", market__stat_label="Kills", period="MAP 3",
+                 market__period_label="Map 3", book="prizepicks"),
+            line(2, now, "dota", stat="MAPS 1-2 Kills", market__stat_label="Kills", period="MAPS 1-2",
+                 market__period_label="Maps 1-2", book="prizepicks"),
+            line(3, now, "dota", stat="MAPS 1-2 Kills", market__stat_label="Kills", period="Maps 1-2",
+                 market__period_label="Maps 1-2", book="underdog"),
+        ]
+        payload = board_of(bets, sport="dota", board_at=stamp(now))
+
+        def serve(route):
+            if parse_qs(urlsplit(route.request.url).query).get("sport") == ["dota"]:
+                route.fulfill(status=200, content_type="application/json", body=payload)
+            else:
+                route.fallback()
+
+        page.route(re.compile(r"/api/upgrade/board[?]"), serve)
+
+    p = phone(path="/#/board?sport=dota", w=390, setup=setup_dota, wait=".rx-markets-open")
+    p.set_default_timeout(4000)
+    for stat, period in (("MAP 3 Kills", "Map 3"), ("MAPS 1-2 Kills", "Maps 1-2")):
+        key = "dota|" + stat
+        text = "Kills · " + period
+        assert p.locator(f'.rx-market-rail [data-rid="{key}"]').inner_text().strip() == text
+        assert p.locator(f'#hub-stat option[value="{key}"]').text_content() == text
+    p.locator(".rx-markets-open").tap()
+    dialog = p.locator('dialog[data-kind="markets"]')
+    rows = dialog.locator('.rx-market-results [data-rx="market"]')
+    assert rows.count() == 2
+    for label in ("Kills · Map 3", "Kills · Maps 1-2"):
+        assert rows.filter(has_text=label).count() == 1
+    dialog.get_by_role("searchbox").fill("kills map 3")
+    assert rows.count() == 1 and "Kills · Map 3" in rows.first.inner_text()
+    rows.first.tap()
+    assert p.locator("#hub-stat").input_value() == "dota|MAP 3 Kills"
+    assert p.locator(ROW).count() == 1 and "Player 1" in p.locator(ROW).first.inner_text()
+    p.locator('.rx-market-rail [data-rid="dota|MAPS 1-2 Kills"]').tap()
+    assert p.locator("#hub-stat").input_value() == "dota|MAPS 1-2 Kills"
+    assert p.locator(ROW).count() == 2 and not p.locator(ROW).filter(has_text="Player 1").count()
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not p.errors
