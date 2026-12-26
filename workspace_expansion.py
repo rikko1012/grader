@@ -1043,6 +1043,64 @@ def _quote_deadline(offers, clocks):
     return min(ends)
 
 
+def _board_samples(records, index, sources, now):
+    """Show the verified card log at this exact line, without a forecast join.
+
+    Only the response copy gets the three finite windows. Neither the graded
+    row, the forecast inputs, the bookmaker join nor the slip index changes.
+    """
+    due = float("inf")
+    if os.getenv("SCOUT_RESEARCH_SAMPLES_1226", "1") == "0":
+        return records, due
+    shown = None
+    for i, r in enumerate(records):
+        try:
+            if r.get("price_ladder_only") or (r.get("history") or {}).get("l10"):
+                continue
+            price = r["offer"]
+            key = price["platform"], price["offer_id"]
+            item = index.get(key)
+            if not item or item.get("forecast") or not (item.get("athlete_log") or item.get("first_half_log")):
+                continue
+            o, log = item["offer"], item["research"]
+            f = sources[key[0]]
+            if (f.get("ok") is not True or f.get("carried") or log.get("games") or log.get("error")
+                    or price.get("revision") != o["revision"] or price.get("line") != o["line"]
+                    or r["market"]["stat"] != o["stat"] or r["market"]["period"] != o["scope"]
+                    or r["event"]["status"] != "scheduled"):
+                continue
+            def stamp(v):
+                t = datetime.fromisoformat(v.replace("Z", "+00:00"))
+                if not t.tzinfo:
+                    raise ValueError
+                return t.timestamp()
+            until = min(stamp(o["start"]), stamp(o["observed_at"]) + 300)
+            if r["sport"] == "tennis" and r.get("view_only") and item.get("athlete_log"):
+                from offer_contracts import tennis_player_log
+                proof = item["athlete_log"]
+                games = tennis_player_log.games(o, proof, now)
+                kind = "player"
+                until = min(until, stamp(proof["as_of"]) + 1200)
+            elif r["sport"] == "soccer" and o["scope"] == "first_half" and item.get("first_half_log"):
+                from offer_contracts import soccer_first_half
+                games = soccer_first_half.games(o, log, item["first_half_log"], now)
+                kind = "first_half_starts"
+            else:
+                continue
+            if not games or not now < until or stamp(o["observed_at"]) > now:
+                continue
+            sample = {"kind":kind, "until":int(until * 1000), "line":o["line"],
+                      "avg10":round(sum(g["value"] for g in games[:10]) / min(len(games), 10), 3),
+                      **{"l"+str(n):_tally(games, o["line"], n) for n in (5, 10, 20)}}
+            if shown is None:
+                shown = records.copy()
+            shown[i] = dict(r, research_sample=sample)
+            due = min(until, due)
+        except (ValueError, KeyError, IndexError, AttributeError, TypeError, OverflowError, OSError):
+            continue
+    return shown if shown is not None else records, due
+
+
 def _soccer_board_games(records, index, cards, sources, now):
     """Display-only game filters, never a player, prediction, or receipt join."""
     if os.getenv("SCOUT_SOCCER_BOARD_GAMES", "1") != "1":
@@ -1311,6 +1369,9 @@ def _build(srv, sport):
     extras, pages = ladder.add(doc, now, index, cards, records) if not quote_only else ([], None)
     if sport == "soccer" and not quote_only:
         records = _soccer_board_games(records, index, cards, sources, now)
+    sample_due = float("inf")
+    if not quote_only:
+        records, sample_due = _board_samples(records, index, sources, now)
     eligible += len(extras)
     shown_view += len(extras)
     # remembered only while the offer is current (bounded by the board itself)
@@ -1345,7 +1406,11 @@ def _build(srv, sport):
     # Keep that book's original expiry through every cache, even without an ETag.
     deadline = _quote_deadline(extras + [o for o in doc.get('offers', []) if isinstance(o, dict)
                                and (o.get('platform'), o.get('offer_id')) in current], clocks)
+    deadline = min(deadline, sample_due)
+    import publication_watch
+    gap = publication_watch.advance(prev, records, now)
     _SNAP[sport] = {'etag': etag if isinstance(etag, str) else None,
+                    'publication_watch': gap,
                     'primary_parity': primary_offer_parity.check(
                         doc, records, index, now, admitted=admitted, cards=cards, clocks=clocks,
                         pending=pending, show_pending=view_only_on(), invalid=invalid, closed=closed),

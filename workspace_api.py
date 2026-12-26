@@ -341,6 +341,7 @@ def reset():
     if "board_first" in sys.modules:
         sys.modules["board_first"].reset()
     _PRIVATE.clear()
+    _SNAP.pop("publication_watch", None)
     _SNAP.update(at=0.0, body=None, index={}, props={}, last={}, doc=None, gen=0, feeds={})
     _HITS_DOC.update(body=None, at=0.0, ttl=HITS_TTL, key=None, cursor=0, rows={}, sigs={}, open=None, built_for=None, published=None)
     _hits_reset()
@@ -746,7 +747,9 @@ def _build(srv):
                        "letter_hold": lc.hold_info("cs2")}, default=str, separators=(",", ":")).encode()
     if _SNAP["body"] == body:
         body = _SNAP["body"]                    # identical bytes: the same object, so nothing is compressed again
-    _SNAP.update(at=time.time(), body=body, index=index, props=props, feeds=feeds, gen=_SNAP["gen"] + 1, ua=units_all.key())
+    import publication_watch
+    audit = publication_watch.advance(_SNAP, records, time.time())
+    _SNAP.update(at=time.time(), body=body, index=index, props=props, publication_watch=audit, feeds=feeds, gen=_SNAP["gen"] + 1, ua=units_all.key())
     if _HITS_FILL["srv"] is not None:              # site audit N3: once /hits is read here, each new board is filled in the background
         _hits_kick(srv, _SNAP)
     return 200, body
@@ -2169,6 +2172,10 @@ def get_book_lines(h, srv, q, member, scratch, name):
     out["feeds"] = {pid: v for pid, v in feeds.items() if v}
     out["about"] = {pid: {"group": a.get("group"), "priced": [s for s in a.get("priced") or [] if s in sports]}
                     for pid, a in (doc.get("about") or {}).items() if isinstance(a, dict)}
+    # An explicit withdrawal also removes the kept last-good hub count.
+    if book_providers.state("epick").get("withdrawn") is True:
+        for part in ("books", "about", "feeds", "kept"):
+            out.get(part, {}).pop("epick", None)
     return h.send(200, out)
 
 
@@ -2515,8 +2522,10 @@ def _ready_board(srv, sport):
     if sport in ("cs2", "lol"):
         snap = dict(snap)                               # their one snapshot slot is overwritten in place by the next build
     body = grade_every.board_body(sport, _held_body(sport, snap["body"], snap), wait=True)
-    return grade_every.tail_body(sport, body, _with_comparison(sport, snap, body, workspace_ready.LEAD_S if workspace_ready.behind() else 0.0),
-                                 wait=True), snap
+    import member_coverage
+    with member_coverage.preparing(sport, snap, None, body, grade_every):
+        return grade_every.tail_body(sport, body, _with_comparison(sport, snap, body, workspace_ready.LEAD_S if workspace_ready.behind() else 0.0),
+                                     wait=True), snap
 
 
 _STD_READY, _STD_FAILED = {}, {}                     # one lock per sport; when its board could not be made (asked again STD_AGAIN_S later)
@@ -2559,7 +2568,9 @@ def _league_board(srv, sport):
         return None, None, None
     body = grade_every.board_body(sport, _held_body(sport, (listing or snap)["body"], snap), wait=True)
     if snap:
-        body = grade_every.tail_body(sport, body, _with_comparison(sport, snap, body, workspace_ready.LEAD_S if workspace_ready.behind() else 0.0), wait=True)
+        import member_coverage
+        with member_coverage.preparing(sport, snap, listing, body, grade_every):
+            body = grade_every.tail_body(sport, body, _with_comparison(sport, snap, body, workspace_ready.LEAD_S if workspace_ready.behind() else 0.0), wait=True)
     return body, snap, listing
 
 
@@ -2635,6 +2646,8 @@ def _line_for(srv, sport, book, rid):
         if not book_providers.enabled(book) or sport not in p["sports"]:
             return None
         import workspace_books
+        if workspace_books.withdrawn(book):
+            return None
         fn = lambda: workspace_books.line_doc(srv, sport, book, rid)
     elif sport == "cs2":
         # CS2 and LoL publish by replacing fields of the same mapping. Copy its
@@ -2715,7 +2728,8 @@ def _line_for(srv, sport, book, rid):
     key = ("ws_line", sport, book, rid) + dfs_platforms.key(book) + state
     if book == "dabble":
         return book_providers.shared_with_dabble(srv, key, compute, (sport,), ttl=LINE_TTL)
-    return srv.shared(key, compute, ttl=LINE_TTL)
+    result = srv.shared(key, compute, ttl=LINE_TTL)
+    return None if book == "epick" and book_providers.state(book).get("withdrawn") is True else result
 
 
 def get_line(h, srv, q, member, scratch, name):

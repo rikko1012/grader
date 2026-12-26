@@ -56,6 +56,7 @@ _SNAP = _empty()
 def reset():
     """Tests: forget the board."""
     _SNAP.clear()
+    _SNAP.pop("publication_watch", None)
     _SNAP.update(_empty())
     with _MOVES_LOCK:
         _MOVES.clear()
@@ -568,7 +569,9 @@ def _build(srv):
     out = json.dumps({"sport": "lol", "version": None, "board_at": at, "feeds": feeds, "records": records}, default=str, separators=(",", ":")).encode()
     if _SNAP["body"] == out and _SNAP.get("portrait_sources") == (bdoc.get("portrait_sources") or {}):
         out = _SNAP["body"]
-    _SNAP.update(at=time.time(), mtime=mt, body=out, index=index, props=props, feeds=feeds, series=series, gen=_SNAP["gen"] + 1, ua=_ua_key(), src=body,
+    import publication_watch
+    audit = publication_watch.advance(_SNAP, records, time.time())
+    _SNAP.update(at=time.time(), mtime=mt, body=out, index=index, props=props, publication_watch=audit, feeds=feeds, series=series, gen=_SNAP["gen"] + 1, ua=_ua_key(), src=body,
                  portrait_sources=bdoc.get("portrait_sources") or {}, fantasy_until=until)
     return 200, out
 

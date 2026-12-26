@@ -131,6 +131,13 @@ def test_dynamic_history_changes_the_card_only(monkeypatch):
                                 games=[dict(event_id=v["match"], date=v["start"], known_at=v["known_at"],
                                             opponent=v["rival"], value=12, source="espn") for v in p])
     body, series = build()
-    assert body == original and len(series) == 2
+    new = json.loads(body)
+    windows = new["records"][0].pop("research_sample")
+    assert windows["kind"] == "player" and windows["l10"]["n"] == len(series) == 2
+    assert new == json.loads(original)
+    monkeypatch.setenv("SCOUT_RESEARCH_SAMPLES_1226", "0")
+    assert build()[0] == original
+    monkeypatch.delenv("SCOUT_RESEARCH_SAMPLES_1226")
     p[0]["provider"] = "tennis:prizepicks:999"
-    assert not build()[1]
+    changed, series = build()
+    assert not series and changed == original

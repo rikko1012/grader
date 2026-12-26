@@ -1462,23 +1462,35 @@ export function mount(C) {
   /* qa-boards-1210 (boards-3): the open tab's own open lines - an extra book's rows (boardSource), else the board's */
   const tabLines = () => isExtra(H.book)||isExchange(H.book)?liveOf(boardSource()):currentLines();
   /* one hit-strip cell: the rate on the cell, the exact counts in its tooltip; a window with fewer games than its size says so there */
+  // These are the card's verified past results. Keep them out of the
+  // shared model, edge sorting, opponent logs and season filters.
+  function researchWindows(r) {
+    const p=r.research_sample;
+    if(!p||p.line!==r.offer?.line||!Number.isFinite(p.until)||Date.now()>=p.until)return null;
+    if(!((r.sport==='tennis'&&p.kind==='player'&&r.view_only)||
+        (r.sport==='soccer'&&p.kind==='first_half_starts'&&r.market?.period==='first_half')))return null;
+    return p;
+  }
+  const shownWindow=(r,w)=>C.tallies(r)[w]||researchWindows(r)?.[w];
   function stripCell(r,w,label) {
-    const t=C.tallies(r)[w], side=r.scout.side, opp=r.player.opponent||'this opponent';
+    const own=C.tallies(r)[w], alt=!own&&researchWindows(r);
+    const t=own||alt?.[w], side=r.scout.side, opp=r.player.opponent||'this opponent';
+    const scope=alt?(alt.kind==='player'?'Player history only. Matchup unverified. ':'First half in verified starts only. '):'';
     const what=n=>w==='h2h'?`of the last ${n} ${n===1?'meeting':'meetings'} with ${opp}`:w==='season'?`of ${n} ${t?.season?t.season+' ':''}season ${n===1?'result':'results'}`:`of the last ${n} at this line`;
     if(!t||!t.n) {
       // the shared CS2 pass has not reached this row yet: a quiet placeholder that fills in when it arrives
       if((r.sport==='dota'||w!=='l10'||C.hltvL10?.(r))&&C.hitsPending(r)) return `<span class="h-hit h-hit-wait" role="img" aria-label="${label} loading"></span>`;
-      const none=w==='h2h'?`No past meetings with ${opp} at this line`:w==='season'?'No completed results this season at this line':'No completed results at this line';
+      const none=alt?(w==='h2h'?'No verified matchup for this history':'Season sample unavailable'):w==='h2h'?`No past meetings with ${opp} at this line`:w==='season'?'No completed results this season at this line':'No completed results at this line';
       return `<span class="h-hit empty" title="${esc(none)}" aria-label="${label}: ${esc(none)}">—</span>`;
     }
     const few=w[0]==='l'&&t.n<Number(w.slice(1))?` (${t.n} ${t.n===1?'game':'games'} on file)`:'';
     if(!side) {
-      const text=`${t.over} Over, ${t.under} Under, ${t.push||0} pushes ${what(t.n)}${few}`;
+      const text=`${scope}${t.over} Over, ${t.under} Under, ${t.push||0} pushes ${what(t.n)}${few}`;
       return `<span class="h-hit h-hit-both" title="${esc(text)}" aria-label="${label}: ${esc(text)}">${t.over}-${t.under}</span>`;
     }
     /* ar-1130 (finding D): the rate reads out of DECIDED results (pushes apart), the card's hitFrac rule; pushes only -> '—' */
     const hit=countOf(t,side), dec=decidedOf(t), rate=dec?hit/dec:null;
-    const text=`${hit} ${sideWord(side)} ${what(t.n)}${t.push?` (${hit} of ${dec} decided)`:''}, ${t.push||0} pushes${few}`;
+    const text=`${scope}${hit} ${sideWord(side)} ${what(t.n)}${t.push?` (${hit} of ${dec} decided)`:''}, ${t.push||0} pushes${few}`;
     if(rate==null) return `<span class="h-hit empty" title="${esc(text)}" aria-label="${label}: ${esc(text)}">—</span>`;
     if(P('hit_samples')&&!H.marketRates) {   /* SCOUT_PARITY_HIT_SAMPLES: the sample on the cell ("6/10"), the % in its tooltip */
       const full=`${text} (${Math.round(rate*100)}%)`;
@@ -1489,7 +1501,7 @@ export function mount(C) {
   /* card-and-chips 2026-11-06: a row with no side shows "Over-Under" counts ("3-2"): its phone labels say so ("L5 O-U"); a row with no
      past result in any window (and none still loading) gets no strip line on the phone card at all (h-nohits), not five dashes */
   const stripHtml = r => `<div class="h-strip">${STRIP.map(([w,l])=>`<span class="h-strip-cell h-s-${w}" data-label="${l}${r.scout.side?'':' O-U'}">${stripCell(r,w,l)}</span>`).join('')}</div>`;
-  const noHits = r => STRIP.every(([w])=>!C.tallies(r)[w]?.n)&&!C.hitsPending(r);
+  const noHits = r => STRIP.every(([w])=>!shownWindow(r,w)?.n)&&!C.hitsPending(r);
   /* Edge vs break-even (owner 2026-11-05): the row's current Grader chance minus the platform's published per-pick break-even.
      Underdog standard at a 1.0x pick: the gradecore payout table (gradecore/payouts.py, Underdog's published payouts, the server sends
      the value and its source). With the parity payload (r.parity.be: Underdog's table and PrizePicks' help-center table, verified by
@@ -2221,9 +2233,9 @@ export function mount(C) {
   const hasRun=f=>num(f?.streak)&&f.streak>1&&(f.run==='O'||f.run==='U');
   function cardPast(r) {
     if(r.comparison_only)return [];
-    const sd=r.scout.side, t=C.tallies(r);
+    const sd=r.scout.side;
     return STRIP.map(([w,l])=>{
-      const x=t[w], cell=stripCell(r,w,l);
+      const x=shownWindow(r,w), cell=stripCell(r,w,l);
       if(/class="h-hit empty"/.test(cell))return '';
       const dec=x?decidedOf(x):0, share=dec?(sd?countOf(x,sd):x.over)/dec:null;
       return `<span class="pc-n pc-w pc-w-${w}${share==null||!sd?'':share>=.6?' pc-good':share>=.4?'':' pc-poor'}"${share==null?'':` style="--p:${(share*100).toFixed(0)}%"`}><small>${l}${sd?'':' O-U'}</small>${cell}<i class="pc-lvl" aria-hidden="true"></i></span>`;
@@ -2328,7 +2340,10 @@ export function mount(C) {
     /* the projection, or the row's own form estimate for a line with no graded projection */
     const v=num(s.projection)?s.projection:num(r.dota_estimate?.projection)?r.dota_estimate.projection:null, est=v==null?/title="([^"]*)">([\d.]+)<small>([^<]*)/.exec(historyProjection(r))?.slice(1):null;
     const {edge,books}=cardEdge(r), past=cardPast(r), facts=cardFacts(r,f,sub);
-    const own=[edge,v!=null?figure('Proj',`<b>${v.toFixed(1)}</b>`):est?figure(esc(est[2]),`<b>${Number(est[1]).toFixed(1)}</b>`).replace('<span ',`<span title="${est[0]}" `):'',num(f?.avg)?figure('L10 avg',`<b>${f.avg.toFixed(1)}</b>`):'',books].filter(Boolean);
+    const sample=!num(f?.avg)&&researchWindows(r);
+    const avgLabel=sample?.l10?.n===1?'Last game':'L'+sample?.l10?.n+' avg';
+    const own=[edge,v!=null?figure('Proj',`<b>${v.toFixed(1)}</b>`):est?figure(esc(est[2]),`<b>${Number(est[1]).toFixed(1)}</b>`).replace('<span ',`<span title="${est[0]}" `):'',num(f?.avg)?figure('L10 avg',`<b>${f.avg.toFixed(1)}</b>`):sample&&num(sample.avg10)?figure(avgLabel,`<b>${sample.avg10.toFixed(1)}</b>`):'',
+      sample?figure('History',sample.kind==='player'?'<b>Player only</b>':'<b>1H starts</b>','',sample.kind==='player'?'Player history only. Matchup unverified.':'First half in verified starts only.'):'',books].filter(Boolean);
     const take=n=>facts.splice(0,Math.max(0,n)).sort((x,y)=>/pc-n-opp/.test(x)-/pc-n-opp/.test(y));   /* the opponent's place stands last, where its words have room */
     if(past.length)past.push(...take(6-past.length));
     // The compact card footer is only one line. Give each available quote its

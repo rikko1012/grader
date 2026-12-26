@@ -47,13 +47,16 @@ def test_outer_answer_and_preview_do_not_freeze_a_failed_grade(monkeypatch, spor
 def test_cold_observation_has_bounded_time_and_is_not_repeated(monkeypatch):
     seen = []
     class Observer:
+        thread = None
+
         def read(self, fn, wait):
             seen.append(wait)
             return {"value": fn()} if wait >= 6 else {}
     monkeypatch.setattr(site_watch, "_side", lambda name: Observer())
     monkeypatch.setattr(site_watch.member_coverage, "collect", lambda now: {"read": now})
     monkeypatch.setenv("SCOUT_MEMBER_COVERAGE","1")
-    assert site_watch._board_totals(30) == {"read": 30}
+    # The cold observer gets the same budget as _startup_coverage.
+    assert site_watch._board_totals(30, wait=18.) == {"read": 30}
     assert len(seen) == 1 and 6 <= seen[0] <= 20
     monkeypatch.setenv("SCOUT_MEMBER_COVERAGE","0")
     assert site_watch._board_totals(31) is False

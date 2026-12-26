@@ -44,7 +44,14 @@ def test_same_board_and_limited_card_scope(facts, monkeypatch):
     assert [r["value"] for r in log.games(o,q,b,now)] == [0,1]
     old = view._build(None, "soccer")[1]
     doc["soccer_first_half"] = {view._key(o):b}
+    after = json.loads(view._build(None, "soccer")[1])
+    proof = after["records"][0].pop("research_sample")
+    assert proof["avg10"] == 0.5
+    assert proof["kind"] == "first_half_starts" and proof["l10"] == dict(n=2,over=1,under=1,push=0)
+    assert json.loads(old) == after
+    monkeypatch.setenv("SCOUT_RESEARCH_SAMPLES_1226", "0")
     assert view._build(None, "soccer")[1] == old
+    monkeypatch.delenv("SCOUT_RESEARCH_SAMPLES_1226")
     (r,) = json.loads(old)["records"]
     rid = r["offer"]["offer_id"]
     assert "first_half_log" in view._SNAP["soccer"]["index"]["underdog",rid]

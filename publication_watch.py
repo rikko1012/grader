@@ -1,0 +1,149 @@
+"""Notice a loss of player data even if another good board arrives between site checks.
+
+Each new snapshot is checked while its records are already available. Only
+small in-memory signatures of the offers survive, independent of matched
+athlete IDs. Only times and totals reach the private monitor. No disk,
+network, raw provider data, member state or work on the read path.
+"""
+from __future__ import annotations
+
+import os
+
+DAY = 86400
+LIMIT = 12
+
+
+def _sample(records):
+    # The keyed hash is process-local. Never use it to transfer results,
+    # identify a player, change a line or carry state across a restart.
+    current = {}
+    for rec in records:
+        if rec.get("price_ladder_only") or rec.get("sleeper_listing_only"):
+            continue
+        o, m, e = rec.get("offer") or {}, rec.get("market") or {}, rec.get("event") or {}
+        if not (o.get("platform") and o.get("offer_id") and e.get("start_utc") and
+                o.get("line") is not None and m.get("stat") and m.get("period")):
+            continue
+        key = hash((o["platform"], o["offer_id"], o["line"], e["start_utc"], m["stat"], m["period"]))
+        h = ((rec.get("history") or {}).get("l10") or {}).get("n")
+        sc = rec.get("scout") or {}
+        # A form estimate inferred later from payout proves neither.
+        full = type(h) is int and h > 0
+        alt = ((rec.get("research_sample") or {}).get("l10") or {}).get("n")
+        # A player-only log may graduate to full verified history. The
+        # reverse loses matchup evidence, even if the same games remain.
+        bits = (int(full or (type(alt) is int and alt > 0)) + 4 * full
+                + 2 * bool(sc.get("forecast_at") and sc.get("model_version")))
+        # Never attribute a loss to one of two rows with the very same ID.
+        current[key] = bits if key not in current else None
+    return current
+
+
+def _next(prior, current, now):
+    start = prior.get("start")
+    history = [x for x in prior.get("closed", ()) if 0 <= now - x[0] < DAY]
+    count = prior.get("count", 0)
+    gone = prior.get("retired", 0)
+    waiting = {}
+    for k, bits in (prior.get("waiting") or {}).items():
+        received = current.get(k)
+        if received is None:
+            gone += 1
+        elif received & bits != bits:
+            waiting[k] = bits
+    old = prior.get("samples") or {}
+    for k, bits in current.items():
+        last = old.get(k)
+        if last and bits is not None and last & ~bits:
+            if k not in waiting:
+                count += 1
+            waiting[k] = waiting.get(k, 0) | (last & ~bits)
+    if start and (now < start or (now == start and not waiting)):
+        return dict(prior, unread=True)
+    result = {"samples":current}
+    if waiting:
+        result.update(start=start or now, count=count, retired=gone, waiting=waiting)
+    elif start and start < now:
+        history.append((start, now, count, gone))
+    if history:
+        result["closed"] = history[-LIMIT:]
+    return result
+
+
+def advance(prev, records, now):
+    if os.environ.get("SCOUT_PUBLICATION_WATCH", "1") == "0":
+        return {}
+    prior = (prev or {}).get("publication_watch") or {}
+    try:
+        return _next(prior, _sample(records), now)
+    except Exception:  # a malformed observation cannot prevent publication
+        return dict(prior, unread=True)
+
+
+def summary(snap):
+    state = snap.get("publication_watch") or {}
+    if not (state.get("closed") or state.get("waiting") or state.get("unread")):
+        return {}
+    return {"active": len(state.get("waiting") or {}),
+            "since": state.get("start"), "at": snap.get("built_at") or snap.get("at"),
+            "retired": state.get("retired", 0), "closed": state.get("closed") or [],
+            "unread": bool(state.get("unread"))}
+
+
+def _time(t, now):
+    return type(t) in (int, float) and 0 < t <= now
+
+
+def judge(sport, report, mem, now, level, note, pending, clear_s):
+    """Closed episodes require verified recovery across fresh looks before
+    using the existing daily coverage digest. Retirement is not recovery."""
+    signal = (report or {}).get("publication") or {}
+    rid = "coverage_" + sport
+    if (not signal or signal.get("unread") or signal.get("active") or
+            pending or level not in ("good", "look")):
+        mem.get("publication_clear", {}).pop(rid, None)
+    if not signal:
+        return level, note, pending
+    if signal.get("unread"):
+        return "wrong", note + ". The publication check failed", True
+    n, first = signal.get("active"), signal.get("since")
+    if n and (type(n) is not int or n < 0 or not _time(first, now)):
+        return "wrong", note + ". The publication check is incomplete", True
+    if n:
+        state = "wrong" if level == "wrong" or now - first >= 60 else "look"
+        return state, note + f". Player data missing on {n} unchanged offers", True
+    episodes = []
+    for begin, stop, count, gone in (signal.get("closed") or [])[-LIMIT:]:
+        if not (_time(begin, now) and _time(stop, now) and now - DAY < begin < stop):
+            continue
+        if type(count) is not int or type(gone) is not int or not 0 <= gone <= count or count == 0:
+            continue
+        episodes.append((begin, stop, count, gone))
+    if not episodes:
+        return level, note, pending
+    begin, stop, count, gone = episodes[-1]
+    extra = f". {len(episodes)} recent publication gaps. Last affected {count} offers"
+    if gone:
+        extra += f", {gone} left before recheck"
+    if pending or level not in ("good", "look"):
+        return level, note + extra, pending
+    ready = mem.setdefault("publication_clear", {})
+    at = signal.get("at")
+    if not _time(at, now) or not stop <= now:
+        ready.pop(rid, None)
+        return level, note + extra, pending
+    last = ready.get(rid)
+    if not (isinstance(last, list) and len(last) == 3 and last[0] == stop and
+            _time(last[1], now) and _time(last[2], now)):
+        ready[rid] = [stop, now, at]
+    elif now - last[1] >= clear_s and at > last[2]:
+        # Coalesce nearby outages. Use the time of confirmed recovery,
+        # never the time a single fresh price was first observed.
+        saved = mem.setdefault("coverage_recovered", {})
+        pairs = saved.get(rid) or []
+        end = max((pair[1] for pair in pairs if isinstance(pair, list) and len(pair) == 2
+                   and _time(pair[1], now)), default=0)
+        starts = [b for b, _, c, left in episodes if b > end and not left]
+        if starts:
+            saved[rid] = [*pairs, [min(starts), now]][-LIMIT:]
+    return "look", note + extra, pending

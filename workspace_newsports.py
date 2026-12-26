@@ -1003,7 +1003,10 @@ def _build(srv, sport):
     if prev and prev["body"] == body:
         body = prev["body"]                             # the same bytes = the same object: nothing is graded or compressed again
     import primary_offer_parity
+    import publication_watch
+    gap = publication_watch.advance(prev, records, now)
     _SNAP[sport] = {"body": body, "index": index, "props": props, "at": now, "built_at": built, "feeds": feeds,
+                    "publication_watch": gap,
                     "primary_parity": primary_offer_parity.check(doc, records, index, now, checked=checked),
                     "etag": etag if isinstance(etag, str) else None, "query": query, "price_flags": price_flags,
                     "good_until": _held_until([x["row"] for x in index.values()], checked, now),

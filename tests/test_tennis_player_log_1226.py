@@ -52,14 +52,25 @@ def test_exact_athlete_is_card_only(data, monkeypatch):
     assert not empty["series"]
     facts["athlete_log"] = block
     after, shown = build()
-    assert original == after
+    # Only the verified display windows travel to the board. No index,
+    # projection, stake, event or history field may change.
+    compared = json.loads(after)
+    visible = compared["records"][0].pop("research_sample")
+    assert visible["avg10"] == 26
+    assert visible["kind"] == "player" and visible["l10"] == shown["tally"]
+    assert compared == json.loads(original)
+    assert "research_sample" not in next(iter(view._SNAP["tennis"]["index"].values()))["rec"]
+    monkeypatch.setenv("SCOUT_RESEARCH_SAMPLES_1226", "0")
+    assert build()[0] == original
+    monkeypatch.delenv("SCOUT_RESEARCH_SAMPLES_1226")
     assert shown["series"][0]["opponent"] == "Opponent" and shown["avg"] == 26
     assert shown["tally"] == dict(n=1, over=1, under=0, push=0)
     assert "unverified" in shown["research_note"]
     o.update(line=26, revision="r2")
     assert build()[1]["tally"]["push"] == 1
     facts["draw_withdrawn"] = True
-    assert not build()[1]["series"]
+    held, card = build()
+    assert not card["series"] and "research_sample" not in json.loads(held)["records"][0]
 
 
 def test_log_rejects_wrong_identity_and_stale_or_invalid_evidence(data):

@@ -58,6 +58,7 @@ from typing import NamedTuple
 
 import orderly_stop
 import member_coverage
+import publication_watch
 
 VERSION = "sw-1"
 FLAG, REPAIR_FLAG, ORDERLY_FLAG = "SCOUT_SITE_WATCH", "SCOUT_SITE_WATCH_REPAIR", "SCOUT_ORDERLY_STOP"
@@ -323,6 +324,8 @@ def refused_text(rid):
 
 def off_text(rid):
     """The closing words for a row that has had nothing to say for a day."""
+    if rid == "app_epick":
+        return "EPICK withdrew its board. Its lines stay hidden pending a successful recheck"
     return f"{BY_ID[rid].name}: nothing is listed any more, so it is not watched" if rid in BY_ID else "Not watched any more"
 
 
@@ -680,6 +683,15 @@ def read_apps(rows, mem, now, up_s):
         if not r.get("enabled"):
             kept.pop(rid, None)
             out[rid] = SWITCHED_OFF
+            continue
+        if k == "epick" and (r.get("withdrawn") is True
+                              or (r.get("last_status") == 410 and r.get("state") == "backoff")):
+            kept.pop(rid, None)
+            retry = _past(r.get("withdrawn_retry_at"), now)
+            if retry and now - retry > BY_ID[rid].look_s:
+                out[rid] = by_age(rid, now - retry, "EPICK withdrew its board. The scheduled recheck is overdue")
+            else:
+                out[rid] = Seen("off", None, "EPICK withdrew its board (HTTP 410). Lines stay hidden pending a recheck")
             continue
         t = max([x for x in (_past(r.get("last_ok"), now), _past(kept.get(rid), now)) if x is not None], default=None)
         if t is not None:
@@ -1076,13 +1088,21 @@ def _books(out, doc, jobs, feeds, leagues, now):
             out[rid] = by_age(rid, age, "Waiting, as the book asked" if hold and hold > now else f"Oldest: {LEAGUES[lg]}" if age > H else "")
     out["books_all"] = quiet or (by_age("books_all", min(newest)) if newest else UNKNOWN)
     kalshi = _d(_d(_d(doc.get("kalshi_pacing")).get("props")).get("sports"))
-    for lg in LEAGUES:                                  # its whole list is one thing, the prices of the games we know another: both are prices
-        rid, full, some = f"kalshi_{lg}", *(_past(_d(kalshi.get(lg)).get(k), now) for k in ("last_series_ok", "last_player_price"))
-        t = max(full or 0, some or 0)
+    for lg in LEAGUES:
+        rid, series, price = f"kalshi_{lg}", *(_past(_d(kalshi.get(lg)).get(k), now) for k in ("last_series_ok", "last_player_price"))
+        t = max(series or 0, price or 0)
         out[rid] = _job_off(jobs, "ingest-kalshi") if not _d(jobs.get("ingest-kalshi")).get("enabled") else NO_GAMES if lg not in leagues \
             else by_age(rid, now - t) if t else UNKNOWN
-        if out[rid].level == "good" and now - (full or 0) > BY_ID[rid].wrong_s:
-            out[rid] = Seen("look", now - t, f"Its whole list was last read {age_text(now - full)} ago" if full else "Its whole list was not read yet")
+        if out[rid].level not in ("good", "look"):
+            continue
+        coverage = _d(_d(kalshi.get(lg)).get("series_6h"))
+        at, read, expected = _past(coverage.get("at"), now), coverage.get("read"), coverage.get("expected")
+        if (at and now - at <= 15 * M and type(read) is int and type(expected) is int
+                and 0 <= read < expected <= 64):
+            out[rid] = Seen("look", now - t, f"{read} of {expected} market series refreshed in the past 6 hours")
+        elif now - (series or 0) > BY_ID[rid].wrong_s:
+            note = f"Latest successful market series read was {age_text(now - series)} ago" if series else "No successful market series read recorded"
+            out[rid] = Seen("look", now - t, note)
     a = _num(_d(_d(feeds.get("platforms")).get("polymarket")).get("age_min"))
     out["polymarket"] = UNKNOWN if a is None else by_age("polymarket", a * 60)
     left = _num(_d(worker.get("lease")).get("expires_in_s"))
@@ -1167,6 +1187,8 @@ def _coverage(facts, mem, up_s, now):
             try:
                 level, detail, pending = member_coverage.assess(
                     sport, _d(facts["coverage"]).get(sport), checks.setdefault(sport, {}), now, up_s)
+                level, detail, pending = publication_watch.judge(
+                    sport, _d(facts["coverage"]).get(sport), mem, now, level, detail, pending, CLEAR_S[0])
                 results["coverage_" + sport] = Seen(level, None, detail, still=pending)
             except Exception:                     # one broken board cannot hide the other thirteen
                 results["coverage_" + sport] = Seen("wrong", None, "The board totals could not be checked", still=True)
@@ -1319,7 +1341,13 @@ def update(state, seen, now, repairs=False):
                 events.append((how, rid))
                 if (rid in COVERAGE_ROWS and how == "over" and s.level in ("good", "look")
                         and p["told"] and 0 <= now - p["told"] < DAY):
-                    recovered[rid] = [*recovered.get(rid, ()), [p["told"], now]][-RECENT_PER_SPORT:]
+                    # One outage can be caught during publication and again
+                    # by a scheduled check. Report the overlapping span once.
+                    start = p["told"]
+                    spans = list(recovered.get(rid, ()))
+                    while spans and spans[-1][1] >= start:
+                        start = min(start, spans.pop()[0])
+                    recovered[rid] = [*spans, [start, now]][-RECENT_PER_SPORT:]
                 if how != "over":                       # the closing message says so, for as long as GitHub may need to fetch it
                     state["ended"][rid] = [how, now]
         if s.level not in ("refused", "off"):

@@ -1915,6 +1915,8 @@ def _build(srv, lg):
         if _SNAP[lg] is s:
             _SNAP[lg] = kept
         return 200, _SNAP[lg]["body"]
+    import publication_watch
+    audit = publication_watch.advance(s, records, time.time())
     n_built, records = len(built), None
     same = {}.setdefault
     for i in range(n_built):                        # site audit N7: after the whole board is read, so a doubled line is known
@@ -1950,7 +1952,7 @@ def _build(srv, lg):
     if lg == "nba":
         replay = gzip.compress(json.dumps(pending, separators=(",", ":")).encode(), 1) if pending else None
         s = dict(s, starter_notices=notices, starter_replay=replay, starter_cut={})
-    _SNAP[lg] = dict(s, at=time.time(), body=body, index=index, props=props, feeds=feeds, as_of=as_of, gen=s["gen"] + 1, injuries=head.get("injuries") or {},
+    _SNAP[lg] = dict(s, at=time.time(), body=body, index=index, props=props, publication_watch=audit, feeds=feeds, as_of=as_of, gen=s["gen"] + 1, injuries=head.get("injuries") or {},
                      images=head.get("images") if isinstance(head.get("images"), dict) else {},
                      exchange_on=exchanges, exchange_due=_exchange_due(exchange_rows),
                      av_events=_av_events_of(head),

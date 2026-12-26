@@ -412,6 +412,8 @@ def _build():
         snap['estimates'] = dict(_pest())      # complete before it is published: a card never sees a record without its estimate
     if getattr(_TL, 'trace_conflicts', None):
         snap['conflicts'] = frozenset(_TL.trace_conflicts)
+    import publication_watch
+    snap['publication_watch'] = publication_watch.advance(_SNAP, rows, now)
     _SNAP = snap
     return 200, body
 
@@ -795,6 +797,8 @@ def _build_both():
             snap["fantasy_sources"] = sources
     if getattr(_TL, 'trace_conflicts', None):
         snap['conflicts'] = frozenset(_TL.trace_conflicts)
+    import publication_watch
+    snap['publication_watch'] = publication_watch.advance(_SNAP, rows, now)
     _SNAP = snap
     return 200, body
 

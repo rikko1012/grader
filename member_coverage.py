@@ -13,6 +13,7 @@ import re
 import sys
 import time
 from collections import ChainMap, Counter, defaultdict
+from contextlib import contextmanager
 from datetime import datetime
 from itertools import zip_longest
 
@@ -38,6 +39,7 @@ _PRICE_LIST = re.compile(br',\s*"(novig_rows|comparison_rows)"\s*:\s*\[')
 _PRICE_FIELD = {"ask": "ask", "chance": "price", "decimal": "price", "raw": "price", "multiplier": "payout"}
 _TAG = re.compile(r"[A-Za-z0-9._+\-]{1,56}")
 _LAST = {}
+_PREPARING = {}
 
 
 def _obj(value):
@@ -530,18 +532,68 @@ def bind(sport, snap, listing, base, now, grader):
         return None
 
 
+@contextmanager
+def preparing(sport, snap, listing, base, grader):
+    """Lend the builder's exact input while it attaches prices to a completed grade.
+
+    The builder already holds these references. No board copies, index walks
+    or grading on the request path, and no surviving record after this step.
+    """
+    token = None
+    if sport in ("nba", "nfl", "soccer", "tennis") and os.getenv("SCOUT_MEMBER_COVERAGE") != "0":
+        built = _obj(_obj(getattr(grader, "_OUT", None)).get((sport, None)))
+        if built and built.get("body") is base and built.get("id") is not None and not built.get("failures"):
+            token = (built["id"], id(built), id(built.get("src")), id(base), snap, listing)
+            _PREPARING[sport] = token
+    try:
+        yield
+    finally:
+        if token is not None and _PREPARING.get(sport) is token:
+            _PREPARING.pop(sport, None)
+
+
+def _preparing(sport, built, now, grader):
+    """An unfinished attachment is not evidence of a published price or a served board."""
+    grant = _PREPARING.get(sport)
+    if not grant or grant[:4] != (built.get("id"), id(built), id(built.get("src")), id(built.get("body"))):
+        return None
+    snap, listing = grant[4:]
+    at, made = _ts(_obj(snap).get("at")), _ts(built.get("at"))
+    major = sport in ("nba", "nfl")
+    owner = sys.modules.get("workspace_ready" if major else "league_ready")
+    if not owner or not at or not made or not 0 <= now - made < 15:
+        return None
+    age = owner.BOARD_S if major else owner._limits(sport)[0]
+    if not 0 <= now - at < age:
+        return None
+    if listing and (listing.get("gen") != snap.get("gen") or
+                    not listing.get("at", math.inf) <= now < listing.get("stop", 0)):
+        return None
+    for field in ("price_due", "exchange_due"):
+        if snap.get(field) is not None and not now < snap[field]:
+            return None
+    proof = bind(sport, snap, listing, built["body"], now, grader)
+    if proof and proof[:2] == grant[:2] and _PREPARING.get(sport) is grant:
+        return proof
+    return None
+
+
 def _served(sport, built, now):
     """Use saved keys only while the *same* grade is a current ready answer."""
     major = sport in ("nba", "nfl")
     owner = sys.modules.get("workspace_ready" if major else "league_ready")
     entry = _obj(getattr(owner, "_READY", {}).get(sport))
     proof = entry.get("coverage")
-    if not proof or proof[:2] != (built.get("id"), id(built)):
-        return None
+    if not proof:
+        return None, "no_ready_index" if entry else "no_ready_board"
+    if proof[:2] != (built.get("id"), id(built)):
+        return None, "grade_changed"
     age = owner.BOARD_S if major else owner._limits(sport)[0]
-    if not (entry["at"] <= now < min(entry["until"], entry.get("hard", math.inf), entry["snap_at"] + age)):
-        return None
-    return proof
+    if entry["at"] > now:
+        return None, "ready_in_future"
+    if not now < min(entry["until"], entry.get("hard", math.inf), entry["snap_at"] + age):
+        return None, "ready_expired"
+    return proof, None
 
 
 def _quotes(data, offset, end, *, compare=True):
@@ -640,27 +692,43 @@ def _with_prices(sport, data, base, now, grader):
 
 
 def _observe(sport, now, grader):
+    # The collection clock predates parsing the preceding sports. Check both
+    # ends of each lease at this read, within the watch's clock-skew limit.
+    read_at = time.time()
+    if now < read_at <= now + 90:
+        now = read_at
     snap = _snap(sport)
     on = bool(grader and grader.enabled())
     built = _obj(grader._OUT.get((sport, None))) if on else {}
     raw = built.get("src") if on else snap.get("body")
     final = built.get("body") if on else raw
     if not raw or not final or built.get("failures"):
-        return {"state": "waiting"}
+        return {"state": "waiting", "cause": "grade_failed" if built.get("failures") else "no_grade"}
     aligned, index, marker = _origin(sport, raw, snap, now)
     warming = snap.get("warming") or ()
-    proof = _served(sport, built, now) if on and not aligned else None
+    proof, reason = _served(sport, built, now) if on and not aligned else (None, None)
+    source = "served" if proof else "current"
+    if on and not aligned and not proof:
+        proof = _preparing(sport, built, now, grader)
+        source = "preparing"
     if proof:
-        aligned, index, warming, marker = True, proof[2], proof[3], ("served", id(proof))
+        aligned, index, warming, marker = True, proof[2], proof[3], (source, id(proof))
     token = (on, built.get("id"), built.get("at"), snap.get("gen"), snap.get("at") if not on else None,
              id(final), id(raw), marker)
-    cached = _CACHED.get(sport)
+    temporary = proof and source == "preparing"
+    cached = None if temporary else _CACHED.get(sport)
     if not cached or cached[0] != token:
         meta = {}
         data = measure(sport, raw, final, empty=grader.empty if on else None, index=index,
                        warming=warming, envelope=meta)
         feeds = _obj(meta.get("feeds"))
-        _CACHED[sport] = (token, data, feeds)
+        if temporary:
+            inventory = _obj(meta.get("coverage"))
+            if inventory.get("quote_only") or inventory.get("refreshing_sources"):
+                return {"state": "waiting", "index_checked": False, "evidence": "unmatched",
+                        "cause": "refreshing"}
+        else:
+            _CACHED[sport] = (token, data, feeds)
     else:
         _, data, feeds = cached
     # A new scrape is not proof of a regrade. Use only the clocks in the actual
@@ -669,7 +737,8 @@ def _observe(sport, now, grader):
     if aligned and on and _number(built.get("seen")):
         at = max(at or 0, built["seen"])
     if aligned:
-        data = _with_prices(sport, data, final, now, grader if on else None)
+        data = (dict(data, price_pending=True) if source == "preparing" else
+                _with_prices(sport, data, final, now, grader if on else None))
         report = (proof[4] if len(proof) > 4 else None) if proof else snap.get("primary_parity")
         if report is not None:
             # Never mutate the cached measurement. Keep the exact receipt with
@@ -686,7 +755,8 @@ def _observe(sport, now, grader):
             "states": {k: _tag(_obj(feeds.get(k)).get("state")) for k in PRIMARY},
             "state": "read" if aligned else "waiting", "at": at,
             "index_checked": index is not None, "build": built.get("id", snap.get("gen")),
-            "evidence": "served" if proof else "current" if aligned else "unmatched"}
+            **({"cause": reason or "missing_index"} if index is None else {}),
+            "evidence": source if aligned else "unmatched"}
 
 
 def reader_ready():
@@ -696,11 +766,15 @@ def reader_ready():
 
 def collect(now):
     global _LAST
+    import publication_watch
     grader = sys.modules.get("grade_every")
     report = {}
     for sport in SPORTS:
         try:
             report[sport] = _observe(sport, now, grader)
+            signal = publication_watch.summary(_snap(sport))
+            if signal:
+                report[sport]["publication"] = signal
         except Exception as e:
             report[sport] = {"state": "unread", "cause": type(e).__name__}
     _LAST = {"at": now, "sports": report}

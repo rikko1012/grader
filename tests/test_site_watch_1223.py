@@ -550,20 +550,34 @@ def test_no_games_is_not_a_problem():
     assert seen["book_fanduel"].level == "good", "a league without games does not make a book old"
 
 
-def test_a_kalshi_price_counts_although_its_whole_list_was_not_read():
-    """Dec 23, 21:28Z: the newest NFL price was 79 minutes old and its last whole list 13 hours. "Kalshi NFL prices are old" is not true then."""
+def test_a_kalshi_price_counts_when_the_latest_series_read_is_old():
+    """A recent player price can coexist with a 13-hour-old market series read."""
     f = facts(T0)
     p = f["ops"]["kalshi_pacing"]["props"]["sports"]
     p["nfl"].update(last_series_ok=T0 - 13 * H, last_player_price=T0 - 79 * 60)
     p["nba"].update(last_series_ok=T0 - 60, last_player_price=T0 - 26 * H)
     seen = judged(f)
-    assert seen["kalshi_nfl"] == sw.Seen("look", 79 * 60, "Its whole list was last read 13 h ago") and seen["kalshi_nba"].level == "good"
+    assert seen["kalshi_nfl"] == sw.Seen("look", 79 * 60, "Latest successful market series read was 13 h ago") and seen["kalshi_nba"].level == "good"
     p["nfl"].update(last_player_price=T0 - 6 * H - 60)
     assert judged(f)["kalshi_nfl"].level == "wrong" and judged(f)["kalshi_nfl"].age_s == 6 * H + 60
     p["nfl"].update(last_series_ok=None, last_player_price=T0 - 60)
-    assert judged(f)["kalshi_nfl"] == sw.Seen("look", 60, "Its whole list was not read yet")
+    assert judged(f)["kalshi_nfl"] == sw.Seen("look", 60, "No successful market series read recorded")
     p["nfl"].update(last_player_price=None)
     assert judged(f)["kalshi_nfl"].level == "unknown"
+
+
+def test_kalshi_incomplete_coverage_never_erases_a_real_price_or_an_outage():
+    f = facts(T0)
+    p = f["ops"]["kalshi_pacing"]["props"]["sports"]["nfl"]
+    p.update(last_series_ok=T0 - 30, series_6h=dict(at=T0, read=2, expected=10))
+    assert judged(f)["kalshi_nfl"] == sw.Seen("look", 30, "2 of 10 market series refreshed in the past 6 hours")
+    for bad in (dict(read=10), dict(read=True), dict(expected=100), dict(at=T0 - H)):
+        p["series_6h"] = dict({"at": T0, "read": 2, "expected": 10}, **bad)
+        assert judged(f)["kalshi_nfl"].level == "good"
+    p.update(last_series_ok=T0 - 7 * H, series_6h=dict(at=T0, read=0, expected=10))
+    assert judged(f)["kalshi_nfl"].level == "wrong"
+    f["ops"]["scheduler"]["jobs"]["ingest-kalshi"]["enabled"] = False
+    assert judged(f)["kalshi_nfl"].level == "off"
 
 
 def test_a_source_that_one_league_does_not_get_is_seen(watch):
