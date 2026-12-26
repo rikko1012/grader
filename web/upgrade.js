@@ -1287,8 +1287,9 @@
   const adviceStands = (id) => { const rep = T.advice?.legs[id]?.replacement, was = T.advice?.of?.[id], r = rep && adviceRow(rep); return !!rep && (!window.ScoutLive || !r || was === numbersOf(r)); };
   let adviceAgain = 0;
   function adviceMoved() {
-    if (adviceAgain || !T.legs.length || T.advice?.sig !== sig() || Object.entries(T.advice.legs).every(([id, x]) => !x.replacement || adviceStands(id))) return;
-    adviceAgain = setTimeout(() => { adviceAgain = 0; runAdvice(); }, 2000 + Math.random() * 20000);
+    if (!T.legs.length || T.advice?.sig !== sig() || Object.entries(T.advice.legs).every(([id, x]) => !x.replacement || adviceStands(id))) return false;
+    if (!adviceAgain) adviceAgain = setTimeout(() => { adviceAgain = 0; runAdvice(); }, 2000 + Math.random() * 20000);
+    return true;
   }
   async function replaceLeg(id) {
     const before = sig(), adv = T.advice && T.advice.sig === before ? T.advice.legs[id] : null, rep = adv && adv.replacement;

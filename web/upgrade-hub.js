@@ -2907,12 +2907,13 @@ export function mount(C) {
   function paintTickets(){
     try{window.ScoutTickets?.paint();}catch{/* Separate tickets cannot block the prop slip. */}
   }
-  /* live5-1225: a row that a pick of the slip (or a swap offered on it) names says other numbers now: the slip is written again from it */
+  /* live5-1225: a row that a pick of the slip (or a swap offered on it) names says other numbers now. The picks keep the numbers they were added
+     with; the swap goes, and the slip check hears of it. */
   function slipSaid(before) {
     const was=l=>before.get(l.sport)?.recs, now=l=>R.boards[l.sport]?.recs, moved=l=>{const a=was(l),b=now(l),id=C.offerKey(l.book,l.row_id),x=a?.get(id),y=b?.get(id);return a&&a!==b&&x!==y&&(!x||!y||C.numbersOf(x)!==C.numbersOf(y));};
     if(!T.legs.length||!isOpen()||![...T.legs,...Object.values(T.advice?.legs||{}).map(x=>x.replacement).filter(Boolean)].some(moved))return;
-    writeSlip();if(H.section==='studio'&&H.studioTab==='slip')paintStudio();
-    C.adviceMoved();document.dispatchEvent(new CustomEvent('scout-live-slip'));
+    if(C.adviceMoved()){writeSlip();if(H.section==='studio'&&H.studioTab==='slip')paintStudio();}
+    document.dispatchEvent(new CustomEvent('scout-live-slip'));
   }
   function writeSlip() {
     const box=$('hub-slip-content');
