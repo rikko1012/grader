@@ -77,13 +77,14 @@ def _node(script):
 
 def test_hub_minimum_grade_filter_never_lists_a_side_the_app_does_not_offer():
     order = _js_fn("web/upgrade-hub.js", r"const gradeOrder = \[[^\]]*\];")
+    all_grades = _js_fn("web/upgrade-hub.js", r"const gradeAll = \[[^\]]*\];")
     fn = _js_fn("web/upgrade-hub.js", r"const gradeMatches = [^\n]*\n")
     gr = _js_fn("web/upgrade-hub.js", r"const graded=[^\n]*\n")
     src = (ROOT / "web/upgrade-hub.js").read_text(encoding="utf-8")
     pick = _js_fn("web/upgrade-hub.js", r"const pickOn=[^\n]*\n") if "const pickOn=" in src else ""   # absent before the fix
     rows = {"nf": rec(fact=NOT_OFFERED), "bare": rec(), "model": rec(sport="soccer", side="over", grade="B", fact=MODEL_SIDE),
             "ok": rec(over=True, under=True), "legacy": {**rec(), "offer": {"platform": "underdog"}}}
-    got = _node(order + pick + fn + gr + f"const R={json.dumps(rows)};const o={{}};for(const k in R)o[k]=[gradeMatches(R[k],'B'),graded(R[k]),gradeMatches(R[k],'all')];"
+    got = _node(order + all_grades + pick + fn + gr + f"const R={json.dumps(rows)};const o={{}};for(const k in R)o[k]=[gradeMatches(R[k],'B'),graded(R[k]),gradeMatches(R[k],'all')];"
                 "console.log(JSON.stringify(o));")
     assert got["nf"] == [False, False, True] and got["bare"] == [False, False, True] and got["model"] == [False, False, True], got
     assert got["ok"] == [True, True, True] and got["legacy"] == [True, True, True], got
