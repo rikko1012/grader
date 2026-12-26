@@ -3,8 +3,11 @@
 An earlier provider lock cannot establish that these are the same fixture.
 Use the current VLR five on each side to identify players only. Never attach
 a forecast, canonical event, settlement identity or price to a prior log.
+For 30 minutes a verified 5v5 can retain the same nine identities after one
+withdrawal. Every remaining quote, the full VLR roster and logs are reread.
 """
 from collections import defaultdict
+import hashlib
 import json
 import math
 import time
@@ -14,6 +17,8 @@ from .identity import instant
 
 BOOK = "valorant:prizepicks:"
 VLR = "valorant:vlr:"
+SEEN = ".vlr-pp-rosters-v1.json"
+MAX_BYTES = 8192
 
 
 def _name(value):
@@ -25,8 +30,26 @@ def _id(value, prefix):
     return isinstance(value, str) and value.startswith(prefix) and value[len(prefix):].isascii() and value[len(prefix):].isdigit()
 
 
-def _match(group, events, players, now):
-    if len(group) != 10:
+def _key(fields):
+    return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _read(directory):
+    try:
+        with (directory / SEEN).open("rb") as f:
+            raw = f.read(MAX_BYTES + 1)
+        if len(raw) <= MAX_BYTES:
+            data = json.loads(raw)
+            slots = data["slots"]
+            if isinstance(slots, dict) and len(slots) <= 6 and _key(slots) == data["checksum"]:
+                return slots
+    except (KeyError, TypeError, OSError, ValueError, RecursionError):
+        pass
+    return {}
+
+
+def _match(group, events, players, now, *, saved=None, keep=None):
+    if len(group) not in (9, 10):
         return
     first = group[0]["offer"]
     start = instant(first["start"])
@@ -45,6 +68,15 @@ def _match(group, events, players, now):
             or not 0 <= (now - instant(e["observed_at"])).total_seconds() <= 21600):
         return
     teams = {t["id"]: (_name(t["aliases"][0]), t["history_tag"]) for t in e["teams"]}
+    # The same pair may play twice. A nearby rematch on either clock, even
+    # under a changed team name, invalidates continuity of a partial book.
+    repeat = any(other is not e and
+            (set(teams) == {t["id"] for t in other["teams"]} or
+             {_name(t["aliases"][0]) for t in other["teams"]} == clubs) and
+            min(abs((instant(other["start"])-t).total_seconds()) for t in (start, when)) <= 86400
+            for other in events)
+    if len(group) == 9 and repeat:
+        return
     roster = [p for p in players if p["event_id"] == e["id"]]
     if (len(teams) != 2 or not all(teams) or len({_name(t[1]) for t in teams.values()} - {""}) != 2
             or len(roster) != 10 or len({p["id"] for p in roster}) != 10
@@ -76,39 +108,70 @@ def _match(group, events, players, now):
                 or not 0 <= (now - instant(o["observed_at"])).total_seconds() <= 300):
             return
         seen.add(o["player_id"])
-    if {(_name(r["offer"]["team"]), _name(r["offer"]["player"])) for r in group} != set(by_name):
+    names = {(_name(r["offer"]["team"]), _name(r["offer"]["player"])) for r in group}
+    if len(names) != len(group) or not names.issubset(by_name):
         return
-    return by_name
+    # Only a previously complete PP sheet can establish the *same* player
+    # bindings after a withdrawal. No prices or logs are retained or reused.
+    key = _key([first["event_id"], start.isoformat(), e["id"], when.isoformat(),
+                e["context"]["best_of"], sorted(teams.items()), sorted(by_name.items())])
+    bound = {_key([o["player_id"], _name(o["player"]), _name(o["team"]), _name(o["opponent"])])
+             for o in (r["offer"] for r in group)}
+    if len(group) == 10:
+        if not repeat and keep is not None:
+            stamp = min(instant(r["offer"]["observed_at"]) for r in group)
+            keep[key] = [stamp.isoformat(), sorted(bound)]
+    else:
+        stamp, known = (saved or {}).get(key, (None, []))
+        if (not stamp or len(set(known)) != 10 or not bound.issubset(known)
+                or not 0 < (now - instant(stamp)).total_seconds() <= 1800
+                or any(instant(r["offer"]["observed_at"]) <= instant(stamp) for r in group)):
+            return
+        if keep is not None:
+            keep[key] = [stamp, known]  # never extend the complete read
+    return by_name, e["id"]
 
 
 def attach(directory, rows, as_of, room, deadline):
     from .vlr_history import _log
-    groups = defaultdict(list)
+    groups, slots, by_pair = defaultdict(list), defaultdict(int), defaultdict(set)
     for r in rows:
         o = r.get("offer") or {}
-        if o.get("platform") == "prizepicks" and _id(o.get("event_id"), BOOK) and o.get("scope") == "maps1_3":
-            groups[o["event_id"]].append(r)
-    if room < 256 or not any(len(g) == 10 for g in groups.values()) or time.monotonic() >= deadline:
+        if o.get("platform") == "prizepicks" and _id(o.get("event_id"), BOOK):
+            slots[o["event_id"]] += 1
+            by_pair[frozenset((_name(o.get("team")), _name(o.get("opponent"))))].add(o["event_id"])
+            if o.get("scope") == "maps1_3":
+                groups[o["event_id"]].append(r)
+    if room < 256 or not any(len(g) in (9, 10) for g in groups.values()) or time.monotonic() >= deadline:
         return 0
+    saved, keep = _read(directory), {}
     events, players = esports_discover.load(directory, as_of)
     count = 0
     with store.history_batch() as read:
         def lookup(pid):
             logs = read(directory / "history.db", "valorant", pid, 200, as_of=as_of)
             for g in logs:
-                if (g["sport"] != "valorant" or g["source"] != "vlr" or g["player_id"] != pid
+                if (g["sport"] != "valorant" or g["source"] != "vlr" or g["player_id"] != pid or g["event_id"] == current
                         or not _id(g["event_id"], VLR) or g["scope"] not in ("map1", "map2", "map3", "map4", "map5")
                         or g["context"].get("map_position") != int(g["scope"][-1])):
                     return []
             return logs
 
-        for group in list(groups.values())[:6]:
+        candidates = [g for g in groups.values() if len(g) in (9, 10)]
+        for group in sorted(candidates, key=len, reverse=True)[:6]:
             if time.monotonic() >= deadline:
                 break
             try:
-                ids = _match(group, events, players, instant(as_of))
-                if not ids:
+                first = group[0]["offer"]
+                pair = frozenset((_name(first["team"]), _name(first["opponent"])))
+                unique = slots[first["event_id"]] == len(group) and len(by_pair[pair]) == 1
+                if not unique and len(group) != 10:
                     continue
+                match = _match(group, events, players, instant(as_of), saved=saved,
+                               keep=keep if unique else None)
+                if not match:
+                    continue
+                ids, current = match
                 for row in group:
                     if room < 256 or time.monotonic() >= deadline:
                         return count
@@ -124,4 +187,12 @@ def attach(directory, rows, as_of, room, deadline):
                         count += 1
             except (KeyError, ValueError, AttributeError, TypeError, IndexError):
                 continue
+    if keep != saved and time.monotonic() < deadline:
+        try:
+            from .member import write
+            doc = dict(slots=keep, checksum=_key(keep))
+            if len(json.dumps(doc)) <= MAX_BYTES:
+                write(directory / SEEN, doc)
+        except OSError:
+            pass  # optional evidence must not disturb a normal 10-player pass
     return count

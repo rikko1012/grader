@@ -127,3 +127,77 @@ def test_unverified_previous_series_stays_out(tmp_path, bad):
         if bad == "incomplete" and g["scope"] == "map2": g["context"]["completed"] = False
     if bad == "short": games = [g for g in games if g["scope"] in ("map1","map2")]
     assert attach(tmp_path, e, ps, rows, games)==0
+
+
+def _after_withdrawal(tmp_path, seconds=90):
+    from datetime import timedelta
+    e, ps, original, games = data()
+    assert attach(tmp_path, e, ps, deepcopy(original), games) == 10
+    now = instant(AS_OF) + timedelta(seconds=seconds)
+    current = [member._bare_row("valorant", row["row_id"],
+               dict(row["offer"], observed_at=now.isoformat()), now) for row in original[:-1]]
+    return e, ps, current, now.isoformat()
+
+
+def test_withdrawal_rechecks_current_ids_only_and_never_renews_complete_sheet(tmp_path):
+    e, ps, current, now = _after_withdrawal(tmp_path)
+    before = deepcopy(current)
+    assert vlr_history.attach(tmp_path, current, now, 50000, 1) == 9
+    assert len(current) == 9
+    for row, raw, player in zip(current, before, ps):
+        assert {k:v for k,v in row.items() if k != "research_log"} == raw
+        log = row["research_log"]
+        assert log["player_id"] == player["id"] and log["event_id"] == row["offer"]["event_id"]
+        assert log["prior_only"] and log["games"] == [["valorant:vlr:802307", OLD, log["games"][0][2], 36]]
+        rec = workspace_newsports._bare_record(row, "valorant")
+        assert rec["event"]["id"] == raw["offer"]["event_id"] and rec["event"]["start_utc"] == START
+        assert not rec["slip_ok"] and not rec.get("point_estimate")
+        assert rec["history"]["l10"]["n"] == 1
+    later = "2026-12-26T06:57:00+00:00"
+    last = [member._bare_row("valorant", r["row_id"], dict(r["offer"], observed_at=later), instant(later))
+            for r in before]
+    assert not vlr_history.attach(tmp_path, last, later, 50000, 1)
+
+
+@pytest.mark.parametrize("bad", ["renamed", "id", "other_team", "repeat", "extra", "second_game",
+    "player", "roster_id", "withdrawn", "corrupt", "stale", "clock", "match", "earlier",
+    "duplicate", "different_scope", "returned", "partial", "late", "future", "deadline"])
+def test_incomplete_sheet_is_never_an_identity_source(tmp_path, bad):
+    from sports.new_sports import vlr_pp
+    e, ps, current, now = _after_withdrawal(tmp_path)
+    o = current[0]["offer"]
+    if bad == "renamed": o["player"] += "."
+    if bad == "id": o["player_id"] = "valorant:prizepicks:1"
+    if bad == "other_team": o["opponent"] = "OTHER"
+    if bad == "repeat": current[0] = current[1]
+    if bad == "extra": current.append(deepcopy(current[0]))
+    if bad == "second_game":
+        another = deepcopy(current[0])
+        another["offer"]["event_id"] = "valorant:prizepicks:213362"
+        current.append(another)
+    if bad == "player": ps[0]["name"] += "!"
+    if bad == "roster_id": ps[0]["id"] = "valorant:vlr:1"
+    if bad == "withdrawn": ps[-1]["id"] = "valorant:vlr:2"
+    if bad == "corrupt": (tmp_path / vlr_pp.SEEN).write_bytes(b"{")
+    if bad == "stale": o["observed_at"] = OLD
+    if bad == "clock": e["start"] = "2026-12-27T16:01:00+00:00"
+    if bad == "match":
+        e["id"] = "valorant:vlr:999999"
+        for p in ps: p["event_id"] = e["id"]
+    if bad == "earlier":
+        for r in current: r["offer"]["start"] = "2026-12-27T11:29:00+00:00"
+    if bad == "duplicate":
+        later = dict(e, id="valorant:vlr:802311", start="2026-12-28T14:00:00+00:00")
+        (tmp_path / "upcoming/802311.json").write_text(json.dumps({"event":later, "players":[]}))
+        (tmp_path / "upcoming/index.json").write_text(json.dumps(dict(observed_at=AS_OF, ids=["802310","802311"])))
+    if bad == "different_scope":
+        another = deepcopy(current[0])
+        another["offer"]["scope"] = "maps1_2"
+        current.append(another)
+    if bad == "returned": current[0]["join"] = {}
+    if bad == "partial": current.pop()
+    if bad == "late": current[0]["quote"]["expires_at"] = now
+    if bad == "future": e["observed_at"] = START
+    (tmp_path / "upcoming/802310.json").write_text(json.dumps(dict(event=e,players=ps)))
+    assert vlr_history.attach(tmp_path, current, now, 50000, 0 if bad=="deadline" else 1) == 0
+    assert not any("research_log" in r for r in current)
