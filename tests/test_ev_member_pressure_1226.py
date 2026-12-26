@@ -72,6 +72,16 @@ def test_four_members_share_one_price_decode_and_no_warm_reparse(quote, monkeypa
     assert not any(ref() is not None for ref in quote.documents)
 
 
+def test_ev_cache_is_invalidated_when_source_restrictions_change(quote, monkeypatch):
+    enabled = [False]
+    monkeypatch.setattr(api.sq, "source_holds_on", lambda: enabled[0])
+    assert quote.get("first")[0] == 200
+    assert quote.get("other")[0] == 200 and quote.calls == 1
+    enabled[0] = True
+    assert quote.get("later")[0] == 200
+    assert quote.calls == 2
+
+
 def test_a_withdrawal_before_the_first_generate_mark_wins(quote, monkeypatch):
     def handoff(*a):
         price = quote.body

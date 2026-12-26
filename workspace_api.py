@@ -4549,7 +4549,7 @@ def _gen_publication(sports, sources=None):
     import self_audit
     import workspace_listings as listing
     now = time.time()
-    stamp = [self_audit.gen()]
+    stamp = [self_audit.gen(), sq.source_holds_on()]
     for sport in sports:
         if sources is not None and sport in sources:
             snap = sources[sport]
