@@ -165,3 +165,40 @@ def test_async_stale_inventory_refresh_preserves_the_last_slot(pool, monkeypatch
     assert server._RESULTS[key] is old
     assert server._RESULTS[("!fail", key)][1] is server._REFRESH_SKIPPED
     assert server.shared(("ws_newsports", "cbb"), lambda: (200, b"opened")) == (200, b"opened")
+
+
+def test_first_inventory_reads_every_sport_without_blocking_open_boards(monkeypatch, pool):
+    import workspace_newsports as wn
+    from concurrent.futures import ThreadPoolExecutor
+
+    sports = wn.NEW_SPORTS
+    monkeypatch.setattr(wn, "_INVENTORY", {})
+    monkeypatch.setattr(wn, "_SNAP", {})
+    monkeypatch.setattr(wn, "enabled", lambda: sports)
+    ready = threading.Barrier(3)
+    resume = threading.Event()
+    seen = set()
+
+    def build(sport):
+        if sport in sports[:2]:
+            ready.wait(timeout=4)
+            assert resume.wait(4)
+        seen.add(sport)
+        return 200, b"ok"
+
+    def snap(srv, sport):
+        assert srv.shared(("ws_newsports", sport), lambda: build(sport))[0] == 200
+        return {"at": 0}
+
+    monkeypatch.setattr(wn, "snapshot", snap)
+    monkeypatch.setattr(wn, "visible", lambda s: s in seen)
+    with ThreadPoolExecutor(max_workers=1) as callers:
+        request = callers.submit(wn.inventory, server, sports, 5)
+        try:
+            ready.wait(timeout=4)
+            assert server.shared(("ws_sports", "nba"), lambda: (200, b"opened")) == (200, b"opened")
+        finally:
+            resume.set()
+        assert request.result(timeout=6) == (set(sports), False)
+    assert seen == set(sports)
+    assert not bt.report()["by_class"]["optional"]["boards"].get("deferred_capacity")

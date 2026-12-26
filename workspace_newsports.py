@@ -68,7 +68,10 @@ _SNAP = {}
 # /me is on the sign-in path. Never stack a remote timeout per enabled sport.
 # One fixed pool and at most one outstanding task per sport for the entire
 # process. The normal shared snapshot still owns its TTL, health and gate.
-_INVENTORY_POOL = ThreadPoolExecutor(max_workers=3,thread_name_prefix="sport-inventory")
+# Only two of the three allocation slots belong to discovery. A third
+# inventory worker could consume the entire queue while the first two read,
+# marking every later sport busy for two seconds without even starting it.
+_INVENTORY_POOL = ThreadPoolExecutor(max_workers=2,thread_name_prefix="sport-inventory")
 _INVENTORY_LOCK = threading.Lock()
 _INVENTORY = {}
 
