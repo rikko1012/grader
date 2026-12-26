@@ -50,6 +50,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import dota_capture as cap
+import dota_fit_progress as fit_progress
 import dota_offer_trace as trace
 
 CAPTURE_EVERY = 60          # s: check for a new saved PrizePicks board (the web reader saves one every 2 min)
@@ -75,6 +76,7 @@ MAX_RSS_MB = FIT_RESERVE_MB  # the pass child stops above this resident size (th
 WATCH_S = 1.0               # s: the pass child's resident-size poll (also during the fit)
 WATCH_EXIT = 71             # the pass child's exit code when the watcher stops it
 PASS_FAILED = 72            # handled pass failure, distinct from a memory stop or crash
+PRESSURE_EXIT = 73          # external pressure under our own cap, retry like a refused admission
 OOM_SCORE = 1000            # oom_score_adj of the worker and its pass child (LoL worker 900, lpf-1 child 1000)
 MAP_ROWS_LIMIT = 90000
 FIT_SETTINGS = {'window_days': 183, 'alpha': 20.0, 'map_rows_limit': MAP_ROWS_LIMIT, 'timing': 'timed_maps',
@@ -227,15 +229,29 @@ def prefer_oom_kill(path='/proc/self/oom_score_adj', score=None):
 
 
 def watch_once(rss=None, exit=os._exit):
-    """One resident-size check of the pass child: above MAX_RSS_MB the child records it and exits at once (WATCH_EXIT), the
-    fit marker stays 'running' and becomes a failure with backoff. -> True when it stopped."""
-    now_rss, _ = (rss or rss_mb)()
-    if now_rss is not None and now_rss > MAX_RSS_MB:
+    """Stop the pass child above its RSS cap or under container pressure.
+    Only the former counts as another fit failure. -> True when it stopped."""
+    now_rss, peak = (rss or rss_mb)()
+    stopping = now_rss is not None and now_rss > MAX_RSS_MB
+    pressure = {}
+    if not stopping:
         try:
-            _write_json(cap.journal_dir() / 'pass_watch.json', {'at': now_iso(), 'rss_mb': now_rss, 'cap_mb': MAX_RSS_MB})
+            import membudget
+            m = membudget.process_memory()
+            if membudget.must_yield(m):
+                pressure = {'reason': 'container_pressure', 'held_mb': membudget.held_mb(m),
+                            'limit_mb': m['container_limit_mb']}
+                stopping = True
+        except Exception:
+            pass                            # an unreadable cgroup never disables the hard RSS watchdog
+    sample = fit_progress.observe(now_rss, peak, stopping)
+    if stopping:
+        try:
+            _write_json(cap.journal_dir() / 'pass_watch.json', {'at': now_iso(), 'rss_mb': now_rss,
+                                                                'cap_mb': MAX_RSS_MB, **sample, **pressure})
         except Exception:
             pass
-        exit(WATCH_EXIT)
+        exit(PRESSURE_EXIT if pressure else WATCH_EXIT)
         return True
     return False
 
@@ -275,13 +291,17 @@ def fit_backoff_s(failures):
 
 
 def _mark_fit_interrupted(reason):
-    """An unfinished fit marker ('running') becomes a failure (one more failure, doubling backoff). Any other state is left
-    alone, so a pass that died outside the fit never blocks fits."""
+    """Count interruptions of a running fit. Only a proven pressure deferral uses the fixed retry."""
     fs = fit_state()
     if fs.get('state') != 'running':
         return False
-    _write_json(_fit_state_path(), {'state': 'failed', 'failures': int(fs.get('failures') or 0) + 1, 'failed_at': time.time(),
+    pressure = reason == f'pass_exit_{PRESSURE_EXIT}'
+    if pressure:
+        reason = 'memory_admission'
+    _write_json(_fit_state_path(), {'state': 'failed', 'failures': int(fs.get('failures') or 0) + (0 if pressure else 1),
+                                    'failed_at': time.time(),
                                     'started_at': fs.get('started_at'), 'reason': reason, 'version': fs.get('version')})
+    fit_progress.interrupted(cap.journal_dir(), fs.get('started_at'), reason, _write_json, WATCH_EXIT)
     return True
 
 
@@ -336,9 +356,10 @@ class Capture:
                 try:
                     body = dota_underdog._fetch()
                     states = cap.extract_ud(body, seen, time.time())
-                    n, _ = cap.record_read(con, 'underdog', seen, states, state=cap.read_state(con, 'underdog', states),
+                    n, digest = cap.record_read(con, 'underdog', seen, states, state=cap.read_state(con, 'underdog', states),
                                            prev_digest=cap.last_digest(con, 'underdog'))
                     self.written['underdog'] += n
+                    dota_underdog.remember(body if digest else None, seen)
                 except Exception as e:      # an outage row: never read as a withdrawal
                     self.errors['underdog'] += 1
                     self.last_error = cap.safe_error(e)
@@ -377,21 +398,41 @@ def cache_dir():
     return d
 
 
+def _cached_maps(path):
+    try:
+        with gzip.open(path, 'rt', encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError, EOFError):
+        return None
+
+
 def load_maps_cached(force=False, read=None):
     """(maps, read_at, from_cache). DB read (read-only session) when the cache is older than MAPS_EVERY or force."""
     path = cache_dir() / 'maps.json.gz'
-    cached = None
-    try:
-        with gzip.open(path, 'rt', encoding='utf-8') as f:
-            cached = json.load(f)
-    except (OSError, ValueError, EOFError):
-        cached = None
+    # A forced refresh never needs the previous export on success. Avoid
+    # inflating it alongside both large result sets in read_maps().
+    defer_cache = force and os.environ.get("SCOUT_DOTA_FIT_REUSE") == "1"
+    cached = None if defer_cache else _cached_maps(path)
     age = time.time() - _ts(cached['read_at']).timestamp() if cached else None
     if cached and not force and age < MAPS_EVERY:
         return cached['maps'], cached['read_at'], True
     try:
         maps = (read or read_maps)()
-    except Exception:
+    except Exception as exc:
+        if defer_cache:
+            if isinstance(exc, MemoryError):
+                raise
+            # An export traceback can own both SQL result sets. Release its
+            # completed frames before opening the compressed fallback.
+            traceback.clear_frames(exc.__traceback__)
+            backup = _cached_maps(path)
+            if isinstance(backup, dict) and isinstance(backup.get('maps'), list):
+                try:
+                    age = time.time() - _ts(backup['read_at']).timestamp()
+                except (ValueError, KeyError, TypeError, OverflowError, OSError):
+                    age = None
+                if age is not None and 0 <= age < MAPS_MAX_AGE:
+                    return backup['maps'], backup['read_at'], True
         if cached and age < MAPS_MAX_AGE:
             return cached['maps'], cached['read_at'], True
         raise
@@ -442,8 +483,14 @@ def fit_bundle(maps, version):
     from dota_projection_fit import evaluate
     from dota_projection_job import timed_maps, verified_share
     selected, verified = timed_maps(maps)
+    fit_progress.stage("examples", len(selected))
     examples = training_examples(selected)
+    if os.environ.get("SCOUT_DOTA_FIT_REUSE") == "1":
+        from dota_fit_reuse import share
+        share(examples)
+    fit_progress.stage("evaluate", len(examples))
     artifact, residuals, report = evaluate(examples, [])
+    fit_progress.stage("assemble", len(residuals))
     artifact['timing_verified'] = verified
     artifact['timing_verified_share'] = verified_share(maps)
     artifact['id'] = digest({k: v for k, v in artifact.items() if k != 'id'})
@@ -789,8 +836,9 @@ def _fit(st, fs, version, fcon, read_maps_fn):
         return None, None
     loaded = None
     try:
-        _write_json(path, {'state': 'running', 'started_at': time.time(), 'failures': failures, 'pid': os.getpid(), 'version': version})
         t = time.time()
+        _write_json(path, {'state': 'running', 'started_at': t, 'failures': failures, 'pid': os.getpid(), 'version': version})
+        fit_progress.begin(path.parent.parent, t, _write_json, rss_mb)
         try:
             loaded = load_maps_cached(force=True, read=read_maps_fn)
             maps = loaded[0]
@@ -800,19 +848,23 @@ def _fit(st, fs, version, fcon, read_maps_fn):
             fit_at = now_iso()
             rss, peak = rss_mb()
             timing = {'wall_s': round(time.time() - t, 1), 'rss_mb': rss, 'peak_rss_mb': peak, 'maps': len(maps)}
+            fit_progress.stage("save_bundle")
             save_bundle(fresh, fit_at, fcon, timing)
             fresh['fit_at'] = fit_at
             st['fit'] = {**timing, 'artifact_id': fresh['artifact']['id'], 'examples': fresh['examples']}
             _write_json(path, {'state': 'ok', 'ok_at': time.time(), 'failures': 0, 'artifact_id': fresh['artifact']['id']})
+            fit_progress.stage(result="ok")
             return fresh, loaded
         except Exception as e:                  # keep forecasting on the last bundle (MemoryError: the pass stops)
             st['fit_error'] = cap.safe_error(e)
             st['errors']['fit:' + type(e).__name__] += 1
             _write_json(path, {'state': 'failed', 'failures': failures + 1, 'failed_at': time.time(), 'reason': type(e).__name__})
+            fit_progress.stage(result="memory_error" if isinstance(e, MemoryError) else "error")
             if isinstance(e, MemoryError):
                 raise
             return None, loaded
     finally:
+        fit_progress.detach()
         unlock(hl)
 
 
@@ -1545,6 +1597,13 @@ def _c2_fit_timeout():
 def _c2_mark(reason):
     try:
         import dota_cohort2
+        if reason == f'exit_{PRESSURE_EXIT}':
+            fs = dota_cohort2.fit_state()
+            if fs.get('state') == 'running':
+                _write_json(dota_cohort2._state_path(), {'state': 'failed', 'failures': int(fs.get('failures') or 0),
+                                                         'failed_at': time.time(), 'reason': 'memory_admission'})
+                dota_cohort2.count('refused')
+            return
         dota_cohort2.mark_interrupted(reason)
     except Exception:
         pass
@@ -1612,10 +1671,15 @@ def admin_status():
     """Owner tools only (/admin/dota/capture.json): the worker's status file and the supervisor's process state. Counts and
     timings only; no secrets, no bodies, no member-facing verdict."""
     p = SUP.get('proc')
-    return {'enabled': enabled(), 'flag': cap.FLAG,
+    on = enabled()
+    status = _read_json(cap.journal_dir() / 'status.json') or {'note': 'not written yet'}
+    attempts = fit_progress.history(cap.journal_dir()) if on else []
+    if attempts and isinstance(status, dict):
+        status['fit_attempts'] = attempts
+    return {'enabled': on, 'flag': cap.FLAG,
             'supervisor': {'running': bool(p and p.poll() is None), 'starts': SUP['starts'], 'started_at': SUP['started_at'],
                            'last_exit': SUP['last_exit']},
-            'status': _read_json(cap.journal_dir() / 'status.json') or {'note': 'not written yet'}}
+            'status': status}
 
 
 def entry(argv, oom_path='/proc/self/oom_score_adj'):

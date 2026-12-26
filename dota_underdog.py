@@ -53,7 +53,7 @@ def enabled():
 def reset():
     with _LOCK:
         _B.update(at=0.0, tried=0.0, body=None, seen=None, error=None, busy=0.0, gen=_B["gen"] + 1,
-                  fails=0, retry_after=0.0, held=False)
+                  fails=0, retry_after=0.0, held=False, warm=None)
 
 
 def _fetch():
@@ -89,6 +89,14 @@ def _retry_after(e):
     return max(0.0, min(v, RETRY_AFTER_MAX))
 
 
+def remember(body, seen):
+    try:
+        import dota_restart
+        dota_restart.save(body, seen)
+    except Exception:
+        pass  # Optional handoff. A capture must keep its normal result.
+
+
 def _refresh(gen):
     try:
         body = _fetch()
@@ -96,7 +104,10 @@ def _refresh(gen):
         with _LOCK:
             if gen == _B["gen"]:
                 now = time.time()
-                _B.update(at=now, body=body, seen=stamp(now), error=None, fails=0, retry_after=0.0, held=False)
+                _B.update(at=now, body=body, seen=stamp(now), error=None, fails=0, retry_after=0.0, held=False, warm=None)
+            else:
+                return
+        remember(body, stamp(now))
     except Exception as e:                  # keep the last good board; the next read waits next_wait()
         with _LOCK:
             if gen == _B["gen"]:
@@ -123,18 +134,36 @@ def _next_wait():
     return max(wait, _B.get("retry_after") or 0.0)
 
 
-def board(now=None):
+def begin_cold():
+    """Overlap the first member-triggered price read with independent PP history.
+    Return True to tell this build it already had its one chance to refresh.
+    """
+    with _LOCK:
+        if _B["tried"] or _B["at"] or _B["busy"]:
+            return False
+    board()
+    return True
+
+
+def board(now=None, *, refresh=True):
     """{'at', 'body', 'seen', 'error'} in memory now. Starts at most one background read when the last read or attempt is
     older than REFRESH; never waits for it."""
     now = time.time() if now is None else now
     with _LOCK:
+        body = _B["body"]
+        if _B.get("warm"):
+            import dota_restart
+            body = dota_restart.current(_B, now)
+            if not body:
+                _B.update(at=0.0, seen=None, body=None, warm=None)
         busy = _B["busy"] and now - _B["busy"] < BUSY_MAX
-        start = not busy and now - max(_B["at"], _B["tried"]) > _next_wait()
+        start = refresh and not busy and now - max(_B["at"], _B["tried"]) > _next_wait()
         if start:
             _B["gen"] += 1
             _B.update(busy=now, tried=now)
             gen = _B["gen"]
-        out = {k: _B[k] for k in ("at", "body", "seen", "error", "tried")}
+        out = {k: _B[k] for k in ("at", "seen", "error", "tried")}
+        out["body"] = body
     if start:
         threading.Thread(target=_refresh, args=(gen,), daemon=True, name="dota-underdog").start()
     return out

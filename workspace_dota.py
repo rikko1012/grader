@@ -599,12 +599,12 @@ def _ud_price_key(record):
             record["player"]["id"], market["period"], market["stat"])
 
 
-def _ud_part(now):
+def _ud_part(now, *, loading=False):
     """(records, histories, feed) of the Underdog lines. Never raises and never waits on Underdog: the board in memory now."""
     import dota_history
     import dota_underdog
     try:
-        b = dota_underdog.board(now)
+        b = dota_underdog.board(now, refresh=False) if loading else dota_underdog.board(now)
         feed, usable = dota_underdog.feed(b, now)
         if not usable or not b['body']:
             return [], {}, feed
@@ -737,6 +737,13 @@ def _build_both():
     failure keeps the PrizePicks rows. No board at all only when neither feed has anything to show."""
     global _SNAP
     import dota_underdog
+    cold = False
+    try:
+        import dota_restart
+        if dota_restart.enabled():
+            cold = dota_underdog.begin_cold()
+    except Exception:
+        pass  # Never suppress PrizePicks or its independent history read.
     try:
         _ud_preflight()
     except Exception:
@@ -754,7 +761,7 @@ def _build_both():
     _SHORT[0] = False
     _TL.ud_ids = {}
     _TL.ud_ladders = {}
-    ud_rows, ud_hist, ud_feed = _ud_part(time.time())
+    ud_rows, ud_hist, ud_feed = _ud_part(time.time(), loading=True) if cold else _ud_part(time.time())
     ud_ids, _TL.ud_ids = _TL.ud_ids, {}
     ud_ladders, _TL.ud_ladders = _TL.ud_ladders, {}
     if ud_rows and ud_ids:

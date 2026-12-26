@@ -1299,16 +1299,14 @@ def _dota_fit_note(report, coverage, now, up_s):
     empty = bool(books) and all(fresh) and all(type(_d(b).get("offers")) is int and b["offers"] == 0
                                               for b in books.values())
     idle = last.get("idle") is True and (not books or any(fresh))
-    if (not active and finished and now - finished <= 40 * M and not last.get("failed")
-            and not last.get("refused") and (idle or empty)):
-        return ""
-
+    quiet = (not active and finished and now - finished <= 40 * M and not last.get("failed")
+             and not last.get("refused") and (idle or empty))
     state = fit.get("state")
     started = _past(fit.get("started_at"), now)
     if state == "running" and started:
         # Allow the 25-minute worker limit and one observation interval.
         elapsed = now - started
-        return "" if elapsed <= 30 * M else f"Training has not finished in {age_text(elapsed)}"
+        return "" if quiet or elapsed <= 30 * M else f"Training has not finished in {age_text(elapsed)}"
     backoff = _d(last.get("fit_backoff"))
     failures = fit.get("failures", backoff.get("failures"))
     failures = failures if type(failures) is int and 0 <= failures <= 1_000_000 else 0
@@ -1317,6 +1315,14 @@ def _dota_fit_note(report, coverage, now, up_s):
     saved = _past(_d(report.get("bundle")).get("fit_at"), now)
     if not saved and state == "ok":
         saved = _past(fit.get("ok_at"), now)
+    wait = _num(backoff.get("wait_s"))
+    waiting = (wait and 0 < wait <= DAY and failed and failed + wait > now
+               and backoff.get("failures") == failures and backoff.get("reason", reason) == reason)
+    # A fresh, empty slate excuses old model timestamps. A confirmed failed
+    # attempt still in enforced backoff remains visible privately until retry.
+    if quiet and not (state == "failed" and failures and reason and reason != "memory_admission"
+                      and waiting and backoff.get("reason") == reason):
+        return ""
     notes = []
     if ((state == "failed" or (not state and (failed or backoff)))
             and (failures or reason != "memory_admission")
@@ -1325,10 +1331,10 @@ def _dota_fit_note(report, coverage, now, up_s):
         if reason in ("interrupted", "pass_timeout_kill", "pass_exit_71"):
             notes.append({"interrupted":"Last run interrupted", "pass_timeout_kill":"Last run timed out",
                           "pass_exit_71":"Last run stopped at the memory limit"}[reason])
-        wait = _num(backoff.get("wait_s"))
-        if (wait and 0 < wait <= DAY and failed and failed + wait > now
-                and backoff.get("failures") == failures and backoff.get("reason", reason) == reason):
+        if waiting:
             notes.append(f"Retry eligible in {age_text(failed + wait - now)}")
+    if quiet:
+        return ". ".join(notes)
     # Two six-hour fit cycles allow for the ordinary heavy-job queue and
     # memory admission. A fresh pass or new listing cannot reset this clock.
     if saved and now - saved > 12 * H:
@@ -1362,7 +1368,7 @@ def judge(facts, state, now):
                 seen[rid] = UNKNOWN           # a failed observation cannot resolve a known gap
             continue
         stamp, lost, detail, waiting = report
-        level = "good"
+        level = "look" if waiting else "good"
         if lost:
             level = "unknown" if stamp <= history.get(key, 0) else "wrong"
             if level == "wrong":             # a second look at one read cannot confirm a drop

@@ -284,6 +284,7 @@ def poll_forever(sleep=time.sleep):
     about every 2 minutes. Reads only while Dota and the direct read are on. The collector keeps running: its
     prop_line_snapshots table is what the research export and the evaluation read - do not retire it on this basis."""
     sleep(30)
+    warm_left = 40  # up to ~13 min while the other startup jobs and first capture take turns
     while True:
         try:
             if os.environ.get("SCOUT_DOTA_ENABLED") == "1" and enabled():
@@ -291,6 +292,14 @@ def poll_forever(sleep=time.sleep):
                 STATS["polls"] += 1
         except Exception:
             pass
+        if warm_left:
+            warm_left -= 1
+            try:
+                import dota_restart
+                if dota_restart.warm():
+                    warm_left = 0
+            except Exception:
+                pass  # Cold or unavailable local cache. Normal readers still run.
         sleep(POLL_S)
 
 
