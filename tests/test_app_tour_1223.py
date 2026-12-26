@@ -860,6 +860,58 @@ def test_someone_who_was_in_the_pay_form_is_not_offered_a_second_plan(phone, sel
     assert MONTH in dock(p)
 
 
+@pytest.mark.parametrize("shell, key", [("apple", "weekly"), ("lab", "yearly")])
+def test_back_from_paid_whop_checkout_leaves_sign_in_without_another_order(phone, sells, shell, key):
+    make, show = phone
+    p = show(make(state={"step": 4, "plan": key}, shell=shell))
+    here = p.locator("#dock a[href^='/pay?']")
+    outside = p.locator("#dock [data-out]")
+    checkout = p.locator(".frame :is([data-out], a[href^='/pay'], a[href^='https://whop.com/checkout/'], "
+                         "[data-act=apple], [data-act=ask])")
+
+    # The in-app form shares this tab. Back restores Plans without a trip to an external checkout.
+    def back_from_form(mark, age=0):
+        p.evaluate("""([key, age]) => {
+            sessionStorage.setItem(key, Date.now() - age);
+            dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+        }""", [mark, age])
+
+    back_from_form("pgTried")
+    assert here.is_visible() and outside.is_visible()  # entering the form did not confirm payment
+    back_from_form("pgPaid")
+    clean(p)
+    assert not checkout.count()
+    p.locator(".frame [data-login]:visible").last.tap()
+    p.wait_for_function("document.documentElement.dataset.open === 'in'")
+    assert p.locator("#in").get_by_role("link", name=re.compile("Whop", re.I)).is_visible()
+    p.locator("#in .back").tap()
+    p.wait_for_function("document.documentElement.dataset.open === ''")
+    assert not checkout.count() and not bought(p) and not p.context.away
+
+    p.reload()
+    p.wait_for_selector("#tour[data-scene='4'] .frame [data-login]:visible")
+    assert not checkout.count()
+    back_from_form("pgTried", 37e5)
+    back_from_form("pgPaid", 37e5)
+    assert here.is_visible() and outside.is_visible()
+    assert outside.get_attribute("href") == plans.checkout(key)
+
+
+@pytest.mark.parametrize("link", ["a[data-out]", "a[href^='/pay?']"])
+def test_an_old_checkout_link_cannot_reopen_payment_before_pageshow(phone, sells, link):
+    make, show = phone
+    p = show(make((320, 568), state={"step": 4, "plan": "weekly"}, shell="lab"))
+    old = p.locator("#dock " + link)
+    assert old.is_visible()
+    # On a history restore the payment marker may be visible before the new dock paints.
+    p.evaluate("sessionStorage.setItem('pgPaid', Date.now())")
+    old.tap()
+    clean(p)
+    assert p.locator("#dock .cta[data-login]").is_visible()
+    assert not p.locator("#dock :is([data-out], a[href^='/pay?'], [data-act=apple])").count()
+    assert not bought(p) and not p.context.away
+
+
 @pytest.mark.parametrize("act", ["apple", "restore"])
 def test_a_whop_account_without_a_plan_steps_aside_for_the_purchase(phone, site, sells, whop, act):
     make, show = phone

@@ -28,11 +28,14 @@
   // Apple: only if the server can check a purchase AND the installed app has Apple's payment sheet. Weekly is sold on Whop only.
   // Restoring needs no price and no offer: whoever has subscribed comes back as long as the server can check it.
   const APPLE = ['monthly', 'yearly'], sheet = () => window.top === window && Boolean(shell('pgPurchase')), apple = () => D.purchases === true && sheet(), restores = () => D.restore === true && sheet();
-  const HOUR = 36e5, noted = name => { try { return Date.now() - sessionStorage.getItem(name) < HOUR; } catch (e) { return false; } };      // kept by our pay page (web/pay/pay.js)
+  const HOUR = 36e5, noted = name => { try { return Math.abs(Date.now() - sessionStorage.getItem(name)) < HOUR; } catch (e) { return false; } };      // kept by our pay page (web/pay/pay.js)
   // In our own pay form a moment ago, or paid in it: no second offer. Whoever only went out to Whop's page (S.out) keeps Apple's button beside the
   // sign-in: most of them come back without paying, and a signed-in Whop account that did pay is asked about again before Apple's sheet opens
   // (buy). Somebody who is not signed in cannot be asked about: only the order of the buttons, sign-in first, keeps them from paying twice.
-  const paying = () => noted('pgTried') || noted('pgPaid');
+  // A completed Whop form only suppresses another checkout. Sign-in is
+  // still required to verify access. Simply visiting the form is different.
+  const recentWhop = () => noted('pgPaid');
+  const paying = () => noted('pgTried') || recentWhop();
   let priced = false;                                       // the App Store has said its own prices
   // Apple sells Prop Grader alone, for less; a plan on Whop holds the 1Time Esports plays too (owner, Dec 25). So the line shows Apple's price
   // only while Apple's button is under it, and Whop's own button always names Whop's price.
@@ -180,7 +183,7 @@
     const t0 = performance.now(), wall = Date.now(), age = () => elapsed(t0, wall);
     if (sheetWait && !b.closest('#opened')) return;
     if (busy || document.hidden || t0 < deaf || action === 'subscribe' && (phase in SAYS || shown === 'wait' || b.hasAttribute('aria-disabled'))) return;
-    if (action === 'subscribe' && stale()) { dock(); return; }
+    if (action === 'subscribe' && (stale() || recentWhop())) { dock(); return; }
     if (action === 'restore') cancelSignIn();
     // Even if a plan change hid the last message, its timer must not rebuild the button under this tap.
     clearTimeout(back);
@@ -586,7 +589,7 @@
     }
     return rows.length ? '<div class="peek" role="img" aria-label="Board replay"><div class="phead"><b>Replay</b>' + T.COLS + '</div><div class="rows">' + rows.join('') + '</div></div>' : '';
   }
-  const alone = () => paid() || due() || whopDue() || held();      // nothing to choose here: a plan that is paid, or one that waits for its payment or an approval
+  const alone = () => paid() || due() || whopDue() || recentWhop() || held();      // nothing to choose here: a plan that is paid, or one that waits for its payment or an approval
   function paymentStatus(why) {
     const then = restores() ? ' If it does not, tap Restore purchases.' : '';
     return paid() ? '' : why === 'Open' ? 'Someone has to approve this purchase first. Then your board opens here.' + then : why === 'Took' ? 'Apple may have taken your order. Look it up first: tap Restore purchases. That does not charge you.' :
@@ -623,6 +626,11 @@
       const account = restores() ? '<div class="have pair"><a data-login href="' + LOGIN + '">Sign in</a><button type="button" data-act="restore">' + RESTORE_AFTER_SIGN_OUT + '</button></div>' : signs;
       T.dock.innerHTML = note + '<div class="acts"><a class="cta" href="' + esc($('in').querySelector('.cta.due').href) + '">Update your card on Whop</a></div>' + account +
         '<p class="fine">Your board opens here by itself once the payment is through.</p>' + links;
+      return;
+    }
+    if (recentWhop()) {
+      T.dock.innerHTML = note + '<div class="acts"><a class="cta" data-login href="' + LOGIN + '">Sign in to open my board</a></div>' +
+        '<p class="fine">Use the Whop account from checkout. Signing in won’t charge you again.</p>' + foot;
       return;
     }
     if (why) {                                             // this one order first: no other plan beside it, and no way to pay on Whop as well
@@ -676,8 +684,21 @@
 
   const pick = Last.acts.plan, line = Last.show, whole = Last.gives, MOVES = 'Line moves', due = () => page.dataset.account === 'apple-due', whopDue = () => page.dataset.account === 'due';       // no "alerts" beside Apple's plan: its members get no notifications
   Object.assign(Last, {
-    gives: () => due() || paid() ? ['Your plan through Apple is Prop Grader.', paid() ? 'Track your picks' : '', false, MOVES] : neat() ? [planCaption(Last.plan()), '', false, MOVES] : shown || held() ? ['The side, the chance and the letter.', 'Track your picks', false, MOVES] : [...whole().slice(0, 2), !apple()],      // the rating is the Whop store's, not Apple's plan's
-    title: () => paid() ? ['You’re in.', 'Open today’s board.'] : due() ? ['Apple could not take', 'your last payment.'] : whopDue() ? ['Your last payment', 'did not go through.'] : neat() ? ['Get today’s board.', ''] : [Object.keys(S.calls).length ? 'That was a replay.' : 'Player props, graded.', 'Get today’s board.'],      // straight from the opening screen there was no replay
+    gives() {
+      if (due() || paid()) return ['Your plan through Apple is Prop Grader.', paid() ? 'Track your picks' : '', false, MOVES];
+      if (!whopDue() && recentWhop()) return ['Sign in to verify your membership.', '', false, MOVES];
+      if (neat()) return [planCaption(Last.plan()), '', false, MOVES];
+      if (shown || held()) return ['The side, the chance and the letter.', 'Track your picks', false, MOVES];
+      return [...whole().slice(0, 2), !apple()];
+    },
+    title() {
+      if (paid()) return ['You’re in.', 'Open today’s board.'];
+      if (due()) return ['Apple could not take', 'your last payment.'];
+      if (whopDue()) return ['Your last payment', 'did not go through.'];
+      if (recentWhop()) return ['Checkout complete.', ''];
+      if (neat()) return ['Get today’s board.', ''];
+      return [Object.keys(S.calls).length ? 'That was a replay.' : 'Player props, graded.', 'Get today’s board.'];
+    },
     enter: 'Get today’s board',
     door, dock, tick, show: cards, modes: {door: rest}, pulls: {door: next},
     start(t) {
@@ -713,6 +734,12 @@
       new ResizeObserver(fit).observe(T.more);
       opening = !T.saved && !T.calm && !S.in;
       T.root.addEventListener('click', e => {
+        // A restored page can still have the old link under the user's finger.
+        if (e.target.closest('a[data-out], a[href^="/pay?"]') && recentWhop()) {
+          e.preventDefault();
+          if (S.step === T.LAST) dock();
+          return;
+        }
         const a = e.target.closest('a[data-login], a[data-out]');
         if (!a) return;
         tick('light');
@@ -725,7 +752,7 @@
         if (!document.hidden && entering?.sent) cancelSignIn();
         returned();
         if (!document.hidden) quote();
-        if (!document.hidden && (S.out || apple()) && S.step === T.LAST) dock();
+        if (!document.hidden && S.step === T.LAST && (S.out || apple() || D.pay || drawn !== neat())) dock();
       };
       document.addEventListener('visibilitychange', back);
       addEventListener('pagehide', interrupt);
