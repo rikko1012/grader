@@ -1638,11 +1638,21 @@ def test_workload_keeps_offered_direction_in_member_grading(tmp_path, monkeypatc
         o, sc = r["offer"], r["scout"]
         if o["platform"] == "underdog":
             side, = [s for s in ("over", "under") if o[s]["offered"]]
-            assert sc["side"] == side
+            if side == "over":
+                # This offer has no quote on the model's Under. Never replace
+                # that restriction with a recommendation from its sibling.
+                fact = sc["offer_fact"]
+                assert fact["kind"] == "model_side_not_offered"
+                assert fact["model_side"] == "under" and fact["actionable"] is False
+                assert (sc["side"], sc["p_side"], sc["grade"]) == (None, None, None)
+                assert (sc["p_over"], sc["p_under"]) == pytest.approx((.47, .53))
+                assert sc["units"] == sc["units_model"] == 0
+            else:
+                assert sc["side"] == side
             assert not units_all.approved(sc)
             by_side[side] = sc
         else:
             by_side["both"] = sc
     assert set(by_side) == {"over", "under", "both"}
-    assert by_side["over"]["p_over"] == by_side["both"]["p_over"]
+    assert by_side["under"]["p_over"] == by_side["both"]["p_over"]
     assert by_side["over"]["projection"] == pytest.approx(by_side["both"]["projection"], abs=.01)
