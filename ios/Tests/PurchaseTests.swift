@@ -18,6 +18,10 @@ final class MemberServer:URLProtocol {
     static var orders:[Order] {lock.withLock{sold}}
     static var questions:Int {lock.withLock{asked}}
     private static var held=false,down=false,kept=false,refusing=false,broken=false
+    enum Reply {case ok, staleOnce, billing, changed, legacy}
+    private static var nextReply=Reply.ok, replyCount=0
+    static var replies:Int {lock.withLock{replyCount}}
+    static func reply(_ mode:Reply){lock.withLock{nextReply=mode;replyCount=0}}
     /// The purchase itself waits from here on, up to fifteen seconds.
     static func keepOrders(){lock.withLock{kept=true}}
     /// Our server says that the plan of this record does not run.
@@ -30,7 +34,7 @@ final class MemberServer:URLProtocol {
     /// Our server's clock, that many seconds ahead of the phone's.
     static func clock(_ ahead:TimeInterval){lock.withLock{time=ahead}}
     private static var time:TimeInterval=0
-    static func reset(){lock.withLock{time=0;sold=[];asked=0;held=false;down=false;kept=false;refusing=false;broken=false}}
+    static func reset(){lock.withLock{time=0;sold=[];asked=0;held=false;down=false;kept=false;refusing=false;broken=false;nextReply = .ok;replyCount=0}}
     static func install(){_=once}
     private static let once:Void={
         let name=NSSelectorFromString("ephemeralSessionConfiguration")
@@ -64,11 +68,25 @@ final class MemberServer:URLProtocol {
         case "/auth/apple/purchase":
             if Self.lock.withLock({Self.broken}) {answer(url,503,[:],[:]);return}
             guard let order=received(),!Self.lock.withLock({Self.refusing}) else{answer(url,403,[:],["error":"not_entitled"]);return}
+            let renewing=request.value(forHTTPHeaderField:"X-PropGrader-Renew")=="1"
+            let session=request.value(forHTTPHeaderField:"Cookie")
+            if renewing ? session?.hasPrefix("cs2s=apple.test-") != true : session != nil {
+                answer(url,400,[:],[:]);return
+            }
+            let mode=Self.lock.withLock{() -> Reply in
+                Self.replyCount+=1
+                let mode=Self.nextReply
+                if mode == .staleOnce{Self.nextReply = .ok}
+                return mode
+            }
+            if mode == .staleOnce{answer(url,403,[:],["error":"not_entitled"]);return}
+            if mode == .billing{answer(url,403,[:],["error":"not_entitled","reason":"billing_retry"]);return}
+            if mode == .changed{answer(url,409,[:],["error":"session_changed"]);return}
             Self.lock.withLock{Self.sold.append(order)}
             let end=Date().addingTimeInterval(15)
             while Self.lock.withLock({Self.kept}),Date()<end {Thread.sleep(forTimeInterval:0.05)}
             answer(url,200,["Content-Type":"application/json",
-                            "Set-Cookie":"cs2s=apple.test-\(UUID().uuidString); Path=/; Max-Age=3600; Secure; HttpOnly"],["ok":true])
+                            "Set-Cookie":"cs2s=apple.test-\(UUID().uuidString); Path=/; Max-Age=3600; Secure; HttpOnly"],renewing && mode != .legacy ? ["ok":true,"renewed":true] : ["ok":true])
         default:answer(url,404,[:],[:])
         }
     }
@@ -320,6 +338,46 @@ final class MemberServer:URLProtocol {
         let before=session.revision
         session.appleAction("restore")
         try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+    }
+    func testRestoreRetriesAfterOneRejectedProofWithoutAnotherPurchase() async throws {
+        try await boughtBefore(.monthly)
+        MemberServer.reply(.staleOnce)
+        let before=session.revision
+        session.appleAction("restore")
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+        XCTAssertEqual(MemberServer.replies,2,"One refusal, one recovery after Apple sync")
+    }
+    func testBillingRetryDuringRestoreNeverOffersAnotherPurchase() async throws {
+        try await boughtBefore(.monthly)
+        MemberServer.reply(.billing)
+        session.appleAction("restore")
+        try await until("a billing problem"){self.access.issue != nil && !self.access.busy}
+        XCTAssertEqual(access.issue,.billing)
+        XCTAssertEqual(MemberServer.replies,1)
+        XCTAssertEqual(bought,1)
+        XCTAssertFalse(access.purchased)
+    }
+    func testSilentRenewalRequiresSameMemberAndServerAcknowledgement() async throws {
+        let before=session.revision
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+        let initial=await session.memberCookie()
+        XCTAssertNotNil(initial)
+        let revision=session.revision
+        for mode in [MemberServer.Reply.changed,.legacy] {
+            MemberServer.reply(mode)
+            await access.refresh(force:true)
+            let current=await session.memberCookie()
+            XCTAssertTrue(current?.value==initial?.value)
+            XCTAssertEqual(session.revision,revision)
+        }
+        MemberServer.reply(.ok)
+        await access.refresh(force:true)
+        let renewed=await session.memberCookie()
+        XCTAssertTrue(renewed != nil && renewed?.value != initial?.value)
+        XCTAssertEqual(session.revision,revision)
         XCTAssertEqual(bought,1)
     }
     func testRestoreWithoutAPlanSaysSo() async throws {

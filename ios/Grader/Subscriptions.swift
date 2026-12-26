@@ -59,7 +59,7 @@ enum AppleMemberAPI {
         clock.dateFormat="EEE, dd MMM yyyy HH:mm:ss zzz"
         return http.value(forHTTPHeaderField:"Date").flatMap(clock.date(from:))?.timeIntervalSinceNow ?? 0
     }
-    static func exchange(_ transaction:String, environment:String) async throws -> HTTPCookie {
+    static func exchange(_ transaction:String, environment:String, renewing:HTTPCookie?=nil) async throws -> HTTPCookie {
         // The store is the one named in the purchase record StoreKit verified. The server checks that record again.
         // Nothing else may stand between a paid subscription and its board.
         guard let base=Site.purchaseRoot(environment:environment) else{throw AccessIssue.verification}
@@ -72,15 +72,30 @@ enum AppleMemberAPI {
         defer{session.invalidateAndCancel()}
         var request=URLRequest(url:origin,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:20)
         request.httpMethod="POST"
+        // Only a silent renewal carries the session being renewed. This URL is first-party,
+        // HTTPS and nonredirecting. Deliberate purchases and restores remain cookie-free.
+        if let old=renewing {
+            guard origin.scheme=="https",origin.host==old.domain,old.name=="cs2s",old.path=="/",
+                  old.isHTTPOnly,old.isSecure,old.value.hasPrefix("apple."),
+                  let header=HTTPCookie.requestHeaderFields(with:[old])["Cookie"] else{throw AccessIssue.conflict}
+            request.setValue("1",forHTTPHeaderField:"X-PropGrader-Renew")
+            request.setValue(header,forHTTPHeaderField:"Cookie")
+        }
         request.setValue("application/json",forHTTPHeaderField:"Content-Type")
         request.httpBody=try JSONEncoder().encode(["transaction":transaction])
         let (data,response)=try await session.data(for:request)
         guard let http=response as? HTTPURLResponse,http.url==origin else{throw AccessIssue.delivery}
         // Our server's own refusal, after it asked Apple. The same number from anything else on the way says nothing about the plan.
-        struct Refusal:Decodable {let error:String}
-        if http.statusCode==403,(try? JSONDecoder().decode(Refusal.self,from:data))?.error=="not_entitled"{throw AccessIssue.ended}
-        struct Grant:Decodable {let ok:Bool}
-        guard http.statusCode==200,(try? JSONDecoder().decode(Grant.self,from:data))?.ok==true,
+        struct Refusal:Decodable {let error:String;let reason:String?}
+        if http.statusCode==409,renewing != nil{throw AccessIssue.conflict}
+        if http.statusCode==403,let no=try? JSONDecoder().decode(Refusal.self,from:data),no.error=="not_entitled" {
+            if no.reason=="billing_retry"{throw AccessIssue.billing}
+            if renewing != nil && no.reason != "renewal_ended"{throw AccessIssue.delivery}
+            throw AccessIssue.ended
+        }
+        struct Grant:Decodable {let ok:Bool;let renewed:Bool?}
+        guard http.statusCode==200,let grant=try? JSONDecoder().decode(Grant.self,from:data),grant.ok,
+              renewing==nil || grant.renewed==true,
               let header=http.value(forHTTPHeaderField:"Set-Cookie"),
               let cookie=HTTPCookie.cookies(withResponseHeaderFields:["Set-Cookie":header],for:origin).first,
               cookie.domain==base.host,cookie.path=="/",cookie.name=="cs2s",
@@ -132,7 +147,7 @@ enum AppleMemberAPI {
     /// Another person from here on.
     func cancel() {
         stop()
-        awaiting=false;destination=nil;arrived=nil;sure=nil
+        awaiting=false;destination=nil;arrived=nil;sure=nil;refused=nil;tried=nil
         again?.cancel()
     }
     /// Ends what the app is doing now. The person is still the same: a plan still on its way opens the board as well.
@@ -283,15 +298,15 @@ enum AppleMemberAPI {
         return nil
     }
     /// Our server's session for this plan. The server asks Apple itself.
-    private func ticket(_ proof:Proof, op:UUID) async throws -> HTTPCookie {
+    private func ticket(_ proof:Proof, op:UUID, renewing:HTTPCookie?=nil) async throws -> HTTPCookie {
         guard case .verified(let t)=proof,Self.ids.contains(t.productID),
               t.revocationDate==nil,!t.isUpgraded else{throw AccessIssue.verification}
         guard operation==op else{throw AccessIssue.interrupted}
-        return try await AppleMemberAPI.exchange(proof.jwsRepresentation,environment:AppleMemberAPI.environment(t.environment))
+        return try await AppleMemberAPI.exchange(proof.jwsRepresentation,environment:AppleMemberAPI.environment(t.environment),renewing:renewing)
     }
-    private func grant(_ proof:Proof, _ cookie:HTTPCookie, target:URL?, op:UUID) async throws {
+    private func grant(_ proof:Proof, _ cookie:HTTPCookie, target:URL?, op:UUID, replacing:String?=nil) async throws {
         guard operation==op,let owner else{throw AccessIssue.interrupted}
-        try await owner.installApple(cookie,destination:target,operation:op)
+        try await owner.installApple(cookie,destination:target,operation:op,replacing:replacing)
         if operation==op{lastRefresh=Date();awaiting=false;arrived=nil;sure=nil}
         guard case .verified(let t)=proof else{return}
         let _:Bool?=await within(6){
@@ -541,8 +556,20 @@ enum AppleMemberAPI {
         let op=operation
         await run{[self] op in
             // A plan this phone already knows opens at once. Only without one is Apple asked, which can bring up its sign-in: two minutes for that.
-            var held=await look()
+            var held=await look(passing:refused)
             guard op==operation else{return}
+            if case .plan(let proof)=held {
+                do {
+                    try await open(proof,fresh:false,op:op)
+                    return
+                } catch AccessIssue.ended {
+                    // A stale first transaction must not hide a newer one or prevent a sync.
+                    // Only a definitive refusal permits this fallback. Never retry billing or network errors here.
+                    guard op==operation,refused != nil else{throw AccessIssue.ended}
+                    held=await look(passing:refused)
+                    guard op==operation else{return}
+                }
+            }
             if case .plan=held{}else{
                 let sync:Sync?=await within(120){
                     do {
@@ -557,8 +584,14 @@ enum AppleMemberAPI {
                     if sync == .closed{throw AccessIssue.closed}
                     guard sync == .done else{throw AccessIssue.restoring}
                 }
-                held=await look()
+                held=await look(passing:refused)
                 guard op==operation else{return}
+                // If Apple still lists only the earlier proof, allow one fresh server check
+                // after a completed sync. No recursive restore, no second sync and no purchase.
+                if case .nothing=held,refused != nil,sync == .done{
+                    held=await latest()
+                    guard op==operation else{return}
+                }
             }
             switch held {
             case .plan(let proof):try await open(proof,fresh:false,op:op)
@@ -609,7 +642,10 @@ enum AppleMemberAPI {
         case .nothing:
             if force {await owner.expireApple(old,operation:op)}
         case .plan(let proof):
-            do {try await grant(proof,try await ticket(proof,op:op),target:nil,op:op)}
+            do {
+                let cookie=try await ticket(proof,op:op,renewing:old)
+                try await grant(proof,cookie,target:nil,op:op,replacing:old.value)
+            }
             catch AccessIssue.verification {await owner.expireApple(old,operation:op)}
             catch AccessIssue.ended {await owner.expireApple(old,operation:op)}
             catch { /* Preserve the existing server-checked cookie on transient errors. */ }

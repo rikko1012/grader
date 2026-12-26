@@ -635,12 +635,12 @@ extension GraderSession {
             $0.isHTTPOnly && $0.isSecure && ($0.expiresDate ?? .distantFuture)>Date()}
         return sessions.first{$0.domain==Site.callbackHost} ?? sessions.first{$0.value.hasPrefix("apple.")}
     }
-    func installApple(_ cookie:HTTPCookie, destination:URL?, operation:UUID) async throws {
+    func installApple(_ cookie:HTTPCookie, destination:URL?, operation:UUID, replacing:String?=nil) async throws {
         let store=dataStore.httpCookieStore
         let previous=await memberCookie()
         guard canUseApple,operation==subscriptions.operation,
               previous?.value.hasPrefix("apple.") != false,previous==nil || previous?.domain==cookie.domain,
-              destination != nil || previous != nil else{throw AccessIssue.conflict}
+              destination != nil || (previous != nil && previous?.value==replacing) else{throw AccessIssue.conflict}
         await store.setCookie(cookie)
         let current=await memberCookie()
         guard canUseApple,operation==subscriptions.operation,current?.value==cookie.value else{
