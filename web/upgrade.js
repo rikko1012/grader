@@ -675,6 +675,38 @@
   }
   const lineLabel = (o) => (o.market.line_type !== "standard" ? cap(o.market.line_type) : "Standard");
   const legId = (r, side) => [r.sport, r.event.id, r.player.id || r.player.name, r.market.stat, r.market.period, r.offer.platform, side, r.offer.line].join("|");
+  /* The CS2 offer revision covers both availability and multipliers. A saved pick can
+     veto a match but only the current board can supply a payout, never decimal odds. */
+  function cs2Pays(r, side, l, check) {
+    if (r?.sport !== "cs2" || r.offer?.platform !== "underdog" || !["over", "under"].includes(side)) return "";
+    const o = r.offer, m = o[side]?.payout, b = R.boards.cs2, e = r.event, s = r.scout;
+    if (!isNum(m) || m === 1 || !o.offer_id || !o.revision || !isNum(o.line)
+        || b?.recs?.get(offerKey(o.platform, o.offer_id)) !== r || b.early || b.error || b.refreshFailed
+        || b.feeds?.underdog?.state !== "ok" || r.state?.kind !== "ok" || r.inventory_only || r.extra || r.view_only
+        || o.closed || o.locked || o.suspended || o.promotional || (o.status != null && o.status !== "active")
+        || e?.status !== "scheduled" || e.started || e.locked
+        || !s || s.hold || s.chance_withheld || s.offer_fact?.actionable === false) return "";
+    for (const sd of ["over", "under"]) {
+      const v = o[sd];
+      if (v?.offered !== true || v.suspended || v.closed || v.locked || (v.status != null && v.status !== "active")
+          || (v.line != null && v.line !== o.line) || (v.revision != null && v.revision !== o.revision)
+          || (r.payout?.multiplier && r.payout.multiplier[sd] !== v.payout)
+          || !isNum(v.payout) || v.payout <= 0 || v.payout >= 1e6) return "";
+    }
+    if (l && (l.sport !== r.sport || l.book !== o.platform || l.row_id !== o.offer_id || l.rev !== o.revision
+        || l.line !== o.line || l.side !== side || l.id !== legId(r, side) || l.event_id !== e.id || l.player_key !== r.player.key
+        || l.stat !== r.market.stat || l.period !== r.market.period || l.read_rev !== s.read_rev
+        || (l.gen && side !== s.side) || (l.shown_side && l.shown_side !== s.side))) return "";
+    const cur = check?.current;
+    if (check && (!check.ok || cur?.rev !== o.revision || cur.row_id !== o.offer_id || cur.line !== o.line || cur.read_rev !== s.read_rev
+        || (cur.shown?.side && cur.shown.side !== s.side))) return "";
+    const now = serverNow(), seen = Date.parse(o.seen_at), until = Math.min(seen + 900000, b.at + SKEW + 240000,
+      Date.parse(e.start_utc), r.inventory_until == null ? Infinity : r.inventory_until * 1000,
+      ...[e.lock_utc, l?.start_utc, o.expires_at].filter(t => t != null).map(t => Date.parse(t)));
+    if (!(seen <= now && now < until)) return "";
+    HUB?.noteDeadline?.(until);
+    return "Pays " + (Number(m.toFixed(2)) === m ? m.toFixed(2) : m) + "x";
+  }
   /* et-1 (features.every_track; rollback SCOUT_EVERY_TRACK=0): a PrizePicks / Underdog line the every-line layer graded is a full slip
      leg: the server checks it (every_track.py) and answers with the board's grade, chance and stake. The member's own Add only -
      gaBlocked keeps every automated leg and alert to the tested grades. NBA / NFL letters of the model itself keep their own check. */
@@ -1813,8 +1845,9 @@
     const noteHtml = notes.length ? `<div class="u-leg-notes">${notes.map((t) => `<p>${esc(t)}</p>`).join("")}</div>` : "";
     const advHtml = rep ? `<p class="u-leg-advice">${rep ? `${adv.in_pool ? "Ranks higher here" : "Best replacement"}: ${esc(rep.player)} ${cap(rep.side)} ${esc(rep.line)} ${esc(rep.stat_label)}, ${esc(rep.period_label)} · ${pct(rep.p)}<button class="u-btn" type="button" data-u="replace" data-id="${esc(l.id)}">Swap in</button>` : ""}</p>` : "";
     const lr = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)), lt = l.line_type || (lr && lr.market.line_type);
+    const pay = phase === "down" || (phase === "fresh" && !c) ? "" : cs2Pays(lr, l.side, l, c);
     return `<div class="u-leg${c && !c.ok ? " bad" : ""}${below ? " u-leg-below" : ""}${FACE_LG[l.sport] ? " u-leg-face" : ""}"${stake != null ? ` data-stake="${esc(stake)}"` : ""}><span class="u-leg-index" aria-hidden="true">${String(position).padStart(2,'0')}</span><span class="u-leg-name"${HUB && qol() ? ` role="button" tabindex="0" data-hub="slip-card" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}" aria-label="Open the card for ${esc(l.player)}"` : ""}>${legFace(l, 28)}${esc(l.player)}<i>${esc(SPORTS[l.sport])}</i></span>
-      <span class="u-leg-pick">${cap(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineKindHtml(l.book, lt)}</span>
+      <span class="u-leg-pick">${cap(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineKindHtml(l.book, lt)}${pay ? `<span class="u-pays"> · ${esc(pay)}</span>` : ""}</span>
       <span class="u-leg-meta">${read}${plain}${evText}${safeBookLink(link,l.book) ? ` · <button class="u-btn" data-u="open-leg" data-id="${esc(l.id)}">Open this line</button>` : ""}${R.me?.features?.build_modes && document.getElementById("hub-studio-section") && lr && lr.scout?.side === l.side && !legWithheld(l) && !started(lr) && buildable(lr) ? ` · <button class="u-btn" type="button" data-hub="build-around" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}">Build around this</button>` : ""}</span>
       <button class="u-x" type="button" aria-label="Remove ${esc(l.player)} ${cap(l.side)} ${esc(l.line)}" data-u="leg-x" data-id="${esc(l.id)}">${X_ICON}</button>${need2}${noteHtml}${noResult}${advHtml}${problems}</div>`;
   }
@@ -2938,7 +2971,7 @@
         catch (e) { if (!n) window.scoutBuild?.assetFailed?.(); throw e; }
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
-      HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
+      HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, cs2Pays, lineLabel, offerKey,
         showClear, research, researchDoc, cachedResearch, keptResearch, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();

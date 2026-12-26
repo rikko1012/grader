@@ -744,6 +744,8 @@ export function mount(C) {
     if(H.section==='board')paintBoard();
     if(H.section==='books')paintBookStrip();
     if(cardOpen())paintDetail();
+    if(document.querySelector('#u-hub .u-leg-pick .u-pays'))refreshSlip();
+    if(H.section==='studio'&&$('hub-generated')?.querySelector('.u-pays'))paintBatch();
     if(reread&&['board','books'].includes(H.section))loadBookLines(true);
   }
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&nextPriceExpiry<=C.serverNow())expirePrices();});
@@ -1943,6 +1945,10 @@ export function mount(C) {
       `<span>${sideWord(sd)} <b>${esc(ex.quotePrice(r,sd))}</b></span>`).join('')+'</div>';
   }
   function bookPriceSummary(r,reference=false) {
+    if(r.sport==='cs2'&&r.offer.platform==='underdog'){
+      const pay=C.cs2Pays?.(r,r.scout.side);
+      return pay?`<small class="h-book-price-summary" title="Underdog · ${sideWord(r.scout.side)}">${esc(pay)}</small>`:'';
+    }
     if(r.comparison_only&&H.research?.exchange){
       const ex=H.research.exchange;
       return ['over','under'].filter(sd=>ex.matches(r,sd)).map(sd=>
@@ -2092,7 +2098,8 @@ export function mount(C) {
     const mineAt=x=>x.book===own&&x.line===L, rank=x=>mineAt(x)?0:top(x)?1:PICKEM.includes(x.book)?2:x.line===L?3:4;
     if(!r.comparison_only&&!list.some(mineAt))list.push({book:own,label:BOOK_SHORT[own]||r.offer.platform_label,line:L,over:'',under:''});
     list.sort((x,y)=>rank(x)-rank(y));
-    const priceOf=x=>sd?cardPrice(x.book,sd==='over'?x.over:x.under):[['O',x.over],['U',x.under]].map(([n,v])=>v==null?'':(t=>t&&n+' '+t)(cardPrice(x.book,v))).filter(Boolean).join(' · ');
+    const pay=C.cs2Pays?.(r,sd);
+    const priceOf=x=>pay&&mineAt(x)?pay:sd?cardPrice(x.book,sd==='over'?x.over:x.under):[['O',x.over],['U',x.under]].map(([n,v])=>v==null?'':(t=>t&&n+' '+t)(cardPrice(x.book,v))).filter(Boolean).join(' · ');
     const logoOf=x=>H.research?.bookLogo?.(x.book)||'', markOf=(x,short)=>top(x)?better?short?'Better':'Better line':'Best':'';
     const one=(x,short)=>{const px=short?'':priceOf(x), logo=logoOf(x);
       return `<span class="pc-b${mineAt(x)?' is-own':''}${top(x)?' is-best':''}">${logo}${mineAt(x)||!logo?`<i class="pc-nologo">${esc(x.label)}</i>`:''}${x.line!==L?`<i class="pc-ln">${esc(x.line)}</i>`:''}${px?`<em>${esc(px)}</em>`:''}${top(x)?`<i class="pc-mark">${markOf(x,short)}</i>`:''}</span>`;};
@@ -3011,7 +3018,8 @@ export function mount(C) {
       if(H.studioTab==='build'&&H.batch?.slips?.length&&batchReads()!==H.batchReads)paintBatch();
     },95);
   }
-  const batchReads=()=>(H.batch?.slips||[]).map(s=>s.legs.map(l=>{const r=readRow(l,!!C.legWithheld?.(l));return r?`${r.scout.grade}/${r.scout.units}`:'';}).join()).join('|');
+  const legPay=l=>l.sport==='cs2'&&l.book==='underdog'?C.cs2Pays?.(genRec(l),l.side,l)||'':'';
+  const batchReads=()=>(H.batch?.slips||[]).map(s=>s.legs.map(l=>{const r=readRow(l,!!C.legWithheld?.(l));return (r?`${r.scout.grade}/${r.scout.units}`:'')+legPay(l);}).join()).join('|');
   /* qol-1223: the line of the open card moved and its research could not be read again. The card emptied (past games, matchup, everything);
      what does not depend on the line stays: the past games, counted at the new line as every row does, team and role facts. The
      new row brings its own chance, grade and prices; what was worked out for the old line goes. The next board read asks again. */
@@ -3078,6 +3086,8 @@ export function mount(C) {
         H.detailReload=null;
       }
     }
+    if(detailSport==='cs2'&&H.detailState==='ready'&&!H.detailReload&&cardOpen()&&
+        ($('hub-decision')?.querySelector('.u-pays')?.textContent||'')!==(C.cs2Pays?.(rec(H.detail),H.histSide)||''))H.cardLive=true;
     if(H.cardLive){H.cardLive=false;if(cardOpen()&&!H.detailReload)paintDetail();}
     if(!unchanged)paintBoard();
     refreshHints();checkAlerts();
@@ -3676,6 +3686,7 @@ export function mount(C) {
   }
   function decisionHtml(r) {
     const side=H.histSide, line=r.offer.line, s=r.scout, quotes=myBooks(C.siblings(r),r), on=C.onSlip(r);
+    const pay=H.detailState==='ready'&&!H.detailReload&&C.cs2Pays?.(r,side);
     const marketOnly=!layerLeg(r)&&r.sport==='soccer'&&r.offer.platform==='underdog'&&(!r.offer.over.offered||!r.offer.under.offered);
     const eligible=!r.extra&&!offFact(r)&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r)&&r.offer[side].offered;   /* os-3: a line with no pick is never added */
     const de=r.dota_estimate&&!s.side?r.dota_estimate:null, chance=de?(num(de.chances?.[side])?de.chances[side]:null):C.printedChanceOf(r,side), cnote=de?null:C.chanceNote(r);   /* pb-2: the printed chance (excluding pushes on an excl_push record); Dota: the model estimate's offered-side chance */
@@ -3690,7 +3701,7 @@ export function mount(C) {
       :`<div class="h-dec-act h-dec-unoffered"><small class="h-dec-note">${esc(r.offer.platform_label)} offers only ${sideWord(other)} ${esc(line)} on this line. Grader's side, ${sideWord(s.side)}, is not offered here.</small>${on?`<button class="h-dec-add is-on" data-hub="detail-add">On slip ✓</button>`:`<button class="h-dec-alt" data-hub="detail-add-other" ${otherOk?'':'disabled'}>Add ${sideWord(other)} ${esc(line)} (against Grader's side)</button>`}</div>`;
     const opt=q=>`<option value="${esc(key(q))}"${key(q)===key(r)?' selected':''}>${esc(q.offer.platform_label)} ${esc(q.offer.line)}${kindOf(q)?' · '+esc(kindOf(q)):q.market.line_type!=='standard'?' · '+esc(C.lineLabel(q)):''}</option>`;
     return `<label class="h-dec-line"><span>Line</span><select id="hub-card-line" aria-label="Line and book">${quotes.map(opt).join('')}</select></label>
-      <div class="h-segment h-side-toggle" role="group" aria-label="Side">${['over','under'].map(sd=>`<button data-hub="history-side" data-id="${sd}" aria-pressed="${side===sd}">${sideWord(sd)}</button>`).join('')}</div>
+      <div class="h-segment h-side-toggle" role="group" aria-label="Side">${['over','under'].map(sd=>`<button data-hub="history-side" data-id="${sd}" aria-pressed="${side===sd}">${sideWord(sd)}${pay&&sd===side?`<small class="u-pays" style="display:block;grid-column:1/-1;order:1">${esc(pay)}</small>`:''}</button>`).join('')}</div>
       <div class="h-dec-chance"><b title="${cnote?esc(cnote):'Grader chance (model estimate)'} · ${sideWord(side)} ${esc(line)}"${cnote?' data-basis="excl_push"':''}>${chance==null?'—':pct(chance)}</b>${pick?`<span class="h-dec-pick">${pick}</span>`:''}${estimateBand(r)&&s.side===side&&!C.oneSided(r)&&!offFact(r)?'<span class="h-dec-stake">Stake 0U</span>':num(s.units)&&s.side===side&&!notOffered(r)&&!C.oneSided(r)&&(!r.extra||!!r.extra.graded)?`<span class="h-dec-stake" title="Grader's stake on this line">Stake ${esc(String(s.units))}U</span>`:''}${s.side===side?belowChip(r):''}</div>
       <div class="h-dec-proj"><b>${num(s.projection)?esc(s.projection.toFixed(1)):num(de?.projection)?esc(de.projection.toFixed(1)):form?esc(form.projection.toFixed(duo || Math.abs(form.projection)<10 ? 2 : 1)):'—'}</b><span>${duo?'Form total':form?.previous_clubs_only?'Prior team':form?'Form proj.':'Proj.'}</span></div>${P('prefs')&&s.side===side&&parOf(r)&&!notOffered(r)?`<small class="h-dec-size">Break-even ${esc(beOdds(parOf(r)))}${sizeText(parOf(r))?` · ${esc(sizingLabel())}: ${esc(sizeText(parOf(r)))}`:''}</small>`:''}
       ${r.research_only&&!r.slip_ok&&r.manual_track!==true&&!layerLeg(r)?`<div class="h-dec-act h-dec-view"><small>${s.ap?r.extra?`Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.`:'This line cannot be tracked on a slip yet.':estimateBand(r)&&s.side===side?'View only. This model estimate grades the chance of hitting. No stake or Auto-build.':duo?'Two separate histories. No pick or stake.':(r.format_note||r.forecast_pending||s.reliability||(s.chance_withheld&&(r.sport==='soccer'||r.sport==='tennis')))?esc(s.hold?.reason||'Research only'):r.price_pending?esc(s.hold?.reason||'No grade for this line.'):de||r.sport==='dota'||r.view_only||R.me.features?.new_sports?.[r.sport]?'View only.':form?.previous_clubs_only?'Previous teams only. No pick or stake.':form?'Recent form only. No pick or stake.':s.projection!=null?'Model estimate · pick tracking is not connected for this sport yet.':'View only. Player history is available without a forecast.'}</small></div>`:against?againstHtml():offFact(r)?`<div class="h-dec-act h-dec-view"><small>${esc(offFact(r).label||offFact(r).text)}. No pick on this line.</small></div>`:C.oneSided(r)&&!r.extra?`<div class="h-dec-act h-dec-view"><small>${esc(C.oneSidedNote(r))}</small></div>`:r.extra?`<div class="h-dec-act h-dec-view"><small>View only. Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.</small></div>`:bookOnly(r)?`<div class="h-dec-act h-dec-view"><small>Slips cover PrizePicks and Underdog.</small></div>`:`<div class="h-dec-act">${marketOnly?'<small>One side offered. Unavailable for slips.</small>':`<button class="h-dec-add${on?' is-on':''}" data-hub="detail-add" ${on||eligible?'':'disabled'}>${on?'On slip ✓':`Add ${sideWord(side)} ${esc(line)}`}</button>`}${BM()&&bmHas('around')&&eligible&&s.side&&r.offer[s.side].offered&&C.PLATFORMS[r.offer.platform]&&C.buildable(r)?`<button class="bm-around" data-hub="build-around" data-id="${esc(key(r))}" title="Every slip holds ${esc(bmLeg(r))}, Grader’s side">Build around this</button>`:''}${R.me.features?.book_links&&(['cs2','lol','nba','nfl'].includes(r.sport)||r.offer.has_entry_link===true)&&r.offer.platform==='underdog'&&!(layerLeg(r)&&r.inventory_only)?`<button data-hub="open-line" ${eligible?'':'disabled'}>Open in Underdog</button>`:''}</div>`}
@@ -4787,7 +4798,11 @@ export function mount(C) {
     const old=st.state!=='current', genAt=esc(when(b.built_at||b.created_at)), atGen=old?' at generation':'';
     const legWh=l=>!!(C.legWithheld&&C.legWithheld(l));      /* combined-1204 review: its line is held now (live record withholds) */
     const use=new Map();slips.forEach(s=>s.legs.forEach(l=>{const k=l.sport+'|'+l.player_key;use.set(k,(use.get(k)||0)+1);}));
-    const lineTag=l=>l.book==='prizepicks'&&C.lineKind?` <em class="h-line-tag">${esc(C.lineKind('prizepicks',l.gen?.line_type))}</em>`:l.gen?.line_type&&l.gen.line_type!=='standard'?` <em class="h-line-tag">${esc(l.gen.line_type[0].toUpperCase()+l.gen.line_type.slice(1))}</em>`:'';
+    const lineTag=l=>{
+      const pay=!old&&l.sport==='cs2'&&st.legs[l.id]?.state==='unchanged'&&!legWh(l)&&legPay(l);
+      if(pay)return ` <em class="h-line-tag u-pays">${esc(pay)}</em>`;
+      return l.book==='prizepicks'&&C.lineKind?` <em class="h-line-tag">${esc(C.lineKind('prizepicks',l.gen?.line_type))}</em>`:l.gen?.line_type&&l.gen.line_type!=='standard'?` <em class="h-line-tag">${esc(l.gen.line_type[0].toUpperCase()+l.gen.line_type.slice(1))}</em>`:'';
+    };
     const legFace=l=>C.faceHtml?C.faceHtml(l.sport,{key:l.player_key,name:l.player,team:(R.boards[l.sport]?.recs.get(C.offerKey(l.book,l.row_id))?.player.team_abbr)||l.team,size:32,cls:'h-face'}):'';
     const legState=(l,i)=>{const x=st.slips[i]?.legs[l.id]||st.legs[l.id];if(!x||x.state==='unknown')return '';if(x.state==='unchanged'&&!(H.batchCheck[i]&&!H.batchCheck[i].transport))return '';
       return `<small class="h-leg-state" data-state="${esc(x.state)}">${esc(x.text)}</small>`;};
@@ -6785,5 +6800,9 @@ export function mount(C) {
   restoreBoard();
   route();
   ensurePreferences().then(()=>{prefsDone=true;if(H.section==='board')paintBoardSoon();else if(H.section==='alerts'||H.section==='tools')paintAlerts();});
-  return {refreshSlip};
+  document.addEventListener('scout-board-committed',e=>{
+    if(e.detail?.sport!=='cs2'||!isOpen())return;
+    if(T.legs.length&&(document.querySelector('#u-hub .u-leg-pick .u-pays')||T.legs.some(legPay)))refreshSlip();
+  });
+  return {refreshSlip,noteDeadline};
 }
