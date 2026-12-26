@@ -5,7 +5,7 @@
     python scripts/release_both.py --web-back <commit> --sports-back <commit>    undo (the release prints this line filled in)
 
 cs2-scout deploys itself on every push to main, so the commit is pushed to main (fast-forward only, never forced). scout-sports-api
-gets the same commit through its deploy hook. Nothing here waits for CI, a review or an approval.
+gets the same commit through its deploy hook after the new web worker finishes its first warmup. No CI or approval wait.
 
 --web-back adds one commit to main whose files are exactly those of the older commit, because Render follows main; history stays.
 The hook address is read from RENDER_DEPLOY_HOOK_SPORTS (environment, or .env.render-deploy in the main checkout) and never printed.
@@ -153,6 +153,31 @@ def finish(targets, before, timeout, every, refused=(), exact=()):
     return 1
 
 
+def web_warm(sha, timeout, every):
+    """Keep the existing sports API answering until web has passed its initial board reads.
+
+    Render starts answering /health before the first league pass. Only the exact target
+    with an affirmative worker completion signal can start the second restart.
+    """
+    print("Waiting for the new web worker to warm up before restarting sports.", flush=True)
+    end = time.monotonic() + timeout
+    while True:
+        try:
+            status, raw = http(HEALTH["web"])
+            doc = json.loads(raw)
+            if (status == 200 and isinstance(doc, dict) and doc.get("ok") is True
+                    and doc.get("commit") == sha and isinstance(doc.get("warm_start"), dict)
+                    and doc["warm_start"].get("finished") is True):
+                print(f"cs2-scout: warm on {sha[:9]}", flush=True)
+                return True
+        except (OSError, ValueError):
+            pass
+        left = end - time.monotonic()
+        if left <= 0:
+            return False
+        time.sleep(min(every, left))
+
+
 def release(commit, timeout, every, web_only=False):
     git("fetch", "-q", "origin")
     sha, main = full(commit), full("origin/main")
@@ -173,7 +198,26 @@ def release(commit, timeout, every, web_only=False):
         if sha != main:
             git("push", "-q", "origin", f"{sha}:refs/heads/main")
             print(f"cs2-scout: main is {sha[:9]}, Render deploys it", flush=True)
-        refused = () if web_only or before["sports"] == sha else ask_sports(url, sha)
+        refused = ()
+        if not web_only and before["sports"] != sha:
+            end = time.monotonic() + timeout
+            ready = web_warm(sha, timeout, every)
+            # A different machine can advance main outside our local ship lock.
+            # Never restart sports on a superseded commit or suggest undoing it.
+            try:
+                git("fetch", "-q", "origin", "main")
+                current = full("origin/main")
+            except Stop:
+                print("Web release started. Could not verify main again. Sports was left running.", flush=True)
+                return 1
+            if current != sha:
+                print(f"Web release superseded on main by {current[:9]}. Sports was left running.", flush=True)
+                return 1
+            if not ready:
+                print("Web warmup was not confirmed. Sports was left running.", flush=True)
+                return finish({"web": sha}, before, 0, every, refused=("web",))
+            refused = ask_sports(url, sha)
+            timeout = max(0, end - time.monotonic())
     return finish(targets, before, timeout, every, refused)
 
 

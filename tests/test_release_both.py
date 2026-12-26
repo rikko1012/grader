@@ -20,6 +20,8 @@ class Render:
     def __init__(self, remote, start):
         self.remote, self.live, self.stuck, self.hook_error, self.calls = remote, {"web": start, "sports": start}, set(), None, []
 
+        self.web_samples, self.web_response = 0, None
+
     def http(self, url, method="GET"):
         self.calls.append((method, url))
         if method == "POST":
@@ -32,7 +34,13 @@ class Render:
         s = "sports" if "sports" in url else "web"
         if s == "web" and "web" not in self.stuck:
             self.live["web"] = sh(self.remote, "rev-parse", "main")
-        return 200, json.dumps({"ok": True, "commit": self.live[s]}).encode()
+        payload = {"ok": True, "commit": self.live[s]}
+        if s == "web":
+            self.web_samples += 1
+            payload["warm_start"] = {"finished": True}
+            if self.web_response:
+                return self.web_response(payload)
+        return 200, json.dumps(payload).encode()
 
 
 @pytest.fixture
@@ -96,13 +104,14 @@ def test_only_health_pages_and_the_hook_are_called(world):
         "https://cs2-scout.onrender.com/health", "https://scout-sports-api.onrender.com/api/sports/health", SECRET.split("?")[0]}
 
 
-@pytest.mark.parametrize("stuck,line", [("sports", "--web-back {old}"), ("web", "--sports-back {old}")])
-def test_one_that_does_not_come_up_prints_the_way_back_and_it_works(world, stuck, line):
+@pytest.mark.parametrize("stuck", ["sports", "web"])
+def test_one_that_does_not_come_up_prints_the_way_back_and_it_works(world, stuck):
     world.render.stuck = {stuck}
     code, out = world.run(world.new)
     assert code == 1 and "NOT RELEASED on " in out
     undo = next(x for x in out.splitlines() if "--web-back" in x or "--sports-back" in x).split("release_both.py ")[1]
-    assert undo == f"--web-back {world.old} --sports-back {world.old}" and line.format(old=world.old) in undo
+    assert undo == f"--web-back {world.old}" + (f" --sports-back {world.old}" if stuck == "sports" else "")
+    assert sum(m == "POST" for m, _ in world.render.calls) == int(stuck == "sports")
     world.render.stuck = set()
     code, out = world.run(*undo.split())
     head = sh(world.remote, "rev-parse", "main")
@@ -148,3 +157,52 @@ def test_a_running_release_is_not_interrupted(world, capsys):
     assert rb.main([world.new, "--timeout", "0.1", "--every", "0.05"]) == 2
     assert "another release is running" in capsys.readouterr().out
     assert sh(world.remote, "rev-parse", "main") == world.old and (world.ops / "ship.lock").exists()
+
+
+def test_cold_web_keeps_the_previous_sports_worker_until_ready(world):
+    def warming(payload):
+        if payload["commit"] == world.new and world.render.web_samples <= 3:
+            assert not any(m == "POST" for m, _ in world.render.calls)
+            assert (world.ops / "ship.lock").exists()
+            payload["warm_start"] = {"finished": False}
+        return 200, json.dumps(payload).encode()
+
+    world.render.web_response = warming
+    assert world.run(world.new)[0] == 0
+    assert world.render.web_samples >= 4
+    assert sum(m == "POST" for m, _ in world.render.calls) == 1
+
+
+@pytest.mark.parametrize("change", [
+    {"ok": False}, {"warm_start": {"finished": False}}, {"warm_start": None},
+    {"warm_start": {"finished": "false"}}, {"warm_start": {}}, {"warm_start": "bad"},
+])
+def test_cold_or_bad_health_never_rolls_the_second_service(world, change):
+    def bad(payload):
+        if payload["commit"] == world.new:
+            payload.update(change)
+        return 200, json.dumps(payload).encode()
+
+    world.render.web_response = bad
+    code, out = world.run(world.new)
+    assert code == 1 and "--web-back" in out and "--sports-back" not in out
+    assert not any(m == "POST" for m, _ in world.render.calls)
+    assert world.render.live["sports"] == world.old
+    world.render.web_response = None
+    assert world.run(world.new)[0] == 0
+    assert sum(m == "POST" for m, _ in world.render.calls) == 1
+
+
+def test_external_release_during_warmup_cannot_trigger_old_hook_or_undo_newer_work(world):
+    later = world.commit("later")
+
+    def superseded(payload):
+        if payload["commit"] == world.new:
+            sh(world.repo, "push", "-q", "origin", f"{later}:main")
+        return 200, json.dumps(payload).encode()
+
+    world.render.web_response = superseded
+    code, out = world.run(world.new)
+    assert code == 1 and "main" in out and "--web-back" not in out
+    assert sh(world.remote, "rev-parse", "main") == later
+    assert not any(m == "POST" for m, _ in world.render.calls)
