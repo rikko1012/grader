@@ -377,6 +377,15 @@ def _restriction(row):
         return 2
     if fact.get("stake") or fact.get("chance_withheld") or s.get("no_stake") == "model_zero":
         return 1
+    if row.get("sport") == "cs2" and not s.get("ap"):
+        # Independent of the renderer. A native Lean needs dated proof of
+        # zero allocation. An ordinary letter may have a separate board size.
+        own = s.get("units_model", s.get("units"))
+        if (s.get("letter_held") or s.get("ga") == "ga-1" or
+                (_obj(row.get("market")).get("stat") in ("kills", "hs") and s.get("grade") in (None, "Lean", "LEAN")
+                 and s.get("side") in ("over", "under") and s.get("model_version") and s.get("forecast_at")
+                 and _number(own) and own == 0)):
+            return 1
     if s.get("source_hold") or s.get("chance_withheld") or s.get("reliability"):
         module = sys.modules.get("grade_every")
         check = getattr(module, "_requires_source_hold", None)
