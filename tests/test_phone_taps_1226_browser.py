@@ -32,7 +32,8 @@ def test_compact_card_actions_do_not_steal_adjacent_taps(site, engine, theme, wi
       const r=b.getBoundingClientRect();
       return [b.dataset.hub, r.left, r.right, r.width, r.height];
     })""")
-    assert len(controls) == 4, controls
+    # Genie shares the row with compare, player props, star and add.
+    assert len(controls) == 5 and controls[2][0] == "ask-card", controls
     assert all(w >= 44 and h >= 44 for _, _, _, w, h in controls), controls
     assert all(0 <= a[2] <= b[1]+.01 and b[2] <= layout_width for a,b in zip(controls, controls[1:])), controls
     assert star.get_attribute("aria-pressed") == "false"
