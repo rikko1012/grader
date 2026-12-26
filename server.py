@@ -279,6 +279,8 @@ def _store_result(key, status, body, ttl, keep, cost=None):
 
 
 FAIL_KEEP = 2.0         # a failed computation is handed to everyone asking within this many seconds - never longer
+_ADMISSION_BUSY = (503, b'{"error":"temporarily_busy"}')
+_REFRESH_SKIPPED = object()  # backs off another optional attempt only, never handed to a reader
 
 
 def _raise_or_return(failed):
@@ -327,7 +329,7 @@ def _build_shared(key, compute, *, optional=False):
     with background_turn.allocation(reserve, optional=optional) as admitted:
         if admitted:
             return compute()
-        return 503, b'{"error":"temporarily_busy"}'
+        return _ADMISSION_BUSY
 
 
 def _board_stale(key):
@@ -371,6 +373,9 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
         else:
             fail = _RESULTS.get(("!fail", key))        # kept next to the answers (same store, same sweep, same limit)
             failed = fail[1] if fail and now < fail[3] else None
+            if failed is _REFRESH_SKIPPED:
+                # A refresh that never ran must not deny a cold request its own turn.
+                failed = None
             if failed is None:
                 ev = _INFLIGHT.get(key)
                 leader = ev is None
@@ -433,7 +438,7 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
             with _RG:
                 _store_result(key, status, body, ttl, keep, cost=cost)
         else:
-            failed = (status, body)
+            failed = _REFRESH_SKIPPED if optional and out is _ADMISSION_BUSY else (status, body)
         return status, body
     except BaseException as e:
         failed = e
@@ -445,6 +450,9 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
                 _store_result(("!fail", key), failed, None, FAIL_KEEP, FAIL_KEEP)
             else:
                 _RESULTS.pop(("!fail", key), None)
+        if failed is _REFRESH_SKIPPED:
+            ev.retry = True       # recheck the actual TTL, as for a deferred warmer
+            failed = None
         ev.failed = failed
         ev.set()
         failed = ev = None
