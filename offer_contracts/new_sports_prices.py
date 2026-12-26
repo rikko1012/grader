@@ -1,5 +1,6 @@
 """Compact optional quoted alternatives. No offer here grants eligibility."""
 from datetime import datetime, timezone
+from itertools import islice
 import hashlib
 import json
 import math
@@ -13,6 +14,9 @@ PP, UD = "prizepicks", "underdog"
 SPORTS = ("nhl", "cfb", "cbb", "wnba", "mlb", "valorant", "cod")
 MAX_WIRE = 3_500_000
 MAX_GROUPS = 2400
+MAX_PERIOD_GROUPS = 1200
+PERIOD_SCOPE = {"nhl": "first_period", "cfb": "first_half"}
+PERIOD_COUNTS = ("received", "prices", "groups", "rejected", "capacity", "unavailable")
 MAX_PRICES = 24
 LIFE = 300
 ANALYSIS_LIFE = 180
@@ -24,6 +28,40 @@ OFFER = (*IDENTITY, "offer_id", "variant", "line", "revision")
 def enabled(app):
     return (app in (PP, UD) and os.environ.get("SCOUT_RESEARCH_1220") != "0"
             and (app != PP or ladders.enabled()))
+
+
+def periods_on():
+    return enabled(PP) and os.getenv("SCOUT_PP_PERIOD_PRICES", "1") == "1"
+
+
+def period_counts(report):
+    """Return aggregate counts only, with an exact partition of the source."""
+    if not isinstance(report, dict) or not all(
+            type(report.get(k)) is int and 0 <= report[k] <= 100000 for k in PERIOD_COUNTS):
+        return
+    if (report["groups"] <= report["prices"] and
+            sum(report[k] for k in ("prices", "rejected", "capacity", "unavailable")) == report["received"]):
+        return {k:report[k] for k in PERIOD_COUNTS}
+
+
+def groups(sport, rows):
+    """The writer orders full-game groups first. An optional tab cannot displace them."""
+    scope = PERIOD_SCOPE.get(sport)
+    extra = MAX_PERIOD_GROUPS if scope and periods_on() else 0
+    regular = MAX_GROUPS
+    for item in islice(rows, MAX_GROUPS + extra):
+        if not (isinstance(item, list) and len(item) == 3 and isinstance(item[0], list)
+                and len(item[0]) == len(OFFER) + 1):
+            continue
+        if scope and item[0][OFFER.index("scope")] == scope:
+            if not extra:
+                continue
+            extra -= 1
+        else:
+            if not regular:
+                continue
+            regular -= 1
+        yield item
 
 
 def number(value):
@@ -99,6 +137,9 @@ def public(rows, offer, now, limit):
         app, seen = offer["platform"], offer["observed_at"]
         if not enabled(app) or not rows or not valid(offer):
             return []
+        partial = app == PP and offer["scope"] == PERIOD_SCOPE.get(offer["sport"])
+        if partial and (not periods_on() or mask(offer) != 1 or offer["variant"] not in ("demon","goblin")):
+            return []
         stamp, choices = rows
         if not isinstance(choices, list) or not 0 < len(choices) <= MAX_PRICES or stamp != seal(offer, choices):
             return []
@@ -116,7 +157,8 @@ def public(rows, offer, now, limit):
             expires = end
             data = dict(platform=app, line_type=kind, line=line, over=bool(bits & 1), under=bool(bits & 2), seen_at=seen)
             if app == PP:
-                if len(item) != 3 or kind not in ladders.TYPES:
+                if (len(item) != 3 or kind not in ladders.TYPES
+                        or (partial and (bits != 1 or line <= 0 or kind not in ("demon","goblin")))):
                     return []
             else:
                 if len(item) != 6 or kind != "alternate" or not number(item[3] - ts(seen)):
@@ -165,7 +207,8 @@ def extra(sport, seen, data, now):
                 until = min(until, ts(lock))
                 row["source_lock"] = lock
             if log:
-                if (log.get("scope") != o["scope"] or log.get("stat") != o["stat"]
+                if ((sport == "nhl" and o["scope"] == "first_period")
+                        or log.get("scope") != o["scope"] or log.get("stat") != o["stat"]
                         or not isinstance(log.get("games"), list) or not 0 < len(log["games"]) <= 20
                         or any(log.get(k) for k in ("schedule_difference","participants","late_roster_at","prior_only"))):
                     return

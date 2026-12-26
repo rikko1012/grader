@@ -861,7 +861,7 @@ def _price_rows(doc, sport, index, now):
             continue
         covered = {key(v["offer"]) for (p, _), v in index.items() if p == app}
         room = workspace_ladders.MAX_BOARD
-        for item in block["other"][:prices.MAX_GROUPS]:
+        for item in prices.groups(sport, block["other"]):
             if len(index) >= MAX_ROWS:
                 break
             decoded = prices.extra(sport, block["seen"], item, now)
@@ -886,6 +886,30 @@ def _price_rows(doc, sport, index, now):
             yield rec, _tab_deadline(row)
 
 
+def _period_coverage(doc, sport, records, left, now):
+    """Count offers, not groups. Expired captures never claim current coverage."""
+    raw = doc.get("pp_period_prices")
+    report = prices.period_counts(raw)
+    scope = prices.PERIOD_SCOPE.get(sport)
+    if not report or not scope or not prices.periods_on():
+        return {}
+    feed = doc["feeds"].get(prices.PP)
+    seen = _ts(raw.get("seen"))
+    sent = raw.get("sent")
+    if (not isinstance(feed, dict) or feed.get("state") != "ok" or not seen
+            or seen != _ts(feed.get("at")) or not 0 <= now-seen < prices.LIFE
+            or type(sent) is not int or not 0 <= sent <= report["prices"]):
+        return {}
+    shown = sum(rec["ladder_size"] for rec in records if rec.get("price_ladder_only")
+                and rec["market"]["period"] == scope)
+    if shown > sent:
+        return {}
+    held = report["prices"] - shown
+    if held:
+        left["period_prices_held"] = held
+    return {"period_prices":dict(report, sent=sent, shown=shown, held=held)}
+
+
 def _build(srv, sport):
     query = {"sport": sport}
     import supplemental_books
@@ -894,7 +918,7 @@ def _build(srv, sport):
     # boards-1223: the sports service says "the same document as last time" in a few hundred bytes. Then the board stands as it is -
     # not read, built, graded and compressed again - as long as none of its lines has reached its own end.
     prev, path = _SNAP.get(sport), "/api/sports/newsports/board"
-    price_flags = prices.enabled(prices.PP), prices.enabled(prices.UD)
+    price_flags = prices.enabled(prices.PP), prices.enabled(prices.UD), prices.periods_on()
     same = (prev if remote.same_on() and prev and prev.get("etag") and prev["query"] == query and time.time() < prev["good_until"]
             and prev.get("price_flags", price_flags) == price_flags
             else None)
@@ -965,6 +989,7 @@ def _build(srv, sport):
     with_history=sum(1 for x in index.values() if "forecast" in x["row"] or x["rec"]["history"]["l10"])
     body = json.dumps({"sport": sport, "records": records, "feeds": feeds,
                        "coverage": {"current_offers": len(records),
+                                    **_period_coverage(doc, sport, records, left, now),
                                     "with_history": with_history,
                                     "pending_history": len(records)-with_history,
                                     "history_at": doc.get("analysis_at", doc.get("built_at"))},

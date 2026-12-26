@@ -68,7 +68,7 @@ def _pregame_link(sport, projection, game):
             and utc(game.get("start_time")) == utc(projection.get("start_time")))
 
 
-def _physical_terms(sport, prop, included, conflicts, start, *, required):
+def _physical_terms(sport, prop, included, conflicts, start, *, required, duration="Full"):
     """Check typed source links before their names or lines can reach a card."""
     a, rel = prop['attributes'], prop['relationships']
     # Earlier basic feeds have just the literal full-game label. A supplied
@@ -85,7 +85,7 @@ def _physical_terms(sport, prop, included, conflicts, start, *, required):
             if name != 'league':
                 links[name] = included[key]['attributes']
         game = links['game']
-        return (links['stat_type']['name'] == a['stat_type'] and links['duration']['name'] == 'Full'
+        return (links['stat_type']['name'] == a['stat_type'] and links['duration']['name'] == duration
                 and _pregame_link(sport, a, game)
                 and utc(game.get('start_time')) == start and a.get('game_id')
                 and a['game_id'] == game.get('external_game_id'))
@@ -93,13 +93,18 @@ def _physical_terms(sport, prop, included, conflicts, start, *, required):
         return False
 
 
-def prizepicks(body,sport,observed_at,league=None):
+def prizepicks(body,sport,observed_at,league=None,*,period_tab=False):
     """league: the number the rows are listed under when PrizePicks moved this sport (pp_slate.moved); else the known one."""
     now=utc(observed_at);want=str(league or PP_LEAGUES.get(sport))
     if sport not in PP_LEAGUES or not now or not isinstance(body.get('data'),list):
         raise ValueError('invalid source index/sport/time')
     from .. import slate_envelope
     slate_envelope.check(body, len(body['data']))
+    from . import pp_period_prices
+    tab = pp_period_prices.TABS.get(sport)
+    partial = bool(period_tab and tab and want == tab[0])
+    if period_tab and not partial:
+        raise ValueError("wrong period league")
     inc, conflicts = {}, set()
     for x in body.get('included',[]):
         key = x.get('type'), str(x.get('id'))
@@ -132,7 +137,15 @@ def prizepicks(body,sport,observed_at,league=None):
         if str(ref('league').get('id'))!=want or str(player.get('league_id'))!=want:
             audit.observe(None,None,a.get('stat_type'),duration)
             skip('league_mismatch');continue
-        stat,scope=period(sport,a.get('stat_type',''),duration)
+        if partial:
+            verified = pp_period_prices.confirmed(sport,p,inc,conflicts) if pp_period_prices.enabled() else None
+            if not verified:
+                audit.observe(None,None,a.get('stat_type'),duration)
+                skip('unverified_period_price');continue
+            scope, period_opp = verified
+            stat = PP_MARKETS[sport].get(a.get('stat_type'))
+        else:
+            stat,scope=period(sport,a.get('stat_type',''),duration)
         combo=(sport=='cod' and player.get('combo') is True and a.get('stat_type')=='MAPS 1-2 Kills (Combo)'
                and duration=='MAPS 1-2' and len(str(player.get('display_name') or player.get('name') or '').split(' + '))==2)
         if combo:stat,scope='combo_kills','maps1_2'
@@ -149,7 +162,8 @@ def prizepicks(body,sport,observed_at,league=None):
         start=utc(a.get('start_time') or game.get('start_time'));line=number(a.get('line_score'))
         if not start or start<=now or line is None:skip('invalid_or_started');continue
         if sport not in ('valorant','cod') and not _physical_terms(
-                sport,p,inc,conflicts,start,required=duo or stat in pp_final.ALL or stat in ('pp_skater_fantasy','power_play_points')):
+                sport,p,inc,conflicts,start,duration=tab[3] if partial else "Full",
+                required=partial or duo or stat in pp_final.ALL or stat in ('pp_skater_fantasy','power_play_points')):
             skip('conflicting_market_link');continue
         if a.get('status')!='pre_game' or a.get('is_live') or a.get('in_game') or a.get('is_promo') or a.get('flash_sale_line_score') is not None or (player.get('combo') and not (combo or duo)):
             skip('not_standard_pregame');continue
@@ -166,7 +180,7 @@ def prizepicks(body,sport,observed_at,league=None):
             continue
         teams=((game.get('metadata') or {}).get('game_info') or {}).get('teams') or {}
         pair=[(teams.get(k) or {}).get('abbreviation') for k in ('away','home')]
-        opponent=a.get('description')
+        opponent=period_opp if partial else a.get('description')
         # Esports descriptions append the explicit market duration, e.g.
         # "TOR MAPS 1-2". Remove only the exact verified duration suffix;
         # never strip arbitrary trailing words from a team's identity.
@@ -207,6 +221,6 @@ def prizepicks(body,sport,observed_at,league=None):
     parsed={'offers':rows,'excluded':excluded,'received':len(body['data'])}
     if extras:
         from . import price_options
-        price_options.prizepicks(parsed,extras,body,sport,now)
+        price_options.prizepicks(parsed,extras,body,sport,now,period=partial)
     parsed['market_audit']=audit.report(rows,len(body['data']))
     return parsed

@@ -995,6 +995,13 @@ def ops_with_alerts():
         o["prizepicks_listed"] = listed_now()
     except Exception:
         o["prizepicks_listed"] = {}
+    try:
+        from . import ud_slate
+        o["underdog_listed"] = ud_slate.listed_now(DATA_DIR / "new_sports" / ud_slate.FILE)
+        listing_alerts = ud_slate.listing_alerts(o["underdog_listed"])
+    except Exception:
+        o["underdog_listed"] = {"state": "unknown"}
+        listing_alerts = []
     if os.environ.get("SCOUT_NEW_SPORTS_IMPORT", "0") == "1":
         o["new_sports_import"] = settle_stages("new_sports_handoff/last-drain.json")
     if os.environ.get("SCOUT_NEW_SPORTS_HISTORY", "0") == "1":
@@ -1003,6 +1010,7 @@ def ops_with_alerts():
         o["new_sports_history"] = new_sports_status(DATA_DIR / "new_sports", recent_only=True)
     o["alerts"] = alerts(o) + capture_alerts(o["new_sports_capture"], (o.get("service") or {}).get("uptime_s", 0))
     o["alerts"].extend(receipt_alerts(o["new_sports_shadow"]))
+    o["alerts"].extend(listing_alerts)
     runway = storage_runway_state(o)
     if runway is not None:
         from forecast_feedback import storage_runway

@@ -54,7 +54,7 @@ def _publish(parsed, sport, app, at, main, other):
         parsed["research_prices"] = block
 
 
-def prizepicks(parsed, extras, body, sport, at):
+def prizepicks(parsed, extras, body, sport, at, *, period=False):
     if not extras or len(extras) > ladders.LIMIT or not wire.enabled(wire.PP):
         return
     try:
@@ -73,6 +73,8 @@ def prizepicks(parsed, extras, body, sport, at):
         if len(groups) > ladders.MAX_GROUPS or clashes:
             return
         main, other = {}, []
+        limit = wire.MAX_PERIOD_GROUPS if period else wire.MAX_GROUPS
+        withheld = 0
         for k, group in groups.items():
             anchor = primary.get(k)
             if k in primary and (not anchor or by_id[anchor["offer_id"]] != 1 or not wire.valid(anchor)):
@@ -94,12 +96,19 @@ def prizepicks(parsed, extras, body, sport, at):
             prices = sorted([[o["variant"], o["line"], wire.mask(o)] for o in rows], key=lambda x:(x[1],x[0]))
             if anchor:
                 main[wire.rid(anchor)] = [wire.seal(anchor, prices), prices]
-            elif len(other) < wire.MAX_GROUPS:
+            elif len(other) < limit:
                 # Select one actually posted representative. Its other prices have no entry rights.
                 o = min(rows, key=lambda r: (wire.mask(r) != 3, r["variant"] != "goblin",
                                             -r["line"] if r["variant"] == "goblin" else r["line"], r["offer_id"]))
                 other.append([wire.pack(o), [wire.seal(o, prices), prices], None])
+            else:
+                withheld += len(prices)
         _publish(parsed, sport, wire.PP, at, main, other)
+        if "research_prices" not in parsed:
+            withheld += sum(len(prices[1]) for prices in main.values())
+            withheld += sum(len(prices[1]) for _,prices,_ in other)
+        if withheld:
+            parsed["period_capacity" if period else "price_capacity"] = withheld
     except ERRORS:
         return
 
@@ -130,7 +139,7 @@ def _past(sport, prior, at, now):
     out = {}
     if not seen or not 0 <= wire.ts(at) - wire.ts(seen) < wire.LIFE:
         return out
-    for item in old.get("other", ())[:wire.MAX_GROUPS]:
+    for item in wire.groups(sport, old.get("other", ())):
         if not item[2]:
             continue
         result = wire.extra(sport, seen, item, now)
@@ -150,7 +159,7 @@ def _locks(doc):
         if row["offer"]["platform"] == wire.PP:
             keep(row["offer"]["event_id"], row.get("source_lock"))
     block = (doc or {}).get("research_prices", {}).get(wire.PP, {})
-    for compact, _, analysis in block.get("other", ())[:wire.MAX_GROUPS]:
+    for compact, _, analysis in wire.groups((doc or {}).get("sport"), block.get("other", ())):
         if analysis and analysis[2]:
             if analysis[0] != wire.digest([doc["sport"], block["seen"], compact, *analysis[1:]]):
                 raise ValueError("invalid earlier lock")
@@ -166,7 +175,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     past = _past(sport, previous, at, now.timestamp()) if previous else {}
     prior_locks, locks = _locks(locks_from), _locks(doc)
     out, refs, bare = [], [], []
-    for item in block["other"][:wire.MAX_GROUPS]:
+    for item in wire.groups(sport, block["other"]):
         compact, prices, _ = item
         result = wire.extra(sport, at, [compact, prices, None], now.timestamp())
         if not result:
@@ -196,7 +205,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         taken.add(rid)
         out.append(fresh)
         room -= size
-        if directory is not None:
+        if directory is not None and not (sport == "nhl" and o["scope"] == "first_period"):
             refs.append(fresh)
             tmp = member._bare_row(sport, rid, o, now)
             if lock:
@@ -230,20 +239,28 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
 
 def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previous=None, max_rows=7000, locks_from=None):
     """Spend only the remaining room, after primary quotes and their histories."""
+    doc.pop("pp_period_prices", None)
     if not sources and not (previous or {}).get("research_prices"):
         return
     try:
         deadline = time.monotonic() + max(0.0, min(seconds, 3.0))
-        room = min(wire.MAX_WIRE, max_bytes - len(_encode(doc)) - 1024)
+        available = max_bytes - len(_encode(doc))
+        room = min(wire.MAX_WIRE, available - 1024)
         result = {}
         for app in (wire.UD, wire.PP):
             old = (previous or {}).get("research_prices", {}).get(app)
             block = sources.get(app, old)
             feed = doc["feeds"].get(app) or {}
-            if (not block or not wire.enabled(app) or room < 300 or block["platform"] != app
+            if (not block or not wire.enabled(app) or block["platform"] != app
                     or block["sport"] != doc["sport"] or feed.get("state") != "ok"
                     or wire.ts(block["seen"]) != wire.ts(feed["at"])
                     or not 0 <= now.timestamp() - wire.ts(block["seen"]) < wire.LIFE):
+                continue
+            if app == wire.PP and doc["sport"] in wire.PERIOD_SCOPE and wire.periods_on():
+                report = wire.period_counts(block.get("period"))
+                if report and available > 384:
+                    doc["pp_period_prices"] = dict(report, seen=block["seen"], sent=0)
+            if room < 300:
                 continue
             main = {}
             for row in doc["rows"]:
@@ -254,12 +271,14 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                 if data and wire.public(data, o, now.timestamp(), wire.ts(o["start"])):
                     main[row["row_id"]] = data
             current = dict(sport=doc["sport"], platform=app, seen=block["seen"], main=main, other=[])
+            if app == wire.PP and "pp_period_prices" in doc:
+                current["period"] = wire.period_counts(doc["pp_period_prices"])
             spare = room - len(_encode(current)) - 100
             if spare < 0:
                 continue
             if app == wire.PP and block.get("other") and spare > 500:
                 if app not in sources:
-                    current["other"] = block["other"]
+                    current["other"] = list(wire.groups(doc["sport"],block["other"]))
                 else:
                     current["other"] = _extras(doc, block, spare, now, previous, directory, deadline,
                                                max_rows, locks_from or previous)
@@ -267,6 +286,11 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
             if size <= room and (main or current["other"]):
                 result[app] = current
                 room -= size
+                if app == wire.PP and "pp_period_prices" in doc:
+                    detail = doc["pp_period_prices"]
+                    scope = wire.PERIOD_SCOPE[doc["sport"]]
+                    detail["sent"] = sum(len(lines[1]) for compact,lines,_ in current["other"]
+                                         if compact[wire.OFFER.index("scope")] == scope)
         if result:
             doc["research_prices"] = result
     except ERRORS:

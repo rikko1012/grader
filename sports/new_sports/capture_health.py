@@ -50,6 +50,14 @@ def status(root, *, env=None, now=None):
                         row['excluded'] = {k: v for k, v in list(excluded.items())[:32]
                                            if k.isidentifier() and len(k) <= 64 and type(v) is int and v >= 0}
                     row.update(source_counts.status(data))
+                    if platform == "prizepicks" and data.get("source") == "combined":
+                        from offer_contracts import new_sports_prices as wire
+                        n = data.get("price_capacity")
+                        if wire.enabled(wire.PP) and type(n) is int and 0 < n <= 100000:
+                            row["price_capacity"] = n
+                        period = wire.period_counts(data.get("period_prices"))
+                        if sport in wire.PERIOD_SCOPE and wire.periods_on() and period:
+                            row["period_prices"] = period
                     row['within_quote_window'] = 0 <= age <= MEMBER_TTL_S
                     row['over_member_ttl'] = age > MEMBER_TTL_S
                 if data.get('status') == 'retry_scheduled':
@@ -80,6 +88,17 @@ def alerts(rows, uptime_s=0):
     out = []
     for row in rows:
         state = row.get('state')
+        if (state in ("fresh","empty") and row.get("within_quote_window") and row.get("source") == "combined"
+                and row.get("platform") == "prizepicks"):
+            from offer_contracts import new_sports_prices as wire
+            period = wire.period_counts(row.get("period_prices"))
+            n = row.get("price_capacity")
+            held = n if type(n) is int and 0 < n <= 100000 else 0
+            if held or (period and (period["capacity"] or period["unavailable"])):
+                detail = dict(sport=row["sport"], platform="prizepicks", price_capacity=held)
+                if period:
+                    detail["period_prices"] = period
+                out.append({"level":"warn", "code":"new_sports_price_coverage", "detail":detail})
         if state in ('fresh', 'empty') and (row.get('accounted') is False
                 or row.get('market_counts_invalid') or row.get('market_truncated')):
             detail = {k: row[k] for k in ('platform', 'sport', 'observed_at', 'received', 'offers',

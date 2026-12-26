@@ -3,6 +3,7 @@ game, appearance and player. No raw page archive or foreground traffic.
 """
 import os
 import time
+import math
 from contextlib import closing
 from pathlib import Path
 from collections import defaultdict
@@ -12,6 +13,44 @@ from .lines import UD_HEADERS, UD_URL
 FILE = "current-underdog.zip"
 REFRESH = 120
 FIELDS = ("appearances","games","players","over_under_lines")
+# Counts only. An observed tag does not register a market, settle a pick
+# or add a league to the provider polling schedule.
+_TAGS = frozenset(("MLB", "NBA", "NFL", "FIFA", "TENNIS", "NHL", "CBB", "CFB", "WNBA",
+                   "VAL", "ESPORTS", "CS", "LOL", "DOTA"))
+
+
+def listed_now(path, now=None):
+    """Read a bounded summary from the last complete index, separate from its six supported partitions."""
+    from .new_sports.underdog import SPORT_IDS
+    result = {"state": "unknown", "mlb_adapter": SPORT_IDS.get("mlb") == "MLB"}
+    try:
+        head = pp_slate.last_header(path)
+        at, sent = head["observed"], head["received"]
+        counts, other_tags = head["listed"]["counts"], head["listed"]["other_tags"]
+        age = (time.time() if now is None else now) - at
+        if (head["schema"] != 1 or not math.isfinite(age) or age < 0 or type(sent) is not int or sent <= 0
+                or not isinstance(counts, dict) or not counts.keys() <= _TAGS | {"other", "non_game"}
+                or any(not isinstance(v,list) or len(v) != 3 or any(type(n) is not int or not 0 <= n <= 60000 for n in v)
+                       or v[2] > v[1] for v in counts.values()) or sum(v[1] for v in counts.values()) != sent
+                or type(other_tags) is not int or not 0 <= other_tags <= counts.get("other", [0])[0]):
+            return result
+        result.update(state="current" if age <= pp_slate.MAX_AGE else "stale", at=at, received=sent,
+                      games={k:v[0] for k,v in counts.items() if v[0]},
+                      lines={k:v[1] for k,v in counts.items() if v[1]},
+                      mlb_active=counts.get("MLB", [0,0,0])[2],
+                      other_active=counts.get("other", [0,0,0])[2], other_tags=other_tags)
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+        pass
+    return result
+
+
+def listing_alerts(report):
+    """One warning per snapshot, only for a supported sport missing its adapter."""
+    if (report.get("state") == "current" and report.get("mlb_adapter") is False
+            and report.get("mlb_active", 0) > 0):
+        return [{"level":"warn", "code":"underdog_mlb_not_registered",
+                 "detail":{"active_lines":report["mlb_active"]}}]
+    return []
 
 
 def enabled():
@@ -25,6 +64,9 @@ def save_stream(path, blocks, at):
     parts = {s:pp_slate._Part() for s in SPORT_IDS.values()}
     seen,apps,games,ids,users = set(),{},{},set(),set()
     needed=defaultdict(set)
+    # Retain counts, not names, source IDs, or rows from unsupported sports.
+    totals = defaultdict(lambda: [0, 0, 0])
+    untracked = set()
     from . import slate_envelope
     page = {}
     sent = 0
@@ -50,16 +92,32 @@ def save_stream(path, blocks, at):
         elif k=="games":
             lid = r["sport_id"]
             games[rid]=lid
+            totals[lid if lid in _TAGS else "other"][0] += 1
+            if ((lid == "MLB" or lid not in _TAGS) and r.get("status") == "scheduled"
+                    and (listed.timestamp(r.get("scheduled_at")) or 0) > at):
+                untracked.add(rid)
             if lid in parts:
                 parts[lid].add(k,r)
         elif k=="over_under_lines":
             label=r["over_under"]["appearance_stat"]
             sent+=1
             if label.get("match_type")!="Game":
+                totals["non_game"][1] += 1
                 continue
             if "games" not in seen or "appearances" not in seen:
                 raise ValueError("unexpected index order")
             lid = games[str(label["match_id"])]
+            bucket = totals[lid if lid in _TAGS else "other"]
+            bucket[1] += 1
+            if (str(label["match_id"]) in untracked
+                    and r.get("status") == "active" and not r.get("live_event")
+                    and r["over_under"].get("category") == "player_prop"
+                    and (not r.get("expires_at") or (listed.end_at(r) or 0) > at)
+                    and isinstance(r.get("options"), list)
+                    and any(isinstance(o,dict) and o.get("choice") in ("higher","lower")
+                            and str(o.get("over_under_line_id") or rid) == rid
+                            and o.get("status") == "active" for o in r["options"])):
+                bucket[2] += 1
             if lid not in parts:
                 continue
             aid = str(label["appearance_id"])
@@ -79,7 +137,8 @@ def save_stream(path, blocks, at):
     slate_envelope.check(page, sent)
     if not set(FIELDS)<=seen or not sent or not games or not apps or any(needed.values()):
         raise ValueError("truncated Underdog index")
-    header = pp_slate._publish(path,parts,at,sent)
+    audit = {"counts":dict(totals), "other_tags":len(set(games.values()) - _TAGS)}
+    header = pp_slate._publish(path,parts,at,sent,audit)
     listed.save(observer,Path(path).parent,at)
     return header
 

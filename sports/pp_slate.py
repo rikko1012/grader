@@ -111,6 +111,8 @@ def save_stream(path, blocks, at, wanted=None):
     """Require complete pagination and references. A truncated 200 is never a clear."""
     from . import listed
     observer = listed.watch('prizepicks') if wanted is None else None
+    from .new_sports import pp_period_prices
+    periods = pp_period_prices.Capture(_Part) if wanted is None and pp_period_prices.enabled() else None
     wanted = leagues() | set(moved(last_header(path)).values()) if wanted is None else wanted
     parts = {str(i):_Part() for i in wanted}
     seen, ids, refs, got = set(),set(),defaultdict(set),set()
@@ -148,6 +150,8 @@ def save_stream(path, blocks, at, wanted=None):
             if not lid.isdigit():
                 raise ValueError("invalid league")
             rows_of[lid] += 1
+            if periods is not None:
+                periods.offer(lid, r)
             if lid not in parts:
                 continue
             rid = str(r["id"])
@@ -166,6 +170,8 @@ def save_stream(path, blocks, at, wanted=None):
             parts[lid].add(k,r)
         elif k=="included":
             ref = r["type"],str(r["id"])
+            if periods is not None:
+                periods.included(ref, r)
             if ref[0] == "league" and len(name_of) < 1000:
                 name = str((r.get("attributes") or {}).get("name") or "")
                 name_of[ref[1]] = "".join(c for c in name if " "<=c<="~" and c not in '"\\')[:24]
@@ -205,12 +211,16 @@ def save_stream(path, blocks, at, wanted=None):
                     attributes = {k: v for k, v in attributes.items() if k != "ppid"}
                 parts[idx].add("included", {"type": "team", "id": ref[1], "attributes": attributes})
     seen_leagues = {lid:[name_of.get(lid,""),n] for lid,n in sorted(rows_of.items(),key=lambda x:-x[1])[:LISTED_MAX]}
-    header = _publish(path,parts,at,sent,seen_leagues)
+    if periods is not None:
+        for lid in periods.parts:
+            if lid in rows_of and lid not in seen_leagues:
+                seen_leagues[lid] = [name_of.get(lid,""),rows_of[lid]]
+    header = _publish(path,parts,at,sent,seen_leagues, periods.complete() if periods else None)
     listed.save(observer,Path(path).parent,at)
     return header
 
 
-def _publish(path,parts,at,sent,seen_leagues=None):
+def _publish(path,parts,at,sent,seen_leagues=None,optional=None):
     allocated = 0
     path = Path(path)
     target = path.with_name("."+path.name+".tmp")
@@ -225,6 +235,13 @@ def _publish(path,parts,at,sent,seen_leagues=None):
                 if allocated>MAX_CACHE-10000:
                     raise ValueError("oversize slate")
                 z.writestr(lid,data)
+            for lid, part in (optional or {}).items():
+                if lid not in parts:
+                    data = part.finish()
+                    if allocated + len(data) <= MAX_CACHE - 10000:
+                        z.writestr(lid, data)
+                        header["counts"][lid] = part.count
+                        allocated += len(data)
             z.writestr("capture",json.dumps(header))
         os.replace(target,path)
     finally:
