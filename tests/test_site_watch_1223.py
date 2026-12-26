@@ -58,6 +58,9 @@ def facts(now, up_s=5 * H):
         "storage_runway": {"stores": {"data_dir": {"state": "ok", "days_left": 50.8}, "disk": {"state": "ok", "days_left": 79}}},
         "expansion_storage": {s: {"state": "ok", "side_stores": {"quotes": {"live_mb": 238, "hard_mb": 512, "cap_mb": 250, "full": False}}} for s in ("soccer", "tennis")}}
     return {"up_s": up_s, "checks": {"checks": checks, "at": sw._iso(now)}, "checks_new": True, "sports": True, "ops": ops, "sports_up": True,
+            "coverage": {s: {"state": "read", "at": now, "index_checked": True, "counts": {"listed": 100, "history_ready": 100},
+                             "source_times": {bk: now - 60 for bk in sw.PICKEM}} for s in sw.member_coverage.SPORTS},
+            "map_coverage": {"level": "good", "at": now, "archive": {"level": "good"}},
             "apps": [{"id": k, "enabled": True, "last_ok": ago(), "state": "ok"} for k in sw.OTHER_APPS],
             "jobs": {"member_alerts": (True, now - 30), "potd": (True, now - 30)},
             "counts": {k: {"since": 1, "requests": n, "errors": 0} for k in ("site", "sports", "pace")},
@@ -169,6 +172,12 @@ def _errors(service, bad):
 
 
 BROKEN = {                                   # row id -> (how it becomes "look" or None, how it becomes "wrong" or None)
+    **{f"coverage_{sport}": (lambda f, now, s=sport: f["coverage"][s]["counts"].update(no_games=1),
+                             lambda f, now, s=sport: f["coverage"][s]["counts"].update(missing=1))
+       for sport in sw.member_coverage.SPORTS},
+    "cs2_map_data": (lambda f, now: f["map_coverage"].update(level="look"), lambda f, now: f["map_coverage"].update(level="wrong")),
+    "cs2_map_source": (lambda f, now: f["map_coverage"]["archive"].update(level="look"),
+                       lambda f, now: f["map_coverage"]["archive"].update(level="wrong")),
     "web_errors": (_errors("site", 5), _errors("site", 40)),
     "sports_errors": (_errors("sports", 5), _errors("sports", 40)),
     "sports_down": (lambda f, now: f.update(ops=None, sports_up=True), lambda f, now: f.update(ops=None, sports_up=False)),
@@ -2426,18 +2435,26 @@ def boards_read(monkeypatch, **state):
 
 def test_a_feed_that_asked_us_to_wait_is_left_alone(monkeypatch, nobody_outside):
     """The lines are six hours old, the last try was five minutes ago and the provider asked for ten: a look asks nobody."""
+    # Count at the actual transport after admission. DNS lookup can fail
+    # before socket.connect, and this test must never need real DNS.
+    import underdog
+    calls = []
+    def offline(url, **kwargs):
+        calls.append(url)
+        raise OSError("offline")
+    monkeypatch.setattr(underdog, "_http_get", offline)
     now = time.time()
     for _ in range(3):
         server = boards_read(monkeypatch, at=now - 6 * H, tried=now - 5 * M, fails=4, retry_after=600.0)
         assert sw.look(server)["cs2_underdog"].level == "wrong"
     time.sleep(.2)
-    assert nobody_outside == []
+    assert nobody_outside == [] and calls == []
     sw.look(boards_read(monkeypatch, at=now - 6 * H, tried=now - 6 * H, fails=0, retry_after=0.0))
     for _ in range(100):                                 # and this test would see it: a board that is due by its own clock reads itself
-        if nobody_outside:
+        if calls:
             break
         time.sleep(.05)
-    assert nobody_outside
+    assert calls == [underdog.URL] and nobody_outside == []
 
 
 def test_what_the_watch_uses_on_the_server_is_really_there(monkeypatch, nobody_outside):

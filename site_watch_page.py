@@ -41,6 +41,10 @@ li small{display:block;color:var(--muted);font-size:12px}
 .age b{color:var(--c);font-weight:650}
 .log li{align-items:start}.log .lamp{margin-top:6px}
 .foot{margin-top:12px}.foot p{margin:6px 0 0}
+.coverage{margin-top:12px}.coverage summary{padding:12px 0;cursor:pointer;font-weight:650;overflow-wrap:anywhere}
+.coverage details{border-top:1px solid var(--line)}.coverage summary small{font-weight:450;color:var(--muted)}
+.coverage li{grid-template-columns:minmax(0,1fr) minmax(5em,auto)}.coverage li b{overflow-wrap:anywhere}
+.coverage .num{font-variant-numeric:tabular-nums;text-align:right}.coverage summary:focus-visible{outline:2px solid var(--done)}
 code{font:12px ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
 """
 
@@ -66,6 +70,11 @@ def _verdict(doc, now):
     said = f"Last look {_ago(looked, now)}. {every}" + (f" The last try failed ({doc['last_error']})." if doc.get("last_error") else "")
     if wrong:
         return "wrong", "1 thing is wrong" if len(wrong) == 1 else f"{len(wrong)} things are wrong", said
+    rows = doc.get("rows") or []
+    counts = [f"{n} {label}" for level, label in (("look", "to review"), ("unknown", "not read"), ("refused", "refused"))
+              if (n := sum(r.get("level") == level for r in rows))]
+    if counts or doc.get("last_error"):
+        return "look", "Some checks need attention", said + (" " + ", ".join(counts) + "." if counts else "")
     return "good", "Everything the watch looks at is working", said
 
 
@@ -111,6 +120,44 @@ def _log(entries, now):
         f'<span class="age">{_ago(e.get("t"), now)}<small>{kinds.get(e.get("kind"), "")}</small></span></li>' for e in entries[:20]) + "</ul>"
 
 
+def _data(doc, now):
+    from member_coverage import HARD, SPORTS
+    report = doc.get("member_coverage") or {}
+    if not report.get("sports"):
+        return ""
+    sections = []
+    for sport, label in SPORTS.items():
+        snap = report["sports"].get(sport) or {}
+        n = snap.get("counts") or {}
+        details = []
+        for key, row in sorted((snap.get("markets") or {}).items()):
+            needs = [f"{row[k]:,} {k.replace('_', ' ')}" for k in (*HARD, "history_absent", "no_games", "no_projection",
+                     "no_decision", "no_estimate", "no_side", "no_quote_time", "population_only") if row.get(k)]
+            if needs:
+                title = " · ".join(str(key).split("|")).replace("_", " ")
+                details.append(f'<li><div><b>{escape(title)}</b><small>{escape(", ".join(needs))}</small></div>'
+                               f'<span class="num">{row.get("listed", 0):,} lines</span></li>')
+        providers = []
+        for key, row in sorted((snap.get("books") or {}).items()):
+            providers.append(f'{escape(str(key))} {row.get("listed", 0):,}')
+        state = escape(str(snap.get("state", "waiting")))
+        totals = (f'{n.get("listed", 0):,} lines · {n.get("history_ready", 0):,} with games · '
+                  f'{n.get("no_projection", 0):,} without projections') if state == "read" else "Waiting for a matching board"
+        content = '<p class="muted">' + ' · '.join(providers) + '</p>' if providers else ''
+        if details:
+            content += '<ul>' + ''.join(details) + '</ul>'
+        elif state != "read":
+            content += '<p class="muted">A fresh source and its matching player cards have yet to be verified.</p>'
+        else:
+            content += '<p class="muted">No market gaps found in this snapshot.</p>'
+        sections.append(f'<details><summary>{escape(label)} <small>{totals}</small></summary>{content}</details>')
+    return ('<section class="card coverage"><h2>Player data by market'
+            f'<small>{_ago(report.get("at"), now)}</small></h2>'
+            '<p class="muted">Each line is counted once on its board. A missing projection and missing games can affect '
+            'the same line. Comparison prices are separate. A new player may have no completed games.</p>'
+            + ''.join(sections) + '</section>')
+
+
 def page(doc, now=None):
     now = time.time() if now is None else now
     if not doc.get("on"):
@@ -123,7 +170,7 @@ def page(doc, now=None):
                 f'<span class="muted">{escape(said)}</span></div></div>{_open(doc, now)}'
                 f'<div class="groups">{"".join(_group(g, [r for r in doc["rows"] if r["group"] == g]) for g in GROUPS)}'
                 f'<section class="card log"><h2>Last repairs and messages <small>Repairs are {"on" if doc["repairs"] else "off"}</small></h2>'
-                f'{_log(doc["log"], now)}</section></div>'
+                f'{_log(doc["log"], now)}</section></div>{_data(doc, now)}'
                 '<section class="card foot"><h2>How it works</h2><p class="muted">Red = members see it. When it lasts you get one message, one more '
                 'each time it comes back, and one when it is over, as a GitHub issue in the grader repository. Late, Check and Refused = worth knowing, '
                 'no message. Those issues can be read by anybody, so about memory, restarts, errors and storage they only say that the site or the '

@@ -4923,6 +4923,13 @@ def settle_forever():
         except Exception:
             traceback.print_exc()
             PRELOAD_STATUS["settle_errors"] = PRELOAD_STATUS.get("settle_errors", 0) + 1
+        # This audit is independent of whether a member happened to track a
+        # player. Its I/O stays on the settlement worker, outside requests.
+        try:
+            import cs2_hs_coverage
+            cs2_hs_coverage.refresh()
+        except Exception:
+            traceback.print_exc()
         time.sleep(SETTLE_EVERY)
 
 

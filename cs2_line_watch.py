@@ -310,7 +310,12 @@ def coverage(srv, now):
         member = None        # a bad member snapshot must not suppress independent source checks
     for book, source in _CURRENT.copy().items():
         try:
-            feed = srv.underdog._BOARD if book == UD else srv.prizepicks._S
+            # Only inspect published in-memory modules. Never invoke a lazy
+            # service lookup just because a previous instance left evidence.
+            module = vars(srv).get(book)
+            if module is None:
+                continue
+            feed = module._BOARD if book == UD else module._S
             status = feed.get("status") or {}
             stamp = _time(status.get("last_ok") if book == PP else feed.get("at"))
             if (source[0] is not feed.get("rows") or not stamp or not 0 <= now - stamp <= _FRESH

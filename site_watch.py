@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import orderly_stop
+import member_coverage
 
 VERSION = "sw-1"
 FLAG, REPAIR_FLAG, ORDERLY_FLAG = "SCOUT_SITE_WATCH", "SCOUT_SITE_WATCH_REPAIR", "SCOUT_ORDERLY_STOP"
@@ -148,6 +149,9 @@ GROUPS = (SITE, BOARDS, BOOKS, GRADES, RESULTS, STORE, WATCH)
 LEAGUES = {"nba": "NBA", "nfl": "NFL"}
 PICKEM = {"prizepicks": "PrizePicks", "underdog": "Underdog"}
 NEWER = "NHL, college, WNBA, MLB, Valorant and CoD"
+# Match capture_health.status on the other service. The web service does not import sports workers.
+CAPTURE_SPORTS = {"prizepicks": ("nhl", "cbb", "cfb", "wnba", "mlb", "valorant", "cod"),
+                  "underdog": ("nhl", "cbb", "cfb", "wnba", "valorant", "cod")}
 SPORTSBOOKS = {"fanduel": "FanDuel", "betrivers": "BetRivers", "bovada": "Bovada", "unibet_au": "Unibet (AU)",
                "pointsbet_au": "PointsBet (AU)", "hardrockbet": "Hard Rock"}
 OTHER_APPS = {"sleeper": "Sleeper", "splash": "Splash", "hotstreak": "HotStreak", "kalshi_props": "Kalshi player props",
@@ -155,6 +159,11 @@ OTHER_APPS = {"sleeper": "Sleeper", "splash": "Splash", "hotstreak": "HotStreak"
 _S = "sports"
 
 RULES = (
+    *(Rule(f"coverage_{sport}", BOARDS, f"{label} player data",
+            f"Check the {label} board for missing or inconsistent player data", wait_s=5 * M)
+      for sport, label in member_coverage.SPORTS.items()),
+    Rule("cs2_map_data", RESULTS, "CS2 completed map data", "Check the headshot data for finished CS2 matches", wait_s=5 * M),
+    Rule("cs2_map_source", RESULTS, "CS2 map archive", "Check the official CS2 map archive for gaps", wait_s=5 * M),
     # ---- the site
     Rule("web_errors", SITE, "Pages and taps", "The site is answering with errors"),
     Rule("site_slow", SITE, "How fast the site answers", "The site answers too slowly", wait_s=0),      # five minutes are in the reading
@@ -180,7 +189,7 @@ RULES = (
       for lg, n in LEAGUES.items() for bk, b in PICKEM.items()),
     Rule("soccer_lines", BOARDS, "Soccer lines", "Soccer lines are old", 15 * M, 45 * M, side=_S),
     Rule("tennis_lines", BOARDS, "Tennis lines", "Tennis lines are old", 20 * M, 45 * M, side=_S),
-    *(Rule(f"newer_{bk}", BOARDS, f"{NEWER} lines from {b}", f"{NEWER} lines from {b} are old", 15 * M, 45 * M, side=_S)
+    *(Rule(f"newer_{bk}", BOARDS, f"{NEWER} lines from {b}", f"Some newer sports lines from {b} are old or missing", 15 * M, 45 * M, side=_S)
       for bk, b in PICKEM.items()),
     Rule("newer_boards", BOARDS, f"{NEWER} boards", f"The {NEWER} boards are old", 30 * M, 60 * M, side=_S),
     Rule("slip_list", BOARDS, "Ready-made slip list", "The ready-made slip list is old", 30 * M, 60 * M, side=_S),
@@ -224,7 +233,7 @@ RULES = (
     Rule("sports_results", RESULTS, "NBA and NFL results", "NBA and NFL results are not being settled", H, 2 * H, side=_S),
     Rule("sports_slips", RESULTS, "NBA and NFL picks and slips", "NBA and NFL picks and slips are not being settled", H, 2 * H, side=_S),
     Rule("results_page", RESULTS, "NBA and NFL results page", "The NBA and NFL results page is old", 2 * H, 6 * H, side=_S),
-    Rule("old_picks", RESULTS, "CS2 picks still open long after their match", "More CS2 picks than a week ago stay open long after their match",
+    Rule("old_picks", RESULTS, "CS2 picks still open long after their match", "Some CS2 picks still need results long after their match",
          wait_s=19 * M),
     # ---- storage
     Rule("site_storage", STORE, "Site disk", "The site will run out of room to save within days", wait_s=19 * M),
@@ -336,6 +345,41 @@ def by_age(rid, age, note=""):
     return Seen(level, age, note)
 
 
+def _unseen(rid, age, note):
+    """An expected report that has not arrived yet. Time alone cannot show that a known failure ended."""
+    s = by_age(rid, age, note)
+    return s._replace(level="unknown" if s.level == "good" else s.level, still=True)
+
+
+def _worst(rows):
+    # An unobserved part prevents a green result, but cannot silence a confirmed failure in another part.
+    return max(rows, key=lambda s: (("off", "good", "unknown", "look", "wrong").index(s.level), s.age_s or 0), default=UNKNOWN)
+
+
+def _tracked(outer, sports):
+    """Each tracked sport can fail while the rest of the workspace pass keeps succeeding."""
+    if outer.level == "off":
+        return outer
+    rows = [outer]
+    for sport, row in _d(sports).items():
+        c = _d(row)
+        if c.get("enabled") is False:
+            continue
+        name = str(sport)[:16]
+        a = _num(c.get("age_s"))
+        if c.get("starting"):
+            rows.append(Seen("unknown", None, f"{name} is starting"))
+        elif a is None:
+            rows.append(Seen("wrong" if c.get("state") == "fail" else "unknown", None, f"No finished read for {name}"))
+        elif c.get("state") == "fail" or a > BY_ID["slip_results"].wrong_s:
+            rows.append(Seen("wrong", a, f"Last good read for {name}"))
+        elif c.get("error") or c.get("state") == "warn":
+            rows.append(Seen("look", a, f"Check results for {name}", still=True))
+        elif a > BY_ID["slip_results"].look_s:
+            rows.append(by_age("slip_results", a, f"Last good read for {name}"))
+    return _worst(rows)
+
+
 def _emptied(mem, key, size, now, least):
     """Did a list of `least` or more go in one step? Lists end game by game, so that is a fault and not the end of a day.
     -> (for how long nothing has been on it, how much went in that one step, 0 = it ended by itself), or None: something is on it, nothing
@@ -377,6 +421,11 @@ def read_checks(doc, mem, now, up_s):
     """{row id: Seen} from server.ops_checks(), judged as of the moment those checks ran. mem["site"] keeps each stage's last good
     time, so a stamp that a restart threw away is counted on from where it was, not from zero."""
     checks, at = _d(_d(doc).get("checks")), _past(_d(doc).get("at"), now)
+    if not checks and at is not None:
+        since = mem.setdefault("first", {}).setdefault("site_checks", now)
+        return {**dict.fromkeys(SITE_ROWS, UNKNOWN), "site_checks": _unseen("site_checks", now - min(since, at), "Empty report")}
+    if checks:
+        mem.setdefault("first", {}).pop("site_checks", None)
     if not checks or at is None or now - at > CHECKS_OLD_S:
         blind = up_s if at is None else now - at
         return {**dict.fromkeys(SITE_ROWS, UNKNOWN), "site_checks": UNKNOWN if at is None and up_s < GRACE_S else by_age("site_checks", blind)}
@@ -404,6 +453,7 @@ def read_checks(doc, mem, now, up_s):
             out[rid] = Seen("unknown", None, "No good read seen yet")
         else:                                           # a warning without an age (e.g. "no Underdog read in 15 minutes") is no more than that
             out[rid] = Seen("look" if c.get("state") == "warn" or not BY_ID[rid].wrong_s else "wrong", None, "No good read since the restart", still=True)
+    out["slip_results"] = _tracked(out["slip_results"], _d(checks.get("workspace_settle")).get("sports"))
     sizes, first = {rid: _num(_d(checks.get(STAGE[rid])).get("lines")) for rid in ("cs2_underdog", "cs2_prizepicks")}, mem.setdefault("first", {})
     gone = {rid: _emptied(mem, rid, size, at, MIN_LINES) for rid, size in sizes.items()}
     one, other = gone.values()                          # both known to be empty, and since the same moment
@@ -424,9 +474,13 @@ def read_checks(doc, mem, now, up_s):
             out[rid] = s if s.level == "wrong" and not (both and f"{rid}_new" not in first) else s._replace(level="look", still=True)
 
     for rid, stages in STAGES.items():
-        late, known = [], 0
+        late, unread, known = [], [], 0
         for stage, words in stages.items():
             c = _d(checks.get(stage))
+            if rid in ("hltv_pages", "dota_pages") and c.get("enabled") is not False and (
+                    not c or c.get("observable") is False or c.get("missing") or c.get("error")):
+                unread.append(words)
+                continue
             if not c or c.get("enabled") is False or c.get("observable") is False:
                 continue
             age, limit = age_of(stage), _num(c.get("warn_s"))
@@ -439,6 +493,8 @@ def read_checks(doc, mem, now, up_s):
                 if c.get("state") in ("warn", "fail"):
                     late.append(words)
         out[rid] = UNKNOWN if not known else Seen("look", None, "Late: " + ", ".join(late)) if late else Seen("good")
+        if unread:
+            out[rid] = Seen("look", None, (out[rid].note + ". " if late else "") + "Not checked: " + ", ".join(unread))
 
     odds = {"Polymarket": age_of("odds_polymarket"), "Kalshi": age_of("odds_kalshi")}
     ages = [a for a in odds.values() if a is not None]
@@ -476,8 +532,23 @@ def read_checks(doc, mem, now, up_s):
         for k in [k for k in days if not today - 7 <= int(k) <= today]:
             del days[k]
         more = int(old) - min(days.values())
-        out["old_picks"] = Seen("wrong" if more >= OLD_MORE else "look" if n > old and lag.get("state") != "ok" else "good", None,
-                                (f"{int(n)} open, {int(old)} of them for over two weeks" if n else "") + (f", {more} more than a week ago" if more else ""))
+        need, held = _num(lag.get("needs_attention")), _num(lag.get("rule_pending"))
+        split = need is not None and held is not None and 0 <= need <= n and need + held == n
+        note = f"{int(n)} open, {int(old)} of them for over two weeks" if n else ""
+        if split:
+            # The split describes all open rows past eight hours. A deliberate rule hold is not a missing result.
+            note += f", {int(need)} need attention, {int(held)} waiting on rules"
+            mem["lag_attention"] = bool(need)
+            unheld = _num(lag.get("unresolved_unheld")) or 0
+            wrong = need >= OLD_MORE or (need > 0 and unheld > 0)
+            out["old_picks"] = Seen("wrong" if wrong else "look" if need else "good", None, note, still=bool(need))
+        else:
+            # The bounded split can time out. Retain the legacy weekly alarm and show all unclassified rows.
+            note += f", {more} more than a week ago" if more else ""
+            if not n:
+                mem.pop("lag_attention", None)
+            out["old_picks"] = Seen("wrong" if more >= OLD_MORE else "look" if n else "good", None, note,
+                                    still=bool(mem.get("lag_attention")))
     s = _d(checks.get("storage_runway"))
     out["site_storage"] = Seen("off", None, "Not measured here") if not s else UNKNOWN if "error" in s else Seen(
         {"fail": "wrong", "warn": "look"}.get(s.get("state"), "good"))
@@ -648,6 +719,40 @@ def _job_off(jobs, *names):
     return SWITCHED_OFF if all(isinstance(jobs.get(n), dict) for n in names) else UNKNOWN
 
 
+def _capture_seen(bk, capture, mem, now):
+    """Only a successful poll for the same sport can renew its clock. Empty polls have their own retry window."""
+    rid, first = f"newer_{bk}", mem.setdefault("first", {})
+    rows = {r["sport"]: r for r in capture if r.get("platform") == bk and r.get("sport") in CAPTURE_SPORTS[bk]}
+    if not rows:
+        return UNKNOWN                          # the service omits an entire platform when it is switched off
+    seen, behind = [], []
+    for sport in CAPTURE_SPORTS[bk]:
+        key, row = f"{rid}_{sport}", rows.get(sport, {})
+        age, status = _num(row.get("age_s")), row.get("state")
+        if row.get("accounted") is False or row.get("unaccounted") or row.get("overcounted"):
+            s = Seen("wrong", age, "Source totals differ", still=True)
+        elif row.get("market_counts_invalid") or row.get("market_truncated") or row.get("market_offers_truncated"):
+            s = Seen("look", age, "Incomplete market audit", still=True)
+        elif age is None or age < 0 or status not in (None, "fresh", "empty", "stale"):
+            # The timestamp on a provider retry describes a failed attempt. Repeated attempts do not restart this wait.
+            s = _unseen(rid, now - first.setdefault(key, now), "")
+        else:
+            first.pop(key, None)
+            limit = _num(row.get("limit_s"))
+            empty = status == "empty" and limit is not None and age <= limit
+            s = by_age(rid, age)
+            if empty and s.level == "look":
+                s = Seen("good", age)
+            elif not empty and s.level == "good" and (status == "stale" or row.get("over_member_ttl") or
+                                                       (limit is not None and age > limit)):
+                s = Seen("look", age, still=True)
+        if s.level != "good":
+            behind.append(sport)
+        seen.append(s)
+    result = _worst(seen)
+    return result._replace(note="Check " + ", ".join(behind), still=True) if behind else result
+
+
 def read_sports_doc(doc, mem, now, up=False):
     """{row id: Seen} from the sports service's ops document. doc None = its report did not load; up = does it answer at all?
     mem: what earlier looks remember, changed in place."""
@@ -659,20 +764,51 @@ def read_sports_doc(doc, mem, now, up=False):
     alive = doc.get("scheduler_alive")
     out = {"sports_down": Seen("good"), "sports_checks": by_age("sports_checks", 0.0),
            "sports_jobs": Seen("wrong" if alive is False else "good" if alive else "unknown")}
+    first = mem.setdefault("first", {})
+    if not jobs:
+        out["sports_checks"] = _unseen("sports_checks", now - mem.setdefault("sports_read", now), "No jobs in the report")
+    else:
+        mem["sports_read"] = now
+
+    def missing(rid, name):
+        key = "absent_" + name
+        if _d(jobs.get(name)).get("enabled") in (True, False):
+            first.pop(key, None)
+            return None
+        if not jobs:
+            return UNKNOWN                       # sports_checks covers the unreadable job list
+        return _unseen(rid, now - first.setdefault(key, now), f"Missing job: {name}")
 
     def job(rid, *names):
-        """The one that is furthest behind decides: each of the jobs does its own part."""
-        got = [g for g in (_job_age(jobs, mem, n, now) for n in names) if g[0] is not None]
-        out[rid] = by_age(rid, *max(got)) if got else _job_off(jobs, *names)
+        """All enabled jobs must have succeeded, and a missing entry is not a disabled job."""
+        got = []
+        for name in names:
+            absent = missing(rid, name)
+            if absent:
+                got.append(absent)
+                continue
+            age, note = _job_age(jobs, mem, name, now)
+            if age is not None:
+                got.append(_unseen(rid, age, f"{name}: {note}") if note else by_age(rid, age))
+        out[rid] = _worst(got) if got else SWITCHED_OFF
 
     def saved(rid, stamp, name=None):
-        """A time the service saved on its disk (it survives a restart), or the job's last good run when that is newer."""
-        if name and not _d(jobs.get(name)).get("enabled"):
-            out[rid] = _job_off(jobs, name)
+        """Use the persisted output. A worker can exit successfully without writing that output."""
+        t = _past(stamp, now)
+        if not name:
+            out[rid] = by_age(rid, now - t) if t is not None else UNKNOWN
             return
-        t, ran = _past(stamp, now), _job_age(jobs, mem, name, now) if name else (None, "")
-        ages = ([max(0.0, now - t)] if t is not None else []) + ([ran[0]] if ran[0] is not None and not ran[1] else [])
-        out[rid] = by_age(rid, min(ages)) if ages else by_age(rid, *ran) if ran[0] is not None else UNKNOWN
+        absent = missing(rid, name)
+        if not absent and not jobs[name]["enabled"]:
+            first.pop(rid, None)
+            out[rid] = SWITCHED_OFF
+            return
+        if t is not None:
+            first[rid] = t
+            s = by_age(rid, now - t)
+        else:
+            s = _unseen(rid, now - first.setdefault(rid, now), "No finished report")
+        out[rid] = _worst((s, absent)) if absent else s
 
     late = []
     for name, j in sorted(jobs.items()):
@@ -741,25 +877,23 @@ def read_sports_doc(doc, mem, now, up=False):
         a = _num(row.get("forecasts_age_s"))
         out[f"{sport}_grades"] = SWITCHED_OFF if row and not row.get("enabled") else UNKNOWN if a is None else by_age(f"{sport}_grades", a)
 
-    capture = [r for r in doc.get("new_sports_capture") or () if isinstance(r, dict)]
+    capture = doc.get("new_sports_capture")
+    capture = [r for r in capture if isinstance(r, dict)] if isinstance(capture, list) else []
     for bk in PICKEM:
-        ages = {str(r.get("sport"))[:12]: _num(r.get("age_s")) for r in capture if r.get("platform") == bk and _num(r.get("age_s")) is not None}
-        s = by_age(f"newer_{bk}", min(ages.values())) if ages else UNKNOWN
-        behind = sorted(k for k, a in ages.items() if a > 45 * M)
-        out[f"newer_{bk}"] = Seen("look", s.age_s, "Late for " + ", ".join(behind)) if behind and s.level == "good" else s
+        out[f"newer_{bk}"] = _capture_seen(bk, capture, mem, now)
     job("newer_boards", "new-sports-member")
     job("newer_grades", "new-sports-shadow")
     a = _num(_d(_d(_d(doc.get("prebuilt")).get("snapshots")).get("slips_pool")).get("age_s"))
     out["slip_list"] = UNKNOWN if a is None else by_age("slip_list", a)
     saved("daily_check", _d(doc.get("grades_daily")).get("last_run_at"))
-    saved("sports_results", _d(doc.get("settle_stages")).get("at"), "settle")
+    settled = _d(doc.get("settle_stages"))
+    saved("sports_results", settled.get("at") if settled.get("finished") is not False else None, "settle")
     job("sports_slips", "picks-settle", "slips-settle")
     saved("results_page", _d(_d(doc.get("results_stages")).get("last_ok")).get("started_at"), "results-public")
     leagues = [lg for lg in LEAGUES if playing[lg] is not False]
     _books(out, doc, jobs, feeds, leagues, now)
     _sources(out, doc, jobs, leagues, mem, now)
     _stores(out, doc, feeds)
-    mem["sports_read"] = now
     return out
 
 
@@ -863,6 +997,49 @@ def _part(read, doc, *rest):
         return read(None, *rest)
 
 
+def _coverage(facts, mem, up_s, now):
+    results = {}
+    facts = _d(facts)
+    if facts.get("coverage") is False:
+        results.update({f"coverage_{s}": SWITCHED_OFF for s in member_coverage.SPORTS})
+    elif "coverage" in facts:
+        checks = mem.setdefault("member_boards", {})
+        for sport in member_coverage.SPORTS:
+            try:
+                level, detail, pending = member_coverage.assess(
+                    sport, _d(facts["coverage"]).get(sport), checks.setdefault(sport, {}), now, up_s)
+                results["coverage_" + sport] = Seen(level, None, detail, still=pending)
+            except Exception:                     # one broken board cannot hide the other thirteen
+                results["coverage_" + sport] = Seen("wrong", None, "The board totals could not be checked", still=True)
+    if "map_coverage" in facts:
+        detail = _d(facts["map_coverage"])
+        at = _num(detail.get("at"))
+        level = detail.get("level")
+        if level == "off":
+            results["cs2_map_data"] = SWITCHED_OFF
+            results["cs2_map_source"] = SWITCHED_OFF
+        elif (not at or not -90 <= now - at <= 40 * M or level not in ("good", "look", "wrong") or
+              detail.get("truncated") or _d(facts.get("walkovers")).get("state") == "unread"):
+            blind = mem.setdefault("map_unread", now)
+            results["cs2_map_data"] = Seen("wrong" if now - blind >= 20 * M else "unknown", None,
+                                             "Waiting for a complete map and forfeit check", still=True)
+        else:
+            mem.pop("map_unread", None)
+            results["cs2_map_data"] = Seen(level, _num(detail.get("oldest_s")), detail.get("note") or "",
+                                             still=level != "good")
+            archive = _d(detail.get("archive"))
+            source_level = archive.get("level")
+            if source_level in ("good", "look", "wrong"):
+                mem.pop("archive_unread", None)
+                results["cs2_map_source"] = Seen(source_level, None, archive.get("note") or "",
+                                                 still=source_level != "good")
+            else:
+                first = mem.setdefault("archive_unread", now)
+                results["cs2_map_source"] = Seen("wrong" if now - first >= 40 * M else "unknown", None,
+                                                 "Waiting for the map archive", still=True)
+    return results
+
+
 def judge(facts, state, now):
     """{row id: Seen} for every row of RULES. facts: what gather() read. Pure apart from state["mem"]."""
     up_s, mem, prev, cur = facts.get("up_s") or 0.0, state["mem"], state["counts"], _d(facts.get("counts"))
@@ -905,6 +1082,7 @@ def judge(facts, state, now):
         else Seen("unknown" if up_s < GRACE_S else "look", None, "Not seen yet")
     seen["site_memory"] = _part(read_memory, facts.get("memory"), now, "site_memory" in state["open"])
     seen["site_restarted"] = read_restarts(state, now)
+    seen.update(_part(_coverage, facts, mem, up_s, now))
     return {r.id: seen.get(r.id, UNKNOWN) for r in RULES}
 
 
@@ -941,6 +1119,8 @@ def update(state, seen, now, repairs=False):
     for rid, s in seen.items():
         r, p = BY_ID[rid], rows.get(rid)
         if s.level == "unknown":
+            if p and p.get("good"):
+                p["good"] = None                        # recovery needs consecutive good observations
             continue                                    # not read: a problem neither starts nor ends
         if s.level == "wrong":
             if p is None:
@@ -1008,6 +1188,18 @@ def forget_future(st, now):
         mem["old_open"] = {k: n for k, n in _d(mem["old_open"]).items() if str(k).isdigit() and _num(n) is not None}
     if "sports_read" in mem and not was(mem["sports_read"]):
         del mem["sports_read"]
+    if "map_unread" in mem and not was(mem["map_unread"]):
+        del mem["map_unread"]
+    if "archive_unread" in mem and not was(mem["archive_unread"]):
+        del mem["archive_unread"]
+    for evidence in _d(mem.get("member_boards")).values():
+        if not isinstance(evidence, dict):
+            continue
+        if "blind" in evidence and not was(evidence["blind"]):
+            evidence.pop("blind")
+        for key in ("observed", "empty", "loss"):
+            if key in evidence:
+                evidence[key] = {k: v for k, v in _d(evidence[key]).items() if k in PICKEM and was(v)}
     return st
 
 
@@ -1330,6 +1522,8 @@ def status(up_s=None, now=None):
                      "wrong_s": r.wrong_s, "sent": bool(r.wrong)})
     return {**public(up_s, now), "up_s": None if up_s is None else max(0, round(up_s)), "version": VERSION, "every_s": LOOK_S,
             "looks": st["looks"], "running": bool(t and t.is_alive()),
+            "member_coverage": member_coverage.status() if _on("SCOUT_MEMBER_COVERAGE", None) else {},
+            "map_coverage": _map_status(), "walkovers": _walkovers(),
             "last_error": _MEM["error"], "checks_took_s": _MEM["checks_took"], "outside_look_at": _iso(_MEM["outside_at"] or st["outside_at"]),
             "open": {k: {**p, "text": BY_ID[k].wrong or BY_ID[k].name, "effect": _effect(k, st["open"])} for k, p in st["open"].items()}, "log": st["log"][::-1], "rows": rows}
 
@@ -1499,6 +1693,20 @@ def _failing(srv, since):
     return str(got.most_common(1)[0][0])[:60] if got else ""
 
 
+def _map_status():
+    return _quiet(lambda: sys.modules["cs2_hs_coverage"].status(), {})
+
+
+def _walkovers():
+    return _quiet(lambda: sys.modules["cs2_walkover"].STATUS, {})
+
+
+def _board_totals(now):
+    if not _on("SCOUT_MEMBER_COVERAGE", None):
+        return False
+    return _side("member-coverage").read(lambda: member_coverage.collect(now), 3.0).get("value", {})
+
+
 def gather(srv, now):
     """Read everything one look needs. Never raises, no read of a feed or a book of its own, waits at most about two minutes."""
     began = time.monotonic()
@@ -1515,6 +1723,8 @@ def gather(srv, now):
             "sports_up": up, "apps": _quiet(apps), "jobs": _quiet(_site_jobs, {}), "counts": _counts(stats, ops, now, _quiet(_routes)),
             # The other checks may have completed a scheduled refresh while this look waited.
             "cs2_lines": _quiet(lambda: __import__("cs2_line_watch").report(srv, now + (time.monotonic() - began)), {}),
+            "coverage": _quiet(lambda: _board_totals(now + time.monotonic() - began), {}),
+            "map_coverage": _map_status(), "walkovers": _walkovers(),
             "failing": _quiet(lambda: _failing(srv, now - LOOK_S), ""), "audit": _quiet(_audit), "memory": _quiet(_memory),
             "pulses": list(_MEM["pulses"]), "people": _people()}
 
