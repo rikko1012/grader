@@ -64,6 +64,50 @@ const market={sport:'nba',stat:'pp_3667b89283deb190',labels:['Fantasy Score'],sh
 assert(searchDirectory(market,'NBA PP fantasy',['PP']));
 assert(!searchDirectory(market,'NBA UD fantasy',['PP']));
 assert(!searchDirectory(market,'WNBA PP fantasy',['PP']));
+
+// Book labels and terms from the member feed. The search and the market
+// directory must agree, including opaque provider-specific market keys.
+for(const [sport,stat,label,terms,excluded] of [
+  ['nba','pp_1939385109c478dd','FG Attempted',['field goal attempts','FGA'],['field goals made','FGM']],
+  ['nba','pp_f1973d98d0395e7a','FG Made',['field goals made','FGM'],['field goals attempted','FGA']],
+  ['nba','pp_e73a9a3566e44abc','FTA',['free throws','free throw attempts'],['free throws made','FTM']],
+  ['nba','pp_77408b7675c6a070','FTM',['free throws','FT made'],['free throws attempted','FTA']],
+  ['nba','pp_92c194fe5cbf0afa','3PTA',['3-pointers attempted','three point attempts','3PA'],['3PT','threes','3PM','2PA']],
+  ['nba','threes','3-pointers made',['three pointers made','3pt','3pm'],['3PTA','3 point attempts','2PT made']],
+  ['nba','pp_502d72e91362013f','2-PT Made',['2PT made','two pointers made','2PM'],['2PTA','2-point attempts','3PM']],
+  ['nba','pp_479e67f850136a6a','2-PT Att',['2 point attempts','2pa'],['2pm','2pt made','3pa']],
+  ['nba','double_double','To Record a Double Double',['double double','double-double'],['triple double']],
+  ['nba','pp_81edc39ed44cc71a','Triple-Double',['triple double'],['double double']],
+  ['nba','pa','Pts+Asts',['points plus assists','pts and ast'],['PR','PRA','points plus rebounds']],
+  ['nba','pra','Pts+Rebs+Asts',['points plus rebounds plus assists','PRA'],['PR','PA','points plus assists']],
+  ['nba','pr','Points + Rebounds',['points plus rebounds','PR'],['PRA','PA']],
+  ['nhl','plus_minus','Plus/Minus',['plus minus'],['points plus assists']],
+  ['soccer','shots_on_target','Shots On Target',['shots on goal','sog','sot'],['goals']],
+  ['soccer','shots','Shots',['shots'],['shots on goal','sog','sot']],
+  ['nhl','shots_on_goal','Shots On Goal',['shots on goal','sog'],['sot']],
+  ['nfl','pass_int','INT',['QB interceptions','interceptions thrown','pass INTs'],['defensive interceptions']],
+  ['nfl','defensive_ints','Defensive INTs',['defensive interceptions'],['QB INT','interceptions thrown']],
+  ['cfb','pass_int','INTs Thrown',['interceptions thrown','pass INT'],['defensive INTs']],
+]){
+  const r=row(sport,stat,label);
+  const x={...market,sport,stat,labels:[label],short:label};
+  for(const q of [label,...terms]){
+    assert(searchLine(r,sport+' Olsen '+q),[sport,label,q].join(' / '));
+    assert(searchDirectory(x,sport+' PP '+q,['PP']),[sport,label,q].join(' / '));
+  }
+  for(const q of excluded){
+    assert(!searchLine(r,sport+' '+q),[sport,label,q].join(' / '));
+    assert.equal(searchDirectory(x,sport+' '+q,['PP']),false,[sport,label,q].join(' / '));
+  }
+}
+assert.equal(searchDirectory({...market,stat:'pp_92c194fe5cbf0afa',labels:['3PTA'],short:'3PTA'},'3pt',['PP']),false);
+for(const [period,label,text] of [['q1','1st Quarter','q1'],['first_half','1st Half','H1']]){
+  const r=row('nba','points','Points',period);
+  r.market.period_label=label;
+  assert(searchLine(r,'nba '+text+' pts'));
+  assert(!searchLine(row('nba','points','Points'),'nba '+text+' pts'));
+  assert(!searchLine(r,'nba '+text+' ast'));
+}
 """
 
 

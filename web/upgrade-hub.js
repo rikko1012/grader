@@ -940,12 +940,26 @@ export function mount(C) {
     return names;
   }
   // Both spellings use the same market vocabulary. Identity stays sport|stat.
+  // Exact phrases seen on the board. Recognize attempts before makes and keep
+  // the two separate. "Plus" joins stats here, never NHL's Plus/Minus.
   const synonym=s=>s.replace(/\bhead shots?\b/g,'headshots').replace(/\bshots? on target\b/g,'shots sot')
-    .replace(/\bshots? on goal\b/g,'shots sog').replace(/\b(?:3|three) (?:pt|pointers?|points?)(?: made)?\b/g,'threes')
+    .replace(/\bshots? on goal\b/g,'shots sog')
+    .replace(/\b(?:plus|and) (?=(?:pts?|points?|rebs?|rebounds?|asts?|assists?|blks?|blocks?|stls?|steals?|goals?|kills?|rush(?:ing)?|rec|receiving)\b)/g,'')
+    .replace(/\b(double|triple) double\b/g,'$1double')
+    .replace(/\b(?:3|three) ?(?:pts?|pointers?|points?) (?:att|attempts?|attempted)\b/g,'3pta')
+    .replace(/\b(?:2|two) ?(?:pts?|pointers?|points?) (?:att|attempts?|attempted)\b/g,'2pta')
+    .replace(/\b(?:3|three) ?(?:pts?|pointers?|points?)(?: made)?\b/g,'threes')
+    .replace(/\b(?:2|two) ?(?:pts?|pointers?|points?)(?: made)?\b/g,'2ptm')
+    .replace(/\bfield goals?\b/g,'fg').replace(/\bfree throws?\b/g,'ft')
+    .replace(/\b(?:ints?|interceptions?) thrown\b/g,'pass interceptions')
+    .replace(/\b(?:qb|quarterback) (?:ints?|interceptions?)\b/g,'pass interceptions')
     .replace(/\brec (?=(?:y(?:ar)?ds|tds?|targets?)\b)/g,'receiving ')
     .replace(/\bfantasy (?:scores?|points?|pts)\b/g,'fantasy')
     .replace(/\b(?:blocked shots|blocks)\b/g,'blocks');
-  const STAT_QUERY={...STAT_WORD,...STAT_SET,'3pts':'threes',recs:'receptions',sog:'sog',sot:'sot'};
+  const STAT_QUERY={...STAT_WORD,...STAT_SET,'3pts':'threes',recs:'receptions',sog:'sog',sot:'sot',
+    attempted:'attempts',fgm:'fg made',fga:'fg attempts',ftm:'ft made',fta:'ft attempts',
+    '3pa':'3pta','2pa':'2pta','2pm':'2ptm',int:'interceptions',ints:'interceptions',interception:'interceptions'};
+  const EXACT_SEARCH=new Set(['3pta','2pta','2ptm','threes','doubledouble','tripledouble','sog','sot']);
   const statToken=t=>Object.hasOwn(STAT_QUERY,t)&&STAT_QUERY[t]||t;
   const marketTerms=text=>synonym(searchFold(text)).split(' ').map(statToken).join(' ');
   const BOX_STATS=new Set(['points','assists','rebounds','steals','blocks','goals','pass','rush','receiving']);
@@ -966,7 +980,7 @@ export function mount(C) {
   let lastQuery;
   function lineQuery(text){
     if(lastQuery?.text===text)return lastQuery;
-    const t=genieSportWords(fold(text)).replace(/\b([1-4])([hqp])\b/g,(_,n,k)=>['','first','second','third','fourth'][n]+' '+({h:'half',q:'quarter',p:'period'})[k]);
+    const t=genieSportWords(fold(text)).replace(/\b([hqp])([1-4])\b/g,'$2$1').replace(/\b([1-4])([hqp])\b/g,(_,n,k)=>['','first','second','third','fourth'][n]+' '+({h:'half',q:'quarter',p:'period'})[k]);
     const period=geniePeriodOf(t), raw=synonym(searchFold(t.replace(GENIE_PERIOD,' '))).split(' ').filter(Boolean);
     const sports=raw.filter(w=>Object.hasOwn(SPORTS,w)), words=raw.filter(w=>!sports.includes(w));
     const terms=words.map(w=>({word:w,stats:statToken(w).split(' ')}));
@@ -983,8 +997,8 @@ export function mount(C) {
     const {names,box}=market;
     if(q.box.size&&box.some(w=>!q.box.has(w)))return false;
     return q.terms.every(({word,stats})=>{
-      if(stats.every(w=>within(names,w)))return true;
-      if(stats.length>1||BOX_STATS.has(stats[0]))return false;
+      if(stats.every(w=>within(names,w)||(sport==='soccer'&&w==='sog'&&within(names,'sot'))))return true;
+      if(stats.length>1||BOX_STATS.has(stats[0])||EXACT_SEARCH.has(stats[0]))return false;
       if(word.length>2&&!Object.hasOwn(STAT_QUERY,word)&&names.includes(word))return true;
       if(typeof who!=='string')who=searchNames(who);
       return word.length<=2?within(who,word)||who.startsWith(word):who.includes(word);
@@ -1005,7 +1019,7 @@ export function mount(C) {
     if(q.period||!q.terms.length&&!q.sports.length)return false;
     const who=searchFold([x.short,...x.apps,...x.ids,...bookNames].join(' '));
     if([...x.labels].some(label=>searchFits(q,x.sport,searchMarket(x.stat,label),who)))return true;
-    return q.terms.length===1&&!q.box.size&&!q.sports.length?null:false;
+    return q.terms.length===1&&!q.box.size&&!q.sports.length&&!EXACT_SEARCH.has(q.terms[0].stats[0])?null:false;
   }
   const additionalCount=(id,sports)=>H.research?.exchange?.count?.(id,sports)||0;
   const isMore=r=>r.extra?.more===true&&r.sport===H.sport;   /* a prop only sportsbooks list (loadMore) */
