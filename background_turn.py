@@ -65,6 +65,9 @@ COLD_WAIT_S = 3.0
 RECHECK_S = .10
 MAX_LEADERS = 3
 _HEAVY = threading.BoundedSemaphore(MAX_LEADERS)
+# The next board, card or price read can arrive just after a burst of warmers.
+# A full set of optional leaders would otherwise block it before _WAITING sees it.
+_OPTIONAL = threading.BoundedSemaphore(MAX_LEADERS - 1)
 COUNTS = {"running": 0, "high": 0, "delayed": 0, "admitted": 0, "deferred": 0}
 _WAITING = 0
 _BOARD_WAITING = 0
@@ -188,7 +191,11 @@ def allocation(reserve_mb, *, optional=False, kind="other"):
     waited = False
     while True:
         reason = "capacity"
-        if _take_slot(optional, kind):
+        acquired = _take_slot(optional, kind)
+        if acquired and optional and not _OPTIONAL.acquire(blocking=False):
+            _HEAVY.release()
+            acquired = False
+        if acquired:
             reason = "memory"
             try:
                 with membudget.optional_turn(reserve_mb) as allowed:
@@ -211,6 +218,8 @@ def allocation(reserve_mb, *, optional=False, kind="other"):
                                 COUNTS["running"] -= 1
                         return
             finally:
+                if optional:
+                    _OPTIONAL.release()
                 _HEAVY.release()
         left = end - time.monotonic()
         if left <= 0:
