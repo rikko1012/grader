@@ -151,7 +151,7 @@ def test_soccer_halves_extra_time_and_other_lines_have_no_result():
     assert soccer(line=1.5)["why"] == et.UNMATCHED and soccer(id=None)["why"] == et.UNMATCHED
 
 
-def one_app_side(exp):
+def one_app_side(exp, units=1.):
     """Underdog sells this line on Grader's side only and the soccer model's own letter stands (Thierno Barry Over 2.5, Dec 23): a stake, a
     result that can be read, and no mark of the every-line layer."""
     from tests.test_slip_expansion_1126 import _fkey, adapter
@@ -159,7 +159,7 @@ def one_app_side(exp):
     for o, sides in ((doc["offers"][0], ("over",)), (doc["offers"][1], ("over", "under"))):          # the second is the entry's other pick
         f, research = doc["forecasts"].pop(_fkey(o)), doc["research"].pop(adapter._key(o))
         o.update(platform="underdog", variant="balanced", sides={s: {"multiplier": 1.0} for s in sides})
-        f.update(platform="underdog")
+        f.update(platform="underdog", units=units)
         doc["forecasts"][_fkey(o)], doc["research"][adapter._key(o)] = f, research
     doc["sources"]["underdog"] = dict(doc["sources"]["prizepicks"])
     st, got = get(exp, "board?sport=soccer")
@@ -167,7 +167,25 @@ def one_app_side(exp):
     return next(r for r in got["records"] if r["offer"]["platform"] == "underdog" and not r["offer"]["under"]["offered"])
 
 
+def test_zero_soccer_allocation_cannot_become_staked_on_an_offered_side(exp, every):
+    r = one_app_side(exp, units=0.)
+    assert r["scout"]["units"] == 0 and r["scout"]["no_stake"] == "model_zero"
+    assert grade_every.for_slips("soccer", [r])[0].get("slip_ok") is False
+
+
+def test_a_positive_archived_amount_never_appears_on_a_current_zero(exp, every, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")
+    r = one_app_side(exp, units=1.)
+    s = r["scout"]
+    assert s["units"] == s["units_model"] == 0
+    assert s["stake_reason"] == "Stake 0U."
+    assert grade_every.for_slips("soccer", [r])[0].get("slip_ok") is False
+
+
 def test_a_staked_soccer_line_underdog_sells_on_graders_side_only_goes_on_a_slip(exp, every, monkeypatch):
+    # A real positive source and the stake-enabled adapter. With stakes off
+    # this adapter explicitly publishes 0U even for a positive archive.
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
     r = one_app_side(exp)
     s = r["scout"]
     assert (r["slip_ok"], s["side"], bool(s.get("ga")), r["offer"]["under"]["offered"]) == (True, "over", False, False) and s["units"] > 0
@@ -183,8 +201,9 @@ def test_a_staked_soccer_line_underdog_sells_on_graders_side_only_goes_on_a_slip
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
-def test_the_page_puts_that_line_on_the_slip_too(exp, every):
+def test_the_page_puts_that_line_on_the_slip_too(exp, every, monkeypatch):
     """The plus was drawn and its press answered "One side offered. Open this line in Underdog instead."."""
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
     r = one_app_side(exp)
     both = dict(r, offer=dict(r["offer"], over=dict(r["offer"]["over"], offered=False), under={"offered": True, "payout": 1.0, "price": None}))
     src = (Path(server.__file__).parent / "web" / "upgrade.js").read_text(encoding="utf-8")

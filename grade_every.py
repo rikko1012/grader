@@ -1148,7 +1148,7 @@ def graded(rec):
 def as_one(rec, one):
     """one-1: this row with the pick its line is read from (one: Read.one's entry), or the row itself where it says the same already."""
     sc = rec.get("scout") or {}
-    if not one or not graded(rec) or _soccer_decision(rec) or all(sc.get(k) == (None if v is _NONE else v) for k, v in zip(ONE, one[1])):
+    if not one or not graded(rec) or _soccer_decision(rec) or _binding_offer(rec) or all(sc.get(k) == (None if v is _NONE else v) for k, v in zip(ONE, one[1])):
         return rec
     new = {**{k: v for k, v in sc.items() if k not in ONE}, **{k: v for k, v in zip(ONE, one[1]) if v is not _NONE}}
     if new.get("side") != sc.get("side") or (new.get("grade") in (None, "Lean", "D") and sc.get("grade") not in (None, "Lean", "D")):
@@ -1288,18 +1288,22 @@ def _soccer_decision(rec):
         return "payout"
 
 
-def _soccer_view(rec, decision):
+def _restricted_view(rec, decision):
     """Keep the offered-side estimate and the model's separate availability fact.
     A withheld inverse does not withhold the independently verified offered side.
     """
     s = dict(rec.get("scout") or {})
     fact = s.get("offer_fact") or {}
     if decision == "payout":
-        reason = fact.get("stake") or s.get("stake_reason") or "The model assigned no stake to this line."
+        # A carried forecast may have an earlier positive amount in its copy.
+        # The current decision must never advertise that superseded stake.
+        reason = fact.get("stake") or s.get("stake_reason") or "Stake 0U."
+        if str(reason).startswith("Stake ") and not str(reason).startswith("Stake 0U"):
+            reason = "Stake 0U."
     else:
         reason = {"pending": "The price changed. No grade for this line.",
                   "pair": "No combined goalkeeper forecast.",
-                  "unavailable": "No actionable model side on this offer."}[decision]
+                  "unavailable": "The model’s side is unavailable. Stake 0U."}[decision]
         s.update(grade=None)
         for k in ("featured", "model_grade", "letter_held", "sizing", "shown", "chance_basis"):
             s.pop(k, None)
@@ -1322,6 +1326,23 @@ def _soccer_view(rec, decision):
                 f["label"] = f.get("text")
             if "%" in str(f.get("stake") or ""):
                 f["stake"] = reason
+    # A saved two-way forecast with no quote on the model side can still
+    # settle the opposite side if a member chooses to track it personally.
+    # Never derive its price or chance by complementing the missing side.
+    if (decision == "unavailable" and fact.get("kind") == "side_not_offered"
+            and rec.get("sport") in ("soccer", "tennis") and not protected(s)
+            and s.get("forecast_at") and s.get("read_rev") and not rec.get("view_only")
+            and not rec.get("price_ladder_only") and not rec.get("extra")
+            and rec.get("manual_track") is not False and (rec.get("state") or {}).get("kind") == "ok"
+            and (rec.get("market") or {}).get("line_type") in ("standard", "balanced", None)
+            and (rec.get("offer") or {}).get("platform") in ("underdog", "prizepicks")
+            and (s.get("hold") or {}).get("short") in (None, ESTIMATE)):
+        sides = [side for side in SIDES if _side(rec, side)]
+        if len(sides) == 1 and fact.get("model_side") in SIDES and sides[0] != fact["model_side"]:
+            p = s.get("p_" + sides[0])
+            if _num(p) and 0 < p < 1:
+                s.update(ga=MARK, ap="model", hold=None, side=sides[0], p_side=p)
+                reason = "Only this side is offered. Personal tracking only. Stake 0U."
     s.update(units=0., units_model=0., no_stake="model_zero", stake_reason=reason)
     out = dict(rec, scout=s)
     if decision != "payout":
@@ -1332,7 +1353,104 @@ def _soccer_view(rec, decision):
     return out
 
 
+def _requires_source_hold(rec):
+    """Distinguish a safety hold from the NBA/NFL closed-letter switch.
+
+    The latter has a separate board model. Only an exact private join on
+    both revisions can release that model. Never trust a visible label,
+    forecast from another app, or a missing index after restart.
+    """
+    s = rec.get("scout") or {}
+    if not protected(s):
+        return False
+    if rec.get("sport") not in ("nba", "nfl") or s.get("reliability"):
+        return True
+    if (s.get("offer_fact") or {}).get("chance_withheld"):
+        return True
+    if not _on("SCOUT_GEN_SOURCE_HOLDS"):
+        return False
+    import sys
+    o = rec.get("offer") or {}
+    snap = getattr(sys.modules.get("workspace_sports"), "_SNAP", {}).get(rec["sport"]) or {}
+    x = (snap.get("index") or {}).get((o.get("platform"), o.get("offer_id"))) or {}
+    return not (x.get("gen_hold") == "gate" and x.get("gen_wh") == "cw-1204b"
+                and x.get("rev") and x["rev"] == o.get("revision")
+                and x.get("read_rev") and x["read_rev"] == s.get("read_rev"))
+
+
+def _binding_offer(rec):
+    """One app can veto a recommendation even when another has the same number.
+
+    Read the raw offer before one-1 copies any fields and before ap-1 replaces
+    the scout block. No side is inferred from a missing price or short history.
+    """
+    if not isinstance(rec, dict):
+        return
+    s = rec.get("scout") or {}
+    if not isinstance(s, dict):
+        return
+    fact = s.get("offer_fact")
+    if isinstance(fact, dict):
+        if fact.get("actionable") is False:
+            return "unavailable"
+        if fact.get("stake"):
+            return "payout"
+    if _requires_source_hold(rec):
+        return "withheld"
+    if s.get("no_stake") == "model_zero":
+        return "allocation"
+
+
+def _bound_result(rec, original, lock=None):
+    """Final veto after grade sharing, sizing and comparison-line formatting."""
+    lock = lock or _binding_offer(original)
+    if not lock or not isinstance(rec, dict):
+        return rec
+    if lock == "unavailable":
+        return _restricted_view(original, "unavailable")
+    sc, raw = rec.get("scout") or {}, original.get("scout") or {}
+    # A comparison without any units already has its own explanation.
+    if (sc.get("std") or (lock == "withheld" and sc.get("sizing") and sc.get("no_stake"))) and not sc.get("units") and not sc.get("featured"):
+        return rec
+    fact = raw.get("offer_fact") or {}
+    if lock == "withheld":
+        reason = "The sport model withheld this estimate. Research only. Stake 0U."
+    elif lock == "payout":
+        reason = fact.get("stake") or "This offer has no stake."
+    else:
+        reason = raw.get("stake_reason") or "The sport model allocated 0U."
+    s = dict(sc, units=0., units_model=0., no_stake="model_zero", stake_reason=reason)
+    s.pop("featured", None)
+    if lock == "payout":
+        s["offer_fact"] = fact
+    if lock == "withheld" and isinstance(s.get("validation"), dict) and s.get("ap"):
+        s["validation"] = dict(s["validation"], label="Research grade")
+    out = dict(rec, scout=s)
+    if original.get("manual_track") is not None:
+        out["manual_track"] = original["manual_track"]
+    if (rec.get("parity") or {}).get("sizes_pct") is not None:
+        out["parity"] = {k: v for k, v in rec["parity"].items() if k != "sizes_pct"}
+    return out
+
+
+def _slip_bound(rec, original):
+    lock = _binding_offer(original)
+    if not lock:
+        return rec
+    return dict(_bound_result(rec, original, lock), slip_ok=False)
+
+
 def view(rec, read=None, now=None):
+    lock = _binding_offer(rec)
+    if lock == "unavailable" and not _soccer_decision(rec):
+        return _restricted_view(rec, "unavailable")
+    out = _member_view(rec, read, now)
+    if not lock or _soccer_decision(rec):
+        return out
+    return _bound_result(out, rec, lock)
+
+
+def _member_view(rec, read=None, now=None):
     """The member's copy of one row (a new dict), or the row itself when nothing changes: its own grade on a standard line, its chance and
     the standard line's grade on any other one (std-1)."""
     raw = rec
@@ -1342,7 +1460,7 @@ def view(rec, read=None, now=None):
         return _special_view(rec, read, now)
     decision = _soccer_decision(rec)
     if decision:
-        out = _soccer_view(rec, decision)
+        out = _restricted_view(rec, decision)
         if decision != "payout":
             return out
     else:
@@ -1808,11 +1926,14 @@ def for_slips(sport, recs):
     if not isinstance(recs, (list, tuple)):
         recs = list(recs)
     if sport == "soccer" and enabled():
-        recs = [dict(_soccer_view(r, d), slip_ok=False) if (d := _soccer_decision(r)) else r for r in recs]
+        recs = [dict(_restricted_view(r, d), slip_ok=False) if (d := _soccer_decision(r)) else r for r in recs]
     if not enabled() or not (standard_line.on() or pays_on() or one_on()):
         if any(isinstance(r, dict) and r.get("sleeper_listing_only") for r in recs):
             recs = [_listed_quote(r) if isinstance(r, dict) and r.get("sleeper_listing_only") else r for r in recs]
-        return [offer_sizing.apply(r) for r in recs] if offer_sizing.enabled() else recs
+        sized = [offer_sizing.apply(r) for r in recs] if offer_sizing.enabled() else recs
+        if not enabled() or not any(_binding_offer(r) for r in recs):
+            return sized
+        return [_slip_bound(x, r) for x, r in zip(sized, recs)]
     by, people, props, bindings = {}, {}, [], _slip_bindings(recs)
     ones, board = _leads(sport, recs, bindings) if one_on() else {}, ((_OUT.get((sport, None)) or {}).get("reads") or {}) if one_on() else {}
     for r in recs if standard_line.on() else ():
@@ -1842,7 +1963,7 @@ def for_slips(sport, recs):
             out.append(_listed_quote(r))
             continue
         if isinstance(r, dict) and protected(r.get("scout")):
-            out.append(dict(r, slip_ok=False) if r.get("slip_ok") else r)
+            out.append(_slip_bound(dict(r, slip_ok=False) if r.get("slip_ok") else r, original))
             continue
         try:
             k = prop_key(r)
@@ -1861,7 +1982,7 @@ def for_slips(sport, recs):
                         sc["units"], sc["stake_reason"] = lowered(r, was["units"])
         except Exception:                                    # noqa: BLE001 - one odd row stays as it was
             STATS["errors"] += 1
-        out.append(offer_sizing.apply(r, original))
+        out.append(_slip_bound(offer_sizing.apply(r, original), original))
     return out
 
 
@@ -2147,7 +2268,7 @@ def member_row(sport, rec):
         if rec.get("price_ladder_only"):
             return view(rec, _read_of(sport, prop_key(rec)))
         if not base:                                         # no board graded yet: the row as it is, but no letter on a named side line
-            if protected(rec.get("scout")) or _soccer_decision(rec):
+            if _binding_offer(rec) or _soccer_decision(rec):
                 return view(rec)
             return _aside(rec) if _by_name(rec) else offer_sizing.apply(rec)
         return view(rec, _read_of(sport, prop_key(rec)))
@@ -2263,7 +2384,7 @@ def _card(sport, body):
             s, f = new["scout"], doc.get("forecast")
             if sport == "cs2" and (s.get("pays_less") or s.get("units_model") == 0):
                 _cs2_payout_evidence(doc, new)
-            if _soccer_decision(rec) and isinstance(f, dict):
+            if (_soccer_decision(rec) or _binding_offer(rec)) and isinstance(f, dict):
                 f.update({k: s.get(k) for k in ("grade", "p_side", "p_over", "p_under", "p_push", "units") if k in f})
             elif reread(sport) and isinstance(f, dict) and f.get("grade") and not s.get("ap"):     # ap-3: the card's own line reads as the board's
                 f.update({k: s[k] for k in ("grade", "p_side") if k in f and k in s})
@@ -2273,7 +2394,7 @@ def _card(sport, body):
             if not base and q.get("grade") and _by_name({"offer": q, "market": q}):
                 q["grade"], hit = None, True
                 continue
-            if (sport == "soccer" and _soccer_decision(rec) and q.get("platform") == rec["offer"].get("platform")
+            if ((_soccer_decision(rec) or _binding_offer(rec)) and q.get("platform") == rec["offer"].get("platform")
                     and q.get("row_id") == rec["offer"].get("offer_id")):
                 q.update({k: new["scout"].get(k) for k in ("grade", "p_side", "units") if k in q})
                 hit = True
@@ -2296,7 +2417,7 @@ def receipt(sport, payload, rec=None):
     Grader's side. rec: the board's own record, for the sports whose own graded rows are read again here (ap-3)."""
     if not enabled() or not isinstance(payload, dict) or not payload.get("on_side") or payload.get("scout_side") not in SIDES:
         return payload
-    if sport == "soccer" and _soccer_decision(rec):
+    if _binding_offer(rec) or (sport == "soccer" and _soccer_decision(rec)):
         s = view(rec, _read_of(sport, prop_key(rec))).get("scout") or {}
         return dict(payload, displayed_p=s.get("p_" + payload["scout_side"]), grade=s.get("grade"),
                     units=0., units_model=0., stake_reason=s.get("stake_reason"))

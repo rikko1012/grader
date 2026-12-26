@@ -68,7 +68,11 @@ def test_opposite_side_withdrawn_board_and_card(sport, with_field):
         assert out["slip_ok"] is False and out["research_only"] is True
         sc = out["scout"]
         assert sc["units"] == sc["units_model"] == 0 and sc["no_stake"] == "model_zero"
-        assert sc["side"] == "over" and sc["grade"] and sc["p_side"] < .5 and sc["projection"] == 5.84
+        # The only offered side is the opposite of the model. No synthetic
+        # letter for that side, no substitute stake. Preserve both raw facts.
+        assert sc["side"] == "over" and sc["grade"] is None and sc["p_side"] == .266 and sc["projection"] == 5.84
+        assert sc["offer_fact"]["model_side"] == "under" and sc["offer_fact"]["actionable"] is False
+        assert sc.get("featured") is None
         assert not gen_sports.letter_ok(out) and "0U" in sc["stake_reason"]
     assert rec == before
 

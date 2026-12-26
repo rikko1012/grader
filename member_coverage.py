@@ -369,9 +369,38 @@ def _evidence(rows, market):
     return members, result
 
 
+def _restriction(row):
+    """Compare restrictions using the raw offer, even if a renderer dropped them."""
+    s = _obj(row.get("scout"))
+    fact = _obj(s.get("offer_fact"))
+    if fact.get("actionable") is False:
+        return 2
+    if fact.get("stake") or fact.get("chance_withheld") or s.get("no_stake") == "model_zero":
+        return 1
+    if s.get("source_hold") or s.get("chance_withheld") or s.get("reliability"):
+        module = sys.modules.get("grade_every")
+        check = getattr(module, "_requires_source_hold", None)
+        return int(not check or check(row))
+    return 0
+
+
+def _offer_errors(sport, row, before):
+    s = _obj(row.get("scout"))
+    offer = _obj(row.get("offer"))
+    if (sport == "soccer" and offer.get("platform") == "prizepicks" and
+            str(_obj(row.get("market")).get("line_type") or "").lower() == "goblin"):
+        yield "soccer_goblin"
+    rule = max(before, _restriction(row))
+    if rule == 2 and (s.get("grade") or row.get("slip_ok") is True):
+        yield "unavailable_pick"
+    if rule and ((_number(s.get("units")) and s["units"] > 0) or s.get("featured")):
+        yield "stake_conflict"
+
+
 def measure(sport, original, body, *, empty=None, index=None, warming=(), envelope=None):
     """Count and reconcile exact keys, including a lost and replaced line at equal totals."""
     totals, records, groups, books = Counter(before=0, listed=0), {}, defaultdict(Counter), defaultdict(Counter)
+    rules = {}
     same = original is body
     if index is not None:
         index = {_card_key(pair) for keys in (index, warming) for pair in keys}
@@ -389,6 +418,9 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
             if key in records:
                 totals["duplicate_source"] += 1
             records[key] = _signature(row)
+            rule = _restriction(row)
+            if rule:
+                rules[key] = rule
     seen, evidence = set(), defaultdict(list)
     # NBA/NFL extra listings are appended after publication_watch reads the
     # primary snapshot. They never enter the eligible forecast population.
@@ -426,6 +458,9 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
         flags = evidence[name] if name != "other" else None
         forms = (provider[name] if provider is not None and name != "other"
                  and (not listed or (row.get("inventory_only") is True and not row.get("price_ladder_only"))) else None)
+        for k in _offer_errors(sport, row, rules.get(key, 0)):
+            group[k] += 1
+            book[k] += 1
         for k in _findings(sport, row, key, signature, start, flags, forms):
             group[k] += 1
             book[k] += 1
@@ -886,7 +921,8 @@ HARD = (*primary_offer_parity.LOSSES, "before_missing", "missing", "unexpected",
         "duplicate_source", "duplicate",
         "missing_forecasts", "missing_prices", "changed_prices", "invalid_prices",
         "wrong_feed", "not_indexed", "malformed", "history_invalid", "invalid_estimate",
-        "unsafe_units", "unsupported_stakes", "slip_without_evidence")
+        "unsafe_units", "unsupported_stakes", "slip_without_evidence",
+        "soccer_goblin", "unavailable_pick", "stake_conflict")
 
 
 def _required(sport):

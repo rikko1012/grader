@@ -378,6 +378,13 @@ def _layer(rec):
     s = seen.get("scout") or {}
     if board and not s.get("ga") and not gen_sports.is_newer(sport):
         return None                                 # the sport's own letter: its own rules below
+    # Personal research can be saved with a zero stake. Never let the manual
+    # path bypass the automatic hold, an unavailable side or a closed market.
+    if (board and sport in ("nba", "nfl") and s.get("source_hold")
+            and s.get("grade") in gen_sports.sq.NEWER_GRADES and every_track._personal_only(seen)
+            and (s.get("offer_fact") or {}).get("actionable") is not False
+            and all((seen["offer"].get(k) or {}).get("offered") for k in ("over", "under"))):
+        return seen
     if not known and not (gen_sports.letter_ok(gen_sports.checked_layer(seen, personal=True), generated=False)
                           and all((seen["offer"].get(k) or {}).get("offered") for k in ("over", "under"))):
         return None                                 # only what the generator itself would use: B or better, both sides offered
@@ -402,6 +409,8 @@ def _why_not(rec, side, now, *, generated=False):
             x = item
     native = generated and sq.source_exclusion(rec, x)
     layer = _layer(rec)
+    if generated and layer and (layer.get("scout") or {}).get("no_stake") == "model_zero":
+        return "view_only", "This line is available for personal research only."
     rec = layer or rec
     s, of, sport = rec.get("scout") or {}, rec.get("offer") or {}, rec.get("sport")
     hold = s.get("hold") if isinstance(s.get("hold"), dict) else {}
@@ -415,6 +424,8 @@ def _why_not(rec, side, now, *, generated=False):
     if (layer is None and (gen_sports.is_newer(sport) or gen_sports.board_on() and not grade_every.graded(rec)) and grade_every.enabled() and grade_every.mark(sport) is None
             and not s.get("std") and not grade_every.closed(rec, now)):
         return "held", "the grade on this line is held right now."       # just after a restart: this board's grades are not made yet
+    if app in wa.BOOKS and side in ("over", "under") and not (of.get(side) or {}).get("offered"):
+        return "side", f"{core.SIDE[side]} is not offered on {wa.LABEL.get(app, app)}."
     if app not in wa.BOOKS or rec.get("comparison_only") or layer is None and (
             rec.get("inventory_only") or (s.get("ga") and rec.get("slip_ok") is False and not own_track)
             or (rec.get("research_only") and not rec.get("slip_ok") and not own_track)

@@ -49,7 +49,8 @@ def test_no_held_generated_legs_even_on_first_request(nba, monkeypatch, board, c
     status, doc = make(nba)
     assert status == 200 and not picks(doc)
     shown = [seen(nba, who=f"Player {i}") for i in (10, 11)]
-    assert all(r["scout"]["grade"] in ("A", "B") and r["scout"]["units"] > 0 for r in shown)
+    assert all(r["scout"]["grade"] in ("A", "B") and r["scout"]["units"] == 0 for r in shown)
+    assert all(r["scout"]["source_hold"] and r["scout"]["no_stake"] == "model_zero" for r in shown)
     denied = recheck(nba, [wire(r) for r in shown])
     assert len(denied) == 2 and not any(r["ok"] for r in denied.values())
     assert not picks(make(nba)[1])
