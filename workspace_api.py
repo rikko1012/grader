@@ -4021,6 +4021,12 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
                 rec = (gen_sports.row_of(sport, x) if sport in NEW_SPORTS else record_of(x) if sport == "cs2" else x if sport == "dota"
                        else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"]))
                 raw = rec
+                # A legacy CS2 display grade may lack the exact line or model
+                # required at recheck. Use the board-letter proof for native
+                # candidates too, without touching the member's own record.
+                if (sport == "cs2" and rec["state"]["kind"] == "ok" and rec["scout"].get("side")
+                        and not gen_sports.readable(sport, x, raw, rec)):
+                    rec = dict(rec, gen_why="no_forecast")
                 if sport in ("nba", "nfl") and (why := sq.source_exclusion(rec, x)):
                     rec = dict(rec, gen_why=why)
                 if sport in ("nba", "nfl") and x.get("ab_profile"):
@@ -4513,6 +4519,8 @@ def _why_not_leg(snap, sport, book, rid):
                       else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"]))
         now = datetime.now(timezone.utc)
         code = sq.exclusion(rec, now, feeds=snap.get("feeds") or {}, research_ok=True)
+        if code is None and sport == "cs2" and x is not None and not gen_sports.readable(sport, x, rec, rec):
+            return "no_forecast"
         if code in gen_sports.OWN and sport not in NEW_SPORTS and gen_sports.board_on():          # gen-2: what the board shows for it is the reason
             new, why = gen_sports.board_row(sport, x, rec, snap)
             if new:

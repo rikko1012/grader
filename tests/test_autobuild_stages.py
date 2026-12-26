@@ -206,7 +206,9 @@ def _cs2_row(rid, match_id, slug, player, stat="kills", line_type="standard", bo
     now = datetime.now(timezone.utc)
     r = rec("cs2", book=book, rid=rid, event=match_id or slug, player=player, team="TA" if player in ("p1", "p3") else "TB", stat=stat, p=p,
             line_type=line_type, now=now)
-    return {"match_id": match_id, "match_slug": slug, "_rec": r}
+    # Match the native proof that the publisher and the final slip recheck both require.
+    return {"match_id": match_id, "match_slug": slug, "_rec": r, "p": p,
+            "line": r["offer"]["line"], "graded_line": r["offer"]["line"], "graded_model": "test-version"}
 
 
 def _cs2_snap(rows, now):
@@ -219,7 +221,7 @@ def test_same_cs2_match_under_slug_and_id_is_one_match(monkeypatch, canon):
     now = datetime.now(timezone.utc)
     rows = [_cs2_row("a", "m1", "slug-x", "p1"), _cs2_row("b", None, "slug-x", "p2"),          # one match: id on a, slug only on b
             _cs2_row("c", None, "slug-x", "p1", line_type="standard", p=0.6)]                 # p1's kills again under the slug
-    rows[2]["_rec"]["offer"]["line"] = 21.5
+    rows[2]["line"] = rows[2]["graded_line"] = rows[2]["_rec"]["offer"]["line"] = 21.5
     snap = _cs2_snap(rows, now)
     monkeypatch.setattr(workspace_api, "_sport_snap", lambda srv, s: snap)
     monkeypatch.setattr(workspace_api, "record_of", lambda x: x["_rec"])
