@@ -12,11 +12,11 @@
 #tour[data-app] #skip{color:var(--under)}
 [data-app] .mid small{color:var(--mut);font-weight:500}
 [data-app] #who{gap:10px}
-[data-stage=door] #who{--f:50px;position:relative;padding-right:12px}
+[data-stage=door] #who{--f:50px;position:relative;gap:8px}
 [data-stage=door] .advance{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;flex:none;margin-left:-4px;color:var(--paper)}
 .advance svg{width:32px;height:32px;padding:7px;background:rgba(220,240,255,.065);border-radius:50%;box-shadow:0 0 0 1px rgba(234,243,255,.12)}
 .advance:active svg{background:#274762;transform:translateX(2px)}
-[data-stage=door] .who-t b{font-size:17px;line-height:23px}
+[data-stage=door] .who-t b{font-size:clamp(15px,4vw,17px);line-height:1.2;white-space:normal}
 [data-stage=door] .who-r{max-width:31%}
 [data-stage=door] .who-r small{font-size:12px}
 [data-stage=door] #head{padding-top:14px}
@@ -95,8 +95,7 @@
  [data-stage=door] .vd small{font-size:13px}
 }
 @media (max-width:365px){
- [data-stage=door] #who{gap:7px;padding-right:6px}
- [data-stage=door] .who-t b{font-size:15px}
+ [data-stage=door] #who{gap:7px}
  [data-stage=door] .who-t small{font-size:11px}
  [data-stage=door] .who-r b{font-size:13px}
  .tools button:not([hidden]){font-size:13px;gap:5px}
@@ -133,8 +132,6 @@
  [data-builder] #head{min-height:0;padding-bottom:4px}
 }
 @media (max-height:615px){
- [data-builder] .build h2{display:none}
- [data-builder] .build #built{min-height:0}
  [data-builder] .modes{margin-top:6px;gap:6px}
  [data-builder] .build{padding-top:3px}
 }

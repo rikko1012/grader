@@ -156,6 +156,167 @@ def test_backgrounding_during_the_fresh_whop_check_cancels_the_tap(plan, whop, a
     assert not whop_auth.session_ended(mine) and bought(p) == []
 
 
+def test_returning_while_waiting_for_prices_frees_the_next_restore_tap(plan, whop):
+    p = plan(prices=False, once=QUICK, session=cookie(False, "user_waiting_for_price"))
+    late(p)
+    p.wait_for_load_state("networkidle")
+    pause_reply(p, "/auth/apple/check")
+    p.locator(PAY).tap()
+    p.wait_for_function("typeof window.releaseReply === 'function'")
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    with p.expect_request("**/auth/apple/check"):
+        p.locator("#dock [data-act=restore]").tap()
+    p.evaluate("releaseReply()")
+    p.wait_for_function("__sent.some(([n,m]) => n === 'buy' && m.action === 'restore')")
+    assert [m["action"] for m in bought(p)] == ["restore"]
+
+
+@pytest.mark.parametrize("act,slow,when", [
+    ("apple", 1.2, "settled"), ("restore", 1.2, "settled"),
+    ("apple", .8, "arrive"), ("apple", .8, "return"),
+])
+def test_a_slow_fresh_whop_check_still_completes_one_tap(plan, whop, act, slow, when):
+    # Playwright may need long enough to tap that the page's automatic check has already started.
+    # Count only requests from the user's first tap onwards, including any caused by their double tap.
+    record = """(() => {
+        window.checks = {settled: false, tapping: false, count: 0};
+        addEventListener('click', () => { checks.tapping = true; }, {capture: true, once: true});
+        const local = window.fetch.bind(window);
+        window.fetch = async (url, options) => {
+            const check = url === '/auth/apple/check';
+            if (check && checks.tapping) checks.count++;
+            const response = await local(url, options);
+            if (check) checks.settled = true;
+            return response;
+        };
+    })()"""
+    whop.slow = slow if when == "arrive" else 0
+    p = plan(session=cookie(False, "user_whop_" + when), once=record)
+    if when != "arrive":
+        p.wait_for_function("checks.settled")
+        p.wait_for_load_state("networkidle")
+        whop.slow = slow
+    if when == "return":
+        p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    button = p.locator(f"#dock [data-act={act}]")
+    button.tap()
+    button.tap(force=True)
+    p.wait_for_function("__sent.some(([name,m]) => name === 'buy' && m.action !== 'prices')")
+    assert [m["action"] for m in bought(p)] == ["subscribe" if act == "apple" else "restore"]
+    assert p.evaluate("checks.count") == 1 and p.evaluate("document.documentElement.dataset.account") is None
+
+
+@pytest.mark.parametrize("answer", [
+    {"clear": True}, {"clear": False, "member": False}, {"clear": True, "member": False, "past_due": True},
+])
+def test_a_prior_clear_check_cannot_overrule_an_uncertain_or_overdue_tap(plan, whop, answer):
+    import whop_auth
+    mine = cookie(False, "user_uncertain")
+    p = plan(session=mine)
+    p.wait_for_load_state("networkidle")
+    assert whop.asked and not whop_auth.session_ended(mine)
+    p.route("**/auth/apple/check", lambda r: r.fulfill(json=answer), times=1)
+    if answer.get("past_due"):
+        with p.expect_navigation():
+            p.locator(PAY).tap()
+    else:
+        p.locator(PAY).tap()
+        p.wait_for_selector("#dock .told")
+    assert not whop_auth.session_ended(mine) and not bought(p)
+
+
+@pytest.mark.parametrize("act", ["apple", "restore"])
+def test_a_clear_answer_after_the_native_gesture_expires_requires_one_explicit_tap(plan, whop, act):
+    p = plan(session=cookie(False, "user_late_clear"))
+    p.wait_for_load_state("networkidle")
+    whop.slow = 2.2
+    before = whop.asked
+    button = p.locator(f"#dock [data-act={act}]")
+    button.tap()
+    p.wait_for_selector("#dock .told")
+    assert p.evaluate("document.documentElement.dataset.account") is None
+    label = "Subscribe" if act == "apple" else "Restore purchases"
+    assert label in p.locator("#dock .told").inner_text()
+    assert not bought(p) and whop.asked == before + 1
+    button.tap()
+    assert [m["action"] for m in bought(p)] == ["subscribe" if act == "apple" else "restore"]
+
+
+@pytest.mark.parametrize("change_plan", [False, True])
+def test_expiry_of_the_last_error_cannot_cancel_a_fresh_tap(plan, whop, change_plan):
+    p = plan(session=cookie(False, "user_expiry"), once=QUICK)
+    p.wait_for_load_state("networkidle")
+    whop.down = True
+    p.locator(PAY).tap()
+    p.wait_for_selector("#dock .told")
+    whop.down = False
+    if change_plan:
+        p.locator(".stop[data-id=yearly]").tap()
+    pause_reply(p, "/auth/apple/check")
+    p.locator(PAY).tap()
+    p.wait_for_function("typeof window.releaseReply === 'function'")
+    p.wait_for_timeout(720)  # the previous 6-second alert expires after 600ms with QUICK
+    p.evaluate("releaseReply()")
+    p.wait_for_function("__sent.some(([n,m]) => n === 'buy' && m.action === 'subscribe')")
+    assert [m["plan"] for m in bought(p)] == ["yearly" if change_plan else "monthly"]
+
+
+def hold_logout(p):
+    """Leave the fixture account intact while a fake sign-out is in flight."""
+    p.evaluate("""() => {
+        const local = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+            if (url !== '/auth/logout') return local(url, options);
+            window.fetch = local;
+            window.logoutSignal = options.signal;
+            return new Promise(r => { window.oldLogout = () => r({type: 'opaqueredirect'}); });
+        };
+    }""")
+    p.locator(PAY).tap()
+    p.wait_for_function("typeof window.oldLogout === 'function'")
+
+
+@pytest.mark.parametrize("change", ["account", "back"])
+def test_a_sign_out_reply_cannot_act_after_the_page_or_account_changed(plan, whop, change):
+    mine = cookie(False, "user_interrupted_logout")
+    p = plan(session=mine)
+    p.wait_for_load_state("networkidle")
+    hold_logout(p)
+    if change == "back":
+        p.evaluate("""() => {
+            dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
+            dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+        }""")
+        assert p.evaluate("logoutSignal.aborted")
+    else:
+        p.evaluate("document.documentElement.dataset.account = 'due'")
+    p.evaluate("oldLogout()")
+    p.wait_for_function("!document.querySelector('#dock [data-act=apple]').disabled")
+    assert p.evaluate("document.documentElement.dataset.account") == ("none" if change == "back" else "due")
+    assert not bought(p)
+
+
+def test_a_stalled_logout_can_be_retried_and_its_late_reply_has_no_authority(plan, whop):
+    import whop_auth
+    mine = cookie(False, "user_hung_logout")
+    p = plan(session=mine)
+    p.wait_for_load_state("networkidle")
+    hold_logout(p)
+    p.wait_for_selector("#dock .told")
+    assert "too long" in p.locator("#dock .told").inner_text()
+    assert p.evaluate("logoutSignal?.aborted") and not whop_auth.session_ended(mine)
+    before = whop.asked
+    pause_reply(p, "/auth/apple/check")
+    p.locator(PAY).tap()
+    p.wait_for_function("typeof window.releaseReply === 'function'")
+    p.evaluate("oldLogout()")
+    assert p.evaluate("document.documentElement.dataset.account") == "none"
+    assert whop.asked > before and not bought(p)
+    p.evaluate("releaseReply()")
+    p.wait_for_function("__sent.some(([n,m]) => n === 'buy' && m.action === 'subscribe')")
+    assert len(bought(p)) == 1 and whop_auth.session_ended(mine)
+
+
 @pytest.mark.parametrize("tool, size", [("auto", (320, 568)), ("compare", (402, 778))])
 def test_a_shortcut_allows_cancelling_switching_plans_and_restoring_paid_access(phone, sells, tool, size):
     make, show = phone

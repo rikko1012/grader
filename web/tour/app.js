@@ -90,7 +90,7 @@
     clearTimeout(waits); waits = 0; late = false;
     // A reply queued behind an app suspension must not start a new half hour on its own.
     priceAt = quoted; priceWall = requested; priced = true; tags();
-    hear.splice(0).forEach(f => f());
+    busy?.quoted?.();
     if (S.step === T.LAST) redraw();
   }
   function redraw() {                                       // new prices under somebody who is choosing with a keyboard: they stay on the plan they were on
@@ -101,27 +101,43 @@
   // Signed in with a Whop account that has no plan: the app takes a purchase only without that sign-in. It is given up after Whop's own "no" of
   // this moment and never on a guess: they may have paid there a second ago. A background check can open the board, but only an
   // answer requested by this tap can authorize leaving the account. The app forgets a tap after two seconds.
-  const LIMIT = 1600, none = () => page.dataset.account === 'none', offering = () => none() && S.step === T.LAST && apple() && !paying() && !paid();
-  let observed = -1, turn = 0, asking = null, leaving = null, busy = false;
-  function check(tapped = false) {
-    if (!tapped && asking && asking.turn === turn) return asking;
-    const mine = turn, now = fetch('/auth/apple/check', {cache: 'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(a => {
-      if (asking === now) asking = null;
-      if (a && (a.member || a.past_due)) { turn++; location.reload(); }      // paid there meanwhile, or Whop is still trying their card
-      else if (a && a.clear && mine === turn) observed = mine;
-      return a;
-    });
-    now.turn = mine;
-    return asking = now;
+  const LIMIT = 1800, CHECK = 4500, none = () => page.dataset.account === 'none', offering = () => none() && S.step === T.LAST && apple() && !paying() && !paid();
+  let observed = -1, turn = 0, asking = null, busy = null;
+  // The fetch may stall even after the server received it. Never let a late response update
+  // the page or clear the account after this operation timed out or lost the foreground.
+  async function request(task, logout, timeout) {
+    const signal = task.signal;
+    if (signal.aborted) return null;
+    let stop;
+    const cancelled = new Promise(resolve => { stop = () => resolve(null); signal.addEventListener('abort', stop); });
+    const timer = setTimeout(() => task.abort(), timeout);
+    try {
+      const reply = logout
+        ? fetch('/auth/logout', {signal, redirect: 'manual', cache: 'no-store'}).then(r => r.type === 'opaqueredirect')
+        : fetch('/auth/apple/check', {signal, cache: 'no-store'}).then(r => r.ok ? r.json() : null);
+      return await Promise.race([reply, cancelled]);
+    } catch (e) { return null; }
+    finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
   }
-  function returned() { turn++; if (!document.hidden && offering()) check(); }
-  function signOut() {
-    return leaving || (leaving = fetch('/auth/logout', {redirect: 'manual', cache: 'no-store'}).then(r => r.type === 'opaqueredirect').catch(() => false).then(gone => {
-      leaving = null;
-      if (gone) delete page.dataset.account;
-      return gone;
-    }));
+  function stopCheck() {
+    if (!asking) return;
+    clearTimeout(asking.timer); asking.abort(); asking = null;
   }
+  function check() {
+    if (asking || busy && !busy.signal.aborted || document.hidden || !offering()) return;
+    // Whop serializes queries for the same user. Give an immediate tap priority over a background refresh.
+    const task = asking = new AbortController();
+    task.timer = setTimeout(async () => {
+      const a = !document.hidden && offering() ? await request(task, false, CHECK) : null;
+      if (asking !== task) return;
+      asking = null;
+      if (document.hidden || !offering()) return;
+      if (a && (a.member || a.past_due)) { turn++; location.reload(); }
+      else if (a && a.clear) observed = turn;
+    }, 250);
+  }
+  function interrupt() { turn++; stopCheck(); busy?.abort(); }
+  function returned() { interrupt(); if (!document.hidden && offering()) check(); }
   let hint = '', back = 0;
   function tell(words) {                                    // for a few seconds, over the buttons: every way to pay, to restore and to sign in stays where it is
     if (S.in) { $('note').innerHTML = MARK + '<div><b>' + words + '</b></div>'; return; }
@@ -131,43 +147,72 @@
   }
   let restoreAfter = 0;
   async function buy(action, b) {                           // the app's own sheet does the rest: price, period, terms, Apple's confirmation, then the board
-    const t0 = performance.now(), words = b.innerHTML, within = (ms, ask) => Promise.race([ask, new Promise(r => setTimeout(r, Math.max(0, t0 + ms - performance.now())))]);
-    if (busy || leaving || document.hidden || t0 < deaf || action === 'subscribe' && (phase in SAYS || shown === 'wait' || b.hasAttribute('aria-disabled'))) return;
+    const t0 = performance.now(), wall = Date.now(), age = () => elapsed(t0, wall);
+    if (busy || document.hidden || t0 < deaf || action === 'subscribe' && (phase in SAYS || shown === 'wait' || b.hasAttribute('aria-disabled'))) return;
     if (action === 'subscribe' && stale()) { dock(); return; }
     if (action === 'restore') {
       if (t0 < restoreAfter) return;
       restoreAfter = t0 + 1500;
       cancelSignIn();
     }
-    // What was tapped is what is ordered. Whoever picks another plan, leaves the step or goes to Whop while this still waits for an answer has not said yes to that.
-    // Snapshot the exact offer before waiting. An updated price, or even the arrival of
-    // a first price while Whop is answering, requires a fresh tap on that offer.
-    const {plan, step, out} = S, inside = S.in, price = Last.plan().price, channel = shown, order = held(), mine = turn;
-    const elsewhere = () => mine !== turn || document.hidden || S.step !== step || S.in !== inside || (action === 'subscribe' &&
-      (!b.isConnected || S.plan !== plan || S.out !== out || S.in || shown !== channel || Last.plan().price !== price ||
-       stale() || paid() || held() !== order || paying() || phase in SAYS));
-    const membership = none() ? check(true) : null;
-    if (action === 'subscribe' && !priced) {               // the line without a price: asked once more, and if the answer comes, it is read before anything is bought
-      busy = b.disabled = true; b.textContent = 'One moment';
-      const come = new Promise(r => hear.push(() => r(true)));
-      quote(true);
-      const told = await within(900, come);
-      busy = b.disabled = false; b.innerHTML = words;
-      if (told || elsewhere()) return;
+    // Even if a plan change hid the last message, its timer must not rebuild the button under this tap.
+    clearTimeout(back);
+    if (hint) {
+      hint = '';
+      if (!fault) T.dock.querySelector('.told')?.remove();
     }
-    if (membership) {
+    const {plan, step, out} = S, inside = S.in, price = Last.plan().price, channel = shown, order = held(), mine = turn;
+    const elsewhere = () => mine !== turn || document.hidden || S.step !== step || S.in !== inside || S.plan !== plan || S.out !== out ||
+      (action === 'subscribe' && (!b.isConnected || S.in || shown !== channel || Last.plan().price !== price ||
+       stale() || paid() || held() !== order || paying() || phase in SAYS));
+    const unquoted = action === 'subscribe' && !priced, signedIn = none();
+    if (signedIn || unquoted) {
+      // Immediately after leaving for another window there may be a payment to reconcile.
+      // If the return check is unsettled, keep the account when the gesture is about to expire.
+      const deadline = turn && observed !== turn && asking ? LIMIT - 100 : CHECK;
+      stopCheck();
+      const task = busy = new AbortController(), words = b.innerHTML;
+      b.disabled = true; b.textContent = 'One moment';
       let said = '';
-      busy = b.disabled = true; b.textContent = 'One moment';
-      const a = await within(1000, membership);
-      if (elsewhere()) { busy = b.disabled = false; b.innerHTML = words; return; }
-      if (!none() || !sheet() || !a || a.clear !== true || a.member !== false || a.past_due || performance.now() - t0 >= LIMIT)
-        said = 'Could not check your membership. Tap again.';
-      else if (!await within(LIMIT, signOut())) said = 'That took too long. Tap again.';
-      busy = b.disabled = false; b.innerHTML = words;
+      try {
+        if (signedIn) observed = turn;
+        const membership = signedIn ? request(task, false, deadline) : null;
+        if (unquoted) {
+          // Wait only for this tap. A fresh price or an interruption means starting over.
+          const come = new Promise(resolve => {
+            task.quoted = () => resolve(true);
+            task.signal.addEventListener('abort', task.quoted, {once: true});
+            task.timer = setTimeout(() => resolve(false), 900);
+          });
+          quote(true);
+          if (await come || elsewhere()) return;
+        }
+        if (membership) {
+          const a = await membership;
+          if (elsewhere() || !none()) return;
+          if (a && (a.member || a.past_due)) { turn++; location.reload(); return; }
+          if (!sheet() || !a || a.clear !== true || a.member !== false || age() >= deadline ||
+              age() >= LIMIT && (paid() || paying() || held() || !b.isConnected)) {
+            said = 'Could not check your membership. Tap again.';
+          } else {
+            // A valid, slow answer can finish sign-out on this screen. Never save a denial for another tap.
+            const gone = await request(task, true, 1600);
+            if (mine !== turn || !none()) return;
+            if (gone) delete page.dataset.account;
+            else said = 'That took too long. Tap again.';
+          }
+        }
+      } finally {
+        clearTimeout(task.timer); task.abort(); busy = null; b.disabled = false; b.innerHTML = words;
+      }
       if (elsewhere()) return;
       if (said) { tell(said); return; }
     }
-    if (elsewhere() || performance.now() - t0 >= LIMIT) return;
+    if (elsewhere()) return;
+    if (age() >= LIMIT) {
+      tell(action === 'restore' ? 'Tap Restore purchases again to continue with Apple.' : 'Tap Subscribe again to continue with Apple.');
+      return;
+    }
     if (S.in) { cancelSignIn(); $('note').innerHTML = ''; }
     // Apple's payment sheet opens straight from here only where Apple's price and terms stand beside the button. Without them the app finds nobody
     // to answer to, and opens its own sheet, which has both.
@@ -193,7 +238,7 @@
   const keep = (name, on) => { MARKS[name] = on ? Date.now() + ' ' + ordered : ''; try { if (on) localStorage.setItem('pgApple' + name, MARKS[name]); else localStorage.removeItem('pgApple' + name); } catch (e) { /* the same */ } };
   const paid = () => (Boolean(MARKS.Paid) || !['apple-ended', 'apple-due', 'due'].includes(page.dataset.account)) && has('Paid', HOUR);
   const held = () => ['Took', 'Due', 'Open'].find(k => has(k)) || '';
-  let phase = '', since = 0, guard = 0, fault = '', shut = false, up = false, ordered = '', deaf = 0, hear = [];
+  let phase = '', since = 0, guard = 0, fault = '', shut = false, up = false, ordered = '', deaf = 0;
   const ordering = () => ['asked', 'checking', 'confirm', 'opening'].includes(phase);
   const quiet = () => { fault = hint = ''; shut = false; };
   function turnTo(to) {
@@ -209,7 +254,7 @@
   function purchase(m) {
     const to = m && typeof m === 'object' ? m.state : '';
     if (!['checking', 'confirm', 'opening', 'pending', 'cancelled', 'failed'].includes(to)) return;
-    if (busy) turn++;      // a late reply from an earlier order supersedes a tap still waiting on Whop
+    if (busy) interrupt();      // a late reply from an earlier order supersedes a tap still waiting on Whop
     if (to === 'opening') { ['Open', 'Took', 'Due'].forEach(k => keep(k, false)); keep('Paid', true); quiet(); turnTo(to); enter(); return; }
     shutIn(); quiet();
     if (to === 'failed') {
@@ -582,13 +627,20 @@
       });
       const back = () => { returned(); if (!document.hidden) quote(); if (!document.hidden && (S.out || apple()) && S.step === T.LAST) dock(); };
       document.addEventListener('visibilitychange', back);
-      addEventListener('pagehide', () => { turn++; });
+      addEventListener('pagehide', interrupt);
       addEventListener('pageshow', e => { if (e.persisted) back(); });       // from our pay page, which this same view shows
       $('whop').addEventListener('click', e => { e.preventDefault(); tick('light'); signIn($('whop')); });
       addEventListener('pointerdown', forget, true); addEventListener('pointerdown', touch, true);
       addEventListener('keydown', e => { if (e.key === 'Escape' && S.in) leave(); });
       if ('account' in page.dataset) {                     // they may be paying right now: the board opens as soon as Whop says so (today's gate does the same)
-        const ask = () => { if (document.hidden || !('account' in page.dataset)) return; if (offering()) check(); else fetch('/auth/me', {cache: 'no-store'}).then(r => r.json()).then(s => { if (s.member) location.reload(); }).catch(() => {}); };
+        const ask = () => {
+          if (busy || document.hidden || !('account' in page.dataset)) return;
+          if (offering()) return check();
+          const at = turn, account = page.dataset.account;
+          fetch('/auth/me', {cache: 'no-store'}).then(r => r.json()).then(s => {
+            if (s.member && !busy && at === turn && account === page.dataset.account) location.reload();
+          }).catch(() => {});
+        };
         setInterval(ask, 20000); document.addEventListener('visibilitychange', ask);
       }
     },

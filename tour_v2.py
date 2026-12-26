@@ -16,11 +16,13 @@ from __future__ import annotations
 import base64
 import importlib.util
 import json
+import math
 import os
 import re
 import threading
 import time
 from functools import lru_cache
+from html import escape
 
 import iphone_welcome
 import landing_multi2
@@ -215,6 +217,56 @@ def _uri(data: bytes, kind: str) -> str:
     return "data:" + kind + ";base64," + base64.b64encode(data).decode("ascii")
 
 
+def _poster(template, data):
+    """The first app frame must be complete before the replay JSON and scripts arrive."""
+    props, photos = data["props"], data["covers"]
+
+    def number(v):
+        return type(v) in (int, float) and math.isfinite(v)
+
+    def offer(sport, book):
+        return next((l for l in props.get(sport, {}).get("lines", ()) if l.get("app") == book and l.get("g")
+                     and number(l.get("p")) and 0 < l["p"] < 100 and number(l.get("line")) and l["line"] > 0), None)
+
+    def ten(p):
+        values = p.get("vals") or ()
+        return len(values) == 10 and all(number(v) and v >= 0 and int(v) == v for v in values)
+
+    p, leg = props.get("nba", {}), offer("nba", "prizepicks")
+    if not ("nba" in photos and p.get("stat") == "3-pointers made" and leg and leg["g"] == "B" and
+            leg.get("side") == "under" and number(p.get("proj")) and p["proj"] < leg["line"] and ten(p)):
+        return ""
+    streak = 0
+    for value in reversed(p["vals"]):
+        if value >= leg["line"]:
+            break
+        streak += 1
+    if streak < 5:
+        return ""
+    chapters = ["nba"]
+    nfl, hi, lo = props.get("nfl", {}), offer("nfl", "underdog"), offer("nfl", "prizepicks")
+    if ("nfl" in photos and nfl.get("stat") == "Receptions" and hi and lo and hi.get("side") == lo.get("side") == "under"
+            and hi["line"] - lo["line"] == .5 and hi["g"] != lo["g"] and number(nfl.get("proj"))
+            and ten(nfl) and lo["line"] in nfl["vals"]):
+        chapters.append("nfl")
+    cs = props.get("cs2", {})
+    duel = cs.get("duel") or {}
+    rivals = duel.get("rivals") or ()
+    if ("cs2" in photos and cs.get("stat") == "Headshots" and offer("cs2", "prizepicks")
+            and number(duel.get("me")) and duel["me"] > 0 and len(rivals) == 5
+            and all(len(r) >= 3 and number(r[2]) and r[2] >= 0 for r in rivals)):
+        chapters.append("cs2")
+    return template.format(
+        name=escape(p["name"]), title=" ".join(f"<b>{escape(w)}</b>" for w in p["name"].split()),
+        kicker=escape(" · ".join(filter(None, ["NBA", p.get("role")]))),
+        match=escape(p["team"] + " vs " + p["opp"]), photo=escape(photos["nba"]),
+        line=f'{leg["line"]:.1f}', projection=f'{p["proj"]:.1f}', chance=f'{leg["p"]:.1f}',
+        app=data["logos"].index(leg["app"]), run=("Five", "Six", "Seven", "Eight", "Nine", "Ten")[streak - 5],
+        arrow='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
+        chapters="".join(f'<button type="button" data-act="edition" data-id="{s}" aria-pressed="{str(s == "nba").lower()}">{s.upper()}</button>'
+                         for s in chapters))
+
+
 @lru_cache(maxsize=8)
 def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, app: bool, account, pay: bool, apple: bool = False,
             restore: bool = False, more: bool = True, direct: bool = False) -> bytes:
@@ -247,6 +299,7 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
     if not data["props"] or app and not _door(board):
         raise ValueError("no saved prop is left for the tour: its sports or apps are switched off")
     parts = dict.fromkeys(PARTS, "")
+    early_nav = poster = ""
     if app:
         data.update(door=_door(board), pay=pay, pick=plans.FEATURED)
         if apple:
@@ -269,19 +322,22 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         ) if data["props"].get(key, {}).get("name") == name}
         parts = dict(re.findall(r"<!--part:([a-z]+)-->\s*(.*?)\s*(?=<!--part:|\Z)", files["tour/app.html"].decode("utf-8"), re.S))
         icon = _uri(files["tour/door-mark.webp"], "image/webp")
+        poster = _poster(parts["poster"], data)
+        if poster:
+            early_nav = parts["early"]
         parts = {k: parts[k].replace("__AGE__", legal.AGE_LINE).replace("__ICON__", icon) for k in PARTS}
     # Page code first, then the pictures, the data last: nothing inside the data is ever read as a placeholder.
     code = lambda *names: "\n".join(files[n].decode("utf-8") for n in names if n in files)      # noqa: E731
     fill = {"/*TOUR_CSS*/": code("tour/tour.css", "tour/app.css", "tour/app-replay.css", "tour/compare-app.css", "tour/receipt-app.css", "tour/cover-app.css"),
             "/*TOUR_JS*/": code("tour/plans.js", "tour/app.js", "tour/app-replay.js", "tour/compare-app.js", "tour/receipt-app.js", "tour/cover-app.js", "tour/tour.js"),
-            "__HEAD__": APP_HEAD if app else SITE_HEAD, "__BAR__": "", "__SCREEN__": SCREEN[app],
+            "__HEAD__": APP_HEAD + early_nav if app else SITE_HEAD, "__BAR__": "", "__SCREEN__": SCREEN[app] + (" data-cover" if poster else ""),
             **{"__" + k.upper() + "__": v for k, v in parts.items()}}
     html = files["tour/tour.html"].decode("utf-8")
     for mark, text in fill.items():
         html = html.replace(mark, text)
     if app:                                                 # its first screens are written out above: nothing to hide without a script
         early = '<link rel="preload" href="/iphone/PGWDisplay-ExtraBold.woff2" as="font" type="font/woff2" crossorigin>'
-        if "nba" in data["covers"] and not account:
+        if poster and not account:
             early += '<link rel="preload" href="' + data["covers"]["nba"] + '" as="image">'
         html = html.replace("<style>", early + "<style>", 1)
         html = html.replace("__FONT_HEAD__", iphone_welcome.PREFIX + "PGWDisplay-ExtraBold.woff2")
@@ -301,7 +357,10 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         raise ValueError("unfilled tour template: " + left.group(0))
     text = json.dumps(data, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     text = text.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
-    return html.replace("__TOUR_DATA__", text).encode("utf-8")
+    html = html.replace("__TOUR_DATA__", text)
+    if poster:
+        html = html.replace('<footer id="dock">', poster + '<footer id="dock">', 1)
+    return html.encode("utf-8")
 
 
 _LOCK = threading.Lock()

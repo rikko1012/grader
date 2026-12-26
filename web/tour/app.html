@@ -3,6 +3,65 @@ Player props, graded.
 <!--part:words-->
 Pick a side. See what moves the grade.
 <!--part:who-->
+<!--part:early-->
+<script>
+// Honor the last navigation tap if the player is visible before the tour code arrives.
+// Subscriptions, restores, sign-out and authentication never go through this listener.
+(() => {
+  if (document.documentElement.dataset.open !== '') return;
+  let pending;
+  const clear = () => {
+    pending?.removeAttribute('aria-busy');
+    pending = null;
+  };
+  const capture = e => {
+    if (!e.isTrusted) return;
+    clear();
+    const b = e.target.closest('button[data-act],a[data-act],a[data-login]');
+    if (!b?.closest('#tour[data-cover][data-stage=door] .frame') ||
+        !(['edition','inspect','start','compare','auto','players','skip'].includes(b.dataset.act) ||
+          b.matches('#dock a[data-login]'))) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    pending = b;
+    b.setAttribute('aria-busy','true');
+  };
+  document.addEventListener('click',capture,true);
+  document.addEventListener('visibilitychange',clear);
+  document.addEventListener('DOMContentLoaded',() => {
+    document.removeEventListener('click',capture,true);
+    document.removeEventListener('visibilitychange',clear);
+    const b = pending;
+    clear();
+    if (b?.isConnected && !document.hidden && b.offsetWidth && !b.closest('[inert]') &&
+        document.querySelector('#tour[data-cover][data-stage=door] .back-poster')) b.click();
+  },{once:true});
+})();
+</script>
+<!--part:poster-->
+<section id="cover" data-sport="nba" aria-label="Explore grades from the board replay">
+  <div class="arena">
+    <div class="backlight" aria-hidden="true"></div>
+    <div class="surname"><small>{kicker}</small><div class="athlete-name">{title}</div><span>{match}</span></div>
+    <img draggable="false" class="athlete" alt="" fetchpriority="high" src="{photo}">
+    <div class="shade" aria-hidden="true"></div>
+    <span class="film">Replay</span>
+    <button type="button" class="sample" data-act="inspect" aria-label="See the breakdown for {name}, Under {line} 3-pointers made, B, {chance}% model chance">
+      <span class="stamp">B</span><span class="subject"><b>3-pointers</b></span>
+      <small class="market"><i class="lg" style="--n:{app}" aria-hidden="true"></i>Under {line}</small>
+      <small class="estimate">Proj. {projection}</small>
+      <span class="rightnote"><small title="Model chance">Model </small><b>{chance}%</b></span>{arrow}
+    </button>
+  </div>
+  <div class="editions" role="group" aria-label="Browse the replay">
+    {chapters}<button type="button" class="more-players" data-act="players">More{arrow}</button>
+  </div>
+  <div class="copy">
+    <div class="hook" role="heading" aria-level="1" tabindex="-1">{run} straight unders. <em>Why a B?</em></div>
+    <button data-act="inspect" class="storylink" type="button" aria-describedby="story-detail">Check the numbers{arrow}</button>
+    <span id="story-detail" hidden>Compare the projection with the last 10 games.</span>
+  </div>
+</section>
 <!--part:dock-->
 <div class="acts"><a class="cta" data-act="start" href="/tour">Get started<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a></div>
 <div class="tools" role="group" aria-label="Try a tool">

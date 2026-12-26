@@ -56,12 +56,14 @@ def test_nba_windows_touch_and_keyboard_follow_the_same_games(phone):
     assert p.locator("#cover .return:focus").count() == 1
     assert p.locator("#cover .source").inner_text() == "NBA · Replay"
     assert "The 56.0% forecast earns a B." in p.locator("#cover .whygrade").inner_text()
+    assert "70% of these games" in p.locator("#cover .whygrade").inner_text()
     games = [7, 1, 3, 4, 1, 1, 0, 2, 0, 1]
     history(p, games, 2.5, 7, 0, 2.3, 56, "B")
     streak = p.locator("#cover [data-act=games][data-id='6']")
     assert streak.inner_text() == "Streak · 6"
     streak.tap()
     history(p, games[-6:], 2.5, 6, 0, 2.3, 56, "B")
+    assert "100% of these games. The 56.0% forecast" in p.locator("#cover .whygrade").inner_text()
     assert p.locator("#cover .histogram").evaluate("""el =>
       Math.max(...[...el.querySelectorAll('i')].map(i => i.offsetHeight)) > el.offsetHeight * .5""")
     assert games[-7] >= 2.5
@@ -133,10 +135,12 @@ def test_nfl_switching_books_changes_two_games_to_ties_and_keeps_the_grade(phone
     assert p.locator("#cover .source").inner_text() == "NFL · Replay"
     games = [5, 3, 4, 0, 1, 4, 5, 2, 6, 6]
     history(p, games, 5.5, 8, 0, 4.7, 60.4, "A")
+    assert "5 catches are under 5.5" in p.locator("#cover .whygrade").inner_text()
     assert p.locator("#cover .lines [aria-pressed=true]").get_attribute("data-id") == "underdog"
     p.locator("#cover [data-id=prizepicks]").tap()
     assert p.locator("#cover .lines [aria-pressed=true]:focus").get_attribute("data-id") == "prizepicks"
     chart = history(p, games, 5.0, 6, 2, 4.7, 50.9, "Lean")
+    assert p.locator("#cover .whygrade").inner_text() == "2 unders become ties at 5.0. The grade changes from A to Lean."
     assert chart.locator(".tie b").all_text_contents() == ["5", "5"]
     p.locator("#cover .return").tap()
     assert p.locator("#cover .stamp").inner_text() == "Lean"
