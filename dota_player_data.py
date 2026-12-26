@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 SERIES, NUMBER, ENDED, KILLS, DEATHS, ASSISTS, HERO, GPM, XPM, TEAM, TEAM1, TEAM1_NAME, TEAM2_NAME = range(13)
 # Appended columns (absent in older saved rows / fakes: read with col()):
 MAP_ID, ROLE, SEEN, TEAM_KILLS, OPP_KILLS, FULL_BOARD, PLAYER_ID, LAST_HITS = range(13, 21)
+FANTASY_COLUMNS = (KILLS, DEATHS, ASSISTS, LAST_HITS)
 
 ROLE_NAMES = {1: 'Carry', 2: 'Mid', 3: 'Offlane', 4: 'Soft support', 5: 'Hard support'}
 SHARE_MAPS = 40          # newest full-scoreboard maps for the ratio-of-totals shares (the engine's player window size)
@@ -251,16 +252,32 @@ def stat_columns(stat):
     return (KILLS,) if 'kills' in s else (ASSISTS,) if 'assists' in s else (DEATHS,) if 'deaths' in s else ()
 
 
+def player_rows(entry, ref):
+    """Only the requested player's records known before this offer started."""
+    pid = entry.get('id')
+    return (r for r in entry.get('rows', ()) if available(r, ref)
+            and (pid is None or col(r, PLAYER_ID) in (None, pid)))
+
+
 def scope_series(rows, maps, columns):
-    """{series_id: {map: row}} for series where every scoped map was played with the stat recorded (the unit's eligibility)."""
+    """One result for each required map, for one player and side. A duplicate
+    cannot win by arriving last. Old 13-column history has no map or player IDs."""
     if not maps or not columns:
         return {}
-    groups = {}
+    groups, blocked = {}, set()
     for row in rows:
-        if row[NUMBER] in maps:
-            groups.setdefault(row[SERIES], {})[row[NUMBER]] = row
-    return {sid: g for sid, g in groups.items()
-            if set(g) == set(maps) and all(g[m][c] is not None for m in maps for c in columns)}
+        if row[NUMBER] not in maps:
+            continue
+        sid, pid = row[SERIES], col(row, PLAYER_ID)
+        group = groups.setdefault(sid, {})
+        if (row[NUMBER] in group
+                or any(r[TEAM] != row[TEAM]
+                       or (pid is not None and col(r, PLAYER_ID) not in (None, pid))
+                       or (col(row, MAP_ID) is not None and col(row, MAP_ID) == col(r, MAP_ID)) for r in group.values())):
+            blocked.add(sid)
+        group[row[NUMBER]] = row
+    return {sid: g for sid, g in groups.items() if sid not in blocked and len(g) == len(maps)
+            and all(col(r, c) is not None for r in g.values() for c in columns)}
 
 
 def opponent(row):
@@ -326,18 +343,15 @@ def card(record, entry, scope_maps):
     from workspace_expansion import _tally
     from dota_history import is_ud_fantasy, fantasy_value
     ref = reference(record)
-    rows = [r for r in entry.get('rows', ()) if available(r, ref)]
+    rows = list(player_rows(entry, ref))
     fantasy = bool(scope_maps) and is_ud_fantasy(record)
     columns = () if fantasy else stat_columns(record['market']['stat'])
+    groups = scope_series(rows, scope_maps, FANTASY_COLUMNS if fantasy else columns)
     if fantasy:
-        groups = {}
-        for r in rows:
-            if r[NUMBER] in scope_maps:
-                groups.setdefault(r[SERIES], {})[r[NUMBER]] = r
         eligible = {sid: (g, v) for sid, g in groups.items() for v in (fantasy_total(g, scope_maps),) if v is not None}
     else:
         eligible = {sid: (g, sum(g[m][c] for m in scope_maps for c in columns))
-                    for sid, g in scope_series(rows, scope_maps, columns).items()}
+                    for sid, g in groups.items()}
     games = []
     for r in newest_first(rows):
         g = {'date': iso_date(r[ENDED]), 'series_id': r[SERIES], 'map': r[NUMBER], 'opponent': opponent(r),

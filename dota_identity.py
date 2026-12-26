@@ -19,7 +19,8 @@ Proof chain for one platform offer (all names compared after dota_history.norm_n
   3. Player -> DLTV player: a stored, non-revoked, non-conflicted alias for the platform's stable player id is used first and
      re-checked against that side's lineup in that series. Without an alias: exactly one lineup player of that side whose
      current nickname equals the platform name ('current_nickname'); else exactly one whose past DLTV nicknames include it
-     ('dltv_name_history'); else an exact registered pro name verified for the platform id and Steam account.
+     ('dltv_name_history'); else an exact registered pro name or a documented in-game name checked against
+     the platform id, team, DLTV id and Steam account on this fixture.
      Name similarity never matches.
 Every uniquely resolved event appends 'proven' team / event aliases for its stable ids (kinds 'team', 'event'; players 'player').
 Ambiguous at any step = unmatched, counted, never guessed. A name chain that proves a DIFFERENT DLTV player than the stored alias, or two platform players mapping to one DLTV player = unmatched + a 'conflict' event. An aliased player who is
@@ -215,6 +216,34 @@ PRO_NAMES = {
 }
 
 
+# 2026-12-26. In-game IDs are a different source from OpenDota's registered
+# names above. https://liquipedia.net/dota2/Module%3AIngameID/data maps
+# Darklord^, xsvampire (Danial) and CodeX to these exact account numbers.
+# https://liquipedia.net/dota2/Chod%CE%A3X lists CodeX as an alternate ID.
+# Roster checks: https://api.opendota.com/api/matches/9167479078 and
+# https://api.opendota.com/api/matches/9168808664 (2026-12-25).
+# Each entry pins one observed board player to (DLTV team, player, Steam).
+# This proof is only considered AFTER the fixture and both teams resolve.
+ROSTER_ACCOUNTS = {
+    ('prizepicks', '355127', 'darklord^'): (8324, 40098, 879017980),
+    ('underdog', 'b6ce54f4-4ae2-417d-a1fb-813e1a92bf03', 'darklord^'): (8324, 40098, 879017980),
+    ('prizepicks', '362107', 'xsvampire'): (8368, 877, 326327879),
+    ('prizepicks', '376351', 'chodσx'): (8374, 40556, 332342615),
+}
+
+
+def _roster_account(proof, team_id, players):
+    if not proof or team_id != proof[0]:
+        return None
+    _, pid, account = proof
+    # Duplicate account or player on either side invalidates this evidence.
+    hits = [p for p in players if p['player_id'] == pid or str(p.get('steam_id')) == str(account)]
+    if (len(hits) == 1 and hits[0]['team_id'] == team_id and hits[0]['player_id'] == pid
+            and str(hits[0].get('steam_id')) == str(account)):
+        return hits[0]
+    return None
+
+
 def _pro_name(s, lineup):
     proof = PRO_NAMES.get((s['platform'], platform_player_key(s), norm(s['player'])))
     if not proof:
@@ -388,6 +417,9 @@ def resolve(states, fixtures, con=None):
         current = [p for p in lineup if n and n in {norm(p['nickname']), norm(p.get('current_nickname'))}]
         past = [p for p in lineup if n and n in set(p.get('past_nicknames') or ())]
         pro = _pro_name(s, lineup)
+        key = platform_player_key(s)
+        proof = ROSTER_ACCOUNTS.get((s['platform'], key, n))
+        roster = _roster_account(proof, team_id, f['players'])
         if len(current) == 1:
             by_name, tier = current[0], 'current_nickname'
         elif len(current) > 1:
@@ -396,9 +428,10 @@ def resolve(states, fixtures, con=None):
             by_name, tier = past[0], 'dltv_name_history'
         elif not past and pro:
             by_name, tier = pro, 'registered_pro_name'
+        elif not past and roster:
+            by_name, tier = roster, 'roster_account'
         else:
             by_name, tier = None, 'ambiguous_name_history' if len(past) > 1 else 'name_not_in_lineup'
-        key = platform_player_key(s)
         if con is not None and s['platform'] not in aliases:
             aliases[s['platform']] = current_aliases(con, s['platform'])
         alias = (aliases.get(s['platform']) or {}).get(key, False)
@@ -409,6 +442,19 @@ def resolve(states, fixtures, con=None):
             continue
         if alias is None:                                   # a conflicted / revoked alias: never guessed again by name
             out[sid] = {**base, 'status': 'conflict', 'reason': 'alias_conflicted_or_revoked'}
+            continue
+        prior_roster = alias and alias['evidence'].get('tier') == 'roster_account'
+        if (proof or prior_roster) and not roster:
+            out[sid] = {**base, 'status': 'unmatched', 'reason': 'roster_account_unverified'}
+            continue
+        if roster and (by_name is None or by_name['player_id'] != roster['player_id']):
+            out[sid] = {**base, 'status': 'conflict', 'reason': 'roster_account_disagrees'}
+            # A positive contradiction must reach card readers as well. A
+            # missing account or ambiguous lineup alone cannot revoke a proof.
+            if prior_roster and tier == 'current_nickname':
+                pending.append(('conflict', s, key, alias['dltv_id'],
+                                {'series_id': f['series_id'], 'reason': 'roster_account_disagrees',
+                                 'name_match': by_name['player_id']}))
             continue
         if alias:
             hit = [p for p in lineup if str(p['player_id']) == str(alias['dltv_id'])]

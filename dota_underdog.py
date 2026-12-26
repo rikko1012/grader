@@ -15,9 +15,11 @@ underdog.py (2026-10-21 audit #9, the LoL parser's rule for the same API): an op
 is offered; a missing or suspended side is not. An Under is never made up; it shows when Underdog lists it.
 """
 import os
+import re
 import threading
 import time
 from datetime import datetime, timezone
+from history_point import ud_prices
 
 URL = "https://api.underdogfantasy.com/v1/over_under_lines?sport_id=DOTA"
 HEADERS = {"Origin": "https://underdogfantasy.com", "Referer": "https://underdogfantasy.com/",
@@ -165,7 +167,7 @@ def _num(v):
     return x if x == x and x not in (float("inf"), float("-inf")) else None
 
 
-def parse(body, now, adjusted=None):
+def parse(body, now, adjusted=None, *, grading_only=None):
     """Underdog's Dota body -> line rows for scheduled matches (scheduled_at > now). Only the two exact stats, balanced lines
     paying 1.0x on every offered side (Underdog's standard line), and only the sides Underdog offers.
 
@@ -176,11 +178,20 @@ def parse(body, now, adjusted=None):
     'line_type' (Underdog's value as listed), and sides = {'over'|'under': {'multiplier': float or None}}: Underdog's own
     per-side pick multiplier exactly as listed (None when Underdog lists none; never filled in as 1.0). It is a per-pick
     multiplier, not an entry payout. The returned list (the default board) never contains these rows, with or without
-    adjusted; without it they are dropped as before."""
+    adjusted; without it they are dropped as before.
+
+    grading_only is the capture journal's separate sink for explicit unsupported
+    grading rules. These rows are never returned or priced as ordinary offers."""
     apps = {a.get("id"): a for a in body.get("appearances") or [] if isinstance(a, dict)}
     players = {p.get("id"): p for p in body.get("players") or [] if isinstance(p, dict)}
     games = {g.get("id"): g for g in body.get("games") or [] if isinstance(g, dict)}
     rows = []
+    # A repeated line ID with an incompatible grading rule cannot inherit
+    # another copy's ordinary price or join an active ladder.
+    conflicting = {str(item["id"]) for item in body.get("over_under_lines") or []
+                   if isinstance(item, dict) and item.get("id")
+                   and ((item.get("over_under") or {}).get("appearance_stat") or {}).get("graded_by")
+                   not in (None, "high_score")}
     for ln in body.get("over_under_lines") or []:
         if not isinstance(ln, dict) or not ln.get("id") or ln.get("status") not in (None, "active"):
             continue
@@ -196,6 +207,19 @@ def parse(body, now, adjusted=None):
         app = apps.get(st.get("appearance_id")) or {}
         pl = players.get(app.get("player_id")) or {}
         g = games.get(app.get("match_id")) or {}
+        if (any(row.get("sport_id") not in (None, "DOTA") for row in (pl, g, app, ln, st, ln.get("over_under") or {}))
+                or ln.get("live_event") or g.get("status") not in (None, "scheduled")
+                or app.get("match_type") not in (None, "Game") or st.get("match_type") not in (None, "Game")
+                or (st.get("match_id") is not None and str(st["match_id"]) != str(app.get("match_id")))):
+            continue
+        other_rule = st.get("graded_by") not in (None, "high_score")
+        if not other_rule and str(ln["id"]) in conflicting:
+            continue
+        if other_rule and (grading_only is None or not isinstance(st["graded_by"], str)
+                           or not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", st["graded_by"])):
+            continue
+        if "Fantasy" in stat and ln.get("non_discounted_stat_value") is not None:
+            continue
         name = " ".join(str(x).strip() for x in (pl.get("first_name"), pl.get("last_name")) if x and str(x).strip())
         if line is None or not name or not app.get("player_id") or app.get("match_id") is None:
             continue
@@ -211,15 +235,17 @@ def parse(body, now, adjusted=None):
         opp = away if team and team == home else home if team and team == away else ""
         if not team or not opp:
             continue
-        offered = {}
-        for o in ln.get("options") or []:
-            if isinstance(o, dict) and o.get("choice") in ("higher", "lower") and o.get("status") in (None, "active"):
-                offered["over" if o["choice"] == "higher" else "under"] = _num(o.get("payout_multiplier"))
+        active = ud_prices.active_options(ln)
+        offered = {"over" if side == "higher" else "under": value[0] for side, value in (active or {}).items()}
         if not offered:
             continue                                   # nothing offered
         row = {"line_id": str(ln["id"]), "match_id": str(app["match_id"]), "player_id": str(app["player_id"]),
                "player": name, "team": team, "opponent": opp, "match": f"{away} vs {home}", "start": start, "stat": stat, "period": period,
                "line": line}
+        if other_rule:
+            grading_only.append({**row, "graded_by": st["graded_by"],
+                                 "sides": {s: {"multiplier": m} for s, m in offered.items()}})
+            continue
         if not standard or any(m is not None and m != 1.0 for m in offered.values()):
             if adjusted is not None:                   # a boosted / discounted side or line: kept apart for capture, never the board
                 adjusted.append({**row, "line_type": ln.get("line_type"), "sides": {s: {"multiplier": m} for s, m in offered.items()}})

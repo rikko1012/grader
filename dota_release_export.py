@@ -31,6 +31,7 @@ from pathlib import Path
 
 from dota_history import scope_numbers
 from dota_projection_candidate import series_length, stat_key
+from history_point import ud_esports
 
 # Capture-lane tables (claude/dota-capture-1203), as assumed: each (observed_at TEXT, body TEXT JSON).
 CAPTURE_TABLES = {
@@ -327,7 +328,7 @@ class DbSource:
                                "start_time,game_id,status,raw FROM dota.prop_line_snapshots ORDER BY observed_at LIMIT 200001",
         "series": "SELECT series_id,status,started_at,ended_at,best_of,score1,score2 FROM dota.series WHERE series_id = ANY(%s)",
         "games": "SELECT map_id,series_id,number,winner_team_id FROM dota.games WHERE series_id = ANY(%s)",
-        "game_players": "SELECT p.map_id,p.player_id,p.kills,p.assists,p.deaths FROM dota.game_players p "
+        "game_players": "SELECT p.map_id,p.player_id,p.kills,p.assists,p.deaths,p.last_hits FROM dota.game_players p "
                         "JOIN dota.games g USING(map_id) WHERE g.series_id = ANY(%s)",
     }
 
@@ -402,11 +403,15 @@ def result_rows(source, legs):
     series = {str(r["series_id"]): r for r in source.table("series") if str(r["series_id"]) in sids}
     games = [g for g in source.table("games") if str(g["series_id"]) in sids]
     gmap = {str(g["map_id"]): g for g in games}
-    players = {}
+    players, duplicates = {}, set()
     for p in source.table("game_players"):
         g = gmap.get(str(p["map_id"]))
         if g:
-            players.setdefault((str(g["series_id"]), _int(g["number"])), {})[str(p["player_id"])] = p
+            key = str(g["series_id"]), _int(g["number"])
+            group = players.setdefault(key, {})
+            if str(p["player_id"]) in group or p["player_id"] in (None, ""):
+                duplicates.add(key)
+            group[str(p["player_id"])] = p
     starts = {}
     out = []
     for sid, pid, stat, scope in sorted(wanted):
@@ -427,6 +432,13 @@ def result_rows(source, legs):
                "best_of": _int(s.get("best_of")), "winner_team_id": g.get("winner_team_id") or None}
               for g in games if str(g["series_id"]) == sid]
         present = {g["number"] for g in sg}
+        fantasy = stat == ud_esports.DOTA
+        if fantasy and (scope != "maps_1_2" or len(present) != len(sg) or None in present
+                        or any(not g["winner_team_id"] for g in sg if g["number"] in maps)
+                        or any((sid, m) in duplicates for m in maps)
+                        or not starts.get(sid)):
+            out.append(row)
+            continue
         # amendment A1 (PrizePicks maps_outside_scope assumption): the highest DLTV map number of the series. Read by
         # gradecore.dota_release_a1 only.
         row["maps_in_series"] = max((n for n in present if n is not None), default=None)
@@ -447,11 +459,21 @@ def result_rows(source, legs):
                 # backfill gap: unknown, never a void (owner rule f: unverified stays unknown)
                 state = "dnp_or_standin" if len(on_map) >= 10 else "unknown"
                 break
+            if fantasy:
+                vals = [p.get(c) for c in ("kills", "deaths", "assists", "last_hits")]
+                cents = ud_esports.cents(*(int(v) if isinstance(v, str) and v.isdigit() else v for v in vals))
+                if cents is None:
+                    state = "unknown"
+                    break
+                total += cents
+                continue
             vals = [_int(p.get(c)) for c in STATS_COLUMNS[stat]]
             if any(v is None or v < 0 for v in vals):
                 state = "unknown"
                 break
             total += sum(vals)
+        if fantasy:
+            total /= 100
         out.append({**row, "state": state, "actual": total if state == "observed" else None})
     return out, starts
 

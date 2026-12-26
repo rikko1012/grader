@@ -69,6 +69,39 @@ def test_scope_eligibility_partial_series_map3_and_unsupported_stats():
     assert fp['scope']['stat_supported'] is False and len(fp['games']) == 6     # the per-game history still shows
 
 
+@pytest.mark.parametrize("fantasy", [False, True])
+@pytest.mark.parametrize("defect", ["number", "map_id", "team", "player", "too_late", "missing_stat"])
+def test_chart_and_card_require_the_same_two_distinct_player_maps(monkeypatch, fantasy, defect):
+    monkeypatch.setenv("SCOUT_DOTA_CARD_DATA", "1")
+    data = rec("MAPS 1-2 Fantasy Points" if fantasy else "MAPS 1-2 Kills")
+    data.update(sport="dota")
+    data["offer"]["platform"] = "underdog"
+    one, two = [list(r) + [200] for r in series_rows(1)]
+    if defect == "map_id":
+        two[pdata.MAP_ID] = one[pdata.MAP_ID]
+    elif defect == "team":
+        two[pdata.TEAM] = 2
+    elif defect == "player":
+        two[pdata.PLAYER_ID] = 99
+    elif defect == "too_late":
+        two[pdata.SEEN] = START
+    elif defect == "missing_stat":
+        two[pdata.LAST_HITS if fantasy else pdata.KILLS] = None
+    rows = [one, two] + ([one.copy()] if defect == "number" else [])
+    # A third map is outside this period. Repeating it cannot change the answer.
+    good = [list(row(8, m, NOW, kills=4)) + [150] for m in (1, 2, 3, 3)]
+    for order in (rows + good, good + list(reversed(rows))):
+        entry = dict(id=7, role=2, rows=order)
+        chart = dota_history.scoped_series(data, {}, entry)
+        card = pdata.card(data, entry, [1, 2])
+        assert [g["id"] for g in chart] == ["8"]
+        assert card["scope"]["counted"] == 1
+        assert card["averages"]["l10"] == chart[0]["value"] == (44 if fantasy else 8)
+        assert sum(g["counts_for_scope"] for g in card["games"]) == 2
+        if defect == "player":
+            assert not any(g["series_id"] == 100 and g["map"] == 2 for g in card["games"])
+
+
 def test_kills_plus_assists_and_per_game_fields():
     rows = series_rows(1)
     out = pdata.card(rec(stat='Kills+Assists', line=40), {'rows': rows}, [1, 2])

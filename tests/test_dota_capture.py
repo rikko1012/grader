@@ -33,6 +33,62 @@ def test_pp_states_keep_raw_ids_and_the_board_revision():
     assert s['sides'] == {'over': {'offered': True, 'payout': None}, 'under': {'offered': True, 'payout': None}}
 
 
+@pytest.mark.parametrize("stat", [("kills_on_maps_1_2", "Kills on Maps 1+2"),
+                                  ("fantasy_points_on_games_1_2", "Fantasy Points in Games 1+2")])
+def test_nonstandard_grading_is_audit_only_not_a_line_or_settlement_input(monkeypatch, journal, stat):
+    from copy import deepcopy
+    import dota_release_export as ex
+    import dota_forecast_worker as worker
+    import dota_underdog as du
+    from tests.test_workspace_dota_ud import one_line
+
+    body = one_line(stat=stat)
+    now = time.time()
+    stamp = du.stamp(now)
+    row = body["over_under_lines"][0]
+    normal = deepcopy(row)
+    normal["over_under"]["appearance_stat"]["graded_by"] = "high_score"
+    row["over_under"]["appearance_stat"]["graded_by"] = "low_score"
+    monkeypatch.delenv("SCOUT_DOTA_FORECAST_C2", raising=False)
+    assert cap.extract_ud(body, stamp, now) == []
+    monkeypatch.setenv("SCOUT_DOTA_FORECAST_C2", "1")
+    for lines in ([row], [row, normal], [normal, row]):
+        body["over_under_lines"] = lines
+        adjusted = []
+        assert du.parse(body, now, adjusted) == [] and not adjusted
+        state, = cap.extract_ud(body, stamp, now)
+        assert state["variant"] == "grading_only" and state["graded_by"] == "low_score"
+    con = cap.lines_db()
+    try:
+        before = con.execute("SELECT name FROM sqlite_master").fetchall()
+        assert ("grading_only",) not in before
+        monkeypatch.delenv("SCOUT_DOTA_FORECAST_C2")
+        assert cap.record_read(con, "underdog", stamp, [state]) == (0, cap.digest([]))
+        assert con.execute("SELECT name FROM sqlite_master").fetchall() == before
+        monkeypatch.setenv("SCOUT_DOTA_FORECAST_C2", "1")
+        assert cap.record_read(con, "underdog", stamp, [state]) == (0, cap.digest([]))
+        cap.record_read(con, "underdog", stamp, [state])
+        assert con.execute("SELECT graded_by FROM grading_only").fetchall() == [("low_score",)]
+        assert con.execute("SELECT count(*) FROM offer_states").fetchone() == (0,)
+        assert not cap.listed_now(con, "underdog", 600, now)[1]
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            con.execute("DELETE FROM grading_only")
+        con.rollback()
+        assert not worker._listed({}, lambda: now)[0]
+        exported, info = ex.capture_rows(journal / "lines.db")
+        assert not info["states"] and {e["kind"] for e in exported} == {"capture"}
+        # The same ID under the supported rule is a separate active listing.
+        body["over_under_lines"] = [normal]
+        good, = cap.extract_ud(body, stamp, now)
+        assert good["variant"] == "standard" and good["graded_by"] == "high_score"
+        cap.record_read(con, "underdog", stamp, [good, state])
+        active, = cap.listed_now(con, "underdog", 600, now)[1]
+        assert active["state_id"] == cap.state_id(good) and active["graded_by"] == "high_score"
+        assert cap.read_state(con, "underdog", [state]) == "suspect"
+    finally:
+        con.close()
+
+
 def test_ud_states_are_the_board_rows_with_underdog_stable_ids():
     import dota_underdog as du
     body = shifted()

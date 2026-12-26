@@ -173,6 +173,27 @@ def _rollback(con):
         pass
 
 
+def _open_worker_store(name, prepare=None):
+    """Open a long-lived loop's local store. Exhausting SQLite's startup
+    retries must not leave a healthy heartbeat with a dead worker thread.
+    No provider call or fit runs inside this retry loop."""
+    wait = 15
+    while True:
+        con = None
+        try:
+            con = store.connect()
+            return con, prepare(con) if prepare else None
+        except (sqlite3.OperationalError, OSError) as exc:
+            if con is not None:
+                try:
+                    con.close()
+                except (sqlite3.Error, OSError):
+                    pass
+            _err(name + ":startup", RuntimeError(f"Local store unavailable ({type(exc).__name__}), retry in {wait}s"))
+            time.sleep(wait)
+            wait = min(300, 2 * wait)
+
+
 def _step(con, name, fn):
     """One build-loop stage: its result, or None after recording the error (the loop goes on to the next stage)."""
     try:
@@ -336,7 +357,7 @@ def market_result(platform, ok, now, retry_after=None):
 
 def markets_loop():
     from . import markets
-    con = store.connect()
+    con, _ = _open_worker_store("markets")
     while True:
         for platform in ("underdog", "prizepicks"):
             if not market_due(platform, time.time()):
@@ -367,7 +388,7 @@ def markets_loop():
 def ingest_loop():
     """Leaguepedia units only (a rate-limited unit can wait many minutes - the build has its own thread)."""
     from . import ingest
-    con = store.connect()
+    con, _ = _open_worker_store("ingest")
     while True:
         try:
             u = ingest.next_unit(con)
@@ -549,9 +570,12 @@ def build_loop():
     most every BUILD_EVERY_S, the first after first_build_s). Every LINK_EVERY_S: offer -> series / player links, the pre-match
     forecasts, settlement of finished series, and the admin board."""
     from . import build, coverage, export, forecast, handoff, learning, line_usual_store, match, slips
-    con = store.connect()
-    t_build, t_link = time.time() - BUILD_EVERY_S + first_build_s(con), 0.0
-    mark_rebuild_on_code_change(con)
+    def prepare(con):
+        delay = first_build_s(con)
+        mark_rebuild_on_code_change(con)
+        return delay
+    con, delay = _open_worker_store("build", prepare)
+    t_build, t_link = time.time() - BUILD_EVERY_S + delay, 0.0
     while True:
         try:
             try:
@@ -632,10 +656,11 @@ def refit_loop():
     """Weekly candidate refits in their own thread (never blocks builds): the first one a week after the start, and
     only once both backfills are complete. Recorded, never promoted automatically."""
     from . import learning, riot
-    con = store.connect()
-    if not store.get_meta(con, "last_refit_at"):
-        store.set_meta(con, "last_refit_at", store.now_iso())         # first refit: a week from now
-        con.commit()
+    def prepare(con):
+        if not store.get_meta(con, "last_refit_at"):
+            store.set_meta(con, "last_refit_at", store.now_iso())    # first refit: a week from now
+            con.commit()
+    con, _ = _open_worker_store("refit", prepare)
     while True:
         time.sleep(3600)
         try:

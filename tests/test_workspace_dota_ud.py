@@ -19,6 +19,15 @@ SAMPLE = Path(__file__).parent / 'fixtures' / 'underdog_dota_2026-12-03.json'
 SAMPLE_AT = datetime(2026, 12, 3, 2, 45, tzinfo=timezone.utc)       # when the sample was read
 
 
+@pytest.mark.parametrize("change", [{"sport_id": "LOL"}, {"match_id": "wrong"}, {"match_type": "SoloGame"}])
+def test_dota_fantasy_and_kills_never_bind_a_competing_event(change):
+    body = sample()
+    assert len(du.parse(body, SAMPLE_AT.timestamp())) == 212
+    for line in body["over_under_lines"]:
+        line["over_under"]["appearance_stat"].update(change)
+    assert not du.parse(body, SAMPLE_AT.timestamp())
+
+
 def sample():
     return json.loads(SAMPLE.read_text(encoding='utf-8'))
 
@@ -508,6 +517,49 @@ def test_underdog_history_read_never_runs_inside_the_board_build(monkeypatch):
     build()                                                           # the next build uses the history the read left
     assert len(d._SNAP['histories'][rid]) == 1
     assert sum('MidOne' in x for x in reads) == 1
+
+
+def test_fresh_player_proof_refreshes_one_background_read_before_next_slate(monkeypatch, tmp_path):
+    import dota_identity as identity
+
+    monkeypatch.setenv("DOTA_FORECAST_DIR", str(tmp_path / "alias # store"))
+    monkeypatch.setenv("SCOUT_DOTA_CARD_DATA", "1")
+    key = ("underdog", "stable-id")
+    alias = dota_history.alias_key(key)
+    records = [{"player": {"name": "old handle", "id": "ud-stable-id"}}]
+    calls = []
+
+    def read(batch):
+        assert threading.current_thread().name == "dota-underdog-history"
+        calls.append(batch)
+        match = dota_history.verified_aliases({key})
+        if key in match and match[key] is None:
+            raise OSError("test failed DLTV read after revocation")
+        return {alias: {"id": match[key]}} if key in match else {}
+
+    def get():
+        saved, busy = d._ud_saved(records, "same-board", time.time())
+        join_ud_threads()
+        return saved, busy
+
+    monkeypatch.setattr(dota_history, "read", read)
+    assert get() == ({}, True)
+    assert get() == ({}, False)
+    con = identity.aliases_db()
+    try:
+        con.execute("PRAGMA journal_mode=WAL")
+        identity.add_event(con, key[0], "player", key[1], 78, "proven", {})
+        assert get()[1] and get() == ({alias: {"id": 78}}, False)
+        assert len(calls) == 2
+        identity.add_event(con, key[0], "player", "unrelated", 45, "proven", {})
+        get()
+        assert get() == ({alias: {"id": 78}}, False) and len(calls) == 2
+        identity.add_event(con, key[0], "player", key[1], 78, "revoked", {})
+        assert get()[1]
+        assert get() == ({alias: None}, False)
+        assert len(calls) == 3
+    finally:
+        con.close()
 
 
 def test_failed_underdog_history_read_waits_a_refresh_before_trying_again(monkeypatch):

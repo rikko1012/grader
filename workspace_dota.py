@@ -8,6 +8,7 @@ import time
 from datetime import datetime, timezone
 
 import prizepicks
+from history_point import ud_esports, ud_prices
 from workspace_expansion import _record
 
 _SNAP = None
@@ -32,7 +33,7 @@ def reset():
     global _SNAP
     _SNAP = None
     with _UD_LOCK:
-        _UD_HIST.update(key=None, at=0.0, saved={}, busy=0.0, failed=0.0, gen=_UD_HIST['gen'] + 1)
+        _UD_HIST.update(key=None, at=0.0, saved={}, busy=0.0, failed=0.0, gen=_UD_HIST['gen'] + 1, alias_stamp=None)
     _SHORT[0] = False
     import sys
     ud = sys.modules.get('dota_underdog')
@@ -402,7 +403,7 @@ def no_grade(rec):
 SOURCE = {'prizepicks':'PrizePicks','underdog':'Underdog'}
 PLATFORMS = {'prizepicks':{'label':'PrizePicks','kind':'pickem'},'underdog':{'label':'Underdog','kind':'pickem'}}
 SAME_START_S = 30 * 60          # a PrizePicks and an Underdog line are one prop only with starts this close (and the rest of same_prop)
-_UD_HIST = {'key':None,'at':0.0,'saved':{},'busy':0.0,'failed':0.0,'gen':0}
+_UD_HIST = {'key':None,'at':0.0,'saved':{},'busy':0.0,'failed':0.0,'gen':0,'alias_stamp':None}
 _UD_LOCK = threading.Lock()
 SHORT_KEEP = 5                  # s: a board built while Underdog is loading or its history read is running is rebuilt this soon
 _SHORT = [False]                # set by the last Underdog build: ask srv.shared for SHORT_KEEP instead of the 60 s TTL
@@ -430,16 +431,34 @@ def ud_normalize(rows, observed):
     return records
 
 
-def _ud_hist_read(names, key, gen):
+def _ud_hist_read(names, key, gen, stamp, check_alias, due):
     """Background: one DLTV history read for the Underdog kills rows. Success replaces the saved history; a failure keeps the last
     good one and holds the next try for dota_underdog.REFRESH (a database outage is not retried on every build)."""
     import dota_history
     try:
         # (name, platform player id): the id lets a verified stable-id alias (dota_history.verified_aliases) win over the name
-        saved = dota_history.read([{'player':{'name':n,'id':i}} for n, i in names])
+        records = [{'player':{'name':n,'id':i}} for n, i in names]
+        if check_alias:
+            # An identity proof can land just after the first DLTV read. Only
+            # refresh DLTV if a current player's own proof actually changed.
+            keys = {k for k in map(dota_history.platform_key, records) if k}
+            verified = dota_history.verified_aliases(keys) if stamp is not None else {}
+            with _UD_LOCK:
+                if gen != _UD_HIST['gen']:
+                    return
+                old = _UD_HIST['saved']
+                changed = [dota_history.alias_key(k) for k in keys
+                           if (dota_history.alias_key(k) in old) != (k in verified) or
+                           (old.get(dota_history.alias_key(k)) or {}).get('id') != verified.get(k)]
+                if not changed and not due:
+                    _UD_HIST['alias_stamp'] = stamp
+                    return
+                # Never retain an obsolete identity if the next read fails.
+                _UD_HIST['saved'] = {**old, **dict.fromkeys(changed)}
+        saved = dota_history.read(records)
         with _UD_LOCK:
             if gen == _UD_HIST['gen']:
-                _UD_HIST.update(key=key, at=time.time(), saved=saved, failed=0.0)
+                _UD_HIST.update(key=key, at=time.time(), saved=saved, failed=0.0, alias_stamp=stamp)
     except Exception:
         with _UD_LOCK:
             if gen == _UD_HIST['gen']:
@@ -452,24 +471,35 @@ def _ud_hist_read(names, key, gen):
 
 def _ud_saved(records, board_at, now):
     """(saved history, read running) for the Underdog kills rows, from memory only: the board build never waits on the database
-    for them. A new read starts in the background (one at a time) when the Underdog board or its names changed or the saved one
+    for them. A new read starts in the background (one at a time) when the board, player IDs or verified identities changed or the saved one
     is dota_underdog.REFRESH old; a failed read keeps the last good history (keyed by nickname, so it stays right for every player
     still listed) and is not tried again before REFRESH. A read still running after dota_underdog.BUSY_MAX no longer blocks."""
     import dota_history
     import dota_underdog
     names = sorted({(r['player']['name'], r['player'].get('id')) for r in records}, key=lambda x: (x[0], str(x[1])))
     key = (board_at, frozenset((dota_history.norm_name(n), i) for n, i in names))
+    stamp = dota_history.alias_stamp()
     with _UD_LOCK:
         busy = bool(_UD_HIST['busy']) and now - _UD_HIST['busy'] < dota_underdog.BUSY_MAX
         due = _UD_HIST['key'] != key or now - _UD_HIST['at'] >= dota_underdog.REFRESH
-        start = due and not busy and now - _UD_HIST['failed'] >= dota_underdog.REFRESH
+        changed = _UD_HIST.get('alias_stamp') != stamp
+        start = (due or changed) and not busy and now - _UD_HIST['failed'] >= dota_underdog.REFRESH
         if start:
             _UD_HIST['gen'] += 1
             _UD_HIST['busy'] = now
             gen = _UD_HIST['gen']
         saved = _UD_HIST['saved']
+    if changed and saved:
+        # A revoked ID may be the reason the journal changed. Keep the
+        # previous snapshot immutable for the worker's comparison, but do
+        # not serve unconfirmed aliases during its asynchronous recheck.
+        pending = {dota_history.alias_key(k) for k in map(dota_history.platform_key, records) if k}
+        pending.intersection_update(saved)
+        if pending:
+            saved = {**saved, **dict.fromkeys(pending)}
     if start:
-        threading.Thread(target=_ud_hist_read, args=(names, key, gen), daemon=True, name='dota-underdog-history').start()
+        threading.Thread(target=_ud_hist_read, args=(names, key, gen, stamp, changed and bool(saved), due), daemon=True,
+                         name='dota-underdog-history').start()
     return saved, busy or start
 
 
@@ -485,6 +515,12 @@ def _ud_link_ids(body, rows):
         return {}
 
 
+def _ud_price_key(record):
+    offer, event, market = record["offer"], record["event"], record["market"]
+    return (offer["offer_id"], offer["revision"], offer["line"], event["id"], event["start_utc"],
+            record["player"]["id"], market["period"], market["stat"])
+
+
 def _ud_part(now):
     """(records, histories, feed) of the Underdog lines. Never raises and never waits on Underdog: the board in memory now."""
     import dota_history
@@ -496,6 +532,11 @@ def _ud_part(now):
             return [], {}, feed
         parsed = dota_underdog.parse(b['body'], now)
         rows = ud_normalize(parsed, b['seen'])
+        if feed['state'] == 'ok' and not feed.get('error'):
+            ladders = ud_prices.ladders(b['body'], 'DOTA', (x['line_id'] for x in parsed),
+                                        b['seen'], dota_underdog.STALE_MIN * 60)
+            _TL.ud_ladders = {_ud_price_key(row): ladders[x['line_id']] for x, row in zip(parsed, rows)
+                              if x['line_id'] in ladders}
         _TL.ud_ids = _ud_link_ids(b['body'], rows)
         _ud_graded_by(b['body'], parsed, rows)
         # Kills rows; with SCOUT_DOTA_CARD_DATA on also the fantasy-point rows (owner-confirmed Underdog scoring,
@@ -518,6 +559,101 @@ def _ud_part(now):
         return [], {}, {'state':'failed','at':None,'error':dota_underdog.FAILED}
 
 
+def _independent_fantasy_ids(rows, estimates, missing):
+    """An Underdog fantasy player may have no Underdog kills line. Require
+    independent event AND player aliases on both books, plus a native receipt
+    for that exact DLTV pair and start. Never use a price or projected total.
+    """
+    import dota_history
+
+    def ids(r):
+        event, player = r["event"], r["player"]
+        book = r["offer"]["platform"]
+        key = dota_history.platform_key(r)
+        prefix = "pp-" if book == "prizepicks" else "ud-"
+        eid = event.get("id") or ""
+        teams = event.get("teams") or ()
+        if (not key or key[0] != book or event.get("id_kind") != book or event.get("status") != "scheduled"
+                or not isinstance(teams, (list, tuple)) or len(teams) != 2 or not all(teams) or teams[0] == teams[1]
+                or player.get("team") not in teams or player.get("opponent") not in teams
+                or player.get("team") == player.get("opponent")
+                or not isinstance(eid, str) or not eid.startswith(prefix) or len(eid) <= len(prefix)
+                or not player.get("source_id") or not event.get("start_utc")):
+            return None
+        return book, eid[len(prefix):], key[1]
+
+    candidates = {}
+    for r in rows:
+        market, offer = r["market"], r["offer"]
+        if (r.get("sport") != "dota" or offer.get("platform") != "prizepicks" or r.get("stale")
+                or market.get("stat") != "MAPS 1-2 Kills" or market.get("period") != "MAPS 1-2"
+                or market.get("line_type") != "standard" or not (pp := ids(r))):
+            continue
+        est = estimates.get(("prizepicks", offer["offer_id"])) or {}
+        st = est.get("settle") or {}
+        pid = str(r["player"]["source_id"])
+        start = r["event"]["start_utc"]
+        if (est.get("forecast_id") and st.get("stat") == "kills" and st.get("scope") == "maps_1_2"
+                and st.get("series_id") and str(st.get("dltv_player_id")) == pid and st.get("start_utc") == start):
+            candidates.setdefault((pid, start), set()).add((pp, str(st["series_id"])))
+
+    pairs = {}
+    for identity, r in missing.items():
+        hits = candidates.get((identity[2], identity[-1]), set())
+        if len(hits) == 1 and (ud := ids(r)):
+            pp, series = next(iter(hits))
+            pairs[identity] = ud, pp, series
+    verified = dota_history.verified_fixture_ids({key for ud, pp, _ in pairs.values() for key in (ud, pp)})
+    return {identity: {series} for identity, (ud, pp, series) in pairs.items()
+            if verified.get(ud) == verified.get(pp) == (series, identity[2])}
+
+
+def _fantasy_sources(rows, estimates, grading):
+    """A verified same-game offer supplies only DLTV IDs, never a fantasy score."""
+    import dota_history
+
+    def key(r):
+        player, event = r["player"], r["event"]
+        if (r.get("sport") != "dota" or r["offer"]["platform"] != "underdog"
+                or r["market"]["period"] != "Maps 1-2" or r.get("stale")
+                or not player.get("source_id") or not player.get("id") or not event.get("id")):
+            return None
+        return (event["id"], player["id"], str(player["source_id"]), player.get("team"),
+                player.get("opponent"), event.get("start_utc"))
+
+    links, listed = {}, set()
+    for r in rows:
+        if r["offer"]["platform"] == "underdog" and r["market"]["stat"] == "MAPS 1-2 Kills":
+            listed.add((r["event"].get("id"), r["player"].get("id")))
+        if r["market"]["stat"] != "MAPS 1-2 Kills" or not (identity := key(r)):
+            continue
+        est = estimates.get(("underdog", r["offer"]["offer_id"])) or {}
+        st = est.get("settle") or {}
+        if (st.get("stat") == "kills" and st.get("scope") == "maps_1_2"
+                and str(st.get("dltv_player_id")) == identity[2] and st.get("series_id")):
+            links.setdefault(identity, set()).add(str(st["series_id"]))
+    eligible, missing = [], {}
+    for r in rows:
+        rid = r["offer"]["offer_id"]
+        if (not dota_history.is_ud_fantasy(r) or grading.get(rid) != UD_GRADED_BY
+                or not (r.get("history") or {}).get("l10") or not (identity := key(r))):
+            continue
+        eligible.append((r, rid, identity))
+        if identity[:2] not in listed:
+            missing[identity] = r
+    if missing:
+        links.update(_independent_fantasy_ids(rows, estimates, missing))
+    out = {}
+    for r, rid, identity in eligible:
+        series = links.get(identity, set())
+        if len(series) == 1:
+            ref = ud_esports.source("dota", next(iter(series)), identity[2], identity[-1])
+            ref = ud_esports.bind_offer(r, ref)
+            if ud_esports.binds(r, ref):
+                out["underdog", rid] = ref
+    return out
+
+
 def _build_both():
     """PrizePicks and Underdog side by side, each feed on its own: a PrizePicks failure keeps the Underdog rows and an Underdog
     failure keeps the PrizePicks rows. No board at all only when neither feed has anything to show."""
@@ -533,8 +669,10 @@ def _build_both():
         pp_feed = {'state':'failed','at':None,'error':dota_underdog.FAILED}
     _SHORT[0] = False
     _TL.ud_ids = {}
+    _TL.ud_ladders = {}
     ud_rows, ud_hist, ud_feed = _ud_part(time.time())
     ud_ids, _TL.ud_ids = _TL.ud_ids, {}
+    ud_ladders, _TL.ud_ladders = _TL.ud_ladders, {}
     if ud_rows and ud_ids:
         import pplink
         for row in ud_rows:
@@ -566,8 +704,13 @@ def _build_both():
     if held:
         snap['held'] = held
         snap['warming'] = {k: snap['index'].pop(k) for k in held if k in snap['index']}
+    if ud_rows and ud_ladders:
+        snap['ud_ladders'] = ud_ladders
     if _pest():
         snap['estimates'] = dict(_pest())      # complete before it is published: a card never sees a record without its estimate
+        sources = _fantasy_sources(rows, _pest(), _udg())
+        if sources:
+            snap["fantasy_sources"] = sources
     if getattr(_TL, 'trace_conflicts', None):
         snap['conflicts'] = frozenset(_TL.trace_conflicts)
     _SNAP = snap
@@ -706,6 +849,10 @@ def line_doc(srv, sport, book, rid, snap=None):
     # The other app's line for this prop, only when same_prop proves it (never by name alone); otherwise nothing extra.
     others = [_book_row(x, k[1]) for k, x in snap['index'].items() if k[0] != book and same_prop(rec, x)]
     doc = {'record':rec,'forecast':None}
+    if book == 'underdog' and snap.get('ud_ladders') and not rec.get('stale'):
+        ladder = ud_prices.fresh(snap['ud_ladders'].get(_ud_price_key(rec)), rec['event'].get('lock_utc'))
+        if ladder:
+            doc['price_ladder'] = ladder
     meetings = None
     if card_data_enabled():
         try:
@@ -803,7 +950,7 @@ def check_leg(srv, leg, sport, now):
             'current': {'row_id': o['offer_id'], 'line': o['line'], 'rev': o['revision'], 'read_rev': sc.get('read_rev'), 'scout_side': sc.get('side'),
                         'p_side': now_p, 'forecast_id': est.get('forecast_id'), 'forecast_at': sc.get('forecast_at'),
                         'model_version': sc.get('model_version'), 'start_utc': r['event'].get('start_utc'), 'lock_utc': r['event'].get('lock_utc')},
-            '_x': {'rec': r, 'est': est},
+            '_x': {'rec': r, 'est': est, 'fantasy_result': (snap.get("fantasy_sources") or {}).get((book, leg["row_id"]))},
             '_ident': {'nick': r['player']['key'], 'prop': r['market']['stat'], 'scope': r['market']['period'], 'match_slug': r['event']['id'],
                        'match_key': r['event']['id'], 'platform': book, 'line': o['line'], 'side': side},
             '_rule': {'sport': 'dota', 'book': book, 'team': f'dota:{team}' if team else '', 'nick': r['player']['name'], 'side': side,
@@ -909,6 +1056,16 @@ def settle(rows, now=None, source=None):
     due = []
     for w in rows:
         ref = w.get('ref') or {}
+        if ref.get("kind") == "box":
+            import every_track
+            if (not ud_esports.valid(ref, "dota") or ref.get("side") not in ("over", "under")
+                    or w.get("settle_key") != every_track.box_key(ref)):
+                continue
+            sid, pid = ud_esports.ids(ref)
+            ref = dict(ref, series_id=sid, dltv_player_id=pid)
+            w = dict(w, ref=ref)
+        elif ref.get("stat") == ud_esports.DOTA:
+            continue
         try:
             t = datetime.fromisoformat(str(w.get('start_utc')).replace('Z', '+00:00'))
         except ValueError:

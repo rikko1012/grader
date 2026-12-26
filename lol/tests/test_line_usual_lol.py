@@ -32,6 +32,14 @@ def db(tmp_path, monkeypatch):
 EV = [0]
 
 
+def test_summary_escapes_sqlite_uri_fragment_in_directory(tmp_path):
+    path = tmp_path / "LoL #1" / "line usual.db"
+    path.parent.mkdir()
+    L.connect(path).close()
+    assert L.summary(path)["rows"] == 0
+    assert [p.name for p in tmp_path.iterdir()] == ["LoL #1"]
+
+
 TWO_SIDES = {"prizepicks": {"higher": {"offered": True}, "lower": {"offered": True}, "basis": "standard line, no restriction sent"},
              "underdog": {"higher": {"status": "active"}, "lower": {"status": "active"}}}
 

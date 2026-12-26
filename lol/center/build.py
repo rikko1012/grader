@@ -762,6 +762,63 @@ def split_wrong_merges(con, at):
                 n += 1
     return n
 
+def _riot_id(row, schedule):
+    return (row.get("RiotPlatformGameId") or (schedule or {}).get("RiotPlatformGameId") or "").strip()
+
+
+def _game_collisions(con, games, schedule, at, checks):
+    """One bracket slot can be reused while the original game moves elsewhere.
+
+    Only split an old mapping when *both* distinct Riot games are on the
+    current scoreboard. A corrected identifier by itself is not a new game.
+    """
+    seen, collisions, blocked = {}, {}, set()
+    riots = Counter(_riot_id(r, schedule.get(r["GameId"])) for r in games)
+    for r in games:
+        lp = r["GameId"]
+        sch = schedule.get(lp)
+        riot = _riot_id(r, sch)
+        if riot and (riots[riot] > 1 or _riot_id({}, sch) not in ("", riot)):
+            blocked.add(lp)
+            continue
+        gid = (store.find_entity(con, "game", SRC_RIOT, riot) if riot else None) or store.find_entity(con, "game", SRC_GAME, lp)
+        if gid and gid in seen:
+            collisions.setdefault(gid, [seen[gid]]).append((lp, riot))
+        elif gid:
+            seen[gid] = (lp, riot)
+    for gid, group in collisions.items():
+        current = {riot: lp for lp, riot in group}
+        known = [(r[0], r[1]) for r in con.execute(
+            "SELECT skey, first_seen FROM entity_sources WHERE eid = ? AND source = ? ORDER BY first_seen, skey",
+            (gid, SRC_RIOT)) if r[0] in current]
+        # The earliest observed Riot id keeps the historical game id. Do not
+        # guess if there is no evidence that distinguishes the original.
+        if "" in current or not known or (len(known) > 1 and known[0][1] == known[1][1]):
+            blocked.update(lp for lp, _ in group)
+            continue
+        original = known[0][0]
+        for lp, riot in sorted(group):
+            if riot == original:
+                continue
+            reason = "distinct current Riot games share a Leaguepedia bracket slot"
+            if store.find_entity(con, "game", SRC_RIOT, riot):
+                target = store.detach_source(con, "game", SRC_RIOT, riot, reason, {"original": original, "slot": lp}, at)
+            else:
+                target = store.entity(con, "game", SRC_RIOT, riot, at=at)
+            if store.find_entity(con, "game", SRC_GAME, lp) == gid:
+                con.execute("UPDATE entity_sources SET eid = ?, last_seen = ?, note = ? WHERE kind = 'game' AND source = ? AND skey = ?",
+                            (target, at, reason, SRC_GAME, lp))
+                detail = json.dumps({"slot": lp, "riot": riot, "from": gid, "to": target})
+                for eid in (gid, target):
+                    con.execute("INSERT INTO entity_history (eid, at, change, detail) VALUES (?, ?, 'game_slot_moved', ?)",
+                                (eid, at, detail))
+            checks["game_identity_split"] += 1
+    for lp in sorted(blocked):
+        store.quarantine(con, "game", lp, "game_identity_ambiguous", None, at)
+        checks["game_identity_ambiguous"] += 1
+    return blocked
+
+
 def build(con, at=None):
     """Rebuild the canonical tables. Returns counts and check results. When the cross-source pass links or merges ids,
     the tables are rebuilt once more so every row carries the final ids. The first pass is over, and everything it held is
@@ -838,6 +895,7 @@ def _pass(con, at, _again):
             if g.get("GameId"):
                 sched_game[g["GameId"]] = g
     sg.sort(key=lambda r: r["GameId"])
+    blocked_games = _game_collisions(con, sg, sched_game, at, checks)
     sp_iter = _players_by_game(con)
     nxt = next(sp_iter, None)
     for r in sg:
@@ -848,13 +906,15 @@ def _pass(con, at, _again):
         players = nxt[1] if nxt is not None and nxt[0] == gid_lp else []
         if players:
             nxt = next(sp_iter, None)
+        if gid_lp in blocked_games:
+            continue
         sg_n, sch = _int(r.get("N_GameInMatch")), sched_game.get(gid_lp)
         n = _int(sch.get("N_GameInMatch")) if sch else sg_n
         flags = []
         if sch and sg_n is not None and n is not None and sg_n != n:
             flags.append("order_conflict")
             checks["order_conflict"] += 1
-        riot = (r.get("RiotPlatformGameId") or (sch or {}).get("RiotPlatformGameId") or "").strip()
+        riot = _riot_id(r, sch)
         gid = store.find_entity(con, "game", SRC_RIOT, riot) if riot else None
         gid = gid or store.find_entity(con, "game", SRC_GAME, gid_lp) or store.entity(con, "game", SRC_GAME, gid_lp, label=gid_lp, at=at)
         if store.find_entity(con, "game", SRC_GAME, gid_lp) is None:

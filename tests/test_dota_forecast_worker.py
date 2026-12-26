@@ -652,6 +652,30 @@ def test_worker_loop_a_crash_marks_only_an_unfinished_fit(monkeypatch):
     assert _fit_state()['reason'] == 'pass_exit_137' and w.fit_backoff_s(3) == 4 * w.FIT_RETRY_S
 
 
+@pytest.mark.parametrize("mode", ["failed", "spawn", "crash", "memory"])
+def test_worker_retries_handled_errors_then_restores_normal_spacing(monkeypatch, mode):
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_JOB', '1')
+    monkeypatch.setattr(w, 'status_doc', lambda capture, worker: dict(worker))
+    monkeypatch.setattr(w, 'admission', lambda reserve: {'allowed': True})
+    monkeypatch.setattr(w, '_c2_enabled', lambda: False)
+    ticks, starts = [], []
+    monkeypatch.setattr(w.Capture, 'once', lambda self, now=None: ticks.append(len(ticks) * 60))
+
+    def spawn():
+        starts.append(ticks[-1])
+        if mode == "spawn" and len(starts) <= 2:
+            raise OSError("test transient spawn failure")
+        child = Child()
+        child.code = {"failed": w.PASS_FAILED, "memory": w.WATCH_EXIT, "crash": 137}.get(mode, 0) if len(starts) <= 2 else 0
+        return child
+
+    out = w.main(sleep=lambda s: None, loops=10, clock=lambda: T0 + ticks[-1], spawn=spawn, getppid=lambda: 1)
+    assert ticks == list(range(0, 600, 60))
+    assert starts == ([0, 60, 180, 480] if mode in ("failed", "spawn") else [0, 300])
+    assert out.get("pass_failures", 0) == (2 if mode == "failed" else 0)
+    assert [w._pass_retry(i) for i in (1, 2, 3, 4, 30)] == [60, 120, 240, 300, 300]
+
+
 def test_worker_loop_counts_a_memory_refusal_and_spawns_nothing(monkeypatch):
     children = []
     worker, spawned, adm = _loop(monkeypatch, [T0, T0 + w.PASS_EVERY + 1], children, allowed=False)

@@ -13,6 +13,7 @@ Results are versioned (lol_settlements): a later different result - an upstream 
 Leaguepedia revision - is a NEW settlement version that supersedes the earlier one; the saved forecast is never touched.
 """
 import json
+from history_point import ud_esports
 
 from . import rules, store
 
@@ -20,16 +21,16 @@ def scope_games(scope):
     if not scope or not str(scope).startswith("maps_"):
         return None
     try:
-        return [int(x) for x in str(scope)[5:].split("_")]
+        positions = [int(x) for x in str(scope)[5:].split("_")]
+        return positions if len(positions) == len(set(positions)) and min(positions) > 0 else None
     except ValueError:
         return None
 
 
 def _value(stat, rows):
     if stat == "fantasy_points":
-        if any(r["cs"] is None or r["kills"] is None or r["assists"] is None or r["deaths"] is None for r in rows):
-            return None
-        return round(sum(3 * r["kills"] + 2 * r["assists"] - r["deaths"] + 0.02 * r["cs"] for r in rows), 2)
+        cents = [ud_esports.cents(r["kills"], r["deaths"], r["assists"], r["cs"]) for r in rows]
+        return None if not cents or None in cents else sum(cents) / 100
     if stat not in ("kills", "assists", "deaths"):
         return None
     if any(r[stat] is None for r in rows):
@@ -79,11 +80,17 @@ def settle(con, platform, stat, scope, pid, sid, line, tid=None, original_start=
     link_mismatch, like dnp and void, is never a hit or a miss. original_start: the line's first posted start (the
     platform's own start time on its first archived event) for the reschedule rule; None = not checked."""
     want = scope_games(scope)
+    if stat == "fantasy_points" and (platform != "underdog" or scope not in ud_esports.LOL_SCOPES):
+        return {"status": "unsupported", "reasons": ["No verified fantasy formula for this provider and map scope."]}
     if want is None or stat not in ("kills", "assists", "deaths", "fantasy_points"):
         return {"status": "unsupported", "reasons": [f"scope {scope} / stat {stat} not mapped"]}
     s = con.execute("SELECT * FROM c_series WHERE sid = ?", (sid,)).fetchone()
     if not s:
         return {"status": "pending", "reasons": ["series not in the data center"]}
+    if stat == "fantasy_points" and not ud_esports.lol_format(scope, s["best_of"]):
+        return {"status": "unsupported", "reasons": ["Fantasy map scope does not match the series format."]}
+    if s["nullified"]:
+        return {"status": "pending", "reasons": ["series nullified in the data center"]}
     if s["status"] != "complete":
         return {"status": "pending", "reasons": ["series not complete"]}
     if tid and not _team_in(con, tid, s):
@@ -113,12 +120,35 @@ def settle(con, platform, stat, scope, pid, sid, line, tid=None, original_start=
     if any(g["chronobreak"] for g in played.values()):
         reasons.append("chronobreak in scope (stats as recorded after the revert)")
     missing = [n for n in want if n not in played]
-    played_count = (s["score1"] or 0) + (s["score2"] or 0)
+    scores = s["score1"], s["score2"]
+    needed = s["best_of"] // 2 + 1 if s["best_of"] in (1, 3, 5) else None
+    terminal = (needed is not None and all(type(v) is int and v >= 0 for v in scores)
+                and max(scores) == needed and min(scores) < needed)
+    # An upstream winner alone can mark a series complete while scoreboards
+    # are still arriving. A missing game is unplayed only with score proof.
+    if (missing or stat == "fantasy_points") and not terminal:
+        return {"status": "pending", "reasons": ["waiting for the final series score"]}
+    played_count = sum(scores) if terminal else 0
+    if terminal and any(n > played_count for n in played):
+        return {"status": "pending", "reasons": ["game number conflicts with the final series score"]}
     absent_but_played = [n for n in missing if n <= played_count]
     if absent_but_played:
         return {"status": "pending", "reasons": [f"game(s) {absent_but_played} were played (series {s['score1']}-{s['score2']}) "
                                                  f"but are missing from the data"]}
-    rows = {r["game_n"]: dict(r) for r in con.execute("SELECT * FROM c_player_games WHERE sid = ? AND pid = ?", (sid, pid))}
+    if any(store.game_teams_conflict(con, s, g) for g in played.values()):
+        return {"status": "pending", "reasons": ["scoreboard teams do not match the series"]}
+    # A remake can have the same game number. Grade only the played game's
+    # exact player row. A contradictory row is not evidence that someone sat.
+    rows = {}
+    for n, g in played.items():
+        row = con.execute("SELECT * FROM c_player_games WHERE gid = ? AND pid = ?", (g["gid"], pid)).fetchone()
+        if row is not None and row["sid"] == sid and row["game_n"] == n:
+            if store.player_teams_conflict(con, s, g, row, tid):
+                return {"status": "pending", "reasons": [f"player teams conflict with the linked match for map {n}"]}
+            rows[n] = dict(row)
+        elif row is not None or con.execute("SELECT 1 FROM c_player_games WHERE sid = ? AND game_n = ? AND pid = ?",
+                                           (sid, n, pid)).fetchone():
+            return {"status": "pending", "reasons": [f"player row is linked to a different game for map {n}"]}
     # audit 43: a game whose scoreboard does not have its 10 player rows yet says nothing about this player - absence (DNP,
     # Underdog void, PrizePicks partial) is read only from complete scoreboards
     unknown = [n for n in played if n not in rows and ((played[n].get("n_players") or 0) < 10

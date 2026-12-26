@@ -74,6 +74,7 @@ FIT_RESERVE_MB = 600        # ... and to fit (measured 433 MB peak on the live 6
 MAX_RSS_MB = FIT_RESERVE_MB  # the pass child stops above this resident size (the most admission ever checked), last bundle kept
 WATCH_S = 1.0               # s: the pass child's resident-size poll (also during the fit)
 WATCH_EXIT = 71             # the pass child's exit code when the watcher stops it
+PASS_FAILED = 72            # handled pass failure, distinct from a memory stop or crash
 OOM_SCORE = 1000            # oom_score_adj of the worker and its pass child (LoL worker 900, lpf-1 child 1000)
 MAP_ROWS_LIMIT = 90000
 FIT_SETTINGS = {'window_days': 183, 'alpha': 20.0, 'map_rows_limit': MAP_ROWS_LIMIT, 'timing': 'timed_maps',
@@ -496,6 +497,29 @@ def to_record(state, resolution):
 def to_fixture(f):
     return {'series_id': f['series_id'], 'started_at': f['started_at'], 'observed_at': f['observed_at'],
             'best_of': f['best_of'], 'players': [{k: p[k] for k in ('player_id', 'nickname', 'team_id', 'role')} for p in f['players']]}
+
+
+def _pregame(state, fixture, at):
+    """Both scheduled starts and any reported actual start close the window."""
+    return (at < _ts(state['start_utc']) and at < _ts(fixture['started_at'])
+            and (fixture.get('series_started_at') is None or at < _ts(fixture['series_started_at'])))
+
+
+def _model_fixture(state, resolution):
+    """Use a verified reschedule only in the model copy. The receipt keeps both clocks."""
+    import dota_identity
+    fixture = resolution['fixture']
+    model = to_fixture(fixture)
+    if fixture.get('moved_start'):
+        players = [p for p in model['players'] if p['player_id'] == resolution.get('dltv_player_id')]
+        if (resolution.get('status') != 'matched' or resolution.get('event_basis') != 'stable_event_id_alias'
+                or not dota_identity.platform_event_key(state) or resolution.get('series_id') != fixture['series_id']
+                or resolution.get('platform_player_key') != dota_identity.platform_player_key(state)
+                or len(players) != 1 or players[0]['team_id'] != resolution.get('dltv_team_id')
+                or abs((_ts(state['start_utc']) - _ts(fixture['started_at'])).total_seconds()) > dota_identity.MOVED_START_S):
+            raise ValueError('unverified reschedule')
+        model['started_at'] = state['start_utc']
+    return model
 
 
 def provenance(forecast, state, resolution, fixture, maps_by_id, maps_read_at, fixtures_read_at, bundle, made_at):
@@ -996,16 +1020,12 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
             fixture = r['fixture']
             made = datetime.now(timezone.utc) if now_fn is None else datetime.fromtimestamp(now_fn(), timezone.utc)
             made_at = made.isoformat()
-            if not (made < _ts(s['start_utc']) and made < _ts(fixture['started_at'])
-                    and (fixture.get('series_started_at') is None or made < _ts(fixture['series_started_at']))):
+            if not _pregame(s, fixture, made):
                 st['excluded']['started'] += 1
                 trace.mark(st, s, 'started', 'clock_closed')
                 continue
             try:
-                fx = to_fixture(fixture)
-                if fixture.get('moved_start'):      # same proven series, the app's newer start (the saved row keeps DLTV's own)
-                    fx['started_at'] = s['start_utc']
-                forecast = project(to_record(s, r), fx, history, bundle, made_at)
+                forecast = project(to_record(s, r), _model_fixture(s, r), history, bundle, made_at)
                 prov = provenance(forecast, s, r, fixture, maps_by_id, maps_read_at, fixtures_read_at, bundle, made_at)
                 if not prov['all_inputs_before_made_at']:
                     st['excluded']['input_after_made_at'] += 1
@@ -1013,7 +1033,7 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
                     _withdraw(st, fcon, s, 'input_after_made_at')
                     continue
                 doc = compact(forecast, s, r, fixture, prov, bundle, slim)
-                if datetime.now(timezone.utc) >= _ts(s['start_utc']) and now_fn is None:
+                if now_fn is None and not _pregame(s, fixture, datetime.now(timezone.utc)):
                     st['excluded']['started'] += 1
                     trace.mark(st, s, 'started', 'clock_closed')
                     continue
@@ -1245,12 +1265,11 @@ def _fantasy_pass(st, listed, resolved, history, selected, maps_by_id, maps_read
             fixture = r['fixture']
             made = datetime.now(timezone.utc) if now_fn is None else datetime.fromtimestamp(now_fn(), timezone.utc)
             made_at = made.isoformat()
-            if not (made < _ts(s['start_utc']) and made < _ts(fixture['started_at'])
-                    and (fixture.get('series_started_at') is None or made < _ts(fixture['series_started_at']))):
+            if not _pregame(s, fixture, made):
                 fs['excluded']['started'] += 1
                 continue
             try:
-                fc = dota_fantasy.project(to_record(s, r), to_fixture(fixture), history, bundle, fbundle, made_at, lh_index)
+                fc = dota_fantasy.project(to_record(s, r), _model_fixture(s, r), history, bundle, fbundle, made_at, lh_index)
                 prov = provenance(fc, s, r, fixture, maps_by_id, maps_read_at, fixtures_read_at, bundle, made_at)
                 prov['last_hits'] = {'source_read_at': lh_read_at, 'rule': 'game_players.last_hits of the same map rows as '
                                      'the engine window (History.before); read before made_at'}
@@ -1259,7 +1278,7 @@ def _fantasy_pass(st, listed, resolved, history, selected, maps_by_id, maps_read
                     _fantasy_withdraw(fs, fcon, s, 'input_after_made_at')
                     continue
                 doc = compact_fantasy(fc, s, r, fixture, prov, bundle, fbundle, fversion)
-                if datetime.now(timezone.utc) >= _ts(s['start_utc']) and now_fn is None:
+                if now_fn is None and not _pregame(s, fixture, datetime.now(timezone.utc)):
                     fs['excluded']['started'] += 1
                     continue
                 out = write_forecast(fcon, doc, now)
@@ -1391,6 +1410,11 @@ def _c2_status():
         return {'error': cap.safe_error(e)}
 
 
+def _pass_retry(attempts):
+    """Retry handled failures at most once per capture tick, then back off to normal."""
+    return min(PASS_EVERY, CAPTURE_EVERY * (2 ** min(max(attempts - 1, 0), 3)))
+
+
 def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.getppid, check_parent=None, spawn_c2=None):
     """The worker process. Capture every CAPTURE_EVERY, one pass child at a time every PASS_EVERY. One worker per disk
     (worker.lock, taken only once the flag is on); exits when server.py is gone (POSIX parent change) and always stops its
@@ -1400,7 +1424,7 @@ def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.g
     parent = getppid()
     capture = Capture()
     worker = {'started_at': now_iso(), 'passes': 0, 'pass_timeouts': 0, 'pass_refused': 0, 'pid': os.getpid()}
-    child, child_at, last_pass = None, 0.0, 0.0
+    child, child_at, next_pass, failures = None, 0.0, 0.0, 0
     pass_pending = False            # a pass refused for memory keeps its place ahead of the c2 fit (cohort-1 passes come first)
     child_kind = 'pass'             # 'c2fit' only with SCOUT_DOTA_FORECAST_C2=1 (one child at a time, either kind)
     lock = None
@@ -1431,6 +1455,13 @@ def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.g
                         _c2_mark(f'exit_{child.returncode}')
                 else:
                     worker['last_pass_exit'] = child.returncode
+                    if child.returncode == PASS_FAILED:
+                        failures += 1
+                        next_pass = child_at + _pass_retry(failures)
+                        worker['pass_failures'] = worker.get('pass_failures', 0) + 1
+                        pass_pending = True
+                    else:
+                        failures = 0   # crashes and memory stops retain the ordinary admission cadence
                     if child.returncode != 0 and _mark_fit_interrupted(f'pass_exit_{child.returncode}'):
                         worker['fit_interrupted'] = worker.get('fit_interrupted', 0) + 1
                 _end_turn(f'exit {child.returncode}' if child.returncode else None)
@@ -1450,12 +1481,12 @@ def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.g
                         worker['fit_interrupted'] = worker.get('fit_interrupted', 0) + 1
                 _end_turn('stopped: too long')
                 child, child_kind = None, 'pass'
-            if child is None and now - last_pass >= PASS_EVERY:
+            if child is None and now >= next_pass:
                 try:
                     adm = admission(PASS_RESERVE_MB)
                     turn = _take_turn('dota-pass', PASS_RESERVE_MB, max_wait_s=PASS_WAIT, urgent=True)
                     if adm['allowed'] and turn is not None:
-                        child, child_at, last_pass = spawn(), now, now
+                        child, child_at, next_pass = spawn(), now, now + PASS_EVERY
                         worker['passes'] += 1
                         pass_pending = False
                         _turn_child(child)
@@ -1470,7 +1501,9 @@ def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.g
                 except Exception as e:
                     _end_turn('not started')
                     worker['spawn_error'] = cap.safe_error(e)
-                    last_pass = now
+                    failures += 1
+                    pass_pending = True
+                    next_pass = now + _pass_retry(failures)
             if child is None and not pass_pending and _c2_enabled():
                 try:
                     started = _c2_maybe_spawn(worker, spawn_c2)
@@ -1598,7 +1631,10 @@ def entry(argv, oom_path='/proc/self/oom_score_adj'):
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['pass']:
-        print(json.dumps(entry(['pass']), indent=1, default=str))
+        result = entry(['pass'])
+        print(json.dumps(result, indent=1, default=str))
+        if result.get('failed'):
+            sys.exit(PASS_FAILED)
     else:
         try:
             entry([])
