@@ -455,8 +455,34 @@ def test_the_word_about_a_purchase_stands_whatever_plan_is_on(plan, state, text)
     assert "was bought" not in p.locator("body").inner_text()
     assert (text or "approve this purchase") in p.locator("#dock .told").inner_text() and out(p) == 0 and "Whop" not in p.locator("#dock").inner_text()
     clean(p)
+    if state == "failed":
+        # An unsettled order has a way to recover, never another checkout.
+        goal = "restore" if text == TOOK else "manage"
+        assert p.locator("#dock .cta").get_attribute("data-act") == goal
+        assert p.locator("#dock [data-act=apple], #dock [data-act=ask]").count() == 0
+        p.evaluate(WAITED)  # the brief tap guard after dismissing Apple’s sheet has ended
+        p.locator("#dock .cta").tap()
+        assert [m["action"] for m in bought(p)] == ["subscribe", goal]
+        return
     p.locator("#dock [data-act='ask'], #dock [data-act='apple']:not([aria-disabled])").first.tap()                         # and what is asked again is the plan that was ordered, beside its terms
     assert bought(p)[-1]["plan"] == "monthly" and "$19.99 a month. Renews through Apple every month" in " ".join(p.locator("#dock .fine").inner_text().split())
+
+
+@pytest.mark.parametrize("text, primary", [(BILL, "manage"), (TOOK, "restore")])
+def test_reopen_unsettled_order_has_only_recovery_and_sign_in(plan, text, primary):
+    p = plan()
+    tapped(p)
+    say(p, "checking")
+    say(p, "failed", text)
+    for reload in (False, True):
+        if reload:
+            p.reload()
+            p.wait_for_selector("#tour[data-scene='4']")
+            p.evaluate(PRICES)
+        assert p.locator("#dock .cta").get_attribute("data-act") == primary
+        assert p.locator("#dock [data-act=restore]").count() == 1
+        assert p.locator("#dock [data-act=apple], #dock [data-act=ask], #dock [data-out]").count() == 0
+        clean(p)
 
 
 def test_after_apples_sheet_the_page_does_not_repeat_that_nothing_was_bought(plan):

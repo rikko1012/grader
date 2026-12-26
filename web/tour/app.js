@@ -198,7 +198,12 @@
     const t0 = performance.now(), wall = Date.now(), age = () => elapsed(t0, wall);
     if (sheetWait && !b.closest('#opened')) return;
     if (busy || document.hidden || t0 < deaf || action === 'subscribe' && (phase in SAYS || shown === 'wait' || b.hasAttribute('aria-disabled'))) return;
-    if (action === 'subscribe' && (stale() || recentWhop())) { dock(); return; }
+    // A previously rendered Subscribe tap can arrive after a purchase callback.
+    // Management and Restore stay available while Apple's order is unresolved.
+    if (action === 'subscribe' && (stale() || recentWhop() || due() || whopDue() || paid() || has('Took') || has('Due'))) {
+      if (S.step === T.LAST) dock();
+      return;
+    }
     if (action === 'restore') cancelSignIn();
     // Even if a plan change hid the last message, its timer must not rebuild the button under this tap.
     clearTimeout(back);
@@ -670,8 +675,8 @@
     }
     if (why) {                                             // this one order first: no other plan beside it, and no way to pay on Whop as well
       const asks = why === 'Open' && about && shown === 'price' && !(phase in SAYS), first = why === 'Took' ? '<button type="button" class="cta" data-act="restore">Restore purchases</button>' : why === 'Due' ? '<button type="button" class="cta" data-act="manage">Open my Apple subscription</button>' : '';
-      T.dock.innerHTML = note + '<div class="acts">' + first + (first ? sells ? buys('alt') : '' : buys('cta')) + '</div>' + (why === 'Took' ? signs : row) +
-        (asks ? '<button type="button" class="have" data-act="ask">Was it declined? <b>Ask again</b></button>' : '') + (sells ? terms : '') + links;      // Apple tells nobody that a request was declined
+      T.dock.innerHTML = note + '<div class="acts">' + (first || buys('cta')) + '</div>' + (why === 'Took' ? signs : row) +
+        (asks ? '<button type="button" class="have" data-act="ask">Was it declined? <b>Ask again</b></button>' : '') + (sells && !first ? terms : '') + links;      // Apple tells nobody that a request was declined
       return;
     }
     // Changing tabs updates the buttons without rebuilding the heading.
