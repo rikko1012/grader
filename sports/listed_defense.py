@@ -116,7 +116,12 @@ def _team(key, blob, *, offense_window=None, defense_window=None):
             pid, name = str(entry["id"]), exact_name(entry["displayName"])
             if not pid.isdecimal() or not name or len(name) > 160:
                 raise ValueError("no exact identity")
-            pos = (entry.get("position") or {}).get("abbreviation")
+            # Retain this ID and name in both ambiguity checks. A malformed
+            # position cannot authorize a role or erase unrelated teammates.
+            position = entry.get("position")
+            pos = position.get("abbreviation") if isinstance(position, dict) else None
+            if not isinstance(pos, str):
+                pos = None
             role = ROLES.get(pos) if group.get("position") == "defense" else None
             if role == "corner":
                 role = None

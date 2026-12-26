@@ -492,6 +492,8 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
     # cannot substitute when the registered player is missing or stale.
     if spelling and (p['id'], p.get('role'), p.get('name')) != spelling[3:]:
         return {'resolved':False,'reason':'unverified_player_event_team'}
+    if sport == 'cfb' and (p.get('context') or {}).get('unverified_position'):
+        return {'resolved':False,'reason':'unverified_player_event_team'}
     if college and (p['id'], p.get('role'), p.get('name')) != (source_id, role, roster_name):
         return {'resolved':False,'reason':'unverified_player_event_team'}
     # Research only. This is the scoreboard snapshot at capture, never a current prop quote.

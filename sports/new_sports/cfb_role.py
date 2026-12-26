@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -76,7 +77,14 @@ def table(passes):
     teams {team: [each starter's attempts, newest first]}."""
     sides = {}
     for ev, pl, start, team, att in passes:
-        sides.setdefault((ev, str(team)), []).append((att, pl, start))
+        # SQLite compares JSON text above all numeric values. In particular
+        # att > 0 alone can admit "0", missing markers and digit strings.
+        if isinstance(att, str) and re.fullmatch(r"[0-9]{1,3}(?:\.0+)?", att):
+            att = float(att)
+        if type(att) not in (float, int) or not math.isfinite(att) or att < 0 or att != int(att):
+            raise ValueError("invalid passing attempts")
+        if att:
+            sides.setdefault((ev, str(team)), []).append((att, pl, start))
     games, teams = {}, {}
     for (ev, team), xs in sides.items():
         top = max(xs, key=lambda x: (x[0], x[1]))
@@ -244,10 +252,18 @@ def attach(root, doc, now, env=None, room=10 ** 9, seconds=60.0):
     at, old, known, tabs, done, record = now.isoformat(), (now - timedelta(days=DAYS)).isoformat(), {}, {}, 0, []
     want.sort(key=lambda r: -max(r["forecast"].get("p_over") or 0, r["forecast"].get("p_under") or 0))    # the surest rows first
     passers = _Passers(folder, now, until, counts)
+    invalid = set()
+
+    def keep_base(key):
+        if passers.last.pop(key, None) is not None:
+            passers.changed = True
+        counts["cfb_role_kept_base"] = counts.get("cfb_role_kept_base", 0) + 1
+
     with store.history_batch() as read:
         def games_of(pid):
             if pid not in known:
-                known[pid] = [g for g in read(folder / "history.db", "cfb", pid, 200, as_of=at) if g["start"] >= old
+                known[pid] = [g for g in read(folder / "history.db", "cfb", pid, 200, as_of=at)
+                              if base.scope_ok("cfb", g) and g["start"] >= old
                               and base.instant(g["start"]) + KNOWN_AFTER <= now and not (g.get("context") or {}).get("did_not_play")]
             return known[pid]
 
@@ -268,13 +284,30 @@ def attach(root, doc, now, env=None, room=10 ** 9, seconds=60.0):
             # A second opponent, postponement or changed model receipt may
             # have the same stat and line. Never transfer an old fallback.
             key = "|".join((row["identity"]["event_id"], pid, f["id"], o["stat"], str(o["line"])))
+            if pid in invalid:
+                keep_base(key)
+                continue
             if pid not in tabs and time.monotonic() < until:
-                tabs[pid] = tab_of(pid)
+                try:
+                    tabs[pid] = tab_of(pid)
+                except (AttributeError, KeyError, TypeError, ValueError, ArithmeticError) as exc:
+                    # A malformed game or passer table must not stop other players
+                    # or revive this player's cached role forecast.
+                    invalid.add(pid)
+                    key_error = "cfb_role_inputs_" + type(exc).__name__
+                    counts[key_error] = counts.get(key_error, 0) + 1
+                    keep_base(key)
+                    continue
             if tabs.get(pid):
-                pr = project(o["stat"], known[pid], tabs[pid])
-                ch = pr and shown(pr["pmf"], float(o["line"]))
+                try:
+                    pr = project(o["stat"], known[pid], tabs[pid])
+                    ch = pr and shown(pr["pmf"], float(o["line"]))
+                except (AttributeError, KeyError, TypeError, ValueError, ArithmeticError) as exc:
+                    key_error = "cfb_role_model_" + type(exc).__name__
+                    counts[key_error] = counts.get(key_error, 0) + 1
+                    ch = None
                 if not ch:
-                    counts["cfb_role_kept_base"] = counts.get("cfb_role_kept_base", 0) + 1
+                    keep_base(key)
                     continue
                 got = passers.last[key] = {"at": at, "ch": ch, **{k: pr[k] for k in ("mean", "games", "starts")}}
                 passers.changed = True

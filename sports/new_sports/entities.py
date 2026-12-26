@@ -97,10 +97,17 @@ def roster(body,sport,team_id,observed):
             numbers=official_numbers(raw)
         for p in raw:
             if not p.get('id') or not p.get('displayName'):continue
+            position = p.get('position')
+            bad_position = sport == 'cfb' and position is not None and (
+                not isinstance(position, dict) or
+                (position.get('abbreviation') is not None and not isinstance(position['abbreviation'], str)))
             players.append({'id':f'{sport}:espn:{p["id"]}','sport':sport,'team_id':str(team_id),
                 'name':p['displayName'],'aliases':[p['fullName']] if p.get('fullName') else [],
-                'role':(p.get('position') or {}).get('abbreviation'),'observed_at':observed,
+                'role':None if bad_position else (position or {}).get('abbreviation'),'observed_at':observed,
                 'context':{'experience':p.get('experience'),'status':p.get('status'),'injuries':p.get('injuries')}})
+            if bad_position:
+                # Keep the athlete in the collision check without accepting a role.
+                players[-1]['context']['unverified_position'] = True
             if sport=='cbb':
                 jersey=numbers.get((str(p['id']),p['displayName']))
                 if jersey is not None:
