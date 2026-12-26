@@ -99,10 +99,18 @@ def prop_key(r):
 
 def _started(r, now):
     e = r.get("event") or {}
-    if e.get("status") == "started":
+    if e.get("started") or e.get("locked") or e.get("status") not in (None, "scheduled", "upcoming", "pregame"):
         return True
-    t = wb._ts(e.get("lock_utc") or e.get("start_utc"))
-    return t is not None and t <= now
+    for raw in (e.get("start_utc"), e.get("lock_utc"), (r.get("offer") or {}).get("expires_at")):
+        if raw in (None, ""):
+            continue
+        try:
+            stamp = wb._ts(raw)
+            if stamp is None or not now < stamp < 253402300799:
+                return True
+        except (OSError, OverflowError, ValueError):
+            return True
+    return False
 
 
 def _short(book, label=None):

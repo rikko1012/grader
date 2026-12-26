@@ -391,19 +391,20 @@ def _materialize(srv, boards, token, feeds, terms_on):
             ev = r.get("event") or {}
             start = wb._ts(ev.get("start_utc"))
             lock = wb._ts(ev.get("lock_utc") or ev.get("start_utc"))
-            if ev.get("status") == "started" or not start or not lock or min(start, lock) <= now:
+            if (ev.get("started") or ev.get("locked") or ev.get("status") not in (None, "scheduled", "upcoming", "pregame")
+                    or not start or not lock or not math.isfinite(start) or not math.isfinite(lock) or min(start, lock) <= now):
                 continue
             k = app, o.get("offer_id")
             until = None
             unavailable = False
-            if sport in MARKET_SPORTS:
-                if ev.get("status", "scheduled") != "scheduled" or ev.get("started") or ev.get("locked"):
+            if o.get("expires_at") is not None:
+                expires = wb._ts(o["expires_at"])
+                if expires is None or not math.isfinite(expires) or expires <= now:
                     continue
-                if o.get("expires_at") is not None:
-                    expires = wb._ts(o["expires_at"])
-                    if expires is None or not math.isfinite(expires) or expires <= now:
-                        continue
-                    lock = min(lock, expires)
+                lock = min(lock, expires)
+            if sport in MARKET_SPORTS:
+                if ev.get("status", "scheduled") != "scheduled":
+                    continue
                 unavailable = ((sport, app) in feeds or bool(view and
                                (k in (view.get("omit") or ()) or k in (view.get("payouts") or ()))))
                 stamp = wb._ts(o.get("seen_at"))

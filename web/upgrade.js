@@ -653,17 +653,26 @@
   // Parse each event lock once. Always compare against the current clock, even on a cached tab.
   const locks = new WeakMap();
   const started = ({event}) => {
-    if (event.status === "started") return true;
+    if (event.started || event.locked || (event.status != null && !["scheduled","pregame","upcoming"].includes(event.status))) return true;
     const raw = event.lock_utc || event.start_utc;
     let lock = locks.get(event);
-    if (!lock || lock.raw !== raw) {
-      lock = { raw, at: new Date(raw).getTime() };
+    if (!lock || lock.raw !== raw || lock.start !== event.start_utc) {
+      const start = event.start_utc && event.start_utc !== raw ? new Date(event.start_utc).getTime() : Infinity;
+      lock = { raw, start: event.start_utc, at: Math.min(start, new Date(raw).getTime()) };
       locks.set(event, lock);
     }
+    if (raw && !Number.isFinite(lock.at)) return true;
     // The board, Auto-build sport counts and saved results share the service clock.
     return lock.at <= serverNow();
   };
-  const startWord = (r) => (r.sport === "nba" || r.sport === "nfl" ? "Game started" : "Match started");
+  const startWord = (r) => {
+    const event = r.event, label = r.sport === "nba" || r.sport === "nfl" ? "Game" : "Match";
+    if (event.status === "postponed") return label + " postponed";
+    if (event.status === "cancelled" || event.status === "canceled") return label + " cancelled";
+    const start = new Date(event.start_utc).getTime();
+    if (!event.start_utc || start > serverNow() || !Number.isFinite(start)) return "Line closed";
+    return label + " started at " + when(event.start_utc);
+  };
   const held = (r) => r.state.kind === "held";
   const slipOffer = (r) => !!(PLATFORMS[r.offer.platform] || {}).slip;
   const chanceOf = (rec, side) => (side === "under" ? rec.scout.p_under : side === "over" ? rec.scout.p_over : null);
@@ -979,7 +988,7 @@
     if (!open && rec.scout?.reliability && rec.scout.hold?.reason) return rec.scout.hold.reason;
     if (!open && rec.research_only && !rec.slip_ok && rec.sport === 'dota') return 'View only.';     /* dw-1211: Dota letters are live; never "needs a released forecast" */
     if (!open && rec.research_only && !rec.slip_ok && rec.manual_track !== true) return 'This prop has verified history; tracked slips need a released forecast and settlement rules.';
-    if (started(rec)) return `${startWord(rec)} at ${when(rec.event.start_utc)}.`;
+    if (started(rec)) return `${startWord(rec)}.`;
     if (!slipOffer(rec)) return `${rec.offer.platform_label} is shown for comparison. Slips cover PrizePicks and Underdog.`;
     if (oneSided(rec)) return oneSidedNote(rec);
     if (!open && rec.sport==='soccer' && rec.offer.platform==='underdog' && (!rec.offer.over.offered || !rec.offer.under.offered)) return 'One side offered. Open this line in Underdog instead.';
@@ -2491,7 +2500,7 @@
     const tabs = (P.only || ["overview", "history", "books", "context", "genie"]).map((t) => `<button type="button" role="tab" aria-selected="${P.tab === t}" data-u="ptab" data-id="${t}">${t==='genie'?'Ask the Genie':cap(t)}</button>`).join("");
     const lines = siblings(rec), distinct = [...new Map(lines.map((o) => [o.offer.line, o])).values()];
     const picker = distinct.length > 1 ? `<span class="u-lines" role="group" aria-label="Lines on this prop">${distinct.map((o) => `<button type="button" aria-pressed="${o.offer.line === rec.offer.line}" data-u="pline" data-id="${esc(offerKey(o.offer.platform, o.offer.offer_id))}">${esc(o.offer.line)}</button>`).join("")}</span>` : `<b class="u-line">${esc(rec.offer.line)}</b>`;
-    const refusal = addRefusal(rec, side), inSlip = T.legs.find((l) => l.id === legId(rec, side)), note = started(rec) ? `<p class="u-note">${esc(startWord(rec))} at ${esc(when(rec.event.start_utc))}</p>` : "";
+    const refusal = addRefusal(rec, side), inSlip = T.legs.find((l) => l.id === legId(rec, side)), note = started(rec) ? `<p class="u-note">${esc(startWord(rec))}</p>` : "";
     const scroll = $("u-drawer-body") ? $("u-drawer-body").scrollTop : 0;
     /* bug #56: the drawer is modal, so its toasts live inside it (as the tray's do); the same node is kept across repaints so a
        toast raised just before a repaint (padd: say() then paintDrawer()) stays on screen */
