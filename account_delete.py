@@ -715,13 +715,22 @@ def handle_post(h, srv, n):
         return h.send(409, {"error": "account_changed"})
     if not _recent(h):
         return h.send(409, {"error": "sign_in_again"})
-    if not _just_signed_in(h):                          # an Apple plan that looked ended, and that can also mean "not known": Apple itself says so now
-        import apple_purchase
-        now = apple_purchase.state_now(h.cookie(whop_auth.COOKIE))
-        if now not in ("ended", "due"):
-            return h.send(409, {"error": "sign_in_again"}) if now == "yes" else h.send(503, {"error": "in_a_minute"})
     if not ready(srv, user):                            # nothing was written: the member stays signed in and all the data stands
         return h.send(503, {"error": "in_a_minute"})
+    # The sports readiness call can wait. The session returned by h.member() is
+    # cached for the request, so confirm the sign-in still belongs to this user.
+    token = h.cookie(whop_auth.COOKIE)
+    if whop_auth.cookie_user(token) != user:
+        return h.send(409, {"error": "account_changed"})
+    if not _just_signed_in(h):
+        if (h.member() or {}).get("billing_provider") != "apple":
+            return h.send(409, {"error": "sign_in_again"})
+        # An old login is allowed only when Apple still confirms an ended or
+        # unpaid plan. Perform this check after the last external preflight.
+        import apple_purchase
+        now = apple_purchase.state_now(token)
+        if now not in ("ended", "due"):
+            return h.send(409, {"error": "sign_in_again"}) if now == "yes" else h.send(503, {"error": "in_a_minute"})
     try:
         job = delete(user, srv)
     except (sqlite3.Error, OSError) as e:               # nothing was deleted and nobody was signed out: the page says so for this word only

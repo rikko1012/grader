@@ -370,24 +370,30 @@ def _ask(config, original, fresh=False):
         if not fresh:
             with lane.guard:
                 hit = lane.known.get(original)
-            if hit and time.time() - hit[0] < 20:
-                return hit
+                if hit and time.time() - hit[0] < 20 and lane.stale.get(original, 0) < hit[0]:
+                    return hit
             raise Busy
     try:
-        began = time.time()
-        try:
-            hit = (began, "yes", _active_until(config, original))
-        except Denied as no:
-            hit = (began, no.args[0] if no.args else "ended", 0)
-        with lane.guard:
-            if hit[1] == "yes" and not lane.seat(original):
-                raise Busy
-            lane.remember(original, hit)
-            lane.quiet.pop(original, None)
-            # A new notice can arrive during the status call, even on the same clock tick.
-            if lane.stale.get(original) == previous_notice and (previous_notice or 0) <= began:
+        # All callers share the retry and the original slot. An answer superseded
+        # mid-request is never a confirmed status, even for the outage fallback.
+        for _ in range(2):
+            began = time.time()
+            try:
+                hit = (began, "yes", _active_until(config, original))
+            except Denied as no:
+                hit = (began, no.args[0] if no.args else "ended", 0)
+            with lane.guard:
+                current_notice = lane.stale.get(original)
+                if current_notice != previous_notice:
+                    previous_notice = current_notice
+                    continue
+                if hit[1] == "yes" and not lane.seat(original):
+                    raise Busy
+                lane.remember(original, hit)
+                lane.quiet.pop(original, None)
                 lane.stale.pop(original, None)
-        return hit
+                return hit
+        raise Busy
     except Exception:
         with lane.guard:
             if len(lane.quiet) > lane.kept:
@@ -500,6 +506,16 @@ def _changed(config, original, hit):
     return told is not None and told >= hit[0]         # the same instant counts: a clock can tick coarsely
 
 
+def _latest_status(lane, original, hit):
+    """A newer answer or notice can arrive while the caller rechecks the session."""
+    with lane.guard:
+        latest = lane.known.get(original)
+        if latest and latest[0] >= hit[0]:
+            hit = latest
+        changed = lane.stale.get(original)
+        return hit, changed is not None and changed >= hit[0]
+
+
 def _user(s):
     return "apple_" + hashlib.sha256((BUNDLE + "|" + s["env"] + "|" + s["apple"]).encode()).hexdigest()[:32]
 
@@ -527,13 +543,16 @@ def session(value):
                 pass                             # no clear answer: decided below by the paid day
             finally:
                 lane.asking.release()
-    ok = lane.open(hit, now)
+            if not _read(value):
+                return None                     # logout or deletion while the request waited
+    hit, unresolved = _latest_status(lane, original, hit)
+    ok = lane.open(hit, time.time())
     out = {"user": _user(s), "name": "Apple member", "ok": ok, "billing_provider": "apple"}
     if lane is _tests:
         out["tester"] = True
     if hit[1] == "due":
         out["due"] = True
-    if hit[0] > s.get("chk", 0) + 1:
+    if not unresolved and hit[0] > s.get("chk", 0) + 1:
         out["renew"] = (_cookie(config, original, hit, s.get("i"), {"at": s["at"]} if "at" in s else None), SESSION_S)
     return out
 
@@ -546,7 +565,12 @@ def state_now(value):
     if not got or not lane.buying.acquire(timeout=3):      # not "asking": page reads can fill that one
         return None
     try:
-        return _ask(got[0], got[1]["apple"], fresh=True)[1]
+        original = got[1]["apple"]
+        hit = _ask(got[0], original, fresh=True)
+        if not _read(value):
+            return None
+        hit, unresolved = _latest_status(lane, original, hit)
+        return None if unresolved else hit[1]
     except Exception:
         return None
     finally:
@@ -600,10 +624,6 @@ def exchange(jws, *, renewing=None):
         else:
             try:
                 hit = _ask(config, original, fresh=True)
-                if _changed(config, original, hit):
-                    # Apple notified us after this lookup began. Recheck once under
-                    # the same capacity limit, without turning a busy account into a loop.
-                    hit = _ask(config, original, fresh=True)
             finally:
                 lane.buying.release()
     # As on each app launch a verified StoreKit proof counts as a recent sign-in
@@ -611,16 +631,9 @@ def exchange(jws, *, renewing=None):
     since = whop_auth.signed_in_now()
     if prior and not _read(renewing):
         raise SessionChanged  # signed out or deleted while awaiting status
-    # Another status check can finish while this request verifies the session.
-    # The latest status wins. If a newer notice remains unresolved, do not renew
-    # or call the plan ended on the strength of the older reply.
-    with lane.guard:
-        latest = lane.known.get(original)
-        if latest and latest[0] >= hit[0]:
-            hit = latest
-        changed = lane.stale.get(original)
-        if changed is not None and changed >= hit[0]:
-            raise Busy
+    hit, unresolved = _latest_status(lane, original, hit)
+    if unresolved:
+        raise Busy
     if hit[1] != "yes":
         raise Denied("renewal_ended" if prior and hit[1] == "ended" else hit[1])
     sid = prior[1]["i"] if prior else secrets.token_hex(8)
