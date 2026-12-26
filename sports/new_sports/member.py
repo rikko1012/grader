@@ -723,6 +723,12 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     src = source_success(root, sport)                   # raises on a sqlite error: no snapshot this pass, the last one stays
     src_age = (now.timestamp() - src) if src is not None else None
     src_ok = src_age is not None and 0 <= src_age <= SOURCE_MAX_AGE_S
+    pending_hockey = None
+    if (sport == "nhl" and src_ok and src_age + SNAPSHOT_MAX_AGE_S < SOURCE_MAX_AGE_S
+            and env.get("SCOUT_NEWSPORT_CURRENT_QUOTES", "1") != "0"
+            and env.get("SCOUT_QUOTE_HISTORY", "1") != "0"):
+        from .nhl_pending import Pending
+        pending_hockey = Pending(now)
     src_why = None if src_ok else "source_unknown" if src is None else "source_stale"
     if not src_ok:
         # the history source is stale or unknown: every forecast of this sport rests on it - no forecast joins. An offer that
@@ -760,6 +766,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                     if check_val and why == "quote_differs" and latest and platform == "underdog":
                         from . import vlr_shift
                         vlr_shift.stage(rescheduled, rid, o, latest, now)
+                    if pending_hockey is not None and why == "quote_differs" and latest and platform == "underdog":
+                        pending_hockey.stage(rid, o, latest)
                     return
                 # the member key of a row with no identity proof is this sport's provider event / player ids; a line must be a number
                 if not all(str(o.get(k) or "").startswith(sport + ":") for k in ("event_id", "player_id")):
@@ -794,7 +802,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 if r.get("version") != forecast.VERSION or r.get("artifact_sha256") != forecast.ARTIFACT_SHA256:
                     why = "other_model"
                     continue
-                if latest is None and check_val:
+                if latest is None and (check_val or pending_hockey is not None):
                     latest = r
                 if not quote_matches(o, r):
                     why = "quote_differs"
@@ -947,6 +955,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             n = member_research.attach(root / sport, sport, rows, _iso(now),
                                        max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0),
                                        metrics=counts,
+                                       **({"pending_hockey": pending_hockey} if pending_hockey and pending_hockey.n else {}),
                                        **({"form_deadline":form_deadline} if sport in ("nhl", "cfb") else {}),
                                        **({"map_logs":map_logs} if sport in ("valorant", "cod") and
                                           env.get("SCOUT_RESEARCH_1220") != "0" else {}),
@@ -1026,6 +1035,11 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         directory = root / sport if src_ok and (root / sport / "history.db").exists() else None
         price_options.attach(doc, price_sources, now, max_bytes, directory=directory,
                              seconds=budget_s - (clock()-t0) - .15, max_rows=max_rows)
+    if pending_hockey and pending_hockey.done and not counts.get("research_unavailable") and budget_s - (clock()-t0) > .25:
+        try:
+            pending_hockey.publish(doc, max_rows, max_bytes)
+        except (TypeError, ValueError, OverflowError):
+            pass  # Optional games cannot block an otherwise valid board.
     return doc
 
 

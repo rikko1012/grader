@@ -1,0 +1,121 @@
+"""Research only for hockey quotes repriced since the last model receipt.
+
+Never load a box. Observe only the current worker's already-read player rows.
+"""
+from collections import defaultdict
+import re
+import time
+
+from . import identity, member, research
+
+_FIELDS = ("event_id", "player_id", "source", "team_id", "opponent_id", "source_start", "role")
+_POSITION = {"D": "D", "LW": "L", "RW": "R", "C": "C"}
+_ERRORS = (TypeError, KeyError, ValueError, IndexError, AttributeError, OverflowError)
+
+
+class Pending:
+    def __init__(self, now):
+        self.now = now
+        self.wait = defaultdict(list)
+        self.done = []
+        self.n = 0
+        self.remaining = .08
+
+    def stage(self, rid, offer, receipt):
+        if self.n >= 64:
+            return
+        try:
+            old, proof = receipt["shadow"]["offer"], receipt["identity"]
+            if (offer["sport"] != "nhl" or offer["platform"] != "underdog"
+                    or offer["scope"] != "full_game" or offer["variant"] != "standard"
+                    or offer["stat"] not in ("points", "goals", "assists", "blocked_shots", "shots_on_goal")
+                    or offer["role"] not in _POSITION or offer.get("pair")
+                    or not re.fullmatch(r"nhl:underdog:[1-9][0-9]*", offer["event_id"])
+                    or not re.fullmatch(r"nhl:underdog:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", offer["player_id"])
+                    or rid != member.row_id("nhl", "underdog", offer["offer_id"])
+                    or not member._offer_ok("nhl", "underdog", offer, self.now, {})
+                    or not member._num(offer["line"]) or not old["revision"] or old["revision"] == offer["revision"]
+                    or (old["line"] == offer["line"] and old["sides"] == offer["sides"])
+                    or any(old[k] != offer[k] for k in ("sport", "platform", "offer_id", "player_id", "event_id",
+                                                        "player", "team", "opponent", "start", "stat", "scope", "variant"))
+                    or receipt["quote"].get("fresh") is not True or member.join_problem(old, receipt, self.now)
+                    or not identity.instant(receipt["forecast_at"]) <= identity.instant(receipt["captured_at"])
+                       < identity.instant(offer["observed_at"]) <= self.now
+                    or proof["source"] != "nhl" or proof["role"] != _POSITION[offer["role"]]
+                    or proof["team_id"] == proof["opponent_id"]
+                    or identity.instant(proof["source_start"]) != identity.instant(offer["start"])):
+                return
+            # A receipt can veto a mismatched event or skater. Do not carry its
+            # probability, games, projection, source time or validation.
+            self.wait[proof["player_id"]].append((rid, offer, tuple(proof[k] for k in _FIELDS)))
+            self.n += 1
+        except _ERRORS:
+            pass
+
+    def observe(self, pid, rows, events, players, at, memo, deadline):
+        work = self.wait.pop(pid, ())
+        if not work or not rows or self.remaining <= 0:
+            return
+        start = time.monotonic()
+        for rid, offer, prior in work:
+            if time.monotonic() >= min(start + self.remaining, deadline):
+                break
+            try:
+                proof = identity.resolve(offer, events, players, now=at, memo=memo)
+                if (not proof["resolved"] or tuple(proof[k] for k in _FIELDS) != prior
+                        or any(not re.fullmatch(r"nhl:nhl:[1-9][0-9]*", proof[k]) for k in ("player_id", "event_id"))
+                        or any(not 0 <= (self.now - identity.instant(proof["proof"][k])).total_seconds()
+                               < member.SOURCE_MAX_AGE_S - member.SNAPSHOT_MAX_AGE_S
+                               for k in ("player_observed_at", "event_observed_at"))):
+                    continue
+                card = research.card(rows, "nhl", pid, offer["stat"], offer["line"], before=at, known_by=at,
+                                     context_filter={"completed": True, "role": "skater"}, game_limit=20)
+                games = [[g["event_id"], g["start"], g["opponent"], g["value"]] for g in card["games"]]
+                if (not games or any(r.get("source") != "nhl" or r.get("player_id") != pid for r in rows)
+                        or any(not re.fullmatch(r"nhl:nhl:[1-9][0-9]*", key) or key == proof["event_id"]
+                               or not member._num(v) or v < 0 or int(v) != v for key, _, _, v in games)):
+                    continue
+                pending = member._bare_row("nhl", rid, offer, self.now, pending=True)
+                pending["research_log"] = {"player_id": pid, "event_id": proof["event_id"], "stat": offer["stat"],
+                                           "scope": offer["scope"], "games": games, "history_at": at}
+                self.done.append(pending)
+            except _ERRORS:
+                continue
+        self.remaining -= time.monotonic() - start
+
+    def publish(self, doc, max_rows, max_bytes):
+        if not self.done or len(doc["rows"]) >= max_rows:
+            return
+        # Size rows individually. Do not make another board-sized string and
+        # UTF-8 copy merely to add optional history on an already full slate.
+        free = max_bytes - 512
+        stop = time.monotonic() + .15
+        for k, v in doc.items():
+            free -= len(member._canon(k)) + 4
+            if k == "rows":
+                for i, value in enumerate(v):
+                    if i % 32 == 0 and (time.monotonic() >= stop or free < 256):
+                        return
+                    free -= len(member._canon(value)) + 1
+            else:
+                free -= len(member._canon(v))
+        locked = {(r["offer"]["platform"], r["offer"]["event_id"]) for r in doc["rows"] if r.get("source_lock")}
+        seen = {r["row_id"] for r in doc["rows"]}
+        kept = []
+        for row in self.done:
+            if len(doc["rows"]) + len(kept) >= max_rows or free < 256 or time.monotonic() >= stop:
+                break
+            if row["row_id"] in seen or ("underdog", row["offer"]["event_id"]) in locked:
+                continue
+            size = len(member._canon(row)) + 1
+            if size <= free:
+                free -= size
+                kept.append(row)
+                seen.add(row["row_id"])
+        if kept:
+            doc["rows"].extend(kept)
+            counts = doc["counts"]
+            counts["rows"] = len(doc["rows"])
+            counts["nhl_pending_logs"] = len(kept)
+            for key in ("research_logs", "prices_underdog_expected", "awaiting_analysis"):
+                counts[key] = counts.get(key, 0) + len(kept)

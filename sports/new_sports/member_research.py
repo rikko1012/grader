@@ -94,15 +94,15 @@ def _nhl_order(ordered):
 
 
 def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
-           form_deadline=None):
+           form_deadline=None, pending_hockey=None):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
     with store.history_batch(reuse_nhl=(sport == "nhl"), reuse_cfb=(sport == "cfb")) as history:
         return _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs,
-                       form_deadline)
+                       form_deadline, pending_hockey)
 
 
 def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
-            form_deadline=None):
+            form_deadline=None, pending_hockey=None):
     from . import splits
     path = directory / "history.db"
     split_db = directory / "splits" / "history.db"
@@ -207,13 +207,16 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
 
     def read_prior(pid):
         try:
-            return history(path, sport, pid, 120 if sport in ("cod", "valorant") else 40, as_of=as_of)
+            games = history(path, sport, pid, 120 if sport in ("cod", "valorant") else 40, as_of=as_of)
         except (sqlite3.Error, ValueError, OSError):
             # Hold this player's markets for this pass. Keep reading other
             # athletes and reopen the snapshot normally on the next build.
             if metrics is not None:
                 metrics["history_read_errors"] = metrics.get("history_read_errors", 0) + 1
             return []
+        if pending_hockey is not None and sport == "nhl":
+            pending_hockey.observe(pid, games, events, players, as_of, memo, end)
+        return games
 
     prior_games = lru_cache(maxsize=96 if split_ready else 24)(read_prior)
 
