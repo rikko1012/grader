@@ -117,6 +117,8 @@
   {"q": "who else has it lower right now", "topics": ["books"], "also": [], "side": null, "kind": "plain"},
   {"q": "who pays the most for this tonight", "topics": ["books"], "also": [], "side": null, "kind": "plain"},
   {"q": "should I take the best over", "topics": ["pick"], "also": [], "side": "over", "kind": "plain"},
-  {"q": "best 3 point props tonight", "topics": ["board_top"], "also": [], "side": null, "kind": "plain"}
+  {"q": "best 3 point props tonight", "topics": ["board_top"], "also": [], "side": null, "kind": "plain"},
+  {"q": "How good is he", "topics": ["stats", "history"], "also": [], "side": null, "kind": "plain"},
+  {"q": "Is he any good?", "topics": ["stats", "history"], "also": [], "side": null, "kind": "plain"}
  ]
 }

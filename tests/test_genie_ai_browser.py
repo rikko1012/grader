@@ -24,6 +24,16 @@ ASK = "wats up with this one"
 TITLE = "Let Google’s Gemini read your questions?"
 PANEL, OUT = "#hub-ask-perm", "#hub-ask-out"
 READY = "s => { const e = document.querySelector(s); return e && e.innerText.trim() && !/Checking/.test(e.innerText) && !document.querySelector('.u-ask .u-skel'); }"
+
+def open_settings(p):
+    """The switch now lives in the evidence guide. Exercise the real disclosure."""
+    guide = p.locator("#hub-card-body details.h-guide")
+    p.wait_for_selector("#hub-ask-ai", state="attached")
+    if not guide.evaluate("el => el.open"):
+        assert not p.locator("#hub-ask-ai").is_visible()
+        guide.locator("summary", has_text="AI settings").click()
+    p.wait_for_selector("#hub-ask-ai", state="visible")
+
 SIZES = """s => [...document.querySelectorAll(s)].filter(e => e.getClientRects().length).map(e => ({t: e.innerText.trim(), h: e.getBoundingClientRect().height,
   w: e.getBoundingClientRect().width, f: parseFloat(getComputedStyle(e).fontSize)}))"""
 
@@ -151,6 +161,7 @@ def test_the_card_asks_once_and_allow_sends_the_question(card, google, env, engi
     said = answer(p)
     assert "projected" in said and p.evaluate("document.activeElement.id") == "hub-ask-out" and p.locator("#hub-ask-q").input_value() == ASK
     assert len(google.requests) == 1 and saved(env) == [1] and p.locator(OUT).get_attribute("data-left") == "24"       # charged once
+    open_settings(p)
     assert "Google’s Gemini reads what you type here." in p.locator(".h-gem-line").inner_text()
     fits(p, ".h-gem-line", scale)
     shot(p, f"answered-{engine}-{w}-{theme}-{'app' if app else 'site'}")
@@ -179,6 +190,7 @@ def test_escape_is_not_now_and_the_answer_is_kept(card, google, env, engine):  #
             p.locator(f"{ROW} .h-player").first.click()
             p.wait_for_selector("#hub-detail [data-hub=card-tab][data-id=ask]", state="attached")
         p.evaluate("document.querySelector('#hub-detail [data-hub=card-tab][data-id=ask]').click()")
+    open_settings(p)
     p.wait_for_selector(".h-gem-line")
     assert "does not read" in p.locator(".h-gem-line").inner_text()
     p.keyboard.press("Escape")
@@ -191,6 +203,7 @@ def test_the_choice_can_be_changed_in_the_same_sheet(card, google, env):  # noqa
     p.wait_for_selector(PANEL)
     press(p, "Not now")
     answer(p)
+    open_settings(p)
     p.locator("#hub-ask-ai", has_text="Change").click()
     p.wait_for_selector(PANEL)
     shot(p, "change-402-dark-app")
@@ -241,6 +254,7 @@ def test_a_choice_that_was_not_saved_says_so(card, google, env):  # noqa: F811
     press(p, "Allow")
     answer(p)
     p.route("**/api/upgrade/genie", lambda r: r.fulfill(status=503, body='{"error": "busy"}', content_type="application/json"))
+    open_settings(p)
     p.locator("#hub-ask-ai").click()
     p.wait_for_function("/not saved/.test(document.querySelector('#hub-ask-out').innerText)")
     assert p.locator("#hub-ask-ai").inner_text() == "Turn off" and 1 in saved(env)
@@ -311,11 +325,12 @@ def test_a_second_tap_on_change_is_not_an_answer(card, google, env, engine, w, h
     typed(p, "so what is it projecting here")
     press(p, "Not now")
     answer(p)
+    open_settings(p)
 
     def again():
         if p.locator(PANEL).count():
             p.keyboard.press("Escape")
-        p.wait_for_selector("#hub-ask-ai")
+        open_settings(p)
     second_taps(p, "#hub-ask-ai", PANEL, "#hub-detail", .75 if engine == "webkit" else 1, True, again, lambda: saved(env) == [0] and not google.requests)
 
 
@@ -359,6 +374,7 @@ def test_the_switch_is_shown_when_the_side_changed_before_the_answer(card, googl
     p.route("**/api/upgrade/genie", lambda r: (p.wait_for_timeout(700), r.continue_()))
     press(p, "Allow")
     p.evaluate("[...document.querySelectorAll('#hub-decision button[data-hub]')].find(b => /Under/.test(b.innerText)).click()")
+    open_settings(p)
     p.wait_for_function("document.querySelector('#hub-ask-ai')?.innerText === 'Turn off'")
     assert saved(env) == [1] and not p.locator(OUT).inner_text().strip()                                   # the answer to the other side is not shown
 
@@ -372,6 +388,7 @@ def test_the_switch_itself_is_repainted_when_the_side_changed_before_its_answer(
     press(p, "Allow" if on else "Not now")
     answer(p)
     asked = len(google.requests)
+    open_settings(p)
     assert p.locator("#hub-ask-ai").inner_text() == old
     p.route("**/api/upgrade/genie", lambda r: (p.wait_for_timeout(900), r.continue_()))
     p.locator("#hub-ask-ai").click()
@@ -422,6 +439,8 @@ def test_the_research_sheet_asks_too(engines, env, google, engine, w, h, theme):
         p.keyboard.press("Escape")
         assert "saved projection" in answer(p, "#u-ask-out") and p.evaluate("document.querySelector('#u-drawer').open")
         assert not google.requests and saved(env) == [0] and p.evaluate("document.activeElement.id") == "u-ask-out"
+        assert not p.locator("#u-ask-ai").is_visible()
+        p.locator("#u-ask .u-ai-settings summary").click()
         p.locator("#u-ask-ai", has_text="Change").click()
         press(p, "Allow", "#u-ask-perm")
         p.wait_for_function("document.querySelector('#u-ask-ai')?.innerText === 'Turn off'")
@@ -451,6 +470,7 @@ def test_the_research_sheets_switch_is_repainted_when_the_line_changed_before_it
         p.locator("#u-ask-q").press("Enter")
         press(p, "Allow", "#u-ask-perm")
         answer(p, "#u-ask-out")
+        p.locator("#u-ask .u-ai-settings summary").click()
         assert p.locator("#u-ask-ai").inner_text() == "Turn off"
         p.route("**/api/upgrade/genie", lambda r: (p.wait_for_timeout(900), r.continue_()))
         p.locator("#u-ask-ai").click()

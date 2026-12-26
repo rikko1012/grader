@@ -220,12 +220,12 @@ html[data-ui-v3] #u-hub #hub-detail .h-ask input{border:0;border-radius:var(--sc
 html[data-ui-v3] #u-hub #hub-detail .h-ask button{border:0;border-radius:var(--sc-r-md);background:var(--sc-cta-bg);color:var(--sc-cta-ink);font-weight:600;min-height:44px}
 /* genie-ai: Allow and Not now look the same; neither is the blue button. In the app (its page is shown at 0.75) they are a full finger high */
 html[data-ui-v3] #u-hub #hub-detail .h-ask .h-gem h4{font:600 17px/1.3 var(--sc-font);color:var(--sc-text);text-transform:none;letter-spacing:0}
-html[data-ui-v3] #u-hub #hub-detail .h-ask :is(.h-gem p,.h-gem-line){font-size:15px;color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-detail :is(.h-ask,.h-guide) :is(.h-gem p,.h-gem-line){font-size:15px;color:var(--sc-muted)}
 html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ask .h-gem-row button{min-height:46px;background:var(--sc-s2);color:var(--sc-text);font-size:15px;box-shadow:inset 0 0 0 1px var(--sc-hair)}
-html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ask .h-gem-line button{background:none;box-shadow:none;color:var(--sc-link);font-size:15px;font-weight:500;padding:0}
+html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail :is(.h-ask,.h-guide) .h-gem-line button{background:none;box-shadow:none;color:var(--sc-link);font-size:15px;font-weight:500;padding:0}
 html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ask .h-gem p+p{margin-top:8px}
 html[data-ui-v3] #u-hub #hub-detail .h-ask .h-gem-note a{color:var(--sc-link)}
-html[data-ui-v3][data-pg-iphone] #u-hub#u-hub #hub-detail#hub-detail .h-ask :is(.h-gem-row button,.h-gem-line button,.h-gem-note a){min-height:59px}
+html[data-ui-v3][data-pg-iphone] #u-hub#u-hub #hub-detail#hub-detail :is(.h-ask,.h-guide) :is(.h-gem-row button,.h-gem-line button,.h-gem-note a){min-height:59px}
 html[data-ui-v3] #u-hub #hub-detail .h-warning{color:var(--sc-text);background:var(--sc-poor-tint);border-color:transparent}
 /* bugfix-1216: the failed-research box had no padding: its words and buttons ran to its edges */
 html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail #hub-card-body p.h-warning{margin:16px 0;padding:12px 14px;border-radius:var(--sc-r-md)}

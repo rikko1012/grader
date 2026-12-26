@@ -49,3 +49,24 @@ def test_board_and_tools_do_not_substitute_lan_or_previous_line_history():
     }
     """
     subprocess.run(["node", "-"], input=js, text=True, encoding="utf8", check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="JavaScript runtime")
+def test_first_page_and_autobuild_follow_service_locks_in_both_clock_directions():
+    js = """
+    const assert = require('node:assert/strict');
+    let service = Date.parse('2026-12-26T06:00Z');
+    const serverNow = () => service;
+    """ + part('upgrade.js', 'const locks = new WeakMap()', 'const startWord =') + """
+    const event={start_utc:'2026-12-26T08:00Z',lock_utc:'2026-12-26T07:45Z'};
+    Date.now = () => service + 48*3600000;
+    assert.equal(started({event}), false);
+    service = Date.parse(event.lock_utc);
+    Date.now = () => service - 48*3600000;
+    assert.equal(started({event}), true);
+    event.lock_utc = '2026-12-26T07:55Z';
+    assert.equal(started({event}), false);
+    event.status = 'started';
+    assert.equal(started({event}), true);
+    """
+    subprocess.run(["node", "-"], input=js, text=True, encoding="utf8", check=True)

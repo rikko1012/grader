@@ -634,7 +634,8 @@
       lock = { raw, at: new Date(raw).getTime() };
       locks.set(event, lock);
     }
-    return lock.at <= Date.now();
+    // The board, Auto-build sport counts and saved results share the service clock.
+    return lock.at <= serverNow();
   };
   const startWord = (r) => (r.sport === "nba" || r.sport === "nfl" ? "Game started" : "Match started");
   const held = (r) => r.state.kind === "held";
@@ -2119,6 +2120,9 @@
       <div class="u-gem-row"><button class="u-btn" type="button" data-u="genie-ok" data-id="0">Not now</button><button class="u-btn" type="button" data-u="genie-ok" data-id="1">Allow</button></div>
       <p class="u-gem-note"><a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></p></div>`;
   const permLine = () => { const s = R.me?.features?.genie_ai; return s !== "yes" && s !== "no" ? "" : `<p class="u-gem-line"><span id="u-ask-ai-s">Google’s Gemini ${s === "yes" ? "reads" : "does not read"} what you type here.</span> <button class="u-link" type="button" id="u-ask-ai" data-u="genie-ai" aria-describedby="u-ask-ai-s">${s === "yes" ? "Turn off" : "Change"}</button></p>`; };
+  document.addEventListener('toggle', e => {
+    if (e.target?.matches?.("#u-ask details.u-ai-settings")) G.settingsOpen = e.target.open;
+  }, true);
   function askHtml(rec) {
     const k = rec.key + "|" + rec.offer.platform + "|" + P.side;
     if (G.key !== k) { Object.assign(G, { key: k, ans: null, err: null, busy: false, perm: null }); G.seq++; }
@@ -2129,7 +2133,7 @@
     const out = G.busy ? '<div class="u-skel"></div>' : G.err ? `<p>${esc(G.err)}</p>` : G.ans ? (persona && G.intro ? `<p class="u-genie-intro">${esc(G.intro)}</p>` : "") + G.ans.map((x) => `<p>${esc(x)}</p>`).join("") : "";
     return `<form class="u-ask" id="u-ask" novalidate>${persona ? `<p class="u-genie-intro">\u{1F9DE} Ask the Genie. I grant answers from this line's saved Grader data only, never a made-up stat.</p>` : ""}<label for="u-ask-q">${persona ? "Make a wish about this line" : "Ask about this line"}</label><div class="u-ask-row"><input id="u-ask-q" name="q" type="text" maxlength="300" autocomplete="off" value="${esc(G.q)}"><button class="u-btn u-gold" type="submit" data-u="genie-ask"${G.busy ? ' aria-disabled="true"' : ""}>Ask</button></div>
       ${G.perm ? permHtml() : `<div class="u-ask-sugg" role="group" aria-label="Suggested questions">${sugg.map((x) => `<button class="u-btn" type="button" data-u="genie-ask" data-id="${esc(x)}">${esc(x)}</button>`).join("")}</div>
-      <div class="u-ask-out" id="u-ask-out" role="status" aria-live="polite" tabindex="-1">${out}</div>${left}${permLine()}`}</form>`;
+      <div class="u-ask-out" id="u-ask-out" role="status" aria-live="polite" tabindex="-1">${out}</div>${left}${permLine() ? `<details class="u-ai-settings"${G.settingsOpen ? " open" : ""}><summary>AI settings</summary>${permLine()}</details>` : ""}`}</form>`;
   }
   async function genieAsk(text, allow) {
     const rec = P.rec, box = $("u-ask-q"), q = (text || (box ? box.value : "") || "").trim();
