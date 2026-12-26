@@ -44,6 +44,29 @@ def period_counts(report):
         return {k:report[k] for k in PERIOD_COUNTS}
 
 
+def price_warning(row):
+    """An observed capacity or unavailable partition in a fresh combined PP read."""
+    if (not isinstance(row, dict) or row.get("platform") != PP or row.get("source") != "combined"
+            or row.get("sport") not in SPORTS or row.get("state") not in ("fresh","empty")
+            or row.get("within_quote_window") is not True or row.get("over_member_ttl")
+            or type(row.get("age_s")) not in (int,float) or not 0 <= row["age_s"] < LIFE
+            or not enabled(PP)):
+        return
+    received, n = row.get("received"), row.get("price_capacity")
+    held = (n if row["state"] == "fresh" and type(received) is int and type(n) is int
+            and 0 < n <= received <= 100000 else 0)
+    tab = period_counts(row.get("period_prices"))
+    if (row["sport"] not in PERIOD_SCOPE or not periods_on() or not tab
+            or not 0 < tab["received"] or tab["groups"] > MAX_PERIOD_GROUPS
+            or tab["prices"] > tab["groups"] * MAX_PRICES):
+        tab = None
+    if held or (tab and (tab["capacity"] or tab["unavailable"])):
+        detail = dict(sport=row["sport"], platform=PP, price_capacity=held)
+        if tab:
+            detail["period_prices"] = tab
+        return detail
+
+
 def groups(sport, rows):
     """The writer orders full-game groups first. An optional tab cannot displace them."""
     scope = PERIOD_SCOPE.get(sport)

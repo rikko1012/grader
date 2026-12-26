@@ -721,11 +721,13 @@ def _job_off(jobs, *names):
 
 def _capture_seen(bk, capture, mem, now):
     """Only a successful poll for the same sport can renew its clock. Empty polls have their own retry window."""
+    from offer_contracts.new_sports_prices import price_warning
     rid, first = f"newer_{bk}", mem.setdefault("first", {})
     rows = {r["sport"]: r for r in capture if r.get("platform") == bk and r.get("sport") in CAPTURE_SPORTS[bk]}
     if not rows:
         return UNKNOWN                          # the service omits an entire platform when it is switched off
     seen, behind = [], []
+    capacity = unavailable = 0
     for sport in CAPTURE_SPORTS[bk]:
         key, row = f"{rid}_{sport}", rows.get(sport, {})
         age, status = _num(row.get("age_s")), row.get("state")
@@ -746,11 +748,25 @@ def _capture_seen(bk, capture, mem, now):
             elif not empty and s.level == "good" and (status == "stale" or row.get("over_member_ttl") or
                                                        (limit is not None and age > limit)):
                 s = Seen("look", age, still=True)
+        warning = price_warning(row)
+        if warning:
+            tab = warning.get("period_prices", {})
+            capacity += warning["price_capacity"] + tab.get("capacity", 0)
+            unavailable += tab.get("unavailable", 0)
+            if s.level == "good":
+                s = Seen("look", age, still=True)
         if s.level != "good":
             behind.append(sport)
         seen.append(s)
     result = _worst(seen)
-    return result._replace(note="Check " + ", ".join(behind), still=True) if behind else result
+    if not behind:
+        return result
+    note = "Check " + ", ".join(behind)
+    if capacity:
+        note += f". Prices over limit ({capacity})"
+    if unavailable:
+        note += f". Period prices unavailable ({unavailable})"
+    return result._replace(note=note, still=True)
 
 
 def read_sports_doc(doc, mem, now, up=False):
