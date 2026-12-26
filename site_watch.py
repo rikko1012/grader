@@ -289,6 +289,8 @@ class Seen(NamedTuple):
 
 
 UNKNOWN, SWITCHED_OFF, NO_GAMES = Seen("unknown"), Seen("off", None, "Switched off"), Seen("off", None, "No games listed")
+# Only assess()'s confirmed, current empty source reading has this meaning.
+_EMPTY_BOARD = Seen("off", None, "No listed lines on current source reads")
 
 
 def _num(v):
@@ -1449,6 +1451,12 @@ def update(state, seen, now, repairs=False):
             if p and p.get("good"):
                 p["good"] = None                        # recovery needs consecutive good observations
             continue                                    # not read: a problem neither starts nor ends
+        empty = rid in COVERAGE_ROWS and s == _EMPTY_BOARD
+        if p and rid in COVERAGE_ROWS:
+            if empty:
+                p["empty_read"] = now
+            else:
+                p.pop("empty_read", None)
         if s.level == "wrong":
             if p is None:
                 past = s.age_s - r.wrong_s if s.age_s is not None and r.wrong_s is not None else 0
@@ -1457,7 +1465,7 @@ def update(state, seen, now, repairs=False):
         elif p is not None and s.still and p["told"] is not None:
             p["good"], p["read"] = None, now            # no better: it goes on
         elif p is not None:
-            how, wait = _ends(s)
+            how, wait = _ends(NO_GAMES if empty else s)
             if p.get("how") != how:                     # another ending than at the last look: it has to last as well
                 p["good"], p["how"] = None, how
             p["good"] = p.get("good") or now
@@ -1513,6 +1521,8 @@ def forget_future(st, now):
     for k in ("looked_at", "outside_at"):
         st[k] = _past(st[k], now)
     for p in st["open"].values():
+        if "empty_read" in p and not 0 < (_num(p["empty_read"]) or 0) <= now:
+            p.pop("empty_read")
         for k in ("first", "since", "told", "good", "read"):
             if _num(p.get(k)) is not None:
                 p[k] = min(p[k], now)
@@ -1784,6 +1794,14 @@ def note(kind, rid, text, now=None):
 
 # ------------------------------------------------------------------------------------------------------------------- what others may read
 
+def _checking_empty(st, rid, p):
+    # An unread check resets the clear timer. Keep an existing issue open,
+    # without sending a fresh loss alert solely because of that unread check.
+    at, last = _num(p.get("empty_read")), _num(st["looked_at"])
+    return (at and last and 0 <= last - at < member_coverage.SHIFT_S
+            and isinstance(st["seen"].get(rid), list) and st["seen"][rid][:1] == ["unknown"])
+
+
 def _publish():
     """What public() answers from, made once a look: (last look, {row id: its words, since when, last told, every time it was told, last read
     as wrong (None = not known, or only something that happened once)},
@@ -1794,7 +1812,7 @@ def _publish():
     st, wrong, watching, going, past = _MEM["state"], {}, [], {}, {}
     for r in RULES:
         p, rid = _d(st["open"].get(r.id)), OUTSIDE.get(r.id, r.id)
-        if p and p.get("told") and r.id in COVERAGE_ROWS and p.get("good"):
+        if p and p.get("told") and r.id in COVERAGE_ROWS and (p.get("good") or _checking_empty(st, r.id, p)):
             # Both old and new outside jobs keep an existing issue open, but
             # must not start a current-loss message after good reads resume.
             watching.append(rid)
