@@ -59,7 +59,11 @@ def test_same_cover_and_same_buttons_before_and_after_launch(phone, site, size):
       const row = [...document.querySelectorAll('#dock .member-access :is(a,button)')];
       const g = gradeButton.getBoundingClientRect();
       if (g.bottom >= title.top || g.height < 44 || !gradeButton.contains(document.elementFromPoint(g.x + g.width/2, g.y + g.height/2))) return false;
-      return a.width >= innerWidth - 44 && a.height >= 48 && a.top >= title.bottom + 8 &&
+      // The primary button has symmetric 7% margins at these four phone widths.
+      const inset = .07 * innerWidth;
+      return Math.abs(a.left - inset) < 1 && Math.abs(innerWidth - a.right - inset) < 1 &&
+        a.height >= 48 && a.top >= title.bottom + 8 &&
+        startButton.contains(document.elementFromPoint(a.x + a.width/2, a.y + a.height/2)) &&
         row.every(b => {
           const r = b.getBoundingClientRect();
           return r.height >= 44 && r.top >= a.bottom - 1 && Math.abs(r.top - row[0].getBoundingClientRect().top) < 2 &&
