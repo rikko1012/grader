@@ -117,6 +117,19 @@ def recovery_seconds(streak):
     return 1800 if streak >= 3 and resume_enabled() else 600
 
 
+def recovering(c, now, last, streak, *, spacing=False):
+    """Keep a prior severe window's deadline independent of the short 429 streak."""
+    if not 0 < last <= now:
+        return False
+    if (spacing or streak >= 2) and now - last < recovery_seconds(streak):
+        return True
+    if (now - last >= 1800 or not resume_enabled() or os.getenv("SCOUT_KALSHI_RECOVERY_1214", "1") != "1"
+            or not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='kalshi_recovery'").fetchone()):
+        return False
+    row = c.execute("SELECT until FROM kalshi_recovery WHERE id=1").fetchone()
+    return bool(row and type(row[0]) in (int, float) and now < row[0] <= last + 1800)
+
+
 def _window(c, now, sent=False):
     """After repeated limits, share four sends per minute across all workers.
 
@@ -129,7 +142,7 @@ def _window(c, now, sent=False):
         return 0
     last, streak = c.execute("SELECT last_limit, streak FROM kalshi_gate WHERE id=1").fetchone()
     archive = os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("SCOUT_HISTORY_PACE_1214") == "1"
-    if not archive and not (streak >= 2 and 0 < last and 0 <= now-last < recovery_seconds(streak)):
+    if not archive and not recovering(c, now, last, streak):
         return 0
     c.execute("CREATE TABLE IF NOT EXISTS kalshi_recent(at REAL PRIMARY KEY)")
     c.execute("DELETE FROM kalshi_recent WHERE at <= ?", (now - 60.,))
@@ -149,7 +162,7 @@ def before(url):
             stop = max(_until(c), _window(c, now), _peer_turn(c, now))
             slot, last, streak = c.execute("SELECT slot,last_limit,streak FROM kalshi_gate WHERE id=1").fetchone()
             # Keep the source's gap in recovery even for overlapping workers.
-            gap = max(net._GAPS.get(HOST, 0), GAP, 5 if 0 < last and 0 <= now-last < recovery_seconds(streak) else 0)
+            gap = max(net._GAPS.get(HOST, 0), GAP, 5 if recovering(c, now, last, streak, spacing=True) else 0)
             when = max(now, slot + gap) if slot and slot <= now + 30 else now
             if stop > now or when - now > MAX_WAIT:
                 c.execute("UPDATE kalshi_gate SET deferred=deferred+1 WHERE id=1")
@@ -190,6 +203,16 @@ def limited(retry_after, status=429):
     try:
         with closing(_open()) as c, c:
             last, streak = c.execute("SELECT last_limit,streak FROM kalshi_gate WHERE id=1").fetchone()
+            # After ten quiet minutes the no-header hold goes back to 60s.
+            # That must not erase an existing 30-minute four/minute ceiling.
+            if (status == 429 and last > 0 and 600 < now - last < recovery_seconds(streak)
+                    and os.getenv("SCOUT_KALSHI_RECOVERY_1214", "1") == "1"):
+                try:
+                    c.execute("CREATE TABLE IF NOT EXISTS kalshi_recovery "
+                              "(id INTEGER PRIMARY KEY CHECK(id=1), until REAL NOT NULL)")
+                    c.execute("INSERT OR REPLACE INTO kalshi_recovery VALUES(1,?)", (last + recovery_seconds(streak),))
+                except sqlite3.Error:
+                    pass  # still persist both provider holds below
             streak = min(3, streak+1) if 0 <= now-last <= 600 else 1
             if retry_after is None:
                 until = now + 60 * 2**(streak-1)

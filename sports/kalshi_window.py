@@ -46,7 +46,7 @@ def waiting(job, now):
             # entire sweep. Read but never mutate this budget from the scheduler.
             if os.getenv("SCOUT_KALSHI_RECOVERY_1214", "1") == "1":
                 last, streak = db.execute("SELECT last_limit,streak FROM kalshi_gate WHERE id=1").fetchone()
-                if last > 0 and streak >= 2 and 0 <= now - last < pace.recovery_seconds(streak):
+                if pace.recovering(db, now, last, streak):
                     n, first = db.execute(
                         "SELECT COUNT(*),MIN(at) FROM kalshi_recent WHERE at>?", (now - 60,)
                     ).fetchone()
