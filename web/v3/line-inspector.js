@@ -290,6 +290,74 @@
       .map(t => fact(t.label, t.value)).join('') : ''));
   }
 
+  // One observation at a time, in the exact same scope and order as Results.
+  // The real offer, played side, forecast, filters and history stay immutable.
+  function impact({r, list, line, side, sel, stat}) {
+    const n = list.length;
+    if (n < 3 || !num(line) || !['over','under'].includes(side)) return '';
+    const values = list.map(g => g.value);
+    const sum = total(values);
+    if (!num(sum)) return '';
+    const avg = sum / n;
+    const low = values.indexOf(Math.min(...values)), high = values.indexOf(Math.max(...values));
+    if (low === high) return '';
+    const picked = Number.isInteger(sel) && sel >= 0 && sel < n;
+    const first = picked ? sel : 0;
+    const candidates = [[first, picked ? 'Selected' : 'Latest'], [high, 'Highest'], [low, 'Lowest']];
+    const hit = v => side === 'over' ? v > line : v < line;
+    const hits = values.filter(hit).length, pushes = values.filter(v => v === line).length;
+    const meanText = v => fmt(v, 2);
+    const scale = Math.max(Math.abs(line-avg), Math.abs(line-(sum-values[high])/(n-1)),
+      Math.abs(line-(sum-values[low])/(n-1)));
+    if (!(scale > 0) || !num(scale)) return '';
+    const position = x => (50 + 44 * ((x - line) / scale)).toFixed(3) + '%';
+    const record = (h, p, count) => {
+      const dec = count - p;
+      return (dec ? h + '/' + dec + ' ' + cap(side) : 'No decisions') +
+        (p ? ' · ' + p + (p === 1 ? ' push' : ' pushes') : '');
+    };
+    const cell = (label, mean, tally) => '<div><dt>' + esc(label) + '</dt><dd>' +
+      esc(meanText(mean)) + '<small>' + esc(tally) + '</small></dd></div>';
+    const date = g => {
+      const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(g.date || ''));
+      if (!match || +match[2] < 1 || +match[2] > 12 || +match[3] < 1 || +match[3] > 31) return '';
+      return 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[+match[2]-1] + ' ' + Number(match[3]);
+    };
+    const frame = ([i], pos) => {
+      const g = list[i], without = (sum-g.value)/(n-1);
+      const after = record(hits - Number(hit(g.value)), pushes - Number(g.value === line), n-1);
+      const beforeGap = Math.sign(Number(meanText(avg)) - line);
+      const afterGap = Math.sign(Number(meanText(without)) - line);
+      const caption = !afterGap ? 'Average lands on ' + fmt(line) :
+        'Average ' + (beforeGap === afterGap ? 'stays ' : 'moves ') +
+        (afterGap > 0 ? 'above ' : 'below ') + fmt(line);
+      const who = [date(g), safe(g.opponent) ? String(g.opponent) : ''].filter(Boolean).join(' · ');
+      return '<div data-impact-panel="' + pos + '"' + (pos ? ' hidden' : '') + '>' +
+        '<div class="li-omit"><span>' + esc(who || 'Result ' + (n-i) + ' of ' + n) + '</span>' +
+        '<b>' + esc(fmt(g.value) + ' ' + stat) + '</b></div>' +
+        '<dl class="li-pair">' + cell('All ' + n, avg, record(hits, pushes, n)) +
+        cell('Without this ' + unit(r.sport, 1), without, after) + '</dl>' +
+        '<div class="li-scale" aria-hidden="true" style="--a:' + position(avg) + ';--b:' + position(without) +
+        '"><i></i><b></b><em></em></div><p class="li-explain">' +
+        esc(caption) + '</p></div>';
+    };
+    return '<section class="li-impact" aria-label="Impact on the historical average">' +
+      '<h5>What moves the average?</h5><p>Leave out one ' + unit(r.sport, 1) + ' to compare.</p>' +
+      '<div role="group" class="li-choices" aria-label="Result to leave out">' +
+      candidates.map(([,label], i) => '<button type="button" data-impact-choice="' + i +
+        '" aria-pressed="' + (i === 0) + '">' + label + '</button>').join('') +
+      '</div><div class="li-diff" aria-live="polite" aria-atomic="true">' +
+      candidates.map(frame).join('') + '</div></section>';
+  }
+
+  document.addEventListener('click', e => {
+    const button = e.target.closest && e.target.closest('#hub-detail.v3p-l3 .li-impact [data-impact-choice]');
+    if (!button) return;
+    const root = button.closest('.li-impact');
+    root.querySelectorAll('[data-impact-choice]').forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+    root.querySelectorAll('[data-impact-panel]').forEach(p => { p.hidden = p.dataset.impactPanel !== button.dataset.impactChoice; });
+  });
+
   // Remember only the fold for the open player and period. All numeric control values come
   // from a fresh render. The card can be rebuilt on any side, alternate, window or bar change.
   let opened = null;
@@ -327,7 +395,7 @@
       '<summary><span>Inspect ' + esc(title) + '</span><small>' + esc(workload ? 'Workload & pace' : 'Closest results') +
       '</small></summary><div class="li-content"><p class="li-byline">' +
       esc([r.player.name, stat, period, regulation ? 'Regulation time history' : ''].filter(Boolean).join(' · ')) + '</p>' +
-      (workload || edges(input)) + (explanation || comparison ? '<div class="li-sources">' + explanation + comparison + '</div>' : '') +
+      (workload || edges(input)) + impact(input) + (explanation || comparison ? '<div class="li-sources">' + explanation + comparison + '</div>' : '') +
       '<p class="li-note">Exploring past results leaves the forecast and grade unchanged.</p></div></details>';
   };
 })();
