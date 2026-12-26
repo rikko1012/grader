@@ -3808,6 +3808,7 @@ def _slip_pool(srv, sport, table, snap_at=None, stages=None, sources=None, *, vi
     # when the provider reuses an offer ID and the whole board refreshes.
     snap = dict(snap)
     if sources is not None:
+        snap["_selection"] = None
         sources[sport] = snap
     if snap_at is not None and isinstance(snap.get("at"), (int, float)):
         snap_at[sport] = _iso(snap["at"])
@@ -3987,6 +3988,14 @@ def _board_mark(srv, sport, snap, laid=None):
         return grade_every.mark(sport)                # the grades members still read, if there are any
 
 
+def _pool_result(sport, snap, hit):
+    # _slip_pool marks a private shallow copy. Capture immutable inputs
+    # while the pool lock is still held, never the live board or full pool.
+    if "_selection" in snap:
+        snap["_selection"] = hit[-3:]
+    return _held_legs(sport, hit[2]), hit[3]
+
+
 def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
     """The cached pool of one snapshot build. books_out receives the per-platform counts of that same build."""
     body, t_in = snap["body"], time.perf_counter()
@@ -3996,7 +4005,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
         if _pool_matches(hit, snap, sport) and hit[1] is table:
             if books_out is not None:
                 books_out.update(hit[4])
-            return _held_legs(sport, hit[2]), hit[3]
+            return _pool_result(sport, snap, hit)
         recs, rows, books, laps = [], [], {}, [t_in, time.perf_counter()]
         index = snap.get("index") or {}
         canon = _cs2_canon(index) if sport == "cs2" and cs2_canon_on() else {}
@@ -4082,7 +4091,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
         _pool_time(sport, laps + [time.perf_counter()])
         if books_out is not None:
             books_out.update(books)
-        return _held_legs(sport, legs), why
+        return _pool_result(sport, snap, _SLIP_POOL[sport])
 
 
 POOL_TIMES = {}                         # {sport: the steps of its last pool in seconds, how many were made, the slowest one}: /admin/timings
@@ -4565,6 +4574,14 @@ def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None):
     # A definitive withdrawal while the search ran already supersedes its
     # answer. Recheck just the selected legs before recording the batch.
     stamp = _gen_publication(sports, sources)
+    for sport, snap in sources.items():
+        selected = snap and snap.get("_selection")
+        if selected is not None:
+            # The grade or feed can change without a body replacement.
+            # Never stamp an old search with that newer publication.
+            grade = grade_every.mark(sport) if sport in NEW_SPORTS or gen_sports.board_on() else "off"
+            if selected != (grade, _gen_feeds(snap), sq.source_holds_on()):
+                return None
     end, selected = valid_until if valid_until is not None else float("inf"), {}
     # Display fields can be omitted from the wire without weakening a lock.
     for slip in (doc["slips"] if selected_slips is None else selected_slips):
@@ -4809,27 +4826,47 @@ def get_ev_slips(h, srv, q, member, scratch, name):
         return h.send(503, {'error': 'Prices are unavailable. Refresh and try again.'})
     if st != 200:
         return h.send(503, {'error': 'Prices are unavailable.'})
-    d = json.loads(body)
-    if (d['app'],d['entry'],d['n']) != (o['platform'],o['entry_type'],o['size']):
-        return h.send(400, {'error': 'Choose a verified payout and entry size.'})
-    # audit-ev-1210: only a leg with a book price can beat the entry, so an EV batch reads the sports this board prices; a CS2 or
-    # LoL box sent along removed nothing an EV slip could use, yet its AWPer-headshot count reached the shortage line on NBA
-    priced = {r.get('sport') for r in d.get('rows') or () if r.get('basis') == 'market'}
-    if any(s in priced for s in o['sports']):
-        o = dict(o, sports=tuple(s for s in o['sports'] if s in priced))
-    sports = o["sports"]
+    prices, sports = body, o["sports"]
+    seen = tuple(sorted(s for s, ok in allowed.items() if ok))
+    moved = b'{"error":"Prices changed. Refresh to see current lines."}'
+
     def revision():
-        # A stable line may have a new payout, a newly held player or a
-        # different source status. None of those require a second price read.
         return _gen_publication(sports), we.publication(srv, sports, time.time())
+
+    def generate():
+        # Only the shared leader decodes the full EV board. A waiter or a
+        # warm hit never needs a second parsed copy or an allocation slot.
+        import background_turn
+        with background_turn.allocation(440, kind="ev") as admitted:
+            if not admitted:
+                return 503, b'{"error":"Prices are unavailable. Refresh and try again."}'
+            if not we._valid_reply(srv, seen, prices) or mark != revision():
+                return 409, moved
+            d = json.loads(prices)
+            if (d['app'], d['entry'], d['n']) != (o['platform'], o['entry_type'], o['size']):
+                return 400, b'{"error":"Choose a verified payout and entry size."}'
+            # Only priced sports participate in the pool and its receipt.
+            priced = {r.get("sport") for r in d.get("rows") or () if r.get("basis") == "market"}
+            used = tuple(s for s in sports if s in priced) or sports
+            if not we._valid_reply(srv, seen, prices) or mark != revision():
+                return 409, moved
+            status, result = _generate(srv, dict(o, sports=used), d)
+            if isinstance(result, _GeneratedBatch) and used != sports:
+                result.priced_sports = used
+            return status, result
 
     try:
         mark = revision()
-        key = ('ws_ev_slips', hashlib.sha256(body).hexdigest(), json.dumps(o, sort_keys=True),
+        # Price bytes and their publication travel together. An intervening
+        # withdrawal must never attach old prices to a new generation.
+        if not we._valid_reply(srv, seen, prices):
+            return h.send(409, moved)
+        key = ('ws_ev_slips', hashlib.sha256(prices).hexdigest(), json.dumps(o, sort_keys=True),
                hashlib.sha256(repr(mark).encode()).digest())
-        st, body = srv.shared(key, lambda: _generate(srv, o, d), ttl=GEN_TTL)
-        if st == 200 and (mark != revision() or not _gen_current(body, sports)):
-            return h.send(409, {"error": "Prices changed. Refresh to see current lines."})
+        st, body = srv.shared(key, generate, ttl=GEN_TTL)
+        if st == 200 and (not we._valid_reply(srv, seen, prices) or mark != revision()
+                          or not _gen_current(body, getattr(body, "priced_sports", sports))):
+            return h.send(409, moved)
     except Exception:
         return h.send(503, {'error': 'Grader could not build slips just now. Try again.'})
     return h.send(st, body)

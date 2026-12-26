@@ -60,10 +60,15 @@ def kept(key, compute, ttl, *, wait_s=None):
         finally:
             _SLOTS.release()
         with _LOCK:
-            _KEPT[key] = (time.monotonic(), *run[1])
-            _KEPT.move_to_end(key)
-            while len(_KEPT) > KEEP:
-                _KEPT.popitem(last=False)
+            if run[1][0] == 200:
+                _KEPT[key] = (time.monotonic(), *run[1])
+                _KEPT.move_to_end(key)
+                while len(_KEPT) > KEEP:
+                    _KEPT.popitem(last=False)
+            else:
+                # Share a temporary denial with this flight only. A new
+                # request may already have a current board or enough memory.
+                _KEPT.pop(key, None)
         return run[1]
     finally:
         with _LOCK:
