@@ -59,8 +59,9 @@ CSS = (":root{color-scheme:dark;font-family:Arial,Helvetica,sans-serif;backgroun
        "a.skip{position:absolute;left:-9999px;top:8px;background:#2471ed;color:#fff;padding:12px 16px;border-radius:7px;z-index:9}"
        "a.skip:focus{left:16px}@media(max-width:640px){main{padding:24px 16px 48px}h1{margin-top:32px}}")
 
-AGE_LINE = ('Not affiliated with PrizePicks or Underdog. 18+ only (21+ where local law requires). Gambling problem? Call '
-            '<a href="tel:18004262537">1-800-GAMBLER</a>.')
+PLAY_NOTICE = ('18+ only (21+ where local law requires). Gambling problem? Call '
+               '<a href="tel:18004262537">1-800-GAMBLER</a>.')
+AGE_LINE = 'Not affiliated with PrizePicks or Underdog. ' + PLAY_NOTICE
 
 SUPPORT_EMAIL = "1time@1timeesports.com"            # the owner's public support address; the line appears with it (Apple asks for a way to reach us without Whop)
 CONTACT_HTML = ((f'<p>Email us at <a href="mailto:{SUPPORT_EMAIL}">{SUPPORT_EMAIL}</a>.</p>' if SUPPORT_EMAIL else "") +

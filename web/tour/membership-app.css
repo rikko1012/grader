@@ -1,0 +1,29 @@
+/* One quiet row for returning members and a single doorway to the source reviews. */
+#tour #dock .member-access{grid-column:1/-1;display:flex;align-items:center;justify-content:center;
+  border-top:1px solid #bfdcff1a;gap:14px;min-height:46px;margin-bottom:clamp(3px,1.35dvh,12px)}
+#tour[data-expanded] #dock .member-access{display:none}
+#tour #dock .member-access .have{height:44px;width:auto;min-width:55px;padding:0 6px;border:0}
+#tour #dock .member-access .have b{color:#a8ddff}
+#tour .member-reviews{display:inline-flex;align-items:center;min-height:44px;padding:0 5px;color:#deecfb;
+  font:590 14px/1.1 var(--body);letter-spacing:-.012em;white-space:nowrap;pointer-events:auto}
+#tour #dock .member-reviews:after{content:"";height:14px;border-right:1px solid #c8e6ff4a;position:relative;left:14px}
+#tour .member-reviews>span{color:#ffc56f;margin-right:5px;font-size:16px}
+#tour .member-reviews:active{opacity:.65}
+#tour .prohead .member-reviews{padding:0 8px}
+#tour[data-neat][data-stage=last] .gets li{letter-spacing:-.018em;font-size:clamp(13px,4vw,17px);line-height:1.38}
+#tour[data-neat][data-stage=last] .gets li>svg{flex:none}
+#tour[data-neat] #more .gets li:first-child{gap:8px}
+#tour[data-neat] #more .gets .plan-apps{margin-left:auto}
+#tour[data-neat][data-stage=last] .stop:after{border-radius:50%}
+@media(min-height:810px) and (min-width:385px){
+ #tour[data-neat][data-stage=last] #head{padding-top:19px}
+ #tour[data-cover][data-stage=door]:not([data-expanded]) #dock .member-access{min-height:50px}
+ #tour[data-cover][data-stage=door]:not([data-expanded]) #dock{row-gap:3px}
+}
+@media(max-width:359px){
+ #tour #dock .member-access{gap:8px}
+ #tour .member-reviews{font-size:13px}
+ #tour #dock .member-reviews:after{left:9px}
+ #tour[data-neat][data-stage=last] .gets li{gap:8px}
+ #tour[data-neat][data-stage=last] .gets svg{width:16px;height:16px}
+}

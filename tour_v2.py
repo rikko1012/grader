@@ -1,8 +1,8 @@
 """The product tour: /tour on the site (page(srv)), and what the iPhone app opens with for someone who is not signed in (app_page):
 an opening screen, the way in for people who have a membership already, the same tour, and a plan step of its own.
 
-One page, one request: the fonts, the logos and the first face travel inside it (scripts/build_tour_assets.py), so the first picture
-on screen is the finished one. The other faces are one strip that loads after it. Only published facts are used:
+The tour ships its text, controls, logos and primary evidence in the page.
+The app also preloads its lead portrait and display type. Only published facts are used:
 - the archived rows, example and saved slips of web/v3/landing-multi3.json, read from the board on iphone_welcome.VERSION
 - web/tour/day.json: the same morning's two other examples, the counts of its boards, the replacement and one more saved slip; and the
   other sports' boards with the day they were read (boards). The board step shows every sport there is a saved board of, each with its day
@@ -16,11 +16,13 @@ from __future__ import annotations
 import base64
 import importlib.util
 import json
+import math
 import os
 import re
 import threading
 import time
 from functools import lru_cache
+from html import escape
 
 import iphone_welcome
 import landing_multi2
@@ -52,7 +54,9 @@ APP_HEAD = ('<meta name="robots" content="noindex,nofollow">\n<meta name="format
             "var s=(history.state||{}).pgTour,L=localStorage,k=JSON.parse(L.getItem('pgDoor')||'null');"
             "if(k&&k.in===1&&Date.now()-Date.parse(k.on)<316e8||L.getItem('scout-tour-v1'))d.known=''"
             '}catch(e){}'
-            "d.open=s?s.in?'in':s.step<0?'':'tour':'account' in d||'known' in d||/^\\?signin_error=/.test(location.search)?'in':''"
+            # Only the default NBA cover matches the first frame sent by the server.
+            "var other=s&&(s.players||s.expanded||s.feature&&s.feature!=='nba');"
+            "d.open=s?s.in?'in':s.step<0&&!other?'':'tour':'account' in d||'known' in d||/^\\?signin_error=/.test(location.search)?'in':''"
             '})(document.documentElement.dataset)</script>')
 SCREEN = {False: 'data-scene="0"', True: 'data-app data-scene="door" data-stage="door"'}
 PARTS = ("title", "words", "who", "dock", "in")            # web/tour/app.html: what the opening screen and the way in say, there before any script
@@ -162,7 +166,9 @@ def _door(board):
     return [have[k] for k in DOOR if k in have]
 
 
-def _modes(source, day, sports, approved):
+def _modes(source, day, sports, approved, *, app=False):
+    fields = ("name", "sport", "stat", "line", "side", "g", "p", "per")
+    detail = ("team", "match", "role") if app else ()
     out = []
     for b in source.get("builds", []):
         if b["id"] not in landing_multi3.BUILDS or (b.get("app") and b["app"] not in approved):
@@ -173,8 +179,17 @@ def _modes(source, day, sports, approved):
         name, description, _, icon = landing_multi3.BUILDS[b["id"]]
         out.append(dict(id=b["id"], name=name, description=description, icon=icon,
                         app=b.get("app"), seen=b.get("seen"), fit=b.get("fit"),
-                        legs=[{k: r[k] for k in ("name", "sport", "stat", "line", "side", "g", "p", "per")} for r in b.get("legs", [])],
+                        legs=[{**{k: r[k] for k in fields}, **{k: r[k] for k in detail if r.get(k)}} for r in b.get("legs", [])],
                         why=[pair["text"] for pair in b.get("pairs", [])]))
+        if app and b["id"] == "around":
+            # Carry the recorded selection with the leg. Its position can change
+            # between views, and the highest grade need not be the chosen pick.
+            legs, index = out[-1]["legs"], b.get("anchor")
+            if type(index) is int and 0 <= index < len(legs):
+                leg = legs[index]
+                pick = f'{leg["name"]} {leg["side"].title()} {leg["line"]:g} {leg["stat"]}'
+                if b.get("pick") == pick:
+                    leg["anchor"] = True
     return out
 
 
@@ -213,6 +228,65 @@ def _uri(data: bytes, kind: str) -> str:
     return "data:" + kind + ";base64," + base64.b64encode(data).decode("ascii")
 
 
+def _poster(template, data):
+    """The first app frame must be complete before the replay JSON and scripts arrive."""
+    props, photos = data["props"], data["covers"]
+
+    def number(v):
+        return type(v) in (int, float) and math.isfinite(v)
+
+    def offer(sport, book):
+        return next((l for l in props.get(sport, {}).get("lines", ()) if l.get("app") == book and l.get("g")
+                     and number(l.get("p")) and 0 < l["p"] < 100 and number(l.get("line")) and l["line"] > 0), None)
+
+    def ten(p):
+        values = p.get("vals") or ()
+        return len(values) == 10 and all(number(v) and v >= 0 and int(v) == v for v in values)
+
+    p, leg = props.get("nba", {}), offer("nba", "prizepicks")
+    if not ("nba" in photos and p.get("stat") == "3-pointers made" and leg and leg["g"] == "B" and
+            leg.get("side") == "under" and number(p.get("proj")) and p["proj"] < leg["line"] and ten(p)):
+        return ""
+    streak = 0
+    for value in reversed(p["vals"]):
+        if value >= leg["line"]:
+            break
+        streak += 1
+    if streak < 5:
+        return ""
+    chapters = ["nba"]
+    nfl, hi, lo = props.get("nfl", {}), offer("nfl", "underdog"), offer("nfl", "prizepicks")
+    if ("nfl" in photos and nfl.get("stat") == "Receptions" and hi and lo and hi.get("side") == lo.get("side") == "under"
+            and hi["line"] - lo["line"] == .5 and hi["g"] != lo["g"] and number(nfl.get("proj"))
+            and ten(nfl) and lo["line"] in nfl["vals"]):
+        chapters.append("nfl")
+    cs = props.get("cs2", {})
+    duel = cs.get("duel") or {}
+    rivals = duel.get("rivals") or ()
+    if ("cs2" in photos and cs.get("stat") == "Headshots" and offer("cs2", "prizepicks")
+            and number(duel.get("me")) and duel["me"] > 0 and len(rivals) == 5
+            and all(len(r) >= 3 and number(r[2]) and r[2] >= 0 for r in rivals)):
+        chapters.append("cs2")
+    icons = {
+        "nba": '<circle cx="12" cy="12" r="9.5"/><path d="m5.3 18.7 13.4-13.4M5.3 5.3l13.4 13.4M3 9a8.3 8.3 0 0 1 12 12M9 3a8.3 8.3 0 0 0 12 12"/>',
+        "nfl": '<path d="M20.6 3.4C8.7 1.9 1.9 8.7 3.4 20.6 15.3 22.1 22.1 15.3 20.6 3.4ZM9 15l6-6m-6 3 3 3m0-6 3 3M4 14l6 6m4-16 6 6"/>',
+        "cs2": '<circle cx="12" cy="12" r="8"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6M11 12h2"/>',
+    }
+    run = ("Five", "Six", "Seven", "Eight", "Nine", "Ten")[streak - 5]
+    full_slip = any(m["id"] == "top" and m["legs"] for m in data.get("modes", ()))
+    return template.format(
+        name=escape(p["name"]), title=" ".join(f"<b>{escape(w)}</b>" for w in p["name"].split()),
+        kicker=escape(" · ".join(filter(None, ["NBA", p.get("role")]))),
+        match=escape(p["team"] + " vs " + p["opp"]), photo=escape(photos["nba"]),
+        line=f'{leg["line"]:.1f}', projection=f'{p["proj"]:.1f}', chance=f'{leg["p"]:.1f}',
+        app=data["logos"].index(leg["app"]), run=run,
+        lead="Every player prop." if full_slip else run + " straight unders.",
+        question="One board." if full_slip else "Why a B?",
+        arrow='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
+        chapters="".join(f'<button type="button" data-act="edition" data-id="{s}" aria-pressed="{str(s == "nba").lower()}"><svg viewBox="0 0 24 24" aria-hidden="true">{icons[s]}</svg>{s.upper()}</button>'
+                         for s in chapters))
+
+
 @lru_cache(maxsize=8)
 def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, app: bool, account, pay: bool, apple: bool = False,
             restore: bool = False, more: bool = True, direct: bool = False) -> bytes:
@@ -235,7 +309,7 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         "board": (board := _board(source, day, sports, approved)),
         "counts": {sp: b["counts"] for sp, b in boards.items() if sp in sports},
         "days": {sp: b["date"] for sp, b in boards.items() if sp in sports},           # the US day each board was read on
-        "modes": _modes(source, day, sports, approved),
+        "modes": _modes(source, day, sports, approved, app=app),
         "genie": _genie(first) if "nfl" in sports else [],
         "store": list(seo.WHOP_RATING) if seo.WHOP_RATING else [],
         "quote": next(({"text": q, "by": by} for q, by, site in reversed(start_v2.QUOTES) if not site), None),      # left on Whop itself
@@ -245,6 +319,8 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
     if not data["props"] or app and not _door(board):
         raise ValueError("no saved prop is left for the tour: its sports or apps are switched off")
     parts = dict.fromkeys(PARTS, "")
+    bar, full_slip = "", False
+    early_nav = poster = ""
     if app:
         data.update(door=_door(board), pay=pay, pick=plans.FEATURED)
         if apple:
@@ -254,18 +330,69 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         if direct:
             data["direct"] = True
         data["face"][DOOR[0][1]] = _uri(files["tour/door-face.webp"], "image/webp")
+        # Additional portraits are lazy requests only when these exact replay
+        # players appear in a builder ticket. Never send a name to a provider.
+        data["replay_faces"] = {
+            "cs2:ammar": iphone_welcome.PREFIX + "replay-cs2-ammar-e78f4c652f.webp",
+            "nba:Dyson Daniels": iphone_welcome.PREFIX + "replay-nba-daniels-b2335e9de5.webp",
+        }
+        data["covers"] = {key: iphone_welcome.PREFIX + src for key, name, src in (
+            ("nba", "Kyrie Irving", "replay-kyrie-6442.webp"),
+            ("nfl", "Ladd McConkey", "replay-ladd-4612826.webp"),
+            ("cs2", "nilo", "replay-nilo-20119.webp"),
+        ) if data["props"].get(key, {}).get("name") == name}
         parts = dict(re.findall(r"<!--part:([a-z]+)-->\s*(.*?)\s*(?=<!--part:|\Z)", files["tour/app.html"].decode("utf-8"), re.S))
         icon = _uri(files["tour/door-mark.webp"], "image/webp")
-        parts = {k: parts[k].replace("__AGE__", legal.AGE_LINE).replace("__ICON__", icon) for k in PARTS}
+        poster = _poster(parts["poster"], data)
+        full_slip = bool(poster and any(m["id"] == "top" and m["legs"] for m in data["modes"]))
+        # Only use reviewed public Whop quotes here. Site reviews require the
+        # current author's publication consent, which a cached replay cannot check.
+        data["whop_quotes"] = [{"text": q, "by": by} for q, by, site in start_v2.QUOTES if not site]
+        bar = parts["ask"]
+        review_link = ""
+        if data["whop_quotes"] or data["store"]:
+            label = '<span aria-hidden="true">★</span> ' + escape(str(data["store"][0])) + ' · ' if data["store"] else ''
+            review_link = ('<button type="button" class="member-reviews" data-act="reviews" aria-haspopup="dialog">'
+                           + label + 'Whop store reviews</button>')
+        parts["dock"] = parts["dock"].replace("__WHOP_REVIEWS__", review_link)
+        if not any(m["legs"] for m in data["modes"]):
+            parts["dock"] = parts["dock"].replace('data-act="auto"', 'data-act="auto" hidden')
+        early_nav = "<script>" + files["tour/early-app.js"].decode("utf-8") + "</script>"
+        parts = {k: parts[k].replace("__AGE__", legal.PLAY_NOTICE).replace("__ICON__", icon) for k in PARTS}
     # Page code first, then the pictures, the data last: nothing inside the data is ever read as a placeholder.
-    code = lambda *names: "\n".join(files[n].decode("utf-8") for n in names if n in files)      # noqa: E731
-    fill = {"/*TOUR_CSS*/": code("tour/tour.css", "tour/app.css"), "/*TOUR_JS*/": code("tour/plans.js", "tour/app.js", "tour/tour.js"),
-            "__HEAD__": APP_HEAD if app else SITE_HEAD, "__BAR__": "", "__SCREEN__": SCREEN[app],
+    def code(*names):
+        body = "\n".join(files[n].decode("utf-8") for n in names if n in files)
+        if app:
+            # Only the source includes these stand-alone development notes.
+            if names[0].endswith(".css"):
+                body = re.sub(r"/\*.*?\*/", " ", body, flags=re.S)
+            else:
+                body = re.sub(r"(?m)^[ \t]*//[^\n]*$", "", body)
+        return body
+
+    fill = {"/*TOUR_CSS*/": code("tour/tour.css", "tour/app.css", "tour/app-replay.css", "tour/compare-app.css", "tour/receipt-app.css", "tour/cover-app.css", "tour/study-app.css", "tour/studio-app.css", "tour/genie-app.css", "tour/membership-app.css", "tour/flow-app.css"),
+            "/*TOUR_JS*/": code("tour/plans.js", "tour/app.js", "tour/app-replay.js", "tour/compare-app.js", "tour/receipt-app.js", "tour/cover-app.js", "tour/ask-replay.js", "tour/genie-app.js", "tour/flow-app.js", "tour/tour.js"),
+            "__HEAD__": APP_HEAD + early_nav if app else SITE_HEAD, "__BAR__": bar,
+            "__SCREEN__": SCREEN[app] + (" data-cover" if poster else "") + (" data-full-slip" if full_slip else ""),
             **{"__" + k.upper() + "__": v for k, v in parts.items()}}
     html = files["tour/tour.html"].decode("utf-8")
+    if app:
+        html = html.replace('<div id="head">', '<div class="tour-scroll"><div id="head">', 1)
+        html = html.replace('<footer id="dock">', '</div><footer id="dock">', 1)
     for mark, text in fill.items():
         html = html.replace(mark, text)
     if app:                                                 # its first screens are written out above: nothing to hide without a script
+        early = '<link rel="preload" href="/iphone/PGWDisplay-ExtraBold.woff2" as="font" type="font/woff2" crossorigin>'
+        if poster and not account:
+            early += '<link rel="preload" href="/iphone/Archivo-854d.woff2" as="font" type="font/woff2" crossorigin>'
+            early += '<link rel="preload" href="' + data["covers"]["nba"] + '" as="image">'
+        # Reuse the iPhone asset cache on return visits. Send one sprite for every
+        # platform instead of embedding 42 KB of base64 in every private page.
+        logos = iphone_welcome.PREFIX + "tour-logos-26dd03b7db.webp"
+        early += '<link rel="preload" href="' + logos + '" as="image">'
+        html = html.replace("__LOGOS__", logos)
+        html = html.replace("<style>", early + "<style>", 1)
+        html = html.replace("__FONT_HEAD__", iphone_welcome.PREFIX + "PGWDisplay-ExtraBold.woff2")
         html = re.sub(r"<noscript>.*?</noscript>\s*", "", html, flags=re.S)
     if not str(account).startswith("apple-"):               # what only an Apple subscriber reads is on their page alone
         html = re.sub(r'[ \t]*<(button|p)\b[^>]*class="(?:cta )?a(?:end|due)"[^>]*>.*?</\1>\s*?\n|<span class="(?:aend|adue|ap)">.*?</span>', "", html)
@@ -276,13 +403,17 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         if not told:                                        # Dec 24: a style on this tag hid the mark for a day, and nobody was told anything
             raise ValueError("the tour's first tag cannot carry the account")
     for mark, (name, kind) in INLINE.items():
-        html = html.replace(mark, _uri(files[name], kind))
+        if mark in html:
+            html = html.replace(mark, _uri(files[name], kind))
     left = re.search(r"__[A-Z][A-Z_]+__|/\*TOUR_[A-Z]+\*/", html.replace("__TOUR_DATA__", "", 1))
     if left:
         raise ValueError("unfilled tour template: " + left.group(0))
     text = json.dumps(data, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     text = text.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
-    return html.replace("__TOUR_DATA__", text).encode("utf-8")
+    html = html.replace("__TOUR_DATA__", text)
+    if poster:
+        html = html.replace('<footer id="dock">', poster + '<footer id="dock">', 1)
+    return html.encode("utf-8")
 
 
 _LOCK = threading.Lock()
@@ -295,7 +426,11 @@ def _build(web_file, app: bool, account=False) -> bytes:
     sports = tuple(s for s in sports if s in landing_multi2.PROPS)     # the sports the home page names, so both say the same number
     apps = tuple(a for a in apps if a[0] not in landing_multi3.lm.DEAD_FEEDS)       # the landing pages' own list
     names = ["tour/tour.html", "tour/tour.css", "tour/tour.js", "tour/plans.js", "tour/day.json"]
-    names += ["tour/app.html", "tour/app.css", "tour/app.js", "tour/door-face.webp", "tour/door-mark.webp"] if app else []
+    names += ["tour/app.html", "tour/early-app.js", "tour/app.css", "tour/app.js", "tour/app-replay.css", "tour/app-replay.js",
+              "tour/compare-app.css", "tour/compare-app.js", "tour/receipt-app.css", "tour/receipt-app.js",
+              "tour/cover-app.css", "tour/study-app.css", "tour/cover-app.js", "tour/studio-app.css", "tour/door-face.webp", "tour/door-mark.webp",
+              "tour/ask-replay.js", "tour/genie-app.js", "tour/genie-app.css", "tour/membership-app.css",
+              "tour/flow-app.css", "tour/flow-app.js"] if app else []
     files = tuple((n, web_file(n)) for n in (*names, *(v[0] for v in INLINE.values())))
     face = web_file("iphone/" + iphone_welcome._PORTRAITS[("nfl", "LAC", "Ladd McConkey")])
     args = (sports, apps, files, web_file("v3/landing-multi3.json"), face, json.dumps(_plans_payload(), separators=(",", ":")),
