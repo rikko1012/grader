@@ -248,15 +248,19 @@ def _findings(sport, row, key, signature, start, evidence=None):
             item = repr((key[1], signature[1], *signature[4:7])).encode("utf8", "surrogatepass")
             ident = int.from_bytes(hashlib.blake2b(item, digest_size=16).digest(), "big")
             flags = (status == "history_ready") | projected << 1 | decision << 2 | letter << 3
-            evidence.append((ident << 4) | flags)
+            # A temporary fifth bit identifies numbers that the old monitor
+            # counted only because an app multiplier provided a fallback.
+            evidence.append((ident << 5) | (numeric and payout_only) << 4 | flags)
     if eligible and status == "history_ready":
         yield "tracked"
         if payout_only:
             yield "tracked_payout"
+            if numeric:
+                yield "payout_projected"
         if projected:
             yield "projected"
-        if not payout_only and _number(prob) and s.get("side") in ("over", "under"):
-            yield "estimated"
+        if _number(prob) and s.get("side") in ("over", "under"):
+            yield "payout_estimated" if payout_only else "estimated"
         if s.get("forecast_at") and _ts(s["forecast_at"]):
             yield "forecast_dated"
         if o.get("platform") == "underdog" and any(
@@ -295,11 +299,11 @@ def _findings(sport, row, key, signature, start, evidence=None):
         yield "no_quote_time"
 
 
-def _evidence(rows):
+def _evidence(rows, market):
     """Order-independent membership and flags. Never persist a row key or a list of digests."""
     members, parts = 0, {}
     for value in sorted(rows):
-        ident = value >> 4
+        ident = value >> 5
         members ^= ident
         parts.setdefault(str(ident >> 125), []).append(value)
     # Eight fixed partitions let a partial rotation retain review of stable
@@ -309,8 +313,12 @@ def _evidence(rows):
         check = 0
         if len(values) > 1:
             for value in values:
-                check ^= (value >> 4) & 0xffffffff
+                check ^= (value >> 5) & 0xffffffff
         result[key] = f"{check:08x}" + "".join("0123456789abcdef"[v & 15] for v in values)
+        if market.get("payout_only"):
+            mask = "".join("2" if v & 16 else "0" for v in values).lstrip("0")
+            if mask:
+                market.setdefault("payout_flags", {})[key] = mask
     return members, result
 
 
@@ -370,7 +378,7 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
             book[k] += 1
     for name, values in evidence.items():
         if values:
-            groups[name]["membership"], groups[name]["flags"] = _evidence(values)
+            groups[name]["membership"], groups[name]["flags"] = _evidence(values, groups[name])
     for book in books.values():
         totals.update(book)
     if same:
@@ -753,6 +761,11 @@ def _forecast_breaks(item, mem, now):
             if metrics.get(signal):
                 checked[signal] = True
             elif same_slate and previous.get(signal):
+                # The previous boolean signal could have come entirely from
+                # these still present display estimates. Migrate it once.
+                if (not mem.get("projection_basis") and signal in ("projected", "estimated")
+                        and metrics.get("payout_" + signal)):
+                    continue
                 checked[signal] = True
                 lost[signal] += 1
         current[key] = checked
@@ -764,12 +777,13 @@ _SIGNALS = (("history", "tracked"), ("projections", "eligible_projected"),
             ("decisions", "eligible_decisions"), ("letters", "eligible_letters"))
 
 
-def _moved(before, group, market, same):
+def _moved(before, group, market, same, payout_flags):
     """A gain on one future offer cannot cover a loss on another one."""
     high, watch = Counter(), Counter()
     prior = _obj(before.get("flags"))
     possible = _obj(before.get("review_flags"))
     current = group["flags"] = {}
+    reclassified = 0
     for key, block in _obj(market.get("flags")).items():
         current[key] = block
         old = prior.get(key)
@@ -782,6 +796,13 @@ def _moved(before, group, market, same):
         now = int(block[8:], 16)
         past = int(old[8:], 16)
         carry = int(possible.get(key, "0"), 16)
+        if key in payout_flags:
+            # Only the projection bit for a matching numeric fallback changed
+            # meaning. Preserve history, decisions and evidence on other rows.
+            proxy = int(payout_flags[key], 16)
+            reclassified += (past & proxy).bit_count()
+            past &= ~proxy
+            carry &= ~proxy
         confirmed = (past & ~now) if same else 0
         review = ((carry | past) & ~now) & ~confirmed
         if not (confirmed or review):
@@ -794,7 +815,7 @@ def _moved(before, group, market, same):
         for bit, (name, _) in enumerate(_SIGNALS):
             high[name] += (confirmed & (one << bit)).bit_count()
             watch[name] += (review & (one << bit)).bit_count()
-    return high, watch
+    return high, watch, reclassified
 
 
 def _sample_losses(item, mem, now):
@@ -816,10 +837,15 @@ def _sample_losses(item, mem, now):
         group = current[key] = dict(n=n, until=start, members=market["membership"])
         same = before.get("n") == n and before.get("members") == group["members"]
         departed = max(0, before.get("n", 0) - n)
-        moved, possible = _moved(before, group, market, same)
+        legacy = _obj(market.get("payout_flags")) if not mem.get("projection_basis") else {}
+        moved, possible, adjusted = _moved(before, group, market, same, legacy)
+        if legacy and (not same or not before.get("flags")):
+            # A rotated population can support only an aggregate review.
+            adjusted = sum(int(value, 16).bit_count() for value in legacy.values())
         for name, field in _SIGNALS:
             have = market.get(field, 0)
-            high = before.get(name, 0)
+            discount = adjusted if name == "projections" else 0
+            high = max(0, before.get(name, 0) - discount)
             group[name] = max(high, have) if same else have
             drop = max(group[name] - have, moved[name])
             if drop:
@@ -828,7 +854,7 @@ def _sample_losses(item, mem, now):
                 # A letter can legitimately become a model Lean. It still has
                 # a decision, so the letter change alone stays review-only.
                 severe |= name != "letters" and drop >= 5 and 4 * drop >= high
-            target = before.get("prior_" + name, high) - departed
+            target = before.get("prior_" + name, before.get(name, 0)) - departed - discount
             # Replacement offers may carry a valid Lean where a departed
             # one had a letter. Only compare decisions on matched offers.
             if not same and name in ("decisions", "letters"):
@@ -888,6 +914,9 @@ def assess(sport, data, mem, now, up):
         removed, degraded = _breaks(item, mem, now)
         missing = _forecast_breaks(item, mem, now)
         lost, review, severe = _sample_losses(item, mem, now)
+        # Both tables now contain only the new definition. Unverified reads
+        # and unconfirmed empty boards never finish this migration.
+        mem["projection_basis"] = "athlete"
     text = f"{n['listed']:,} listed, {n['history_ready']:,} with history, {n['no_projection']:,} without a projection"
     losses = sum(n[k] for k in HARD)
     if losses:
