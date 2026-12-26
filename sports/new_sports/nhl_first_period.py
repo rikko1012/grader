@@ -161,12 +161,23 @@ def _shots(game, feed, rail):
     return teams, players, totals, first
 
 
-def reconcile(game, feed, rail, reports):
-    teams, roster, totals, first = _shots(game, feed, rail)
-    ice = {side: _ice(reports[side], game, side) for side in teams.values()}
+def reconcile(game, feed, rail, reports, *, unreported=None):
+    checked = _shots(game, feed, rail)
+    ice = {side: _ice(reports[side], game, side) for side in checked[0].values()}
+    return _join(checked, ice, unreported)
+
+
+def _join(checked, ice, unreported):
+    teams, roster, totals, first = checked
     evidence = {}
     for pid, (team, num, position) in roster.items():
-        if position not in ("C", "D", "L", "R") or num not in ice[teams[team]]:
+        if position not in ("C", "D", "L", "R"):
+            continue
+        if num not in ice.get(teams[team], {}):
+            # Only an absent shift row can be weaker than an earlier reading.
+            # This is not participation evidence and never enters a packet.
+            if unreported is not None:
+                unreported[f"nhl:nhl:{pid}"] = (team, position, totals[pid], first[pid])
             continue
         seconds, whole, shifts = ice[teams[team]][num]
         if seconds == 0 and first[pid]:
@@ -180,8 +191,9 @@ def active(eid):
     return bool(re.fullmatch(r"nhl:nhl:20[0-9]{2}02[0-9]{4}", eid))
 
 
-def collect(game, client, pair=None):
+def collect(game, client, pair=None, unreported=None):
     """Use only the official game links, validated against the original game identifier."""
+    checked, links, ice = None, {}, {}
     try:
         gid, season = str(game["id"]), str(game["season"])
         require(active("nhl:nhl:" + gid) and game["gameType"] == 2
@@ -190,21 +202,57 @@ def collect(game, client, pair=None):
             base = f"https://api-web.nhle.com/v1/gamecenter/{gid}/"
             pair = json.loads(client.get(base + "play-by-play")), json.loads(client.get(base + "right-rail"))
         feed, rail = pair
-        reports = {}
+        # These two sources can already contradict an old shot count even
+        # when a subsequent time-on-ice report fails to load.
+        checked = _shots(game, feed, rail)
         for side, letter in (("home", "H"), ("away", "V")):
             url = f"https://www.nhl.com/scores/htmlreports/{season}/T{letter}{gid[4:]}.HTM"
             require(rail["gameReports"]["toi" + side.title()] == url)
-            parser = _Rows()
-            parser.feed(client.get(url))
-            parser.close()
-            reports[side] = parser.rows
-        return reconcile(game, feed, rail, reports)
+            links[side] = url
     except HTTPError as exc:
         if getattr(exc.response, "status_code", None) not in (400, 404, 410):
             raise
     except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError):
         pass
-    return {}
+    if checked is None:
+        return {}
+    # Check each validated link at most once. A missing home report cannot
+    # hide an away correction. Always propagate source holds immediately.
+    for side, url in links.items():
+        try:
+            parser = _Rows()
+            parser.feed(client.get(url))
+            parser.close()
+            ice[side] = _ice(parser.rows, game, side)
+        except HTTPError as exc:
+            if getattr(exc.response, "status_code", None) not in (400, 404, 410):
+                raise
+        except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError):
+            pass
+    proof = _join(checked, ice, unreported)
+    if len(ice) != 2:
+        # A single side may disqualify a prior reading. It cannot supply a
+        # fresh observation. Keep the extra details only for comparison.
+        if unreported is not None:
+            unreported.update(proof)
+        proof = {}
+    if not proof and unreported is not None and not unreported:
+        # All reported identities conflict. Explicit rejections distinguish
+        # this case from a complete outage with no checked information.
+        unreported.update({f"nhl:nhl:{pid}": None for pid in checked[1]})
+    return proof
+
+
+def unchanged(box, prior, check):
+    """Compare every available fact. A prior packet still needs its original box."""
+    if not check or not box or status(box, prior) is None:
+        return False
+    played, total, shifts, pos = prior["context"]["first_period"]
+    shots = prior["stats"].get(FIELD, 0)
+    if len(check) == 4:
+        return check == (box["team"], pos, total, shots)
+    return (len(check) == 7 and abs(box["stats"]["minutes"] * 60 - check[3]) < .00001
+            and check == (box["team"], pos, total, check[3], shifts, played, shots))
 
 
 def add(fact, box, proof):
