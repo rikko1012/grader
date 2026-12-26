@@ -527,8 +527,19 @@
      A price shows only while it is current and the match has not started (the server's clock); no price = nothing is said. Display only. */
   var TO = {}, TO_SPORTS = {cs2: 1, lol: 1, nba: 1, nfl: 1, soccer: 1, tennis: 1, dota: 1, valorant: 1, cod: 1, nhl: 1, cbb: 1, cfb: 1, mlb: 1, wnba: 1};
   var toExpiry = 0, toPaused = false, toEnded = false;
+  /* A phone can ask for the odds of several sports at once from the visible rows,
+     held cards and research. Share one background read. A tapped card can go
+     straight through alongside it, picking up any callers already waiting. */
+  var toQueue = new Map();
+  function toNext() {
+    if (toPaused || document.hidden || !toQueue.size) return;
+    var open = toOpen();
+    toLoad(toQueue.has(open) ? open : toQueue.keys().next().value);
+  }
   function toClear() {
     toPaused = true;
+    toQueue.forEach(function (resolve) { resolve(null); });
+    toQueue.clear();
     clearTimeout(toExpiry);
     Object.keys(TO).forEach(function (sport) {
       var e = TO[sport];
@@ -557,6 +568,11 @@
     var e = TO[sport] || (TO[sport] = {at: 0, served: 0, due: 0, misses: 0, doc: null});
     if (e.busy) return e.busy;
     if (Date.now() < e.due || document.hidden) return Promise.resolve(e);
+    var running = Object.keys(TO).filter(function (s) { return TO[s].busy; }).length;
+    if (running && (running > 1 || toOpen() !== sport)) {
+      if (!e.waiting) e.waiting = new Promise(function (resolve) { toQueue.set(sport, resolve); });
+      return e.waiting;
+    }
     clearTimeout(e.timer);
     e.busy = window.scoutTeamRead(sport).then(function (answer) {
       if (TO[sport] !== e) return;
@@ -578,10 +594,16 @@
     }).then(function () {
       if (TO[sport] !== e) return null;
       e.busy = null;
+      toNext();
       if (toOpen() === sport) schedule();
       if (V.teamPrices.changed) V.teamPrices.changed(sport, e);
       return e;
     });
+    if (e.waiting) {
+      toQueue.get(sport)(e.busy);
+      toQueue.delete(sport);
+      e.waiting = null;
+    }
     return e.busy;
   }
   V.teamPrices = {
@@ -646,6 +668,7 @@
   function toForeground() {
     if (document.hidden) return;
     toResume();
+    toNext();
     if (V.teamPrices.retry) Object.keys(TO).forEach(function (sport) {
       var e = TO[sport];
       if (e.error && e.misses && !e.busy && e.due <= Date.now()) V.teamPrices.retry(sport);
