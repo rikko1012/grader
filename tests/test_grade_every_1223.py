@@ -69,6 +69,10 @@ def test_every_line_a_member_can_take_has_a_grade_and_a_stake():
             assert s["grade"] is None and s["units"] is None and 0 < s["p_side"] < 1 and s["hold"]
             continue
         assert s["side"] in ("over", "under") and r["offer"][s["side"]]["offered"], r["offer"]["offer_id"]
+        if r["offer"]["offer_id"] == "o11":
+            assert s["offer_fact"]["actionable"] is False and s["units"] == 0 and s["grade"] is None
+            assert not r["slip_ok"]
+            continue
         assert 0 < s["p_side"] < 1 and s["units"] > 0 and not s.get("hold") and s["stake_reason"]
         assert s["grade"] or r["sport"] == "cs2"
         assert s["p_side"] >= .5 or s["grade"] == "D"
@@ -76,14 +80,16 @@ def test_every_line_a_member_can_take_has_a_grade_and_a_stake():
     assert out["o13"]["scout"]["units"] == .5 and out["o13"]["scout"]["grade"] is None          # CS2 prints its own Lean wording
 
 
-def test_a_side_less_likely_than_not_is_d_with_the_smallest_stake():
+def test_generic_one_sided_grade_cannot_replace_a_soccer_unavailable_side():
     out = read(g.board_body("nba", body(*OPEN)))
-    for oid, p in (("o4", None), ("o11", .118)):
-        s = out[oid]["scout"]
-        assert (s["side"], s["grade"], s["units"]) == ("over", "D", .1)
-        assert "offers Over only; Under is the likelier side" in s["validation"]["detail"]
-        assert p is None or s["p_side"] == pytest.approx(p)
-        assert "offer_fact" not in s
+    ordinary = out["o4"]["scout"]
+    assert (ordinary["side"], ordinary["grade"], ordinary["units"]) == ("over", "D", .1)
+    assert "offers Over only; Under is the likelier side" in ordinary["validation"]["detail"]
+    assert "offer_fact" not in ordinary
+    soccer = out["o11"]["scout"]
+    assert (soccer["side"], soccer["grade"], soccer["units"]) == ("over", None, 0)
+    assert soccer["p_side"] == pytest.approx(.118)
+    assert soccer["offer_fact"] == {"actionable":False, "model_side":"under", "model_p":.882}
 
 
 def test_the_models_own_stake_is_never_changed():
