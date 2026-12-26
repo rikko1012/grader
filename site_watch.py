@@ -223,7 +223,7 @@ RULES = (
     Rule("soccer_grades", GRADES, "Soccer grades", "Soccer grades are not being refreshed", 30 * M, 60 * M, side=_S),
     Rule("tennis_grades", GRADES, "Tennis grades", "Tennis grades are not being refreshed", 30 * M, 60 * M, side=_S),
     Rule("newer_grades", GRADES, f"{NEWER} forecasts", "", 2 * H, side=_S),
-    Rule("daily_check", GRADES, "Daily grading check", "The daily grading check has not run for two days", 30 * H, 50 * H, side=_S),
+    Rule("daily_check", GRADES, "Daily grading check", "The daily grading check is incomplete or overdue", 30 * H, 50 * H, side=_S),
     Rule("self_check", GRADES, "Extreme-chance check of every board", "The check for extreme chances is failing or holds many lines back",
          9 * H, 15 * H),                                                                                 # it runs every three hours
     # ---- results
@@ -621,14 +621,21 @@ def read_away(doc, mem, now):
                 f"{int(away)} of {int(n)} people with a sign-in got only refusals since the last look" if away else "")
 
 
-def read_audit(doc, now):
+def read_audit(doc, now, mem=None):
     """The extreme-chance check of every board (self_audit), every three hours. What it finds it holds back by itself, so a few held lines are
     its daily work. doc: {"on", "at", "unread": the sports it could not read, newest run first, "held"}, None = not known."""
     at = _past(_d(doc).get("at"), now)
+    first = mem.setdefault("first", {}) if mem is not None else {}
     if _d(doc).get("on") is False:
+        first.pop("self_check", None)
         return SWITCHED_OFF
     if at is None:
+        if _d(doc).get("on") is True and doc.get("overdue") is True:
+            return Seen("wrong", None, "The first audit is overdue", still=True)
+        if mem is not None:
+            return _unseen("self_check", now - first.setdefault("self_check", now), "Waiting for a completed audit")
         return UNKNOWN
+    first["self_check"] = at
     runs, held = [set(map(str, u or ())) for u in list(_d(doc).get("unread") or ())[:2]], int(_num(doc.get("held")) or 0)
     twice, now_ = runs[0] & runs[1] if len(runs) > 1 else set(), runs[0] if runs else set()
     name = lambda x: ", ".join({"cs2": "CS2", "lol": "LoL", **LEAGUES}.get(k, k.capitalize()) for k in sorted(x))      # noqa: E731
@@ -637,6 +644,9 @@ def read_audit(doc, now):
         return Seen("wrong", seen.age_s, f"Could not read {name(twice)} at the last two runs")
     if held >= HELD_MANY:
         return Seen("wrong", seen.age_s, seen.note)
+    if seen.level != "wrong" and doc.get("findings"):
+        urgent, incomplete, note = doc["findings"]
+        return Seen("wrong" if urgent else "look", seen.age_s, note, still=incomplete)
     return Seen("look", seen.age_s, f"Could not read {name(now_)} at the last run") if now_ and seen.level == "good" else seen
 
 
@@ -845,6 +855,61 @@ def _inventory_seen(doc, lg, bk, base, mem, now):
     return base
 
 
+def _upstream_alerts(out, doc, jobs, first, now):
+    """A completed worker can still report a provider or publication failure.
+    Use the service's classifications, never provider messages or identifiers."""
+    def review(rid, note):
+        if out[rid].level == "good":  # never downgrade an outage or revive a disabled check
+            out[rid] = Seen("look", out[rid].age_s, note)
+
+    for sport in ("soccer", "tennis"):
+        row = _d(_d(doc.get("expansion_learning")).get(sport))
+        if row.get("enabled") is False or _num(row.get("forecasts_age_s")) is not None:
+            first.pop(f"missing_{sport}_forecasts", None)
+    alerts = doc.get("alerts")
+    for item in alerts[:512] if isinstance(alerts, list) else ():
+        item = _d(item)
+        code, detail = item.get("code"), _d(item.get("detail"))
+        if item.get("level") not in ("warn", "page"):
+            continue
+        if code in ("job_failing", "job_over_cap", "job_starved", "grading_job_stale"):
+            name = detail.get("job")
+            if not isinstance(name, str) or _d(jobs.get(name)).get("enabled") is not True:
+                continue
+            review("jobs_behind", "The service flagged a delayed or failing job")
+            sport, _, kind = name.partition("-")
+            if sport in ("soccer", "tennis") and kind in ("quotes", "history", "learning"):
+                rid = sport + ("_lines" if kind == "quotes" else "_grades")
+                review(rid, "The service flagged a delayed or failing update")
+        elif code in ("pp_soccer_tab_stale", "pp_soccer_tab_unmapped", "pp_soccer_tab_renamed"):
+            review("soccer_lines", "A PrizePicks soccer tab needs review")
+        elif code == "pp_soccer_board_drop":
+            at = _past(detail.get("at"), now)
+            if (at and now - at <= 15 * M and detail.get("cause") in
+                    ("rate_limited", "read_failed", "partial_response", "not_reread", "unmapped", "state_lost")):
+                review("soccer_lines", "A recent drop in PrizePicks soccer lines needs review")
+        elif code in ("daily_grading_incomplete", "daily_grading_held", "daily_report_unpublished"):
+            if _d(jobs.get("grades-daily")).get("enabled") is True:
+                if item["level"] == "page" and code != "daily_report_unpublished":
+                    out["daily_check"] = Seen("wrong", out["daily_check"].age_s, "The daily report is incomplete or held", still=True)
+                else:
+                    review("daily_check", "The daily report is awaiting publication")
+        elif detail.get("sport") in ("soccer", "tennis"):
+            sport = detail["sport"]
+            rid = f"{sport}_grades"
+            row = _d(_d(doc.get("expansion_learning")).get(sport))
+            if row.get("enabled") is not True:
+                continue
+            if code in ("expansion_history_partial", "expansion_learning_step_error"):
+                review(rid, "Part of the history or grading run failed")
+            elif (code == "expansion_forecasts_stale" and item["level"] == "page"
+                  and row.get("forecasts_age_s") is None):
+                # Only the service knows whether forecast publication is required.
+                age = now - first.setdefault(f"missing_{sport}_forecasts", now)
+                out[rid] = Seen("wrong" if age > BY_ID[rid].wrong_s else "look", age,
+                                "No required forecast publication was found", still=True)
+
+
 def read_sports_doc(doc, mem, now, up=False):
     """{row id: Seen} from the sports service's ops document. doc None = its report did not load; up = does it answer at all?
     mem: what earlier looks remember, changed in place."""
@@ -979,6 +1044,7 @@ def read_sports_doc(doc, mem, now, up=False):
     a = _num(_d(_d(_d(doc.get("prebuilt")).get("snapshots")).get("slips_pool")).get("age_s"))
     out["slip_list"] = UNKNOWN if a is None else by_age("slip_list", a)
     saved("daily_check", _d(doc.get("grades_daily")).get("last_run_at"))
+    _upstream_alerts(out, doc, jobs, first, now)
     settled = _d(doc.get("settle_stages"))
     saved("sports_results", settled.get("at") if settled.get("finished") is not False else None, "settle")
     job("sports_slips", "picks-settle", "slips-settle")
@@ -1169,7 +1235,7 @@ def judge(facts, state, now):
     seen["web_errors"] = errors_seen(prev.get("site"), cur.get("site"), facts.get("failing") or "")
     seen["web_refused"] = _part(read_away, facts.get("people"), mem, now)
     seen["site_slow"] = _part(read_pace, {"pulses": facts.get("pulses"), "before": prev.get("pace_before"), "after": cur.get("pace")}, now)
-    seen["self_check"] = _part(read_audit, facts.get("audit"), now)
+    seen["self_check"] = _part(read_audit, facts.get("audit"), now, mem)
     o = _past(state.get("outside_at"), now)
     seen["outside_look"] = by_age("outside_look", max(0.0, now - o), "Anybody can read it, so this is no proof that GitHub did") if o \
         else Seen("unknown" if up_s < GRACE_S else "look", None, "Not seen yet")
@@ -1777,9 +1843,45 @@ def _quiet(fn, default=None):
 def _audit():
     """The self-check's last runs, for read_audit()."""
     import self_audit
-    st = self_audit.status()
-    return {"on": bool(st.get("enabled")), "at": st.get("last_run_at"), "held": st.get("held"),
-            "unread": [list(_d(h).get("unread") or ()) for h in reversed((st.get("history") or [])[-2:])]}
+    st = _d(self_audit.status())
+    if type(st.get("enabled")) is not bool:
+        return None
+    doc = {"on": st["enabled"], "at": st.get("last_run_at"), "held": st.get("held"),
+           "unread": [list(_d(h).get("unread") or ()) for h in reversed((st.get("history") or [])[-2:])]}
+    if not doc["on"] or _ts(doc["at"]) is None:
+        if st.get("overdue") is True:
+            doc["overdue"] = True
+        return doc
+    # The last run has details the short history omits. Never copy a card
+    # example, provider message or player key to the watch record.
+    run = _d(st.get("last"))
+    if not run:
+        return doc
+    if _ts(run.get("at")) != _ts(doc["at"]):
+        doc["findings"] = (False, True, "The audit summary and details are from different runs")
+        return doc
+
+    def count(record, key):
+        n = record.get(key)
+        return n if type(n) is int and 0 < n <= 1_000_000 else 0
+
+    cards = [_d(_d(run.get("cards")).get(sport)) for sport in ("nba", "nfl")]
+    leaks = sum(count(c, "ladder_leak") for c in cards)
+    outside = sum(count(c, "outside_validated_population") for c in cards)
+    unread = sum(max(count(c, "unread"), count(c, "failed")) for c in cards)
+    dota = count(_d(_d(_d(run.get("sports")).get("dota")).get("counts")), "dota_fail")
+    health = run.get("health") or []
+    details = [f"{n} {label}" for n, label in (
+        (leaks, "withheld probabilities shown"), (outside, "outside the validated population"),
+        (unread, "cards not verified"), (dota, "Dota checks failed"),
+        (len(health) if isinstance(health, list) else 1, "service checks flagged")) if n]
+    if details:
+        incomplete = bool(unread or (isinstance(health, list) and
+                          any(k in ("nba_cards_unread", "nfl_cards_unread") for k in health[:128])))
+        doc["findings"] = (bool(leaks or outside), incomplete, ", ".join(details))
+    elif run.get("clean") is False and not doc["held"] and not run.get("unread") and not any(doc["unread"]):
+        doc["findings"] = (False, True, "The last audit reported a failure without a breakdown")
+    return doc
 
 
 def _routes():
@@ -1968,8 +2070,7 @@ def look(srv, now=None):
 
 def _startup_coverage(srv, now):
     """Inspect only local board caches. Never advance the full watch or run a repair."""
-    if (not enabled() or not _on("SCOUT_MEMBER_COVERAGE", None)
-            or not callable(getattr(sys.modules.get("grade_every"), "enabled", None))):
+    if not enabled() or not _on("SCOUT_MEMBER_COVERAGE", None) or not member_coverage.reader_ready():
         return
     coverage = _board_totals(now, wait=18.0)
     since = _num(_d(getattr(srv, "STATS", None)).get("since"))

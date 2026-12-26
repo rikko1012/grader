@@ -237,7 +237,18 @@ def _supported_stake(rec, original):
     allocation = raw.get("units_model") if _num(raw.get("units_model")) else raw.get("units")
     zero = (dota and raw.get("forecast_at") and raw.get("model_version") and
             _num(allocation) and allocation == 0)
-    if not usual and not research and not prior and not zero:
+    # The raw line can permit manual entry even though the native model
+    # picked the unavailable side. A fallback reading still needs its own
+    # evidence. Check the explicit windows below, never a compact omission.
+    # A compact board can omit the history for a verified dated sport
+    # forecast. A zero-game log is different from an omitted window.
+    counted_empty = (isinstance(h, dict) and isinstance(h.get("l10"), dict)
+                     and h["l10"].get("n") == 0)
+    derived = (s.get("ga") == MARK and s.get("ap") and rec.get("research_only") is True
+               and rec.get("slip_ok") is False and
+               (counted_empty or s["ap"] in ("payout", "books") or not raw.get("forecast_at")
+                or source.get("research_only") is True))
+    if not usual and not research and not prior and not zero and not derived:
         return rec
     for model in (s, raw):
         own = model.get("units_model", model.get("units") if not model.get("ap") else None)

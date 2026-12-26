@@ -202,8 +202,15 @@ def _findings(sport, row, key, signature, start, evidence=None):
         yield "research"
     status = _history(row)
     yield status
-    projected = _number(s.get("projection"))
-    if not projected:
+    numeric = _number(s.get("projection"))
+    # An app multiplier can be converted into a display estimate even
+    # when an athlete's forecast is missing. Never use that conversion
+    # as proof the player's projection survived on an unchanged market.
+    payout_only = s.get("ap") == "payout"
+    projected = numeric and not payout_only
+    if payout_only:
+        yield "payout_only"
+    if not numeric:
         yield "no_projection"
     prob = s.get("p_side")
     if prob is None:
@@ -244,9 +251,11 @@ def _findings(sport, row, key, signature, start, evidence=None):
             evidence.append((ident << 4) | flags)
     if eligible and status == "history_ready":
         yield "tracked"
+        if payout_only:
+            yield "tracked_payout"
         if projected:
             yield "projected"
-        if _number(prob) and s.get("side") in ("over", "under"):
+        if not payout_only and _number(prob) and s.get("side") in ("over", "under"):
             yield "estimated"
         if s.get("forecast_at") and _ts(s["forecast_at"]):
             yield "forecast_dated"
@@ -377,8 +386,9 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
             lost = count - result_meta["price_counts"].get(name, {}).get(app, 0)
             if lost > 0:
                 totals["missing_prices"] += lost
-    if totals["tracked"] and not (totals["estimated"] and totals["projected"]):
-        totals["missing_forecasts"] = totals["tracked"]
+    expected = totals["tracked"] - totals["tracked_payout"]
+    if expected and not (totals["estimated"] and totals["projected"]):
+        totals["missing_forecasts"] = expected
     inventory = _obj(source_meta.get("coverage"))
     supplied = inventory.get("current_offers")
     if supplied is not None:
@@ -649,6 +659,11 @@ def _observe(sport, now, grader):
             "evidence": "served" if proof else "current" if aligned else "unmatched"}
 
 
+def reader_ready():
+    """Read-only. The startup check cannot initialize a board or one of its readers."""
+    return callable(getattr(sys.modules.get("grade_every"), "enabled", None))
+
+
 def collect(now):
     global _LAST
     grader = sys.modules.get("grade_every")
@@ -879,6 +894,8 @@ def assess(sport, data, mem, now, up):
         text += ". " + ", ".join(f"{k.replace('_',' ')} {n[k]}" for k in HARD if n[k])
     if n["history_absent"] or n["no_games"]:
         text += f". No history {n['history_absent']}, no games {n['no_games']}"
+    if n["payout_only"]:
+        text += f". Payout-based estimates only {n['payout_only']}"
     if n["units_without_evidence"]:
         text += f". {n['units_without_evidence']} with units but incomplete history or projection"
     for name, count in lost.items():
@@ -940,6 +957,6 @@ def assess(sport, data, mem, now, up):
             mem.pop(key, None)
         return "off", "No listed lines on current source reads", False
     if lost or review or item.get("price_pending") or removed or any(n[k] for k in ("overflow", "source_invalid", "pending_history", "history_absent", "no_games", "no_projection", "no_estimate",
-                          "no_quote_time", "no_decision", "no_side", "population_only", "unmatched_forecast")):
+                          "no_quote_time", "no_decision", "no_side", "population_only", "payout_only", "unmatched_forecast")):
         return "look", text, False
     return "good", text, False
