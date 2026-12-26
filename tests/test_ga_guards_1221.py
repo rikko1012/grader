@@ -461,7 +461,7 @@ def test_client_automated_and_alert_paths_read_the_guard():
     assert "${r.research_only&&!r.slip_ok&&r.manual_track!==true&&!layerLeg(r)?`<div class=\"h-dec-act h-dec-view\">" in hub
     # gen-1: the newer sports' board grades may be generated (C.autoBlocked); every other automated leg reads gaBlocked, with the switch off all do
     assert "const blocked=r=>(r.slip_ok===false&&!newer(r)&&!C.boardGen?.(r))||!!(C.autoBlocked||C.gaBlocked)?.(r);" in build and "||blocked(r)||" in build
-    assert 'const autoBlocked = (r) => ["missing_history", "pair_research"].includes(r?.scout?.no_stake) || !!(r?.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));' in UPG
+    assert 'const autoBlocked = (r) => ["missing_history", "pair_research", "unmatched_forecast"].includes(r?.scout?.no_stake) || !!(r?.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));' in UPG
     assert "R.me?.features?.gen_all === true && !!R.me.features.new_sports?.[r && r.sport]" in UPG
     assert bell.count("(H.ga && H.ga(r))") == 3          # saved-view notices, starred players, board-drop matches / best
     assert "gaRow, gaBlocked, autoBlocked, checkGenerated" in UPG

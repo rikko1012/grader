@@ -105,7 +105,7 @@ def _personal_only(rec):
     sc = rec.get("scout") or {}
     return (sc.get("ga") == grade_every.MARK and rec.get("manual_track") is not False
             and sc.get("ap") in ("usual", "model", "model+books", "books", "payout", "share", "form")
-            and sc.get("no_stake") in ("missing_history", "pair_research") and sc.get("units") == 0
+            and sc.get("no_stake") in grade_every.RESEARCH_ONLY_REASONS and sc.get("units") == 0
             and rec.get("research_only") is True and rec.get("slip_ok") is False
             and not sc.get("hold") and not sc.get("letter_held") and not sc.get("chance_withheld")
             and not sc.get("std") and not rec.get("extra") and not rec.get("price_ladder_only"))
@@ -594,7 +594,7 @@ def receipt_fields(rec, leg, res, e):
 def mark_of(sc, settle=None, own=None):
     """payload.every: which layer the shown grade and stake came from, so these results can be told apart later."""
     out = {"version": grade_every.VERSION, "mark": grade_every.MARK, "how": sc.get("ap") or "own"}
-    if sc.get("no_stake") in ("missing_history", "pair_research"):
+    if sc.get("no_stake") in grade_every.RESEARCH_ONLY_REASONS:
         out["no_stake"] = sc["no_stake"]
     if own:
         out["model"] = own

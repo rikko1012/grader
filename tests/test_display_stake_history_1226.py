@@ -157,6 +157,29 @@ def test_price_or_projection_does_not_restore_an_empty_research_stake(sport, evi
     assert rec == frozen
 
 
+@pytest.mark.parametrize("sport", ["cfb","cbb","nhl","wnba","mlb","valorant","cod"])
+@pytest.mark.parametrize("how", ["price","history"])
+def test_unmatched_forecast_is_research_regardless_of_grade(sport, how, monkeypatch):
+    r = row(sport=sport, app="prizepicks", research_only=True, slip_ok=False,
+            scout={"read_rev":"no-forecast", "forecast_at":None},
+            history=hist(16,4,15.),
+            market={"p_over":.71,"p_under":.29,"sources":3} if how=="price" else None)
+    result = shown(r)
+    sc = result["scout"]
+    assert sc["no_stake"] == "unmatched_forecast" and sc["units"] == sc["units_model"] == 0
+    assert result["history"] == r["history"] and not gen_sports.letter_ok(result)
+    assert sc["p_side"] and sc["grade"] and not result["slip_ok"]
+    assert every_track.mark_of(sc)["no_stake"] == "unmatched_forecast"
+    assert every_track._personal_only(result)
+    assert g.view(result)["scout"]["units"] == 0
+    for marker in (None,"forecast-v1"):
+        ordinary = dict(r, scout=dict(r["scout"],read_rev=marker))
+        assert g.view(ordinary)["scout"]["units"] > 0
+    monkeypatch.setenv(FLAG,"0")
+    before = g.view(r)["scout"]
+    assert before["units"] > 0 and sc["p_side"] == before["p_side"] and sc["grade"] == before["grade"]
+
+
 def test_a_pair_has_no_joint_stake_even_with_a_recent_sample():
     r = row(sport="nfl", app="prizepicks", stat="pp_combo_1", player="A + B", research_only=True,
             view_only=True, slip_ok=False, inventory_only=True, history=hist(15, 5, 13.))

@@ -26,6 +26,10 @@ def nba(env, monkeypatch):  # noqa: F811
 
 @pytest.mark.parametrize("w,h,own", [(390, 763, None), (1440, 900, None), (390, 763, dict(ga="ga-1")), (390, 763, dict(pe=False))])
 def test_a_made_nba_slip_is_opened_and_tracked_with_the_boards_numbers(browser, nba, monkeypatch, w, h, own):  # noqa: F811
+    if own and own.get("ga"):
+        # The archived display-only example has explicit empty samples.
+        # Verify legacy receipts under rollback and check the current UI separately.
+        monkeypatch.setenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", "0")
     if own:                                                          # the sport's own A, opened without a stake of its own
         put(nba, rows(8, x=dict(OWN, pl=.72, **own)))
     c, p = v3_page(browser, nba, monkeypatch, "slips", {"width": w, "height": h}, "dark")
@@ -50,6 +54,22 @@ def test_a_made_nba_slip_is_opened_and_tracked_with_the_boards_numbers(browser, 
         p.wait_for_selector("#hub-studio-body .u-note.good", timeout=20000)
         got = mine(nba, OWNER)["receipts"]
         assert got and all(v["sport"] == "nba" and v["grade"] in ("A", "B") and v["units"] > 0 and v["displayed_p"] for v in got), got
+        assert not p.errors
+    finally:
+        c.close()
+
+
+def test_phone_will_not_generate_a_slip_from_empty_history_research(browser, nba, monkeypatch):
+    monkeypatch.setenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", "1")
+    put(nba, rows(8, x=dict(OWN, pl=.72, ga="ga-1")))
+    c, p = v3_page(browser, nba, monkeypatch, "slips", {"width":390, "height":763}, "dark")
+    try:
+        studio(p, nba)
+        tick(p, "nba")
+        assert "No eligible legs" in build(p)
+        assert p.locator("#hub-generated [data-hub=use-generated]").count() == 0
+        assert not mine(nba, OWNER)["receipts"]
+        no_h_scroll(p)
         assert not p.errors
     finally:
         c.close()

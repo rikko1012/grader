@@ -220,16 +220,24 @@ def test_a_stale_feed_a_side_the_books_oppose_and_a_result_nobody_can_read_stay_
     assert gen_sports.board_row("nba", dict(x, fid=None, g=None), change(raw, event__id="nba:underdog:g1", player__id="nba:underdog:p1"), snap) == (None, "settle")
 
 
+@pytest.mark.parametrize("historical_floor", [False,True])
 @pytest.mark.parametrize("own, kind", [(dict(pe=False), "no_edge"), (dict(ga="ga-1"), "grade_only")])
-def test_the_sports_own_letter_at_no_stake_of_its_own_goes_on_with_the_boards(nba, own, kind):
+def test_the_sports_own_letter_at_no_stake_of_its_own_goes_on_with_the_boards(nba, own, kind, historical_floor, monkeypatch):
     """Luka Doncic Under 7.5 assists, Dec 24: the sport's own A, opened without a stake of its own (scout.ga, no ap), 1U on the board."""
     import community_slips as cs
     import distinct_api
+    monkeypatch.setenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", "0" if historical_floor else "1")
     put(nba, rows(x=dict(OWN, pl=.72, **own)))
     snap = snap_of(nba)
     raw = gen_sports.raw_of("nba", next(v for k, v in snap["index"].items() if k[0] == "underdog"))
     assert raw["scout"]["grade"] == "A" and raw["scout"]["no_stake"] == kind and bool(raw["scout"].get("ga")) == (kind == "grade_only") and sq.exclusion(raw, datetime.now(timezone.utc), None, True) == "no_stake"
     st, doc = make(nba)
+    if kind == "grade_only" and not historical_floor:
+        assert all(raw["history"][k] is None for k in ("l5","l10","l20"))
+        assert st == 200 and not doc["slips"] and doc["pool"]["excluded"]["grade"] == 12
+        shown = grade_every.member_row("nba", raw)["scout"]
+        assert shown["grade"] == "A" and shown["units"] == 0 and shown["no_stake"] == "missing_history"
+        return
     assert len(doc["slips"]) == 2 and all(l.get("board") for l in picks(doc)), doc["pool"]
     rs = [seen(nba, l) for l in doc["slips"][0]["legs"]]
     assert all(r["scout"]["grade"] == "A" and r["scout"]["units"] > 0 for r in rs)
@@ -637,11 +645,14 @@ def test_lol_line_held_by_the_sports_own_rules(env, every, monkeypatch):  # noqa
 
 
 @pytest.mark.parametrize("known", [True, False])
-def test_dota_only_where_the_apps_rule_is_known(show, env, every, monkeypatch, known):  # noqa: F811
+@pytest.mark.parametrize("have_history", [True, False])
+def test_dota_only_where_the_apps_rule_is_known(show, env, every, monkeypatch, known, have_history):  # noqa: F811
     monkeypatch.setenv("SCOUT_DOTA_ENABLED", "1")
     monkeypatch.setenv("GRADE_ALL_OPEN", "0")
     records, snap = dota._http_snap(monkeypatch, show)
     for r in records:
+        if have_history:
+            r["history"] = {"l10":{"n":10, "over":7, "under":3, "push":0}, "avg":7.0}
         r["scout"].update(side=None, grade=None, model_grade=None, p_side=None, p_over=.85, p_under=.15, projection=7.0, units=None, offer_fact=None)
         r["offer"]["under"] = dict(r["offer"]["over"])
         r.update(slip_ok=False, research_only=True)
@@ -662,6 +673,10 @@ def test_dota_only_where_the_apps_rule_is_known(show, env, every, monkeypatch, k
         seen_ += 1
         l = dict(dota.wire(r, shown["side"]), shown_p=shown["p_side"], shown_grade=shown["grade"], shown_units=shown["units"])
         got = workspace_api._check_one(server, l, None, {}, now, {"dota": True}, automated=True, generated=True)
+        if not have_history:
+            assert shown["units"] == 0 and shown["no_stake"] == "missing_history"
+            assert row is None and why == "grade" and not got["ok"]
+            continue
         assert (row is not None, got["ok"]) == (known, known), (why, got["problems"])
         assert known or why == "settle"
     assert seen_
