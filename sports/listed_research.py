@@ -19,7 +19,7 @@ from history_point import estimate, fantasy, nba_forms, offer_stats
 from history_point.offer_stats import binding
 from . import names, listed, listed_stats as scores, nba_observed, listed_roster, listed_defense, listed_nfl_context as nfl_context
 from . import paired_games
-from .games import store
+from .games import rush_receipts, store
 
 # A feed alias is only used inside a specific league. Keep the provider's
 # actual city (not the canonical abbreviation) on its displayed listing.
@@ -310,6 +310,7 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
         participants.clear()
     coverage = defaultdict(int)
     remaining = set(wanted)
+    receipts = rush_receipts.available(_DB(db), at) if lg == "nfl" and fantasy_parts is not None else {}
     # Don't keep the WAL pinned while decoding play logs.
     for g in games:
         if not remaining:
@@ -426,6 +427,13 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
                 # Keep this game's verified full boxes and the rest of the
                 # slate. A corrupt play record cannot invent a split.
                 extra = {}
+        # Supplemental proof never changes the ordinary inputs or memo.
+        added = {}
+        if lg == "nfl" and fantasy_parts is not None:
+            try:
+                extra, added = rush_receipts.overlay(_DB(db), g, extra, roster, boxes, wanted, receipts)
+            except (TypeError, ValueError, IndexError, AttributeError, KeyError, zlib.error, OverflowError):
+                pass
         for pid, bx in boxes.items():
             coverage[pid] += 1
             if coverage[pid] == MAX_GAMES:
@@ -471,7 +479,8 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
                         continue
                     if lg == "nfl" and stat == offer_stats.UD_POINTS:
                         raw = raw[:-1]            # No special teams on ordinary Underdog picks.
-                    fantasy_parts.setdefault(group, []).append([eid, start, fetched, *map(int, raw)])
+                    seen = added.get((pid, scope), fetched)
+                    fantasy_parts.setdefault(group, []).append([eid, start, seen, *map(int, raw)])
     results = {}
     for r in rows:
         if r[14]:
@@ -614,6 +623,8 @@ def _prepare(root, lg, at, stats, final, photo_rows=None, punters=None):
         return "roster_deferred"
     if lg == "nfl" and photo_rows:
         prefix += paired_games.token(photo_rows.get("prizepicks", ()), at, lg, punters or ())
+    if lg == "nfl" and rush_receipts.enabled():
+        prefix += b"nfl-rush-receipts-1226|" + rush_receipts.generation(root.parent / "games.db", at)
     if lg == "nfl" and _gap_guard():
         # Flipping the rollback flag must not reuse the other mode's series.
         prefix += b"nfl-period-gaps-1220|"

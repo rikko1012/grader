@@ -148,7 +148,16 @@ def main(argv=None):
     try:
         res = {"packed_games": store.pack_plays(db, limit=PACK_PER_RUN)}   # legacy row-table plays -> packed
         res["compacted"] = compact(db)
+        end = time.monotonic() + a.budget
         res.update(run(db, a.leagues, a.budget))
+        if ("nfl" in a.leagues and res.get("budget") == "left" and not net.holds()
+                and not any(isinstance(v, dict) and v.get("errors") for v in res.values())):
+            try:
+                from . import rush_receipts
+                if rush_receipts.enabled():
+                    res["rush_receipts"] = rush_receipts.collect(db, end)
+            except Exception as exc:
+                res["rush_receipts"] = type(exc).__name__
     finally:
         db.close()
     print(json.dumps(res, indent=1), flush=True)

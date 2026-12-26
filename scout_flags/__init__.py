@@ -139,6 +139,7 @@ SWITCHES = (
     Switch("SCOUT_AUDIT1215_LOLCONFIRM", _W, "LoL: a line is shown only while its app still lists it.", RENDER, "offers"),
     Switch("SCOUT_AUDIT1215_POOLMATCH", _W, "Auto-build adds legs from more matches when its pool is too narrow.", RENDER, "offers"),
     # ---- NBA, NFL, soccer and tennis (scout-sports-api)
+    Switch("SPORTS_NFL_RUSH_RECEIPTS_1226", _S, "Verify NFL fumble yards from the official play and repair missing fantasy histories. Existing forecasts and payouts stay intact."),
     Switch("SPORTS_STOP_ASK", _S, "The service asks itself for its health answer; one that was too slow before a restart makes that restart an alarm."),
     Switch("SPORTS_CONTEXT_RECONCILE", _S, "Same-game injury reports are matched between sources, display only."),
     Switch("SPORTS_MARKET_FALLBACK", _S, "The books' own reading at this line when no market chance passed, display only."),
