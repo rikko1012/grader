@@ -688,6 +688,11 @@
         || !s || s.hold || s.chance_withheld || s.offer_fact?.actionable === false) return "";
     for (const sd of ["over", "under"]) {
       const v = o[sd];
+      // A confirmed pause on the other side clears all of its terms. An
+      // inconsistent or partial update must not bless a stale multiplier.
+      if (sd !== side && v?.offered === false && v.payout === null && v.price === null
+          && r.payout?.multiplier?.[sd] == null && (v.line == null || v.line === o.line)
+          && (v.revision == null || v.revision === o.revision)) continue;
       if (v?.offered !== true || v.suspended || v.closed || v.locked || (v.status != null && v.status !== "active")
           || (v.line != null && v.line !== o.line) || (v.revision != null && v.revision !== o.revision)
           || (r.payout?.multiplier && r.payout.multiplier[sd] !== v.payout)

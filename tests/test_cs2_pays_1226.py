@@ -69,6 +69,19 @@ function check(){
     H.batch={built_at:new Date(now).toISOString(),slips:[{legs:[gen],platform:'underdog'}]};
     const generated=()=>{paintBatch();return box.innerHTML;};
     assert(phone().includes(expected));assert(desktop().includes(expected));assert(generated().includes(expected));
+    // A clean one-sided feed may still quote a non-standard active price.
+    const paused=structuredClone(r);
+    paused.offer[other]={offered:false,price:null,payout:null};
+    if(paused.payout?.multiplier)delete paused.payout.multiplier[other];
+    paused.offer.revision+='-paused';
+    b.recs.set(k,paused);
+    assert.strictEqual(cs2Pays(paused,sd),expected);
+    assert.strictEqual(cs2Pays(paused,other),'');
+    assert(!tray().includes('Pays ')&&!generated().includes('Pays '));
+    assert(cs2Pays(paused,sd,makeLeg(paused,sd))===expected);
+    paused.offer[other].price=1.9;
+    assert.strictEqual(cs2Pays(paused,sd),'');
+    b.recs.set(k,r);
     H.batchCheck={0:{legs:{[gen.id]:{state:'moved'}}}};assert(!generated().includes('Pays '));H.batchCheck={};
     for(const mutate of [
       x=>x.offer.revision+='moved',x=>x.offer.line++,x=>x.offer.offer_id+='moved',x=>x.scout.read_rev+='moved',
