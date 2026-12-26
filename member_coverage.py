@@ -303,7 +303,13 @@ def _findings(sport, row, key, signature, start, evidence=None, forms=None):
         # A projected research estimate can have no recent games of its own. Avoid
         # treating its display floor as a model allocation or a recommended pick.
         h = _obj(row.get("history"))
-        empty = (not projected and not h.get("recent") and not _number(h.get("avg"))
+        # A form Lean can keep the withheld model's projection and date.
+        # A completely empty log still cannot support its display stake.
+        held_lean = (s.get("source_hold") == "chance_withheld" and s.get("ga") == "ga-1"
+                     and s.get("ap") == "form" and s.get("grade") == "Lean"
+                     and row.get("research_only") is True and row.get("slip_ok") is False
+                     and _number(model) and model <= 0)
+        empty = ((not projected or held_lean) and not h.get("recent") and not _number(h.get("avg"))
                  and all(k in h and (h[k] is None or _obj(h[k]).get("n") == 0) for k in ("l5", "l10", "l20")))
         if not reference and (unmatched or prior or pair or dated_zero or empty or row.get("slip_ok") is True or
                               (eligible and explicit and _number(model) and model > 0)):

@@ -248,12 +248,16 @@ def _supported_stake(rec, original):
     # picked the unavailable side. A fallback reading still needs its own
     # evidence. Check the explicit windows below, never a compact omission.
     # A compact board can omit the history for a verified dated sport
-    # forecast. A zero-game log is different from an omitted window.
+    # forecast. A held probability can leave its date and projection on a
+    # fallback Lean. Check its windows on the first pass before research
+    # flags exist on the input. Keep the independent letter policy intact.
     counted_empty = (isinstance(h, dict) and isinstance(h.get("l10"), dict)
                      and h["l10"].get("n") == 0)
+    held_lean = (s.get("source_hold") == "chance_withheld"
+                 and s.get("ap") == "form" and s.get("grade") == "Lean")
     derived = (s.get("ga") == MARK and s.get("ap") and rec.get("research_only") is True
                and rec.get("slip_ok") is False and
-               (counted_empty or s["ap"] in ("payout", "books") or not raw.get("forecast_at")
+               (counted_empty or held_lean or s["ap"] in ("payout", "books") or not raw.get("forecast_at")
                 or source.get("research_only") is True))
     if not usual and not research and not prior and not zero and not derived:
         return rec
