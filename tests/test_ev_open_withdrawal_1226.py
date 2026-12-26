@@ -155,3 +155,72 @@ def test_a_changed_publication_mid_build_must_not_seed_the_next_quick_open(board
     ask()
     assert not ev._LAST
     assert not positives(ask())
+
+@pytest.mark.parametrize("league", ["cs2", "lol"])
+@pytest.mark.parametrize("reason", ["withdrawn", "feed", "hold", "side", "expiry"])
+def test_model_rows_obey_current_esport_board_and_hold_even_on_a_fast_open(board,monkeypatch,league,reason):
+    import self_audit
+    import workspace_lol
+    module = api if league == "cs2" else workspace_lol
+    r = dict(rec("a", 11.5, start=iso(board.now + 600)), sport=league)
+    r["offer"]["seen_at"] = iso(board.now-3)
+    if reason == "expiry":
+        r["offer"]["expires_at"] = iso(board.now+4)
+    records = [r]
+    revision = [1]
+    publication = {"body": b"publication a", "index":{}, "feeds":{}, "gen":10}
+    monkeypatch.setattr(module, "_SNAP", publication)
+    monkeypatch.setattr(self_audit,"gen",lambda:revision[0])
+    monkeypatch.setattr(books, "records",lambda srv, lg: (records,publication) if lg==league else (None,None))
+    def read(fast):
+        q = {"app":"prizepicks","entry":"flex","n":"6","open":"1" if fast else ""}
+        st, body = ev.shared(server, q, {league:True})
+        assert st==200
+        return json.loads(body)["model_only"]
+    assert len(read(True)) == 2
+    if reason == "withdrawn":
+        publication.update(body=b"publication b", gen=11)
+        records.clear()
+    elif reason == "feed":
+        publication["feeds"] = {"prizepicks":{"state":"stale"}}
+    elif reason == "hold":
+        revision[0]+=1
+        records[0] = dict(r,scout={})
+    elif reason == "side":
+        publication.update(body=b"publication b", gen=11)
+        r["offer"]["suspended"] = True
+    else:
+        board.now+=4
+    assert not read(True) and not read(False)
+
+
+def test_first_delivery_is_rechecked_when_a_price_was_withdrawn_while_building(board,monkeypatch):
+    calls=[]
+    build=ev.build
+    def alter(*args, **kwargs):
+        response = build(*args,**kwargs)
+        calls.append(1)
+        if len(calls)==1:
+            live._CACHE["nba"]["groups"] = {("fanduel",GAME):(board.now-2,[])}
+        return response
+    monkeypatch.setattr(ev,"build",alter)
+    assert not positives(ask())
+    assert len(calls) == 2
+
+
+def test_a_slow_open_cannot_serve_a_cached_line_that_just_locked(board,monkeypatch):
+    board.rows[0]["event"]["lock_utc"] = iso(board.now+4)
+    assert positives(ask())
+    shared=server.shared
+    def slow(key, *args, **kw):
+        response=shared(key,*args,**kw)
+        if key[0]=="ws_ev_last":
+            board.now+=5
+        return response
+    monkeypatch.setattr(server,"shared",slow)
+    assert not positives(ask())
+
+
+def test_comparison_examples_may_not_outlast_their_quotes(board):
+    ref={"offer_until":iso(board.now+86),"comparisons":[{"expires_at":iso(board.now+7)},{"expires_at":iso(board.now+37)}]}
+    assert ev._reuse_until({"as_of":iso(board.now), "research_lines":[ref]})==board.now+7

@@ -314,16 +314,17 @@ def _legs(srv):
     import workspace_live_prices as live
     import workspace_listings as listing
     import workspace_market_research as research
+    import self_audit
     terms_on = research.draft_terms_on()
-    boards, token, feeds = [], [("draft_terms", terms_on)], {}
+    boards, token, feeds = [], [("draft_terms", terms_on), ("holds", self_audit.gen())], {}
     now = time.time()
     for sport in MARKET_SPORTS + MODEL_SPORTS:
         try:
             recs, s = wb.records(srv, sport)
         except Exception:                          # noqa: BLE001 - one sport failing never empties the others
             recs, s = None, None
-        token.append((sport, None if recs is None else id(s["body"])))
-        if sport in MARKET_SPORTS:
+        token.append((sport, None if recs is None else (id(s["body"]), s.get("gen"))))
+        if sport in MARKET_SPORTS or recs is not None:
             for app in APPS:
                 feed = ((s or {}).get("feeds") or {}).get(app) or {}
                 state = "unavailable" if recs is None else feed.get("state", "ok")
@@ -379,10 +380,11 @@ def _materialize(srv, boards, token, feeds, terms_on):
             app = o.get("platform")
             if app not in APPS or (m.get("line_type") or "standard") != "standard" or o.get("line") is None or r.get("inventory_only"):
                 continue
-            if sport in MARKET_SPORTS and (r.get("view_only") or r.get("comparison_only") or r.get("exchange_only")
+            if (r.get("view_only") or r.get("comparison_only") or r.get("exchange_only")
                     or any(o.get(k) for k in ("closed", "locked", "suspended", "promotional"))
-                    or not _listed_sides(o, sc)
                     or type(o["line"]) not in (float, int) or not math.isfinite(o["line"])):
+                continue
+            if sport in MARKET_SPORTS and not _listed_sides(o, sc):
                 continue
             if ((sc.get("hold") or {}).get("label") in ("Over only", "Under only")):
                 continue                           # LoL os-1 / sports cap-2: a one-sided line is never priced (no EV or Edge)
@@ -396,7 +398,13 @@ def _materialize(srv, boards, token, feeds, terms_on):
                 continue
             k = app, o.get("offer_id")
             until = None
-            unavailable = False
+            unavailable = (sport, app) in feeds
+            if sport == "lol" and o.get("seen_at") is not None:
+                import workspace_lol
+                seen = wb._ts(o.get("seen_at"))
+                if seen is None or not 0 <= now - seen < workspace_lol.QUOTE_MAX_AGE_S:
+                    continue
+                lock = min(lock, seen + workspace_lol.QUOTE_MAX_AGE_S)
             if o.get("expires_at") is not None:
                 expires = wb._ts(o["expires_at"])
                 if expires is None or not math.isfinite(expires) or expires <= now:
@@ -885,18 +893,23 @@ def _board_suffix(seen):
     caches immediately, including between consecutive sportsbook price reads."""
     import workspace_sports as ws
     import workspace_listings as listing
+    import self_audit
     current = []
-    for sport in MARKET_SPORTS:
+    for sport in MARKET_SPORTS + MODEL_SPORTS:
         if sport not in seen:
             continue
-        snap = ws._SNAP.get(sport) or {}
+        if sport in MODEL_SPORTS:
+            mod = sys.modules.get("workspace_api" if sport == "cs2" else "workspace_lol")
+            snap = getattr(mod, "_SNAP", None) or {}
+        else:
+            snap = ws._SNAP.get(sport) or {}
         feeds = snap.get("feeds") or {}
-        view = listing._now(sport) if listing.enabled() else None
+        view = listing._now(sport) if sport in MARKET_SPORTS and listing.enabled() else None
         if snap.get("body") is not None or feeds or view:
             state = tuple((feeds.get(app) or {}).get("state") for app in APPS)
             current.append((sport, snap.get("gen"), id(snap.get("body")), state,
                             _listing_mark(view) if view else None))
-    return (("posted", tuple(current)),) if current else ()
+    return (("posted", self_audit.gen(), tuple(current)),) if current else ()
 
 
 def _cached_prices(srv, now):
@@ -910,13 +923,20 @@ def _reuse_until(doc):
     """A quick open cannot outlast a lock, an app expiry, or any supporting
     quote. Quote ages in the response are rounded to seconds."""
     limits = price_limits()
-    at = wb._ts(doc.get("as_of")) or 0
+    at = wb._ts(doc.get("as_of"))
+    if at is None:
+        if doc.get("rows") or doc.get("model_only"):
+            return 0
+        # Research-only answers carry absolute expirations, no relative ages.
+        at = time.time()
     end = at + LAST_S
-    for rows in (doc.get("rows"), doc.get("model_only")):
+    for rows in (doc.get("rows"), doc.get("model_only"), doc.get("research_lines")):
         for row in rows or ():
             for field in ("start_utc", "lock_utc", "offer_until"):
                 if row.get(field):
                     end = min(end, wb._ts(row[field]) or 0)
+            for quote in row.get("comparisons") or ():
+                end = min(end, wb._ts(quote.get("expires_at")) or 0)
             for source in row.get("sources") or ():
                 age = source.get("age_s")
                 limit = limits.get(source.get("kind"))
@@ -935,7 +955,7 @@ def _open(srv, q, allowed, seen):
     fit = None if q.get("entry") else _FIT.get((p[0], seen, ns))
     if fit and fit[1]:
         p = (p[0], fit[1], fit[2]) + p[3:]
-    source = _cached_prices(srv, now) + _listing_suffix(seen, now) + _board_suffix(seen)
+    source = publication(srv, seen, now)
     hit = _LAST.get((p, seen, ns) + source)
     if (hit is None or now - hit[0] >= LAST_S or (len(hit) > 2 and now >= hit[2])
             or (not q.get("entry") and fit is None)):
@@ -960,7 +980,12 @@ def _open(srv, q, allowed, seen):
             except RuntimeError:                       # no thread to be had: the last answer stands
                 with _LOCK:
                     _BUSY.discard(busy)
-    return srv.shared(("ws_ev_last", p, seen, ns, hit[0]) + source, lambda: (200, zlib.decompress(hit[1])), ttl=TTL)
+    result = srv.shared(("ws_ev_last", p, seen, ns, hit[0]) + source, lambda: (200, zlib.decompress(hit[1])), ttl=TTL)
+    finished = time.time()
+    if (finished - hit[0] >= LAST_S or (len(hit) > 2 and finished >= hit[2])
+            or source != publication(srv, seen, finished)):
+        return None
+    return result
 
 
 def shared(srv, q, allowed):
@@ -1005,13 +1030,26 @@ def _current(srv, q, allowed, seen, fit=False):
     return _board(srv, p, seen, ns)
 
 
-def _board(srv, p, seen, ns):
+def publication(srv, seen, now):
+    """Current process-local pricing and board revisions. No provider reads."""
+    return _cached_prices(srv, now) + _listing_suffix(seen, now) + _board_suffix(seen)
+
+
+def _board(srv, p, seen, ns, *, retry=False):
     from workspace_live_prices import suffix
     observed = time.time()
-    source = suffix(srv, observed) + _listing_suffix(seen, observed) + _board_suffix(seen)
+    source = (publication(srv, seen, observed) if retry else
+              suffix(srv, observed) + _listing_suffix(seen, observed) + _board_suffix(seen))
+    deadline = None
 
     def compute():
+        nonlocal deadline
         doc = build(srv, p, dict.fromkeys(seen, True))
+        deadline = _reuse_until(doc)
+        # A withdrawal can arrive while the price pass runs. Let the outer
+        # caller coalesce a single fresh pass after this reservation is released.
+        if source != publication(srv, seen, time.time()):
+            return 200, b"", .001
         try:                                           # the record: queued here (once per shared build), written by its own thread
             import workspace_ev_log
             rows, summary = _log_rows(doc)
@@ -1020,14 +1058,19 @@ def _board(srv, p, seen, ns):
         except Exception:                              # noqa: BLE001 - the record never breaks the board
             pass
         body = json.dumps(doc, default=str, separators=(",", ":")).encode()
-        until = _reuse_until(doc)
         now = time.time()
-        if (_plain(p) and now < until
-                and source == _cached_prices(srv, now) + _listing_suffix(seen, now) + _board_suffix(seen)):
-            _keep_last((p, seen, ns) + source, body, until)
-        remaining = until - time.time()
+        if not retry and _plain(p) and now < deadline and source == publication(srv, seen, now):
+            _keep_last((p, seen, ns) + source, body, deadline)
+        remaining = deadline - time.time()
         if remaining < TTL:
             # server.shared treats zero as "use the default ttl".
             return 200, body, max(.001, remaining)
         return 200, body
-    return srv.shared(("ws_pickem_ev", p, seen) + source, compute, ttl=TTL)
+    reply = srv.shared(("ws_pickem_ev", p, seen) + source, compute, ttl=TTL)
+    now = time.time()
+    if reply[0] == 200 and (not reply[1] or source != publication(srv, seen, now)
+                            or (deadline is not None and observed < deadline <= now)):
+        if retry:
+            return 503, b'{"error":"temporarily_busy"}'
+        return _board(srv, p, seen, ns, retry=True)
+    return reply
