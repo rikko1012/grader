@@ -402,19 +402,38 @@ def _source(s, sources_label):
             "weight": s["weight"]}
 
 
-def build(srv, p, allowed, now=None):
-    from gradecore import ev_board, fair, payouts
-    now = time.time() if now is None else now
-    legs, priced = _priced(srv, p, now)
-    app, entry, n = p[0], p[1], p[2]
+_LEG_BOOKS = {}
+
+
+def _leg_books(legs):
+    """(each book's label, the books this board can price) over every leg: worked out once per leg list, not once per build
+    (the ready slips build 17 entries from one list)."""
     from gradecore import book_rules
+    held = _LEGS.get("v")
+    mark = held[:2] if held and held[2] is legs else None       # as known_books: its token and time, never the list
+    hit = _LEG_BOOKS.get("v")
+    if hit is not None and mark is not None and hit[0] == mark:
+        return hit[1], hit[2]
     labels, usable = {}, set()
     for leg in legs:
         for b in leg["book_rows"] or ():
             bb = base_book(b.get("platform"))
-            labels.setdefault(bb, _label(bb))
+            if bb not in labels:
+                labels[bb] = _label(bb)
             if bb not in usable and book_rules.for_pickem(bb, leg["sport"])[0]:
                 usable.add(bb)                     # only books this board can price are offered as filters
+    if mark is not None:
+        _LEG_BOOKS["v"] = (mark, labels, usable)
+    return labels, usable
+
+
+def build(srv, p, allowed, now=None, *, model=True):
+    """model=False (the ready slips): the rows without a book price are not made; they never enter an EV slip."""
+    from gradecore import ev_board, fair, payouts
+    now = time.time() if now is None else now
+    legs, priced = _priced(srv, p, now)
+    app, entry, n = p[0], p[1], p[2]
+    labels, usable = _leg_books(legs)
     cfg = payouts.pickem_config()
     entry_be = payouts.entry_break_even(app, entry, n, cfg)
     memo = {}
@@ -443,7 +462,7 @@ def build(srv, p, allowed, now=None):
             obe = None if leg.get("unpriced_pp") else pbe(leg["app"], *dflt, leg["multiplier"])
             if obe is not None and fair.leg_ev(f["p"], obe) > 0:
                 plays[leg["app"]] += 1
-        if leg["app"] != app:
+        if leg["app"] != app or f is None and not model:
             continue
         p_np = ev_board.no_push(leg["p_model"], leg["p_model_other"])
         base = {k: leg[k] for k in ("key", "sport", "app", "side", "line", "player", "team", "event", "start_utc", "stat_label",

@@ -488,8 +488,13 @@ def collect(srv, sport, recs, s, now):
                 # one book and line twice on the board (a standard and a boosted offer): both stay when their type differs
                 if x["id"] is None or old["id"] is None or old["line_type"] == x["line_type"]:
                     continue
-            seen[k] = x
-            out.setdefault(pk, []).append(dict(x))
+                if x["kind"] != "app":           # a book's total and its "N or more" at one number are one line: the total stays
+                    if x["main"] and not old["main"]:
+                        old.clear()
+                        old.update(x)
+                    continue
+            seen[k] = y = dict(x)
+            out.setdefault(pk, []).append(y)
     for source in (lambda: _newer(_board_lines(sport, recs, s), fresh, done), lambda: _board(sport, listing, s),
                    lambda: _newer(_snapshot_rows(sport, recs, s), fresh, done), lambda: _live_rows(fresh, done),
                    lambda: _extra_lines(srv, sport), lambda: _comparison_lines(srv, sport, s, now)):

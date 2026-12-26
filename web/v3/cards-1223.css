@@ -97,6 +97,11 @@ tr.pg-card:not(#_#_#_#_#_) .h-add.is-on::after{-webkit-mask-image:url("data:imag
 tr.pg-card:not(#_#_#_#_#_) .h-add:is(.h-add-info,.h-add-alt)::after{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.5 4l6 6-6 6'/%3E%3C/svg%3E")!important;mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.5 4l6 6-6 6'/%3E%3C/svg%3E")!important}
 tr.pg-card:not(#_#_#_#_#_) .h-add:is(.h-add-info,.h-add-alt)::before{background:none!important}
 tr.pg-card:not(#_#_#_#_#_) .h-add:disabled{opacity:.45!important}
+/* a member who steps with the keys sees where they are (the reset above took the ring off). A finger never brings it */
+@media (hover:hover) and (pointer:fine){
+tr.pg-card:not(#_#_#_#_#_) :is(.h-player,.h-star,.h-add,.h-compare,.h-prop-toggle):focus-visible{outline:2px solid var(--pc-link)!important;outline-offset:-2px!important;border-radius:8px!important}
+tr.pg-card:not(#_#_#_#_#_) .h-player:focus-visible{outline-offset:4px!important}
+}
 /* the same player's other props, under the card */
 tr.pg-card.is-sub:not(#_#_#_#_#_){margin-left:24px!important}
 tr.pg-card.is-sub:not(#_#_#_#_#_)>td.h-c-player>.u-face,tr.pg-card.is-sub:not(#_#_#_#_#_) .pc-name,tr.pg-card.is-sub:not(#_#_#_#_#_) .pc-l2 small{display:none!important}

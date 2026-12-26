@@ -1373,3 +1373,51 @@ def test_replay_preserves_full_history_when_matchup_filters_the_chart(browser, e
         assert p.evaluate("reads")==1
         fit(p)
     finally:c.close()
+
+
+CLASHES = """() => { const seen = [...document.querySelectorAll('#hub-detail .v3p-c2__bar')].map(n => n.querySelector('b')).filter(b => getComputedStyle(b).visibility === 'visible');
+  const at = seen.map(b => { const r = document.createRange(); r.selectNodeContents(b); const q = r.getBoundingClientRect(); return [q.left, q.right, q.top, q.bottom]; }).sort((a, b) => a[0] - b[0]);
+  return {bars: document.querySelectorAll('#hub-detail .v3p-c2__bar').length, shown: seen.map(b => b.textContent),
+    clash: at.slice(1).filter((b, i) => b[0] < at[i][1] - .5 && b[2] < at[i][3] && b[3] > at[i][2]).length}; }"""
+
+
+@pytest.mark.parametrize("digits", [3, 1])
+def test_seventeen_results_on_a_phone_never_print_over_each_other(browser, env, monkeypatch, digits):
+    """afterreview-1225: the card without the splits tools printed 17 passing-yards totals over one another at 402 px"""
+    import json
+    setup(env, monkeypatch, "dark")
+    monkeypatch.setenv("SCOUT_RESEARCH_1220", "0")
+    monkeypatch.setenv("SCOUT_CARDS_READY", "0")
+    c = context(browser, env, {"width": 402, "height": 874})
+    top = 100 if digits == 3 else 1
+
+    def longer(route):
+        got = route.fetch()
+        try:
+            doc = got.json()
+        except ValueError:
+            return route.fulfill(response=got)
+        if isinstance(doc, dict) and isinstance(doc.get("history"), dict) and doc["history"].get("series"):
+            one = doc["history"]["series"][0]
+            doc["history"]["series"] = [dict(one, value=top * (2 + i % 3) + (i * 7 if digits == 3 else 0), date=f"2026-{12 - i // 3:02d}-{20 - i % 3 * 7:02d}") for i in range(17)]
+            return route.fulfill(status=200, content_type="application/json", body=json.dumps(doc))
+        route.fulfill(response=got)
+    c.route("**/api/upgrade/**", longer)
+    c.add_init_script("try{localStorage.setItem('scout-card-layout','3')}catch(e){}")
+    p = c.new_page()
+    try:
+        p.goto(env.url + "/#all-sports")
+        p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
+        p.wait_for_function("document.querySelector('#hub-sports').textContent.includes('NFL')")
+        open3(p, "nfl", WANT["nfl"][0])
+        p.locator("#hub-detail [data-v3p-n='20'], #hub-detail [data-v3p-pn='20']").first.click()
+        p.wait_for_function("document.querySelectorAll('#hub-detail .v3p-c2__bar').length === 17")
+        s = p.evaluate(CLASHES)
+        assert s["clash"] == 0 and (len(s["shown"]) <= 1 if digits == 3 else len(s["shown"]) == 17), s     # only a picked bar; one digit has room and stays
+        bar = p.locator("#hub-detail .v3p-c2__bar").nth(8)
+        bar.click()
+        p.wait_for_timeout(200)
+        s = p.evaluate(CLASHES)
+        assert s["clash"] == 0 and bar.locator("b").inner_text() in s["shown"], s                 # a tapped result shows its number
+    finally:
+        c.close()
