@@ -165,6 +165,25 @@ def _alias_bound(rec, est, source):
             and str((est.get("identity") or {}).get("dltv_player_id")) == expected)
 
 
+def _history_conflict(rec, est, source):
+    """The board tally and the card's player entry must both agree with a known receipt ID."""
+    import dota_estimates
+    import dota_history
+    entry = dota_history.entry_for(rec, source) or {}
+    board_id, card_id = rec["player"].get("source_id"), entry.get("id")
+    if board_id and card_id and str(board_id) != str(card_id):
+        return True
+    return dota_estimates.identity_conflict(est, board_id or card_id)
+
+
+def _clear_player_history(rec):
+    """Leave the quote in place. Never mutate a shared player, tally or DLTV entry."""
+    rec["player"] = dict(rec["player"], role="")
+    rec["player"].pop("source_id", None)
+    rec["history"] = dict.fromkeys(("l5", "l10", "l20", "avg", "recent"))
+    rec.pop("point_estimate", None)
+
+
 def _apply_estimates(rows):
     """SCOUT_DOTA_FORECAST_SHOW=1 only (off: nothing here runs, the board is today's). Each row gets the latest frozen forecast of
     its exact offer revision from the in-memory index (dota_estimates; no SQLite read, no fit here) as a separate
@@ -187,8 +206,15 @@ def _apply_estimates(rows):
         if est is None:
             continue
         key = r['offer']['platform'], r['offer']['offer_id']
-        bound = _alias_bound(r, est, _psrc().get(key, {}))
-        if bound is False:
+        source = _psrc().get(key, {})
+        bound = _alias_bound(r, est, source)
+        if bound is False or _history_conflict(r, est, source):
+            # Dropping just the estimate would let _history_points publish a projection
+            # from the other player's series immediately after this loop.
+            if bound is not False or r["player"].get("source_id"):
+                dota_estimates.count_conflict()
+                _TL.trace_conflicts.add(key)
+                _clear_player_history(r)
             continue
         if bound:
             # A withdrawal can arrive while the cached index still contains the old forecast.
@@ -197,10 +223,6 @@ def _apply_estimates(rows):
             if not current:
                 loading = True
                 continue
-        if dota_estimates.identity_conflict(est, r['player'].get('source_id')):
-            dota_estimates.count_conflict()
-            _TL.trace_conflicts.add((r['offer']['platform'], r['offer']['offer_id']))
-            continue
         r['dota_estimate'] = dota_estimates.board_block(est)
         if est.get('letter'):
             st = est.get('settle') or {}
@@ -819,6 +841,9 @@ def same_prop(a, b):
             return False
         if (a['market']['stat'], a['market']['period']) != (b['market']['stat'], b['market']['period']):
             return False
+        left, right = a["player"].get("source_id"), b["player"].get("source_id")
+        if left and right and str(left) != str(right):
+            return False
         name = norm_name(a['player']['name'])
         if not name or name != norm_name(b['player']['name']):
             return False
@@ -831,6 +856,47 @@ def same_prop(a, b):
         at = [datetime.fromisoformat(x['event']['start_utc'].replace('Z', '+00:00')).timestamp() for x in (a, b)]
         return abs(at[0] - at[1]) <= SAME_START_S
     except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def _same_dltv_market(a, b, snap):
+    """Bridge team tags vs full names only when both receipts prove the same kills market.
+    Uses the existing current index. No fresh lookups, forecast changes or name-based fallback.
+    """
+    import dota_estimates
+    try:
+        pid = str(a["player"].get("source_id") or "")
+        if not pid or str(b["player"].get("source_id")) != pid:
+            return False
+        if {a["offer"]["platform"], b["offer"]["platform"]} != {"prizepicks", "underdog"}:
+            return False
+        start = a["event"]["start_utc"]
+        if not start or start != b["event"]["start_utc"] or not dota_estimates.show_enabled():
+            return False
+        series, checks = set(), []
+        for r in (a, b):
+            o, m, e = r["offer"], r["market"], r["event"]
+            book, rid = key = (o["platform"], o["offer_id"])
+            if (r.get("sport") != "dota" or r.get("stale") or e.get("id_kind") != book
+                    or e.get("status") != "scheduled" or snap["feeds"][book]["state"] != "ok"
+                    or m.get("stat") != "MAPS 1-2 Kills" or m.get("period") != (
+                        "MAPS 1-2" if book == "prizepicks" else "Maps 1-2")
+                    or m.get("line_type") != "standard" or key in (snap.get("conflicts") or ())):
+                return False
+            est = snap["estimates"][key]
+            ident, st = est["identity"], est["settle"]
+            source = snap.get("player_src", {}).get(key) or {}
+            if (not est.get("forecast_id") or est["forecast_id"] != r["scout"].get("read_rev")
+                    or (ident["platform"], ident["offer_key"], ident["revision"]) != (book, rid, o["revision"])
+                    or str(ident["dltv_player_id"]) != pid or str(st["dltv_player_id"]) != pid
+                    or st["start_utc"] != start or st["stat"] != "kills" or st["scope"] != "maps_1_2"
+                    or not settleable(r, est) or _alias_bound(r, est, source) is False
+                    or _history_conflict(r, est, source)):
+                return False
+            series.add(str(st["series_id"]))
+            checks.append((r, est))
+        return len(series) == 1 and all(dota_estimates.bound_current(*check) for check in checks)
+    except (KeyError, TypeError, ValueError, AttributeError, OSError):
         return False
 
 
@@ -958,8 +1024,10 @@ def line_doc(srv, sport, book, rid, snap=None):
     if not history_supported(rec):
         history = {'series':[],'tally':None,'avg':None,'unavailable':HISTORY_UNAVAILABLE}
     from dota_projection_public import context
-    lane_rows = context(rec)
-    for item in snap.get('lane_contexts',[]):
+    conflicts = snap.get("conflicts") or ()
+    traced = (book, rid) in conflicts
+    lane_rows = [] if traced else context(rec)
+    for item in (() if traced else snap.get('lane_contexts', [])):
         identity=item.get('identity',{})
         if (identity.get('offer_id')==rid and identity.get('revision')==rec['offer']['revision']
                 and identity.get('event_id')==rec['event']['id'] and identity.get('player_id')==rec['player']['id']
@@ -967,7 +1035,8 @@ def line_doc(srv, sport, book, rid, snap=None):
             lane_rows=item['rows']
             break
     # The other app's line for this prop, only when same_prop proves it (never by name alone); otherwise nothing extra.
-    others = [_book_row(x, k[1]) for k, x in snap['index'].items() if k[0] != book and same_prop(rec, x)]
+    others = [_book_row(x, k[1]) for k, x in snap['index'].items()
+              if k[0] != book and k not in conflicts and (same_prop(rec, x) or _same_dltv_market(rec, x, snap))]
     doc = {'record':rec,'forecast':None}
     if book == 'underdog' and snap.get('ud_ladders') and not rec.get('stale'):
         ladder = ud_prices.fresh(snap['ud_ladders'].get(_ud_price_key(rec)), rec['event'].get('lock_utc'))
@@ -977,7 +1046,7 @@ def line_doc(srv, sport, book, rid, snap=None):
     if card_data_enabled():
         try:
             import dota_history
-            source = snap.get('player_src', {}).get((book, rid))
+            source = None if traced else snap.get('player_src', {}).get((book, rid))
             if rec['history'].get('h2h') and source:
                 import workspace_h2h
                 meetings = workspace_h2h.h2h(dota_history.scoped_series(rec, source),
@@ -995,17 +1064,14 @@ def line_doc(srv, sport, book, rid, snap=None):
     if not dota_estimates.show_enabled():
         return 200, doc                 # SCOUT_DOTA_FORECAST_SHOW off: main's card, byte for byte (no estimate block)
     est = (snap.get('estimates') or {}).get((book, rid))
-    if est is None and not rec.get('dota_estimate'):
+    if est is None and not rec.get('dota_estimate') and not traced:
         return 200, doc
-    import dota_history
     source = snap.get('player_src', {}).get((book, rid)) or {}
-    entry = dota_history.entry_for(rec, source)
     bound = _alias_bound(rec, est or {}, source)
-    if (not est or bound is False or rec.get('stale')
-            or (bound and not dota_estimates.bound_current(rec, est))
-            or dota_estimates.identity_conflict(est, entry.get('id') if entry else rec['player'].get('source_id'))):
-        # the card's history player is not the player the forecast was made for: neither is shown for this player
-        dota_estimates.count_conflict()
+    disputed = traced or bound is False or _history_conflict(rec, est, source)
+    if not est or disputed or rec.get('stale') or (bound and not dota_estimates.bound_current(rec, est)):
+        if not traced:  # already counted on the board
+            dota_estimates.count_conflict()
         if 'player_data' in doc:
             doc['player_data'] = None
         # Both the record and its book summary can also carry the retired forecast.
@@ -1015,6 +1081,11 @@ def line_doc(srv, sport, book, rid, snap=None):
         clean = dict(rec, scout=scout, research_only=True, slip_ok=False)
         for field in ('dota_estimate','parity','point_estimate'):
             clean.pop(field, None)
+        if disputed:
+            _clear_player_history(clean)
+            doc.update(history={"series": [], "tally": None, "avg": None}, h2h=None)
+            doc["context"]["rows"] = doc["context"]["rows"][:2]  # source and period only
+            doc["books"] = doc["books"][:1]
         no_grade(clean)
         doc['record'] = clean
         doc['books'][0] = _book_row(clean, rid)
@@ -1055,6 +1126,9 @@ def check_leg(srv, leg, sport, now):
         checked_at = esports_stale.clock()
         source = snap.get('player_src', {}).get((book, leg['row_id'])) or {}
         bound = _alias_bound(r, est, source)
+        if (book, leg['row_id']) in (snap.get("conflicts") or ()) or _history_conflict(r, est, source):
+            return {"ok": False, "problems": [_pr(1, "retry", "Player identity could not be verified.", retry=True)],
+                    "current": None}
         if (bound is False or (bound and not dota_estimates.bound_current(r, est))
                 or not dota_estimates.forecasts_fresh(checked_at) or not dota_estimates.platform_fresh(book, checked_at)):
             problems.append(_pr(1, 'forecast_old', "Grader's forecast for this line has not been re-checked recently.", retry=True))
