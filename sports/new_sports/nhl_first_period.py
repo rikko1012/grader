@@ -248,7 +248,9 @@ def collect(game, client, pair=None, unreported=None):
         # fresh observation. Keep the extra details only for comparison.
         if unreported is not None:
             unreported.update(proof)
-        proof = {}
+        # Retain only the game-level play sequence for detecting corrections.
+        # The empty mapping authorizes no new period facts.
+        proof.clear()
     if not proof and unreported is not None and not unreported:
         # All reported identities conflict. Explicit rejections distinguish
         # this case from a complete outage with no checked information.

@@ -70,10 +70,10 @@ def _faceoffs(day,client):
     raise ValueError("faceoff report overflow")
 
 
-def _keep_period(path, eid, facts, at, *, boxes, unreported=None, no_faceoff_report=False):
+def _keep_period(path, eid, facts, at, *, boxes, unreported=None, no_faceoff_report=False, score_check=None):
     """Skip only exact, weaker rereads during a period-report outage.
 
-    Never copy earlier values into a new observation. A corrected game,
+    Never copy earlier counts into a new observation. A corrected game,
     changed box binding, or changed full-game fact must still supersede it.
     """
     prior = {r["player_id"]: r for r in settle.event_rows(path, "nhl", eid, at)
@@ -93,6 +93,20 @@ def _keep_period(path, eid, facts, at, *, boxes, unreported=None, no_faceoff_rep
                 row = None
         if (row and "first_period" not in fact["context"] and row["context"]["base"] == fact["context"]["base"]
                 and {k:v for k,v in row["stats"].items() if k not in absent_fields} == fact["stats"]):
+            if score_check is not None and unreported is not None and nhl_first_period.score_packet(row):
+                # A moved goal or assist may leave the full box and period shots
+                # unchanged. Withdraw only contradicted scoring, without turning
+                # a partial report into a new appearance or clearing the retry.
+                key = (fact["team"], pid.rsplit(":", 1)[1])
+                if tuple(score_check.get(key, (0, 0))) != tuple(
+                        row["stats"][k] for k in nhl_first_period.SCORE_FIELDS[:2]):
+                    # unchanged() verified this exact shift proof and the NEW
+                    # play-by-play count. Keep the original proof's timestamp.
+                    ctx = dict(fact["context"], first_period=row["context"]["first_period"],
+                               first_period_ice_at=row["observed_at"])
+                    stats = dict(fact["stats"])
+                    stats[nhl_first_period.FIELD] = unreported[pid][-1]
+                    updates.append(dict(fact, context=ctx, stats=stats))
             continue
         updates.append(fact)
     return updates
@@ -296,6 +310,7 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
                         and (state.get(eid) or {}).get("revision") == rev and destination.exists()):
                     updates = _keep_period(destination, eid, facts, at_iso, boxes=boxes,
                                            unreported=unreported[eid] or None,
+                                           score_check=nhl_first_period.scoring(scores[eid], periods[eid]),
                                            no_faceoff_report=reason == "faceoffs_pending" and not faces.get(eid))
                 if updates:
                     total += store.append(destination, updates, max_mb=history_capacity.split_limit(destination, sport))
