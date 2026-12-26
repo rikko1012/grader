@@ -357,16 +357,27 @@ class _Legs(list):
 
 
 def _materialize(srv, boards, token, feeds, terms_on, order):
-    import workspace_listings as listing
-    import workspace_live_prices as live
-    import workspace_market_research as research
-    import workspace_sports as ws
-    from gradecore import payouts
     now = time.time()
     with _LOCK:
         hit = _LEGS.get("v")
         if hit and hit[0] == token and 0 <= now - hit[1] < TTL:
             return token, hit[2]
+    legs = _build_legs(srv, boards, feeds, terms_on, now)
+    with _LOCK:
+        hit = _LEGS.get("v")
+        # The caller may have paused between the NBA and NFL reads. Arrival
+        # order of the scans survives same-tick updates and clock corrections.
+        if not hit or len(hit) < 5 or hit[4] <= order:
+            _LEGS["v"] = (token, now, legs, feeds, order)
+    return token, legs
+
+
+def _build_legs(srv, boards, feeds, terms_on, now):
+    import workspace_listings as listing
+    import workspace_live_prices as live
+    import workspace_market_research as research
+    import workspace_sports as ws
+    from gradecore import payouts
     legs = _Legs()
     legs.feeds = feeds
     i = 0
@@ -473,13 +484,7 @@ def _materialize(srv, boards, token, feeds, terms_on, order):
                              "p_shown": _shown_p(sc, side), "book_rows": bk, "_research_id": ident, "_posted": shown})
                 if terms:
                     legs[-1]["_pick_terms"] = terms      # display only, no price, stake or slip input
-    with _LOCK:
-        hit = _LEGS.get("v")
-        # The caller may have paused between the NBA and NFL reads. Arrival
-        # order of the scans survives same-tick updates and clock corrections.
-        if not hit or len(hit) < 5 or hit[4] <= order:
-            _LEGS["v"] = (token, now, legs, feeds, order)
-    return token, legs
+    return legs
 
 
 def _shown_p(sc, side):
@@ -542,11 +547,21 @@ def _keep_prices(key, stamp, out, cost, standard):
 
 
 def _scan_prices(fkey, legs, p, now):
-    from gradecore import ev_board, fair
     with _LOCK:
         hit = _FAIR.get(fkey)
         if hit is not None and 0 <= now - hit[0] < TTL:
             return legs, hit[1], hit[0]
+    out, cost = _price_legs(legs, p, now)
+    standard = _plain(p)
+    with _LOCK:
+        _keep_prices(fkey, now, out, cost, standard)
+    # A source's age is relative to the original pricing pass, not to a later
+    # read of its cached result. A caller showing an expiring comparison needs it.
+    return legs, out, now
+
+
+def _price_legs(legs, p, now):
+    from gradecore import ev_board, fair
     # The same exact decimal pair recurs on both sides and across players and apps.
     # Keep only the solver's immutable (probability, method) within this scan. All
     # quote age, eligibility, line, and source checks still run on every leg.
@@ -581,12 +596,31 @@ def _scan_prices(fkey, legs, p, now):
         if priced is not None:
             cost += 896 * len(priced["sources"]) + 384 * len(priced["dropped"])
     cost += sys.getsizeof(out) + 160 * len(out)
-    standard = _plain(p)
-    with _LOCK:
-        _keep_prices(fkey, now, out, cost, standard)
-    # A source's age is relative to the original pricing pass, not to a later
-    # read of its cached result. A caller showing an expiring comparison needs it.
-    return legs, out, now
+    return out, cost
+
+
+def prices_for_board(srv, sport, records, snapshot, params, now):
+    """Price exactly the snapshot a member opened, using the normal EV checks.
+
+    Market Edge has its own single-flight cache per sport. Neither read nor
+    publish partial results in the all-sports EV, slip or calibration caches.
+    Posted-price display and draft terms belong only to the full EV view.
+    """
+    if sport not in MARKET_SPORTS:
+        return (), {}, now
+    import workspace_listings as listing
+    import workspace_live_prices as live
+    feeds = {}
+    for app in APPS:
+        state = ((snapshot.get("feeds") or {}).get(app) or {}).get("state", "ok")
+        if state != "ok":
+            feeds[sport, app] = "stale" if state == "stale" else "unavailable"
+    view = listing._now(sport) if listing.enabled() else None
+    groups = live.active(srv, sport, now)
+    boards = [(sport, records, snapshot, groups, view, ())]
+    legs = _build_legs(srv, boards, feeds, False, now)
+    prices, _ = _price_legs(legs, params, now)
+    return legs, prices, now
 
 
 # ------------------------------------------------------------------------------------------------------------- build

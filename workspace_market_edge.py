@@ -188,13 +188,16 @@ def _comparison_evidence(r, sides, priced, priced_at, now):
     return dict(out, until=int(until) * 1000, n=n)
 
 
-def edges(srv, sport, recs, now):
+def edges(srv, sport, recs, now, *, snapshot=None):
     """{platform|offer_id: {"fav": side edge, "scout": side edge (Grader's side when it is not the favoured one)} or {"why"}}."""
     if sport not in MARKET_SPORTS:
         return {}
     from gradecore import payouts
     cfg = payouts.pickem_config()
-    legs, priced, priced_at = we._priced(srv, _params(), now, with_time=True)
+    if snapshot is None:
+        legs, priced, priced_at = we._priced(srv, _params(), now, with_time=True)
+    else:
+        legs, priced, priced_at = we.prices_for_board(srv, sport, recs, snapshot, _params(), now)
     research = os.environ.get("SCOUT_RESEARCH_1220") != "0"
     by = {}
     for leg in legs:
@@ -456,8 +459,17 @@ def best_lines(srv, sport, recs, s, now):
     facts = {}
     extra = _extra_records(srv, sport)
     import grade_every                                       # std-1: no letter on a side line, a lower one where the side pays less
-    shown = grade_every.for_slips(sport, [r for rs in rows_of.values() for r in rs] + [x[0] for x in extra])
-    for r, (_raw, comparable, kind, price_label) in zip(shown[len(shown) - len(extra):], extra):
+    # Only supplementary rows need a display fact here. Keep the full
+    # identity/price join when they exist, but release base display copies
+    # before ranking the lines, and skip all sizing for a base-only slate.
+    shown = []
+    if extra:
+        combined = [r for rs in rows_of.values() for r in rs]
+        combined.extend(x[0] for x in extra)
+        shown = grade_every.for_slips(sport, combined)[-len(extra):]
+        del combined
+    del rows_of
+    for r, (_raw, comparable, kind, price_label) in zip(shown, extra):
         if _started(r, now):
             continue
         o = r.get("offer") or {}
@@ -541,7 +553,7 @@ def build(srv, sport, now=None):
         props = card_books.on_board(srv, sport, props, now)
     doc = {"sport": sport, "as_of": wb._iso(now), "min_books": MIN_BOOKS, "gap_min": GAP_MIN,
            "why": None if sport in MARKET_SPORTS else ESPORTS_WHY if sport in ESPORTS else WHY_SPORT,
-           "rows": edges(srv, sport, recs, now), "props": props}
+           "rows": edges(srv, sport, recs, now, snapshot=s), "props": props}
     return 200, doc
 
 
