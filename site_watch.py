@@ -192,6 +192,7 @@ RULES = (
     Rule("tennis_lines", BOARDS, "Tennis lines", "Tennis lines are old", 20 * M, 45 * M, side=_S),
     *(Rule(f"newer_{bk}", BOARDS, f"{NEWER} lines from {b}", f"Some newer sports lines from {b} are old or missing", 15 * M, 45 * M, side=_S)
       for bk, b in PICKEM.items()),
+    Rule("newer_delivery", BOARDS, "Player history imports", "Player history delivery needs attention", 2 * M, 5 * M, side=_S),
     Rule("newer_boards", BOARDS, f"{NEWER} boards", f"The {NEWER} boards are old", 30 * M, 60 * M, side=_S),
     Rule("slip_list", BOARDS, "Ready-made slip list", "The ready-made slip list is old", 30 * M, 60 * M, side=_S),
     Rule("potd", BOARDS, "Pick of the Day", "Pick of the Day is not being refreshed", H, 6 * H),
@@ -922,6 +923,38 @@ def _upstream_alerts(out, doc, jobs, first, now):
                                 "No required forecast publication was found", still=True)
 
 
+def _delivery_seen(job, worker, first, now):
+    """A completed import process does not establish that every batch arrived.
+    Keep the age of the oldest queued packet independent from worker liveness.
+    Do not silently clear a fault if the queue probe disappears on a restart.
+    """
+    rid, missing = "newer_delivery", "history_delivery_unread"
+    if job.get("enabled") is not True:
+        return worker
+    probe = _d(job.get("delivery"))
+    stamp, oldest = _past(probe.get("at"), now), _past(probe.get("oldest_at"), now)
+    count = probe.get("pending")
+    if (stamp is None or probe.get("unread") is not False
+            or type(count) is not int or not 0 <= count <= 1000
+            or (count and (oldest is None or oldest > stamp + AHEAD_S))
+            or (not count and probe.get("oldest_at") is not None)):
+        unseen = _unseen(rid, now - first.setdefault(missing, now),
+                         "Cannot verify the player history queue")
+        if probe.get("unread") is True and unseen.level == "unknown":
+            unseen = unseen._replace(level="look")
+        return _worst((worker, unseen))
+    first.pop(missing, None)
+    if now - stamp > BY_ID[rid].look_s:
+        stale = _unseen(rid, now - stamp, "The player history queue check is late")
+        return _worst((worker, stale))
+    if count:
+        waiting = by_age(rid, max(0, now - oldest), f"Player history batches waiting: {count}")
+        if waiting.level == "look":
+            waiting = waiting._replace(still=True)
+        return _worst((waiting, worker))
+    return worker
+
+
 def read_sports_doc(doc, mem, now, up=False):
     """{row id: Seen} from the sports service's ops document. doc None = its report did not load; up = does it answer at all?
     mem: what earlier looks remember, changed in place."""
@@ -1052,6 +1085,8 @@ def read_sports_doc(doc, mem, now, up=False):
     for bk in PICKEM:
         out[f"newer_{bk}"] = _capture_seen(bk, capture, mem, now)
     job("newer_boards", "new-sports-member")
+    job("newer_delivery", "new-sports-import")
+    out["newer_delivery"] = _delivery_seen(_d(jobs.get("new-sports-import")), out["newer_delivery"], first, now)
     job("newer_grades", "new-sports-shadow")
     a = _num(_d(_d(_d(doc.get("prebuilt")).get("snapshots")).get("slips_pool")).get("age_s"))
     out["slip_list"] = UNKNOWN if a is None else by_age("slip_list", a)

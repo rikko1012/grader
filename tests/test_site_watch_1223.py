@@ -24,7 +24,7 @@ T0 = 1_790_000_000                           # long ago: the record drops times 
 LOOK = sw.LOOK_S
 IDS = [r.id for r in sw.RULES]
 JOBS = {"books": 60, "ingest-nba": 300, "ingest-nfl": 600, "ingest-kalshi": 3600, "model-forward": 1800, "settle": 900, "picks-settle": 900,
-        "slips-settle": 900, "results-public": 1800, "soccer-quotes": 45, "tennis-quotes": 180, "new-sports-member": 60, "new-sports-shadow": 300,
+        "slips-settle": 900, "results-public": 1800, "soccer-quotes": 45, "tennis-quotes": 180, "new-sports-member": 60, "new-sports-import": 60, "new-sports-shadow": 300,
         "archive-verify": 86400, "archive": 21600, "prebuilt": 600}
 
 
@@ -57,6 +57,7 @@ def facts(now, up_s=5 * H):
             "store_cap": {"cap_mb": 118226}},
         "storage_runway": {"stores": {"data_dir": {"state": "ok", "days_left": 50.8}, "disk": {"state": "ok", "days_left": 79}}},
         "expansion_storage": {s: {"state": "ok", "side_stores": {"quotes": {"live_mb": 238, "hard_mb": 512, "cap_mb": 250, "full": False}}} for s in ("soccer", "tennis")}}
+    ops["scheduler"]["jobs"]["new-sports-import"]["delivery"] = {"at": now, "pending": 0, "oldest_at": None, "unread": False}
     return {"up_s": up_s, "checks": {"checks": checks, "at": sw._iso(now)}, "checks_new": True, "sports": True, "ops": ops, "sports_up": True,
             "coverage": {s: {"state": "read", "at": now, "index_checked": True, "counts": {"listed": 100, "history_ready": 100},
                              "source_times": {bk: now - 60 for bk in sw.PICKEM}} for s in sw.member_coverage.SPORTS},
@@ -145,7 +146,7 @@ OLD = {                                      # row id -> make exactly this `age`
     **{f"newer_{bk}": _capture_old(bk) for bk in sw.PICKEM},
     **{f"{s}_grades": (lambda f, now, age, s=s: f["ops"]["expansion_learning"][s].update(forecasts_age_s=age)) for s in ("soccer", "tennis")},
     "soccer_lines": _jobs_old("soccer-quotes"), "tennis_lines": _jobs_old("tennis-quotes"), "newer_boards": _jobs_old("new-sports-member"),
-    "newer_grades": _jobs_old("new-sports-shadow"), "sports_slips": _jobs_old("picks-settle", "slips-settle"),
+    "newer_delivery": _jobs_old("new-sports-import"), "newer_grades": _jobs_old("new-sports-shadow"), "sports_slips": _jobs_old("picks-settle", "slips-settle"),
     "slip_list": lambda f, now, age: f["ops"]["prebuilt"]["snapshots"]["slips_pool"].update(age_s=age),
     "books_all": _book_old(*sw.SPORTSBOOKS), **{f"book_{k}": _book_old(k) for k in sw.SPORTSBOOKS},
     **{k: (lambda f, now, age, k=k: [x[k].update(at=sw._iso(now - age)) for x in f["ops"]["ingest_sources"].values()]) for k in ("injuries", "polymarket")},

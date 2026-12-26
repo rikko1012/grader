@@ -1411,6 +1411,37 @@ class Scheduler:
         if self._member_receipt(t, 0, 90):
             self._member_until = t + 180
 
+    def _daily_board_gap(self, t, member):
+        """Leave a short gap after a rebuild for a late NBA snapshot.
+
+        Even a single 108 MB reader can keep the 640 MB build from
+        fitting beside the 540 MB writer. Only delay a fresh books
+        restart. The build must still pass every normal admission gate.
+        """
+        board = "ui-snapshots-nba"
+        daily = self.running.get("grades-daily")
+        if (not daily or not self.daily_fill or board in self.running
+                or not _flag_on("SPORTS_DAILY_BOARD_TURN_1226", True)):
+            return False
+        elapsed = t - daily[1]
+        history = JOBS["grades-daily"].get("recent_ran_s")
+        if (elapsed < 150 or not history or elapsed < min(history) + 120
+                or elapsed + 120 >= self.specs["grades-daily"]["timeout_s"]):
+            return False
+        nba, books = JOBS.get(board) or {}, JOBS["books"]
+        recent = nba.get("recent_ran_s")
+        runs = JOBS[member].get("recent_ran_s")
+        last = books.get("last_ok_at")
+        if (not nba.get("enabled") or nba.get("failures_in_a_row")
+                or not recent or not runs or max(recent) > 90
+                or max(recent) + max(runs) + self.tick_s > 165
+                or nba.get("next_start") is None or self._overdue(board, t) < 600
+                or books.get("failures_in_a_row") or last is None or not 0 <= t - last < 90
+                or books.get("next_start") is None or not 0 <= t - books["next_start"] < 15):
+            return False
+        return (self.reserved() - self.specs[member]["cap_mb"] + self.specs[board]["cap_mb"] <= self.budget
+                and self._left_s([member]) <= 14 and t - self.running[member][1] <= max(runs) + 2)
+
     def _protect_member(self, name):
         """Defer an overlapping job only when its reservations crowd
         out an active board through its next rebuild. No extra slot, no cap
@@ -1421,9 +1452,10 @@ class Scheduler:
         t = self.now()
         member = "new-sports-member"
         st = JOBS.get(member) or {}
-        if (t >= self._member_until or not st.get("enabled")
-                or st.get("last_start") is None or member in self.running):
+        if t >= self._member_until or not st.get("enabled") or st.get("last_start") is None:
             return False
+        if member in self.running:
+            return name == "books" and self._daily_board_gap(t, member)
         busy = [n for n in self.running if n not in self.lane]
         if not busy:
             return False
@@ -1794,6 +1826,16 @@ class Scheduler:
         # Explicit cross-class serialization for isolated history writers and their
         # learning readers. Existing jobs have no serial_group and are unchanged.
         group = spec.get("serial_group")
+        # Imports and local history both write the same stores. LIGHT jobs
+        # normally skip the heavy-pair lock check, including on a drain.
+        # Only take this additional lock for an actual inbound batch. Empty
+        # queue bookkeeping has no history writes and no reason to serialize.
+        if ("new-sports-history" in spec.get("locks", ()) and
+                (JOBS.get("new-sports-import", {}).get("delivery") or {}).get("pending") and
+                _flag_on("SPORTS_HISTORY_DELIVERY_TURN_1226", True) and any(
+                    "new-sports-history" in self.specs[n].get("locks", ())
+                    and "new-sports-import" in (name, n) for n in self.running)):
+            return "lock"
         if group and any(self.specs[n].get("serial_group") == group for n in self.running):
             return "serial_group"
         others = [n for n in self.running if not self._beside(self.specs[n])]
@@ -1961,6 +2003,65 @@ class Scheduler:
         return (self.specs[name]["cls"] == HEAVY and bool(rec) and bool(names)
                 and max(rec) + self.tick_s < self._left_s(names))
 
+    def _history_delivery(self, t):
+        """Measure the actual durable queue, including packets received after
+        the last drain. Looking at the previous drain's report alone can say
+        empty for an entire GitHub transfer. Read filenames and mtimes only.
+        """
+        name = "new-sports-import"
+        job = JOBS.get(name)
+        if not self.runs_path or not job or not job.get("enabled") or name not in self.specs:
+            return False
+        status = job.get("delivery")
+        if not status or not 0 <= t - status["at"] < 10:
+            folder = Path(self.runs_path).parent / "new_sports_handoff" / "pending"
+            oldest, count, error = None, 0, False
+            try:
+                with os.scandir(folder) as entries:
+                    for i, entry in enumerate(entries):
+                        if i >= 1100:  # spare space for concurrent atomic writes
+                            error = True
+                            break
+                        if not entry.name.endswith(".json"):
+                            continue
+                        if count >= 1000:
+                            error = True
+                            break
+                        try:
+                            if not entry.is_file(follow_symlinks=False):
+                                continue
+                            stamp = entry.stat(follow_symlinks=False).st_mtime
+                        except FileNotFoundError:
+                            continue  # already committed while looking
+                        if stamp <= 0 or stamp > t + 60:
+                            error = True
+                        count += 1
+                        oldest = stamp if oldest is None else min(stamp, oldest)
+            except FileNotFoundError:
+                pass  # no first packet yet
+            except OSError:
+                error = True
+            status = {"at": t, "pending": count, "oldest_at": oldest, "unread": error}
+            job["delivery"] = status
+        # Idle rollups and optional reports never inherit this priority.
+        # Keep the ordinary cadence, failure backoff, and all running gates.
+        return (not status["unread"] and status["pending"] > 0 and t - status["oldest_at"] >= 15
+                and not job.get("failures_in_a_row")
+                and _flag_on("SPORTS_HISTORY_DELIVERY_TURN_1226", True))
+
+    def _delivery_fill(self, t):
+        """A full daily fit can outlast the entire delivery window.
+        Only pass a reservation that this running writer already blocks.
+        Leave room for the entire import timeout before the writer's limit.
+        """
+        daily = self.running.get("grades-daily")
+        if not daily or not self.daily_fill:
+            return False
+        elapsed = t - daily[1]
+        timeout = self.specs["new-sports-import"]["timeout_s"]
+        return (150 <= elapsed and timeout <= 90
+                and elapsed + timeout + self.tick_s < self.specs["grades-daily"]["timeout_s"])
+
     def _daily_fills(self, due, t):
         """Bounded exceptions to a waiting reservation, never to a running job's gates.
 
@@ -2002,7 +2103,30 @@ class Scheduler:
         # spare. Leave the next gap between lights for an aging board.
         # Only these extra fills yield here. Ordinary starts are unchanged.
         oldest = max((v for n, v in eligible.items() if n.startswith("ui-snapshots-") or n == "sheets"), default=0)
-        return tuple(n for n, v in eligible.items() if oldest <= 240 or v >= oldest)
+        fills = tuple(n for n, v in eligible.items() if oldest <= 240 or v >= oldest)
+        # The exclusive reservation can block a rebuild even when a running
+        # history reader and member both fit beside the writer. Keep the
+        # same opportunity for the books reader that already fits without
+        # the member. Never grant a second start or waive a running gate.
+        rebuild = "new-sports-member"
+        if (remaining > 120 and "model-forward" in due and t < self._member_until and member.get("enabled")
+                and ("soccer-history" in self.running or "tennis-history" in self.running)
+                and _flag_on("SPORTS_DAILY_BOARD_TURN_1226", True)):
+            success = member.get("last_ok_at")
+            recent = member.get("recent_ran_s")
+            if (rebuild in due and success is not None and t - success >= 50
+                    and not member.get("failures_in_a_row") and self._overdue(rebuild, t) >= 20
+                    and recent and max(recent) + self.tick_s <= 90):
+                fills += (rebuild,)
+            if ("books" in due and (rebuild in fills or rebuild in self.running)
+                    and self._overdue("books", t) > 20 and not JOBS["books"].get("failures_in_a_row")
+                    and JOBS["books"].get("recent_ran_s")
+                    and max(JOBS["books"]["recent_ran_s"]) + self.tick_s < remaining
+                    and self.specs["model-forward"]["cap_mb"] + self.specs["books"]["cap_mb"]
+                    + sum(self.specs[n]["cap_mb"] for n in self.running if n != rebuild
+                          and n not in self.lane and self._beside(self.specs[n])) <= self.budget):
+                fills += ("books",)
+        return fills
 
     def _settlement_turn(self, waiting, t):
         """Recover one measured pair after the writer blocked settlement.
@@ -2525,6 +2649,12 @@ class Scheduler:
         held = None                                     # an urgent job waiting for a slot
         due = self.due()
         waiting = set(due)
+        delivery = self._history_delivery(t) and "new-sports-import" in waiting
+        if delivery:
+            # Leave a due member refresh in front of the receiver. Existing
+            # settlement, shutdown, lane and handoff rules still apply below.
+            due.sort(key=lambda n: 0 if n == "new-sports-member" else
+                     1 if n == "new-sports-import" else 2)
         settlement = self._settlement_turn(waiting, t)
         if settlement:
             due.sort(key=lambda n: n not in ("settle", "settle-post"))
@@ -2606,6 +2736,12 @@ class Scheduler:
                 if JOBS[name]["queued_since"] is None:
                     JOBS[name]["queued_since"] = t
                 self._deferred(name, "handoff")
+                continue
+            if (delivery and name == "new-sports-import" and self._delivery_fill(t)
+                    and (excl is not None and "grades-daily" in self._blocking(excl)
+                         or excl is None and held and "grades-daily" in self._blocking(held))
+                    and self._fits(name)):
+                self.start(name)
                 continue
             if name in daily_fills and (excl is not None or (held and "grades-daily" in self._blocking(held))) \
                     and self._fits(name):
