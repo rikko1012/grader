@@ -722,9 +722,9 @@ def build(lg, snap, src, now):
         if app == "prizepicks" and entry.get("ladders"):
             pp_extra = entry
         duo = {}
-        if lg == "nba" and app == "prizepicks" and proof.get("pair_games"):
+        if lg in ("nba", "nfl") and app == "prizepicks" and proof.get("pair_games"):
             from history_point import paired_games
-            duo = paired_games.cards(rows, proof, index, events, now, lambda t: _team("nba", t), _ts)
+            duo = paired_games.cards(rows, proof, index, events, now, lambda t: _team(lg, t), _ts, lg, entry)
         got = stats[app] = dict(read_at=int(at), listed=len(rows), again=0, replaced=0, payout_moved=0)
         at_of[app] = at
         last = LIVE.get(lg) or {}                   # the same read against the same board: its payout changes are known already
@@ -765,8 +765,12 @@ def build(lg, snap, src, now):
                     # The worker has already computed both components. A missing
                     # extension must leave the original line-only record intact.
                     from history_point import paired
-                    if duo and paired.parse(lg, r, now) and (detail := duo.get(paired.signature(lg, r))):
-                        pair_details[app, rid] = detail[0], _dump(detail[1])
+                    if duo and (detail := duo.get(paired.signature(lg, r))):
+                        chart = detail[1]
+                        if lg == "nfl":
+                            chart = dict(chart, valid_until=detail[0], offer_id=rid, market=r[8],
+                                         revision=rec["offer"]["revision"], event=rec["event"]["id"])
+                        pair_details[app, rid] = detail[0], _dump(chart)
                     form=paired.checked(lg,app,r,src.get("pair_forms"),now)
                     if form:
                         hold = min(hold, form["valid_until"] - READ_TTL)

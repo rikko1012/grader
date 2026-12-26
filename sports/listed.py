@@ -200,6 +200,8 @@ class Observer:
         self.ladder_buffer = [] if app == "prizepicks" and ladders.enabled() else None
         self.leagues = {}
         self.nfl_clocks = {}
+        self.punter_refs = {}
+        self.punter_slots = []
         self.drops = Counter()
         self.created = os.environ.get("SPORTS_PP_CREATED_1213", "1").strip().lower() in ("1", "on", "true", "yes")
 
@@ -236,6 +238,22 @@ class Observer:
                 return
             # A research ladder names the actual side. The product name
             # alone cannot tell us which way this specific quote is open.
+            if (special and a.get("allowed_wager_types") is None and a.get("league_ppid") == "NFL"
+                    and a.get("is_promo") is False and a.get("is_live") is False and a.get("in_game") is False
+                    and a.get("end_time") is None and a.get("event_type") == "team"
+                    and a.get("stat_type") == a.get("stat_display_name") == "Punts"
+                    and a.get("projection_type") == "Single Stat" and len(self.punter_slots) < 64):
+                # No offered side. Preserve only native identity references
+                # for pair history, outside both the inventory and ladders.
+                refs = []
+                for field in ("league", "new_player", "game", "duration"):
+                    item = r["relationships"][field]["data"]
+                    if item["type"] != field or not re.fullmatch(r"[1-9][0-9]{0,19}", str(item["id"])):
+                        break
+                    refs.append((field, str(item["id"])))
+                if len(refs) == 4:
+                    self.punter_slots.append((*refs, a.get("start_time"), a.get("game_id")))
+                    self.punter_refs.update(dict.fromkeys(refs))
             if special and pp_wager.classify(a.get("allowed_wager_types"))[0] != "known":
                 self.drops["ladder_wager"] += 1
                 return
@@ -286,7 +304,7 @@ class Observer:
             if name == "new_player":
                 self.pictures.accept(r)
             pair = name, str(r["id"])
-            targets = [d for d in (self.refs, self.ladder_refs) if pair in d]
+            targets = [d for d in (self.refs, self.ladder_refs, self.punter_refs) if pair in d]
             if not targets:
                 return
             if any(d[pair] is not None for d in targets):
@@ -589,6 +607,23 @@ class Observer:
             rows[key] = None
             self.drops["unresolved"] += 1
 
+    def punters(self, at):
+        refs = self.punter_refs
+        results = set()
+        for league, person, game, duration, when, external in self.punter_slots:
+            try:
+                who, club, role, combo, sport = refs[person]
+                start, status, away, home, cross, fixture = refs[game]
+                kickoff = timestamp(start)
+                if (sport == fixture == refs[league] == "NFL" and role == "P" and combo is False
+                        and DURATIONS.get(refs[duration]) == "full_game" and status == "scheduled" and not cross
+                        and kickoff and kickoff == timestamp(when) and kickoff > at and away and home and away != home
+                        and club in (away, home) and external and external == self.nfl_clocks.get(game)):
+                    results.add((kickoff, game[1], person[1], atom(who), club, home if club == away else away))
+            except (KeyError, ValueError, TypeError, AttributeError):
+                continue
+        return sorted(results)
+
     def records(self, at):
         pp = self.app == "prizepicks"
         tips = set() if pp and os.getenv("SPORTS_PP_NBA_COMBO_TIP", "1") == "1" else None
@@ -635,6 +670,9 @@ def save(observer, root, at):
         extras = observer.extra_groups(at) if getattr(observer, "ladder_buffer", None) else {}
         for lg, rows in observer.records(at):
             doc = dict(v=1, league=lg, book=observer.app, at=at, rows=rows, skipped=dict(observer.drops))
+            if lg == "nfl" and getattr(observer, "punter_slots", None):
+                if people := observer.punters(at):
+                    doc["nfl_punters"] = people
             image_rows = rows
             if extras.get(lg):
                 try:
@@ -663,6 +701,9 @@ def save(observer, root, at):
 def write(root, lg, book, doc):
     path = _path(root, lg, book)
     raw = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
+    if len(raw) > MAX_BYTES and "nfl_punters" in doc:
+        doc = {k: v for k, v in doc.items() if k != "nfl_punters"}
+        raw = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
     if len(raw) > MAX_BYTES and "ladders" in doc:
         doc = {k: v for k, v in doc.items() if k != "ladders"}
         doc["skipped"] = dict(doc.get("skipped") or {}, ladder_bytes=1)

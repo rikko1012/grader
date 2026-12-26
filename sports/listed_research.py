@@ -261,7 +261,7 @@ def _photo_links(data, lg, sources, verified, published, deadline):
 
 
 def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=None, nba_cache=None,
-            photo_ids=None, fantasy_parts=None):
+            photo_ids=None, fantasy_parts=None, pair_kicks=None):
     participants = {} if _share() else None
     generation = db.execute('PRAGMA data_version').fetchone()[0] if participants is not None else None
     related = {} if lg == "nfl" and supporting is not None and nfl_context.on() else None
@@ -433,6 +433,8 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
             opponent = labels[players[pid]["opp_id"]]
             if not opponent:
                 continue
+            if pair_kicks is not None and (ledger := extra.get(pid, {}).get("full_game", {}).get("_fg")):
+                pair_kicks[pid, eid] = ledger
             if nba_cache is not None:
                 nba_cache.observe(pid, eid, g["start"], opponent, bx)
             for scope, stat in wanted[pid]:
@@ -498,7 +500,7 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
     return results
 
 
-def _prepare(root, lg, at, stats, final, photo_rows=None):
+def _prepare(root, lg, at, stats, final, photo_rows=None, punters=None):
     from . import pp_slate, research_keys
     from history_point import ladders
 
@@ -524,6 +526,10 @@ def _prepare(root, lg, at, stats, final, photo_rows=None):
                 if photo_rows is not None:
                     photo_rows[book] = rows
                 source_times.extend([capture["at"]] * len(rows))
+                if lg == "nfl" and book == "prizepicks" and punters is not None:
+                    refs = capture.get("nfl_punters")
+                    if isinstance(refs, list) and len(refs) <= 64:
+                        punters.extend(refs)
                 if book == "prizepicks" and capture.get("ladders"):
                     other_at = capture["at"]
                     other = [r for r in ladders.additional(capture, at)
@@ -579,6 +585,8 @@ def _prepare(root, lg, at, stats, final, photo_rows=None):
     if prefix:
         stats["roster_clubs"] = len({entry[0] for entry in rosters})
         stats["roster_ids"] = len(rosters)
+    if lg == "nfl" and photo_rows:
+        prefix += paired_games.token(photo_rows.get("prizepicks", ()), at, lg, punters or ())
     if lg == "nfl" and _gap_guard():
         # Flipping the rollback flag must not reuse the other mode's series.
         prefix += b"nfl-period-gaps-1220|"
@@ -587,6 +595,8 @@ def _prepare(root, lg, at, stats, final, photo_rows=None):
         prefix += b"nfl-role-box-1|" + json.dumps(sorted(
             (binding(lg, r), str(r[2]), str(r[3])) for r in inputs if nfl_context.kind(r)
         )).encode()
+    if lg == "nfl" and any(r[8] in (offer_stats.FIRST_RUSH, offer_stats.PASS_20, offer_stats.PASS_30) for r in inputs):
+        prefix += b"nfl-recovery-check-1226|"
     if any(r[8] in offer_stats.FANTASY for r in inputs):
         prefix += fantasy.FORMAT.encode()
     token = hashlib.sha256(
@@ -659,13 +669,14 @@ def run(root, at=None, seconds=11):
     recent = _recent(root, at)
     report, metrics = {}, {}
     pending = {}
+    punters = []
     for lg in listed.LEAGUES:
         begin = time.monotonic()
         stats = metrics[lg] = {"inputs": {}}
         final = root / ("listed-" + lg + "-stats.json")
         try:
             photo_rows = {}
-            plan = _prepare(root, lg, at, stats, final, photo_rows)
+            plan = _prepare(root, lg, at, stats, final, photo_rows, punters)
             if plan == "current":
                 report[lg] = "current"
             elif plan:
@@ -700,10 +711,12 @@ def run(root, at=None, seconds=11):
                 db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 5000)
                 with research_periods.Summaries(root, lg) as periods:
                     context, photo_ids, parts = {}, {}, {}
+                    kicks = {} if lg == "nfl" else None
                     out = compute(db, lg, inputs, at, deadline, rosters=rosters, periods=periods,
-                                  supporting=context, nba_cache=nba_cache, photo_ids=photo_ids, fantasy_parts=parts)
-                paired = (paired_games.extension(db, photo_rows.get("prizepicks"), out, at, deadline, team)
-                          if lg == "nba" else b"")
+                                  supporting=context, nba_cache=nba_cache, photo_ids=photo_ids, fantasy_parts=parts,
+                                  pair_kicks=kicks)
+                paired = paired_games.extension(db, photo_rows.get("prizepicks"), out, at, deadline, team,
+                                                lg, kicks, punters if lg == "nfl" else ())
             regular = dict(v=1, league=lg, at=at, token=token, series=out)
             context = {k: v for k, v in context.items() if k in active}
             data = json.dumps(dict(regular, supporting=context) if context else regular,
@@ -735,7 +748,7 @@ def run(root, at=None, seconds=11):
             if nba_cache is not None:
                 data = nba_cache.append(data, out, at, WIRE_LIMIT, deadline)
             data = _photo_links(data, lg, photo_rows, photo_ids, out, deadline)
-            if paired and len(data) - 1 + len(paired) <= WIRE_LIMIT:
+            if lg == "nba" and paired and len(data) - 1 + len(paired) <= WIRE_LIMIT:
                 data = data[:-1] + paired
                 stats["pair_bytes"] = len(paired)
             if parts and time.monotonic() < deadline:
@@ -743,6 +756,9 @@ def run(root, at=None, seconds=11):
                 if details and len(data) - 1 + len(details) <= WIRE_LIMIT:
                     data = data[:-1] + details
                     stats["fantasy_bytes"] = len(details)
+            if lg == "nfl" and paired and len(data) - 1 + len(paired) <= WIRE_LIMIT:
+                data = data[:-1] + paired
+                stats["pair_bytes"] = len(paired)
             tmp.write_bytes(data)
             os.replace(tmp, final)
             stats.update(ready=len(out.keys() & active), file_bytes=len(data), age=0)

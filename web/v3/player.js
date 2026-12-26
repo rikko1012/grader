@@ -1810,29 +1810,45 @@
      results were from the same game. Never zip the two most recent lists. */
   function pairGames(r, doc) {
     var d = doc && doc.pair_history, o = r && r.offer, m = r && r.market, raw = doc && doc.record;
-    var cfb = r && r.sport === 'cfb';
-    if (!d || !o || !m || !raw || !raw.offer || !raw.market || !raw.player || !r.player || (!cfb && r.sport !== 'nba')
+    var cfb = r && r.sport === 'cfb', nfl = r && r.sport === 'nfl';
+    var half = nfl && d && d.stat === 'field_goals' && m && ['first_half','second_half'].includes(m.period);
+    var plays = nfl && d && (half || ['fg_yards','fg_short'].includes(d.stat));
+    if (!d || !o || !m || !raw || !raw.offer || !raw.market || !raw.player || !r.player || (!cfb && !nfl && r.sport !== 'nba')
         || raw.sport !== r.sport || raw.player.id !== r.player.id || !o.offer_id || o.offer_id !== raw.offer.offer_id
         || o.revision !== raw.offer.revision || raw.offer.line !== o.line || raw.offer.platform !== o.platform
         || m.stat !== raw.market.stat || m.period !== raw.market.period ||
           (cfb ? m.stat !== 'combo_' + d.stat : !/^pp_combo_[0-9a-f]{16}$/.test(m.stat))
-        || m.period !== 'full_game' || d.period !== m.period || o.platform !== 'prizepicks' || d.platform !== o.platform
-        || !num(o.line) || d.line !== o.line || d.source !== 'ESPN final box scores' || doc.kept
+        || (!half && m.period !== 'full_game') || d.period !== m.period || o.platform !== 'prizepicks' || d.platform !== o.platform
+        || !num(o.line) || d.line !== o.line || d.source !== (plays ? 'ESPN final boxes and plays' : 'ESPN final box scores') || doc.kept
         || !Array.isArray(d.players) || d.players.length !== 2 || !Array.isArray(d.common) || d.common.length > 10) return '';
-    var labels = cfb ? {pass_yds:'Pass Yards (Combo)', rush_yds:'Rush Yards (Combo)', rec_yds:'Receiving Yards (Combo)'} :
+    if (nfl && (d.offer_id !== o.offer_id || d.revision !== o.revision || d.market !== m.stat ||
+        !r.event || d.event !== r.event.id || !raw.event || d.event !== raw.event.id ||
+        !num(d.valid_until) || d.valid_until <= Date.now()/1000 ||
+        (['fg_long','fg_short'].includes(d.stat) && d.common.length))) return '';
+    var labels = nfl ? {pass_yds:'Pass Yards (Combo)', rush_yds:'Rush Yards (Combo)', rec_yds:'Receiving Yards (Combo)',
+      field_goals:'FG Made (Combo)', kicking_points:'Kicking Points (Combo)', punts:'Punts (Combo)',
+      punt_touchbacks:'Punt Touchbacks (Combo)', fg_long:'Longest FG Made Yds (Combo)',
+      fg_short:'Shortest FG Made Yds (Combo)', fg_yards:'Field Goal Yards (Combo)'} :
+      cfb ? {pass_yds:'Pass Yards (Combo)', rush_yds:'Rush Yards (Combo)', rec_yds:'Receiving Yards (Combo)'} :
       {points:'Points', assists:'Assists', rebounds:'Rebounds', threes:'3PTM'};
     if (!Object.prototype.hasOwnProperty.call(labels, d.stat) || labels[d.stat] !== m.stat_label) return '';
     function before(x) {
       return typeof x === 'string' && /^\d{4}-\d\d-\d\d$/.test(x) && !!r.event && x < String(r.event.start_utc).slice(0,10)
         && !isNaN(Date.parse(x)) && new Date(x).toISOString().slice(0,10) === x;
     }
-    function value(x) {return Number.isInteger(x) && (cfb ? Math.abs(x) <= 1500 : x >= 0 && x < 200);}
+    function value(x) {
+      if (!Number.isInteger(x)) return false;
+      if (!nfl) return cfb ? Math.abs(x) <= 1500 : x >= 0 && x < 200;
+      if (['pass_yds','rush_yds','rec_yds'].includes(d.stat)) return Math.abs(x) <= 1500;
+      if (['fg_long','fg_short'].includes(d.stat)) return x >= 10 && x <= 85;
+      return d.stat === 'fg_yards' ? x >= 10 && x <= 1500 : x >= 0 && x <= 100;
+    }
     function date(x) {
       return '<time datetime="'+esc(x)+'">'+esc(new Date(x).toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'}))+'</time>';
     }
     var ps = d.players, same = d.common;
     if (!ps.every(function(p) {
-      return p && (cfb ? /^cfb:espn:\d+$/ : /^nba:player:espn:\d+$/).test(p.id) && typeof p.name === 'string' && p.name.trim()
+      return p && (nfl ? /^nfl:player:espn:\d+$/ : cfb ? /^cfb:espn:\d+$/ : /^nba:player:espn:\d+$/).test(p.id) && typeof p.name === 'string' && p.name.trim()
         && typeof p.team === 'string' && p.team && Array.isArray(p.games) && p.games.length > 0 && p.games.length <= 5
         && p.games.every(function(g,i) {return g && before(g.date) && (!i || g.date < p.games[i-1].date)
           && typeof g.opponent === 'string' && g.opponent && value(g.value);});
@@ -1877,8 +1893,10 @@
     var sample = single ? '1 game each' : ps[0].games.length === ps[1].games.length ? 'Last '+ps[0].games.length+' each' : 'Recent games';
     var both = same.length ? '<div class="v3p-pair__past"><div><strong>Played in the same game</strong><span>Line '+esc(o.line)+'</span></div>'
       +same.map(meeting).join('')+'<small>'+same.length+(same.length===1?' game':' games')+' on file at today’s line</small></div>' : '';
+    var period = half ? (m.period === 'first_half' ? 'First half' : 'Second half') : 'Full game';
+    if (nfl && ['fg_long','fg_short','fg_yards'].includes(d.stat)) period += ' · Games with a made FG';
     return '<section class="v3p-c2 v3p-pair" aria-label="Two-player results"><header><div><h4>Two-player form</h4>'
-      +'<p>'+esc(labels[d.stat])+' · Full game</p></div><span>'+sample+'</span></header>'
+      +'<p>'+esc(labels[d.stat])+' · '+period+'</p></div><span>'+sample+'</span></header>'
       +'<div class="v3p-pair__both">'+ps.map(plate).join('')+'</div>'
       +(single ? '' : '<div class="v3p-pair__caption">Each player’s games, latest on the right</div>')+both
       +'<details><summary>Game log <span>ESPN</span></summary><div class="v3p-pair__both">'+ps.map(function(p,i){

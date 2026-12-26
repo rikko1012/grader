@@ -153,11 +153,32 @@ def _clean_before(total, series, part, flagged, by_q, extra):
         by_q[scope][part + "_td"] = sum(p[2] for p in section)
 
 
+def _first_carry(total, series, recoveries, flagged):
+    """Return the observed first carry only. The later recovery has no usable split."""
+    if not series or len(recoveries) != 1 or len(series) + 1 != total.get("rush_att"):
+        return
+    before, self_fumble, net = recoveries[0]
+    if (not before or 0 in flagged or not number(net) or net != int(net) or abs(net) > 99
+            or sum(td for _, _, td in series) != total.get("rush_td")
+            or any(y != int(y) or abs(y) > 99 for _, y, _ in series)):
+        return
+    # Use the recorded net only to cross-check a self-recovery. For an
+    # aborted exchange the rusher recovered another player's fumble. All
+    # regular yards must already agree with the box. Never subtract a gain.
+    yards = [y for _, y, _ in series]
+    if self_fumble:
+        yards.append(net)
+    if sum(yards) == total.get("rush_yds") and max(yards) == total.get("longest_rush"):
+        return series[0][1]
+
+
 def football(plays, boxes, *, with_fantasy=False, parts=False):
     # Use provider roles, never text abbreviations. Bind counts AND yardage
     # to the official final before assigning anything to a quarter.
     log = defaultdict(lambda: defaultdict(list))
     anomalies = defaultdict(list)
+    rush_recoveries = defaultdict(list)
+    pass_recoveries, interceptions = Counter(), Counter()
     checked = None
     appeared = defaultdict(set)
     first_td = None
@@ -174,6 +195,25 @@ def football(plays, boxes, *, with_fantasy=False, parts=False):
 
         def single(k):
             return roles[k][0] if len(roles[k]) == 1 else None
+
+        # A terminal recovery can hide an earlier play type. Preserve only
+        # an untouched first rush or the count of pass attempts needed to
+        # validate quarter yardage. No recovery net enters any statistic.
+        if kind in ("Pass Interception Return", "Interception Return Touchdown"):
+            interceptions[single("passer")] += 1
+        if (kind == "Fumble Recovery (Own)" and not td and not p.get("scoring")
+                and not p.get("penalty") and not roles["lateral"] and not roles["receiver"]
+                and not roles["kicker"] and not roles["punter"] and not roles["scorer"]
+                and single("fumbler") and single("recoverer")):
+            if checked is None:
+                checked = valid_plays(plays, len(plays))
+            carrier, passer = single("rusher"), single("passer")
+            if (checked and carrier == single("recoverer") and not roles["passer"]
+                    and not roles["returner"] and not roles["passDefender"]):
+                rush_recoveries[carrier].append((len(log[carrier]["rush"]), single("fumbler") == carrier, p.get("yards")))
+            if (checked and passer and not roles["rusher"] and single("recoverer") != passer
+                    and single("fumbler") == single("passDefender") == single("returner") != passer):
+                pass_recoveries[passer] += 1
 
         # A completion can be filed under its terminal fumble. Require a
         # unique passer and receiver on the same play. A recovery on a run,
@@ -263,6 +303,10 @@ def football(plays, boxes, *, with_fantasy=False, parts=False):
                 by_q[scope][check] = len(period)
                 by_q[scope][yds] = sum(r[1] for r in period)
                 by_q[scope][scores] = sum(r[2] for r in period)
+        if pid in rush_recoveries and offer_stats.FIRST_RUSH not in extra:
+            carry = _first_carry(total, groups.get("rush"), rush_recoveries[pid], anomalies.get((pid, "rush"), ()))
+            if carry is not None:
+                extra[offer_stats.FIRST_RUSH] = carry
         for name, key, low, n in (
             (offer_stats.PASS_20, "pass_yds", 20, 4),
             ("q25_pass", "pass_yds", 25, 4),
@@ -281,7 +325,9 @@ def football(plays, boxes, *, with_fantasy=False, parts=False):
                     final_q = by_q["q4"][key]
                     overtime = sum(y for q, y, _ in groups.get("pass", ()) if q > 4)
                     attempts = groups.get("attempt", ())
-                    if (not attempts or len(attempts) != total.get("pass_att")
+                    recovered = (pass_recoveries[pid] == 1 and not interceptions[pid]
+                                 and total.get("pass_int") == 1 and len(attempts) + 1 == total.get("pass_att"))
+                    if (not attempts or (not recovered and len(attempts) != total.get("pass_att"))
                             or sum(v for _, v in attempts) != len(groups.get("pass", ()))
                             or any(y != int(y) for _, y, _ in groups.get("pass", ()))
                             or (final_q >= low) != (final_q + overtime >= low)):
@@ -462,6 +508,7 @@ def football_scores(plays, boxes, extra, *, appeared=None, parts=False):
         appeared = defaultdict(set)
     unknown_conversions = False
     tds = defaultdict(Counter)
+    lengths, unverified = defaultdict(list), set()
     for p in plays:
         kind = p["type"] or ""
         td = p.get("scoring_type") == "touchdown" or "Touchdown" in kind
@@ -493,12 +540,15 @@ def football_scores(plays, boxes, extra, *, appeared=None, parts=False):
             kicker = only("kicker")
             entry = scores[kicker][q]
             entry["fg_att"] += 1
+            if p.get("penalty") or not kicker or (kind == "Field Goal Good" and only("scorer") != kicker):
+                unverified.add(kicker)
             if kind == "Field Goal Good":
                 length = p.get("yards")
                 if not number(length) or length != int(length) or not 10 <= length <= 85:
                     bad.add(kicker)
                 else:
                     entry["fg"] += 1
+                    lengths[kicker].append(int(length))
                     entry["kick"] += 5 if length >= 50 else 4 if length >= 40 else 3
                     if parts:
                         entry["fg_50_plus" if length >= 50 else "fg_40_49" if length >= 40 else "fg_0_39"] += 1
@@ -594,6 +644,13 @@ def football_scores(plays, boxes, extra, *, appeared=None, parts=False):
                 )
             ):
                 continue
+            if parts and pid not in unverified and full["fg_att"]:
+                # Retain exact made distances and half counts only after the
+                # final attempts, makes, PATs and corresponding roles agree.
+                halves = [counts((1, 2)), counts((3, 4))]
+                extra.setdefault(pid, {}).setdefault("full_game", {})["_fg"] = [
+                    lengths[pid], [h["fg"] if h["fg_att"] or h["xp_att"] else None for h in halves],
+                    any(q > 4 and s["fg"] for q, s in events.items())]
             for scope in ("full_game", "first_half", "q1"):
                 period = full if scope == "full_game" else counts(PERIODS[scope])
                 if period["fg_att"] or period["xp_att"]:
