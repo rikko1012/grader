@@ -617,9 +617,11 @@ def test_a_season_of_160_games_keeps_clear_of_the_h2h_count(browser, v3, monkeyp
         c.close()
 
 
+OPEN = """i => { const n = [...document.querySelectorAll('#hub-rows>tr[data-record]:not(.is-sub)')][i], d = document.querySelector('#hub-detail');
+  return !document.querySelector('#hub-card').hidden && d.dataset.id === n.dataset.record && !!d.querySelector('.h-card-head h3'); }"""
 RING = """() => { const n = document.activeElement, s = getComputedStyle(n), r = n.getBoundingClientRect(), o = parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth);
   const card = n.closest('tr').getBoundingClientRect();
-  return {on: n.className, line: s.outlineStyle, width: s.outlineWidth, inside: r.left - o >= card.left - .5 && r.right + o <= card.right + .5 && r.top - o >= card.top - .5}; }"""
+  return {on: n.className, row: [...document.querySelectorAll('#hub-rows>tr[data-record]:not(.is-sub)')].indexOf(n.closest('tr')), line: s.outlineStyle, width: s.outlineWidth, inside: r.left - o >= card.left - .5 && r.right + o <= card.right + .5 && r.top - o >= card.top - .5}; }"""
 
 
 @pytest.mark.parametrize("width", [402, 900])
@@ -632,14 +634,16 @@ def test_the_keys_show_which_card_they_are_on_and_a_finger_does_not(browser, v3,
             p.locator("#hub-rows>tr.pg-card " + what).first.focus()
             s = p.evaluate(RING)
             assert s["line"] == "solid" and s["width"] == "2px" and s["inside"], (what, s)
-        if width == 900:                                                        # through an open card: the row that was open has it
-            p.locator("#hub-rows>tr.pg-card .h-player").first.focus()
-            p.keyboard.press("Enter")
-            p.wait_for_function("!document.querySelector('#hub-card').hidden")
-            p.keyboard.press("Escape")
-            p.wait_for_function("document.querySelector('#hub-card').hidden")
-            p.wait_for_function("document.activeElement.classList.contains('h-player')")
-            assert p.evaluate(RING)["line"] == "solid"
+        p.locator("#hub-rows>tr.pg-card .h-player").first.focus()                # through an open card, one player on with Right
+        p.keyboard.press("Enter")
+        p.wait_for_function(OPEN, arg=0)
+        p.keyboard.press("ArrowRight")
+        p.wait_for_function(OPEN, arg=1)
+        p.keyboard.press("Escape")
+        p.wait_for_function("document.querySelector('#hub-card').hidden")
+        p.wait_for_function("document.activeElement.classList.contains('h-player')")
+        s = p.evaluate(RING)
+        assert s["row"] == 1 and s["line"] == "solid", s                        # the row that was open last has it
         cdp = c.new_cdp_session(p)                                             # the same page under a finger: no frame is left on a card
         cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": True})
         cdp.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 778, "deviceScaleFactor": 1, "mobile": True})
