@@ -5,6 +5,7 @@ Compare only the same publication. The board's separate price attachment has
 its own cache entry and never offsets losses in primary offers.
 """
 import codecs
+import hashlib
 import json
 import math
 import os
@@ -219,9 +220,14 @@ def _findings(sport, row, key, signature, start):
         yield "population_only"
     # Monitor a market's actual forecasts independently of its historical results.
     # A newly listed player, a held line and deliberate research gaps do not count as outages.
-    if (status == "history_ready" and o.get("platform") in PRIMARY and not reference and not held
-            and not (s.get("std") or s.get("letter_held") or row.get("view_only") or row.get("inventory_only"))
-            and _obj(row.get("state")).get("kind", "ok") == "ok" and offered):
+    eligible = (o.get("platform") in PRIMARY and not reference and not held
+                and not (s.get("std") or s.get("letter_held") or row.get("view_only") or row.get("inventory_only"))
+                and _obj(row.get("state")).get("kind", "ok") == "ok" and offered)
+    if eligible:
+        yield "eligible"
+        if projected:
+            yield "eligible_projected"
+    if eligible and status == "history_ready":
         yield "tracked"
         if projected:
             yield "projected"
@@ -238,6 +244,14 @@ def _findings(sport, row, key, signature, start):
     explicit = not reference and not row.get("research_only") and not row.get("inventory_only")
     if _number(s.get("units")) and s["units"] > 0 and (status != "history_ready" or not projected):
         yield "units_without_evidence"
+        # A projected research estimate can have no recent games of its own. Avoid
+        # treating its display floor as a model allocation or a recommended pick.
+        h = _obj(row.get("history"))
+        empty = (not projected and not h.get("recent") and not _number(h.get("avg"))
+                 and all(k in h and (h[k] is None or _obj(h[k]).get("n") == 0) for k in ("l5", "l10", "l20")))
+        if not reference and (empty or row.get("slip_ok") is True or
+                              (eligible and explicit and _number(model) and model > 0)):
+            yield "unsupported_stakes"
     if explicit and _number(model) and model > 0 and (not projected or not side_ok or held or not _number(prob)):
         yield "unsafe_units"
     if row.get("slip_ok") is True and (not projected or not offered or
@@ -300,6 +314,11 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
         for k in _findings(sport, row, key, signature, start):
             group[k] += 1
             book[k] += 1
+            if k == "eligible" and key and name != "other":
+                # One order-independent aggregate per market. Never keep row IDs or
+                # individual digests. A price revision alone does not change membership.
+                item = repr((key[1], signature[1], *signature[4:7])).encode("utf8", "surrogatepass")
+                group["membership"] ^= int.from_bytes(hashlib.blake2b(item, digest_size=16).digest(), "big")
     for book in books.values():
         totals.update(book)
     if same:
@@ -582,7 +601,7 @@ def status():
 HARD = ("before_missing", "missing", "unexpected", "mismatched", "bad_source", "duplicate_source", "duplicate",
         "missing_forecasts", "missing_prices", "changed_prices", "invalid_prices",
         "wrong_feed", "not_indexed", "malformed", "history_invalid", "invalid_estimate",
-        "unsafe_units", "slip_without_evidence")
+        "unsafe_units", "unsupported_stakes", "slip_without_evidence")
 
 
 def _required(sport):
@@ -610,7 +629,7 @@ def _breaks(item, mem, now):
     current = {key: (v.get("last_start"), v.get("history_ready", 0), v.get("listed", 0))
                for key, v in _obj(item.get("markets")).items() if isinstance(key, str) and
                key.split("|")[0] in PRIMARY and _number(_obj(v).get("last_start")) and v["last_start"] > now}
-    missing, degraded = [], []
+    missing, degraded, continuing = [], [], set()
     for key, values in prior.items():
         if not isinstance(values, (tuple, list)) or len(values) != 3 or not all(_number(n) for n in values):
             continue
@@ -619,8 +638,13 @@ def _breaks(item, mem, now):
             continue
         if key not in current:
             missing.append(key)
-        elif ready and not current[key][1] and current[key][2] >= listed:
-            degraded.append(key)
+        elif start == current[key][0]:
+            continuing.add(key)
+            if ready and not current[key][1] and current[key][2] >= listed:
+                degraded.append(key)
+    # Do not transfer an old incident to a different set of upcoming games.
+    if mem.get("lost_history"):
+        mem["lost_history"] = [k for k in mem["lost_history"] if k in continuing]
     mem["markets"] = current
     return missing, degraded
 
@@ -643,6 +667,42 @@ def _forecast_breaks(item, mem, now):
         current[key] = checked
     mem["forecasts"] = current
     return lost
+
+
+def _sample_losses(item, mem, now):
+    """Count partial losses against a bounded high-water mark for each future market.
+
+    Same names and offers in a different order are the same population. After
+    a rotation, credit every departing offer before reporting a possible drop.
+    A changed population can prompt review but cannot establish a regression.
+    """
+    previous, current = _obj(mem.get("samples")), {}
+    lost, review, severe = Counter(), Counter(), False
+    for key, market in _obj(item.get("markets")).items():
+        n, start = market.get("eligible", 0), market.get("last_start", 0)
+        if not n or start <= now + 120 or "membership" not in market:
+            continue
+        before = _obj(previous.get(key))
+        if before.get("until", 0) <= now + 120:
+            before = {}
+        group = current[key] = dict(n=n, until=start, members=market["membership"])
+        same = before.get("n") == n and before.get("members") == group["members"]
+        departed = max(0, before.get("n", 0) - n)
+        for name, field in (("history", "tracked"), ("projections", "eligible_projected")):
+            have = market.get(field, 0)
+            high = before.get(name, 0)
+            group[name] = max(high, have) if same else have
+            drop = group[name] - have
+            if drop:
+                lost[name] += drop
+                # The watch separately requires confirmation five minutes later.
+                severe |= drop >= 5 and 4 * drop >= high
+            target = before.get("prior_" + name, high) - departed
+            if target > group[name]:
+                group["prior_" + name] = target
+                review[name] += target - group[name]
+    mem["samples"] = current
+    return lost, review, severe
 
 
 def assess(sport, data, mem, now, up):
@@ -668,6 +728,7 @@ def assess(sport, data, mem, now, up):
     mem["observed"] = clocks
     removed, degraded = _breaks(item, mem, now)
     missing = _forecast_breaks(item, mem, now)
+    lost, review, severe = _sample_losses(item, mem, now)
     text = f"{n['listed']:,} listed, {n['history_ready']:,} with history, {n['no_projection']:,} without a projection"
     losses = sum(n[k] for k in HARD)
     if losses:
@@ -676,6 +737,10 @@ def assess(sport, data, mem, now, up):
         text += f". No history {n['history_absent']}, no games {n['no_games']}"
     if n["units_without_evidence"]:
         text += f". {n['units_without_evidence']} with units but incomplete history or projection"
+    for name, count in lost.items():
+        text += f". Lost {name} {count} on unchanged offers"
+    for name, count in review.items():
+        text += f". Check {name} on changed offers ({count} fewer)"
     if n["no_side"] or n["no_decision"] or n["no_estimate"] or n["no_quote_time"]:
         text += (f". No side {n['no_side']}, no decision {n['no_decision']}, "
                  f"no estimate {n['no_estimate']}, missing time {n['no_quote_time']}")
@@ -696,7 +761,7 @@ def assess(sport, data, mem, now, up):
     if not empty:
         mem["nonempty"] = True
         mem.pop("empty", None)
-    if losses or degraded or missing:
+    if losses or degraded or missing or severe:
         mem["loss"] = clocks
         if any(n[k] for k in ("missing_prices", "changed_prices", "invalid_prices")):
             mem["price_loss"] = now
@@ -724,7 +789,7 @@ def assess(sport, data, mem, now, up):
     mem.pop("price_loss", None)
     if empty:
         return "off", "No listed lines on current source reads", False
-    if item.get("price_pending") or removed or any(n[k] for k in ("overflow", "pending_history", "history_absent", "no_games", "no_projection", "no_estimate",
+    if lost or review or item.get("price_pending") or removed or any(n[k] for k in ("overflow", "pending_history", "history_absent", "no_games", "no_projection", "no_estimate",
                           "no_quote_time", "no_decision", "no_side", "population_only")):
         return "look", text, False
     return "good", text, False
