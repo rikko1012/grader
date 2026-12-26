@@ -465,6 +465,11 @@ def _refresh():
         with _LOCK:
             _BOARD.update(at=time.time(), rows=rows, error=None, fails=0, retry_after=0.0, held=False)
             _IDS = ids                                  # one swap: a reader sees the old or the new map, never half
+        try:
+            import cs2_line_watch
+            cs2_line_watch.observe("underdog", body, rows, ids)
+        except Exception:                             # a watch failure cannot invalidate this feed
+            pass
     except Exception as e:                              # keep the last board; the next read waits next_wait()
         with _LOCK:
             if getattr(e, "held", False) and hasattr(e, "until"):

@@ -868,6 +868,29 @@ def judge(facts, state, now):
     up_s, mem, prev, cur = facts.get("up_s") or 0.0, state["mem"], state["counts"], _d(facts.get("counts"))
     seen = {**_part(read_checks, facts.get("checks"), mem, now, up_s), **_part(read_apps, facts.get("apps"), mem, now, up_s),
             **_part(read_site_jobs, facts.get("jobs"), mem, now, up_s)}
+    # Keep the public feed messages unchanged. Only the owner sees the stage counts.
+    for book in ("underdog", "prizepicks"):
+        rid, key = "cs2_" + book, "line_gap_" + book
+        cur_feed = seen.get(rid, UNKNOWN)
+        if cur_feed.level != "good" or cur_feed.note:
+            continue                         # stale or failed reads and a whole-board loss retain their existing treatment
+        history = mem.setdefault("site", {})
+        report = _d(facts.get("cs2_lines")).get(book)
+        if not report or not facts.get("checks_new"):
+            if key in history:
+                seen[rid] = UNKNOWN           # a failed observation cannot resolve a known gap
+            continue
+        stamp, lost, detail, waiting = report
+        level = "good"
+        if lost:
+            level = "unknown" if stamp <= history.get(key, 0) else "wrong"
+            if level == "wrong":             # a second look at one read cannot confirm a drop
+                history[key] = stamp
+        elif waiting and key in history:
+            level = "unknown"                # a delayed build is not evidence of recovery
+        else:
+            history.pop(key, None)
+        seen[rid] = Seen(level, cur_feed.age_s, detail)
     if facts.get("sports"):
         seen.update(_part(read_sports_doc, facts.get("ops"), mem, now, facts.get("sports_up")))
         seen["sports_errors"] = errors_seen(prev.get("sports"), cur.get("sports"))
@@ -1478,6 +1501,7 @@ def _failing(srv, since):
 
 def gather(srv, now):
     """Read everything one look needs. Never raises, no read of a feed or a book of its own, waits at most about two minutes."""
+    began = time.monotonic()
     stats = getattr(srv, "STATS", None) or {}
     before = _MEM["checks"]
     checks = _read_checks_doc(srv, now)
@@ -1489,6 +1513,8 @@ def gather(srv, now):
         return book_providers.health(now)
     return {"up_s": max(0.0, now - (_num(stats.get("since")) or now)), "checks": checks, "checks_new": checks is not before, "sports": sports, "ops": ops,
             "sports_up": up, "apps": _quiet(apps), "jobs": _quiet(_site_jobs, {}), "counts": _counts(stats, ops, now, _quiet(_routes)),
+            # The other checks may have completed a scheduled refresh while this look waited.
+            "cs2_lines": _quiet(lambda: __import__("cs2_line_watch").report(srv, now + (time.monotonic() - began)), {}),
             "failing": _quiet(lambda: _failing(srv, now - LOOK_S), ""), "audit": _quiet(_audit), "memory": _quiet(_memory),
             "pulses": list(_MEM["pulses"]), "people": _people()}
 
