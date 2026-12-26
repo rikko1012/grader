@@ -501,7 +501,9 @@ enum AppleMemberAPI {
     }
     /// From the native sheet.
     func buy() async {
-        guard let item=products.first(where:{$0.id==plan.product}) else{return}
+        // A queued tap can arrive after the sheet has switched to account recovery.
+        guard !busy,!loadingPlans,!purchased,!needsRestore,issue != .billing,
+              owner?.showPlans==true,let item=products.first(where:{$0.id==plan.product}) else{return}
         let op=operation
         await run{[self] op in try await purchase(item,op:op)}
         await after(op)

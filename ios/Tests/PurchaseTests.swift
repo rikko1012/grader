@@ -175,23 +175,41 @@ final class MemberServer:URLProtocol {
         // Restore, closed at Apple's sign-in: not silent either.
         try await store.setSimulatedError(.generic(.userCancelled),forAPI:.appStoreSync)
         await access.restore()
-        XCTAssertEqual(access.issue,.closed)
-        XCTAssertTrue(session.showPlans && !access.busy && MemberServer.orders.isEmpty)
+        XCTAssertEqual(access.issue,.restoreClosed)
+        XCTAssertTrue(session.showPlans && access.needsRestore && !access.busy && MemberServer.orders.isEmpty)
         storeSellsAgain()
+        // A tap left over from the old Subscribe button cannot start a new purchase.
         let before=session.revision
+        await access.buy()
+        XCTAssertEqual(bought,0)
+        XCTAssertEqual(access.issue,.restoreClosed)
+        XCTAssertTrue(MemberServer.orders.isEmpty)
+        await access.restore()
+        XCTAssertEqual(access.issue,.missing)
+        XCTAssertFalse(access.needsRestore)
         await access.buy()
         try await board(Self.monthly,after:before)
     }
     func testInterruptedPurchaseThatFinishesLaterOpensTheBoard() async throws {
+        let original=session.revision
         store.interruptedPurchasesEnabled=true
+        defer{store.interruptedPurchasesEnabled=false}
         try await tap(.monthly)
         try await until("words at the end, or a store that did not interrupt"){
             let last=await self.heard().last ?? ""
             return !self.access.busy && (last=="opening" || last=="cancelled" || last.hasPrefix("failed: ") || last.hasPrefix("pending: "))
         }
-        // The test store of iOS 27.1 sells the plan at once although it was told to interrupt.
-        let sold=await heard().last=="opening" && bought==1 && !MemberServer.orders.isEmpty
-        try XCTSkipIf(sold,"the test store of this iOS does not interrupt a purchase")
+        // On some simulators a valid proof arrives immediately, before SKTestSession
+        // lists the purchase. Verify the board, session and single delivery before
+        // reporting that the delayed transaction could not be simulated here.
+        if await heard().last=="opening" {
+            store.interruptedPurchasesEnabled=false
+            try await board(Self.monthly,after:original)
+            XCTAssertEqual(MemberServer.orders.count,1)
+            XCTAssertEqual(MemberServer.questions,1)
+            try await until("verified completed purchase"){await Self.unfinished()==0}
+            throw XCTSkip("the test store delivered immediately instead of interrupting")
+        }
         try await over(nil)
         XCTAssertTrue(MemberServer.orders.isEmpty)
         store.interruptedPurchasesEnabled=false
