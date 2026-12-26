@@ -659,7 +659,9 @@ def assess(sport, data, mem, now, up):
     if (item.get("state") != "read" or not current or item.get("index_checked") is not True or
             type(n.get("listed")) is not int or n["listed"] < 0 or
             _regressed(_obj(mem.get("observed")), clocks)):
-        if up > SHIFT_S and now - since >= SHIFT_S:
+        # The saved first failed check includes time before a restart. A fresh
+        # process still gets the full grace period when no record exists.
+        if now - since >= SHIFT_S:
             return "wrong", "Board or source verification overdue", True
         return "unknown", "Awaiting current board and feed evidence", True
     mem.pop("blind", None)

@@ -68,6 +68,10 @@ class Hub:
         self.now += s
 
     # ---- GitHub
+    @staticmethod
+    def response(issue):
+        return {**issue, "assignees": [{"login": login} for login in issue.get("assignees") or []]}
+
     def req(self, method, path, body=None):
         code = self.fail.get(f"{method} {re.sub('[0-9]+', '#', path.split('?')[0])}")
         if method != "GET":
@@ -78,7 +82,7 @@ class Hub:
             if path.startswith("/issues?"):
                 state = re.search(r"[?&]state=(open|closed)&", path)[1]
                 assert f"labels={out.LABEL}&" in path and "sort=updated&direction=desc&per_page=100" in path
-                return 200, sorted((i for i in self.issues if i["state"] == state), key=lambda i: i.get("updated_at") or "", reverse=True)[:100]
+                return 200, sorted((self.response(i) for i in self.issues if i["state"] == state), key=lambda i: i.get("updated_at") or "", reverse=True)[:100]
             if "/comments?since=" in path:
                 since = re.search(r"since=([^&]+)&per_page=100$", path)[1]
                 return 200, [c for c in self.comments if c["issue"] == int(path.split("/")[2]) and c["created_at"] >= since]
@@ -93,7 +97,7 @@ class Hub:
                                 "assignees": body.get("assignees", []), "user": {"login": out.BOT}, "created_at": iso(self.now), "closed_at": None,
                                 "updated_at": iso(self.now), "opened": body["body"]})
             self.mails.append((self.now, body["title"]))
-            return 201, {}
+            return 201, self.response(self.issues[-1])
         if path.startswith("/issues/"):
             i = self.issues[int(path.split("/")[2]) - 1]
             i["updated_at"] = iso(self.now)
@@ -344,8 +348,8 @@ def test_an_issue_of_another_kind_of_mark_is_still_understood(hub):
     hub.issues.append({"number": 1, "state": "open", "title": "Wrong now: " + SLIPS, "body": "<!-- site-watch: slip_list -->", "labels": [out.LABEL], "assignees": [],
                        "user": {"login": out.BOT}, "created_at": iso(T0 - 600), "closed_at": None, "updated_at": iso(T0 - 600)})
     hub.doc = hub.inside({"slip_list": 3700})
-    hub.look()
-    assert len(hub.issues) == 1 and hub.mails == []
+    hub.look(ends=1)
+    assert len(hub.issues) == 1 and hub.mails == [] and "owner assignment" in hub.said
     hub.doc = hub.inside()
     hub.look()
     assert hub.titles("closed") == ["Over: " + SLIPS]
@@ -395,8 +399,10 @@ def test_a_list_that_does_not_load_once_is_asked_for_again(hub, monkeypatch):
 def test_a_refused_assignee_is_left_out_and_a_lost_answer_is_not_repeated(hub):
     hub.doc = hub.inside({"slip_list": 3700})
     hub.fail["POST /issues"] = 422
-    hub.look()
+    hub.look(ends=1)
     assert len(hub.issues) == 1 and hub.issues[0]["assignees"] == []
+    assert "owner assignment" in hub.said and "Told:" not in hub.said
+    hub.issues[0]["assignees"] = ["someone"]
     hub.doc = hub.inside({"slip_list": 3700, "nba_board": 1})
     hub.fail["POST /issues"], hub.writes = 0, []
     hub.look(ends=1)
