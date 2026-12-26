@@ -149,13 +149,13 @@ def discovering():
     return getattr(LOCAL, "discovery", False) and pressure_on()
 
 
-def _take_slot(optional, kind):
+def _take_slot(optional, kind, waited):
     if not _HEAVY.acquire(blocking=False):
         return False
-    if (optional and (_WAITING or discovering())) or (kind != "boards" and _BOARD_WAITING):
-        # Leave a slot for an interactive request before scanning the inventory.
-        # A queued board may itself be an input to an expensive price view.
-        # Reserve one slot for it, still allowing a second spare to be used.
+    if ((optional and (_WAITING or discovering())) or
+            (kind != "boards" and (_BOARD_WAITING or (_WAITING and not waited)))):
+        # Leave the last slot for an earlier member, even if a second price
+        # read arrives between polls. The primary board still has priority.
         try:
             return _HEAVY.acquire(blocking=False)
         finally:
@@ -189,9 +189,12 @@ def allocation(reserve_mb, *, optional=False, kind="other"):
     started = time.monotonic()
     end = started + (0 if optional else COLD_WAIT_S)
     waited = False
+    # The price and card routes can spend a few more polls behind a board
+    # that really is finishing. Never extend a memory refusal or a stalled queue.
+    progress = None
     while True:
         reason = "capacity"
-        acquired = _take_slot(optional, kind)
+        acquired = _take_slot(optional, kind, waited)
         if acquired and optional and not _OPTIONAL.acquire(blocking=False):
             _HEAVY.release()
             acquired = False
@@ -221,7 +224,19 @@ def allocation(reserve_mb, *, optional=False, kind="other"):
                 if optional:
                     _OPTIONAL.release()
                 _HEAVY.release()
+        if reason == "memory":
+            progress = None
+            end = min(end, started + COLD_WAIT_S)
         left = end - time.monotonic()
+        if left <= 0 and progress is not None:
+            with _COUNTER_LOCK:
+                if COUNTS["admitted"] - COUNTS["running"] > progress:
+                    # Still inside the 10s shared read and 15s client limits.
+                    end += min(1.5, COLD_WAIT_S / 2)
+                    left = end - time.monotonic()
+                    if left > 0:
+                        _add(_row(kind, False), "capacity_grace")
+                progress = None
         if left <= 0:
             with _COUNTER_LOCK:
                 COUNTS["deferred"] += 1
@@ -234,6 +249,8 @@ def allocation(reserve_mb, *, optional=False, kind="other"):
         if not waited:
             with _COUNTER_LOCK:
                 COUNTS["delayed"] += 1
+                if reason == "capacity" and not optional and kind in ("cards", "edge"):
+                    progress = COUNTS["admitted"] - COUNTS["running"]
                 _add(_row(kind, optional), "delayed_" + reason)
             waited = True
         if reason == "capacity":

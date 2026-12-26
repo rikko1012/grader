@@ -81,3 +81,70 @@ def test_interrupted_wait_cannot_strand_the_last_slot(clock):
     bt._HEAVY.release()
     with bt.allocation(350, optional=True) as resumed:
         assert resumed
+
+
+@pytest.mark.parametrize("kind", ["cards", "edge"])
+def test_new_pricing_reads_do_not_steal_the_last_slot_from_a_waiting_card(clock, monkeypatch, kind):
+    for _ in range(3):
+        assert bt._HEAVY.acquire(False)
+    def tick(seconds):
+        clock.now += seconds
+        clock.sleeps.append(seconds)
+        bt._HEAVY.release()
+        with monkeypatch.context() as p:
+            p.setattr(bt, "COLD_WAIT_S", 0)
+            with bt.allocation(210, kind="prices") as newcomer:
+                assert not newcomer
+            # A sport the member opened still gets board priority.
+            with bt.allocation(440, kind="boards") as primary:
+                assert primary
+    clock.sleep = tick
+    with bt.allocation(440, kind=kind) as ok:
+        assert ok
+    assert len(clock.sleeps) == 1
+    assert not bt.report()["waiting_capacity"]
+
+
+@pytest.mark.parametrize("kind", ["cards", "edge"])
+@pytest.mark.parametrize("progress,release,success", [(True, 3.3, True), (False, 3.3, False), (True, 6., False)])
+def test_only_a_moving_capacity_queue_can_finish_in_the_short_grace(clock, kind, progress, release, success):
+    for _ in range(3):
+        assert bt._HEAVY.acquire(False)
+    def tick(seconds):
+        clock.now += seconds
+        if progress and not clock.sleeps:
+            bt._HEAVY.release()
+            with bt.allocation(440, kind="boards") as urgent:
+                assert urgent
+            assert bt._HEAVY.acquire(False)
+        if clock.now >= 100 + release:
+            bt._HEAVY.release()
+        clock.sleeps.append(seconds)
+    clock.sleep = tick
+    with bt.allocation(440, kind=kind) as ok:
+        assert ok is success
+    assert clock.now <= 104.501
+    assert not bt.report()["waiting_capacity"] and not membudget._OPTIONAL_RESERVED
+    assert bt.report()["by_class"]["cold"][kind].get("capacity_grace", 0) == int(progress)
+
+
+def test_a_real_memory_refusal_ends_price_grace_immediately(clock):
+    for _ in range(3):
+        assert bt._HEAVY.acquire(False)
+    def tick(seconds):
+        clock.now += seconds
+        if not clock.sleeps:
+            bt._HEAVY.release()
+            with bt.allocation(440, kind="boards") as primary:
+                assert primary
+            assert bt._HEAVY.acquire(False)
+        elif clock.now > 103.01:
+            clock.memory["container_anon_mb"] = 4100
+            bt._HEAVY.release()
+        clock.sleeps.append(seconds)
+    clock.sleep = tick
+    with bt.allocation(440, kind="cards") as ok:
+        assert not ok
+    assert 103.01 < clock.now < 103.2
+    assert bt.report()["by_class"]["cold"]["cards"]["deferred_memory"] == 1
+    assert not bt.report()["waiting_capacity"] and not membudget._OPTIONAL_RESERVED
