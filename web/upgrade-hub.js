@@ -3436,7 +3436,7 @@ export function mount(C) {
         if(its.some(x=>x.offer.line===a.current)||!its.length&&!gone.some(x=>like(a,x)))return a;
         if(!a.selected&&!one)return a.current==null?a:{...a,current:null,moves:null};
         const x=its[0], last=a.points?.at(-1)?.at, seen=x.offer.seen_at, few=a.full_series==null&&(a.points||[]).length<=2&&!(a.points||[]).some(p=>p.kind==='payout'||p.kind==='pulled');
-        return {...a,current:x.offer.line,moves:null,...(few?{full_series:false}:{}),points:[...(a.points||[]),{at:seen&&!(Date.parse(last)>Date.parse(seen))?seen:last,line:x.offer.line,kind:'seen'}]};
+        return {...a,current:x.offer.line,moves:null,...(few?{full_series:false}:{}),points:[...(a.points||[]).slice(0,a.points?.at(-1)?.kind==='seen'?-1:undefined),{at:seen&&!(Date.parse(last)>Date.parse(seen))?seen:last,line:x.offer.line,kind:'seen'}]};
       });
       if(apps.some((a,i)=>a!==lh.apps[i]))out.history={...d.history,line_history:{...lh,apps}};
     }
@@ -3466,9 +3466,6 @@ export function mount(C) {
     if(!LINES_ON()||!doc?.record||!r||r.extra||r.exchange_only||key(doc.record)!==key(r)||detailRev(doc.record)!==detailRev(r)||alike(doc.record,r))return doc;
     const at=[key(r),r.scout.projection,r.scout.p_side].join('|'), n=H.unlike?.at===at?H.unlike.n+1:0;
     H.unlike={at,n};
-    /* read three times and still another word on the hold, the letter or the stake, with one side, chance and projection: the two say it in ways of
-       their own, and the card keeps its document rather than stay without parts of it */
-    if(n>1&&['side','p_side','p_over','p_under','projection'].every(k=>{const x=doc.record.scout[k]??null,y=r.scout[k]??null;return x===y||num(x)&&num(y)&&Math.abs(x-y)<5e-5;}))return doc;
     const kept={...onRow(doc,r),ahead:doc};if(n>1)delete kept.kept;       /* asked for again with the next board, twice at most for the same numbers */
     return kept;
   };
@@ -4720,7 +4717,7 @@ export function mount(C) {
       const out={ans:Array.isArray(d.sentences)?d.sentences.map(x=>(C.localSay||String)(x)):[],cards:Array.isArray(d.cards)?d.cards:null,intro:typeof d.intro==='string'?d.intro:null}, now=rec(H.detail), text=JSON.stringify([out.ans,out.cards]);
       G.quota=d.quota||null;
       /* d.read: the numbers this answer was made of. The server can be one step ahead of the row (or behind it): it waits for the row that says the same */
-      if(LINES_ON()&&d.read?.scout&&now&&!C.sameNumbers(d.read,now)){
+      if(LINES_ON()&&d.read?.scout&&now&&!now.extra&&!now.exchange_only&&!C.sameNumbers(d.read,now)){
         const h=G.held={read:d.read,out,text};
         setTimeout(()=>{if(G.held!==h)return;Object.assign(G,{held:null,busy:false,old:true});if(H.cardTab==='ask')paintBody();},9000);
         return;

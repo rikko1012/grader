@@ -48,7 +48,7 @@ def get(w, path):
         return json.loads(r.read())
 
 
-def cards(world, sport, exp, monkeypatch):  # noqa: F811
+def cards(world, sport, exp, monkeypatch, held=None):  # noqa: F811
     if sport == "dota":
         from tests.test_dota_grades_on_browser import _board
         exp = _board(monkeypatch)
@@ -56,10 +56,10 @@ def cards(world, sport, exp, monkeypatch):  # noqa: F811
     sp = Sport(world, sport, exp)
     sp.put("A")
     sp.settle("A", None)
-    rows = [r for r in sp.all() if not r.get("extra")]
-    rows.sort(key=lambda r: WHO[sport][0] not in r["player"]["name"])
     out = []
-    for r in rows[:8]:
+    if held:
+        held(sp)
+    for r in sp.all():                                              # every row of the board
         o = r["offer"]
         doc = get(world, "line?" + urllib.parse.urlencode({"sport": sport, "book": o["platform"], "id": o["offer_id"]}))
         out.append((r, doc))
@@ -82,7 +82,6 @@ def test_every_field_of_a_card_is_in_one_list_and_the_board_agrees_with_it(world
     every = {*known["OURS"], *known["OF_GRADE"], *known["AT_LINE"], *FREE}
     inside = {p.rsplit(".", n)[0] for p in every for n in range(1, p.count(".") + 1)}          # history, lol_card.team_win: looked into
     unknown, headings, odd = {}, {}, []
-    flat, aside = numbers()
 
     def walk(d, at=""):
         for k, v in d.items():
@@ -103,15 +102,36 @@ def test_every_field_of_a_card_is_in_one_list_and_the_board_agrees_with_it(world
             if not ours.search(f.get("group") or ""):
                 headings.setdefault(f.get("group"), f.get("label"))
         rec = doc["record"]
-        for k in flat:
-            if not alike(r["scout"].get(k), rec["scout"].get(k)):
-                odd.append([r["key"], k, r["scout"].get(k), rec["scout"].get(k)])
-        for a, ks in aside.items():
-            if bool(r.get(a)) != bool(rec.get(a)) or any(not alike((r.get(a) or {}).get(k), (rec.get(a) or {}).get(k)) for k in ks):
-                odd.append([r["key"], a, r.get(a), rec.get(a)])
+        odd += differ(r, rec)
     assert not unknown, f"{sport}: put these in one list of web/upgrade-hub.js, or in FREE here: {unknown}"
     assert not odd, odd[:6]
     assert set(headings) <= FACTS, f"{sport}: headings of context.rows, facts or our own figures? {headings}"
+
+
+def differ(r, rec):
+    flat, aside = numbers()
+    out = [[r["key"], k, r["scout"].get(k), rec["scout"].get(k)] for k in flat if not alike(r["scout"].get(k), rec["scout"].get(k))]
+    return out + [[r["key"], a, r.get(a), rec.get(a)] for a, ks in aside.items()
+                  if bool(r.get(a)) != bool(rec.get(a)) or any(not alike((r.get(a) or {}).get(k), (rec.get(a) or {}).get(k)) for k in ks)]
+
+
+@pytest.mark.parametrize("sport", ["cs2", "nba", "lol", "soccer"])
+def test_a_withheld_line_says_the_same_on_the_board_and_on_its_card(world, expansion, sport, monkeypatch):  # noqa: F811
+    """the self-audit takes chance, letter and stake off a held line, on the board and on the card by two different ways through the code"""
+    import self_audit
+    monkeypatch.setenv("SCOUT_GRADE_EVERY", "0")                     # with it on the held line is graded again, on both alike
+    before = dict(self_audit._STATE)
+
+    def held(sp):
+        own = {(str(r["offer"]["platform"]), str(r["offer"]["offer_id"])): {"why": ["side"], "player": r["player"]["name"], "line": r["offer"]["line"]} for r in sp.all()}
+        self_audit._STATE.update(loaded=True, holds={sport: own}, gen=before["gen"] + 1)
+    try:
+        got = cards(world, sport, expansion, monkeypatch, held)
+    finally:
+        self_audit._STATE.update(loaded=before["loaded"], holds=before["holds"], gen=before["gen"] + 2)
+    assert got and all(r["scout"].get("chance_withheld") for r, _ in got)
+    odd = [x for r, doc in got for x in differ(r, doc["record"])]
+    assert not odd, odd[:6]
 
 
 def test_no_path_is_in_two_lists():
