@@ -1415,22 +1415,41 @@ def perf_input_check(now):
 
 
 def _lag_attention(lag, now):
-    """fix-cs2-1220 D3: settlement_lag warns on open rows past 8 h that are NOT a deliberate rule_pending hold (PrizePicks
-    forfeit holds wait by design). Adds the split to the check; open_after_8h stays the full count. Any read failure, or a
-    split that does not cover exactly the same rows, keeps the previous rule (warn on any open row).
-    CS2_LAG_SPLIT_1220=0: the previous rule."""
+    """Count and classify one read of the same rows. Absent evidence warns and never advertises zero."""
     n = lag.get("open_after_8h")
-    if not n or os.getenv("CS2_LAG_SPLIT_1220", "1").strip() == "0":
-        return n
+    if os.getenv("CS2_LAG_SPLIT_1220", "1").strip() == "0":
+        if n is None:
+            lag.update(picklog.settlement_lag(now))
+        return lag.get("open_after_8h")
+
+    def incomplete(reason):
+        lag["split_status"] = reason
+        return n if n is not None else True
+
     try:
         from forecast_feedback import lag_summary
-        sp = lag_summary.split(Path(picklog.DB), now=now)
+        sp = lag_summary.split(Path(picklog.DB), now=now, days=picklog.UNRESOLVED_AFTER_D)
+    except BlockingIOError:
+        return incomplete("in_progress")
+    except TimeoutError:
+        return incomplete("timeout")
     except Exception:
-        return n
-    if not sp or sp.get("total") != n:
-        return n
-    lag.update(rule_pending=sp["rule_pending"], needs_attention=sp["needs_attention"],
-               awaiting_source_or_identity=sp["awaiting_source_or_identity"], unresolved_unheld=sp["unresolved_unheld"])
+        return incomplete("unavailable")
+    if sp is None:
+        return incomplete("too_many_rows")
+    counts = ("total", "matches", "hours", "unresolved", "unresolved_matches", "unresolved_after_days",
+              "rule_pending", "needs_attention", "awaiting_source_or_identity", "unresolved_unheld", "unknown_payload",
+              "attention_board", "attention_member", "overdue_held", "overdue_unheld")
+    if (not isinstance(sp, dict) or any(type(sp.get(k)) is not int or sp[k] < 0 for k in counts)
+            or (n is not None and sp["total"] != n)
+            or sp["total"] != sp["rule_pending"] + sp["needs_attention"]
+            or sp["needs_attention"] != sp["attention_member"] + sp["attention_board"]
+            or sp["needs_attention"] != sp["awaiting_source_or_identity"] + sp["unresolved_unheld"] + sp["unknown_payload"]
+            or sp["unresolved"] != sp["overdue_held"] + sp["overdue_unheld"]
+            or sp["overdue_held"] > sp["rule_pending"] or sp["overdue_unheld"] > sp["needs_attention"]):
+        return incomplete("inconsistent")
+    lag.update({k: sp[k] for k in counts if k != "total"})
+    lag.update(open_after_8h=sp["total"], oldest_start=sp["oldest_start"], split_status="complete")
     return sp["needs_attention"]
 
 
@@ -1523,7 +1542,7 @@ def ops_checks(now=None):
     except Exception as e:
         out["memory"] = _check("warn", error=type(e).__name__)
     try:                                   # picks still open 8 h after their listed start (a BO3 is over well before)
-        out["settlement_lag"] = dict(_check("ok"), **picklog.settlement_lag(now))
+        out["settlement_lag"] = _check("ok")
         out["settlement_lag"]["state"] = "warn" if _lag_attention(out["settlement_lag"], now) else "ok"
     except Exception as e:
         out["settlement_lag"] = _check("warn", error=type(e).__name__)
