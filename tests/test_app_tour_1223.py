@@ -397,7 +397,9 @@ def test_every_screen_fits_the_phone_without_scrolling(phone, monkeypatch, size)
     monkeypatch.setattr(tour_v2, "pay_on", lambda: True)
     make, show = phone
     ctx = make(size)
-    p = show(ctx)                                          # the opening screen, with each of its six lines
+    p = show(ctx)
+    clean(p)
+    p.locator(".more-players").tap()                       # the carousel with each of its six lines
     for _ in range(6):
         clean(p)
         p.locator(".again").tap()
@@ -425,6 +427,7 @@ def test_the_first_picture_needs_no_script(site):
 def test_a_pull_or_a_tap_brings_the_next_saved_prop(phone):
     make, show = phone
     p = show(make())
+    p.locator(".more-players").tap()
     data = json.loads(p.locator("#pg-tour-data").text_content())
     name, mid = p.locator(".who-t b"), (201, None)
 
@@ -456,6 +459,7 @@ def test_a_pull_or_a_tap_brings_the_next_saved_prop(phone):
 def test_the_first_line_takes_its_grade_by_itself(phone):
     make, show = phone
     p = show(make(moving=True))
+    p.locator(".more-players").tap()
     p.wait_for_function("document.querySelector('.vd .on') && document.querySelector('.vd b span').textContent === '61.5'")
     assert p.locator(".who-t b").inner_text() == "VJ Edgecombe" and p.locator(".vd .g").inner_text() == "A"
     p.wait_for_function("document.querySelector('.who-t b').textContent === 'IceBerg'", timeout=9000)       # and the next one comes
@@ -464,6 +468,7 @@ def test_the_first_line_takes_its_grade_by_itself(phone):
     p.wait_for_timeout(4300)
     assert p.locator(".who-t b").text_content() == who
     q = show(make(moving=True, shell="lab"))               # a line that moves by itself is never felt; one that was asked for is, when it lands
+    q.locator(".more-players").tap()
     q.wait_for_function("document.querySelector('.vd .on')")
     assert q.evaluate("__sent") == []
     q.locator(".again").tap()
@@ -476,6 +481,7 @@ def test_the_apps_first_screen_never_shows_a_chance_nobody_calculated(phone):
     from tests.test_tour_v2_1222 import WATCH, _never_false
     make, show = phone
     p = show(make(moving=True))
+    p.locator(".more-players").tap()
     p.evaluate(WATCH, [".vd b", ".vd .g"])
     p.wait_for_function("document.querySelector('.who-t b').textContent === 'IceBerg' && document.querySelector('.vd .on') && __f.length > 60", timeout=12000)
     p.wait_for_timeout(700)
@@ -1160,6 +1166,7 @@ def test_a_failed_payment_leads_to_the_card_not_to_the_plans(phone, site, monkey
 def test_reload_and_our_own_pages_bring_the_same_screen_back(phone):
     make, show = phone
     p = show(make())
+    p.locator(".more-players").tap()
     p.locator(".again").tap()
     p.wait_for_function("document.querySelector('.who-t b').textContent === 'IceBerg'")
     p.locator("#dock .links a").first.tap()                # the privacy page, in the same web view

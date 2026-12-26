@@ -27,6 +27,11 @@ _PORTRAITS = {
 ASSETS = {
     **{name: "image/webp" for name in _PORTRAITS.values()},
     "field.webp": "image/webp",
+    "replay-kyrie-6442.webp": "image/webp",
+    "replay-ladd-4612826.webp": "image/webp",
+    "replay-nilo-20119.webp": "image/webp",
+    "replay-nba-daniels-b2335e9de5.webp": "image/webp",
+    "replay-cs2-ammar-e78f4c652f.webp": "image/webp",
     "tour-faces-5c47908492.webp": "image/webp",             # the tour's other players (web/tour/day.json says who)
     "PGWDisplay-ExtraBold.woff2": "font/woff2",
     "PGWSans-Semibold.woff2": "font/woff2",

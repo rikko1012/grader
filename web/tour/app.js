@@ -12,6 +12,7 @@
   const page = document.documentElement, $ = id => document.getElementById(id), site = {start: Last.start}, KEY = 'pgDoor';
   const OUT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.500 16.500 16.500 7.500M9 7.500h7.500V15"/></svg>';
   const LOGIN = '/auth/login?next=%2F%23%2Fboard', BOARD = '/#/board?welcome=1&sports=&apps=&focus=board';
+  const RESTORE_AFTER_SIGN_OUT = 'Sign out to restore Apple purchases';
   const MARK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v6M12 17v.1"/><circle cx="12" cy="12" r="9"/></svg>';
   const NOTE = {                                           // our own words for the codes the server can send back; never text from the address
     expired: ['That sign-in ran out of time.', 'It has to be finished within 15 minutes. Please continue again.'],
@@ -59,43 +60,61 @@
   }
   // One slow or failed answer must not leave the screen without Apple's button: asked again on the plan step, on coming back and a few times
   // in between. Never sooner than six seconds, because the app drops the question under way when a new one comes.
-  let quoted = -1e9;
+  // StoreKit's product cache lasts 30 minutes. Leave time for its checks and count suspended time too.
+  const PRICE_LIFE = 29 * 60000;
+  const elapsed = (at, wall) => Math.max(performance.now() - at, Date.now() - wall);
+  let quoted = -1e9, requested = 0, priceAt = 0, priceWall = 0;
+  const stale = () => priced && (Date.now() < priceWall || elapsed(priceAt, priceWall) >= PRICE_LIFE);
   function quote(now) {
-    const at = performance.now();
-    if (priced || !apple() || at - quoted < 6000 && now !== true) return;
-    quoted = at; send('pgPurchase', {action: 'prices'});
+    if (!apple() || document.hidden || ordering() || paid() || priced && !stale() ||
+        now !== true && Date.now() >= requested && elapsed(quoted, requested) < 6000) return;
+    quoted = performance.now(); requested = Date.now();
+    if (priced) {
+      // Keep the selection steady but disable the stale offer. If the store stays silent, use the
+      // existing unquoted path to Apple's own sheet, which shows the terms before confirmation.
+      clearTimeout(waits);
+      waits = setTimeout(() => {
+        waits = 0;
+        if (!stale()) return;
+        priced = false; late = true;
+        if (S.step === T.LAST && !ordering()) dock();
+      }, WAIT);
+    }
+    send('pgPurchase', {action: 'prices'});
   }
   function prices(said) {                                   // the shell's answer to {action: 'prices'}: {monthly: '$…', yearly: '$…'}, as the App Store writes them
     if (!said || typeof said !== 'object' || !apple()) return;
-    const good = v => typeof v === 'string' && /[0-9]/.test(v) && v.length <= 16;
+    const good = v => typeof v === 'string' && /\p{Decimal_Number}/u.test(v) && v.length <= 24 && !/[\x00-\x1f<>]/.test(v);
     if (!APPLE.every(k => good(said[k]) || !D.plans.some(p => p.key === k))) return;
     D.plans.forEach(p => { if (APPLE.includes(p.key)) p.apple = [p.whop.replace(p.asks, () => said[p.key]), said[p.key]]; });
-    priced = true; tags();
+    clearTimeout(waits); waits = 0; late = false;
+    // A reply queued behind an app suspension must not start a new half hour on its own.
+    priceAt = quoted; priceWall = requested; priced = true; tags();
     hear.splice(0).forEach(f => f());
     if (S.step === T.LAST) redraw();
   }
   function redraw() {                                       // new prices under somebody who is choosing with a keyboard: they stay on the plan they were on
     const at = document.activeElement, id = T.rails.contains(at) && at.dataset.id;
     Last.show();
-    if (id) T.rails.querySelector('[data-id="' + id + '"]').focus({preventScroll: true});
+    if (id) T.rails.querySelector('[data-id="' + id + '"]')?.focus({preventScroll: true});
   }
   // Signed in with a Whop account that has no plan: the app takes a purchase only without that sign-in. It is given up after Whop's own "no" of
-  // this moment and never on a guess: they may have paid there a second ago. So the answer is fetched ahead, while the plans are on the
-  // screen, and again after every way out of it. The app forgets a tap after two seconds, so nothing is sent later than that.
-  const GOOD = 30000, LIMIT = 1600, none = () => page.dataset.account === 'none', offering = () => none() && S.step === T.LAST && apple() && !paying() && !paid();
-  let sure = 0, turn = 0, asking = null, leaving = null, busy = false;
-  function check() {
-    if (asking && asking.turn === turn) return asking;
-    const at = performance.now(), mine = turn, now = fetch('/auth/apple/check', {cache: 'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(a => {
+  // this moment and never on a guess: they may have paid there a second ago. A background check can open the board, but only an
+  // answer requested by this tap can authorize leaving the account. The app forgets a tap after two seconds.
+  const LIMIT = 1600, none = () => page.dataset.account === 'none', offering = () => none() && S.step === T.LAST && apple() && !paying() && !paid();
+  let observed = -1, turn = 0, asking = null, leaving = null, busy = false;
+  function check(tapped = false) {
+    if (!tapped && asking && asking.turn === turn) return asking;
+    const mine = turn, now = fetch('/auth/apple/check', {cache: 'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(a => {
       if (asking === now) asking = null;
-      if (a && (a.member || a.past_due)) location.reload();      // paid there meanwhile, or Whop is still trying their card: never a second plan
-      else if (a && a.clear && mine === turn) sure = at;
+      if (a && (a.member || a.past_due)) { turn++; location.reload(); }      // paid there meanwhile, or Whop is still trying their card
+      else if (a && a.clear && mine === turn) observed = mine;
       return a;
     });
     now.turn = mine;
     return asking = now;
   }
-  function returned() { turn++; sure = 0; if (!document.hidden && offering()) check(); }
+  function returned() { turn++; if (!document.hidden && offering()) check(); }
   function signOut() {
     return leaving || (leaving = fetch('/auth/logout', {redirect: 'manual', cache: 'no-store'}).then(r => r.type === 'opaqueredirect').catch(() => false).then(gone => {
       leaving = null;
@@ -110,11 +129,24 @@
     clearTimeout(back); hint = words; dock();
     back = setTimeout(() => { hint = ''; if (S.step === T.LAST) dock(); }, 6000);
   }
+  let restoreAfter = 0;
   async function buy(action, b) {                           // the app's own sheet does the rest: price, period, terms, Apple's confirmation, then the board
     const t0 = performance.now(), words = b.innerHTML, within = (ms, ask) => Promise.race([ask, new Promise(r => setTimeout(r, Math.max(0, t0 + ms - performance.now())))]);
-    if (busy || t0 < deaf || action === 'subscribe' && (phase in SAYS || shown === 'wait' || b.hasAttribute('aria-disabled'))) return;
+    if (busy || leaving || document.hidden || t0 < deaf || action === 'subscribe' && (phase in SAYS || shown === 'wait' || b.hasAttribute('aria-disabled'))) return;
+    if (action === 'subscribe' && stale()) { dock(); return; }
+    if (action === 'restore') {
+      if (t0 < restoreAfter) return;
+      restoreAfter = t0 + 1500;
+      cancelSignIn();
+    }
     // What was tapped is what is ordered. Whoever picks another plan, leaves the step or goes to Whop while this still waits for an answer has not said yes to that.
-    const {plan, step, out} = S, elsewhere = () => action === 'subscribe' && (S.plan !== plan || S.step !== step || S.out !== out || S.in);
+    // Snapshot the exact offer before waiting. An updated price, or even the arrival of
+    // a first price while Whop is answering, requires a fresh tap on that offer.
+    const {plan, step, out} = S, inside = S.in, price = Last.plan().price, channel = shown, order = held(), mine = turn;
+    const elsewhere = () => mine !== turn || document.hidden || S.step !== step || S.in !== inside || (action === 'subscribe' &&
+      (!b.isConnected || S.plan !== plan || S.out !== out || S.in || shown !== channel || Last.plan().price !== price ||
+       stale() || paid() || held() !== order || paying() || phase in SAYS));
+    const membership = none() ? check(true) : null;
     if (action === 'subscribe' && !priced) {               // the line without a price: asked once more, and if the answer comes, it is read before anything is bought
       busy = b.disabled = true; b.textContent = 'One moment';
       const come = new Promise(r => hear.push(() => r(true)));
@@ -123,18 +155,20 @@
       busy = b.disabled = false; b.innerHTML = words;
       if (told || elsewhere()) return;
     }
-    if (none()) {
+    if (membership) {
       let said = '';
       busy = b.disabled = true; b.textContent = 'One moment';
-      if (!sure || t0 - sure > GOOD) { sure = 0; const a = await within(1000, check()); if (a && (a.member || a.past_due)) return; }
+      const a = await within(1000, membership);
       if (elsewhere()) { busy = b.disabled = false; b.innerHTML = words; return; }
-      if (!sure) said = 'Could not check your membership. Tap again.';
+      if (!none() || !sheet() || !a || a.clear !== true || a.member !== false || a.past_due || performance.now() - t0 >= LIMIT)
+        said = 'Could not check your membership. Tap again.';
       else if (!await within(LIMIT, signOut())) said = 'That took too long. Tap again.';
       busy = b.disabled = false; b.innerHTML = words;
       if (elsewhere()) return;
       if (said) { tell(said); return; }
     }
-    if (S.in) $('note').innerHTML = '';
+    if (elsewhere() || performance.now() - t0 >= LIMIT) return;
+    if (S.in) { cancelSignIn(); $('note').innerHTML = ''; }
     // Apple's payment sheet opens straight from here only where Apple's price and terms stand beside the button. Without them the app finds nobody
     // to answer to, and opens its own sheet, which has both.
     const straight = action === 'subscribe' && direct() && shown === 'price';
@@ -157,11 +191,17 @@
   const mark = name => { let kept = ''; try { kept = localStorage.getItem('pgApple' + name) || ''; } catch (e) { /* storage is blocked: this page still knows */ } return (MARKS[name] || kept).split(' '); };      // '1766700000000 yearly'
   const has = (name, long = DAY) => Math.abs(Date.now() - Number(mark(name)[0])) < long;
   const keep = (name, on) => { MARKS[name] = on ? Date.now() + ' ' + ordered : ''; try { if (on) localStorage.setItem('pgApple' + name, MARKS[name]); else localStorage.removeItem('pgApple' + name); } catch (e) { /* the same */ } };
-  const paid = () => page.dataset.account !== 'apple-ended' && has('Paid', HOUR), held = () => ['Took', 'Due', 'Open'].find(k => has(k)) || '';
+  const paid = () => (Boolean(MARKS.Paid) || !['apple-ended', 'apple-due', 'due'].includes(page.dataset.account)) && has('Paid', HOUR);
+  const held = () => ['Took', 'Due', 'Open'].find(k => has(k)) || '';
   let phase = '', since = 0, guard = 0, fault = '', shut = false, up = false, ordered = '', deaf = 0, hear = [];
+  const ordering = () => ['asked', 'checking', 'confirm', 'opening'].includes(phase);
   const quiet = () => { fault = hint = ''; shut = false; };
   function turnTo(to) {
     clearTimeout(guard); phase = to; since = performance.now();
+    // Starting Whop sign-in stops the native purchase. A late Apple reply can also arrive while sign-in is waiting.
+    const on = ordering();
+    if (on) cancelSignIn();
+    T.root.querySelectorAll('[data-login], #whop').forEach(a => { a.inert = on; });
     if (AGAIN[to]) guard = setTimeout(() => { turnTo(''); tell('Nothing opened? Tap again.'); }, AGAIN[to]);
     if (S.step === T.LAST) dock();
   }
@@ -169,6 +209,7 @@
   function purchase(m) {
     const to = m && typeof m === 'object' ? m.state : '';
     if (!['checking', 'confirm', 'opening', 'pending', 'cancelled', 'failed'].includes(to)) return;
+    if (busy) turn++;      // a late reply from an earlier order supersedes a tap still waiting on Whop
     if (to === 'opening') { ['Open', 'Took', 'Due'].forEach(k => keep(k, false)); keep('Paid', true); quiet(); turnTo(to); enter(); return; }
     shutIn(); quiet();
     if (to === 'failed') {
@@ -190,7 +231,9 @@
   const two = ([a, b]) => '<span><b>' + T.esc(a) + '</b><small>' + T.esc(b) + '</small></span>';
   function buys(look) {                                     // Apple's button: the price and its period, or what is going on
     const p = Last.plan(), wait = shown === 'wait', waits = !(phase in SAYS) && has('Open'), on = SAYS[phase] || waits && SAYS.pending || wait && ['Getting Apple’s price', 'One moment'];
-    return '<button type="button" class="' + look + ' two" data-act="apple"' + (on ? ' aria-disabled="true" data-on="' + (phase || (waits ? 'pending' : 'wait')) + '"' : '') + '>' +
+    const updating = !on && stale();
+    return '<button type="button" class="' + look + ' two" data-act="apple"' + (on ? ' aria-disabled="true" data-on="' + (phase || (waits ? 'pending' : 'wait')) + '"' :
+      updating ? ' aria-disabled="true" data-on="wait" aria-label="Updating Apple’s price"' : '') + '>' +
       (on ? two(on) : '<b>' + T.esc((fault || shut ? 'Try again for ' : 'Subscribe for ') + p.text) + '</b>') + '</button>';
   }
 
@@ -228,6 +271,9 @@
     const {h1, sub, dock, rails, stage, clean} = T;
     calmDown(); stage('door'); clean(); rails.innerHTML = '';
     if (h1.innerHTML !== words[0]) { h1.innerHTML = words[0]; sub.innerHTML = words[1]; dock.innerHTML = words[2]; }
+    T.dock.querySelector('[data-act=auto]').hidden = !D.modes.some(m => m.legs.length);
+    T.dock.querySelector('[data-act=compare]').hidden = !T.HERO.vals || T.HERO.lines.length < 2;
+    if (Last.cover?.()) { opening = false; return; }
     take(S.door % D.door.length, opening && !S.in);
     opening = false;
   }
@@ -236,28 +282,30 @@
     play = play && !T.calm; calmDown(); S.door = i; now = {p, l, out: play ? 0 : 10};
     F.p = p; F.app = p.app; F.line = l.line;
     T.person(p, p.app); T.sides(p, l.line);
+    who.querySelector('.who-r b').textContent = p.stat;
     who.querySelector('.who-t small').textContent = p.team + ' vs ' + p.opp + ' · ' + (T.SPORT[p.sport] || p.sport);
+    who.insertAdjacentHTML('beforeend', '<button type="button" data-act="again" class="advance" aria-label="Next player, ' + (i + 1) + ' of ' + D.door.length + '">' + T.icon('next') + '</button>');
     T.setKnob(p.app, one(l.line));
     if (!play) field.dataset.take = '';
-    legend.innerHTML = '<span>Projection <b>' + one(p.proj) + '</b> · ' + Side(l.side) + ' in <b>' + p.hist.l10[l.side] + ' of the last 10</b></span>';
+    Last.evidence(p, l);
     won.firstChild.classList.remove('on');
     const box = won.firstChild, fill = () => {
       won.dataset.side = l.side;
-      box.innerHTML = letter(l.g) + '<div><b><span>' + one(l.p) + '</span>%<em>chance</em></b><small><i class="' + (l.side === 'over' ? 'o' : '') + '">' + Side(l.side) + ' ' + one(l.line) + '</i> ' + T.esc(p.stat.toLowerCase()) + (p.per === 'Full game' ? '' : ', ' + T.esc(p.per).toLowerCase()) + '</small></div>';
+      box.innerHTML = letter(l.g) + '<div><b><span>' + one(l.p) + '</span>%</b><em>model chance</em><small><i class="' + (l.side === 'over' ? 'o' : '') + '">' + Side(l.side) + ' ' + one(l.line) + '</i> ' + T.esc(p.stat.toLowerCase()) + (p.per === 'Full game' ? '' : ', ' + T.esc(p.per).toLowerCase()) + '</small></div>';
     };
     const land = quiet => {
       fill(); field.dataset.take = l.side; root.dataset.lit = l.g === 'Lean' ? 'lean' : l.side; field.classList.add('has-legend'); box.offsetWidth; box.classList.add('on');
       if (quiet) return;
       T.settle(won.querySelector('b span'), won.querySelector('.g')); T.pluck(l.side === 'over' ? -900 : 900, F.kx.x);
       if (touched) { tick('light', [0, 200]); T.speak(p.name + ', ' + p.stat + ' ' + one(l.line) + '. ' + Side(l.side) + ', ' + one(l.p) + '%, ' + (l.g === 'Lean' ? 'Lean' : 'grade ' + l.g)); }
-      if (!touched && ++rounds < D.door.length) later(3600, () => { if (S.step < 0 && !S.in && !document.hidden) take((i + 1) % D.door.length, true); });
+      if (!touched && ++rounds < D.door.length) later(4600, () => { if (S.step < 0 && !S.in && !document.hidden && !touched) take((i + 1) % D.door.length, true); });
     };
     T.mode('door');
     if (!play) { land(true); return; }
     root.dataset.lit = field.dataset.take = ''; field.classList.remove('has-legend');
-    const at = opening ? 560 : 330;
-    for (let k = 1; k <= 10; k++) later(at + k * 42, () => { now.out = k; T.place(); T.pluck(k <= over(now) ? -150 : 150, T.beads[k - 1].x.to); });
-    later(at + 650, () => land(false));
+    const at = opening ? 150 : 40;
+    for (let k = 1; k <= 10; k++) later(at + k * 32, () => { now.out = k; T.place(); T.pluck(k <= over(now) ? -110 : 110, T.beads[k - 1].x.to); });
+    later(at + 420, () => land(false));
   }
   const over = n => n.l.side === 'over' ? n.p.hist.l10.over : 10 - n.p.hist.l10.under;
   function next() {
@@ -265,7 +313,7 @@
     take((S.door + 1) % D.door.length, true); T.store();
   }
   function rest(pad, kw) {                                 // where the line, its tag and the ten games belong on the opening screen
-    const {F, to, beads, field} = T, {W, H} = F, tight = H < 260, y = Math.round(H * (tight ? .45 : .475)), off = tight ? 26 : 40, n = over(now);
+    const {F, to, beads, field} = T, {W, H} = F, tight = H < 260, y = Math.round((H - (H >= 235 ? 44 : 0)) / 2), off = tight ? 26 : 37, n = over(now);
     const pitch = Math.min(tight ? 21 : 27, (W - 2 * pad - 24) / 9), gap = kw + 21, step = Math.min(27, (W / 2 - gap - 18) / 4);
     if (Math.abs(F.b.x) < 1) F.bx = W / 2;
     to(F.y, y); to(F.kx, W / 2); to(F.pr, 0);
@@ -275,7 +323,7 @@
       to(b.x, out ? W / 2 + (j - (m - 1) / 2) * pitch : W / 2 + Math.sign(k) * (gap + (Math.abs(k) - 1) * step));
       to(b.r, out ? up ? -off : off : 0); to(b.s, out ? tight ? 54 : 66 : 38);
     });
-    field.style.setProperty('--ly', y + 'px'); field.style.setProperty('--far', off + (tight ? 13 : 24) + 'px');
+    field.style.setProperty('--ly', y + 'px'); field.style.setProperty('--far', off + (tight ? 12 : 20) + 'px');
   }
 
   // ---- the way in
@@ -288,7 +336,7 @@
     page.dataset.open = on ? 'in' : ''; box.inert = !on; T.root.querySelector('.frame').inert = on; box.dataset.from = S.step < 0 ? 'door' : 'tour';
     if (quick) { box.offsetWidth; requestAnimationFrame(() => requestAnimationFrame(() => { delete page.dataset.quick; })); }
     if (on) { calmDown(); touched = true; twang(box.querySelector('.wire path'), box.querySelector('.wire img'), () => S.in); }
-    else $('note').innerHTML = '';
+    else { cancelSignIn(); $('note').innerHTML = ''; }
   }
   function twang(path, icon, on) {                         // what sits on the line like a tag is put down once, and the line gives
     let x = T.calm ? 0 : 46, v = 0, t0 = performance.now();
@@ -302,12 +350,13 @@
     })(t0);
   }
   function openIn() {
-    if (S.in) return;
+    if (S.in || ordering()) return;
     from = document.activeElement; T.store(); S.in = true;
     history.pushState({pgTour: JSON.parse(JSON.stringify(S)), inside: true}, '');
     slide(); $('in-title').focus({preventScroll: true});
   }
   function leave() {
+    cancelSignIn();
     if (history.state && history.state.inside) { mine = true; history.back(); return; }
     S.in = false; T.store(); slide();
   }
@@ -322,17 +371,25 @@
   }
   // The site is away for up to a minute while a new version starts, and the app's own sign-in gives up at its first unanswered call. So the
   // button asks first, waits as long as it takes, and only then hands over.
-  let entering = 0;
+  let entering = null;
+  function cancelSignIn() { if (entering) entering(); }
   async function signIn(a) {
-    if (entering) return;
-    const run = entering = Date.now(), words = a.innerHTML, end = run + 90000;
-    const free = () => { if (entering === run) { entering = 0; a.innerHTML = words; a.removeAttribute('aria-busy'); } };
-    const up = async () => { const stop = new AbortController(), t = setTimeout(() => stop.abort(), 6000); try { return (await fetch('/auth/me', {cache: 'no-store', signal: stop.signal})).ok; } catch (e) { return false; } finally { clearTimeout(t); } };
+    if (entering || !S.in || busy || ordering()) return;
+    const words = a.innerHTML, end = Date.now() + 90000;
+    let stop;
+    const free = () => {
+      if (entering !== free) return;
+      entering = null; stop?.abort(); a.innerHTML = words; a.removeAttribute('aria-busy');
+    };
+    entering = free;
+    const current = () => entering === free && S.in;
+    const up = async () => { stop = new AbortController(); const t = setTimeout(() => stop.abort(), 6000); try { return (await fetch('/auth/me', {cache: 'no-store', signal: stop.signal})).ok; } catch (e) { return false; } finally { clearTimeout(t); } };
     a.setAttribute('aria-busy', 'true');
-    const slow = setTimeout(() => { if (entering === run) a.textContent = 'Opening sign in'; }, 350);
+    const slow = setTimeout(() => { if (current()) a.textContent = 'Opening sign in'; }, 350);
     let ok = await up();
-    while (!ok && Date.now() < end) { await new Promise(r => setTimeout(r, 2000)); ok = await up(); }
+    while (!ok && current() && Date.now() < end) { await new Promise(r => setTimeout(r, 2000)); if (current()) ok = await up(); }
     clearTimeout(slow);
+    if (!current()) return;
     if (!ok) { free(); tell('Prop Grader is not answering. Check your connection, then tap again.'); return; }
     setTimeout(free, 2500);                                // the shell opens its own sheet over this page, which is still here when that closes
     remember();
@@ -346,8 +403,8 @@
     if (shown === 'wait' && !waits) waits = setTimeout(() => { late = true; if (S.step === T.LAST && !(phase in SAYS)) dock(); }, WAIT);
     const at = document.activeElement, held = T.dock.contains(at) && at.dataset.act === 'apple';
     lay(); fit();
-    const on = ['asked', 'checking', 'confirm'].includes(phase);          // one purchase at a time: nothing else on this step is to be tapped meanwhile
-    T.rails.inert = on; T.dock.querySelectorAll('.plus, .have, .alt[data-act], .two:not([data-act]), .links').forEach(x => { x.inert = on; });
+    const on = ordering();                                  // the dock replaces its sign-in link whenever it redraws
+    T.rails.inert = on; T.dock.querySelectorAll('[data-login], .plus, .have, .alt[data-act], .two:not([data-act]), .links').forEach(x => { x.inert = on; });
     T.place();                                             // a word more or less at the buttons moves the line, and the light goes with it
     if (held) { const b = T.dock.querySelector('[data-act=apple]'); if (b) b.focus({preventScroll: true}); }
   }
@@ -356,14 +413,16 @@
   const neat = () => S.step === T.LAST && !alone();
   let drawn;
   function cards() {
-    if (shown && !APPLE.includes(S.plan) && !T.saved) S.plan = (D.plans.find(p => APPLE.includes(p.key)) || Last.plan()).key;
     drawn = neat();
     T.root.toggleAttribute('data-neat', drawn);
     line();
     if (!neat()) return;
     T.rails.querySelectorAll('.stop').forEach(b => { b.style.left = ''; if (shown && !APPLE.includes(b.dataset.id) && b.dataset.id !== S.plan) b.remove(); });
-    T.more.innerHTML = peek() + '<ul class="gets">' + [D.sports.length + ' sports, ' + D.apps.length + ' apps and books', 'Auto-build slips, ' + D.modes.length + ' ways', 'Ask Genie why a pick got its grade']
-      .map(t => '<li>' + T.icon('ok') + '<span>' + T.esc(t) + '</span></li>').join('') + '</ul>';
+    const marks = ['<path d="M3 7h10m5 0h3M3 17h4m5 0h9"/><circle cx="15" cy="7" r="2.5"/><circle cx="9" cy="17" r="2.5"/>',
+      '<path d="m2 8 10-5 10 5-10 5-10-5Zm1 5 9 4 9-4m-18 4 9 4 9-4"/>',
+      '<path d="M10 3c1 7 2 8 9 9-7 1-8 2-9 9-1-7-2-8-8-9 6-1 7-2 8-9Zm9 0v4m-2-2h4"/>'];
+    T.more.innerHTML = (Last.recap() || peek()) + '<ul class="gets">' + [D.sports.length + ' sports, ' + D.apps.length + ' apps and books', 'Auto-build slips, ' + D.modes.length + ' ways', 'Ask Genie why a pick got its grade']
+      .map((t,i) => '<li>' + T.icon('', marks[i]) + '<span>' + T.esc(t) + '</span></li>').join('') + '</ul>';
     fit(); T.place();
   }
   // The product itself over the three gains: a few rows of the tour's saved board, one for each sport, drawn as the board draws them.
@@ -373,7 +432,7 @@
       const mine = (D.board || []).filter(p => p.sport === sport && /^[AB]/.test(line(p).g) && line(p).p < 70 && (D.faces.includes(sport + ':' + p.name) || D.face[p.name])), p = mine.find(x => line(x).side === side) || mine[0];
       if (p) rows.push(T.row(p, line(p)));
     }
-    return rows.length ? '<div class="peek" role="img" aria-label="Saved examples from the board"><div class="phead"><b>Replay</b>' + T.COLS + '</div><div class="rows">' + rows.join('') + '</div></div>' : '';
+    return rows.length ? '<div class="peek" role="img" aria-label="Board replay"><div class="phead"><b>Replay</b>' + T.COLS + '</div><div class="rows">' + rows.join('') + '</div></div>' : '';
   }
   const alone = () => paid() || due() || whopDue() || held();      // nothing to choose here: a plan that is paid, or one that waits for its payment or an approval
   function lay() {
@@ -403,7 +462,8 @@
       return;
     }
     if (whopDue()) {                                       // the same on Whop: the card there first, no second plan
-      T.dock.innerHTML = note + '<div class="acts"><a class="cta" href="' + esc($('in').querySelector('.cta.due').href) + '">Update your card on Whop</a></div>' + row +
+      const account = restores() ? '<div class="have pair"><a data-login href="' + LOGIN + '">Sign in</a><button type="button" data-act="restore">' + RESTORE_AFTER_SIGN_OUT + '</button></div>' : signs;
+      T.dock.innerHTML = note + '<div class="acts"><a class="cta" href="' + esc($('in').querySelector('.cta.due').href) + '">Update your card on Whop</a></div>' + account +
         '<p class="fine">Your board opens here by itself once the payment is through.</p>' + links;
       return;
     }
@@ -414,7 +474,7 @@
       return;
     }
     if (sells && APPLE.includes(p.key)) {
-      if (offering() && !sure && !asking) check();
+      if (offering() && observed !== turn && !asking) check();
       T.dock.innerHTML = note + '<div class="acts">' + (been ? '<a class="cta" data-login href="' + LOGIN + '">I paid, sign me in</a>' + buys('alt') : buys('cta')) + plus + '</div>' + terms + foot;       // back from Whop: the sign-in on top, Apple's button under it
       return;
     }
@@ -433,7 +493,13 @@
     if (F.big || S.step !== T.LAST) return;
     const cards = neat();
     const rows = [...more.querySelectorAll('.gets li')], blocks = [more.querySelector('.voice'), more.querySelector('.logos'), more.querySelector('.names')].filter(Boolean);
-    if (cards) { const peeks = [...more.querySelectorAll('.peek .row')]; blocks.push(peeks[2], peeks[1] && more.querySelector('.peek')); while (blocks.includes(undefined)) blocks.splice(blocks.indexOf(undefined), 1); }      // the third row first, then the whole piece: one row alone is no board
+    if (cards) {
+      const peek = more.querySelector('.peek');
+      if (peek) {
+        if (!peek.classList.contains('recap')) { const third = peek.querySelectorAll('.row')[2]; if (third) blocks.push(third); }
+        blocks.push(peek);
+      }
+    }
     for (let i = rows.length - 1 - (rows.length + 1) % 2; i >= 0; i -= 2) blocks.push(rows.slice(i, i + 2));
     [...more.children, ...blocks.flat()].forEach(e => { e.style.display = ''; });
     const full = () => [...more.children].reduce((sum, e) => sum + (e.offsetHeight ? e.offsetHeight + 6 : 0), 0) > more.clientHeight - parseFloat(getComputedStyle(more).paddingTop);
@@ -449,14 +515,26 @@
 
   const pick = Last.acts.plan, line = Last.show, whole = Last.gives, MOVES = 'Line moves', due = () => page.dataset.account === 'apple-due', whopDue = () => page.dataset.account === 'due';       // no "alerts" beside Apple's plan: its members get no notifications
   Object.assign(Last, {
-    gives: () => due() || paid() ? ['Your plan through Apple is Prop Grader.', paid() ? 'Track your picks' : '', false, MOVES] : neat() ? [shown ? 'The side, the chance and the letter for each prop.' : 'Prop Grader plus the 1Time Esports plays.', '', false, MOVES] : shown || held() ? ['The side, the chance and the letter.', 'Track your picks', false, MOVES] : [...whole().slice(0, 2), !apple()],      // the rating is the Whop store's, not Apple's plan's
+    gives: () => due() || paid() ? ['Your plan through Apple is Prop Grader.', paid() ? 'Track your picks' : '', false, MOVES] : neat() ? [shown ? 'Subscribe here with Apple.' : 'Prop Grader plus the 1Time Esports plays.', '', false, MOVES] : shown || held() ? ['The side, the chance and the letter.', 'Track your picks', false, MOVES] : [...whole().slice(0, 2), !apple()],      // the rating is the Whop store's, not Apple's plan's
     title: () => paid() ? ['You’re in.', 'Open today’s board.'] : due() ? ['Apple could not take', 'your last payment.'] : whopDue() ? ['Your last payment', 'did not go through.'] : neat() ? ['Get today’s board.', ''] : [Object.keys(S.calls).length ? 'That was a replay.' : 'Player props, graded.', 'Get today’s board.'],      // straight from the opening screen there was no replay
     enter: 'Get today’s board',
     door, dock, tick, show: cards, modes: {door: rest}, pulls: {door: next},
     start(t) {
       T = t; ({S, D} = t); site.start(t);
+      window.pgLineCompare?.(t);
+      window.pgReplay?.(t);
+      window.pgCover?.(t);
+      const mark = T.root.querySelector('#top .brand img')?.cloneNode(false);
+      if (mark) {
+        const name = document.createElement('div');
+        name.className = 'prohead'; name.append(mark, 'Prop Grader');
+        T.root.querySelector('#top').append(name);
+      }
       words = [T.h1.innerHTML, T.sub.innerHTML, T.dock.innerHTML];
-      if (restores()) page.dataset.restore = '';
+      if (restores()) {
+        page.dataset.restore = '';
+        if (whopDue()) $('in').querySelector('[data-act="restore"]').textContent = RESTORE_AFTER_SIGN_OUT;
+      }
       D.plans.forEach(p => { p.whop = p.text; p.asks = p.price; });
       if (direct()) window.pgPurchase = purchase;
       if (!T.saved && apple() && !APPLE.includes(S.plan)) S.plan = (D.plans.find(p => APPLE.includes(p.key)) || Last.plan()).key;      // it opens on a plan with Apple's button
@@ -465,8 +543,11 @@
       const code = (/^\?signin_error=([a-z_]+)$/.exec(location.search) || [])[1], say = Object.prototype.hasOwnProperty.call(NOTE, code) ? NOTE[code] : null;
       if (!T.saved) S.in = 'account' in page.dataset || known() || Boolean(code);
       if (S.in && say && !('account' in page.dataset)) $('note').innerHTML = MARK + '<div><b>' + say[0] + '</b><p>' + say[1] + '</p></div>';
-      T.field.insertAdjacentHTML('beforeend', '<div class="vd" aria-hidden="true"><div></div></div><p class="pull">Replay. Pull the tag for the next one.</p><button type="button" class="again" data-act="again" aria-label="Show the next saved prop"></button>');
+      T.field.insertAdjacentHTML('beforeend', '<div class="vd"><div></div></div><button type="button" class="again" data-act="again" aria-label="Show the next prop"></button>');
       T.F.rider = T.field.querySelector('.vd');
+    T.field.addEventListener('pointerdown', () => { if (S.step < 0) touched = true; });
+      T.who.addEventListener('focusin', () => { if (S.step < 0) touched = true; });
+      T.field.addEventListener('focusin', () => { if (S.step < 0) touched = true; });
       new ResizeObserver(fit).observe(T.more);
       opening = !T.saved && !T.calm && !S.in;
       T.root.addEventListener('click', e => {
@@ -477,6 +558,7 @@
       });
       const back = () => { returned(); if (!document.hidden) quote(); if (!document.hidden && (S.out || apple()) && S.step === T.LAST) dock(); };
       document.addEventListener('visibilitychange', back);
+      addEventListener('pagehide', () => { turn++; });
       addEventListener('pageshow', e => { if (e.persisted) back(); });       // from our pay page, which this same view shows
       $('whop').addEventListener('click', e => { e.preventDefault(); tick('light'); signIn($('whop')); });
       addEventListener('pointerdown', forget, true); addEventListener('pointerdown', touch, true);
@@ -490,6 +572,7 @@
       if (!ready || S.in !== (page.dataset.open === 'in')) slide(Boolean(quiet));
       ready = true;
       if (S.step !== T.LAST) T.root.removeAttribute('data-neat');
+      Last.afterScene();
       if (S.step >= 0) calmDown();
     },
     back(was) {                                            // only the sign-in screen came or went: the page under it stays as it is
@@ -500,6 +583,11 @@
     },
     beside: () => T.HERO.days && window.top === window && shell('propGraderResearch') ? '<button type="button" class="alt" data-act="lab">Line Lab</button>' : ''});
   Object.assign(Last.acts, {
+    players() {
+      S.players = true; S.door = 0; touched = false; rounds = 0; opening = !T.calm;
+      T.store(); T.show();
+      T.root.querySelector('.back-poster').focus({preventScroll: true});
+    },
     start() { tick('light'); if (S.in) away(0); else T.go(0); },
     offers() { tick('light'); away(T.LAST, true); },
     again: next, leave,
@@ -515,6 +603,13 @@
     ask(_, b, e) { if (e.isTrusted) buy('subscribe', b); },
     restore(_, b, e) {
       if (!e.isTrusted || b.hasAttribute('aria-disabled')) return;
+      if (whopDue()) {
+        // The app requires a signed-out session for Apple Restore. Only a navigation resets its sign-in state.
+        if (!restores() || busy || ordering()) return;
+        cancelSignIn();
+        if (window.confirm('Sign out on this phone? This won’t cancel your Whop membership. To restore Apple purchases, choose Restore purchases on the sign-in screen.')) location.assign('/auth/logout');
+        return;
+      }
       buy('restore', b);
       if (!b.closest('#opened')) return;                   // the app may still be at it, and then a tap on this gets no answer from it: the button gives one
       const said = b.textContent;

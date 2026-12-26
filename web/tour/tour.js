@@ -25,7 +25,7 @@
   const one = v => Number(v).toFixed(1), plain = v => String(Number(v)), many = n => Number(n).toLocaleString('en-US');
   const last = p => p.name.split(' ').slice(-1)[0];
   const face = p => {
-    const n = D.faces.indexOf(p.sport + ':' + p.name), own = D.face[p.name];
+    const id = p.sport + ':' + p.name, n = D.faces.indexOf(id), own = D.face[p.name] || D.replay_faces?.[id];
     const w = p.name.split(/\s+/), two = (w[1] ? w[0][0] + w[1][0] : p.name.slice(0, 2)).toUpperCase();      // always two letters: one alone reads as a grade
     return '<span class="face" style="--n:' + n + '" aria-hidden="true">' + (own ? '<img src="' + own + '" alt="">' : n < 0 ? esc(two) : '<i></i>') + '</span>';
   };
@@ -34,6 +34,7 @@
   // ---- what the visitor did. It lives in this tab's history entry: a reload, or Back from the checkout, opens the same place.
   const LAST = 4, FIRST = Last.door ? -1 : 0;                // the app has its opening screen in front of the first step
   const S = {step: FIRST, calls: {}, app: '', k: 1, mode: '', sport: 'all', plan: '', door: 0, in: false, out: ''};
+  if (Last.door) Object.assign(S, {route: '', study: '', book: '', players: false, feature: 'nba', expanded: false});
   const saved = history.state && history.state.pgTour;
   if (saved) for (const k in S) if (typeof saved[k] === typeof S[k]) S[k] = saved[k];
   const store = () => history.replaceState({pgTour: JSON.parse(JSON.stringify(S)), inside: Boolean(history.state && history.state.inside)}, '');
@@ -278,6 +279,7 @@
   // ---- 2  Switch the app
   let nudged = false;
   function apps() {
+    if (Last.compare) return Last.compare();
     const p = HERO;
     F.p = p; F.app = S.app || 'underdog'; F.line = at(p, F.app).line;
     clean(); person(p, F.app);
@@ -384,6 +386,7 @@
   const WAYS = {corr: 'Same-game picks that tend to go together. They can also miss together.', top: 'The top-ranked picks.', soon: 'Only games starting in the next few hours.',
     mixed: 'Two or more sports on every PrizePicks slip.'};
   function mended() {
+    if (Last.builder) return Last.builder();
     mended.words(); h1.dataset.way = '';
     foot({cta: 'See the whole board'});
     more.innerHTML = '<div class="build rise"><h2>Let it build one</h2><p id="built">' + (['Two', 'Three', 'Four', 'Five', 'Six', 'Seven'][D.modes.length - 2] || D.modes.length) + ' ways to build, and a Lean is never on the slip.</p><div class="modes" role="group" aria-label="Ways to build">' + D.modes.map(m => '<button type="button" class="chip" data-act="mode" data-id="' + m.id + '" aria-pressed="' + (m.id === S.mode) + '">' + icon('', m.icon) + esc(m.name) + '</button>').join('') + '</div></div>';
@@ -428,7 +431,8 @@
     if (!kinds.includes(S.sport)) S.sport = 'all';
     stage('board'); clean(); root.dataset.lit = 'calm'; F.sat = []; F.low = -1; tagged(); mode('strip');
     const n = Object.keys(S.calls).length, total = Object.values(D.counts).reduce((t, c) => t + c.graded, 0);
-    talk('You called ' + (n || 'no') + ' line' + (n === 1 ? '.' : 's.'), many(total) + ' were graded.', '<span class="nb">' + (NUM[kinds.length] || kinds.length) + (kinds.length === 1 ? ' sport on a real board.' : ' sports on real boards.') + '</span> <span class="nb">Tap a row for the reason.</span>');
+    if (Last.boardTitle) Last.boardTitle(many(total));
+    else talk('You called ' + (n || 'no') + ' line' + (n === 1 ? '.' : 's.'), many(total) + ' were graded.', '<span class="nb">' + (NUM[kinds.length] || kinds.length) + (kinds.length === 1 ? ' sport on a real board.' : ' sports on real boards.') + '</span> <span class="nb">Tap a row for the reason.</span>');
     const order = ['all', ...kinds];
     slip.innerHTML = '<div class="sports" role="group" aria-label="Sports">' + order.map(s => '<button type="button" class="chip" data-act="sport" data-id="' + s + '" aria-pressed="' + (s === S.sport) + '">' + (s === 'all' ? 'All' : SPORT[s] || s) + '</button>').join('') + '</div><div class="panel">' + COLS + '<div class="scroll"><div class="rows"></div></div></div>';
     list();
@@ -481,13 +485,15 @@
   // ---- Genie: the member app's own answers about this line
   let opener = null;
   function ask_(i) {
-    sheet.querySelector('.talk').innerHTML = '<p class="me">' + esc(D.genie[i][0]) + '</p><p class="it">' + esc(D.genie[i][1]) + '</p>';
+    const answers = Last.compareGenie ? Last.compareGenie()[2] : D.genie;
+    sheet.querySelector('.talk').innerHTML = '<p class="me">' + esc(answers[i][0]) + '</p><p class="it">' + esc(answers[i][1]) + '</p>';
     sheet.querySelectorAll('.asks button').forEach((b, k) => b.setAttribute('aria-pressed', String(k === i)));
   }
   function openSheet() {
     drop(); opener = document.activeElement;
-    sheet.innerHTML = '<div class="grab"></div><h2>' + icon('spark') + 'Ask Genie: ' + esc(appName(HERO.app)) + ' ' + one(at(HERO, HERO.app).line) + '</h2><div class="talk" aria-live="polite"></div><div class="asks">' + D.genie.map((g, i) => '<button type="button" class="chip" data-act="genie" data-id="' + i + '">' + esc(g[0]) + '</button>').join('') + '</div>';
-    ask_(1 % D.genie.length); sheet.inert = false; root.dataset.sheet = 'on'; sheet.style.removeProperty('--dy');
+    const [book, line, answers] = Last.compareGenie ? Last.compareGenie() : [HERO.app, at(HERO, HERO.app).line, D.genie];
+    sheet.innerHTML = '<div class="grab"></div><h2>' + icon('spark') + 'Ask Genie: ' + esc(appName(book)) + ' ' + one(line) + '</h2><div class="talk" aria-live="polite"></div><div class="asks">' + answers.map((g, i) => '<button type="button" class="chip" data-act="genie" data-id="' + i + '">' + esc(g[0]) + '</button>').join('') + '</div>';
+    ask_(1 % answers.length); sheet.inert = false; root.dataset.sheet = 'on'; sheet.style.removeProperty('--dy');
     sheet.querySelector('.asks button').focus({preventScroll: true});
   }
   function shut() { if (root.dataset.sheet !== 'on') return; root.dataset.sheet = ''; sheet.inert = true; sheet.style.removeProperty('transition'); sheet.style.removeProperty('--dy'); if (opener && opener.isConnected) opener.focus({preventScroll: true}); }
@@ -524,7 +530,8 @@
     const g = drag; drag = null;
     if (!g.on) return;
     swallow = performance.now() + 400; F.b.to = 0; moving.add(F.b); wake();
-    if (e.type === 'pointerup' && Math.abs(g.d) > 30) pulls(F.mode)(g.d < 0 ? 'over' : 'under'); else { field.dataset.lean = ''; root.dataset.lit = g.lit; }
+    const action = pulls(F.mode);
+    if (action && e.type === 'pointerup' && Math.abs(g.d) > 30) action(g.d < 0 ? 'over' : 'under'); else { field.dataset.lean = ''; root.dataset.lit = g.lit; }
   }
   addEventListener('pointerup', letGo); addEventListener('pointercancel', letGo);
   let pull = null;
@@ -540,7 +547,7 @@
   new ResizeObserver(() => { if (width !== innerWidth) { width = innerWidth; still = true; place(); still = calm; draw(); } else place(); }).observe(field);
 
   Last.start({S, D, F, P, LAST, HERO, saved, root, field, rails, more, dock, who, h1, sub, beads, esc, icon, logo, appName, Side, one, letter, talk, foot, person, mode, stage, place, clean, setKnob, pluck,
-    to, look, settle, store, go, show, buzz, speak, sides, legend, calm, SPORT, row, COLS});
+    to, look, settle, store, go, show, buzz, speak, sides, legend, calm, SPORT, row, COLS, slip, hang, whole, drop, face, turns: TURN.length});
   history.replaceState({pgTour: JSON.parse(JSON.stringify(S)), inside: Boolean(history.state && history.state.inside)}, '');
   show(true);                                              // the first picture is the finished one; on a first visit the line is then drawn out from its middle
   if (!saved && !calm) { const all = [F.x0, F.x1, ...beads.map(b => b.x)]; all.forEach(s => { s.x = F.W / 2; moving.add(s); }); draw(); wake(); }
