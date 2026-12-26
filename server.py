@@ -261,7 +261,17 @@ def _store_result(key, status, body, ttl, keep, cost=None):
     incoming = size(value) if cost is None else cost
     value += (incoming,)
     while _RESULTS and (len(_RESULTS) >= RESULTS_MAX or _RES_BYTES[0] + incoming > RESULTS_MAX_BYTES):
-        _RES_BYTES[0] -= size(_RESULTS.pop(next(iter(_RESULTS))))   # the oldest go (recomputed if asked again)
+        victims = iter(_RESULTS)
+        victim = next(victims)
+        if victim == ("ws_slip_cal",):
+            # A few board responses can rotate the whole cache in seconds. Losing
+            # this small calibration rereads several histories and invalidates
+            # every sport's picks. Skip just this key, never its expiry or size.
+            cal = _RESULTS[victim]
+            if (len(cal) >= 4 and cal[1] == 200 and isinstance(cal[2], dict) and now < cal[3]
+                    and size(cal) <= min(1_000_000, RESULTS_MAX_BYTES // 20, RESULTS_MAX_BYTES - incoming)):
+                victim = next(victims, victim)      # last entry also leaves if the new answer needs its room
+        _RES_BYTES[0] -= size(_RESULTS.pop(victim))
     # Retain a single oversized response for single-flight waiters, as before; it
     # cannot coexist with other answers and is now visible in the byte accounting.
     _RESULTS[key] = value
