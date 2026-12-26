@@ -52,7 +52,8 @@ class Read:
         self.pending = {lg:{} for lg in listed.LEAGUES}
         self.unlabelled = {}
         self.unlabelled_n = 0
-        self.period_ids, self.live_games = {}, {}
+        self.period_ids = {lg: {} for lg in listed.LEAGUES}
+        self.live_games = {}
 
     def accept(self, k, r):
         """Observe before any optional parser filtering, in the existing stream."""
@@ -61,10 +62,6 @@ class Read:
             if self.book == PP and k == "data":
                 a = r["attributes"]
                 lg = {"NBA":"nba","NFL":"nfl"}.get(a.get("league_ppid"))
-                if (lg == "nba" and a.get("event_type") == "team_with_duration"
-                        and isinstance(a.get("game_id"), str) and a["game_id"].startswith("NBA_game_")
-                        and 9 < len(a["game_id"]) <= 90 and len(self.period_ids) < 4096):
-                    self.period_ids[_name(str(r["id"]))] = a["game_id"]
                 if not lg and not a.get("league_ppid"):
                     lid = _name(str(r["relationships"]["league"]["data"]["id"]))
                     if self.unlabelled_n < 1024:
@@ -72,16 +69,18 @@ class Read:
                         self.unlabelled_n += 1
                     return
             elif self.book == PP and k == "included" and r.get("type") == "game":
-                # NBA can advertise a later quarter as pre_game after
-                # tipoff. Require independent proof the fixture started.
+                # NBA periods and NFL second halves can still say pre_game
+                # after play begins. Require independent proof of actual play.
                 a = r["attributes"]
                 meta = a.get("metadata") or {}
                 gid, external = _name(str(r["id"])), a.get("external_game_id")
                 if gid in self.live_games:
                     self.live_games[gid] = None
                 elif (a.get("is_live") is True and a.get("status") == meta.get("status") == "in-progress"
-                        and meta.get("league_name") == "NBA" and meta.get("game_id") == external
+                        and meta.get("league_name") in ("NBA", "NFL") and meta.get("game_id") == external
                         and isinstance(external, str) and len(external) <= 90
+                        and external.startswith(meta["league_name"] + "_game_")
+                        and a.get("end_time") is None
                         and 0 < (listed.timestamp(a.get("start_time")) or 0) <= self.at
                         and 0 < (listed.timestamp((meta.get("timing") or {}).get("started_at")) or 0) <= self.at
                         and len(self.live_games) < 256):
@@ -102,6 +101,15 @@ class Read:
                 return
             rid = _name(str(r["id"]))
             terms = self._pp(r,a) if self.book == PP else self._ud(lg,r,link,game)
+            # Only the quote being audited can prove its fixture link.
+            # A suspended or repeated copy of the ID must not supply it.
+            if (self.book == PP and not isinstance(terms, str) and rid not in self.pending[lg]
+                    and a.get("event_type") == "team_with_duration"
+                    and isinstance(a.get("game_id"), str) and a["game_id"].startswith(lg.upper() + "_game_")
+                    and 9 < len(a["game_id"]) <= 90 and len(self.period_ids[lg]) < 4096):
+                league = r["relationships"]["league"]["data"]
+                if league["type"] == "league" and league.get("id"):
+                    self.period_ids[lg][rid] = a["game_id"], _name(str(league["id"]))
             self._keep(lg,rid,terms)
         except (AttributeError, ValueError, KeyError, TypeError, IndexError, OverflowError):
             if lg in self.counts:
@@ -207,14 +215,19 @@ class Read:
         path = listed._path(root,lg,self.book)
         if self.obs.failed or path.stat().st_size > listed.MAX_BYTES:
             raise ValueError("incomplete")
-        if self.book == PP and lg == "nba" and self.live_games:
-            for rid, external in self.period_ids.items():
+        if self.book == PP and self.live_games:
+            for rid, (external, league) in self.period_ids[lg].items():
                 terms = self.pending[lg].get(rid)
                 if not terms or self.live_games.get(terms[1]) != external:
                     continue
                 refs = self.obs.refs if terms[0] == "standard" else self.obs.ladder_refs
                 game = refs.get(("game", terms[1]))
                 scope = listed.DURATIONS.get(refs.get(("duration", terms[3])))
+                if lg == "nfl":
+                    player = refs.get(("new_player", terms[2]))
+                    if (scope != "second_half" or refs.get(("league", league)) != "NFL2H"
+                            or not player or player[4] != "NFL2H"):
+                        continue
                 if game and game[1] == "in-progress" and scope in ("q1", "q2", "q3", "q4", "first_half", "second_half"):
                     # Count this once as inactive. A leaked live row would
                     # now be unexpected and continue to raise the alarm.
