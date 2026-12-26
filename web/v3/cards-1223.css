@@ -107,6 +107,14 @@ tr.pg-card:not(#_#_#_#_#_) .h-add.is-on::before{background:var(--pc-good)!import
 tr.pg-card:not(#_#_#_#_#_) .h-add.is-on::after{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 10.6l4 4 8-9'/%3E%3C/svg%3E")!important;mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 10.6l4 4 8-9'/%3E%3C/svg%3E")!important}
 tr.pg-card:not(#_#_#_#_#_) .h-add:is(.h-add-info,.h-add-alt)::after{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.5 4l6 6-6 6'/%3E%3C/svg%3E")!important;mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.5 4l6 6-6 6'/%3E%3C/svg%3E")!important}
 tr.pg-card:not(#_#_#_#_#_) .h-add:is(.h-add-info,.h-add-alt)::before{background:none!important}
+/* A side picker still needs a choice. Reserve the plus for direct Add and
+   show the button's own text without changing its action or tap target. */
+tr.pg-card:not(#_#_#_#_#_) .h-add.selected:not(.is-on){
+  display:grid!important;place-items:center!important;isolation:isolate!important;
+  font:600 12px/1 var(--pc-b)!important;color:var(--pc-link)!important
+}
+tr.pg-card:not(#_#_#_#_#_) .h-add.selected:not(.is-on)::before{left:3px!important;width:38px!important;border-radius:9px!important;z-index:-1!important}
+tr.pg-card:not(#_#_#_#_#_) .h-add.selected:not(.is-on)::after{content:none!important}
 tr.pg-card:not(#_#_#_#_#_) .h-add:disabled{opacity:.45!important}
 /* the same player's other props, under the card */
 tr.pg-card.is-sub:not(#_#_#_#_#_){margin-left:24px!important}

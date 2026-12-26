@@ -818,6 +818,9 @@
    }
    function home(){pane='board';page=0;removeExtras();}
    function sport(){
+     // The next board can be empty, loading, or have only one market. Retire
+     // the old shortcuts synchronously, including the directory behind them.
+     directory=[];lastMarket='';marketNav.hidden=true;marketNav.replaceChildren();
      page=0;crowdMode='';situation='any';club=market=position=competition=search=chosen='';
      const {games,teams,tiers,rival,role,periods,...rest}=f;focusDefense='';update(rest);
    }
@@ -888,7 +891,8 @@
      }
      directory=loadMarkets();
      const current=directory.find(x=>x.id===H.stat);
-       marketNav.hidden=directory.length<2&&H.stat==='all'&&!moreCount(H.sport)&&!directory.some(x=>x.id==='cs2|hs');
+     marketNav.hidden=directory.length<2&&H.stat==='all'&&!moreCount(H.sport)&&!directory.some(x=>x.id==='cs2|hs');
+     if(marketNav.hidden&&marketNav.firstElementChild){lastMarket='';marketNav.replaceChildren();}
      if(!marketNav.hidden){
        const all=button('markets',icon('explore',15)+'<span>Markets</span><b>'+directory.length+'</b>','',
          'class="rx-markets-open" aria-label="Browse '+directory.length+' markets" aria-haspopup="dialog"');
