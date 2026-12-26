@@ -200,6 +200,7 @@ class Observer:
         self.ladder_buffer = [] if app == "prizepicks" and ladders.enabled() else None
         self.leagues = {}
         self.nfl_clocks = {}
+        self.nba_clocks = {}
         self.punter_refs = {}
         self.punter_slots = []
         self.drops = Counter()
@@ -298,6 +299,12 @@ class Observer:
                         and (a.get("event_type"), offer[5]) in (("combo", "FG Made (Combo)"), ("team", "Kicking Points"))
                         and all(re.fullmatch(r"[1-9][0-9]{0,19}", x) for x in (offer[0], offer[2][1], offer[3][1]))):
                     self.nfl_clocks[offer[0]] = a.get("game_id")
+                if (a.get("league_ppid") == "NBA" and offer[-1] and a.get("is_promo") is False
+                        and a.get("event_type") == "team" and a.get("projection_type") == "Single Stat"
+                        and isinstance(a.get("description"), str) and len(a["description"]) <= 48
+                        and isinstance(a.get("game_id"), str) and len(a["game_id"]) <= 90
+                        and all(re.fullmatch(r"[1-9][0-9]{0,19}", x) for x in (offer[0], offer[2][1], offer[3][1]))):
+                    self.nba_clocks[offer[0]] = (a["game_id"], a["description"])
                 self.buffer.append(offer)
         elif k == "included":
             name = r["type"]
@@ -334,6 +341,8 @@ class Observer:
                 )
                 if value[-1] == "NFL":
                     self.nfl_clocks[pair] = a["external_game_id"]
+                if value[-1] == "NBA":
+                    self.nba_clocks[pair] = a["external_game_id"]
             else:
                 return
             for d in targets:
@@ -399,7 +408,7 @@ class Observer:
                 )
             )
 
-    def _pp_row(self, t, at, refs=None, tips=None, halves=None):
+    def _pp_row(self, t, at, refs=None, tips=None, halves=None, single_tips=None):
         refs = self.refs if refs is None else refs
         key, league, person, game, dur, stat, label, n, start, sides, upcoming = t
         match = PP_NAMES.fullmatch(refs[league] or "")
@@ -430,6 +439,19 @@ class Observer:
                 and (datetime.fromisoformat(t[8].replace("Z", "+00:00"))
                      - datetime.fromisoformat(begins.replace("Z", "+00:00"))).total_seconds() == 600):
             tips.add(key)
+            start = scheduled
+        elif (single_tips is not None and status == "scheduled" and scheduled and start == scheduled + 600
+              and upcoming and not cross and combo is False and scope == "full_game"
+              and fixture_league == player_league == refs[league] == "NBA"
+              and team in (away, home) and away and home and away != home
+              and self.nba_clocks.get(game)
+              and self.nba_clocks.get(key) == (self.nba_clocks[game], home if team == away else away)
+              and (datetime.fromisoformat(t[8].replace("Z", "+00:00"))
+                   - datetime.fromisoformat(begins.replace("Z", "+00:00"))).total_seconds() == 600):
+            # Tip time on an individual market. Keep this line's terms,
+            # lock at the earlier official start and require independent
+            # confirmation on the same athlete below before publishing.
+            single_tips.add(key)
             start = scheduled
         elif (halves is not None and scope == "second_half" and start and scheduled and start == scheduled + 6600
               and fixture_league == "NFL" and player_league == refs[league] == "NFL2H"
@@ -552,6 +574,24 @@ class Observer:
                 self.drops["ladder_unresolved"] += 1
         return result
 
+    def _check_single_tips(self, rows, tips):
+        """Only ordinary full-game singles on this exact slate can confirm the clock."""
+        occurrences = Counter(t[0] for t in self.buffer)
+        anchors = {}
+        for key, league, person, game, *rest in self.buffer:
+            r = rows.get(key)
+            if (not r or occurrences[key] != 1 or key in tips or r[14] or r[10] != "full_game" or not rest[-1]
+                    or self.refs[league] != "NBA" or self.refs[person][3] is not False
+                    or self.refs[person][4] != "NBA" or not self.nba_clocks.get(game)
+                    or self.nba_clocks.get(key) != (self.nba_clocks[game], r[6])):
+                continue
+            anchors.setdefault(tuple(r[1:8]), set()).add(r[8])
+        for key in tips:
+            r = rows.get(key)
+            if r and (occurrences[key] != 1 or not (anchors.get(tuple(r[1:8]), set()) - {r[8]})):
+                rows[key] = None
+                self.drops["unconfirmed_tip"] += 1
+
     def _check_tips(self, rows, tips, at):
         """Same response, exact fixture, team and full player name. No player ID substitutions."""
         from history_point import paired
@@ -627,11 +667,12 @@ class Observer:
     def records(self, at):
         pp = self.app == "prizepicks"
         tips = set() if pp and os.getenv("SPORTS_PP_NBA_COMBO_TIP", "1") == "1" else None
+        single_tips = set() if pp and os.getenv("SPORTS_PP_NBA_SINGLE_TIP", "1") == "1" else None
         halves = set() if pp and os.getenv("SPORTS_PP_NFL_2H_COMBO", "1") == "1" else None
         groups = {k: {} for k in LEAGUES}
         for t in self.buffer:
             try:
-                item = self._pp_row(t, at, tips=tips, halves=halves) if pp else self._ud_row(t, at)
+                item = self._pp_row(t, at, tips=tips, halves=halves, single_tips=single_tips) if pp else self._ud_row(t, at)
                 if not item:
                     continue
                 lg, row = item
@@ -643,6 +684,8 @@ class Observer:
                     d[row[0]] = row
             except (KeyError, ValueError, TypeError, AttributeError, IndexError):
                 self.drops["unresolved"] += 1
+        if single_tips:
+            self._check_single_tips(groups["nba"], single_tips)
         if tips:
             self._check_tips(groups["nba"], tips, at)
         if halves:
