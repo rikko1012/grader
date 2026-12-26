@@ -578,7 +578,8 @@ def test_the_phone_keeps_a_yes_and_a_day_and_nothing_else(phone):
     assert p2.evaluate("document.documentElement.dataset.open") == "in" and p2.locator("#in-title").inner_text() == "Welcome back"
     p2.locator("#in .back").tap()
     p2.wait_for_function("document.documentElement.dataset.open === ''")
-    assert p2.locator("#dock .cta").inner_text() == "Get started"
+    assert p2.locator("#cover .storylink").inner_text() == "Check the numbers"
+    assert p2.locator("#dock .cta").inner_text() == "Full tour"
     p.wait_for_timeout(1300)                               # Whop's window was closed again: this phone has not signed in after all
     p.locator("#in .hello").tap()
     p.wait_for_function("localStorage.length === 0")
@@ -659,7 +660,7 @@ def bought(p):
     return [m for name, m in p.evaluate("__sent") if name == "buy" and m["action"] != "prices"]
 
 
-PLUS = "Want the 1Time Esports plays too?\nPay on Whop, {}"
+PLUS = "Prop Grader + 1Time Esports plays\nPay on Whop, {}"
 
 
 def picked(p):

@@ -1,0 +1,94 @@
+/* The film stays on the same ten games while a visitor changes the sample. */
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .inspect{
+ --ice:#81ccff;--amber:#ffb77d;--muted:#b3c5d9;--space:clamp(9px,2.2cqh,18px);
+ display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:44px auto minmax(0,1fr);
+ background:radial-gradient(ellipse 95% 42% at 15% 3%,#173044b8,transparent),
+ linear-gradient(150deg,#0e1721,#090e15 64%);
+ padding:0 var(--pad) var(--space)}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .return{justify-self:start;font-weight:550}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .source{float:none;align-self:center;letter-spacing:.01em}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .dossier{--f:clamp(39px,9cqh,68px);grid-column:1/-1;position:relative;isolation:isolate;
+ gap:clamp(10px,3.5vw,16px);padding:clamp(1px,1.4cqh,15px) 0 var(--space)}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .dossier:after{content:"";z-index:-1;position:absolute;inset:-4px calc(-1 * var(--pad)) 0 43%;
+ background:repeating-linear-gradient(-19deg,transparent 0 7px,#83c8ff22 7px 8px);
+ mask-image:radial-gradient(ellipse farthest-side at 100% 45%,black,transparent)}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .dossier .face{box-shadow:0 0 0 1.5px #9cd7ffbf,0 0 0 5px #83c9ff0a}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .dossier b{font:800 clamp(20px,4.35cqh,33px)/1.14 var(--athlete);letter-spacing:-.04em}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .dossier small{font:500 clamp(12px,2.35cqh,15px)/1.5 var(--body);color:#bfd1e3}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .research{grid-column:1/-1;display:flex;flex-direction:column;min-height:0;font-variant-numeric:tabular-nums}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .lines{flex:none;gap:2px;padding:3px;border-radius:13px;background:#070d15ab;box-shadow:inset 0 0 0 1px #c2deff24}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .lines button{font:700 clamp(12px,3.5vw,15px)/1.08 var(--body);letter-spacing:-.01em;border-radius:10px;color:var(--muted)}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .lines button[aria-pressed=true]{color:white;background:linear-gradient(115deg,#25445e,#182f47);
+ box-shadow:inset 0 0 0 1px #77caff96,0 2px 6px #0002}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .form-head{display:flex;align-items:center;justify-content:space-between;
+ margin:clamp(10px,3.2cqh,26px) 0 clamp(1px,.95cqh,8px)}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .form-head b{font:800 clamp(15px,2.8cqh,21px)/1.25 var(--athlete);letter-spacing:-.029em}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .form-head .hint{margin:0;display:flex;gap:5px;color:#a6bbd1;font:500 clamp(11px,2.05cqh,13px)/1.2 var(--body)}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .hint svg{width:16px;height:16px;color:var(--ice)}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram{
+ --edge:35px;flex:1 0 80px;height:auto;min-height:80px;isolation:isolate;margin:0;padding-right:var(--edge);
+ background:linear-gradient(0deg,#b5daf33b 1px,transparent 1px) 0 100%/calc(100% - var(--edge)) 100% no-repeat}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram:before{content:"";position:absolute;inset:0 var(--edge) 0 0;pointer-events:none;z-index:-1;
+ background:repeating-linear-gradient(0deg,#adcbe717 0 1px,transparent 1px 25%)}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram :is(.history,.game){flex:1;position:relative;font-style:normal;pointer-events:none}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram i{--tone:var(--ice);display:block;position:absolute;inset:auto 14% 0;
+ width:auto;background:linear-gradient(#a7dfff 0%,#76c4ff 56%,#428dcc 100%);border-radius:4px 4px 1px 1px;
+ box-shadow:inset 0 1px #dff4ffa3;animation:none}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram i.above{--tone:var(--amber);background:linear-gradient(#ffcc96,#ffb77d 55%,#ce753e)}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram i.tie{--tone:white;background:repeating-linear-gradient(-45deg,#a7bacd 0 2px,#445568 2px 5px);box-shadow:inset 0 0 0 1px #cedbe9}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram i.past{--tone:#8ca0b5;background:#263647;box-shadow:inset 0 1px #445465}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram i b{font:700 clamp(12px,2.3cqh,16px)/1.15 var(--body);
+ color:var(--tone);background:#0b131d;padding:0 2px;bottom:calc(100% + 3px);z-index:2}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram [data-focus]{background:linear-gradient(transparent,#99caff18 40%,#99caff22);border-radius:5px}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram [data-focus] i{box-shadow:0 0 0 2px white,0 0 18px #6ebdff50}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram [data-focus] b{color:#08111b;background:white;padding-inline:4px}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram .rule{right:calc(var(--edge) - 3px);border:0;height:1px;
+ background:repeating-linear-gradient(90deg,#fff 0 5px,transparent 5px 8px);box-shadow:0 1px #08131f70}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram .rule b{right:calc(3px - var(--edge));bottom:0;transform:translateY(50%);padding:4px;
+ font:800 clamp(12px,2.2cqh,14px)/1 var(--athlete);background:#ebf6ff}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .counts{margin:clamp(4px,1.35cqh,12px) 0 var(--space);font:600 clamp(13px,2.45cqh,16px)/1.3 var(--body);
+ font-variant-numeric:tabular-nums;color:#dce9f6;letter-spacing:-.015em}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .verdict{flex:none;padding:clamp(10px,2.5cqh,19px) clamp(12px,3.9cqw,20px);
+ background:linear-gradient(115deg,#172738,#101923 74%);border-radius:18px;box-shadow:inset 0 0 0 1px #c4dbf629}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .model{padding:0;margin:0;border:0;align-items:center;justify-content:space-between}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .model span:not(.g){font:500 clamp(12px,2.22cqh,15px)/1.3 var(--body);letter-spacing:-.01em;color:var(--muted)}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .model b{font:800 clamp(22px,4.85cqh,36px)/1.16 var(--athlete);letter-spacing:-.038em}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .model span:nth-child(2) b{color:var(--ice)}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .model .g{min-width:clamp(40px,8.4cqh,60px);height:clamp(40px,8.4cqh,60px);
+ font:800 clamp(23px,4.65cqh,34px)/1 var(--athlete);color:#cdeeff;background:#17354e;
+ box-shadow:inset 0 0 0 1.5px #7ccbff99;border-radius:12px}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .model .g.L{font-size:clamp(15px,2.8cqh,20px);color:#e1e8ef;background:#202b37;box-shadow:inset 0 0 0 1px #bbccd65c}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .grade-scale{position:relative;display:flex;align-items:baseline;margin:clamp(10px,2.25cqh,18px) 0 clamp(7px,1.85cqh,16px)}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .grade-scale>div{position:relative;text-align:center;color:#afc1d4;padding-top:11px;
+ white-space:nowrap;font:800 clamp(12px,2.1cqh,15px)/1.15 var(--athlete)}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .grade-scale>div:before{content:"";position:absolute;inset:0 1.5px auto;height:5px;background:#3c5065;border-radius:1px}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .grade-scale>div:first-child:before{border-radius:3px 1px 1px 3px}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .grade-scale>div:last-child:before{border-radius:1px 3px 3px 1px}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .grade-scale .current{color:white}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .grade-scale .current:before{background:var(--ice)}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .grade-scale small{font:600 clamp(11px,1.8cqh,13px)/1 var(--body);letter-spacing:-.03em}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .grade-scale:after{content:"";position:absolute;left:var(--forecast);top:-4px;transform:translateX(-50%);
+ width:3px;height:13px;box-shadow:0 0 0 2px #152333;border-radius:1.5px;background:white}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .verdict .whygrade{color:#d4e0ee;font:500 min(3.84cqw,clamp(13px,2.45cqh,16px))/1.38 var(--body);letter-spacing:-.015em;text-wrap:pretty}
+@container cover (height < 490px){
+ [data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .inspect{--space:8px}
+ [data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .dossier{padding:0 0 var(--space)}
+ [data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .lines{padding:2px}
+ [data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .form-head{margin-top:10px}
+ [data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .verdict{border-radius:14px}
+ [data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .verdict .whygrade{font-size:13px;line-height:1.27}
+}
+@container cover (width < 355px){
+ [data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .lines button{gap:4px;font-size:12px;--lg:15px}
+ [data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .dossier small{font-size:12px}
+ [data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .verdict{padding-inline:11px}
+ [data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .verdict .whygrade{font-size:12px}
+ [data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .model span:not(.g){font-size:11.5px}
+ [data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .model .g{min-width:38px;border-radius:10px}
+ [data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .grade-scale small{font-size:11px}
+}
+@container cover (height < 430px){
+ [data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .inspect{--space:6px}
+ [data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .verdict{padding-block:8px}
+}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .verdict .model + .whygrade{margin-top:10px}

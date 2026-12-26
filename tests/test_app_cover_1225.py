@@ -47,7 +47,8 @@ def history(p, values, line, below, ties, projection, chance, grade):
 def test_nba_windows_touch_and_keyboard_follow_the_same_games(phone):
     p = start(phone)
     chapter(p, "nba")
-    assert " ".join(p.locator("#cover .athlete-name").inner_text().split()) == "Kyrie Irving"
+    assert p.locator("#cover .athlete-name").text_content() == "Kyrie Irving"
+    assert " ".join(p.locator("#cover .athlete-name").inner_text().split()) == "Kyrie IRVING"
     assert p.locator("#cover .subject b").inner_text() == "3-pointers"
     assert p.locator("#cover .estimate").inner_text() == "Proj. 2.3"
     assert "Six straight unders." in p.locator("#cover .hook").inner_text()
@@ -191,7 +192,8 @@ def test_cs2_has_five_opponents_and_more_returns_to_the_same_player(phone):
         assert name != before and name in p.locator("#say").text_content()
     p.locator(".back-poster").tap()
     assert p.locator("#cover .hook:focus").count() == 1
-    assert p.locator("#cover .athlete-name").inner_text() == "nilo"
+    assert p.locator("#cover .athlete-name").text_content() == "nilo"
+    assert p.locator("#cover .athlete-name").inner_text() == "NILO"
     assert p.locator("#cover .subject b").inner_text() == "Headshots"
 
 

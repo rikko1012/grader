@@ -46,7 +46,11 @@ window.pgReplay = function (t) {
   // Carry the chosen feature through to the plan screen. Back always goes to
   // the screen that was used, including a direct trip from the welcome page.
   const start = Last.acts.start;
-  const reset = () => { S.k = 1; S.mode = S.route = S.study = S.app = ''; S.calls = {}; S.sport = 'all'; };
+  // null opens the study's matching pick, '' keeps a deliberately closed note closed.
+  // A row's position alone cannot identify the same offer after a reload.
+  const legKey = (m,l) => JSON.stringify([m.id,m.app,l.sport,l.name,l.team,l.match,l.stat,l.per,l.line,l.side,l.p,l.g]);
+  S.replayLeg = typeof t.saved?.replayLeg === 'string' ? t.saved.replayLeg : null;
+  const reset = () => { S.k = 1; S.mode = S.route = S.study = S.app = ''; S.replayLeg = null; S.calls = {}; S.sport = 'all'; };
   Object.assign(Last.acts, {
     start(...args) { reset(); start(...args); },
     range: key => windowSize(key, true),
@@ -57,17 +61,18 @@ window.pgReplay = function (t) {
     }
   });
   Last.afterScene = () => {
+    if (comparison?.open) comparison.close();
     if (S.step !== -1) field.removeAttribute('data-range');
     if (S.step !== -1) root.removeAttribute('data-expanded');
     if (S.step !== 2 || root.dataset.stage !== 'slip') root.removeAttribute('data-builder');
-    if (S.step === -1) { reset(); t.store(); }
+    if (S.step === -1) { reset(); if (S.expanded) S.study = S.feature; t.store(); }
     root.dataset.path = S.route;
     if (S.step >= 0 && S.step < t.LAST) {
-      const stage = ['Grade', 'Compare', root.hasAttribute('data-builder') ? 'Auto-build' : 'Slip'][S.step];
+      const stage = ['Grade', 'Compare', S.mode ? 'Auto-build' : 'Slip'][S.step];
       $('#when').textContent = stage ? stage + '  ·  Replay' : 'Replay';
     }
   };
-  Last.boardTitle = total => t.talk('Explore the board.', '', '<b>' + total + '</b> graded lines in this replay. Tap a player for the evidence.');
+  Last.boardTitle = total => t.talk('Explore the board.', '', 'A sample of <b>' + total + '</b> graded lines. Tap a player for the evidence.');
   Last.recap = () => {
     const m = built.find(x => x.id === S.mode);
     if (m) return window.pgBuildReceipt(t, m);
@@ -84,13 +89,32 @@ window.pgReplay = function (t) {
       '<div class="modes" role="group" aria-label="Replay an Auto-build">' + built.map(m =>
         '<button class="chip" type="button" data-act="generate" data-id="' + esc(m.id) + '">' +
         icon('', m.icon) + '<span>' + esc(m.name) + '</span></button>').join('') + '</div>' +
-        '<div id="leg-note" aria-live="polite"></div></div>';
+        '<div id="leg-note" aria-live="polite"></div><div class="build-path"></div></div>';
     showBuild(S.mode, true);
+    const m = built.find(x => x.id === S.mode);
+    const i = m?.legs.findIndex(l => S.replayLeg === null ?
+      S.study === 'nba' && Last.studiedLeg?.(m,l) : legKey(m,l) === S.replayLeg);
+    if (i >= 0) showLeg(i);
   };
+  const checks = m => '<b>' + count(m.seen) + '</b> lines checked. <b>' + count(m.fit) + '</b> fit this build.';
+  const sameOffer = (a,b) => ['line','side','g','p'].every(k => a[k] === b[k]);
+  // The replay board covers only some of the picks. Its history belongs to
+  // the original book and line, and a name alone is never a match.
+  function evidence(m,l) {
+    const matches = D.board.filter(p => p.app === m.app && p.opp &&
+      ['sport','name','team','stat','per'].every(k => p[k] === l[k]) &&
+      [' at ',' vs '].some(v => [p.team + v + p.opp,p.opp + v + p.team].includes(l.match)) &&
+      p.lines.some(x => x.app === m.app && sameOffer(x,l)));
+    if (matches.length !== 1) return '';
+    const p = matches[0], h = p.hist && historyFor(p,l,'l10');
+    return Number.isFinite(p.proj) && h && h.n === 10 ?
+      'Projection <b>' + one(p.proj) + '</b> · ' + Side(l.side) + ' in <b>' + h[l.side] + ' of the last 10</b>' : '';
+  }
   function showBuild(id, quiet) {
     const m = built.find(b => b.id === id);
     if (!m && !quiet) return;
     S.mode = m ? m.id : '';
+    if (!quiet) S.replayLeg = '';
     t.store();
     more.querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === S.mode)));
     if (!m) {
@@ -98,7 +122,12 @@ window.pgReplay = function (t) {
       $('#built').textContent = 'Choose a mode to replay a real build.';
       return;
     }
-    t.talk('Auto-build.', '', '<b>' + count(m.seen) + '</b> lines checked. <b>' + count(m.fit) + '</b> fit this build.');
+    t.talk('Auto-build.', '', checks(m));
+    $('#when').textContent = 'Auto-build  ·  Replay';
+    if (built.length > 1 && window.HTMLDialogElement?.prototype.showModal) {
+      t.sub.insertAdjacentHTML('beforeend', '<button type="button" class="compare-builds" data-act="compareBuilds" aria-haspopup="dialog">' +
+        icon('', '<path d="M3 7h17l-4-4m5 14H4l4 4"/>') + 'Compare builds</button>');
+    }
     t.hang(m.legs.map(l => [l, l]), m.app, appName(m.app), -1, quiet ? '' : 'deal');
     // Show the exact team, period and threshold on demand. Each leg stays
     // attached to its original book, even if a name appears in two builds.
@@ -112,16 +141,31 @@ window.pgReplay = function (t) {
       b.append(...row.childNodes); row.replaceWith(b);
     });
     showLeg(null);
-    $('#built').textContent = m.description;
+    $('#built').textContent = m.id === 'around' ? 'One pick anchors this build. Tap a row for details.' : m.description;
     if (!quiet) {
       t.pluck(950, F.W * .62); t.buzz(10);
       t.speak(m.name + ' on ' + appName(m.app) + '. ' + m.legs.map(l => l.name + ' ' + Side(l.side) + ' ' + one(l.line)).join(', '));
     }
   }
-  function showLeg(index) {
+  // Only repeat the build totals when its header has changed to a player's
+  // history. Otherwise show the actual split of this slip, one segment per leg.
+  function buildSummary(m, proof) {
+    if (proof) return [[m.seen,'checked'],[m.fit,'fit'],[m.legs.length,'selected']].map(([n,label]) =>
+      '<span><b>' + count(n) + '</b>' + label + '</span>').join(icon('', '<path d="M3 12h17m-6-6 6 6-6 6"/>'));
+    const total = m.legs.length, under = m.legs.filter(l => l.side === 'under').length;
+    if (under + m.legs.filter(l => l.side === 'over').length !== total) return '';
+    const label = (n, side) => '<span><b>' + count(n) + '</b>' + side + (n === 1 ? '' : 's') + '</span>';
+    return label(under,'Under') + '<div aria-hidden="true" class="build-split">' +
+      '<i></i>'.repeat(under) + '<i class="up"></i>'.repeat(total - under) + '</div>' + label(total - under,'Over');
+  }
+  function showLeg(index, remember = false) {
     const mode = built.find(b => b.id === S.mode), leg = mode?.legs[index];
     const note = more.querySelector('#leg-note');
     if (!note || !mode) return;
+    if (remember) { S.replayLeg = leg ? legKey(mode,leg) : ''; t.store(); }
+    const proof = leg && evidence(mode,leg);
+    t.sub.firstElementChild.innerHTML = proof || checks(mode);
+    more.querySelector('.build-path').innerHTML = leg ? buildSummary(mode, proof) : '';
     slip.querySelectorAll('[data-act="leg"]').forEach((row,i) => row.setAttribute('aria-expanded',String(i === index)));
     if (!leg) {
       note.className = 'leg-idle';
@@ -134,13 +178,82 @@ window.pgReplay = function (t) {
     const number = Number.isInteger(leg.line) ? ' ' + leg.line + ' ties the line.' : '';
     const desc = limit + ' ' + leg.stat.toLowerCase() + '.' + number;
     note.className = 'leg-open';
-    note.innerHTML = t.face(leg) + '<div><small>' + esc(match) + '</small><b>' + esc(leg.name) + '</b> ' + esc(desc) + '</div>';
+    note.innerHTML = t.face(leg) + '<div><small>' + esc(match) + '</small><b>' + esc(leg.name) + '</b> ' + esc(desc) +
+      (proof ? '<span class="sr"> ' + proof + '</span>' : '') + '</div>';
     more.scrollTop = 0;
   }
   Last.acts.leg = (id,b) => {
     if (!root.hasAttribute('data-builder') || !b.closest('#slip')) return;
-    showLeg(b.getAttribute('aria-expanded') === 'true' ? null : Number(id));
+    showLeg(b.getAttribute('aria-expanded') === 'true' ? null : Number(id), true);
     t.buzz(7);
   };
   Last.acts.generate = id => { if (id !== S.mode) { t.drop(); showBuild(id, false); } };
+
+  // Compare two whole builds. A preview never edits the slip or its receipt.
+  // The same offer can occur at a different position in another build.
+  let comparison;
+  const kept = (m,n) => m.legs.filter(l => m.app === n.app && n.legs.some(r =>
+    ['sport','name','team','match','stat','per'].every(k => l[k] === r[k]) && sameOffer(l,r)));
+  const book = m => '<span>' + logo(m.app) + esc(appName(m.app)) + '</span>';
+  const mix = m => [...new Set(m.legs.map(l => l.sport))].map(s =>
+    m.legs.filter(l => l.sport === s).length + ' ' + esc(t.SPORT[s])).join(' · ');
+
+  Last.acts.compareBuilds = () => {
+    const current = built.find(m => m.id === S.mode);
+    if (!current || comparison?.open) return;
+    const options = built.filter(m => m !== current);
+    if (!options.length) return;
+    const next = options.find(m => kept(m,current).length) || options[0];
+    const d = comparison = document.createElement('dialog');
+    d.className = 'build-diff';
+    d.setAttribute('aria-labelledby','diff-title');
+    d.innerHTML = '<header><h2 id="diff-title" tabindex="-1" autofocus>Compare builds</h2><button type="button" data-act="dismissBuild" aria-label="Close comparison">' +
+      icon('', '<path d="M6 6l12 12M18 6 6 18"/>') + '</button></header>' +
+      '<div class="diff-now"><div class="diff-label"><b><small>Current</small> ' + esc(current.name) + '</b>' + book(current) + '</div>' +
+      '<div class="diff-team" role="group" aria-label="Current picks">' + current.legs.map(l =>
+        '<div><div>' + t.face(l) + t.letter(l.g) + '</div><b>' + esc(l.name) + '</b></div>').join('') + '</div></div>' +
+      '<div class="diff-options" role="group" aria-label="Preview a different build">' +
+      options.map(m => '<button type="button" data-act="previewBuild" data-id="' + esc(m.id) + '">' + esc(m.name) + '</button>').join('') + '</div>' +
+      '<div class="diff-preview" aria-live="polite" aria-atomic="true"></div>' +
+      '<button type="button" class="diff-use" data-act="useBuild">Use this build' + icon('next') + '</button>';
+    root.append(d);
+    d.addEventListener('close', () => d.remove(), {once:true});
+    d.addEventListener('click', e => {
+      const r = d.getBoundingClientRect();
+      if (e.target === d && (e.clientY < r.top || e.clientX < r.left || e.clientX > r.right)) d.close();
+    });
+    preview(current,next);
+    d.showModal();
+    t.buzz(7);
+  };
+  function preview(current,next) {
+    const shared = kept(current,next), added = next.legs.length - shared.length;
+    const summary = shared.length === 1 ? esc(shared[0].name) + ' stays' :
+      shared.length ? shared.length + ' picks stay' : 'All ' + added + ' picks change';
+    comparison.querySelectorAll('[data-act=previewBuild]').forEach(b =>
+      b.setAttribute('aria-pressed',String(b.dataset.id === next.id)));
+    comparison.querySelectorAll('.diff-team > div').forEach((b,i) =>
+      b.classList.toggle('retained',shared.includes(current.legs[i])));
+    comparison.querySelector('.diff-preview').innerHTML =
+      '<div class="diff-label"><b>' + summary + '</b>' + book(next) + '</div>' +
+      '<p>' + mix(current) + '<span class="sr"> changes to </span>' + icon('next') + mix(next) + '</p>' +
+      '<div class="diff-rows" role="group" aria-label="Preview picks, model chances and grades">' +
+      next.legs.map(l => t.row(l,l)).join('') + '</div>';
+    const use = comparison.querySelector('.diff-use');
+    use.dataset.id = next.id;
+    use.setAttribute('aria-label','Use this build, ' + next.name);
+  }
+  Last.acts.previewBuild = id => {
+    const current = built.find(m => m.id === S.mode), next = built.find(m => m.id === id);
+    if (!comparison?.open || !current || !next || next === current) return;
+    preview(current,next);
+    t.buzz(7);
+  };
+  Last.acts.dismissBuild = () => comparison.close();
+  Last.acts.useBuild = id => {
+    if (!comparison?.open) return;
+    comparison.close();
+    Last.acts.generate(id);
+    $('.compare-builds')?.focus({preventScroll:true});
+  };
 };

@@ -1,4 +1,6 @@
 """Opening the app on an account screen must not move actions under a finger."""
+import time
+
 import pytest
 
 import server
@@ -30,6 +32,11 @@ def test_account_actions_stay_put_until_restore_is_ready(phone, site, monkeypatc
     page.goto(site.base + "/", wait_until="commit")
     page.wait_for_selector("#in #whop")
     page.wait_for_function("document.fonts.status === 'loaded' && document.fonts.check('800 20px PGHead')")
+    # The existing controls can paint before the browser asks for the held
+    # script. Wait for the interception itself before inspecting the first frame.
+    deadline = time.monotonic() + 5
+    while not waiting and time.monotonic() < deadline:
+        page.wait_for_timeout(20)
     assert waiting and not page.locator("#pg-tour-data").count()
     if known:
         assert page.locator("#in-title").inner_text() == "Welcome back"

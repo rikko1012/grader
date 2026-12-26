@@ -106,8 +106,9 @@ def test_swiping_across_the_grade_switches_players_without_opening_the_chart(pho
     p.mouse.move(box["x"] + box["width"] * .2, y, steps=6)
     p.mouse.up()
     assert p.locator("#cover").get_attribute("data-sport") == "nfl"
-    # Unlike WebKit, Chromium sends a click to the grade after this drag.
-    grade.evaluate("el => el.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 1}))")
+    # Some devices first click the capture surface and then the grade.
+    for target in (p.locator('#cover .arena'), grade):
+        target.evaluate("el => el.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 1}))")
     assert grade.is_visible() and not p.locator("#cover .inspect").count()
     grade.tap()
     assert p.locator("#cover .histogram").is_visible()

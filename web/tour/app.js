@@ -564,8 +564,17 @@
     const marks = ['<path d="M3 7h10m5 0h3M3 17h4m5 0h9"/><circle cx="15" cy="7" r="2.5"/><circle cx="9" cy="17" r="2.5"/>',
       '<path d="m2 8 10-5 10 5-10 5-10-5Zm1 5 9 4 9-4m-18 4 9 4 9-4"/>',
       '<path d="M10 3c1 7 2 8 9 9-7 1-8 2-9 9-1-7-2-8-8-9 6-1 7-2 8-9Zm9 0v4m-2-2h4"/>'];
-    T.more.innerHTML = (Last.recap() || peek()) + '<ul class="gets">' + [D.sports.length + ' sports, ' + D.apps.length + ' apps and books', 'Auto-build around a pick', 'Ask Genie why a pick got its grade']
-      .map((t,i) => '<li>' + T.icon('', marks[i]) + '<span>' + T.esc(t) + '</span></li>').join('') + '</ul>';
+    const used = D.modes.find(m => S.mode === m.id)?.app || S.app ||
+      (S.study === 'cs2' ? S.duelBook || 'prizepicks' : S.study === 'nfl' ? S.book || 'underdog' : 'prizepicks');
+    const apps = D.apps.map(a => a[0]);
+    const featured = [...new Set([used,'prizepicks','underdog','draftkings','fanduel',...apps])]
+      .filter(id => apps.includes(id) && D.logos.includes(id)).slice(0,4);
+    const strip = featured.length ? '<span class="plan-apps" role="img" aria-label="' +
+      T.esc(featured.map(T.appName).join(', ')) + '">' + featured.map(T.logo).join('') + '</span>' : '';
+    const scope = D.sports.length + (D.sports.length === 1 ? ' sport' : ' sports') + ' · ' +
+      apps.length + (apps.length === 1 ? ' platform' : ' apps and books');
+    T.more.innerHTML = (Last.recap() || peek()) + '<ul class="gets">' + [scope, 'Auto-build around a pick', 'Ask Genie why a pick got its grade']
+      .map((t,i) => '<li>' + T.icon('', marks[i]) + '<span>' + T.esc(t) + '</span>' + (i ? '' : strip) + '</li>').join('') + '</ul>';
     fit(); T.place();
   }
   // The product itself over the three gains: a few rows of the tour's saved board, one for each sport, drawn as the board draws them.
@@ -589,7 +598,7 @@
     if (about) S.plan = about.key; else if (why && !APPLE.includes(S.plan)) S.plan = (D.plans.find(x => APPLE.includes(x.key)) || Last.plan()).key;
     const {esc} = T, p = Last.plan(), here = '/pay?plan=' + encodeURIComponent(p.key) + '&amp;from=app', been = S.out === p.key, sells = Boolean(shown);
     const whop = look => '<a class="' + look + '" data-out href="' + esc(Last.checkout(p)) + '">Pay on Whop in your browser' + OUT + '</a>';
-    const plus = '<a class="plus" data-out href="' + esc(Last.checkout(p)) + '"><b>Want the 1Time Esports plays too?</b><small>Pay on Whop, ' + esc(p.whop) + OUT + '</small></a>';
+    const plus = '<a class="plus" data-out href="' + esc(Last.checkout(p)) + '"><b>Prop Grader + 1Time Esports plays</b><small>Pay on Whop, ' + esc(p.whop) + OUT + '</small></a>';
     const restore = '<button type="button" data-act="restore">Restore purchases</button>', signs = '<a class="have" data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>',
       links = '<nav class="links" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Support</a></nav>',
       row = restores() ? '<div class="have pair"><a data-login href="' + LOGIN + '">Already paid? <b>Sign in</b></a>' + restore + '</div>' : signs;
@@ -661,7 +670,7 @@
 
   const pick = Last.acts.plan, line = Last.show, whole = Last.gives, MOVES = 'Line moves', due = () => page.dataset.account === 'apple-due', whopDue = () => page.dataset.account === 'due';       // no "alerts" beside Apple's plan: its members get no notifications
   Object.assign(Last, {
-    gives: () => due() || paid() ? ['Your plan through Apple is Prop Grader.', paid() ? 'Track your picks' : '', false, MOVES] : neat() ? [shown ? 'Subscribe here with Apple.' : 'Prop Grader plus the 1Time Esports plays.', '', false, MOVES] : shown || held() ? ['The side, the chance and the letter.', 'Track your picks', false, MOVES] : [...whole().slice(0, 2), !apple()],      // the rating is the Whop store's, not Apple's plan's
+    gives: () => due() || paid() ? ['Your plan through Apple is Prop Grader.', paid() ? 'Track your picks' : '', false, MOVES] : neat() ? [shown ? 'Prop Grader Pro, billed by Apple.' : 'Prop Grader plus the 1Time Esports plays.', '', false, MOVES] : shown || held() ? ['The side, the chance and the letter.', 'Track your picks', false, MOVES] : [...whole().slice(0, 2), !apple()],      // the rating is the Whop store's, not Apple's plan's
     title: () => paid() ? ['You’re in.', 'Open today’s board.'] : due() ? ['Apple could not take', 'your last payment.'] : whopDue() ? ['Your last payment', 'did not go through.'] : neat() ? ['Get today’s board.', ''] : [Object.keys(S.calls).length ? 'That was a replay.' : 'Player props, graded.', 'Get today’s board.'],      // straight from the opening screen there was no replay
     enter: 'Get today’s board',
     door, dock, tick, show: cards, modes: {door: rest}, pulls: {door: next},

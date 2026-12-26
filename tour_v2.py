@@ -54,7 +54,9 @@ APP_HEAD = ('<meta name="robots" content="noindex,nofollow">\n<meta name="format
             "var s=(history.state||{}).pgTour,L=localStorage,k=JSON.parse(L.getItem('pgDoor')||'null');"
             "if(k&&k.in===1&&Date.now()-Date.parse(k.on)<316e8||L.getItem('scout-tour-v1'))d.known=''"
             '}catch(e){}'
-            "d.open=s?s.in?'in':s.step<0?'':'tour':'account' in d||'known' in d||/^\\?signin_error=/.test(location.search)?'in':''"
+            # Only the default NBA cover matches the first frame sent by the server.
+            "var other=s&&(s.players||s.expanded||s.feature&&s.feature!=='nba');"
+            "d.open=s?s.in?'in':s.step<0&&!other?'':'tour':'account' in d||'known' in d||/^\\?signin_error=/.test(location.search)?'in':''"
             '})(document.documentElement.dataset)</script>')
 SCREEN = {False: 'data-scene="0"', True: 'data-app data-scene="door" data-stage="door"'}
 PARTS = ("title", "words", "who", "dock", "in")            # web/tour/app.html: what the opening screen and the way in say, there before any script
@@ -256,6 +258,11 @@ def _poster(template, data):
             and number(duel.get("me")) and duel["me"] > 0 and len(rivals) == 5
             and all(len(r) >= 3 and number(r[2]) and r[2] >= 0 for r in rivals)):
         chapters.append("cs2")
+    icons = {
+        "nba": '<circle cx="12" cy="12" r="9.5"/><path d="m5.3 18.7 13.4-13.4M5.3 5.3l13.4 13.4M3 9a8.3 8.3 0 0 1 12 12M9 3a8.3 8.3 0 0 0 12 12"/>',
+        "nfl": '<path d="M20.6 3.4C8.7 1.9 1.9 8.7 3.4 20.6 15.3 22.1 22.1 15.3 20.6 3.4ZM9 15l6-6m-6 3 3 3m0-6 3 3M4 14l6 6m4-16 6 6"/>',
+        "cs2": '<circle cx="12" cy="12" r="8"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6M11 12h2"/>',
+    }
     return template.format(
         name=escape(p["name"]), title=" ".join(f"<b>{escape(w)}</b>" for w in p["name"].split()),
         kicker=escape(" · ".join(filter(None, ["NBA", p.get("role")]))),
@@ -263,7 +270,7 @@ def _poster(template, data):
         line=f'{leg["line"]:.1f}', projection=f'{p["proj"]:.1f}', chance=f'{leg["p"]:.1f}',
         app=data["logos"].index(leg["app"]), run=("Five", "Six", "Seven", "Eight", "Nine", "Ten")[streak - 5],
         arrow='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
-        chapters="".join(f'<button type="button" data-act="edition" data-id="{s}" aria-pressed="{str(s == "nba").lower()}">{s.upper()}</button>'
+        chapters="".join(f'<button type="button" data-act="edition" data-id="{s}" aria-pressed="{str(s == "nba").lower()}"><svg viewBox="0 0 24 24" aria-hidden="true">{icons[s]}</svg>{s.upper()}</button>'
                          for s in chapters))
 
 
@@ -323,12 +330,11 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         parts = dict(re.findall(r"<!--part:([a-z]+)-->\s*(.*?)\s*(?=<!--part:|\Z)", files["tour/app.html"].decode("utf-8"), re.S))
         icon = _uri(files["tour/door-mark.webp"], "image/webp")
         poster = _poster(parts["poster"], data)
-        if poster:
-            early_nav = parts["early"]
+        early_nav = parts["early"]
         parts = {k: parts[k].replace("__AGE__", legal.AGE_LINE).replace("__ICON__", icon) for k in PARTS}
     # Page code first, then the pictures, the data last: nothing inside the data is ever read as a placeholder.
     code = lambda *names: "\n".join(files[n].decode("utf-8") for n in names if n in files)      # noqa: E731
-    fill = {"/*TOUR_CSS*/": code("tour/tour.css", "tour/app.css", "tour/app-replay.css", "tour/compare-app.css", "tour/receipt-app.css", "tour/cover-app.css"),
+    fill = {"/*TOUR_CSS*/": code("tour/tour.css", "tour/app.css", "tour/app-replay.css", "tour/compare-app.css", "tour/receipt-app.css", "tour/cover-app.css", "tour/study-app.css", "tour/studio-app.css"),
             "/*TOUR_JS*/": code("tour/plans.js", "tour/app.js", "tour/app-replay.js", "tour/compare-app.js", "tour/receipt-app.js", "tour/cover-app.js", "tour/tour.js"),
             "__HEAD__": APP_HEAD + early_nav if app else SITE_HEAD, "__BAR__": "", "__SCREEN__": SCREEN[app] + (" data-cover" if poster else ""),
             **{"__" + k.upper() + "__": v for k, v in parts.items()}}
@@ -338,7 +344,13 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
     if app:                                                 # its first screens are written out above: nothing to hide without a script
         early = '<link rel="preload" href="/iphone/PGWDisplay-ExtraBold.woff2" as="font" type="font/woff2" crossorigin>'
         if poster and not account:
+            early += '<link rel="preload" href="/iphone/Archivo-854d.woff2" as="font" type="font/woff2" crossorigin>'
             early += '<link rel="preload" href="' + data["covers"]["nba"] + '" as="image">'
+        # Reuse the iPhone asset cache on return visits. Send one sprite for every
+        # platform instead of embedding 42 KB of base64 in every private page.
+        logos = iphone_welcome.PREFIX + "tour-logos-26dd03b7db.webp"
+        early += '<link rel="preload" href="' + logos + '" as="image">'
+        html = html.replace("__LOGOS__", logos)
         html = html.replace("<style>", early + "<style>", 1)
         html = html.replace("__FONT_HEAD__", iphone_welcome.PREFIX + "PGWDisplay-ExtraBold.woff2")
         html = re.sub(r"<noscript>.*?</noscript>\s*", "", html, flags=re.S)
@@ -351,7 +363,8 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         if not told:                                        # Dec 24: a style on this tag hid the mark for a day, and nobody was told anything
             raise ValueError("the tour's first tag cannot carry the account")
     for mark, (name, kind) in INLINE.items():
-        html = html.replace(mark, _uri(files[name], kind))
+        if mark in html:
+            html = html.replace(mark, _uri(files[name], kind))
     left = re.search(r"__[A-Z][A-Z_]+__|/\*TOUR_[A-Z]+\*/", html.replace("__TOUR_DATA__", "", 1))
     if left:
         raise ValueError("unfilled tour template: " + left.group(0))
@@ -375,7 +388,7 @@ def _build(web_file, app: bool, account=False) -> bytes:
     names = ["tour/tour.html", "tour/tour.css", "tour/tour.js", "tour/plans.js", "tour/day.json"]
     names += ["tour/app.html", "tour/app.css", "tour/app.js", "tour/app-replay.css", "tour/app-replay.js",
               "tour/compare-app.css", "tour/compare-app.js", "tour/receipt-app.css", "tour/receipt-app.js",
-              "tour/cover-app.css", "tour/cover-app.js", "tour/door-face.webp", "tour/door-mark.webp"] if app else []
+              "tour/cover-app.css", "tour/study-app.css", "tour/cover-app.js", "tour/studio-app.css", "tour/door-face.webp", "tour/door-mark.webp"] if app else []
     files = tuple((n, web_file(n)) for n in (*names, *(v[0] for v in INLINE.values())))
     face = web_file("iphone/" + iphone_welcome._PORTRAITS[("nfl", "LAC", "Ladd McConkey")])
     args = (sports, apps, files, web_file("v3/landing-multi3.json"), face, json.dumps(_plans_payload(), separators=(",", ":")),
