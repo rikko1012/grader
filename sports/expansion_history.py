@@ -1412,7 +1412,16 @@ def research_budget(sport, previous, remaining):
     except (AttributeError, TypeError, ValueError):
         backlog = False
     if sport == "soccer" and backlog:
-        return min(30, max(15, remaining - UPKEEP_S - 10))
+        cap = 30
+        # Rebuilding a large slate after a fixture change can take many runs.
+        # Use only spare time in this same job, after the usual collectors.
+        # Require explicit member counters. Unverified/alternate-only deficits
+        # never buy extra time. Keep the full verification and upkeep reserve.
+        missing, markets = prior.get("member_missing"), prior.get("member_markets")
+        if (type(missing) is int and type(markets) is int and 100 <= missing <= markets
+                and os.getenv("SPORTS_SOCCER_RECOVERY_1226", "1") == "1"):
+            cap = 50
+        return min(cap, max(15, remaining - UPKEEP_S - 10))
     return 15
 
 
