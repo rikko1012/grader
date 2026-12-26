@@ -303,6 +303,10 @@ def _scan(kind, key):
                 _SCANNING.pop(ident, None)
 
 
+def _listing_mark(view):
+    return (id(view.get("cards")), view.get("full_at"), id(view.get("omit")), id(view.get("payouts")))
+
+
 def _legs(srv):
     """Every open standard pick'em leg the boards hold -> (token, [leg]). leg = dict with the record's display fields, its
     quotes (NBA / NFL) and the printed chances. Memoised per board generation (the token = each board body's identity) and
@@ -329,7 +333,7 @@ def _legs(srv):
         if recs is not None:
             view = listing._now(sport) if sport in MARKET_SPORTS and listing.enabled() else None
             if view:
-                token.append((sport, id(view.get("cards")), view.get("full_at")))
+                token.append((sport, _listing_mark(view)))
             groups = live.active(srv, sport, now) if sport in MARKET_SPORTS else {}
             if groups:
                 # Same board generation can now have a different price revision.
@@ -799,14 +803,14 @@ def fit_entry(srv, doc, allowed):
     return e["entry"], e["n"]
 
 
-def _keep_last(key, body):
+def _keep_last(key, body, until=None):
     """The newest answer of a plain view (no book or price filter), for the next member who opens the page."""
     now, z = time.time(), zlib.compress(body, 6)
     with _LOCK:
-        for k in [k for k, v in _LAST.items() if k == key or now - v[0] >= LAST_S]:
+        for k in [k for k, v in _LAST.items() if k[:3] == key[:3] or now - v[0] >= LAST_S]:
             _LAST.pop(k, None)
         if len(z) <= LAST_BYTES:
-            _LAST[key] = (now, z)
+            _LAST[key] = (now, z, until if until is not None else now + LAST_S)
         while len(_LAST) > LAST_MAX or sum(len(v[1]) for v in _LAST.values()) > LAST_BYTES:
             _LAST.pop(min(_LAST, key=lambda k: _LAST[k][0]))
 
@@ -830,6 +834,52 @@ def _listing_suffix(seen, now):
     return ()
 
 
+def _board_suffix(seen):
+    """Local publications only. A withdrawn offer must miss both response
+    caches immediately, including between consecutive sportsbook price reads."""
+    import workspace_sports as ws
+    import workspace_listings as listing
+    current = []
+    for sport in MARKET_SPORTS:
+        if sport not in seen:
+            continue
+        snap = ws._SNAP.get(sport) or {}
+        feeds = snap.get("feeds") or {}
+        view = listing._now(sport) if listing.enabled() else None
+        if snap.get("body") is not None or feeds or view:
+            state = tuple((feeds.get(app) or {}).get("state") for app in APPS)
+            current.append((sport, snap.get("gen"), id(snap.get("body")), state,
+                            _listing_mark(view) if view else None))
+    return (("posted", tuple(current)),) if current else ()
+
+
+def _cached_prices(srv, now):
+    """The same revision as live.suffix, without starting a read or waiting on a lock."""
+    import workspace_live_prices as live
+    revisions = tuple(live.revision(live.cached(srv, sport, now)) for sport in MARKET_SPORTS)
+    return (revisions,) if any(revisions) else ()
+
+
+def _reuse_until(doc):
+    """A quick open cannot outlast a lock, an app expiry, or any supporting
+    quote. Quote ages in the response are rounded to seconds."""
+    limits = price_limits()
+    at = wb._ts(doc.get("as_of")) or 0
+    end = at + LAST_S
+    for rows in (doc.get("rows"), doc.get("model_only")):
+        for row in rows or ():
+            for field in ("start_utc", "lock_utc", "offer_until"):
+                if row.get(field):
+                    end = min(end, wb._ts(row[field]) or 0)
+            for source in row.get("sources") or ():
+                age = source.get("age_s")
+                limit = limits.get(source.get("kind"))
+                if limit is None or not isinstance(age, (int, float)) or not 0 <= age < limit:
+                    return 0
+                end = min(end, at + limit - age - 1)
+    return end
+
+
 def _open(srv, q, allowed, seen):
     """open=1: the last answer (status, body) at once, or None when there is none to show. One build at a time is started behind it."""
     import smoke_ns
@@ -839,8 +889,10 @@ def _open(srv, q, allowed, seen):
     fit = None if q.get("entry") else _FIT.get((p[0], seen, ns))
     if fit and fit[1]:
         p = (p[0], fit[1], fit[2]) + p[3:]
-    hit = _LAST.get((p, seen, ns) + _listing_suffix(seen, now))
-    if hit is None or now - hit[0] >= LAST_S or (not q.get("entry") and fit is None):
+    source = _cached_prices(srv, now) + _listing_suffix(seen, now) + _board_suffix(seen)
+    hit = _LAST.get((p, seen, ns) + source)
+    if (hit is None or now - hit[0] >= LAST_S or (len(hit) > 2 and now >= hit[2])
+            or (not q.get("entry") and fit is None)):
         return None
     if now - hit[0] >= TTL:
         busy = (p[0], q.get("entry") or "", str(q.get("n") or ""), seen, ns)
@@ -862,7 +914,7 @@ def _open(srv, q, allowed, seen):
             except RuntimeError:                       # no thread to be had: the last answer stands
                 with _LOCK:
                     _BUSY.discard(busy)
-    return srv.shared(("ws_ev_last", p, seen, ns, hit[0]), lambda: (200, zlib.decompress(hit[1])), ttl=TTL)
+    return srv.shared(("ws_ev_last", p, seen, ns, hit[0]) + source, lambda: (200, zlib.decompress(hit[1])), ttl=TTL)
 
 
 def shared(srv, q, allowed):
@@ -908,7 +960,9 @@ def _current(srv, q, allowed, seen, fit=False):
 
 
 def _board(srv, p, seen, ns):
-    listing = _listing_suffix(seen, time.time())
+    from workspace_live_prices import suffix
+    observed = time.time()
+    source = suffix(srv, observed) + _listing_suffix(seen, observed) + _board_suffix(seen)
 
     def compute():
         doc = build(srv, p, dict.fromkeys(seen, True))
@@ -920,9 +974,14 @@ def _board(srv, p, seen, ns):
         except Exception:                              # noqa: BLE001 - the record never breaks the board
             pass
         body = json.dumps(doc, default=str, separators=(",", ":")).encode()
-        if _plain(p):
-            if listing == _listing_suffix(seen, time.time()):
-                _keep_last((p, seen, ns) + listing, body)
+        until = _reuse_until(doc)
+        now = time.time()
+        if (_plain(p) and now < until
+                and source == _cached_prices(srv, now) + _listing_suffix(seen, now) + _board_suffix(seen)):
+            _keep_last((p, seen, ns) + source, body, until)
+        remaining = until - time.time()
+        if remaining < TTL:
+            # server.shared treats zero as "use the default ttl".
+            return 200, body, max(.001, remaining)
         return 200, body
-    from workspace_live_prices import suffix
-    return srv.shared(("ws_pickem_ev", p, seen) + suffix(srv, time.time()) + listing, compute, ttl=TTL)
+    return srv.shared(("ws_pickem_ev", p, seen) + source, compute, ttl=TTL)
