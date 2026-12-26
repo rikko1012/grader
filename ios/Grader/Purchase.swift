@@ -106,7 +106,14 @@ enum AccessIssue:Error,Equatable {
 enum PurchasePage {
     /// Runs before the page's own scripts: this copy of the app goes straight from the page to Apple's payment sheet.
     static let flag="if (window === window.top && ["+Site.hosts.sorted().map{"'https://"+$0+"'"}.joined(separator:",")
-        + "].includes(location.origin)) window.pgDirect = 1;"
-    /// Body of a function of (state, text). False when the page has nothing to hear it with.
-    static let tell="if (typeof window.pgPurchase !== 'function') return false; window.pgPurchase({state: state, text: text}); return true;"
+        + "].includes(location.origin)) { window.pgDirect = 1; window.pgPurchaseAck = 1; }"
+    /// A page may decline a stale request before checkout even if its URL did
+    /// not change. Old listeners return undefined and still acknowledge it.
+    /// A missing listener is different and allows the native plans fallback.
+    static let tell="""
+        if (typeof window.pgPurchase !== 'function') return null;
+        const m={state:state,text:text};
+        if (typeof attempt === 'string' && attempt) m.attempt=attempt;
+        return window.pgPurchase(m) !== false;
+        """
 }

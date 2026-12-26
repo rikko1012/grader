@@ -403,6 +403,84 @@ final class MemberServer:URLProtocol {
         try await until("the completed sale in the test store"){self.bought>0}
         XCTAssertEqual(bought,1)
     }
+    func testTourCanWithdrawItsTapBeforeThePriceCheck() async throws {
+        let ready=await js("""
+            const before=window.pgPurchase;
+            window.pgPurchase=function(m){before(m);return false};
+            return String(window.pgPurchaseAck===1);
+            """)
+        XCTAssertEqual(ready,"true")
+        try await tap(.monthly)
+        try await until("checking was withdrawn"){await self.heard()==["checking"] && !self.access.busy}
+        XCTAssertFalse(session.showPlans || access.purchased)
+        XCTAssertEqual(MemberServer.questions,0)
+        XCTAssertEqual(bought,0)
+    }
+    func testBackInTourBeforeConfirmationStopsOnlyThatSale() async throws {
+        MemberServer.hold(failing:false)
+        defer{MemberServer.release()}
+        try await tap(.monthly)
+        try await until("the offer is being checked"){MemberServer.questions==1}
+        // The tour changes steps without navigating to another document.
+        _=await js("""
+            const before=window.pgPurchase;
+            window.pgPurchase=function(m){before(m);return m.state!=='confirm'};
+            return 'ok';
+            """)
+        MemberServer.release()
+        try await until("back stopped the purchase"){!self.access.busy}
+        let said=await heard()
+        XCTAssertEqual(said,["checking","confirm","cancelled"])
+        XCTAssertFalse(session.showPlans || access.purchased)
+        XCTAssertFalse(UserDefaults.standard.bool(forKey:"pg.apple.awaiting"))
+        XCTAssertTrue(MemberServer.orders.isEmpty)
+        XCTAssertEqual(bought,0)
+        _=await js("window.pgPurchase=function(m){window.said.push(m.state)};return 'ok'")
+        let before=session.revision
+        try await tap(.yearly)
+        try await board(Self.yearly,after:before)
+        try await until("one deliberate retry in the store"){self.bought>0}
+        XCTAssertEqual(bought,1)
+    }
+    func testBusyTapCannotChangeThePlanUnderConfirmation() async throws {
+        MemberServer.hold(failing:false)
+        defer{MemberServer.release()}
+        _=await js("""
+            window.buyTest=function(id,plan){
+                window.webkit.messageHandlers.pgPurchase.postMessage({action:'subscribe',plan:plan,attempt:id});
+            };
+            window.pgPurchase=function(m){
+                window.said.push(m.attempt+' '+m.state);
+                return m.state!=='confirm' || m.attempt==='tour-2';
+            };
+            return 'ok';
+            """)
+        session.noteGesture()
+        _=await js("window.buyTest('tour-1','monthly');return 'ok'")
+        try await until("checking the first request"){MemberServer.questions==1}
+        session.noteGesture()
+        _=await js("window.buyTest('tour-2','yearly');return 'ok'")
+        try await until("the busy tap was released") {
+            await self.heard().contains("tour-2 cancelled")
+        }
+        MemberServer.release()
+        try await until("the old confirmation was declined"){!self.access.busy}
+        let said=await heard()
+        XCTAssertEqual(said,["tour-1 checking","tour-2 cancelled","tour-1 confirm","tour-1 cancelled"])
+        XCTAssertEqual(MemberServer.questions,1)
+        XCTAssertFalse(session.showPlans || access.purchased)
+        XCTAssertTrue(MemberServer.orders.isEmpty)
+        XCTAssertEqual(bought,0)
+    }
+    func testLegacyPageWithoutAListenerStillGetsTheNativePlans() async throws {
+        _=await js("delete window.pgPurchase;return 'ok'")
+        try await tap(.monthly)
+        try await until("the native fallback after a missing page listener"){
+            self.session.showPlans && self.access.products.count==2 && !self.access.busy
+        }
+        XCTAssertTrue(MemberServer.orders.isEmpty)
+        XCTAssertEqual(bought,0)
+    }
     func testReadyAfterLeavingThePageDoesNotBeginASale() async throws {
         MemberServer.hold(failing:false)
         defer{MemberServer.release()}
@@ -833,9 +911,23 @@ final class MemberServer:URLProtocol {
         try await over("failed: "+AccessIssue.verification.words(paid:true))
         XCTAssertTrue(access.purchased)
         SubscriptionAccess.grace=0
+        let original=SubscriptionAccess.syncPurchases
+        defer{SubscriptionAccess.syncPurchases=original}
+        // If another sync were started now, the cancellation would overwrite
+        // the server's answer and could keep this member waiting two minutes.
+        SubscriptionAccess.syncPurchases={throw StoreKitError.userCancelled}
         session.appleAction("restore")
-        try await until("our server's second no"){self.access.issue == .ended && !self.access.busy}
+        try await until("our server's second no",seconds:20){self.access.issue != nil && !self.access.busy}
+        XCTAssertEqual(access.issue,.ended)
         XCTAssertFalse(access.purchased)
+        let member=await session.memberCookie()
+        XCTAssertNil(member)
+        try await until("the original purchase in the test store"){self.bought>0}
+        XCTAssertEqual(bought,1)
+        // A new explicit Restore is still allowed to ask Apple to sync.
+        await access.restore()
+        XCTAssertEqual(access.issue,.restoreClosed)
+        XCTAssertTrue(access.needsRestore)
         XCTAssertEqual(bought,1)
     }
     func testOurServersClockIsRead() async throws {

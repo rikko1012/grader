@@ -126,7 +126,7 @@ enum AppleMemberAPI {
     private var refused:UInt64?              // the purchase record our server turned down: it does not stand in the way of a new purchase
     private var arrived:Proof?               // the last plan Apple named or sold here, until it has opened the board
     private var tried:UInt64?                // the purchase record our server was asked about last
-    private var sure:(id:UInt64,at:Date)?    // the purchase record Apple sold in this run of the app
+    private var sure:(id:UInt64,at:Date,delayed:Bool)?    // the purchase record Apple sold in this run of the app
     private var behind:TimeInterval=0        // how far the phone's clock is behind our server's, as far as known
     private var again:Task<Void,Never>?
     /// So long our server may call a plan ended that Apple sold here: Apple's own answer to it can come late.
@@ -164,10 +164,17 @@ enum AppleMemberAPI {
     /// What the app is doing right now, for a page that asks while it is busy. Nothing if it is not.
     var now:PurchaseState? {PurchaseState.now(busy:busy,stage:stage)}
     func words(_ issue:AccessIssue)->String {issue.words(paid:purchased,sent:awaiting)}
-    /// A page that asks to buy while the app is busy. Nothing is started twice: it hears what is going on and, from here on, how it ends. The
-    /// app shows one page at a time, so whoever asked before is this same page or is gone. Our own sheet has its words itself.
+    /// A page asking again while busy only hears the status of its own
+    /// request. Legacy pages have no attempt identifier.
     func answer(_ page:PageTicket) async {
         guard let now else{return}
+        // The first request owns its confirmation. A second tap can't borrow
+        // that confirmation, even when both actions came from the same tour.
+        if let current=asker,current.attempt != nil,
+           current.attempt != page.attempt || current.page != page.page {
+            await owner?.tell(.cancelled,"",to:page)
+            return
+        }
         if owner?.showPlans==false{asker=page}
         await owner?.tell(now,"",to:page)
     }
@@ -329,7 +336,7 @@ enum AppleMemberAPI {
         let existing=await owner?.memberCookie()
         guard op==operation else{return}
         if let existing,!existing.value.hasPrefix("apple."){throw AccessIssue.conflict}
-        if new{sure=(t.id,Date())}
+        if new{sure=(t.id,Date(),false)}
         let fresh=t.id==sure?.id && abs(sure?.at.timeIntervalSinceNow ?? 0)<Self.grace          // later on our server's word comes first again
         tried=t.id
         if fresh{await paid()}
@@ -350,7 +357,12 @@ enum AppleMemberAPI {
                 }
                 throw error
             }
-            if ended{throw AccessIssue.verification}          // Apple sold it a moment ago
+            if ended{
+                // Keep the first negative answer tied to this sale. A newly sold
+                // subscription can take time to appear at the verification server.
+                sure?.delayed=true
+                throw AccessIssue.verification
+            }
             throw error
         }
         guard op==operation else{return}
@@ -529,10 +541,13 @@ enum AppleMemberAPI {
         Task{await direct(page,op:op)}
     }
     private func direct(_ page:PageTicket,op:UUID) async {
-        var heard=false
-        if op==operation {heard=await say(.checking)}
+        var heard:Bool?
+        if op==operation {
+            stage = .checking
+            heard=await owner?.purchaseReply(.checking,"",to:page)
+        }
         var item:Product?
-        if heard,op==operation {
+        if heard==true,op==operation {
             let known=await within(8){try? await Self.plans(fresh:false)}
             item=known?.first{$0.id==plan.product}
         }
@@ -542,9 +557,14 @@ enum AppleMemberAPI {
                 await settle(op)
                 if op==operation,late{await collect()}
             } else {
-                // The page cannot hear, or Apple's plans cannot be read: our own sheet, which can ask for them again.
-                await say(.cancelled)
-                if op==operation{asker=nil;busy=false;owner?.openPlans()}
+                // Only the same, still willing page may ask for a fallback.
+                // A legacy page with no listener still gets the native sheet.
+                var present=heard==nil
+                if heard==true {present=await say(.cancelled)}
+                if op==operation{
+                    stage=nil;asker=nil;busy=false
+                    if present,requesting(page,op:op){owner?.openPlans()}
+                }
             }
         }
         // The sign-in was opened meanwhile, or somebody signed out. The page is told that nothing is going on any more, unless it has asked again.
@@ -593,12 +613,14 @@ enum AppleMemberAPI {
     }
     private enum Sync:Sendable {case done, closed, failed}
     func restore() async {
+        guard !busy else{return}
         let op=operation
         await run{[self] op,_ in
             // A plan this phone already knows opens at once. Only without one is Apple asked, which can bring up its sign-in: two minutes for that.
             var held=await look(passing:refused)
             guard op==operation else{return}
             if case .plan(let proof)=held {
+                let delayedSale=sure?.delayed == true ? sure?.id:nil
                 do {
                     try await open(proof,fresh:false,op:op)
                     return
@@ -608,6 +630,17 @@ enum AppleMemberAPI {
                     guard op==operation,refused != nil else{throw AccessIssue.ended}
                     held=await look(passing:refused)
                     guard op==operation else{return}
+                    // A second denial for the same sale after the grace period
+                    // settles this attempt. Don't block it on another sign-in.
+                    // A different local proof still wins. A later explicit
+                    // Restore can sync normally and check with the server again.
+                    if let delayedSale,delayedSale==refused {
+                        switch held {
+                        case .nothing:throw AccessIssue.ended
+                        case .silent:throw AccessIssue.restoring
+                        case .plan:break
+                        }
+                    }
                 }
             }
             if case .plan=held{}else{

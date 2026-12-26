@@ -19,7 +19,9 @@ import UniformTypeIdentifiers
                 owner.quotePlans(for:source)
                 return
             }
-            owner.appleAction(action, intent:body["next"] as? String, plan:body["plan"] as? String, page:owner.ticket)
+            var ticket=owner.ticket
+            if let key=body["attempt"] as? String,!key.isEmpty,key.utf8.count<=64 {ticket.attempt=key}
+            owner.appleAction(action, intent:body["next"] as? String, plan:body["plan"] as? String, page:ticket)
             return
         }
         guard message.name==PhoneBridge.name else{return}
@@ -37,6 +39,7 @@ import UniformTypeIdentifiers
 struct PageTicket {
     weak var web:WKWebView?
     let page:UUID
+    var attempt:String?=nil  // UI correlation only, no account or receipt data
 }
 
 @MainActor final class GraderSession:NSObject,ObservableObject,WKNavigationDelegate,WKUIDelegate {
@@ -58,6 +61,7 @@ struct PageTicket {
     private var rootRead:URL?
     private var rootMethod:String?
     private var rootRetries=0
+    @Published private(set) var reconnecting=false
     private var rootRecovery:Task<Void,Never>?
     private var loaded=false
     private var inFlightLogin=false
@@ -195,6 +199,7 @@ struct PageTicket {
         rootRead=nil
         rootMethod=nil
         rootRetries=0
+        if reconnecting{reconnecting=false}
     }
     private func recoverPage(_ response:HTTPURLResponse) -> Bool {
         guard let target=rootRead,canUseApple,!subscriptions.busy,!showPlans,
@@ -203,6 +208,7 @@ struct PageTicket {
                                       retryAfter:response.value(forHTTPHeaderField:"Retry-After")) else{return false}
         let run=generation,original=page,browser=web
         rootRetries+=1
+        if rootRetries==2{reconnecting=true}
         rootMethod=nil
         let pause=UInt64((delay+Double.random(in:0.05...0.4))*1_000_000_000)
         rootRecovery?.cancel()
@@ -650,9 +656,18 @@ extension GraderSession {
     }
     /// Tells a purchase state to the page that asked, and to no other. False when that page is gone or does not listen.
     @discardableResult func tell(_ state:PurchaseState,_ text:String,to asker:PageTicket) async -> Bool {
+        await purchaseReply(state,text,to:asker)==true
+    }
+    /// false is a declined or superseded action. Only a missing listener on
+    /// the same page may fall back to the native plans sheet.
+    func purchaseReply(_ state:PurchaseState,_ text:String,to asker:PageTicket) async -> Bool? {
         guard let w=asker.web,w===web,asker.page==page,Site.firstParty(w.url) else{return false}
-        let heard=try? await w.callAsyncJavaScript(PurchasePage.tell,arguments:["state":state.rawValue,"text":text],in:nil,contentWorld:.page)
-        return heard as? Bool ?? false
+        do {
+            let heard=try await w.callAsyncJavaScript(PurchasePage.tell,
+                    arguments:["state":state.rawValue,"text":text,"attempt":asker.attempt ?? ""],in:nil,contentWorld:.page)
+            guard w===web,asker.page==page,Site.firstParty(w.url) else{return false}
+            return heard as? Bool
+        }catch{return false}
     }
     func openPlans() {
         guard canUseApple,!showPlans else{return}

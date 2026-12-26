@@ -77,6 +77,7 @@ import JavaScriptCore
             page.evaluateScript("var window={}; window.top=\(frame ? "{}":"window"); var location={origin:'\(origin)'};")
             page.evaluateScript(PurchasePage.flag)
             precondition(page.exception==nil)
+            precondition(page.evaluateScript("window.pgPurchaseAck===window.pgDirect").toBool())
             return page.evaluateScript("window.pgDirect===1").toBool()
         }
         for host in ["propsgrader.com","www.propsgrader.com","cs2-scout.onrender.com"] {
@@ -84,8 +85,12 @@ import JavaScriptCore
         }
         for other in ["https://whop.com","https://propsgrader.com.example.com","http://127.0.0.1:8764","null"] {precondition(!flagged(other))}
         let page=JSContext()!
-        page.evaluateScript("var window={}; var heard=null; var tell=function(state,text){"+PurchasePage.tell+"};")
-        precondition(page.evaluateScript("tell('checking','')").toBool()==false && page.exception==nil)
+        page.evaluateScript("var window={}; var heard=null; var tell=function(state,text,attempt){"+PurchasePage.tell+"};")
+        precondition(page.evaluateScript("tell('checking','')===null").toBool() && page.exception==nil)
+        page.evaluateScript("window.pgPurchase=function(){return false};")
+        precondition(page.evaluateScript("tell('checking','')===false && tell('confirm','')===false").toBool())
+        page.evaluateScript("window.pgPurchase=function(m){return m.attempt==='tour-2'};")
+        precondition(page.evaluateScript("!tell('confirm','','tour-1') && tell('confirm','','tour-2')").toBool())
         page.evaluateScript("window.pgPurchase=function(m){heard=JSON.stringify(m)};")
         precondition(page.evaluateScript("tell('failed','It\\'s \\\"so\\\"')").toBool())
         precondition(page.evaluateScript("heard").toString()=="{\"state\":\"failed\",\"text\":\"It's \\\"so\\\"\"}")
@@ -110,7 +115,9 @@ import JavaScriptCore
         precondition(Site.recoverableRoot(boardURL))
         precondition(delay(502)==1 && delay(503,1)==3 && delay(504,2)==7)
         precondition(delay(url:Site.publicRoot,response:Site.publicRoot)==1)
-        precondition(delay(503,3)==nil && delay(503,-1)==nil)
+        precondition(delay(503,3)==9 && delay(502,4)==10)
+        precondition((0..<5).compactMap{delay(503,$0)}.reduce(0,+)==30)
+        precondition(delay(503,5)==nil && delay(503,-1)==nil)
         precondition(delay(503,1," 6 ")==6 && delay(502,2,"1")==7)
         for hint in ["-1","1.5","NaN","Thu, 01 Jan 2099 00:00:00 GMT","13",""] {
             precondition(delay(503,0,hint)==nil)

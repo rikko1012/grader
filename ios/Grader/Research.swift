@@ -30,7 +30,9 @@ enum Site {
             && (url.host==publicRoot.host || url.host==memberRoot.host)
     }
     static func readDelay(_ url:URL,response:URL?,method:String?,status:Int,attempt:Int,retryAfter:String?) -> Double? {
-        let seconds=[1.0,3.0,7.0]
+        // The persistent disk can take over 20 seconds to move on deploy.
+        // Spread five bounded reads over 30 seconds before manual recovery.
+        let seconds=[1.0,3.0,7.0,9.0,10.0]
         guard seconds.indices.contains(attempt),method=="GET",
               [502,503,504].contains(status),recoverableRoot(url),
               let response,recoverableRoot(response),response.host==url.host else{return nil}

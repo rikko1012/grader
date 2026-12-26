@@ -97,6 +97,17 @@ struct SessionView:View {
                     .frame(maxWidth:.infinity,maxHeight:.infinity).background(Ink.base)
             }else if live.loading {
                 if live.welcome {OpeningBoard()}
+                else if live.reconnecting {
+                    ZStack {
+                        Ink.base
+                        VStack(spacing:16) {
+                            ProgressView().tint(Ink.blue)
+                            Text("Reconnecting to Prop Grader").font(.headline)
+                            Text("Trying again automatically.").foregroundStyle(Ink.muted)
+                            Button("Use Line Lab offline"){live.study = .empty}.tint(Ink.blue)
+                        }.padding(24).multilineTextAlignment(.center)
+                    }
+                }
                 else {ZStack{Ink.base;ProgressView().tint(Ink.blue).accessibilityLabel("Opening Prop Grader")}}
             }else if live.signingIn {
                 VStack{
