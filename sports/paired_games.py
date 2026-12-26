@@ -164,13 +164,22 @@ def extension(db, rows, series, at, deadline, team, league="nba", kicks=None, pe
         if not rows or started >= deadline - .08:
             note["pair_state"] = "no_rows" if not rows else "reserve"
             return b""
-        # NFL reads two seasons of final boxes and verified special teams.
-        # Allow a busy worker to finish that one batch within its league's
-        # remaining time. Keep the final reserve and the smaller NBA limit.
+        # Keep one indexed box read and the existing hard league deadline.
+        # NBA has more optional evidence to append, so borrow unused time
+        # only when at least 250 ms will remain for that work.
         nfl = league == "nfl" and os.getenv("SPORTS_NFL_PAIR_BUDGET_1226", "1") == "1"
-        deadline = min(deadline - .05, time.monotonic() + (.45 if nfl else .20))
+        nba = league == "nba" and deadline - started >= .70
+        deadline = min(deadline - (.25 if nba else .05), started + (.45 if nfl or nba else .20))
         note["pair_budget_ms"] = round(1000 * (deadline - started))
         requests = contract.requests(rows, series, at, league, people)
+        if league == "nba" and report is not None:
+            targets = {contract.key(r, league) for r in rows if contract.parse(league, r, at)}
+            note.update(pair_targets=len(targets), pair_matched=len(requests))
+            if not requests:
+                note["pair_state"] = ("disabled" if not paired.active() else
+                                      "request_limit" if len(targets) > contract.MAX_PAIRS else
+                                      "identity" if targets else "no_eligible")
+                return b""
         if league == "nfl":
             resolved = _resolve(db, requests, at, deadline, team)
             targets = {contract.key(r, league): r[10] for r in rows if contract.parse(league, r, at)}

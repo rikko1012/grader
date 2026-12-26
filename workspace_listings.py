@@ -729,6 +729,14 @@ def build(lg, snap, src, now):
             from history_point import paired_games
             duo = paired_games.cards(rows, proof, index, events, now, lambda t: _team(lg, t), _ts, lg, entry)
         got = stats[app] = dict(read_at=int(at), listed=len(rows), again=0, replaced=0, payout_moved=0)
+        pair_counts = None
+        if lg in ("nba", "nfl") and app == "prizepicks":
+            # Same-build counters for the private app list status. The card
+            # has separate pair receipts, never a single-player history.
+            staged = proof.get("pair_games")
+            pair_counts = got["pairs_at_build"] = dict(
+                proof_at=proof.get("at"), staged=len(staged) if isinstance(staged, dict) else 0,
+                confirmed=len(duo), listed=0, cards=0, shared_games=0)
         at_of[app] = at
         last = LIVE.get(lg) or {}                   # the same read against the same board: its payout changes are known already
         known = (last.get("payouts") or {}) if last.get("gen") == (snap or {}).get("gen") and (
@@ -759,6 +767,7 @@ def build(lg, snap, src, now):
                 if not item:
                     continue
                 rid, rec, series = item
+                pair_shared = None
                 if r[14] and groups:
                     game = groups.get((r[0], r[2], r[1], r[5], r[6]))
                     if game:
@@ -780,6 +789,7 @@ def build(lg, snap, src, now):
                             chart = dict(chart, valid_until=detail[0], offer_id=rid, market=r[8],
                                          revision=rec["offer"]["revision"], event=rec["event"]["id"])
                         pair_details[app, rid] = detail[0], _dump(chart)
+                        pair_shared = bool(chart.get("common"))
                     form=paired.checked(lg,app,r,src.get("pair_forms"),now)
                     if form:
                         hold = min(hold, form["valid_until"] - READ_TTL)
@@ -839,6 +849,12 @@ def build(lg, snap, src, now):
                     except (TypeError, ValueError, IndexError, KeyError, AttributeError):
                         pass  # Optional art cannot cost a row or compromise its expiry.
                 counts[app] += 1
+                if pair_counts is not None and r[14]:
+                    pair_counts["listed"] += 1
+                    if pair_shared is not None:
+                        pair_counts["cards"] += 1
+                        if pair_shared:
+                            pair_counts["shared_games"] += 1
                 limit = min(limit, at + keep, _ts(rec["event"].get("lock_utc") or rec["event"]["start_utc"]))
             except (TypeError, ValueError, IndexError, KeyError, AttributeError):
                 continue

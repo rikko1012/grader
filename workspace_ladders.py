@@ -207,7 +207,13 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
             standard = primary.get(ident)
             kind, first = ladders.representative(rows)
             base = standard or first
-            exposed = w._history(lg, base, proof, now, APP)
+            history_proof = proof
+            if lg == "nba" and not standard and kind == "demon" and len(rows) == 1:
+                from history_point import nba_forms
+                if base[8] in nba_forms.MILESTONES:
+                    item = nba_forms.lookup(proof, base, now, milestone=True)
+                    history_proof = {"series": {offer_stats.binding(lg, base): item}}
+            exposed = w._history(lg, base, history_proof, now, APP)
             item = w._record(lg, APP, at, base, events, proof, now, names, verified=exposed)
             if not item:
                 blocked["closed"] += len(rows)

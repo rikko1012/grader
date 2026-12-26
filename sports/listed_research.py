@@ -562,7 +562,7 @@ def _prepare(root, lg, at, stats, final, photo_rows=None, punters=None):
                              if not r[14] and offer_stats.accepts(lg, r, book)]
                 if lg == "nba" and book == "prizepicks" and nba_forms.enabled():
                     nba_cache = nba_forms.Pregame(capture["rows"] + other, binding)
-            elif (lg == "nfl" and book == "prizepicks" and capture["league"] == lg
+            elif (lg in ("nba", "nfl") and book == "prizepicks" and capture["league"] == lg
                   and capture["book"] == book and capture["v"] == 1):
                 stats["pair_source"] = "expired" if at > capture["at"] else "future"
         except (OSError, ValueError, KeyError, TypeError):
@@ -768,7 +768,7 @@ def run(root, at=None, seconds=11):
                         token = ""
                 paired = paired_games.extension(db, photo_rows.get("prizepicks"), out, at, deadline, team,
                                                 lg, kicks, punters if lg == "nfl" else (),
-                                                stats if lg == "nfl" else None)
+                                                stats)
             regular = dict(v=1, league=lg, at=at, token=token, series=out)
             context = {k: v for k, v in context.items() if k in active}
             data = json.dumps(dict(regular, supporting=context) if context else regular,
@@ -800,9 +800,12 @@ def run(root, at=None, seconds=11):
             if nba_cache is not None:
                 data = nba_cache.append(data, out, at, WIRE_LIMIT, deadline)
             data = _photo_links(data, lg, photo_rows, photo_ids, out, deadline)
-            if lg == "nba" and paired and len(data) - 1 + len(paired) <= WIRE_LIMIT:
-                data = data[:-1] + paired
-                stats["pair_bytes"] = len(paired)
+            if lg == "nba" and paired:
+                if len(data) - 1 + len(paired) <= WIRE_LIMIT:
+                    data = data[:-1] + paired
+                    stats["pair_bytes"] = len(paired)
+                else:
+                    stats["pair_state"] = "wire_limit"
             if parts:
                 if early and (regular["series"] is not out or len(data) + len(details or b"") - 1 > WIRE_LIMIT):
                     # A reduced series or a smaller wire allowance must use
@@ -819,6 +822,15 @@ def run(root, at=None, seconds=11):
                     stats["pair_bytes"] = len(paired)
                 else:
                     stats["pair_state"] = "wire_limit"
+            if nba_cache is not None and nba_cache.milestones:
+                # Optional binary history cannot fail the primary publication.
+                try:
+                    extended = nba_cache.append_milestones(data, out, at, WIRE_LIMIT, deadline)
+                    if extended is not data and time.monotonic() < deadline:
+                        stats["milestone_bytes"] = len(extended) - len(data)
+                        data = extended
+                except (KeyError, IndexError, TypeError, ValueError, OverflowError):
+                    stats["milestone_invalid"] = True
             tmp.write_bytes(data)
             os.replace(tmp, final)
             stats.update(ready=len(out.keys() & active), file_bytes=len(data), age=0)

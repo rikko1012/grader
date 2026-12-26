@@ -140,6 +140,36 @@ def test_stale_card_drops_only_the_optional_games(slate, monkeypatch):
     k, (_, games) = next(iter(proof["pair_games"].items()))
     proof["pair_games"][k] = pg.pack(k, proof["at"], PEOPLE, games)
     view, slot = build(slate)
-    assert "pair_history" in json.loads(wl.line(view, *slot)[1])
+    before = json.loads(wl.line(view, *slot)[1])
+    assert "pair_history" in before
     monkeypatch.setattr(wl.time, "time", lambda: NOW + 3)
-    assert "pair_history" not in json.loads(wl.line(view, *slot)[1])
+    # An expired proof invalidates its assembled view. A fresh build must
+    # still show this live offer, with no games from the expired receipt.
+    assert wl.line(view, *slot) is None
+    current = wl.build("nba", *slate, NOW + 3)
+    after = json.loads(wl.line(current, *slot)[1])
+    assert "pair_history" not in after and not after["history"]["series"]
+    assert after["record"]["offer"] == before["record"]["offer"]
+
+
+@pytest.mark.parametrize("case", ["eligible", "no_common", "damaged", "unstaged"])
+def test_owner_pair_count_tracks_actual_card_evidence_only(slate, monkeypatch, case):
+    proof = slate[1]["research"]
+    k, (_, games) = next(iter(proof["pair_games"].items()))
+    if case == "unstaged":
+        proof.pop("pair_games")
+    elif case == "no_common":
+        games[0][-1][0] = "299"
+        proof["pair_games"][k] = pg.pack(k, proof["at"], PEOPLE, games)
+    elif case == "damaged":
+        games[1][-1][-1] = 1234
+    view, slot = build(slate)
+    monkeypatch.setattr(wl, "LIVE", {"nba":view})
+    stats = wl.state()["nba"]["apps"]["prizepicks"]["pairs_at_build"]
+    ready = int(case in ("eligible", "no_common"))
+    assert stats == dict(proof_at=proof["at"], staged=int(case != "unstaged"),
+                         confirmed=ready, listed=1, cards=ready, shared_games=int(case == "eligible"))
+    doc = json.loads(wl.line(view, *slot)[1])
+    assert ("pair_history" in doc) == bool(ready)
+    assert not doc["history"]["series"]
+    assert b"pairs_at_build" not in view["body"] and "pairs_at_build" not in doc

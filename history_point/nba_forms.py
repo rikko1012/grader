@@ -34,6 +34,21 @@ EXTRA = {
 }
 MAX_PLAYERS = 256
 MAX_BYTES = 800_000
+MILESTONES = {
+    "pp_a8a21b1a15eddda6": ("Double-Double", "double_double", 2),
+    "pp_81edc39ed44cc71a": ("Triple-Double", "triple_double", 3),
+}
+
+
+def _milestone(row):
+    """Exact current PP over-only full-game contract. No player-only joins."""
+    if (row[8] not in MILESTONES or row[9] != MILESTONES[row[8]][0]
+            or row[14] or row[10] != "full_game" or row[5] == row[6] or row[5] == "LA"
+            or row[11] != 0.5 or row[12] is not True or row[13] is not None
+            or not all(isinstance(s, str) and s and len(s) <= 160 for s in row[2:8])
+            or not all(s.isascii() and s.isdigit() and len(s) <= 20 for s in row[2:4])):
+        return
+    return tuple(row[1:8])
 
 
 def enabled():
@@ -64,11 +79,11 @@ def _checksum(key, at, item):
     return hashlib.sha256(_encode([key, at, item])).hexdigest()
 
 
-def lookup(proof, row, now):
-    forms = proof.get("nba_forms")
+def lookup(proof, row, now, *, milestone=False):
+    forms = proof.get("nba_milestones" if milestone else "nba_forms")
     if not isinstance(forms, dict) or not forms or not enabled():
         return
-    identity = _identity(row)
+    identity = _milestone(row) if milestone else _identity(row)
     if (
         identity
         and proof.get("league") == "nba"
@@ -83,6 +98,13 @@ def lookup(proof, row, now):
             digest, item = value
             try:
                 if digest == _checksum(key, proof["at"], item):
+                    if milestone and (
+                        not isinstance(item, list) or len(item) != 3 or item[2] is not None
+                        or not isinstance(item[1], list) or not 3 <= len(item[1]) <= 20
+                        or any(not isinstance(g, list) or len(g) != 3 or type(g[2]) is not int
+                               or g[2] not in (0, 1) for g in item[1])
+                    ):
+                        return
                     return item
             except (ValueError, TypeError, RecursionError):
                 return
@@ -95,7 +117,10 @@ class Pregame:
         groups = defaultdict(dict)
         names = defaultdict(set)
         ids = defaultdict(set)
+        proposed = set()
         for row in rows:
+            if identity := _milestone(row):
+                proposed.add((identity, row[8]))
             identity = _identity(row)
             if identity is None:
                 continue
@@ -109,11 +134,16 @@ class Pregame:
                 if len(ids[identity[1:3]]) == len(names[identity[0], *identity[3:]]) == 1:
                     self.requests[identity] = markets
         self.histories = {}
+        # A binary market must never seed a player, select between identities,
+        # displace an ordinary request or create another database read.
+        self.milestones = sorted((i, stat) for i, stat in proposed if i in self.requests)
 
     def token(self):
         if not self.requests:
             return b""
         keys = [(k, sorted(markets)) for k, markets in self.requests.items()]
+        if self.milestones:
+            keys.append(("milestones-1", self.milestones))
         return b"nba-forms-2|" + hashlib.sha256(_encode(keys)).digest()
 
     def bind(self, proof):
@@ -189,6 +219,43 @@ class Pregame:
         if not comma or time.monotonic() >= deadline:
             return document
         return document[:-1] + b"".join(chunks) + b"}}"
+
+    def append_milestones(self, document, series, at, limit, deadline):
+        """Use already bound final boxes, after all previous wire allocations."""
+        if not self.milestones or len(self.milestones) > MAX_PLAYERS or len(document) >= limit:
+            return document
+        fields = ("points", "rebounds", "assists", "steals", "blocks")
+        forms = {}
+        for identity, stat in self.milestones:
+            if time.monotonic() >= deadline:
+                return document
+            players = {series[k][0] for k in self.requests[identity].values() if k in series}
+            if len(players) != 1 or identity[0] <= at:
+                continue
+            pid, = players
+            history = self.histories.get(pid, ())[:20]
+            if len(history) < 3 or len({g[0] for g in history}) != len(history):
+                continue
+            _, field, required = MILESTONES[stat]
+            games = []
+            for _, start, opp, box in history:
+                # Require the canonical box value and every component. Do not
+                # skip an incomplete appearance or turn missing stats into zero.
+                value = box.get(field)
+                if (type(value) is not int or not all(_count(box.get(c)) for c in fields)
+                        or value != int(sum(box[c] >= 10 for c in fields) >= required)):
+                    break
+                games.append([start[:10], opp, value])
+            else:
+                key = _key(identity, stat)
+                item = [pid, games, None]
+                forms[key] = [_checksum(key, at, item), item]
+        if not forms:
+            return document
+        tail = b',"nba_milestones":' + _encode(forms) + b"}"
+        if len(tail) <= min(160_000, limit - len(document)) and time.monotonic() < deadline:
+            return document[:-1] + tail
+        return document
 
 
 def _count(n):
