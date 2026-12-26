@@ -353,6 +353,17 @@ def _active_until(config, original):
     return until / 1000
 
 
+def _recent(lane, original, hit):
+    """A shared answer is good for twenty seconds at most, never across a paid-period boundary."""
+    now = time.time()
+    if not hit or now - hit[0] >= 20 or lane.stale.get(original, 0) >= hit[0]:
+        return False
+    if hit[1] != "yes" or hit[2] > now:
+        return True
+    # The test store alone can explicitly confirm a late renewal after the paid time.
+    return bool(lane.late and hit[0] >= hit[2] and now < hit[2] + lane.late)
+
+
 def _ask(config, original, fresh=False):
     """One question to Apple per subscription at a time; whoever comes meanwhile waits for the same answer (fresh: asks after it).
     -> (time, "yes" / "ended" / "due", paid until). Raises when Apple gave no clear answer."""
@@ -360,7 +371,7 @@ def _ask(config, original, fresh=False):
     while True:
         with lane.guard:
             flight, hit = lane.flights.get(original), lane.known.get(original)
-            if not fresh and flight is None and hit and time.time() - hit[0] < 20 and lane.stale.get(original, 0) < hit[0]:
+            if not fresh and flight is None and _recent(lane, original, hit):
                 return hit                       # answered while this one was on its way here
             if flight is None:
                 flight = lane.flights[original] = threading.Event()
@@ -370,7 +381,7 @@ def _ask(config, original, fresh=False):
         if not fresh:
             with lane.guard:
                 hit = lane.known.get(original)
-                if hit and time.time() - hit[0] < 20 and lane.stale.get(original, 0) < hit[0]:
+                if _recent(lane, original, hit):
                     return hit
             raise Busy
     try:
@@ -437,7 +448,8 @@ def _cookie(config, original, hit, sid, since=None):
     now = int(time.time())
     # A separate shape prevents the signed suffix from becoming a Whop session.
     # chk is cut, never rounded up: the answer kept here must stay at least as new as the cookie made from it. paid 0 = Apple said no.
-    return PREFIX + whop_auth._sign({"apple": original, "i": sid, "env": config[0], "until": now + SESSION_S, "chk": int(hit[0] * 1000) / 1000, "paid": int(hit[2]), **(since or {})})
+    reason = {"due": True} if hit[1] == "due" else {}
+    return PREFIX + whop_auth._sign({"apple": original, "i": sid, "env": config[0], "until": now + SESSION_S, "chk": int(hit[0] * 1000) / 1000, "paid": int(hit[2]), **reason, **(since or {})})
 
 
 def _read(value):
@@ -475,7 +487,8 @@ def _seated(config, s):
 
 
 def _said(s):
-    return s.get("chk", 0), "yes", s.get("paid", 0)
+    paid = s.get("paid", 0)
+    return s.get("chk", 0), "yes" if paid else "due" if s.get("due") else "ended", paid
 
 
 def _newest(config, s):
@@ -529,13 +542,16 @@ def session(value):
         return None
     config, s = got
     lane, now, original, hit = _lane(config), time.time(), s["apple"], _newest(config, s)
-    if hit[1] == "yes" and hit[2] > now and not _changed(config, original, hit):
+    told = _changed(config, original, hit)
+    if hit[1] == "yes" and hit[2] > now and not told:
         if now - hit[0] >= RECHECK_S:
             _later(config, original)
-    elif hit[1] == "yes" or _changed(config, original, hit) or now - hit[0] >= NO_RECHECK_S:
-        # The paid day has passed (Apple normally has renewed it by now), it was told to ask again, or a no is old: now it is worth waiting for.
+    else:
+        # A denial in this process gets the usual short cooldown. After a restart
+        # a cookie alone must still be checked in case the member paid meanwhile.
         with lane.guard:
-            wait = time.time() < lane.quiet.get(original, 0)
+            recent_no = hit[1] != "yes" and not told and original in lane.known and now - hit[0] < NO_RECHECK_S
+            wait = recent_no or time.time() < lane.quiet.get(original, 0)
         if not wait and lane.asking.acquire(blocking=False):
             try:
                 hit = _ask(config, original)
@@ -552,7 +568,10 @@ def session(value):
         out["tester"] = True
     if hit[1] == "due":
         out["due"] = True
-    if not unresolved and hit[0] > s.get("chk", 0) + 1:
+    # A second, different answer in the same clock tick still replaces the cookie.
+    # Compare its integer paid time to avoid continually reissuing a fractional result.
+    changed = (hit[1], int(hit[2])) != _said(s)[1:]
+    if not unresolved and (changed or hit[0] > s.get("chk", 0) + 1):
         out["renew"] = (_cookie(config, original, hit, s.get("i"), {"at": s["at"]} if "at" in s else None), SESSION_S)
     return out
 

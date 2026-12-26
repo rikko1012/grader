@@ -8679,17 +8679,27 @@ class Handler(BaseHTTPRequestHandler):
         import apple_purchase
         value = self.cookie(whop_auth.COOKIE)
         user, said = whop_auth.cookie_user(value), None
+        due = False
         if apple_purchase.enabled():
-            if not user:
-                said = False                                # nobody is signed in: no account to lose
-            elif not whop_auth.cookie_refused(value) or value.startswith("apple."):
-                said = bool((self.member() or {}).get("ok"))
-            elif studio_rate_ok(user, bucket=_APPLE_CHECK_HITS, limit=20):
-                said = whop_auth.ask_now(user)
-        if said and user:
-            self.member()                                   # the board opens next: the cookie carries the new answer
+            if not value:
+                said = False                               # nobody signed in: no account to lose
+            elif user and value.startswith("apple."):
+                # A Whop checkout can outlive a switch to Apple. An Apple account
+                # never clears a Whop sign-out, including during a billing retry.
+                current = self.member() or {}
+                if current.get("ok"):
+                    said = True
+                elif current.get("due"):
+                    said, due = False, True
+            elif user and studio_rate_ok(user, bucket=_APPLE_CHECK_HITS, limit=20):
+                said = whop_auth.checkout_status(value, user)
+                due = said is False and whop_auth.past_due(user)
+        if said and not (self.member() or {}).get("ok"):
+            said = None                                    # another answer already replaced this yes
+        if user and whop_auth.cookie_user(value) != user:
+            said, due, self._renew = None, False, None       # logout or deletion during the call
         return self.send(200, {"clear": said is not None, "member": said is True,
-                               **({"past_due": True} if said is False and user and whop_auth.past_due(user) else {})})
+                               **({"past_due": True} if due else {})})
 
     def _app_first_page(self, u):
         """What the iPhone app opens with for someone without a board; True when it was sent. Only for '/' asked by the app's own web view

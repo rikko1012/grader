@@ -437,21 +437,60 @@ def _row_paid(m):
     return m.get("status") in LIVE_STATUSES and (plan in paid_plans() or _row_product(m) in paid_products())
 
 
+def _membership_pages(user_id):
+    """Stream this account's rows. An unfinished list never proves loss of access."""
+    params = {"user_id": user_id, "first": 50}
+    headers = {"Authorization": f"Bearer {_env('WHOP_API_KEY')}"}
+    seen = set()
+    deadline = time.monotonic() + 15
+    for _ in range(10):
+        for _attempt in range(2):  # One retry on a provider error, with the same cursor.
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("memberships time limit")
+            r = requests.get(MEMBERSHIPS, params=params, timeout=min(15, remaining), headers=headers)
+            if r.status_code < 500:
+                break
+        if r.status_code != 200:
+            _log_fail("memberships", r)
+            raise RuntimeError(f"memberships HTTP {r.status_code}")
+        result = r.json()
+        rows = result.get("data")
+        if not isinstance(rows, list):
+            raise RuntimeError("incomplete memberships reply")
+        for row in rows:
+            # Never trust filtering alone, including on pages after the first.
+            if not isinstance(row, dict) or not _row_user(row):
+                raise RuntimeError("missing membership owner")
+            if _row_user(row) != user_id:
+                continue
+            if not isinstance(row.get("status"), str) or not row["status"].strip():
+                raise RuntimeError("missing membership status")
+            yield row
+        if "page_info" not in result and len(rows) < params["first"]:
+            return  # Legacy short replies have no cursor metadata.
+        info = result.get("page_info")
+        if not isinstance(info, dict) or not isinstance(info.get("has_next_page"), bool):
+            raise RuntimeError("incomplete memberships page")
+        if not info["has_next_page"]:
+            return
+        cursor = info.get("end_cursor")
+        if not isinstance(cursor, str) or not cursor.strip() or cursor in seen:
+            raise RuntimeError("invalid memberships cursor")
+        seen.add(cursor)
+        params = dict(params, after=cursor)
+    raise RuntimeError("memberships page limit")
+
+
 def plan_access(user_id):
-    """True if the user has a live membership on any paid plan (the owner's rule, plan by plan)."""
-    for attempt in (1, 2):              # Whop's API answers an occasional 500 - one retry before giving up
-        r = requests.get(MEMBERSHIPS, params={"user_id": user_id, "first": 50}, timeout=15,
-                         headers={"Authorization": f"Bearer {_env('WHOP_API_KEY')}"})
-        if r.status_code < 500:
+    """Only a verified plan grants access. Check every page before returning a negative."""
+    ok = due = False
+    for row in _membership_pages(user_id):
+        if _row_paid(row):
+            ok, due = True, False
             break
-    if r.status_code != 200:
-        _log_fail("memberships", r)
-        raise RuntimeError(f"memberships HTTP {r.status_code}")
-    # only THIS member's rows count (2026-10-10): if Whop ever ignored the user_id filter, another member's live
-    # membership must never let someone in
-    rows = [m for m in r.json().get("data") or [] if _row_user(m) == user_id]
-    ok = any(_row_paid(m) for m in rows)
-    due = not ok and any(m.get("status") == "past_due" and _row_paid({**m, "status": "active"}) for m in rows)
+        if row.get("status") == "past_due" and _row_paid({**row, "status": "active"}):
+            due = True
     with _LOCK:
         if due and len(_DUE) < 10000:
             _DUE.add(user_id)
@@ -525,7 +564,14 @@ def has_access(user_id, force=False, last_known=None):
                     _log_fail("access", r)
                     continue
                 d = r.json()
-                if d.get("has_access") and d.get("access_level") in ("customer", "admin"):
+                # An incomplete or contradictory decision neither grants access
+                # nor clears a member to buy a second subscription.
+                access, level = d.get("has_access"), d.get("access_level")
+                if not isinstance(access, bool) or level not in ("customer", "admin", "no_access"):
+                    raise RuntimeError("incomplete access reply")
+                if access != (level in ("customer", "admin")):
+                    raise RuntimeError("conflicting access reply")
+                if access:
                     ok = True
                     break
             except Exception as e:
@@ -554,7 +600,7 @@ def has_access(user_id, force=False, last_known=None):
 _NOW = threading.BoundedSemaphore(WHOP_PARALLEL)
 
 
-def ask_now(user_id):
+def ask_now(user_id, last_known=None):
     """Whop's answer of this very moment: True / False, or None when it gave no clear one (error, time-out, too many at once). For the one
     place where a "no" of a few seconds ago can cost money: before Apple's payment sheet opens for someone who may have just paid on Whop."""
     if not _NOW.acquire(blocking=False):
@@ -565,12 +611,17 @@ def ask_now(user_id):
             flight = _CHECKING.get(user_id)
         if flight:
             flight.wait(20)                   # it may have read the memberships before the payment: ask after it
-        has_access(user_id, force=True)       # its return value can be the last known answer, so the kept one is read with its time
-        with _LOCK:
-            hit = _ACCESS_CACHE.get(user_id)
-            return bool(hit[1]) if hit and hit[0] >= asked and user_id not in _UNCLEAR else None
+        has_access(user_id, force=True, last_known=last_known)       # its return value can be the last known answer, so the kept one is read with its time
+        return checked_since(user_id, asked)
     finally:
         _NOW.release()
+
+
+def checked_since(user_id, asked):
+    """Only Whop's newest clear answer during this check can authorize a second checkout."""
+    with _LOCK:
+        hit = _ACCESS_CACHE.get(user_id)
+        return bool(hit[1]) if hit and hit[0] >= asked and user_id not in _UNCLEAR else None
 
 
 def _keep_unclear(user_id, hit, last_known):
@@ -630,6 +681,27 @@ def cookie_refused(cookie_value):
     return s is not None and not s.get("ok", False)
 
 
+def _changed(s):
+    # A newer decision from another tab or device must take precedence.
+    with _LOCK:
+        latest = _ACCESS_CACHE.get(s["u"])
+    return latest and latest[0] >= s.get("chk", 0) and latest[1] != s.get("ok", False)
+
+
+def checkout_status(cookie_value, user_id):
+    """Return a current yes, or ask Whop. No signed or cached denial alone can clear checkout."""
+    s = _open(cookie_value)
+    if not s or s.get("u") != user_id:
+        return None
+    paid = bool(s.get("ok"))
+    if paid and time.time() - s.get("chk", 0) < PAID_RECHECK_S and not _changed(s):
+        return True
+    began = time.time()
+    if ask_now(user_id, last_known=paid) is None:
+        return None
+    return checked_since(user_id, began)
+
+
 def session(cookie_value):
     """-> {'user', 'name', 'ok'} for a valid session cookie, else None; 'first' = the first word of the member's real name, there only
     when the sign-in found one ('name' is the username). Re-checks access every PAID_RECHECK_S seconds.
@@ -646,15 +718,17 @@ def session(cookie_value):
     out = {"user": s["u"], "name": s.get("n", "")}
     if s.get("f"):
         out["first"] = s["f"]
-    # A newer decision from another tab or device must take precedence.
-    with _LOCK:
-        latest = _ACCESS_CACHE.get(s["u"])
-    changed = latest and latest[0] >= s.get("chk", 0) and latest[1] != ok
+    changed = _changed(s)
     if changed or time.time() - s.get("chk", 0) >= PAID_RECHECK_S or not ok:
         ok = has_access(s["u"], last_known=s.get("ok"))
+        if _open(cookie_value) is None:
+            return None                         # logout, deletion or expiry during a slow provider response
         with _LOCK:
             hit = _ACCESS_CACHE.get(s["u"])
             unclear = s["u"] in _UNCLEAR
+        if hit and not unclear and hit[0] >= s.get("chk", 0):
+            ok = hit[1]                          # a later check may already have superseded our answer
+            changed = ok != s.get("ok", False)
         if hit and not unclear and hit[1] == ok and (int(hit[0]) > s.get("chk", 0) or changed):
             new = dict(s, chk=int(hit[0]), ok=bool(ok))
             if stay_on():                     # the end counts from Whop's answer: parallel requests sign the same cookie
