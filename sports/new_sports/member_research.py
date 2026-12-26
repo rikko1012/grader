@@ -1,6 +1,7 @@
 """Bounded precomputed game logs for current offers awaiting a model receipt."""
 
 import json
+import os
 import sqlite3
 import time
 from functools import lru_cache
@@ -74,6 +75,22 @@ def _vlr_research(o, events, players, as_of):
     if not result["resolved"] or result["event_id"] != e["id"]:
         return None
     return {k: result[k] for k in ("event_id","player_id","team_id","opponent_id","source","source_start")}
+
+
+def _nhl_order(ordered):
+    """Group current history reads only. Each offer must still resolve independently."""
+    first = {}
+    def position(item):
+        index, row = item
+        if "forecast" in row:
+            return index
+        hint = row.get("link") or {}
+        player, event, start = hint.get("player_id"), hint.get("event_id"), row["offer"].get("start")
+        if not (isinstance(player, str) and player.startswith("nhl:nhl:")
+                and isinstance(event, str) and event.startswith("nhl:nhl:") and isinstance(start, str)):
+            return index
+        return first.setdefault((event, player, start), index)
+    return [row for _, row in sorted(enumerate(ordered), key=position)]
 
 
 def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
@@ -178,6 +195,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         o = row["offer"]
         return "forecast" in row, str(o.get("event_id")), str(o.get("player_id"))
     ordered = sorted(rows, key=priority)
+    large_nhl = cold and len(ordered) >= 400 and os.getenv("SPORTS_NHL_SHARED_PAGES_1226", "1") == "1"
+    if large_nhl:
+        # Keep both books' requests on the same immutable source pages.
+        # No forecast moves ahead of a missing log or changes position.
+        ordered = _nhl_order(ordered)
     finish_end = wait_end
     if large_cfb and end - time.monotonic() >= 4:
         # Keep the original per-sport limit. Only missing histories get
@@ -211,6 +233,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     history.prime_nhl(split_db, secondary, as_of, now + (usual_end - now) * .75)
             except (sqlite3.Error, ValueError, OSError):
                 pass
+    if large_nhl and metrics is not None:
+        metrics["nhl_prepare_ms"] = int(1000 * (time.monotonic() - started))
+        metrics["nhl_wait_limit_ms"] = int(1000 * (max(end, wait_end) - started))
     for offset, row in enumerate(ordered):
         cutoff = usual_end if "forecast" in row else end
         tick = time.monotonic()
@@ -228,6 +253,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 remaining = sum("forecast" not in r for r in ordered[offset:])
                 if remaining:
                     metrics["history_size_deferred" if room < 200 else "history_time_deferred"] = remaining
+                    if large_nhl and room >= 200:
+                        reason = "cpu" if process_time() - cpu_start >= 11.0 else "wall"
+                        metrics["nhl_" + reason + "_deferred"] = remaining
                     if large_cfb and room >= 200:
                         reason = "cpu" if process_time() - cpu_start >= 11.0 else "wall"
                         metrics["cfb_" + reason + "_deferred"] = remaining
@@ -384,6 +412,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                         qb.append((row, proof, qb_history[pid]))
         except (KeyError, ValueError, TypeError):
             continue
+    if large_nhl and metrics is not None:
+        metrics["nhl_elapsed_ms"] = int(1000 * (time.monotonic() - started))
+        metrics["nhl_cpu_ms"] = int(1000 * (process_time() - cpu_start))
+        metrics["nhl_box_reads"] = prior_games.cache_info().misses
+        metrics["nhl_detail_reads"] = split_games.cache_info().misses
     if locks:
         for row in rows:
             o = row["offer"]
