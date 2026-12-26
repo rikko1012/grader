@@ -30,14 +30,19 @@ def test_default_price_updates_only_stale_rule_with_current_member_stake(book):
     assert doc == before
 
 
-def test_an_unlettered_lean_keeps_its_side_and_uses_the_displayed_units():
+@pytest.mark.parametrize("has_rule", [True, False])
+def test_an_unlettered_lean_keeps_its_side_and_uses_the_displayed_units(has_rule):
     doc = _regular()
     doc["record"]["scout"]["grade"] = None
     e = doc["grade_inputs"]
+    if not has_rule:
+        e["stake"] = {"units": 0.}
     e.pop("letter")
     e["lean"] = "Lean Over"
     e["letter_rule"] = {"label": "Lean Over"}
     out = json.loads(g._card("cs2", json.dumps(doc).encode()))
+    assert out["record"]["scout"]["units_model"] == 0
+    assert out["grade_inputs"]["stake"]["units"] == out["record"]["scout"]["units"] == .5
     assert out["grade_inputs"]["stake"]["rule"] == "A Lean carries 0.5U."
     assert out["grade_inputs"]["lean"] == "Lean Over"
     assert "letter" not in out["grade_inputs"]

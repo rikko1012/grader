@@ -1602,11 +1602,12 @@ def _cs2_payout_evidence(doc, rec):
     original = g.get("letter")
     prior = g.get("stake")
     # A regular-priced grade can keep its letter while its member units change.
-    # Only replace a stale no-stake sentence when it belongs to this exact read.
+    # A new line may have only a bare zero before any explanation. Never
+    # replace a caution or attach a rule to a different read.
     # No changes to the decision, model, history, limits or other cautions.
     if (s["units"] > 0 and s.get("units_model") == 0 and not s.get("ap") and not s.get("no_stake")
             and isinstance(prior, dict) and prior.get("units") == 0
-            and prior.get("rule") == "No stake on this grade."
+            and prior.get("rule") in (None, "No stake on this grade.")
             and ((original in RANK and original == name)
                  or (not original and name in (None, "Lean") and g.get("lean") == f"Lean {WORD[side]}"))
             and s.get("stake_reason") == _stake_text(name, s["units"])):

@@ -1323,8 +1323,16 @@ def quote_record(book, r, meta):
         over, under = r.get("over_available"), r.get("under_available")
     else:
         mt = "alt" if r.get("alt") else "standard"
-        over = None if r.get("higher") is None else True
-        under = None if r.get("lower") is None else True
+        # An explicit pause is distinct from a feed that did not report a
+        # side. Old rows without availability still use the original terms.
+        over = False if r.get("over_available") is False else (True if r.get("higher") is not None else None)
+        under = False if r.get("under_available") is False else (True if r.get("lower") is not None else None)
+        if over is False or under is False:
+            r = dict(r)
+            if over is False:
+                r.update(higher=None, price_higher=None)
+            if under is False:
+                r.update(lower=None, price_lower=None)
     return {"book": book, "source_id": r.get("id"), "market_id": r.get("market_id"), "line": r.get("line"), "market_type": mt,
             "over_offered": over, "under_offered": under, "price_over": r.get("price_higher"), "price_under": r.get("price_lower"),
             "payout_over": r.get("higher"), "payout_under": r.get("lower"), "source_updated_at": r.get("updated_at"),
@@ -2189,6 +2197,7 @@ def feed_less_available(name, prop, scope, line, line_type="standard", book=None
         except Exception:
             continue
         hits = [r for r in rows if n_(r.get("player")) == n_(name) and r.get("prop") == prop and (r.get("scope") or "12") == scope
+                and not (bk == "underdog" and line_type == "standard" and r.get("alt"))
                 and float(r.get("line") or -1) == float(line) and (r.get("odds_type") or "standard") in types
                 and (not st or not r.get("start") or not comparison._ts(r["start"])
                      or abs((comparison._ts(r["start"]) - st).total_seconds()) <= comparison.JOIN_START_MIN * 60)]
@@ -2432,7 +2441,7 @@ def tail_visible(rec, tail, live, now=None):
         return None
     for l in legs:
         r = live.get(str(l.get("row_id")))
-        if r is None or r.get("line") != l.get("line") or _started(r.get("start"), now):
+        if r is None or r.get("alt") or r.get("line") != l.get("line") or _started(r.get("start"), now):
             return None
         lk = lock_time({"start": l.get("start"), "match_start": l.get("match_start")})
         lk2 = lock_time({"start": r.get("start"), "match_start": (BOARD.get(str(r.get("id"))) or {}).get("match_start")})

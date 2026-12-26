@@ -24,6 +24,38 @@ def switches(monkeypatch):
     monkeypatch.setenv("SCOUT_SIDE_FACTS", "1")
 
 
+@pytest.mark.parametrize("side,key", [("over", "higher"), ("under", "lower")])
+def test_paused_side_cannot_keep_its_previous_terms_or_borrow_from_an_alternate(monkeypatch, side, key):
+    base, = underdog.parse(feed())
+    alt = dict(base, id="different", alt=True)
+    base[side + "_available"] = False
+    snap = dict(at=time.time(), rows=[alt, base], error=None)
+    monkeypatch.setattr(underdog, "board", lambda: snap)
+    saved = server.quote_record("underdog", base, None)
+    assert base[key] is not None
+    assert saved[side + "_offered"] is False
+    assert saved["price_" + side] is saved["payout_" + side] is None
+    args = (base["player"], "hs", "12", base["line"], "standard", "underdog", base["start"], side)
+    assert server.feed_less_available(*args) is False
+    snap["rows"] = [alt]
+    assert server.feed_less_available(*args) is None
+    # Unreported availability and no payout are still unknown on a legacy row.
+    old = dict(base)
+    del old[side + "_available"]
+    old[key] = None
+    assert server.quote_record("underdog", old, None)[side + "_offered"] is None
+
+
+def test_owner_link_cannot_outlive_the_exact_standard_line():
+    import ud_tails
+    from tests.test_udlink import TAIL, _live, _rec
+    rec, live = _rec(), _live()
+    saved = {"sig": ud_tails.leg_sig(rec), "url": TAIL}
+    assert server.tail_visible(rec, saved, live) == TAIL
+    live["u1"]["alt"] = True
+    assert server.tail_visible(rec, saved, live) is None
+
+
 @pytest.mark.parametrize("hi,lo", [(".91", "1.05"), ("1.0", "1.0")])
 @pytest.mark.parametrize("closed", ["higher", "lower", "both", "empty", "absent", "null"])
 def test_active_line_survives_closed_options(hi, lo, closed, monkeypatch):
@@ -45,6 +77,10 @@ def test_active_line_survives_closed_options(hi, lo, closed, monkeypatch):
     for pick, side, choice in [("More", "over", "higher"), ("Less", "under", "lower")]:
         offered = closed in ("higher", "lower") and closed != choice
         assert r[side + "_available"] is offered
+        saved = server.quote_record("underdog", r, server.feed_meta("underdog", board))
+        assert saved[side + "_offered"] is offered
+        assert saved["payout_" + side] == r[choice]
+        assert saved["price_" + side] == r["price_" + choice]
         assert comparison.offer_side(r, pick, "underdog") is offered
         assert server.feed_less_available(r["player"], "hs", "12", r["line"], book="underdog",
                                           start=r["start"], side=side) is offered
