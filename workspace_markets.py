@@ -1245,6 +1245,8 @@ def member_bytes(body, allowed, owner=False, *, preparing=False):
             raise CutBusy
         reply = getattr(flight, "oversized", None)
         if reply and reply[0] is body and reply[1] == _flight_access(allowed, owner):
+            if time.time() >= reply[3]:
+                raise CutExpired
             return reply[2]
         # Don't retain another caller's sheet while joining a different flight.
         flight = reply = None
@@ -1261,11 +1263,11 @@ def member_bytes(body, allowed, owner=False, *, preparing=False):
                 raise CutBusy
             # The bytes and their access key must use the same grant snapshot.
             grants = dict(allowed)
-            result = _new_cut(body, grants, owner)
+            result, until = _new_cut(body, grants, owner)
             if len(body) + len(result) > CUT_MAX_BYTES:
                 # The event belongs only to callers already waiting. It is
                 # detached below before wake-up, never saved in the cache.
-                flight.oversized = body, _flight_access(grants, owner), result
+                flight.oversized = body, _flight_access(grants, owner), result, until
             return result
     finally:
         with _CUT_LOCK:
@@ -1304,4 +1306,4 @@ def _new_cut(body, allowed, owner):
             used -= len(cuts.pop(next(iter(cuts))))
         cuts[key] = out
         _CUT["current"] = (body, sports, cuts, until)
-    return out
+    return out, until

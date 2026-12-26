@@ -22,7 +22,8 @@ def handoff(monkeypatch):
                       "method": {"ev": "owner only"}}).encode()
 
     @contextmanager
-    def turn(mb):
+    def turn(mb, *, kind):
+        assert kind == "cut"
         calls.append(mb)
         if len(calls) == 1:
             started.set()
@@ -97,3 +98,24 @@ def test_reply_access_is_the_same_snapshot_used_to_filter_the_body(handoff, monk
     a, b = run(raw, {"nba": True}, True, principal)
     assert set(json.loads(a)["sports"]) == {"nba", "nfl"}
     assert set(json.loads(b)["sports"]) == {"nba"} and len(calls) == 2
+
+
+def test_large_response_cannot_outlive_its_deadline_while_a_waiter_resumes(handoff, monkeypatch):
+    raw, run, calls = handoff
+    now = [1800000000.]
+    monkeypatch.setattr(wm.time, "time", lambda: now[0])
+    original = wm._flight_access
+
+    def delayed(allowed, owner):
+        # The leader seals the bytes. Only the waiting reader crosses the clock.
+        if len(reads) == 1:
+            now[0] += 1
+        reads.append(owner)
+        return original(allowed, owner)
+
+    reads = []
+    monkeypatch.setattr(wm, "_lifetime", lambda *a: 1)
+    monkeypatch.setattr(wm, "_flight_access", delayed)
+    with pytest.raises(wm.CutExpired):
+        run(raw, {"nba": True, "nfl": True}, True)
+    assert len(calls) == 1 and reads == [True, True] and wm._CUT_LOADING is None
