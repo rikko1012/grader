@@ -212,6 +212,9 @@ def _hold(path, query):
 
 SLOW_HOLD_S = 30                        # two slow answers in a row: no second try for this long (never double the load on a slow service)
 _INTERNAL = {"down_until": 0.0, "slow_until": 0.0, "slow": 0, "fallbacks": 0, "ok": 0, "public": 0, "last_ok_at": None, "last_error": None, "last_error_at": None}
+_BOARD_READS = frozenset(("/api/sports/board", "/api/sports/expansion/board", "/api/sports/newsports/board"))
+_RECOVERY_LOCK = threading.Lock()
+_RECOVERY = {"after": 0.0, "busy": False, "blocked": False, "epoch": 0}
 
 
 def internal_base():
@@ -257,6 +260,7 @@ def reset():
     for hold in _BOARD_BREAK.values():
         hold["until"] = 0.0
     _INTERNAL.update(down_until=0.0, slow_until=0.0, slow=0, fallbacks=0, ok=0, public=0, last_ok_at=None, last_error=None, last_error_at=None)
+    _RECOVERY.update(after=0.0, busy=False, blocked=False, epoch=0)
 
 
 class Down(Exception):
@@ -347,9 +351,57 @@ def _open(url, head, timeout):
     return urllib.request.urlopen(urllib.request.Request(url, headers=head), timeout=timeout)
 
 
+def _fallback_board(ib, base, path_q, head, timeout):
+    """After both connections failed, spend one normal board GET on private recovery.
+
+    No timer, retry or extra request. The public hold still expires on its original
+    schedule. Concurrent reads keep using public while this one is in flight.
+    """
+    with _RECOVERY_LOCK:
+        epoch, after = _RECOVERY["epoch"], _RECOVERY["after"]
+        gate = _INTERNAL["down_until"]
+        early = after and after <= time.time() < gate and not _RECOVERY["busy"] and not _RECOVERY["blocked"]
+        if early:
+            _RECOVERY["busy"] = True
+        else:
+            _INTERNAL["public"] += 1
+    reached = gateway_down = blocked = False
+    try:
+        reply = _open((ib if early else base) + path_q, head, timeout)
+        if early and getattr(reply, "status", None) == 200:
+            kind = reply.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+            reached = kind == "application/json"
+        return reply
+    except urllib.error.HTTPError as e:
+        headers = e.headers or {}
+        kind = headers.get("Content-Type", "").partition(";")[0].strip().lower()
+        blocked = e.code in (401, 403, 429, 451) or headers.get("Retry-After") is not None
+        gateway_down = e.code == 502 and kind in ("", "text/plain", "text/html") and not blocked
+        reached = e.code == 304 and bool(head.get("If-None-Match"))
+        raise
+    except (urllib.error.URLError, ConnectionError) as e:
+        gateway_down = isinstance(getattr(e, "reason", e), (ConnectionRefusedError, ConnectionResetError))
+        raise
+    finally:
+        with _RECOVERY_LOCK:
+            if early:
+                _RECOVERY["busy"] = False
+            if blocked and gate == _INTERNAL["down_until"]:
+                _RECOVERY.update(blocked=True, after=0.0, epoch=_RECOVERY["epoch"] + 1)
+            if epoch == _RECOVERY["epoch"]:
+                # Ignore late answers from an older outage. A working public
+                # route, auth/limit response or app failure cancels an early turn.
+                if early or not gateway_down:
+                    _RECOVERY.update(after=0.0, epoch=epoch + 1)
+                    if early and reached:
+                        _INTERNAL.update(down_until=0.0, last_ok_at=time.time(), ok=_INTERNAL["ok"] + 1)
+                elif not _RECOVERY["after"] and not _RECOVERY["blocked"]:
+                    _RECOVERY["after"] = time.time() + 10.0
+
+
 def _open_routed(base, path_q, head, timeout):
     """The private-network address first (when on), else / after a refused connection the public base. Only a failure to
-    connect falls back (5 min, never the breaker); an HTTP answer from the internal address is the service's answer.
+    connect falls back (5 min unless public boards are also unreachable). An HTTP answer from the private service stands.
     bugfix-1216: urllib wraps a failed connection in URLError, so a bare TimeoutError means the service took the request and was
     slow to answer. That is no broken network: one more private try, the route stays private. Before, each slow answer sent
     every read over the public URL, billed as bandwidth, for 5 minutes (live Dec 16: 27k public reads against 12k private)."""
@@ -375,14 +427,18 @@ def _open_routed(base, path_q, head, timeout):
             raise
         except (urllib.error.URLError, OSError, ValueError) as e:
             now = time.time()
-            _INTERNAL.update(down_until=now + INTERNAL_RETRY_S, fallbacks=_INTERNAL["fallbacks"] + 1, last_error_at=now,
-                             last_error=f"{type(e).__name__}: {str(e)[:120]}")
+            with _RECOVERY_LOCK:
+                _RECOVERY.update(after=0.0, blocked=False, epoch=_RECOVERY["epoch"] + 1)
+                _INTERNAL.update(down_until=now + INTERNAL_RETRY_S, fallbacks=_INTERNAL["fallbacks"] + 1, last_error_at=now,
+                                 last_error=f"{type(e).__name__}: {str(e)[:120]}")
             sys.stderr.write(f"  sports private network failed ({_INTERNAL['last_error']}); public URL for {INTERNAL_RETRY_S} s\n")
         else:
             _INTERNAL["ok"] += 1
             _INTERNAL["last_ok_at"] = time.time()
             return r
     if ib:
+        if path_q.partition("?")[0] in _BOARD_READS:
+            return _fallback_board(ib, base, path_q, head, timeout)
         _INTERNAL["public"] += 1
     return _open(base + path_q, head, timeout)
 
