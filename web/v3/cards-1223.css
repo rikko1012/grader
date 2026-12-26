@@ -19,7 +19,7 @@ tr.pg-card:not(#_#_#_#_#_) :is(.pc-l1,.pc-l2){display:flex!important;align-items
 tr.pg-card:not(#_#_#_#_#_) .pc-l1{flex-wrap:wrap!important}
 tr.pg-card:not(#_#_#_#_#_) .pc-name{display:block!important;min-width:0!important;font:600 16px/21px var(--pc-b)!important;letter-spacing:-.014em!important;color:var(--pc-ink)!important;overflow-wrap:anywhere!important}
 tr.pg-card:not(#_#_#_#_#_) .pc-name-s{font-size:14.5px!important}
-tr.pg-card:not(#_#_#_#_#_) .pc-name-xs{font-size:13.5px!important}
+tr.pg-card:not(#_#_#_#_#_) .pc-name-xs{font-size:13.5px!important;text-wrap:balance!important}
 tr.pg-card:not(#_#_#_#_#_) .h-c-line{display:block!important;margin-left:auto!important;white-space:nowrap!important}
 tr.pg-card:not(#_#_#_#_#_) .pc-bet{font:600 16px/21px var(--pc-b)!important;letter-spacing:-.014em!important;color:var(--pc-ink)!important}
 tr.pg-card:not(#_#_#_#_#_) .pc-l2{margin-top:1px!important}

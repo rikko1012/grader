@@ -877,7 +877,9 @@ export function mount(C) {
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&nextPriceExpiry<=C.serverNow())expirePrices();});
   const unavailableReason = r => {
     if(expiredOffer(r))return 'Price expired';
-    const b=R.boards[r.sport], feed=(b.first||b).feeds?.[r.offer.platform];
+    const b=R.boards?.[r.sport];
+    if(!b)return 'Source unavailable';
+    const feed=(b.first||b).feeds?.[r.offer.platform];
     if(b.error) return 'Refresh failed';
     if(b.refreshFailed){
       const age=C.serverNow()-Date.parse(r.offer.seen_at||feed?.at);
@@ -2354,9 +2356,28 @@ export function mount(C) {
     return listed.map(fmt).join(' / ');
   };
   const reportedOdds = r => dkOdds(r.offer);
+  // The mobile fallback, sibling offers and desktop summaries all need the
+  // same live-side check. A numeric last quote can outlive its listing.
+  function quoteSide(q,sd) {
+    const o=q.offer, v=o[sd];
+    const paused=x=>x.suspended||x.locked||x.closed||x.status&&/^(paused|suspended|locked|closed|inactive|expired|withdrawn)$/i.test(x.status);
+    return v?.offered===true&&!paused(v)&&!paused(o)&&!unavailableReason(q)?v:null;
+  }
+  // The number on an additional pick'em app can be a percent, a provider's
+  // own price, or a multiplier. None of these is an American sportsbook price.
+  function appPriceTerm(x,o,short=false) {
+    if(x.price_chance)return num(o.price)&&o.price>0&&o.price<1?(short?'':'implied ')+(o.price*100).toFixed(1)+'%':'';
+    if(x.price_comparable===false)return num(o.price)?(short?'':(x.price_label||'App price')+' ')+o.price.toFixed(2):'';
+    return num(o.payout)&&o.payout>1?o.payout.toFixed(2)+'x':'';
+  }
   function priceSummary(q) {
     if(q.extra?.reference_only)return reportedOdds(q)||'Odds not supplied';
-    const o=C.priceText(q,'over'), u=C.priceText(q,'under');
+    if(q.sport==='cs2'&&q.offer.platform==='underdog'){
+      const sd=q.scout?.side;
+      return (quoteSide(q,sd)&&C.cs2Pays?.(q,sd))||C.lineLabel(q)+' line';
+    }
+    const term=sd=>{const v=quoteSide(q,sd);return v&&(q.extra?.kind==='pickem'?appPriceTerm(q.extra,v):C.priceText(q,sd));};
+    const o=term('over'), u=term('under');
     if(o||u) return [o&&'O '+o,u&&'U '+u].filter(Boolean).join(' · ');
     return C.lineLabel(q)+' line';
   }
@@ -2367,12 +2388,12 @@ export function mount(C) {
      or exchange row: its own price per side (an exchange in cents). Never another line's price. Format: the member's Odds format. */
   const ODDS_SPORTS=['nba','nfl'];   /* PICKEM is the hub's own list above */
   const fmtDec = d => {if(!num(d)||d<=1)return null;if(H.par.odds==='decimal')return d.toFixed(2);const a=d>=2?Math.round((d-1)*100):-Math.round(100/(d-1));return (a>0?'+':'−')+Math.abs(a);};
-  const ownOdds = (q,sd) => {const v=q.offer[sd];if(!v?.offered)return null;if(num(v.price))return fmtDec(v.price);if(num(v.ask)&&v.ask>0&&v.ask<1)return (Math.round(v.ask*10000)/100)+'¢';return null;};
+  const ownOdds = (q,sd) => {const v=quoteSide(q,sd);if(!v)return null;if(num(v.price))return fmtDec(v.price);if(num(v.ask)&&v.ask>0&&v.ask<1)return (Math.round(v.ask*10000)/100)+'¢';return null;};
   function bookOddsAt(r) {
     const sides=r.scout.side?[r.scout.side]:['over','under'], out=[];
     for(const q of C.siblings(r)){
       if(q===r||q.extra||PICKEM.includes(q.offer.platform)||Number(q.offer.line)!==Number(r.offer.line))continue;
-      const parts=sides.map(sd=>{const v=q.offer[sd];return v?.offered&&num(v.price)&&v.price>1?[sd,v.price]:null;});
+      const parts=sides.map(sd=>{const v=quoteSide(q,sd);return v&&num(v.price)&&v.price>1?[sd,v.price]:null;});
       if(parts.some(Boolean))out.push({q,parts});
     }
     return out.sort((a,b)=>(b.parts[0]?.[1]||0)-(a.parts[0]?.[1]||0));   /* the best price for the side first */
@@ -2443,7 +2464,20 @@ export function mount(C) {
     }
     /* SCOUT_MARKET_EDGE: the best Over and the best Under across every book (sportsbooks and extra books too) replace the line range,
        which they contain (lowest line for the Over, highest for the Under); the count names every book that lists the prop */
-    const b=bestOf(r);
+    const source=bestOf(r), current=sd=>{
+      const x=source[sd];if(!x)return x;
+      // The comparison can be older than its exact listing. Do not claim an
+      // unavailable side as best, including in the button's accessible name.
+      if(x.book===r.offer.platform&&Number(x.line)===Number(r.offer.line)&&!priceRow(r)){
+        const v=quoteSide(r,sd);if(!v)return null;
+        if(x.price&&!PICKEM.includes(x.book)&&r.extra?.kind!=='pickem'&&(r.offer.price_kind||'decimal')==='decimal'&&
+           /^\d+(?:\.\d+)?$/.test(x.price)&&
+           (!num(v.price)||v.price<=1||Math.abs(v.price-Number(x.price))>.00500001))return null;
+      }
+      // Only cs2Pays supplies a verified multiplier, separately from this line.
+      return r.sport==='cs2'&&x.book==='underdog'?{...x,price:null,needs:null}:x;
+    };
+    const b=source&&{...source,over:current('over'),under:current('under')};
     if(b&&(b.over||b.under)){
       if(b.n>books.size)main=placeCount(b.n,(b.bk||[]).map(x=>x[2]));
       const best=['over','under'].filter(sd=>b[sd]), y=R.me?.features?.card_lines===true&&b[r.scout.side], up=y&&(r.scout.side==='over'?y.line<r.offer.line:y.line>r.offer.line);   /* bl-1222: another book's easier line for Grader's side, printed on a phone too */
@@ -2479,7 +2513,7 @@ export function mount(C) {
   }
   function bookPriceSummary(r,reference=false) {
     if(r.sport==='cs2'&&r.offer.platform==='underdog'){
-      const pay=C.cs2Pays?.(r,r.scout.side);
+      const pay=quoteSide(r,r.scout.side)&&C.cs2Pays?.(r,r.scout.side);
       return pay?`<small class="h-book-price-summary" title="Underdog · ${sideWord(r.scout.side)}">${esc(pay)}</small>`:'';
     }
     if(priceRow(r)){
@@ -2491,12 +2525,12 @@ export function mount(C) {
     /* QA 2026-12-10 books-7: a DFS book's row prints each side's own number (the one its 65% hold reads), in that app's own form:
        Sleeper / HotStreak multiplier 1.82x, Dabble / EPICK price in its own unit (never decimal odds), Splash implied chance 0.1% */
     if(r.extra?.kind==='pickem'){const x=r.extra;
-      return ['over','under'].filter(sd=>r.offer[sd]?.offered).map(sd=>{const o=r.offer[sd];
-        const t=x.price_chance?(num(o.price)&&o.price>0&&o.price<1?`implied ${(o.price*100).toFixed(1)}%`:''):x.price_comparable===false?(num(o.price)?`${x.price_label||'App price'} ${o.price.toFixed(2)}`:''):num(o.payout)&&o.payout>1?`${o.payout.toFixed(2)}x`:'';
+      return ['over','under'].filter(sd=>quoteSide(r,sd)).map(sd=>{const o=r.offer[sd];
+        const t=appPriceTerm(x,o);
         return t?`<small class="h-book-price-summary" title="${esc(r.offer.platform_label)}'s own number for this side">${sideWord(sd)} ${esc(t)}</small>`:'';
       }).join('');}
     if(r.extra?.reference_only){if(!reference)return '';const text=reportedOdds(r);return text?`<small class="h-reported-odds" title="Reference: reported American odds${r.offer.price_side_known?'':', side not supplied'}">Reference ${esc(text)}</small>`:'';}
-    return ['over','under'].filter(sd=>r.offer[sd]?.offered&&num(r.offer[sd].price)&&r.offer[sd].price>1).map(sd=>{
+    return ['over','under'].filter(sd=>quoteSide(r,sd)&&num(r.offer[sd].price)&&r.offer[sd].price>1).map(sd=>{
       const d=r.offer[sd].price,a=d>=2?Math.round((d-1)*100):-Math.round(100/(d-1));
       return `<small class="h-book-price-summary" title="American odds">${sideWord(sd)} ${a>0?'+':''}${a}</small>`;
     }).join('');
@@ -2617,21 +2651,32 @@ export function mount(C) {
   function cardBooks(r,room=212) {
     const cmp=compareCell(r), tag=/^<button [^>]*>/.exec(cmp)[0].replace('class="h-compare','class="pc-books h-compare'), count=/<b[^>]*>([^<]*)<\/b>/.exec(cmp)?.[1]||'';
     const own=r.offer.platform, L=Number(r.offer.line), b=bestOf(r), sd=r.scout.side?nfSide(r):null, list=[], seen=new Set();
-    const mine=(q,x)=>{const v=q.offer[x];return !v?.offered?null:num(v.price)?String(v.price):num(v.ask)?String(v.ask):num(v.payout)&&Math.abs(v.payout-1)>1e-9?v.payout.toFixed(2)+'x':'';};
+    const app=r.extra?.kind==='pickem'&&!r.extra.reference_only;
+    const pair=app||(!PICKEM.includes(own)&&!r.extra?.reference_only&&!r.extra?.price_chance&&
+       r.extra?.price_comparable!==false&&
+       (r.offer.price_kind==null||r.offer.price_kind==='decimal')&&!['novig','kalshi','polymarket','epick','dabble'].includes(own));
+    const here=priceRow(r)?{}:{over:quoteSide(r,'over'),under:quoteSide(r,'under')};
+    const mine=(q,x)=>{const v=q===r?here[x]:quoteSide(q,x);return !v?null:num(v.price)?String(v.price):num(v.ask)?String(v.ask):num(v.payout)&&Math.abs(v.payout-1)>1e-9?v.payout.toFixed(2)+'x':'';};
     const put=(book,label,line,over,under)=>{
       if(['kalshi','polymarket','novig'].includes(book)&&!isExchange(book))return;
+      // A comparison snapshot cannot restore a side the row has withdrawn.
+      if(book===own&&Number(line)===L&&!r.comparison_only){
+        if(!here.over)over=null;
+        if(!here.under)under=null;
+      }
       const id=book+'|'+Number(line);if(seen.has(id)||(sd?(sd==='over'?over:under)==null:over==null&&under==null))return;seen.add(id);list.push({book,label,line:Number(line),over,under});};
     for(const [label,line,book,over,under] of b?.bk||[])put(book,BOOK_SHORT[book]||label,line,over,under);
     if(!r.comparison_only)for(const q of b?[r]:[r,...C.siblings(r)])if(q.market.line_type==='standard'||q===r)put(q.offer.platform,BOOK_SHORT[q.offer.platform]||q.offer.platform_label,q.offer.line,mine(q,'over'),mine(q,'under'));
-    const best=sd&&b?b[sd]:null, better=!!best&&(sd==='over'?best.line<L:best.line>L), top=x=>!!best&&x.book===best.book&&x.line===best.line&&(better||best.line===L)&&(list.length>1);
+    const best=sd&&b?b[sd]:null, better=!!best&&(sd==='over'?best.line<L:best.line>L), top=x=>!!best&&x[sd]!=null&&!(pair&&x.book===own&&x.line===L)&&x.book===best.book&&x.line===best.line&&(better||best.line===L)&&(list.length>1);
     const mineAt=x=>x.book===own&&x.line===L, rank=x=>mineAt(x)?0:top(x)?1:PICKEM.includes(x.book)?2:x.line===L?3:4;
-    if(!r.comparison_only&&!list.some(mineAt))list.push({book:own,label:BOOK_SHORT[own]||r.offer.platform_label,line:L,over:'',under:''});
+    if(!r.comparison_only&&!list.some(mineAt))list.push({book:own,label:BOOK_SHORT[own]||r.offer.platform_label,line:L,over:null,under:null});
     list.sort((x,y)=>rank(x)-rank(y));
-    const pay=C.cs2Pays?.(r,sd);
+    const pay=here[sd]&&C.cs2Pays?.(r,sd);
     const priceOf=x=>{
       // Match the desktop check. A missing or rejected CS2 multiplier cannot
       // fall back to the feed's raw decimal price, even from a sibling line.
       if(r.sport==='cs2'&&x.book==='underdog')return mineAt(x)?pay||'':'';
+      if(mineAt(x)&&pair)return ''; // never replace missing same-line terms with a cached comparison
       return sd?cardPrice(x.book,sd==='over'?x.over:x.under):[['O',x.over],['U',x.under]].map(([n,v])=>v==null?'':(t=>t&&n+' '+t)(cardPrice(x.book,v))).filter(Boolean).join(' · ');
     };
     const logoOf=x=>H.research?.bookLogo?.(x.book)||'', markOf=(x,short)=>top(x)?better?short?'Better':'Better line':'Best':'';
@@ -2645,18 +2690,16 @@ export function mount(C) {
     if(quote)return `${tag}<span class="pc-list">${quote}</span><strong>${said()}</strong></button>`;
     // Preserve BOTH live sides for a sportsbook listing, not just the model's
     // side. Use the offer itself, never a sibling line or a pick'em multiplier.
-    if(!PICKEM.includes(own)&&!r.extra?.reference_only&&r.extra?.kind!=='pickem'&&!r.extra?.price_chance&&
-       r.extra?.price_comparable!==false&&!r.offer.suspended&&!r.offer.closed&&!r.offer.locked&&!unavailableReason(r)&&
-       (r.offer.price_kind==null||r.offer.price_kind==='decimal')&&!['novig','kalshi','polymarket','epick','dabble'].includes(own)){
+    if(pair){
       const odds=['over','under'].flatMap(sd=>{
-        const side=r.offer[sd];
-        if(side?.offered!==true||side.suspended||side.locked||side.closed||!num(side.price)||side.price<=1)return [];
-        return [`<span>${sideWord(sd)[0]} <b>${esc(fmtDec(side.price).replace('−','-'))}</b></span>`];
+        const side=here[sd];if(!side)return [];
+        const term=app?appPriceTerm(r.extra,side,true):fmtDec(side.price)?.replace('−','-');
+        return term?[`<span>${sideWord(sd)[0]} <b>${esc(term)}</b></span>`]:[];
       });
       if(odds.length){
-        const label=r.offer.platform_label||own;
+        const label=(app&&r.extra.price_label)||r.offer.platform_label||own;
         const spare=room>222&&say?`<strong>${said()}</strong>`:'';
-        const brand=H.research?.bookLogo?.(own)||`<b>${esc(BOOK_SHORT[own]||label)}</b>`;
+        const brand=H.research?.bookLogo?.(own)||`<b>${esc(BOOK_SHORT[own]||r.offer.platform_label||own)}</b>`;
         return `${tag}<span class="pc-quote-pair" title="${esc(label)}">${brand}<span>${odds.join('')}</span></span>${spare}</button>`;
       }
     }
@@ -2690,6 +2733,13 @@ export function mount(C) {
     const meta=[[lg,''],...(long?[matchOf,roleOf]:[roleOf,matchOf]),[at,'']].filter(x=>x[0]).map(([x,c])=>`<span${c}>${esc(x)}</span>`).join('');
     const kd=kindOf(r)&&kindOf(r)!=='Standard'?kindOf(r):(!r.comparison_only&&!kindOf(r)&&r.market.line_type!=='standard'?C.lineLabel(r):''), per=/^full (?:game|match)$/i.test(r.market.period_label||'')||/\bmaps? \d|^[12]H |^[1-4]Q /i.test(r.market.stat_label||'')?'':r.market.period_label||'';
     const nm=emOf(r.player.name||''), size=nm*16>172?nm*14.5>172?' pc-name-xs':' pc-name-s':'';
+    // Long handles get one optional break near the middle, preferably at a
+    // capital. Keep the original escaped name everywhere outside visible text.
+    const displayName=size?name.replace(/[A-Za-z0-9_]{24,}/g,word=>{
+      const mid=Math.floor(word.length/2), split=word.slice(mid-4,mid+5).search(/[a-z0-9][A-Z]/);
+      const at=split<0?mid:mid-3+split;
+      return word.slice(0,at)+'<wbr>'+word.slice(at);
+    }):name;
     /* the projection, or the row's own form estimate for a line with no graded projection */
     const v=num(s.projection)?s.projection:num(r.dota_estimate?.projection)?r.dota_estimate.projection:null, est=v==null?/title="([^"]*)">([\d.]+)<small>([^<]*)/.exec(historyProjection(r))?.slice(1):null;
     const {edge,books}=cardEdge(r), past=cardPast(r), facts=cardFacts(r,f,sub);
@@ -2708,7 +2758,7 @@ export function mount(C) {
     const bk=boardPlayerKey(r), propsOpen=openPlayers.has(bk), more=moreProps(r,group);
     return `<tr data-record="${k}" data-hub="expand" data-id="${k}" data-face-id="${esc(r.player.id||'')}" data-sc="1" data-offer-rev="${esc(r.offer.revision||'')}" class="h-row pg-card pc-is-${seal.kind}${pick?' pc-'+pick:''}${r.comparison_only?' h-comparison-offer':''}${open?' is-expanded':''}${sub?' is-sub':''}">`+
       `<td class="pc h-c-player">${sub?'':cardFace(r)}<button class="h-player" data-hub="expand" data-id="${k}" aria-haspopup="dialog" aria-expanded="${open}">`+
-        `<span class="pc-l1"><b class="pc-name${size}">${name}</b><span class="h-c-line"><b class="pc-bet">${pick?`<span class="pc-side">${sideWord(pick)}</span> `:''}<span class="pc-num">${esc(r.offer.line)}</span></b></span></span>`+
+        `<span class="pc-l1"><b class="pc-name${size}">${displayName}</b><span class="h-c-line"><b class="pc-bet">${pick?`<span class="pc-side">${sideWord(pick)}</span> `:''}<span class="pc-num">${esc(r.offer.line)}</span></b></span></span>`+
         `<span class="pc-l2"><small>${meta}</small><span class="pc-stat">${kd?`<i class="pc-kind">${esc(kd)}</i>`:''}${esc(r.market.stat_label)}${per?` <i>${esc(per)}</i>`:''}</span></span></button></td>`+
       `<td class="pc h-c-scout"><div class="pc-seal">${seal.html}</div>${own.join('')}</td>`+
       (past.length?`<td class="pc h-c-hits">${past.join('')}</td>`:'')+

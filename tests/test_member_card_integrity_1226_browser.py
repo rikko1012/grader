@@ -105,3 +105,32 @@ def test_same_mobile_frame_and_exact_evidence(phone):
         hold = page.locator(f'{CARD}[data-record^="nhl|"] .pc-seal')
         assert "Projection far below line" in hold.inner_text() and "%" not in hold.inner_text()
         assert not page.errors and page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+
+
+def test_very_long_names_do_not_leave_a_single_letter_or_suffix_on_a_new_line(phone, monkeypatch):
+    cases = {
+        "dota": "ExtraordinaryCaptainWithoutSpaces",
+        "nhl": "Maximiliano Featherstonehaugh-Okonkwo Jr.",
+    }
+    for sport, name in cases.items():
+        monkeypatch.setitem(SCOPE, sport, (name, *SCOPE[sport][1:]))
+    page = phone(path="/#/board?sport=all", w=320, h=1460, setup=setup, wait=CARD)
+    page.evaluate("document.fonts.ready")
+    for width in (320, 390):
+        page.set_viewport_size({"width": width, "height": 1460})
+        for sport, expected in cases.items():
+            card = page.locator(f'{CARD}[data-record^="{sport}|"]')
+            label = card.locator(".pc-name")
+            assert label.inner_text() == expected
+            assert card.locator(".h-star").get_attribute("aria-label") == "Watch " + expected
+            widths = label.evaluate("""el=>{
+                const range=document.createRange(),sizes=new Map();
+                range.selectNodeContents(el);
+                for(const box of range.getClientRects())if(box.width>0){
+                    const y=Math.round(box.top);
+                    sizes.set(y,(sizes.get(y)||0)+box.width);
+                }
+                return [...sizes.values()];
+            }""")
+            assert 1 <= len(widths) <= 2 and min(widths) > 32, widths
+        assert not page.errors and page.evaluate("document.documentElement.scrollWidth<=innerWidth")

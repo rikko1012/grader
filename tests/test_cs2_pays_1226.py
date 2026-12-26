@@ -26,7 +26,7 @@ const real=[
     assert(start>=0,n);
     return hub.slice(start).match(/^[\s\S]*?;\n(?=  [^\s}])/)[0];
   }),
-  ...['bookPriceSummary','cardBooks','decisionHtml','readRow','legRead1209','paintBatch','slipAnswer'].map(n=>fn(hub,n))
+  ...['quoteSide','bookPriceSummary','cardBooks','decisionHtml','readRow','legRead1209','paintBatch','slipAnswer'].map(n=>fn(hub,n))
 ].join('\n');
 eval('('+check.toString().replace('function check(){',()=> 'function check(){\n'+real+'\n')+')()');
 function check(){
