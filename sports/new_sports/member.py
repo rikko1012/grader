@@ -1080,14 +1080,20 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
     # Only use spare time early in this 90 s job. Leave at least 48 s for
     # remaining sports, writes and the independent listed-research pass.
     form_deadline = time.monotonic() + 42 if env.get("SCOUT_FORM_WAIT_1221", "1") == "1" else None
-    for sport in sports or NEW_SPORTS:
+    order = tuple(sports or NEW_SPORTS)
+    for index, sport in enumerate(order):
         if not (root / sport).is_dir():
             report["sports"][sport] = {"status": "no_data"}
             continue
         try:
             # An offer captured during an earlier sport is not from the future.
             now = fixed or datetime.now(timezone.utc)
-            doc = build(root, sport, now=now, env=env, form_deadline=form_deadline, **kw)
+            deadline = form_deadline
+            if deadline is not None and sport == "nhl" and "cfb" in order[index+1:]:
+                # NHL before CFB must never take the added finish allowance.
+                # Reserve CFB's ordinary 11 s even in a late custom order.
+                deadline = min(deadline - 11.0, time.monotonic() + 17.0)
+            doc = build(root, sport, now=now, env=env, form_deadline=deadline, **kw)
             n = write(root / sport / SNAPSHOT_NAME, doc)
             rows, counts, built = len(doc["rows"]), doc["counts"], doc["built_at"]
             del doc  # release the full board before parsing its read-back

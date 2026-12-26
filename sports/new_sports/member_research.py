@@ -93,6 +93,35 @@ def _nhl_order(ordered):
     return [row for _, row in sorted(enumerate(ordered), key=position)]
 
 
+def _nhl_readers(read, slots, reserve):
+    """Split the same source-page cache. Never store identities or offer results."""
+    nearby = lru_cache(maxsize=slots - len(reserve))(read)
+    if not reserve:
+        return nearby, (nearby,)
+    shared = lru_cache(maxsize=len(reserve))(read)
+    return (lambda pid: (shared if pid in reserve else nearby)(pid)), (nearby, shared)
+
+
+def _nhl_repeats(rows):
+    # Multi-day books can link a skater to another game without providing
+    # its event. Hold only that player's raw pages on this pinned read.
+    # Never change the game order, use a hint as proof or promote a quote.
+    early, repeats = set(), set()
+    for row in rows:
+        if "forecast" in row:
+            break
+        hint = row.get("link") or {}
+        pid = hint.get("player_id")
+        if isinstance(pid, str) and pid.startswith("nhl:nhl:"):
+            if pid in early and not hint.get("event_id"):
+                repeats.add(pid)
+                if len(repeats) == 32:
+                    break
+            elif len(early) < 320:
+                early.add(pid)
+    return frozenset(repeats)
+
+
 def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
            form_deadline=None, pending_hockey=None):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
@@ -167,8 +196,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     retries = 0
     retry_seconds = 0.
 
-    @lru_cache(maxsize=96)
-    def split_games(pid):
+    def read_split(pid):
         nonlocal retries, retry_seconds
         try:
             return history(split_db, sport, pid, 40, as_of=as_of)
@@ -218,8 +246,6 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             pending_hockey.observe(pid, games, events, players, as_of, memo, end)
         return games
 
-    prior_games = lru_cache(maxsize=96 if split_ready else 24)(read_prior)
-
     @lru_cache(maxsize=8)
     def map_mix(eid):
         from .cod_maps import predict
@@ -236,7 +262,17 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         # Keep both books' requests on the same immutable source pages.
         # No forecast moves ahead of a missing log or changes position.
         ordered = _nhl_order(ordered)
+    reserve = _nhl_repeats(ordered) if large_nhl and split_ready else ()
+    prior_games, box_reads = _nhl_readers(read_prior, 96 if split_ready else 24, reserve)
+    split_games, detail_reads = _nhl_readers(read_split, 96, reserve)
     finish_end = wait_end
+    hockey_rows = 0
+    if large_nhl and form_deadline is not None and len(ordered) >= 1000:
+        hockey_rows = sum("forecast" not in r for r in ordered)
+        if hockey_rows >= 400:
+            # Finish only a productive pass waiting on I/O. Keep the same
+            # hard job, per-sport, CPU, memory and optional H2H budgets.
+            finish_end = min(form_deadline, started + min(seconds, 23.0))
     if large_cfb and end - time.monotonic() >= 4:
         # Keep the original per-sport limit. Only missing histories get
         # extra time inside it. Optional meetings use the original cutoff.
@@ -272,18 +308,24 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if large_nhl and metrics is not None:
         metrics["nhl_prepare_ms"] = int(1000 * (time.monotonic() - started))
         metrics["nhl_wait_limit_ms"] = int(1000 * (max(end, wait_end) - started))
+        if reserve:
+            metrics["nhl_shared_slots"] = len(reserve)
+        if finish_end > max(end, wait_end):
+            metrics["nhl_finish_limit_ms"] = int(1000 * (finish_end - started))
     for offset, row in enumerate(ordered):
         cutoff = usual_end if "forecast" in row else end
         tick = time.monotonic()
-        # Only a productive large CFB pass may finish under spare wall time.
+        # Only a productive large pass may finish under spare wall time.
         # No second pass or reuse of another snapshot. The CPU cap still applies.
-        finishing = finish_end > tick >= wait_end and offset * 2 >= len(ordered)
+        finishing = finish_end > tick >= wait_end and (
+            attached * 2 >= hockey_rows if large_nhl else offset * 2 >= len(ordered))
         waiting = (tick >= cutoff and "forecast" not in row and attached > 0 and room >= 200
                    and (tick < wait_end or finishing) and process_time() - cpu_start < 11.0)
         if waiting and metrics is not None:
             metrics["history_wait_rechecked"] = metrics.get("history_wait_rechecked", 0) + 1
             if finishing:
-                metrics["cfb_wait_rechecked"] = metrics.get("cfb_wait_rechecked", 0) + 1
+                field = "nhl_finish_checked" if large_nhl else "cfb_wait_rechecked"
+                metrics[field] = metrics.get(field, 0) + 1
         if (tick >= cutoff and not waiting) or room < 200:
             if metrics is not None:
                 remaining = sum("forecast" not in r for r in ordered[offset:])
@@ -451,8 +493,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if large_nhl and metrics is not None:
         metrics["nhl_elapsed_ms"] = int(1000 * (time.monotonic() - started))
         metrics["nhl_cpu_ms"] = int(1000 * (process_time() - cpu_start))
-        metrics["nhl_box_reads"] = prior_games.cache_info().misses
-        metrics["nhl_detail_reads"] = split_games.cache_info().misses
+        metrics["nhl_box_reads"] = sum(read.cache_info().misses for read in box_reads)
+        metrics["nhl_detail_reads"] = sum(read.cache_info().misses for read in detail_reads)
     if locks:
         for row in rows:
             o = row["offer"]
