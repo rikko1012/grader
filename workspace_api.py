@@ -31,6 +31,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import background_turn
 import board_parity
 import every_track
 import gen_sports
@@ -2334,6 +2335,11 @@ def get_sport_lines(h, srv, q, member, scratch, name):
     sport = _sport_q(h, srv, q)
     if sport is None:
         return h.send(404, {"error": "not found"})
+    with background_turn.discovery():
+        return _sport_lines(h, srv, sport)
+
+
+def _sport_lines(h, srv, sport):
     starting = _hint_starting(srv, sport)
     snap = None if starting else _league_snapshot(srv, sport)
     now = time.time()
@@ -2386,15 +2392,16 @@ def get_sport_lines(h, srv, q, member, scratch, name):
     # read can take seconds and can also publish an explicit withdrawal.
     listing = None
     if period_sport and not {"prizepicks", "underdog"} <= books:
-        if starting:
-            # Inventory read before the first board is bound to no generation.
-            # Do not request another full listing build while the board is busy.
+        if starting or background_turn.discovery_deferred():
+            # Reuse only a current listing bound to this board. Before the
+            # first board there is no generation to bind to.
             v = workspace_listings.LIVE.get(sport)
-            if (v and workspace_listings.enabled() and v["gen"] is None and v["at"] <= now < v["stop"]):
+            if (v and workspace_listings.enabled() and v["gen"] == board.get("gen") and v["at"] <= now < v["stop"]):
                 listing = v
         else:
             listing = workspace_listings.view(srv, sport, snap)
-    if snap is None and not listing and not starting:
+    deferred = background_turn.discovery_deferred()
+    if snap is None and not listing and not starting and not deferred:
         return h.send(503, {"error": "board_unavailable"})
     now = time.time()
     removed = (listing.get("omit") or ()) if listing else omitted
@@ -2415,10 +2422,12 @@ def get_sport_lines(h, srv, q, member, scratch, name):
                 break
     if starting and not books:
         return h.send(202, {"sport": sport, "warming": True}, headers={"Retry-After": "5"})
+    if deferred and not books:
+        return h.send(503, {"error": "temporarily_busy"}, headers={"Retry-After": "5"})
     # A feed can be loading even when valid offers sit in a read-only
     # warm-up index (Dota). Never count those offers as an available book.
     # Request a bounded recheck instead of caching a temporary empty slate.
-    warming = starting or any(isinstance(f, dict) and f.get("state") == "loading" and book not in books
+    warming = starting or deferred or any(isinstance(f, dict) and f.get("state") == "loading" and book not in books
                   for book, f in (board.get("feeds") or {}).items())
     return h.send(200, {"sport": sport, "books": sorted(books), **({"warming": True} if warming else {})})
 
@@ -2536,13 +2545,15 @@ def _first_board(srv, sport):
     if sport in ("nba", "nfl"):
         import workspace_listings
         snap = _adapter(sport).snapshot(srv, sport)
+        if background_turn.discovery_deferred():
+            return None
         listing = workspace_listings.view(srv, sport, snap)
-        if not (listing or snap):
+        if background_turn.discovery_deferred() or not (listing or snap):
             return None
         _first_note(srv, sport, _member_body(sport, (listing or snap)["body"], snap), snap, before, (listing or {}).get("stop"))
         return True
     snap = _league_snapshot(srv, sport)
-    if snap is None:
+    if snap is None or background_turn.discovery_deferred():
         return None
     _first_note(srv, sport, _member_body(sport, snap["body"], snap), snap, before)
     return True
@@ -2563,7 +2574,7 @@ def get_board_first(h, srv, q, member, scratch, name):
         e = board_first.get(srv, sport)
         want, empty = () if e else (sport,), {"sport": sport, "first": None}
     if want:
-        board_first.ask(srv, want, _first_board)
+        board_first.ask(srv, want, board_first.discovery(_first_board) if q.get("sport") == "all" else _first_board)
     head = {"Cache-Control": "private, no-store"}
     if e is None:
         board_first.STATS["empty"] += 1
@@ -2592,7 +2603,7 @@ def _ready_board(srv, sport):
     steps in the same order, each waited for: nobody reads it before it is whole (league_ready)."""
     import workspace_ready
     snap = _league_snapshot(srv, sport)
-    if snap is None:
+    if snap is None or background_turn.discovery_deferred():
         return None, None
     if sport in ("cs2", "lol"):
         snap = dict(snap)                               # their one snapshot slot is overwritten in place by the next build
@@ -2637,9 +2648,11 @@ def _league_board(srv, sport):
     steps, in the same order, as get_board's own path; it runs behind the readers, so each grading step is waited for here."""
     import workspace_listings
     import workspace_ready
-    snap = _adapter(sport).snapshot(srv, sport)
+    snap = None if workspace_ready.missing_primary(srv, sport) else _adapter(sport).snapshot(srv, sport)
+    if background_turn.discovery_deferred():
+        return None, None, None
     listing = workspace_listings.view(srv, sport, snap)
-    if not (listing or snap):
+    if background_turn.discovery_deferred() or not (listing or snap):
         return None, None, None
     body = grade_every.board_body(sport, _held_body(sport, (listing or snap)["body"], snap), wait=True)
     if snap:

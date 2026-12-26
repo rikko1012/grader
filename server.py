@@ -344,7 +344,11 @@ def _large_kind(key):
 
 def _cold_result(key, result, event):
     if result[0] == 503 and _large(key):
-        background_turn.cold_failure(_large_kind(key), event, admission=result is _ADMISSION_BUSY)
+        if background_turn.discovering():
+            if result is _ADMISSION_BUSY:
+                background_turn.discovered_busy()
+        else:
+            background_turn.cold_failure(_large_kind(key), event, admission=result is _ADMISSION_BUSY)
     return result
 
 
@@ -414,7 +418,11 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
             fail = _RESULTS.get(("!fail", key))        # kept next to the answers (same store, same sweep, same limit)
             failed = fail[1] if fail and now < fail[3] else None
             if failed is _REFRESH_SKIPPED:
-                # A refresh that never ran must not deny a cold request its own turn.
+                # Avoid repeating an unsuccessful discovery pass, but a member
+                # opening that sport gets a real turn even during this cooldown.
+                if background_turn.discovering():
+                    background_turn.discovered_busy()
+                    return _ADMISSION_BUSY
                 failed = None
             if failed is None:
                 ev = _INFLIGHT.get(key)
@@ -461,6 +469,11 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
             return hit[1], hit[2]
         return shared(original, compute, ttl, wait, stale)
     try:
+        if _large(key) and background_turn.discovering():
+            result = _lead(key, compute, ttl, ev, stale, optional=True)
+            if result is _ADMISSION_BUSY:
+                background_turn.discovered_busy()
+            return result
         return _cold_result(key, _lead(key, compute, ttl, ev, stale), "leader_503")
     finally:
         ev = fail = None

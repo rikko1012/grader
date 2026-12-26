@@ -79,7 +79,15 @@ def me_nowait():
 
 
 def _readable(srv, sport):
-    return snapshot(srv, sport) is not None
+    # This runs in the inventory pool, even after /me has returned. A member
+    # opening the board takes priority over discovering another optional tab.
+    import background_turn
+    with background_turn.discovery():
+        snap = snapshot(srv, sport)
+        # A failed or deferred refresh can leave an older copy in _SNAP. An
+        # open tab can stand by its own rules. A stale zero cannot end discovery.
+        return snap is not None and (visible(sport) or (
+            not background_turn.discovery_deferred() and 0 <= time.time() - snap["at"] < SNAP_TTL))
 
 
 def inventory(srv, sports, budget=1.5):

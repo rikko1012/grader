@@ -45,6 +45,7 @@ WAITED = {}              # why a reader had to wait for a board -> how often (ad
 _GUARD = threading.Lock()
 ONE = threading.Lock()   # boards-1223: one remake at a time over all sports (league_ready's thread takes it too); no reader waits for it
 _BEHIND = threading.local()
+_NO_BOARD = object()
 _KEEP = {s: threading.Lock() for s in SPORTS}    # one hash + compression per new answer, however many readers made it at once
 STATS = {"served": 0, "late": 0, "carried": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None}
 
@@ -133,6 +134,8 @@ def answer(srv, sport, make):
         return e
     if e is None:                                       # start-1223: the first minute after a start
         first = _first(srv, sport, make, now)
+        if first is _NO_BOARD:
+            return None
         if first is not None:
             return first
     if why:
@@ -156,19 +159,40 @@ def _first(srv, sport, make, now):
     import board_handoff
     if not board_handoff.on() or now - _TRIED.get(sport, 0) < LEAST_S or now < _FAILED.get(sport, 0):
         return None
-    _start(srv, sport, make, first=True)
+    run = _start(srv, sport, make, first=True)
     got = board_handoff.first(sport, now)
     if got is not None:
         STATS["carried"] += 1
         return got
     STATS["inline"] += 1
     WAITED["none yet"] = WAITED.get("none yet", 0) + 1              # counted also when the pass was over before this reader looked
-    with _GUARD:
-        run = _RUNNING.get(sport)
-    if run is not None:
+    if run:
         board_handoff.wait_first(run)
     e = _READY.get(sport)
-    return e if _why_not(srv, sport, e, time.time()) is None else None
+    if e is not None:
+        return e if _why_not(srv, sport, e, time.time()) is None else None
+    return _first_listing(sport, run)
+
+
+def _first_listing(sport, run):
+    """A completed inventory-only answer goes only to waiters on this pass.
+    No entry in _READY, grace period, new expiry or disk handoff."""
+    import workspace_listings as wl
+    import workspace_sports as ws
+    receipt = getattr(run, "cold", None)
+    if receipt is None or ws._SNAP[sport]["body"] is not None:
+        return None
+    view, body, src, retry = receipt
+    now = time.time()
+    if view is not wl.LIVE.get(sport) or src != _sources(sport, now):
+        return None
+    if view is None:
+        return _NO_BOARD if body is None else None
+    if (wl.enabled() and view.get("gen") is None and view.get("cards") and isinstance(body, bytes)
+            and view["at"] <= now < min(view["stop"], retry)
+            and (view.get("proof_until") is None or now < view["proof_until"])):
+        return {"body": body, "etag": None, "br": None}
+    return None
 
 
 def _cards(srv, sport):
@@ -225,7 +249,7 @@ def keep(srv, sport, body, snap, listing, src):
 def _start(srv, sport, make, first=False):
     with _GUARD:
         if sport in _RUNNING:
-            return False
+            return _RUNNING[sport] if first else False
         _RUNNING[sport] = token = threading.Event()     # set when the pass is over (_run)
     try:
         ctx = contextvars.copy_context()
@@ -235,7 +259,7 @@ def _start(srv, sport, make, first=False):
             _RUNNING.pop(sport, None)
         token.set()
         return False
-    return True
+    return token if first else True
 
 
 def _patience(srv, sport):
@@ -252,7 +276,7 @@ def _run(srv, sport, make, token, first=False):
         with background_turn.turn(_patience(srv, sport)):
             if not first and not membudget.optional_room():
                 return False
-            return refresh(srv, sport, make, not first) is not None
+            return refresh(srv, sport, make, not first, token) is not None
     finally:
         if first:                                       # not a refresh: the next one is due by the answer's own age
             _ENDED.pop(sport, None)
@@ -268,7 +292,13 @@ def behind():
     return getattr(_BEHIND, "on", False)
 
 
-def refresh(srv, sport, make, optional=False):
+def missing_primary(srv, sport):
+    """This pass just attempted the cold primary. A concurrent publication wins."""
+    import workspace_sports as ws
+    return (getattr(_BEHIND, "miss", None) == (srv, sport) and ws._SNAP[sport]["body"] is None)
+
+
+def refresh(srv, sport, make, optional=False, token=None):
     """One pass: the current board (a build that is due is waited for here, not by a member), then the answer. A failure keeps the
     last answer until its own limits end (transient-failure rule)."""
     import workspace_sports as ws
@@ -276,6 +306,8 @@ def refresh(srv, sport, make, optional=False):
     _BEHIND.on = True
     try:
         snap = ws.snapshot(srv, sport)
+        if background_turn.discovery_deferred():
+            return None                         # no optional pack, no member failure or backoff
         seen = snap["at"] if snap else 0                            # a number: an unchanged board's own dict gets its new time in place
         if snap and time.time() - seen >= ws.BOARD_TTL:             # served stale: its replacement is being built
             stop = time.time() + WAIT_NEW_S
@@ -285,7 +317,13 @@ def refresh(srv, sport, make, optional=False):
         with ONE:
             if optional and not membudget.optional_room():
                 return None                         # the snapshot or the shared lock took time
+            _BEHIND.miss = (srv, sport) if snap is None else None
             body, snap, listing = make(srv, sport)
+            if background_turn.discovery_deferred():
+                return None
+            if token is not None and snap is None and missing_primary(srv, sport):
+                import grade_every
+                token.cold = (listing, body, src, grade_every.failed_until(sport, body) if body is not None else 0)
             if body is None:
                 raise ValueError("no board")
             keep(srv, sport, body, snap, listing, src)
@@ -298,7 +336,9 @@ def refresh(srv, sport, make, optional=False):
         return False
     finally:
         _BEHIND.on = False
-        _ENDED[sport] = time.time()
+        _BEHIND.miss = None
+        if not background_turn.discovery_deferred():
+            _ENDED[sport] = time.time()
 
 
 def warm_once(srv, make, now=None):

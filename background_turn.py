@@ -67,6 +67,7 @@ MAX_LEADERS = 3
 _HEAVY = threading.BoundedSemaphore(MAX_LEADERS)
 COUNTS = {"running": 0, "high": 0, "delayed": 0, "admitted": 0, "deferred": 0}
 _WAITING = 0
+_BOARD_WAITING = 0
 _COUNTER_LOCK = threading.Lock()
 _BY_KIND = {"cold": {}, "optional": {}}
 _KINDS = ("boards", "edge", "sheet", "cut", "ev", "cards", "grade", "prices")
@@ -109,12 +110,41 @@ def pressure_on():
     return on() and os.environ.get("SCOUT_WEB_HEADROOM", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
-def _take_slot(optional):
+@contextmanager
+def discovery():
+    """Inventory reads can help populate the cache but never take its last build slot."""
+    prior = getattr(LOCAL, "discovery", False)
+    if not prior:
+        LOCAL.discovery_deferred = False
+    LOCAL.discovery = True
+    try:
+        yield
+    finally:
+        LOCAL.discovery = prior
+        if not prior:
+            LOCAL.discovery_deferred = False
+
+
+def discovered_busy():
+    if discovering():
+        LOCAL.discovery_deferred = True
+
+
+def discovery_deferred():
+    return discovering() and getattr(LOCAL, "discovery_deferred", False)
+
+
+def discovering():
+    return getattr(LOCAL, "discovery", False) and pressure_on()
+
+
+def _take_slot(optional, kind):
     if not _HEAVY.acquire(blocking=False):
         return False
-    if optional and _WAITING:
-        # A cold leader is between capacity checks. Leave it one slot, never
-        # all three. Test for a spare without peeking inside the semaphore.
+    if (optional and (_WAITING or discovering())) or (kind != "boards" and _BOARD_WAITING):
+        # Leave a slot for an interactive request before scanning the inventory.
+        # A queued board may itself be an input to an expensive price view.
+        # Reserve one slot for it, still allowing a second spare to be used.
         try:
             return _HEAVY.acquire(blocking=False)
         finally:
@@ -130,7 +160,7 @@ def allocation(reserve_mb, *, optional=False, kind="other"):
     gets a short chance for an earlier build to finish. A nested input must
     never queue behind its own caller. All limits are released on failure.
     """
-    global _WAITING
+    global _WAITING, _BOARD_WAITING
     if not pressure_on():
         yield True
         return
@@ -150,7 +180,7 @@ def allocation(reserve_mb, *, optional=False, kind="other"):
     waited = False
     while True:
         reason = "capacity"
-        if _take_slot(optional):
+        if _take_slot(optional, kind):
             reason = "memory"
             try:
                 with membudget.optional_turn(reserve_mb) as allowed:
@@ -192,10 +222,14 @@ def allocation(reserve_mb, *, optional=False, kind="other"):
         if reason == "capacity":
             with _COUNTER_LOCK:
                 _WAITING += 1
+                if kind == "boards":
+                    _BOARD_WAITING += 1
             try:
                 time.sleep(min(RECHECK_S, left))
             finally:
                 with _COUNTER_LOCK:
                     _WAITING -= 1
+                    if kind == "boards":
+                        _BOARD_WAITING -= 1
         else:
             time.sleep(min(RECHECK_S, left))

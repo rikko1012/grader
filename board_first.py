@@ -649,6 +649,15 @@ def gzipped(e):
 
 # ---------------------------------------------------------------------------------------------------------------- bringing a board
 
+def discovery(board):
+    """Yield the last build slot on each optional pack. A directly requested
+    sport still has the normal board path and all of its original checks."""
+    def read(srv, sport):
+        with background_turn.discovery():
+            return board(srv, sport)
+    return read
+
+
 def ask(srv, sports, board):
     """No pack in hand: ONE background thread per sport brings that board exactly as a member's own read would (board(srv, sport)), which
     ends in note(). The reader never waits."""
@@ -725,6 +734,7 @@ def warm_boot(srv, board, sleep=time.sleep, wait_s=BOOT_WAIT_S):
     all. Picture addresses come from disk with the pack: no picture list is built and nothing is downloaded. A member
     who opens a board while it is read here shares that one read (srv.shared); the light finishing step runs per caller, as before."""
     t0, left = time.time(), list(boot_order(srv)) if on() and warm_on() else []
+    board = discovery(board)
     BOOT.update(done=[], left=list(left), s=None, finished=False)
     while left and time.time() - t0 < wait_s:
         for s in list(left):

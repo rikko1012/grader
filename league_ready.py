@@ -21,6 +21,7 @@ import os
 import threading
 import time
 
+import background_turn
 import membudget
 import workspace_ready as wr
 
@@ -345,6 +346,8 @@ def refresh(srv, sport, make, snapshot):
         if sport == "cs2" and _feeds_due(srv):
             return False
         snap = snapshot(srv, sport)
+        if background_turn.discovery_deferred():
+            return None
         if snap is None:
             raise ValueError("no board")
         seen, stop = snap["at"], time.monotonic() + WAIT_NEW_S
@@ -352,6 +355,8 @@ def refresh(srv, sport, make, snapshot):
             while time.monotonic() < stop and snap["at"] <= seen:
                 time.sleep(0.05)
                 snap = snapshot(srv, sport) or snap
+                if background_turn.discovery_deferred():
+                    return None
         with wr.ONE, _LOCKS[sport]:
             if not membudget.optional_room():
                 deferred = True                 # the snapshot or shared lock took time, keep the original due date
@@ -362,6 +367,8 @@ def refresh(srv, sport, make, snapshot):
                 _first_page(srv, sport, None, snap, (e["same"], e["have"]), e["hard"])
                 STATS["unchanged"] += 1
             elif _make(srv, sport, make) is None:
+                if background_turn.discovery_deferred():
+                    return None
                 raise ValueError("no board")
             else:
                 STATS["refreshed"] += 1
@@ -372,7 +379,7 @@ def refresh(srv, sport, make, snapshot):
         return False
     finally:
         wr._BEHIND.on = False
-        if not deferred:
+        if not deferred and not background_turn.discovery_deferred():
             _DUE.discard(sport)
 
 
