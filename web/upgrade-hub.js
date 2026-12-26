@@ -1369,6 +1369,8 @@ export function mount(C) {
         continue;
       }
       if(b?.retryAt>began)continue;
+      const warm=warmingSports.get(sport);
+      if(!force.includes(sport)&&!warm?.due&&(warm?.hintUntil||0)>began)continue;
       if(!force.includes(sport)&&!warmingSports.get(sport)?.due&&began-Math.max(b?.at||0,last?.at||0)<(b?.error?10000:60000))continue;
       if((hintFailures.get(sport)||0)>began)continue;
       hintBusy.add(sport);
@@ -1379,8 +1381,16 @@ export function mount(C) {
         return api('sport-lines?sport='+encodeURIComponent(sport));
       }).then(d=>{
         if(d===null)return;
-        if(d?.sport!==sport||!Array.isArray(d.books))throw new Error('Invalid sport inventory');
         if((b?.at||0)>began)return; // a newer full board owns the next check
+        if(d?.sport===sport&&d.warming===true&&d.books===undefined){
+          // A first read is still in progress. Keep the last hint and its
+          // original age. Without one show only the unlinked loading state.
+          observeWarmup(sport,true);
+          warmingSports.get(sport).hintUntil=Date.now()+60000;
+          hintFailures.delete(sport);
+          return;
+        }
+        if(d?.sport!==sport||!Array.isArray(d.books))throw new Error('Invalid sport inventory');
         slateHints.set(sport,{books:d.books,at:began});
         observeWarmup(sport,d.warming===true);
         hintFailures.delete(sport);
@@ -1457,7 +1467,7 @@ export function mount(C) {
       // empty answer is conclusive until superseded. Don't reserve it again.
       const hint=slateHints.get(s);
       if(hint&&Date.now()-hint.at<120000)return false;
-      return s!==H.sport&&(hintBusy.has(s)||!!R.boards[s]?.busy);
+      return s!==H.sport&&(hintBusy.has(s)||!!R.boards[s]?.busy||(warmingSports.get(s)?.hintUntil||0)>Date.now());
     }));
     const original=pending.size?allowed().filter(s=>sports.includes(s)||pending.has(s)):sports;
     /* my-sports-1223: the member's own sports, in their order, then the open one. The rest stay in the row's markup (the sheet behind the

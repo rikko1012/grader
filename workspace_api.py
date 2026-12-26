@@ -2301,12 +2301,35 @@ def _sport_q(h, srv, q):
     return sport
 
 
+def _hint_starting(srv, sport):
+    """A first board already has a leader. Do not park a seven-second tab hint behind it."""
+    if not hasattr(srv, "_RG") or not hasattr(srv, "_INFLIGHT"):
+        return False
+    if sport not in ("nba", "nfl", "soccer", "tennis", *NEW_SPORTS):
+        return False
+    import smoke_ns
+    adapter = _adapter(sport)
+    if sport in NEW_SPORTS:
+        if sport not in adapter.enabled():
+            return False
+        key = ("ws_newsports", sport)
+    else:
+        name = "ws_sports" if sport in ("nba", "nfl") else "ws_expansion"
+        key = (name, sport, units_all.key())
+    key = smoke_ns.shared_key(key)
+    with srv._RG:
+        event = srv._INFLIGHT.get(key)
+        current = (getattr(adapter, "_SNAP", None) or {}).get(sport)
+        return bool(event and not event.is_set() and (current or {}).get("body") is None)
+
+
 def get_sport_lines(h, srv, q, member, scratch, name):
     """Small availability hint for direct links. Never send other sports' board payloads."""
     sport = _sport_q(h, srv, q)
     if sport is None:
         return h.send(404, {"error": "not found"})
-    snap = snapshot(srv) if sport == "cs2" else (_adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport))
+    starting = _hint_starting(srv, sport)
+    snap = None if starting else _league_snapshot(srv, sport)
     books = set()
     now = time.time()
     from itertools import chain
@@ -2338,8 +2361,15 @@ def get_sport_lines(h, srv, q, member, scratch, name):
     listing = None
     if sport in ("nba", "nfl") and not {"prizepicks", "underdog"} <= books:
         import workspace_listings
-        listing = workspace_listings.view(srv, sport, snap)
-    if snap is None and not listing:
+        if starting:
+            # Inventory read before the first board is bound to no generation.
+            # Do not request another full listing build while the board is busy.
+            v = workspace_listings.LIVE.get(sport)
+            if (v and workspace_listings.enabled() and v["gen"] is None and v["at"] <= now < v["stop"]):
+                listing = v
+        else:
+            listing = workspace_listings.view(srv, sport, snap)
+    if snap is None and not listing and not starting:
         return h.send(503, {"error": "board_unavailable"})
     if listing:
         for (book,_), entry in listing["cards"].items():
@@ -2347,10 +2377,12 @@ def get_sport_lines(h, srv, q, member, scratch, name):
                 books.add(book)
             if {"prizepicks","underdog"}<=books:
                 break
+    if starting and not books:
+        return h.send(202, {"sport": sport, "warming": True}, headers={"Retry-After": "5"})
     # A feed can be loading even when valid offers sit in a read-only
     # warm-up index (Dota). Never count those offers as an available book.
     # Request a bounded recheck instead of caching a temporary empty slate.
-    warming = any(isinstance(f, dict) and f.get("state") == "loading" and book not in books
+    warming = starting or any(isinstance(f, dict) and f.get("state") == "loading" and book not in books
                   for book, f in (board.get("feeds") or {}).items())
     return h.send(200, {"sport": sport, "books": sorted(books), **({"warming": True} if warming else {})})
 
