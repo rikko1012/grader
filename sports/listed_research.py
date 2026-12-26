@@ -739,6 +739,19 @@ def run(root, at=None, seconds=11):
                     out = compute(db, lg, inputs, at, deadline, rosters=rosters, periods=periods,
                                   supporting=context, nba_cache=nba_cache, photo_ids=photo_ids, fantasy_parts=parts,
                                   pair_kicks=kicks)
+                # Retain an already-computed NFL breakdown before optional
+                # photos and paired games consume the last fraction of a tick.
+                # Never spend more than the existing deadline or wire budget.
+                early = lg == "nfl" and parts and os.getenv("SPORTS_NFL_FANTASY_PROOF", "1") == "1"
+                details = None
+                if early:
+                    if time.monotonic() < deadline:
+                        details = fantasy.extension(lg, photo_rows, out, parts, at, deadline, fantasy.MAX_BYTES)
+                    if time.monotonic() >= deadline:
+                        # The complete base series still publishes. A partial
+                        # presentation must not claim a ten-minute cache hit.
+                        stats["fantasy_deadline"] = 1
+                        token = ""
                 paired = paired_games.extension(db, photo_rows.get("prizepicks"), out, at, deadline, team,
                                                 lg, kicks, punters if lg == "nfl" else ())
             regular = dict(v=1, league=lg, at=at, token=token, series=out)
@@ -775,8 +788,13 @@ def run(root, at=None, seconds=11):
             if lg == "nba" and paired and len(data) - 1 + len(paired) <= WIRE_LIMIT:
                 data = data[:-1] + paired
                 stats["pair_bytes"] = len(paired)
-            if parts and time.monotonic() < deadline:
-                details = fantasy.extension(lg, photo_rows, out, parts, at, deadline, WIRE_LIMIT - len(data))
+            if parts:
+                if early and (regular["series"] is not out or len(data) + len(details or b"") - 1 > WIRE_LIMIT):
+                    # A reduced series or a smaller wire allowance must use
+                    # only the rows that survived the primary budget.
+                    early, details = False, None
+                if not early and time.monotonic() < deadline:
+                    details = fantasy.extension(lg, photo_rows, out, parts, at, deadline, WIRE_LIMIT - len(data))
                 if details and len(data) - 1 + len(details) <= WIRE_LIMIT:
                     data = data[:-1] + details
                     stats["fantasy_bytes"] = len(details)
