@@ -105,10 +105,15 @@ def _player_src(rows, saved):
         return                      # flag off: no card data, so no entry outlives the build (origin/main's memory)
     for r in rows:
         entry = entry_for(r, saved)
+        key = platform_key(r)
+        row = r['offer']['platform'], r['offer']['offer_id']
+        if key and alias_key(key) in (saved or {}):
+            # Keep an explicit negative or in-flight verification separate from no alias.
+            _psrc()[row] = {alias_key(key): entry}
+        elif entry:
+            _psrc()[row] = {norm_name(r['player']['name']): entry}
         if entry:
-            _psrc()[(r['offer']['platform'], r['offer']['offer_id'])] = {norm_name(r['player']['name']): entry}
             # A unique nickname can supply history, never a cross-book portrait.
-            key = platform_key(r)
             photos = getattr(_TL, 'portrait_sources', None)
             if isinstance(photos, dict) and key and saved.get(alias_key(key)) is entry and entry.get('id'):
                 photos.setdefault('verified', {})[r['player']['id']] = str(entry['id'])
@@ -141,6 +146,25 @@ def _ud_graded_by(body, parsed, records):
         pass
 
 
+def _alias_bound(rec, est, source):
+    """True for a proven pinned account, False for a blocked one, None for ordinary lines."""
+    import dota_history
+    from dota_identity import ROSTER_ACCOUNTS
+    key = dota_history.platform_key(rec)
+    if not key or not dota_history.card_data_enabled():
+        return None
+    alias = dota_history.alias_key(key)
+    if alias in source and not source[alias]:
+        return False
+    proof = ROSTER_ACCOUNTS.get((*key, dota_history.norm_name(rec["player"].get("name"))))
+    if not proof:
+        return None
+    expected = str(proof[1])
+    return (str((source.get(alias) or {}).get("id")) == expected
+            and str(rec["player"].get("source_id")) == expected
+            and str((est.get("identity") or {}).get("dltv_player_id")) == expected)
+
+
 def _apply_estimates(rows):
     """SCOUT_DOTA_FORECAST_SHOW=1 only (off: nothing here runs, the board is today's). Each row gets the latest frozen forecast of
     its exact offer revision from the in-memory index (dota_estimates; no SQLite read, no fit here) as a separate
@@ -157,10 +181,22 @@ def _apply_estimates(rows):
     # dota-coldstart-1211: no forecast load has completed since boot (the first one running, or it failed): an empty index is
     # not an answer about any line. Hold actions until the first lookup completes.
     _TL.cold = not dota_estimates.ready() and (loading or not index)
+    current = None
     for r in rows:
         est = dota_estimates.estimate_for(r, index)
         if est is None:
             continue
+        key = r['offer']['platform'], r['offer']['offer_id']
+        bound = _alias_bound(r, est, _psrc().get(key, {}))
+        if bound is False:
+            continue
+        if bound:
+            # A withdrawal can arrive while the cached index still contains the old forecast.
+            if current is None:
+                current = dota_estimates.journal_current(index)
+            if not current:
+                loading = True
+                continue
         if dota_estimates.identity_conflict(est, r['player'].get('source_id')):
             dota_estimates.count_conflict()
             _TL.trace_conflicts.add((r['offer']['platform'], r['offer']['offer_id']))
@@ -431,7 +467,7 @@ def ud_normalize(rows, observed):
     return records
 
 
-def _ud_hist_read(names, key, gen, stamp, check_alias, due):
+def _ud_hist_read(names, key, gen, stamp, check_alias, due, preflight=False):
     """Background: one DLTV history read for the Underdog kills rows. Success replaces the saved history; a failure keeps the last
     good one and holds the next try for dota_underdog.REFRESH (a database outage is not retried on every build)."""
     import dota_history
@@ -453,11 +489,23 @@ def _ud_hist_read(names, key, gen, stamp, check_alias, due):
                 if not changed and not due:
                     _UD_HIST['alias_stamp'] = stamp
                     return
-                # Never retain an obsolete identity if the next read fails.
-                _UD_HIST['saved'] = {**old, **dict.fromkeys(changed)}
+                # Keep only the unaffected aliases while DLTV is running.
+                # A changed verification is masked even if that read fails.
+                _UD_HIST.update(saved={**old, **dict.fromkeys(changed)}, alias_stamp=stamp)
+                if preflight:
+                    # Do the full lookup only against the new board's player list.
+                    _UD_HIST["key"] = None
+                    return
         saved = dota_history.read(records)
         with _UD_LOCK:
             if gen == _UD_HIST['gen']:
+                if stamp is not None:
+                    # A disappearing identity table is not evidence that a
+                    # previously bound or revoked player can be matched by name.
+                    aliases = {dota_history.alias_key(k) for k in map(dota_history.platform_key, records) if k}
+                    lost = aliases.intersection(_UD_HIST['saved']).difference(saved)
+                    if lost:
+                        saved = {**saved, **dict.fromkeys(lost)}
                 _UD_HIST.update(key=key, at=time.time(), saved=saved, failed=0.0, alias_stamp=stamp)
     except Exception:
         with _UD_LOCK:
@@ -467,6 +515,34 @@ def _ud_hist_read(names, key, gen, stamp, check_alias, due):
         with _UD_LOCK:
             if gen == _UD_HIST['gen']:
                 _UD_HIST['busy'] = 0.0
+
+
+def _ud_preflight():
+    """Recheck changed identity metadata during the independent PrizePicks read.
+
+    The existing single worker compares the current roster to its last
+    successful bindings. It never loads remote player data in this pass.
+    A racing update still fails closed in _ud_saved.
+    """
+    import dota_history
+    import dota_underdog
+    now = time.time()
+    stamp = dota_history.alias_stamp()
+    with _UD_LOCK:
+        key = _UD_HIST["key"]
+        if (not key or not _UD_HIST["saved"] or _UD_HIST["alias_stamp"] == stamp
+                or _UD_HIST["busy"] or now - _UD_HIST["failed"] < dota_underdog.REFRESH):
+            return
+        names = tuple(key[1])
+        gen = _UD_HIST["gen"] + 1
+        _UD_HIST.update(gen=gen, busy=now)
+    try:
+        threading.Thread(target=_ud_hist_read, args=(names, key, gen, stamp, True, False, True),
+                         name="dota-underdog-history", daemon=True).start()
+    except RuntimeError:
+        with _UD_LOCK:
+            if gen == _UD_HIST["gen"]:
+                _UD_HIST["busy"] = 0.
 
 
 def _ud_saved(records, board_at, now):
@@ -659,6 +735,12 @@ def _build_both():
     failure keeps the PrizePicks rows. No board at all only when neither feed has anything to show."""
     global _SNAP
     import dota_underdog
+    try:
+        _ud_preflight()
+    except Exception:
+        # The ordinary Underdog pass rechecks on a cold or broken store.
+        # Its failure must never disable the other provider.
+        pass
     try:
         pp_rows, histories, pp_feed, lanes, now = _pp_part()
     except NoPPBoard as e:
@@ -902,15 +984,29 @@ def line_doc(srv, sport, book, rid, snap=None):
     if not dota_estimates.show_enabled():
         return 200, doc                 # SCOUT_DOTA_FORECAST_SHOW off: main's card, byte for byte (no estimate block)
     est = (snap.get('estimates') or {}).get((book, rid))
-    if est is None:
-        return 200, doc                 # no estimate: main's card (no status label; owner rule: hide, don't label)
+    if est is None and not rec.get('dota_estimate'):
+        return 200, doc
     import dota_history
-    entry = dota_history.entry_for(rec, snap.get('player_src', {}).get((book, rid)))
-    if dota_estimates.identity_conflict(est, entry.get('id') if entry else rec['player'].get('source_id')):
+    source = snap.get('player_src', {}).get((book, rid)) or {}
+    entry = dota_history.entry_for(rec, source)
+    bound = _alias_bound(rec, est or {}, source)
+    if (not est or bound is False or rec.get('stale')
+            or (bound and not dota_estimates.bound_current(rec, est))
+            or dota_estimates.identity_conflict(est, entry.get('id') if entry else rec['player'].get('source_id'))):
         # the card's history player is not the player the forecast was made for: neither is shown for this player
         dota_estimates.count_conflict()
         if 'player_data' in doc:
             doc['player_data'] = None
+        # Both the record and its book summary can also carry the retired forecast.
+        scout = dict.fromkeys(('side','p_side','p_over','p_under','p_push','projection','range80','grade',
+                               'units','stake_reason','model_version','forecast_at'))
+        scout.update(read_rev='history-only', validation={'kind':'history'})
+        clean = dict(rec, scout=scout, research_only=True, slip_ok=False)
+        for field in ('dota_estimate','parity','point_estimate'):
+            clean.pop(field, None)
+        no_grade(clean)
+        doc['record'] = clean
+        doc['books'][0] = _book_row(clean, rid)
         return 200, doc
     doc['dota'] = {'estimate': {k: v for k, v in est.items() if k not in ('identity', 'model_version', 'policy') + dota_estimates._LETTER_KEYS}}
     return 200, doc
@@ -946,7 +1042,10 @@ def check_leg(srv, leg, sport, now):
     if est.get('letter'):
         # Either clock can expire after the snapshot. A new pass may have seen only the other platform.
         checked_at = esports_stale.clock()
-        if not dota_estimates.forecasts_fresh(checked_at) or not dota_estimates.platform_fresh(book, checked_at):
+        source = snap.get('player_src', {}).get((book, leg['row_id'])) or {}
+        bound = _alias_bound(r, est, source)
+        if (bound is False or (bound and not dota_estimates.bound_current(r, est))
+                or not dota_estimates.forecasts_fresh(checked_at) or not dota_estimates.platform_fresh(book, checked_at)):
             problems.append(_pr(1, 'forecast_old', "Grader's forecast for this line has not been re-checked recently.", retry=True))
     try:
         lock = datetime.fromisoformat(str(r['event'].get('lock_utc') or r['event'].get('start_utc')).replace('Z', '+00:00'))

@@ -141,6 +141,31 @@ def _file_key(path):
             os.environ.get(dota_policy.PROMOTE_ENV, ''), os.environ.get(dota_policy.OWNER_ENV, ''), _ga_key())
 
 
+def journal_current(index):
+    """Is this in-memory view still from the same file generation? Metadata only."""
+    with _LOCK:
+        key = _S["key"]
+        if not key or index is not _S["index"]:
+            return False
+    path = journal_path()
+    # SQLite can create an empty WAL just by opening a read-only handle.
+    before = key[2]
+    after = _stat(path.with_name(path.name + "-wal"))
+    return (key[:2] == (str(path), _stat(path)) and key[1] is not None
+            and (before if before and before[1] else None) == (after if after and after[1] else None))
+
+
+def bound_current(rec, estimate):
+    """A cached detail or slip cannot outlive a withdrawn exact account forecast."""
+    with _LOCK:
+        index = _S["index"]
+    if not index or not journal_current(index) or not forecasts_fresh():
+        return False
+    fresh = estimate_for(rec, index)
+    return bool(fresh and all(fresh.get(k) == estimate.get(k)
+                              for k in ("identity", "made_at", "forecast_id", "projection", "chances")))
+
+
 def _ga_key():
     from gradecore import open_grades
     return open_grades.key()

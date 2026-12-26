@@ -260,7 +260,10 @@ def alias_stamp():
             return stat.st_mtime_ns, stat.st_size
         except OSError:
             return None
-    return stamp(path), stamp(path.with_name(path.name + '-wal'))
+    wal = stamp(path.with_name(path.name + '-wal'))
+    # A read-only open can create or remove an empty WAL. It carries no
+    # commits, so its mere presence cannot change the last verified alias.
+    return stamp(path), (wal if wal and wal[1] else None)
 
 
 def verified_aliases(keys):
