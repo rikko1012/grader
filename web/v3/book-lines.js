@@ -50,6 +50,16 @@
   }
   var alive = function (x, now) { var t = Date.parse(x.expires_at || ''); return !isFinite(t) || t > now; };
 
+  /* A quote may outlive the source of its displayed chance. Preserve the
+     book price and the cached response. Only an exact live read can stand in. */
+  function liveRow(doc, x, now) {
+    if (!x || !alive(x, now)) return null;
+    if (x.chance_until == null || Date.parse(x.chance_until) > now || doc.lines.some(function (y) {
+      return y && y.id && alive(y, now) && y.line === x.line && y.p_over === x.p_over && y.p_under === x.p_under;
+    })) return x;
+    return Object.assign({}, x, {p_over: null, p_under: null, track: false});
+  }
+
   /* one-1: a line has one chance at every app; its letter also counts what the app pays. Where the letters differ each row names its own. */
   function letters(rows) {
     var mark = function (x) { return x.grade ? x.grade + ' ' + x.side : ''; }, all = new Set(rows.map(mark).filter(Boolean)), at = {};
@@ -93,12 +103,12 @@
   }
   /* The block for one answer; '' when no book lists the prop. */
   function html(doc, ctx) {
-    var pick = function (list) { return (list || []).map(function (i) { return doc.lines[i]; }).filter(function (x) { return x && alive(x, ctx.now); }); };
+    var pick = function (list) { return (list || []).map(function (i) { return liveRow(doc, doc.lines[i], ctx.now); }).filter(Boolean); };
     var mains = pick(doc[ctx.side].order), other = pick(doc.other);
     if (!mains.length) return '';
     var v = doc[ctx.side].say, whole = mains.length === doc[ctx.side].order.length;
     ctx.best = {};
-    if (v && v.kind === 'better' && v.books.length * 2 <= mains.length) v.books.forEach(function (b) { ctx.best[b + '|' + v.line] = true; });
+    if (whole && v && v.kind === 'better' && v.books.length * 2 <= mains.length) v.books.forEach(function (b) { ctx.best[b + '|' + v.line] = true; });
     var marks = letters(mains.concat(other)), why = marks.pay(ctx.here.line, ctx.side);
     ctx.letters = marks.show;
     var shown = ctx.all ? mains : mains.slice(0, FIRST);
@@ -203,9 +213,15 @@
     });
     return e;
   }
-  function tick() {
+  function tick(doc, now) {
     clearTimeout(timer);
-    timer = setTimeout(function () { var card = document.getElementById('hub-card'); if (redraw && card && !card.hidden && !document.hidden) redraw(); }, 30000);
+    var wait = 30000;
+    function sooner(raw) {
+      var t = Date.parse(raw || '');
+      if (t > now) wait = Math.min(wait, Math.ceil(t - now));
+    }
+    if (doc) doc.lines.forEach(function (x) { sooner(x.expires_at); sooner(x.chance_until); });
+    timer = setTimeout(function () { var card = document.getElementById('hub-card'); if (redraw && card && !card.hidden && !document.hidden) redraw(); }, wait);
   }
   /* the open card asks again as soon as that newest copy may be there (its own answer's, or the one that came with the early copy) */
   function soon(e) {
@@ -224,7 +240,8 @@
     if (!r || !model || !model.features || model.features.card_lines !== true || !r.event || !r.player || !r.market) return '';
     redraw = again; shown = r; card = model; sideOn = side === 'under' ? 'under' : 'over';
     var prop = propOf(r), key = r.sport + '|' + prop, e = load(key, r.sport, prop, model), ui = UI[key] || {};
-    tick();
+    var now = model.now ? model.now() : Date.now();
+    tick(e.doc, now);
     soon(e);
     if (!e.doc && e.misses && !e.refused) return '<section class="bl" role="status"><header><h4>Lines</h4></header><p class="bl-say">' +
       (e.misses <= 3 ? 'Book lines are delayed. Checking again…' : 'Book lines are temporarily unavailable.') + '</p></section>';
@@ -233,7 +250,7 @@
     return html(e.doc, {side: sideOn, track: ui.track, tracked: function (x, sd) {
       return mine.some(function (m) { return m.platform === x.book && m.nick === r.player.key && m.prop === r.market.stat && m.line === x.line && m.side.toLowerCase() === sd && m.match_slug === r.event.id && m.scope === r.market.period; });
     }, id: [r.sport, r.offer.platform, r.offer.offer_id].join('|'), here: {book: r.offer.platform === 'kalshi_props' ? 'kalshi' : r.offer.platform, line: r.offer.line},
-      now: model.now ? model.now() : Date.now(), all: !!ui.all, open: ui.open, odds: function (v) { return odds('decimal', v); }, logo: V.bookLogo || function () { return ''; }});
+      now: now, all: !!ui.all, open: ui.open, odds: function (v) { return odds('decimal', v); }, logo: V.bookLogo || function () { return ''; }});
   };
   /* The open card's Lines tab, printed from the block's own answer. Nothing is touched before that answer is there. */
   V.bookLinesTab = function (body, r, odds) {
@@ -242,7 +259,7 @@
     var set = function (n, h) { if (n && (n.__bl !== h || n.__got !== n.innerHTML)) { n.innerHTML = h; n.__bl = h; n.__got = n.innerHTML; } };
     var now = card.now ? card.now() : Date.now(), ctx = {side: sideOn, id: [r.sport, r.offer.platform, r.offer.offer_id].join('|'), here: {line: r.offer.line}, now: now, odds: px};
     var rows = tabRows(d, ctx), sec = body.querySelector('.h-odds'), n = rows.length, m = new Set(rows.map(function (x) { return x.book; })).size;
-    if (sec && n) {
+    if (sec && (n || d.lines.length)) {
       set(sec.querySelector('.h-odds-table tbody'), tabHtml(d, ctx));
       set(sec.querySelector('.h-sec-head small'), n + (n === 1 ? ' line' : ' lines') + ' · ' + places(m, rows.map(bookOf)));
       set(sec.querySelector('.h-history-note'), 'Best marks a line another book does not have: the Over’s lowest, the Under’s highest, or the better sportsbook price at that line. Odds are shown for comparison: they never move Grader’s grade.');
@@ -250,7 +267,12 @@
     var best = body.querySelector('.h-best-lines table tbody');
     if (best) ['over', 'under'].forEach(function (sd, i) {
       var b = tabBest(d, sd, px), tr = best.rows[i];
-      if (!b || !tr || tr.cells.length < 4) return;
+      if (!tr || tr.cells.length < 4) return;
+      if (d[sd].order.some(function (j) { return !alive(d.lines[j], now); })) {
+        [1, 2, 3].forEach(function (j) { set(tr.cells[j], '—'); });
+        return;
+      }
+      if (!b) return;
       var had = tr.__had || (tr.__had = {text: tr.cells[1].textContent, price: tr.cells[2].textContent, needs: tr.cells[3].textContent});
       var same = b.kind === 'better' && had.text.indexOf(String(b.line)) === 0 && had.text.indexOf(d[sd].say.label) > 0;
       set(tr.cells[1], '<b>' + esc(b.line) + '</b> <small>' + esc(b.who) + '</small>');

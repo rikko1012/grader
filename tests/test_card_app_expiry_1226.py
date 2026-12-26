@@ -161,9 +161,37 @@ def test_a_borrowed_chance_needs_a_live_exact_read_even_when_the_price_survives(
     cb._IDX["nba"] = idx, NOW
     before = read("nba", pk)[0]["fanduel"]
     assert before["p_over"] == .54
+    assert wb._ts(before["chance_until"]) == NOW + 7 and "_read_until" not in before
     clock[0] += 7
     current = read("nba", pk)[0]["fanduel"]
     assert current["over"] == before["over"] and current["expires_at"] == before["expires_at"]
     assert {k: current[k] for k in ("p_over", "p_under") if k in current} == (
         {"p_over": .54, "p_under": .36} if sibling else {})
     assert next(x for x in idx[pk] if x["book"] == "fanduel")["p_over"] == .54
+
+
+def test_open_lines_follow_borrowed_chance_and_price_deadlines(tmp_path):
+    from tests.test_card_cold_ui_1226 import ENGINE, NODE, run
+    if NODE is None:
+        pytest.skip("node is needed")
+    run(ENGINE + """
+(async()=>{
+  const iso=ms=>new Date(first+ms).toISOString();
+  const d=doc('a',8.5,7000), src=d.lines[0];
+  Object.assign(src,{id:'nba|underdog|a',p_over:.54,p_under:.36});
+  const quote={book:'fanduel',book_label:'FanDuel',line:8.5,price_kind:'raw',over:{price:1.91},
+    p_over:.54,p_under:.36,chance_until:iso(7000),expires_at:iso(21000)};
+  const twin={...src,id:'nba|prizepicks|a',book:'prizepicks',book_label:'PrizePicks',expires_at:iso(11000)};
+  d.lines.push(quote,twin); d.over.order=d.under.order=[0,1,2];
+  const frozen=JSON.stringify(d);
+  V.bookLinesHeld(one,d,now); paint();
+  assert.equal((html.match(/54[.]0%/g)||[]).length,3);
+  await step(6999);assert.equal(paints,1);
+  await step(1);assert.doesNotMatch(html,/Underdog/);
+  assert.equal((html.match(/54[.]0%/g)||[]).length,2);
+  await step(4000);assert.doesNotMatch(html,/54[.]0%|PrizePicks/);
+  assert.match(html,/FanDuel/);assert.match(html,/1[.]91/);
+  await step(10000);assert.equal(html,'');
+  assert.equal(JSON.stringify(d),frozen);assert.equal(calls.length,0);
+})()
+""", tmp_path)

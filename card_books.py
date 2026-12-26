@@ -712,7 +712,10 @@ def _trackable(srv, sport, lines, now):
 
 
 def _public(x):
-    return {k: v for k, v in x.items() if v is not None and not k.startswith("_")}
+    row = {k: v for k, v in x.items() if v is not None and not k.startswith("_")}
+    if "_read_until" in x and ("p_over" in row or "p_under" in row):
+        row["chance_until"] = wb._iso(x["_read_until"])
+    return row
 
 
 def _still_listed(x, now):
