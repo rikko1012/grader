@@ -295,7 +295,7 @@ def _scan(kind, key):
         slot[1] += 1
     try:
         with slot[0]:
-            yield
+            yield slot
     finally:
         with _LOCK:
             slot[1] -= 1
@@ -477,22 +477,64 @@ def _priced(srv, p, now, *, with_time=False):
     sports a member sees never re-price)."""
     token, legs = _legs(srv)
     fkey = (token, p[3:])
-    with _scan("fair", fkey):
-        return _scan_prices(fkey, legs, p, now, with_time)
+    with _scan("fair", fkey) as slot:
+        # Readers already waiting on the same input share even a result too
+        # large to keep. The reference leaves with the final waiting reader.
+        if slot is not None and len(slot) > 2 and now - slot[2][0] < TTL:
+            stamp, out = slot[2]
+        else:
+            _, out, stamp = _scan_prices(fkey, legs, p, now)
+            if slot is not None:
+                slot[2:] = [(stamp, out)]
+        return (legs, out, stamp) if with_time else (legs, out)
 
 
-def _scan_prices(fkey, legs, p, now, with_time):
+# Slider changes can produce many distinct prices for the same board in one
+# 30s interval. Count unique fair results once, even if two apps share them.
+# Budget for the result dict, reason, tuple, containers, per-quote dicts and
+# scalar objects. Match the heap cost of a price, not its shorter JSON form.
+FAIR_SETS = 4
+FAIR_BYTES = 48_000_000
+
+
+def _keep_prices(key, stamp, out, cost, standard):
+    """Already holding _LOCK. Do not extend a price's timestamp on a cache hit."""
+    current = _LEGS.get("v")
+    if current is not None and current[0] != key[0]:
+        return  # an earlier generation finished late
+    hit = _FAIR.get(key)
+    if hit is not None and hit[0] > stamp:
+        return
+    for k, row in list(_FAIR.items()):
+        if k == key or k[0] != key[0] or stamp - row[0] >= TTL:
+            _FAIR.pop(k, None)
+    if cost > FAIR_BYTES or FAIR_SETS <= 0:
+        return
+    # A custom filter should not evict the default used by every new tab.
+    used = sum(row[2] for row in _FAIR.values())
+    while _FAIR and (len(_FAIR) >= FAIR_SETS or used + cost > FAIR_BYTES):
+        choices = [(k, row) for k, row in _FAIR.items() if not row[3] or standard]
+        if not choices:
+            return
+        victim, row = min(choices, key=lambda kv: kv[1][0])
+        used -= row[2]
+        _FAIR.pop(victim, None)
+    _FAIR[key] = stamp, out, cost, standard
+
+
+def _scan_prices(fkey, legs, p, now):
     from gradecore import ev_board, fair
     with _LOCK:
         hit = _FAIR.get(fkey)
         if hit is not None and now - hit[0] < TTL:
-            return (legs, hit[1], hit[0]) if with_time else (legs, hit[1])
+            return legs, hit[1], hit[0]
     # The same exact decimal pair recurs on both sides and across players and apps.
     # Keep only the solver's immutable (probability, method) within this scan. All
     # quote age, eligibility, line, and source checks still run on every leg.
     solve = lru_cache(maxsize=4096, typed=True)(fair.devig_side)
     opts = dict(_fair_opts(p), freshness=price_limits(), exact=True, _devig_side=solve)
     off = {b for b, weight in (opts.get("weights") or {}).items() if weight == 0}
+    cost = 1024
     out, same = {}, {}                       # same: two apps' offers of one number at one market are one price (the rows live in `legs`)
     for i, leg in enumerate(legs, 1):
         _yield(i)
@@ -512,17 +554,16 @@ def _scan_prices(fkey, legs, p, now, with_time):
                                  p_model_other=None, reader=None, **opts)
         if off and quotes and all(q.excluded == "weight 0" for q in quotes) and res["hidden"] != "required":
             res["hidden"] = "weight"
-        out[(leg["key"], leg["side"])] = same[one] = (res["fair"], res["hidden"])
+        priced = res["fair"]
+        out[(leg["key"], leg["side"])] = same[one] = (priced, res["hidden"])
+        cost += 1024 + 896 * len(priced["sources"]) + 384 * len(priced["dropped"])
+    cost += sys.getsizeof(out) + 160 * len(out)
+    standard = _plain(p)
     with _LOCK:
-        for k in [k for k, v in _FAIR.items() if now - v[0] >= TTL]:
-            _FAIR.pop(k, None)
-        # A slower background pass cannot replace a newer pass read by a member.
-        hit = _FAIR.get(fkey)
-        if hit is None or hit[0] <= now:
-            _FAIR[fkey] = (now, out)
+        _keep_prices(fkey, now, out, cost, standard)
     # A source's age is relative to the original pricing pass, not to a later
     # read of its cached result. A caller showing an expiring comparison needs it.
-    return (legs, out, now) if with_time else (legs, out)
+    return legs, out, now
 
 
 # ------------------------------------------------------------------------------------------------------------- build
