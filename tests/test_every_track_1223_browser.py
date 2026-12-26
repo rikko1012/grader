@@ -97,7 +97,19 @@ def way(browser, env, monkeypatch, sport, r, size, settle, from_card=False):
         assert (grade in text.split() if grade and grade != "Lean" else f"Lean {word}" in text), text
         assert leg.count() == 1 and "bad" not in leg.first.get_attribute("class")
         body = p.locator("#hub-studio-body").inner_text()
-        assert not re.search(r"no grade|not graded|\b0U\b|undefined|NaN", body, re.I), body
+        assert not re.search(r"no grade|not graded|undefined|NaN", body, re.I), body
+        # A manually tracked research row must show its exact 0U. Check
+        # each amount against its own board row, including the second leg.
+        for record in (r, mate):
+            original = record["scout"]
+            expected = original["units"]
+            if expected == 0:
+                assert original.get("no_stake") in grade_every.RESEARCH_ONLY_REASONS
+                assert record.get("research_only") and record.get("slip_ok") is False
+            picked = p.locator("#hub-studio-body .u-leg").filter(
+                has=p.locator(".u-leg-name", has_text=record["player"]["name"]))
+            assert picked.count() == 1
+            assert re.findall(r"Stake\s+([0-9.]+)U", picked.first.inner_text()) == [f"{expected:g}"]
         no_h_scroll(p)
         shot(p, f"et-slip-{sport}-{size['width']}")
         p.locator("#hub-studio-body [data-u=track]").click()

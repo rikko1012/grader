@@ -362,8 +362,30 @@ def newest(fx, n=4, line=4.5, at=None, first=10, stat="rebounds", shift=0, logs=
     return [r for r in get(fx, "board?sport=nba")[1]["records"] if r["offer"]["offer_id"].startswith("i-")]
 
 
-def test_a_line_only_the_newest_list_has_goes_the_whole_way(nba, monkeypatch):
-    """What members see of it is a B or better with a stake, so it is a pick: made, around it, checked, tracked with its box score, shared, listed."""
+@pytest.fixture
+def legacy_inventory_policy(monkeypatch):
+    """Keep the full pre-veto lifecycle under the documented rollback."""
+    monkeypatch.setenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", "0")
+
+
+@pytest.mark.parametrize("opts", [{}, {"shift": 600}, {"logs": False}, {"line": 8.5}, {"u": False}])
+def test_new_list_entries_stay_visible_but_out_of_automatic_slips(nba, opts, monkeypatch):
+    monkeypatch.delenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", raising=False)
+    put(nba, rows(4, p=.52))
+    recs = newest(nba, **opts)
+    assert len(recs) == 4
+    for r in recs:
+        assert r["inventory_only"] and r["research_only"] and r["slip_ok"] is False
+        assert r["scout"]["units"] == 0
+    legs, books = pool()
+    assert not legs and books["prizepicks"]["source"] == 8
+    st, d = make(nba, mode="around", around=f"nba|prizepicks|{recs[0]['offer']['offer_id']}",
+                 platform="prizepicks", type="power")
+    assert st == 200 and not d["slips"]
+
+
+def test_legacy_line_only_the_newest_list_has_goes_the_whole_way(nba, monkeypatch, legacy_inventory_policy):
+    """Keep the rollback path covered through tracked results and sharing."""
     import community_slips as cs
     import distinct_api
     import every_track
@@ -413,7 +435,7 @@ def test_a_line_only_the_newest_list_has_goes_the_whole_way(nba, monkeypatch):
     assert cs._leg_now(old, lines, ok, now) == {}                          # the list was not read: nothing is said
 
 
-def test_a_listed_line_leaves_the_pool_with_its_list(nba, monkeypatch):
+def test_a_listed_line_leaves_the_pool_with_its_list(nba, monkeypatch, legacy_inventory_policy):
     import workspace_listings as wl
     put(nba, rows(4, p=.52))
     recs = newest(nba)
@@ -433,7 +455,7 @@ def test_a_listed_line_leaves_the_pool_with_its_list(nba, monkeypatch):
 
 
 @pytest.mark.parametrize("kw, why", [(dict(u=False), "side"), (dict(line=8.5), "grade"), (dict(shift=600), "settle"), (dict(logs=False), "grade")])
-def test_a_listed_line_without_both_sides_a_letter_or_a_result_stays_out(nba, kw, why):
+def test_a_listed_line_without_both_sides_a_letter_or_a_result_stays_out(nba, kw, why, legacy_inventory_policy):
     """shift: a game Grader cannot match to its own; logs False: no game log, so no letter either."""
     put(nba, rows(4, p=.52))
     recs = newest(nba, **kw)
@@ -646,11 +668,15 @@ def test_lol_line_held_by_the_sports_own_rules(env, every, monkeypatch):  # noqa
 
 @pytest.mark.parametrize("known", [True, False])
 @pytest.mark.parametrize("have_history", [True, False])
-def test_dota_only_where_the_apps_rule_is_known(show, env, every, monkeypatch, known, have_history):  # noqa: F811
+@pytest.mark.parametrize("dated", [True, False])
+def test_dota_only_where_the_apps_rule_is_known(show, env, every, monkeypatch, known, have_history, dated):  # noqa: F811
     monkeypatch.setenv("SCOUT_DOTA_ENABLED", "1")
     monkeypatch.setenv("GRADE_ALL_OPEN", "0")
     records, snap = dota._http_snap(monkeypatch, show)
     for r in records:
+        if not dated:
+            # A standalone research estimate does not have a dated 0U decision.
+            r["scout"].pop("model_version", None)
         if have_history:
             r["history"] = {"l10":{"n":10, "over":7, "under":3, "push":0}, "avg":7.0}
         r["scout"].update(side=None, grade=None, model_grade=None, p_side=None, p_over=.85, p_under=.15, projection=7.0, units=None, offer_fact=None)
@@ -673,8 +699,8 @@ def test_dota_only_where_the_apps_rule_is_known(show, env, every, monkeypatch, k
         seen_ += 1
         l = dict(dota.wire(r, shown["side"]), shown_p=shown["p_side"], shown_grade=shown["grade"], shown_units=shown["units"])
         got = workspace_api._check_one(server, l, None, {}, now, {"dota": True}, automated=True, generated=True)
-        if not have_history:
-            assert shown["units"] == 0 and shown["no_stake"] == "missing_history"
+        if dated or not have_history:
+            assert shown["units"] == 0 and shown["no_stake"] == ("model_zero" if dated else "missing_history")
             assert row is None and why == "grade" and not got["ok"]
             continue
         assert (row is not None, got["ok"]) == (known, known), (why, got["problems"])

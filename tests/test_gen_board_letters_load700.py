@@ -59,7 +59,9 @@ def test_700_members_share_one_pool_of_board_letters(big_queue, nba, monkeypatch
     for n, wanted in ((40, 1), (44, 2)):
         put(nba, rows(n, stat="assists"))
         if wanted == 2:                                           # and lines only the apps' newest list has
-            assert len(newest(nba, 20)) == 20
+            listed = newest(nba, 20)
+            assert len(listed) == 20
+            assert all(r["scout"]["units"] == 0 and r["slip_ok"] is False for r in listed)
         t0 = time.time()
         got = crowd(nba.port)
         took, seen = time.time() - t0, {}
@@ -69,5 +71,5 @@ def test_700_members_share_one_pool_of_board_letters(big_queue, nba, monkeypatch
             assert doc["slips"] and all(l["board"] for s in doc["slips"] for l in s["legs"])
             seen.setdefault(opt, set()).add(json.dumps(doc["slips"], sort_keys=True))
         assert all(len(v) == 1 for v in seen.values()) and len(built) == wanted, (built, {k: len(v) for k, v in seen.items()})
-        assert sum(l["row_id"].startswith("i-") for l in workspace_api._SLIP_POOL["nba"][2]) == (20 if wanted == 2 else 0)
+        assert not any(l["row_id"].startswith("i-") for l in workspace_api._SLIP_POOL["nba"][2])
         assert grade_every.mark("nba") is not None and took < 150, took

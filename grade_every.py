@@ -269,7 +269,14 @@ def _supported_stake(rec, original):
     pair = (research and rec.get("sport") in ("nba", "nfl") and rec.get("inventory_only") is True
             and str((rec.get("market") or {}).get("stat") or "").startswith("pp_combo_"))
     # A compact record can omit history entirely. Require explicit empty samples on this exact offer.
-    blocked = pair or prior or unmatched or zero
+    # Listed history and an independent form grade can exist with no native
+    # forecast. Attaching a late game log must not switch on a display stake.
+    # Reuse the same research reason so re-tracking and both card clients
+    # preserve personal tracking, without creating an automatic allocation.
+    inventory = (research and source.get("sport") in ("nba", "nfl")
+                 and source.get("inventory_only") is True and not source.get("price_ladder_only")
+                 and raw.get("read_rev") == "line-only" and not raw.get("forecast_at"))
+    blocked = pair or prior or unmatched or zero or inventory
     if not blocked and (not isinstance(h, dict) or _num(h.get("avg")) or h.get("recent")):
         return rec
     for window in (() if blocked else ("l5", "l10", "l20")):
@@ -284,6 +291,9 @@ def _supported_stake(rec, original):
             and all(k in h and (h[k] is None or (isinstance(h[k], dict) and h[k].get("n") == 0))
                     for k in ("l5", "l10", "l20"))):
         unavailable = zero = False
+    if inventory and isinstance(h, dict) and (h.get("recent") or _num(h.get("avg"))
+            or any(isinstance(h.get(w), dict) and h[w].get("n") for w in ("l5", "l10", "l20"))):
+        unmatched = True
     reason = ("model_zero" if zero else "pair_research" if pair else
               "unmatched_forecast" if unmatched and not prior else "missing_history")
     detail = ("The model's side is unavailable on this offer." if unavailable else
@@ -297,6 +307,8 @@ def _supported_stake(rec, original):
                  stake_reason=detail + " Stake 0U.")
     if zero:
         scout["units_model"] = 0.0
+    if inventory and isinstance(s.get("validation"), dict) and s["validation"].get("kind") == "every_prop":
+        scout["validation"] = dict(s["validation"], label="Research grade")
     scout.pop("featured", None)
     out = dict(rec, scout=scout, slip_ok=False, research_only=True)
     if (original or {}).get("manual_track") is True:

@@ -298,7 +298,10 @@ def _findings(sport, row, key, signature, start, evidence=None, forms=None):
     pair = (sport in ("nba", "nfl") and row.get("inventory_only") is True
             and str(_obj(row.get("market")).get("stat") or "").startswith("pp_combo_")
             and (not _number(model) or not model))
-    if _number(s.get("units")) and s["units"] > 0 and (unmatched or prior or pair or dated_zero or status != "history_ready" or not projected):
+    inventory = (sport in ("nba", "nfl") and row.get("inventory_only") is True
+                 and not row.get("price_ladder_only") and s.get("read_rev") == "line-only"
+                 and not s.get("forecast_at") and (not _number(model) or model <= 0))
+    if _number(s.get("units")) and s["units"] > 0 and (inventory or unmatched or prior or pair or dated_zero or status != "history_ready" or not projected):
         yield "units_without_evidence"
         # A projected research estimate can have no recent games of its own. Avoid
         # treating its display floor as a model allocation or a recommended pick.
@@ -311,12 +314,12 @@ def _findings(sport, row, key, signature, start, evidence=None, forms=None):
                      and _number(model) and model <= 0)
         empty = ((not projected or held_lean) and not h.get("recent") and not _number(h.get("avg"))
                  and all(k in h and (h[k] is None or _obj(h[k]).get("n") == 0) for k in ("l5", "l10", "l20")))
-        if not reference and (unmatched or prior or pair or dated_zero or empty or row.get("slip_ok") is True or
+        if not reference and (inventory or unmatched or prior or pair or dated_zero or empty or row.get("slip_ok") is True or
                               (eligible and explicit and _number(model) and model > 0)):
             yield "unsupported_stakes"
     if explicit and _number(model) and model > 0 and (not projected or not side_ok or held or not _number(prob)):
         yield "unsafe_units"
-    if row.get("slip_ok") is True and (unmatched or prior or pair or not projected or not offered or
+    if row.get("slip_ok") is True and (inventory or unmatched or prior or pair or not projected or not offered or
                                       (selected and not side_ok and explicit)):
         yield "slip_without_evidence"
     if not _ts(o.get("seen_at")):

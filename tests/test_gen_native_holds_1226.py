@@ -136,7 +136,25 @@ def test_exact_role_boundaries_only_for_a_board_estimate(line, projection, held,
     assert gen_sports.board_row("nfl", None, raw)[0]
 
 
+@pytest.mark.parametrize("hold", ["0", "1"])
+def test_new_list_without_native_forecast_never_funds_a_build(nba, monkeypatch, hold):
+    from tests.test_gen_board_letters_1224 import newest
+    monkeypatch.delenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", raising=False)
+    monkeypatch.setenv("SCOUT_GEN_SOURCE_HOLDS", hold)
+    put(nba, rows(4, p=.52))
+    shown = newest(nba, line=2.5)
+    assert len(shown) == 4
+    for r in shown:
+        s = r["scout"]
+        assert s["projection"] > 5 and s["units"] == s["units_model"] == 0
+        assert s["no_stake"] == "unmatched_forecast" and r["slip_ok"] is False
+    st, doc = make(nba, platform="prizepicks", type="power")
+    assert st == 200 and not picks(doc)
+
+
 def test_new_list_ratio_stops_power_build_and_recheck_without_changing_board(nba, monkeypatch):
+    # Exercise ratio protection independently when the inventory veto is rolled back.
+    monkeypatch.setenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", "0")
     from tests.test_gen_board_letters_1224 import newest
     put(nba, rows(4, p=.52))
     shown = newest(nba, line=2.5)

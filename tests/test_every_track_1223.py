@@ -139,13 +139,16 @@ def test_every_graded_line_passes_with_the_boards_own_numbers(ap, monkeypatch, h
         assert got["ok"], (r["market"]["stat"], got["problems"])
         assert got["current"]["shown"] == dict(grade=s["grade"], units=s["units"], p=s["p_side"], side=s["side"], projection=s["projection"],
                                                stake_reason=s["stake_reason"], version=grade_every.VERSION)
-        if not historical_floor and s.get("no_stake") in ("missing_history", "pair_research"):
+        if not historical_floor and s.get("no_stake") in ("missing_history", "pair_research", "unmatched_forecast"):
             personal.append(r)
             assert s["units"] == 0 and s["units_model"] == 0 and et._personal_only(r)
             if s.get("no_stake") == "missing_history":
                 assert all(not r["history"][k] for k in ("l5", "l10", "l20"))
                 if s["ap"] == "usual":
                     assert s["projection"] is None
+            elif s.get("no_stake") == "unmatched_forecast":
+                assert r["inventory_only"] and s["read_rev"] == "line-only" and not s.get("forecast_at")
+                assert s["validation"]["label"] == "Research grade"
             else:
                 assert r["inventory_only"] and " + " in r["player"]["name"]
             assert r["research_only"] is True and r["slip_ok"] is False

@@ -168,14 +168,24 @@ def _apply(rec, original):
     # A supplementary history estimate can replace a missing stat model for
     # comparison. It never clears a role, calibration, availability or price veto.
     missing = ap in COMPARABLE and _d(raw.get("hold")).get("short") in NO_FORECAST
+    # A listed history can still settle by exact game and player IDs even
+    # though the model never sized it. Eligibility here is personal only.
+    inventory = (rec.get("inventory_only") is True and rec.get("research_only") is True
+                 and rec.get("slip_ok") is False and not rec.get("price_ladder_only")
+                 and s.get("read_rev") == "line-only" and not s.get("forecast_at")
+                 and s.get("units") == 0 and s.get("no_stake") == "unmatched_forecast"
+                 and raw.get("no_stake") in (None, "unmatched_forecast"))
     blocked = (s.get("hold") or (raw.get("hold") and not missing)
-               or any(a.get(k) for a in (raw, s) for k in ("no_stake", "uncalibrated", "chance_withheld", "source_hold", "reliability",
+               or ((raw.get("no_stake") or s.get("no_stake")) and not inventory)
+               or any(a.get(k) for a in (raw, s) for k in ("uncalibrated", "chance_withheld", "source_hold", "reliability",
                                                             "letter_held", "unavailable", "side_unavailable", "shadow", "hltv_retry"))
                or any(_d(a.get("offer_fact")).get("actionable") is False for a in (s,raw))
                or rec.get("view_only") or (rec.get("inventory_only") and ap not in COMPARABLE)
                or _d(rec.get("state")).get("kind") not in (None, "fresh", "ok", "ready", "live"))
     if blocked:
         why, detail = raw.get("no_stake") or s.get("no_stake") or "model_hold", "The model has a hold on this offer."
+    elif inventory:
+        why, detail = "unmatched_forecast", "Research only. No sport model forecast matches this offer."
     elif ap in SOURCE_ONLY or q is None:
         why, detail = "source_only", "This estimate lacks a priced forecast."
     elif ref is None:
@@ -202,7 +212,7 @@ def _apply(rec, original):
             return dict(rec, scout=dict(s, units=cap, stake_reason=f"The model limits this line to {cap:g}U."))
         return rec
     record = {"version": VERSION, "reason": why, "side": side}
-    if not blocked and ap in COMPARABLE and s.get("ga") and why in ("entry_price", "comparison", "price_pending") and _manual_box(rec, side):
+    if not blocked and ap in COMPARABLE and s.get("ga") and (why in ("entry_price", "comparison", "price_pending") or inventory) and _manual_box(rec, side):
         record["manual"] = True
     if ref:
         record.update(be=round(ref[0], 6), basis=ref[1])

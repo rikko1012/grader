@@ -111,7 +111,7 @@ def _personal_only(rec):
             and not sc.get("std") and not rec.get("extra") and not rec.get("price_ladder_only"))
 
 
-def member_record(srv, sport, rec, snap=None, *, personal=False):
+def member_record(srv, sport, rec, snap=None, *, personal=False, facts_only=False):
     """The record as the board shows it (held rows first, as _member_body does), or None when the every-line layer left it alone."""
     if rec.get("price_ladder_only"):
         return None
@@ -124,6 +124,12 @@ def member_record(srv, sport, rec, snap=None, *, personal=False):
     sc = new.get("scout") or {}
     # A member can record a supported 0U research line without accepting
     # it for Auto-build. Only a fresh server-side decision sets manual.
+    # Show the same research side in a tracked slip and when comparing a
+    # proposed replacement. Neither call feeds expected value or the builder.
+    if (facts_only and on() and _personal_only(new) and sport in ("nba", "nfl")
+            and new.get("inventory_only") and sc.get("read_rev") == "line-only"
+            and sc.get("no_stake") == "unmatched_forecast" and not new.get("view_only")):
+        return new
     if (personal and on() and _personal_only(new)) or (sc.get("ga") == grade_every.MARK and (sc.get("sizing") or {}).get("manual") is True):
         return new
     return new if (sc.get("ga") == grade_every.MARK or one_side(new)) and (sc.get("units") or 0) > 0 else None
@@ -162,7 +168,7 @@ class MemberBoard:
         if grade_every.mark(self.sport) is None:
             return rec
         try:
-            return member_record(self.srv, self.sport, rec) or rec
+            return member_record(self.srv, self.sport, rec, facts_only=True) or rec
         except Exception:                                    # noqa: BLE001 - the row as it is
             return rec
 
@@ -208,7 +214,7 @@ def chance(srv, leg):
         else:
             got = _find(srv, sport, book, rid)
             snap, rec = (got["snap"], got["rec"]) if got else (None, None)
-        new = rec and member_record(srv, sport, rec, snap)
+        new = rec and member_record(srv, sport, rec, snap, facts_only=True)
         return _side_p(new["scout"], leg["side"]) if new else None
     except (KeyError, TypeError, ValueError):                 # advice is extra: a row it cannot read has none
         return None
