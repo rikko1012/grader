@@ -27,6 +27,7 @@ reads "unavailable"; it is never cached as an answer. No member id, and no write
 with logging off (autobuild_log dedupes by slip signature without its source, so a logged scan slip would hide the member's own
 later record of it)."""
 import json
+import math
 import os
 import threading
 import time
@@ -172,7 +173,7 @@ def _entry_slips(srv, e, allowed, sports, known, now=None):
     return head, d
 
 
-def ev_part(srv, allowed, pace=None):
+def ev_part(srv, allowed, pace=None, first_changed=None):
     """Ready slips for every verified entry, from the market sports in `allowed` only (model-only sports never enter an EV
     slip, so the part is shared by every member who sees the same market sports). The background scan passes pace(), called
     between entries to yield the CPU."""
@@ -185,10 +186,17 @@ def ev_part(srv, allowed, pace=None):
         out["state"] = "no_sports"
         return out
     mine = dict.fromkeys(sports, True)
-    known = we.known_books(srv)
+    # No required or weighted book filter on this scan. The EV document
+    # already contains its valid book options. Avoid opening four boards twice.
+    known = ()
     labels = {}
     for e in _ev_entries():
         head, d = _entry_slips(srv, e, mine, sports, known, now)
+        # A cold board or first direct read can publish while pricing the
+        # first entry. Recheck just this entry once on the published inputs.
+        # Any later change discards the mixed scan, never a stale receipt.
+        if not out["entries"] and first_changed is not None and first_changed():
+            head, d = _entry_slips(srv, e, mine, sports, known, now)
         out["entries"].append(head)
         out["priced_legs"] = max(out["priced_legs"], head["priced_legs"])
         # C12: each app's own count (the page prints the selected app's, never the larger app's)
@@ -212,6 +220,8 @@ def arb_part(srv, allowed, now=None, pace=None):
     from workspace_price_slips import draft
     now = time.time() if now is None else now
     st, body = wm.shared(srv)
+    if st == 503 and body == _BUSY:
+        raise _Deferred
     if st != 200:
         raise RuntimeError("market sheet unavailable")
     doc = wm.for_member(body, allowed, owner=False)
@@ -261,6 +271,7 @@ def part_keys(seen):
     return out
 
 
+_BUSY = b'{"error":"temporarily_busy"}'
 _RATE = {}                 # id(srv) -> {"c": count, "t": time, "busy": bool}
 _RATE_LOCK = threading.Lock()
 
@@ -305,7 +316,7 @@ def _pacer(srv=None, defer_until=0.0):
         st["used"] += d
         if d * PACE >= 0.001:                            # yield in proportion to real work; no fixed 2 ms floor per call
             time.sleep(min(MAX_PAUSE_S, d * PACE))       # (thousands of floor sleeps made a 0.3 s-CPU cycle take 12 s)
-        while st["deferred"] < MAX_DEFER_S and time.time() < defer_until and _busy(srv):
+        while not st.get("working") and st["deferred"] < MAX_DEFER_S and time.time() < defer_until and _busy(srv):
             time.sleep(BURST_WINDOW_S)                   # only a real burst waits (a quiet moment is re-checked next window)
             st["deferred"] += BURST_WINDOW_S
         st["last"] = time.thread_time()
@@ -313,35 +324,81 @@ def _pacer(srv=None, defer_until=0.0):
     return pace
 
 
-def _build_part(srv, key, pace=None):
-    """Build one part now and store it. A failure keeps the last good copy (its own as_of) - never an empty list over a good
-    one - until _trim drops it at keep_max_s(); the failure itself is never stored as an answer."""
-    kind, sports = key
-    t0, c0 = time.time(), time.thread_time()
-    allowed = dict.fromkeys(sports, True)
+class _Deferred(Exception):
+    """The nested sheet did not receive a memory reservation."""
+
+
+def _revision(srv, key, now):
+    """Only already-published inputs for these sports. Never poll a provider
+    or parse a board just to decide if a ready slip can still be served."""
+    import self_audit
     import workspace_ev as we
-    we._PACE.fn = pace                                   # this thread only: the shared pricing yields too
+    import workspace_listings as listing
+    import workspace_live_prices as live
+    import workspace_markets as wm
+    kind, sports = key
+    posted = tuple(row for _, rows in wm._published() for row in rows if row[0] in sports)
+    direct = tuple((lg, live.revision(live.cached(srv, lg, now)))
+                   for lg in sports if lg in we.MARKET_SPORTS)
+    apps = ()
+    if kind == "ev" and listing.enabled():
+        apps = tuple((lg, we._listing_mark(view)) for lg in sports if (view := listing._now(lg)))
+    return self_audit.gen(), posted, direct, apps
+
+
+def _usable(srv, key, entry, now):
+    return (entry is not None and now - entry["tried"] < SERVE_MAX_S
+            and (srv is None or entry.get("revision") == _revision(srv, key, now)))
+
+
+def _build_part(srv, key, pace=None):
+    """Only a single-flight leader reserves memory. A pressure denial is
+    transient. A failed read may keep a good answer only for the same inputs."""
+    import background_turn
+    import workspace_ev as we
+    kind, sports = key
+    allowed = dict.fromkeys(sports, True)
     if pace is not None:
-        pace()                                           # never start a part in the middle of a member burst
-    try:
-        part = ev_part(srv, allowed, pace) if kind == "ev" else arb_part(srv, allowed, t0, pace)
-    except Exception as e:                               # noqa: BLE001
-        part = {"state": "unavailable", "error": type(e).__name__, ("entries" if kind == "ev" else "pairs"): []}
-    finally:
-        we._PACE.fn = None
+        pace.state["working"] = True
+    with background_turn.allocation(440 if kind == "ev" else 650, optional=pace is not None) as admitted:
+        if not admitted:
+            return None
+        t0, c0 = time.time(), time.thread_time()
+        revision = _revision(srv, key, t0)
+
+        def first_changed():
+            nonlocal revision
+            current = _revision(srv, key, time.time())
+            if current == revision:
+                return False
+            revision = current
+            return True
+
+        we._PACE.fn = pace
+        try:
+            part = ev_part(srv, allowed, pace, first_changed) if kind == "ev" else arb_part(srv, allowed, t0, pace)
+        except _Deferred:
+            return None
+        except Exception as e:                           # noqa: BLE001
+            part = {"state": "unavailable", "error": type(e).__name__, ("entries" if kind == "ev" else "pairs"): []}
+        finally:
+            we._PACE.fn = None
     if pace is not None:
         pace()
     cpu = pace.state["used"] if pace is not None else time.thread_time() - c0
     t1 = time.time()
+    if revision != _revision(srv, key, t1):
+        return None                                      # do not publish a scan across a withdrawal
     nxt = t1 + CYCLE_S * max(1.0, cpu / CYCLE_CPU_S)
     with _LOCK:
         old = _PARTS.get(key)
-        if part.get("state") == "unavailable" and old and old["part"].get("state") == "ok":
+        if (part.get("state") == "unavailable" and old and old["part"].get("state") == "ok"
+                and old.get("revision") == revision):
             entry = dict(old, tried=t0, next=nxt, cpu=cpu, part=dict(old["part"], kept=True))
         else:
             part["as_of"] = _iso(t0)
             part["max_age_s"] = keep_max_s()
-            entry = {"t0": t0, "tried": t0, "next": nxt, "cpu": cpu, "part": part}
+            entry = {"t0": t0, "tried": t0, "next": nxt, "cpu": cpu, "part": part, "revision": revision}
         _PARTS[key] = entry
         _THREAD["last_cycle_s"] = round(t1 - t0, 3)
         _THREAD["last_cycle_cpu_s"] = round(cpu, 3)
@@ -350,12 +407,26 @@ def _build_part(srv, key, pace=None):
 
 
 def _ensure(srv, key, force=False, pace=None):
-    """One single-flight build of this part unless a current one exists (or force)."""
+    """Wait out a burst before taking either the flight or the reservation.
+    Members can replace a withdrawn copy while the background scan waits."""
     with _LOCK:
-        e = _PARTS.get(key)
-    if e is not None and not force and time.time() - e["tried"] < SERVE_MAX_S:
-        return e
-    return srv.shared(("ws_auto_part", key), lambda: (200, _build_part(srv, key, pace)), ttl=1)[1]
+        old = _PARTS.get(key)
+    if _usable(srv, key, old, time.time()):
+        if not force:
+            return old
+        if pace is not None:
+            pace()
+
+    def scan():
+        with _LOCK:
+            current = _PARTS.get(key)
+        if current is not old and _usable(srv, key, current, time.time()):
+            return 200, current
+        made = _build_part(srv, key, pace)
+        return (200, made) if made is not None else (503, _BUSY)
+
+    st, result = srv.shared(("ws_auto_part", key), scan, ttl=0)
+    return result if st == 200 else None
 
 
 def _trim(kind, entry, now):
@@ -370,8 +441,19 @@ def _trim(kind, entry, now):
         nxt = lim
 
     def alive(x):
+        # A receipt has an explicit quote deadline. Fail closed on a missing
+        # or malformed one and observe earlier offers, locks and starts too.
         t = _ts(x.get("expires_at"))
-        return t is None or t > now, t
+        if t is None or not math.isfinite(t):
+            return False, None
+        for row in (x, *(x.get("legs") or ())):
+            for field in ("start_utc", "lock_utc", "offer_until"):
+                if row.get(field) is not None:
+                    value = _ts(row[field])
+                    if value is None or not math.isfinite(value):
+                        return False, None
+                    t = min(t, value)
+        return t > now, t
 
     part = dict(part)
     if kind == "ev" and part.get("entries"):
@@ -399,7 +481,8 @@ def _trim(kind, entry, now):
 
 
 def _stamp_of(entries):
-    return tuple((k, e and e["t0"], e and e["tried"]) for k, e in entries)
+    # A publication can be replaced twice on the same clock tick.
+    return tuple((k, id(e), e and e["tried"]) for k, e in entries)
 
 
 def _stamp(seen):
@@ -407,7 +490,7 @@ def _stamp(seen):
         return _stamp_of((k, _PARTS.get(k)) for k in part_keys(seen))
 
 
-def _assemble(seen, now=None):
+def _assemble(seen, now=None, *, srv=None):
     """The served body for one sport set from its current parts, stored with the stamp of the parts it was made from."""
     now = time.time() if now is None else now
     keys = part_keys(seen)
@@ -424,7 +507,11 @@ def _assemble(seen, now=None):
         oldest = e["t0"] if oldest is None else min(oldest, e["t0"])
     doc["as_of"] = _iso(oldest if oldest is not None else now)     # the OLDEST part's build time; each part carries its own
     body = json.dumps(doc, default=str, separators=(",", ":")).encode()
+    if srv is not None and any(not _usable(srv, k, e, now) for k, e in entries):
+        return None
     with _LOCK:
+        if any(_PARTS.get(k) is not e for k, e in entries):
+            return None
         _STORE[seen] = {"stamp": _stamp_of(entries), "body": body, "expires": nxt}
     return body
 
@@ -432,8 +519,10 @@ def _assemble(seen, now=None):
 def _rebuild(srv, seen, force=True):
     """(200, body): the parts of this sport set (rebuilt now with force, else only the ones not current), assembled."""
     for k in part_keys(seen):
-        _ensure(srv, k, force=force)
-    return 200, _assemble(seen)
+        if _ensure(srv, k, force=force) is None:
+            return 503, _BUSY
+    body = _assemble(seen, srv=srv)
+    return (200, body) if body is not None else (503, _BUSY)
 
 
 # ------------------------------------------------------------------------------------------------------------- serve
@@ -472,7 +561,7 @@ def _loop():
                 hit = _STORE.get(seen)
             if hit is None or hit["stamp"] != _stamp(seen) or now >= hit["expires"]:
                 try:
-                    _assemble(seen, now)
+                    _assemble(seen, now, srv=srv)
                 except Exception as e:                   # noqa: BLE001
                     _THREAD["errors"] += 1
                     _THREAD["last_error"] = type(e).__name__
@@ -493,21 +582,22 @@ def start(srv):
     return True
 
 
-def _current(seen, hit, now):
+def _current(seen, hit, now, *, srv=None):
     """The stored body is still the answer: made from the parts held now, each built (or tried) within SERVE_MAX_S, and
     nothing in it has passed its age limit."""
     if hit is None or now >= hit["expires"]:
         return False
     with _LOCK:
         entries = [(k, _PARTS.get(k)) for k in part_keys(seen)]
-    if any(e is None or now - e["tried"] >= SERVE_MAX_S for _k, e in entries):
+    if any(not _usable(srv, k, e, now) for k, e in entries):
         return False
     return hit["stamp"] == _stamp_of(entries)
 
 
 def serve(srv, allowed, now=None):
     """(status, body) for one member: the current assembled answer for their sport set, else one single-flight build."""
-    seen = seen_of(allowed)
+    # Unrelated sports do not create additional stored documents or demands.
+    seen = tuple(sorted({sport for _, sports in part_keys(seen_of(allowed)) for sport in sports}))
     now = time.time() if now is None else now
     with _LOCK:
         if seen in _DEMAND or len(_DEMAND) < MAX_SETS:
@@ -516,9 +606,12 @@ def serve(srv, allowed, now=None):
             _USED[k] = now
         hit = _STORE.get(seen)
     start(srv)
-    if _current(seen, hit, now):
+    if _current(seen, hit, now, srv=srv):
         return 200, hit["body"]
-    return srv.shared(("ws_auto_doc", seen), lambda: _rebuild(srv, seen, force=False), ttl=1)
+    # shared is for coalescing only. Never let another TTL restore an expired
+    # receipt after _current has rejected it. A pressure miss gets the
+    # existing short failure backoff before the page's bounded GET retry.
+    return srv.shared(("ws_auto_doc", seen), lambda: _rebuild(srv, seen, force=False), ttl=0)
 
 
 def status():

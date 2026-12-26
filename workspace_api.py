@@ -4677,6 +4677,8 @@ def get_auto_slips(h, srv, q, member, scratch, name):
         st, body = workspace_auto.serve(srv, access(h, srv, q))
     except Exception:
         return h.send(503, {'error': 'Prices are unavailable just now.'})
+    if st == 503 and body == workspace_auto._BUSY:
+        return h.send(503, {'error': 'busy'})
     return h.send(st if st == 200 else 503, body if st == 200 else {'error': 'Prices are unavailable just now.'})
 
 
