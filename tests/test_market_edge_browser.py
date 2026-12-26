@@ -196,9 +196,11 @@ def test_expired_extra_price_leaves_independent_edge_and_next_best_price(browser
                     return dict(book="dabble", label="Dabble", short="DAB", line=line, price=None, needs=None)
                 b["after_expiry"] = {"over": [quote(5.5), b["over"]]}
                 b["over"] = quote(4.5)
-                b["expires_at"] = wb._iso(now + 120)
+                # Keep both expirations inside the document's 90s lifetime.
+                # A 125s jump must drop the entire document, tested separately.
+                b["expires_at"] = wb._iso(now + 18)
                 for n, line in enumerate((4.5, 5.5), 1):
-                    b["bk"].append(["Dabble", line, "dabble", "", None, {"expires_at": wb._iso(now + 120*n)}])
+                    b["bk"].append(["Dabble", line, "dabble", "", None, {"expires_at": wb._iso(now + 18*n)}])
                     b["ls"].append(["Dabble", line, "dabble"])
                 b["n"] += 1
         return rows
@@ -228,7 +230,7 @@ def test_expired_extra_price_leaves_independent_edge_and_next_best_price(browser
         }""")
         for token in ("5.5", "6.5"):
             p.evaluate("""() => {
-                window.elapsed += 125000;
+                window.elapsed += 20000;
                 document.dispatchEvent(new Event("visibilitychange"));
             }""")
             assert token in row.locator(".h-best-over").first.inner_text(timeout=3000)

@@ -971,10 +971,15 @@ export function mount(C) {
     const sports=raw.filter(w=>Object.hasOwn(SPORTS,w)), words=raw.filter(w=>!sports.includes(w));
     const terms=words.map(w=>({word:w,stats:statToken(w).split(' ')}));
     const box=new Set(terms.flatMap(o=>o.stats).filter(w=>BOX_STATS.has(w)));
-    return lastQuery={text,period,sports,terms,box,results:new WeakMap()};
+    // Preserve a saved multi-word player search while the last word is still
+    // being typed. Restrict the prefix to the player's own name, never a mix
+    // of short tokens from the opponent, market and event.
+    const playerPrefix=words.length>1&&words.at(-1).length<=2&&!box.size?words.join(' '):'';
+    return lastQuery={text,period,sports,terms,box,playerPrefix,results:new WeakMap()};
   }
   function searchFits(q,sport,market,who){
     if(q.sports.length&&!q.sports.every(s=>sport===s))return false;
+    if(q.playerPrefix&&typeof who!=='string'&&searchFold(who.player?.name).startsWith(q.playerPrefix))return true;
     const {names,box}=market;
     if(q.box.size&&box.some(w=>!q.box.has(w)))return false;
     return q.terms.every(({word,stats})=>{

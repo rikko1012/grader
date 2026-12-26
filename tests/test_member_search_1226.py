@@ -45,6 +45,13 @@ for(const [s,stat,label,query] of [
  assert(!searchLine(r,'nobody '+query),query);
 }
 const hs=row('cs2','hs','Headshots','maps_1_2');
+const numbered={...hs, player:{name:'Player 17',team:'Halcyon'}};
+assert(searchLine(numbered,'player 1'));
+assert(searchLine(numbered,'cs2 player 1'));
+assert(!searchLine(numbered,'nba player 1'));
+assert(!searchLine(numbered,'player 2'));
+assert(!searchLine(numbered,'player 1 map 1'));
+assert(searchLine({...numbered,player:{name:'Nikola Jokić'}},'nikola jo'));
 assert(searchLine(hs,'AJ hs maps 1-2'));
 assert(!searchLine(hs,'AJ hs map 1'));
 assert(!searchLine(hs,'hs maps 1 and 3'));
