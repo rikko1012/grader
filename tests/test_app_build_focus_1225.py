@@ -4,7 +4,28 @@ import re
 
 import pytest
 
+import server
+import tour_v2
 from tests.test_app_tour_1223 import env, kit, phone, site  # noqa: F401
+
+
+def test_only_the_app_marks_a_valid_archived_starting_pick():
+    builds = json.loads(server.web_file("v3/landing-multi3.json"))["builds"]
+    saved = next(b for b in builds if b["id"] == "around")
+
+    def marked(build, app=True):
+        mode, = tour_v2._modes({"builds": [build]}, {}, {"nba"}, {"underdog"}, app=app)
+        return [(i, leg) for i, leg in enumerate(mode["legs"]) if "anchor" in leg]
+
+    (index, leg), = marked(saved)
+    assert index == saved["anchor"] == 2 and leg["anchor"] is True
+    assert (leg["name"], leg["side"], leg["line"], leg["stat"]) == ("LeBron James", "over", 5.5, "Assists")
+    assert not marked(saved, app=False)
+    assert not marked(dict(saved, id="top"))
+    assert not marked(dict(saved, pick="LeBron James Over 6.5 Assists"))
+    assert not marked({k: v for k, v in saved.items() if k != "anchor"})
+    for invalid in (None, True, "2", 2.0, -1, 1, len(saved["legs"])):
+        assert not marked(dict(saved, anchor=invalid)), invalid
 
 
 def launch(phone, size=(393, 790), edit=None, site=None):
@@ -27,6 +48,26 @@ def launch(phone, size=(393, 790), edit=None, site=None):
 
 def mode(p):
     return p.evaluate("history.state.pgTour.mode")
+
+
+def assert_pin(root, rows, key):
+    pins = root.locator(f"{rows} .pick-pin")
+    assert pins.count() == (1 if key == "around" else 0)
+    if key == "around":
+        assert pins.is_visible()
+        assert root.locator(f"{rows}:has(.pick-pin) b").all_text_contents() == ["LeBron James"]
+
+
+def assert_selected_build(p, key):
+    assert p.locator(".modes [aria-pressed=true]").get_attribute("data-id") == key
+    assert_pin(p, "#slip .rmain", key)
+    names = p.locator('#slip button.rmain[aria-label*="Starting pick"] .rn b').all_text_contents()
+    assert names == (["LeBron James"] if key == "around" else [])
+    description = p.locator("#built").inner_text()
+    if key == "around":
+        assert description == "Built around LeBron James over 5.5 assists."
+    else:
+        assert "LeBron James" not in description
 
 
 def test_manual_swap_keeps_all_four_build_buttons_above_the_dock(phone):
@@ -65,10 +106,12 @@ def test_all_preview_pairs_keep_the_original_until_used(phone, size):
     p = launch(phone, size)
     data = json.loads(p.locator("#pg-tour-data").text_content())
     builds = {m["id"]: m for m in data["modes"] if m["legs"]}
+    assert set(builds) == {"top", "soon", "around", "mixed"}
     dialog = p.get_by_role("dialog", name="Compare builds")
     trigger = p.get_by_role("button", name="Compare builds", exact=True)
     for key, current in builds.items():
         p.locator(f".modes [data-id='{key}']").tap()
+        assert_selected_build(p, key)
         original = p.locator("#slip").inner_text()
         trigger.tap()
         assert dialog.is_visible()
@@ -80,6 +123,8 @@ def test_all_preview_pairs_keep_the_original_until_used(phone, size):
             dialog.locator(f"[data-id='{alternative}'][data-act=previewBuild]").tap()
             assert dialog.locator("[aria-pressed=true]").get_attribute("data-id") == alternative
             assert mode(p) == key and p.locator("#slip").inner_text() == original
+            assert_pin(dialog, ".diff-team > div", key)
+            assert_pin(dialog, ".diff-rows .rmain", alternative)
             fields = ("sport", "name", "match", "team", "stat", "line", "side", "per", "p", "g")
             common = [l["name"] for l in current["legs"] if current["app"] == candidate["app"]
                       and any(all(l.get(k) == r.get(k) for k in fields) for r in candidate["legs"])]
@@ -97,6 +142,7 @@ def test_all_preview_pairs_keep_the_original_until_used(phone, size):
                 })"""), (size, key, alternative)
         dialog.get_by_role("button", name="Close comparison").tap()
         assert not dialog.is_visible() and mode(p) == key
+        assert_selected_build(p, key)
     assert not p.context.away
 
 
@@ -114,6 +160,7 @@ def test_apply_moves_the_entire_build_into_the_receipt_and_back(phone):
     p.locator("[data-act=previewBuild][data-id=around]").tap()
     p.locator(".diff-use").tap()
     assert mode(p) == "around"
+    assert_selected_build(p, "around")
     assert not p.locator("#slip [aria-expanded=true]").count()
     assert "Underdog" in p.locator(".knob").inner_text()
     expected = p.locator("#slip .rn b").all_text_contents()
@@ -124,7 +171,27 @@ def test_apply_moves_the_entire_build_into_the_receipt_and_back(phone):
     p.go_back()
     p.go_back()
     assert p.locator("#slip .rn b").all_text_contents() == expected
+    assert_selected_build(p, "around")
     assert mode(p) == "around" and not p.context.away
+
+
+@pytest.mark.parametrize("markers", [{}, {2: "true"}, {1: True, 2: True}], ids=["missing", "malformed", "ambiguous"])
+def test_around_never_guesses_the_starting_pick(phone, site, markers):
+    def change(data):
+        around = next(m for m in data["modes"] if m["id"] == "around")
+        for leg in around["legs"]:
+            leg.pop("anchor", None)
+        for index, value in markers.items():
+            around["legs"][index]["anchor"] = value
+
+    p = launch(phone, edit=change, site=site)
+    p.locator(".modes [data-id=around]").tap()
+    assert mode(p) == "around" and "LeBron James" in p.locator("#slip").inner_text()
+    assert not p.locator('#slip .pick-pin, #slip [aria-label*="Starting pick"]').count()
+    assert "LeBron James" not in p.locator("#built").inner_text()
+    p.locator(".compare-builds").tap()
+    dialog = p.get_by_role("dialog", name="Compare builds")
+    assert dialog.is_visible() and not dialog.locator(".pick-pin").count()
 
 
 def test_projection_and_history_match_the_exact_offer(phone):

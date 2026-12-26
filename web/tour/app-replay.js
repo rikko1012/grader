@@ -110,6 +110,22 @@ window.pgReplay = function (t) {
     return Number.isFinite(p.proj) && h && h.n === 10 ?
       'Projection <b>' + one(p.proj) + '</b> · ' + Side(l.side) + ' in <b>' + h[l.side] + ' of the last 10</b>' : '';
   }
+  function startingPick(m) {
+    const marked = m.id === 'around' && m.legs.filter(l => l.anchor === true);
+    return marked && marked.length === 1 ? marked[0] : null;
+  }
+  function pinPick(group, selector, m) {
+    const first = startingPick(m);
+    if (!first) return;
+    const face = group.querySelectorAll(selector)[m.legs.indexOf(first)]?.querySelector('.face');
+    if (!face) return;
+    const wrap = document.createElement('span');
+    wrap.className = 'first-photo';
+    face.replaceWith(wrap);
+    wrap.append(face);
+    wrap.insertAdjacentHTML('beforeend',
+      '<span class="pick-pin" role="img" aria-label="Starting pick" title="Starting pick">' + icon('',m.icon) + '</span>');
+  }
   function showBuild(id, quiet) {
     const m = built.find(b => b.id === id);
     if (!m && !quiet) return;
@@ -131,17 +147,21 @@ window.pgReplay = function (t) {
     t.hang(m.legs.map(l => [l, l]), m.app, appName(m.app), -1, quiet ? '' : 'deal');
     // Show the exact team, period and threshold on demand. Each leg stays
     // attached to its original book, even if a name appears in two builds.
+    const first = startingPick(m);
     slip.querySelectorAll('.rmain').forEach((row, i) => {
       const b = document.createElement('button'), leg = m.legs[i];
       b.type = 'button'; b.className = 'rmain'; b.dataset.act = 'leg'; b.dataset.id = String(i);
       b.setAttribute('aria-expanded', 'false');
       b.setAttribute('aria-controls','leg-note');
       b.setAttribute('aria-label', leg.name + ', ' + Side(leg.side) + ' ' + one(leg.line) + ' ' + leg.stat +
-        ', model chance ' + one(leg.p) + '%, ' + leg.g + '. Check this leg.');
+        ', model chance ' + one(leg.p) + '%, ' + leg.g + (leg === first ? '. Starting pick' : '') + '. Check this leg.');
       b.append(...row.childNodes); row.replaceWith(b);
     });
+    pinPick(slip, '.rmain', m);
     showLeg(null);
-    $('#built').textContent = m.id === 'around' ? 'One pick anchors this build. Tap a row for details.' : m.description;
+    $('#built').textContent = first
+      ? 'Built around ' + first.name + ' ' + first.side + ' ' + one(first.line) + ' ' + first.stat.toLowerCase() + '.'
+      : m.id === 'around' ? 'Auto-build fills the slip around one selection.' : m.description;
     if (!quiet) {
       t.pluck(950, F.W * .62); t.buzz(10);
       t.speak(m.name + ' on ' + appName(m.app) + '. ' + m.legs.map(l => l.name + ' ' + Side(l.side) + ' ' + one(l.line)).join(', '));
@@ -216,6 +236,7 @@ window.pgReplay = function (t) {
       options.map(m => '<button type="button" data-act="previewBuild" data-id="' + esc(m.id) + '">' + esc(m.name) + '</button>').join('') + '</div>' +
       '<div class="diff-preview" aria-live="polite" aria-atomic="true"></div>' +
       '<button type="button" class="diff-use" data-act="useBuild">Use this build' + icon('next') + '</button>';
+    pinPick(d, '.diff-team > div', current);
     root.append(d);
     d.addEventListener('close', () => d.remove(), {once:true});
     d.addEventListener('click', e => {
@@ -239,6 +260,7 @@ window.pgReplay = function (t) {
       '<p>' + mix(current) + '<span class="sr"> changes to </span>' + icon('next') + mix(next) + '</p>' +
       '<div class="diff-rows" role="group" aria-label="Preview picks, model chances and grades">' +
       next.legs.map(l => t.row(l,l)).join('') + '</div>';
+    pinPick(comparison, '.diff-rows .rmain', next);
     const use = comparison.querySelector('.diff-use');
     use.dataset.id = next.id;
     use.setAttribute('aria-label','Use this build, ' + next.name);

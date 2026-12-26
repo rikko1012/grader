@@ -181,6 +181,15 @@ def _modes(source, day, sports, approved, *, app=False):
                         app=b.get("app"), seen=b.get("seen"), fit=b.get("fit"),
                         legs=[{**{k: r[k] for k in fields}, **{k: r[k] for k in detail if r.get(k)}} for r in b.get("legs", [])],
                         why=[pair["text"] for pair in b.get("pairs", [])]))
+        if app and b["id"] == "around":
+            # Carry the recorded selection with the leg. Its position can change
+            # between views, and the highest grade need not be the chosen pick.
+            legs, index = out[-1]["legs"], b.get("anchor")
+            if type(index) is int and 0 <= index < len(legs):
+                leg = legs[index]
+                pick = f'{leg["name"]} {leg["side"].title()} {leg["line"]:g} {leg["stat"]}'
+                if b.get("pick") == pick:
+                    leg["anchor"] = True
     return out
 
 

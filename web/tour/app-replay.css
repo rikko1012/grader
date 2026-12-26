@@ -169,6 +169,12 @@ dialog.build-diff{width:min(100%,474px);max-width:100%;max-height:calc(100dvh - 
 .diff-team .g{position:absolute;right:-11px;bottom:-1px;height:20px;min-width:20px;padding:0 4px;
  font-size:12px;border-radius:7px;background:#0e1c2c}
 .diff-team .retained .face{box-shadow:0 0 0 2px #102234,0 0 0 4px var(--under)}
+/* Same crosshair as the Build around a pick control. Keep the grade unobstructed. */
+.first-photo{position:relative;display:inline-grid;justify-self:start}
+.pick-pin{position:absolute;bottom:-2px;right:-3px;display:grid;place-items:center;width:17px;height:17px;
+ border-radius:50%;background:#8cd6ff;color:#062136;box-shadow:0 0 0 1.5px #0a1624;pointer-events:none}
+.pick-pin svg{width:14px;height:14px;stroke-width:2.6}
+.diff-team .pick-pin{left:-4px;right:auto}
 .diff-team .retained b{color:#97dcff}
 .diff-options{border-top:1px solid #badbff26;padding-top:20px}
 .diff-options button{min-height:51px;padding:6px 4px;text-wrap:balance;background:#b4d5ff0a;color:#bfd0e2;
