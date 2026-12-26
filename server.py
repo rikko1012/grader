@@ -4561,12 +4561,15 @@ def _current_cs2_feeds():
     return out
 
 
-def _shadow_row(r, g, v, row):
+def _shadow_row(r, g, v, row, *, pb=None):
     """audit-1215 #1 / #50: the stored row of a sr-bo3-2 shadow grade (grade_display.shadow_board_row: no side, chance,
     letter or stake) plus the model version / match of the grade it hides (regrade order, started-match drop). No
     player_id / nick: those make other_anchor / ud_id_map read a hidden shadow row (they skip rows without them)."""
     out = grade_display.shadow_board_row(r, g, v, time.time(), row.get("graded_at"))
     out.update({k: row.get(k) for k in ("graded_model", "match_start")})
+    if (pb or {}).get("data_source") == "hltv":
+        import cs2_research_listings
+        cs2_research_listings.bind(out, r, row, pb)
     return out
 
 
@@ -4797,7 +4800,7 @@ def board_forever():
                     # audit-1215 #1: a sr-bo3-2 shadow grade is never stored as a member row, not even while the steps
                     # below run (a board build in that window published its side / chance / letter / stake); #50: it
                     # carries its model / match so it is not regraded first as an "older model" after every restart
-                    BOARD[r["id"]] = (_shadow_row(r, g, v, row) if grade_display.bo3_shadow(g) else row)
+                    BOARD[r["id"]] = (_shadow_row(r, g, v, row, pb=pb) if grade_display.bo3_shadow(g) else row)
                     res["verdict"] = v
                     try:                                  # the hub card's copy of the classic card's panels (display only,
                         import cs2_card_ctx               # memory only; never a grade input - cs2_card_ctx.py)
@@ -4887,7 +4890,7 @@ def board_forever():
                     if grade_display.bo3_shadow(g):
                         # sr-bo3-2: a BO3.gg-route projection is logged exactly as above but never shown - the stored row has
                         # no side, so the board, slips, compare table and content book skip the line (admin sees it as SHADOW)
-                        BOARD[r["id"]] = _shadow_row(r, g, v, row)
+                        BOARD[r["id"]] = _shadow_row(r, g, v, row, pb=pb)
                 except Exception:
                     traceback.print_exc()
                 if len(BOARD) % 10 == 0:

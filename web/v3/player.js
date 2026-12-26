@@ -150,7 +150,7 @@
   function hmUrlOf(u) {
     var q = String(u).split('?')[1] || '', p = {};
     q.split('&').forEach(function (kv) { var i = kv.indexOf('='); if (i > 0) p[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); });
-    if (p.sport && p.sport !== 'cs2') return null;
+    if (p.facts === '1' || (p.sport && p.sport !== 'cs2')) return null;
     return MAIN[p.book] && p.id ? '/api/upgrade/player-maps?sport=cs2&book=' + encodeURIComponent(p.book) + '&id=' + encodeURIComponent(p.id) : null;
   }
   var HM_WAIT = 4000;     /* the card waits at most this long for the HLTV totals; later, they fill the same doc for the next repaint */
@@ -346,6 +346,7 @@
      Underdog / PrizePicks row from the doc's own book list; null = none (the card then shows no HLTV blocks, never a guess) */
   var MAIN = {underdog: 1, prizepicks: 1};
   function hmUrl(r, doc) {
+    if (r.cs2_research_only) return null;
     var book = r.offer.platform, id = r.offer.offer_id;
     if (!MAIN[book]) {
       var d = doc || DOCS[keyOf(r)], b = ((d && d.books) || []).filter(function (x) { return x && MAIN[x.platform] && x.row_id != null; })[0];
@@ -2813,6 +2814,7 @@
       return [tab[0], panels[tab[0] + 'Label'] || tab[1]];
     });
     var list = [['results', 'Results']].concat(r.sport === 'cs2' ? [['maps', 'Maps']] : [], r.sport === 'cs2' && V.duos ? [['duo', 'Head-to-head']] : [], g ? [['game', g.label]] : [], more, [['evidence', 'Evidence']], hubTabs);
+    if (r.cs2_research_only) list = list.slice(0, 1);
     return '<div class="v3p-tabs3__in" role="tablist" aria-label="Research">' + list.map(function (t) { return '<button type="button" role="tab" data-v3p-tab="' + esc(t[0]) + '" aria-selected="' + (t[0] === cur) + '">' + esc(t[1]) + '</button>'; }).join('') + '</div>';
   }
   /* evidence: what supports the side, what works against it, and context. Every item says its sample and whether it moved the grade. */
@@ -3038,7 +3040,7 @@
     var waits = false;                       /* this paint waits for research that is already in hand */
     /* Only enhance the accepted header doc. Prefetches and a previous offer must never
        supply a player's comparisons. A failed extension cannot remove the base card. */
-    if (head.__v3Card && doc && doc === head.__v3Card.doc && keyOf(r) === id) {
+    if (!r.cs2_research_only && head.__v3Card && doc && doc === head.__v3Card.doc && keyOf(r) === id) {
       if (V.splits) {
         try {
           study = V.splits.prepare({box: box, head: head, card: head.__v3Card.card, r: r, doc: doc, id: id, side: side, line: lineNum(r.offer.line),
@@ -3092,12 +3094,13 @@
     if (cur === 'game') { if (g.hub !== ht) cur = ht === 'overview' ? 'results' : ht; }
     else if (ht !== 'overview') cur = ht;
     else if (cur !== 'results' && cur !== 'maps' && cur !== 'evidence' && cur !== 'duo' && !isExtraTab(cur)) cur = 'results';
+    if (r.cs2_research_only) cur = 'results';
     T3[id] = cur; box.dataset.v3tab = cur; box.dataset.v3sport = r.sport || '';
     box.dataset.v3side = sideOf(r, st) || '';        /* chart colours: green = went the side on screen, red = missed it (owner 2026-12-04) */
     var strip0 = box.querySelector(':scope > .v3p-tabs3 > .v3p-tabs3__in'), left0 = strip0 ? strip0.scrollLeft : 0;
     var aboveTabs = dec || lead;
     /* bl-1222 (book-lines.js): every book's line, right under the selected line */
-    var books = V.bookLines && head.__v3Card ? V.bookLines(r, head.__v3Card, side, toText, schedule) : '';
+    var books = !r.cs2_research_only && V.bookLines && head.__v3Card ? V.bookLines(r, head.__v3Card, side, toText, schedule) : '';
     var lines0 = box.querySelector(':scope > .v3p-lines'), tall = moved && lines0 ? lines0.offsetHeight : 0;
     if (books) aboveTabs = put(box, 'v3p-lines', books, aboveTabs); else drop(box, 'v3p-lines');
     /* the new prop's books are being read: their place keeps its height until they are in */
@@ -3140,13 +3143,13 @@
     var gh = prof3Html(r, doc) + opp3Html(r, doc);
     if (gh) { anchor = put(box, 'v3p-game3', gh, anchor); anchor.classList.toggle('is-inline', !g); } else drop(box, 'v3p-game3');
     if (cur === 'game') openFx(box);
-    var ph = poolHtml(r, doc, id);
+    var ph = r.cs2_research_only ? '' : poolHtml(r, doc, id);
     if (ph) anchor = put(box, 'v3p-pool2', ph, anchor); else drop(box, 'v3p-pool2');
-    var ev = ev3Html(r, doc, st, id, false);
+    var ev = r.cs2_research_only ? '' : ev3Html(r, doc, st, id, false);
     if (ev) anchor = put(box, 'v3p-evfull3', ev, anchor); else drop(box, 'v3p-evfull3');
-    var grid = doc ? (r.sport === 'cs2' ? cs2Grid(r, doc) : genericGrid(r, doc)) : '';
+    var grid = doc && !r.cs2_research_only ? (r.sport === 'cs2' ? cs2Grid(r, doc) : genericGrid(r, doc)) : '';
     anchor = put(box, 'v3p-res3', grid + summaryHtml(r, doc), anchor);
-    if (r.sport === 'cs2') {
+    if (r.sport === 'cs2' && !r.cs2_research_only) {
       var mh = maps3Html(r, doc, id);
       if (mh) { anchor = put(box, 'v3p-maps', mh, anchor); mountArts(anchor); } else drop(box, 'v3p-maps');
       var th = mh ? tmhHtml(r, doc, id) : '';

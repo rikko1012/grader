@@ -885,6 +885,11 @@ export function mount(C) {
     }
     if(r.inventory_only)return Number.isFinite(r.inventory_until) && C.serverNow()<r.inventory_until*1000 ? null : 'Source needs a refresh';
     if(feed && feed.state!=='ok') return 'Source '+(feed.state||'unavailable');
+    // A current offer can have verified results without a released grade.
+    // Only this specific hold is visible. Expiry and all source holds win.
+    if(r.sport==='cs2'&&r.cs2_research_only===true&&r.offer.platform==='underdog'&&feed?.state==='ok'&&
+       r.state.kind==='held'&&r.scout?.hold?.code==='cs2_history'&&r.offer.expires_at&&
+       r.view_only===true&&r.slip_ok===false&&!r.scout.side&&!r.scout.grade&&!r.scout.units)return null;
     /* CS2 marks a line whose Grader side the app dropped as held ("Unavailable - side not offered") and the board left it off. It is
        shown as a Not offered row instead (owner 2026-11-12), like NBA / NFL: Grader's side and chance, no letter, stake, edge or add */
     if(r.state.kind==='held'&&/side not offered/i.test(r.state.reason||'')&&typeof notOffered==='function'&&notOffered(r)) return null;
@@ -1778,7 +1783,7 @@ export function mount(C) {
   /* ap-1 (scout.ap): a line graded by the every-prop layer has no saved forecast. et-1: on PrizePicks and Underdog its Add button puts
      it on the slip like any other pick (C.layerLeg; rollback SCOUT_EVERY_TRACK=0 = the button opens the card, as before) */
   const layerLeg=r=>!!C.layerLeg&&C.layerLeg(r);
-  const infoOnly=r=>!!r.exchange_only||!layerLeg(r)&&(!!r.inventory_only||!!r.scout?.ap&&!r.extra)||r.offer.platform===H.book&&isExchange(H.book)||
+  const infoOnly=r=>!!r.cs2_research_only||!!r.exchange_only||!layerLeg(r)&&(!!r.inventory_only||!!r.scout?.ap&&!r.extra)||r.offer.platform===H.book&&isExchange(H.book)||
     !layerLeg(r)&&researchSport(r)&&r.research_only&&!r.slip_ok&&!notOffered(r)&&!C.oneSided(r);
   const faceOf = (r,size) => C.faceHtml?C.faceHtml(r.sport,{id:r.player.id,key:r.player.key,name:r.player.name,team:r.player.team_abbr||r.player.team,size,cls:'h-face'}):'';
   const kindOf = r => C.lineKind?C.lineKind(r.offer.platform,r.market.line_type):'';
@@ -2219,6 +2224,7 @@ export function mount(C) {
   }
   function scoutCell(r) {
     const s=r.scout;
+    if(r.cs2_research_only)return '<div class="h-scout"><div class="h-direction-options"><span>View only</span></div><div class="h-scout-grade">'+holdChip(s)+'</div></div>';
     if(r.exchange_only&&!s.ap)return '<div class="h-scout"><div class="h-direction-options"><span>'+esc(r.comparison_only?H.research.exchange.quoteUnit(r):'Contract ask')+'</span></div><div class="h-scout-grade"><span class="h-grade-text">View only</span></div></div>';
     if(r.dota_estimate&&!s.side)return dotaCell(r);   /* SCOUT_DOTA_FORECAST_SHOW: the offered side(s) chance as information, never a pick; a lettered / Lean Dota row (dota-grades-on-1211: scout.side set) reads like every other graded row below */
     /* an extra book's line with no saved chance: the cell stays empty (no status sentence, owner rule 2026-10-16); with both chances
@@ -3827,6 +3833,7 @@ export function mount(C) {
   function openCard(id,tab='overview') {
     if(H.research?.exchange?.quoteSheet?.(id))return Promise.resolve();
     const r=rec(id);if(!r)return Promise.resolve();
+    if(r.cs2_research_only&&(unavailableReason(r)||C.started(r))){C.say('This line is no longer available.');return Promise.resolve();}
     setTimeout(()=>edgeIfStale([r.sport]),0);          /* after the card is marked open (edgeVisible) */
     const same=cardOpen()&&H.expanded===id;
     H.cardTab=CARD_TABS.some(t=>t[0]===tab)?tab:'overview';
@@ -4046,7 +4053,7 @@ export function mount(C) {
   }
   /* speed-1222: a CS2 card's research leaves with the tap (the slow one, 0.4-0.9 s). With early cards on (C.cardsReady) every sport's
      research already leaves beside the card's own read (upgrade.js researchShared), so this is the way only when they are off. */
-  const askWithTap=r=>{if(r.sport==='cs2'&&FAST&&!C.cardsReady?.())document.dispatchEvent(new CustomEvent('scout-card-ask',{detail:{record:r}}));};
+  const askWithTap=r=>{if(r.sport==='cs2'&&!r.cs2_research_only&&FAST&&!C.cardsReady?.())document.dispatchEvent(new CustomEvent('scout-card-ask',{detail:{record:r}}));};
   async function selectDetail(id) {
     const r=rec(id), parent=rec(H.expanded);
     if(!r||!parent||!(C.siblings(parent).some(x=>key(x)===id)||H.cardRecs?.has(id)))return;
@@ -4243,6 +4250,9 @@ export function mount(C) {
   }
   function decisionHtml(r) {
     const side=H.histSide, line=r.offer.line, s=r.scout, quotes=myBooks(C.siblings(r),r), on=C.onSlip(r);
+    if(r.cs2_research_only)return `<div class="h-dec-line"><span>${esc(r.offer.platform_label)}</span><b>${esc(line)}</b></div>
+      <div class="h-segment h-side-toggle" role="group" aria-label="Compare past results">${['over','under'].map(sd=>`<button data-hub="history-side" data-id="${sd}" aria-pressed="${side===sd}" ${r.offer[sd]?.offered?'':'disabled'}>${sideWord(sd)}</button>`).join('')}</div>
+      <div class="h-dec-act h-dec-view"><small><b>No grade.</b> ${esc(s.hold.reason)}</small></div>`;
     const pay=H.detailState==='ready'&&!H.detailReload&&C.cs2Pays?.(r,side);
     const marketOnly=!layerLeg(r)&&r.sport==='soccer'&&r.offer.platform==='underdog'&&(!r.offer.over.offered||!r.offer.under.offered);
     const eligible=!r.extra&&!offFact(r)&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r)&&r.offer[side].offered;   /* os-3: a line with no pick is never added */
@@ -6947,7 +6957,7 @@ export function mount(C) {
     'detail-add-other'(){const r=rec(H.detail);if(!r||r.extra||C.oneSided(r)||!r.scout.side||notOffered(r))return;const o=r.scout.side==='over'?'under':'over';
       if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[o]?.offered||r.offer[r.scout.side]?.offered)return;C.addLeg(r,o);refreshSlip();},
     'add-alt'(id){const r=rec(id),a=offeredAlt(r);if(!a)return;if(C.onSlip(a))return revealSlip(a);C.addLeg(a,nfSide(r));refreshSlip();paintBoard();if(cardOpen())paintDetail();},
-    'detail-add'(){const r=rec(H.detail);if(!r||r.extra)return;if(C.oneSided(r)||offFact(r))return;if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[H.histSide].offered)return;C.addLeg(r,H.histSide);refreshSlip();},
+    'detail-add'(){const r=rec(H.detail);if(!r||r.extra||r.cs2_research_only)return;if(C.oneSided(r)||offFact(r))return;if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[H.histSide].offered)return;C.addLeg(r,H.histSide);refreshSlip();},
     // alert notices open the same card as the board
     research(id){const r=rec(id);if(!r)return C.say('This offer is no longer on the board. Refresh to see current lines.');if(H.section!=='board')section('board');openCard(id);},
     books(id){openCard(id,'lines');},

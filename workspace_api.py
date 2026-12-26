@@ -343,7 +343,7 @@ def reset():
         sys.modules["board_first"].reset()
     _PRIVATE.clear()
     _SNAP.pop("publication_watch", None)
-    _SNAP.update(at=0.0, body=None, index={}, props={}, last={}, doc=None, gen=0, feeds={})
+    _SNAP.update(at=0.0, body=None, index={}, props={}, research_cards={}, last={}, doc=None, gen=0, feeds={})
     _HITS_DOC.update(body=None, at=0.0, ttl=HITS_TTL, key=None, cursor=0, rows={}, sigs={}, open=None, built_for=None, published=None)
     _hits_reset()
     _SLIP_POOL.clear()
@@ -740,8 +740,12 @@ def _build(srv):
             records.append(rec)
             index[(_book(x), str(x.get("id")))] = x
             props.setdefault((rec["event"]["id"], rec["player"]["key"], x.get("prop"), x.get("scope") or "12"), []).append((_book(x), str(x.get("id"))))
-    records.sort(key=scope_order)                # owner 2026-11-12: Maps 1-2 lines before Map 1 lines (stable: nothing else moves)
     feeds = {bk: _feed_state(srv, bk, docs.get(bk), bk in failed) for bk in BOOKS}
+    import cs2_research_listings
+    research = (cs2_research_listings.cards(srv, docs.get("underdog"), index, record_of)
+                if feeds.get("underdog", {}).get("state") == "ok" else {})
+    records.extend(rec for rec, _, _ in research.values())
+    records.sort(key=scope_order)                # owner 2026-11-12: Maps 1-2 lines before Map 1 lines (stable: nothing else moves)
     times = sorted(f["at"] for f in feeds.values() if f["at"])
     version = next((p.get("version") for p in docs.values() if p), None)
     body = json.dumps({"version": version, "board_at": times[0] if times else None, "feeds": feeds, "records": records,
@@ -750,7 +754,8 @@ def _build(srv):
         body = _SNAP["body"]                    # identical bytes: the same object, so nothing is compressed again
     import publication_watch
     audit = publication_watch.advance(_SNAP, records, time.time())
-    _SNAP.update(at=time.time(), body=body, index=index, props=props, publication_watch=audit, feeds=feeds, gen=_SNAP["gen"] + 1, ua=units_all.key())
+    _SNAP.update(at=time.time(), body=body, index=index, props=props, research_cards=research,
+                 publication_watch=audit, feeds=feeds, gen=_SNAP["gen"] + 1, ua=units_all.key())
     if _HITS_FILL["srv"] is not None:              # site audit N3: once /hits is read here, each new board is filled in the background
         _hits_kick(srv, _SNAP)
     return 200, body
@@ -2744,6 +2749,10 @@ def _line_for(srv, sport, book, rid):
         if pin and snap is not None:
             snap = dict(snap)
             state = (_research_cut(snap),)
+        if entry := ((snap or {}).get("research_cards") or {}).get((book, rid)):
+            import cs2_research_listings
+            doc = cs2_research_listings.card(srv, entry)
+            return (200, json.dumps(doc, separators=(",", ":")).encode()) if doc else None
         if snap is None or (book, rid) not in snap["index"]:
             return None
         fn = (lambda: _line_body(srv, book, rid, snap)) if pin else (lambda: _line_body(srv, book, rid))

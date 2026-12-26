@@ -1441,6 +1441,9 @@ def _slip_bound(rec, original):
 
 
 def view(rec, read=None, now=None):
+    if isinstance(rec, dict) and rec.get("cs2_research_only"):
+        import cs2_research_listings
+        return cs2_research_listings.display(rec)
     lock = _binding_offer(rec)
     if lock == "unavailable" and not _soccer_decision(rec):
         return _restricted_view(rec, "unavailable")
@@ -1804,7 +1807,8 @@ def _build(sport, body, base, now, drop, bindings, retry):
         spans.append((i, j))
         rec = as_offered(rec) if isinstance(rec, dict) else rec
         try:
-            if isinstance(rec, dict) and not rec.get("price_ladder_only") and not rec.get("sleeper_listing_only") and not closed(rec, now):
+            if (isinstance(rec, dict) and not rec.get("price_ladder_only") and not rec.get("sleeper_listing_only")
+                    and not rec.get("cs2_research_only") and not closed(rec, now)):
                 k = prop_key(rec)
                 if k in known:
                     reads[k] = known[k]
@@ -1925,6 +1929,10 @@ def for_slips(sport, recs):
     never changed. Two spellings of one player are one prop, as in build()."""
     if not isinstance(recs, (list, tuple)):
         recs = list(recs)
+    if sport == "cs2" and any(isinstance(r, dict) and r.get("cs2_research_only") for r in recs):
+        # Preserve the parallel source list's positions, never infer a selection.
+        priced_rows = iter(for_slips(sport, [r for r in recs if not (isinstance(r, dict) and r.get("cs2_research_only"))]))
+        return [view(r) if isinstance(r, dict) and r.get("cs2_research_only") else next(priced_rows) for r in recs]
     if sport == "soccer" and enabled():
         recs = [dict(_restricted_view(r, d), slip_ok=False) if (d := _soccer_decision(r)) else r for r in recs]
     if not enabled() or not (standard_line.on() or pays_on() or one_on()):
@@ -2259,6 +2267,8 @@ def _read_of(sport, k):
 
 def member_row(sport, rec):
     """One board or tab record with the grade and stake the board shows, for the card's list of every app's line."""
+    if isinstance(rec, dict) and rec.get("cs2_research_only"):
+        return view(rec)
     if isinstance(rec, dict) and rec.get("sleeper_listing_only"):
         return _listed_quote(rec)
     base = _OUT.get((sport, None)) if enabled() else None
@@ -2376,6 +2386,8 @@ def _card(sport, body):
         rec = doc.get("record") if isinstance(doc, dict) else None
         if not isinstance(rec, dict) or not isinstance(rec.get("offer"), dict):
             return body
+        if sport == "cs2" and rec.get("cs2_research_only"):
+            return body  # Separate factual card. No model, companion grade or price lookup.
         base = _OUT.get((sport, None)) or {}
         new = view(rec, _read_of(sport, prop_key(rec)))
         hit = new is not rec

@@ -979,7 +979,7 @@
      whatever features.ga_guards says (it exists only under SCOUT_GA_ROW_FLAGS), so each rollback restores #499 on its own. */
   const gaGuards = () => R.me?.features?.ga_guards === true;
   const gaRow = (r) => { const s = (r && r.scout) || {}; return !!(s.ga || s.no_stake === 'grade_only' || (r && r.research_only && r.slip_ok !== true)); };
-  const gaBlocked = (r) => ["missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(r?.scout?.no_stake) || gaGuards() && gaRow(r);
+  const gaBlocked = (r) => ["cs2_history", "missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(r?.scout?.no_stake) || gaGuards() && gaRow(r);
   /* gen-1 (features.gen_all; rollback SCOUT_GEN_ALL_SPORTS=0): in the newer sports the generator picks from the board's own grades, so
      a slip takes these rows there. Alerts, highlights and the released sports keep gaBlocked. */
   const newerGen = (r) => R.me?.features?.gen_all === true && !!R.me.features.new_sports?.[r && r.sport];
@@ -990,8 +990,9 @@
     && ["A+", "A", "A-", "B+", "B"].includes(s.grade) && s.units > 0 && !s.hold && !s.std && !s.letter_held && !s.chance_withheld && !r.extra && r.state?.kind === "ok"
     && (r.market?.line_type || "standard") === "standard" && o.over?.offered && o.under?.offered && slipOffer(r)
     && !(r.inventory_only && (r.view_only || !r.history?.l10 || !/^(nba|nfl):espn:\d+$/.test(String(r.event?.id))))); };
-  const autoBlocked = (r) => ["missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(r?.scout?.no_stake) || !!(r?.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));
+  const autoBlocked = (r) => ["cs2_history", "missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(r?.scout?.no_stake) || !!(r?.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));
   function addRefusal(rec, side) {
+    if (rec.cs2_research_only) return rec.scout.hold.reason;
     const open = layerLeg(rec);                /* et-1: the every-line layer's grade is a slip pick; each older reason below stays for every other row */
     if (!open && rec.scout?.ga && rec.slip_ok === false && rec.manual_track !== true) return 'Model grade only. This line is excluded from slips.';
     if (R.boards[rec.sport]?.refreshFailed || R.boards[rec.sport]?.error || R.boards[rec.sport]?.early)
@@ -2562,14 +2563,14 @@
     if (doc) return Promise.resolve(doc);
     if (LINE_INFLIGHT[k]) return LINE_INFLIGHT[k];
     const p = researchRead(rec, k, again);
-    if (cardsReady() && !again && !alone) try { window.scoutCards.beside(rec, stillRow(rec)); } catch (e) { /* the card asks for it itself */ }
+    if (!rec.cs2_research_only && cardsReady() && !again && !alone) try { window.scoutCards.beside(rec, stillRow(rec)); } catch (e) { /* the card asks for it itself */ }
     LINE_INFLIGHT[k] = p;
     const clear = () => { if (LINE_INFLIGHT[k] === p) delete LINE_INFLIGHT[k]; };
     p.then(clear, clear);
     return p;
   }
   async function researchRead(rec, k, ahead) {
-    const doc = await api(`line?${rec.sport === "cs2" ? "" : "sport=" + rec.sport + "&"}book=${encodeURIComponent(rec.offer.platform)}&id=${encodeURIComponent(rec.offer.offer_id)}`);
+    const doc = await api(`line?${rec.sport === "cs2" ? "" : "sport=" + rec.sport + "&"}book=${encodeURIComponent(rec.offer.platform)}&id=${encodeURIComponent(rec.offer.offer_id)}${rec.cs2_research_only ? "&facts=1" : ""}`);
     // A refresh may return a different revision. Never chart/add it as the selected offer.
     const now = doc.record, on = cardsReady();
     /* a tap that was handed an early copy which is not what its row says: the copy goes and the card is read, once, as always */
@@ -2602,7 +2603,7 @@
     if (!cardsReady()) return "stop";
     if (Date.now() < AHEAD.stop) return "stop";
     const V = window.scoutCards;
-    const due = recs.filter((r) => { const a = cardAge(r), k = researchKey(r); return (a == null || (renew && a >= renew)) && !LINE_INFLIGHT[k] && AHEAD.tried.get(k) !== rowSig(r); });
+    const due = recs.filter((r) => { if (r.cs2_research_only) return false; const a = cardAge(r), k = researchKey(r); return (a == null || (renew && a >= renew)) && !LINE_INFLIGHT[k] && AHEAD.tried.get(k) !== rowSig(r); });
     if (!due.length) return AHEAD.batch === false ? "single" : "ok";
     const rest = (ms) => { AHEAD.stop = Date.now() + ms; return "stop"; };
     new Set(due.map((r) => r.sport)).forEach((s) => V.odds(s));

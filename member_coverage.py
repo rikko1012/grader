@@ -555,8 +555,8 @@ def _origin(sport, raw, snap, now, listing=None):
         raw = cached[0]
     index = snap.get("index")
     if _same_document(snap.get("body"), raw):
-        cards = snap.get("pending_cards")
-        if sport in ("soccer", "tennis") and index is not None and cards:
+        cards = snap.get("research_cards") if sport == "cs2" else snap.get("pending_cards")
+        if sport in ("soccer", "tennis", "cs2") and index is not None and cards:
             # Same fallback as workspace_expansion's member card lookup.
             return True, ChainMap(index, cards), (id(index), id(cards))
         return True, index, id(index)
