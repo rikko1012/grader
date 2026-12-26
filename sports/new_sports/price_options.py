@@ -14,6 +14,12 @@ def _encode(obj):
     return json.dumps(obj, separators=(",", ":"), sort_keys=True, allow_nan=False).encode()
 
 
+def _size(obj):
+    # Length only. ASCII escapes are one byte each and key order cannot
+    # change the size. Do not re-sort or copy the whole member doc to bytes.
+    return len(json.dumps(obj, separators=(",", ":"), ensure_ascii=True, allow_nan=False))
+
+
 def _group(o):
     return o["platform"], o["event_id"], o["player_id"], o["stat"], o["scope"]
 
@@ -211,12 +217,26 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             if lock:
                 tmp["source_lock"] = lock
             bare.append(tmp)
+    counts = doc.get("counts") if sport == "nhl" and directory is not None else None
+    if counts is not None:
+        counts["nhl_pp_candidates"] = len(bare)
     if not bare or room < 400 or deadline <= time.monotonic():
+        if counts is not None and bare:
+            counts["nhl_pp_size_deferred" if room < 400 else "nhl_pp_time_deferred"] = len(bare)
         return out
     from . import member_research
     try:
-        member_research.attach(directory, sport, bare, member._iso(now), room, deadline-time.monotonic())
+        metrics = {}
+        options = {"nhl_prices": True, "metrics": metrics} if sport == "nhl" else {}
+        member_research.attach(directory, sport, bare, member._iso(now), room, deadline-time.monotonic(), **options)
+        if counts is not None:
+            for name in ("history_time_deferred", "history_size_deferred", "nhl_elapsed_ms", "nhl_box_reads",
+                         "nhl_detail_reads", "history_read_errors"):
+                if name in metrics:
+                    counts["nhl_pp_" + name.split("_", 1)[1]] = metrics[name]
     except Exception:  # A broken optional history store must never block a fresh offer.
+        if counts is not None:
+            counts["nhl_pp_unavailable"] = len(bare)
         return out
     for entry, row in zip(refs, bare):
         log = row.get("research_log")
@@ -234,6 +254,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             room -= size
         elif lock:
             entry[0] = None  # never drop an earlier lock to fit an optional market
+    if counts is not None:
+        counts["nhl_pp_logs"] = sum(bool(e[0] and e[2] and e[2][3]) for e in refs)
     return [r for r in out if r[0] is not None]
 
 
@@ -244,7 +266,7 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
         return
     try:
         deadline = time.monotonic() + max(0.0, min(seconds, 3.0))
-        available = max_bytes - len(_encode(doc))
+        available = max_bytes - _size(doc)
         room = min(wire.MAX_WIRE, available - 1024)
         result = {}
         for app in (wire.UD, wire.PP):

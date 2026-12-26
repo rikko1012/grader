@@ -123,15 +123,15 @@ def _nhl_repeats(rows):
 
 
 def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
-           form_deadline=None, pending_hockey=None):
+           form_deadline=None, pending_hockey=None, nhl_prices=False):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
     with store.history_batch(reuse_nhl=(sport == "nhl"), reuse_cfb=(sport == "cfb")) as history:
         return _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs,
-                       form_deadline, pending_hockey)
+                       form_deadline, pending_hockey, nhl_prices)
 
 
 def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
-            form_deadline=None, pending_hockey=None):
+            form_deadline=None, pending_hockey=None, nhl_prices=False):
     from . import splits
     path = directory / "history.db"
     split_db = directory / "splits" / "history.db"
@@ -183,7 +183,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             k = (o["platform"], o["event_id"])
             locks[k] = min(locks.get(k, lock), lock, key=identity.instant)
     titles = {e["id"]: (e.get("context") or {}).get("title_id") for e in events}
-    tags = _history_tags(events)
+    # Alternate-only rows transport a log and an event lock. H2H and
+    # line-specific card summaries never cross this wire.
+    price_reader = research.nhl_price_reader() if nhl_prices and sport == "nhl" else None
+    tags = {} if price_reader else _history_tags(events)
     memo = {}
     split_pairs = []
     attached = 0
@@ -411,6 +414,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 card = {"games":final_values.games(o,proof,prior_games(pid),as_of)}
             elif extra:
                 card = {"games":cod_extra.card(o,proof,prior_games,titles[eid],as_of,scores)}
+            elif price_reader and o["scope"] == "full_game":
+                card = {"games": price_reader(prior_games(pid), o, proof, as_of)}
             else:
                 card = research.card(prior_games(pid), sport, pid, o["stat"], o["line"], o["scope"],
                                      positions=maps, before=o["start"], known_by=as_of, game_limit=120,
@@ -435,7 +440,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     and o.get("revision") and len(logs) < 96):
                 # Keep bounded references for the optional final pass. No new history reads.
                 logs[row["row_id"]] = ([o["revision"], pid, eid, o["stat"], o["scope"]], card["games"][:20])
-            if proof.get("opponent_id") is not None:
+            if not price_reader and proof.get("opponent_id") is not None:
                 meetings = [g for g, raw in zip(games, card["games"]) if _against(raw, proof, tags)][:10]
                 if meetings:
                     size = len(json.dumps(meetings).encode()) + 30

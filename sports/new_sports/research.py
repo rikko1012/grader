@@ -27,19 +27,7 @@ MARKETS['cfb'].update({k:(k,) for k in ('rush_td','rec_td','longest_rush','longe
 LOG_ONLY={"nhl":{"minutes":("minutes",)}}
 
 
-def card(rows, sport, player_id, market, line, scope='full_game', positions=None, *, before,context_filter=None,
-         known_by=None,game_limit=200,include_map_stats=False,include_box_stats=False):
-    """A line-specific log, actual denominators and data provenance for the existing card.
-
-    before is the prop's start time. Current research can use records collected later
-    than their games; backtesting must additionally enforce known_at separately.
-    """
-    parts=MARKETS.get(sport,{}).get(market) or LOG_ONLY.get(sport,{}).get(market)
-    if not parts or number(line) is None:
-        raise ValueError('unsupported research market or line')
-    if isinstance(game_limit,bool) or not isinstance(game_limit,int) or not 20<=game_limit<=200:
-        raise ValueError('research game limit must be 20..200')
-    line = number(line)
+def _revisions(rows, sport, player_id, before, known_by):
     cutoff=datetime.fromisoformat(before.replace('Z','+00:00'))
     if cutoff.tzinfo is None:raise ValueError('timezone required')
     knowledge = datetime.fromisoformat(known_by.replace('Z','+00:00')) if known_by else None
@@ -56,8 +44,55 @@ def card(rows, sport, player_id, market, line, scope='full_game', positions=None
         old=revisions.get(key)
         if old is None or datetime.fromisoformat(r['known_at'].replace('Z','+00:00')) >= datetime.fromisoformat(old['known_at'].replace('Z','+00:00')):
             revisions[key]=r
+    return revisions.values()
+
+
+def nhl_price_reader():
+    """One current skater's time-filtered boxes, local to one pinned read."""
+    previous = None
+
+    def read(rows, o, proof, as_of):
+        nonlocal previous
+        market = o['stat']
+        parts = MARKETS['nhl'].get(market) or LOG_ONLY['nhl'].get(market)
+        if (o.get('sport') != 'nhl' or o.get('platform') != 'prizepicks' or o['scope'] != 'full_game'
+                or not parts or len(parts) != 1 or number(o['line']) is None):
+            raise ValueError('unsupported full-game price')
+        # This runs only after the offer independently resolved. Reuse no
+        # player matching, calculated value, event history or point estimate.
+        key = (proof['player_id'], proof['event_id'], proof.get('team_id'), proof.get('opponent_id'),
+               o['player_id'], o['event_id'], o['team'], o['opponent'], o.get('role'), o['start'], as_of)
+        if previous is None or previous[0] is not rows or previous[1] != key:
+            values = _revisions(rows, 'nhl', proof['player_id'], o['start'], as_of)
+            boxes = sorted((r for r in values if r['scope'] == 'full_game'),
+                           key=lambda r: datetime.fromisoformat(r['start'].replace('Z', '+00:00')), reverse=True)
+            previous = rows, key, boxes
+        games = []
+        for r in previous[2]:
+            value = number(r['stats'].get(parts[0]))
+            if value is not None:
+                games.append({'event_id': r['event_id'], 'start': r['start'], 'opponent': r['opponent'],
+                              'value': 0 + value, 'known_at': r['known_at'], 'context': r['context']})
+        return games[:120]
+
+    return read
+
+
+def card(rows, sport, player_id, market, line, scope='full_game', positions=None, *, before,context_filter=None,
+         known_by=None,game_limit=200,include_map_stats=False,include_box_stats=False):
+    """A line-specific log, actual denominators and data provenance for the existing card.
+
+    before is the prop's start time. Current research can use records collected later
+    than their games; backtesting must additionally enforce known_at separately.
+    """
+    parts=MARKETS.get(sport,{}).get(market) or LOG_ONLY.get(sport,{}).get(market)
+    if not parts or number(line) is None:
+        raise ValueError('unsupported research market or line')
+    if isinstance(game_limit,bool) or not isinstance(game_limit,int) or not 20<=game_limit<=200:
+        raise ValueError('research game limit must be 20..200')
+    line = number(line)
     selected=[]
-    for r in revisions.values():
+    for r in _revisions(rows, sport, player_id, before, known_by):
         if any(r.get('context',{}).get(k)!=v for k,v in (context_filter or {}).items()):continue
         vals=[number(r['stats'].get(k)) for k in parts]
         if any(v is None for v in vals):continue
