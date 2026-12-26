@@ -88,7 +88,9 @@ def test_cs2_search_aliases_and_saved_view_restore(phone):
     assert p.locator(ROW).count() == 3
     p.locator('#hub-sports [data-id="nba"]').click()
     p.wait_for_function("location.hash.includes('sport=nba')")
-    assert not nav.count() and p.locator("#hub-stat").input_value() == "all"
+    # The market rail belongs to every sport. No CS2 shortcut or filter may follow us to NBA.
+    assert not nav.locator(HS).count() and not nav.locator(KILLS).count()
+    assert p.locator("#hub-stat").input_value() == "all"
     assert not p.errors
 
 

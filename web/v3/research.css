@@ -1467,6 +1467,14 @@ html[data-ui-v3] #u-hub .rx-markets-nav[hidden]{display:none!important}
   overscroll-behavior-inline:contain;position:relative;padding-right:18px;mask-image:linear-gradient(to right,#000 calc(100% - 16px),transparent)
 }
 #u-hub .rx-market-rail::-webkit-scrollbar{display:none}
+/* Keep All, Headshots and Kills visible together. Only overflow rails need
+   the trailing fade. The Markets button keeps its icon, count and aria-label. */
+#u-hub .rx-markets-nav:has([data-rid="cs2|hs"]) button{min-height:44px}
+#u-hub .rx-market-rail:has(>[data-rid="cs2|hs"]):not(:has(>:nth-child(4))){mask-image:none;padding-right:0}
+@media(max-width:359px){
+  #u-hub .rx-markets-nav:has([data-rid="cs2|hs"]) .rx-markets-open{min-width:44px}
+  #u-hub .rx-markets-nav:has([data-rid="cs2|hs"]) .rx-markets-open span{display:none}
+}
 #u-hub .rx-market-wait{color:var(--sc-muted);font-size:13px;padding-inline:6px}
 html[data-ui-v3] dialog.rx-sheet[data-kind=markets] footer{gap:8px}
 dialog.rx-sheet .rx-market-rates{display:flex;align-items:center;gap:4px;letter-spacing:-.01em;font-size:13px;color:var(--sc-muted)}

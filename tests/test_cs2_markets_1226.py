@@ -13,11 +13,13 @@ const load=f=>fs.readFileSync('web/'+f+'.js','utf8').replace(/\r\n/g,'\n');
 const rows=JSON.parse(fs.readFileSync(0,'utf8')), hub=load('upgrade-hub'),rx=load('v3/research');
 function part(s,a,b){const i=s.indexOf(a),j=s.indexOf(b,i+1);assert(i>=0&&j>i,a);return s.slice(i,j);}
 const shared=part(hub,'  const fold=s=>','\n')+ '\n'+part(hub,'  const SEARCH_TEXT=','  const supplemental=');
-const real=part(rx,' function button(action',' const text=')+part(rx,'   const marketNav=','   function drawBar(');
+const real=part(rx,' function button(action',' const text=')+part(rx,'   const marketNav=','   bar.className=')+
+  part(rx,'   let directory=', '   function marketOptions(')+part(rx,'   function selectMarket(', '   function drawBar(');
 const H={sport:'cs2',stat:'all',book:'all',side:'all',q:'',view:'list'},pool=rows;
 let page=3,list=[],updates=0,notice='',hidden=new Set();
-const e=String,C={say:t=>notice=t},title={before(node){node.isConnected=true;}};
-const document={createElement:()=>({isConnected:false,remove(){this.isConnected=false;},setAttribute(){}})};
+const e=String,C={say:t=>notice=t},dlg={open:false},icon=()=>'',display=String,finite=Number.isFinite;
+const moreLink=()=>'',moreCount=()=>0;
+const document={createElement:()=>({lastElementChild:{},setAttribute(){}})};
 const opts=['all','cs2|hs','cs2|kills'];
 const field={options:opts.map(value=>({value})),dispatchEvent(evt){
   assert.equal(evt.type,'change');assert(evt.bubbles);H.stat=this.value;updates++;
@@ -34,7 +36,7 @@ function check(){
     list=pool.filter(r=>matches(r)&&env.matches(r,H));
     drawMarkets(mode);
     assert.equal(JSON.stringify(H),before);
-    return marketNav.isConnected?marketNav.html:'';
+    return marketNav.hidden?'':marketNav.html;
   };
   const count=(html,name,n)=>assert(html.includes(name+' <b>'+n+'</b>'),html);
   const all=draw();
@@ -46,7 +48,8 @@ function check(){
     selectMarket('cs2|'+stat);
     assert.equal(page,0);
     const html=draw('form');
-    assert.equal(list.length,n);assert(html.includes('data-rid="cs2|'+stat+'" aria-pressed="true"'));
+    assert.equal(list.length,n);
+    assert(html.split('<button').some(btn=>btn.includes('data-rid="cs2|'+stat+'"')&&btn.includes('aria-pressed="true"')));
     selectMarket('cs2|'+stat);assert.equal(H.stat,'all');draw();
   }
   const found=list.filter(r=>r.market.stat==='hs').length;
@@ -59,11 +62,13 @@ function check(){
   count(selected,'Kills',n);selectMarket('cs2|kills');draw();
   assert.equal(list.length,n);assert.equal(H.side,'over');assert.equal(H.book,'underdog');
   selectMarket('all');H.book='all';H.side='all';hidden.add('underdog');assert(!draw().includes('Kills'));hidden.clear();
-  H.stat='cs2|hs';H.q='no matching name';count(draw(),'Headshots',0);selectMarket('all');
+  H.stat='cs2|hs';H.q='no matching name';const empty=draw();
+  assert(!empty.includes('Headshots')&&empty.includes('data-rid="all"'));selectMarket('all');
   assert.equal(H.q,'no matching name');H.q='';draw();
   field.options=field.options.filter(o=>o.value!=='cs2|hs');selectMarket('cs2|hs');assert(notice);assert.equal(H.stat,'all');
   for(const mode of ['games','community','players','signals','gaps','defense'])assert.equal(draw(mode),'');
-  H.shown=[rows[0]];assert.equal(draw(),'');H.shown=null;assert(draw());
+  H.shown=[rows[0]];const loading=draw();
+  assert(loading.includes('rx-market-wait')&&!loading.includes('cs2|'));H.shown=null;assert(draw());
   for(const s of ['all','nba','lol','nfl']){H.sport=s;assert.equal(draw(),'');selectMarket('cs2|kills');assert.equal(H.stat,'all');}
 }
 eval(real+'\n('+check.toString()+')()');
