@@ -293,7 +293,7 @@ def _read_closing(now, path=None):
     p = Path(path) if path else cl.db_path()
     if not p.exists():
         return []
-    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
+    con = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
     try:
         return con.execute(
             "SELECT event_id, match_slug, settle_slug FROM closing_lines WHERE lock_utc >= ? AND COALESCE(sport, 'cs2') = 'cs2' "
@@ -1086,7 +1086,7 @@ def _base_load():
         return
     import json
     n = 0
-    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
+    con = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
     try:
         top = con.execute("SELECT COALESCE(MAX(id), 0) FROM line_usual_baseline").fetchone()[0]
         for status, body in con.execute(
@@ -1568,7 +1568,7 @@ def _cov_load():
     if not p.exists():
         return
     import json
-    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
+    con = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
     try:
         got = [json.loads(b) for (b,) in con.execute("SELECT body FROM line_usual_coverage ORDER BY id DESC LIMIT ?", (COVERAGE_KEEP,))]
         ats = [a for (a,) in con.execute("SELECT at FROM line_usual_coverage ORDER BY id DESC LIMIT ?", (COVERAGE_KEEP,))]
@@ -1765,7 +1765,7 @@ def admin_doc():
     p = db_path()
     if not p.exists():
         return doc
-    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
+    con = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
     con.row_factory = sqlite3.Row
     try:
         top = con.execute("SELECT COALESCE(MAX(id), 0) FROM line_usual").fetchone()[0]
@@ -2121,11 +2121,11 @@ def closing_report(now=None, closing_path=None, write=False, picks_con=None):
     p = db_path()
     if not p.exists():
         return doc
-    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
+    con = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
     cp = Path(closing_path) if closing_path else cl.db_path()
     ccon = None
     if cp.exists():
-        ccon = sqlite3.connect(f"file:{cp}?mode=ro", uri=True, timeout=5)
+        ccon = sqlite3.connect(cp.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
         ccon.row_factory = sqlite3.Row
     vals, cells, sample, fallbacks, recorded, uvals = {}, {}, [], 0, 0, {}
     pcon, own_p = picks_con, False

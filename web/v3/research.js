@@ -109,7 +109,7 @@
      (x.status==null||['open','active','trading'].includes(x.status));
    const hasAsk=x=>openQuote(x)&&x.offered===true&&finite(x.ask)&&x.ask>0&&x.ask<1;
    const quoteKinds={novig:'ask',kalshi:'ask',polymarket:'ask',fanduel:'decimal',betrivers:'decimal',
-     bovada:'decimal',hardrockbet:'decimal',draftkings:'decimal',epick:'decimal',dabble:'raw',
+     bovada:'decimal',unibet_au:'decimal',hardrockbet:'decimal',draftkings:'decimal',epick:'decimal',dabble:'raw',
      splash:'chance',sleeper:'multiplier',hotstreak:'multiplier'};
    const supportedQuote=id=>env.exchanges?.has(id)||(env.EXTRA||[]).some(x=>x.id===id);
    function priced(r,sd){
@@ -171,13 +171,21 @@
         !validIdentity(r))return;
      if(secondary&&(!r.exchange_only||!quoteKinds[o.platform]||o.price_kind!==quoteKinds[o.platform]))return;
      if([o.over,o.under].some(x=>typeof x?.offered!=='boolean'))return;
+     if(secondary&&[o.over,o.under].some(x=>!x.offered&&(x.ask!=null||x.price!=null||x.payout!=null)))return;
      const offered=['over','under'].filter(sd=>o[sd].offered);
      if(!offered.length||!offered.every(sd=>secondary?priced(r,sd):hasAsk(o[sd])))return;
      const seen=Date.parse(o.seen_at),limit=M.quoteUntil(r,now);
      if(!limit||!(seen<=now))return;
-     if(o.platform==='novig'&&(!secondary||offered.length!==2||o.over.ask+o.under.ask<=1||
-           Math.abs(o.line%1)!==.5))return;
-     const life=o.platform==='novig'?180000:(!secondary||o.price_kind==='ask'||o.platform==='dabble'||o.platform==='splash'||o.platform==='sleeper'?900000:1800000);
+     if(o.platform==='novig'){
+       if(!secondary||Math.abs(o.line%1)!==.5)return;
+       // Novig publishes a single resting side only for NHL and soccer. The
+       // other side has no price. Never infer it from the displayed ask.
+       if(offered.length===1){
+         if(!['nhl','soccer'].includes(r.sport))return;
+       }else if(o.over.ask+o.under.ask<=1+1e-9)return;
+     }
+     // novig_quotes.TTL is the outer bound. The offer can expire sooner.
+     const life=o.platform==='novig'?300000:(!secondary||o.price_kind==='ask'||o.platform==='dabble'||o.platform==='splash'||o.platform==='sleeper'?900000:1800000);
      let end=Math.min(limit,seen+life);
      for(const x of [o,m,t,r.state,...offered.map(sd=>o[sd])])if(x.expires_at!=null)end=Math.min(end,Date.parse(x.expires_at));
      if(now<end)return end;
@@ -196,18 +204,26 @@
        if(!resumeExchange&&H.section==='board')refresh();
      },Math.max(250,until-now+1));
    }
-   // Additional strikes are quotes only. They have no card in the ordinary
-   // indexes. Require the producer's exact revision, expiry and neutral read.
+   // grade_every.tail_body can add a display grade to a comparison row.
+   // Only that marked research payload can carry an overlay. The comparison
+   // index gets its own neutral copy, with neither a recommendation nor a stake.
+   const displayQuote=r=>r?.comparison_only===true&&r.exchange_only===true&&r.research_only===true&&
+     r.slip_ok===false&&r.scout?.ga==='ga-1'&&!r.scout.offer_fact&&!r.extra;
+   function quoteOnly(r){
+     return displayQuote(r)?{...r,scout:{side:null,grade:null,units:null,p_side:null,model_version:null,
+       hold:{label:'View only',short:'View only',reason:'Price for comparison only.'}}}:r;
+   }
    function ladderQuote(r,sport,platform='kalshi'){
-     const o=r?.offer,m=r?.market,s=r?.scout;
+     const o=r?.offer,m=r?.market,s=r?.scout,overlay=displayQuote(r);
      return r?.exchange_only===true&&r.sport===sport&&o?.platform===platform&&r.state?.kind==='ok'&&
        typeof o.offer_id==='string'&&/^s-[a-f0-9]{24}$/.test(o.offer_id)&&
        typeof o.revision==='string'&&/^d-[a-f0-9]{16}$/.test(o.revision)&&
-       typeof o.expires_at==='string'&&m?.line_type==='alternate'&&(m.period==='full_game'||r.comparison_only===true)&&
+       typeof o.expires_at==='string'&&(m?.line_type==='alternate'||(overlay&&m?.line_type==='standard'))&&
+       (m.period==='full_game'||r.comparison_only===true)&&
        typeof r.player?.name==='string'&&r.player.name.trim()&&r.event?.id_kind==='canonical'&&
        typeof r.key==='string'&&r.history&&s&&typeof s==='object'&&!Array.isArray(s)&&
        !r.slip_ok&&r.market_chance==null&&!r.parity&&!r.payout&&!s.offer_fact&&
-       ['side','p_side','p_over','p_under','p_push','projection','grade','units','model_version','stake_reason'].every(k=>s[k]==null);
+       (overlay||['side','p_side','p_over','p_under','p_push','projection','grade','units','model_version','stake_reason'].every(k=>s[k]==null));
    }
    function exchangeIndex(sport,now){
      const b=R.boards[sport];
@@ -263,7 +279,7 @@
        });
        const slot=r=>r.offer.platform+'|'+r.key;
        for(const r of candidates){track(key(r));track(slot(r));}
-       for(const r of candidates)if(!conflicts.has(key(r))&&!conflicts.has(slot(r)))accept(r);
+       for(const r of candidates)if(!conflicts.has(key(r))&&!conflicts.has(slot(r)))accept(quoteOnly(r));
      }
      exchangeBoards.set(b.recs,index);
      expireExchanges(index.until,now);
@@ -285,7 +301,8 @@
        e(o.source_period==='regulation'?'Regulation time':m.period_label||m.period)+'</p>'+
        '<p>'+e(r.event.label||[r.player.team,r.player.opponent].filter(Boolean).join(' vs '))+' · '+e(when(r.event.start_utc))+'</p>'+
        '<section class="rx-exchange"><h3>'+bookLogo(o.platform)+e(display(o.platform))+' · '+e(quoteUnit(r))+'</h3>'+prices+'</section>'+
-       (o.platform==='novig'?'<p>Price per $1 payout before fees. Both sides use the opposite resting bid.</p>':'')+
+       (o.platform==='novig'?'<p>Price per $1 payout before fees. Each ask uses the opposite resting bid.'+
+         (o.over.offered&&o.under.offered?'':' Only '+(o.over.offered?'Over':'Under')+' is priced.')+'</p>':'')+
        (o.platform==='dabble'?'<p>Dabble sets the final payout for the complete entry.</p>':'')+
        '<p>Checked '+e(when(o.seen_at))+'. View only. No grade or slip is available for this '+(o.price_kind&&o.price_kind!=='ask'?'line':'contract')+'.</p>';
    }
@@ -322,10 +339,12 @@
    };
    const host=$('hub-board-section'), title=host.querySelector('.h-table-title');
    const bar=document.createElement('nav'), area=document.createElement('div'), dlg=document.createElement('dialog');
+   const marketNav=document.createElement('nav');
+   marketNav.className='rx-markets-nav';marketNav.setAttribute('aria-label','Browse prop markets');marketNav.hidden=true;
    bar.className='rx-bar';bar.setAttribute('aria-label','Board research');
    area.className='rx-body';area.hidden=true;
    dlg.className='rx-sheet u-dialog';dlg.setAttribute('aria-labelledby','rx-title');
-   title.before(bar);title.after(area);document.body.appendChild(dlg);
+   title.before(bar,marketNav);title.after(area);document.body.appendChild(dlg);
    const updateArea=document.createElement('div');
    updateArea.hidden=true;bar.before(updateArea);
    let updates;
@@ -808,30 +827,219 @@
    const front=()=>slips?['board','form','community']:['board','form'];
    const paneIds=()=>[...front(),...Object.keys(panes).filter(id=>!front().includes(id))];
    const paneText=(id,from)=>id==='community'&&slips?'Slips members shared, with their grades':from[id];
-   // CS2 shortcuts use the board's own Market filter. Count offers before grouping players,
-   // keeping every other filter. A first-page preview cannot supply complete counts.
-   const marketNav=document.createElement('nav');
-   marketNav.className='rx-markets-nav';marketNav.setAttribute('aria-label','CS2 markets');
-   function drawMarkets(mode){
-     if(H.sport!=='cs2'||H.shown||!['board','form'].includes(mode)){marketNav.remove();return;}
-     const counts=new Map(), scope=H.stat==='all'?null:{...env.boardFilter(),stat:'all'};
+   // Every loaded offer, not just a player's first card. A market is always the hub's
+   // own sport|stat key, even when two fantasy providers use the same display name.
+   let directory=[], marketSearch='',marketTab='all',lastMarket='';
+   // Only a display preference. Store no player, member or betting information.
+   try{H.marketRates=localStorage.getItem('pg:market-rates')==='1';}catch{}
+   const marketText = s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
+   const fantasyMarket = r=>/fantasy/i.test(r.name+' '+r.id+' '+r.alias);
+   const shortMarkets={pra:'PRA',pr:'PTS + REB',pa:'PTS + AST',ra:'REB + AST',threes:'3PT made',stocks:'STL + BLK'};
+   const longMarkets={pra:'Points rebounds assists',pa:'Points assists',ra:'Rebounds assists',pr:'Points rebounds',threes:'Threes 3pt 3 pointers made',stocks:'Steals blocks',hs:'HS Headshots'};
+   const marketMatches=(r,q)=>[r.name,r.short,r.alias,longMarkets[r.stat],SPORTS[r.sport],r.sport,...r.apps,...Array.from(r.ids,labelOf)].some(s=>marketText(s).includes(q));
+   const marketLogos = ids=>{
+     const marks=Array.from(ids).slice(0,2).map(bookLogo).join('');
+     return marks?'<span class="rx-market-marks" aria-hidden="true">'+marks+'</span>':'';
+   };
+   function loadMarkets(){
+     const groups=new Map(), stat=H.stat||'all';
+     const scope=stat==='all'?null:{...env.boardFilter(),stat:'all'};
      for(const r of scope?pool:list){
-       if(r.sport!=='cs2'||(scope&&(!env.matches(r,scope)||!matches(r))))continue;
-       const stat=r.market.stat;
-       counts.set(stat,(counts.get(stat)||0)+1);
+       if(scope&&(!env.matches(r,scope)||!matches(r)))continue;
+       const id=r.sport+'|'+r.market.stat;
+       let x=groups.get(id);
+       if(!x){
+         const name=String(r.market.stat_label||r.market.stat),pair=String(r.player.name||'').includes(' + ');
+         const short=pair?name.replace(/\s*\(combo\)$/i,'')+' duo':shortMarkets[r.market.stat]||name;
+         x={id,name,short,pair,stat:r.market.stat,sport:r.sport,n:0,projected:0,apps:new Set(),ids:new Set(),alias:''};
+         groups.set(id,x);
+       }
+       x.n++;
+       if(finite(r.scout?.projection))x.projected++;
+       x.apps.add(r.offer.platform_label||display(r.offer.platform));
+       x.ids.add(r.offer.platform);
+       if(x.name!==r.market.stat_label&&r.market.stat_label)x.alias=r.market.stat_label;
      }
-     if(!counts.has('hs')&&!counts.has('kills')&&H.stat==='all'){marketNav.remove();return;}
-     const chip=(stat,name)=>{
-       const id='cs2|'+stat,n=counts.get(stat)||0;
-       return n||H.stat===id?button('market',name+' <b>'+n+'</b>',id,'aria-pressed="'+(H.stat===id)+'" title="'+n+' '+name+' '+(n===1?'line':'lines')+'"'):'';
+     return [...groups.values()].sort((a,b)=>Number(fantasyMarket(b))-Number(fantasyMarket(a))||b.n-a.n||a.id.localeCompare(b.id));
+   }
+   function drawMarkets(mode){
+     if(!['board','form'].includes(mode)){
+       marketNav.hidden=true;
+       return;
+     }
+     if(H.shown){
+       // A first-page packet has no reliable total. Keep the buttons in
+       // place. The same delegated first-page handler replays a tap after
+       // the complete board arrives, without showing partial markets.
+       marketNav.hidden=false;
+       setMarkup(marketNav,button('markets',icon('explore',15)+'<span>Markets</span>','',
+         'class="rx-markets-open" aria-label="Browse markets" aria-haspopup="dialog"')+
+         '<div class="rx-market-rail"><span class="rx-market-wait" role="status">Loading markets…</span></div>');
+       lastMarket='';
+       return;
+     }
+     directory=loadMarkets();
+     const current=directory.find(x=>x.id===H.stat);
+       marketNav.hidden=directory.length<2&&H.stat==='all'&&!moreCount(H.sport)&&!directory.some(x=>x.id==='cs2|hs');
+     if(!marketNav.hidden){
+       const all=button('markets',icon('explore',15)+'<span>Markets</span><b>'+directory.length+'</b>','',
+         'class="rx-markets-open" aria-label="Browse '+directory.length+' markets" aria-haspopup="dialog"');
+       const fantasy=directory.filter(fantasyMarket);
+       const single=H.sport!=='all';
+       // Keep the chosen market and All within a thumb's reach. Different
+       // scoring systems are separate choices in the provider chooser.
+       const options=single?directory.filter(x=>!fantasyMarket(x)&&x!==current):[];
+       // Surface Headshots beside All even when kills outnumber them or the player cards are grouped.
+       if(H.sport==='cs2')options.sort((a,b)=>Number(b.stat==='hs')-Number(a.stat==='hs'));
+       const chip=x=>button('market',(fantasyMarket(x)?marketLogos(x.ids):'')+e(x.short)+(x.id==='cs2|hs'||x.id==='cs2|kills'?' <b>'+x.n+'</b>':''),x.id,'title="'+e(x.name)+'" aria-pressed="'+(x.id===H.stat)+'"');
+       let promo='';
+       if(fantasy.length&&!(current&&fantasyMarket(current))){
+         const ids=new Set(fantasy.flatMap(x=>Array.from(x.ids)));
+         promo=fantasy.length===1&&single?chip(fantasy[0]):button('markets',marketLogos(ids)+'Fantasy','fantasy','aria-haspopup="dialog" aria-label="Browse fantasy markets"');
+       }
+       let rail=(current?chip(current):'')+promo+moreLink(H.sport)+options.map(chip).join('');
+       if(!single&&directory.some(x=>x.pair))rail+=button('markets','Duos','pairs','aria-haspopup="dialog" aria-label="Browse duo markets"');
+       const reset=button('market','All','all','aria-label="All markets" aria-pressed="'+(H.stat==='all')+'"');
+       setMarkup(marketNav,all+'<div class="rx-market-rail">'+reset+rail+'</div>');
+       if(lastMarket!==H.sport+'|'+H.stat){
+         lastMarket=H.sport+'|'+H.stat;
+         marketNav.lastElementChild.scrollLeft=0;
+       }
+     }
+     if(dlg.open&&dlg.dataset.kind==='markets')marketOptions();
+   }
+   function marketOptions(){
+     const results=dlg.querySelector('.rx-market-results');if(!results)return;
+     const q=marketText(marketSearch),seen=new Map();
+     for(const x of directory){
+       if((marketTab==='fantasy'&&!fantasyMarket(x))||(marketTab==='pairs'&&!x.pair)||q&&!marketMatches(x,q))continue;
+       if(!seen.has(x.sport))seen.set(x.sport,[]);
+       seen.get(x.sport).push(x);
+     }
+     const rows=[...seen].map(([sp,items])=>'<section><h3>'+e(SPORTS[sp]||sp.toUpperCase())+'</h3>'+
+       items.map(x=>{
+         const tag=x.pair&&!/combo/i.test(x.name)?' · Duo':'';
+         const detail=(x.apps.size===1?[...x.apps][0]:x.apps.size+' apps')+(x.projected?' · '+x.projected.toLocaleString('en-US')+' projected':'');
+         return button('market',(x.ids.size===1?marketLogos(x.ids):'')+'<span class="rx-market-copy">'+text(x.name+tag,detail)+'</span><span class="rx-market-size">'+x.n.toLocaleString('en-US')+(x.n===1?' line':' lines')+icon('arrow',15)+'</span>',x.id,'aria-pressed="'+(x.id===H.stat)+'"');
+       }).join('')+'</section>').join('');
+     const moreLinks=marketTab==='all'&&!q?(H.sport==='all'?allowed():[H.sport]).map(moreLink).join(''):'';
+     setMarkup(results,(moreLinks?'<section class="rx-browse-more">'+moreLinks+'</section>':'')+(rows||(!moreLinks?'<p role="status">No matching markets in this view.</p>':'')));
+     for(const b of dlg.querySelectorAll('[data-rx=market-tab]'))b.setAttribute('aria-pressed',String(b.dataset.rid===marketTab));
+   }
+   // Large slates keep the entire alternate catalog on the server. Search all
+   // of it on demand and discard the private rows as soon as this view closes.
+   let more=null,moreBack=null,moreTimer,moreExpire;
+   const moreTick=()=>W.scoutNow?.()??Date.now();
+   const moreCount=sp=>!['all','prizepicks'].includes(H.book)||H.book==='all'&&hide.includes('prizepicks')||
+     !allowed().includes(sp)?0:Number(R.boards[sp]?.coverage?.ladder_more)||0;
+   function moreLink(sp){
+     const n=moreCount(sp);
+     if(!n)return '';
+     return button('more-lines',marketLogos(['prizepicks'])+'More '+(H.sport==='all'?e(SPORTS[sp]||sp)+' ':'')+'lines',sp,'aria-haspopup="dialog"');
+   }
+   const moreState=()=>more&&dlg.open&&dlg.dataset.kind==='more-lines'&&allowed().includes(more.sp);
+   function dropMore(){
+     clearTimeout(moreTimer);clearTimeout(moreExpire);more=null;
+   }
+   function browseMore(sp,back){
+     if(!moreCount(sp)){C.say('The board has changed. Refresh for current lines.');return;}
+     dropMore();
+     const stat=back?.stat||'',player=back?.player||'';
+     more={sp,player,stat,offset:0,rows:new Map(),until:0,number:0};
+     openSheet('<h2 id="rx-title">More '+e(SPORTS[sp]||sp)+' lines</h2>'+
+       '<p class="rx-group-note">'+bookLogo('prizepicks')+'PrizePicks · Alternate lines only</p>'+
+       '<div class="rx-market-tools"><input type="search" data-rxf="more-player" aria-label="Search by player" autocomplete="off" maxlength="80" placeholder="Find a player" value="'+e(player)+'">'+
+       '<select aria-label="Stat" data-rxf="more-stat"><option value="">All stats</option></select></div>'+
+       '<div class="rx-market-results" aria-live="polite"></div>',
+       button('more-prev','Previous','','disabled')+'<span role="status"></span>'+button('more-next','Next','','disabled'),'more-lines');
+     requestMore(back?.offset||0,back?.selected);
+   }
+   async function requestMore(offset=0,focus=null){
+     if(!moreState())return;
+     clearTimeout(moreTimer);clearTimeout(moreExpire);
+     const ctx=more, req=++ctx.number, box=dlg.querySelector('.rx-market-results'),prev=dlg.querySelector('[data-rx=more-prev]'),
+       next=dlg.querySelector('[data-rx=more-next]'),status=dlg.querySelector('footer [role=status]'),limit=32;
+     const active=()=>moreState()&&more===ctx&&ctx.number===req;
+     ctx.rows.clear();ctx.offset=offset;ctx.next=null;prev.disabled=next.disabled=true;
+     status.textContent='';box.innerHTML='<p>Checking current lines…</p>';
+     const retry=msg=>{
+       ctx.rows.clear();box.innerHTML='<p>'+e(msg)+'</p>'+button('more-retry','Refresh lines');
+       status.textContent='';prev.disabled=next.disabled=true;
      };
-     const reset=button('market','All','all','aria-label="All markets" aria-pressed="'+(H.stat==='all')+'"');
-     setMarkup(marketNav,reset+chip('hs','Headshots')+chip('kills','Kills'));
-     if(!marketNav.isConnected)title.before(marketNav);
+     try{
+       const page=await api('market-more?'+new URLSearchParams({sport:ctx.sp,player:ctx.player,stat:ctx.stat,limit,offset}));
+       if(!active())return;
+       if(!Array.isArray(page?.records)||page.sport!==ctx.sp||!Number.isSafeInteger(page.total))throw Error();
+       ctx.until=Date.parse(page.expires_at);
+       if(!(ctx.until>moreTick()))return retry('This set of lines has expired.');
+       if(offset&&offset>=page.total)return requestMore(0);
+       const field=dlg.querySelector('[data-rxf=more-stat]');
+       setMarkup(field,'<option value="">All stats</option>'+(page.markets||[]).map(m=>'<option value="'+e(m.stat)+'">'+e(m.label)+'</option>').join(''));
+       if(ctx.stat&&![...field.options].some(o=>o.value===ctx.stat)){ctx.stat='';return requestMore(0);}
+       field.value=ctx.stat;
+       const rows=[];
+       for(const r of page.records){
+         if(!r?.price_ladder_only||r.sport!==ctx.sp||r.offer?.platform!=='prizepicks'||r.slip_ok||C.started(r)||!finite(r.offer.line))continue;
+         const id=key(r), over=r.offer.over?.offered, under=r.offer.under?.offered;
+         if(!over&&!under||ctx.rows.has(id))continue;
+         ctx.rows.set(id,r);
+         const sides=over&&under?'Over / Under':over?'Over':'Under', kind=r.market.line_type==='goblin'?'Goblin':r.market.line_type==='demon'?'Demon':'Alternate';
+         const meta=[r.market.stat_label,r.market.period_label].filter(Boolean).map(e).join(' · ');
+         const options=r.ladder_size>1?r.ladder_size+' lines':kind;
+         rows.push(button('more-open','<span class="rx-market-copy"><b>'+e(r.player.name)+'</b><small>'+meta+'</small><small>'+e(r.event.label||'')+'</small></span>'+
+           '<span class="rx-more-offer"><small>'+sides+'</small><b>'+e(String(r.offer.line))+'</b><small>'+e(options)+'</small></span>',id));
+       }
+       ctx.next=page.next_offset;prev.disabled=!offset;next.disabled=ctx.next==null;
+       status.textContent=page.total?(offset+1)+' to '+Math.min(offset+limit,page.total)+' of '+page.total.toLocaleString():'';
+       box.innerHTML=rows.length?'<section>'+rows.join('')+'</section>':'<p>No current matches. Try another player or stat.</p>';
+       dlg.querySelector('.rx-inner').scrollTop=0;
+       if(focus){
+         const target=[...box.querySelectorAll('button')].find(b=>b.dataset.rid===focus);
+         if(target){target.focus({preventScroll:true});target.scrollIntoView({block:'center'});}
+       }
+       moreExpire=setTimeout(()=>{if(active())retry('These prices have expired.');},Math.max(1,ctx.until-moreTick()));
+     }catch(err){if(active())retry('Could not load these lines.');}
+   }
+   function moreInput(target){
+     if(!moreState())return;
+     if(target.dataset.rxf==='more-stat'){more.stat=target.value;return requestMore(0);}
+     more.player=target.value.trim();more.rows.clear();more.number++;
+     clearTimeout(moreTimer);
+     dlg.querySelector('.rx-market-results').innerHTML='<p>Searching…</p>';
+     moreTimer=setTimeout(()=>requestMore(0),240);
+   }
+   function moreCard(id){
+     if(!moreState())return;
+     const r=more.rows.get(id);
+     if(!r||moreTick()>=more.until||C.started(r))return requestMore(more.offset);
+     const {sp,stat,player,offset}=more;
+     moreBack={sp,stat,player,offset,selected:id};
+     dlg.close();
+     (H.cardRecs||(H.cardRecs=new Map())).set(id,r);
+     env.openCard(id,'overview');
+   }
+   function backToMore(id,restore){
+     const back=moreBack;moreBack=null;
+     if(!restore||!back||back.selected!==id||H.section!=='board'||!moreCount(back.sp))return false;
+     browseMore(back.sp,back);return true;
+   }
+   function marketSheet(tab){
+     marketSearch='';marketTab=tab||'all';
+     const tabs=[['all','All'],...(directory.some(fantasyMarket)?[['fantasy','Fantasy']]:[]),...(directory.some(x=>x.pair)?[['pairs','Duos']]:[])];
+     openSheet('<h2 id="rx-title">Find a market</h2><div class="rx-market-tools"><input type="search" aria-label="Search markets" autocomplete="off" placeholder="Search a stat, sport or app" data-rxf="market-search">'+
+       (tabs.length>1?'<div>'+tabs.map(([k,name])=>button('market-tab',name,k)).join('')+'</div>':'')+'</div><div class="rx-market-results"></div>',
+       '<div class="rx-market-rates" role="group" aria-label="Past hits on the board"><span>Past hits</span>'+
+       button('market-format','Count','count','aria-pressed="'+(!H.marketRates)+'"')+
+       button('market-format','%','rate','aria-label="Percentage" aria-pressed="'+!!H.marketRates+'"')+
+       '</div>'+button('close','Done','','class="rx-primary"'),'markets');
+     marketOptions();
    }
    function selectMarket(id){
-     if(H.sport!=='cs2'||H.shown||!marketNav.isConnected)return;
-     const field=$('hub-stat'), next=H.stat===id?'all':id;
+     const field=$('hub-stat');
+     if(id!=='all'&&!directory.some(x=>x.id===id)){C.say('This market has closed. Choose another market.');return;}
+     if(dlg.open)dlg.close();
+     // Use the existing filter so saved views, chips, Build from view and clear all stay in sync.
+     const next=H.stat===id?'all':id;
      if(![...field.options].some(o=>o.value===next)){C.say('The board changed. Choose a current market.');return;}
      page=0;field.value=next;field.dispatchEvent(new Event('change',{bubbles:true}));
    }
@@ -1681,6 +1889,8 @@
    dlg.addEventListener('drop',ev=>{const dest=ev.target.closest('[data-idx]');if(dest&&dragging!=null){ev.preventDefault();move(dragging,Number(dest.dataset.idx));dragging=null;}});
    dlg.addEventListener('input',ev=>{
      const target=ev.target;
+     if(target.dataset.rxf==='more-player'||target.dataset.rxf==='more-stat'){moreInput(target);return;}
+     if(target.dataset.rxf==='market-search'){marketSearch=target.value;marketOptions();return;}
      if(target.dataset.rxf==='when')$('rx-calendar').hidden=target.value!=='calendar';
      if(target.name==='app'){const app=draftApps.find(v=>v.id===target.value);if(app)app.on=target.checked;}
      draftCount();
@@ -1692,6 +1902,12 @@
      fillSliders(row);
    });
    dlg.addEventListener('close',()=>{
+     if(dlg.dataset.kind==='more-lines'){
+       if(dlg.open)return;
+       dropMore();
+       if(!env.cardOpen())marketNav.querySelector('.rx-markets-open')?.focus({preventScroll:true});
+       return;
+     }
      if(dlg.dataset.kind==='contract'){
        if(dlg.open)return;
        const target=quoteReturn;
@@ -1707,6 +1923,7 @@
      }
      if(dlg.dataset.kind==='sports'){paintSports();(sportMenu.hidden?appMenu:sportMenu).focus({preventScroll:true});return;}
      if(dlg.dataset.kind==='books'){paintApps();appMenu.focus({preventScroll:true});return;}
+     if(dlg.dataset.kind==='markets'){marketNav.querySelector('.rx-markets-open')?.focus({preventScroll:true});return;}
      const dest=dlg.dataset.kind==='pages'?'more':'filters';
      drawBar();bar.querySelector('[data-rx='+dest+']')?.focus({preventScroll:true});
    });
@@ -1715,7 +1932,21 @@
      if(!btn||btn.disabled||!ev.currentTarget.contains(btn))return;
      const id=btn.dataset.rid, action=btn.dataset.rx;
      switch(action){
+       case 'markets':marketSheet(id);return;
        case 'market':selectMarket(id);return;
+       case 'market-tab':marketTab=id;marketOptions();return;
+       case 'more-lines':browseMore(id);return;
+       case 'more-prev':if(moreState())requestMore(Math.max(0,more.offset-32));return;
+       case 'more-next':if(moreState()&&more.next!=null)requestMore(more.next);return;
+       case 'more-retry':if(moreState())requestMore(0);return;
+       case 'more-open':moreCard(id);return;
+       case 'market-format':{
+         H.marketRates=id==='rate';
+         try{localStorage.setItem('pg:market-rates',H.marketRates?'1':'0');}catch{}
+         for(const b of dlg.querySelectorAll('[data-rx=market-format]'))b.setAttribute('aria-pressed',String(b.dataset.rid===id));
+         env.refresh();
+         return;
+       }
        case 'pane':if(dlg.open)dlg.close();show(id);return;
        case 'more':menu();return;
        case 'chooseSport':{
@@ -1835,7 +2066,7 @@
    setInterval(refreshQuotes,15000);
    // launch-1225: the player card reads the board card's own facts (opponent allows, place in the match, win) through this
    if(W.ScoutV3)W.ScoutV3.matchFacts=card;
-   return {matches,prepare,sorted,paint,home,sport,route,clear,resetOrder,exchange,bookLogo,clean:M.clean,resetUI:removeExtras,active:()=>active,
+   return {matches,prepare,sorted,paint,home,sport,route,clear,resetOrder,exchange,bookLogo,backToMore,clean:M.clean,resetUI:removeExtras,active:()=>active,
      snapshot:()=>M.clean(f),restore:x=>{update(x);page=0;},apps:()=>({order,hide,density,inlineLook}),desktopTile,
      tileLabel:()=>inlineLook==='none'?'':'<span class="rx-inline-title">'+(inlineLook==='form'?'Recent form':'Lines · Start')+'</span>',
      setApps,ordered,preference,gradeLink,card,startBoard,sportPriority,awaitingDiscovery:()=>discovery&&entry.pending,pane:()=>pane};

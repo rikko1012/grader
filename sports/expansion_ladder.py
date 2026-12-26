@@ -1,0 +1,188 @@
+"""Compact, price-free PrizePicks alternate inventory from the same complete slate.
+
+This is a disposable side file. It neither occupies the ordinary board's
+capacity nor enters quote history, forecasts, settlement or app comparisons.
+"""
+from collections import defaultdict
+import base64
+import json
+import os
+import zlib
+
+from offer_contracts import expansion_context
+from . import expansion_offers as adapters
+from .contracts import parse_utc
+
+FILE = "pp-alternates.json"
+LIMIT = 8_000_000
+MAX_ROWS = 18000
+MAX_EXTRAS = {"soccer":192, "tennis":64}
+MAX_APPEND = 2_500_000
+
+
+def enabled():
+    return os.getenv("SCOUT_EXPANSION_PP_LADDER", "1") == "1"
+
+
+def _eligible(p, games):
+    try:
+        a = p["attributes"]
+        if (a.get("odds_type") not in ("demon", "goblin") or not a.get("allowed_wager_types")
+                or not str(p["id"]).isdigit()):
+            return False
+        gid = str(p["relationships"]["game"]["data"]["id"])
+        g = games[gid]
+        return (a.get("is_live") is False and a.get("in_game") is False and a.get("end_time") is None
+                and g.get("is_live") is False and g.get("end_time") is None
+                and g.get("status") in ("pre-game", "scheduled")
+                and adapters.timestamp(g["start_time"]) == adapters.timestamp(a["start_time"]))
+    except (ValueError, TypeError, AttributeError, KeyError):
+        return False
+
+
+class Capture:
+    def __init__(self, sport, at):
+        self.sport = sport
+        self.at = adapters.timestamp(at)
+        self.groups, self.seen, self.invalid = {}, {}, set()
+
+    def add(self, body, lid):
+        """Before the quote collector downsizes alternates, using the same native parser."""
+        games = {str(g["id"]): g.get("attributes") or {} for g in body["included"] if g["type"] == "game"}
+        rows = [p for p in body["data"] if _eligible(p, games)]
+        if len(rows) + len(self.seen) > MAX_ROWS:
+            raise ValueError("alternate inventory over budget")
+        for i in range(0, len(rows), 512):
+            batch = {"data":rows[i:i+512], "included":body["included"]}
+            for o in adapters.prizepicks(batch, self.sport, self.at, lid if lid not in (82, 5) else None):
+                if (not o["offer_id"].isdigit() or not o.get("player") or not o.get("match")
+                        or (self.sport == "tennis" and not o.get("opponent"))
+                        or (self.sport == "soccer" and len(o["teams"]) != 2)):
+                    continue
+                key = expansion_context.binding(o)
+                if not key:
+                    continue
+                prior = self.seen.get(o["offer_id"])
+                if prior:
+                    if prior != (key, o["revision"]):
+                        self.invalid.update((key, prior[0]))
+                    continue
+                self.seen[o["offer_id"]] = key, o["revision"]
+                if key not in self.groups:
+                    fields = {k:v for k,v in o.items() if k not in (
+                        "observed_at","source_updated_at","offer_id","revision","variant","line",
+                        "forecast","identity_status","sides")}
+                    self.groups[key] = [fields, []]
+                base, rungs = self.groups[key]
+                sides = (1 if "over" in o["sides"] else 0) + (2 if "under" in o["sides"] else 0)
+                if (not sides or o["label"] != base["label"] or o["match"] != base["match"]
+                        or len(rungs) >= 32):
+                    self.invalid.add(key)
+                    continue
+                rungs.append([o["variant"], o["line"], sides, o["offer_id"], o["revision"]])
+
+    def save(self, directory):
+        from .expansion_history import atomic_json
+        groups = []
+        for key, (template, rungs) in self.groups.items():
+            if key in self.invalid or not rungs:
+                continue
+            rungs.sort(key=lambda v: (v[1], v[0], v[3]))
+            if len({(t, n) for t, n, *_ in rungs}) != len(rungs):
+                continue  # a second offer of the same product at one number is ambiguous
+            groups.append([template, rungs])
+        doc = dict(sport=self.sport, observed_at=self.at, groups=groups)
+        if len(json.dumps(doc, separators=(",", ":"))) <= LIMIT:
+            atomic_json(directory / FILE, doc)
+
+
+def selection(directory, sport, data, instant):
+    """Exact standard siblings first. Round-robin the remaining stats by history and start."""
+    src = (data.get("sources") or {}).get("prizepicks") or {}
+    if (not enabled() or not src.get("combined") or src.get("ok") is not True
+            or src.get("carried") or data.get("omitted_offers") or (data.get("invalid_rows") or {}).get("offers")):
+        return
+    stamp = adapters.timestamp(src["checked_at"])
+    if not 0 <= instant - parse_utc(stamp).timestamp() < 300:
+        return
+    path = directory / FILE
+    if not path.is_file() or path.stat().st_size > LIMIT:
+        return
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if raw.get("observed_at") != stamp or raw.get("sport") != sport:
+        return
+    from .expansion_research import key
+    standards, ids = defaultdict(list), set()
+    for o in data.get("offers") or []:
+        if o.get("platform") == "prizepicks" and o.get("variant") == "standard":
+            standards[key(o)].append(o)
+            ids.add(o["offer_id"])
+    research = data.get("research") or {}
+    by_stat, linked = defaultdict(list), []
+    # An ID with competing player or fixture labels is never two markets.
+    unique, conflicts = {}, set()
+    for fields, rungs in raw["groups"]:
+        if (fields.get("sport") != sport or fields.get("platform") != "prizepicks"
+                or parse_utc(fields["start"]).timestamp() <= instant
+                or any(x[3] in ids for x in rungs)):
+            continue
+        k = key(fields)
+        if k in unique:
+            conflicts.add(k)
+        unique[k] = fields, rungs
+    for k, (fields, rungs) in unique.items():
+        if k in conflicts:
+            continue
+        if k in standards:
+            if len(standards[k]) == 1:
+                o = standards[k][0]
+                if (o["observed_at"] == stamp and expansion_context.binding(o) == expansion_context.binding(fields)
+                        and o["label"] == fields["label"] and o["match"] == fields["match"]):
+                    linked.append([o["offer_id"], o["revision"], rungs])
+            continue
+        facts = research.get(k) or {}
+        history = bool(facts.get("games") and facts.get("fixture_binding") == expansion_context.binding(fields))
+        by_stat[fields["stat"]].append((not history, fields["start"], fields["player"], fields, rungs))
+    for group in by_stat.values():
+        group.sort(key=lambda x:x[:3], reverse=True)
+    extra = []
+    while by_stat and len(extra) < MAX_EXTRAS[sport]:
+        for stat in sorted(by_stat):
+            *_, fields, rungs = by_stat[stat].pop()
+            extra.append([fields, rungs])
+            if not by_stat[stat]:
+                del by_stat[stat]
+            if len(extra) == MAX_EXTRAS[sport]:
+                break
+    if linked or extra:
+        block = dict(at=stamp, linked=linked, extra=extra)
+        if by_stat:
+            # One bounded stream of compact rows. The member process indexes
+            # these once per changed slate and opens only the requested page.
+            enc = zlib.compressobj(2)
+            chunks = bytearray()
+            for stat in sorted(by_stat):
+                for *_, fields, rungs in reversed(by_stat[stat]):
+                    line = json.dumps([fields, rungs], separators=(",", ":"), allow_nan=False).encode("ascii")
+                    chunks.extend(enc.compress(line + b"\n"))
+            chunks.extend(enc.flush())
+            block["more"] = base64.b64encode(chunks).decode("ascii")
+        return block
+
+
+def append(body, directory, sport, data, instant):
+    """Never crowd a primary market out of the service's response."""
+    try:
+        doc = selection(directory, sport, data, instant)
+        if not doc or not body.endswith(b"}"):
+            return body
+        extra = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode("ascii")
+        room = min(MAX_APPEND, 16 * 1024 * 1024 - len(body) - 32)
+        if len(extra) > room and doc.pop("more", None):
+            extra = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode("ascii")
+        if len(extra) <= room:
+            sep = b'' if body == b'{}' else b','
+            return b"".join((memoryview(body)[:-1], sep, b'"pp_ladder":', extra, b'}'))
+    except (AttributeError, TypeError, KeyError, ValueError, OSError, OverflowError, IndexError):
+        pass
+    return body

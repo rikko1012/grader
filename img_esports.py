@@ -62,17 +62,17 @@ def _unique(provider, rows):
             for url in urls if len(owners[url]) == 1}
 
 
-def candidates(sport, snap, recs):
+def candidates(sport, snap, recs, *, allow_archive=True):
     """Return {board player id: (cache key, [URL])}. Missing or ambiguous implies no entry."""
     if sport not in ("dota", "lol") or not snap:
         return {}
     try:
-        return _candidates(sport, snap, recs)
+        return _candidates(sport, snap, recs, allow_archive)
     except (AttributeError, KeyError, TypeError, ValueError):
         return {}  # optional malformed worker metadata never interrupts a board
 
 
-def _candidates(sport, snap, recs):
+def _candidates(sport, snap, recs, allow_archive):
     sources = snap.get("portrait_sources") or {}
     pp = _unique("pp", sources.get("pp") or ())
     riot = _unique("riot", sources.get("riot") or ()) if sport == "lol" else {}
@@ -122,7 +122,9 @@ def _candidates(sport, snap, recs):
             pp_id = next(iter(ids[key]))
             if len(owners[pp_id]) == 1 and pp_id in pp:
                 out[pid] = (("p", sport, "pp" + pp_id), [pp[pp_id]])
-        if key[0] == "dltv" and len(ids[key]) <= 1 and entries.get(pid):
+        # A cold first page reads only existing first-party image files.
+        # Archive lookups, including renewal, belong to the full index.
+        if allow_archive and key[0] == "dltv" and len(ids[key]) <= 1 and entries.get(pid):
             import img_cache as ic
             import img_dota
             if pid in out and not ic.missing(out[pid][0]):

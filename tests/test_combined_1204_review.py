@@ -59,11 +59,12 @@ def test_generated_cards_print_no_chance_for_a_withheld_leg_and_no_slip_chance()
     up = (ROOT / "web" / "upgrade.js").read_text(encoding="utf-8")
     hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
     ev = (ROOT / "web" / "upgrade-ev.js").read_text(encoding="utf-8")
-    assert "generateBatch, trackedProps, batchStatus, legWithheld, serverNow" in up
-    assert "const legWh=l=>!!(C.legWithheld&&C.legWithheld(l));" in hub
+    assert "generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow" in up
+    assert "const legWh=l=>refused.has(l.id)||!!(C.legWithheld&&C.legWithheld(l));" in hub
     assert "${legWh(l)?'':`<b>${pct(l.shown_p)}</b>" in hub and "</div><b>${pct(l.shown_p)}</b>" not in hub
     assert "const metrics=[anyWh?'':num(s.all_hit)?" in hub and "!anyWh&&s.ev&&num(s.ev.ev)?" in hub
-    assert "slips.filter(s=>!s.legs.some(l=>C.legWithheld&&C.legWithheld(l))).map(s=>s.all_hit)" in hub
+    assert "exposureHtml(b,legWh)" in hub
+    assert "slips.filter(s=>!s.legs.some(withheld||C.legWithheld||(()=>false))).map(s=>s.all_hit)" in hub
     assert "${C.legWithheld&&C.legWithheld(l)?'':`<small>Grader ${pct(l.shown_p)} at generation</small>`}" in ev
     assert ev.count("pct(l.shown_p)") == 1
     # the EV module only sees what the hub's paint context hands it: without this the EV guard above is a no-op

@@ -198,7 +198,7 @@ def _confirmed_empty(path, board, built, sport, now):
         return False
 
 
-def read_offers(root, sport, now, counts, feeds):
+def read_offers(root, sport, now, counts, feeds, price_sources=None):
     """Current offers of one sport: each snapshot file under OFFER_FILE_MAX_BYTES, of this sport, built at most
     QUOTE_MAX_AGE_S ago. A bad or stale file is a feed state, never an empty board in disguise."""
     out = []
@@ -230,6 +230,8 @@ def read_offers(root, sport, now, counts, feeds):
         if feeds[platform]["state"] != "ok":
             counts["offers_stale"] = counts.get("offers_stale", 0) + len(offers)
             continue
+        if price_sources is not None and isinstance(board.get("research_prices"), dict):
+            price_sources[platform] = board["research_prices"]
         out.extend((platform, o) for o in offers if isinstance(o, dict))
     return out
 
@@ -606,7 +608,10 @@ def _history_requirement(o, r, now, source_at):
 def _bare_row(sport, rid, o, now, *, pending=False):
     """An unjoined row: the offer and its quote ages only (no forecast, identity, join or policy). Never a chance or a leg."""
     seen = _instant(o["observed_at"])
-    return {"row_id": rid, "offer": {k: o.get(k) for k in OFFER_KEYS},
+    offer = {k: o.get(k) for k in OFFER_KEYS}
+    if sport == "cfb" and o.get("pair"):
+        offer["pair"] = o["pair"]
+    return {"row_id": rid, "offer": offer,
             "no_forecast": "no_forecast" if pending else coverage(sport, o.get("stat"), o.get("scope")),
             "quote": {**({"missing_reason": "refresh_pending"} if pending else {}),
                       "observed_at": o["observed_at"], "age_s": round((now - seen).total_seconds(), 1), "fresh": True,
@@ -677,7 +682,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     def count(k, n=1):
         counts[k] = counts.get(k, 0) + n
     offers, aged = [], {}
-    for p, o in read_offers(root, sport, now, counts, feeds):
+    price_sources = {}
+    for p, o in read_offers(root, sport, now, counts, feeds, price_sources):
         before = counts.get("quote_stale", 0)
         if _offer_ok(sport, p, o, now, counts):
             offers.append((p, o))
@@ -929,7 +935,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             from . import member_research
             n = member_research.attach(root / sport, sport, rows, _iso(now),
                                        max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0),
-                                       **({"metrics":counts, "form_deadline":form_deadline} if sport in ("nhl", "cfb") else {}),
+                                       metrics=counts,
+                                       **({"form_deadline":form_deadline} if sport in ("nhl", "cfb") else {}),
                                        **({"map_logs":map_logs} if sport in ("valorant", "cod") and
                                           env.get("SCOUT_RESEARCH_1220") != "0" else {}),
                                        **({"box_logs":box_logs} if sport in ("wnba","cbb","cfb","nhl","mlb") and
@@ -1003,6 +1010,11 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             if room < 0:
                 break
             row["quote"].update(extra)
+    if price_sources and env.get("SCOUT_RESEARCH_1220") != "0" and budget_s - (clock()-t0) > .25:
+        from . import price_options
+        directory = root / sport if src_ok and (root / sport / "history.db").exists() else None
+        price_options.attach(doc, price_sources, now, max_bytes, directory=directory,
+                             seconds=budget_s - (clock()-t0) - .15, max_rows=max_rows)
     return doc
 
 
@@ -1304,6 +1316,7 @@ def board(root, sport, env=None, now=None):
     if images:
         public["images"] = images
     if not research_on:  # Also honor rollback while the file is still from the previous build.
+        public.pop("research_prices", None)
         public.pop("research_maps", None)
         public.pop("research_boxes", None)
         public.pop("research_weather", None)

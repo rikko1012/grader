@@ -981,7 +981,7 @@ html[data-ui-v3] #u-hub #hub-table .h-add:not(.h-add-info):not(.h-add-alt):not(.
      grid-row:1!important;grid-column:1/-1!important;justify-self:end!important;align-self:start!important;
      margin-top:3px!important;max-width:var(--side-space)!important;flex-wrap:wrap!important;justify-content:end;row-gap:4px!important}
  }
- html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record]:not(.h-comparison-offer):has(td.h-c-edge .h-edge):not(.h-nohits){
+ html[data-ui-v3][data-pg-cards] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record]:not(.h-comparison-offer):has(td.h-c-edge .h-edge):not(.h-nohits){
    & .h-c-edge{grid-row:2!important;grid-column:1/-1!important;margin:0!important;width:auto!important;max-width:128px;align-self:center!important;justify-self:end!important}
    & .h-c-edge .h-below{white-space:nowrap!important;font-size:10.5px!important;line-height:1.25!important;margin-top:2px!important}
    & .h-c-market .h-mcell>div:first-child{grid-row:2!important;grid-column:1/-1!important;margin-right:134px!important;min-width:0!important}
@@ -1139,12 +1139,20 @@ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] 
  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record].h-nohits:not(.h-comparison-offer) td.h-c-hits{
    display:none!important
  }
- /* zero-dash-cards-1223: never show empty '—' hit boxes or empty 'Edge —' on mobile cards */
+ /* Keep just the windows that have results. */
  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-strip:has(.h-hit:not(.empty)) .h-strip-cell:has(.h-hit.empty){
    display:none!important
  }
- html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] td.h-c-edge:has(.h-edge.empty){
+ /* The compact table layout reserves this cell. Explain why an edge is
+    missing without changing the card geometry or displaying a fake zero. */
+ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] td.h-c-edge:has(.h-edge.empty)::before{
    display:none!important
+ }
+ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] td.h-c-edge .h-edge.empty[data-gap]{
+   font-size:0!important
+ }
+ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] td.h-c-edge .h-edge.empty[data-gap]::after{
+   content:attr(data-gap);font:500 11px/1.25 var(--sc-font);white-space:normal;color:var(--sc-muted)
  }
 }
 html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools{display:none}
@@ -1245,6 +1253,9 @@ html[data-ui-v3] #u-hub #hub-board-section .sc-bd-recent .sc-bd-recent-clr:is(:h
   }
   html[data-ui-v3][data-theme=light] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]{
     box-shadow:0 6px 18px -12px rgba(14,19,32,.16)!important;
+  }
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table>tbody#hub-rows>tr[data-record]:has(.h-add.is-on){
+    box-shadow:inset 3px 0 0 var(--sc-accent),0 6px 18px -12px rgba(14,19,32,.16)!important;
   }
   html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-player small{gap:4px 6px!important;align-items:center!important}
   html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-player .h-role{flex:0 0 auto;font-size:10.5px!important;line-height:15px!important;padding:1px 6px!important;border-radius:5px!important;white-space:nowrap!important;background:color-mix(in srgb,var(--sc-accent,#38bdf8) 14%,var(--sc-s2))!important;color:var(--sc-accent,#38bdf8)!important}

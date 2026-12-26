@@ -48,7 +48,7 @@ def rows(con):
     from .. import history
     label = _labels(con)
     league_of = _league(con)
-    series = {r["sid"]: dict(r) for r in con.execute("SELECT sid, best_of, flags, source, tournament, tournament_page FROM c_series")}
+    series = {r["sid"]: dict(r) for r in con.execute("SELECT sid, best_of, flags, source, tournament, tournament_page, team1, team2, nullified FROM c_series")}
     counts = Counter()
     games, players = [], []
     known = {}
@@ -64,8 +64,14 @@ def rows(con):
         if bad or not s:
             counts["left_out_" + (bad[0] if bad else "no_series")] += 1
             continue
+        if s["nullified"] or g["ff"]:
+            counts["left_out_nullified" if s["nullified"] else "left_out_forfeit"] += 1
+            continue
         if "game_order_invalid" in (s.get("flags") or ""):
             counts["left_out_game_order_invalid"] += 1
+            continue
+        if store.game_teams_conflict(con, s, g):
+            counts["left_out_game_teams_conflict"] += 1
             continue
         lg, tour = league_of(s)
         src = "lp" if (g.get("source") or s.get("source")) == "leaguepedia" else "le"
@@ -88,7 +94,22 @@ def rows(con):
         kills = {g["team1"]: g["team1_kills"], g["team2"]: g["team2_kills"]}
         keys_used = set()
         for p in con.execute("SELECT * FROM c_player_games WHERE gid = ? ORDER BY pid", (g["gid"],)):
+            # A reused bracket slot can leave two scoreboards under one
+            # game id. Keep the remaining valid players in incomplete games.
+            if p["sid"] != g["sid"] or p["game_n"] != g["game_n"]:
+                counts["left_out_player_game_identity"] += 1
+                continue
+            if store.player_teams_conflict(con, s, g, p):
+                counts["left_out_player_teams_conflict"] += 1
+                continue
             pid = one(store.canonical_id(con, p["pid"]))
+            opponent = one(store.canonical_id(con, p["opp_tid"]))
+            opposing_kills = kills.get(p["opp_tid"])
+            if opponent and p["opp_tid"] not in kills:
+                # A confirmed rename can also be on the scoreboard side.
+                totals = [v for t, v in kills.items() if t and store.canonical_id(con, t) == opponent]
+                if len(totals) == 1:
+                    opposing_kills = totals[0]
             # the history's key is (game, name key): a blank name or two players with the same name in one game get the
             # internal id instead (2026-10-17: the export failed on such a game) - lookups by id are unaffected
             pkey = history.player_key(p["name_shown"] or label(pid))
@@ -99,10 +120,10 @@ def rows(con):
             row = {"game_key": g["gid"], "player_key": pkey,
                    "player": one(p["name_shown"] or label(pid)), "player_id": pid, "team": label(p["tid"]),
                    "team_id": one(store.canonical_id(con, p["tid"])), "opponent": label(p["opp_tid"]),
-                   "opponent_id": one(store.canonical_id(con, p["opp_tid"])), "side": one((p["side"] or "").lower() or None),
+                   "opponent_id": opponent, "side": one((p["side"] or "").lower() or None),
                    "role": ROLE.get(p["role"]), "champion": one(p["champion"]), "kills": p["kills"], "deaths": p["deaths"],
                    "assists": p["assists"], "cs": p["cs"], "gold": p["gold"], "team_kills": p["team_kills"],
-                   "opp_kills": kills.get(p["opp_tid"]), "win": p["win"] if verified else None, "duration_s": g["length_s"],
+                   "opp_kills": opposing_kills, "win": p["win"] if verified else None, "duration_s": g["length_s"],
                    "match_key": g["sid"], "game_number": g["game_n"], "best_of": s.get("best_of"),
                    "played_at": g["start_utc"], "league": lg, "source": src, "damage": p["damage"],
                    "vision": p["vision"]}

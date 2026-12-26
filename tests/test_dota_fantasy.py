@@ -10,6 +10,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -235,7 +236,7 @@ def _run(m, lh_reads, now=None):
 
 def _dump(path):
     """Every row of every table, in rowid order (byte-level evidence that nothing was rewritten)."""
-    con = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+    con = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
     try:
         out = {}
         for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"):
@@ -571,3 +572,62 @@ def test_fantasy_errors_never_reach_the_existing_cohort_counters(monkeypatch, jo
     st = _run(T.maps(), [])
     assert st['written'] == 1 and not st['errors'] and 'withdrawn' not in st, st
     assert st['fantasy']['errors'] == {'fantasy_offer:RuntimeError': 1}
+
+
+def test_fantasy_delayed_series_uses_only_an_existing_identity_and_keeps_both_starts(monkeypatch, journal, allowed):
+    monkeypatch.setenv(F.FLAG, "1")
+    maps = T.maps()
+    now = datetime.now(timezone.utc) + timedelta(minutes=2)
+    moved = T.START + timedelta(minutes=30)
+
+    def check(start, offset):
+        T.capture([T.state(start=start, **FANTASY)])
+        return _run(maps, [], now + timedelta(seconds=offset))["fantasy"]
+
+    # An otherwise identical roster at another time is not a new proof.
+    assert check(moved, 0)["written"] == 0
+    assert check(T.START, 10)["written"] == 1
+    first = _dump(journal / "fantasy.db")["forecasts"][0]
+    assert check(moved, 20)["written"] == 1
+    assert check(moved, 30)["written"] == 0
+    assert check(T.START + timedelta(hours=3, seconds=1), 40)["written"] == 0
+    different = T.state(start=moved, **FANTASY)
+    different.update(event_id="ud-78", ids=dict(different["ids"], ud_match_id=78))
+    wrong_team = T.state(start=moved, pid="uuid-22", name="22", stat=FANTASY["stat"], raw="L5")
+    T.capture([different, wrong_team])
+    assert _run(maps, [], now + timedelta(seconds=50))["fantasy"]["written"] == 0
+    rows = _dump(journal / "fantasy.db")["forecasts"]
+    assert len(rows) == 2 and rows[0] == first
+    with closing(sqlite3.connect(str(journal / "fantasy.db"))) as db:
+        doc = json.loads(db.execute("SELECT body FROM forecasts ORDER BY made_at DESC LIMIT 1").fetchone()[0])
+    assert doc["start_utc"] == moved.isoformat()
+    assert doc["dltv"]["series_start"] == T.START.isoformat()
+    assert doc["dltv"]["player_id"] == 11 and doc["dltv"]["series_id"] == 900
+    assert doc["identity"]["event_id"] == "ud-77" and doc["identity"]["scope"] == "Maps 1-2"
+    assert doc["release_allowed"] is False and doc["provenance"]["all_inputs_before_made_at"]
+
+
+def test_fantasy_moved_fixture_rejects_inconsistent_identity_and_closed_clocks():
+    fx = dict(T.fixture(), moved_start=True)
+    state = T.state(start=T.START + timedelta(hours=3), **FANTASY)
+    link = dict(status="matched", event_basis="stable_event_id_alias", fixture=fx, series_id=900,
+                dltv_player_id=11, dltv_team_id=1, platform_player_key="uuid-11")
+    assert w._model_fixture(state, link)["started_at"] == state["start_utc"]
+    assert fx["started_at"] == T.START.isoformat()
+    for patch in (dict(status="conflict"), dict(event_basis="teams"), dict(series_id=901),
+                  dict(dltv_player_id=404), dict(dltv_team_id=2), dict(platform_player_key="uuid-12")):
+        with pytest.raises(ValueError, match="unverified reschedule"):
+            w._model_fixture(state, dict(link, **patch))
+    with pytest.raises(ValueError, match="unverified reschedule"):
+        w._model_fixture(dict(state, ids={}), link)
+    with pytest.raises(ValueError, match="unverified reschedule"):
+        w._model_fixture(T.state(start=T.START + timedelta(hours=3, seconds=1), **FANTASY), link)
+    earlier = T.START - timedelta(minutes=1)
+    for offer, fixture, boundary in (
+        (state, fx, T.START),
+        (dict(state, start_utc=earlier.isoformat()), fx, earlier),
+        (state, dict(fx, series_started_at=earlier.isoformat()), earlier),
+    ):
+        assert w._pregame(offer, fixture, boundary - timedelta(microseconds=1))
+        assert not w._pregame(offer, fixture, boundary)
+        assert not w._pregame(offer, fixture, boundary + timedelta(seconds=1))

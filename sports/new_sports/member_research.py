@@ -1,10 +1,12 @@
 """Bounded precomputed game logs for current offers awaiting a model receipt."""
 
 import json
+import sqlite3
 import time
 from functools import lru_cache
 from time import process_time
 
+from offer_contracts import pp_final
 from . import discover, identity, research, settle, store
 
 
@@ -144,16 +146,24 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
 
     @lru_cache(maxsize=96)
     def split_games(pid):
-        import sqlite3
         try:
             return history(split_db, sport, pid, 40, as_of=as_of)
         except (sqlite3.Error, ValueError, OSError):
             # A busy auxiliary store must not prevent regular markets loading.
+            if metrics is not None:
+                metrics["split_read_errors"] = metrics.get("split_read_errors", 0) + 1
             return []
 
     @lru_cache(maxsize=96 if split_ready else 24)
     def prior_games(pid):
-        return history(path, sport, pid, 120 if sport in ("cod", "valorant") else 40, as_of=as_of)
+        try:
+            return history(path, sport, pid, 120 if sport in ("cod", "valorant") else 40, as_of=as_of)
+        except (sqlite3.Error, ValueError, OSError):
+            # Hold this player's markets for this pass. Keep reading other
+            # athletes and reopen the snapshot normally on the next build.
+            if metrics is not None:
+                metrics["history_read_errors"] = metrics.get("history_read_errors", 0) + 1
+            return []
 
     @lru_cache(maxsize=8)
     def map_mix(eid):
@@ -174,7 +184,6 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if sport == "nhl" and len(ordered) >= 24 and hasattr(history, "prime_nhl"):
         # Link/identity is only a read hint. Every actual use still independently
         # verifies the current game, both teams and player below.
-        import sqlite3
         primary, secondary, extra_ids = [], [], []
         for row in ordered:
             pid = (row.get("identity") or row.get("link") or {}).get("player_id")
@@ -212,9 +221,19 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     metrics["meetings_deferred"] = len(ordered) - offset - remaining
             break
         o = row["offer"]
+        if sport == "cfb" and o.get("pair"):
+            from . import cfb_pairs
+            try:
+                room -= cfb_pairs.attach(row, events, players, as_of, memo, prior_games, room)
+            except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+                pass
+            continue
         extra = sport=="cod" and o.get("stat") in ("combo_kills","kd_ratio")
         detail = split_ready and splits.supported(sport,o) and "forecast" not in row
-        if (not detail and not extra and o.get("stat") not in research.MARKETS.get(sport, {})
+        final = o.get("stat") in pp_final.ALL
+        if final and ("forecast" in row or not pp_final.eligible(o) or o["stat"] == pp_final.ANY and not detail):
+            continue
+        if (not detail and not extra and not final and o.get("stat") not in research.MARKETS.get(sport, {})
                 and o.get("stat") not in research.LOG_ONLY.get(sport, {})):
             continue
         try:
@@ -244,16 +263,31 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             if (not shift and not proof["resolved"]) or any(proof.get(k) != v for k, v in row.get("link", {}).items()):
                 continue
             pid, eid = proof["player_id"], proof["event_id"]
+            if final and not pp_final.target(o, proof):
+                continue
             if "forecast" in row and any((row.get("identity") or {}).get(k) != proof[k] for k in ("player_id","event_id")):
                 continue
             if sport == "cod" and not titles.get(eid):
                 continue
-            if shift and identity.instant(proof["source_start"]) < identity.instant(o["start"]):
+            if (shift or final) and identity.instant(proof["source_start"]) < identity.instant(o["start"]):
                 k = (o["platform"], o["event_id"])
                 stamp = proof["source_start"]
                 locks[k] = min(locks.get(k, stamp), stamp, key=identity.instant)
             if detail:
+                if sport == "nhl" and o["stat"] in ("pp_skater_fantasy", "power_play_points", "shots_on_goal"):
+                    from offer_contracts import nhl_market
+                    if o["stat"] == nhl_market.STAT and not nhl_market.eligible(o):
+                        continue
+                    if nhl_market.precise(o.get("platform"), o["stat"], o["scope"]):
+                        roles = {"F": ("C", "L", "R"), "D": ("D",), "LW": ("L",), "RW": ("R",), "C": ("C",)}
+                        if (proof.get("source") != "nhl" or proof.get("role") not in roles.get(o.get("role"), ())
+                                or not proof.get("team_id") or not proof.get("opponent_id")
+                                or proof["team_id"] == proof["opponent_id"]):
+                            continue
                 card = {"games":splits.games(sport,o,proof,prior_games(pid),split_games(pid),as_of)}
+            elif final:
+                from . import final_values
+                card = {"games":final_values.games(o,proof,prior_games(pid),as_of)}
             elif extra:
                 card = {"games":cod_extra.card(o,proof,prior_games,titles[eid],as_of,scores)}
             else:
@@ -276,7 +310,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             if not games or any(g[0] == eid for g in games):
                 continue
             logs = map_logs if maps else box_logs if o["scope"] == "full_game" else None
-            if (logs is not None and not extra and not detail and not shift and row.get("row_id")
+            if (logs is not None and not extra and not detail and not final and not shift and row.get("row_id")
                     and o.get("revision") and len(logs) < 96):
                 # Keep bounded references for the optional final pass. No new history reads.
                 logs[row["row_id"]] = ([o["revision"], pid, eid, o["stat"], o["scope"]], card["games"][:20])
@@ -297,6 +331,13 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 record["point"] = point
             if detail:
                 record["verified_splits"] = True
+            skater = sport == "nhl" and detail and o["stat"] == "pp_skater_fantasy"
+            if skater:
+                parts = [g["parts"] for g in card["games"][:20]]
+                record["skater"] = [nhl_market.seal(row, record, parts), parts]
+            if final:
+                parts = [] if o["stat"] == pp_final.ANY else [g["parts"] for g in card["games"][:20]]
+                record["pp_final"] = [pp_final.seal(row, record, parts), parts]
             if extra and o["stat"]=="combo_kills":
                 record["player_id"]=o["player_id"]
                 record["participants"]=[pid, proof["partner"]]
@@ -306,8 +347,15 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 from history_point.cfb_form import bind
                 bind(row, record, as_of, proof)
             needed = len(json.dumps(record, ensure_ascii=True, allow_nan=False).encode()) + (140 if shift else 40)
+            exact_nhl = sport == "nhl" and detail and (skater or o["scope"] == "first_period" or
+                         (o["stat"] == "power_play_points" and o.get("platform") == "prizepicks"))
+            if exact_nhl or final:
+                link = {"event_id": eid, "player_id": pid}
+                needed += len(json.dumps(link).encode()) + 12
             if needed <= room:
                 row["research_log"] = record
+                if exact_nhl or final:
+                    row["link"] = link
                 room -= needed
                 attached += 1
                 if (sport == "cfb" and point and o["scope"] == "full_game"

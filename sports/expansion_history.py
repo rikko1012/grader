@@ -373,6 +373,27 @@ _PLAYER_1213 = {
     # The PrizePicks spelling of the Schalke player already verified above for Underdog (same ESPN id and name).
     'soccer:prizepicks:366823':
         ('Soufiane El-Faouzi', 'ger.1', 'soccer:team:espn:133', 'soccer:player:espn:318343', 'Soufian El-Faouzi'),
+    # Provider spellings against ESPN club rosters and schedules on 2026-12-26.
+    # Club, league, position and exact kickoff are checked again at resolution.
+    'soccer:underdog:60d243f6-af1a-4cf7-b0ec-eb84c1d15228':
+        ('Eli Junior Kroupi', 'eng.1', 'soccer:team:espn:349', 'soccer:player:espn:361809', 'Junior Kroupi'),
+    'soccer:prizepicks:319385':
+        ('Vitalii Mykolenko', 'eng.1', 'soccer:team:espn:368', 'soccer:player:espn:262594', 'Vitaliy Mykolenko'),
+    'soccer:prizepicks:334670':
+        ('Abdul Fatawu Issahaku', 'eng.1', 'soccer:team:espn:373', 'soccer:player:espn:318680', 'Fatawu Issahaku'),
+    'soccer:prizepicks:231667':
+        ('Ollie Scarles', 'eng.2', 'soccer:team:espn:371', 'soccer:player:espn:350502', 'Oliver Scarles'),
+    'soccer:prizepicks:185021':
+        ('Ben Brereton', 'eng.2', 'soccer:team:espn:398', 'soccer:player:espn:251701', 'Ben Brereton Díaz'),
+    'soccer:prizepicks:298529':
+        ('Sam Szmodics', 'eng.2', 'soccer:team:espn:374', 'soccer:player:espn:223547', 'Sammie Szmodics'),
+}
+
+_ROSTER_ROLES = {
+    'soccer:underdog:60d243f6-af1a-4cf7-b0ec-eb84c1d15228': 'Forward',
+    'soccer:prizepicks:319385': 'Defender', 'soccer:prizepicks:334670': 'Attacker',
+    'soccer:prizepicks:231667': 'Defender', 'soccer:prizepicks:185021': 'Attacker',
+    'soccer:prizepicks:298529': 'Attacker',
 }
 
 
@@ -388,7 +409,10 @@ def _player_1213(offer, match, team, players):
     if not checked or provider.split(':')[1] != offer.get('platform'):
         return None
     label, comp, club, pid, name = checked
-    if (match['competition'] != comp or normalized(offer['player']) != normalized(label)
+    labels = {normalized(label)}
+    if provider in _ROSTER_ROLES:
+        labels.add(normalized(name))
+    if (match['competition'] != comp or normalized(offer['player']) not in labels
             or team != club or parse_utc(match['start']) != parse_utc(offer['start'])):
         return None
     # Fail on a duplicated athlete or a conflicting transfer. Never select a
@@ -469,6 +493,11 @@ def _pair_names_1213(offer, match, player, me):
 # feeds (ESPN events 401875016 and 401900851). These are bookmaker labels
 # for known club IDs. They must still pass _pair, ownership and player checks.
 _FIXTURE_NAMES_1214 = {
+    # PrizePicks Championship labels, verified on 2026-12-26. These are
+    # competition and club identities, independent of the individual match.
+    ('prizepicks', 'eng.2', 'soccer:team:espn:398', 'Sheffield United'): 'Sheff Utd',
+    ('prizepicks', 'eng.2', 'soccer:team:espn:383', 'West Bromwich Albion'): 'West Bromwich',
+    ('prizepicks', 'eng.2', 'soccer:team:espn:333', 'Bristol City'): 'Bristol C',
     # Underdog 220219 and PrizePicks 205028, ESPN 401884692 and 401932186.
     # SVE does not match ELV. Require the full bookmaker name on that side.
     ('underdog', 'ger.1', 'soccer:team:espn:10388', 'SV Elversberg'): 'SV 07 Elversberg',
@@ -715,6 +744,13 @@ def resolve(offer, matches, links=None):
             if len(owners) != 1:
                 continue
             alias = _player_1213(offer, match, owners[0], match.get('players', []))
+            role = _ROSTER_ROLES.get(offer.get('player_id'))
+            if role and verified_roster_links():
+                # Never fall through to an unrelated namesake if this
+                # registered player is missing or has changed clubs.
+                if (not alias or offer.get('role') != role or not _schedule_id(match)
+                        or not str(offer.get('event_id')).startswith(f"soccer:{offer.get('platform')}:")):
+                    continue
             if alias and alias not in candidates:
                 candidates.append(alias)
             player = candidates[0] if len(candidates) == 1 else None
@@ -1627,9 +1663,13 @@ def collect(sport, max_requests=16, max_seconds=150):
                         quarantine = []
                         if verify:
                             summary, quarantine = soccer_final.exclude_unused(summary)
-                        records = parse_summary(summary, actual, eid, now_utc())
+                        observed = now_utc()
+                        records = parse_summary(summary, actual, eid, observed)
                         complete, n_players = (soccer_final.inspect(summary, match, records.records)
                                                if verify else (None, 0))
+                        if complete is True:
+                            from . import expansion_final_stats
+                            records.records.extend(expansion_final_stats.additional(directory, summary, match, observed))
                         players = roster_identity(summary, match)
                         # An interim/one-team box cannot evict a complete saved lineup.
                         if players and complete is not False:

@@ -56,6 +56,20 @@ def test_exact_identity_on_phone_and_repaint(browser):
           row.querySelector("b").textContent = "Same name";
         }""")
         page.wait_for_function("""!document.querySelector('tr[data-face-id="nhl18"] img')""")
+        # Reuse a row with no text changes, including an exact ID that disappears.
+        nba = page.locator('tr[data-record="nba|p|1"]')
+        nba.evaluate("row=>row.dataset.faceId='nba18'")
+        nba.locator("img").wait_for(state="detached")
+        nba.evaluate("row=>row.dataset.faceId='nba17'")
+        nba.locator("img.is-in").wait_for()
+        nba.evaluate("row=>delete row.dataset.faceId")
+        nba.locator("img").wait_for(state="detached")
+        page.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+        assert not nba.locator("img").count()  # no name fallback after an exact ID
+        nba.evaluate("row=>row.dataset.faceId='nba17'")
+        nba.locator("img.is-in").wait_for()
+        nba.evaluate("row=>row.dataset.record='unknown|p|1'")
+        page.locator('tr[data-record="unknown|p|1"] img').wait_for(state="detached")
         assert all(url.startswith(app + "/") for url in requests)
         assert not errors
     finally:

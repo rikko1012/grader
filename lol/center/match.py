@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import store
 from .markets import _pair
-from .names import norm, page_key
+from .names import history_role, norm, page_key
 
 WINDOW_H = 18
 ROSTER_DAYS = 120
@@ -76,13 +76,9 @@ def candidate_players(con, tid, tournament_page, before_iso):
 
 
 def recent_role(con, pid, before_iso):
-    rows = con.execute("SELECT role FROM c_player_games WHERE pid = ? AND start_utc < ? AND role IS NOT NULL ORDER BY start_utc DESC LIMIT 10",
-                       (pid, before_iso)).fetchall()
-    if not rows:
-        return None
-    roles = [r[0] for r in rows]
-    top = max(set(roles), key=roles.count)
-    return top
+    rows = con.execute("SELECT start_utc, role FROM c_player_games WHERE pid = ? AND start_utc < ? AND role IS NOT NULL ORDER BY start_utc DESC",
+                       (pid, before_iso))
+    return history_role(rows)
 
 
 def link(con, offer):

@@ -7,7 +7,8 @@ grade, a player offer, a slip or a payout calculation.
 import os
 from math import isfinite
 
-FANTASY = "ud_7540d786231be34e"  # exact fantasy_points / Fantasy Points pair
+from history_point.offer_stats import UD_POINTS as FANTASY
+
 DEFENSE = frozenset({"S", "SS", "FS", "SAF", "CB", "DB", "LB", "ILB", "OLB", "DE", "DT", "NT", "DL"})
 FIELDS = {
     "passer": ("pass_att", "pass_yds", "pass_td", "pass_int", "rush_yds", "rush_td"),

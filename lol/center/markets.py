@@ -16,12 +16,15 @@ whole board is called removed); one that returns is "reopen". Events are never u
 only the cache used to detect changes. The raw response is kept (compressed) for every poll that produced an event.
 """
 import json
+from collections import Counter
 import os
 import re
 import sqlite3
 import time
 import urllib.error
 import urllib.request
+
+from history_point import ud_esports, ud_prices
 
 from . import store
 from .names import role
@@ -81,7 +84,7 @@ def _pair(title):
     return [p.strip() for p in parts] if len(parts) == 2 else None
 
 
-def parse_underdog(body):
+def parse_underdog(body, *, inventory=None):
     apps = {a.get("id"): a for a in body.get("appearances") or []}
     players = {p.get("id"): p for p in body.get("players") or []}
     games = {g.get("id"): g for g in (body.get("games") or []) + (body.get("solo_games") or [])}
@@ -92,6 +95,8 @@ def parse_underdog(body):
         app = apps.get(st.get("appearance_id")) or {}
         pl = players.get(app.get("player_id")) or {}
         g = games.get(app.get("match_id")) or {}
+        if any(item.get("sport_id") not in (None, "LOL") for item in (g, pl, app, st, ou, ln)):
+            continue
         # "Away @ Home" says which id is which name; "A vs B" does not (2026-10-17: "MVK Esports vs FURIA" with a
         # placeholder short title "TBD-2 vs TBD-1") - then team / opponent stay unknown and only the two names are kept
         away_n, home_n = _split(g.get("full_team_names_title"))
@@ -101,8 +106,13 @@ def parse_underdog(body):
         home = bool(away_n) and app.get("team_id") and app.get("team_id") == g.get("home_team_id")
         away = bool(away_n) and app.get("team_id") and app.get("team_id") == g.get("away_team_id")
         stat, scope = ud_stat(st.get("stat"), st.get("display_stat"))
+        active = ud_prices.active_options(ln)
+        if active is None:
+            continue
         sides = {}
         for o in ln.get("options") or []:
+            if not isinstance(o, dict) or (o.get("choice") in active and o.get("status") not in (None, "active")):
+                continue
             fo = ((o.get("odds") or {}).get("fantasy")) or {}
             sides[str(o.get("choice") or "")] = {
                 "status": o.get("status"), "payout_multiplier": o.get("payout_multiplier"),
@@ -130,6 +140,27 @@ def parse_underdog(body):
                    "has_alternates": ou.get("has_alternates"), "title": (ou.get("title") or "").strip(),
                    "match_type": app.get("match_type"),
                    "matchup_names": None if (home or away) and away_n else (_pair(g.get("full_team_names_title")) or _pair(g.get("title")))}))
+        if stat == "fantasy_points" or inventory is not None:
+            period = ud_esports.LOL_SCOPES.get(scope)
+            exact = (
+                period is not None and st.get("graded_by") == "high_score" and g.get("sport_id") == pl.get("sport_id") == "LOL"
+                and app.get("match_type") == "Game" and ln.get("status") == "active"
+                and st.get("match_type", "Game") == "Game" and st.get("match_id", app.get("match_id")) == app.get("match_id")
+                and pl.get("team_id") and pl.get("team_id") == app.get("team_id")
+                and app.get("team_id") in (g.get("home_team_id"), g.get("away_team_id"))
+                and ou.get("category") == "player_prop" and not ou.get("boost") and not ou.get("supercharge_type")
+                and ln.get("line_type") == "balanced" and not ln.get("live_event")
+                and ln.get("non_discounted_stat_value") is None and g.get("status") == "scheduled"
+                and not ln.get("expires_at")
+            )
+            if stat == "fantasy_points":
+                out[-1]["extra"]["ud_fantasy"] = (exact and st.get("stat") == f"period_{scope[5:]}_fantasy_points"
+                                                   and st.get("display_stat") == period.stat_label)
+            elif (inventory is not None and exact and stat in ("kills", "assists", "deaths")
+                  and st.get("stat") == f"{stat}_on_{scope}"
+                  and st.get("display_stat") == period.stat_label.replace("Fantasy Points", stat.title())
+                  and out[-1].get("over_under_id") and (home or away) and active):
+                inventory.append(out[-1])
     return out
 
 
@@ -189,7 +220,7 @@ def pp_sides(wagers, odds_type, adjusted):
     return {"higher": {"offered": True}, "lower": {"offered": None}, "basis": "adjusted-odds line, no allowed sides sent"}
 
 
-def parse_prizepicks(body):
+def parse_prizepicks(body, *, inventory=None):
     inc = {(r.get("type"), str(r.get("id"))): r for r in body.get("included") or []}
 
     def linked(res, rel):
@@ -237,6 +268,16 @@ def parse_prizepicks(body):
                    "is_promo": a.get("is_promo"), "flash_sale_line_score": a.get("flash_sale_line_score"),
                    "adjusted_odds": a.get("adjusted_odds"), "refundable": a.get("refundable"), "is_live": a.get("is_live"),
                    "allowed_wager_types": wagers or None, "team_source_id": ((pres.get("relationships") or {}).get("team_data") or {}).get("data", {}).get("id") if isinstance(((pres.get("relationships") or {}).get("team_data") or {}).get("data"), dict) else None}))
+        if (inventory is not None and p.get("type") == "projection" and p.get("id")
+                and not combo and stat in ("kills", "assists", "deaths") and scope in ud_esports.LOL_SCOPES
+                and a.get("status") == "pre_game" and a.get("odds_type") == "standard"
+                and a.get("league_ppid") == pl.get("league") == "LoL"
+                and not any(a.get(k) for k in ("is_live", "in_game", "is_promo", "adjusted_odds"))
+                and a.get("flash_sale_line_score") is None and ga.get("status") in ("pre-game", "pre_game")
+                and a.get("start_time") and a.get("start_time") == ga.get("start_time")
+                and a.get("game_id") and a.get("game_id") == ga.get("external_game_id")
+                and pres.get("id") and game.get("id") and out[-1].get("team") and opp):
+            inventory.append(out[-1])
     return out
 
 
@@ -248,6 +289,7 @@ _STATE_FIELDS = ("line_id", "player", "player_source_id", "team", "opponent", "m
 def state_sha(o):
     ex = o.get("extra") or {}
     return store.sha({**{k: o.get(k) for k in _STATE_FIELDS},
+                      **({"ud_fantasy": ex["ud_fantasy"]} if "ud_fantasy" in ex else {}),
                       "x": {k: ex.get(k) for k in ("is_promo", "flash_sale_line_score", "live_event", "allowed_wager_types", "game_status")}})
 
 
@@ -366,7 +408,8 @@ def poll(con, platform, fetcher=None):
     once; when the database is locked (the build's long write on the same file, audit 2026-11-28: 4 lost Underdog polls in
     25 h) the same response is written again after a rollback, up to WRITE_TRIES times - never a second request."""
     t0 = time.time()
-    fetched = _fetch_parse(platform, fetcher)
+    inventory = []
+    fetched = _fetch_parse(platform, fetcher, inventory)
     ra = _RETRY_AFTER.pop(platform, None)
     held = _HELD.pop(platform, None)
     if held is not None:
@@ -376,6 +419,9 @@ def poll(con, platform, fetcher=None):
     for attempt in range(WRITE_TRIES):
         try:
             out = _write(con, platform, t0, *fetched)
+            _remember_inventory(platform, fetched[0], fetched[4] if out.get("ok") else None, inventory)
+            if platform == "underdog":
+                _remember_prices(fetched[0], fetched[2], fetched[4] if out.get("ok") else None)
             return dict(out, retry_after=ra) if ra else out
         except sqlite3.OperationalError as e:
             if not _locked(e) or attempt == WRITE_TRIES - 1:
@@ -385,6 +431,58 @@ def poll(con, platform, fetcher=None):
             except sqlite3.Error:
                 pass
             time.sleep(WRITE_RETRY_S)
+
+
+# Only the latest committed read may supply a quote without a forecast.
+# This proof is ephemeral and never changes a state digest, forecast or receipt.
+_INVENTORY = {}
+
+
+def _remember_inventory(platform, at, offers, verified):
+    _INVENTORY[platform] = set()
+    if not offers or not verified:
+        return
+    keys = Counter(o["market_key"] for o in offers)
+    ids = Counter(str(o.get("line_id")) for o in offers)
+    _INVENTORY[platform] = {(_price_key(o, at), state_sha(o)) for o in verified
+                            if o.get("line_id") and keys[o["market_key"]] == ids[str(o["line_id"])] == 1}
+
+
+def verified_quote(r):
+    return (_price_key(r, r["checked_at"]), r["state_sha"]) in _INVENTORY.get(r["platform"], ())
+
+
+_UD_PRICES = {}  # Private to this worker's latest committed poll, never in market_events or a forecast.
+
+
+def _price_key(o, at):
+    return (at, o.get("market_key"), o.get("line_id"), o.get("player"), o.get("match_source_id"),
+            o.get("start_time"), o.get("stat"), o.get("scope"), o.get("line"))
+
+
+def _remember_prices(at, raw, offers):
+    global _UD_PRICES
+    _UD_PRICES = {}
+    if not offers or not any(o.get("odds_type") == "alternate" for o in offers):
+        return
+    try:
+        # League's ordinary balanced market can have unequal payouts. Only
+        # provider-labelled alternate lines belong on this card.
+        base = [o for o in offers if o.get("odds_type") == "balanced" and o.get("status") == "active"]
+        prices = ud_prices.ladders(json.loads(raw), "LOL", (o["line_id"] for o in base), at, 900,
+                                   balanced_anchors=True)
+        _UD_PRICES = {_price_key(o, at): prices[str(o["line_id"])] for o in base if str(o["line_id"]) in prices}
+    except (KeyError, TypeError, ValueError):
+        return
+
+
+def price_ladder(row, now):
+    if (row.get("sport") != "lol" or row.get("platform") != "underdog" or row.get("odds_type") != "balanced"
+            or row.get("market_type") != "single" or row.get("link_status") != "matched"
+            or not row.get("pid") or not row.get("sid") or row.get("scope") not in ud_esports.LOL_SCOPES
+            or row.get("stat") not in ("kills", "assists", "fantasy_points")):
+        return []
+    return ud_prices.fresh(_UD_PRICES.get(_price_key(row, row.get("checked_at"))), row.get("start_time"), now)
 
 
 _RETRY_AFTER = {}         # audit-1215 #66: platform -> the provider's Retry-After (s) from this poll's refused fetch
@@ -437,7 +535,7 @@ def _check_market_response(platform, http, body):
         raise ValueError("missing market references")
 
 
-def _fetch_parse(platform, fetcher):
+def _fetch_parse(platform, fetcher, inventory=None):
     at = store.now_iso()
     http, raw, err = None, None, None
     _RETRY_AFTER.pop(platform, None)
@@ -446,7 +544,7 @@ def _fetch_parse(platform, fetcher):
         http, raw = (fetcher or fetch)(platform)
         body = json.loads(raw)
         _check_market_response(platform, http, body)
-        offers = PARSERS[platform](body)
+        offers = PARSERS[platform](body, inventory=inventory)
         if platform == "prizepicks":
             try:
                 from . import portraits

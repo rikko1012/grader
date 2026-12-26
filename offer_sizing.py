@@ -1,0 +1,216 @@
+"""Final sizing for member offers, after the shared line chance has been chosen.
+
+The statistical letter is a property of the line. Its cost belongs to this
+particular offer. A second book at the same number can have a different
+decision. A board reference is never used to advertise EV for an entire slip.
+"""
+import os
+
+from gradecore import parity
+
+VERSION = "value-1"
+SOURCE_ONLY = ("usual", "payout", "share")
+PICKEM = ("prizepicks", "underdog")
+COMPARABLE = ("form", "books", "model+books", "model")
+NO_FORECAST = ("Stat not graded", "No forecast", "Research")
+
+
+def enabled():
+    # Optional display-sizing policy. Do not change a published board, card
+    # or manual tracking receipt when only the automatic selection gate is on.
+    return os.environ.get("SCOUT_PRICE_GUARD", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def selection_enabled():
+    return enabled() or os.environ.get("SCOUT_SELECTION_PRICE", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def for_selection(rec, original=None):
+    """Apply the offered-price check only to a private selection copy."""
+    return _apply(rec, original) if selection_enabled() and isinstance(rec, dict) else rec
+
+
+def _number(x):
+    return type(x) in (int, float) and -1e300 < x < 1e300
+
+
+def _d(x):
+    return x if isinstance(x, dict) else {}
+
+
+def reference(rec, side):
+    """Cost for this side only. An adjusted entry needs its actual payout."""
+    if side not in ("over", "under"):
+        return None
+    o, m = _d(rec.get("offer")), _d(rec.get("market"))
+    book, leg = o.get("platform"), _d(o.get(side))
+    if not isinstance(book, str) or not book or leg.get("offered") is not True:
+        return None
+    if book in PICKEM:
+        if not all(_d(o.get(k)).get("offered") is True for k in ("under", "over")):
+            return None
+        mult = leg.get("payout")
+        if mult is not None and (not _number(mult) or abs(mult - 1) > 1e-9):
+            return None
+        if book == "underdog" and mult is None:
+            return None
+        ref = parity.leg_be(book, m.get("line_type"), mult)
+        return (ref["be"], ref["entry"]) if ref else None
+    # Never promote a bid/ask, an entry factor or a reference price to
+    # tradable decimal odds. A sportsbook's price must agree with its own
+    # break-even record, down to its stated precision.
+    payout = _d(rec.get("payout"))
+    if (payout.get("basis") != "price" or leg.get("ask") is not None or o.get("price_side_known") is False
+            or book.split(":", 1)[0] in ("kalshi", "polymarket", "novig", *PICKEM)):
+        return None
+    d, be = leg.get("price"), _d(payout.get("break_even")).get(side)
+    if _number(d) and d > 1 and _number(be) and 0 < be < 1 and abs(1 / d - be) <= .00006:
+        return 1 / d, "Listed price"
+    return None
+
+
+def own_chance(sc, *, sport=None):
+    """Use the decided-result basis only when the stored probabilities prove it.
+
+    Some feeds already condition on a decision. They must not have their
+    push probability subtracted a second time.
+    """
+    side, p = sc.get("side"), sc.get("p_side")
+    if not _number(p) or not 0 <= p <= 1 or side not in ("over", "under"):
+        return None
+    push = sc.get("p_push")
+    if push is None or (type(push) in (int, float) and push == 0):
+        a, b = sc.get("p_over"), sc.get("p_under")
+        if a is None or b is None:
+            # CS2 may publish only the probability of the selected side.
+            chosen, other = (a,b) if side == "over" else (b,a)
+            if chosen is None:
+                return p if other is None else None
+            return p if _number(chosen) and abs(chosen - p) < .00011 else None
+        if not all(_number(x) and 0 <= x <= 1 for x in (a, b)) or abs(a + b - 1) > .00011:
+            return None
+        return p if abs(p - sc["p_" + side]) < .00011 else None
+    if not _number(push) or not 0 < push < 1:
+        return None
+    a, b = sc.get("p_over"), sc.get("p_under")
+    if sport == "cs2" and (a is None or b is None):
+        # CS2's live card can publish only the chosen conditional chance
+        # alongside a nonzero push. Its sibling is intentionally absent.
+        from slip_quality import cs2_decided
+        chosen = sc.get("p_" + side)
+        if (_number(chosen) and 0 <= chosen <= 1 and abs(chosen - p) < .00011
+                and isinstance(sc.get("validation") or {}, dict)
+                and cs2_decided({"sport": sport, "scout": sc})):
+            return p
+        return None
+    if not all(_number(x) and 0 <= x <= 1 for x in (a, b)) or a + b <= 0:
+        return None
+    if abs(a + b - 1) <= 1e-6:
+        return p if abs(p - sc["p_" + side]) < .00011 else None
+    if abs(a + b + push - 1) > .00011:
+        return None
+    raw = sc["p_" + side]
+    q = raw / (a + b)
+    return q if min(abs(p - q), abs(p - raw)) < .00011 else None
+
+
+def _manual_box(rec, side):
+    """Allow manual recording only when the receipt has an exact result source."""
+    if rec.get("sport") not in ("nba", "nfl") or rec.get("view_only") or rec.get("extra"):
+        return False
+    o = _d(rec.get("offer"))
+    if not (o.get("platform") in PICKEM and _d(rec.get("market")).get("line_type") == "standard"
+            and o.get("offer_id") and o.get("revision") and _number(o.get("line"))
+            and all(_d(o.get(k)).get("offered") is True for k in ("over", "under"))
+            and _d(rec.get("history")).get("l10") and _d(rec.get("event")).get("id")
+            and _d(rec.get("player")).get("id")):
+        return False
+    import every_track
+    try:
+        source = every_track.settle_of(rec, {"x": None, "listing": True}, side)
+        return source.get("kind") == every_track.BOX and every_track.scored(rec, source)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def apply(rec, original=None):
+    """Lower a displayed size when warranted. Never raise one or alter a forecast."""
+    if not enabled() or not isinstance(rec, dict):
+        return rec
+    return _apply(rec, original)
+
+
+def _apply(rec, original):
+    s = _d(rec.get("scout"))
+    side = s.get("side")
+    if side not in ("under", "over") or s.get("std"):
+        return rec
+    raw = _d((original or rec).get("scout"))
+    if s.get("units") is None and not s.get("grade"):
+        return rec
+    q, ref = own_chance(s, sport=rec.get("sport")), reference(rec, side)
+    why = ""
+    prior = _d(s.get("sizing"))
+    if (prior.get("version") == VERSION and s.get("units") == 0 and s.get("no_stake")
+            and prior.get("reason") == s.get("no_stake")):
+        # Several read paths revisit a priced member copy. Its decision is a
+        # ceiling, but its explanation must never quote a different offer.
+        same_terms = ((ref is None and "be" not in prior and "basis" not in prior)
+                      or (ref and prior.get("be") == round(ref[0], 6) and prior.get("basis") == ref[1]))
+        same_side = prior.get("side") == side
+        still_manual = not prior.get("manual") or _manual_box(rec, side)
+        same_row = (original is None or original is rec or original.get("scout") == s)
+        if (same_terms and same_side and same_row and still_manual
+                and not s.get("hold") and not s.get("chance_withheld")
+                and (s.get("no_stake") != "entry_price" or (ref and q is not None and q <= ref[0] + 5e-7))):
+            return rec
+    ap = s.get("ap")
+    # A supplementary history estimate can replace a missing stat model for
+    # comparison. It never clears a role, calibration, availability or price veto.
+    missing = ap in COMPARABLE and _d(raw.get("hold")).get("short") in NO_FORECAST
+    blocked = (s.get("hold") or (raw.get("hold") and not missing)
+               or any(a.get(k) for a in (raw, s) for k in ("no_stake", "uncalibrated", "chance_withheld", "source_hold", "reliability",
+                                                            "letter_held", "unavailable", "side_unavailable", "shadow", "hltv_retry"))
+               or any(_d(a.get("offer_fact")).get("actionable") is False for a in (s,raw))
+               or rec.get("view_only") or (rec.get("inventory_only") and ap not in COMPARABLE)
+               or _d(rec.get("state")).get("kind") not in (None, "fresh", "ok", "ready", "live"))
+    if blocked:
+        why, detail = raw.get("no_stake") or s.get("no_stake") or "model_hold", "The model has a hold on this offer."
+    elif ap in SOURCE_ONLY or q is None:
+        why, detail = "source_only", "This estimate lacks a priced forecast."
+    elif ref is None:
+        why, detail = "price_pending", "Check the exact entry payout before sizing this pick."
+    elif q <= ref[0] + 5e-7:
+        why, detail = "entry_price", f"{ref[1]} needs {ref[0]:.1%} per pick. This estimate does not clear it."
+    elif raw.get("side") and raw.get("side") != side:
+        why, detail = "model_hold", "The original forecast favors the other side."
+    elif ap in COMPARABLE:
+        why, detail = "comparison", "Research estimate. The sport model has no stake for this line."
+    elif (rec.get("sport") in ("nba", "nfl") and _d(raw.get("validation")).get("kind") == "research"
+          and raw.get("grade") and raw.get("units_model", raw.get("units")) == 0 and not ap and not raw.get("ga")):
+        # These two feeds never allocate units. An explicitly requested
+        # research pool can rank the sport's own predictions. This is not
+        # an allocation, including when the displayed letter is strong.
+        why, detail = "research", "Research grade."
+    elif any(not _number(v) or v <= 0 for x in (raw, s) for v in (x.get("units"), x.get("units_model", x.get("units")))):
+        # The sport can publish a research-only prediction or withhold an
+        # allocation. Neither a fresh letter nor a second book creates one.
+        why, detail = "model_hold", "The model allocated 0U to this line."
+    if not why:
+        cap = min(v for x in (raw, s) for v in (x["units"], x.get("units_model", x["units"])))
+        if s["units"] > cap:
+            return dict(rec, scout=dict(s, units=cap, stake_reason=f"The model limits this line to {cap:g}U."))
+        return rec
+    record = {"version": VERSION, "reason": why, "side": side}
+    if not blocked and ap in COMPARABLE and s.get("ga") and why in ("entry_price", "comparison", "price_pending") and _manual_box(rec, side):
+        record["manual"] = True
+    if ref:
+        record.update(be=round(ref[0], 6), basis=ref[1])
+    size = dict(s, units=0., sizing=record, stake_reason=detail + " Stake 0U.")
+    if why != "research":
+        size["no_stake"] = why
+    size.pop("featured", None)
+    out = dict(rec, scout=size)
+    if _d(rec.get("parity")).get("sizes_pct") is not None:
+        out["parity"] = {k: v for k, v in rec["parity"].items() if k != "sizes_pct"}
+    return out

@@ -99,6 +99,13 @@ CREATE TABLE IF NOT EXISTS reads(id INTEGER PRIMARY KEY AUTOINCREMENT, platform 
 CREATE INDEX IF NOT EXISTS reads_platform ON reads(platform, id);
 ''' + APPEND_ONLY.format(t='offer_states') + APPEND_ONLY.format(t='reads')
 
+# Ordinary reads, including upgrades of old journals, retain the original schema.
+# Create this extension only on a C2 observation with an unsupported scoring rule.
+_GRADING_SCHEMA = '''
+CREATE TABLE IF NOT EXISTS grading_only(id TEXT PRIMARY KEY, platform TEXT NOT NULL, offer_id TEXT NOT NULL,
+    observed_at TEXT NOT NULL, graded_by TEXT NOT NULL, body TEXT NOT NULL);
+'''
+
 
 def lines_db():
     return connect('lines.db', LINES_SCHEMA)
@@ -169,13 +176,13 @@ def extract_ud(body, seen, now):
     keep_graded_by = os.environ.get('SCOUT_DOTA_FORECAST_C2') == '1'
     graded = {str(ln['id']): ((ln.get('over_under') or {}).get('appearance_stat') or {}).get('graded_by')
               for ln in body.get('over_under_lines') or [] if isinstance(ln, dict) and ln.get('id')}
-    adjusted = []
-    rows = dota_underdog.parse(body, now, adjusted)
+    adjusted, grading_only = [], []
+    rows = dota_underdog.parse(body, now, adjusted, grading_only=grading_only if keep_graded_by else None)
     out = []
     # Standard lines are the member board's rows. Adjusted lines (a line_type other than balanced, or a side paying other than
     # 1.0x; Codex 2026-12-03 decision 1) never reach the board; they are captured apart, variant 'adjusted', with Underdog's
     # own per-side multipliers and line_type, and are not forecast.
-    for group, variant in ((rows, 'standard'), (adjusted, 'adjusted')):
+    for group, variant in ((rows, 'standard'), (adjusted, 'adjusted'), (grading_only, 'grading_only')):
         keyed = {_contract_id(r['line_id']): r for r in group}
         for rec in workspace_dota.ud_normalize(group, seen):
             row = keyed.get(rec['offer']['offer_id'])
@@ -183,7 +190,9 @@ def extract_ud(body, seen, now):
                 continue
             st = _state(rec, row['line_id'], by_line.get(row['line_id'], {'line_id': row['line_id']}))
             if keep_graded_by:
-                st['graded_by'] = graded.get(str(row['line_id']))
+                st['graded_by'] = row.get('graded_by', graded.get(str(row['line_id'])))
+            if variant == 'grading_only':
+                st['variant'] = variant
             if variant == 'adjusted':
                 st.update(variant='adjusted', line_type=row.get('line_type'),
                           sides={s: {'offered': s in row['sides'], 'payout': (row['sides'].get(s) or {}).get('multiplier')}
@@ -208,8 +217,24 @@ def record_read(con, platform, observed_at, states, state='ok', error=None, prev
     captured = datetime.now(timezone.utc).isoformat()
     written = 0
     ids = []
+    audit_ready = False
     with con:
         for s in states:
+            # A rule observed by C2 is useful audit evidence, never a quote.
+            # A separate key includes the rule, which regular state IDs exclude.
+            if s.get('variant') == 'grading_only':
+                if platform != 'underdog' or os.environ.get('SCOUT_DOTA_FORECAST_C2') != '1':
+                    continue
+                if not audit_ready:
+                    # executescript would implicitly commit preceding regular offers.
+                    con.execute(_GRADING_SCHEMA)
+                    for trigger in APPEND_ONLY.format(t='grading_only').strip().splitlines():
+                        con.execute(trigger)
+                    audit_ready = True
+                con.execute('INSERT OR IGNORE INTO grading_only VALUES(?,?,?,?,?,?)',
+                            (digest(s), s['platform'], s['offer_id'], observed_at, s['graded_by'],
+                             json.dumps(s, sort_keys=True, default=str)))
+                continue
             sid = state_id(s)
             ids.append(sid)
             cur = con.execute('INSERT OR IGNORE INTO offer_states VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -229,7 +254,7 @@ def record_read(con, platform, observed_at, states, state='ok', error=None, prev
 def read_state(con, platform, states, confirm_empty=True):
     """'ok', or 'suspect' for an empty successful read right after a read that listed offers (confirm_empty: one more empty
     read is needed before the platform's offers count as withdrawn). Failed reads in between are skipped."""
-    if states or not confirm_empty:
+    if not confirm_empty or any(s.get('variant') != 'grading_only' for s in states):
         return 'ok'
     row = con.execute("SELECT state,n FROM reads WHERE platform=? AND state IN ('ok','suspect') ORDER BY id DESC LIMIT 1",
                       (platform,)).fetchone()
@@ -265,6 +290,8 @@ def listed_now(con, platform, max_age_s, now=None):
         q = 'SELECT id,first_seen_at,body FROM offer_states WHERE id IN (%s)' % ','.join('?' * len(chunk))
         for sid, first, body in con.execute(q, chunk):
             s = json.loads(body)
+            if s.get('variant') == 'grading_only' or (platform == 'underdog' and s.get('graded_by') not in (None, 'high_score')):
+                continue
             s.update(state_id=sid, first_seen_at=first, listed_at=observed)
             out.append(s)
     return observed, out

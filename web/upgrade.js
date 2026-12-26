@@ -96,7 +96,10 @@
     if (SESSION.changed) throw accountChanged();
     if (SESSION.ended) throw sessionError();
     // These two shared GETs can wait for a cold build. Price age checks still use the original timestamps.
-    const pre = body === undefined ? path === "me" ? await early(path) : path === "state" && PREFS.r ? await takePrefs() : null : null;
+    const prefs = body === undefined && path === "state" && PREFS.r ? await takePrefs() : null;
+    const pre = body === undefined && path === "me" ? await early(path) : prefs?.r;
+    if (SESSION.changed) throw accountChanged();
+    if (SESSION.ended) throw sessionError();
     const priceRead = body === undefined && (path === "market-tools" || path === "auto-slips");
     const timeout = path.startsWith("sport-lines?") ? 7000 : priceRead ? 30000 : 15000;
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
@@ -114,8 +117,10 @@
       if (path === "slip-advice") adviceReads.add(ctl);
       const r = pre || await fetch(API + path, opt);
       noteServerTime(r);
-      let doc = null;
-      try { doc = await r.json(); } catch (e) { if (priceRead && r.ok) throw e; }
+      let doc = prefs?.doc ?? null;
+      if (!prefs) {
+        try { doc = await r.json(); } catch (e) { if (priceRead && r.ok) throw e; }
+      }
       if (SESSION.changed || (expected && (expected !== R.me?.member ||
           (r.status === 409 && doc?.error === "account_changed") ||
           (r.ok && doc?.member != null && doc.member !== expected)))) { firstClear(); throw accountChanged(); }
@@ -134,14 +139,23 @@
   function askPrefs(member) {
     if (PREFS.asked || !FIRST_ON || typeof member !== "string") return;
     PREFS.asked = true;
-    PREFS.r = fetch(API + "state", { credentials: "same-origin", redirect: "error", headers: { "X-Upgrade-Member": member } }).then((r) => r.ok ? { r, member } : null, () => null);
+    // A response can stall after the headers arrive. Bound the body on the
+    // original fetch so takePrefs can fall back to one ordinary, checked GET.
+    const ctl = new AbortController(), stop = setTimeout(() => ctl.abort(), 8000);
+    PREFS.r = fetch(API + "state", { credentials: "same-origin", redirect: "error", signal: ctl.signal,
+      headers: { "X-Upgrade-Member": member } }).then(async (r) => {
+      if (!r.ok) return null;
+      r.scoutAt = Date.now(); // Keep the server clock anchored to receipt, even if settings sit queued.
+      const doc = await r.json();
+      return doc && typeof doc === "object" && !Array.isArray(doc) ? { r, doc, member } : null;
+    }).catch(() => null).finally(() => clearTimeout(stop));
     setTimeout(() => { PREFS.r = null; }, 10000);
   }
   async function takePrefs() {
     const p = PREFS.r;
     PREFS.r = null;
     const a = await Promise.race([p, new Promise((res) => setTimeout(res, 8000))]);
-    return a && a.member === R.me?.member ? a.r : null;           /* failed, slow or not this member: asked again as before */
+    return a && a.member === R.me?.member ? a : null;              /* failed, slow or not this member: asked again as before */
   }
   async function api(path, body, keepalive) {                     /* a read told to wait by a busy server tries again; a press never repeats here */
     for (let i = 0; ; i++) {
@@ -589,10 +603,15 @@
       b.publishing = false;
     }
   }
-  let hitsFailures = 0;
+  let hitsFailures = 0, hitsFlight = null;
   async function loadHits() {                                     /* CS2 only: a board row carries L10, the shared pass adds L5 and L20 */
+    if (hitsFlight) return hitsFlight;
     if (Date.now() - R.hitsAt < (R.hitsComplete ? BOARD_KEEP : HITS_RETRY)) return;
     R.hitsAt = Date.now();
+    hitsFlight = readHits();
+    try { return await hitsFlight; } finally { hitsFlight = null; }
+  }
+  async function readHits() {
     try {
       const d = await api("hits");
       if (!d?.rows || typeof d.rows !== "object" || Array.isArray(d.rows)) throw new Error("invalid hits");
@@ -606,20 +625,26 @@
       R.hitsComplete = !temporary || ++hitsFailures > 2;
     }
   }
+  function sameHits(rec, saved) {
+    if (!saved || saved.line !== rec.offer.line) return false;
+    if (R.me?.features?.draft_terms !== true) return true;
+    return !!saved.revision && saved.revision === rec.offer.revision && saved.event === rec.event.id
+      && saved.player === rec.player.key && saved.stat === rec.market.stat && saved.period === rec.market.period;
+  }
   /* the shared pass has not reached this CS2 row yet (it fills a slice per request): a quiet placeholder, never a dash */
   const hitsPending = (rec) => {
     if (rec.sport === "dota") return !rec.player.source_id && !!(R.boards.dota?.first || R.boards.dota)?.feeds?.[rec.offer.platform]?.history_pending;
     if (rec.sport !== "cs2") return false;
     const saved = R.hits[offerKey(rec.offer.platform, rec.offer.offer_id)];
-    return (!R.hitsAt || !R.hitsComplete) && !(saved && saved.line === rec.offer.line);
+    return (!R.hitsAt || !R.hitsComplete) && !sameHits(rec, saved);
   };
   /* an extra book's line (Sleeper, Dabble) sits with the board's lines of that player and market, first, so its card can switch between them */
-  const siblings = (rec) => { const b = R.boards[rec.sport].props.get(propKey(rec)) || R.boards[rec.sport].first?.props.get(propKey(rec)) || []; return rec.extra ? [rec, ...b.filter((x) => x !== rec)] : (b.length ? b : [rec]); };
+  const siblings = (rec) => { const b = R.boards[rec.sport].props.get(propKey(rec)) || R.boards[rec.sport].first?.props.get(propKey(rec)) || []; return rec.extra || rec.price_ladder_only ? [rec, ...b.filter((x) => x.offer.platform !== rec.offer.platform || x.offer.offer_id !== rec.offer.offer_id)] : (b.length ? b : [rec]); };
   /* v3 HLTV only (the v3 player script marks the page: data-hltv-only): a CS2 row's L10 is the shared pass's HLTV count (/hits l10, the same series the
      card counts), never the board's saved L10 (BO3.gg + HLTV) - so the row's L5 / L10 / L20 come from one series and match the card */
   const hltvL10 = (rec) => rec.sport === "cs2" && !rec.extra && document.documentElement.dataset.hltvOnly === "cs2";   /* an extra book's line (not in /hits) keeps its own counts */
   const tallies = (rec) => {
-    const h = rec.history || {}, saved = rec.sport === "cs2" ? R.hits[offerKey(rec.offer.platform, rec.offer.offer_id)] || {} : {}, more = saved.line === rec.offer.line ? saved : {};
+    const h = rec.history || {}, saved = rec.sport === "cs2" ? R.hits[offerKey(rec.offer.platform, rec.offer.offer_id)] : null, more = sameHits(rec, saved) ? saved : {};
     return { l5: h.l5 || more.l5 || null, l10: hltvL10(rec) ? more.l10 || null : h.l10 || null, l20: h.l20 || more.l20 || null, h2h: h.h2h || more.h2h || null, season: h.season || more.season || null };   /* h2h / season: SCOUT_BOARD_H2H only */
   };
 
@@ -668,9 +693,26 @@
     return `Lean ${cap(sd)}`;
   }
   const decimalOf = (o, side) => { const v = o.offer[side], P = PLATFORMS[o.offer.platform] || {}; if (P.price_comparable === false) return null; /* Dabble: own unit, never odds */ return P.kind === "decimal" ? v.payout : v.price; };
+  /* Underdog publishes two different numbers on some offers. A decimal
+     reference price cannot substitute for a pick's payout multiplier. */
+  function pickMultiplier(o, side) {
+    if (o?.platform !== "underdog" || (side !== "over" && side !== "under") || !o.revision || !isNum(o.line)
+        || o.closed || o.suspended || o.locked || o.promotional) return null;
+    for (const sd of ["over", "under"]) {
+      const v = o[sd];
+      if (v?.offered !== true || (v.status != null && v.status !== "active")
+          || (v.revision != null && v.revision !== o.revision) || (v.line != null && v.line !== o.line)
+          || !isNum(v.payout) || v.payout <= 0 || v.payout >= 1e6) return null;
+    }
+    return o[side].payout;
+  }
   function priceText(o, side) {
     const v = o.offer[side], dec = decimalOf(o, side);
     if (!v.offered) return null;
+    if (R.me?.features?.draft_terms === true && o.offer.platform === "underdog") {
+      const m = pickMultiplier(o.offer, side);
+      return m == null ? "Check in app" : m !== 1 ? m + "× pick" : null;
+    }
     if (dec != null) return dec.toFixed(2);
     return v.payout != null && v.payout !== 1 ? v.payout.toFixed(2) + "x" : null;
   }
@@ -716,9 +758,59 @@
   /* et-1 (features.every_track; rollback SCOUT_EVERY_TRACK=0): a PrizePicks / Underdog line the every-line layer graded is a full slip
      leg: the server checks it (every_track.py) and answers with the board's grade, chance and stake. The member's own Add only -
      gaBlocked keeps every automated leg and alert to the tested grades. NBA / NFL letters of the model itself keep their own check. */
-  const layerLeg = (r) => { const s = r && r.scout; return !!(R.me?.features?.every_track === true && s && (s.ga || r.sport === "soccer" && r.offer.platform === "underdog" && r.slip_ok === true && !s.chance_withheld && !!r.offer.over?.offered !== !!r.offer.under?.offered && r.offer[s.side]?.offered) && s.units > 0 && !s.hold && !r.extra && slipOffer(r) && (s.ap || !["nba", "nfl", "cs2", "lol", "dota"].includes(r.sport) || r.sport === "dota" && R.me.features.gen_board === true)); };
+  const layerLeg = (r) => { const s = r && r.scout; return !!(R.me?.features?.every_track === true && s && (s.ga || r.sport === "soccer" && r.offer.platform === "underdog" && r.slip_ok === true && !s.chance_withheld && !!r.offer.over?.offered !== !!r.offer.under?.offered && r.offer[s.side]?.offered) && (s.units > 0 || s.sizing?.manual === true) && !s.hold && !r.extra && slipOffer(r) && (s.ap || !["nba", "nfl", "cs2", "lol", "dota"].includes(r.sport) || r.sport === "dota" && R.me.features.gen_board === true)); };
+  /* A draft can outlive a row, and a provider can reuse a row ID and line.
+     Never borrow a new side, a new price or another read for a saved pick.
+     The board's offer revision includes its side availability and multipliers.
+     Draft fields can veto a match but never supply the displayed terms. */
+  function draftInfo(l, now = serverNow()) {
+    if (R.me?.features?.draft_terms !== true) return null;
+    const b = R.boards[l.sport], r = b?.recs?.get(offerKey(l.book, l.row_id));
+    const stop = (state, why) => ({ state, why, row: null, stake: null, term: "", withheld: true });
+    const feed = b?.feeds?.[l.book]?.state;
+    if (!b || b.error || b.refreshFailed || b.early || (feed && feed !== "ok") || !r)
+      return stop("retry", "Recheck this pick");
+    const o = r.offer, s = r.scout, e = r.event;
+    if (!o || !s || !e || r.sport !== l.sport || !l.rev || l.rev !== o.revision || !isNum(l.line) || l.line !== o.line
+        || o.platform !== l.book || o.offer_id !== l.row_id || e.id !== l.event_id || r.player?.key !== l.player_key
+        || r.market?.stat !== l.stat || r.market?.period !== l.period || (l.side !== "over" && l.side !== "under") || l.id !== legId(r, l.side))
+      return stop("moved", "Offer changed. Recheck this pick");
+    if (o[l.side]?.offered !== true) return stop("side", cap(l.side) + " no longer offered");
+    if (o.closed || o.locked || o.suspended || o.promotional || e.started || e.locked || r.inventory_only || r.sleeper_listing_only)
+      return stop("retry", "Recheck this pick");
+    const times = [e.lock_utc, e.start_utc, l.start_utc, o.expires_at].filter(t => t != null).map(t => Date.parse(t));
+    if (r.inventory_until != null) times.push(Number(r.inventory_until) * 1000);
+    if (b.at) times.push(b.at + 240000 + SKEW);   /* same four-minute display limit as loadBoard */
+    if (l.book === "underdog" && o.seen_at) {
+      const seen = Date.parse(o.seen_at);
+      if (!(seen <= now)) return stop("retry", "Recheck this pick");
+      if (l.sport === "cs2") times.push(seen + 900000);
+      if (l.sport === "nba" || l.sport === "nfl") times.push(seen + 1800000);
+    }
+    const until = Math.min(...times);
+    if (!Number.isFinite(until) || until <= now || e.status !== "scheduled" || !["ok","ready","fresh","live"].includes(r.state?.kind))
+      return stop("retry", "Recheck this pick");
+    const m = pickMultiplier(o, l.side), sameSide = s.side === l.side;
+    if (l.book === "underdog" && (m == null || !o.seen_at || ("pick_multiplier" in l && l.pick_multiplier !== m)))
+      return stop("retry", "Check this pick in Underdog");
+    if ((l.read_rev != null && l.read_rev !== s.read_rev) || ("shown_side" in l && l.shown_side !== s.side) || (l.gen && !sameSide))
+      return stop("refused", "Forecast changed. Recheck this pick");
+    const withheld = !!(s.chance_withheld || s.offer_fact?.actionable === false || r.view_only || r.extra || s.hold);
+    const stake = !withheld && sameSide && !s.letter_held && !s.no_stake && isNum(s.units) && s.units >= 0 ? s.units : null;
+    return { state: "unchanged", row: r, stake, term: !withheld && m != null && m !== 1 ? m + "× pick" : "", withheld, until };
+  }
+  function currentEntry(e) {
+    return R.me?.features?.draft_terms !== true || e.legs.every(l => !!draftInfo(l).row);
+  }
+  function checkedReady(check) {
+    const vals = Object.values(check.entries);
+    if (R.me?.features?.draft_terms !== true) return vals.filter(e => e.ok).length;
+    return entries().filter(e => check.entries[e.key]?.ok && currentEntry(e)).length;
+  }
   function makeLeg(r, side, addedAt) {
     return {
+      ...(R.me?.features?.draft_terms ? { shown_side: r.scout.side } : {}),
+      ...(R.me?.features?.draft_terms && r.offer.platform === "underdog" ? { pick_multiplier: pickMultiplier(r.offer, side) } : {}),
       id: legId(r, side), key: r.key, sport: r.sport, book: r.offer.platform, row_id: r.offer.offer_id, side, line: r.offer.line, rev: r.offer.revision, read_rev: r.scout.read_rev || null, shown_p: chanceOf(r, side),
       ...(layerLeg(r) || boardGen(r) ? { shown_grade: side === r.scout.side ? r.scout.grade || null : null, shown_units: side === r.scout.side ? r.scout.units : 0, shown_side: r.scout.side } : {}),
       ...(shownBasis(r) ? { shown_d: printedChanceOf(r, side) } : {}),     /* pb-2: the printed chance, display only (wireLeg never sends it) */
@@ -874,7 +966,7 @@
     && ["A+", "A", "A-", "B+", "B"].includes(s.grade) && s.units > 0 && !s.hold && !s.std && !s.letter_held && !s.chance_withheld && !r.extra && r.state?.kind === "ok"
     && (r.market?.line_type || "standard") === "standard" && o.over?.offered && o.under?.offered && slipOffer(r)
     && !(r.inventory_only && (r.view_only || !r.history?.l10 || !/^(nba|nfl):espn:\d+$/.test(String(r.event?.id))))); };
-  const autoBlocked = (r) => gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r);
+  const autoBlocked = (r) => !!(r.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));
   function addRefusal(rec, side) {
     const open = layerLeg(rec);                /* et-1: the every-line layer's grade is a slip pick; each older reason below stays for every other row */
     if (!open && rec.scout?.ga && rec.slip_ok === false && rec.manual_track !== true) return 'Model grade only. This line is excluded from slips.';
@@ -1201,8 +1293,15 @@
            any recheck: the slip reads needs_recheck and the hub / EV cards print no chance for it (owner: no unsupported
            percentage on held rows, Auto-build included). The held line keeps its line and the hold reason. */
         const held = !!(row && row.scout && row.scout.chance_withheld);
+        const terms = R.me?.features?.draft_terms === true ? draftInfo(l, now) : null;
+        if (terms?.until > now) next = Math.min(next, terms.until);
         if ((Number.isFinite(t) && t <= now) || (row && (row.event.status === "started" || (Number.isFinite(rowAt) && rowAt <= now))) || (got && got.state === "started")) st = "started";
         else if (held || (row && R.me?.features?.ga_guards && autoBlocked(row))) st = "refused";
+        else if (terms && terms.state !== "unchanged" && (!got || got.state === "unchanged" || got.state === "retry")) {
+          st = terms.state === "retry" ? "refused" : terms.state;
+          if (st === "moved" && row && row.offer.line !== l.line) { from = l.line; to = row.offer.line; }
+        }
+        else if (terms && (chk?.transport || got?.state === "retry")) st = "refused";
         else if (got && got.state === "retry") st = "unknown";      /* the server could not check this leg: nothing is claimed either way */
         else if (got) { st = got.state; from = got.from; to = got.to; }
         else if (row) {
@@ -1215,7 +1314,7 @@
         const text = st === "started" ? "Started" : st === "withdrawn" ? "No longer on the board" : st === "side" ? `${cap(l.side)} no longer offered`
           : st === "moved" ? (from != null && to != null ? `Line moved ${from} → ${to}` : (got && got.state === "moved" && got.text) || "Offer changed since generation")
           : st === "refused" ? (held ? ((row.scout.hold && (row.scout.hold.reason || row.scout.hold.short)) || "Grader shows no chance on this line") : (got && got.text) || "Did not pass recheck") : st === "unchanged" ? "Unchanged since generation" : "";
-        legsOut[l.id] = sl.legs[l.id] = { state: st, text, from, to };
+        legsOut[l.id] = sl.legs[l.id] = { state: st, text: st === "refused" && !held && terms?.why ? terms.why : text, from, to };
         if (st === "started") { nStarted++; sl.started++; } else if (st !== "unchanged" && st !== "unknown") changed++;
       }
       const n = (s.legs || []).length, changedHere = Object.values(sl.legs).some((x) => !["started", "unchanged", "unknown"].includes(x.state));
@@ -1286,6 +1385,13 @@
     if (!T.legs.length || T.checking) return;
     const before = sig();
     T.checking = true;
+    if (R.me?.features?.draft_terms === true) {
+      // A saved draft can reference another sport's unloaded board. Reuse
+      // its existing single flight without holding up the server recheck.
+      for (const sport of new Set(T.legs.filter(l => draftInfo(l).state === "retry").map(l => l.sport))) {
+        if (R.boards[sport] && !R.boards[sport].busy) loadBoard(sport).catch(() => {});
+      }
+    }
     paintTray();
     try {
       const doc = await askCheck();
@@ -1576,6 +1682,7 @@
   function picStop() {
     const c = freshCheck();
     for (const l of T.legs) {
+      if (R.me?.features?.draft_terms === true && !draftInfo(l).row) return l.player + " needs a new offer check.";
       const x = c?.legs[l.id], r = picRecord(l), why = x && !x.ok ? x.problems[0]?.text || "This line changed." : r && r.offer.line !== l.line ? `The line is ${r.offer.line} now.` : "";
       if (why) return `${l.player}: ${why} Update your slip first.`;
     }
@@ -1769,7 +1876,7 @@
     if (phase === "empty") return "";
     if (phase === "running") return "<b>Checking</b>";
     if (phase === "down") return T.checkErr === "limit" ? "<b>Too many checks this minute.</b> Grader will check again shortly." : "<b>The check did not answer.</b> Track and Copy stay off.";
-    const vals = Object.values(T.check.entries), ready = vals.filter((e) => e.ok).length;
+    const vals = Object.values(T.check.entries), ready = checkedReady(T.check);
     const why = launched("slip") ? notReady() : "";
     return `<b>${ready} of ${vals.length} ${vals.length === 1 ? "entry" : "entries"} ready.${why ? ` <i class="u-why" style="font-style:normal;font-weight:400;color:var(--sc-muted,inherit)">${esc(why)}</i>` : ""}</b> <span style="white-space:nowrap">Checked ${clock(T.check.checked_at)}.</span>`;   /* UI 2026-11-09: the time no longer splits "7:30 / AM." in the slip column */
   }
@@ -1801,9 +1908,18 @@
   function layerShown(l) {
     if (!("shown_units" in l)) return null;
     const c = freshCheck()?.legs?.[l.id], s = c && c.ok && c.current && c.current.shown;
+    if (R.me?.features?.draft_terms === true) {
+      const info = draftInfo(l), live = info.row?.scout;
+      if (!live || info.withheld || live.side !== l.side || (c && !c.ok) || (s && s.side !== l.side)) return null;
+      return { grade: live.grade, units: info.stake, side: live.side, p: printedChanceOf(info.row, l.side) };
+    }
     return s ? { grade: s.grade, units: s.units, side: s.side, p: s.p } : { grade: l.shown_grade, units: l.shown_units, side: l.shown_side || l.side, p: l.shown_p };
   }
   function legPrinted(l) {
+    if (R.me?.features?.draft_terms === true) {
+      const info = draftInfo(l);
+      return info.withheld ? null : printedChanceOf(info.row, l.side);
+    }
     const r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)), now = r && r.event.id === l.event_id ? chanceOf(r, l.side) : null;
     /* combined-1204 fix 1c: a draft (untracked) leg is a current surface - its line held since it was added prints no chance
        (not the saved one); tracking it is refused (check_leg). Tracked receipts keep theirs ("Model estimate when tracked"). */
@@ -1827,12 +1943,22 @@
       const mc = r.market_chance || {}, bs = mc["p_" + s.side], bo = mc[s.side === "over" ? "p_under" : "p_over"], bp = isNum(bs) && isNum(bo) && bs > 0 && bo > 0 && bs + bo <= 1.001 ? bs / (bs + bo) : null, std = (r.market?.line_type || "standard") === "standard";
       if (bp !== null && bp < ((std && v2.book_floors?.[r.sport + "|" + r.offer?.platform]) || v2.book_floor || 0)) return false;
     }
-    return (research ? v2?.research_grades || ["A", "B", "C"] : ["A+", "A", "A-", "B+", "B"]).includes(String(s.grade || "").trim()) && u !== 0; };
+    /* A user can anchor a research build on a price-checked, native NBA/NFL
+       research letter. This leaves its allocation at 0U. Never infer eligibility
+       from a missing allocation or a supplementary line grade. */
+    const anchor = research && s.sizing?.reason === "research" && !s.no_stake && !s.ga
+      && !s.ap && s.validation?.kind === "research" && s.units === 0 && !s.chance_withheld;
+    return (research ? v2?.research_grades || ["A", "B", "C"] : ["A+", "A", "A-", "B+", "B"]).includes(String(s.grade || "").trim()) && (u !== 0 || anchor); };
   function legWithheld(l) {
+    if (R.me?.features?.draft_terms === true) return draftInfo(l).withheld;
     const r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id));
     return !!(r && r.event.id === l.event_id && r.scout && r.scout.chance_withheld);
   }
   function legLabel(l) {
+    if (R.me?.features?.draft_terms === true) {
+      const info = draftInfo(l);
+      return info.row ? verdictText(info.row, l.side) : info.why;
+    }
     const seen = layerShown(l);
     if (seen) return seen.side !== l.side ? `Grader side is ${cap(seen.side)}` : seen.grade && seen.grade !== "Lean" ? `${seen.grade} ${cap(l.side)}` : `Lean ${cap(l.side)}`;
     const r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id));
@@ -1841,21 +1967,30 @@
   }
   function legHtml(l, phase, link, position, legEv, leg2) {
     const c = phase === "fresh" ? T.check.legs[l.id] : null;
+    const info = R.me?.features?.draft_terms === true ? draftInfo(l) : null;
+    const current = c?.current;
+    const refused = info && (info.withheld || (c && !c.ok) || (current?.shown?.side && current.shown.side !== l.side)
+      || (current?.rev && current.rev !== l.rev) || (current?.line != null && current.line !== l.line)
+      || (current?.read_rev && l.read_rev && current.read_rev !== l.read_rev));
+    if (refused) { legEv = null; leg2 = null; link = null; }
     const evText = leg2 ? "" : legEv && c && c.ok && legEv.index === position - 1 && Number(legEv.line) === Number(l.line) ? ` · <span class="u-leg-ev">Pick EV ${pct(legEv.ev)}</span>` : "";
     const below = leg2 && leg2.below, need2 = below ? `<p class="u-below">Below the ${pct(leg2.need)} each leg needs</p>` : "";
     const problems = c && !c.ok ? `<div class="u-problems">${c.problems.map((p) => `<p>${esc(p.text)}${p.swap ? ` <button class="u-btn" type="button" data-u="swap" data-id="${esc(l.id)}">Use current offer</button>` : ""}${p.retry ? ` <button class="u-btn" type="button" data-u="check">Check again</button>` : ""}</p>`).join("")}</div>` : "";
-    const label = legLabel(l), against = /^(?:Grader|Scout) side/.test(label), read = against || legWithheld(l) ? esc(label) : `${esc(label)} ${pct(legPrinted(l))}`;
-    const seen = layerShown(l), stake = seen && !against && seen.units ? seen.units : null, plain = stake != null && !document.documentElement.dataset.uiV3 ? ` · Stake ${esc(stake)}U` : "";     /* the v3 slip draws the stake itself (slips.js legStake) */
+    const label = refused && !info.withheld ? "Recheck this pick" : legLabel(l), against = refused || /^(?:Grader|Scout) side/.test(label), read = against || legWithheld(l) ? esc(label) : `${esc(label)} ${pct(legPrinted(l))}`;
+    const seen = info ? null : layerShown(l), stake = info ? (refused ? null : info.stake) : seen && !against && seen.units ? seen.units : null;
+    const plain = stake != null && !document.documentElement.dataset.uiV3 ? ` · Stake ${esc(stake)}U` : "";     /* the v3 slip draws the stake itself (slips.js legStake) */
+    const term = !refused && info?.term ? " · " + esc(info.term) : "";
+    const stamp = info ? ` data-draft-terms="1" data-draft-lock="${esc(info.row?.event?.lock_utc || l.start_utc || "")}"` : "";
     const noResult = c && c.ok && c.current && c.current.no_result ? `<div class="u-leg-notes"><p>${esc(c.current.no_result)}</p></div>` : "";
     const notes = legNotes(l, launched("slip")), adv = T.advice && T.advice.sig === sig() ? T.advice.legs[l.id] : null, rep = adv && adv.replacement;
     const noteHtml = notes.length ? `<div class="u-leg-notes">${notes.map((t) => `<p>${esc(t)}</p>`).join("")}</div>` : "";
     const advHtml = rep ? `<p class="u-leg-advice">${rep ? `${adv.in_pool ? "Ranks higher here" : "Best replacement"}: ${esc(rep.player)} ${cap(rep.side)} ${esc(rep.line)} ${esc(rep.stat_label)}, ${esc(rep.period_label)} · ${pct(rep.p)}<button class="u-btn" type="button" data-u="replace" data-id="${esc(l.id)}">Swap in</button>` : ""}</p>` : "";
-    const lr = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)), lt = l.line_type || (lr && lr.market.line_type);
+    const lr = info ? (refused ? null : info.row) : R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)), lt = l.line_type || (lr && lr.market.line_type);
     // Retry and slip edits can clear T.check. Its signature survives, so a rejected price stays hidden until rechecked.
     const firstCheck = phase === "running" && !T.checkSig && !T.check;
-    const pay = firstCheck || c ? cs2Pays(lr, l.side, l, c) : "";
-    return `<div class="u-leg${c && !c.ok ? " bad" : ""}${below ? " u-leg-below" : ""}${FACE_LG[l.sport] ? " u-leg-face" : ""}"${stake != null ? ` data-stake="${esc(stake)}"` : ""}><span class="u-leg-index" aria-hidden="true">${String(position).padStart(2,'0')}</span><span class="u-leg-name"${HUB && qol() ? ` role="button" tabindex="0" data-hub="slip-card" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}" aria-label="Open the card for ${esc(l.player)}"` : ""}>${legFace(l, 28)}${esc(l.player)}<i>${esc(SPORTS[l.sport])}</i></span>
-      <span class="u-leg-pick">${cap(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineKindHtml(l.book, lt)}${pay ? `<span class="u-pays"> · ${esc(pay)}</span>` : ""}</span>
+    const pay = !refused && (firstCheck || c) ? cs2Pays(lr, l.side, l, c) : "";
+    return `<div class="u-leg${c && !c.ok ? " bad" : ""}${below ? " u-leg-below" : ""}${FACE_LG[l.sport] ? " u-leg-face" : ""}"${stamp}${stake != null ? ` data-stake="${esc(stake)}"` : ""}><span class="u-leg-index" aria-hidden="true">${String(position).padStart(2,'0')}</span><span class="u-leg-name"${HUB && qol() ? ` role="button" tabindex="0" data-hub="slip-card" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}" aria-label="Open the card for ${esc(l.player)}"` : ""}>${legFace(l, 28)}${esc(l.player)}<i>${esc(SPORTS[l.sport])}</i></span>
+      <span class="u-leg-pick">${cap(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineKindHtml(l.book, lt)}${pay ? `<span class="u-pays"> · ${esc(pay)}</span>` : l.sport === "cs2" ? "" : term}</span>
       <span class="u-leg-meta">${read}${plain}${evText}${safeBookLink(link,l.book) ? ` · <button class="u-btn" data-u="open-leg" data-id="${esc(l.id)}">Open this line</button>` : ""}${R.me?.features?.build_modes && document.getElementById("hub-studio-section") && lr && lr.scout?.side === l.side && !legWithheld(l) && !started(lr) && buildable(lr) ? ` · <button class="u-btn" type="button" data-hub="build-around" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}">Build around this</button>` : ""}</span>
       <button class="u-x" type="button" aria-label="Remove ${esc(l.player)} ${cap(l.side)} ${esc(l.line)}" data-u="leg-x" data-id="${esc(l.id)}">${X_ICON}</button>${need2}${noteHtml}${noResult}${advHtml}${problems}</div>`;
   }
@@ -1872,8 +2007,112 @@
     }
     return out;
   }
+  /* Entry check uses the total return shown at checkout. It never writes a slip,
+     changes a probability, submits a quote, or substitutes for the server EV. */
+  function quoteNumber(text) {
+    const s = text.trim().replace(/\s*[x×]$/i, "").replace(",", ".");
+    return /^(?:\d{1,6}(?:\.\d{1,6})?|\.\d{1,6})$/.test(s) ? Number(s) : null;
+  }
+  function quoteTarget(tiers) {
+    // Gross multiples indexed by the number correct. A zero-hit entry pays zero.
+    // Apply the binomial recurrence only to a confirmed, monotone, fixed ladder.
+    const n = tiers.length - 1;
+    if (n < 2 || n > 8 || tiers[0] !== 0 || !(tiers[n] > 1)
+        || tiers.some((m,j) => !Number.isFinite(m) || m < 0 || (j && m < tiers[j-1]))) return null;
+    let lo = 0, hi = 1;
+    for (let pass = 0; pass < 50; pass++) {
+      const p = (lo + hi) / 2;
+      let total = 0, ways = 1;
+      for (let j = 1; j <= n; j++) {
+        ways = ways * (n - j + 1) / j;
+        total += ways * p ** j * (1-p) ** (n-j) * tiers[j];
+      }
+      if (total >= 1) hi = p;
+      else lo = p;
+    }
+    return hi;
+  }
+  let payoutView = null;
+  function canPriceEntry(e) {
+    if (R.me?.features?.entry_check !== true || !e || !["underdog","prizepicks"].includes(e.platform)) return false;
+    const kind = typeOf(e), size = e.legs.length;
+    return PLATFORMS[e.platform].types.some(([k]) => k === kind)
+      && size >= (kind === "flex" ? 3 : 2) && size <= (e.platform === "underdog" ? 8 : 6);
+  }
+  function showPayoutCheck(key, opener) {
+    const e = entries().find(x => x.key === key), base = sig();
+    const valid = () => canPriceEntry(e) && sig() === base && slipPhase() === "fresh" && freshCheck()?.entries?.[key]?.ok === true && currentEntry(e);
+    if (!valid() || payoutView) return;
+    const kind = typeOf(e), n = e.legs.length, flex = kind === "flex";
+    const d = document.createElement("dialog");
+    d.className = "u-quote";
+    d.setAttribute("aria-labelledby", "u-quote-title");
+    const fields = Array.from({length: flex ? n : 1}, (_,i) =>
+      `<label class="u-quote-row"><span>${flex ? (n-i)+" of "+n+" correct" : "All "+n+" correct"}</span><span class="u-quote-field"><input type="text" inputmode="decimal" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Total payout for ${n-i} of ${n} correct" aria-describedby="u-quote-hint"><span aria-hidden="true">×</span></span></label>`).join("");
+    d.innerHTML = `<div class="u-quote-top"><strong>${esc(e.label)} · ${cap(kind)} · ${n} picks</strong><button type="button" aria-label="Close payout check" autofocus><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></div>
+      <h2 id="u-quote-title">Check a payout</h2>
+      <p id="u-quote-hint">Use the total return shown in ${esc(e.label)}, including your entry fee.${flex ? " Enter 0 for each unpaid tier." : ""}</p>
+      ${flex ? '<label class="u-quote-ack"><input type="checkbox">I checked that the payout only depends on how many picks hit.</label><p class="u-quote-stop">If it depends on which picks hit, this calculation does not apply.</p>' : ""}
+      <div class="u-quote-fields"${flex ? " hidden" : ""}>${fields}</div>
+      <div class="u-quote-live" role="status" aria-live="polite" aria-atomic="true"></div>
+      <p class="u-quote-note">This target assumes every pick has the same chance, picks are independent and there are no ties or voids. Your grades stay the same.</p>`;
+    const pane = d.querySelector(".u-quote-live"), box = d.querySelector(".u-quote-fields"), ack = d.querySelector("[type=checkbox]");
+    const inputs = Array.from(d.querySelectorAll("[inputmode]"));
+    const close = () => d.close();
+    const check = () => { if (!valid()) { close(); return false; } return true; };
+    const painted = (p) => p < .0005 ? "&lt;0.1%" : p > .9995 ? "&gt;99.9%" : (100*p).toFixed(1)+"%";
+    function update() {
+      if (!check()) return;
+      const locked = !!ack && !ack.checked;
+      box.hidden = locked;
+      pane.replaceChildren();
+      const values = Array(n + 1).fill(0);
+      let issue = "";
+      inputs.forEach((input,i) => {
+        if (locked) input.value = "";
+        const raw = input.value.trim(), value = quoteNumber(raw);
+        values[n-i] = value;
+        const error = !raw ? "" : value === null ? "Enter a decimal multiplier such as 2.5." :
+          !i && value <= 1 ? "The full payout must be above 1×." :
+          i && values[n-i+1] !== null && value > values[n-i+1] ? "A lower tier cannot pay more than a higher one." : "";
+        input.setAttribute("aria-invalid", String(!!error));
+        if (error && !issue) issue = error;
+      });
+      if (locked) return;
+      if (issue) { pane.innerHTML = `<p class="u-quote-error">${esc(issue)}</p>`; return; }
+      const target = quoteTarget(values);
+      if (target === null) return;
+      pane.innerHTML = `<div class="u-quote-target">
+        <span>Break-even per pick</span><b>${painted(target)}</b>
+        <span class="u-quote-track" aria-hidden="true"><i style="width:${100*target}%"></i></span>
+        <small>${flex ? "Includes the fixed payout at every tier." : "The entire entry needs to win "+painted(1/values[n])+" of the time."}</small></div>`;
+    }
+    const route = () => { if (location.hash !== start) close(); }, start = location.hash;
+    d.addEventListener("input", update);
+    d.querySelector("button").addEventListener("click", close);
+    d.addEventListener("click", ev => {
+      if (ev.target !== d) return;
+      const r = d.getBoundingClientRect();
+      if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) close();
+    });
+    d.addEventListener("close", () => {
+      clearInterval(timer);
+      window.removeEventListener("hashchange", route);
+      d.remove();
+      payoutView = null;
+      if (opener?.isConnected) opener.focus({preventScroll:true});
+    }, {once:true});
+    document.body.appendChild(d);
+    d.showModal();
+    payoutView = {check};
+    window.addEventListener("hashchange", route);
+    const timer = setInterval(check, 1000);
+  }
   function entryHtml(e, phase) {
-    const c = phase === "fresh" ? T.check.entries[e.key] : null, ready = !!(c && c.ok), can = !!(c && c.trackable), busy = !!T.trackBusy[e.key];
+    const terms = R.me?.features?.draft_terms === true ? e.legs.map(l => draftInfo(l)) : [];
+    const unverified = terms.some(d => !d.row);
+    const check = phase === "fresh" ? T.check.entries[e.key] : null, c = unverified && check?.ok ? null : check;
+    const ready = !!(c && c.ok), can = !!(c && c.trackable), busy = !!T.trackBusy[e.key];
     const types = PLATFORMS[e.platform].types, cur = typeOf(e), prog = progressOf(e, c);
     const seg = `<div class="u-seg" role="group" aria-label="${esc(e.label)} entry type">${types.map(([v, l]) => `<button type="button" aria-pressed="${cur === v}" data-u="etype" data-id="${esc(e.platform + ":" + v)}">${l}</button>`).join("")}</div>`;
     const more = prog && qol() && HUB && !$("u-hub").hidden, one = [...new Set(e.legs.map((l) => l.sport))];
@@ -1881,16 +2120,18 @@
     const rules = c && c.rules && c.rules.length ? `<details class="u-det" ${det("rules:" + c.platform)}><summary>Platform rules checked</summary><ul>${c.rules.map((r) => `<li>${esc(r.label)}: ${esc(r.text)}.${r.note ? ` ${esc(r.note)}` : ""}${r.source ? ` <a href="${esc(r.source)}" target="_blank" rel="noopener">Source</a>${r.page_date ? `, ${esc(shortDate(r.page_date))}` : ""}` : ""}</li>`).join("")}</ul></details>` : "";
     const open = c && c.open && safeBookLink(c.open.url,e.platform) ? `<button class="u-btn u-gold" data-u="open-entry" data-id="${esc(e.key)}">${esc(c.open.label)}</button>` : "";
     const metric = (value, label) => `<div><b>${value}</b><span>${label}</span></div>`;
-    const ev = c && c.ev, head = ev?.available && ev.header ? ev.header : null;   /* SCOUT_SLIP_HEADER: present only from the server */
+    const hidePrice = terms.some(d => d.term || d.withheld) || (terms.length && c && !c.ok);
+    const ev = !hidePrice && c && c.ev, head = ev?.available && ev.header ? ev.header : null;   /* SCOUT_SLIP_HEADER: present only from the server */
     const values = head ? metric(esc(head.payout_multiple)+'×','All-hit payout')+metric(pct(head.p_all_win),'All picks win, pushes excluded')+metric(pct(head.expected_return),'Expected return')
       : (ev?.payout ? metric(esc(ev.payout.multiple)+'×',ev.payout.reference_only?'Base all-hit payout':'All-hit payout') : '')
       + (ev?.available ? metric(pct(ev.hit_chance),'Win chance')+metric(pct(ev.ev),'Expected return') : '');
     const tiers = ev?.payout?.reference_only&&ev.payout.tiers ? `<details class="u-det"><summary>Published payout tiers</summary><ul>${Object.entries(ev.payout.tiers).map(([losses,multiple])=>`<li>${e.legs.length-Number(losses)} of ${e.legs.length} correct: ${esc(multiple)}× entry fee</li>`).join('')}</ul><p>Base player-pick rates, checked ${esc(ev.payout.read_at)}. Ties, reboots and DNPs change the tier.</p><a href="https://www.prizepicks.com/help-center/payouts" target="_blank" rel="noopener">PrizePicks payout rules</a></details>` : '';
-    const t2 = prog ? null : head2Of(e, c);
+    const t2 = prog || hidePrice ? null : head2Of(e, c);
+    const quote = ready && canPriceEntry(e) ? `<button class="u-quote-open" type="button" data-u="payout-check" data-id="${esc(e.key)}" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="9" cy="9" r="7.2"/><path d="m6.5 11.5 5-5M6 6h1.5m3 6H12"/></svg>Check a payout<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>` : "";
     const math = prog ? "" : t2 ? `${head2Html(t2)}${tiers}` : `${values?`<div class="u-slip-metrics${head?' u-slip-head':''}">${values}</div>`:''}<p class="u-dim">${esc(ev ? ev.available ? 'Server-checked probabilities and payout. Expected return is not a win chance.' : ev.reason : 'Recheck to verify the payout and probability inputs.')}</p>${tiers}`;
     return `<section class="u-entry${ready ? " ready" : ""}${c && !c.ok && !prog ? " refused" : ""}${prog ? " building" : ""}" aria-label="${esc(e.label)} entry"><div class="u-entry-h"><span>${esc(e.label)}<small>${esc([...new Set(e.legs.map((l) => SPORTS[l.sport]))].join(" + "))} · ${plural(e.legs.length, "pick")}</small></span>${seg}</div>
       ${e.legs.map((l, i) => legHtml(l, phase, c && c.open && c.open.legs ? c.open.legs[i] : null, i + 1, head && head.legs ? head.legs[i] : null, t2 && t2.legs ? t2.legs[i] : null)).join("")}
-      <div class="u-entry-foot">${math}${entryP}${rules}${open}
+      <div class="u-entry-foot">${unverified ? '<p class="u-dim">Refresh the board and recheck these picks.</p>' : terms.some(d => d.term) ? '<p class="u-dim">Pick multipliers apply to the selected sides. Confirm the final payout in Underdog.</p>' : ""}${math}${quote}${entryP}${rules}${open}
         <div class="u-acts"><button class="u-btn${!open && can ? " u-gold" : ""}" type="button" ${can && !busy ? "" : "disabled"} data-u="track" data-id="${esc(e.key)}">${busy ? "Tracking" : "Track"}</button><button class="u-btn" type="button" ${ready ? "" : "disabled"} data-u="copy" data-id="${esc(e.key)}">${T.copyBusy ? "Checking" : "Copy"}</button></div></div></section>`;
   }
   function slipTab() {
@@ -1952,11 +2193,25 @@
     return `<div class="u-tiles"><div><b>${r.hit}-${r.miss}-${r.push}</b><span>Hit, miss, push</span></div><div><b>${rate}</b><span>Won of ${r.decided} decided</span></div><div><b>${r.void}</b><span>Void</span></div><div><b>${r.pending}</b><span>Pending</span></div></div>
       <p class="u-dim">${esc(r.rule)} ${esc(r.scope)}.</p>${[...(d.by_sport || []), ...(d.by_platform || [])].length ? `<table class="u-tbl"><thead><tr><th scope="col">Group</th><th scope="col">Hit-miss-push</th><th scope="col">Share won</th></tr></thead><tbody>${[...(d.by_sport || []), ...(d.by_platform || [])].map(row).join("")}</tbody></table>` : ""}`;
   }
+  /* Repaint at expiry or when a committed board changes the displayed
+     terms. No additional network poll or work for an empty tray. */
+  let trayTerms = "";
+  function draftStamp() {
+    return T.legs.map(l => {
+      const d = draftInfo(l);
+      return [d.state, d.term, d.stake, d.withheld, d.row?.scout.grade, d.row?.scout.side, d.row?.event.lock_utc].join("/");
+    }).join("|");
+  }
+  function refreshDraftTerms() {
+    if (R.me?.features?.draft_terms === true && T.legs.length && draftStamp() !== trayTerms) paintTray();
+  }
   function paintTray() {
+    if (R.me?.features?.draft_terms === true) trayTerms = draftStamp();
+    payoutView?.check();
     if (HUB) HUB.refreshSlip();
     const btn = $("u-tray-btn");
     if (!btn) return;
-    const n = T.legs.length, c = freshCheck(), vals = c ? Object.values(c.entries) : [], ready = vals.filter((e) => e.ok).length;
+    const n = T.legs.length, c = freshCheck(), vals = c ? Object.values(c.entries) : [], ready = c ? checkedReady(c) : 0;
     btn.textContent = `Slip tray · ${n}${vals.length ? ` · ${ready} of ${vals.length} ready` : ""}`;
     const box = $("u-tray");
     if (!box.open) return;
@@ -2123,17 +2378,28 @@
   document.addEventListener('toggle', e => {
     if (e.target?.matches?.("#u-ask details.u-ai-settings")) G.settingsOpen = e.target.open;
   }, true);
+  function clearChat(k) {
+    Object.assign(G, { key: k, q: "", asked: "", ans: null, err: null, busy: false, perm: null, context: null, turns: [] });
+    G.seq++;
+  }
   function askHtml(rec) {
-    const k = rec.key + "|" + rec.offer.platform + "|" + P.side;
-    if (G.key !== k) { Object.assign(G, { key: k, ans: null, err: null, busy: false, perm: null }); G.seq++; }
+    const k = [rec.sport, rec.key, rec.offer.platform, rec.offer.offer_id, rec.offer.revision, rec.scout?.read_rev, P.side].join("|");
+    if (G.key !== k) clearChat(k);
+    const earlier = G.turns.slice(0, G.busy || G.err ? G.turns.length : -1);
+    const history = earlier.length ? `<details class="u-talk-log"><summary>Earlier in this chat (${earlier.length})</summary>${earlier.map(x => `<p class="u-talk-q">${esc(x.q)}</p><p>${esc(x.reply.join(" "))}</p>`).join("")}</details>` : "";
     const left = G.quota ? `<p class="u-dim">${G.quota.remaining_questions} of ${G.quota.questions_limit} questions left today.</p>` : "";
-    const sugg = ["What is the projection?", "How often did this line hit?", "What is the head-to-head?", "Is there a better line elsewhere?"];
+    const scoring = /fantasy/i.test(rec.market?.stat_label || "") ? ["How is this fantasy score calculated?"] : [];
+    const sugg = [...new Set([...(G.turns.at(-1)?.followups || []), ...scoring, "What is the projection?", "How often did this line hit?", "What is the head-to-head?", "Is there a better line elsewhere?"])];
     // SCOUT_\u{1F9DE}_PERSONA (features.genie_persona): a light genie voice in the intro and the answer opener; the checked sentences are unchanged
     const persona = R.me?.features?.genie_persona === true;
     const out = G.busy ? '<div class="u-skel"></div>' : G.err ? `<p>${esc(G.err)}</p>` : G.ans ? (persona && G.intro ? `<p class="u-genie-intro">${esc(G.intro)}</p>` : "") + G.ans.map((x) => `<p>${esc(x)}</p>`).join("") : "";
-    return `<form class="u-ask" id="u-ask" novalidate>${persona ? `<p class="u-genie-intro">\u{1F9DE} Ask the Genie. I grant answers from this line's saved Grader data only, never a made-up stat.</p>` : ""}<label for="u-ask-q">${persona ? "Make a wish about this line" : "Ask about this line"}</label><div class="u-ask-row"><input id="u-ask-q" name="q" type="text" maxlength="300" autocomplete="off" value="${esc(G.q)}"><button class="u-btn u-gold" type="submit" data-u="genie-ask"${G.busy ? ' aria-disabled="true"' : ""}>Ask</button></div>
-      ${G.perm ? permHtml() : `<div class="u-ask-sugg" role="group" aria-label="Suggested questions">${sugg.map((x) => `<button class="u-btn" type="button" data-u="genie-ask" data-id="${esc(x)}">${esc(x)}</button>`).join("")}</div>
-      <div class="u-ask-out" id="u-ask-out" role="status" aria-live="polite" tabindex="-1">${out}</div>${left}${permLine() ? `<details class="u-ai-settings"${G.settingsOpen ? " open" : ""}><summary>AI settings</summary>${permLine()}</details>` : ""}`}</form>`;
+    const last = G.turns.at(-1);
+    return `<form class="u-ask" id="u-ask" novalidate>
+      ${G.perm ? "" : `<div class="u-talk-top">${history || "<strong>Ask Genie</strong>"}${last?'<button type="button" class="u-link" data-u="genie-clear">New chat</button>':""}</div>
+      ${G.asked ? `<p class="u-talk-q">${esc(G.asked)}</p>` : ""}
+      <div class="u-ask-out" id="u-ask-out" role="status" aria-live="polite" tabindex="-1">${out}${!G.busy && !G.err && last?.sources?.length ? `<p class="u-dim">${esc(last.sources.join(" · "))}</p>` : ""}</div>`}
+      <label for="u-ask-q">${last ? "Ask a follow-up" : persona ? "Make a wish about this line" : "Ask about this line"}</label><div class="u-ask-row"><input id="u-ask-q" name="q" type="text" maxlength="300" autocomplete="off" enterkeyhint="send" value="${esc(G.q)}"><button class="u-btn u-gold" type="submit" data-u="genie-ask"${G.busy?' aria-disabled="true"':""}>Ask</button></div>
+      ${G.perm ? permHtml() : `<div class="u-ask-sugg" role="group" aria-label="Suggested questions">${sugg.map((x) => `<button class="u-btn" type="button" data-u="genie-ask" data-id="${esc(x)}">${esc(x)}</button>`).join("")}</div>${left}${permLine() ? `<details class="u-ai-settings"${G.settingsOpen ? " open" : ""}><summary>AI settings</summary>${permLine()}</details>` : ""}`}</form>`;
   }
   async function genieAsk(text, allow) {
     const rec = P.rec, box = $("u-ask-q"), q = (text || (box ? box.value : "") || "").trim();
@@ -2143,19 +2409,27 @@
     if (allow === undefined && G.perm?.q === q) return permShow(G.at);                 /* this question waits for its answer already */
     if (allow === undefined) G.at = $("u-ask")?.querySelector("[type=submit]").getBoundingClientRect();
     const tok = ++G.seq;
-    Object.assign(G, { busy: true, err: null, ans: null, perm: null }); paintDrawer();
+    Object.assign(G, { busy: true, err: null, ans: null, perm: null, asked: q }); paintDrawer();
     try {
-      const d = await api("genie", { sport: rec.sport, book: rec.offer.platform, id: rec.offer.offer_id, revision: rec.offer.revision, side: P.side, question: q, ...(allow === undefined ? { ask_first: true } : { ai_permission: allow }) });
+      const d = await api("genie", { sport: rec.sport, book: rec.offer.platform, id: rec.offer.offer_id, revision: rec.offer.revision, read_rev: rec.scout?.read_rev, side: P.side, question: q, dialog: true, ...(G.context ? {context: G.context} : {}), ...(allow === undefined ? { ask_first: true } : { ai_permission: allow }) });
       if (R.me?.features) R.me.features.genie_ai = d.ai_permission;
       if (G.seq !== tok) return void (!G.busy && !G.perm && P.tab === "genie" && paintDrawer());   /* another side or line by now: only the switch is new */
       if (d.ai_permission === "ask" && !d.sentences) { G.perm = { q }; return; }
-      G.ans = d.sentences.map(localSay); G.quota = d.quota; G.intro = d.intro || null;
+      G.ans = (d.topics?.[0] === "projection" ? d.sentences : d.reply || d.sentences).map(localSay);
+      G.context = d.context || null;
+      G.turns = [...G.turns, {q, reply: G.ans, sources: d.sources, followups: d.followups}].slice(-6);
+      G.quota = d.quota; G.intro = d.intro || null;
+      if (G.q === q) G.q = "";
     } catch (e) {
       if (G.seq !== tok) return;
       const c = e instanceof ApiError ? e.status : 0;
       if (c === 429 && e.doc && e.doc.quota) G.quota = e.doc.quota;
+      if (c === 409) {
+        G.context = null; G.turns = [];
+        loadBoard(rec.sport, true).catch(() => {});  // Never repeat the question on the next forecast.
+      }
       G.err = c === 429 ? (e.doc && e.doc.error === "daily_limit_reached" ? (R.me?.features?.genie_persona ? "\u{1F9DE} Your wishes are spent for today. They reset at midnight UTC." : "You have used today's questions. They reset at midnight UTC.") : "Too many questions in a minute. Try again shortly.")
-        : c === 409 ? "This line changed. Reopen it to ask about the current offer." : c === 413 ? "Keep the question under 300 characters." : "The Genie is unavailable right now.";
+        : c === 409 ? "The line or forecast changed. Reopen the card to see the current offer." : c === 413 ? "Keep the question under 300 characters." : "The Genie is unavailable right now.";
     } finally { if (G.seq === tok) { G.busy = false; paintDrawer(); if (G.perm) permShow(G.at); } }
   }
   /* genie-ai: brings the panel of permission whole into sight with none of its buttons or links on `at`, the place (a rect) of the button just
@@ -2458,17 +2732,20 @@
     setInterval(guard(() => {
       if (document.hidden) return;
       removeStarted();
+      refreshDraftTerms();
       if (T.saveFail) { if (T.ready) pushState(); else loadState(); }
       if (T.legs.length && !T.checking && !freshCheck() && (T.checkErr !== "down" || Date.now() >= (T.checkNext || 0))) { T.checkErr = null; scheduleCheck(); }
     }), 5000);
     /* qol-1223: back online, or back on this page: whatever could not be read or saved while away is asked for again, once */
     const back = guard(() => {
       if (document.hidden || !R.me) return;
+      refreshDraftTerms();
       if (T.saveFail) { if (T.ready) pushState(); else loadState(); }
       if (T.legs.length && !T.checking && T.checkErr === "down") { T.checkErr = null; T.checkNext = 0; scheduleCheck(); }
       if (T.mineState === "unavailable" || T.mineState === "stale") loadMine();
     });
     addEventListener("online", back);
+    document.addEventListener("scout-board-committed", guard(refreshDraftTerms));
     document.addEventListener("visibilitychange", back);
   }
   const ACT = {
@@ -2501,8 +2778,10 @@
     etype(v) { const i = v.indexOf(":"); T.types[v.slice(0, i)] = v.slice(i + 1); slipChanged(); },
     track: trackEntry,
     copy: copyEntry,
+    'payout-check':showPayoutCheck,
     'open-line':()=>openLine(P.rec,P.side),
     "genie-ask": (q) => genieAsk(q),
+    "genie-clear": () => { clearChat(G.key); paintDrawer(); $("u-ask-q")?.focus({preventScroll: true}); },
     "genie-ok": (yes) => { if (performance.now() - G.perm?.at < 700) { G.perm.at = performance.now(); return; } return genieAllow(yes === "1"); },   /* the finger that pressed Ask, not an answer; Escape does not come this way */
     "genie-ai": () => { if (R.me?.features?.genie_ai === "yes") return genieSwitch(false); if (G.busy) return; const at = $("u-ask-ai")?.getBoundingClientRect(); G.perm = { q: null }; paintDrawer(); permShow(at); },
     'open-leg':id=>openBookLeg(T.legs.find(l=>l.id===id)),
@@ -2982,8 +3261,8 @@
         catch (e) { if (!n) window.scoutBuild?.assetFailed?.(); throw e; }
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
-      HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, cs2Pays, lineLabel, offerKey,
-        showClear, research, researchDoc, cachedResearch, keptResearch, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+      HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
+        showClear, research, researchDoc, cachedResearch, keptResearch, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load

@@ -6,7 +6,7 @@ const KEY = 'scout-ev-view';
 const VIEW_V = 2;   /* saved-view format: 2 = saved under the 2-independent-books default */
 /* the default filters (Reset, Clear all, and the fall-back when a saved view would hide every leg) */
 const DEF_P = () => ({preset: 'equal', method: 'worst', min_books: 2, req: [], w: {}, min_liq: 0, max_width: 0.1});
-const DEF_F = () => ({q: '', sport: 'all', lo: '', hi: '', quick: '', evOnly: true});
+const DEF_F = () => ({q: '', sport: 'all', market: '', lo: '', hi: '', quick: '', evOnly: true});
 const S = {doc: null, loading: false, error: null, seq: 0, open: new Set(), showModel: false, restored: false, notice: '',
   p: Object.assign({app: 'prizepicks', entry: '', n: 0}, DEF_P()), f: DEF_F()};
 let C = null, box = null;
@@ -26,7 +26,7 @@ const AUTO_MS = 60000;
 const A = {doc: null, error: false, busy: '', msg: {}, seq: 0, loading: false};
 let autoTimer = 0;
 /* a card's message follows its slip (book rows + sides), not its position, so a re-read never shows it under another slip */
-const sigOf = s => s.platform + ':' + s.entry_type + ':' + s.legs.map(l => l.book + '|' + l.row_id + '|' + l.side).join(',');
+const sigOf = s => s.platform + ':' + s.entry_type + ':' + s.legs.map(l => [l.sport,l.book,l.row_id,l.side,l.line,l.revision].join('|')).join(',');
 async function fetchAuto() {
   if (!C.autoOn) return;
   const n = ++A.seq;                                   /* the newest read wins: an older answer landing last is dropped (fetchDoc's S.seq) */
@@ -87,7 +87,7 @@ function load() {
 /* owner audit 2026-11-06 (T3): a saved view of Required books FanDuel + Polymarket and Sport NBA opened on "0 of 0 legs". A view
    whose filters (not the market) leave no priced leg is never saved, and never restored: the page opens on the defaults instead. */
 const serverFiltered = () => { const p = S.p, d = DEF_P(); return p.req.length > 0 || p.preset !== d.preset || p.method !== d.method || p.min_books !== d.min_books || p.min_liq !== d.min_liq || p.max_width !== d.max_width; };
-const clientFiltered = () => { const f = S.f; return f.sport !== 'all' || !!f.q || f.lo !== '' || f.hi !== '' || !!f.quick; };
+const clientFiltered = () => { const f = S.f; return f.sport !== 'all' || !!f.market || !!f.q || f.lo !== '' || f.hi !== '' || !!f.quick; };
 function filtersHideAll(d) {
   if (!d || d.rows.some(keep)) return false;                 // a priced leg passes the filters (Only picks that beat the entry aside)
   return (clientFiltered() && d.rows.length > 0) || (serverFiltered() && !!(d.hidden && d.hidden.count));
@@ -147,6 +147,7 @@ const MODEL_EV_HIDDEN = ['nba', 'nfl'];
    whole line); p_model stays the raw chance. A doc from before p_shown prints p_model, as it did. The
    chance filters read the same printed chance */
 const shownP = r => r.p_shown !== undefined ? r.p_shown : r.p_model;
+const pickTerm = r => Number.isFinite(r.multiplier) && r.multiplier > 0 && r.multiplier !== 1 ? `${r.multiplier}× pick` : '';
 const METHOD_LABEL = {worst: 'Worst case', multiplicative: 'Multiplicative', power: 'Power', shin: 'Shin'};
 const REASON = {'weight 0': 'switched off in your settings', 'different line': 'on another line', 'settlement rules differ': 'settles a sit-out differently from the app', stale: 'older than its limit', 'one-sided': 'one side priced only', wide: 'book cut too large', 'different line too far': 'line too far from the app\'s line',
   'different line and no line-shift shape': 'different line, no shape for this stat', 'no valid quote time': 'no time on the price'};
@@ -164,6 +165,7 @@ function quickOk(r) {
 function keep(r) {
   const f = S.f, p = r.basis === 'market' ? r.p_market : shownP(r);
   if (f.sport !== 'all' && r.sport !== f.sport) return false;
+  if (f.market && f.market !== r.stat_label) return false;
   if (f.q && !textHas([r.player, r.team, r.event, r.stat_label].join(' '), f.q)) return false;
   if (f.lo !== '' && !(typeof p === 'number' && p * 100 >= Number(f.lo))) return false;
   if (f.hi !== '' && !(typeof p === 'number' && p * 100 <= Number(f.hi))) return false;
@@ -174,8 +176,8 @@ function play(r, sports) {
     + `<small>${esc(r.event || '')}${r.start_utc ? ' · ' + esc(C.when(r.start_utc)) : ''}${sports > 1 ? ' · ' + esc(C.SPORTS[r.sport] || r.sport) : ''}</small>`;
 }
 function legOdds(r) {
-  if (typeof r.american !== 'number') return '<span class="ev-na">Check entry price</span>';
-  const m = typeof r.multiplier === 'number' && Math.abs(r.multiplier - 1) > 1e-9 ? `<small>${esc(r.multiplier)}x pick</small>` : '';
+  const term = pickTerm(r), m = term ? `<small>${esc(term)}</small>` : '';
+  if (typeof r.american !== 'number') return '<span class="ev-na">Check entry price</span>' + m;
   return `<b>${odds(r.american)}</b><small>needs ${pct(r.be)}</small>${m}`;
 }
 function addBtn(r) {
@@ -188,7 +190,13 @@ function sourcesHtml(r) {
     const info = s.kind === 'sportsbook' && window.ScoutPricing?.marketWidth?.(s.over, s.under);
     return info ? `<small> · ${esc(info.width)}¢ width</small>` : '';
   };
-  const rows = r.sources.map(s => `<tr><td>${esc(s.label)}${s.kind === 'exchange' ? ' <small>exchange</small>' : ''}</td><td class="ev-num">${esc(s.line)}${s.shifted ? ` <small>read at ${esc(r.line)}</small>` : ''}</td>`
+  const terms = s => {
+    if (s.kind === 'exchange') return ' <small>exchange</small>';
+    if (['unibet_au', 'pointsbet_au'].includes(s.book)) return ' <small>Fair chance only · unavailable in the US</small>';
+    if (s.kind !== 'sportsbook' || s.line !== r.line || s.shifted || ![s.over, s.under].every(v => Number.isFinite(v) && v > 1)) return '';
+    return ` <small>Decimal odds · Over ${esc(s.over)} / Under ${esc(s.under)}</small>`;
+  };
+  const rows = r.sources.map(s => `<tr><td>${esc(s.label)}${terms(s)}</td><td class="ev-num">${esc(s.line)}${s.shifted ? ` <small>read at ${esc(r.line)}</small>` : ''}</td>`
     + `<td class="ev-num">${pct(s.p)}</td><td class="ev-num">${s.width == null ? '—' : s.kind === 'exchange' ? (s.width * 100).toFixed(0) + '¢ buy-sell gap' : (s.width * 100).toFixed(1) + '% book cut'}${width(s)}</td>`
     + `<td class="ev-num">${typeof s.liquidity === 'number' ? '$' + Math.round(s.liquidity).toLocaleString() : '—'}</td><td class="ev-num">${ageNow(s.age_s)}</td><td class="ev-num">${esc(s.weight)}</td></tr>`).join('');
   const out = (r.left_out || []).map(d => `<li>${esc(d.label)} ${esc(d.line)}: ${esc(reason(d.reason))}${typeof d.age_s === 'number' ? ' · ' + ageNow(d.age_s) + ' old' : ''}</li>`).join('');
@@ -202,22 +210,61 @@ function generatedHtml() {
   const exp=b.slips.map(s=>slipExpiry(s,S.doc)), now=nowMs(), dead=exp.filter(t=>t!=null&&t<=now).length;
   const card=(s,i)=>{
     const t=exp[i], gone=t!=null&&t<=now;
+    const modifier=l=>{
+      const d=gone?null:C.draftInfo?.(l);
+      return d?.term?' · '+esc(d.term):'';
+    };
     const state=gone?`<p class="ev-gen-state is-expired" role="status"><b>Prices too old</b> The book prices behind this slip passed their age limit at ${esc(clockOf(t))}. Generate again for current prices.</p>`
       :t!=null?`<p class="ev-gen-state">Book prices current until ${esc(clockOf(t))}. Copy and Open recheck them first.</p>`
       :`<p class="ev-gen-state">Copy and Open recheck the book prices first.</p>`;
     const off=draftBusy||gone?' disabled':'';
-    return `<article class="ev-generated-card${gone?' is-expired':''}"><h4>Slip ${i+1}</h4>${state}<ol>${s.legs.map(l=>`<li><strong>${esc(l.player)}</strong><span>${esc(side(l.side))} ${esc(l.line)} ${esc(l.stat_label)}</span><small>${esc(C.SPORTS[l.sport]||l.sport)} · ${esc(l.period_label)} · ${esc(l.event_label)}</small>${C.legWithheld&&C.legWithheld(l)?'':`<small>Grader ${pct(l.shown_p)} at generation</small>`}</li>`).join('')}</ol><footer><button data-ev="copy-generated" data-id="${i}"${off}>Recheck & copy</button>${C.bookLinks?`<button data-ev="open-generated" data-id="${i}"${off}>Open in ${esc(app)}</button>`:''}</footer></article>`;
+    return `<article class="ev-generated-card${gone?' is-expired':''}"><h4>Slip ${i+1}</h4>${state}<ol>${s.legs.map(l=>`<li><strong>${esc(l.player)}</strong><span>${esc(side(l.side))} ${esc(l.line)} ${esc(l.stat_label)}${modifier(l)}</span><small>${esc(C.SPORTS[l.sport]||l.sport)} · ${esc(l.period_label)} · ${esc(l.event_label)}</small>${C.legWithheld&&C.legWithheld(l)?'':`<small>Grader ${pct(l.shown_p)} at generation</small>`}</li>`).join('')}</ol><footer><button data-ev="copy-generated" data-id="${i}"${off}>Recheck & copy</button>${C.bookLinks?`<button data-ev="open-generated" data-id="${i}"${off}>Open in ${esc(app)}</button>`:''}</footer></article>`;
   };
   const fresh=dead?`<p class="ev-gen-state is-expired">${dead===b.slips.length?(b.slips.length===1?'This slip has':'Every slip here has'):dead+' of '+b.slips.length+' slips here have'} book prices past their age limit. <button data-ev="generate"${generating||S.loading||!S.doc?' disabled':''}>Generate a fresh batch</button></p>`:'';
   return `<section class="ev-generated" aria-label="Generated EV slips"><header><h3>${b.slips.length} generated EV ${b.slips.length===1?'slip':'slips'}</h3><p>${esc(app)} · ${esc(b.options.entryType)} · ${b.options.size} picks each · generated ${esc(C.when(b.created_at))}</p><p>${esc(b.note||'Each entry was rechecked against current offers.')} The book comparison uses the base table. Check the actual entry payout in the app. Generated slips stay here during this visit. Chances shown are Grader’s model chances at generation.</p>${fresh}</header><div class="ev-generated-grid">${b.slips.map(card).join('')}</div><p role="status">${esc(draftMessage)}</p></section>`;
 }
-/* one client timer (never a request): redraw when the next generated slip's prices pass their limit */
+/* One deadline timer. A field in focus pauses network refresh, never expiry. */
 let expiryTimer = 0;
 function armExpiry() {
   clearTimeout(expiryTimer); expiryTimer = 0;
-  if (!generatedBatch) return;
-  const now = nowMs(), next = generatedBatch.slips.map(s => slipExpiry(s, S.doc)).filter(t => t != null && t > now);
-  if (next.length) expiryTimer = setTimeout(render, Math.min(...next) - now + 500);
+  const now = nowMs(), d = S.doc;
+  let next = Infinity;
+  const use = t => { if (t > now && t < next) next = t; };
+  for (const r of d?.rows || []) use(rowExpiry(r, d));
+  for (const r of d?.model_only || []) use(offerDeadline(r));
+  for (const r of d?.research_lines || []) {
+    use(offerDeadline(r));
+    for (const q of r.comparisons || []) use(Date.parse(q.expires_at));
+  }
+  for (const s of generatedBatch?.slips || []) {
+    use(slipExpiry(s, d));
+    for (const l of s.legs || []) use(C.draftInfo?.(l)?.until);
+  }
+  const pageEnd = next;
+  const ev = autoPart();
+  if (ev?.max_age_s) use(Date.parse(ev.as_of) + ev.max_age_s * 1000);
+  for (const e of ev?.entries || []) for (const s of e.slips) {
+    use(Date.parse(s.expires_at));
+    for (const l of s.legs) use(offerDeadline(l));
+  }
+  if (next < Infinity) expiryTimer = setTimeout(() => {
+    if (!onScreen() || !d || S.doc !== d || nowMs() >= pageEnd) return render();
+    // A ready-slip scan can expire while someone searches unrelated live prices.
+    // Replace only its cards. Keep the search field and every market row in place.
+    const ready = box.querySelector('.ev-ready'), jump = box.querySelector('[data-ev=ready]');
+    if (ready) ready.outerHTML = readyHtml(d);
+    const links = box.querySelector('.ev-jumps');
+    if (links) links.outerHTML = slipLinks(d);
+    if (jump) {
+      const count = autoSlips(d)?.length || 0;
+      if (!count) jump.remove();
+      else {
+        jump.textContent = pl(count, 'slip');
+        jump.setAttribute('aria-label', 'View ' + pl(count, 'ready slip'));
+      }
+    }
+    armExpiry();
+  }, Math.min(2147483647, next - now + 50));
 }
 function rowHtml(r, sports) {
   const id = r.key + '|' + r.side, open = S.open.has(id);
@@ -251,6 +298,7 @@ function chips(d) {
   if (p.min_liq !== D.min_liq) out.push(['min_liq', 'At least $' + Number(p.min_liq).toLocaleString() + ' on an exchange price']);
   if (p.max_width !== D.max_width) out.push(['max_width', 'Book cut up to ' + (p.max_width * 100).toFixed(0) + '%']);
   if (f.sport !== 'all') out.push(['sport', C.SPORTS[f.sport] || f.sport]);
+  if (f.market) out.push(['market', f.market]);
   if (f.q) out.push(['q', 'Search: ' + f.q]);
   if (f.lo !== '') out.push(['lo', 'To hit from ' + f.lo + '%']);
   if (f.hi !== '') out.push(['hi', 'To hit up to ' + f.hi + '%']);
@@ -267,9 +315,12 @@ function chipsHtml(d) {
 /* search and sport: beside the entry, or (evtop) the first row of the filters */
 function findHtml(d) {
   const many = (d.sports || []).length > 1;
+  const markets = [...new Set([...(d.rows || []), ...(d.model_only || []), ...(d.research_lines || [])]
+    .filter(r => S.f.sport === 'all' || r.sport === S.f.sport).map(r => r.stat_label).filter(Boolean))].sort();
   const sportOpts = [['all', 'All sports'], ...(C.sportOrder ? C.sportOrder(d.sports) : d.sports).map(s => [s, C.SPORTS[s] || s])];
   return `<label class="ev-search">Search<input id="ev-q" type="search" value="${esc(S.f.q)}" placeholder="Player, team or market"></label>`
-    + (many ? `<label>Sport<select id="ev-sport">${sportOpts.map(([k, t]) => `<option value="${k}"${S.f.sport === k ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>` : '');
+    + (many ? `<label>Sport<select id="ev-sport">${sportOpts.map(([k, t]) => `<option value="${k}"${S.f.sport === k ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>` : '')
+    + (markets.length > 1 ? `<label>Market<select id="ev-market"><option value="">All markets</option>${markets.map(k => `<option value="${esc(k)}"${S.f.market === k ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select></label>` : '');
 }
 function filtersHtml(d) {
   const p = S.p, f = S.f, o = d.options, books = o.books || [];
@@ -311,30 +362,41 @@ let unpainted = false;   /* bugfix-1216: a redraw skipped while the page was hid
 function render() {
   if (!onScreen()) { unpainted = true; return; }
   unpainted = false;
-  const fk = focusKey(document.activeElement);
+  const active = document.activeElement, fk = focusKey(active);
+  const range = active?.type === 'search' ? [active.selectionStart, active.selectionEnd] : null;
   paintBox();
   armExpiry();
-  if (fk && !box.contains(document.activeElement)) { const el = box.querySelector(fk); if (el && !el.disabled) el.focus({preventScroll: true}); }
+  if (fk && !box.contains(document.activeElement)) {
+    const el = box.querySelector(fk);
+    if (el && !el.disabled) {
+      el.focus({preventScroll: true});
+      if (range && el.type === 'search') el.setSelectionRange(...range);
+    }
+  }
 }
 /* review 2026-11-20: the ready slips carry their own build time (ev.as_of) and each slip the time its oldest book price passes the
    price-age rule (expires_at). A copy older than ev.max_age_s, or a slip past expires_at, is never shown - also when the minute
    re-read failed and the page still holds the last answer. */
 const past = t => !!t && Date.parse(t) <= nowMs();
+function offerDeadline(r) {
+  const values = [r.start_utc, r.lock_utc, r.offer_until].filter(Boolean).map(Date.parse);
+  return values.some(x => !Number.isFinite(x)) ? 0 : Math.min(...values);
+}
 /* 2026-11-30 (C10 / S2): when a priced leg's oldest book price passes its kind's age limit (the limits the server priced it under,
    options.freshness_s), counted from the board's as_of: as_of + limit - age. Null when the row names no price age. */
 function rowExpiry(r, d) {
   const lim = (d && d.options && d.options.freshness_s) || {}, at = Date.parse(d && d.as_of);
-  if (!Number.isFinite(at)) return null;
+  if (!Number.isFinite(at)) return 0;
   const ex = (r.sources || []).filter(s => typeof s.age_s === 'number' && typeof lim[s.kind] === 'number').map(s => at + (lim[s.kind] - s.age_s) * 1000);
-  return ex.length ? Math.min(...ex) : null;
+  return Math.min(offerDeadline(r), ...ex);
 }
 const rowLive = (r, d) => { const t = rowExpiry(r, d); return t == null || t > nowMs(); };
 /* a generated EV slip's expiry: the server's expires_at when the slip carries it, else the same rule on this page's own board
    (each leg's row, by its exact book row and side). Unknown = null: Copy / Open then recheck the book prices first anyway. */
 const legKey = l => [l.sport, l.book, l.row_id].join('|');
 function slipExpiry(slip, d) {
-  const own = Date.parse(slip && slip.expires_at);
-  if (Number.isFinite(own)) return own;
+  const own = Date.parse(slip?.expires_at), offer = Math.min(...(slip?.legs || []).map(offerDeadline));
+  if (Number.isFinite(own)) return Math.min(own, offer);
   if (!d || !Array.isArray(d.rows)) return null;
   const ex = [];
   for (const l of slip.legs || []) {
@@ -343,17 +405,21 @@ function slipExpiry(slip, d) {
     if (t == null) return null;
     ex.push(t);
   }
-  return ex.length ? Math.min(...ex) : null;
+  return ex.length ? Math.min(...ex, offer) : null;
 }
 /* the book-price recheck before a generated EV slip is copied or opened: the current shared board for the same settings (the page's
    own minute read, so no new build), every leg still a book-priced leg that beats the entry at the same line, with current prices */
 async function recheckPrices(slip, evQuery) {
-  const d = await C.api('pickem-ev?' + (evQuery || query()));
+  const request = evQuery || query(), d = await C.api('pickem-ev?' + request);
+  const minimum = Number(new URLSearchParams(request).get('min_books')) || 2;
   for (const l of slip.legs || []) {
     const r = (d.rows || []).find(x => x.key === legKey(l) && x.side === l.side);
     const what = `${l.player} ${side(l.side)} ${l.line}`;
-    if (!r || r.basis !== 'market') throw new Error(`${what} no longer has a current book price. Generate again.`);
+    if (!r || r.reference_only || r.basis !== 'market' || (r.independent_books ?? r.books) < minimum)
+      throw new Error(`${what} no longer has a current book price. Generate again.`);
     if (r.line !== l.line) throw new Error(`${what}: the line is now ${r.line}. Generate again.`);
+    const revision = l.revision ?? l.rev;
+    if (revision != null && r.revision != null && r.revision !== revision) throw new Error(`${what} changed. Refresh prices and generate again.`);
     if (!(typeof r.ev === 'number' && r.ev > 0)) throw new Error(`${what} no longer beats the entry at the books' price. Generate again.`);
     if (!rowLive(r, d)) throw new Error(`The book prices behind ${what} are older than their limit. Generate again.`);
   }
@@ -362,9 +428,10 @@ async function recheckPrices(slip, evQuery) {
 function autoPart() {
   const ev = A.doc && A.doc.ev;
   if (!ev || ev.state !== 'ok') return null;
-  if (ev.as_of && ev.max_age_s && nowMs() - Date.parse(ev.as_of) > ev.max_age_s * 1000) return null;
+  if (ev.as_of && ev.max_age_s && nowMs() - Date.parse(ev.as_of) >= ev.max_age_s * 1000) return null;
   return ev;
 }
+const autoLive = s => !!s && !past(s.expires_at) && s.legs.every(l => offerDeadline(l) > nowMs());
 function autoSlips(d) {
   const ev = autoPart();
   if (!ev) return null;
@@ -372,7 +439,7 @@ function autoSlips(d) {
   ev.entries.forEach((e, ei) => {
     if (e.app !== d.app) return;
     e.slips.forEach((s, si) => {
-      if (past(s.expires_at)) return;
+      if (!autoLive(s)) return;
       if (S.f.sport !== 'all' && s.legs.some(l => l.sport !== S.f.sport)) return;
       out.push({e, s, id: ei + ':' + si, nth: si});
     });
@@ -390,6 +457,7 @@ function readyHtml(d) {
   const ev = autoPart(), sports = (d.sports || []).length, at = ev && ev.as_of ? C.when(ev.as_of) : '';   /* the part's own build time */
   let body;
   if (!A.doc) body = `<p class="ev-state" role="status">${A.error ? 'Ready slips could not be read. Grader tries again in a minute.' : 'Building ready slips from current prices…'}</p>`;
+  else if (A.doc.ev?.state === 'no_sports') body = '<p class="ev-state" role="status">No sports with matching book prices are open to this account.</p>';
   else if (!list) body = `<p class="ev-state" role="status">Ready slips could not be built just now. Grader tries again in a minute.</p>`;
   else if (!list.length) body = readyEmpty(ev, d, app, at);
   else body = `<div class="ev-ready-grid">${list.map(({e, s, id, nth}) => {
@@ -433,13 +501,16 @@ function readyEmpty(ev, d, app, at) {
 }
 function autoFind(id) {
   const [ei, si] = String(id).split(':').map(Number), ev = autoPart(), e = ev && ev.entries[ei];
-  return e && e.slips[si] && !past(e.slips[si].expires_at) ? e.slips[si] : null;
+  return e && autoLive(e.slips[si]) ? e.slips[si] : null;
 }
 async function autoAct(a, id) {
   const s = autoFind(id); if (!s || A.busy) return;
   const k = sigOf(s), sameAuto = () => autoFind(id) === s;
   A.busy = id; A.msg[k] = 'Checking current offers…'; render();
   try {
+    // The automatic scan uses default book rules, irrespective of the user's current filters.
+    await recheckPrices(s, new URLSearchParams({app: s.platform, entry: s.entry_type, n: String(s.legs.length), min_books: '2'}));
+    if (!sameAuto()) return;
     const slip = await C.autoSlip(s);
     if (!sameAuto()) return;
     if (a === 'auto-add') { const res = await C.useGenerated(slip, sameAuto); if (res && sameAuto()) A.msg[k] = 'Added. Your ' + (slip.platform === 'prizepicks' ? 'PrizePicks' : 'Underdog') + ' slip now holds these picks.'; }
@@ -475,6 +546,7 @@ const appName = d => d.app_label || (d.app === 'prizepicks' ? 'PrizePicks' : 'Un
 function eligScope(d) {
   const e = d && d.eligibility;
   if (!e || typeof e !== 'object') return null;
+  if ((d.rows || []).some(r => !rowLive(r, d))) return null;
   const sc = S.f.sport === 'all' ? e.all : e[S.f.sport];
   return sc && sc.supported && sc.priced && sc.positive ? sc : null;
 }
@@ -523,8 +595,15 @@ const sourceAt = (d, age) => typeof age === 'number' && Number.isFinite(Date.par
 function emptyRows(d, live, aged) {
   const app = appName(d), f = d.freshness || {}, hid = d.hidden || {}, by = hid.by || {};
   if (!d.rows_total) {
+    const issues = Object.entries(d.app_status || {}).filter(([s]) => S.f.sport === 'all' || S.f.sport === s);
+    if (issues.length && !hid.count) {
+      const where = issues.map(([s, state]) => esc(C.SPORTS[s] || s) + (state === 'stale' ? ' prices too old' : ' prices unavailable')).join(' · ');
+      return `<b>${esc(app)} · ${where}</b> Refresh prices to check again. Only current app offers qualify for EV slips.`;
+    }
     if (by.stale && by.stale === hid.count)
       return freshHtml('stale', {at: sourceAt(d, f.stale_newest_age_s), source: 'book prices', detail: `${pl(by.stale, `${app} leg`)} ${by.stale === 1 ? 'has' : 'have'} only book prices older than their limit.`});
+    if ((d.research_lines || []).some(r => r.inventory_only && keep(r) && offerDeadline(r) > nowMs()))
+      return `${esc(app)} lines are open for research. No line has enough qualifying book prices for this entry.`;
     if (!hid.count && !d.model_only_total) return freshHtml('no_games', {detail: `No ${app} leg is open for the sports on this page right now.`});
     return null;
   }
@@ -539,6 +618,115 @@ function emptyRows(d, live, aged) {
 function generatorHtml() {
   return `<section class="ev-bar" aria-label="Generate EV slips"><label>Slips<select id="ev-slip-count">${[1,2,4,8,12].map(n=>`<option value="${n}"${n===slipCount?' selected':''}>${n===1?'1 slip':n+' slips'}</option>`).join('')}</select></label><label><input type="checkbox" id="ev-no-repeats"${noRepeats?' checked':''}> No repeat props</label>${S.doc?eligHtml(S.doc):''}<button data-ev="generate"${generating||S.loading||S.error||!S.doc?' disabled':''}>${generating?'Checking slips…':'Generate EV slips'}</button><p>Uses this app, entry size, sport and book settings. Only positive-EV standard lines that meet the entry rules; different players and games in each slip.</p><p role="status">${esc(generateMessage)}</p></section>`;
 }
+/* A separate, read-only shelf when an entry has no positive leg. Never send
+   app listings, unmatched prices or model chances to the EV slip builder. */
+let browseMarket = '', browseSport = '', browsePage = 0;
+const researchSport = k => C.SPORTS[k] || String(k || '').toUpperCase();
+function postedPair(q) {
+  const units = {decimal:'decimal odds', multiplier:'pick multipliers', chance:'posted chances', ask:'exchange asks'};
+  if (!units[q.kind] || ![q.over, q.under].every(x => Number.isFinite(x) && x > 0)) return '';
+  const value = x => q.kind === 'ask' ? +(x * 100).toFixed(2) + '¢' :
+    q.kind === 'chance' ? pct(x) : q.kind === 'multiplier' ? x + '×' : String(x);
+  return `${q.label} · ${units[q.kind]} · Over ${value(q.over)} / Under ${value(q.under)}${q.rule ? ' · ' + q.rule : ''}`;
+}
+function lineResearch(d, live, model, hasPicks) {
+  const now = nowMs(), app = appName(d), seen = new Set();
+  const examples = [];
+  function include(r, detail, note) {
+    if (!keep(r) || !r.stat_label || offerDeadline(r) <= now) return;
+    const k = [r.sport, r.player, r.event, r.stat_label, r.period_label, r.line].join('|');
+    if (seen.has(k)) return;
+    seen.add(k);
+    const pair = r.pick_terms;
+    const verified = r.app === 'underdog' && r.reference_only && Array.isArray(pair) && pair.length === 2 &&
+      pair.every(x => Number.isFinite(x) && x > 0) && pair.some(x => x !== 1) && Date.parse(r.offer_until) > now;
+    examples.push({r, detail, note, terms: verified ? 'UD picks · Over ' + pair[0] + '× · Under ' + pair[1] + '×' : ''});
+  }
+  for (const r of live) {
+    if (r.ev > 0) {
+      seen.add([r.sport, r.player, r.event, r.stat_label, r.period_label, r.line].join('|'));
+      continue;
+    }
+    if (!S.f.evOnly) continue;
+    const term = pickTerm(r);
+    include(r, `${side(r.side)} · ${pct(r.p_market)}${r.be != null ? ' vs ' + pct(r.be) : ''}`,
+      r.be == null ? [term, 'Entry payout needed'].filter(Boolean).join(' · ') : `${r.books_label || 'Books'} · ${evText(r.ev)} vs base`);
+  }
+  for (const r of d.research_lines || []) {
+    if (!r.reference_only) continue;
+    const quotes = (r.comparisons || []).filter(q => Date.parse(q.expires_at) > now);
+    if (r.posted_only) {
+      const pairs = quotes.filter(q => q.line === r.line).map(postedPair).filter(Boolean);
+      if (pairs.length) include(r, pairs[0], pairs[1] || 'Same line · comparison only');
+      continue;
+    }
+    if (!quotes.length && !r.offer_until) continue;
+    const exact = quotes.some(q => r.line === q.line);
+    include(r, quotes.length ? quotes.map(q => q.label + ' ' + q.line).join(' · ') : app + ' line',
+      quotes.length ? (exact ? 'Too few matching sources' : 'Different book line') :
+        /fantasy/i.test(r.stat_label) ? 'App scoring rules · no EV' : 'No qualifying book price');
+  }
+  // A small market sample must not hide the remaining current app lines in
+  // search. The two model sides describe one line, so show it once, flat.
+  const modelFallback = !hasPicks && !examples.length;
+  for (const r of model) {
+    if (!modelFallback && !['nba', 'nfl'].includes(r.sport)) continue;
+    if (!modelFallback && r.offer_until) {
+      include(r, app + ' line', 'No qualifying book price');
+      continue;
+    }
+    if (!modelFallback) continue;
+    include(r, `${side(r.side)} · ${pct(shownP(r))}`, 'Grader only · no book price');
+  }
+  if (!examples.length) return '';
+  const sports = new Set(examples.map(x => x.r.sport));
+  if (!sports.has(browseSport)) browseSport = '';
+  const subset = browseSport ? examples.filter(x => x.r.sport === browseSport) : examples;
+  const markets = new Set(subset.map(x => x.r.stat_label));
+  // An empty selection means all markets. Keep the requested page on re-render.
+  if (browseMarket && !markets.has(browseMarket)) { browseMarket = ''; browsePage = 0; }
+  const ordered = [], rest = [], used = new Set();
+  for (const x of subset) {
+    if (browseMarket && x.r.stat_label !== browseMarket) continue;
+    const k = x.r.stat_label;
+    (used.has(k) ? rest : ordered).push(x);
+    used.add(k);
+  }
+  const fantasy = ordered.findIndex(x => /fantasy/i.test(x.r.stat_label));
+  if (fantasy >= 2) ordered.splice(1, 0, ...ordered.splice(fantasy, 1));
+  const pool = ordered.concat(rest), size = 6, last = Math.ceil(pool.length / size) - 1;
+  browsePage = Math.max(0, Math.min(last, browsePage));
+  const cards = pool.slice(browsePage * size, (browsePage + 1) * size).map(({r, detail, note, terms}) =>
+    `<li><div><b>${esc(r.player)}</b><small>${esc(researchSport(r.sport))} · ${esc(r.event || '')}</small></div>`
+    + `<div><strong>${esc(r.line)} ${esc(r.stat_label)}</strong><small>${esc(r.period_label || '')} · ${esc(C.when(r.start_utc))}</small>${terms ? '<small>' + esc(terms) + '</small>' : ''}</div>`
+    + `<div class="${r.posted_only ? 'ev-posted' : ''}"><b>${esc(detail)}</b><small>${esc(note)}</small></div></li>`).join('');
+  const content = `<div class="ev-explore-top"><div><h3>Line research</h3><small>Comparison only · excluded from EV slips</small></div>`
+    + `<select id="ev-research-market" aria-label="Research market"><option value="">All markets (${markets.size})</option>`
+    + [...markets].sort().map(k => `<option value="${esc(k)}"${k === browseMarket ? ' selected' : ''}>${esc(k)}</option>`).join('')
+    + '</select>' + (sports.size > 1 ? '<select id="ev-research-sport" aria-label="Research sport"><option value="">All research sports</option>'
+      + [...sports].sort().map(k => `<option value="${esc(k)}"${k === browseSport ? ' selected' : ''}>${esc(researchSport(k))}</option>`).join('') + '</select>' : '')
+    + `</div><ol>${cards}</ol>`
+    + (last ? `<nav aria-label="Research pages"><button data-ev="browse" data-step="-1"${browsePage ? '' : ' disabled'}>Previous</button>`
+      + `<span>${browsePage + 1} / ${last + 1}</span><button data-ev="browse" data-step="1"${browsePage < last ? '' : ' disabled'}>Next</button></nav>` : '');
+  const board = examples.some(x => x.r.inventory_only)
+    ? '<div class="ev-full"><small>Showing a sample of app lines</small><button data-hub="section" data-id="board">Full board</button></div>' : '';
+  return `<section aria-label="Line research" class="ev-explore">${content}${board}</section>`;
+}
+
+function priceTools(d, research) {
+  const count = autoSlips(d)?.length || 0;
+  const buttons = (research ? '<button data-ev="explore">Research</button>' : '')
+    + (count ? `<button data-ev="ready" aria-label="View ${pl(count,'ready slip')}">${pl(count,'slip')}</button>` : '');
+  return buttons ? `<div class="ev-price-tools">${filtersHtml(d)}${buttons}</div>` : filtersHtml(d);
+}
+function slipLinks(d) {
+  const other = (d.apps || []).find(app => app !== d.app);
+  const count = other && !autoSlips(d)?.length ? autoSlips({app:other})?.length : 0;
+  const switchApp = count ? `<button data-ev="other-slips" data-id="${esc(other)}">View ${pl(count, appName({app:other}) + ' slip')}</button>` : '';
+  return `<div class="ev-jumps">${switchApp}<button data-hub="studio-open" data-id="build">Open slip builder</button>`
+    + (C.mtOn ? '<button data-hub="mt-jump">Sportsbook prices</button>' : '') + '</div>';
+}
+
 function paintBox() {
   const d = S.doc;
   /* edgetrue-1224: nothing answered yet = one message and nothing to press that cannot work; a failure is told as a failure */
@@ -550,13 +738,14 @@ function paintBox() {
   }
   const live = d.rows.filter(r => rowLive(r, d)), aged = d.rows.length - live.length;   /* S2: never a row whose prices passed their limit */
   const sports = (d.sports || []).length, rows = live.filter(r => keep(r) && (!S.f.evOnly || (typeof r.ev === 'number' && r.ev > 0)));
-  const model = d.model_only.filter(keep), entries = d.options.entries.filter(e => e.app === d.app);
+  const model = d.model_only.filter(r => offerDeadline(r) > nowMs() && keep(r)), entries = d.options.entries.filter(e => e.app === d.app);
   const nextKey = JSON.stringify([S.f, d.app, d.entry, d.n]);   /* not as_of: the minute re-read keeps the page a member is on */
-  if (nextKey !== pageKey) { pageKey = nextKey; marketPage = modelPage = 0; }
+  if (nextKey !== pageKey) { pageKey = nextKey; marketPage = modelPage = browsePage = 0; }
   marketPage = Math.min(marketPage, Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1));
   modelPage = Math.min(modelPage, Math.max(0, Math.ceil(model.length / PAGE_SIZE) - 1));
   const banner = d.hidden && d.hidden.text ? `<p class="ev-banner" role="status">${esc(d.hidden.text)} Old, one-sided or wide prices never set a chance.</p>` : '';
-  const apps = `<div class="ev-apps" role="group" aria-label="App">${(d.apps || [d.app]).map(a => `<button data-ev="app" data-id="${a}" aria-pressed="${d.app === a}">${a === 'prizepicks' ? 'PrizePicks' : 'Underdog'} <span class="ev-chip">${d.plays[a] || 0} beat the entry</span></button>`).join('')}</div>`;
+  const beats = live.filter(r => r.ev > 0).length;
+  const apps = `<div class="ev-apps" role="group" aria-label="App">${(d.apps || [d.app]).map(a => `<button data-ev="app" data-id="${a}" aria-pressed="${d.app === a}">${a === 'prizepicks' ? 'PrizePicks' : 'Underdog'} <span class="ev-chip">${a === d.app ? beats : d.plays[a] || 0} beat the entry</span></button>`).join('')}</div>`;
   const bar = `<div class="ev-bar"><label>Entry<select id="ev-entry">${entries.map(e => `<option value="${e.entry}-${e.n}"${e.entry === d.entry && e.n === d.n ? ' selected' : ''}>${ENTRY[e.entry] || e.entry} ${e.n}-pick · each leg needs ${pct(e.break_even)} (${odds(Math.round(e.american))})</option>`).join('')}</select></label>`
     + (EVTOP ? '' : findHtml(d)) + `</div>`;
   const told = (S.error ? `<p class="ev-banner ev-err" role="alert">${esc(S.error)} Showing the prices checked at ${esc(C.when(d.as_of))}. Use Refresh to try again.</p>` : '')   // bug #54
@@ -573,11 +762,13 @@ function paintBox() {
     + `</section><details class="ev-how"><summary>How this works</summary>${EVTOP ? `<p>${ABOUT()}</p>` : ''}<p>To hit is the books' chance for this side at the app's exact line, with each book's cut taken out (the least favorable of three ways, so the chance is never flattered). A book counts only when it prices this exact line and settles a player who sits out the way the app does; nothing is moved over from another line. Exchange prices count only when buy and sell are within ${Math.round(d.options.max_spread * 100)}¢. Prices older than ${Math.round(d.options.freshness_s.sportsbook / 60)} minutes (exchanges ${Math.round(d.options.freshness_s.exchange / 60)}) are left out. Books that share one price feed count once, and by default a leg needs two independent books. Lower Fewest independent books to 1 to see legs that rest on a single book; they are marked 1 book.</p>`
     + `<p>Edge vs base divides the fair chance by the base table break-even chance and subtracts one. This comparison assumes equal odds on independent picks. It cannot tell you what the finished entry will return. Modified picks, ties and shared games can change the payout. Check the price in the app. Grader shows its own estimate alongside the book prices.</p>`
     + `<p>Payouts: ${esc(d.app_label)} table from ${d.payout_source.source ? `<a href="${esc(d.payout_source.source)}" target="_blank" rel="noopener">its help center</a>` : 'its help center'}, read ${esc(d.payout_source.read_at || '')}. The app's own entry screen is final. Grader links to the app and never places an entry.</p></details>`;
-  const legs = html => `<section aria-label="Market priced legs">${html}</section>`;
+  const research = lineResearch(d, live, model, rows.length > 0);
+  const legs = html => `<section aria-label="Market priced legs">${html}</section>` + slipLinks(d) + research;
+  const filters = priceTools(d, research);
   box.classList.toggle('ev-top', EVTOP);
   box.innerHTML = head() + apps + bar + (EVTOP
-    ? told + chipsHtml(d) + filtersHtml(d) + legs(title + list + gone + short + quick) + payout + banner + readyHtml(d) + generatorHtml() + generatedHtml()
-    : readyHtml(d) + generatorHtml() + told + payout + filtersHtml(d) + chipsHtml(d) + banner + generatedHtml() + legs(quick + title + gone + short + list)) + rest;
+    ? told + chipsHtml(d) + filters + legs(title + list + gone + short + quick) + payout + banner + readyHtml(d) + generatorHtml() + generatedHtml()
+    : readyHtml(d) + generatorHtml() + told + payout + filters + chipsHtml(d) + banner + generatedHtml() + legs(quick + title + gone + short + list)) + rest;
   pastWords(d);
 }
 const ABOUT = () => `Pick'em legs whose chance from the books beats what the entry needs. Pick'em entry EV is per pick on the selected entry${C.mtOn ? '; sportsbook EV (one straight bet, per $100) is listed separately below' : ''}.`;
@@ -590,6 +781,42 @@ function head() {
 }
 
 const CSS = '#u-hub .ev-avail{flex:1 1 100%;margin:0}#u-hub .ev-avail p{margin:0 0 4px}#u-hub .ev-avail b{color:var(--u-text)}'
+  + `#u-hub .ev-explore{margin:12px 0 18px;border:1px solid var(--u-line);border-radius:14px;background:var(--u-panel);overflow:hidden}
+  #u-hub .ev-explore :is(.ev-explore-top,nav),#u-hub .ev-jumps{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}
+  #u-hub .ev-jumps{margin-block:10px;justify-content:flex-start;gap:6px}
+  #u-hub .ev-full{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;border-top:1px solid var(--u-line)}
+  #u-hub .ev-full button{flex:none}
+  #u-hub .ev-price-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;margin:0 0 8px}
+  #u-hub .ev-price-tools .ev-drawer{flex:1 1 110px;min-width:0;margin:0}
+  #u-hub .ev-price-tools .ev-drawer[open]{flex-basis:100%}
+  #u-hub .ev-price-tools>button{min-height:44px;padding-inline:10px;font-size:13px}
+  #u-hub :is(.ev-ready,.ev-explore){scroll-margin-top:76px}
+  @media(max-width:370px){
+    #u-hub .ev-price-tools>button{padding-inline:7px}
+    #u-hub .ev-price-tools .ev-drawer>summary{padding:4px 8px;line-height:16px;font-size:13px}
+  }
+  #u-hub .ev-jumps button,#u-hub .ev-explore :is(button,select){min-height:44px;min-width:44px;max-width:100%;padding-inline:12px;font-size:13px}
+  #u-hub .ev-explore :is(.ev-explore-top,nav){padding:10px 14px}
+  #u-hub .ev-explore h3{font-size:17px;margin:0}
+  #u-hub .ev-explore small{display:block;margin-top:2px;color:var(--u-muted);font-size:12px;line-height:1.4}
+  #u-hub .ev-explore ol{padding:0;margin:0;list-style:none}
+  #u-hub .ev-explore li{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:4px 14px;align-items:center;padding:12px 14px;font-size:14px;line-height:1.35}
+  #u-hub .ev-explore :is(li,nav){border-top:1px solid var(--u-line)}
+  #u-hub .ev-explore li>div{min-width:0;overflow-wrap:anywhere}
+  #u-hub .ev-explore li>div:last-child{text-align:right;font-variant-numeric:tabular-nums}
+  #u-hub .ev-explore nav{font-size:13px;color:var(--u-muted)}
+  #u-hub .ev-explore .ev-explore-top select{width:auto;min-width:150px;max-width:min(100%,320px)}
+  #u-hub .ev-ready,#u-hub .ev-explore{scroll-margin-top:96px}
+  @media(max-width:719px){
+    #u-hub .ev-jumps button{flex:auto;padding-inline:7px}
+    #u-hub .ev-explore .ev-explore-top select{max-width:100%;width:100%;font-size:16px}
+    #u-hub .ev-explore li{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+    #u-hub .ev-explore li>div:nth-child(2){text-align:right}
+    #u-hub .ev-explore li>div:last-child{grid-column:1/-1;display:flex;align-items:baseline;justify-content:space-between;gap:6px;text-align:left;font-size:13px}
+    #u-hub .ev-explore li>div:last-child small{text-align:right}
+    #u-hub .ev-explore li>div.ev-posted:last-child{display:block}
+    #u-hub .ev-explore li>div.ev-posted:last-child small{text-align:left}
+  }`
   + '#u-hub .ev-avail .ev-link{min-height:44px;margin-left:6px}#u-hub .ev-elig{font-size:12px;color:var(--u-muted)}#u-hub .ev-elig summary{min-height:44px;cursor:pointer}'
   + '#u-hub .ev-elig ol{margin:4px 0 0;padding-left:18px}#u-hub .ev-gen-state{margin:6px 0 4px;font-size:12px;color:var(--u-muted)}#u-hub .ev-gen-state.is-expired{color:var(--u-text)}#u-hub .ev-gen-state b{display:block}'
   + '#u-hub .ev-gen-state button{min-height:44px;margin-top:6px}#u-hub .ev-generated-card.is-expired ol{opacity:.6}'
@@ -646,6 +873,19 @@ const CSS = '#u-hub .ev-avail{flex:1 1 100%;margin:0}#u-hub .ev-avail p{margin:0
 function onClick(e) {
   const b = e.target.closest('[data-ev]'); if (!b || !box.contains(b) || b.disabled) return;
   const id = b.dataset.id, a = b.dataset.ev;
+  if (a === 'browse') { browsePage = Math.max(0, browsePage + Number(b.dataset.step)); return render(); }
+  if (a === 'other-slips') {
+    if (!autoSlips({app:id})?.length) return render();
+    S.p.app = id; S.p.entry = ''; S.p.n = 0;
+    return fetchDoc().then(() => {
+      if (onScreen() && S.doc?.app === id) box.querySelector('[data-ev=ready]')?.click();
+    });
+  }
+  if (a === 'ready' || a === 'explore') {
+    const el = box.querySelector(a === 'ready' ? '.ev-ready' : '.ev-explore');
+    el?.scrollIntoView({block:'start'});
+    el?.querySelector('select,button')?.focus({preventScroll:true}); return;
+  }
   if (a === 'advanced') { S.drawer = true; S.advanced = !S.advanced; return render(); }
   if (a === 'sportsbook-pricing' && C.mtOn) return window.ScoutPricing?.openValue?.();
   if (a === 'page') { const step = Number(b.dataset.step); if (b.dataset.kind === 'market') marketPage = Math.max(0, marketPage + step); else modelPage = Math.max(0, modelPage + step); return render(); }
@@ -702,7 +942,7 @@ function onClick(e) {
     if (k === 'preset') { S.p.preset = D.preset; S.p.w = {}; return fetchDoc(); }
     if (['method', 'min_books', 'min_liq', 'max_width'].includes(k)) { S.p[k] = D[k]; return fetchDoc(); }
     if (k === 'quick') { S.f.quick = ''; return render(); }
-    if (['sport', 'q', 'lo', 'hi'].includes(k)) { S.f[k] = F[k]; return render(); }
+    if (['sport', 'market', 'q', 'lo', 'hi'].includes(k)) { S.f[k] = F[k]; return render(); }
     return;
   }
   if (a === 'clearall') { S.notice = ''; const keepEv = S.f.evOnly; Object.assign(S.p, DEF_P()); S.f = Object.assign(DEF_F(), {evOnly: keepEv}); return fetchDoc(); }
@@ -718,7 +958,11 @@ function onClick(e) {
     Object.assign(S.p, DEF_P()); S.f = DEF_F(); S.notice = '';
     return fetchDoc();
   }
-  if (a === 'add') return C.addLeg(id, b.dataset.side);
+  if (a === 'add') {
+    const r = [...S.doc.rows, ...S.doc.model_only].find(x => x.key === id && x.side === b.dataset.side);
+    if (!r || !rowLive(r, S.doc)) return render();
+    return C.addLeg(id, b.dataset.side, r);
+  }
 }
 function onChange(e) {
   const t = e.target, id = t.id || '';
@@ -731,7 +975,10 @@ function onChange(e) {
     S.drawer = true; return fetchDoc();
   }
   if (id === 'ev-entry') { const [en, n] = t.value.split('-'); S.p.entry = en; S.p.n = Number(n); return fetchDoc(); }
-  if (id === 'ev-sport') { S.f.sport = t.value; return render(); }
+  if (id === 'ev-sport') { S.f.sport = t.value; S.f.market = ''; browseMarket = browseSport = ''; return render(); }
+  if (id === 'ev-market') { S.f.market = t.value; browseMarket = ''; return render(); }
+  if (id === 'ev-research-market') { browseMarket = t.value; browsePage = 0; return render(); }
+  if (id === 'ev-research-sport') { browseSport = t.value; browseMarket = ''; browsePage = 0; return render(); }
   if (id === 'ev-lo' || id === 'ev-hi') { S.f[id.slice(3)] = t.value; S.drawer = true; return render(); }
   if (id.startsWith('ev-w-')) { S.p.w[id.slice(5)] = Number(t.value); S.drawer = true; return fetchDoc(); }
   const k = id.slice(3);

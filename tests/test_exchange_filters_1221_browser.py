@@ -114,9 +114,13 @@ def test_bad_identity_status_lock_and_expiry_cannot_join_a_contract(phone, env):
     choose(p, "polymarket")
     assert p.locator(ROW).count() == 1
     assert "other-" not in p.locator(ROW).get_attribute("data-record")
-    p.wait_for_selector(APPS + "[data-id=polymarket]", state="hidden", timeout=10000)
+    # The compact phone toolbar is collapsed even while a book is active.
+    # Wait for the source itself to expire, then check the actual picker.
+    p.wait_for_selector(APPS + "[data-id=polymarket][hidden]", state="attached", timeout=10000)
     assert p.locator(APPS + "[aria-pressed=true]").get_attribute("data-id") == "all"
-    assert p.locator(APPS + "[data-id=kalshi]").is_visible()
+    p.locator(".rx-book-list").click()
+    assert p.locator("dialog[open] .rx-book-menu [data-rid=kalshi]").is_visible()
+    assert not p.locator("dialog[open] .rx-book-menu [data-rid=polymarket]").count()
     assert not p.errors
 
 
@@ -393,13 +397,24 @@ def test_novig_click_price_sheet_and_no_slip(phone, env, monkeypatch, width):
 
 @pytest.mark.usefixtures("isolate_prices")
 def test_price_lifetime_expires_while_viewing_sheet(phone, env, monkeypatch):
-    nba(env, monkeypatch, 10)
-    p = phone("/#/board?sport=nba")
+    nba(env, monkeypatch)
+
+    def expiring(route):
+        # The server omits sources with less than MARGIN_S left at build time.
+        # Simulate a response that reaches the member close to its deadline.
+        res = route.fetch()
+        data = res.json()
+        data["novig_rows"][0]["offer"]["expires_at"] = iso(datetime.now(timezone.utc) + timedelta(seconds=6))
+        route.fulfill(response=res, json=data)
+
+    p = phone("/#/board?sport=nba", setup=lambda page: page.route("**/api/upgrade/board?sport=nba*", expiring))
     settled(p, "nba")
     choose(p, "novig")
     p.locator(ROW+" .h-player").first.click()
     p.locator("dialog[open] .rx-exchange").wait_for()
-    p.wait_for_selector(APPS+"[data-id=novig]",state="hidden",timeout=13000)
+    assert "51.5¢" in p.locator("dialog[open]").inner_text()
+    p.wait_for_selector(APPS+"[data-id=novig][hidden]", state="attached", timeout=13000)
+    p.locator("dialog[open] [role=status]").wait_for()
     assert "51.5¢" not in p.locator("dialog[open]").inner_text()
     assert not p.errors
 

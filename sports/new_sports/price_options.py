@@ -1,0 +1,273 @@
+"""Optional research quotes collected and delivered after the ordinary inventory."""
+from collections import Counter, defaultdict
+import json
+import time
+
+from history_point import ladders, ud_prices
+from offer_contracts import new_sports_prices as wire
+from .offers import _pregame_link
+
+ERRORS = (TypeError, AttributeError, ValueError, OSError, KeyError, IndexError, OverflowError)
+
+
+def _encode(obj):
+    return json.dumps(obj, separators=(",", ":"), sort_keys=True, allow_nan=False).encode()
+
+
+def _group(o):
+    return o["platform"], o["event_id"], o["player_id"], o["stat"], o["scope"]
+
+
+def _contract(o, raw, included):
+    """Require the same source resources and status on every PP quote."""
+    r = raw[o["offer_id"]]
+    a = r["attributes"]
+    refs = {}
+    for k in ("new_player", "game", "duration", "league", "stat_type"):
+        ref = r["relationships"][k]["data"]
+        if ref.get("type") != k or not ref.get("id"):
+            return
+        refs[k] = str(ref["id"])
+    game = included["game", refs["game"]]
+    duration = included["duration", refs["duration"]]["name"]
+    if (not a.get("game_id") or a.get("game_id") != game.get("external_game_id")
+            or wire.ts(game.get("start_time")) != wire.ts(o["start"]) or game.get("is_live")
+            or not _pregame_link(o["sport"], a, game)
+            or included["stat_type", refs["stat_type"]].get("name") != o["label"]
+            or o["player_id"].rsplit(":", 1)[-1] != refs["new_player"]
+            or o["event_id"].rsplit(":", 1)[-1] != refs["game"]):
+        return
+    if o["sport"] in ("cod", "valorant"):
+        title = "COD" if o["sport"] == "cod" else "VAL"
+        if (a.get("league_ppid") != title or (game.get("metadata") or {}).get("league_name") != title
+                or a.get("description") != o["opponent"] + " " + duration):
+            return
+    return tuple(refs.values()), a.get("group_key")
+
+
+def _publish(parsed, sport, app, at, main, other):
+    if not (main or other):
+        return
+    block = dict(sport=sport, platform=app, seen=at, main=main, other=other)
+    size = len(_encode(block))
+    if size <= wire.MAX_WIRE and len(_encode(parsed)) + size + 512 < 16 * 1024 * 1024:
+        parsed["research_prices"] = block
+
+
+def prizepicks(parsed, extras, body, sport, at):
+    if not extras or len(extras) > ladders.LIMIT or not wire.enabled(wire.PP):
+        return
+    try:
+        by_id = Counter(str(o.get("id")) for o in body["data"])
+        ids = Counter((o.get("type"), str(o.get("id"))) for o in body["included"])
+        clashes = {key for key, n in ids.items() if n > 1}
+        raw = {str(o.get("id")):o for o in body["data"]}
+        included = {(o.get("type"), str(o.get("id"))):o.get("attributes") for o in body["included"]}
+        primary, groups = {}, defaultdict(list)
+        for o in parsed["offers"]:
+            k = _group(o)
+            primary[k] = None if k in primary else o
+        for o in extras:
+            if by_id[o["offer_id"]] == 1 and wire.valid(o):
+                groups[_group(o)].append(o)
+        if len(groups) > ladders.MAX_GROUPS or clashes:
+            return
+        main, other = {}, []
+        for k, group in groups.items():
+            anchor = primary.get(k)
+            if k in primary and (not anchor or by_id[anchor["offer_id"]] != 1 or not wire.valid(anchor)):
+                continue
+            # Conflicting names, roles, opponents or start times disqualify the entire group.
+            if any(wire.ident(o) != wire.ident(anchor or group[0]) for o in group):
+                continue
+            try:
+                contract = _contract(anchor or group[0], raw, included)
+                if not contract or any(_contract(o, raw, included) != contract for o in group):
+                    continue
+            except ERRORS:
+                continue
+            counts = Counter((o["variant"], o["line"]) for o in group)
+            rows = [o for o in group if counts[o["variant"], o["line"]] == 1
+                    and (not anchor or o["line"] != anchor["line"])]
+            if not rows or len(rows) > wire.MAX_PRICES:
+                continue
+            prices = sorted([[o["variant"], o["line"], wire.mask(o)] for o in rows], key=lambda x:(x[1],x[0]))
+            if anchor:
+                main[wire.rid(anchor)] = [wire.seal(anchor, prices), prices]
+            elif len(other) < wire.MAX_GROUPS:
+                # Select one actually posted representative. Its other prices have no entry rights.
+                o = min(rows, key=lambda r: (wire.mask(r) != 3, r["variant"] != "goblin",
+                                            -r["line"] if r["variant"] == "goblin" else r["line"], r["offer_id"]))
+                other.append([wire.pack(o), [wire.seal(o, prices), prices], None])
+        _publish(parsed, sport, wire.PP, at, main, other)
+    except ERRORS:
+        return
+
+
+def underdog(parsed, body, sport, sport_id, at):
+    if not wire.enabled(wire.UD):
+        return
+    try:
+        if not any(r.get("line_type") == "alternate" for r in body["over_under_lines"]):
+            return
+        anchors = {o["offer_id"]:o for o in parsed["offers"] if wire.valid(o)}
+        data = ud_prices.ladders(body, sport_id, anchors, at, wire.LIFE, balanced_anchors=True)
+        main = {}
+        for raw_id, options in data.items():
+            o = anchors[raw_id]
+            prices = [[r["line_type"], r["line"], int(r["over"]) + 2*int(r["under"]),
+                       wire.ts(r["expires_at"]), r.get("over_multiplier"), r.get("under_multiplier")] for r in options]
+            main[wire.rid(o)] = [wire.seal(o, prices), prices]
+        _publish(parsed, sport, wire.UD, at, main, [])
+    except ERRORS:
+        return
+
+
+def _past(sport, prior, at, now):
+    """Only an unchanged quote may carry a log through an exact renewal."""
+    old = (prior or {}).get("research_prices", {}).get(wire.PP) or {}
+    seen = old.get("seen")
+    out = {}
+    if not seen or not 0 <= wire.ts(at) - wire.ts(seen) < wire.LIFE:
+        return out
+    for item in old.get("other", ())[:wire.MAX_GROUPS]:
+        if not item[2]:
+            continue
+        result = wire.extra(sport, seen, item, now)
+        if result:
+            o = result[0]["offer"]
+            out[o["offer_id"]] = item
+    return out
+
+
+def _locks(doc):
+    """An earlier verified lock applies even if titles, line IDs or prices change."""
+    locks = {}
+    def keep(eid, lock):
+        if lock and (eid not in locks or wire.ts(lock) < wire.ts(locks[eid])):
+            locks[eid] = lock
+    for row in (doc or {}).get("rows", ()):
+        if row["offer"]["platform"] == wire.PP:
+            keep(row["offer"]["event_id"], row.get("source_lock"))
+    block = (doc or {}).get("research_prices", {}).get(wire.PP, {})
+    for compact, _, analysis in block.get("other", ())[:wire.MAX_GROUPS]:
+        if analysis and analysis[2]:
+            if analysis[0] != wire.digest([doc["sport"], block["seen"], compact, *analysis[1:]]):
+                raise ValueError("invalid earlier lock")
+            keep(compact[0], analysis[2])
+    return locks
+
+
+def _extras(doc, block, room, now, previous, directory, deadline, max_rows, locks_from):
+    from . import member
+    at, sport = block["seen"], doc["sport"]
+    primary = {_group(r["offer"]) for r in doc["rows"]}
+    taken = {r["row_id"] for r in doc["rows"]}
+    past = _past(sport, previous, at, now.timestamp()) if previous else {}
+    prior_locks, locks = _locks(locks_from), _locks(doc)
+    out, refs, bare = [], [], []
+    for item in block["other"][:wire.MAX_GROUPS]:
+        compact, prices, _ = item
+        result = wire.extra(sport, at, [compact, prices, None], now.timestamp())
+        if not result:
+            continue
+        row = result[0]
+        rid, o = row["row_id"], row["offer"]
+        group = _group(o)
+        if group in primary or rid in taken or len(taken) >= min(max_rows, member.MAX_ROWS):
+            continue
+        fresh = [compact, prices, None]
+        prior = past.get(o["offer_id"])
+        eid = o["event_id"]
+        lock = min((m[eid] for m in (prior_locks, locks) if eid in m), default=None, key=wire.ts)
+        if lock and wire.ts(lock) <= now.timestamp():
+            continue
+        checked, log = at, None
+        if prior and prior[0] == compact and prior[1][1] == prices[1]:
+            if 0 <= now.timestamp() - wire.ts(prior[2][1]) <= wire.ANALYSIS_LIFE:
+                checked, log = prior[2][1], prior[2][3]
+        if log or lock:
+            stamp = wire.digest([sport, at, compact, checked, lock, log])
+            fresh[2] = [stamp, checked, lock, log]
+        size = len(_encode(fresh)) + 2
+        if size > room:
+            break
+        primary.add(group)
+        taken.add(rid)
+        out.append(fresh)
+        room -= size
+        if directory is not None:
+            refs.append(fresh)
+            tmp = member._bare_row(sport, rid, o, now)
+            if lock:
+                tmp["source_lock"] = lock
+            bare.append(tmp)
+    if not bare or room < 400 or deadline <= time.monotonic():
+        return out
+    from . import member_research
+    try:
+        member_research.attach(directory, sport, bare, member._iso(now), room, deadline-time.monotonic())
+    except Exception:  # A broken optional history store must never block a fresh offer.
+        return out
+    for entry, row in zip(refs, bare):
+        log = row.get("research_log")
+        lock = row.get("source_lock")
+        if log and any(log.get(k) for k in ("schedule_difference", "participants", "late_roster_at", "prior_only")):
+            log = None
+        if not log and not lock:
+            continue
+        checked = member._iso(now)
+        stamp = wire.digest([sport, at, entry[0], checked, lock, log])
+        extra = [stamp, checked, lock, log]
+        size = len(_encode(extra)) + 5
+        if size <= room:
+            entry[2] = extra
+            room -= size
+        elif lock:
+            entry[0] = None  # never drop an earlier lock to fit an optional market
+    return [r for r in out if r[0] is not None]
+
+
+def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previous=None, max_rows=7000, locks_from=None):
+    """Spend only the remaining room, after primary quotes and their histories."""
+    if not sources and not (previous or {}).get("research_prices"):
+        return
+    try:
+        deadline = time.monotonic() + max(0.0, min(seconds, 3.0))
+        room = min(wire.MAX_WIRE, max_bytes - len(_encode(doc)) - 1024)
+        result = {}
+        for app in (wire.UD, wire.PP):
+            old = (previous or {}).get("research_prices", {}).get(app)
+            block = sources.get(app, old)
+            feed = doc["feeds"].get(app) or {}
+            if (not block or not wire.enabled(app) or room < 300 or block["platform"] != app
+                    or block["sport"] != doc["sport"] or feed.get("state") != "ok"
+                    or wire.ts(block["seen"]) != wire.ts(feed["at"])
+                    or not 0 <= now.timestamp() - wire.ts(block["seen"]) < wire.LIFE):
+                continue
+            main = {}
+            for row in doc["rows"]:
+                o = row["offer"]
+                if o["platform"] != app:
+                    continue
+                data = block["main"].get(row["row_id"])
+                if data and wire.public(data, o, now.timestamp(), wire.ts(o["start"])):
+                    main[row["row_id"]] = data
+            current = dict(sport=doc["sport"], platform=app, seen=block["seen"], main=main, other=[])
+            spare = room - len(_encode(current)) - 100
+            if spare < 0:
+                continue
+            if app == wire.PP and block.get("other") and spare > 500:
+                if app not in sources:
+                    current["other"] = block["other"]
+                else:
+                    current["other"] = _extras(doc, block, spare, now, previous, directory, deadline,
+                                               max_rows, locks_from or previous)
+            size = len(_encode(current)) + 32
+            if size <= room and (main or current["other"]):
+                result[app] = current
+                room -= size
+        if result:
+            doc["research_prices"] = result
+    except ERRORS:
+        return

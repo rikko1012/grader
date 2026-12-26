@@ -138,9 +138,11 @@ def research_body(sport, data):
     former per-request encoding (web._json: json.dumps(obj, default=str))."""
     from .expansion_research import attach
     from offer_contracts import expansion_reliability as reliability
+    from . import expansion_ladder
     directory = root(sport)
     key = (sport, data.get('version'), data.get('built_at'), reliability.enabled(), _signature(directory / 'research.json'),
-           _signature(directory / 'forecasts.json'), _signature(directory / 'images.json'))
+           _signature(directory / 'forecasts.json'), _signature(directory / 'images.json'),
+           _signature(directory / expansion_ladder.FILE) if expansion_ladder.enabled() else None)
     instant = datetime.now(timezone.utc).timestamp()
     with _SNAPSHOT_LOCK:
         hit = _RESEARCH_BODIES.get(key)
@@ -160,6 +162,7 @@ def research_body(sport, data):
     if images:                         # v3 card pictures (expansion_images.py); no file / no match = the same bytes as before
         out = {**out, 'images': images}
     body = wire.encode(out, research=True, sport=sport)
+    body = expansion_ladder.append(body, directory, sport, out, instant)
     with _SNAPSHOT_LOCK:
         _RESEARCH_BODIES.pop(key, None)
         while len(_RESEARCH_BODIES) >= 2:
@@ -1930,7 +1933,7 @@ def _shared_pp(sport):
     exact league mismatch or a broken cache returns control to the backed-off
     targeted collector, which can carry only still-valid rows.
     """
-    from . import pp_slate
+    from . import pp_slate, expansion_ladder
     from .expansion_images import remember
     from .expansion_history import atomic_json
     if not pp_slate.enabled() or (sport=="soccer" and not pp_leagues_on()):
@@ -1949,12 +1952,18 @@ def _shared_pp(sport):
                 del previous
             directory.mkdir(parents=True,exist_ok=True)
             rows,seen,status=[],set(),[]
+            ladder = expansion_ladder.Capture(sport, at) if expansion_ladder.enabled() else None
             for lid,(name,code) in tabs.items():
                 body=snap.league(lid)
                 names=[v["attributes"]["name"] for v in body["included"]
                        if v["type"]=="league" and str(v["id"])==str(lid)]
                 if body["data"] and names!=[name]:
                     return None
+                if ladder is not None:
+                    try:
+                        ladder.add(body, lid)
+                    except (OSError, TypeError, ValueError, KeyError, AttributeError, IndexError, OverflowError):
+                        ladder = None  # a failed research pass cannot affect quote collection
                 picked=pp_reduce(body,pp_alt_max() if lid==82 else 10**9 if lid==5 else 0,at)
                 found=adapters.prizepicks(body,sport,at,None if lid in (82,5) else lid)
                 remember(body,sport,directory)
@@ -1971,6 +1980,11 @@ def _shared_pp(sport):
                     refresh_age_s=_age_s(at,now_utc()),parsed=len(found),kept=count,on_board=count,
                     seen=picked["seen"],alt_seen=picked["alt_seen"],alt_kept=picked["alt_kept"]))
             source=dict(ok=True,checked_at=at,offers=len(rows),received=sum(x["seen"] for x in status),combined=True)
+            if ladder is not None:
+                try:
+                    ladder.save(directory)
+                except (OSError, TypeError, ValueError):
+                    pass
             if sport=="soccer":
                 doc=dict(at=at,mode="combined",calls=0,every_s=pp_slate.REFRESH,source=source,leagues=status,
                          coverage={"full":True,"sources_with_lines":sum(x["covered"] for x in status)})

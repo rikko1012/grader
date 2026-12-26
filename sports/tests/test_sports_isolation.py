@@ -41,6 +41,9 @@ _CONTRACTS = {
     "tests/test_portrait_expansion_1221.py": {
         "sports.expansion_images", "sports.expansion_offers", "sports.tests.test_expansion_offers"},
     "tests/test_landing_1223.py": {"sports.markets", "sports.new_sports.offers"},      # the landing names only props the boards have
+    # Ask Genie checks the labels printed by each board against those exact market tables.
+    "tests/test_small_genie_1225.py": {
+        "sports.expansion_offers", "sports.listed", "sports.markets", "sports.nba_observed", "sports.new_sports.offers"},
     "tests/test_combo_portraits_1221.py": {"sports.board_images", "sports.tests.conftest.fixture"},
     # gen-1: a pick of a newer sport from the sports service's own check to its result
     "tests/test_gen_sports_1223.py": {

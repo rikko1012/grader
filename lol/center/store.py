@@ -370,3 +370,35 @@ def canonical_id(con, eid):
             return eid
         eid = nxt
     return eid
+
+
+def game_teams_conflict(con, series, game):
+    """A scoreboard may reverse sides or use a team id from before a merge."""
+    expected = {series["team1"], series["team2"]}
+    played = {game["team1"], game["team2"]}
+    if not all(expected | played) or expected == played:
+        return False
+    return {canonical_id(con, t) for t in expected} != {canonical_id(con, t) for t in played}
+
+
+def player_teams_conflict(con, series, game, player, tid=None):
+    """Reject positive contradictions only. Old source rows can omit TeamVs.
+
+    The scoreboard may swap blue and red from one game to the next. A
+    forecast's named team, when available, still belongs to this player.
+    """
+    own, opp = player["tid"], player["opp_tid"]
+    if tid and own and tid != own and canonical_id(con, tid) != canonical_id(con, own):
+        return True
+    if own and own == opp:
+        return True
+    teams = (game["team1"], game["team2"])
+    if not all(teams):
+        teams = (series["team1"], series["team2"])
+    if not all(teams):
+        return False
+    if teams[0] != teams[1] and (not own or own in teams) and (not opp or opp in teams):
+        return False
+    expected = {canonical_id(con, t) for t in teams}
+    named = [canonical_id(con, t) for t in (own, opp) if t]
+    return len(expected) != 2 or len(set(named)) < len(named) or not expected.issuperset(named)

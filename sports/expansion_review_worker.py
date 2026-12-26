@@ -13,6 +13,7 @@ import sqlite3
 import time
 import zlib
 from contextlib import closing
+from offer_contracts import expansion_results
 
 from . import expansion_doubles as doubles
 from . import expansion_forecasts as fc
@@ -76,7 +77,7 @@ def stat_reader(sport):
     return read
 
 
-def _write(c, f, now, actual, result_ids, known_at, participation=None, previous=None, void_rule=None):
+def _write(c, f, now, actual, result_ids, known_at, participation=None, previous=None, void_rule=None, proof=None):
     key = [f["id"], result_ids]
     if previous is not None:
         key.extend([previous, actual])
@@ -98,6 +99,8 @@ def _write(c, f, now, actual, result_ids, known_at, participation=None, previous
         report["participation"] = participation
     if void_rule is not None:
         report["void_rule"] = void_rule
+    if proof is not None:
+        report["result_evidence"] = proof
     if previous is not None:
         report["supersedes"] = previous
     return c.execute(
@@ -109,9 +112,17 @@ def _stat_review(c, f, by_key, now):
     # Match the frozen count/component rules, including opt-in FotMob
     # minutes, alternative scopes and superseded non-participation.
     # soccer-subvoid-1220: a substitute who came on is void on the start-rule platforms (soccer_subvoid.sub_void), first.
+    proof = expansion_results.evidence(f)
+    if expansion_results.required(f) and not proof:
+        return 0
     sub_rows = subvoid.sub_void(f, by_key)
     if sub_rows:
         actual, candidates = None, sub_rows
+    elif proof:
+        from . import expansion_exact_results
+        actual, candidates = expansion_exact_results.actual(proof, by_key, now)
+        if not candidates and proof["sport"] == "soccer":
+            candidates = fc._did_not_play(f, by_key)
     elif f.get("component_model"):
         actual, candidates = fc.stats.actual(f, by_key)
         if not candidates:
@@ -156,20 +167,34 @@ def _stat_review(c, f, by_key, now):
             actual = next(iter(values)) if valid else None
     if not candidates:
         return fc._supersede_void(c, f, by_key, now)
+    if proof and actual is None:
+        # Only an explicit, post-start ESPN lineup marker can void these.
+        if proof["sport"] != "soccer" or any(
+            o.source != "espn" or o.source_ref != proof["event_id"].split(":")[-2]
+            or o.event_id != proof["event_id"] or o.participant_id != proof["player_id"]
+            or not parse_utc(proof["start"]) < parse_utc(o.observed_at) <= parse_utc(o.known_at) <= parse_utc(now)
+            for _, o in candidates
+        ):
+            return 0
     result_ids = sorted(r["record_id"] for r, _ in candidates)
     skip, previous = subvoid.sub_flip(c, f, by_key, actual, result_ids, bool(sub_rows))
     if skip:
         return 0
+    known = max(o.known_at for _, o in candidates)
+    if proof and actual is not None:
+        known = max([known] + [row["last_seen_at"] for row, _ in candidates
+                               if "last_seen_at" in row.keys() and row["last_seen_at"]], key=parse_utc)
     return _write(
         c,
         f,
         now,
         actual,
         result_ids,
-        max(o.known_at for _, o in candidates),
+        known,
         sorted({str(o.participation) for _, o in candidates}),
         previous=previous,
         void_rule=subvoid.SUB_RULE if sub_rows else None,
+        proof=proof,
     )
 
 

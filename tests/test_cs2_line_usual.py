@@ -161,7 +161,10 @@ def side_rows(tmp):
 
 
 # ---------------------------------------------------------------------------------------------------- usual line = the tile
-def test_usual_is_the_tile_computed_by_the_tile_code(data):
+def test_usual_is_the_tile_computed_by_the_tile_code(data, monkeypatch):
+    data = data / "Closing history #1"
+    data.mkdir()
+    monkeypatch.setenv("CS2_DATA_DIR", str(data))
     closing = [crow(i, 30.5 + i) for i in range(4)]
     closing += [crow(5, 99.5, last_seen_at=iso(NOW - 6 * DAY - 3 * 3600)),          # stale: the tile drops it
                 crow(6, 99.5, line_type="demon")]                                   # not a standard line: rows_for never returns it

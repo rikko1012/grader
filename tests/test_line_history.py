@@ -18,6 +18,8 @@ def iso(t):
 
 @pytest.fixture
 def stores(monkeypatch, tmp_path):
+    tmp_path = tmp_path / "Line history #1"
+    tmp_path.mkdir()
     monkeypatch.setenv("CS2_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(prizepicks, "HISTORY", tmp_path / ".cache" / "pp_lines.jsonl")
     (tmp_path / ".cache").mkdir()

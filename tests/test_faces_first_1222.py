@@ -140,6 +140,25 @@ def test_no_lookup_is_queued_for_the_sports_whose_list_queues_one(quiet, monkeyp
     assert json.loads(ix.build(None, sport)[1])["p"] == quiet(sport, [rec], snap)["p"]
 
 
+def test_first_dota_reads_only_existing_unambiguous_provider_art(quiet, monkeypatch):
+    row = {"sport":"dota","offer":{"platform":"prizepicks","offer_id":"o"},
+           "player":{"id":"pp-1","source_id":"7","name":"One","team":"Team"}}
+    key, index_key = ("p", "dota", "pp1"), ("prizepicks", "o")
+    url = "https://static.prizepicks.com/images/players/dota/a.png"
+    snap = board(monkeypatch, [row], index={index_key: row},
+                 player_src={index_key: {"p":{"id":7,"rows":[(123,)]}}},
+                 portrait_sources={"verified":{"pp-1":"7"}, "pp":[("1",url,True)]})
+    monkeypatch.setattr(img_dota, "lookup", lambda *_: pytest.fail("first page must never look up the archive"))
+    assert quiet("dota", [row], snap) == {}
+    ic._write(key, png())
+    assert quiet("dota", [row], snap)["p"] == {"pp-1":[ic.url_path(key, ic.ready(key)[0]), "", "Team"]}
+    snap["portrait_sources"]["pp"].append(("2", url, True))
+    assert quiet("dota", [row], snap) == {}
+    snap["portrait_sources"]["pp"].pop()
+    snap["index"][index_key] = {"player":{"id":"pp-1","source_id":"8"}}
+    assert quiet("dota", [row], snap) == {}
+
+
 def _cs2(pid):
     return {"sport": "cs2", "event": {"id": "hltv:9"}, "player": {"id": str(pid), "name": f"n{pid}", "team": "Seven", "opponent": "Eight"},
             "offer": {"offer_id": str(pid)}}

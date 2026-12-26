@@ -64,3 +64,11 @@ def test_underdog_names_the_markets_it_drops():
     out = underdog.parse(body, 'valorant', '2026-12-01T00:00:00+00:00')
     assert out['offers'] == [] and out['excluded'] == {'unsupported_market_period': 1}
     assert out['excluded_markets'] == {'kills_on_map_3|Game|Game': 1}
+
+
+def test_valorant_rejects_a_cross_sport_appearance_stat():
+    from sports.new_sports import underdog
+    body = json.loads((FIX / 'ud_val.json').read_text(encoding='utf-8'))
+    body['over_under_lines'][0]['over_under']['appearance_stat']['sport_id'] = 'CS'
+    result = underdog.parse(body, 'valorant', '2026-12-01T00:00:00+00:00')
+    assert not result['offers'] and result['excluded'] == {'league_mismatch': 1}

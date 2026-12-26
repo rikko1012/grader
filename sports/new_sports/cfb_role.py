@@ -59,7 +59,7 @@ CHUNK = 40
 _SQL = ("SELECT event, player, team, att FROM (SELECT event, player, json_extract(payload,'$.team') AS team, "
         "json_extract(payload,'$.stats.pass_att') AS att, "
         "ROW_NUMBER() OVER (PARTITION BY event, player ORDER BY observed DESC, rowid DESC) AS rn FROM observations "
-        "WHERE sport='cfb' AND scope='full_game' AND observed<=? AND event IN ({})) WHERE rn=1 AND att>0")
+        "WHERE sport='cfb' AND scope='full_game' AND observed<=? AND event IN ({}){}) WHERE rn=1 AND att>0")
 
 
 def on(env=None):
@@ -131,7 +131,7 @@ def project(stat, history, tab):
             total += spread[n]
             n += 1
         draws.append(max(1.0, float(n)))
-    return {"mean": att * rate, "pmf": base.per_unit_pmf("binomial", min(rate, 1.0), draws, 1.0), "games": len(thrown),
+    return {"mean": att * rate, "pmf": base.per_unit_pmf("binomial", min(rate, 1.0), draws, 1.0), "games": len(kept),
             "starts": len(starts)}
 
 
@@ -155,8 +155,9 @@ class _Passers:
         self.folder, self.now, self.until, self.counts, self.changed = folder, now, until, counts, False
         try:
             doc = json.loads((folder / TABLE_FILE).read_text(encoding="utf-8"))
-            ok = doc.get("version") == VERSION
-        except (OSError, ValueError, AttributeError):
+            ok = (doc.get("version") == VERSION and doc.get("cutoff") == 1
+                  and self._age(doc["saved_at"]) >= 0)
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
             ok = False
         self.events, self.teams, self.last = [(ok and doc.get(k)) or {} for k in ("events", "teams", "last")]
 
@@ -170,7 +171,7 @@ class _Passers:
 
     def load(self, starts):
         """Read the games of {event: start} that are missing or may still change. -> True when every one of them is on file."""
-        from . import source_archive
+        from . import physical_history, source_archive
         need = sorted((e for e in starts if self._due(e, starts[e])), key=lambda e: starts[e], reverse=True)
         for k in range(0, len(need), CHUNK):
             part = need[k:k + CHUNK]
@@ -180,7 +181,9 @@ class _Passers:
             try:
                 with source_archive.view(self.folder / "history.db", "history", f"sport=? AND event IN ({marks})",
                                          ("cfb", *part), start_from=min(starts[e] for e in part)) as con:
-                    rows = con.execute(_SQL.format(marks), (self.now.isoformat(), *part)).fetchall()
+                    stamp = self.now.isoformat()
+                    where, params = physical_history.imported_by(con, stamp)
+                    rows = con.execute(_SQL.format(marks, where), (stamp, *part, *params)).fetchall()
             except Exception as exc:                    # noqa: BLE001 - the games on file, or ns-base-3's rows, stand
                 self.counts["cfb_role_table"] = type(exc).__name__
                 break
@@ -195,9 +198,13 @@ class _Passers:
     def team(self, team, mine, games_of):
         """{event: start} of the team's games: this player's, and those of every other passer in them."""
         kept = self.teams.get(team) or {"at": None, "events": {}}
-        if kept["at"] and self._age(kept["at"]) <= TEAM_TTL_S and set(mine) <= set(kept["events"]):
-            return kept["events"]
-        found = {**kept["events"], **mine}
+        # The cache survives the season boundary. Expire team games on the
+        # same schedule as personal history, including a replay at an earlier time.
+        previous = {e: st for e, st in kept["events"].items()
+                    if KNOWN_AFTER.total_seconds() <= self._age(st) <= DAYS * 86400}
+        if kept["at"] and 0 <= self._age(kept["at"]) <= TEAM_TTL_S and mine.items() <= previous.items():
+            return previous
+        found = {**previous, **mine}
         for pl in sorted({p for e in mine for p, t, _ in self.events[e]["rows"] if t == team}):
             if time.monotonic() >= self.until:
                 return None
@@ -213,8 +220,9 @@ class _Passers:
         if not self.changed:
             return
         old = (self.now - timedelta(days=DAYS)).isoformat()
-        doc = {"version": VERSION, "events": {e: v for e, v in self.events.items() if v["start"] >= old}, "teams": self.teams,
-               "last": {k: v for k, v in self.last.items() if self._age(v["at"]) <= LAST_S}}
+        doc = {"version": VERSION, "cutoff": 1, "saved_at": self.now.isoformat(),
+               "events": {e: v for e, v in self.events.items() if v["start"] >= old}, "teams": self.teams,
+               "last": {k: v for k, v in self.last.items() if 0 <= self._age(v["at"]) <= LAST_S}}
         path = self.folder / TABLE_FILE
         tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         tmp.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
@@ -257,7 +265,9 @@ def attach(root, doc, now, env=None, room=10 ** 9, seconds=60.0):
                 counts["cfb_role_limited"] = 1
                 break
             f, o, pid = row["forecast"], row["offer"], row["identity"]["player_id"]
-            key = f"{pid}|{o['stat']}|{o['line']}"
+            # A second opponent, postponement or changed model receipt may
+            # have the same stat and line. Never transfer an old fallback.
+            key = "|".join((row["identity"]["event_id"], pid, f["id"], o["stat"], str(o["line"])))
             if pid not in tabs and time.monotonic() < until:
                 tabs[pid] = tab_of(pid)
             if tabs.get(pid):
@@ -270,7 +280,7 @@ def attach(root, doc, now, env=None, room=10 ** 9, seconds=60.0):
                 passers.changed = True
             else:                                       # out of time, or games still to be read
                 got = passers.last.get(key)
-                if not got or passers._age(got["at"]) > LAST_S:
+                if not got or not 0 <= passers._age(got["at"]) <= LAST_S:
                     counts["cfb_role_pending"] = counts.get("cfb_role_pending", 0) + 1
                     continue
                 counts["cfb_role_last"] = counts.get("cfb_role_last", 0) + 1

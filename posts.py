@@ -17,6 +17,7 @@ import units_all
 import re
 import sqlite3
 from datetime import datetime, timezone
+from pathlib import Path
 
 import grader
 
@@ -84,7 +85,7 @@ def drafts(board_rows, book, db_path, now=None, min_grade="B-", lines=None):
     shown = workspace_api.shown_letters(board_rows, lines or ())
     now = now or datetime.now(timezone.utc)
     allowed = LETTERS[:LETTERS.index(min_grade) + 1] if min_grade in LETTERS else LETTERS
-    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
+    con = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True, timeout=10)
     con.row_factory = sqlite3.Row
     out, skipped = [], []
     try:

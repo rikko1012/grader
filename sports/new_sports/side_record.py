@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import sqlite3
 import time
 from collections import Counter, defaultdict
 from contextlib import closing, nullcontext
@@ -21,9 +22,15 @@ from .catalog import NEW_SPORTS
 
 FILE = "forecast-side-counts-v1.json"
 INDEX = "forecast-side-index-v1.db"
+ATTEMPT = "forecast-side-attempt-v1.json"
 LIMIT = 32768
 CYCLE = 900
 WINDOW = 30 * 86400
+INDEX_PAGES = 8192
+PAGE = 1024
+# _row's eight fields in _lite's stable JSON array. Explicit fields keep
+# different platforms, players, periods, lines and offered sides separate.
+_PARTITION = "json_extract(data," + ",".join(f"'$[{i}]'" for i in range(8)) + ")"
 COUNT = (
     "selected",
     "win",
@@ -215,6 +222,12 @@ def _score(data, results, start, asof):
 
 def aggregate(records, receipts, asof, check):
     """Retain the latest eligible capture, including a refusal, with receipt ID breaking clock ties."""
+    stats = {sport: {g: Counter() for g in SECTIONS} for sport in NEW_SPORTS}
+    _count(records, lambda keys: receipts, asof, check, stats, defaultdict(set))
+    return stats
+
+
+def _count(records, lookup, asof, check, stats, events):
     chosen = {}
     for n, (written, rid, start, payload) in enumerate(records):
         if n % 128 == 0:
@@ -225,11 +238,9 @@ def aggregate(records, receipts, asof, check):
         k = _row(d)
         if k not in chosen or (written, rid) > chosen[k][:2]:
             chosen[k] = (written, rid, start, d)
-        if len(chosen) > 30000:
-            raise TimeoutError
     needed = {key for _, _, _, d in chosen.values() if d[-1] in ("over", "under") for key in _keys(d)}
     latest = {}
-    for n, (_, key, seq, payload) in enumerate(receipts):
+    for n, (_, key, seq, payload) in enumerate(lookup(needed)):
         if n % 128 == 0:
             check()
         if key not in needed:
@@ -268,8 +279,6 @@ def aggregate(records, receipts, asof, check):
                 )
             },
         )
-    stats = {sport: {g: Counter() for g in SECTIONS} for sport in NEW_SPORTS}
-    events = defaultdict(set)
     for n, (_, _, start, d) in enumerate(chosen.values()):
         if n % 128 == 0:
             check()
@@ -282,6 +291,53 @@ def aggregate(records, receipts, asof, check):
             seen.add(d[2])
             tally["events"] = len(seen)
             tally["latest_result"] = max(tally["latest_result"], stamp)
+    check()
+
+
+def _aggregate_index(db, path, asof, check):
+    """Pick the winner per forecast key before paging. Never split one choice
+    across batches. Score from a single live snapshot and its sealed segments.
+    Only the page's offered sides and their corrections are read into memory.
+    """
+    from . import receipt_archive as arc
+
+    stats = {sport: {g: Counter() for g in SECTIONS} for sport in NEW_SPORTS}
+    events = defaultdict(set)
+    records = db.execute(f"""
+        SELECT written,rid,start,data FROM selected_v1 WHERE rowid IN (
+            SELECT id FROM (
+                SELECT rowid AS id, row_number() OVER (
+                    PARTITION BY {_PARTITION} ORDER BY written DESC,rid DESC) AS rank
+                FROM selected_v1 WHERE start BETWEEN ? AND ? AND written<=?
+            ) WHERE rank=1
+        )""", (asof - WINDOW, asof, asof))
+    with closing(arc._ro(path)) as live:
+        live.execute("PRAGMA busy_timeout=80")
+        live.execute("PRAGMA cache_size=-1024")
+        live.execute("BEGIN")
+        entries = arc.manifest(live, "receipts")
+
+        def lookup(needed):
+            if not needed:
+                return
+            keys = sorted(needed)
+            for entry in [None, *entries]:
+                check()
+                source = nullcontext(live) if entry is None else closing(arc._open_segment(path.parent, entry))
+                table = "receipts" if entry is None else "seg_rows"
+                with source as conn:
+                    if entry is not None:
+                        conn.execute("PRAGMA cache_size=-256")
+                    for i in range(0, len(keys), 256):
+                        check()
+                        page = keys[i:i+256]
+                        yield from conn.execute(
+                            f"SELECT NULL,offer_key,seq,payload FROM {table} WHERE offer_key IN ({','.join('?' * len(page))})",
+                            page)
+
+        while page := records.fetchmany(PAGE):
+            check()
+            _count(page, lookup, asof, check, stats, events)
     check()
     return stats
 
@@ -357,6 +413,29 @@ def _forecast_batches(live, root, entries, pos, check, now):
             yield batch, last, rows[last][0]
 
 
+def _make_room(db, check):
+    """Reclaim redundant captures before inserting into a nearly full index.
+
+    Keep the latest eligible capture for each exact key AND start time. A
+    rescheduled fixture can still be outside the evaluation window. The actual
+    forecast ledger and cursor are never edited by this compaction.
+    """
+    used = db.execute("PRAGMA page_count").fetchone()[0] - db.execute("PRAGMA freelist_count").fetchone()[0]
+    if used < INDEX_PAGES * .75:
+        return
+    check()
+    with db:
+        db.execute(f"""
+            DELETE FROM selected_v1 WHERE rowid IN (
+                SELECT id FROM (
+                    SELECT rowid AS id, row_number() OVER (
+                        PARTITION BY start,{_PARTITION} ORDER BY written DESC,rid DESC) AS rank
+                    FROM selected_v1
+                ) WHERE rank>1
+            )""")
+    check()
+
+
 def _update_index(db, path, check, now):
     """Immutable ordered source rows keep their rowids in sealed segments.
 
@@ -366,7 +445,7 @@ def _update_index(db, path, check, now):
     from . import receipt_archive as arc
 
     db.execute("PRAGMA cache_size=-1024")
-    db.execute("PRAGMA max_page_count=8192")
+    db.execute(f"PRAGMA max_page_count={INDEX_PAGES}")
     db.execute("CREATE TABLE IF NOT EXISTS cursor_v1(n INTEGER, rid TEXT, protocol TEXT)")
     db.execute(
         "CREATE TABLE IF NOT EXISTS selected_v1(written REAL, rid TEXT PRIMARY KEY, start REAL, data TEXT)"
@@ -382,15 +461,19 @@ def _update_index(db, path, check, now):
                 db.execute("DELETE FROM selected_v1")
                 db.execute("DELETE FROM cursor_v1")
             saved = None
+        # At the old page ceiling, inserting before pruning failed forever.
+        # Reuse freed pages without a VACUUM or any writes to source stores.
+        with db:
+            db.execute("DELETE FROM selected_v1 WHERE start<?", (now - WINDOW,))
         pos = saved[0] if saved else 0
-        for rows, n, ident in _forecast_batches(live, path.parent, entries, pos, check, now):
+        for batch, (rows, n, ident) in enumerate(_forecast_batches(live, path.parent, entries, pos, check, now)):
+            if batch % 16 == 0:
+                _make_room(db, check)
             with db:
                 db.executemany("INSERT INTO selected_v1 VALUES (?,?,?,?)", rows)
                 db.execute("DELETE FROM cursor_v1")
                 db.execute("INSERT INTO cursor_v1 VALUES (?,?,?)", (n, ident, PROTOCOL_SHA256))
 
-    with db:
-        db.execute("DELETE FROM selected_v1 WHERE start<?", (now - WINDOW,))
     check()
 
 
@@ -436,16 +519,63 @@ def read(root):
     return {}
 
 
-def refresh(root, *, seconds, rss_ok, clock=time.monotonic):
-    from . import forecast, settle, receipt_archive as arc
-    import shutil
-    import sqlite3
+_OUTCOMES = {"published", "budget", "index_full", "storage", "invalid", "error", "missing", "reserve"}
 
+
+def status(root, now=None):
+    """Private operations view. Keep the last complete result and its true age,
+    even when a later attempt timed out. No receipt or error text is exposed.
+    """
+    doc = read(root)
+    current = time.time() if now is None else now
+    if doc:
+        age = int(current - doc["as_of"])
+        doc.update(age_s=max(0, age), cycle_s=CYCLE, stale=age < 0 or age >= 2 * CYCLE)
+    try:
+        with (Path(root) / ATTEMPT).open("rb") as fp:
+            attempt = json.loads(fp.read(513))
+        if (isinstance(attempt, dict) and type(attempt.get("at")) is int
+                and attempt.get("status") in _OUTCOMES and attempt["at"] >= doc.get("as_of", 0)):
+            doc["last_attempt"] = {"at": attempt["at"], "status": attempt["status"]}
+    except (OSError, TypeError, ValueError, RecursionError):
+        pass
+    return doc
+
+
+def refresh(root, *, seconds, rss_ok, clock=time.monotonic):
     root = Path(root)
     last = read(root)
     now = time.time()
     if last and 0 <= now - last["as_of"] < CYCLE:
         return "recent"
+    outcome = "error"
+    try:
+        outcome = _refresh(root, now, seconds, rss_ok, clock)
+        return outcome
+    except TimeoutError:
+        outcome = "budget"
+        raise
+    except sqlite3.Error as exc:
+        outcome = "index_full" if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL else "storage"
+        raise
+    except (ValueError, TypeError, KeyError):
+        outcome = "invalid"
+        raise
+    finally:
+        # The main shadow report is committed before this optional phase.
+        # A failed attempt must never change the published aggregate.
+        try:
+            tmp = root / (ATTEMPT + ".part")
+            tmp.write_text(json.dumps(dict(at=int(now), status=outcome)), encoding="utf-8")
+            os.replace(tmp, root / ATTEMPT)
+        except OSError:
+            pass
+
+
+def _refresh(root, now, seconds, rss_ok, clock):
+    from . import forecast, settle
+    import shutil
+
     if not all((root / f).is_file() for f in (forecast.DB_NAME, settle.DB_NAME)):
         return "missing"
     if shutil.disk_usage(root).free < 512 * 1024**2:
@@ -458,12 +588,19 @@ def refresh(root, *, seconds, rss_ok, clock=time.monotonic):
 
     check()
     with closing(sqlite3.connect(root / INDEX, timeout=0.05)) as db:
-        _update_index(db, root / forecast.DB_NAME, check, now)
-        records = db.execute("SELECT written,rid,start,data FROM selected_v1")
-        with closing(
-            arc._iter_table(root / settle.DB_NAME, "receipts", ["offer_key", "seq", "payload"])
-        ) as receipts:
-            stats = aggregate(records, receipts, now, check)
+        db.execute("PRAGMA temp_store=FILE")
+
+        def interrupted():
+            return int(clock() >= deadline or not rss_ok())
+
+        db.set_progress_handler(interrupted, 100000)
+        try:
+            _update_index(db, root / forecast.DB_NAME, check, now)
+            stats = _aggregate_index(db, root / settle.DB_NAME, now, check)
+        except sqlite3.OperationalError as exc:
+            if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT:
+                raise TimeoutError from exc
+            raise
     doc = dict(
         model=MODEL_VERSION,
         protocol=PROTOCOL_SHA256,

@@ -25,6 +25,7 @@ behind it are memoised per (board generation, fair parameters), so changing only
 This module imports no lol or sports package."""
 import contextvars
 import json
+import math
 import os
 import sys
 import threading
@@ -260,13 +261,30 @@ def _research_join(r, x):
     return ident if index == ident[1:] else None
 
 
+def _listed_sides(offer, scout):
+    sides = ("over", "under")
+    if all((offer.get(s) or {}).get("offered") is True for s in sides):
+        return True
+    # An explicit one-direction PP listing may still show an independent
+    # market chance. It has no entry price (payouts.unpriced_pp), and a
+    # suspended side on an ordinary listing is never this exception.
+    fact, side = scout.get("offer_fact") or {}, scout.get("side")
+    return (offer.get("platform") == "prizepicks" and fact.get("kind") == "one_sided"
+            and fact.get("actionable") is True and side in sides
+            and all((offer.get(s) or {}).get("offered") is (s == side) for s in sides))
+
+
 def _legs(srv):
     """Every open standard pick'em leg the boards hold -> (token, [leg]). leg = dict with the record's display fields, its
     quotes (NBA / NFL) and the printed chances. Memoised per board generation (the token = each board body's identity) and
     re-cut at most every TTL s, so a start time passing drops its legs."""
     import workspace_live_prices as live
+    import workspace_listings as listing
+    import workspace_market_research as research
+    import workspace_sports as ws
     from gradecore import payouts
-    boards, token = [], []
+    terms_on = research.draft_terms_on()
+    boards, token, feeds = [], [("draft_terms", terms_on)], {}
     now = time.time()
     for sport in MARKET_SPORTS + MODEL_SPORTS:
         try:
@@ -274,13 +292,26 @@ def _legs(srv):
         except Exception:                          # noqa: BLE001 - one sport failing never empties the others
             recs, s = None, None
         token.append((sport, None if recs is None else id(s["body"])))
+        if sport in MARKET_SPORTS:
+            for app in APPS:
+                feed = ((s or {}).get("feeds") or {}).get(app) or {}
+                state = "unavailable" if recs is None else feed.get("state", "ok")
+                if state != "ok":
+                    feeds[sport, app] = "stale" if state == "stale" else "unavailable"
+                    token.append((sport, app, state))
         if recs is not None:
+            view = listing._now(sport) if sport in MARKET_SPORTS and listing.enabled() else None
+            if view:
+                token.append((sport, id(view.get("cards")), view.get("full_at")))
             groups = live.active(srv, sport, now) if sport in MARKET_SPORTS else {}
             if groups:
                 # Same board generation can now have a different price revision.
                 # A withdrawal invalidates the paired fair-chance cache too.
                 token.append((sport, live.revision(groups)))
-            boards.append((sport, recs, s, groups))
+            display = research.direct_books(sport) if sport in MARKET_SPORTS else ()
+            if display:
+                token.append((sport, display))
+            boards.append((sport, recs, s, groups, view, display))
     token = tuple(token)
     now = time.time()
     with _LOCK:
@@ -289,10 +320,11 @@ def _legs(srv):
             return token, hit[2]
     legs = []
     i = 0
-    for sport, recs, s, groups in boards:
+    for sport, recs, s, groups, view, display in boards:
         books, one = {}, {}
+        direct = research.direct_index(sport, recs, s, groups, now, display)
         if sport in MARKET_SPORTS:
-            prices = live.attached(srv, sport, s, groups, now)
+            prices = live.attached(srv, sport, s, groups, now, records=recs)
             for (p, rid), x in (s.get("index") or {}).items():
                 if p in APPS:
                     # mem-1223: lines with the very same book rows hold one list of them (`one` keeps the lists, so no id comes back)
@@ -304,22 +336,69 @@ def _legs(srv):
             _yield(i)
             o, m, sc = r.get("offer") or {}, r.get("market") or {}, r.get("scout") or {}
             app = o.get("platform")
-            if app not in APPS or (m.get("line_type") or "standard") != "standard" or o.get("line") is None:
+            if app not in APPS or (m.get("line_type") or "standard") != "standard" or o.get("line") is None or r.get("inventory_only"):
+                continue
+            if sport in MARKET_SPORTS and (r.get("view_only") or r.get("comparison_only") or r.get("exchange_only")
+                    or any(o.get(k) for k in ("closed", "locked", "suspended", "promotional"))
+                    or not _listed_sides(o, sc)
+                    or type(o["line"]) not in (float, int) or not math.isfinite(o["line"])):
                 continue
             if ((sc.get("hold") or {}).get("label") in ("Over only", "Under only")):
                 continue                           # LoL os-1 / sports cap-2: a one-sided line is never priced (no EV or Edge)
             if (sc.get("offer_fact") or {}).get("actionable") is False:
                 continue                           # os-3 (owner 2026-12-01): a line with no pick (side not offered / model favours the missing side)
             ev = r.get("event") or {}
-            start = wb._ts(ev.get("lock_utc") or ev.get("start_utc"))
-            if ev.get("status") == "started" or (start is not None and start <= now):
+            start = wb._ts(ev.get("start_utc"))
+            lock = wb._ts(ev.get("lock_utc") or ev.get("start_utc"))
+            if ev.get("status") == "started" or not start or not lock or min(start, lock) <= now:
                 continue
-            bk, stat, scope = books.get((app, o.get("offer_id")), ((), m.get("stat"), None))
-            if scope is not None and wb._per(scope) != wb._per(m.get("period")):
-                bk = ()                            # book rows of another period never price this line
+            k = app, o.get("offer_id")
+            until = None
+            unavailable = False
+            if sport in MARKET_SPORTS:
+                if ev.get("status", "scheduled") != "scheduled" or ev.get("started") or ev.get("locked"):
+                    continue
+                if o.get("expires_at") is not None:
+                    expires = wb._ts(o["expires_at"])
+                    if expires is None or not math.isfinite(expires) or expires <= now:
+                        continue
+                    lock = min(lock, expires)
+                unavailable = ((sport, app) in feeds or bool(view and
+                               (k in (view.get("omit") or ()) or k in (view.get("payouts") or ()))))
+                stamp = wb._ts(o.get("seen_at"))
+                again = (view.get("again") or {}).get(k) if view and listing.seen_again_on() else None
+                if again and again <= now:
+                    stamp = max(stamp or 0, again)
+                if stamp is not None and 0 <= now - stamp < ws.STALE_S:
+                    until = wb._iso(stamp + ws.STALE_S)
+                elif o.get("seen_at") is not None:
+                    unavailable = True
+            if lock < start:
+                until = wb._iso(min(lock, wb._ts(until) or lock))
+            bk, stat, scope = books.get(k, ((), m.get("stat"), None))
+            x = (s.get("index") or {}).get(k) or {}
+            if (scope is not None and wb._per(scope) != wb._per(m.get("period"))) or (stat and stat != m.get("stat")):
+                bk = ()  # The app offer still exists. Another market's prices cannot support it.
+            if sport in MARKET_SPORTS and any(x.get(field) is not None and x[field] != expected for field, expected in (
+                    ("e", ev.get("id")), ("pkey", (r.get("player") or {}).get("key")),
+                    ("rev", o.get("revision")), ("l", o.get("line")))):
+                unavailable = True
+            if unavailable:
+                # The board's price explanation still needs a row to say why.
+                # Never attach book prices or expose this offer on EV.
+                bk = ()
             ident = None
             if bk and ((s.get("feeds") or {}).get(app) or {}).get("state", "ok") == "ok":
                 ident = _research_join(r, (s.get("index") or {}).get((app, o.get("offer_id"))))
+            shown = research.direct_prices(sport, r, x, direct, bk, now, display) if display and not unavailable else ()
+            terms = None
+            if terms_on and sport in MARKET_SPORTS and app == "underdog" and not unavailable and until:
+                # A later listing attestation may extend the visibility of a
+                # line. Never extend the life of its original payout fields.
+                if ((not stat or stat == m.get("stat")) and (scope is None or wb._per(scope) == wb._per(m.get("period")))
+                        and (wb._ts(until) or 0) <= (wb._ts(o.get("seen_at")) or 0) + ws.STALE_S
+                        and (not r.get("inventory_until") or (wb._ts(until) or 0) <= r["inventory_until"])):
+                    terms = research.pick_terms(r, now)
             for side in ("over", "under"):
                 so = o.get(side) or {}
                 if so.get("offered") is not True:
@@ -329,12 +408,15 @@ def _legs(srv):
                              "key": "|".join(str(x) for x in (sport, app, o.get("offer_id"))), "revision": o.get("revision"),
                              "player": (r.get("player") or {}).get("name"), "team": (r.get("player") or {}).get("team"),
                              "event": ev.get("label"), "start_utc": ev.get("start_utc"), "stat": m.get("stat"), "shape_market": stat,
+                             "offer_until": until, "_unavailable": unavailable,
                              "stat_label": m.get("stat_label"), "period_label": m.get("period_label"),
                              "unpriced_pp": payouts.unpriced_pp(o),
                              "multiplier": so.get("payout"), "p_model": sc.get("p_" + side), "p_model_other": sc.get("p_" + other),
-                             "p_shown": _shown_p(sc, side), "book_rows": bk, "_research_id": ident})
+                             "p_shown": _shown_p(sc, side), "book_rows": bk, "_research_id": ident, "_posted": shown})
+                if terms:
+                    legs[-1]["_pick_terms"] = terms      # display only, no price, stake or slip input
     with _LOCK:
-        _LEGS["v"] = (token, now, legs)
+        _LEGS["v"] = (token, now, legs, feeds)
     return token, legs
 
 
@@ -394,22 +476,26 @@ def _priced(srv, p, now, *, with_time=False):
 
 # ------------------------------------------------------------------------------------------------------------- build
 
-def _source(s, sources_label):
+def _source(s, sources_label, elapsed=0):
     return {"book": s["book"], "label": sources_label.get(s["book"], s["book"].title()), "family": s["group"], "kind": s["kind"], "line": s["line"],
             "over": s.get("over"), "under": s.get("under"), "bid": s.get("bid"), "ask": s.get("ask"), "sit_out": s.get("sit_out") or None,
-            "age_s": round(s["age_s"]) if s.get("age_s") is not None else None, "liquidity": s.get("liquidity"),
+            "age_s": round(s["age_s"] + elapsed) if s.get("age_s") is not None else None, "liquidity": s.get("liquidity"),
             "width": None if s.get("width") is None else round(s["width"], 4), "p": round(s["p"], 4), "shifted": s["shifted"],
             "weight": s["weight"]}
 
 
 def build(srv, p, allowed, now=None):
     from gradecore import ev_board, fair, payouts
+    import workspace_market_research as research
     now = time.time() if now is None else now
-    legs, priced = _priced(srv, p, now)
+    legs, priced, priced_at = _priced(srv, p, now, with_time=True)
+    elapsed, limits = max(0, now - priced_at), price_limits()
     app, entry, n = p[0], p[1], p[2]
     from gradecore import book_rules
     labels, usable = {}, set()
     for leg in legs:
+        if not allowed.get(leg["sport"]) or leg.get("_unavailable"):
+            continue
         for b in leg["book_rows"] or ():
             bb = base_book(b.get("platform"))
             labels.setdefault(bb, _label(bb))
@@ -428,26 +514,35 @@ def build(srv, p, allowed, now=None):
         return memo[key]
     rows, model_rows, hidden, plays = [], [], {}, {a: 0 for a in APPS}
     stale_newest = None
+    refs = {}
     for i, leg in enumerate(legs, 1):
         _yield(i)
-        if not allowed.get(leg["sport"]):
+        if not allowed.get(leg["sport"]) or leg.get("_unavailable"):
+            continue
+        if any(leg.get(k) and (wb._ts(leg[k]) or 0) <= now for k in ("start_utc", "offer_until")):
             continue
         sel = p if leg["app"] == app else None
         # Preserve independent prices for research. An unpublished entry payout
         # has no EV, including on the other app's positive-leg counter.
         be = pbe(leg["app"], entry, n, leg["multiplier"]) if sel and not leg.get("unpriced_pp") else None
         f, why = priced.get((leg["key"], leg["side"]), (None, None))
+        if f and f["p"] is not None and any(q["age_s"] + elapsed >= limits[q["kind"]] for q in f["sources"]):
+            if sel:
+                hidden["stale"] = hidden.get("stale", 0) + 1
+            continue
         if leg["sport"] in MARKET_SPORTS and f is not None and f["p"] is not None and leg["app"] != app:
             # the other app's +EV count at its default entry (the "plays" chips)
             dflt = default_entry(leg["app"])
             obe = None if leg.get("unpriced_pp") else pbe(leg["app"], *dflt, leg["multiplier"])
-            if obe is not None and fair.leg_ev(f["p"], obe) > 0:
+            if obe is not None and round(fair.leg_ev(f["p"], obe), 4) > 0:
                 plays[leg["app"]] += 1
         if leg["app"] != app:
             continue
         p_np = ev_board.no_push(leg["p_model"], leg["p_model_other"])
-        base = {k: leg[k] for k in ("key", "sport", "app", "side", "line", "player", "team", "event", "start_utc", "stat_label",
-                                   "period_label", "revision")}
+        base = {k: leg.get(k) for k in ("key", "sport", "app", "side", "line", "player", "team", "event", "start_utc", "stat_label",
+                                       "period_label", "revision", "offer_until")}
+        if (leg["sport"] in MARKET_SPORTS and (not f or f["p"] is None) and leg["key"] not in refs):
+            refs[leg["key"]] = research.reference(leg, f, labels, priced_at, limits, now=now)
         base.update(entry_ev=None, price_basis="base_reference" if be is not None else "payout_required",
                     app_label=APP_LABEL[app], multiplier=leg["multiplier"], be=None if be is None else round(be, 6),
                     american=None if be is None else round(payouts.american_of(be)),
@@ -466,17 +561,18 @@ def build(srv, p, allowed, now=None):
             if why == "stale":                     # audit-ev-1210: when the newest of these old prices was checked (display only)
                 for d0 in f.get("dropped") or ():
                     a = d0.get("age_s")
-                    if isinstance(a, (int, float)) and a == a and (stale_newest is None or a < stale_newest):
+                    if isinstance(a, (int, float)) and math.isfinite(a) and (stale_newest is None or a + elapsed < stale_newest):
+                        a += elapsed
                         stale_newest = a
             continue
         ev = None if be is None else fair.leg_ev(f["p"], be)
-        if ev is not None and ev > 0:
+        if ev is not None and round(ev, 4) > 0:
             plays[app] += 1
         rows.append(dict(base, basis="market", p_market=round(f["p"], 4), ev=None if ev is None else round(ev, 4),
                          books=len(f["books"]), independent_books=len(f["books"]), families=list(f["books"]), one_book=len(f["books"]) == 1,
-                         books_label=ev_board.ONE_BOOK_LABEL if len(f["books"]) == 1 else f"{len(f['books'])} books", sources=[_source(s, labels) for s in f["sources"]],
+                         books_label=ev_board.ONE_BOOK_LABEL if len(f["books"]) == 1 else f"{len(f['books'])} books", sources=[_source(s, labels, elapsed) for s in f["sources"]],
                          left_out=[{"label": labels.get(d["book"], d["book"].title()), "line": d["line"], "reason": d["reason"],
-                                    "age_s": None if d.get("age_s") is None or d["age_s"] != d["age_s"] else round(d["age_s"])}
+                                    "age_s": None if d.get("age_s") is None or d["age_s"] != d["age_s"] else round(d["age_s"] + elapsed)}
                                    for d in f["dropped"]]))
     key = lambda r: (r.get("ev") is None, -(r.get("ev") or 0.0))
     rows.sort(key=key)
@@ -489,7 +585,33 @@ def build(srv, p, allowed, now=None):
     verified = {e["app"] for e in ents}
     ages = [s["age_s"] for r in rows for s in r["sources"] if isinstance(s.get("age_s"), (int, float))]
     as_of = wb._iso(now)
+    # Reuse the status of the same board read. An unavailable board must
+    # not turn into a claim that a sport has no games or no app lines.
+    held = _LEGS.get("v")
+    feeds = held[3] if held and len(held) > 3 and held[2] is legs else {}
+    app_status = {sport: state for (sport, book), state in feeds.items() if book == app and allowed.get(sport)}
+    examples = []
+    extra = {}
+    for sport, granted in allowed.items():
+        if granted and sport not in app_status:
+            try:
+                extra[sport] = research.posted(sport, now, app, srv=srv)
+            except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+                continue                            # an optional comparison never blocks the price sheet
+    for sport in MARKET_SPORTS:
+        if allowed.get(sport):
+            main, extra[sport] = research.examples([r for r in refs.values() if r and r["sport"] == sport],
+                                                  extra.get(sport, []))
+            examples.extend(main)
+    # Keep the direct current sportsbook pair first if a supplemental source
+    # also describes this exact line. App-only examples have the last slot.
+    also = [r for rows in extra.values() for r in rows]
+    examples = [r for r in examples if r.get("posted_only")] + also + [r for r in examples if not r.get("posted_only")]
+    for sport in MARKET_SPORTS:
+        if allowed.get(sport) and sport not in app_status:
+            examples.extend(research.inventory(sport, now, app))
     return {"as_of": as_of, "app": app, "app_label": APP_LABEL[app], "entry": entry, "n": n,
+            "research_lines": examples, "app_status": app_status,
             "apps": [a for a in APPS if a in verified],
             "break_even": None if entry_be is None else round(entry_be, 6),
             "american": None if entry_be is None else round(payouts.american_of(entry_be)),
@@ -583,19 +705,21 @@ def rules_table():
     return book_rules.table()
 
 
-def known_books(srv):
+def known_books(srv, allowed=None):
     """Books the NBA / NFL snapshots hold right now (for the required-books and per-book-weight parameters)."""
     from gradecore import book_rules
     _token, legs = _legs(srv)
     held = _LEGS.get("v")
     mark = held[:2] if held and held[2] is legs else None       # its token and time, never the list: this copy would outlive the board
     hit = _KNOWN.get("v")
-    if hit is not None and mark is not None and hit[0] == mark:  # every member request asks: answered once per leg list, not per request
-        return hit[1]
-    pairs = {(base_book(b.get("platform")), leg["sport"]) for leg in legs for b in leg["book_rows"] or ()}
-    out = sorted({b for b, sport in pairs if book_rules.for_pickem(b, sport)[0]})
-    _KNOWN["v"] = (mark, out)
-    return out
+    if hit is None or mark is None or hit[0] != mark:
+        # Gather once per leg list. A member's required-book filter must
+        # never be accepted solely because a different sport has this book.
+        pairs = {(base_book(b.get("platform")), leg["sport"]) for leg in legs if not leg.get("_unavailable")
+                 for b in leg["book_rows"] or ()}
+        usable = {(b, sport) for b, sport in pairs if book_rules.for_pickem(b, sport)[0]}
+        hit = _KNOWN["v"] = (mark, sorted({b for b, _ in usable}), usable)
+    return hit[1] if allowed is None else sorted({b for b, sport in hit[2] if allowed.get(sport)})
 
 
 def fit_entry(srv, doc, allowed):
@@ -644,6 +768,21 @@ def _plain(p):
     return p[3:] == params({})[3:]
 
 
+def _listing_suffix(seen, now):
+    """Don't reuse a cached NFL research sample after either side withdrew."""
+    sq = sys.modules.get("supplemental_quotes")
+    cb = sys.modules.get("card_books")
+    if sq and cb and "nfl" in seen:
+        try:
+            source = sq._sleeper_input("nfl", now)
+            board = cb._BOARD.get("nfl")
+            if board and sq._has_listing(source) and board[1].get("gen") == source[-1][1]:
+                return (source,)
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
+            pass
+    return ()
+
+
 def _open(srv, q, allowed, seen):
     """open=1: the last answer (status, body) at once, or None when there is none to show. One build at a time is started behind it."""
     import smoke_ns
@@ -653,7 +792,7 @@ def _open(srv, q, allowed, seen):
     fit = None if q.get("entry") else _FIT.get((p[0], seen, ns))
     if fit and fit[1]:
         p = (p[0], fit[1], fit[2]) + p[3:]
-    hit = _LAST.get((p, seen, ns))
+    hit = _LAST.get((p, seen, ns) + _listing_suffix(seen, now))
     if hit is None or now - hit[0] >= LAST_S or (not q.get("entry") and fit is None):
         return None
     if now - hit[0] >= TTL:
@@ -692,7 +831,7 @@ def shared(srv, q, allowed):
 
 def _current(srv, q, allowed, seen, fit=False):
     import smoke_ns
-    p = params(q, known_books(srv))
+    p = params(q, known_books(srv, allowed))
     ns = smoke_ns.active()
     if fit and not q.get("entry") and _plain(p):
         # the entry is worked out from the default entry's own board, at most once in LAST_S; when both are one, that board is the answer
@@ -719,6 +858,8 @@ def _current(srv, q, allowed, seen, fit=False):
 
 
 def _board(srv, p, seen, ns):
+    listing = _listing_suffix(seen, time.time())
+
     def compute():
         doc = build(srv, p, dict.fromkeys(seen, True))
         try:                                           # the record: queued here (once per shared build), written by its own thread
@@ -730,7 +871,8 @@ def _board(srv, p, seen, ns):
             pass
         body = json.dumps(doc, default=str, separators=(",", ":")).encode()
         if _plain(p):
-            _keep_last((p, seen, ns), body)
+            if listing == _listing_suffix(seen, time.time()):
+                _keep_last((p, seen, ns) + listing, body)
         return 200, body
     from workspace_live_prices import suffix
-    return srv.shared(("ws_pickem_ev", p, seen) + suffix(srv, time.time()), compute, ttl=TTL)
+    return srv.shared(("ws_pickem_ev", p, seen) + suffix(srv, time.time()) + listing, compute, ttl=TTL)

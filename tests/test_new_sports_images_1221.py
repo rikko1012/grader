@@ -180,6 +180,20 @@ def _item(provider, canonical=None):
     return {"rec": {"player": {"id": canonical or provider}}, "row": row}
 
 
+def _first_page_photo(monkeypatch, sport, rec, snap):
+    """Exercise a cold start with only the unjoined player visible."""
+    with monkeypatch.context() as patch:
+        patch.setenv("SCOUT_FACES_FIRST", "1")
+        def forbidden(*_args, **_kwargs):
+            pytest.fail("first page must only read an existing verified portrait")
+        for name in ("register", "start_warmer", "enqueue"):
+            patch.setattr(cache, name, forbidden)
+        patch.setattr(profiles, "lookup", forbidden)
+        page = img_index.first(None, sport, [rec], snap)
+        assert not page.get("n")
+        return page.get("p", {}).get(rec["player"]["id"], [""])[0]
+
+
 @pytest.mark.parametrize("sport,platform", [("cfb","prizepicks"), ("cbb","underdog"), ("nhl","underdog")])
 def test_ready_roster_photo_survives_an_agreeing_linked_sibling(monkeypatch, sport, platform):
     item = _research_item(sport, platform)
@@ -194,7 +208,9 @@ def test_ready_roster_photo_survives_an_agreeing_linked_sibling(monkeypatch, spo
     snap = {"index": {1: item, 2: linked}, "images": {official:url}}
     monkeypatch.setattr(img_index, "_records", lambda *args: (b"body", records, snap))
     def local():
-        return json.loads(img_index.build(None, sport)[1])["p"]
+        ready = json.loads(img_index.build(None, sport)[1])["p"]
+        assert _first_page_photo(monkeypatch, sport, item["rec"], snap) == ready.get(pid, [""])[0]
+        return ready
     assert not local()
     key = ("p", sport, photos.SPORTS[sport]+"711")
     assert cache.fetch_one(key, get=lambda _url: png()) == "stored"
@@ -237,7 +253,9 @@ def test_fresh_quote_sibling_needs_current_app_player_fixture_and_one_verified_j
     baseline = deepcopy(snap)
     monkeypatch.setattr(img_index, "_records", lambda *args: (b"body",[fresh["rec"],done["rec"]],snap))
     def local():
-        return json.loads(img_index.build(None, sport)[1])["p"]
+        ready = json.loads(img_index.build(None, sport)[1])["p"]
+        assert _first_page_photo(monkeypatch, sport, fresh["rec"], snap) == ready.get(provider, [""])[0]
+        return ready
     assert not local()
     key = ("p",sport,"espn711")
     assert cache.fetch_one(key,get=lambda _:png()) == "stored"

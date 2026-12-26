@@ -28,6 +28,9 @@ def slate(tmp_path, monkeypatch):
                 "rebounds": i,
                 "assists": 2 * i,
                 "threePointFieldGoalsMade": 2 if i == 2 else 0,
+                "turnovers": i - 1,
+                "blocks": 1 if i == 3 else 0,
+                "steals": 2 if i == 2 else 0,
             }
             db.execute("UPDATE sports_game_players SET stats=? WHERE event_id=?", (json.dumps(box), str(i)))
         db.commit()
@@ -53,6 +56,10 @@ def card(proof, row, book=PP):
         ("pra", [14, 18, 22]),
         ("assists", [2, 4, 6]),
         ("rebounds", [1, 2, 3]),
+        ("turnovers", [0, 1, 2]),
+        ("steals", [0, 2, 0]),
+        ("blocks", [0, 0, 1]),
+        ("stocks", [0, 2, 1]),
     ],
 )
 def test_new_line_uses_its_own_final_boxes_exactly_as_a_fresh_run(slate, stat, values):
@@ -118,6 +125,32 @@ def test_never_invents_a_player_or_a_missing_component(slate, case, monkeypatch)
     db.commit()
     proof = baseline(root, rows)
     assert "point_estimate" not in card(proof, line("pr"), UD if case == "another_app" else PP)
+
+
+def test_optional_stats_fit_only_after_original_forms(slate, monkeypatch):
+    root, db = slate
+    cache = nba_forms.Pregame([line("points")], research.binding)
+    regular = research.compute(db, "nba", [line("points")], NOW, time.monotonic() + 3, nba_cache=cache)
+    original = b'{"v":1}'
+    full = json.loads(cache.append(original, regular, NOW, research.WIRE_LIMIT, time.monotonic() + 3))
+    ident = nba_forms._identity(line("points"))
+    extra = {nba_forms._key(ident, stat) for stat in nba_forms.EXTRA}
+    assert set(full["nba_forms"]) >= extra
+    for key in extra:
+        del full["nba_forms"][key]
+    limit = len(nba_forms._encode(full))
+    tight = cache.append(original, regular, NOW, limit, time.monotonic() + 3)
+    assert len(tight) <= limit
+    assert json.loads(tight) == full
+
+
+def test_stocks_needs_both_ingredients(slate):
+    root, db = slate
+    with db:
+        db.execute("UPDATE sports_game_players SET stats=json_remove(stats, '$.steals') WHERE event_id='3'")
+    proof = baseline(root)
+    assert "point_estimate" not in card(proof, line("stocks"))
+    assert card(proof, line("blocks"))["history"]["avg"] == pytest.approx(1/3)
 
 
 def test_full_cache_never_evicts_current_stats_and_no_synthetic_offers(slate, monkeypatch):

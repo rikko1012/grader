@@ -6,6 +6,8 @@ import unicodedata
 from datetime import datetime, timezone
 from collections.abc import Mapping
 
+from history_point import ud_esports
+
 
 FRESH_SECONDS = 1800      # a snapshot this young is a current read ("ok")
 
@@ -151,10 +153,7 @@ _UD_FANTASY_CENTS = {k: int(round(v * 100)) for k, v in UD_FANTASY.items()}     
 def ud_fantasy_cents(kills, deaths, assists, last_hits):
     """One map's Underdog fantasy points in integer hundredths; None when any input is NULL (never zero-filled). Sum these over
     the scoped maps and divide by 100 once (fantasy_value), so a total equal to the line compares exactly (a push)."""
-    vals = {'kills': kills, 'deaths': deaths, 'assists': assists, 'last_hits': last_hits}
-    if any(v is None for v in vals.values()):
-        return None
-    return sum(_UD_FANTASY_CENTS[k] * int(v) for k, v in vals.items())
+    return ud_esports.cents(kills, deaths, assists, last_hits)
 
 
 def fantasy_value(cents):
@@ -165,7 +164,8 @@ def fantasy_value(cents):
 def is_ud_fantasy(record):
     """An Underdog fantasy-point line (the only fantasy lines with a confirmed scoring table, UD_FANTASY)."""
     try:
-        return (record['offer']['platform'] == 'underdog' and 'fantasy' in str(record['market']['stat']).casefold())
+        return (record['sport'] == 'dota' and record['offer']['platform'] == 'underdog'
+                and record['market']['stat'] == ud_esports.DOTA and record['market']['period'] == 'Maps 1-2')
     except (KeyError, TypeError):
         return False
 
@@ -248,6 +248,21 @@ def alias_store_path():
     return Path(base) / 'aliases.db'
 
 
+def alias_stamp():
+    """Cheap signal for the existing background reader. SQLite may commit
+    to a WAL without changing the database file. Neither path creates a DB."""
+    if not card_data_enabled():
+        return None
+    path = alias_store_path()
+    def stamp(file):
+        try:
+            stat = file.stat()
+            return stat.st_mtime_ns, stat.st_size
+        except OSError:
+            return None
+    return stamp(path), stamp(path.with_name(path.name + '-wal'))
+
+
 def verified_aliases(keys):
     """{(platform, platform player id): DLTV player id, or None when the latest event is a conflict / revocation} from the
     grader-owned alias store (dota_identity: append-only alias_events, 'proven' by an exact proof chain or 'owner_confirmed'),
@@ -261,7 +276,15 @@ def verified_aliases(keys):
         import sqlite3
         con = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=0.2)
         try:
-            rows = con.execute("SELECT platform,platform_id,dltv_id,event FROM alias_events WHERE kind='player' ORDER BY id").fetchall()
+            con.execute('BEGIN')
+            # alias_key indexes the exact (platform, kind, platform_id). Keep
+            # one snapshot and avoid materialising the entire append-only log.
+            rows = []
+            for platform, pid in keys:
+                row = con.execute("SELECT dltv_id,event FROM alias_events WHERE platform=? AND kind='player' "
+                                  "AND platform_id=? ORDER BY id DESC LIMIT 1", (platform, pid)).fetchone()
+                if row:
+                    rows.append((platform, pid, *row))
         finally:
             con.close()
     except Exception:
@@ -279,6 +302,37 @@ def verified_aliases(keys):
             except ValueError:
                 out[k] = None
     return out
+
+
+def verified_fixture_ids(keys):
+    """Read both current aliases from one snapshot for each (book, event, player).
+
+    Only stable IDs already proven by the worker are accepted. This lookup is
+    optional, read-only and limited to the actual candidate pairs on the board.
+    """
+    if not keys:
+        return {}
+    import sqlite3
+    from contextlib import closing
+    try:
+        path = alias_store_path()
+        if not path.is_file():
+            return {}
+        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=0.2)) as con:
+            con.execute('BEGIN')
+            seen = {}
+            for book, event, player in keys:
+                for kind, value in (('event', event), ('player', player)):
+                    lookup = book, kind, value
+                    if lookup not in seen:
+                        row = con.execute('SELECT dltv_id,event FROM alias_events WHERE platform=? AND kind=? '
+                                          'AND platform_id=? ORDER BY id DESC LIMIT 1', lookup).fetchone()
+                        seen[lookup] = (str(row[0]) if row and row[0] and row[1] in ('proven', 'owner_confirmed')
+                                        else None)
+        return {(book, event, player): (series, pid) for book, event, player in keys
+                if (series := seen[book, 'event', event]) and (pid := seen[book, 'player', player])}
+    except (OSError, sqlite3.Error):
+        return {}
 
 
 def entry_for(record, saved):
@@ -379,20 +433,13 @@ def scoped_series(record, saved, entry=None):
         return None
     import dota_player_data as pdata
     ref = pdata.reference(record) if on else None          # flag off: no availability filter (origin/main)
-    groups = {}
-    for row in entry['rows']:
-        if row[1] in maps and pdata.available(row, ref):
-            groups.setdefault(row[0],{})[row[1]]=row
+    groups = pdata.scope_series(pdata.player_rows(entry, ref), maps, pdata.FANTASY_COLUMNS if fantasy else columns)
     games=[]
     for sid, rows in groups.items():
-        if set(rows) != set(maps):
-            continue
         if fantasy:
             value = pdata.fantasy_total(rows, maps)          # None unless all four inputs are recorded on every scoped map
             if value is None:
                 continue
-        elif any(rows[m][col] is None for m in maps for col in columns):
-            continue
         else:
             value = sum(rows[m][col] for m in maps for col in columns)
         first=rows[maps[0]]

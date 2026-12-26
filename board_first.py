@@ -133,13 +133,13 @@ def _not_offered(r, s, o):
 
 def _edge(r, s, o, off, use_ev, ud_be):
     """(edgeValue, 1 when it is a rated EV) or (None, 0)."""
-    if off:
+    if off or s.get("ap") and s["ap"] not in ("form", "books", "model+books", "model"):
         return None, 0
     par, side, m = r.get("parity"), s.get("side"), r["market"]
     if (not isinstance(par, dict) or not _num(par.get("be"))
             or (o["platform"] == "prizepicks" and not (_d(o.get("over")).get("offered") is True and _d(o.get("under")).get("offered") is True))):
         par = None
-    if use_ev and par and _num(par.get("ev")):
+    if use_ev and not s.get("ap") and par and _num(par.get("ev")):
         return par["ev"] * 100, 1
     if not side or not _num(s.get("p_side")) or m.get("line_type") != "standard":
         return None, 0
@@ -150,6 +150,18 @@ def _edge(r, s, o, off, use_ev, ud_be):
     if o["platform"] != "underdog" or ud_be is None or not even:
         return None, 0
     return (s["p_side"] - ud_be) * 100, 0
+
+
+def _edge_tier(s, value):
+    """The phone's edgeTier. Comparable estimates stay visible, separately from verified EV.
+
+    A positive research gap follows the sport's own positive gaps. No-stake and
+    uncalibrated rows stay at the back. This does not promote a pick into a slip.
+    """
+    soft = s.get("no_stake") in ("comparison", "entry_price") and _d(s.get("sizing")).get("reason") == s["no_stake"]
+    if (s.get("no_stake") and not soft) or s.get("uncalibrated") or (s.get("ga") and not s.get("ap")):
+        return 4
+    return (2 if value is not None and value <= 0 else 0) + int(bool(s.get("ap")))
 
 
 class _Line:
@@ -175,8 +187,8 @@ def _read(r, a, b, use_ev, ud_be, hits):
         x.expires = min(_ts(o["seen_at"]) + 900, x.expires or math.inf)
     x.inventory = r.get("inventory_until") if r.get("inventory_only") else None
     x.ok = bool(_num(x.inventory)) if r.get("inventory_only") else (None if good else False)
-    x.v, x.ev = (None, 0) if s.get("ap") else _edge(r, s, o, off, use_ev, ud_be)      # ap-1: sortEdge, a row graded there never leads
-    x.tier = 1 if s.get("no_stake") or s.get("uncalibrated") or s.get("ga") else 0
+    x.v, x.ev = _edge(r, s, o, off, use_ev, ud_be)
+    x.tier = _edge_tier(s, x.v)
     x.view_only = 1 if r.get("view_only") else 0
     side = s.get("side")
     pick = not _off_fact(s) and not (side in ("over", "under") and _d(o.get(side)).get("offered") is False)

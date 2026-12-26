@@ -4,6 +4,7 @@ import math
 import os
 
 from .listed import stat_key
+from history_point.offer_stats import PP_NBA, UD_POINTS
 
 # These are research facts only. Match BOTH provider strings and keep the same
 # hashed market identity. A future change to the official market map must take
@@ -24,10 +25,10 @@ LABELS = {key: NAMES[k][1] for k, key in KEYS.items() if key.startswith("pp_") a
 # One observed full game contract only. Scoring verified 2026-12-13:
 # https://help.underdogsports.com/en/articles/10361785-pick-em-scoring-nba
 UD_FANTASY = stat_key("nba", "fantasy_points", "Fantasy Points", False)
-if UD_FANTASY == "ud_7540d786231be34e":
+if UD_FANTASY == UD_POINTS:
     LABELS[UD_FANTASY] = "Fantasy Points"
 
-PP_SCORE = "pp_3667b89283deb190"
+PP_SCORE = PP_NBA
 DUNKS = "pp_20c1d8da86b0b36a"
 OFFENSIVE = "pp_d8d652b6f9fbf9f4"
 DEFENSIVE = "pp_62cc355829ccd5ae"
@@ -118,10 +119,8 @@ def observed(facts):
     obs = {KEYS[k]: v for k, v in values.items() if KEYS[k] in LABELS}
     raw = [facts.get(k) for k in FANTASY_PARTS]
     complete = all(type(v) in (int, float) and 0 <= v <= 1000 and int(v) == v for v in raw)
-    if UD_FANTASY in LABELS and complete:
-        reb, ast, stl, blk, tov, orb, drb = map(int, raw)
-        if reb == orb + drb:
-            obs[UD_FANTASY] = (10 * (pts + 3 * stl + 3 * blk - tov) + 12 * reb + 15 * ast) / 10
+    if UD_FANTASY in LABELS and complete and raw[0] == raw[5] + raw[6]:
+        obs[UD_FANTASY] = fantasy(facts)  # Same weights, provider-specific histories.
     if extra_enabled():
         reb = [facts.get(k) for k in ("rebounds", "offensiveRebounds", "defensiveRebounds")]
         if all(type(v) in (int, float) and 0 <= v <= 1000 and int(v) == v for v in reb) and reb[0] == sum(reb[1:]):

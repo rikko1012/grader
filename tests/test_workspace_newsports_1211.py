@@ -1145,10 +1145,10 @@ _NS4_CHANCE = ("side", "p_side", "p_over", "p_under", "p_push", "grade", "units"
 
 
 def _ns4_higher_only(row):
-    """The same quote on Underdog with only Higher offered: the worker attaches no point to it."""
+    """An earlier Underdog snapshot with only Higher and no attached point."""
     twin = _ns4_copy(row)
     o = twin["offer"]
-    o.update(platform="underdog", offer_id="ud-" + str(o["offer_id"]), sides={"over": o["sides"]["over"]})
+    o.update(platform="underdog", offer_id="ud-" + str(o["offer_id"]), sides={"over": {"multiplier": 1.0}})
     twin["row_id"] = "n-" + hashlib.sha256(f"cbb|underdog|{o['offer_id']}".encode()).hexdigest()[:24]
     twin.pop("workload", None)
     return twin
@@ -1502,3 +1502,147 @@ def test_open_research_grade_preserves_playing_time_and_rollback(tmp_path, sport
         reverted = result(member.regate(reopened, off), market)
         assert "workload" not in reverted
         assert wn._record(reverted, sport)["scout"]["projection"] == row["forecast"]["projection"]
+
+
+# Joined one-sided quotes can independently carry the same workload total.
+def _sided_scenario(path, sport, stat, *, games=10, opts=("over", "under")):
+    from sports.new_sports import store
+    from sports.tests import test_workload_1214 as past
+
+    S.clock()
+    now = S.NOW
+    src = "nhl" if sport == "nhl" else "espn"
+    prefix = f"{sport}:{src}:"
+    at = now - timedelta(seconds=10)
+    histories = past.data(sport)[1][:games]
+    for n, g in enumerate(histories):
+        start = now - timedelta(days=2 + n)
+        stamp = S.iso(start + timedelta(hours=4))
+        g.update(player_id=prefix+"777", event_id=prefix+str(900+n), start=S.iso(start), team="18", opponent="20",
+                 source=src, known_at=stamp, observed_at=stamp)
+        g["stats"].update(assists=n % 2, goals=int(n % 4 == 0), fg3m=n % 3)
+        g["stats"]["points"] = g["stats"]["goals"] + g["stats"]["assists"]
+    store.append(path / sport / "history.db", histories)
+    specs = [("prizepicks", ("over", "under"))] + [("underdog", (side,)) for side in opts]
+    offers = {}
+    receipts = {}
+    for i, (app, sides) in enumerate(specs):
+        o = S.offer(sport, str(i), line=2.5 if i < 2 else 3.5, stat=stat, platform=app, sides=sides)
+        if app == "underdog":
+            o["sides"][sides[0]]["multiplier"] = 1.12
+        ident = S.proof(o)
+        ident.update(player_id=prefix+"777", event_id=prefix+"12345", team_id="18", opponent_id="20", source=src)
+        r = S.receipt(o, .47, ident=ident, projection=2.25, prior=[{"shrunk_rate": .11}],
+                       inputs_known_through=S.iso(now - timedelta(seconds=25)),
+                       forecast_at=S.iso(at), captured_at=S.iso(now - timedelta(seconds=5)))
+        r["quote"], r["quote_hash"], r["quote_known_at"] = fc.quote_of(o, at)
+        receipts[o["offer_id"]] = r
+        S.put(path, r)
+        offers.setdefault(app, []).append(o)
+    for app, listing in offers.items():
+        S.offers_file(path, sport, listing, platform=app)
+    return receipts
+
+
+@pytest.mark.parametrize("sport,stat", [(s, m) for s, markets in _ns4_contract.LIMITS.items() for m in markets])
+def test_under_over_and_two_way_quotes_agree_but_keep_their_own_sides(tmp_path, sport, stat):
+    _sided_scenario(tmp_path, sport, stat)
+    cfg = S.on(sport)
+    base = member.build(tmp_path, sport, env=dict(cfg, SCOUT_MEMBER_WORKLOAD="0"), now=S.NOW)
+    doc = member.build(tmp_path, sport, env=cfg, now=S.NOW)
+    assert len(doc["rows"]) == len(base["rows"]) == 3
+    assert doc["counts"]["workload"]["reads"] == 1
+    assert doc["counts"]["workload"]["display"] == 3
+    displayed = set()
+    for row, prior in zip(doc["rows"], base["rows"]):
+        assert {k: v for k, v in row.items() if k != "workload"} == prior
+        point, n, _ = _ns4_contract.checked(row, sport)
+        displayed.add(point)
+        assert n == 10
+        rec = wn._record(json.loads(json.dumps(row)), sport)
+        s, o = rec["scout"], rec["offer"]
+        assert s["projection"] == point and s["workload_games"] == 10
+        assert (s["p_over"], s["p_under"]) == pytest.approx((.47, .53))
+        assert rec["research_only"] and not rec["slip_ok"] and not s.get("units")
+        assert o["over"]["offered"] == ("over" in row["offer"]["sides"])
+        assert o["under"]["offered"] == ("under" in row["offer"]["sides"])
+        if o["under"]["offered"]:
+            assert s["side"] == "under"
+        else:
+            assert s["side"] is None
+    assert len(displayed) == 1
+
+
+def test_seal_and_receipt_bind_exact_single_side_and_multiplier(tmp_path):
+    from sports.new_sports import member_rate
+
+    receipts = _sided_scenario(tmp_path, "nhl", "points")
+    doc = member.build(tmp_path, "nhl", env=S.on("nhl"))
+    under = next(r for r in doc["rows"] if r["offer"]["offer_id"] == "2")
+    assert _ns4_contract.checked(under, "nhl")
+    for sides in ({"over": {"multiplier": 1.12}}, {"under": {"multiplier": 1.13}},
+                  {"under": {"multiplier": 0}}, {"under": {}}, {"unknown": {}}, {}):
+        bad = _ns4_copy(under)
+        bad["offer"]["sides"] = sides
+        assert _ns4_contract.checked(bad, "nhl") is None
+        pending = {}
+        member_rate.prepare(pending, bad, receipts["2"], S.NOW, S.on("nhl"))
+        assert not pending
+    for field, value in (("scope", "first_period"), ("platform", "prizepicks"), ("variant", "demon")):
+        bad = _ns4_copy(under)
+        bad["offer"][field] = value
+        assert not _ns4_contract.supported(bad)
+    bad = _ns4_copy(under)
+    bad["policy"].update(slip_ok=True, stake_units=1)
+    assert not _ns4_contract.supported(bad)
+
+
+def test_one_sided_total_keeps_the_original_minimum_sample(tmp_path):
+    _sided_scenario(tmp_path, "nhl", "points", games=4)
+    doc = member.build(tmp_path, "nhl", env=S.on("nhl"))
+    assert len(doc["rows"]) == 3 and all("forecast" in r and "workload" not in r for r in doc["rows"])
+
+
+def test_single_sided_total_cannot_supply_a_sibling_or_hide_a_changed_clock(tmp_path):
+    _sided_scenario(tmp_path, "cbb", "rebounds")
+    doc = member.build(tmp_path, "cbb", env=S.on("cbb"), now=S.NOW)
+    by_id = {r["offer"]["offer_id"]: r for r in doc["rows"]}
+    base, other = by_id["0"], by_id["1"]
+    assert _ns4_contract.checked(other, "cbb")
+    assert wn._shared_workload([other], "cbb") == {}
+    shared = wn._shared_workload([base], "cbb")
+    other.pop("workload")
+    assert wn._sibling_workload(other, "cbb", shared)
+    for patch in ({"start": S.iso(S.START + timedelta(hours=1))}, {"sides": {"under": {"multiplier": 0}}},
+                  {"sides": {"unknown": {}}}, {"scope": "first_half"}):
+        modified = dict(other, offer=dict(other["offer"], **patch))
+        assert wn._sibling_workload(modified, "cbb", shared) is None
+
+
+@pytest.mark.parametrize("sport,stat", [("cbb", "assists"), ("nhl", "goals")])
+def test_workload_keeps_offered_direction_in_member_grading(tmp_path, monkeypatch, sport, stat):
+    import grade_every
+    import units_all
+
+    for flag in ("SCOUT_GRADE_EVERY", "SCOUT_ONE_CHANCE", "SCOUT_PRICE_GUARD"):
+        monkeypatch.setenv(flag, "1")
+    _sided_scenario(tmp_path, sport, stat)
+    doc = member.build(tmp_path, sport, env=S.on(sport), now=S.NOW)
+    records = [wn._record(r, sport) for r in doc["rows"]]
+    body = json.dumps({"sport": sport, "records": records}, separators=(",", ":")).encode()
+    result = grade_every.build(sport, body, now=S.NOW.timestamp())[0]
+    graded = json.loads(result)["records"]
+    assert len(graded) == 3
+    by_side = {}
+    for r in graded:
+        o, sc = r["offer"], r["scout"]
+        if o["platform"] == "underdog":
+            side, = [s for s in ("over", "under") if o[s]["offered"]]
+            assert sc["side"] == side
+            assert not units_all.approved(sc)
+            by_side[side] = sc
+        else:
+            by_side["both"] = sc
+    assert set(by_side) == {"over", "under", "both"}
+    assert by_side["over"]["p_over"] == by_side["both"]["p_over"]
+    assert by_side["over"]["projection"] == pytest.approx(by_side["both"]["projection"], abs=.01)

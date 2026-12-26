@@ -271,6 +271,24 @@ def played(hours=8):
     return workspace_api.store().settle_once()
 
 
+def test_research_pick_stays_manual_at_zero_through_track_and_result(ap, monkeypatch):
+    monkeypatch.setenv("SCOUT_PRICE_GUARD", "1")
+    r = pick(ap, "points", "prizepicks", period="q1")
+    assert r["scout"]["units"] == 0 and r["scout"]["sizing"]["manual"]
+    assert one(ap,r)["ok"]
+    got = et.picked(server, wire(r), datetime.now(timezone.utc))
+    assert got is None or not got["ok"]
+    assert not one(ap, r, shown_units=1)["ok"]
+    rid = tracked(ap, wire(r))
+    v = next(x for x in mine(ap)["receipts"] if x["id"] == rid)
+    assert v["units"] == v["units_model"] == 0
+    ids = ("nba:espn:1", "nba:player:espn:301", "points", "q1")
+    ap.values[ids] = {"status":"final", "value":9, "at":"2026-12-24T05:00:00Z"}
+    played()
+    v = next(x for x in mine(ap)["receipts"] if x["id"] == rid)
+    assert v["final"] == 9 and v["units"] == 0
+
+
 def test_a_listed_period_line_settles_from_the_final_box_by_the_bound_ids(ap):
     r = pick(ap, "points", "prizepicks", period="q1")
     side = r["scout"]["side"]

@@ -132,23 +132,32 @@ console.log(JSON.stringify({h: H.awpHs, t: T.awpHs, saves}));
 def test_4_ready_slip_never_takes_a_moved_line_under_the_same_offer_id():
     """A ready slip priced Over 18.5 must not become Over 19.5 in the tray / clipboard because the PP line moved under the same
     offer id; like the hub's genRec it refuses, so the 'line changed' message fires and a fresh slip is read."""
-    fn = _slice(_src("upgrade-hub.js"), "  async function autoSlip(s){", "  async function paintEv(){")
+    hub = _src("upgrade-hub.js")
+    fn = _slice(hub, "  function expiredOffer(r){", "  function expirePrices(){")
+    fn += _slice(hub, "  const unavailableReason = r =>", "  function matches(r,")
+    fn += _slice(hub, "  async function autoSlip(s){", "  async function addEvLeg(")
     js = r"""
 const SC = %s;
-const recs = new Map([['prizepicks|a', {id: 'a', offer: {line: SC.line_a}}], ['prizepicks|b', {id: 'b', offer: {line: 20.5}}]]);
+const row = (id, line) => ({id, sport: 'nba', state: {kind: 'ok'}, offer: {platform: 'prizepicks', line,
+  revision: SC.revision || 'v1', over: {offered: !SC.withdrawn}, under: {offered: true}}});
+const recs = new Map([['prizepicks|a', row('a', SC.line_a)], ['prizepicks|b', row('b', 20.5)]]);
 const R = {boards: {nba: {recs}}};
 const C = {loadBoard: async () => {}, offerKey: (b, r) => b + '|' + r, started: () => false,
            makeLeg: (r, side) => ({row_id: r.id, side, line: r.offer.line})};
 """ + fn + r"""
 autoSlip({platform: 'prizepicks', entry_type: 'power', legs: [
-  {sport: 'nba', book: 'prizepicks', row_id: 'a', side: 'over', line: 18.5},
+  {sport: 'nba', book: 'prizepicks', row_id: 'a', side: 'over', line: 18.5, revision: 'v1'},
   {sport: 'nba', book: 'prizepicks', row_id: 'b', side: 'under', line: 20.5}]})
   .then(x => console.log(JSON.stringify({legs: x.legs})), e => console.log(JSON.stringify({error: e.message})));
 """
     moved = _node(js % json.dumps({"line_a": 19.5}))
     assert moved == {"error": "A line in this slip just changed. A new slip is built within a minute."}, moved
-    same = _node(js % json.dumps({"line_a": "18.5"}))          # the same line, whatever its JSON type
-    assert [l["line"] for l in same["legs"]] == ["18.5", 20.5], same
+    same = _node(js % json.dumps({"line_a": 18.5}))
+    assert [l["line"] for l in same["legs"]] == [18.5, 20.5], same
+    # The wire contract now requires a numeric line. A stale revision or
+    # withdrawn side cannot pass merely because the line number still matches.
+    for changed in ({"line_a": "18.5"}, {"line_a": 18.5, "revision": "v2"}, {"line_a": 18.5, "withdrawn": True}):
+        assert _node(js % json.dumps(changed)) == moved
 
 
 # ---------------------------------------------------------------------------------------------------- #76 ready-slip read order
@@ -356,8 +365,10 @@ const api = async path => { asked.push(path); if (fail) throw new Error('x'); co
 def test_40_hub_my_picks_offers_older_picks_while_the_server_has_more():
     hub = _src("upgrade-hub.js")
     fn = _slice(hub, "  function paintTickets()", "  function refreshSlip()")
+    fn += next(line for line in hub.splitlines() if "const RECORD = " in line) + "\n"
     fn += _slice(hub, "  function currentMine() {", "  /* Slips page: three tabs.")
     js = r"""
+const document = {documentElement: {hasAttribute: () => false}};
 const window = {}, R = {me: {member: 'member-a'}};
 const box = {innerHTML: ''}, filters = {hidden: false};
 const $ = id => id === 'hub-picks-body' ? box : {querySelector: () => filters};

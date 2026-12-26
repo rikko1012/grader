@@ -36,6 +36,17 @@ def test_a_board_letter_stands_on_a_generated_slip(sport):
     assert run(rows, gen_board=False)[0][:2] == [False, True] and not run(rows, gen_board=False)[0][2]
 
 
+@pytest.mark.parametrize("sport", ["nba", "nfl"])
+def test_research_anchor_requires_the_price_checked_native_letter(sport):
+    s = {"grade": "B", "ga": None, "ap": None, "units": 0, "sizing": {"reason": "research"},
+         "validation": {"kind": "research"}}
+    choices = [row(sport, scout={**s, **override}, slip_ok=True, research_only=False)
+               for override in ({}, {"no_stake": "role"}, {"ap": "form"}, {"sizing": None},
+                                {"sizing": {"reason": "entry_price"}}, {"chance_withheld": True})]
+    assert [p[2] for p in run(choices)] == [True, False, False, False, False, False]
+    assert not run(choices, slip_rules={"skip": [[sport, "assists", "full_game"]]})[0][2]
+
+
 @pytest.mark.parametrize("bad", [row(scout={"grade": "C"}), row(scout={"grade": "Lean"}), row(scout={"units": 0}), row(scout={"hold": {"label": "x"}}),
                                  row(scout={"std": {"line": 8.5}}), row(offer={"over": {"offered": False}}), row(offer={"platform": "fanduel"}),
                                  row(extra=True), row(state={"kind": "held"}), row("nhl"),

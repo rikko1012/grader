@@ -33,6 +33,8 @@ from datetime import datetime, timezone
 from functools import lru_cache
 
 from game_day import game_day
+from offer_contracts import new_sports_prices as prices
+from offer_contracts import pp_final, cfb_pairs
 import offer_sides
 import units_all
 import workspace_sports as remote
@@ -55,7 +57,7 @@ SETTLE_CALLS = 6
 VARIANTS = ("standard",)
 _FID_RE = re.compile(r"^nsf-[0-9a-f]{32}$")
 _RID_RE = re.compile(r"^n-[0-9a-f]{24}$")
-FULL = {"full_game": "Full game", "q1": "1st quarter", "first_half": "1st half"}
+FULL = {"full_game": "Full game", "q1": "1st quarter", "first_half": "1st half", "first_period": "1st period"}
 # ns-all-lines-1212: an unjoined row's coverage code (sports/new_sports/member.coverage) -> the pipeline text main's
 # workspace_sports.no_forecast reads ("Stat not graded" / "Line not graded" / "No forecast")
 NO_FORECAST = {"no_forecast": "", "stat_not_graded": "Market not supported", "line_not_graded": "Line not modelled"}
@@ -180,7 +182,7 @@ def period_label(scope):
     return str(scope)
 
 
-def _bare_problem(row, sport, now):
+def _bare_problem(row, sport, now, *, alternative=False):
     """ns-all-lines-1212: the same structural checks for an UNJOINED row (an offer with no forecast): sport, row id, provider ids,
     platform / variant, sides, start in the future, quote age, line. It never carries a chance, a letter or a leg."""
     try:
@@ -190,7 +192,11 @@ def _bare_problem(row, sport, now):
         if not _RID_RE.match(row["row_id"]) or row["row_id"] != "n-" + hashlib.sha256(
                 f"{sport}|{o['platform']}|{o['offer_id']}".encode()).hexdigest()[:24]:
             return "row_id"
-        if o["platform"] not in remote.PICKEM or o["variant"] not in VARIANTS:
+        if alternative:
+            if (not row.get("price_ladder_only") or o["platform"] != prices.PP
+                    or o["variant"] not in prices.ladders.TYPES or not prices.enabled(prices.PP)):
+                return "variant"
+        elif o["platform"] not in remote.PICKEM or o["variant"] not in VARIANTS:
             return "variant"
         sides = o["sides"]
         if not isinstance(sides, dict) or not sides or any(s not in ("over", "under") for s in sides):
@@ -286,12 +292,47 @@ def shown_chance(p):
     return min(DISPLAY_MAX, max(DISPLAY_MIN, float(p)))
 
 
+# Presentation only. Keep original IDs for all joins, forecasts and settlements.
+# 2026-12-26 https://statsapi.mlb.com/api/v1/teams?sportId=1&season=2026
+# https://api.nhle.com/stats/rest/en/team
+_PAST_CLUBS = {
+    "mlb": {
+        "108": "LAA", "109": "AZ", "110": "BAL", "111": "BOS", "112": "CHC", "113": "CIN",
+        "114": "CLE", "115": "COL", "116": "DET", "117": "HOU", "118": "KC", "119": "LAD",
+        "120": "WSH", "121": "NYM", "133": "ATH", "134": "PIT", "135": "SD", "136": "SEA",
+        "137": "SF", "138": "STL", "139": "TB", "140": "TEX", "141": "TOR", "142": "MIN",
+        "143": "PHI", "144": "ATL", "145": "CWS", "146": "MIA", "147": "NYY", "158": "MIL",
+    },
+    "nhl": {
+        "1": "NJD", "2": "NYI", "3": "NYR", "4": "PHI", "5": "PIT", "6": "BOS",
+        "7": "BUF", "8": "MTL", "9": "OTT", "10": "TOR", "12": "CAR", "13": "FLA",
+        "14": "TBL", "15": "WSH", "16": "CHI", "17": "DET", "18": "NSH", "19": "STL",
+        "20": "CGY", "21": "COL", "22": "EDM", "23": "VAN", "24": "ANA", "25": "DAL",
+        "26": "LAK", "27": "PHX", "28": "SJS", "29": "CBJ", "30": "MIN", "52": "WPG",
+        "53": "ARI", "54": "VGK", "55": "SEA", "59": "UTA", "68": "UTA",
+    },
+}
+
+
+def _past_club(sport, opponent):
+    value = str(opponent or "").strip()
+    if sport in _PAST_CLUBS and value.isdecimal():
+        return _PAST_CLUBS[sport].get(value, "")
+    return value
+
+
 def _past_games(row, sport):
     """Only the exact market in the verified snapshot. Never read a chance from a game log."""
     log = row.get("research_log")
     if not isinstance(log, dict):
         return []
     o = row["offer"]
+    if o["stat"] in pp_final.ALL and pp_final.checked(row) is None:
+        return []
+    if sport == "nhl" and o["stat"] == "pp_skater_fantasy":
+        from offer_contracts import nhl_market
+        if not nhl_market.checked(row):
+            return []
     link = row.get("link") or {}
     try:
         if (log["scope"], log["stat"]) != (o["scope"], o["stat"]):
@@ -310,7 +351,7 @@ def _past_games(row, sport):
             if not _ts(date) or _ts(date) >= _ts(row["quote"]["evaluated_at"]):
                 return []
             seen.add(eid)
-            out.append({"date": game_day(date, sport), "opponent": str(opp or ""), "value": value, "source": eid.split(":")[1]})
+            out.append({"date": game_day(date, sport), "opponent": _past_club(sport, opp), "value": value, "source": eid.split(":")[1]})
         return out
     except (ValueError, KeyError, TypeError, IndexError):
         return []
@@ -439,7 +480,9 @@ def _bare_record(row, sport):
         # missing_reason for the ops counters
         reason, short = ("Past results at this stat and period.", "Research") if games else ("The app lists this line.", "Line only")
     if games and sport=="valorant" and row["research_log"].get("prior_only"):
-        reason = "Previous series only. This matchup or lineup has not been confirmed by VLR."
+        reason = ("Previous series only. PrizePicks and VLR list different start times."
+                  if o["platform"] == "prizepicks" else
+                  "Previous series only. This matchup or lineup has not been confirmed by VLR.")
     rec = {"sport": sport,
             "key": "|".join([eid, pid, o["stat"], o["scope"], str(o["line"])]),
             "event": {"id": eid, "id_kind": "canonical" if link.get("event_id") else "provider", "label": _event_label(o),
@@ -461,6 +504,16 @@ def _bare_record(row, sport):
                       "validation": {"kind": "no_forecast", "label": short, "detail": reason}},
             "history": _past_tally(games, o),
             "market_chance": None, "state": {"kind": "ok", "reason": None}, "research_only": True, "slip_ok": False}
+    if sport=="cfb" and o["stat"] in cfb_pairs.LABELS:
+        proof = cfb_pairs.verified(row)
+        rec["player"]["role"] = ""
+        rec["event"]["teams"] = o["teams"]
+        if proof:
+            rec["pair_verified"] = [pid for pid,_ in proof[2]]
+        else:
+            rec["view_only"] = True
+    if games and sport == "valorant" and o["platform"] == "prizepicks" and row["research_log"].get("prior_only"):
+        rec["history"]["prior_only"] = True
     current_form = False
     if (sport == "cfb" and games and (row.get("quote") or {}).get("missing_reason") == "quote_differs"
             and os.environ.get("SCOUT_CFB_PRICE_FORM", "1") == "1"):
@@ -573,7 +626,7 @@ def shared_workload_on():
 
 def _line_key(row):
     o, i = row["offer"], row["identity"]
-    return (i["event_id"], i["player_id"], o["stat"], o["scope"], o["variant"], o["line"])
+    return (i["event_id"], i["player_id"], o["stat"], o["scope"], o["variant"], o["line"], _ts(o["start"]))
 
 
 def _same_forecast(row):
@@ -584,17 +637,17 @@ def _same_forecast(row):
 def _shared_workload(rows, sport):
     """CBB only (sweep-1220 NS-4). One canonical line -> the verified workload point a sibling quote carries.
 
-    The worker attaches the point only to two-sided quotes, so an Underdog Higher-only quote of the
-    identical line and identical forecast kept the base total while PrizePicks showed the workload
-    total. Display only: the chance, side, letter, stake and slip state never read this. A line whose
-    quotes carry two different points shares none."""
+    When a quote has no own workload total, it can use a verified two-way
+    quote on the exact same line and forecast. Single-sided totals stay
+    with their own receipts. No chance, side, letter or stake is shared."""
     if sport != "cbb" or not shared_workload_on():
         return {}
     from history_point import rate_projection
     out = {}
     for row in rows:
         try:
-            if "forecast" not in row or not row.get("workload"):
+            if ("forecast" not in row or not row.get("workload")
+                    or set(row["offer"]["sides"]) != {"over", "under"}):
                 continue
             measured = rate_projection.checked(row, sport)
             if not measured:
@@ -611,7 +664,7 @@ def _sibling_workload(row, sport, shared):
     """-> (measured, version) for a quote with no point of its own, or None.
 
     Requires the identical canonical line and the identical forecast (version, artifact, time, chances,
-    base total), and every other condition of the worker's attach except the offered sides."""
+    base total), and the worker's eligibility checks on the actual receiving quote."""
     if not shared or sport != "cbb" or row.get("workload") or row.get("rotation"):
         return None
     try:
@@ -619,8 +672,7 @@ def _sibling_workload(row, sport, shared):
         if not item or item[0] != _same_forecast(row):
             return None
         from history_point import rate_projection
-        both = dict(row, offer=dict(row["offer"], sides={"over": None, "under": None}))
-        if not rate_projection.supported(both):
+        if not rate_projection.supported(row):
             return None
         return item[1], item[2]
     except (KeyError, TypeError, ValueError, AttributeError, IndexError):
@@ -785,6 +837,55 @@ def _over(row, now):
         return False
 
 
+def _price_rows(doc, sport, index, now):
+    """Add one real alternative only where that app lists no standard market."""
+    data = doc.get("research_prices")
+    if not isinstance(data, dict):
+        return
+    import workspace_ladders
+    def key(o):
+        return o["event_id"], o["player_id"], o["scope"], o["stat"]
+    for app in (prices.PP, prices.UD):
+        block, feed = data.get(app), doc["feeds"].get(app)
+        if (not prices.enabled(app) or not isinstance(block, dict) or not isinstance(feed, dict)
+                or block.get("sport") != sport or block.get("platform") != app or feed.get("state") != "ok"
+                or not _ts(block.get("seen")) or _ts(block["seen"]) != _ts(feed.get("at"))
+                or not 0 <= now - _ts(block["seen"]) < prices.LIFE):
+            continue
+        if isinstance(block.get("main"), dict):
+            for rid, opts in block["main"].items():
+                item = index.get((app, rid))
+                if item and prices.public(opts, item["offer"], now, _tab_deadline(item["row"])):
+                    item["price_data"] = opts
+        if app != prices.PP or not isinstance(block.get("other"), list):
+            continue
+        covered = {key(v["offer"]) for (p, _), v in index.items() if p == app}
+        room = workspace_ladders.MAX_BOARD
+        for item in block["other"][:prices.MAX_GROUPS]:
+            if len(index) >= MAX_ROWS:
+                break
+            decoded = prices.extra(sport, block["seen"], item, now)
+            if not decoded:
+                continue
+            row, opts = decoded
+            o, rid = row["offer"], row["row_id"]
+            if ((app, rid) in index or key(o) in covered or _bare_problem(row, sport, now, alternative=True)):
+                continue
+            try:
+                rec = _bare_record(row, sport)
+                rec["market"]["line_type"] = o["variant"]
+                rec["inventory_until"] = int(_tab_deadline(row))
+                workspace_ladders._terms(rec, len(opts[1]))
+                room -= len(json.dumps(rec, separators=(",", ":"), allow_nan=False)) + 1
+            except (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError):
+                continue
+            if room < 0:
+                break
+            covered.add(key(o))
+            index[app, rid] = {"row": row, "rec": rec, "offer": o, "price_data": opts}
+            yield rec, _tab_deadline(row)
+
+
 def _build(srv, sport):
     query = {"sport": sport}
     import supplemental_books
@@ -793,7 +894,9 @@ def _build(srv, sport):
     # boards-1223: the sports service says "the same document as last time" in a few hundred bytes. Then the board stands as it is -
     # not read, built, graded and compressed again - as long as none of its lines has reached its own end.
     prev, path = _SNAP.get(sport), "/api/sports/newsports/board"
+    price_flags = prices.enabled(prices.PP), prices.enabled(prices.UD)
     same = (prev if remote.same_on() and prev and prev.get("etag") and prev["query"] == query and time.time() < prev["good_until"]
+            and prev.get("price_flags", price_flags) == price_flags
             else None)
     doc, etag = remote.call(srv, path, query, **({"etag": same["etag"]} if same else {}))
     now = time.time()
@@ -842,6 +945,10 @@ def _build(srv, sport):
         index[k] = {"rec": rec, "row": row, "offer": row["offer"]}
         pk = (rec["event"]["id"], rec["player"]["key"], rec["market"]["stat"], rec["market"]["period"])
         props.setdefault(pk, []).append(k)
+    for rec, until in _price_rows(doc, sport, index, now):
+        records.append(rec)
+        shown[prices.PP] = shown.get(prices.PP, 0) + 1
+        open_until = max(open_until, until)
     feeds = {p: {"state": v.get("state") if v.get("state") in ("ok", "stale", "failed") else "failed", "at": v.get("at"),
                  "error": None if v.get("state") == "ok" else "Source unavailable"}
              for p, v in (doc.get("feeds") or {}).items() if p in remote.PICKEM and isinstance(v, dict)}
@@ -871,7 +978,7 @@ def _build(srv, sport):
     if prev and prev["body"] == body:
         body = prev["body"]                             # the same bytes = the same object: nothing is graded or compressed again
     _SNAP[sport] = {"body": body, "index": index, "props": props, "at": now, "built_at": built, "feeds": feeds,
-                    "etag": etag if isinstance(etag, str) else None, "query": query,
+                    "etag": etag if isinstance(etag, str) else None, "query": query, "price_flags": price_flags,
                     "good_until": _held_until([x["row"] for x in index.values()], checked, now),
                     # Private input for /img/index only. Neither the offer nor the public card includes upstream URLs.
                     "images": doc["images"] if isinstance(doc.get("images"), dict) else {},
@@ -939,12 +1046,28 @@ def _vlr_previous(row, games):
         return []
 
 
+def price_state(snap, book, rid):
+    """A pinned card cannot outlive a shorter price, even during the shared card TTL."""
+    x = (snap.get("index") or {}).get((book, rid))
+    if not x or not x.get("price_data"):
+        return ()
+    row = x["row"]
+    current = prices.public(x["price_data"], row["offer"], time.time(), _tab_deadline(row))
+    return (("prices", x["price_data"][0], len(current)),)
+
+
 def line_doc(srv, sport, book, rid, snap=None):
     snap = (_SNAP.get(sport) or {}) if snap is None else snap
     x = snap.get("index", {}).get((book, rid))
-    if not x or _row_problem(x["row"], sport, time.time()):
+    now = time.time()
+    extra = x and x["row"].get("price_ladder_only")
+    if not x or (_bare_problem(x["row"], sport, now, alternative=True) if extra else _row_problem(x["row"], sport, now)):
         return 404, {"error": "offer_unavailable"}
     r, row = x["rec"], x["row"]
+    ladder = prices.public(x["price_data"], row["offer"], now, _tab_deadline(row)) if x.get("price_data") else []
+    if extra and not ladder:
+        return 404, {"error": "offer_unavailable"}
+    options = {"price_ladder": ladder} if ladder else {}
     import workspace_h2h
     opp = r["player"].get("opponent")
     meetings = [{"date": game_day(g[1], sport), "opponent": opp, "value": g[3], "event_id":g[0]}
@@ -981,6 +1104,8 @@ def line_doc(srv, sport, book, rid, snap=None):
             market = row["offer"]["stat"]
             if sport=="cfb":
                 desc = ("Opening touchdown of the game. A pass goes to the receiver." if market=="first_td_scorer"
+                        else "All touchdowns credited to the scorer, including returns and recoveries. Passing touchdowns are excluded."
+                        if market == pp_final.ANY
                         else "Rushing and receiving touchdowns only." if market=="rush_rec_td"
                         else "Longest completed pass in the final box or verified play log." if market=="longest_completion"
                         else "Plays in the selected period, reconciled to each final box. Counts appearances in the game.")
@@ -988,6 +1113,10 @@ def line_doc(srv, sport, book, rid, snap=None):
             else:
                 desc = ("First goal of the game, excluding shootouts." if market=="first_goal_scorer"
                         else "Faceoffs won in the NHL skater report, matched to the final box." if market=="faceoffs_won"
+                        else "PrizePicks skater scoring includes overtime and power-play assists. Shootout attempts are excluded."
+                        if market=="pp_skater_fantasy"
+                        else "First-period shots on goal, including goals. Only games with verified first-period ice time count."
+                        if market=="shots_on_goal" and row["offer"]["scope"]=="first_period"
                         else "Goals and assists on the power play, excluding shootouts.")
                 context.append({"label":"NHL scoring log","value":desc,"group":"Game log"})
         if games and sport == "cod":
@@ -1011,15 +1140,36 @@ def line_doc(srv, sport, book, rid, snap=None):
             context.append({"label":"Time on ice","value":"Decimal minutes from official NHL games. 0.25 minutes is 15 seconds.","group":"Game log"})
         if games and sport == "valorant" and row["research_log"].get("prior_only"):
             context.append({"label": "Previous series only", "group": "Game log",
-                            "value": "VLR history for this player. The matchup or lineup is unconfirmed. No forecast or stake."})
+                            "value": ("PrizePicks and VLR list different start times. Earlier Maps 1–3 results only."
+                                      if row["offer"]["platform"] == "prizepicks" else
+                                      "VLR history for this player. The matchup or lineup is unconfirmed. No forecast or stake.")})
         if games and sport == "valorant" and row["research_log"].get("schedule_difference"):
             context.append({"label": "Start times differ", "value": "VLR and Underdog list different times. Player history only.", "group": "Game log"})
         if games:
             context.append({"label": "Verified results", "value": len(games), "group": "Game log"})
         if r["player"]["role"]:
             context.append({"label": "Role", "value": r["player"]["role"], "group": "Player"})
-        return 200, {"record": r, "forecast": None,
-                     "history": {"series": games, "tally": r["history"]["l10"], "avg": r["history"]["avg"], "scope": row["offer"]["scope"]},
+        history = {"series": games, "tally": r["history"]["l10"], "avg": r["history"]["avg"], "scope": row["offer"]["scope"]}
+        if games and sport == "nhl" and row["offer"]["stat"] == "pp_skater_fantasy":
+            from offer_contracts import nhl_market
+            profile = nhl_market.explain(row, r, games)
+            if profile:
+                history["fantasy"] = profile
+        if games and row["offer"]["stat"] in pp_final.WEIGHTS:
+            profile = pp_final.explain(row, r, games)
+            if profile:
+                history["fantasy"] = profile
+        if sport=="cfb" and r.get("pair_verified") and os.getenv("SCOUT_RESEARCH_1220")!="0" and cfb_pairs.bound(row,r):
+            pair = cfb_pairs.card(row,game_day)
+            if pair:
+                options["pair_history"] = pair
+                if pair["common"]:
+                    context.append(dict(group="Shared games",label="Combined totals",
+                                        value=" · ".join(str(g["value"]) for g in pair["common"])))
+                context.extend(dict(group="Individual games",label=p["name"],
+                                    value=" · ".join(str(g["value"]) for g in p["games"])) for p in pair["players"])
+        return 200, {"record": r, "forecast": None, **options,
+                     "history": history,
                      "context": {"rows": context}, "books": [{**r["offer"], "row_id": r["offer"]["offer_id"], "key": r["key"],
                                                                "line_type": r["market"]["line_type"], "scout_side": None,
                                                                "p_side": None, "grade": None}],
@@ -1071,7 +1221,7 @@ def line_doc(srv, sport, book, rid, snap=None):
           **({k: sc[k] for k in ("projection_model", "matchup") if k in sc} if f.get("shown_model") else {}),  # mw-1220
           # the card prints a chance exactly where the board shows one (a lettered row, or a model estimate on the model's side)
           **({"p_side": sc["p_side"]} if sc["p_side"] is not None else {})}
-    doc = {"record": r, "forecast": fc,
+    doc = {"record": r, "forecast": fc, **options,
            "history": {"series": games, "tally": r["history"]["l10"], "avg": r["history"]["avg"], "scope": row["offer"]["scope"]},
            "context": {"rows": context}, "books": books, "market_books": {"same": [], "other": []}, "h2h": hh, "map_mix": maps,
            "market": {"available": False, "reason": "No verified price for this exact player market."}}
@@ -1115,6 +1265,8 @@ def check_leg(srv, leg, sport, now):
     if book not in remote.PICKEM:
         return {"ok": False, "problems": [_pr(1, "gone", "Slips cover PrizePicks and Underdog.")], "current": None}
     r, row = x["rec"], x["row"]
+    if r.get("price_ladder_only") or row.get("price_ladder_only"):
+        return {"ok": False, "problems": [_pr(1, "withheld", "This alternate line is for research only.")], "current": None}
     o, sc, label = r["offer"], r["scout"], remote.LABEL.get(book, book)
     import grade_every
     seen = (grade_every.member_row(sport, r).get("scout") or {}).get("p_side")     # gen-1: the chance the board prints (CBB's is drawn to even)

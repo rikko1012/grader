@@ -275,3 +275,59 @@ def test_registered_pro_name_can_complete_but_never_inflate_roster_core():
     assert di.resolve(rows, [f])['x']['team_basis'] == 'roster_core_3'
     f['players'][1]['nickname'] = 'Aidar'
     assert di.resolve(rows, [f])['x']['reason'] == 'registered_name_disagrees'
+
+
+@pytest.mark.parametrize('book,key,name,team,team_id,pid,account,official', [
+    ('prizepicks', '355127', 'Darklord^', 'LEGION', 8324, 40098, 879017980, 'DarkLord'),
+    ('underdog', 'b6ce54f4-4ae2-417d-a1fb-813e1a92bf03', 'DarkLord^', 'LEGION', 8324, 40098, 879017980, 'DarkLord'),
+    ('prizepicks', '362107', 'xsvampire', 'Frogs', 8368, 877, 326327879, 'Danial'),
+    ('prizepicks', '376351', 'ChodΣX', 'RISE', 8374, 40556, 332342615, 'CodeX'),
+])
+def test_roster_account_needs_fresh_unique_fixture_evidence(book, key, name, team, team_id, pid, account, official):
+    import dota_history
+
+    def line(**changes):
+        props = dict(name=name, team=team, platform=book, pid=key, sid='x')
+        return state(**{**props, **changes})
+
+    f = fixture(names=(team, 'DO KONCA'))
+    p = f['players'][0]
+    p.update(player_id=pid, nickname=official, current_nickname=official, steam_id=str(account))
+    assert di.resolve([line()], [f])['x']['status'] == 'unmatched'  # wrong team id
+    f['teams'][1] = team_id
+    for player in f['players'][:5]:
+        player['team_id'] = team_id
+    for row in (line(pid='another'), line(name=name + '.'), line(platform='other')):
+        assert di.resolve([row], [f])['x']['status'] == 'unmatched'
+    assert di.resolve([line()], [f, {**f, 'series_id': 101}])['x']['status'] == 'ambiguous'
+
+    con = di.aliases_db()
+    try:
+        def resolve():
+            return di.resolve([line()], [f], con)['x']
+
+        p['player_id'] += 1
+        assert resolve()['status'] == 'unmatched'
+        p['player_id'] = pid
+        f['players'][-1]['steam_id'] = account
+        assert resolve()['status'] == 'unmatched'
+        f['players'][-1].pop('steam_id')
+        f['players'][1]['nickname'] = name
+        assert resolve()['reason'] == 'roster_account_disagrees'
+        f['players'][1]['nickname'] = 'topson'
+        assert not di.current_aliases(con, book)
+
+        r = resolve()
+        assert (r['dltv_player_id'], r['tier']) == (pid, 'roster_account')
+        assert dota_history.verified_aliases({(book, key)}) == {(book, key): pid}
+        assert resolve()['reason'] == 'stable_id_alias'
+        # The prior proof cannot stand in for a missing or changed account.
+        for missing in (None, account + 1):
+            p['steam_id'] = missing
+            assert resolve()['status'] == 'unmatched'
+        p['steam_id'] = account
+        assert di.resolve([line(name=name + '.')], [f], con)['x']['status'] == 'unmatched'
+        di.add_event(con, book, 'player', key, pid, 'revoked', {})
+        assert resolve()['reason'] == 'alias_conflicted_or_revoked'
+    finally:
+        con.close()

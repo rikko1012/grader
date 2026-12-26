@@ -1302,12 +1302,18 @@ def test_a_lol_worker_whose_grades_wait_for_their_turn_is_left_alone(watch, lol,
 
 
 def test_the_helper_jobs_really_have_these_names():
-    import inspect
+    import ast
+    from pathlib import Path
 
-    import dota_forecast_worker
-    from lol import lpf1_client
-    assert f"_take_turn('{sw.TURNS['dota_worker']}'" in inspect.getsource(dota_forecast_worker)
-    assert f'membudget.job("{sw.TURNS["lol_worker"]}"' in inspect.getsource(lpf1_client)
+    def jobs(path, fn):
+        # Check real calls across the service boundary without importing the workers.
+        tree = ast.parse((Path(__file__).resolve().parents[1] / path).read_text(encoding="utf-8"))
+        return {call.args[0].value for call in ast.walk(tree)
+                if isinstance(call, ast.Call) and ast.unparse(call.func) == fn and call.args
+                and isinstance(call.args[0], ast.Constant)}
+
+    assert sw.TURNS["dota_worker"] in jobs("dota_forecast_worker.py", "_take_turn")
+    assert sw.TURNS["lol_worker"] in jobs("lol/lpf1_client.py", "membudget.job")
 
 
 def test_the_message_waits_for_the_repair_and_comes_when_it_did_not_help(watch, lol):

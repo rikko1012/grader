@@ -141,6 +141,8 @@ def role(sport, stat):
 def exposure_of(sport, stat, row):
     """The exposure of a usable game of this role, else None (missing is never zero; non-starts are not this role)."""
     s, c = row.get("stats") or {}, row.get("context") or {}
+    if c.get("did_not_play") or c.get("participation") == "did_not_play" or c.get("completed") is False:
+        return None
     r = role(sport, stat)
     if r == "wnba":
         e = s.get("min")
@@ -357,10 +359,13 @@ def project(sport, stat, history, tab, *, at, opp_team=None, opp_sp=None, home_t
                     and low <= _start(g) <= cut and (clubs is None or (str(g.get("team")) in clubs
                                                                         and str(g.get("opponent")) in clubs))),
                    key=_start, reverse=True)
-    us = [u for g in games for u in [usable(sport, stat, g)] if u is not None][:HIST_MAX]
+    # A recent absence or a partial box may carry a different position.
+    # Only the games contributing to this market can choose its role prior.
+    used = [(g, u) for g in games if (u := usable(sport, stat, g)) is not None][:HIST_MAX]
+    us = [u for _, u in used]
     if len(us) < MIN_GAMES:
         return None
-    pos = (games[0].get("context") or {}).get("position") if sport == "wnba" else r
+    pos = (used[0][0].get("context") or {}).get("position") if sport == "wnba" else r
     prior = (tab.get("prior") or {}).get(f"{stat}|{pos}") or (tab.get("prior") or {}).get(f"{stat}|*")
     if prior is None:
         return None
@@ -455,7 +460,7 @@ def chances(pmf, line):
 
 TABLES_FILE = "mw1-tables.json"
 PROJ_FILE = "mw1-proj.json"        # the member job is a fresh process every 60 s: the reuse cache lives beside the tables
-PROJ_VERSION = VERSION + "/p3"     # cache entry shape (PROJ_KEYS); an older file is ignored
+PROJ_VERSION = VERSION + "/p4"     # role prior from appearances, population filtered by import time
 PROJ_KEYS = ("mean", "pmf", "games", "f_opp", "f_park", "split", "regular")
 PROJ_TTL_S = 1800                  # a player's projection for one game is reused for 30 min across builds
 PROJ_MAX = 20000
@@ -529,7 +534,7 @@ STORE_FIELDS = ("pts", "reb", "ast", "fg3m", "min", "plate_appearances", "batter
 
 _ROWS_SQL = ("SELECT event, player, start, observed, payload FROM (SELECT event, player, start, observed, payload, "
              "ROW_NUMBER() OVER (PARTITION BY event, player ORDER BY observed DESC, rowid DESC) AS rn FROM observations "
-             "WHERE sport=? AND scope='full_game' AND start>=? AND observed<=?) WHERE rn=1")
+             "WHERE sport=? AND scope='full_game' AND start>=? AND observed<=?{}) WHERE rn=1")
 
 
 def _rows_on(con, sport, since, until):
@@ -537,14 +542,17 @@ def _rows_on(con, sport, since, until):
     full-game rows that started at or after `since`, compact (only the fields mw-1 reads), on an open connection."""
     import json
 
+    from . import physical_history
+    where, params = physical_history.imported_by(con, until)
+
     def gen():
-        for ev, pl, st, obs, payload in con.execute(_ROWS_SQL, (sport, since, until or "9999")):
+        for ev, pl, st, obs, payload in con.execute(_ROWS_SQL.format(where), (sport, since, until or "9999", *params)):
             try:
                 r = json.loads(payload)
             except ValueError:
                 continue
             s, c = r.get("stats") or {}, r.get("context") or {}
-            if c.get("did_not_play"):
+            if c.get("did_not_play") or c.get("participation") == "did_not_play" or c.get("completed") is False:
                 continue
             yield {"event_id": ev, "player_id": pl, "start": st, "scope": "full_game",
                    "team": r.get("team"), "opponent": r.get("opponent"),
@@ -582,7 +590,8 @@ def tables_cached(sport_dir, sport, now, counts, env=None, refit=True, deadline=
     try:
         doc = json.loads(p.read_text(encoding="utf-8"))
         age = (now - _t(doc["built_at"])).total_seconds()
-        if doc.get("version") == VERSION and doc.get("sport") == sport and 0 <= age <= TABLES_STALE_MAX_S:
+        if (doc.get("version") == VERSION and doc.get("sport") == sport and doc.get("cutoff") == 1
+                and 0 <= age <= TABLES_STALE_MAX_S):
             if age <= TABLES_MAX_AGE_S or not refit:
                 return doc
             stale = doc
@@ -623,6 +632,7 @@ def tables_cached(sport_dir, sport, now, counts, env=None, refit=True, deadline=
     if sport == "mlb":
         doc["throws"] = throws_of(sport_dir)            # hand split (research, weight 0)
     doc["built_at"] = now.isoformat()
+    doc["cutoff"] = 1
     doc["refit_s"] = round(clock() - t_start, 2)        # sizes the next start (refit: REFIT_EST_X x this must fit)
     tmp = _tmp(p)
     tmp.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
@@ -654,11 +664,28 @@ def _receipt_identities(path, fids):
     return out
 
 
-def matchup(sport, sport_dir, ident, now, detail=False):
+def matchup(sport, sport_dir, ident, now, detail=False, *, include_starter=False):
     """(opp_team, opp_sp, home_team) in history-row terms, from the receipt's identity and the pregame event facts.
-    Unknown parts are None (the factor is then 1.0). detail=True adds a 4th item: the opposing probable starter's name."""
+    Unknown parts are None. The fourth item for detail is the opposing probable's name.
+    The member worker also requests the fifth item, the player's own club's probable starter."""
     out = _matchup(sport, sport_dir, ident, now)
-    return out if detail else out[:3]
+    return out if include_starter else out[:4] if detail else out[:3]
+
+
+def _same_schedule(sport, ident, ev, now):
+    """Check the schedule known at the build against the receipt's two clubs and start."""
+    team, opp = ident.get("team_id"), ident.get("opponent_id")
+    teams = ev.get("teams") or []
+    try:
+        if (ev.get("id") != ident.get("event_id") or ev.get("sport", sport) != sport
+                or ev.get("status", "scheduled") != "scheduled"
+                or not team or not opp or str(team) == str(opp) or len(teams) != 2
+                or {str(t["id"]) for t in teams} != {str(team), str(opp)}):
+            return False
+        starts = {_t(at) for at in (ident.get("source_start"), ev.get("start")) if at}
+        return len(starts) == 1 and next(iter(starts)) > now
+    except (TypeError, ValueError, KeyError):
+        return False
 
 
 def _matchup(sport, sport_dir, ident, now):
@@ -669,17 +696,23 @@ def _matchup(sport, sport_dir, ident, now):
     except Exception:                                   # noqa: BLE001 - research input only; a bad read never blocks a row
         ev = {}
     teams = ev.get("teams") or []
+    # A game can be postponed or reassigned after the receipt was issued.
+    # An absent optional MLB fact leaves the verified opposing club intact.
+    # A conflicting schedule fact invalidates the matchup for both leagues.
+    if ev and not _same_schedule(sport, ident, ev, now):
+        return (None,) * 5
     if sport == "wnba":
         tag = next((t.get("history_tag") for t in teams if str(t.get("id")) == str(opp)), None)
-        return tag, None, None, None
+        return tag, None, None, None, None
     if len(teams) != 2:
-        return opp, None, None, None
+        return opp, None, None, None, None
     side = "away" if str(teams[0].get("id")) == str(team) else "home" if str(teams[1].get("id")) == str(team) else None
     pp = ((ev.get("context") or {}).get("probable_pitchers") or {})
     raw = (pp.get({"away": "home", "home": "away"}.get(side)) or {}) if side else {}
     sp = raw.get("id")
     name = raw.get("fullName") if sp and isinstance(raw.get("fullName"), str) else None
-    return opp, (f"mlb:mlb:{sp}" if sp else None), teams[1].get("id"), name
+    own = (pp.get(side) or {}).get("id") if side else None
+    return opp, (f"mlb:mlb:{sp}" if sp else None), teams[1].get("id"), name, (f"mlb:mlb:{own}" if own else None)
 
 
 def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=None, clock=None):
@@ -740,10 +773,16 @@ def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=N
                 out_scope += 1
                 continue
             try:
-                mk = (ident.get("event_id"), str(ident.get("team_id")), str(ident.get("opponent_id")))
+                mk = (ident.get("event_id"), str(ident.get("team_id")), str(ident.get("opponent_id")),
+                      ident.get("source_start"))
                 if mk not in mcache:                    # review 2: one schedule-facts read per (event, team), not per row
-                    mcache[mk] = matchup(sport, sport_dir, ident, now, detail=True)
-                opp_team, opp_sp, home, sp_name = mcache[mk]
+                    mcache[mk] = matchup(sport, sport_dir, ident, now, include_starter=True)
+                opp_team, opp_sp, home, sp_name, own_sp = mcache[mk]
+                # Pitching rates and exposure were fitted on starts only.
+                # Re-read the schedule before considering a cached projection.
+                if sport == "mlb" and o["stat"] in PITCHER and own_sp and own_sp != pid:
+                    counts["mw1_pitcher_changed"] = counts.get("mw1_pitcher_changed", 0) + 1
+                    continue
                 if opp_team is None or str(opp_team) not in clubs:
                     no_club += 1
                     continue
@@ -855,7 +894,7 @@ def _fresh(d, sport, now):
     import json
     try:
         doc = json.loads((d / TABLES_FILE).read_text(encoding="utf-8"))
-        if doc.get("version") != VERSION or doc.get("sport") != sport:
+        if doc.get("version") != VERSION or doc.get("sport") != sport or doc.get("cutoff") != 1:
             return False, None
         age = (now - _t(doc["built_at"])).total_seconds()
         est = doc.get("refit_s")

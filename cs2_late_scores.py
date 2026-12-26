@@ -72,6 +72,12 @@ def _read(cur, sql, params):
         return []
 
 
+def supported_headshots(row):
+    """An observed zero is valid. Each headshot must be one of this player's kills."""
+    k, hs = row.get("kills"), row.get("headshots")
+    return all(type(v) is int or (type(v) is float and v.is_integer()) for v in (k, hs)) and 0 <= hs <= k
+
+
 def fill(cur, ids, rows):
     """Return new rows only for missing counts, keeping all availability/partial checks."""
     if len(ids) != 1 or not any(r.get("headshots") is None and not r.get("partial") for r in rows):
@@ -108,7 +114,7 @@ def pair(cur, ids, mid, original, evidence=None):
             or sum(r["kills"] for r in rows) != original["kills"]):
         return None
     complete = fill(cur, ids, rows)
-    if any(r.get("headshots") is None for r in complete):
+    if not all(supported_headshots(r) for r in complete):
         return None
     if evidence is not None:
         evidence.update(headshot_sources=[r.get("headshot_source", "hltv") for r in complete],

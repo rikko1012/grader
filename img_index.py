@@ -321,6 +321,14 @@ def _period_faces(sport, observed, links, ready):
             ready[pid] = [src[0], dst[1] if dst else "", dst[2] if dst else left[2]]
 
 
+def _roster_photos(sport, snap):
+    """Use identical provider-to-roster proofs on the first page and full list."""
+    refs = {}
+    extra = img_newsports.sources(sport, snap, ready_refs=refs)
+    refs.update(img_newsports.college_siblings(sport, snap, extra))
+    return extra, refs
+
+
 def build(srv, sport):
     body, recs, snap = _records(srv, sport)
     if body is None:
@@ -333,8 +341,7 @@ def build(srv, sport):
         extra = img_esports.candidates(sport, snap, recs)
     roster_refs = {}
     if sport in img_newsports.SPORTS:
-        extra = img_newsports.sources(sport, snap, ready_refs=roster_refs)
-        roster_refs.update(img_newsports.college_siblings(sport, snap, extra))
+        extra, roster_refs = _roster_photos(sport, snap)
     p, tn, names, memo = {}, {}, {}, {}
     registered = {}
     refs = (snap or {}).get("period_portraits") if sport in ("nba", "nfl") else None
@@ -546,10 +553,8 @@ def _first_disk(sport, records, snap):
             if pid in faces:
                 out["p"][pid] = [faces[pid], "", str(r["player"].get("team") or "").strip()]
         return out
-    if sport == "dota":                                # its keys come from a lookup that queues a read
-        return out
     wanted = [str((r.get("player") or {}).get("id") or "") for r in records]
-    extra = None
+    extra, roster_refs = None, {}
     if sport in ("nba", "nfl"):
         extra = snap.get("images")
         import workspace_listings
@@ -557,15 +562,15 @@ def _first_disk(sport, records, snap):
         if view and view.get("gen") == snap.get("gen") and view.get("stop", 0) > time.time():   # period and provider-only rows, as _snap()
             extra = {**(view.get("images") or {}), **(extra or {})}
     elif sport in img_newsports.SPORTS:
-        extra = img_newsports.sources(sport, snap)
-    else:                                              # soccer, tennis, LoL: art shared by two players shows only on the whole board
+        extra, roster_refs = _roster_photos(sport, snap)
+    else:                                              # soccer, tennis, LoL, Dota: check shared art against the whole board
         body = snap.get("body")
         if not body or len(body) > FIRST_PARSE_MAX:
             return out
         records = json.loads(body).get("records") or []
-        if sport == "lol":
+        if sport in ("lol", "dota"):
             import img_esports
-            extra = img_esports.candidates(sport, snap, records)
+            extra = img_esports.candidates(sport, snap, records, allow_archive=False)
         else:
             extra = _expansion_extra(snap, records)
         rank = {pid: i for i, pid in reversed(list(enumerate(wanted)))}
@@ -592,6 +597,14 @@ def _first_disk(sport, records, snap):
             pkey = pkey if purls else None
         tkey, turls, tname = team
         img = url(pkey) if pkey else ""
+        # The linked athlete need not be on this first page. The private
+        # snapshot already proved the fixture and provider ID. Read only an
+        # existing local roster file. Never start a profile lookup here.
+        if not img and pid in roster_refs and sport in ("cbb", "cfb", "nhl"):
+            athlete = roster_refs[pid]
+            who = img_newsports._identity(sport, athlete)
+            if who and who[0] == img_newsports.SPORTS[sport] and extra.get(athlete):
+                img = url(("p", sport, who[0] + who[1]))
         logo = url(tkey) if tkey and turls else ""
         if logo and tname:
             logos.setdefault(tname, set()).add(logo)

@@ -43,10 +43,11 @@ def mlb_box(body, event, start, observed_at, *, completed):
     out = []
     fields = {'batting': {'hits':'hits','totalBases':'total_bases','runs':'runs','rbi':'rbi',
                          'homeRuns':'home_runs','stolenBases':'stolen_bases','strikeOuts':'batter_strikeouts',
-                         'baseOnBalls':'batter_walks','plateAppearances':'plate_appearances','atBats':'at_bats'},
+                         'baseOnBalls':'batter_walks','plateAppearances':'plate_appearances','atBats':'at_bats',
+                         'doubles':'doubles','triples':'triples','hitByPitch':'hit_by_pitch'},
               'pitching': {'strikeOuts':'pitcher_strikeouts','outs':'pitcher_outs','hits':'hits_allowed',
                           'earnedRuns':'earned_runs','baseOnBalls':'walks_allowed','numberOfPitches':'pitch_count',
-                          'battersFaced':'batters_faced'}}
+                          'battersFaced':'batters_faced','wins':'wins'}}
     for side, other in (('home','away'),('away','home')):
         t = body.get('teams', {}).get(side, {})
         opponent = body.get('teams', {}).get(other, {}).get('team', {}).get('id')
@@ -59,6 +60,10 @@ def mlb_box(body, event, start, observed_at, *, completed):
             innings = (p.get('stats', {}).get('pitching') or {}).get('inningsPitched')
             if stats.get('pitcher_outs') is None and isinstance(innings, str) and re.fullmatch(r'\d+\.[012]', innings):
                 a,b = innings.split('.'); stats['pitcher_outs'] = int(a)*3+int(b)
+            elif isinstance(innings, str) and re.fullmatch(r'\d+\.[012]', innings):
+                a,b = innings.split('.')
+                if stats.get('pitcher_outs') != int(a)*3+int(b):
+                    stats.pop('wins', None)  # Conflicting outs cannot establish a fantasy result.
             if not any(v is not None for v in stats.values()):
                 continue  # roster-only entries do not establish participation
             participation = {}
@@ -170,6 +175,12 @@ def espn_box(body, sport, observed_at):
                              'longPassing':'longest_completion','totalKickingPoints':'kicking_points',
                              'fumblesLost':'fumbles_lost','totalTackles':'tackles','soloTackles':'solo_tackles',
                              'sacks':'sacks','tacklesForLoss':'tackles_for_loss'}
+                    # An official return can be the scorer's only box category.
+                    # Keep the explicit result without inventing an offensive snap.
+                    if group.get('name') == 'puntReturns':
+                        mapping.update(puntReturns='punt_returns',puntReturnTouchdowns='punt_return_td')
+                    if group.get('name') == 'kickReturns':
+                        mapping.update(kickReturns='kick_returns',kickReturnTouchdowns='kick_return_td')
                     for src,dest in mapping.items():
                         if number(values.get(src)) is not None:extra[dest]=number(values[src])
                     for src,dest in [('fieldGoalsMade/fieldGoalAttempts','field_goals'),('extraPointsMade/extraPointAttempts','extra_points')]:
@@ -234,8 +245,21 @@ def vlr_start(value, *, refuse_dst=True):
     return first.astimezone(timezone.utc).isoformat()
 
 
+def _unique_player_maps(rows):
+    """A same-page conflict is not a later correction. Keep other maps and players."""
+    by_key = {}
+    for row in rows:
+        key = row['event_id'], row['scope'], row['player_id']
+        if key not in by_key:
+            by_key[key] = row
+        elif by_key[key] != row:
+            by_key[key] = None
+    return [row for row in by_key.values() if row is not None]
+
+
 def vlr_match(html, match_id, observed_at):
     from bs4 import BeautifulSoup
+    from urllib.parse import parse_qs, urlsplit
     soup = BeautifulSoup(html,'html.parser')
     date = soup.select_one('.match-header-date [data-utc-ts]')
     status = soup.select_one('.match-header-vs-note')
@@ -251,10 +275,23 @@ def vlr_match(html, match_id, observed_at):
         node = a.select_one('.wf-title-med')
         if link and node:
             team_ids.append((node.get_text(' ', strip=True), link[1]))
+    disabled = set()
     for item in soup.select('.vm-stats-gamesnav-item[data-game-id]'):
         gid = item['data-game-id']
+        if item.get('data-disabled') == '1' and gid != 'all':
+            disabled.add(gid)
+            continue
+        # The URL path identifies the series. Its game parameter identifies a
+        # played map, independently of the ordinal and the map's display name.
+        link = urlsplit(item.get('href') or '')
+        series = re.match(r'^/(\d+)(?:/|$)', link.path)
+        if series and series[1] != str(match_id):
+            raise ValueError('VLR map link belongs to another series')
         if gid == 'all':
             continue
+        games = parse_qs(link.query).get('game', [])
+        if any(g != gid for g in games):
+            raise ValueError('VLR map link disagrees with game ID')
         label = re.match(r'^([1-7])\s+', item.get_text(' ', strip=True))
         if not label:
             raise ValueError('VLR map position missing')
@@ -262,13 +299,17 @@ def vlr_match(html, match_id, observed_at):
         if gid in map_positions or pos in map_positions.values():
             raise ValueError('VLR map position ambiguous')
         map_positions[gid] = pos
+    if disabled.intersection(map_positions):
+        raise ValueError('VLR map status ambiguous')
     if not map_positions:
         # VLR omits navigation for an explicitly labelled Bo1. Its single
         # non-aggregate game is map 1; a missing map in a Bo3 is NOT equivalent.
         bo1 = any(re.fullmatch(r'Bo\s*1', n.get_text(' ', strip=True), re.I)
                   for n in soup.select('.match-header-vs-note'))
         games = [g for g in soup.select('.vm-stats-game')
-                 if g.get('data-game-id') and g['data-game-id'] != 'all']
+                 if g.get('data-game-id') and g['data-game-id'] != 'all' and g['data-game-id'] not in disabled]
+        if not games and disabled:
+            return []
         if not bo1 or len(games) != 1:
             raise ValueError('VLR map navigation missing; cannot prove map positions')
         map_positions[games[0]['data-game-id']] = 1
@@ -276,7 +317,7 @@ def vlr_match(html, match_id, observed_at):
               'kast':'kast_pct','hsp':'headshot_pct','fb':'first_kills','fd':'first_deaths','rating2':'rating'}
     for game in soup.select('.vm-stats-game'):
         gid = game.get('data-game-id')
-        if not gid or gid == 'all':
+        if not gid or gid == 'all' or gid in disabled:
             continue
         if gid not in map_positions:
             raise ValueError('VLR game is absent from map navigation')
@@ -290,7 +331,7 @@ def vlr_match(html, match_id, observed_at):
             name_node = map_node
         map_name = ' '.join(re.sub(r'\bPICK\b', '', name_node.get_text(' ',strip=True)).split()) if name_node else None
         scores = [number(x.get_text(strip=True)) for x in game.select('.vm-stats-game-header .score')]
-        rounds = sum(scores) if len(scores)==2 and None not in scores else None
+        rounds = sum(scores) if len(scores) == 2 and all(n is not None and n >= 0 and n.is_integer() for n in scores) else None
         rows = game.select('.ovw-row')
         teams = {x.get_text(strip=True) for x in game.select('.ovw-player-tag')}
         names = [n.get_text(' ',strip=True) for n in game.select('.vm-stats-game-header .team-name')]
@@ -303,7 +344,7 @@ def vlr_match(html, match_id, observed_at):
             player = r.select_one('a[href^="/player/"]')
             if not player:
                 continue
-            pid = re.match(r'/player/(\d+)',player['href'])
+            pid = re.match(r'^/player/([1-9]\d*)(?:/|$)',player['href'])
             if not pid:
                 continue
             name = r.select_one('.ovw-player-name'); team = r.select_one('.ovw-player-tag')
@@ -312,7 +353,7 @@ def vlr_match(html, match_id, observed_at):
             for src,dest in fields.items():
                 n = r.select_one(f'[data-col="{src}"] .mod-both')
                 stats[dest] = number(n.get_text(strip=True)) if n else None
-            if stats.get('kills') is None or rounds is None or rounds <= 0:
+            if stats.get('kills') is None or stats['kills'] < 0 or not stats['kills'].is_integer() or rounds is None or rounds <= 0:
                 continue
             stats['rounds'] = rounds
             stats['kills_per_round'] = stats['kills']/rounds
@@ -322,7 +363,7 @@ def vlr_match(html, match_id, observed_at):
                 **({'opponent_id':opp_ids[team]} if team in opp_ids else {}),
                 scope=f'map{position}',map_id=gid,map_name=map_name,map_position=position,
                 agents=agents,patch=patch[1] if patch else None,completed=True))
-    return out
+    return _unique_player_maps(out)
 
 
 def cod_page(html):
@@ -335,30 +376,66 @@ def cod_page(html):
 
 
 def cod_match(html, observed_at):
+    from collections import Counter
     page = cod_page(html)
     match = page.get('initialMatchState') or {}
-    if match.get('status') != 'complete':
+    if match.get('status') != 'complete' or match.get('deleted_at'):
         return []
+
+    def conflicts(a, b):
+        return a not in (None, '') and b not in (None, '') and str(a) != str(b)
+
+    event = match.get('events') or {}
+    season = event.get('seasons') or {}
+    if conflicts(match.get('event_id'), event.get('id')) or conflicts(event.get('season_id'), season.get('id')):
+        return []
+    # A veto, deleted restart or unplayed slot is not a result. A repeated
+    # map name is fine, but two scored games in one slot cannot both count.
+    games = [g for g in match.get('games', []) if g.get('winner_id') and not g.get('deleted_at')
+             and type(g.get('game_num')) is int and any(not p.get('deleted_at') for p in g.get('player_stats') or [])]
+    if not games:
+        return []
+    positions = Counter(g['game_num'] for g in games)
+    game_ids = Counter(g.get('id') for g in games)
+    teams = (match['team_1_id'], match['team_2_id'])
+    if not all(teams) or teams[0] == teams[1]:
+        return []
+    best_of = number(match.get('best_of'))
     out = []
-    for game in match.get('games',[]):
-        pos = game.get('game_num')
-        if not isinstance(pos,int) or pos<1 or not game.get('winner_id'):
+    for game in games:
+        pos = game['game_num']
+        if (pos < 1 or (best_of is not None and pos > best_of) or positions[pos] != 1
+                or not game.get('id') or game_ids[game['id']] != 1 or game['winner_id'] not in teams
+                or conflicts(game.get('match_id'), match['id'])
+                or any(game.get(t) is not None and game[t] not in teams for t in ('team_1_id','team_2_id'))):
             continue
-        mode = game.get('modes',{}).get('name')
+        mode = (game.get('modes') or {}).get('name')
         for p in game.get('player_stats',[]):
-            if p.get('deleted_at') or p.get('match_id') != match['id'] or p.get('game_id') != game['id']:
+            if (p.get('deleted_at') or not p.get('player_id') or p.get('match_id') != match['id']
+                    or p.get('game_id') != game['id']):
                 continue
-            if p.get('team_id') not in (match['team_1_id'],match['team_2_id']):
+            # map_id is the arena, game_id the particular play of that arena.
+            if (p.get('team_id') not in teams or conflicts(p.get('map_id'), game.get('map_id'))
+                    or conflicts(p.get('mode_id'), game.get('mode_id'))
+                    or conflicts(p.get('event_id'), match.get('event_id') or event.get('id'))
+                    or conflicts(p.get('season_id'), season.get('id') or event.get('season_id'))):
                 continue
             fields = ('kills','deaths','assists','damage','hill_time','first_blood_count','first_death_count','snd_rounds')
             stats = {k:number(p.get(k)) for k in fields}
-            if stats['kills'] is None:
+            if stats['kills'] is None or stats['kills'] < 0 or not stats['kills'].is_integer():
                 continue
             m,s = number(game.get('gametime_min')),number(game.get('gametime_sec'))
-            stats['minutes'] = m+s/60 if m is not None and s is not None and m>=0 and 0<=s<60 else None
+            # An explicitly different player clock cannot inherit a full
+            # map's exposure. Retain the official counts for exact totals.
+            player_clock = (p.get('gametime_min'), p.get('gametime_sec'))
+            same_clock = (player_clock == (None,None) or tuple(map(number, player_clock)) == (m,s))
+            stats['minutes'] = (m+s/60 if same_clock and m is not None and s is not None
+                                and m.is_integer() and s.is_integer() and m>=0 and 0<=s<60 else None)
             if mode == 'Search & Destroy':
                 scores = [number(game.get('team_1_score')),number(game.get('team_2_score'))]
-                stats['rounds'] = sum(scores) if None not in scores else None
+                stats['rounds'] = sum(scores) if all(n is not None and n >= 0 and n.is_integer() for n in scores) else None
+                if p.get('snd_rounds') is not None and stats['snd_rounds'] != stats['rounds']:
+                    stats['rounds'] = None
                 if stats.get('rounds') and stats['rounds']>0:
                     stats['kills_per_round'] = stats['kills']/stats['rounds']
             elif stats['minutes'] and stats['minutes']>0:
@@ -366,11 +443,11 @@ def cod_match(html, observed_at):
             opponent = match['team_2_id'] if p['team_id']==match['team_1_id'] else match['team_1_id']
             out.append(_row('cod','breakingpoint',match['id'],p['player_id'],p.get('player_tag'),p['team_id'],
                 opponent,match['datetime'],observed_at,stats,scope=f'map{pos}',map_position=pos,
-                map_id=game['map_id'],map_name=game.get('maps',{}).get('name'),mode=mode,
+                map_id=game.get('map_id'),map_name=(game.get('maps') or {}).get('name'),mode=mode,
                 mode_id=game.get('mode_id'),season=p.get('season_id'),event_type=p.get('event_type'),
-                title_id=((match.get('events') or {}).get('seasons') or {}).get('title_id'),
+                title_id=season.get('title_id'),
                 best_of=match.get('best_of'),completed=True))
-    return out
+    return _unique_player_maps(out)
 
 
 def selected_series(rows, player_id, positions, stat):

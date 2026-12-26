@@ -24,6 +24,14 @@ PARTS = {
     "assists": ("assists",),
     "rebounds": ("rebounds",),
 }
+# PrizePicks can publish these after the final-box worker has already run.
+# Keep the older markets first when the optional payload is close to full.
+EXTRA = {
+    "stocks": ("blocks", "steals"),
+    "turnovers": ("turnovers",),
+    "blocks": ("blocks",),
+    "steals": ("steals",),
+}
 MAX_PLAYERS = 256
 MAX_BYTES = 800_000
 
@@ -36,7 +44,7 @@ def _identity(row):
     if (
         row[14]
         or row[10] != "full_game"
-        or row[8] not in PARTS
+        or (row[8] not in PARTS and row[8] not in EXTRA)
         or row[5] == row[6]
         or not all(isinstance(s, str) and s and len(s) <= 160 for s in row[2:8])
     ):
@@ -106,7 +114,7 @@ class Pregame:
         if not self.requests:
             return b""
         keys = [(k, sorted(markets)) for k, markets in self.requests.items()]
-        return b"nba-forms-1|" + hashlib.sha256(_encode(keys)).digest()
+        return b"nba-forms-2|" + hashlib.sha256(_encode(keys)).digest()
 
     def bind(self, proof):
         for markets in self.requests.values():
@@ -123,6 +131,7 @@ class Pregame:
         """Serialize last. Under size or time pressure keep the whole regular document."""
         before = datetime.fromtimestamp(at, UTC).isoformat()
         forms = {}
+        supplementary = []
         for identity, markets in self.requests.items():
             if time.monotonic() >= deadline:
                 return document
@@ -133,7 +142,7 @@ class Pregame:
             history = self.histories.get(pid, ())
             if len(history) < 3:
                 continue
-            for stat, parts in PARTS.items():
+            for stat, parts in (PARTS | EXTRA).items():
                 if stat in markets:
                     continue
                 samples = []
@@ -154,13 +163,32 @@ class Pregame:
                 if point:
                     key = _key(identity, stat)
                     item = [pid, details, point]
-                    forms[key] = [_checksum(key, at, item), item]
-        if not forms:
+                    value = [_checksum(key, at, item), item]
+                    if stat in EXTRA:
+                        supplementary.append((key, value))
+                    else:
+                        forms[key] = value
+        if not forms and not supplementary:
             return document
-        extra = b',"nba_forms":' + _encode(forms)
-        if len(extra) > min(MAX_BYTES, limit - len(document)) or time.monotonic() >= deadline:
+        budget = min(MAX_BYTES, limit - len(document))
+        end = b',"nba_forms":' + _encode(forms)
+        if len(end) > budget or time.monotonic() >= deadline:
             return document
-        return document[:-1] + extra + b"}"
+        # Serialize each optional item once. An incomplete list must never
+        # truncate a player's games or displace the ordinary payload.
+        chunks = [end[:-1]]
+        used, comma = len(end), bool(forms)
+        for key, value in supplementary:
+            if used >= budget or time.monotonic() >= deadline:
+                break
+            item = (b"," if comma else b"") + _encode({key: value})[1:-1]
+            if used + len(item) <= budget:
+                chunks.append(item)
+                used += len(item)
+                comma = True
+        if not comma or time.monotonic() >= deadline:
+            return document
+        return document[:-1] + b"".join(chunks) + b"}}"
 
 
 def _count(n):

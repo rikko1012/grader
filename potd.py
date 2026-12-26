@@ -40,6 +40,7 @@ import time
 import traceback
 from datetime import datetime, timedelta, timezone
 
+import offer_sizing
 import posts
 
 VERSION = "potd-1"
@@ -353,6 +354,13 @@ def exclusion(sport, rec, now, day):
         return "started"
     if ct_day(start) != day:
         return "day"
+    if offer_sizing.selection_enabled():
+        import workspace_api
+        # This snapshot predates the member view. Check the same offer and
+        # side before ranking, while preserving the saved forecast verbatim.
+        seen = workspace_api._recommendation_scout(sport, rec, side, now)
+        if not staked(sport, seen):
+            return "stake"
     return None
 
 
@@ -530,6 +538,12 @@ def verify(srv, sport, rec, now, snap=None):
     res = workspace_api._check_one(srv, leg, snap, {}, now, None, automated=True)     # ga-guards-1221: Grader's own pick
     if not res or not res.get("ok"):
         return failure(res), res, None
+    if offer_sizing.selection_enabled():
+        import units_all
+        # The adapter may have read a newer snapshot. A research leg can
+        # still qualify for Auto-build at 0U but can never be the daily pick.
+        if not staked(sport, rec.get("scout")) or not units_all.positive(res.get("_recommendation_units")):
+            return "no", res, None
     if sport != "cs2":
         return "ok", res, None
     import picklog
@@ -681,6 +695,10 @@ def build_pick(srv, sport, day, rec, res, draft, now):
         doc = None
     sc, side = rec["scout"], rec["scout"]["side"]
     p = draft["chance"] if draft else printed_p(rec)
+    units = sc.get("units")
+    if "_recommendation_units" in res:
+        import units_all
+        units = min(units, units_all.model_units(sc), res["_recommendation_units"])
     pick = {"v": VERSION, "sport": sport, "day": day, "frozen_at": now.isoformat(timespec="seconds"), "platform": BOOK,
             "player": rec["player"].get("name"), "player_id": rec["player"].get("id"), "player_key": rec["player"].get("key"),
             "team": rec["player"].get("team") or "", "opponent": rec["player"].get("opponent") or "", "matchup": rec["event"].get("label") or "",
@@ -688,7 +706,7 @@ def build_pick(srv, sport, day, rec, res, draft, now):
             "stat": rec["market"].get("stat"), "stat_label": rec["market"].get("stat_label"), "period": rec["market"].get("period"),
             "period_label": rec["market"].get("period_label"), "line": rec["offer"].get("line"), "side": side,
             "grade": draft["grade"] if draft else sc.get("grade"), "p": p, "projection": sc.get("projection"),
-            "units": sc.get("units"), "start_utc": rec["event"].get("lock_utc") or rec["event"].get("start_utc"),
+            "units": units, "start_utc": rec["event"].get("lock_utc") or rec["event"].get("start_utc"),
             "offer_id": str(rec["offer"]["offer_id"]), "forecast_id": (draft or {}).get("forecast_id") or ref.get("forecast_id"),
             "model_version": sc.get("model_version"), "match_id": x.get("match_id") if sport == "cs2" else None,
             "event_id": rec["event"].get("id"),

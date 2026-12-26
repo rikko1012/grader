@@ -21,8 +21,11 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 
+from history_point import ud_esports
+
 from . import rules, settle, store
 from . import role_display
+from .names import history_role, role as canonical_role
 
 SCOPE = {"maps_1": "1", "maps_1_2": "12", "maps_1_2_3": "123"}
 # the site's published grade bands and unit policy (the same numbers members see on CS2: A+ 80%, A 74%, A- 68%, B+ 63%,
@@ -212,8 +215,9 @@ class History:
         return pin, tin, oin
 
     def role(self, pid, day):
-        rs = [r["role"] for r in self.by_player.get(pid, []) if r["_day"] < day and r.get("role")][-10:]
-        return max(set(rs), key=rs.count) if rs else None
+        rows = [((r["_day"], str(r.get("played_at") or "")), r["role"])
+                for r in self.by_player.get(pid, []) if r["_day"] < day and r.get("role")]
+        return ROLE_IN.get(history_role(sorted(rows, key=lambda x: x[0], reverse=True)))
 
     def league(self, pid, day):
         rs = [r["league"] for r in self.by_player.get(pid, []) if r["_day"] < day][-5:]
@@ -375,6 +379,7 @@ def unconfirmed(conf, platform, market_key, now):
 LINK_LOST = {"player_not_on_team", "player_ambiguous", "series_ambiguous", "no_scheduled_series"}
 LINK_LOST_TEXT = "Line no longer linked to this player's series"
 LINK_CHANGED_TEXT = "Line now linked to another player or series"
+INPUT_CHANGED_TEXT = "The market or lineup changed. Waiting for a matching forecast."
 
 
 def lineup_state(h, pid, tid, day):
@@ -407,6 +412,33 @@ def avail_holds(con):
         return {}
 
 
+def _series_conflict(con, link, series):
+    """A refreshed schedule can invalidate an otherwise unchanged market link."""
+    if series.get("nullified") or series.get("ff"):
+        return True
+    if not all((link.get("tid"), link.get("opp_tid"), series.get("team1"), series.get("team2"))):
+        return False
+    if link["tid"] == link["opp_tid"]:
+        return True
+    return store.game_teams_conflict(con, series, {"team1": link["tid"], "team2": link["opp_tid"]})
+
+
+def _input_changed(con, r, f):
+    """Positive evidence only. A transiently missing link is not a change."""
+    for key in ("stat", "scope", "role", "best_of", "tid", "opp_tid"):
+        current, saved = r.get(key), f.get(key)
+        if key == "scope":
+            current = SCOPE.get(current, current)
+        if key == "role":
+            current, saved = canonical_role(current), canonical_role(saved)
+        if not current or not saved or current == saved:
+            continue
+        if key in ("tid", "opp_tid") and store.canonical_id(con, current) == store.canonical_id(con, saved):
+            continue
+        return True
+    return False
+
+
 def display_hold(con, r, f, holds):
     """Why a saved forecast must not be shown for this open line (None = show it). r: board row with link_status,
     link_reason, sid, pid; f: the latest saved forecast (dict) or None. Display only - no record is changed."""
@@ -424,6 +456,8 @@ def display_hold(con, r, f, holds):
         if (r.get("sid") and f.get("sid") and r["sid"] != f["sid"]) or (
                 r.get("pid") and f.get("pid") and canon(r["pid"]) != canon(f["pid"])):
             return {"reason": LINK_CHANGED_TEXT, "v": "lnk-1"}
+    if _series_conflict(con, r, r) or _input_changed(con, r, f):
+        return {"reason": INPUT_CHANGED_TEXT, "v": "lnk-1"}
     return None
 
 
@@ -442,6 +476,8 @@ def forecast_one(con, h, offer, link, now=None, market=None):
     s = con.execute("SELECT * FROM c_series WHERE sid = ?", (link["sid"],)).fetchone()
     if not s:
         return {"skip": "series not in the data center"}
+    if _series_conflict(con, link, dict(s)):
+        return {"skip": "linked teams changed or series no longer valid"}
     start = _when(s["scheduled_utc"] or s["first_game_utc"] or offer.get("start_time"))
     if start is None or start <= now:
         return {"skip": "series started - no new pre-match forecast"}
@@ -457,7 +493,7 @@ def forecast_one(con, h, offer, link, now=None, market=None):
         return {"skip": "held: not in the team's current lineup",
                 "hold": dict(info_ or {}, reason=LINEUP_HOLD, v=LINEUP_HOLD_VERSION, pid=pid, tid=tid, sid=link["sid"])}
     pin, tin, oin = h.inputs(pid, tid, opp, day)
-    role = ROLE_IN.get(link.get("role")) or h.role(pid, day)
+    role = ROLE_IN.get(canonical_role(link.get("role"))) or h.role(pid, day)
     if not role:
         return {"skip": "player role unknown"}
     p_win = h.p_win(tid, opp, day)
@@ -999,12 +1035,15 @@ def run(con, db=None, now=None, market=None):
                         holds[f"{r['platform']}|{r['market_key']}"] = rec["hold"]
                     continue
                 sha = _sha(rec)
-                last = con.execute("SELECT state_sha, sid, pid FROM lol_forecasts WHERE platform = ? AND market_key = ? ORDER BY id DESC LIMIT 1",
+                last = con.execute("SELECT state_sha, sid, pid, role, tid, opp_tid, best_of, stat, scope, model_version FROM lol_forecasts "
+                                   "WHERE platform = ? AND market_key = ? ORDER BY id DESC LIMIT 1",
                                    (rec["platform"], rec["market_key"])).fetchone()
-                # lnk-1: the same numbers under a new series / player link are saved again (append-only), so the saved
+                # lnk-1: the same numbers under a new series / player / role are saved again (append-only), so the saved
                 # forecast always carries the line's current link (board display check, settlement)
-                if last and last[0] == sha and last[1] == rec["sid"] and (
-                        store.canonical_id(con, last[2]) if last[2] else last[2]) == rec["pid"]:
+                if (last and last[0] == sha and last[1] == rec["sid"] and last["model_version"] == rec["model_version"]
+                        and canonical_role(last[3]) == canonical_role(rec["role"])
+                        and (store.canonical_id(con, last[2]) if last[2] else last[2]) == rec["pid"]
+                        and not _input_changed(con, rec, dict(last))):
                     counts["unchanged"] = counts.get("unchanged", 0) + 1
                     if now is None and row_index // 512 == trial_block:
                         # Recomputed this pass. The separate trial rechecks the saved control and quote after commit.
@@ -1243,6 +1282,23 @@ def _ud_ids(r):
             "ud_match_type": mt if mt is not None else ("Game" if mid else None)}
 
 
+def _quote_only(r, series, now):
+    """A scoped count quote can remain inspectable until its matching forecast arrives."""
+    from .markets import verified_quote
+    scope, bo = SCOPE.get(r.get("scope")), series.get("best_of")
+    if (r.get("sport") != "lol" or r.get("stat") not in STATS or r.get("market_type") != "single"
+            or r.get("link_status") != "matched" or not all(r.get(k) for k in ("pid", "sid", "tid", "opp_tid", "line_id", "player"))
+            or r["opp_tid"] == r["tid"] or {r["tid"], r["opp_tid"]} != {series.get("team1"), series.get("team2")}
+            or not scope or bo not in (1, 3, 5) or FORMAT.get(scope, bo) != bo
+            or series.get("status") != "scheduled" or series.get("nullified") or series.get("ff")
+            or not verified_quote(r)):
+        return None
+    scheduled, posted = _when(series.get("scheduled_utc")), _when(r.get("start_time"))
+    if not scheduled or not posted or min(scheduled, posted) <= now:
+        return None
+    return {"sport": "lol", "posted": r["start_time"], "stat": r["stat"], "scope": SCOPE_LABEL[scope]}
+
+
 def board(con, now=None):
     """The admin board: every open LoL offer with its latest forecast (or why there is none), the match tables (identical
     markets side by side) and each forecast's card data. Also the settled forecasts of the last 3 days."""
@@ -1255,7 +1311,7 @@ def board(con, now=None):
     rows = []
     q = ("SELECT s.platform, s.market_key, s.last_seen AS checked_at, e.id AS event_id, e.observed_at, e.player, e.team, e.opponent, e.start_time, e.stat, e.scope, "
          "e.stat_label, e.market_type, e.odds_type, e.line, e.line_id, e.match_source_id, json_extract(e.data, '$.extra.match_type') AS ud_match_type, "
-         "e.sides, l.status AS link_status, l.reason AS link_reason, l.sid, l.pid, "
+         "e.sides, e.sport, e.state_sha, json_extract(e.data, '$.extra.ud_fantasy') AS fp, l.status AS link_status, l.reason AS link_reason, l.sid, l.pid, "
          "l.tid, l.opp_tid, l.role FROM market_state s JOIN market_events e ON e.id = s.last_event_id LEFT JOIN market_links l ON "
          "l.platform = s.platform AND l.market_key = s.market_key WHERE s.open = 1 ORDER BY e.start_time, e.player")
     for r in con.execute(q).fetchall():
@@ -1263,13 +1319,15 @@ def board(con, now=None):
         f = con.execute("SELECT * FROM lol_forecasts WHERE platform = ? AND market_key = ? ORDER BY id DESC LIMIT 1",
                         (r["platform"], r["market_key"])).fetchone()
         f = dict(f) if f else None
+        s = series.get(r.get("sid")) or {}
+        r.update({k: s.get(k) for k in ("best_of", "team1", "team2", "nullified", "ff")})
         hold = display_hold(con, r, f, holds)      # lav-1 / lnk-1: the line is shown with no forecast (no side or letter)
+        awaiting = (not f and not hold) or (hold or {}).get("reason") == INPUT_CHANGED_TEXT
         if hold:
             f = None
         elif f and conf is not None and unconfirmed(conf, r["platform"], r["market_key"], now):
             f = None                               # audit-1215 #55: no cycle re-confirmed it within the limit (no label)
         sh = shown(f) if f else {}
-        s = series.get(r.get("sid")) or {}
         rows.append({
             "platform": r["platform"], "market_key": r["market_key"], "player": r["player"], "team": lab(r.get("tid")) or r["team"],
             # role tag (display only, owner 2026-11-07): the linked role, else the latest forecast's (game data); Bot reads "ADC"
@@ -1281,6 +1339,14 @@ def board(con, now=None):
             **(_ud_ids(r) if r["platform"] == "underdog" else {}),
             "sides": json.loads(r["sides"] or "{}"), "quote_seen_at": r["observed_at"], "quote_checked_at": r["checked_at"],
             "link": {"status": r.get("link_status"), "reason": r.get("link_reason"), "sid": r.get("sid"), "pid": r.get("pid")},
+            **({"ud_fantasy": {"tid": r["tid"], "posted": r["start_time"]}}
+               if r["fp"] == 1 and r["sport"] == "lol" and r["platform"] == "underdog" and r["stat"] == "fantasy_points"
+               and ud_esports.lol_format(r["scope"], s.get("best_of")) and r["link_status"] == "matched" and r["tid"]
+               and r["stat_label"] == ud_esports.LOL_SCOPES[r["scope"]].stat_label
+               and s.get("status") == "scheduled" and not s.get("nullified") and not s.get("ff")
+               and r["opp_tid"] and r["opp_tid"] != r["tid"]
+               and {r["tid"], r["opp_tid"]} == {s.get("team1"), s.get("team2")}
+               else {}),
             "forecast": None if not f else {
                 # the shown chance (lc-1 when on, else raw) - side, grade and offered check follow it; raw kept for admin
                 "id": f["id"], "at": f["forecast_at"], "line": f["line"], "projection": f["lambda"],
@@ -1294,6 +1360,12 @@ def board(con, now=None):
                 "stake_restriction": LOL_STAKE_RESTRICTION if sh["units_policy"] > 0 else None,
                 "calibration": sh["cal"], "raw": sh["raw"], "one_sided": sh["one_sided"]},
             "grade": sh.get("grade_label"), "stake": (f or {}).get("units"), "hold": hold})
+        if awaiting and (terms := _quote_only(r, s, now)):
+            rows[-1]["quote_only"] = dict(terms, changed=bool(hold))
+        if r["platform"] == "underdog" and s.get("status") == "scheduled" and not (s.get("ff") or s.get("nullified")):
+            from .markets import price_ladder
+            if prices := price_ladder(r, now.timestamp()):
+                rows[-1]["price_ladder"] = prices
     tables = {}
     for x in rows:
         if x["link"]["sid"]:

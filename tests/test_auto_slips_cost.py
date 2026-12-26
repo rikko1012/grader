@@ -137,9 +137,8 @@ def test_ev_part_is_shared_by_member_sets_with_the_same_market_sports(monkeypatc
 
 
 def test_slip_expiry_follows_the_oldest_price(monkeypatch):
-    """A slip expires when its oldest used price passes the quote kind's age limit (counted from the price memo's start)."""
+    """Ready slips use the generator's source window, including both cache allowances."""
     import server
-    from gradecore import fair
     monkeypatch.setenv("SCOUT_PICKEM_EV", "1")
     _nba_board(monkeypatch)
     t0 = time.time()
@@ -147,7 +146,7 @@ def test_slip_expiry_follows_the_oldest_price(monkeypatch):
     s = next(s for e in ev["entries"] for s in e["slips"])
     from workspace_books import _ts
     exp = _ts(s["expires_at"])
-    want = t0 - we.TTL + fair.FRESHNESS_S["sportsbook"] - 60
+    want = t0 + we.price_limits()["sportsbook"] - 60
     assert abs(exp - want) < 5, (exp, want)
 
 

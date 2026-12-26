@@ -256,6 +256,10 @@ def test_backfill_keeps_existing_evidence_and_links_an_older_pick(monkeypatch, d
     ud_moves.db by line id, PrizePicks pp_lines.jsonl by market id) become observations - the original listing and the
     re-listing - so an older pick re-listed 9 h EARLIER (Underdog moved the line 22:00 -> 13:00) links by identity."""
     import sqlite3
+    # SQLite URI fragments must not silently hide the original observation.
+    db = db.parent / "Schedule #1" / db.name
+    db.parent.mkdir()
+    monkeypatch.setattr(picklog, "DB", db)
     row = dict(_board_row(slug="alka-vs-los-ninos-23-10-2026", scope="1", start=S0 + timedelta(hours=9)), _platform_start=None)
     pid = picklog.write_row(row)                                     # as before 2026-10-23: no platform start recorded
     con = picklog._db()

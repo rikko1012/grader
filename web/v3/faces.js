@@ -124,7 +124,7 @@
     return f ? {i: f[0] || '', t: f[1] || '', team: f[2] || ''} : null;
   }
   function face(sport, name, pid) {
-    if (!sport || !WITH[sport]) return null;               /* unknown sport / a sport without pictures: the monogram */
+    if (!sport || !WITH[sport] || pid === null) return null;       /* no identity: keep the monogram */
     want(sport);
     var match = bySport(sport, String(name || '').trim(), pid ? String(pid) : '');
     // A retry may have expired with this sport filtered out or the app hidden.
@@ -377,7 +377,10 @@
   /* Keep the same identity on the avatar after replacing a hotlink. The
      board's exact ID takes precedence, including when names are duplicated. */
   function recordPid(box, exact) {
-    if (!exact) return espnPid(box);
+    // A recycled row that lost its exact ID must not match by name or by
+    // an ESPN hotlink saved for the previous player.
+    if (!exact) return box && box.__v3fBound ? null : espnPid(box);
+    if (box) box.__v3fBound = true;
     if (box && box.getAttribute('data-v3f-pid') !== String(exact)) {
       var previous = espnPid(box);
       if (previous && previous !== String(exact)) {
@@ -412,6 +415,23 @@
     if (!face) box.classList.remove('v3f-on');
     if (i && !face) img('v3f-img', f.i, box);
     if (t && !badge) img('v3f-badge', f.t, box);
+  }
+  // A virtualized row can change IDs without replacing its text or nodes.
+  // Take the previous face off before paint, then let the normal pass resolve
+  // only the new sport and player. A price change for the same athlete is fine.
+  function identityChanged(change) {
+    var el = change.target, kind = change.attributeName, value = el.getAttribute(kind);
+    if (change.oldValue === value || !el.isConnected) return false;
+    if (kind === 'data-record' && sportOfKey(change.oldValue) === sportOfKey(value)) return false;
+    if (!el.matches('tr[data-record], .h-player-head, .u-face, #hub-rows tr')) return false;
+    var box = el.classList.contains('u-face') ? el : el.querySelector('.u-face');
+    if (box) {
+      clear(box);
+      box.removeAttribute('data-v3f-pid');
+      if (kind === 'data-face-id' && change.oldValue) box.__v3fBound = true;
+      box.querySelectorAll(':scope > img.u-face-shot, :scope > img.u-face-logo').forEach(function (n) { n.remove(); });
+    }
+    return true;
   }
   function newBox(name, size, cls) {
     var s = D.createElement('span');
@@ -559,12 +579,16 @@
   if (PAGE === 'landing' || PAGE === 'record') return;      /* signed-out pages: no member board to read */
   if (window.MutationObserver) {
     new MutationObserver(function (list) {
+      for (var j = 0; j < list.length; j++) {
+        if (list[j].type === 'attributes' && identityChanged(list[j])) schedule();
+      }
       if (FIRST) { if (Object.keys(TAKEN).length && dropped()) forget(); rowsNow(list); }
       for (var i = 0; i < list.length; i++) {
         var t = list[i].target;
         if (list[i].addedNodes.length && !(t.classList && (t.classList.contains('v3f') || t.classList.contains('sc-matchup__team')))) { schedule(); return; }
       }
-    }).observe(D.documentElement, {childList: true, subtree: true});
+    }).observe(D.documentElement, {childList: true, subtree: true, attributes: true, attributeOldValue: true,
+      attributeFilter: ['data-face-id', 'data-record', 'data-rx-portrait']});
   }
   D.addEventListener('visibilitychange', function () { if (!D.hidden) { CRASH = {}; schedule(); if (FIRST) idleNext(); } });
   window.scoutFacesSettled = Promise.resolve();            /* nothing to wait for until a first board brings pictures */

@@ -37,7 +37,10 @@ def candidates(con, platform, mode="mixed", exclude_roles=(), preview=False, now
     try:                                    # lav-1 / lnk-1 inputs (LoL slips are 0U previews; unreadable = no hold info)
         holds = forecast.avail_holds(con)
         links = {r["market_key"]: dict(r) for r in con.execute(
-            "SELECT market_key, status AS link_status, reason AS link_reason, sid, pid FROM market_links WHERE platform = ?", (platform,))}
+            "SELECT l.market_key, l.status AS link_status, l.reason AS link_reason, l.sid, l.pid, l.tid, l.opp_tid, l.role, "
+            "c.best_of, c.team1, c.team2, c.nullified, c.ff, e.stat, e.scope FROM market_links l LEFT JOIN c_series c ON c.sid = l.sid "
+            "LEFT JOIN market_state s ON s.platform = l.platform AND s.market_key = l.market_key "
+            "LEFT JOIN market_events e ON e.id = s.last_event_id WHERE l.platform = ?", (platform,))}
     except Exception:                       # noqa: BLE001
         holds, links = {}, {}
     try:

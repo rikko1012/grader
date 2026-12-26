@@ -18,6 +18,7 @@ from collections import Counter
 import threading
 import time
 import unicodedata
+from history_point import ud_prices
 
 URL = "https://api.underdogfantasy.com/v1/over_under_lines?sport_id=CS"
 HEADERS = {"Origin": "https://underdogfantasy.com", "Referer": "https://underdogfantasy.com/",
@@ -52,18 +53,21 @@ def _sides(title):
 
 def _scope(code, label):
     """Which maps a line covers: "12" Maps 1+2, "123" Maps 1+2+3 / 1-3, "1" Map 1 (BO1); None = other."""
-    t = (code or label or "").lower().replace(" ", "")
-    if "map" not in t:
-        # 2026-10-14 owner: an unsupported label stays unsupported - a stat without a map set is not assumed to be
-        # Maps 1-2 (the live feed sends exact codes: kills_on_maps_1_2 / headshots_on_maps_1_2, checked 2026-10-14)
+    def read(text):
+        sets = re.findall(r"maps?_?(\d+(?:[_+&-]\d+)*)", text.lower().replace(" ", ""))
+        if len(sets) != 1:
+            return None
+        if sets[0] in ("1-3", "1_3"):
+            return "123"
+        numbers = re.split(r"[_+&-]", sets[0])
+        return "".join(numbers) if numbers in (["1"], ["1", "2"], ["1", "2", "3"]) else None
+
+    # Never truncate a longer period or combine a label naming one set of
+    # maps with a stat code naming a different set.
+    scope = read(code or label or "")
+    if code and label and "map" in label.lower() and read(label) != scope:
         return None
-    if re.search(r"maps?_?1(_|\+|-|&)2(_|\+|-|&)3|maps?_?1(_|-)3", t):
-        return "123"
-    if re.search(r"maps?_?1(_|\+|-|&)2$", t) or re.search(r"maps?1\+2(?![+\-&]?3)", t):
-        return "12"
-    if re.search(r"maps?_?1$", t):
-        return "1"
-    return None
+    return scope
 
 
 _CODE = re.compile(r"^([a-z]+)(?:_on)?_maps?_?\d(?:[_+&-]\d)*$")         # "kills_on_maps_1_2"
@@ -181,7 +185,8 @@ def parse(body):
     for ln in _listed_lines(body, read_base):
         if ln.get("status") not in (None, "active"):
             continue
-        stat = (ln.get("over_under") or {}).get("appearance_stat") or {}
+        market = ln.get("over_under") or {}
+        stat = market.get("appearance_stat") or {}
         label = (stat.get("display_stat") or "").lower()
         code = (stat.get("stat") or "").lower()
         # Maps 1+2 only (what the grader grades). Underdog's stat code is exact ("kills_on_maps_1_2");
@@ -195,11 +200,19 @@ def parse(body):
             value = float(ln.get("stat_value"))
         except (TypeError, ValueError, OverflowError):
             continue
-        if not prop or not app:
+        if not prop or not app or isinstance(ln.get("stat_value"), bool) or not math.isfinite(value):
             continue
         pl = players.get(app.get("player_id"), {})
         name = " ".join(x for x in (pl.get("first_name"), pl.get("last_name")) if x).strip()
         game = games.get(app.get("match_id")) or {}
+        # VAL, Dota and LoL use the same kill codes. A stale profile team can
+        # differ for a stand-in, but the match and sport cannot.
+        if (any(x.get("sport_id") not in (None, "CS") for x in (game, pl, app, stat, market, ln))
+                or ln.get("live_event") or game.get("status") not in (None, "scheduled")
+                or app.get("match_type") not in (None, "Game") or stat.get("match_type") not in (None, "Game")
+                or stat.get("graded_by") not in (None, "high_score")
+                or (stat.get("match_id") is not None and str(stat["match_id"]) != str(app.get("match_id")))):
+            continue
         title = game.get("full_team_names_title") or game.get("title") or ""
         away, home = _sides(title)
         team = home if app.get("team_id") == game.get("home_team_id") else away if app.get("team_id") == game.get("away_team_id") else ""
@@ -489,6 +502,8 @@ def _refresh():
         seen = stamp()
         for x in rows:
             x["seen_at"] = seen
+        prices = ud_prices.ladders(body, "CS", (x["id"] for x in rows if not x["alt"]), seen, STALE_S,
+                                   balanced_anchors=balanced_on())
         try:
             ids = ids_of(body)
             if balanced_on():
@@ -503,7 +518,7 @@ def _refresh():
         _opening(rows)
         active = _active_refresh(rows, time.time())
         with _LOCK:
-            _BOARD.update(at=time.time(), rows=rows, error=None, fails=0, retry_after=0.0, held=False, active=active)
+            _BOARD.update(at=time.time(), rows=rows, error=None, fails=0, retry_after=0.0, held=False, active=active, ladders=prices)
             _IDS = ids                                  # one swap: a reader sees the old or the new map, never half
         try:
             import cs2_line_watch
@@ -584,6 +599,21 @@ def board(wait=False):
                     _BUSY[0] = False
     with _LOCK:
         return {"at": _BOARD["at"], "rows": list(_BOARD["rows"]), "error": _BOARD["error"]}
+
+
+def price_ladder(row, now=None):
+    """Read only the cached alternatives for this exact current CS2 anchor."""
+    if row.get("alt") or row.get("book") not in (None, "underdog") or not row.get("id"):
+        return []
+    with _LOCK:
+        prices = (_BOARD.get("ladders") or {}).get(str(row["id"]))
+        if not prices or _BOARD.get("error"):
+            return []
+        hits = [r for r in _BOARD["rows"] if r.get("id") == row["id"]]
+    keys = ("seen_at", "player", "ud_player_id", "ud_match_id", "team", "opponent", "prop", "scope", "line", "start")
+    if len(hits) != 1 or any(row.get(k) is None or row[k] != hits[0].get(k) for k in keys):
+        return []
+    return ud_prices.fresh(prices, row.get("lock_at") or row.get("start"), now)
 
 
 def line_for(nick, prop):

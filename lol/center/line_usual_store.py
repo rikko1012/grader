@@ -576,8 +576,8 @@ def facts(stat, scope, now_ctx, prior_ctx, n, direction):
 
 OPEN_Q = ("SELECT s.platform, s.market_key, l.sid, l.pid, e.stat, e.scope, e.market_type, e.odds_type, e.line, "
           "json_extract(e.data, '$.extra.is_promo'), json_extract(e.data, '$.extra.flash_sale_line_score'), l.status, e.id, "
-          "e.observed_at, e.sides FROM market_state s JOIN market_events e ON e.id = s.last_event_id LEFT JOIN market_links l ON "
-          "l.platform = s.platform AND l.market_key = s.market_key WHERE s.open = 1")
+          "e.observed_at, e.sides, l.tid, l.opp_tid, l.role, c.best_of, c.team1, c.team2, c.nullified, c.ff FROM market_state s JOIN market_events e ON e.id = s.last_event_id LEFT JOIN market_links l ON "
+          "l.platform = s.platform AND l.market_key = s.market_key LEFT JOIN c_series c ON c.sid = l.sid WHERE s.open = 1")
 
 
 def _shown_forecast(con, c, holds):
@@ -590,8 +590,7 @@ def _shown_forecast(con, c, holds):
     if not r:
         return {}
     f = dict(r) if not isinstance(r, dict) else r
-    if fc.display_hold(con, {"platform": c["platform"], "market_key": c["market_key"], "link_status": "matched",
-                             "link_reason": None, "sid": c["sid"], "pid": c["raw_pid"]}, f, holds):
+    if fc.display_hold(con, dict(c, link_status="matched", link_reason=None, pid=c["raw_pid"]), f, holds):
         return {}
     if not _num(f.get("line")) or float(f["line"]) != c["line"]:
         return {}
@@ -666,7 +665,9 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
                 continue
             cur.append({"platform": r[0], "market_key": r[1], "sid": r[2], "raw_pid": r[3], "pid": _canon(con, cache, r[3]),
                         "stat": r[4], "scope": SCOPE[r[5]], "line": float(r[8]), "odds_type": r[7], "rev": r[12], "observed_at": z(r[13]),
-                        "offered_sides": offered_sides(r[0], r[14]), "category": side_category(r[0], r[14])})
+                        "offered_sides": offered_sides(r[0], r[14]), "category": side_category(r[0], r[14]),
+                        "tid": r[15], "opp_tid": r[16], "role": r[17], "best_of": r[18],
+                        "team1": r[19], "team2": r[20], "nullified": r[21], "ff": r[22]})
         for p, ids in book.items():
             actual.setdefault(p, _actual_row())["players_with_line"] = len(ids)
         stats["open_standard"] = len(cur)
@@ -1344,7 +1345,7 @@ def summary(path=None, limit=LATEST_UNEXPLAINED, con=None, now=None, every_s=REP
     p = Path(path or db_path())
     if not p.exists():
         return {"sport": SPORT, "rows": 0, "note": "not written yet"}
-    ul = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=10)
+    ul = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=10)
     try:
         last = "id IN (SELECT MAX(id) FROM side GROUP BY sport, key, event, line)"   # the latest row per line = what the card shows
         n, moved, unexplained = ul.execute(f"SELECT COUNT(*), SUM(dir IS NOT NULL), SUM(dir IS NOT NULL AND explained = 0) FROM side WHERE {last}").fetchone()

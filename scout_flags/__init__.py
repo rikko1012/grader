@@ -35,6 +35,7 @@ SWITCHES = (
     Switch("SCOUT_GENIE", _W, "The Genie question box."),
     Switch("SCOUT_GENIE_AI", _W, "Google's Gemini sorts the Genie questions of members who allowed it (needs GEMINI_API_KEY); off = the keyword rules alone."),
     Switch("SCOUT_SLIP_HEADER", _W, "Payout, chance that every leg hits and expected return on a slip."),
+    Switch("SCOUT_DRAFT_TERMS", _W, "Verify a saved pick against the current offer before displaying its stake and pick multiplier."),
     Switch("SCOUT_PUBLIC_RECORD", _W, "The public record of settled picks."),
     Switch("SCOUT_PUBLIC_RECORD_SLIPS", _W, "Slips on the public record."),
     Switch("SCOUT_RECORD_RELIABILITY", _W, "Ranges and printed chance against results on the record."),
@@ -104,6 +105,8 @@ SWITCHES = (
     Switch("SCOUT_ROLE_WEEK", _W, "CS2: this week's HLTV weapon page can change a player's role between AWPer and rifler (rr-1205)."),
     Switch("SCOUT_GRADE_EVERY", _BOTH, "Every line on the board carries a grade and a stake (ap-1); off = the models' own letters only. On the sports "
            "service it only lets std-1 mark the classic NBA / NFL pages' quotes (sports/std_lines.py)."),
+    Switch("SCOUT_SELECTION_PRICE", _W, "Recheck the exact offer, side and eligibility in Auto-build and the daily pick."),
+    Switch("SCOUT_ENTRY_CHECK", _W, "Check a quoted payout locally for a verified slip without changing its grades or tracking."),
     Switch("SCOUT_NBA_AGREE", _W, "NBA: a line graded from book prices and our model has a letter only where our model is on the same side."),
     Switch("LOL_LPF3", _W, "LoL assists: newer model file (lpf-3); off = lpf-2 and its file."),
     Switch("NBA_ASSISTS_CAL2", _BOTH, "NBA assists: shown chance pulled toward 50% (ac-2)."),

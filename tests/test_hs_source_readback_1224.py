@@ -66,6 +66,16 @@ def test_pair_requires_identical_kills_and_both_maps(monkeypatch):
     assert late.pair(c,[42],100,orig) is None
 
 
+@pytest.mark.parametrize("hs", [13, -1, True, 1.5, float("inf"), float("nan")])
+def test_recovered_map_does_not_validate_an_impossible_existing_headshot_count(monkeypatch, hs):
+    rows = [game(), game(2, hs)]
+    monkeypatch.setattr(hltv, "_series_rows", lambda *args: rows)
+    orig = dict(found=True, headshots=None, maps=["de_mirage", "de_nuke"], kills=24)
+    evidence = {}
+    assert late.pair(cursor(), [42], 100, orig, evidence) is None
+    assert not evidence and rows[0]["headshots"] is None
+
+
 def test_legacy_reader_only_on_missing_optional_table():
     class MissingTable(Exception):
         pgcode = "42P01"

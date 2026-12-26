@@ -14,16 +14,19 @@ THE RECEIPT keeps payload.every = {version, mark, how, settles, why}, the shown 
 THE RESULT comes from one of three places, fixed when the pick is tracked (never worked out from a name later):
   offer / forecast  the settlement every other pick of that sport uses (NBA / NFL offers, saved forecasts)
   box               the final box score, by the game and player ids the sports service bound to the line before the start
-                    (/api/sports/results/values: the numbers the card's game log counts)
+                    or verified Underdog esports map totals by the pregame DLTV / LoL data center identities
   none              no box score carries it: two-player lines, players not matched to a box score. Said on the receipt, never "pending"
 
 Off switch: SCOUT_EVERY_TRACK=0 (each leg is checked, tracked and refused as before)."""
+import hashlib
 import json
+import math
 import os
 import re
 import time
 
 import grade_every
+from history_point import offer_stats, ud_esports
 
 VERSION = "et-1"
 NO_ID = "every"                           # receipts.forecast_id of a pick with no saved forecast: no reader's forecast id looks like it
@@ -99,6 +102,8 @@ def one_side(rec):
 
 def member_record(srv, sport, rec, snap=None):
     """The record as the board shows it (held rows first, as _member_body does), or None when the every-line layer left it alone."""
+    if rec.get("price_ladder_only"):
+        return None
     import self_audit
     if grade_every.mark(sport) is None:                       # after a restart: this sport's board has not been graded yet
         _warm(srv, sport, snap)
@@ -106,6 +111,10 @@ def member_record(srv, sport, rec, snap=None):
         rec = self_audit.hide(json.loads(json.dumps(rec, default=str)), self_audit.holds_of(sport).get(self_audit.rkey(rec)))
     new = grade_every.member_row(sport, rec)
     sc = new.get("scout") or {}
+    # A member can record a supported 0U research line without accepting
+    # it for Auto-build. Only a fresh server-side decision sets manual.
+    if sc.get("ga") == grade_every.MARK and (sc.get("sizing") or {}).get("manual") is True:
+        return new
     return new if (sc.get("ga") == grade_every.MARK or one_side(new)) and (sc.get("units") or 0) > 0 else None
 
 
@@ -225,6 +234,8 @@ def check(srv, leg, now):
             return {"ok": False, "problems": [_pr(1, "retry", "Grader could not check this line just now.", retry=True)], "current": None}
         return None                                           # the sport's own check names it
     snap, x = got["snap"], got["x"]
+    if got["rec"].get("price_ladder_only"):
+        return {"ok": False, "problems": [_pr(2, "not_gradable", "Comparison only. Check the complete entry payout in the app.")], "current": None}
     rec = member_record(srv, sport, got["rec"], snap)
     if rec is None or (sport in ("nba", "nfl") and not rec["scout"].get("ap")):
         return None                                           # NBA / NFL own letters keep their own check (manual_track)
@@ -258,7 +269,7 @@ def picked(srv, leg, now):
     wa = _wa()
     got = _find(srv, leg["sport"], leg["book"], leg["row_id"])
     import slip_quality as sq
-    if got and sq.source_exclusion(got["rec"], got.get("x")):
+    if got and (got["rec"].get("price_ladder_only") or sq.source_exclusion(got["rec"], got.get("x"))):
         return {"ok": False, "problems": [wa._pr(2, "not_gradable", NOT_NOW)], "current": None}
     rec = grade_every.member_row(leg["sport"], got["rec"]) if got else None
     if rec and sq.source_exclusion(rec):
@@ -267,8 +278,15 @@ def picked(srv, leg, now):
     res = None if side_line else check(srv, leg, now)
     if side_line:
         return {"ok": False, "problems": [wa._pr(1, "side", "This is no longer the standard line for the prop.")], "current": None}
+    # A zero-unit decision often means check() has no every-line record.
+    # Do not fall through to a sport whose own letter still allows the leg.
+    sc = (rec or {}).get("scout") or {}
+    if sc.get("sizing") and sc.get("no_stake"):
+        return {"ok": False, "problems": [wa._pr(2, "not_gradable", sc.get("stake_reason") or NOT_NOW)], "current": None}
     if res is None:
         return None
+    if not rec:
+        return {"ok": False, "problems": [wa._pr(1, "retry", NOT_NOW, retry=True)], "current": None}
     o, extra = rec["offer"], []
     if leg["side"] != rec["scout"].get("side"):
         extra.append(wa._pr(2, "not_gradable", "Grader grades the other side of this line."))
@@ -303,10 +321,18 @@ def board_pick(srv, leg, snap, feeds, now):
         if not got:
             return check(srv, leg, now)
         raw = got["rec"]
-    if sq.source_exclusion(raw, x):
+    if (raw and raw.get("price_ladder_only")) or sq.source_exclusion(raw, x):
         return {"ok": False, "problems": [wa._pr(2, "not_gradable", NOT_NOW)], "current": None}
     snap = dict(snap or {})
     if not gen_sports.needs_board(sport, raw, now):
+        # A previously eligible leg can have a changed payout without
+        # moving its line or losing its letter. Check the same offer again.
+        import offer_sizing
+        if offer_sizing.selection_enabled():
+            current = grade_every.member_row(sport, raw)
+            s = (offer_sizing.for_selection(current, raw) or {}).get("scout") or {}
+            if s.get("sizing") and s.get("no_stake"):
+                return {"ok": False, "problems": [wa._pr(2, "not_gradable", s.get("stake_reason") or NOT_NOW)], "current": None}
         return None
     if grade_every.mark(sport) is None:                       # after a restart: this sport's board has not been graded yet
         _warm(srv, sport, snap)
@@ -386,8 +412,12 @@ def settle_of(rec, got, side):
                "side": side, "line": line, "row_id": o["offer_id"]}
         return {"kind": BOX, "ref": ref, "forecast_id": fid or NO_ID, "why": None, "key": box_key(ref)}
     fid = None
+    if rec.get("price_ladder_only"):
+        return none(NO_RULE)
     if sport in ("nba", "nfl"):
         fid = (x or {}).get("fid")
+        if not offer_stats.contract(sport, app, m["stat"], m["period"], m.get("stat_label"), rec["player"].get("role")):
+            return none(NO_RULE)
         if x is not None and x.get("g"):
             import workspace_sports as ws
             oid = ws.offer_id(x["r"], x["p"])
@@ -398,7 +428,7 @@ def settle_of(rec, got, side):
             return none(PAIR)
         event, player = str(rec["event"]["id"]), str(rec["player"].get("id"))
         # the card's own game log is the proof that this stat and period can be read from a box score
-        if _LEAGUE_EVENT.match(event) and _LEAGUE_PLAYER.match(player) and _STAT.match(m["stat"]) and (rec.get("history") or {}).get("l10"):
+        if (_league_ids(sport, event, player) and _STAT.fullmatch(m["stat"]) and (rec.get("history") or {}).get("l10")):
             return box(event, player)
         return none(UNMATCHED)
     if sport in ("soccer", "tennis"):
@@ -407,14 +437,38 @@ def settle_of(rec, got, side):
         fid = f.get("id")
         if not fid or (f.get("line") is not None and f["line"] != line):
             return none(UNMATCHED)
-        if f.get("component_model") in we._unsettled_components() or (sport == "soccer" and f.get("history_scope") in we.UNSETTLED_SOCCER_SCOPES):
-            return none(SOCCER_HALF if sport == "soccer" else UNMATCHED)
+        proof = we.result_evidence(f, x.get("offer"), rec)
+        if sport == "soccer" and f.get("history_scope") in we.UNSETTLED_SOCCER_SCOPES:
+            return none(SOCCER_HALF)
+        if (we.expansion_results.required(f) or f.get("component_model") in we._unsettled_components()) and not proof:
+            return none(SOCCER_HALF if f.get("component_model") == "first_half_goals" else UNMATCHED)
         if f.get("settlement_scope") == "regulation_plus_extra_time":
             return none(EXTRA_TIME)
         return {"kind": "forecast", "forecast_id": fid, "why": None, "key": f"{sport}|{fid}|{side}|{line}",
-                "ref": {"sport": sport, "forecast_id": fid, "platform": app, "offer_id": x["offer"]["offer_id"], "side": side, "line": line}}
+                "ref": {"sport": sport, "forecast_id": fid, "platform": app, "offer_id": x["offer"]["offer_id"], "side": side, "line": line,
+                        **({"result_evidence": proof} if proof else {})}}
     row = (x or {}).get("row") or {}
     fid = (row.get("forecast") or {}).get("id")
+    if sport in ("cfb", "cbb", "wnba", "mlb", "nhl") and not fid:
+        from offer_contracts import physical_results
+        if not physical_results.allowed(sport,app,m["stat"],m["period"]):
+            return none(UNMATCHED)
+    if sport in ("cfb", "cbb", "wnba", "mlb"):
+        from offer_contracts import pp_final, cfb_pairs
+        if m["stat"] in pp_final.ALL and (fid or not pp_final.matches(row, rec)):
+            return none(UNMATCHED)
+        if sport == "cfb" and m["stat"] in cfb_pairs.LABELS:
+            targets = cfb_pairs.bound(row, rec)
+            if fid or not targets:
+                return none(UNMATCHED)
+            out = box(*targets)
+            out["ref"]["start"] = row["offer"]["start"]
+            out["key"] = box_key(out["ref"])
+            return out
+    if sport == "nhl":
+        from offer_contracts import nhl_market
+        if nhl_market.precise(app, m["stat"], m["period"]) and (fid or not nhl_market.matches(row, rec)):
+            return none(UNMATCHED)
     if fid:
         return {"kind": "forecast", "forecast_id": fid, "why": None, "key": f"{sport}|{fid}|{side}|{line}",
                 "ref": {"sport": sport, "forecast_id": fid, "platform": app, "offer_id": str(row["offer"]["offer_id"]), "side": side, "line": line}}
@@ -443,15 +497,60 @@ def scored(rec, settle):
     return not (sport in OPEN_ENDED and app == "prizepicks")
 
 
+def _league_ids(sport, event, player):
+    if not isinstance(event, str) or not isinstance(player, str):
+        return False
+    e, p = _LEAGUE_EVENT.fullmatch(event), _LEAGUE_PLAYER.fullmatch(player)
+    return bool(e and p and e[1] == p[1] == sport)
+
+
+def _valid_box(ref):
+    sport = ref.get("sport")
+    if sport in ("cfb", "cbb", "wnba", "mlb", "nhl"):
+        from offer_contracts import pp_final, cfb_pairs, physical_results
+        if not physical_results.allowed(sport,ref.get("platform"),ref.get("stat"),ref.get("scope")):
+            return False
+        if isinstance(ref.get("stat"), str) and ref["stat"] in pp_final.ALL:
+            return pp_final.result_key(sport, ref.get("platform"), ref.get("event"), ref.get("player"),
+                                       ref["stat"], ref.get("scope"))
+        if str(ref.get("stat")) in cfb_pairs.LABELS or str(ref.get("player")).startswith("cfb:espn-pair:"):
+            return bool(sport == "cfb" and ref.get("start") and cfb_pairs.result_key(ref.get("platform"), ref.get("event"), ref.get("player"),
+                                                                  ref.get("stat"),ref.get("scope")))
+        if not all(str(ref.get(k)).startswith(sport+":") and _SOURCE_ID.fullmatch(str(ref[k])) for k in ("event","player")):
+            return False
+    if sport == "nhl":
+        from offer_contracts import nhl_market
+        if nhl_market.precise(ref.get("platform"), ref.get("stat"), ref.get("scope")):
+            return nhl_market.result_key(ref.get("platform"), ref.get("event"), ref.get("player"),
+                                         ref.get("stat"), ref.get("scope"))
+    if sport in ("lol", "dota"):
+        return ud_esports.valid(ref, sport)
+    if sport not in ("nba", "nfl"):
+        return True
+    return (
+        _league_ids(sport, ref.get("event"), ref.get("player"))
+        and ref.get("platform") in ("prizepicks", "underdog")
+        and isinstance(ref.get("stat"), str) and isinstance(ref.get("scope"), str)
+        and offer_stats.can_settle(sport, ref["platform"], ref["stat"], ref["scope"])
+    )
+
+
 def box_key(ref):
-    return "every|" + "|".join(str(ref[k]) for k in ("sport", "platform", "event", "player", "stat", "scope", "side", "line"))
+    key = "every|" + "|".join(str(ref[k]) for k in ("sport", "platform", "event", "player", "stat", "scope", "side", "line"))
+    if ref["sport"] == "cfb" and str(ref.get("player")).startswith("cfb:espn-pair:"):
+        key += "|" + hashlib.sha256(json.dumps([ref.get("row_id"),ref.get("start")]).encode()).hexdigest()[:24]
+    if ref["sport"] in ("lol", "dota"):
+        terms = [ref.get(k) for k in ("row_id", "revision", "offer_event", "offer_player", "start_utc",
+                                      "graded_by", "posted", "team", "best_of")]
+        key += "|" + hashlib.sha256(json.dumps(terms).encode()).hexdigest()[:24]
+    return key
 
 
 def same_box(receipt, watch):
     """workspace_rechecks.same_leg for a box reference: every field of the receipt it settles, and the key they make."""
     ref = watch["ref"]
     try:
-        return (ref["kind"] == BOX and ref["sport"] == receipt["sport"] and ref["platform"] == receipt["platform"] and ref["side"] == receipt["side"]
+        return (ref["kind"] == BOX and _valid_box(ref) and ref["sport"] == receipt["sport"] and ref["platform"] == receipt["platform"] and ref["side"] == receipt["side"]
                 and type(ref["line"]) in (int, float) and ref["line"] == receipt["line"] and ref["row_id"] == receipt["row_id"]
                 and box_key(ref) == watch["settle_key"] == receipt["settle_key"])
     except (KeyError, TypeError):
@@ -497,8 +596,7 @@ NO_PICK = ("no_forecast", "forecast_mismatch")
 
 def esport(srv, leg, res):
     """The sport's own answer with the board's grade, chance and stake on a line this layer graded. Every fact it found stays (moved,
-    started, stale, a forecast still being saved). A line with no saved forecast (CS2: no pick of this very line in the pick log) is a
-    pick without a result, and says so."""
+    started, stale, a forecast still being saved). Without a saved forecast only an exact pregame fantasy source can give a result."""
     sport, side, x = leg["sport"], leg["side"], res.get("_x")
     if not on() or x is None or not isinstance(res.get("current"), dict):
         return res
@@ -531,16 +629,21 @@ def esport(srv, leg, res):
     o = rec["offer"]
     settle = {"kind": "forecast" if fid else None, "ref": None, "forecast_id": fid or NO_ID, "why": None if fid else why,
               "key": f"every|none|{sport}|{o['platform']}|{o['offer_id']}|{side}|{o['line']}"}
-    now = dict(res["current"], shown=view, scout_side=view["side"], p_side=view["p"], **({} if fid else {"no_result": why}))
+    source = x.get("fantasy_result")
+    if (not fid and sport in ("dota", "lol") and sport == rec.get("sport")
+            and leg["book"] == o["platform"] and leg["row_id"] == o["offer_id"] and ud_esports.binds(rec, source)):
+        ref = dict(source, side=side)
+        settle = dict(kind=BOX, ref=ref, forecast_id=NO_ID, why=None, key=box_key(ref))
+    now = dict(res["current"], shown=view, scout_side=view["side"], p_side=view["p"], **({} if settle["kind"] else {"no_result": why}))
     ev = dict(res["_ev"], on_side=side == view["side"], p=None if sport == "cs2" else view["p"])
     return dict(res, ok=not problems, problems=problems, current=now, _ev=ev, _shown=rec, _settle=settle)
 
 
 def esport_fields(own, leg, res, e):
     """The receipt of such a leg: own() makes the sport's own fields (its result reference is the sport's), the shown numbers and the
-    layer's mark are written over them. No saved forecast = the record alone, with no result to read."""
+    layer's mark are written over them. Lines without a forecast keep a verified box source or an explicit reason."""
     rec, s = res["_shown"], res.get("_settle")
-    if s is not None and not s["kind"]:
+    if s is not None and (not s["kind"] or s["kind"] == BOX):
         # the store wants a pick number on every CS2 receipt; NO_LOG_PICK is no pick's number, so nothing is ever read for it
         return dict(receipt_fields(rec, leg, dict(res, _every=s), e), **({"pick_id": NO_LOG_PICK} if rec["sport"] == "cs2" else {}))
     f, sc, now = own(), rec["scout"], res["current"]["shown"]
@@ -566,7 +669,10 @@ def settle(srv, sport, rows, now=None):
     ts, due = (time.time() if now is None else now), {}
     for w in rows:
         ref, start = w.get("ref") or {}, _wa()._ts(w.get("start_utc"))
-        if ref.get("kind") == BOX and ref.get("sport") == sport and start is not None and start.timestamp() + WAIT_S <= ts:
+        if (ref.get("kind") == BOX and ref.get("sport") == sport and start is not None and start.timestamp() + WAIT_S <= ts
+                and _valid_box(ref) and ref.get("side") in ("over", "under")
+                and type(ref.get("line")) in (int, float) and math.isfinite(ref["line"])
+                and w.get("settle_key") == box_key(ref)):
             item = [ref["platform"], ref["event"], ref["player"], ref["stat"], ref["scope"], ref.get("start") or w["start_utc"]]
             due.setdefault(json.dumps(item), []).append(w)
     out, keys = {}, sorted(due)                               # one game's picks travel together
@@ -581,8 +687,25 @@ def settle(srv, sport, rows, now=None):
             raise ws.Down("results answer does not match its question")
         for k, a in zip(part, got):
             state, value = (a or {}).get("status"), (a or {}).get("value")
-            if state != "void" and (state != "final" or isinstance(value, bool) or not isinstance(value, (int, float))):
+            if state != "void" and (state != "final" or type(value) not in (int, float) or not math.isfinite(value)):
                 continue
+            if (sport in ("nba", "nfl") and due[k][0]["ref"]["stat"] in offer_stats.EXACT
+                    and a.get("source") != json.loads(k)[:5]):
+                continue
+            # Older services did not echo ordinary boxes. Never consume a
+            # present but mismatched identity, even for a legacy market.
+            if sport in ("cfb", "cbb", "wnba", "mlb", "nhl") and "source" in a and a["source"] != json.loads(k):
+                continue
+            if sport == "nhl":
+                from offer_contracts import nhl_market
+                item = json.loads(k)
+                if nhl_market.precise(item[0], item[3], item[4]) and a.get("source") != item:
+                    continue
+            if sport in ("cfb", "cbb", "wnba", "mlb"):
+                from offer_contracts import pp_final, cfb_pairs
+                item = json.loads(k)
+                if (item[3] in pp_final.ALL or sport == "cfb" and item[3] in cfb_pairs.LABELS) and a.get("source") != item:
+                    continue
             for w in due[k]:
                 res = "void" if state == "void" else leg_result(value, w["ref"]["side"], w["ref"]["line"])
                 actual = None if state == "void" else value

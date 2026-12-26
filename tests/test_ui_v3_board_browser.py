@@ -70,7 +70,23 @@ def check_rows(p, edge=True, allow=()):
         if edge:
             assert r["edge"] == 1
     # the hub's own values are on screen, in the approved wording
-    seen = p.locator(f"{ROW} .sc-seen").all_inner_texts()
+    # Rows outside the viewport use content-visibility:auto. Chromium can
+    # return an empty innerText for these until they have actually painted.
+    # Scroll to those rows and read the same rendered text a member sees.
+    seen = p.locator(f"{ROW} .sc-seen").evaluate_all("""async els => {
+      const x=scrollX, y=scrollY, labels=[];
+      const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      try {
+        for (const el of els) {
+          if (!el.innerText) {
+            el.closest('tr').scrollIntoView({block:'center',behavior:'instant'});
+            await frame();
+          }
+          labels.push(el.innerText);
+        }
+      } finally { scrollTo({left:x,top:y,behavior:'instant'}); await frame(); }
+      return labels;
+    }""")
     assert seen and all(re.match(r"^(PrizePicks|Underdog|[A-Z][\w ]+)( · checked (just now|\d+ (min|h) ago))?", s) for s in seen), seen
     assert not any(re.search(r"(?<![\d.])0(\.0)?%", t) for t in p.locator(f"{ROW} .h-direction").all_inner_texts())
     words = " ".join(p.locator(f"{ROW} .h-scout").all_inner_texts())
@@ -560,6 +576,7 @@ def test_qa_long_matchup_header_and_lean_word(browser, env, monkeypatch, size):
         c.close()
 
 
+@pytest.mark.usefixtures("old_card")  # The compact toolbar's inline search is covered by test_the_filters_in_use_stand_over_the_cards.
 def test_qa_phone_sort_row_keeps_list_by_game_beside_sort_with_a_filter_on(browser, env, monkeypatch):
     c, p = open_board(browser, env, monkeypatch, "/#all-sports", PHONE, "dark")
     try:

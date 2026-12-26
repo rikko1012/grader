@@ -28,6 +28,8 @@ def iso(t):
 
 @pytest.fixture
 def data(monkeypatch, tmp_path):
+    tmp_path = tmp_path / "Close #1"
+    tmp_path.mkdir()
     monkeypatch.setenv("CS2_DATA_DIR", str(tmp_path))
     monkeypatch.delenv(cl.FLAG, raising=False)
     cl.reset()

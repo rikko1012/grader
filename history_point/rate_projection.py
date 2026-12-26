@@ -76,6 +76,22 @@ def descriptive_letter(policy):
     )
 
 
+def _supported_sides(offer):
+    """An exact Underdog quote can list either side alone. Only workload is shared."""
+    sides = offer["sides"]
+    if not isinstance(sides, dict):
+        return False
+    if sides.keys() == {"over", "under"}:
+        return True
+    if offer["platform"] != "underdog" or len(sides) != 1:
+        return False
+    side, terms = next(iter(sides.items()))
+    if side not in ("over", "under") or not isinstance(terms, dict):
+        return False
+    multiplier = terms.get("multiplier")
+    return _number(multiplier) and multiplier > 0
+
+
 def supported(row, env=None):
     try:
         o, f, g = row["offer"], row["forecast"], row["policy"]
@@ -87,7 +103,7 @@ def supported(row, env=None):
             o["variant"] == "standard"
             and o["scope"] == "full_game"
             and o["platform"] in ("prizepicks", "underdog")
-            and sorted(o["sides"]) == ["over", "under"]
+            and _supported_sides(o)
             and (
                 (g["letters"] is False and not g.get("letter")
                  and not g.get("slip_ok") and not g.get("stake_units"))

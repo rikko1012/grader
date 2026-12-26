@@ -16,7 +16,11 @@ import hashlib
 import letter_containment
 import offer_sides
 import workspace_h2h
+import workspace_lol_fantasy
+import workspace_points
+from history_point import ud_esports, ud_prices
 import json
+import math
 import os
 import re
 import sqlite3
@@ -107,9 +111,8 @@ def _canonical(con, eid):
 def _value(stat, g):
     """lol/center/settle._value for one game."""
     if stat == "fantasy_points":
-        if any(g.get(k) is None for k in ("kills", "assists", "deaths", "cs")):
-            return None
-        return 3 * g["kills"] + 2 * g["assists"] - g["deaths"] + 0.02 * g["cs"]
+        cents = ud_esports.cents(*(g.get(k) for k in ("kills", "deaths", "assists", "cs")))
+        return None if cents is None else cents / 100
     return g.get(stat)
 
 
@@ -118,22 +121,56 @@ def read_series(con, pids):
     unfinished series are left out: a value here is one the settlement would have counted."""
     since = (datetime.now(timezone.utc) - timedelta(days=HISTORY_DAYS)).strftime("%Y-%m-%d")
     out, names = {}, {}
+    if not pids:
+        return out
+    # Older card databases have no champion art or terminal scores. Require
+    # exact series and slot identity whenever a game carries those columns.
+    cols = {t: {r[1] for r in con.execute(f"PRAGMA table_info({t})")}
+            for t in ("c_player_games", "c_games", "c_series")}
+    match = "g.gid = p.gid" + "".join(f" AND g.{k} = p.{k}" for k in ("sid", "game_n") if k in cols["c_games"])
+    if "nullified" in cols["c_series"]:
+        match += " AND NOT COALESCE(s.nullified, 0)"
+    if "first_game_utc" in cols["c_series"]:
+        match += (" AND julianday(p.start_utc)<julianday('now')"
+                  " AND (s.first_game_utc IS NULL OR julianday(s.first_game_utc)<julianday('now'))")
+    player_teams = {"tid", "opp_tid"} <= cols["c_player_games"]
+    participants = ("p.tid" if player_teams else "NULL AS tid")
+    for alias, table in (("s", "c_series"), ("g", "c_games")):
+        for key in ("team1", "team2"):
+            field = f"{alias}.{key}" if key in cols[table] else "NULL"
+            participants += f", {field} AS {alias}_{key}"
+    champ = "p.champion" if "champion" in cols["c_player_games"] else "NULL"
+    scored = {"score1", "score2"} <= cols["c_series"]
+    scores = "s.score1, s.score2" if scored else "NULL AS score1, NULL AS score2"
+    sql = (f"SELECT p.sid, p.game_n, p.start_utc, p.kills, p.deaths, p.assists, p.cs, {champ} AS champion,"
+           f" p.opp_tid, s.best_of, s.status, s.ff, g.remake, g.ff AS gff, {scores}, {participants} FROM c_player_games p "
+           f"JOIN c_series s ON s.sid = p.sid JOIN c_games g ON {match} WHERE p.pid = ? AND p.start_utc >= ? "
+           "ORDER BY p.start_utc DESC, p.sid DESC, p.game_n DESC, p.gid LIMIT ?")
     for pid in pids:
-        sql = ("SELECT p.sid, p.game_n, p.start_utc, p.kills, p.deaths, p.assists, p.cs, p.champion, p.opp_tid, s.best_of, s.status, s.ff, g.remake, g.ff AS gff FROM c_player_games p "
-            "JOIN c_series s ON s.sid = p.sid LEFT JOIN c_games g ON g.gid = p.gid WHERE p.pid = ? AND p.start_utc >= ? ORDER BY p.start_utc DESC LIMIT ?")
-        try:
-            rows = con.execute(sql, (pid, since, HISTORY_GAMES)).fetchall()
-        except sqlite3.OperationalError:               # cl-6: a database without the champion column still gives the series (no art)
-            rows = con.execute(sql.replace("p.champion,", "NULL AS champion,"), (pid, since, HISTORY_GAMES)).fetchall()
-        by, order = {}, []
+        rows = con.execute(sql, (pid, since, HISTORY_GAMES)).fetchall()
+        by, order, seen = {}, [], set()
         for r in rows:
-            if r["status"] != "complete" or r["ff"] or r["gff"] or r["remake"]:
+            if (r["status"] != "complete" or r["ff"] or r["gff"] or r["remake"]
+                    or type(r["game_n"]) is not int or not 1 <= r["game_n"] <= 5):
                 continue
+            if player_teams:
+                named = {r["tid"], r["opp_tid"]}
+                pairs = [{r["s_team1"], r["s_team2"]}, {r["g_team1"], r["g_team2"]}]
+                if any(pair != {None} and (len(named) != 2 or not all(named) or not all(pair)
+                       or (pair != named and {_canonical(con, t) for t in pair} != {_canonical(con, t) for t in named}))
+                       for pair in pairs):
+                    continue
             if r["sid"] not in by:
-                by[r["sid"]] = {"date": str(r["start_utc"])[:10], "opp": r["opp_tid"], "best_of": r["best_of"], "games": {}}
+                by[r["sid"]] = {"date": str(r["start_utc"])[:10], "opp": r["opp_tid"], "best_of": r["best_of"],
+                                "sweep": (r["score1"], r["score2"]) in ((2, 0), (0, 2)), "games": {}}
                 order.append(r["sid"])
+            slot = (r["sid"], r["game_n"])
+            if slot in seen:                 # two surviving game IDs for one map cannot identify the played one
+                by[r["sid"]]["games"].pop(r["game_n"], None)
+                continue
+            seen.add(slot)
             by[r["sid"]]["games"][r["game_n"]] = {k: r[k] for k in ("kills", "deaths", "assists", "cs", "champion")}   # champion: card display only (cl-6)
-        ser = [by[s] for s in order[:SERIES_KEEP]]
+        ser = [by[s] for s in order if by[s]["games"]][:SERIES_KEEP]
         for s in ser:
             o = s.pop("opp")
             if o not in names:
@@ -155,13 +192,17 @@ def series_values(series, stat, scope, best_of=None, champs=False):
     out = []
     for s in series or []:
         games = {n: g for n, g in s["games"].items() if n in want}
-        if len(want) == 1 and 1 not in games:
+        if len(want) == 3 and s.get("sweep") and 3 in games:
             continue
-        if len(want) == 2 and len(games) < 2:
+        if len(want) >= 2 and (s.get("best_of") == 1 or best_of == 1):
             continue
-        if len(want) == 3 and (len(games) < 2 or (s.get("best_of") or 3) < 3):
+        if len(want) == 3 and (s.get("best_of") not in (3, 5) or best_of not in (None, 3, 5)):
             continue
-        if len(want) == 3 and isinstance(best_of, int) and best_of >= 5 and len(games) < 3:
+        # A two-map sweep is the only complete short 1–3 result. A missing
+        # middle game, substitution, or partial best-of-five is not a sweep.
+        if len(games) != len(want) and not (
+                len(want) == 3 and best_of in (None, 3) and s.get("best_of") == 3
+                and set(games) == {1, 2} and s.get("sweep", True)):
             continue
         vals = [_value(stat, games[n]) for n in sorted(games)]
         if any(v is None for v in vals):
@@ -209,6 +250,10 @@ def _offered(sides, name):
 
 
 def offer_rev(x, raw):
+    if x.get("inventory_until"):
+        link = raw["link"]
+        return "d-" + _hash(x["key"], raw["line_id"], link["sid"], link["pid"], x["line"], x["sides"],
+                            x["stat"], x["scope"], x["start"], x["best_of"], x["team"], x["opponent"], x["role"])
     return "d-" + _hash(x.get("platform"), raw.get("market_key"), x.get("line"), x.get("line_type"), x.get("sides"), x.get("start"))
 
 
@@ -329,6 +374,61 @@ def _line_usual(b, member_row, fid=None):
         return None
 
 
+QUOTE_WAIT = "The book has a line. A matching forecast is still pending."
+
+
+def _inventory(srv, r, key, board, now):
+    """A confirmed current source quote, without a saved read or a receipt path."""
+    terms, link = r.get("quote_only"), r.get("link")
+    book, stat, scope = r.get("platform"), r.get("stat"), r.get("scope")
+    line, bo, sides = r.get("line"), r.get("best_of"), r.get("sides")
+    if (not isinstance(terms, dict) or not isinstance(link, dict) or r.get("forecast") or r.get("ud_fantasy")
+            or terms.get("sport") != "lol" or terms.get("stat") != stat or terms.get("scope") != scope
+            or stat not in ("kills", "assists", "deaths") or scope not in PERIOD
+            or type(bo) is not int or bo not in (1, 3, 5) or {"Maps 1-2": 3, "Maps 1-3": 5}.get(scope, bo) != bo
+            or link.get("status") != "matched" or not link.get("pid") or not link.get("sid")
+            or not all(r.get(k) for k in ("line_id", "player", "team", "opponent"))
+            or r.get("market_type") != "single" or book not in LABEL
+            or r.get("odds_type") != ("balanced" if book == "underdog" else "standard")
+            or type(line) not in (int, float) or not math.isfinite(line) or line < 0
+            or not isinstance(sides, dict) or any(not isinstance(sides.get(k, {}), dict) for k in ("higher", "lower"))):
+        return None
+    if r.get("hold") and not (isinstance(r["hold"], dict) and r["hold"].get("v") == "lnk-1"
+                              and terms.get("changed") is True):
+        return None
+    checked, cycle = r.get("quote_checked_at"), board.get("forecasts_at")
+    if (not esports_stale.fresh(checked, QUOTE_MAX_AGE_S, now)
+            or not esports_stale.fresh(cycle, esports_stale.LOL_FORECAST_MAX_AGE_S, now)
+            or not esports_stale.lol_row_fresh(checked, board, now)
+            or (board.get("feeds") or {}).get(book) != checked):
+        return None
+    start, posted = _ts(r.get("series_start")), _ts(terms.get("posted"))
+    if not start or not posted:
+        return None
+    lock = min(start, posted)
+    until = min(lock.timestamp(), esports_stale.lol_row_until(checked, board), esports_stale.ts(checked) + QUOTE_MAX_AGE_S)
+    rows = srv._lol_sides(book, sides)
+    if now >= until or not any(side["offered"] for side in rows):
+        return None
+    if book == "underdog":
+        for k in ("higher", "lower"):
+            side = sides.get(k)
+            if not side or side.get("status") != "active":
+                if side and side.get("status") is None:
+                    return None
+                continue
+            try:
+                v = float(side["payout_multiplier"])
+            except (KeyError, TypeError, ValueError):
+                return None
+            if not math.isfinite(v) or v <= 0:
+                return None
+    return dict(key=key, platform=book, platform_label=LABEL[book], player=r["player"], role=r.get("role"),
+                team=r["team"], opponent=r["opponent"], event=r.get("competition"), best_of=bo,
+                start=lock.isoformat(), stat=stat, stat_name=stat.title(), scope=scope, line_type="Standard",
+                line=line, sides=rows, line_checked=checked, line_seen=r.get("quote_seen_at"), inventory_until=until)
+
+
 def _build(srv):
     path = Path(srv.LOL_CENTER) / "board.json"
     try:
@@ -341,38 +441,94 @@ def _build(srv):
     body = srv.lol_member_board()
     if body is None:
         raise Down("member board")
-    if _SNAP["mtime"] == mt and _SNAP["body"] is not None and not aged and _SNAP.get("src") is body:
+    now = esports_stale.clock()
+    if (_SNAP["mtime"] == mt and _SNAP["body"] is not None and not aged and _SNAP.get("src") is body
+            and now < _SNAP.get("fantasy_until", float("inf"))):
         _SNAP["at"] = time.time()
         return 200, _SNAP["body"]
     member = json.loads(body)
     raw = {}
     bdoc = json.loads(path.read_text(encoding="utf-8"))
     fresh_board = {"forecasts_at": bdoc.get("forecasts_at")} if "forecasts_at" in bdoc else {}
+    fantasy, extra, pending, until = {}, [], set(), float("inf")
     for r in bdoc.get("rows") or []:
         if r.get("market_key"):
             raw[srv._lol_key(r.get("platform"), r["market_key"])] = {"market_key": r["market_key"], "link": r.get("link") or {}, "fid": (r.get("forecast") or {}).get("id"), "line_id": r.get("line_id"),
                                                                      "fc_line": (r.get("forecast") or {}).get("line"), "market_type": r.get("market_type"), "stat": r.get("stat"), "ud_link": None,
                                                                      "nb": (r.get("forecast") or {}).get("nb_size"),
                                                                      "gi": card_grade_inputs.lol_inputs(r.get("forecast")),
-                                                                     "lu": r.get("line_vs_usual")}
+                                                                     "lu": r.get("line_vs_usual"), "prices": r.get("price_ladder"),
+                                                                     "price_anchor": (r.get("line"), r.get("scope"), r.get("quote_checked_at"))}
+            if r.get("quote_only"):
+                key = srv._lol_key(r.get("platform"), r["market_key"])
+                pending.add(key)
+                if row := _inventory(srv, r, key, bdoc, now):
+                    extra.append(row)
+                    until = min(until, row["inventory_until"])
+            elif r.get("ud_fantasy"):
+                key = srv._lol_key(r.get("platform"), r["market_key"])
+                row = workspace_lol_fantasy.candidate(srv, r, key, bdoc, now)
+                if row:
+                    fantasy[key] = row, r["ud_fantasy"]
     pids, series, canon = sorted({r["link"]["pid"] for r in raw.values() if r["link"].get("pid")}), {}, {}
     try:
         con = _open(srv)
         try:
             canon = {p: _canonical(con, p) for p in pids}
             series = read_series(con, sorted(set(canon.values())))
+            if fantasy:
+                labels, teams = {}, {}
+
+                def team_id(db, tid):
+                    if tid not in teams:
+                        teams[tid] = _canonical(db, tid)
+                    return teams[tid]
+
+                def team_name(tid):
+                    if tid not in labels:
+                        name = con.execute("SELECT label FROM entities WHERE eid=?", (team_id(con, tid),)).fetchone()
+                        labels[tid] = name[0] if name else ""
+                    return labels[tid]
+
+                for key, (row, terms) in fantasy.items():
+                    meta = raw[key]
+                    sid, pid = meta["link"]["sid"], canon[meta["link"]["pid"]]
+                    scope = row["fantasy_scope"]
+                    games, point = workspace_lol_fantasy.history(con, pid, sid, row["best_of"], now, team_name,
+                                                               scope=scope, canonical=team_id)
+                    ref = ud_esports.source("lol", sid, pid, row["start"], scope=scope)
+                    ref.update(posted=terms["posted"], team=terms["tid"], best_of=row["best_of"])
+                    meta.update(verified_maps=games, point=point, fantasy_result=ref)
+                    extra.append(row)
+                    until = min(until, _ts(row["start"]).timestamp(), esports_stale.lol_row_until(row["line_checked"], bdoc))
         finally:
             con.close()
     except (Down, sqlite3.Error):               # the board stands without past games; hit rates are left out, never zero
         series = _SNAP.get("series") or {}
     records, index, props = [], {}, {}
-    for x in member.get("rows") or []:
+    standard = [x for x in member.get("rows") or [] if x.get("stat") != ud_esports.LOL and x.get("key") not in pending]
+    for x in standard + extra:
         r = raw.get(x.get("key"))
         if r is None or x.get("line") is None:
             continue
         pid = canon.get(r["link"].get("pid"), r["link"].get("pid"))
-        values = series_values(series.get(pid), x.get("stat"), x.get("scope"), _bo(x.get("best_of")))
+        values = (r["verified_maps"] if "verified_maps" in r else
+                  series_values(series.get(pid), x.get("stat"), x.get("scope"), _bo(x.get("best_of"))))
         rec = board_parity.attach(offer_sides.apply(record_of(x, r, values)))     # os-3 (offer_sides) + 4.16 parity numbers, only while a SCOUT_PARITY_* row flag is on
+        if x.get("inventory_until"):
+            rec.update(inventory_only=True, inventory_until=x["inventory_until"], forecast_pending=True,
+                       research_only=True, view_only=True, slip_ok=False)
+            rec["scout"].update(side=None, p_side=None, p_over=None, p_under=None, p_push=None, grade=None,
+                                units=None, projection=None, model_version=None, forecast_at=None,
+                                read_rev="r-" + _hash("source", rec["offer"]["revision"]),
+                                hold=dict(code="av_lol_forecast", short="Line only", label="Line only", reason=QUOTE_WAIT),
+                                validation=dict(kind="live", label="Line only", detail=QUOTE_WAIT))
+        if "verified_maps" in r:
+            ref = ud_esports.bind_offer(rec, r["fantasy_result"])
+            if not ud_esports.binds(rec, ref):
+                continue
+            rec.update(research_only=True, slip_ok=False)
+            workspace_points.attach(rec, r.get("point"))
         import payout_modifiers
         payout_modifiers.attach(rec)              # pmod-1: this line's modifier and each side's own break-even (display only)
         records.append(rec)
@@ -385,11 +541,19 @@ def _build(srv):
               # "Behind the grade" (card_grade_inputs.py, server side only - never in the board body): the saved forecast's own inputs
               "gi": r.get("gi") or {}, "lean": str(x.get("grade") or "").startswith("Lean"),
               "fresh_board": fresh_board}      # es-stale-1211: the board's forecast-cycle time, for check_leg's actionable rule
+        if "verified_maps" in r:
+            ix.update(verified_maps=values, fantasy_result=ref)
         ix["portrait_linked"] = r["link"].get("status") == "matched" and r.get("market_type") == "single"
+        if (ix["portrait_linked"] and ix["platform"] == "underdog" and ix["lt"] == "standard"
+                and r.get("prices") and r["price_anchor"] == (ix["line"], ix["scope"], ix["checked"])):
+            ix["prices"] = r["prices"]
         lu = _line_usual(r.get("lu"), x, r.get("fid"))
         if lu:
             ix["lu"] = lu                      # lu-1 card block, server side only (never in the board body)
-        if rec["scout"].get("hold"):
+        if x.get("inventory_until"):
+            ix.update(fid=None, po=None, pu=None, nb=None, gi={}, inventory_until=x["inventory_until"])
+            ix.pop("lu", None)
+        elif rec["scout"].get("hold"):
             ix.update(fid=None, po=None, pu=None, one_sided=rec["scout"]["hold"]["label"])
         index[(x.get("platform"), x.get("key"))] = ix
         props.setdefault((ix["eid"], ix["pkey"], ix["stat"], ix["period"]), []).append((x.get("platform"), x.get("key")))
@@ -405,7 +569,7 @@ def _build(srv):
     if _SNAP["body"] == out and _SNAP.get("portrait_sources") == (bdoc.get("portrait_sources") or {}):
         out = _SNAP["body"]
     _SNAP.update(at=time.time(), mtime=mt, body=out, index=index, props=props, feeds=feeds, series=series, gen=_SNAP["gen"] + 1, ua=_ua_key(), src=body,
-                 portrait_sources=bdoc.get("portrait_sources") or {})
+                 portrait_sources=bdoc.get("portrait_sources") or {}, fantasy_until=until)
     return 200, out
 
 
@@ -475,6 +639,8 @@ def check_leg(srv, leg, now):
     label = LABEL.get(book, book)
     if x is None:
         return {"ok": False, "problems": [_pr(1, "gone", "This line is no longer on the board.")], "current": None}
+    if x.get("inventory_until"):
+        return {"ok": False, "problems": [_pr(1, "not_gradable", QUOTE_WAIT)], "current": None}
     problems = []
     checked = _ts(x["checked"])
     if checked is None or not -60 <= (now - checked).total_seconds() <= QUOTE_MAX_AGE_S:
@@ -555,11 +721,18 @@ def result_of(row, side):
 
 def settle(srv, rows):
     """The latest lol_settlements version per unit. A file that cannot be read raises, and every result stays as it was."""
+    fantasy = [w for w in rows if w["ref"].get("kind") == "box"]
+    rows = [w for w in rows if w["ref"].get("kind") != "box"]
     units = sorted({w["ref"]["unit"] for w in rows})
-    if not units:
+    if not units and not fantasy:
         return {}
     con = _open(srv)
+    out = {}
     try:
+        for w in fantasy:
+            result = workspace_lol_fantasy.result(con, w, _canonical, _hash)
+            if result:
+                out[w["settle_key"]] = result
         latest = {}
         for i in range(0, len(units), 200):
             part = units[i:i + 200]
@@ -567,7 +740,6 @@ def settle(srv, rows):
                 latest[r["unit_key"]] = r
     finally:
         con.close()
-    out = {}
     for w in rows:
         r = latest.get(w["ref"]["unit"])
         if r is None:
@@ -680,14 +852,17 @@ def context_of(member_row):
 def line_doc(srv, book, rid, snap=None):
     snap = _SNAP if snap is None else snap
     x = snap["index"].get((book, rid))
-    if x is None:
+    now = esports_stale.clock()
+    if x is None or x.get("inventory_until", float("inf")) <= now:
         return 404, {"error": "not found"}
     rec = json.loads(x["rec"])
-    values = series_values(snap["series"].get(x["pid"]), x["stat"], x["scope"], _bo((rec.get("event") or {}).get("best_of")), champs=True)
+    values = (x["verified_maps"] if "verified_maps" in x else
+              series_values(snap["series"].get(x["pid"]), x["stat"], x["scope"],
+                            _bo((rec.get("event") or {}).get("best_of")), champs=True))
     books = []
     for bk, i in snap["props"].get((x["eid"], x["pkey"], x["stat"], x["period"]), []):
         o = snap["index"].get((bk, i))
-        if o is not None:
+        if o is not None and now < o.get("inventory_until", float("inf")):
             r = json.loads(o["rec"])
             books.append({"platform": bk, "platform_label": r["offer"]["platform_label"], "row_id": i, "key": r["key"], "line": o["line"], "line_type": o["lt"], "over": r["offer"]["over"], "under": r["offer"]["under"],
                           "seen_at": r["offer"]["seen_at"], "scout_side": o["side"], "p_side": r["scout"]["p_side"], "grade": r["scout"]["grade"]})
@@ -701,6 +876,10 @@ def line_doc(srv, book, rid, snap=None):
            "h2h": workspace_h2h.h2h(values, rec["player"]["opponent"], x["line"]),
            "context": context_of(x["member"]), "market": {"available": False, "reason": "LoL lines carry no market price."},
            "lol_card": lol_card(x["member"])}
+    if (book == "underdog" and x.get("prices") and not rec.get("stale")
+            and (snap.get("feeds") or {}).get(book, {}).get("state") == "ok"):
+        if prices := ud_prices.fresh(x["prices"], rec["event"].get("lock_utc") or x.get("start")):
+            doc["price_ladder"] = prices
     if x.get("lu"):
         doc["line_vs_usual"] = x["lu"]                 # lu-1 card block (block + headline), absent when there is none
     try:                                            # "Behind the grade": the record's numbers + the saved forecast's inputs (display only)

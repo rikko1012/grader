@@ -115,9 +115,12 @@
   function legStake(leg) {
     var x = leg.querySelector('[data-u="leg-x"]'), read = leg.querySelector('.sb-read');
     if (!x || !read) return;
-    var r = legIndex()[x.getAttribute('data-id')];
+    /* A validated draft with no stake must stay that way. legIndex keys
+       omit the provider revision, so use the matching row's clock too. */
+    var checked = leg.dataset.draftTerms === '1';
+    var r = checked ? null : legIndex()[x.getAttribute('data-id')];
     /* live lock countdown pill (PickFinder builder parity, peers.md #17) */
-    var lock = r && r.event ? fmtLock(r.event.lock_utc || r.event.start_utc) : null;
+    var lock = checked ? fmtLock(leg.dataset.draftLock) : r && r.event ? fmtLock(r.event.lock_utc || r.event.start_utc) : null;
     var lkEl = leg.querySelector('.sb-lock'), pick = leg.querySelector('.u-leg-pick');
     if (lock && pick) {
       if (!lkEl) { lkEl = document.createElement('span'); lkEl.className = 'sb-lock'; pick.appendChild(lkEl); }
