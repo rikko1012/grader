@@ -25,8 +25,12 @@ def save_stream(path, blocks, at):
     parts = {s:pp_slate._Part() for s in SPORT_IDS.values()}
     seen,apps,games,ids,users = set(),{},{},set(),set()
     needed=defaultdict(set)
+    from . import slate_envelope
+    page = {}
     sent = 0
     for k,array,r in jsonstream.members(blocks):
+        if k in slate_envelope.FIELDS:
+            slate_envelope.observe(page, k, array, r, jsonstream.START)
         if not array or r is jsonstream.START:
             if k in seen or (not array and k in FIELDS):
                 raise ValueError("invalid index")
@@ -72,6 +76,7 @@ def save_stream(path, blocks, at):
             if lid in parts and rid in needed[lid]:
                 needed[lid].remove(rid)
                 parts[lid].add(k,r)
+    slate_envelope.check(page, sent)
     if not set(FIELDS)<=seen or not sent or not games or not apps or any(needed.values()):
         raise ValueError("truncated Underdog index")
     header = pp_slate._publish(path,parts,at,sent)

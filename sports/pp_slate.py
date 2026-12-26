@@ -120,8 +120,12 @@ def save_stream(path, blocks, at, wanted=None):
     team_names, by_team = {}, defaultdict(set)
     rows_of, name_of = defaultdict(int), {}
     meta = None
+    from . import slate_envelope
+    page = {}
     sent = 0
     for k,array,r in jsonstream.members(blocks):
+        if k in slate_envelope.FIELDS:
+            slate_envelope.observe(page, k, array, r, jsonstream.START)
         if not array or r is jsonstream.START:
             if k in seen:
                 raise ValueError("duplicate field")
@@ -185,6 +189,7 @@ def save_stream(path, blocks, at, wanted=None):
             got.add(ref)
             for lid in refs[ref]:
                 parts[lid].add(k,r)
+    slate_envelope.check(page, sent)
     if (not sent or not {"included","data","meta"} <= seen or not isinstance(meta,dict)
             or meta.get("current_page") != 1 or meta.get("total_pages") != 1
             or (meta.get("total_count") is not None and meta["total_count"]!=sent)

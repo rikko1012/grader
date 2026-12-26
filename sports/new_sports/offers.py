@@ -52,10 +52,16 @@ def prizepicks(body,sport,observed_at,league=None):
     now=utc(observed_at);want=str(league or PP_LEAGUES.get(sport))
     if sport not in PP_LEAGUES or not now or not isinstance(body.get('data'),list):
         raise ValueError('invalid source index/sport/time')
+    from .. import slate_envelope
+    slate_envelope.check(body, len(body['data']))
     inc={(x.get('type'),str(x.get('id'))):x for x in body.get('included',[])}
     unique = college_fixture.unique_resources(sport, body.get("included", []))
     rows=[];excluded={}
-    def skip(why):excluded[why]=excluded.get(why,0)+1
+    from .source_counts import Capture
+    audit=Capture()
+    def skip(why):
+        excluded[why]=excluded.get(why,0)+1
+        audit.reject(why)
     # ns-refusals-1212: each game's teams as the provider itself labels them (abbreviation -> market + nickname, e.g.
     # IND -> 'Indiana Hoosiers'), read from the players it lists in that same game. Exact provider labels, identity only;
     # an abbreviation with two different labels in one game names nobody.
@@ -72,11 +78,14 @@ def prizepicks(body,sport,observed_at,league=None):
         def item(k):
             r=ref(k);return (inc.get((r.get('type'),str(r.get('id')))) or {}).get('attributes') or {}
         player=item('new_player');game=item('game');duration=item('duration').get('name')
-        if str(ref('league').get('id'))!=want or str(player.get('league_id'))!=want:skip('league_mismatch');continue
+        if str(ref('league').get('id'))!=want or str(player.get('league_id'))!=want:
+            audit.observe(None,None,a.get('stat_type'),duration)
+            skip('league_mismatch');continue
         stat,scope=period(sport,a.get('stat_type',''),duration)
         combo=(sport=='cod' and player.get('combo') is True and a.get('stat_type')=='MAPS 1-2 Kills (Combo)'
                and duration=='MAPS 1-2' and len(str(player.get('display_name') or player.get('name') or '').split(' + '))==2)
         if combo:stat,scope='combo_kills','maps1_2'
+        audit.observe(stat,scope,a.get('stat_type'),duration)
         if not stat:skip('unsupported_market_period');continue
         start=utc(a.get('start_time') or game.get('start_time'));line=number(a.get('line_score'))
         if not start or start<=now or line is None:skip('invalid_or_started');continue
@@ -118,4 +127,5 @@ def prizepicks(body,sport,observed_at,league=None):
                 row["opponent_name"] = label
         row['revision']=hashlib.sha256(json.dumps({k:v for k,v in row.items() if k not in ('observed_at','source_updated_at','opponent_name')},sort_keys=True).encode()).hexdigest()
         rows.append(row)
-    return {'offers':rows,'excluded':excluded,'received':len(body['data'])}
+    return {'offers':rows,'excluded':excluded,'received':len(body['data']),
+            'market_audit':audit.report(rows,len(body['data']))}

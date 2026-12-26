@@ -407,6 +407,36 @@ def _retry_after_s(value):
         return None
 
 
+def _check_market_response(platform, http, body):
+    """Only a successful, complete answer can remove open markets."""
+    if http != 200 or not isinstance(body, dict) or body.get("error") or body.get("errors"):
+        raise ValueError("invalid market response")
+    pp = platform == "prizepicks"
+    rows = body.get("data" if pp else "over_under_lines")
+    if not isinstance(rows, list):
+        raise ValueError("missing market list")
+    ids = set()
+    for row in rows:
+        key = row.get("id") if isinstance(row, dict) else None
+        if type(key) not in (str, int) or not key or str(key) in ids:
+            raise ValueError("invalid market identity")
+        ids.add(str(key))
+    meta, links = body.get("meta", {}), body.get("links", {})
+    if (not isinstance(meta, dict) or not isinstance(links, dict)
+            or any(links.get(k) for k in ("next", "prev", "previous"))):
+        raise ValueError("incomplete market links")
+    for page in (body, meta, body.get("pagination", {}), meta.get("pagination", {})):
+        if (not isinstance(page, dict) or any(page.get(k) for k in
+                ("partial", "truncated", "errors", "error", "has_more", "next_page"))
+                or page.get("current_page") not in (None, 1) or page.get("total_pages") not in (None, 1)
+                or page.get("total_count") not in (None, len(rows))):
+            raise ValueError("incomplete market page")
+    resources = ("included",) if pp else ("appearances", "players")
+    if rows and (any(not isinstance(body.get(k), list) or not body[k] for k in resources)
+                 or not pp and not any(isinstance(body.get(k), list) and body[k] for k in ("games", "solo_games"))):
+        raise ValueError("missing market references")
+
+
 def _fetch_parse(platform, fetcher):
     at = store.now_iso()
     http, raw, err = None, None, None
@@ -415,6 +445,7 @@ def _fetch_parse(platform, fetcher):
     try:
         http, raw = (fetcher or fetch)(platform)
         body = json.loads(raw)
+        _check_market_response(platform, http, body)
         offers = PARSERS[platform](body)
         if platform == "prizepicks":
             try:

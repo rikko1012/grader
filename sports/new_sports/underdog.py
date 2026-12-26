@@ -30,6 +30,8 @@ def parse(body,sport,observed_at):
     if sport not in SPORT_IDS or not utc(observed_at):raise ValueError('unsupported sport/time')
     if any(not isinstance(body.get(k),list) for k in ('appearances','games','players','over_under_lines')):
         raise ValueError('Underdog index schema missing')
+    from .. import slate_envelope
+    slate_envelope.check(body, len(body['over_under_lines']))
     now=utc(observed_at);apps={str(a['id']):a for a in body['appearances']};players={str(p['id']):p for p in body['players']}
     games={str(g['id']):g for g in body['games']};rows=[];excluded={}
     # lc-1212: which provider markets were dropped as unsupported (stat|match type), so a fully excluded board names its cause
@@ -39,7 +41,11 @@ def parse(body,sport,observed_at):
     if sport=='cbb':
         from .cbb_roster import provider_number, unique_provider_numbers
         unique=unique_provider_numbers(body['players'])
-    def skip(why):excluded[why]=excluded.get(why,0)+1
+    from .source_counts import Capture
+    audit=Capture()
+    def skip(why):
+        excluded[why]=excluded.get(why,0)+1
+        audit.reject(why)
     for line in body['over_under_lines']:
         ou=line.get('over_under') or {};stat=ou.get('appearance_stat') or {}
         app=apps.get(str(stat.get('appearance_id'))) or {};player=players.get(str(app.get('player_id'))) or {}
@@ -47,6 +53,7 @@ def parse(body,sport,observed_at):
         mk,scope=EXACT_MARKETS[sport].get(stat.get('stat'),(None,None)) if sport in EXACT_MARKETS else (markets.UD[family].get(stat.get('stat')),'full_game')
         if not mk:
             mk,scope=ud_periods.resolve(sport,stat.get('stat'))
+        audit.observe(mk,scope,stat.get('stat'),stat.get('match_type'))
         if player.get('sport_id')!=SPORT_IDS[sport] or game.get('sport_id')!=SPORT_IDS[sport]:skip('league_mismatch');continue
         # ESPORTS is a multi-title provider hub. Exact CoD tag + same team
         # across player, appearance and event are required for this adapter.
@@ -118,4 +125,5 @@ def parse(body,sport,observed_at):
             if number_seen is not None:
                 row['cbb_number']=number_seen
         rows.append(row)
-    return {'offers':rows,'excluded':excluded,'excluded_markets':markets_out,'received':len(body['over_under_lines'])}
+    return {'offers':rows,'excluded':excluded,'excluded_markets':markets_out,'received':len(body['over_under_lines']),
+            'market_audit':audit.report(rows,len(body['over_under_lines']))}

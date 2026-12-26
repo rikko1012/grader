@@ -152,6 +152,7 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
             body=reader(sport)
             observed=datetime.fromtimestamp(now,timezone.utc).isoformat() if fixed_now else datetime.now(timezone.utc).isoformat()
             parsed=parser(body,sport,observed)
+            audit=parsed.pop("market_audit",{})
             ensure_quote_history(directory,sport)
             board=_inventory(sport,platform,observed,parsed)
             save(directory/('offers.json' if platform=='prizepicks' else 'underdog-offers.json'),board)
@@ -166,7 +167,7 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
                     history_error='quote_archive_error'
             except Exception as exc:history_error=type(exc).__name__
             result={'status':'captured','platform':platform,'sport':sport,'offers':len(parsed['offers']),
-                    'received':parsed['received'],'excluded':parsed['excluded'],
+                    'received':parsed['received'],'excluded':parsed['excluded'],'observed_at':observed,**audit,
                     **({'excluded_markets':parsed['excluded_markets']} if parsed.get('excluded_markets') else {}),
                     'history_error':history_error}
             # An empty board can gain markets at any time. Revisit in five
@@ -299,6 +300,7 @@ def _publish_series(root, sport, snap, platform, league, parser, prefix):
     body = snap.league(league)
     parsed = parser(body,sport,snap.observed,**({'league':league} if platform=='prizepicks' and league!=PP_LEAGUES[sport] else {}))
     observed = snap.observed
+    audit = parsed.pop("market_audit", {})
     directory.mkdir(parents=True,exist_ok=True)
     save(directory/(prefix+'offers.json'),_inventory(sport,platform,observed,parsed))
     player_images.remember(directory,sport,platform,body)
@@ -313,6 +315,7 @@ def _publish_series(root, sport, snap, platform, league, parser, prefix):
         problem = type(exc).__name__
     return {'status':'captured','platform':platform,'sport':sport,'offers':len(parsed['offers']),
             'received':parsed['received'],'excluded':parsed['excluded'],'history_error':problem,
+            'observed_at':observed,**audit,
             'source':'combined','checked_at':snap.at,
             **({'excluded_markets':parsed['excluded_markets']} if parsed.get('excluded_markets') else {})}
 

@@ -14,6 +14,7 @@ def status(root, *, env=None, now=None):
     env = os.environ if env is None else env
     now = time.time() if now is None else now
     from .offers import PP_LEAGUES
+    from . import source_counts
     from .underdog import SPORT_IDS
     out = []
     for platform, suffix, sports, flag in (
@@ -48,6 +49,7 @@ def status(root, *, env=None, now=None):
                     if isinstance(excluded, dict):
                         row['excluded'] = {k: v for k, v in list(excluded.items())[:32]
                                            if k.isidentifier() and len(k) <= 64 and type(v) is int and v >= 0}
+                    row.update(source_counts.status(data))
                     row['within_quote_window'] = 0 <= age <= MEMBER_TTL_S
                     row['over_member_ttl'] = age > MEMBER_TTL_S
                 if data.get('status') == 'retry_scheduled':
@@ -78,6 +80,12 @@ def alerts(rows, uptime_s=0):
     out = []
     for row in rows:
         state = row.get('state')
+        if state in ('fresh', 'empty') and (row.get('accounted') is False
+                or row.get('market_counts_invalid') or row.get('market_truncated')):
+            detail = {k: row[k] for k in ('platform', 'sport', 'observed_at', 'received', 'offers',
+                      'unaccounted', 'overcounted', 'market_truncated', 'market_counts_invalid') if k in row}
+            code = 'new_sports_capture_loss' if row.get('accounted') is False else 'new_sports_capture_incomplete'
+            out.append({'level': 'warn', 'code': code, 'detail': detail})
         if state in ('fresh','empty') or (state == 'missing' and uptime_s <= 1800):
             continue
         out.append({'level':'warn', 'code':'new_sports_capture_unhealthy', 'detail':row})
