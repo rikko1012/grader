@@ -606,6 +606,20 @@ def _tennis_player_log(offer, checked, catalogs, ramps, now, registry=None):
         return block
 
 
+def _athlete_log_count(live, members, players, now):
+    """Current card-only singles history, separate from verified fixture samples."""
+    from offer_contracts import tennis_player_log
+    count = 0
+    for k in live:
+        entry, offer = players[k], members.get(k)
+        if (not offer or not entry.get('athlete_log') or any(entry.get(f) for f in
+                ('identity', 'games', 'error', 'draw_withdrawn', 'schedule_history'))):
+            continue
+        if tennis_player_log.games(offer, entry['athlete_log'], now):
+            count += 1
+    return count
+
+
 def _publish(sport, budget_s=20, results_at=None):
     from . import expansion_history as history
     from .contracts import parse_utc
@@ -1159,6 +1173,8 @@ def _publish(sport, budget_s=20, results_at=None):
                deferred_by_time=after_deadline)
     if draw:
         out["schedule_history"] = sum(bool(players[k].get("schedule_history")) for k in live)
+    if sport == 'tennis':
+        out['member_athlete_logs'] = _athlete_log_count(live, members, players, parse_utc(now_utc()).timestamp())
     if sport == 'tennis' and draw_links:
         out.update(draw_retry_candidates=len(recovered),
                    draw_recovered=sum(bool(players.get(k, {}).get('identity')) for k in recovered))

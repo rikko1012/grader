@@ -164,14 +164,15 @@ def prematch(body, catalogs, observed_at):
     return match['event_id'], entry
 
 
-def offered_events(directory, catalogs):
+def offered_events(directory, catalogs, *, missing=None, now=None):
     """ESPN tennis event ids that a current board offer resolves to (the existing exact resolve())."""
     import json
     from .expansion_history import resolve
     try:
         snapshot = directory / 'board.json'
         from .expansion_board import board_limit, read_board
-        offers = read_board(snapshot).get('offers', []) if snapshot.stat().st_size <= board_limit('tennis') else []
+        doc = read_board(snapshot) if snapshot.stat().st_size <= board_limit('tennis') else {}
+        offers = doc.get('offers', [])
     except (OSError, ValueError):
         return set()
     matches = [m for rows in catalogs.values() for m in rows.values() if m.get('status') == 'scheduled']
@@ -183,7 +184,53 @@ def offered_events(directory, catalogs):
             continue
         if ident:
             found.add(ident['event_id'])
+        elif missing is not None and doc.get('sport') == 'tennis':
+            # Only a scheduling hint. The existing parser still has to prove
+            # both players, the event and every set score before saving data.
+            from .contracts import parse_utc
+            from offer_contracts import tennis_player_log
+            try:
+                if offer.get('stat') not in ('aces', 'double_faults', 'breakpoints_won', 'fantasy_tennis'):
+                    continue
+                source = doc['sources'][offer['platform']]
+                pid = tennis_player_log.athlete(offer)
+                if (pid and source.get('ok') is True and not source.get('carried')
+                        and offer.get('offer_id') and offer.get('revision')
+                        and 0 <= (now - parse_utc(offer['observed_at'])).total_seconds() < 300
+                        and now < parse_utc(offer['start'])):
+                    missing.add((pid, offer['player']))
+            except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
+                continue
     return found
+
+
+def _serve_order(queue, catalogs, missing):
+    """Bring forward one unchecked final per reviewed player, at most four.
+
+    This only reorders independently resolved candidates. Keep every other
+    row in its original order and leave upcoming matches and retries alone.
+    """
+    first, rest = [], []
+    waiting = set(missing)
+    for row, event_id in queue:
+        if waiting and len(first) < 4 and not row.get('checked_at') and not row.get('attempt_at'):
+            match = catalogs.get(row['tour'], {}).get(event_id) or {}
+            if (match.get('event_id') == event_id and match.get('competition') == row['tour']
+                    and match.get('status') == 'final' and match.get('source_status') in (None, 'STATUS_FINAL')
+                    and not match.get('doubles') and not match.get('is_double') and not match.get('canceled')):
+                participants, scores = match.get('participants'), match.get('set_scores')
+                people = {(p['id'], p['name']) for p in participants if isinstance(p, dict)
+                          and isinstance(p.get('id'), str) and isinstance(p.get('name'), str)
+                          and p['name'] and p['id']} if isinstance(participants, list) else set()
+                if (len(people) == 2 and len(participants) == 2 and not waiting.isdisjoint(people)
+                        and isinstance(scores, dict) and len(scores) == 2 and set(scores) == {p[0] for p in people}
+                        and all(isinstance(s, list) and s for s in scores.values())
+                        and len({len(s) for s in scores.values()}) == 1):
+                    first.append(row)
+                    waiting.difference_update(people)
+                    continue
+        rest.append(row)
+    return first + rest
 
 
 def load_contexts(directory):
@@ -336,7 +383,9 @@ def collect_details(catalogs, get, persist, directory, research=True):
             row['checked_at'] = now_utc()
         # Pre-match context for OFFERED upcoming matches first (at most 4 details a run, each re-read every 6 h),
         # so a long finals backlog on a new store cannot starve it; the finals stats take the rest of the budget.
-        offered = offered_events(directory, catalogs) if research else set()
+        import os
+        missing = set() if os.getenv('SPORTS_TENNIS_SERVE_PRIORITY', '1') == '1' else None
+        offered = offered_events(directory, catalogs, missing=missing, now=now) if research else set()
         todo = []
         for m in (upcoming.values() if research else ()):
             joined = _pair_event([m['player'], m['opponent']], m['start'], catalogs, m['tour'])
@@ -356,10 +405,14 @@ def collect_details(catalogs, get, persist, directory, research=True):
                 row['checked_at'] = now_utc()
             except (net.HttpError, ValueError, OSError) as e:
                 errors.append(type(e).__name__)
-        todo = [m for m in pending.values() if due(m.get('checked_at'), 86400) and due(m.get('attempt_at'), 1800)
-                and resolve({**m, 'sport':'tennis'}, list(catalogs.get(m['tour'], {}).values()))]
-        todo.sort(key=lambda m:(m.get('checked_at') or '', -parse_utc(m['start']).timestamp()))
-        for row in todo:
+        queue = []
+        for m in pending.values():
+            if due(m.get('checked_at'), 86400) and due(m.get('attempt_at'), 1800):
+                ident = resolve({**m, 'sport':'tennis'}, list(catalogs.get(m['tour'], {}).values()))
+                if ident:
+                    queue.append((m, ident['event_id']))
+        queue.sort(key=lambda pair: (pair[0].get('checked_at') or '', -parse_utc(pair[0]['start']).timestamp()))
+        for row in _serve_order(queue, catalogs, missing or ()):
             try:
                 body = get(f"https://api.thescore.com/{row['tour']}/matches/{row['id']}", {})
                 row['attempt_at'] = now_utc()
