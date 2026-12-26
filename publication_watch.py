@@ -212,6 +212,37 @@ def alternates(gap, prev, doc, now, index, extras, pages, views):
         gap["alt_closed"] = closed[-LIMIT:]
 
 
+def _losses(state):
+    """Only aggregate the missing bits of this exact, successful publication."""
+    waiting = state.get("waiting")
+    if not waiting or state.get("unread"):
+        return {}
+    samples = state.get("samples") or {}
+    history = forecast = both = sample_left = 0
+    for key, needed in waiting.items():
+        received = samples.get(key)
+        if type(received) is not int or type(needed) is not int:
+            return {}
+        # A partial recovery keeps the original requirements in waiting.
+        # Count only what the most recent refresh has yet to restore.
+        missing = needed & ~received
+        if not 1 <= missing <= 7:
+            return {}
+        if missing & 5:
+            if missing & 2:
+                both += 1
+            else:
+                history += 1
+            if received & 1:
+                sample_left += 1
+        else:
+            forecast += 1
+    # The first three counts partition active. The final count is a subset
+    # whose player-only logs still exist after losing full matchup evidence.
+    return {"losses": {"history_only": history, "dated_forecast_only": forecast,
+                       "both": both, "retained_player_sample": sample_left}}
+
+
 def summary(snap):
     state = snap.get("publication_watch") or {}
     if not (state.get("closed") or state.get("waiting") or state.get("unread")
@@ -227,6 +258,7 @@ def summary(snap):
         except (OSError, ValueError, OverflowError):
             at = None
     return {**{k:state[k] for k in ("alt_open", "alt_closed") if state.get(k)},
+            **_losses(state),
             "active": len(state.get("waiting") or {}),
             "since": state.get("start"), "at": at,
             "retired": state.get("retired", 0), "closed": state.get("closed") or [],
