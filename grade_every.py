@@ -1446,10 +1446,28 @@ def _bound_result(rec, original, lock=None):
     return out
 
 
+def _shared_side(rec, original):
+    """Check an approved one-way CS2 price again when one-1 changed its chance."""
+    if not isinstance(original, dict) or rec is original or original.get("sport") != "cs2":
+        return rec
+    raw = original.get("scout") or {}
+    fact = raw.get("offer_fact")
+    if not isinstance(fact, dict) or fact.get("kind") != "one_sided":
+        return rec
+    sc = rec.get("scout") or {}
+    if sc.get("std") or (sc.get("side"), sc.get("p_side")) == (raw.get("side"), raw.get("p_side")):
+        return rec
+    import offer_sides
+    checked = offer_sides.apply(dict(rec, scout=dict(sc)))
+    if lock := _binding_offer(checked):
+        return dict(_bound_result(checked, checked, lock), slip_ok=False)
+    return rec
+
+
 def _slip_bound(rec, original):
     lock = _binding_offer(original)
     if not lock:
-        return rec
+        return _shared_side(rec, original)
     return dict(_bound_result(rec, original, lock), slip_ok=False)
 
 
@@ -1462,7 +1480,7 @@ def view(rec, read=None, now=None):
         return _restricted_view(rec, "unavailable")
     out = _member_view(rec, read, now)
     if not lock or _soccer_decision(rec):
-        return out
+        return _shared_side(out, rec)
     return _bound_result(out, rec, lock)
 
 

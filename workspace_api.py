@@ -623,7 +623,7 @@ def record_of(x):
     # The board can size an ordinary 0U model letter independently. A veto
     # or an actual cut to zero by _cap_same_result is binding on this app.
     cut = x.get("cap_n") and units_all.positive(x.get("units_full")) and not units_all.positive(units_all.model_units(x))
-    unavailable = x.get("available") is False or x.get("side_unavailable")
+    unavailable = x.get("available") is False or x.get("side_unavailable") or x.get("unavailable")
     veto = x.get("exposure_hold") or cut or x.get("hltv_retry") or unavailable
     units = (units_all.FLOOR if units_all.enabled() and "units_model" in x else 0.0) if held else 0.0 if ga else units_all.current_units(x)
     reason = None if held else GA_STAKE_TEXT if ga else x.get("stake_reason") or x.get("cap_reason")
