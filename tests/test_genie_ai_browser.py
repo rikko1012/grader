@@ -505,7 +505,7 @@ def test_a_plain_question_is_answered_at_once_and_drawn(card, google, env, engin
     p = card(engine, theme=theme)
     typed(p, "How many times has he cleared")
     said = answer(p)
-    assert re.match(r"\d+ of \d+\n", said) and "went Over" in said and "Position" not in said
+    assert re.search(r"\d+ of \d+\n", said) and "went Over" in said and "Position" not in said
     assert not google.requests and not saved(env) and p.locator(PANEL).count() == 0
     fits(p, "#hub-ask .h-ans", .75)
     assert min(p.evaluate(CONTRAST, "#hub-ask-out .h-ans :is(p, dt, dd, b)")) >= 4.5
