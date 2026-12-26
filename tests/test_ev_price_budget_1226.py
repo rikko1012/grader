@@ -97,3 +97,21 @@ def test_oversized_price_is_shared_only_while_the_same_read_is_in_flight(clean, 
     assert sorted(calls) == ["over", "under"]
     assert not ev._FAIR and not ev._SCANNING
     assert ev._priced(None, p, now+1)[1] is not output
+
+def test_no_fair_price_on_one_leg_keeps_the_other_leg_and_reason(clean, monkeypatch):
+    original = ev_board.price_leg
+
+    def no_quote(quotes, side, *args, **kwargs):
+        if side == "under":
+            return {"fair": None, "hidden": "required"}
+        return original(quotes, side, *args, **kwargs)
+
+    monkeypatch.setattr(ev_board, "price_leg", no_quote)
+    now = time.time()
+    p = ev.params({})
+    result = ev._priced(None, p, now)[1]
+    sides = {side: row for (_, side), row in result.items()}
+    assert sides["under"] == (None, "required")
+    assert sides["over"][0] is not None
+    assert ev._priced(None, p, now+.1)[1] is result
+    assert not ev._SCANNING

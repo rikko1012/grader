@@ -557,7 +557,11 @@ def _scan_prices(fkey, legs, p, now):
             res["hidden"] = "weight"
         priced = res["fair"]
         out[(leg["key"], leg["side"])] = same[one] = (priced, res["hidden"])
-        cost += 1024 + 896 * len(priced["sources"]) + 384 * len(priced["dropped"])
+        # An unpriced leg still consumes an entry, but carries no fair book
+        # breakdown. Keep its exclusion reason without losing the priced legs.
+        cost += 1024
+        if priced is not None:
+            cost += 896 * len(priced["sources"]) + 384 * len(priced["dropped"])
     cost += sys.getsizeof(out) + 160 * len(out)
     standard = _plain(p)
     with _LOCK:
