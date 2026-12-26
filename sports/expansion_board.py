@@ -69,7 +69,10 @@ def _current_rows(candidates, sport, instant, deadlines):
 
 
 def _prepared(path, st, now, sport):
-    key = (str(path), st.st_mtime_ns, st.st_size)
+    from . import tennis_current
+    source = (str(path), st.st_mtime_ns, st.st_size)
+    partition = tennis_current.partition(sport)
+    key = (*source, partition)
     instant = now.timestamp()
     with _SNAPSHOT_LOCK:
         hit = _PREPARED.get(key)
@@ -82,11 +85,16 @@ def _prepared(path, st, now, sport):
                 if old[0] == key[0]:
                     del _PREPARED[old]
             hit = None
-        data = dict(_read_snapshot(*key))
+        data = dict(_read_snapshot(*source))
         built = parse_utc(data['built_at']).timestamp()
         if not 0 <= instant - built <= MAX_AGE:
             raise ValueError('prices_stale')
+        data, ladder = tennis_current.apply(data, partition, instant, pp_reduce, board_limit(sport), MAX_AGE)
         rows, deadlines = [], [built + MAX_AGE]
+        sources = data.get("sources")
+        pp = sources.get("prizepicks") if isinstance(sources, dict) else None
+        if partition and isinstance(pp, dict) and pp.get("partition_error"):
+            deadlines.append(instant + 5)
         rows, bad = _current_rows(data['offers'], sport, instant, deadlines)
         data['offers'] = rows
         prices = data.get('game_odds', [])
@@ -115,9 +123,10 @@ def _prepared(path, st, now, sport):
         restamp = not (bad or bad_prices) and all(len(v) <= 1 for v in stamps.values())
         # A source whose read failed and whose last good rows are carried (_carry): its checked_at is the failed
         # read's time, so it must never re-stamp those rows as fresh - no 'unchanged' shortcut for that snapshot.
-        if any(isinstance(s, dict) and s.get('carried') for s in (data.get('sources') or {}).values()):
+        if not isinstance(sources, dict) or any(isinstance(s, dict) and s.get('carried') for s in sources.values()):
             restamp = False
-        _PREPARED[key] = {'data':data, 'body':encoded, 'checked':instant, 'expires':min(deadlines), 'restamp':restamp}
+        _PREPARED[key] = {'data':data, 'body':encoded, 'checked':instant, 'expires':min(deadlines),
+                          'restamp':restamp, 'ladder':ladder}
         return data
 
 
@@ -140,7 +149,10 @@ def research_body(sport, data):
     from offer_contracts import expansion_reliability as reliability
     from . import expansion_ladder
     directory = root(sport)
-    key = (sport, data.get('version'), data.get('built_at'), reliability.enabled(), _signature(directory / 'research.json'),
+    sources = data.get("sources")
+    pp = sources.get('prizepicks') if isinstance(sources, dict) else None
+    key = (sport, data.get('version'), data.get('built_at'), pp.get('checked_at') if isinstance(pp, dict) else None,
+           reliability.enabled(), _signature(directory / 'research.json'),
            _signature(directory / 'forecasts.json'), _signature(directory / 'images.json'),
            _signature(directory / expansion_ladder.FILE) if expansion_ladder.enabled() else None)
     instant = datetime.now(timezone.utc).timestamp()
@@ -153,7 +165,9 @@ def research_body(sport, data):
                 if old[0] == sport:
                     del _RESEARCH_BODIES[old]
             hit = None
-        expires = next((v['expires'] for v in _PREPARED.values() if v['data'] is data), instant + 30)
+        prepared = next((v for v in _PREPARED.values() if v['data'] is data), {})
+        expires = prepared.get("expires", instant + 30)
+        current_ladder = prepared.get("ladder")
     # Filter the member copy after the research joins. Settlement, calibration
     # and historical review continue to consume the original forecast files.
     out = reliability.publication(attach(sport, data))
@@ -162,7 +176,7 @@ def research_body(sport, data):
     if images:                         # v3 card pictures (expansion_images.py); no file / no match = the same bytes as before
         out = {**out, 'images': images}
     body = wire.encode(out, research=True, sport=sport)
-    body = expansion_ladder.append(body, directory, sport, out, instant)
+    body = expansion_ladder.append(body, directory, sport, out, instant, current=current_ladder)
     with _SNAPSHOT_LOCK:
         _RESEARCH_BODIES.pop(key, None)
         while len(_RESEARCH_BODIES) >= 2:

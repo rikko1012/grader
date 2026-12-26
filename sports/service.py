@@ -1011,6 +1011,15 @@ def ops_with_alerts():
     o["alerts"] = alerts(o) + capture_alerts(o["new_sports_capture"], (o.get("service") or {}).get("uptime_s", 0))
     o["alerts"].extend(receipt_alerts(o["new_sports_shadow"]))
     o["alerts"].extend(listing_alerts)
+    try:
+        from . import listed_coverage
+        o["major_inventory_expected"] = listed_coverage.expected()
+        checks = listed_coverage.status(DATA_DIR / "new_sports",
+                {"prizepicks":o["prizepicks_listed"], "underdog":o["underdog_listed"]})
+        o["major_inventory"] = checks
+        o["alerts"].extend(listed_coverage.alerts(checks))
+    except Exception:
+        o["major_inventory"] = []
     runway = storage_runway_state(o)
     if runway is not None:
         from forecast_feedback import storage_runway

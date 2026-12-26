@@ -59,8 +59,9 @@ def enabled():
 
 def save_stream(path, blocks, at):
     from .new_sports.underdog import SPORT_IDS
-    from . import listed
+    from . import listed, listed_coverage
     observer = listed.watch('underdog')
+    checks = listed_coverage.begin(observer,at)
     parts = {s:pp_slate._Part() for s in SPORT_IDS.values()}
     seen,apps,games,ids,users = set(),{},{},set(),set()
     needed=defaultdict(set)
@@ -79,6 +80,8 @@ def save_stream(path, blocks, at):
             seen.add(k)
             continue
         if observer is not None:
+            if checks is not None and k == "over_under_lines":
+                checks.accept(k,r)
             observer.accept(k,r)
         if k not in FIELDS:
             continue
@@ -140,6 +143,8 @@ def save_stream(path, blocks, at):
     audit = {"counts":dict(totals), "other_tags":len(set(games.values()) - _TAGS)}
     header = pp_slate._publish(path,parts,at,sent,audit)
     listed.save(observer,Path(path).parent,at)
+    if checks is not None:
+        checks.finish(Path(path).parent)
     return header
 
 

@@ -109,8 +109,9 @@ class _Part:
 
 def save_stream(path, blocks, at, wanted=None):
     """Require complete pagination and references. A truncated 200 is never a clear."""
-    from . import listed
+    from . import listed, listed_coverage
     observer = listed.watch('prizepicks') if wanted is None else None
+    checks = listed_coverage.begin(observer,at)
     from .new_sports import pp_period_prices
     periods = pp_period_prices.Capture(_Part) if wanted is None and pp_period_prices.enabled() else None
     wanted = leagues() | set(moved(last_header(path)).values()) if wanted is None else wanted
@@ -140,6 +141,8 @@ def save_stream(path, blocks, at, wanted=None):
                 raise ValueError("next page")
             continue
         if observer is not None:
+            if checks is not None and (k == "data" or (k == "included" and r.get("type")=="league")):
+                checks.accept(k,r)
             observer.accept(k,r)
         if k=="data":
             if "included" in seen:
@@ -217,6 +220,8 @@ def save_stream(path, blocks, at, wanted=None):
                 seen_leagues[lid] = [name_of.get(lid,""),rows_of[lid]]
     header = _publish(path,parts,at,sent,seen_leagues, periods.complete() if periods else None)
     listed.save(observer,Path(path).parent,at)
+    if checks is not None:
+        checks.finish(Path(path).parent)
     return header
 
 
@@ -296,13 +301,14 @@ class Current:
     def __exit__(self,*_):
         self.z.close()
 
-    def league(self, lid):
+    def league(self, lid, *, max_bytes=MAX_PART):
         lid = str(lid)
         if self.z.getinfo(lid).file_size>MAX_CACHE:
             raise ValueError("large part")
         enc = zlib.decompressobj()
-        raw = enc.decompress(self.z.read(lid),MAX_PART+1)
-        if not enc.eof or enc.unused_data or len(raw)>MAX_PART:
+        limit = min(MAX_PART, max_bytes)
+        raw = enc.decompress(self.z.read(lid),limit+1)
+        if not enc.eof or enc.unused_data or len(raw)>limit:
             raise ValueError("invalid part")
         out = {k:[] for k in self.fields}
         for line in raw.splitlines():

@@ -1,0 +1,277 @@
+"""Audit one completed NBA/NFL source read against its exact published inventory.
+
+The worker temporarily keeps only the incoming choice terms. The service sees
+bounded counts. Nothing on this path creates, grades, repairs or reprices an offer.
+"""
+from collections import Counter
+import json
+import math
+import os
+from pathlib import Path
+import time
+
+from history_point import ladders
+from . import jsonstream, listed, pp_wager
+
+
+PP, UD = listed.APPS
+MAX_CHOICES = 24000                 # per league, including optional prices
+MAX_STATUS = 4096
+FIELDS = ("received","inactive","no_side","disabled","invalid","duplicate","truncated",
+          "expected","published","same","missing","unexpected","changed","incomplete")
+FAILURES = ("invalid","duplicate","truncated","missing","unexpected","changed","incomplete","source_gap")
+
+
+def enabled():
+    return listed.enabled() and os.getenv("SCOUT_MAJOR_INVENTORY_AUDIT","1") == "1"
+
+
+def expected():
+    """Mirror the scheduler's combined readers. A missing receipt is different from a disabled reader."""
+    if not enabled():
+        return []
+    from . import pp_slate, ud_slate
+    default = os.getenv("SCOUT_NEW_SPORTS_HISTORY", "0")
+    return [app for app, active in (
+        (PP, pp_slate.enabled() and os.getenv("SCOUT_NEW_SPORTS_PP_SCHED", "1") != "0"),
+        (UD, ud_slate.enabled()),
+    ) if active and os.getenv("SCOUT_NEW_SPORTS_"+app.upper(), default) == "1"]
+
+
+def _name(value):
+    if not isinstance(value,str) or not 0 < len(value) <= 160:
+        raise ValueError("term")
+    return value.strip()
+
+
+class Read:
+    def __init__(self, observer, at):
+        self.obs = observer
+        self.book, self.at = observer.app, at
+        self.counts = {lg:Counter() for lg in listed.LEAGUES}
+        self.pending = {lg:{} for lg in listed.LEAGUES}
+        self.unlabelled = {}
+        self.unlabelled_n = 0
+
+    def accept(self, k, r):
+        """Observe before any optional parser filtering, in the existing stream."""
+        lg = None
+        try:
+            if self.book == PP and k == "data":
+                a = r["attributes"]
+                lg = {"NBA":"nba","NFL":"nfl"}.get(a.get("league_ppid"))
+                if not lg and not a.get("league_ppid"):
+                    lid = _name(str(r["relationships"]["league"]["data"]["id"]))
+                    if self.unlabelled_n < 1024:
+                        self.unlabelled.setdefault(lid,[]).append((_name(str(r["id"])), self._pp(r,a)))
+                        self.unlabelled_n += 1
+                    return
+            elif self.book == PP and k == "included" and r.get("type") == "league":
+                tab = listed.PP_NAMES.fullmatch(r["attributes"].get("name") or "")
+                if tab:
+                    for rid,terms in self.unlabelled.pop(str(r["id"]),()):
+                        self._keep(tab[1].lower(),rid,terms)
+                return
+            elif self.book == UD and k == "over_under_lines":
+                link = r["over_under"]["appearance_stat"]
+                if link.get("match_type") == "Game":
+                    game = self.obs.games.get(str(link.get("match_id")))
+                    lg = game[0] if game else None
+            if lg not in self.pending:
+                return
+            rid = _name(str(r["id"]))
+            terms = self._pp(r,a) if self.book == PP else self._ud(lg,r,link,game)
+            self._keep(lg,rid,terms)
+        except (AttributeError, ValueError, KeyError, TypeError, IndexError, OverflowError):
+            if lg in self.counts:
+                self.counts[lg]["received"] += 1
+                self.counts[lg]["invalid"] += 1
+
+    def _keep(self,lg,rid,terms):
+        count,rows = self.counts[lg],self.pending[lg]
+        count["received"] += 1
+        if isinstance(terms,str):
+            count[terms] += 1
+        elif len(rows) >= MAX_CHOICES:
+            count["truncated"] += 1
+        elif rid in rows:
+            count["duplicate"] += 1
+        else:
+            rows[rid] = terms
+            count["expected"] += 1
+
+    def _pp(self, r, a):
+        kind = a.get("odds_type")
+        if (kind not in ("standard","goblin","demon") or a.get("status") != "pre_game"
+                or a.get("is_live") or a.get("in_game") or a.get("is_promo")
+                or a.get("flash_sale_line_score") is not None
+                or (listed.timestamp(a.get("start_time")) or 0) <= self.at):
+            return "inactive"
+        if kind != "standard" and not ladders.enabled():
+            return "disabled"
+        state, sides = pp_wager.classify(a.get("allowed_wager_types"))
+        if state != "known" and not (kind == "standard" and state == "absent"):
+            return "no_side"
+        if kind == "standard":
+            sides = ("over","under")
+        def ref(key):
+            obj = r["relationships"][key]["data"]
+            if obj["type"] != key or not obj["id"]:
+                raise ValueError("link")
+            return _name(str(obj["id"]))
+        raw = _name(a["stat_type"])
+        if raw[:2] in listed.PARTS and raw[2:3] == " ":
+            raw = raw[3:]
+        return (kind, ref("game"), ref("new_player"), ref("duration"), raw,
+                _name(a.get("stat_display_name") or raw), listed.num(a.get("line_score")),
+                True if "over" in sides else None, True if "under" in sides else None)
+
+    def _ud(self, lg, r, link, game):
+        from .adapters import _ud_scope
+        start, end = listed.timestamp(game[1]), listed.end_at(r)
+        if (r.get("line_type") != "balanced" or r.get("status") != "active" or r.get("live_event")
+                or r.get("non_discounted_stat_value") is not None or game[2] != "scheduled"
+                or r["over_under"].get("category") != "player_prop" or not start or start <= self.at
+                or (r.get("expires_at") and (not end or end <= self.at))):
+            return "inactive"
+        values = {}
+        for o in r.get("options") or ():
+            k = o.get("choice")
+            if k not in ("higher","lower") or o.get("status") != "active":
+                continue
+            if k in values or (o.get("over_under_line_id") and o["over_under_line_id"] != r["id"]):
+                return "invalid"
+            v = listed.num(o.get("payout_multiplier"))
+            values[k] = v if v and v > 0 else True
+        if not values:
+            return "no_side"
+        pid, gid, team = self.obs.apps[str(link["appearance_id"])]
+        if gid != str(link["match_id"]) or team not in game[4:6]:
+            return "invalid"
+        scope, raw = _ud_scope(_name(link["stat"]))
+        label = _name(link["display_stat"])
+        if label[:2] in listed.PARTS and label[2:3] == " ":
+            label=label[3:]
+        return ("standard",gid,pid,scope,listed.stat_key(lg,raw,label,False),label,listed.num(r.get("stat_value")),
+                values.get("higher"),values.get("lower"),start,min(start,end or start))
+
+    def _compare(self, lg, kind, row):
+        count = self.counts[lg]
+        count["published"] += 1
+        terms = self.pending[lg].pop(row[0],None)
+        if terms is None:
+            count["unexpected"] += 1
+            return
+        if self.book == PP:
+            variant,gid,pid,dur,raw,label,value,over,under = terms
+            refs = self.obs.refs if variant=="standard" else self.obs.ladder_refs
+            game = refs[("game",gid)]
+            player = refs[("new_player",pid)]
+            scope = listed.DURATIONS[refs[("duration",dur)]]
+            duo = player[3] and (game[4] or pp_wager.is_combo(True,player[0],player[1],game[2],game[3],raw))
+            stat = listed.stat_key(lg,raw,label,True,duo)
+            start = listed.timestamp(game[0])
+            terms = variant,gid,pid,scope,stat,label,value,over,under,start,start
+        actual = (kind,row[2],row[3],row[10],row[8],row[9],row[11],row[12],row[13],
+                  row[1],row[15] if len(row)==16 else row[1])
+        # Numeric 1.0 and 'offered with no quoted payout' are not interchangeable.
+        matches = actual == terms and all((terms[i] is True)==(actual[i] is True) for i in (7,8))
+        count["same" if matches else "changed"] += 1
+
+    def _check(self, root, lg):
+        """Read the bytes after the writer's own capacity and atomic replace decisions."""
+        path = listed._path(root,lg,self.book)
+        if self.obs.failed or path.stat().st_size > listed.MAX_BYTES:
+            raise ValueError("incomplete")
+        header = {}
+        with path.open("rb") as f:
+            for key, array, item in jsonstream.members(iter(lambda:f.read(65536),b"")):
+                if not array:
+                    if key in ("v","league","book","at"):
+                        header[key] = item
+                    continue
+                if item is jsonstream.START:
+                    continue
+                if key == "rows":
+                    if header != dict(v=1,league=lg,book=self.book,at=self.at):
+                        raise ValueError("different read")
+                    self._compare(lg,"standard",item)
+                elif key == "ladders":
+                    ident, options = item
+                    for rid,kind,line,mask in options:
+                        self._compare(lg,kind,[rid,*ident[:10],line,True if mask&1 else None,
+                                               True if mask&2 else None,ident[10]])
+        if header != dict(v=1,league=lg,book=self.book,at=self.at):
+            raise ValueError("different read")
+        self.counts[lg]["missing"] = len(self.pending[lg])
+
+    def finish(self, root):
+        """Diagnostics cannot fail a committed stream or retain partial rows as current."""
+        for lg in listed.LEAGUES:
+            try:
+                self._check(root,lg)
+            except Exception:
+                self.counts[lg]["incomplete"] = 1
+        try:
+            report = {lg:{key:values[key] for key in FIELDS} for lg,values in self.counts.items()}
+            path = _path(root,self.book)
+            temp = path.with_suffix(".part")
+            temp.write_bytes(json.dumps(dict(at=self.at,book=self.book,sports=report),separators=(",",":")).encode())
+            os.replace(temp,path)
+        except OSError:
+            pass
+
+
+def begin(observer, at):
+    if getattr(observer,"app",None) in listed.APPS and enabled():
+        return Read(observer,at)
+
+
+def _path(root,book):
+    return Path(root)/("listed-coverage-"+book+".json")
+
+
+def status(root, sources, now=None):
+    """Read only two small aggregate summaries, each tied to its completed ZIP clock."""
+    if not enabled():
+        return []
+    from . import pp_slate
+    now = time.time() if now is None else now
+    rows = []
+    for app in (PP,UD):
+        source = sources.get(app) or {}
+        at = source.get("at")
+        if type(at) not in (int,float) or not math.isfinite(at) or not 0 <= now-at < pp_slate.MAX_AGE:
+            continue
+        try:
+            with _path(root,app).open("rb") as f:
+                d = json.loads(f.read(MAX_STATUS+1))
+            if d.get("book")!=app or d.get("at")!=at:
+                raise ValueError("old")
+            for lg in listed.LEAGUES:
+                c = {k:d["sports"][lg][k] for k in FIELDS}
+                if any(type(v) is not int or not 0 <= v <= 100000 for v in c.values()):
+                    raise ValueError("counts")
+                if (c["received"]!=sum(c[k] for k in FIELDS[1:8]) or (not c["incomplete"] and
+                        (c["published"]!=c["same"]+c["changed"]+c["unexpected"] or
+                         c["expected"]!=c["same"]+c["changed"]+c["missing"]))):
+                    raise ValueError("accounting")
+                # The splitter's denominator is independent of the optional observer.
+                if app == PP:
+                    raw = sum(v[1] for v in source["leagues"].values()
+                              if listed.PP_NAMES.fullmatch(v[0]) and v[0].startswith(lg.upper()))
+                else:
+                    raw = source["lines"].get(lg.upper(),0)
+                if type(raw) is not int or not 0 <= raw <= 100000:
+                    raise ValueError("invalid source total")
+                c["source_gap"] = abs(raw-c["received"])
+                rows.append(dict(book=app,sport=lg,at=at,source_rows=raw,state="partial" if any(c[k] for k in FAILURES) else "ok",**c))
+        except (OSError, AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
+            rows = [r for r in rows if r["book"]!=app]
+            rows.append(dict(book=app,state="unknown"))
+    return rows
+
+
+def alerts(rows):
+    return [{"level":"warn","code":"major_inventory_coverage","detail":{
+        k:r[k] for k in ("book","sport",*FAILURES)}} for r in rows if r.get("state")=="partial"]

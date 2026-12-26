@@ -769,6 +769,80 @@ def _capture_seen(bk, capture, mem, now):
     return result._replace(note=note, still=True)
 
 
+def _inventory_total(source, lg, bk):
+    """Count the exact league and its period tabs in the splitter's own completed header."""
+    if bk == "underdog":
+        lines = source.get("lines")
+        return lines.get(lg.upper(), 0) if isinstance(lines, dict) and source.get("state") == "current" else None
+    tabs = source.get("leagues")
+    if not isinstance(tabs, dict) or len(tabs) > 120:
+        return None
+    names = {lg.upper() + suffix for suffix in ("", "1Q", "2Q", "3Q", "4Q", "1H", "2H")}
+    total = 0
+    for pair in tabs.values():
+        if (not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[0], str)
+                or type(pair[1]) is not int or not 0 <= pair[1] <= 100000):
+            return None
+        if pair[0] in names:
+            total += pair[1]
+    return total
+
+
+def _inventory_verdict(checks, lg, bk, stamp, total):
+    """None means unread, empty text means verified. Only bounded counts may reach the owner page."""
+    if not isinstance(checks, list) or len(checks) > 4:
+        return None
+    matches = [r for r in checks if _d(r).get("book") == bk and r.get("sport") in (lg, None)]
+    if len(matches) != 1:
+        return None
+    r = matches[0]
+    if r.get("sport") != lg or r.get("at") != stamp or r.get("source_rows") != total:
+        return None
+    failures = ("missing", "changed", "unexpected", "invalid", "duplicate", "truncated", "incomplete", "source_gap")
+    terms = ("inactive", "no_side", "disabled", "invalid", "duplicate", "truncated", "expected")
+    fields = ("received", "source_rows", "published", "same", *terms, *failures)
+    if any(type(r.get(k)) is not int or not 0 <= r[k] <= 100000 for k in fields):
+        return None
+    if (r["received"] != sum(r[k] for k in terms) or abs(total - r["received"]) != r["source_gap"]
+            or not r["incomplete"] and (r["published"] != r["same"] + r["changed"] + r["unexpected"]
+                                       or r["expected"] != r["same"] + r["changed"] + r["missing"])):
+        return None
+    issues = [f"{k.replace('_', ' ')} {r[k]}" for k in failures if r[k]]
+    if r.get("state") != ("partial" if issues else "ok"):
+        return None
+    return "Inventory check, " + ", ".join(issues) if issues else ""
+
+
+def _inventory_seen(doc, lg, bk, base, mem, now):
+    """Overlay the same owner incident. A moving source clock cannot renew a lost verification file."""
+    first, key = mem.setdefault("first", {}), f"inventory_{lg}_{bk}"
+    expected = doc.get("major_inventory_expected")
+    if (os.getenv("SCOUT_MAJOR_INVENTORY_WATCH", "1") != "1"
+            or not isinstance(expected, list) or bk not in expected):
+        first.pop(key, None)
+        return base
+    source = _d(doc.get(bk + "_listed"))
+    stamp = source.get("at")
+    total = _inventory_total(source, lg, bk)
+    if (type(stamp) not in (int, float) or not 0 <= now - stamp < 225
+            or type(total) is not int or not 0 <= total <= 100000):
+        # Provider freshness is already monitored. Old proof cannot start or clear a coverage incident.
+        if base.level in ("wrong", "look", "refused") or base.level == "off" and key not in first:
+            return base
+        return Seen("unknown", None, "No current combined read")
+    note = _inventory_verdict(doc.get("major_inventory"), lg, bk, stamp, total)
+    if note is None and total:
+        elapsed = max(0, now - first.setdefault(key, now))
+        if base.level in ("wrong", "refused") or (base.level == "look" and elapsed < 15 * M):
+            return base
+        level = "wrong" if elapsed >= 15 * M else "look" if elapsed >= 5 * M else "unknown"
+        return Seen(level, elapsed, "Inventory verification unavailable", still=True)
+    first.pop(key, None)
+    if note and base.level not in ("wrong", "refused"):
+        return Seen("wrong", now - stamp, note, still=True)
+    return base
+
+
 def read_sports_doc(doc, mem, now, up=False):
     """{row id: Seen} from the sports service's ops document. doc None = its report did not load; up = does it answer at all?
     mem: what earlier looks remember, changed in place."""
@@ -885,6 +959,7 @@ def read_sports_doc(doc, mem, now, up=False):
                     out[key] = out[key]._replace(level="look", still=True)
             else:
                 out[key] = Seen("off", None, "No lines listed")
+            out[key] = _inventory_seen(doc, lg, bk, out[key], mem, now)
         saved(f"{lg}_grades", _d(_d(doc.get("forward_leagues")).get(lg)).get("ok_at"))
 
     for sport in ("soccer", "tennis"):

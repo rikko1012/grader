@@ -81,8 +81,7 @@ class Capture:
                     continue
                 rungs.append([o["variant"], o["line"], sides, o["offer_id"], o["revision"]])
 
-    def save(self, directory):
-        from .expansion_history import atomic_json
+    def document(self):
         groups = []
         for key, (template, rungs) in self.groups.items():
             if key in self.invalid or not rungs:
@@ -93,10 +92,16 @@ class Capture:
             groups.append([template, rungs])
         doc = dict(sport=self.sport, observed_at=self.at, groups=groups)
         if len(json.dumps(doc, separators=(",", ":"))) <= LIMIT:
+            return doc
+
+    def save(self, directory):
+        from .expansion_history import atomic_json
+        doc = self.document()
+        if doc is not None:
             atomic_json(directory / FILE, doc)
 
 
-def selection(directory, sport, data, instant):
+def selection(directory, sport, data, instant, *, current=None):
     """Exact standard siblings first. Round-robin the remaining stats by history and start."""
     src = (data.get("sources") or {}).get("prizepicks") or {}
     if (not enabled() or not src.get("combined") or src.get("ok") is not True
@@ -105,10 +110,12 @@ def selection(directory, sport, data, instant):
     stamp = adapters.timestamp(src["checked_at"])
     if not 0 <= instant - parse_utc(stamp).timestamp() < 300:
         return
-    path = directory / FILE
-    if not path.is_file() or path.stat().st_size > LIMIT:
-        return
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw = current
+    if raw is None:
+        path = directory / FILE
+        if not path.is_file() or path.stat().st_size > LIMIT:
+            return
+        raw = json.loads(path.read_text(encoding="utf-8"))
     if raw.get("observed_at") != stamp or raw.get("sport") != sport:
         return
     from .expansion_research import key
@@ -170,10 +177,10 @@ def selection(directory, sport, data, instant):
         return block
 
 
-def append(body, directory, sport, data, instant):
+def append(body, directory, sport, data, instant, *, current=None):
     """Never crowd a primary market out of the service's response."""
     try:
-        doc = selection(directory, sport, data, instant)
+        doc = selection(directory, sport, data, instant, current=current)
         if not doc or not body.endswith(b"}"):
             return body
         extra = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode("ascii")
