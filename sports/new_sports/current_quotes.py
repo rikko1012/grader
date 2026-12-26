@@ -129,34 +129,35 @@ def _reconcile(sport, rid, offer, previous, lock, now):
     return row
 
 
-def _nhl_key(row):
+def _relist_key(row, sport):
     offer = row.get("offer") or {}
     # A display name is never a fallback for a missing provider identifier.
     keys = tuple(offer.get(k) for k in ("platform", "event_id", "player_id", "stat", "scope"))
-    if all(isinstance(k, str) and k for k in keys) and keys[0] == "underdog" and keys[-1] == "full_game":
+    if (all(isinstance(k, str) and k for k in keys) and keys[0] == "underdog"
+            and (keys[-1] == "full_game" or sport == "cfb" and keys[-1] in ("first_half", "q1"))):
         return keys
 
 
-def _unique(rows):
+def _unique(rows, sport):
     index = {}
     for row in rows:
-        key = _nhl_key(row)
+        key = _relist_key(row, sport)
         if key:
             index[key] = None if key in index else row
     return index
 
 
-def _relisted(doc, old, pending):
-    """An NHL line move may retire one ID and create another. No sibling or alternate may compete."""
+def _relisted(doc, old, pending, sport):
+    """A line move may retire one ID and create another. No sibling or alternate may compete."""
     if (doc["counts"].get("over_row_cap") or doc["counts"].get("over_byte_cap")
-            or not any(r["row_id"] not in old and _nhl_key(r) for r in pending)):
+            or not any(r["row_id"] not in old and _relist_key(r, sport) for r in pending)):
         return {}
-    prior = _unique(old.values())
-    current = _unique(doc["rows"])
+    prior = _unique(old.values(), sport)
+    current = _unique(doc["rows"], sport)
     live = {r["row_id"] for r in doc["rows"]}
     found = {}
     for row in pending:
-        k = _nhl_key(row)
+        k = _relist_key(row, sport)
         before = prior.get(k)
         if (row["row_id"] not in old and before and current.get(k) is row and before["row_id"] not in live):
             found[row["row_id"]] = before
@@ -190,7 +191,52 @@ def _retired(old, row, now):
     return all(re.fullmatch(r"nhl:nhl:[1-9][0-9]*", identity[k]) for k in ("player_id", "event_id"))
 
 
-def _past(sport, row, previous, now, *, relisted=False):
+def _cfb_retired(doc, previous, row, now):
+    """Retired, still-live ESPN-backed CFB evidence and an exact fresh replacement."""
+    from . import splits, ud_periods
+    a, b = previous["offer"], row["offer"]
+    feed = doc["feeds"]["underdog"]
+    analysis = m._instant(doc["analysis_at"])
+    published = m._instant(doc["source"]["last_success"])
+    uuid = r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
+    if (feed["state"] != "ok" or m._instant(feed["at"]) != m._instant(b["observed_at"])
+            or not published <= analysis < m._instant(b["observed_at"]) <= now
+            or (now-published).total_seconds() >= m.SOURCE_MAX_AGE_S
+            or any(doc["counts"].get(k) for k in ("duplicate_conflict", "not_examined_budget", "prices_underdog_missing",
+                                                 "prices_underdog_changed", "prices_underdog_extra", "prices_underdog_unexamined"))
+            or any(x.get("pair") or x.get("variant") != "standard" or not re.fullmatch(uuid, x["offer_id"])
+                   or not m._offer_ok("cfb", "underdog", x, now, {}) for x in (a,b))
+            or any(x["row_id"] != m.row_id("cfb", "underdog", x["offer"]["offer_id"]) for x in (previous,row))
+            or a["line"] == b["line"] or a["revision"] == b["revision"] or a["offer_id"] == b["offer_id"]
+            or not re.fullmatch(r"cfb:underdog:[1-9][0-9]*", a["event_id"])
+            or not re.fullmatch("cfb:underdog:" + uuid, a["player_id"])
+            or not all(a.get(k) for k in ("team","opponent","team_name","opponent_name","player","label"))
+            or a["team"] == a["opponent"] or len(a["teams"]) != 2 or set(a["teams"]) != {a["team"],a["opponent"]}
+            or a["match"] != " @ ".join(a["teams"]) or " + " in a["player"]
+            or a["role"] not in ("QB","WR","RB","TE","K")
+            or row.get("link") or row.get("research_log") or row.get("forecast")
+            or row["quote"]["missing_reason"] != "refresh_pending" or row["quote"]["observed_at"] != b["observed_at"]):
+        return False
+    label = {"full_game":"", "q1":"1Q ", "first_half":"1H "}[a["scope"]]
+    split = (a["scope"], a["stat"]) in splits.KEYS["cfb"]
+    if (not a["label"].startswith(label) or ud_periods._TITLES["cfb"].get(a["label"][len(label):]) != a["stat"]
+            or (not split and a["scope"] != "full_game")):
+        return False
+    if "forecast" in previous:
+        proof, info = previous["identity"], previous["join"]
+        if (split or proof["source"] != "espn" or not proof["proof_sha256"] or info["quote_observed_at"] != a["observed_at"]
+                or not 0 <= (now-m._instant(proof["checked_at"])).total_seconds() < m.SOURCE_MAX_AGE_S):
+            return False
+    else:
+        proof, info = previous["research_log"], previous["quote"]
+        if (info["observed_at"] != a["observed_at"] or proof.get("history_at") or previous.get("pair_log")
+                or split != (proof.get("verified_splits") is True)):
+            return False
+    return (m._instant(info["evaluated_at"]) == analysis and
+            all(re.fullmatch(r"cfb:espn:[1-9][0-9]*", proof[k]) for k in ("event_id","player_id")))
+
+
+def _past(sport, row, previous, now, *, relisted=False, doc=None):
     """Copy completed game values only. A repriced row is never an exact forecast.
 
     The caller has already built a fresh, non-actionable quote and retained
@@ -200,8 +246,12 @@ def _past(sport, row, previous, now, *, relisted=False):
     if not previous or previous.get("inferred_roster") or row.get("source_lock"):
         return
     old, o = previous["offer"], row["offer"]
-    if relisted and (sport != "nhl" or not _retired(previous, row, now)):
-        return
+    if relisted:
+        if sport == "cfb":
+            if not doc or not _cfb_retired(doc, previous, row, now):
+                return
+        elif sport != "nhl" or not _retired(previous, row, now):
+            return
     if (old["sport"] != sport or o["sport"] != sport
             or (not relisted and row["row_id"] != previous["row_id"]) or previous.get("source_lock")
             or any(old.get(k) != o.get(k) for k in m.OFFER_KEYS
@@ -245,7 +295,7 @@ def _past(sport, row, previous, now, *, relisted=False):
     until = evaluated
     for key, start, rival, value in games:
         if (not key.startswith(sport+":") or key in seen or not m._num(value)
-                or (relisted and not re.fullmatch(r"nhl:nhl:[1-9][0-9]*", key))
+                or (relisted and not re.fullmatch(r"cfb:espn:[1-9][0-9]*" if sport == "cfb" else r"nhl:nhl:[1-9][0-9]*", key))
                 or m._instant(start) >= until or (rival is not None and type(rival) not in (str,int))):
             return
         seen.add(key)
@@ -260,14 +310,14 @@ def _restore(sport, doc, old, now):
     if not pending:
         return
     free = m.MAX_BYTES - 512 - len(m._canon(doc).encode())
-    relisted = _relisted(doc, old, pending) if sport == "nhl" and free >= 256 else {}
+    relisted = _relisted(doc, old, pending, sport) if sport in ("nhl", "cfb") and free >= 256 else {}
     n = 0
     for row in pending:
         if free < 256:
             break
         try:
             rid = row["row_id"]
-            item = _past(sport, row, old.get(rid) or relisted.get(rid), now, relisted=rid in relisted)
+            item = _past(sport, row, old.get(rid) or relisted.get(rid), now, relisted=rid in relisted, doc=doc)
             if item:
                 size = len(m._canon(item).encode()) + 24
                 if size <= free:
