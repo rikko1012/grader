@@ -8,7 +8,13 @@ window.pgCover = function(t) {
   const kyrie = P.nba, k = offer('nba','prizepicks');
   if (!D.covers?.nba || kyrie?.stat !== '3-pointers made' || k?.g !== 'B' || k.side !== 'under' ||
       !Number.isFinite(kyrie.proj) || kyrie.proj >= k.line || kyrie.vals?.length !== 10 || !kyrie.vals.every(Number.isInteger) ||
-      !kyrie.vals.slice(-5).every(v => v < k.line)) return;
+      kyrie.vals.some(v => v < 0)) return;
+  // Count consecutive results from the newest game. A push ends the run.
+  let streak = 0;
+  for (let i = kyrie.vals.length - 1; i >= 0 && kyrie.vals[i] < k.line; --i) streak++;
+  if (streak < 5) return;
+  const run = ['Five','Six','Seven','Eight','Nine','Ten'][streak - 5] + ' straight unders.';
+  const windows = [...new Set([5,streak,10])];
   const high = offer('nfl','underdog'), low = offer('nfl','prizepicks');
   const headshots = offer('cs2','prizepicks'), duel = P.cs2?.duel;
   const chapters = ['nba'];
@@ -31,12 +37,11 @@ window.pgCover = function(t) {
   const team = () => S.feature;
   const current = () => team() === 'nba' ? k : team() === 'cs2' ? headshots : S.book === 'prizepicks' ? low : high;
   function statement(sp) {
-    if (sp === 'nfl') return ['Same player.', 'Two grades.', 'Compare his line on Underdog and PrizePicks.'];
+    if (sp === 'nfl') return ['Same player.', 'Two grades.', 'Compare the lines on Underdog and PrizePicks.'];
     if (sp === 'cs2') return ['How does ' + P.cs2.name, 'stack up?', 'Compare ' + P.cs2.name + ' with the full opposing lineup.'];
-    return ['Five straight unders.', 'Why a B?', 'See how the projection compares with his last 10 games.'];
+    return [run, 'Why a B?', 'Compare the projection with the last 10 games.'];
   }
-  const replay = /^\d{4}-\d{2}-\d{2}$/.test(D.date) ? new Date(D.date + 'T12:00Z').toLocaleDateString(
-    'en-US', {month:'short',day:'numeric',timeZone:'UTC'}) + ' replay' : 'Board replay';
+  const replay = 'Replay';
   const label = (p, l) => esc(p.name) + ', ' + Side(l.side) + ' ' + one(l.line) + ' ' + esc(p.stat) + ', ' + esc(l.g) + ', ' + one(l.p) + '% model chance';
   function create() {
     const sp = team(), p = P[sp], l = current(), [start, end, sub] = statement(sp);
@@ -62,8 +67,9 @@ window.pgCover = function(t) {
         '<button type="button" class="more-players" data-act="players">More' + arrow + '</button></div>' +
       '<div class="copy"><div class="hook" role="heading" aria-level="1" tabindex="-1">' +
         esc(start) + ' <em>' + esc(end) + '</em></div>' +
-      '<button data-act="inspect" class="storylink" type="button" aria-label="' + esc(sub) + '">' +
-        (sp === 'nba' ? 'Check the numbers' : sp === 'cs2' ? 'View matchup' : 'Compare the grades') + arrow + '</button></div>';
+      '<button data-act="inspect" class="storylink" type="button" aria-describedby="story-detail">' +
+        (sp === 'nba' ? 'Check the numbers' : sp === 'cs2' ? 'View matchup' : 'Compare the grades') + arrow +
+        '</button><span id="story-detail" hidden>' + esc(sub) + '</span></div>';
     const img = get('.athlete');
     const fallback = () => {
       if (!img.naturalWidth && img.isConnected) {
@@ -112,17 +118,17 @@ window.pgCover = function(t) {
     for (const b of cover.querySelectorAll('[data-act=rival]')) b.setAttribute('aria-pressed',String(+b.dataset.id === i));
   }
   function data(l,n = 10) {
-    const p = P[team()], values = p.vals.slice(-n), max = Math.max(l.line,...p.vals)*1.32;
+    const p = P[team()], values = p.vals.slice(-n), max = Math.max(l.line,...values)*1.32;
     const hit = values.filter(v => v < l.line).length, ties = values.filter(v => v === l.line).length;
     const record = hit + ' of ' + n + ' below ' + one(l.line) + (ties ? ' · ' + ties + ' tied' : '');
     const books = team() === 'nfl';
     const options = books ? [high,low].map(b =>
       '<button type="button" data-act="price" data-id="' + b.app + '" aria-pressed="' + (b === l) + '">' + logo(b.app) + esc(appName(b.app)) +
-      ' ' + one(b.line) + '</button>') : [5,10].map(z => '<button type="button" data-act="games" data-id="' + z +
-      '" aria-pressed="' + (n === z) + '">Last ' + z + '</button>');
+      ' ' + one(b.line) + '</button>') : windows.map(z => '<button type="button" data-act="games" data-id="' + z +
+      '" aria-pressed="' + (n === z) + '">' + (z === streak && windows.length === 3 ? 'Streak · ' : 'Last ') + z + '</button>');
     const desc = books ? 'At ' + one(low.line) + ', a game with ' + low.line + ' catches ties. At ' + one(high.line) +
-      ', the same game falls under.' : 'The B comes from a ' + one(l.p) + '% forecast. Even after five straight unders, his projection is only ' +
-      one(l.line - p.proj) + ' below the line.';
+      ', the same game falls under.' : 'The projection is just ' + one(l.line - p.proj) +
+      ' below the line. The ' + one(l.p) + '% forecast earns a B.';
     get('.research').innerHTML =
       '<div class="lines" role="group" aria-label="' + (books ? 'Change book' : 'Games to show') + '">' + options.join('') + '</div>' +
       '<div class="histogram" role="slider" aria-label="Game history" tabindex="0" aria-valuemin="0" aria-valuemax="' + n +
@@ -136,7 +142,7 @@ window.pgCover = function(t) {
     const graph = get('.histogram'), bars = [...graph.querySelectorAll('span')];
     const select = i => {
       const v = values[i-1];
-      const text = !i ? record : (p.days?.slice(-n)[i-1] || 'Game ' + i) + ' · ' + v + ' · ' +
+      const text = !i ? record : 'Game ' + i + ' of ' + n + ' · ' + v + ' · ' +
         (v === l.line ? 'Tie' : v < l.line ? 'Under' : 'Over') + ' ' + one(l.line);
       bars.forEach((el,j) => el.toggleAttribute('data-focus',j === i-1));
       graph.setAttribute('aria-valuenow',i); graph.setAttribute('aria-valuetext',text); get('.counts').textContent = text;
@@ -183,7 +189,7 @@ window.pgCover = function(t) {
       t.speak(b.innerText + '. ' + one(current().p) + '% ' + current().g);
     },
     games(id) {
-      if (team() !== 'nba' || !['5','10'].includes(id)) return;
+      if (team() !== 'nba' || !windows.includes(Number(id))) return;
       data(k,Number(id)); t.buzz(8); get('[data-id="' + id + '"]').focus({preventScroll:true});
       t.speak(get('.counts').textContent);
     },

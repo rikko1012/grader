@@ -20,6 +20,8 @@ def chapter(p, sport):
     assert tab.get_attribute("aria-pressed") == "true"
     assert p.locator("#cover .editions [aria-pressed=true]").count() == 1
     assert p.locator("#cover").get_attribute("data-sport") == sport
+    label = {"nba": "Check the numbers", "nfl": "Compare the grades", "cs2": "View matchup"}[sport]
+    assert p.locator("#cover").get_by_role("button", name=label, exact=True).count() == 1
 
 
 def numbers(text):
@@ -48,22 +50,31 @@ def test_nba_windows_touch_and_keyboard_follow_the_same_games(phone):
     assert " ".join(p.locator("#cover .athlete-name").inner_text().split()) == "Kyrie Irving"
     assert p.locator("#cover .subject b").inner_text() == "3-pointers"
     assert p.locator("#cover .estimate").inner_text() == "Proj. 2.3"
-    assert "replay" in p.locator("#cover .film").inner_text()
+    assert "Six straight unders." in p.locator("#cover .hook").inner_text()
+    assert p.locator("#cover .film").inner_text() == "Replay"
     p.locator("#cover .sample").tap()
     assert p.locator("#cover .return:focus").count() == 1
+    assert p.locator("#cover .source").inner_text() == "NBA · Replay"
+    assert "The 56.0% forecast earns a B." in p.locator("#cover .whygrade").inner_text()
     games = [7, 1, 3, 4, 1, 1, 0, 2, 0, 1]
     history(p, games, 2.5, 7, 0, 2.3, 56, "B")
+    streak = p.locator("#cover [data-act=games][data-id='6']")
+    assert streak.inner_text() == "Streak · 6"
+    streak.tap()
+    history(p, games[-6:], 2.5, 6, 0, 2.3, 56, "B")
+    assert p.locator("#cover .histogram").evaluate("""el =>
+      Math.max(...[...el.querySelectorAll('i')].map(i => i.offsetHeight)) > el.offsetHeight * .5""")
+    assert games[-7] >= 2.5
     p.locator("#cover [data-act=games][data-id='5']").tap()
     assert p.locator("#cover .lines [aria-pressed=true]:focus").get_attribute("data-id") == "5"
     chart = history(p, games[-5:], 2.5, 5, 0, 2.3, 56, "B")
-    days = json.loads(p.locator("#pg-tour-data").text_content())["props"]["nba"]["days"][-5:]
 
     def selected(n):
         assert int(chart.get_attribute("aria-valuenow")) == n
         assert chart.locator("span[data-focus] b").all_text_contents() == [str(games[-5:][n - 1])]
         label = chart.get_attribute("aria-valuetext")
         assert label == p.locator("#cover .counts").inner_text()
-        assert days[n - 1] in label and numbers(label)[-2:] == [games[-5:][n - 1], 2.5]
+        assert label == f"Game {n} of 5 · {games[-5:][n - 1]} · Under 2.5"
 
     bar = chart.locator("span").nth(2).bounding_box()
     point = (bar["x"] + bar["width"] / 2, bar["y"] + bar["height"] / 2)
@@ -78,14 +89,48 @@ def test_nba_windows_touch_and_keyboard_follow_the_same_games(phone):
     history(p, games[-5:], 2.5, 5, 0, 2.3, 56, "B")
     p.locator("#cover [data-act=games][data-id='10']").tap()
     history(p, games, 2.5, 7, 0, 2.3, 56, "B")
+    chart = p.locator("#cover .histogram")
+    chart.press("End")
+    chart.press("ArrowLeft")
+    assert chart.get_attribute("aria-valuetext") == "Game 9 of 10 · 0 · Under 2.5"
     p.keyboard.press("Escape")
     assert p.locator("#cover .sample:focus").count() == 1 and not p.locator("#cover .inspect").count()
+
+
+@pytest.mark.parametrize("n,label", [(4, None), (5, "Five"), (8, "Eight"), (10, "Ten")])
+def test_streak_counts_only_the_trailing_run_and_never_invents_another_game(phone, site, n, label):
+    make, show = phone
+    ctx = make((320, 568))
+    games = ([0] * (9 - n) + [3] if n < 10 else []) + [1] * n
+
+    def fixture(route):
+        response = route.fetch()
+        html = response.body().decode()
+        capture = re.search(r'<script[^>]*id="pg-tour-data"[^>]*>(.*?)</script>', html, re.S)
+        data = json.loads(capture[1])
+        data["props"]["nba"]["vals"] = games
+        payload = json.dumps(data).replace("</", r"<\/")
+        route.fulfill(response=response, body=html[:capture.start(1)] + payload + html[capture.end(1):])
+
+    ctx.route(site.base + "/", fixture)
+    p = show(ctx)
+    if not label:
+        assert p.locator("#cover").count() == 0 and p.locator("#dock [data-act=start]").is_visible()
+        return
+    assert f"{label} straight unders." in p.locator("#cover .hook").inner_text()
+    p.locator("#cover .storylink").tap()
+    buttons = p.locator("#cover [data-act=games]")
+    assert buttons.count() == len({5, n, 10})
+    p.locator(f"#cover [data-act=games][data-id='{n}']").tap()
+    assert p.locator("#cover .histogram span").count() == n
+    assert p.locator("#cover .counts").inner_text() == f"{n} of {n} below 2.5"
 
 
 def test_nfl_switching_books_changes_two_games_to_ties_and_keeps_the_grade(phone):
     p = start(phone)
     chapter(p, "nfl")
     p.locator("#cover .storylink").tap()
+    assert p.locator("#cover .source").inner_text() == "NFL · Replay"
     games = [5, 3, 4, 0, 1, 4, 5, 2, 6, 6]
     history(p, games, 5.5, 8, 0, 4.7, 60.4, "A")
     assert p.locator("#cover .lines [aria-pressed=true]").get_attribute("data-id") == "underdog"
@@ -107,6 +152,7 @@ def test_cs2_has_five_opponents_and_more_returns_to_the_same_player(phone):
     p = start(phone)
     chapter(p, "cs2")
     p.locator("#cover .sample").tap()
+    assert p.locator("#cover .source").inner_text() == "CS2 · Replay"
     rows = p.locator("#cover .versus > div")
     assert rows.locator("span:not(.face)").evaluate_all("cells => cells.map(e => e.firstChild.textContent)") == [
         "nilo", "leakz", "NickyB", "MistR", "IceBerg", "salazar"]
@@ -133,6 +179,12 @@ def test_cs2_has_five_opponents_and_more_returns_to_the_same_player(phone):
     first = p.locator(".who-t b").inner_text()
     p.locator(".advance").tap()
     assert p.locator(".who-t b").inner_text() != first
+    for key in ("Enter", "Space"):
+        before = p.locator(".who-t b").inner_text()
+        p.locator(".advance").press(key)
+        assert p.locator(".advance:focus").count() == 1
+        name = p.locator(".who-t b").inner_text()
+        assert name != before and name in p.locator("#say").text_content()
     p.locator(".back-poster").tap()
     assert p.locator("#cover .hook:focus").count() == 1
     assert p.locator("#cover .athlete-name").inner_text() == "nilo"

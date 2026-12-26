@@ -172,3 +172,46 @@ def test_compare_directly_from_home_and_back(phone):
     p.locator("#top [data-act=back]").tap()
     p.wait_for_selector("#tour[data-scene='door']")
     assert p.locator("#dock [data-act=compare]").is_visible()
+
+
+@pytest.mark.parametrize("from_compare", [True, False])
+def test_agreement_uses_only_the_lines_the_visitor_called(phone, from_compare):
+    make, show = phone
+    p = show(make((320, 568), shell="lab"))
+    if from_compare:
+        p.locator("#dock [data-act=compare]").tap()
+    else:
+        p.locator("#dock [data-act=start]").tap()
+        p.locator(".half.under").tap()
+        p.locator("#dock [data-act=next]").tap()
+    p.locator("#dock [data-act=next]").tap()
+    assert ("Call two props." if from_compare else "Two more calls.") in p.locator("h1").inner_text()
+    for side in ("under", "over"):
+        p.locator(".half." + side).tap()
+        p.locator("#dock [data-act=turn]").tap()
+    count = 2 if from_compare else 3
+    assert len(p.evaluate("history.state.pgTour.calls")) == count
+    assert f"agreed on {count} of {count}." in p.locator("#head p").inner_text()
+    assert p.locator("#slip .row").count() == 3
+
+
+def test_genie_keeps_keyboard_focus_on_the_open_question_sheet(phone):
+    make, show = phone
+    p = show(make((320, 568), shell="lab", state={"step": 1}))
+    why = p.locator("#dock [data-act=why]")
+    why.press("Enter")
+    assert p.locator(".frame").evaluate("el => el.inert")
+    assert p.locator("#sheet .asks button[aria-pressed=true]:focus").count() == 1
+    close = p.get_by_role("button", name="Close Ask Genie", exact=True)
+    assert close.is_visible()
+    assert p.locator("#sheet").bounding_box()["y"] >= 0
+    close.press("Shift+Tab")
+    assert p.locator("#sheet .asks button:last-child:focus").count() == 1
+    p.keyboard.press("Tab")
+    assert close.evaluate("el => el === document.activeElement")
+    p.keyboard.press("Enter")
+    assert why.evaluate("el => el === document.activeElement")
+    assert not p.locator(".frame").evaluate("el => el.inert")
+    why.tap()
+    p.keyboard.press("Escape")
+    assert why.evaluate("el => el === document.activeElement")

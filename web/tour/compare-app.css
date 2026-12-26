@@ -45,6 +45,9 @@
 [data-app][data-scene="1"] .big .pc{animation:cmp-number .18s var(--e)}
 @keyframes cmp-number{from{opacity:.5;transform:translateY(3px)}}
 [data-app][data-scene="1"] .sheet .chip{height:44px}
+[data-app] .sheet .close-genie{flex:none;display:grid;place-items:center;margin:-8px -7px -8px auto;width:44px;height:44px;border-radius:50%;color:#ecf4ff}
+[data-app] .sheet .close-genie svg{color:inherit;width:21px;height:21px}
+[data-app] .sheet .close-genie:active{background:#303b49}
 @media(max-width:389px){
   [data-app][data-scene="1"] .big .rn b{font-size:14px}
   [data-app][data-scene="1"] #dock .alt{padding:0 13px}

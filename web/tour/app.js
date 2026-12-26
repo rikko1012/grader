@@ -295,9 +295,10 @@
     };
     const land = quiet => {
       fill(); field.dataset.take = l.side; root.dataset.lit = l.g === 'Lean' ? 'lean' : l.side; field.classList.add('has-legend'); box.offsetWidth; box.classList.add('on');
+      if (touched) T.speak(p.name + ', ' + p.stat + ' ' + one(l.line) + '. ' + Side(l.side) + ', ' + one(l.p) + '%, ' + (l.g === 'Lean' ? 'Lean' : 'grade ' + l.g));
       if (quiet) return;
       T.settle(won.querySelector('b span'), won.querySelector('.g')); T.pluck(l.side === 'over' ? -900 : 900, F.kx.x);
-      if (touched) { tick('light', [0, 200]); T.speak(p.name + ', ' + p.stat + ' ' + one(l.line) + '. ' + Side(l.side) + ', ' + one(l.p) + '%, ' + (l.g === 'Lean' ? 'Lean' : 'grade ' + l.g)); }
+      if (touched) tick('light', [0, 200]);
       if (!touched && ++rounds < D.door.length) later(4600, () => { if (S.step < 0 && !S.in && !document.hidden && !touched) take((i + 1) % D.door.length, true); });
     };
     T.mode('door');
@@ -309,8 +310,10 @@
   }
   const over = n => n.l.side === 'over' ? n.p.hist.l10.over : 10 - n.p.hist.l10.under;
   function next() {
+    const advance = document.activeElement?.matches('#who .advance');
     touched = true; tick('light'); T.pluck(1500, T.F.W / 2);
     take((S.door + 1) % D.door.length, true); T.store();
+    if (advance) T.who.querySelector('.advance')?.focus({preventScroll: true});
   }
   function rest(pad, kw) {                                 // where the line, its tag and the ten games belong on the opening screen
     const {F, to, beads, field} = T, {W, H} = F, tight = H < 260, y = Math.round((H - (H >= 235 ? 44 : 0)) / 2), off = tight ? 26 : 37, n = over(now);
@@ -403,10 +406,30 @@
     if (shown === 'wait' && !waits) waits = setTimeout(() => { late = true; if (S.step === T.LAST && !(phase in SAYS)) dock(); }, WAIT);
     const at = document.activeElement, held = T.dock.contains(at) && at.dataset.act === 'apple';
     lay(); fit();
+    T.rails.querySelectorAll('[role=radio]').forEach(b => { b.tabIndex = b.getAttribute('aria-checked') === 'true' ? 0 : -1; });
     const on = ordering();                                  // the dock replaces its sign-in link whenever it redraws
     T.rails.inert = on; T.dock.querySelectorAll('[data-login], .plus, .have, .alt[data-act], .two:not([data-act]), .links').forEach(x => { x.inert = on; });
     T.place();                                             // a word more or less at the buttons moves the line, and the light goes with it
     if (held) { const b = T.dock.querySelector('[data-act=apple]'); if (b) b.focus({preventScroll: true}); }
+  }
+  // Move among the currently offered plans. Only the separate checkout button buys.
+  function planKeys(e) {
+    if (e.altKey || e.ctrlKey || e.metaKey || ordering() || S.step !== T.LAST || !e.target.matches('[role=radio]')) return;
+    const choices = Array.from(T.rails.querySelectorAll('[role=radio]')).filter(b => b.offsetWidth && !b.disabled);
+    const i = choices.indexOf(e.target), n = choices.length;
+    if (i < 0) return;
+    let index;
+    switch (e.key) {
+      case 'ArrowLeft': case 'ArrowUp': index = (i + n - 1) % n; break;
+      case 'ArrowRight': case 'ArrowDown': index = (i + 1) % n; break;
+      case 'Home': index = 0; break;
+      case 'End': index = n - 1; break;
+      default: return;
+    }
+    e.preventDefault();
+    const id = choices[index].dataset.id;
+    if (id !== S.plan) Last.acts.plan(id);
+    T.rails.querySelector('[role=radio][aria-checked=true]')?.focus({preventScroll:true});
   }
   // Choosing a plan in the app: one headline, three gains, a card for each plan, one button (owner, Dec 25: "the pay page looks messy"). The line with
   // the tag on it stays where nothing is to be chosen. Beside Apple's plans the one Apple does not sell has no card, unless it was tapped before.
@@ -421,7 +444,7 @@
     const marks = ['<path d="M3 7h10m5 0h3M3 17h4m5 0h9"/><circle cx="15" cy="7" r="2.5"/><circle cx="9" cy="17" r="2.5"/>',
       '<path d="m2 8 10-5 10 5-10 5-10-5Zm1 5 9 4 9-4m-18 4 9 4 9-4"/>',
       '<path d="M10 3c1 7 2 8 9 9-7 1-8 2-9 9-1-7-2-8-8-9 6-1 7-2 8-9Zm9 0v4m-2-2h4"/>'];
-    T.more.innerHTML = (Last.recap() || peek()) + '<ul class="gets">' + [D.sports.length + ' sports, ' + D.apps.length + ' apps and books', 'Auto-build slips, ' + D.modes.length + ' ways', 'Ask Genie why a pick got its grade']
+    T.more.innerHTML = (Last.recap() || peek()) + '<ul class="gets">' + [D.sports.length + ' sports, ' + D.apps.length + ' apps and books', 'Auto-build around a pick', 'Ask Genie why a pick got its grade']
       .map((t,i) => '<li>' + T.icon('', marks[i]) + '<span>' + T.esc(t) + '</span></li>').join('') + '</ul>';
     fit(); T.place();
   }
@@ -524,6 +547,7 @@
       window.pgLineCompare?.(t);
       window.pgReplay?.(t);
       window.pgCover?.(t);
+      T.rails.addEventListener('keydown', planKeys);
       const mark = T.root.querySelector('#top .brand img')?.cloneNode(false);
       if (mark) {
         const name = document.createElement('div');
@@ -596,7 +620,7 @@
       if (!e.isTrusted) return;
       tick('light');
       if (!send('propGraderResearch', {action: 'lab', study: {title: HERO.name + ' · ' + HERO.stat, subtitle: appName(F.app) + ' ' + one(F.line) + ' · ' + HERO.team + ' vs ' + HERO.opp, target: F.line,
-        samples: HERO.vals.map((value, i) => ({label: HERO.days[i], value})), historyNote: 'Line replay'}})) b.remove();
+        samples: HERO.vals.map((value, i) => ({label: 'Game ' + (i + 1), value})), historyNote: 'Replay'}})) b.remove();
     },
     plan(id) { if (!(phase in SAYS)) quiet(); pick(id); },
     apple(_, b, e) { if (e.isTrusted) buy('subscribe', b); },

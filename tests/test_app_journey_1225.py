@@ -65,6 +65,23 @@ def tapped(p):
 
 
 # ---------------------------------------------------------------- the way there
+def test_plan_keys_change_only_the_selected_offer_without_ordering(plan):
+    p = plan()
+    assert "Auto-build around a pick" in p.locator("#more .gets").text_content()
+    assert "7 ways" not in p.locator("#more").text_content()
+    for key, expected in [("ArrowDown", "yearly"), ("ArrowRight", "monthly"),
+                          ("ArrowLeft", "yearly"), ("ArrowUp", "monthly"),
+                          ("End", "yearly"), ("Home", "monthly")]:
+        current = p.locator("#rails [role=radio][aria-checked=true]")
+        assert current.get_attribute("tabindex") == "0"
+        assert p.locator("#rails [role=radio][tabindex='0']").count() == 1
+        current.press(key)
+        assert current.get_attribute("data-id") == expected
+        assert current.evaluate("el => el === document.activeElement")
+        assert p.locator(PAY).inner_text() == SUB[expected]
+    assert not p.evaluate("__sent.some(([,m]) => ['subscribe','restore'].includes(m.action))")
+
+
 def test_from_the_opening_screen_to_apples_sheet_in_two_taps(phone, sells):
     make, show = phone
     p = show(make(shell="priceless", direct=True))

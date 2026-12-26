@@ -212,7 +212,7 @@
 
   // ---- 1  Call it
   const tease = p => p === HERO ? ['Make the call.', 'Then see the grade.', 'A real prop. <span class="nb">Tap Over or Under.</span>'] :
-    p.sport === 'nba' ? ['Two more calls.', '', 'Now on PrizePicks. The slip takes the grader’s side.'] : ['The last one is Counter-Strike 2.', '', 'Headshots on the first two maps.'];
+    p.sport === 'nba' ? [Last.door && !S.calls[HERO.sport] ? 'Call two props.' : 'Two more calls.', '', 'Now on PrizePicks. The slip takes the grader’s side.'] : ['The last one is Counter-Strike 2.', '', 'Headshots on the first two maps.'];
   const NOUN = {'Receptions': 'catches', '3-pointers made': 'threes', 'Headshots': 'headshots'};
   function sides(p, line) {                                // what each side of the line means, in the prop's own words
     const what = ' ' + (NOUN[p.stat] || p.stat.toLowerCase());
@@ -377,8 +377,12 @@
     stage('slip'); clean(); root.dataset.lit = 'calm';
     hang(rows, APP, rows.length + ' picks', fixed ? -1 : 0, 'deal'); travel(old); pluck(900, F.W * .6);
     if (fixed) return mended();
-    const same = rows.filter(([q, l]) => S.calls[q.sport] === l.side).length;
-    talk('One pick is weak.', 'The grade shows it.', 'You and the grader agreed on <span class="nb">' + same + ' of ' + rows.length + '.</span> ' + esc(last(HERO)) + ' at ' + plain(at(HERO, APP).line) + ' is only a Lean.');
+    // The app can start at Compare. Count only answered questions, using the
+    // exact line originally shown to the player before the slip changed apps.
+    const called = Last.door ? rows.filter(([q]) => ['over','under'].includes(S.calls[q.sport])) : rows;
+    const same = called.filter(([q, l]) => S.calls[q.sport] === (Last.door && q === HERO ? at(HERO, 'underdog') : l).side).length;
+    const agreement = called.length ? 'You and the grader agreed on <span class="nb">' + same + ' of ' + called.length + '.</span> ' : '';
+    talk('One pick is weak.', 'The grade shows it.', agreement + esc(last(HERO)) + ' at ' + plain(at(HERO, APP).line) + ' is only a Lean.');
     more.innerHTML = D.swap ? '<div class="build rise"><h2>Best replacement</h2><p>' + (FIRSTS ? 'Ranked first of the ' + FIRSTS.fit + ' that fit a PrizePicks slip.' : 'From the same morning’s board.') + '</p><div class="panel">' + row(D.swap, D.swap.lines[0]) + '<p class="why">' + proof(D.swap, D.swap.lines[0]) + '</p></div></div>' : '';
     foot(D.swap ? {cta: 'Swap it in', act: 'swap'} : {cta: 'See the whole board'});
     wait(650, () => { const r = slip.querySelector('.row'); if (r) r.classList.add('weak'); });
@@ -489,14 +493,31 @@
     sheet.querySelector('.talk').innerHTML = '<p class="me">' + esc(answers[i][0]) + '</p><p class="it">' + esc(answers[i][1]) + '</p>';
     sheet.querySelectorAll('.asks button').forEach((b, k) => b.setAttribute('aria-pressed', String(k === i)));
   }
-  function openSheet() {
-    drop(); opener = document.activeElement;
+  function openSheet(_, button) {
+    drop(); opener = button || document.activeElement;
     const [book, line, answers] = Last.compareGenie ? Last.compareGenie() : [HERO.app, at(HERO, HERO.app).line, D.genie];
     sheet.innerHTML = '<div class="grab"></div><h2>' + icon('spark') + 'Ask Genie: ' + esc(appName(book)) + ' ' + one(line) + '</h2><div class="talk" aria-live="polite"></div><div class="asks">' + answers.map((g, i) => '<button type="button" class="chip" data-act="genie" data-id="' + i + '">' + esc(g[0]) + '</button>').join('') + '</div>';
+    if (Last.door) {
+      root.querySelector('.frame').inert = true;
+      sheet.querySelector('h2').insertAdjacentHTML('beforeend', '<button type="button" class="close-genie" data-act="shut" aria-label="Close Ask Genie">' +
+        icon('', '<path d="M6 6l12 12M18 6 6 18"/>') + '</button>');
+    }
     ask_(1 % answers.length); sheet.inert = false; root.dataset.sheet = 'on'; sheet.style.removeProperty('--dy');
-    sheet.querySelector('.asks button').focus({preventScroll: true});
+    sheet.querySelector(Last.door ? '.asks button[aria-pressed=true]' : '.asks button').focus({preventScroll: true});
   }
-  function shut() { if (root.dataset.sheet !== 'on') return; root.dataset.sheet = ''; sheet.inert = true; sheet.style.removeProperty('transition'); sheet.style.removeProperty('--dy'); if (opener && opener.isConnected) opener.focus({preventScroll: true}); }
+  function shut() {
+    if (root.dataset.sheet !== 'on') return;
+    root.dataset.sheet = ''; sheet.inert = true; sheet.style.removeProperty('transition'); sheet.style.removeProperty('--dy');
+    if (Last.door) root.querySelector('.frame').inert = !!S.in || !!$('opened');
+    if (opener && opener.isConnected) opener.focus({preventScroll: true});
+  }
+  if (Last.door) sheet.addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || sheet.inert) return;
+    const buttons = sheet.querySelectorAll('button');
+    const first = buttons[0], last = buttons[buttons.length - 1];
+    if (e.target !== (e.shiftKey ? first : last)) return;
+    e.preventDefault(); (e.shiftKey ? last : first).focus();
+  });
 
   // ---- taps, and the tag that can be pulled off the line
   const ACT = {
