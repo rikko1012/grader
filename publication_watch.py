@@ -8,6 +8,7 @@ network, raw provider data, member state or work on the read path.
 from __future__ import annotations
 
 import os
+from datetime import datetime
 
 DAY = 86400
 LIMIT = 12
@@ -160,9 +161,18 @@ def summary(snap):
     if not (state.get("closed") or state.get("waiting") or state.get("unread")
             or state.get("alt_open") or state.get("alt_closed")):
         return {}
+    # Major sports supply an ISO build timestamp. A retained board may
+    # refresh its local cache time without publishing a new source result.
+    at = snap.get("built_at") or snap.get("at")
+    if isinstance(at, str):
+        try:
+            dt = datetime.fromisoformat(at.replace("Z", "+00:00"))
+            at = dt.timestamp() if dt.tzinfo is not None else None
+        except (OSError, ValueError, OverflowError):
+            at = None
     return {**{k:state[k] for k in ("alt_open", "alt_closed") if state.get(k)},
             "active": len(state.get("waiting") or {}),
-            "since": state.get("start"), "at": snap.get("built_at") or snap.get("at"),
+            "since": state.get("start"), "at": at,
             "retired": state.get("retired", 0), "closed": state.get("closed") or [],
             "unread": bool(state.get("unread"))}
 
@@ -171,7 +181,7 @@ def _time(t, now):
     return type(t) in (int, float) and 0 < t <= now
 
 
-def judge(sport, report, mem, now, level, note, pending, clear_s):
+def judge(sport, report, mem, now, level, note, pending, clear_s, *, read_until=None):
     """Closed episodes require verified recovery across fresh looks before
     using the existing daily coverage digest. Retirement is not recovery."""
     signal = (report or {}).get("publication") or {}
@@ -183,6 +193,9 @@ def judge(sport, report, mem, now, level, note, pending, clear_s):
         return level, note, pending
     if signal.get("unread"):
         return "wrong", note + ". The publication check failed", True
+    # A loss observed during the local scan can begin after its start.
+    # Do not use this later clock to confirm a recovery or extend a timer.
+    observed = read_until if type(read_until) in (int, float) and now <= read_until < float("inf") else now
     if signal.get("alt_open"):
         mem.get("publication_clear", {}).pop(rid, None)
         first_alt, why = signal["alt_open"]
@@ -190,10 +203,10 @@ def judge(sport, report, mem, now, level, note, pending, clear_s):
                   "limited":"exceeded the response limit", "incomplete":"have incomplete source rows",
                   "review":"need an eligibility check"}.get(why, "need verification")
         note += ". PrizePicks alternate lines " + action
-        level = "wrong" if level == "wrong" or not _time(first_alt, now) or now-first_alt >= 60 else "look"
+        level = "wrong" if level == "wrong" or not _time(first_alt, observed) or now-first_alt >= 60 else "look"
         pending = True
     n, first = signal.get("active"), signal.get("since")
-    if n and (type(n) is not int or n < 0 or not _time(first, now)):
+    if n and (type(n) is not int or n < 0 or not _time(first, observed)):
         return "wrong", note + ". The publication check is incomplete", True
     if n:
         state = "wrong" if level == "wrong" or now - first >= 60 else "look"

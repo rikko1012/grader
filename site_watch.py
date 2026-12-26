@@ -1223,7 +1223,8 @@ def _coverage(facts, mem, up_s, now):
                 level, detail, pending = member_coverage.assess(
                     sport, _d(facts["coverage"]).get(sport), checks.setdefault(sport, {}), now, up_s)
                 level, detail, pending = publication_watch.judge(
-                    sport, _d(facts["coverage"]).get(sport), mem, now, level, detail, pending, CLEAR_S[0])
+                    sport, _d(facts["coverage"]).get(sport), mem, now, level, detail, pending, CLEAR_S[0],
+                    read_until=facts.get("coverage_read_until"))
                 results["coverage_" + sport] = Seen(level, None, detail, still=pending)
             except Exception:                     # one broken board cannot hide the other thirteen
                 results["coverage_" + sport] = Seen("wrong", None, "The board totals could not be checked", still=True)
@@ -1256,11 +1257,72 @@ def _coverage(facts, mem, up_s, now):
     return results
 
 
+def _dota_fit_note(report, coverage, now, up_s):
+    """A forecast pass can succeed on an old bundle while training keeps failing."""
+    if report is None:
+        return ""  # this process does not supervise Dota training
+    fit, last = _d(report.get("fit")), _d(report.get("last"))
+    board = _d(_d(coverage).get("dota"))
+    board_at = _past(board.get("at"), now)
+    active = (board.get("state") == "read" and board_at and now - board_at <= 3 * LOOK_S
+              and (_num(_d(board.get("counts")).get("listed")) or 0) > 0)
+    finished = _past(last.get("finished_at"), now)
+    books = _d(last.get("listed"))
+    reads = [_past(_d(b).get("read_at"), now) for b in books.values()]
+    fresh = [at and now - at <= 40 * M for at in reads]
+    empty = bool(books) and all(fresh) and all(type(_d(b).get("offers")) is int and b["offers"] == 0
+                                              for b in books.values())
+    idle = last.get("idle") is True and (not books or any(fresh))
+    if (not active and finished and now - finished <= 40 * M and not last.get("failed")
+            and not last.get("refused") and (idle or empty)):
+        return ""
+
+    state = fit.get("state")
+    started = _past(fit.get("started_at"), now)
+    if state == "running" and started:
+        # Allow the 25-minute worker limit and one observation interval.
+        elapsed = now - started
+        return "" if elapsed <= 30 * M else f"Training has not finished in {age_text(elapsed)}"
+    backoff = _d(last.get("fit_backoff"))
+    failures = fit.get("failures", backoff.get("failures"))
+    failures = failures if type(failures) is int and 0 <= failures <= 1_000_000 else 0
+    reason = fit.get("reason", backoff.get("reason"))
+    failed = _past(fit.get("failed_at"), now)
+    saved = _past(_d(report.get("bundle")).get("fit_at"), now)
+    if not saved and state == "ok":
+        saved = _past(fit.get("ok_at"), now)
+    notes = []
+    if ((state == "failed" or (not state and (failed or backoff)))
+            and (failures or reason != "memory_admission")
+            and not (failed and saved and saved > failed)):
+        notes.append(f"{failures} consecutive training failures" if failures > 1 else "Training failed")
+        if reason in ("interrupted", "pass_timeout_kill", "pass_exit_71"):
+            notes.append({"interrupted":"Last run interrupted", "pass_timeout_kill":"Last run timed out",
+                          "pass_exit_71":"Last run stopped at the memory limit"}[reason])
+        wait = _num(backoff.get("wait_s"))
+        if (wait and 0 < wait <= DAY and failed and failed + wait > now
+                and backoff.get("failures") == failures and backoff.get("reason", reason) == reason):
+            notes.append(f"Retry eligible in {age_text(failed + wait - now)}")
+    # Two six-hour fit cycles allow for the ordinary heavy-job queue and
+    # memory admission. A fresh pass or new listing cannot reset this clock.
+    if saved and now - saved > 12 * H:
+        notes.append(f"Last saved training run {age_text(now - saved)} ago")
+    elif not saved and up_s >= GRACE_S and not notes:
+        notes.append("Cannot verify the last training time")
+    return ". ".join(notes)
+
+
 def judge(facts, state, now):
     """{row id: Seen} for every row of RULES. facts: what gather() read. Pure apart from state["mem"]."""
     up_s, mem, prev, cur = facts.get("up_s") or 0.0, state["mem"], state["counts"], _d(facts.get("counts"))
     seen = {**_part(read_checks, facts.get("checks"), mem, now, up_s), **_part(read_apps, facts.get("apps"), mem, now, up_s),
             **_part(read_site_jobs, facts.get("jobs"), mem, now, up_s)}
+    # The existing model-jobs row is owner-only. Keep source warnings too.
+    training = _quiet(lambda: _dota_fit_note(facts.get("dota_fit"), facts.get("coverage"), now, up_s),
+                      "Cannot verify Dota training")
+    if training:
+        current = seen.get("dota_model", UNKNOWN)
+        seen["dota_model"] = Seen("look", current.age_s, ". ".join(filter(None, (current.note, training))))
     # Keep the public feed messages unchanged. Only the owner sees the stage counts.
     for book in ("underdog", "prizepicks"):
         rid, key = "cs2_" + book, "line_gap_" + book
@@ -2018,6 +2080,27 @@ def _board_totals(now, wait=45.0):
     return side.read(lambda: member_coverage.collect(now), wait).get("value", {})
 
 
+def _dota_fit_report():
+    """Read only small worker receipts. Never open a model, journal or database."""
+    worker = sys.modules.get("dota_forecast_worker")
+    if worker is None or not worker.enabled():
+        return None
+    root = worker.cap.journal_dir()
+    def small(path, limit=4096):
+        try:
+            with path.open("rb") as stream:
+                data = stream.read(limit + 1)
+            return _d(json.loads(data)) if len(data) <= limit else {}
+        except (OSError, ValueError, RecursionError):
+            return {}
+    status = small(root / "status.json", 65536)
+    fit = small(root / "cache" / "fit_state.json")
+    if fit.get("state") not in ("ok", "failed", "running") and not fit.get("failed_at"):
+        fit = status.get("fit_state")
+    return {"last": status.get("last_pass"), "fit": fit,
+            "bundle": small(root / "cache" / "bundle_current.json")}
+
+
 def gather(srv, now):
     """Read everything one look needs. Never raises, no read of a feed or a book of its own, waits at most about two minutes."""
     began = time.monotonic()
@@ -2034,7 +2117,9 @@ def gather(srv, now):
             "sports_up": up, "apps": _quiet(apps), "jobs": _quiet(_site_jobs, {}), "counts": _counts(stats, ops, now, _quiet(_routes)),
             # The other checks may have completed a scheduled refresh while this look waited.
             "cs2_lines": _quiet(lambda: __import__("cs2_line_watch").report(srv, now + (time.monotonic() - began)), {}),
+            "dota_fit": _quiet(_dota_fit_report, {}),
             "coverage": _quiet(lambda: _board_totals(now + time.monotonic() - began), {}),
+            "coverage_read_until": _quiet(lambda: now + (time.monotonic() - began), now),
             "map_coverage": _map_status(), "walkovers": _walkovers(),
             "failing": _quiet(lambda: _failing(srv, now - LOOK_S), ""), "audit": _quiet(_audit), "memory": _quiet(_memory),
             "pulses": list(_MEM["pulses"]), "people": _people()}
@@ -2135,13 +2220,15 @@ def _startup_coverage(srv, now):
     """Inspect only local board caches. Never advance the full watch or run a repair."""
     if not enabled() or not _on("SCOUT_MEMBER_COVERAGE", None) or not member_coverage.reader_ready():
         return
+    began = time.monotonic()
     coverage = _board_totals(now, wait=18.0)
+    read_until = now + (time.monotonic() - began)
     since = _num(_d(getattr(srv, "STATS", None)).get("since"))
     if coverage is False or since is None or not enabled():
         return
     with _LOCK:
         st = state()
-        seen = _coverage({"coverage": coverage}, st["mem"], max(0, now - since), now)
+        seen = _coverage({"coverage": coverage, "coverage_read_until": read_until}, st["mem"], max(0, now - since), now)
         events = update(st, seen, now)
         st["seen"].update({k: [s.level, None, s.note] for k, s in seen.items()})
         _publish()
