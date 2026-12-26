@@ -106,7 +106,14 @@ def test_reliability_hold_retains_a_distinct_research_grade(monkeypatch, sport, 
             assert s["units"] == 0 and s["no_stake"]
     assert r == original
     assert all(r["scout"][k] is None for k in rel.PROBS)
-    assert ge.for_slips(sport, [r])[0] == original
+    # The slip adapter now stamps a binding zero even on a row which
+    # arrived with no units. It must not change the withheld forecast.
+    slip = ge.for_slips(sport, [r])[0]
+    assert not slip["slip_ok"] and slip["scout"]["units"] == 0
+    assert slip == dict(original, scout=dict(
+        original["scout"], no_stake="model_zero", units_model=0,
+        stake_reason="The sport model withheld this estimate. Research only. Stake 0U."))
+    assert r == original
 
 
 @pytest.mark.parametrize("sport", ["soccer", "tennis"])

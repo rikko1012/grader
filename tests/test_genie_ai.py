@@ -397,7 +397,10 @@ def test_too_many_calls_waits_as_long_as_google_says(stub, head, low, high):
     stub.reply = lambda c, r: c.sendall(http_bytes(b"{}", 429, head))
     genie_ai.route("a")
     genie_ai.route("b")
-    assert len(stub.requests) == 1 and low <= genie_ai._STATE["until"] - time.monotonic() <= high
+    # Compare absolute deadlines. Subtracting two different-magnitude floats
+    # rounds an exact 24-hour pause up by one ULP on some Windows clocks.
+    now = time.monotonic()
+    assert len(stub.requests) == 1 and now + low <= genie_ai._STATE["until"] <= now + high
 
 
 def test_twenty_replies_in_a_row_we_cannot_use_are_a_rest_of_ten_minutes(stub):
