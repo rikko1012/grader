@@ -39,7 +39,7 @@ def check(now, up=99999):
     return sw.read_apps([row], {}, now, up)[RID]
 
 
-@pytest.mark.parametrize("code,delay", [(403, None), (429, 31001), (401, 4000)])
+@pytest.mark.parametrize("code,delay", [(403, None), (429, 31001), (401, 24000)])
 def test_persisted_refusal_does_not_mask_a_stalled_worker(tmp_path, code, delay):
     due = refuse(tmp_path, NOW, code, delay)
     assert due == NOW + (delay or 21600)

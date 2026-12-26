@@ -328,7 +328,7 @@ def refresh(st, p, now, fetch, sleep, clock, deadline, free):
         st["read_phase"] = None
     except bp.FetchError as e:
         st["extra_status"] = "read failed"
-        if e.status in (403, 429) or e.retry_after:
+        if e.status in bp.DABBLE_STOP or e.retry_after:
             raise
     except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
         st["extra_status"] = "invalid answer"

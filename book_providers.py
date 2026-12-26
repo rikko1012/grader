@@ -51,6 +51,9 @@ import pickem_extra
 import pickem_pages
 import sleeper_extra
 
+DABBLE_DENIED = (401, 403, 451)
+DABBLE_STOP = (*DABBLE_DENIED, 429)
+
 CONFIG_PATH = Path(__file__).with_name("book_providers.json")
 UA = "1TimeScout/1.0 (+https://cs2-scout.onrender.com; partner line reader)"
 _CFG = {"doc": None}
@@ -211,7 +214,8 @@ def http_get(url, etag=None, timeout=12.0, tries=2, opener=None, sleep=time.slee
             last = FetchError(f"HTTP {e.code}", e.code, ra)
             if e.code in (401, 403, 451):
                 last.note = _refusal_note(e)
-            if e.code < 500 or (ra and url.startswith(providers()["dabble"]["feed"]["base_url"] + "/")):
+            if e.code < 500 or (ra and (url.startswith(providers()["dabble"]["feed"]["base_url"] + "/")
+                                        or url == providers()["epick"]["feed"]["board_url"])):
                 raise last
         except FetchError:
             raise
@@ -236,9 +240,10 @@ def on_failure(st, feed, now, err, rand=random.random):
     st["failures"] += 1
     wait = min(feed["backoff_max_s"], feed["backoff_base_s"] * 2 ** (st["failures"] - 1)) * (0.8 + 0.4 * rand())
     if getattr(err, "retry_after", None):
-        cap = dabble_resume.MAX_UTC - now if st.get("id") == "dabble" else 6 * 3600
+        cap = dabble_resume.MAX_UTC - now if st.get("id") in ("dabble", "epick") else 6 * 3600
         wait = max(wait, min(err.retry_after, cap))
-    if getattr(err, "status", None) in (403, 410):      # 410 = the provider took this address away (EPICK, 2026-12-22)
+    status = getattr(err, "status", None)
+    if status in (403, 410) or (st.get("id") == "dabble" and status in DABBLE_DENIED):
         wait = max(wait, feed.get("refused_backoff_s", feed["backoff_max_s"]))
     st.update(backoff_until=now + wait, next_at=now + max(wait, feed["poll_s"]), last_error=str(err)[:80],
               last_status=getattr(err, "status", None))
@@ -663,7 +668,7 @@ def _dabble_read_lists(st, p, feed, now, fetch, kw, over_budget):
             rows = parse_dabble_fixtures(_json(raw), now, feed["horizon_h"] * 3600)
             del raw
         except FetchError as e:
-            if e.status in (403, 429) or e.retry_after:
+            if e.status in DABBLE_STOP or e.retry_after:
                 raise
             sk[f"fixture list failed: {sport}"] = 1
             found.update({f: v for f, v in old.items() if v[0] == sport})
@@ -787,7 +792,7 @@ def _dabble_read_lists_polite(st, p, feed, now, fetch, kw, over_budget, budget):
             del raw
             st["lists_read_at"] = now
         except FetchError as e:
-            if e.status in (403, 429) or e.retry_after:
+            if e.status in DABBLE_STOP or e.retry_after:
                 raise
             sk[f"fixture list failed: {sport}"] = 1
             keep_old(sport)
@@ -1067,7 +1072,7 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
                     in_a_row = 0
                     tried.pop(fid, None)
                 except FetchError as e:
-                    if e.status in (403, 429) or e.retry_after:
+                    if e.status in DABBLE_STOP or e.retry_after:
                         raise
                     failed += 1
                     in_a_row += 1
@@ -1450,6 +1455,7 @@ def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.
     pid = "epick"
     p = providers()[pid]
     feed, st = p["feed"], state(pid)
+    scheduled = now is None
     now = clock() if now is None else now
     epick_hold.restore(data_dir, st, feed, now)
     if not due(st, feed, now):
@@ -1485,8 +1491,10 @@ def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.
         else:
             err = FetchError("unreadable answer" if isinstance(e, ValueError)
                              else f"unreadable answer ({type(e).__name__})")
-        on_failure(st, feed, now, err)
-        epick_hold.failed(data_dir, st, feed, now, err)
+        # Count the whole hold from receipt, retaining the actual request time.
+        received = max(now, clock()) if scheduled else now
+        on_failure(st, feed, received, err)
+        epick_hold.failed(data_dir, st, feed, now, err, received=received)
         return st
     if len(offers) > feed["max_offers"]:
         skipped = dict(skipped, **{"over the row cap": len(offers) - feed["max_offers"]})
@@ -2111,7 +2119,8 @@ def health(now=None):
                        skipped=dict(sorted(st["skipped"].items(), key=lambda kv: -kv[1])[:12]),
                        poll_s=feed["poll_s"], stale_after_s=feed["stale_after_s"])
             if row["enabled"] and st["backoff_until"] > now:
-                row["state"] = "refused" if st["last_status"] == 403 else "backoff"
+                refused = st["last_status"] == 403 or (pid == "dabble" and st["last_status"] in DABBLE_DENIED)
+                row["state"] = "refused" if refused else "backoff"
                 if st.get("refusal"):                   # what the refusing server said (admin coverage page only)
                     row["refusal"] = st["refusal"]
             if pid == "epick" and row["enabled"]:

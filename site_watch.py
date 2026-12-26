@@ -687,7 +687,7 @@ def _dabble_hold(row, now):
     from dabble_resume import _phase
 
     code = row.get("last_status")
-    if type(code) is not int or code not in (401, 403, 429):
+    if type(code) is not int or code not in (401, 403, 429, 451):
         return ""
     phase = _phase(row.get("read_phase"))
     action = "rate limited the read" if code == 429 else "refused the read"

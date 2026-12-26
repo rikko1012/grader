@@ -67,13 +67,14 @@ def restore(directory, st, feed, now):
         st["resume_error"] = type(e).__name__
 
 
-def failed(directory, st, feed, now, err):
+def failed(directory, st, feed, now, err, *, received=None):
     """Unsuccessful recovery, including malformed 200 responses, cannot shorten the hold."""
     if getattr(err, "status", None) != 410 and not st.get("withdrawn"):
         return
     wait = getattr(err, "retry_after", None)
-    pause = min(wait, MAX_UTC - now) if _stamp(wait) else 0
-    retry = max(st["next_at"], st["backoff_until"], now + DAY, now + pause)
+    start = max(now, received or now)
+    pause = min(wait, MAX_UTC - start) if _stamp(wait) else 0
+    retry = max(st["next_at"], st["backoff_until"], start + DAY, start + pause)
     _withhold(st, retry)
     try:
         dest = path(directory)
