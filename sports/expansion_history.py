@@ -637,6 +637,16 @@ def participant_names(p, offer=None, match=None):
             and p.get("id") == "soccer:team:espn:384" and p.get("name") == "Crystal Palace"
             and "Palace" in (offer.get("teams") or [])):
         extra.add("palace")
+    # PP EPL 207004 changed its game label from Aston Villa to Villa
+    # during the lineup refresh. The other club, kickoff, exact player
+    # and team assignment still have to resolve independently.
+    if (offer and match and verified_roster_links()
+            and offer.get("sport") == "soccer" and offer.get("platform") == "prizepicks"
+            and offer.get("competition_code") == match.get("competition") == "eng.1"
+            and offer.get("start") == match.get("start") and offer.get("start")
+            and p.get("id") == "soccer:team:espn:362" and p.get("name") == "Aston Villa"
+            and offer.get("team_aliases") == [[], []] and "Villa" in (offer.get("teams") or [])):
+        extra.add("villa")
     return (extra | {normalized(p.get(k)) for k in ('name', 'abbreviation', 'short_name')} |
             {normalized(x) for x in BOOK_TEAM_ALIASES.get(p.get('id'), ())}) - {''}
 
