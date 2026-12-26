@@ -146,9 +146,9 @@ def _record(sport, r, q, end):
     }
 
 
-def build(sport, records, quotes, now, people=None):
+def build(sport, records, quotes, now, people=None, *, sleeper_listings=None):
     games = records if isinstance(records, Fixtures) else Fixtures(sport, records, now)
-    return _matched(sport, games, quotes, now, people)
+    return _matched(sport, games, quotes, now, people, sleeper_listings)
 
 
 def _one(a, b):
@@ -165,7 +165,7 @@ def _one(a, b):
                                     -sum(r["offer"][s]["price"] or 0 for s in ("over", "under"))))
 
 
-def _matched(sport, games, quotes, now, people=None):
+def _matched(sport, games, quotes, now, people=None, sleeper_listings=None):
     ids = Counter((q["book"], q["source_id"]) for q in quotes if isinstance(q, dict)
                   and isinstance(q.get("book"), str) and isinstance(q.get("source_id"), str))
     found, deadlines = {}, {}
@@ -188,6 +188,11 @@ def _matched(sport, games, quotes, now, people=None):
                         deadlines[k] = min(end, deadlines.get(k, end))
                 continue
             hit = games.find(q)
+            listed = False
+            if hit is None and sport == "nfl" and q["book"] == "sleeper" and sleeper_listings:
+                anchor = sleeper_listings.get(q["source_id"])
+                if anchor and anchor[0] is q and q["line"] == anchor[1]["offer"]["line"]:
+                    hit, listed = anchor[1:], True
             # In these round-robin league fixtures full time is regulation.
             # Do not use this equivalence in knockout / extra-time markets.
             if hit is None and sport == "soccer" and q["period"] == "regulation":
@@ -202,6 +207,9 @@ def _matched(sport, games, quotes, now, people=None):
             if now + (_margin(q) if keep_on() else 0) >= end:
                 continue
             row = _record(sport, r, q, end)
+            if listed:
+                row.update(sleeper_listing_only=True, research_only=True, view_only=True, pick_ok=False)
+                row["scout"]["units"] = 0.
             k = q["book"], row["key"]
             found[k] = row if k not in found else None
             deadlines[k] = end
@@ -244,6 +252,30 @@ def _observed(sport, now, until, quotes=(), rows=(), error=None):
         _STATUS[sport] = entry
 
 
+def _sleeper_input(sport, now):
+    import sleeper_extra
+    source = sleeper_extra.publication(sport, now)
+    if source and sport == "nfl":
+        import sleeper_listing_quotes
+        view = sleeper_listing_quotes.current(now)
+        if view:
+            return (*source, ("listing", view["gen"], id(view["cards"]), view.get("full_at")))
+    return source
+
+
+def _has_listing(source):
+    return bool(isinstance(source, tuple) and source and isinstance(source[-1], tuple)
+                and len(source[-1]) == 4 and source[-1][0] == "listing")
+
+
+def _for_board(flags, snap):
+    # A new fixture generation can arrive before its listing view. Do not carry
+    # that old view's extra rows while a different board is being built.
+    if flags and _has_listing(flags[-1]) and flags[-1][-1][1] != snap.get("gen"):
+        return (*flags[:-1], flags[-1][:-1])
+    return flags
+
+
 def _inputs(sport, now):
     # A replacement snapshot or withdrawal invalidates the body immediately,
     # including when the underlying board and the price have different clocks.
@@ -258,8 +290,7 @@ def _inputs(sport, now):
     except Exception:
         secondary = None
     try:
-        import sleeper_extra
-        sleeper = sleeper_extra.publication(sport, now)
+        sleeper = _sleeper_input(sport, now)
     except Exception:
         sleeper = ()
     return _switches(), pickem, secondary, os.getenv("SCOUT_NEWSPORT_MEMBER_" + sport.upper()), sleeper
@@ -318,7 +349,7 @@ def _gone(old, new, had, has):
         out |= {x[0] for x in old[1] or ()} - {x[0] for x in new[1] or ()}
         if old[2] and not new[2]:
             out |= {*SPORTSBOOKS, "kalshi", "polymarket"}
-        if old[4] and not new[4]:
+        if old[4] and (not new[4] or _has_listing(old[4]) and old[4] != new[4]):
             out.add("sleeper")
     return out
 
@@ -388,7 +419,7 @@ def attach(sport, snap, body, clock=time.time, ahead=0.0):
     try:
         now = clock()
         data = novig_quotes.snapshot(sport, now)
-        flags = _inputs(sport, now)
+        flags = _for_board(_inputs(sport, now), snap)
         current = CACHE.get(sport)
         if _fresh(current, body, data, flags, now, ahead):
             return current[5]
@@ -503,6 +534,7 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
         games = Fixtures(sport, records, now)
         if isinstance(records, list) and records and sport in prop_lines_all.SPORTS and prop_lines_all.on():
             everyone = prop_lines_all.People(sport, games, records, now)
+        sleeper_listings = None
         if sleeper or observe:
             # Resolve against exactly the same fixture generation as
             # the other books. A failure here cannot drop their rows.
@@ -510,10 +542,19 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
                 import sleeper_extra
                 import sleeper_links
                 candidates = sleeper_extra.candidates(sport, now) if sleeper else ()
-                quotes.extend(sleeper_links.link(sport, games, candidates, now, meetings))
+                if sport == "nfl" and candidates and _has_listing(sleeper):
+                    try:
+                        import sleeper_listing_quotes
+                        linked, sleeper_listings = sleeper_listing_quotes.attach(games, snap, candidates, meetings, now)
+                    except Exception:
+                        linked = sleeper_links.link(sport, games, candidates, now, meetings)
+                else:
+                    linked = sleeper_links.link(sport, games, candidates, now, meetings)
+                quotes.extend(linked)
             except Exception:
                 pass
-        rows, expiry = build(sport, games, quotes, now, *((everyone,) if everyone else ()))
+        options = {"sleeper_listings": sleeper_listings} if sleeper_listings else {}
+        rows, expiry = build(sport, games, quotes, now, *((everyone,) if everyone else ()), **options)
         hard = min(hard, expiry)
         shown = rows
         if prop_lines_all.on():
@@ -547,7 +588,7 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
             else:
                 result = b"".join((memoryview(body)[:-1], extra, b"}"))
     finish = clock()
-    later, newer = novig_quotes.snapshot(sport, finish), _inputs(sport, finish)
+    later, newer = novig_quotes.snapshot(sport, finish), _for_board(_inputs(sport, finish), snap)
     gone = _gone(flags, newer, data, later)
     if rows and keep_on() and gone is not None and now <= finish < stamp + age and (gone or hard - finish < LATE_S):
         # Dec 23, 2026: on a busy server a build of 33 s outlived its first price, and the board went out without one of 4,096 rows.

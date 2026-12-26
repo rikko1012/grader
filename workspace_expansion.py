@@ -14,10 +14,11 @@ from datetime import datetime, timezone
 import card_grade_inputs
 import card_sample
 import expansion_leagues
-from offer_contracts import expansion_cal_tier, expansion_px, expansion_reliability as reliability
+from offer_contracts import expansion_cal_tier, expansion_context, expansion_px, expansion_reliability as reliability, expansion_results
 import offer_sides
 import units_all
 import workspace_sports as remote
+import workspace_expansion_ladder as ladder
 
 SPORTS = ('soccer', 'tennis')
 Down = remote.Down
@@ -57,8 +58,8 @@ def _eligible(offer, sport, now):
 
 
 # sports/expansion_stats.UNSETTLED (this process never imports sports modules; a test pins the two equal): component models
-# with no stored result to settle from - Goalie Fantasy Score, Tennis Fantasy Score, first-half goals, and 2nd Set Total
-# Games unless TENNIS_SET2_SETTLE=1 (default off: PrizePicks publishes no tennis rule - owner decision). The variable is
+# with no generic result. The additional worker rules below require a complete source identity on this exact revision.
+# 2nd Set Total Games still requires TENNIS_SET2_SETTLE=1 (default off, owner decision). The variable is
 # read here AND by the sports service (expansion_stats.set2_settle_on): set it on both together.
 UNSETTLED_COMPONENTS = frozenset({'fantasy_goalie', 'fantasy_tennis', 'first_half_goals', 'set2_games'})
 
@@ -68,8 +69,29 @@ def _unsettled_components():
     if os.environ.get('TENNIS_SET2_SETTLE', '0') == '1':
         return UNSETTLED_COMPONENTS - {'set2_games'}
     return UNSETTLED_COMPONENTS
-# No soccer collector stores first-half / second-half box scores, so a count line settled at that period has no review.
+# No generic half box. The first-half goal rule reads a separate verified result.
 UNSETTLED_SOCCER_SCOPES = frozenset({'first_half', 'second_half'})
+
+
+def result_evidence(f, offer, record):
+    """Bind the unmodified worker forecast to this member row, including the native quote id."""
+    proof = expansion_results.evidence(f)
+    if not proof:
+        return None
+    try:
+        if (any(f[k] != offer[k] for k in ('sport', 'platform', 'offer_id', 'stat', 'scope', 'line', 'start'))
+                or offer['revision'] != proof['revision'] or record['sport'] != f['sport']
+                or record['player']['id'] != proof['player_id'] or record['event']['id'] != proof['event_id']
+                or record['event']['start_utc'] != proof['start'] or record['market']['stat'] != f['stat']
+                or record['market']['period'] != f['scope'] or record['offer']['revision'] != proof['revision']
+                or record['offer']['line'] != f['line'] or record['offer']['platform'] != f['platform']
+                or record['offer']['offer_id'] != 'e-' + hashlib.sha256(f['offer_id'].encode()).hexdigest()[:24]
+                or record['scout']['read_rev'] != f['id']
+                or (f['stat'] == 'fantasy_goalie' and record['player']['role'] not in ('Goalkeeper', 'GK', 'G'))):
+            return None
+        return proof
+    except (KeyError, TypeError, AttributeError):
+        return None
 
 
 def line_type_of(o):
@@ -96,13 +118,11 @@ def _forecast(o, research, forecasts, published_at=None):
     f = forecasts.get(key) or {}
     try:
         if (f['identity'] != research['identity'] or
+                expansion_context.stale(o, research, f, time.time(), published_at, PUBLICATION_FRESH_S) or
                 any(f[k] != o[k] for k in ('sport','stat','scope','line','platform','offer_id','start')) or
                 f['offer_revision'] != o['revision'] or f['side'] not in ('over','under') or
                 (f['side'] not in o['sides'] and f.get('grade') is not None) or
-                not 0 <= time.time()-datetime.fromisoformat(f['made_at'].replace('Z','+00:00')).timestamp() or
-                (published_at is not None and
-                 not 0 <= time.time()-datetime.fromisoformat(str(published_at).replace('Z','+00:00')).timestamp() < PUBLICATION_FRESH_S) or
-                datetime.fromisoformat(f['made_at'].replace('Z','+00:00')) >= datetime.fromisoformat(o['start'].replace('Z','+00:00'))):
+                type(f['projection']) not in (int, float) or not math.isfinite(f['projection']) or f['projection'] < 0):
             return None
         if 'reliability' in f:
             # Already withheld by the sports service. All identity, quote revision
@@ -117,9 +137,8 @@ def _forecast(o, research, forecasts, published_at=None):
                 return None
             f = {**f, 'p_' + other: 1 - f['p_push'] - f['p_'+f['side']]}
         probabilities = [f['p_'+s] for s in ('over','under','push')]
-        if (any(not isinstance(p,(float,int)) or not math.isfinite(p) or not 0<=p<=1 for p in probabilities) or
-                abs(sum(probabilities)-1)>1e-6 or f['p_push']>=1 or
-                not math.isfinite(f['projection']) or f['projection']<0):
+        if (any(type(p) not in (float,int) or not math.isfinite(p) or not 0<=p<=1
+                for p in (*probabilities, f['p_side'])) or abs(sum(probabilities)-1)>1e-6 or f['p_push']>=1):
             return None
         if abs(f['p_side']-f['p_'+f['side']]/(1-f['p_push']))>1e-6:
             return None
@@ -133,8 +152,13 @@ def _forecast(o, research, forecasts, published_at=None):
         # the member line type, so Underdog's 'balanced' two-way line counts as standard, as it did in the fit)
         kind = line_type_of(o)
         shown = expansion_px.correct(f, regrade, kind, all(s in o['sides'] for s in ('over', 'under')))      # px-1 / px-2
-        return expansion_cal_tier.correct(shown, regrade, kind)
-    except (KeyError,ValueError,TypeError):
+        shown = expansion_cal_tier.correct(shown, regrade, kind)
+        # The failed-band decision is based on the frozen, raw forecast.
+        # Compressing an 84% estimate to 58% cannot clear its no-stake rule.
+        if f.get("grade") and reliability.ga_opened(f):
+            shown = {**shown, "ga": GA_MARK}
+        return shown
+    except (KeyError,ValueError,TypeError,OverflowError):
         return None
 
 
@@ -441,7 +465,7 @@ def rule_name(player):
     return player.get('feed_name') or player.get('name') or ''
 
 
-def _display_opponent(o):
+def _display_opponent(o, identity=None):
     if o.get('opponent') or o['sport'] != 'soccer':
         return o.get('opponent') or ''
     teams = o.get('teams')
@@ -458,6 +482,12 @@ def _display_opponent(o):
         aliases = ((), ())
     club = names([o.get('team')]) | names(o.get('team_names'))
     matches = [i for i in range(2) if club & (names([teams[i]]) | names(aliases[i]))]
+    if (not matches and o.get('platform') == 'prizepicks' and (identity or {}).get('competition') == 'eng.2'
+            and str(identity.get('event_id')).startswith('soccer:espn:eng.2:')):
+        # The worker already verified the exact fixture, player and club.
+        # PP prints a shorter player team label than its own match title.
+        full = {'Bristol C': 'Bristol City', 'West Brom': 'West Bromwich'}.get(o.get('team'))
+        matches = [i for i, team in enumerate(teams) if team == full]
     return teams[1 - matches[0]].strip() if len(matches) == 1 else ''
 
 
@@ -541,7 +571,7 @@ def _record(o, research, forecast=None):
     # rel-1210b review: soccer / tennis only - Dota's history, card-data and cross-platform joins match on this name (workspace_dota,
     # dota_history), so a Dota record keeps the feed's name exactly as on main
     shown = shown_name(o['player']) if o['sport'] in ('soccer', 'tennis') else o['player']
-    opponent = _display_opponent(o)
+    opponent = _display_opponent(o, identity)
     label = o['match']
     pair_opponent = _tennis_pair_opponent(o, shown)
     if pair_opponent:
@@ -554,7 +584,7 @@ def _record(o, research, forecast=None):
         'event': {'id': identity['event_id'], 'id_kind': 'canonical', 'label': label,
                   'teams': [v for v in (o.get('team'), opponent) if v],
                   'competition': identity['competition'], 'competition_label': expansion_leagues.label(identity['competition']),
-                  'best_of': research.get('context', {}).get('best_of'),
+                  'best_of': expansion_context.best_of(o, research, time.time()),
                   'start_utc': o['start'], 'lock_utc': o['start'], 'status': 'scheduled'},
         'player': {'id': identity['player_id'], 'key': identity['player_id'], 'name': shown,
                    'team': o.get('team') or '', 'opponent': opponent, 'role': role,
@@ -577,6 +607,13 @@ def _record(o, research, forecast=None):
                     'scope': scope, 'scope_label': PERIODS.get(scope, scope)},
         'market_chance': None, 'state': {'kind': 'ok', 'reason': None},
         'research_only': True}
+    if expansion_context.substitute(o, research, time.time()):
+        why = "Listed as a substitute. This line requires a start."
+        record.update(slip_ok=False, view_only=True)
+        record["scout"].update(
+            hold=dict(short="Not starting", code="av_not_starting", reason=why),
+            validation=dict(kind="history", label="Not starting", detail=why))
+        return record
     if forecast:
         # The web service can receive a carried full forecast or a publication
         # already protected by the sports service. Apply one decision to both.
@@ -661,7 +698,8 @@ def _record(o, research, forecast=None):
         if f.get('px_no_signal') and record['scout']['units'] is not None and hold_doc is None:
             record['scout'].update(units=0.0, stake_reason=expansion_px.NO_SIGNAL_TEXT)      # px-1: no stake on a stat with no signal
         record['slip_ok'] = (f.get('settlement_scope') != 'regulation_plus_extra_time' and
-                             f.get('component_model') not in _unsettled_components() and
+                             (result_evidence(f, o, record) is not None if expansion_results.required(f)
+                              else f.get('component_model') not in _unsettled_components()) and
                              not (o['sport'] == 'soccer' and f.get('history_scope') in UNSETTLED_SOCCER_SCOPES))
         # A cached worker-only grade retains its restriction through a web-first rollback.
         if ga or f.get('ga') == GA_MARK:
@@ -968,10 +1006,10 @@ def short_sets(sport, identity):
     return event.startswith(prefix) and event[len(prefix):].isascii() and event[len(prefix):].isdigit()
 
 
-def _soccer_fixture(offer, research, now):
-    """The book controls its offer. A verified earlier kickoff also closes it."""
+def _fixture_clock(offer, research, now):
+    """Both the book and the verified event must still be open."""
     first = offer['start']
-    if offer.get('sport') != 'soccer' or 'event' not in research:
+    if 'event' not in research or not expansion_context.matches(offer, research):
         return first, first
     event = research.get('event') or {}
     ident = research.get('identity') or {}
@@ -1029,7 +1067,7 @@ def _build(srv, sport):
     eligible = no_identity = no_history = shown_view = 0
     pending, linked_now, current = set(), set(), set()
     refreshing = {}
-    soccer_clocks = {}
+    clocks = {}
     now = time.time()
     rejected = damaged = 0
     for o in doc.get('offers', []):
@@ -1038,16 +1076,15 @@ def _build(srv, sport):
         if not _price_ok(o):
             rejected += 1
             continue
-        if sport == 'soccer':
-            try:
-                facts = (doc.get('research') or {}).get(_key(o)) or {}
-                fixture = _soccer_fixture(o, facts, now)
-            except (ValueError, KeyError, TypeError, AttributeError):
-                fixture = None
-            if not fixture:
-                continue
-            if fixture != (o['start'], o['start']):
-                soccer_clocks[o['platform'], o['offer_id']] = fixture
+        try:
+            facts = (doc.get('research') or {}).get(_key(o)) or {}
+            fixture = _fixture_clock(o, facts, now)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            fixture = None
+        if not fixture:
+            continue
+        if fixture != (o['start'], o['start']):
+            clocks[o['platform'], o['offer_id']] = fixture
         eligible += 1
         current.add((o['platform'], o['offer_id']))
         if quote_only or o['platform'] in carried:
@@ -1056,10 +1093,10 @@ def _build(srv, sport):
                 refreshing[o['platform'], o['offer_id']] = o
             continue
         try:
-            research = (doc.get('research') or {}).get(_key(o)) or {}
+            research = facts
             if o.get('stat') == 'goalie_saves_combo':
                 research = {}
-            if not _history_ok(research):
+            if not expansion_context.matches(o, research) or not _history_ok(research):
                 raise ValueError("incomplete player history")
             # bc-1212 (owner 2026-12-12 "we should have all lines for all sports"): every current standard line the book offers is
             # on the board. A line whose player / match is not linked to our results yet, or that has no saved games and no
@@ -1072,6 +1109,7 @@ def _build(srv, sport):
             # as "retry" (never shown as "No forecast" while its forecast exists)
             seen = ok_ in _LINKED.get(sport, ())
             special = short_sets(sport, research.get('identity'))
+            bench = expansion_context.substitute(o, research, now)
             schedule = _tennis_schedule_history(o, research, now)
             if not research.get('identity'):
                 no_identity += 1
@@ -1084,10 +1122,10 @@ def _build(srv, sport):
                 research = schedule or provider_research(o, research)
                 forecast = None
             else:
-                forecast = None if special else _forecast(o, research, doc.get('forecasts') or {}, doc.get('forecasts_at'))
-                if not forecast and not special:
+                forecast = None if special or bench else _forecast(o, research, doc.get('forecasts') or {}, doc.get('forecasts_at'))
+                if not forecast and not special and not bench:
                     pending_point = _pending_point(o, research, doc, now)
-                if not special and not pending_point and not member_games(research) and not (forecast and forecast.get('grade')):
+                if not special and not bench and not pending_point and not member_games(research) and not (forecast and forecast.get('grade')):
                     no_history += 1
                     # an unlettered saved estimate with no games is shown view-only (no chance, "no graded forecast")
                     if not view_only_on() or seen:
@@ -1103,8 +1141,10 @@ def _build(srv, sport):
             # Keep the forecast and decision document unchanged. Add optional display fields at presentation only.
             if r['history'].get('scope') == r['market']['period']:
                 r['history'].update(research_trends.fields(member_games(research), o['line'], r['history'].get('l10')))
-            if ok_ in soccer_clocks:
-                r['event']['start_utc'], r['event']['lock_utc'] = soccer_clocks[ok_]
+            if ok_ in clocks:
+                r['event']['start_utc'], r['event']['lock_utc'] = clocks[ok_]
+                if forecast and expansion_results.required(forecast):
+                    r['slip_ok'] = False  # a corrected start no longer matches the original forecast proof
             if schedule:
                 reason = "The app and tournament list different start times. These are this player's past results. No forecast until the times agree."
                 r['event']['id_kind'] = o['platform']
@@ -1119,7 +1159,7 @@ def _build(srv, sport):
                 r.update(format_note=True, research_only=True, slip_ok=False)
                 r['scout'].update(hold={'short': 'Short sets', 'reason':reason},
                                   validation={'kind':'history','label':'Short sets','detail':reason})
-            if not special and not forecast and not view_only and research.get('point') and len(member_games(research)) == len(research.get('games') or []):
+            if not special and not bench and not forecast and not view_only and research.get('point') and len(member_games(research)) == len(research.get('games') or []):
                 import workspace_points
                 workspace_points.attach(r, research['point'])
             if o.get('platform') == 'underdog' and entry_link({'offer': o}, None):
@@ -1129,7 +1169,12 @@ def _build(srv, sport):
             k = (o['platform'], r['offer']['offer_id'])
             item = {'rec': r, 'research': research, 'offer': o, 'forecast': forecast,
                     'events': (doc.get('research_events') or {}).get(research['identity'].get('event_id')) or []}
-            lu = None if schedule else _line_usual(o, doc.get('research_line_usual'), forecast)
+            if (sport == 'tennis' and view_only == 'unlinked' and facts.get('athlete_log')
+                    and not facts.get('draw_withdrawn') and not facts.get('error')):
+                # Card research only. Never put an unlinked match into the
+                # forecast, member grade, book comparisons or slip checks.
+                item['athlete_log'] = facts['athlete_log']
+            lu = None if schedule or bench else _line_usual(o, doc.get('research_line_usual'), forecast)
             if lu:
                 item['lu'] = lu
             pk = (r['event']['id'], r['player']['key'], r['market']['stat'], r['market']['period'])
@@ -1155,8 +1200,8 @@ def _build(srv, sport):
             rejected += 1
             continue
         r = item["rec"]
-        if (o["platform"], o["offer_id"]) in soccer_clocks:
-            r['event']['start_utc'], r['event']['lock_utc'] = soccer_clocks[o["platform"], o["offer_id"]]
+        if (o["platform"], o["offer_id"]) in clocks:
+            r['event']['start_utc'], r['event']['lock_utc'] = clocks[o["platform"], o["offer_id"]]
         if quote_only or o['platform'] in carried:
             r.update(inventory_only=True,
                      inventory_until=datetime.fromisoformat(o['observed_at'].replace('Z','+00:00')).timestamp()+300)
@@ -1170,6 +1215,9 @@ def _build(srv, sport):
             cards[k] = item
             records.append(r)
             shown_view += 1
+    extras, pages = ladder.add(doc, now, index, cards, records) if not quote_only else ([], None)
+    eligible += len(extras)
+    shown_view += len(extras)
     # remembered only while the offer is current (bounded by the board itself)
     _LINKED[sport] = {k for k in _LINKED.get(sport, set()) | linked_now if k in current}
     feeds = {k: {'state': 'ok' if v.get('ok') else 'failed', 'at': v.get('checked_at'),
@@ -1184,6 +1232,8 @@ def _build(srv, sport):
                      **({'malformed_offers': rejected} if rejected else {}),
                      **({'research_retry': damaged} if damaged else {}),
                      **({'view_only': shown_view} if shown_view else {}),     # absent when none: the answer is as before
+                     **({'ladder_only': len(extras)} if extras else {}),
+                     **({'ladder_more': len(pages['all'])} if pages else {}),
                      # when results were last stored, not when research.json was rebuilt (2026-11-18)
                      'history_at': doc.get('results_at') if 'results_at' in doc else doc.get('research_at')},
         'platforms': {k: {'label': v, 'kind': 'pickem'} for k, v in remote.LABEL.items()}}, separators=(',', ':')).encode()
@@ -1197,10 +1247,11 @@ def _build(srv, sport):
     if prev and prev['body'] == body:
         body = prev['body']                     # the same bytes = the same object: nothing is graded or compressed again
     _SNAP[sport] = {'etag': etag if isinstance(etag, str) else None,
-                    'good_until': _good_until([o for o in doc.get('offers', []) if isinstance(o, dict) and
-                                               (o.get('platform'), o.get('offer_id')) in current], soccer_clocks, now) if etag else 0,
+                    'good_until': _good_until(extras + [o for o in doc.get('offers', []) if isinstance(o, dict) and
+                                               (o.get('platform'), o.get('offer_id')) in current], clocks, now) if etag else 0,
                     'body': body, 'index': index, 'props': props, 'at': now, 'images': images, 'feeds': feeds,   # feeds: slip pool + recheck
-                    'ua': units_all.key(), 'pending': pending, 'pending_cards': cards,
+                    'ua': units_all.key(), 'pending': pending, 'pending_cards': cards, 'ladder_pages': pages,
+                    'ladder_links': ladder.siblings(index, cards),
                     'research_at': doc.get('research_at')}
     _watch(sport, {'current_offers': eligible, 'with_history': len(records)-shown_view, 'no_identity': no_identity,
                    'no_history': no_history}, now)
@@ -1268,7 +1319,7 @@ def _soccer_log_binding(item, now):
     if (o['scope'] != 'full_game' or q['scope'] != 'regulation'
             or o['stat'] not in {'passes_attempted', 'shots', 'shots_on_target', 'saves',
                                  'goals', 'assists', 'tackles', 'clearances', 'fouls'}
-            or not _eligible(o, 'soccer', now) or not q.get('event') or not _soccer_fixture(o, q, now)
+            or not _eligible(o, 'soccer', now) or not q.get('event') or not _fixture_clock(o, q, now)
             or q.get('stats_complete') is not True or any(q.get(k) for k in
                 ('error', 'ingest_ramp', 'component_model', 'gated_link'))
             or r['event']['id_kind'] != 'canonical' or r['event']['id'] != i['event_id']
@@ -1393,15 +1444,37 @@ def _soccer_prior(f):
         return {'M': 'midfielder', 'F': 'forward', 'D': 'defender', 'G': 'goalkeeper'}.get(thin.get('group'))
 
 
+def _open_card(item, sport, now):
+    """A cached card and each of its book comparisons honor their own earlier lock."""
+    if not item:
+        return False
+    if item['rec'].get('price_ladder_only'):
+        return bool(ladder.open_card(item, sport, now))
+    if not _eligible(item['offer'], sport, now):
+        return False
+    try:
+        event = item['rec']['event']
+        lock = event.get('lock_utc') or event['start_utc']
+        return event.get("status") == "scheduled" and _soccer_stamp(lock) > now
+    except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
+        return False
+
+
 def line_doc(srv, sport, book, rid, snap=None):
     snap = (_SNAP.get(sport) or {}) if snap is None else snap
     x = snap.get('index', {}).get((book, rid)) or snap.get('pending_cards', {}).get((book, rid))
-    if not x or not _eligible(x['offer'], sport, time.time()):
+    now = time.time()
+    if x is None:
+        x = ladder.item(snap, book, rid, now)
+    if not _open_card(x, sport, now):
         return 404, {'error': 'offer_unavailable'}
     r, research = x['rec'], x['research']
     pk = (r['event']['id'], r['player']['key'], r['market']['stat'], r['market']['period'])
     recovered = (_soccer_card_log(snap, x, snap['props'].get(pk, []), time.time())
                  if sport == 'soccer' and not research.get('games') else [])
+    if sport == 'tennis' and x.get('athlete_log') and not x.get('forecast') and not research.get('games'):
+        from offer_contracts import tennis_player_log
+        recovered = tennis_player_log.games(x['offer'], x['athlete_log'], now)
     games = [{**g, 'opponent': g.get('opponent') or '', 'date': g['date'][:10]}
              for g in recovered or member_games(research)]
     context = [{'label': 'History period', 'value': PERIODS.get(research['scope'], research['scope']), 'group': 'Game log'},
@@ -1409,9 +1482,15 @@ def line_doc(srv, sport, book, rid, snap=None):
                {'label': 'Sources', 'value': ', '.join(sorted({g['source'] for g in games})), 'group': 'Game log'}]
     if r['player']['role']:
         context.append({'label': 'Role', 'value': r['player']['role'], 'group': 'Player'})
-    context.extend(research.get('context_rows') or [])
+    context.extend({k:v for k,v in row.items() if k not in ("starter", "player_id", "event_id")}
+                   for row in research.get('context_rows') or [] if isinstance(row, dict))
     context.extend(_keeper_context(snap, x['offer'], time.time()))
-    for k, value in research.get('context', {}).items():
+    fields = dict(research.get("context") or {})
+    if sport == "tennis":
+        fields.pop("best_of", None)
+        if r["event"].get("best_of"):
+            fields["best_of"] = r["event"]["best_of"]
+    for k, value in fields.items():
         if k in ('surface','best_of'):
             context.append({'label': 'Surface' if k=='surface' else 'Match format',
                             'value':value if k=='surface' else f'Best of {value} sets', 'group': 'Match'})
@@ -1422,7 +1501,10 @@ def line_doc(srv, sport, book, rid, snap=None):
                         'group': PERIODS.get(stat['scope'], stat['scope']) + ' averages'})
     books = []
     for k in snap['props'].get(pk, []):
-        item = snap['index'][k]['rec']
+        sibling = snap['index'][k]
+        if not _open_card(sibling, sport, now):
+            continue
+        item = sibling['rec']
         books.append({**item['offer'], 'row_id': item['offer']['offer_id'], 'key': item['key'],
                       'line_type': item['market']['line_type'], 'scout_side': item['scout']['side'],
                       'p_side': item['scout']['p_side'], 'grade': item['scout']['grade']})
@@ -1448,6 +1530,9 @@ def line_doc(srv, sport, book, rid, snap=None):
         hist.update(tally=_tally(games, x['offer']['line'], 10),
                     avg=sum(g['value'] for g in games[:10]) / len(games[:10]),
                     research_note='Recent games are shown for research only.')
+        if sport == 'tennis':
+            hist['research_note'] = ("Past tour matches for this player. The upcoming match and format "
+                                     "are unverified, so these results do not feed a projection.")
     if games and prior_method and r['scout'].get('projection') is not None:
         hist['research_note'] = f'Recent games are shown for research. The estimate uses the {prior_method}.'
     mt = card_sample.matching(games)                    # ar-1130: the research list is the whole read (newest first, 20 at most)
@@ -1464,6 +1549,10 @@ def line_doc(srv, sport, book, rid, snap=None):
     doc = {'record': r, 'forecast': fc, 'history': hist, 'context': {'rows': context}, 'books': books,
         'market_books': {'same': [], 'other': []}, 'h2h': None,
         'market': {'available': False, 'reason': 'No verified price for this exact player market.'}}
+    if x.get('ladder') and (active := ladder.current(x, now)):
+        doc['price_ladder'] = active
+        if x.get('primary'):
+            doc['primary_offer_id'], doc['primary_line'], doc['primary_over'], doc['primary_under'] = x['primary']
     if x.get('lu'):
         doc['line_vs_usual'] = x['lu']                # lu-1 card block (block + headline), absent when there is none
         card_grade_inputs.attach_line_vs_usual(doc)   # the card contract: member-safe item (or none), pure - no read of its own
@@ -1585,6 +1674,7 @@ def payload(x, leg, e):
 def receipt_fields(x, leg, sport, res, e):
     r, f = x['rec'], x['forecast']
     o, side = r['offer'], leg['side']
+    proof = result_evidence(f, x['offer'], r)
     return {'sport': sport, 'row_id': o['offer_id'], 'offer_rev': o['revision'], 'side': side, 'line': o['line'],
             'line_type': r['market'].get('line_type') or 'standard', 'pick_id': None, 'forecast_id': f['id'], 'match_slug': r['event']['id'],
             'match_id': r['event']['id'], 'match_key': r['event']['id'], 'nick': r['player']['key'], 'prop': r['market']['stat'],
@@ -1592,7 +1682,7 @@ def receipt_fields(x, leg, sport, res, e):
             'model_version': r['scout'].get('model_version'), 'payload': payload(x, leg, e),
             'settle_key': f"{sport}|{f['id']}|{side}|{o['line']}",
             'settle_ref': {'sport': sport, 'forecast_id': f['id'], 'platform': o['platform'], 'offer_id': x['offer']['offer_id'],
-                           'side': side, 'line': o['line']}}
+                           'side': side, 'line': o['line'], **({'result_evidence': proof} if proof else {})}}
 
 
 def entry_link(x, side):
@@ -1622,6 +1712,25 @@ def leg_result(actual, side, line):
     return 'hit' if (actual > line if side == 'over' else actual < line) else 'miss'
 
 
+def _matches_result(sport, watch, answer, now):
+    ref = watch['ref']
+    proof = ref.get('result_evidence')
+    if not isinstance(proof, dict) or proof != answer.get('result_evidence'):
+        return False
+    known = remote._ts(answer.get('known_at'))
+    start = remote._ts(watch.get('start_utc'))
+    expected = expansion_results.RULES.get(str(proof.get('rule')))
+    return (expected is not None and (ref.get('platform'), sport, proof.get('stat'), proof.get('scope')) == expected[:4]
+            and type(answer.get('line')) in (int, float) and math.isfinite(answer['line'])
+            and sport == ref.get('sport') and all(proof.get(k) and proof[k] == ref.get(k)
+                for k in ('sport', 'forecast_id', 'platform', 'offer_id'))
+            and watch['settle_key'] == f"{sport}|{ref['forecast_id']}|{ref['side']}|{ref['line']}"
+            and start == remote._ts(proof.get('start')) and known is not None and start < known <= now
+            and bool(answer.get('review_id')) and type(answer.get('void')) is bool
+            and ((answer['void'] and answer.get('actual') is None and sport == 'soccer')
+                 or (not answer['void'] and math.isfinite(answer['actual']))))
+
+
 def settle(srv, sport, rows, now=None):
     """Each due leg's result from its own forecast's latest review, at the leg's own line and side. No review or no actual (did not
     play, retired, conflicting sources) = no answer: the leg stays pending. remote.Down raises: every result stays as it was."""
@@ -1645,6 +1754,8 @@ def settle(srv, sport, rows, now=None):
                 line, side = w['ref'].get('line'), w['ref']['side']
                 if isinstance(line, bool) or not isinstance(line, (int, float)) or a.get('line') != line:
                     continue                     # the forecast was made at another line: never settle a leg at a line it did not hold
+                if ('result_evidence' in w['ref'] or 'result_evidence' in a) and not _matches_result(sport, w, a, now):
+                    continue
                 res = 'void' if void else leg_result(a['actual'], side, line)   # void: every source says the player did not play
                 out[w['settle_key']] = {'result': res, 'actual': a['actual'], 'source': 'grader-review', 'settled_at': a.get('known_at'),
                                         'final': True, 'mark': remote._hash(res, a['actual'], a.get('review_id'))}

@@ -112,17 +112,10 @@ def _fresh_positive(d):
     return [r for r in d.get("rows") or () if r.get("basis") == "market" and isinstance(r.get("ev"), (int, float)) and r["ev"] > 0]
 
 
-def _row_expiry(row, priced_from):
-    """When this leg's oldest used price passes its kind's age limit (None: the row names no price ages)."""
-    from gradecore import fair
-    ex = [priced_from + fair.FRESHNESS_S[s["kind"]] - s["age_s"] for s in row.get("sources") or ()
-          if s.get("kind") in fair.FRESHNESS_S and isinstance(s.get("age_s"), (int, float))]
-    return min(ex) if ex else None
-
-
 def _leg_view(l, row):
     out = {k: l.get(k) for k in ("sport", "book", "row_id", "side", "line", "player")}
-    out.update({k: row.get(k) for k in ("stat_label", "period_label", "event", "start_utc", "team", "be", "american", "books_label")})
+    out.update({k: row.get(k) for k in ("stat_label", "period_label", "event", "start_utc", "team", "be", "american",
+                                        "books_label", "offer_until", "revision")})
     out["p_market"] = row.get("p_market")
     out["ev"] = row.get("ev")
     out["p_model"] = row.get("p_model")
@@ -159,22 +152,23 @@ def _entry_slips(srv, e, allowed, sports, known, now=None):
     gen = json.loads(body)
     if not gen.get("slips"):
         head["shortage"] = gen.get("shortage")
-    priced_from = now - we.TTL                           # the fair-chance memo behind d may be up to one TTL older than this build
     for s in gen.get("slips") or ():
-        legs, exp = [], []
+        # The generator already applied the EV page's exact source and offer
+        # deadlines. A second calculation used to give ready slips extra time.
+        exp = _ts(s.get("expires_at"))
+        if exp is None or exp <= now:
+            continue
+        legs = []
         for l in s.get("legs") or ():
             row = rows.get(("|".join((l["sport"], l["book"], str(l["row_id"]))), l["side"]))
-            if row is None:
+            if row is None or row["line"] != l["line"] or (l.get("rev") and row.get("revision") and l["rev"] != row["revision"]):
                 legs = None
                 break
             legs.append(_leg_view(l, row))
-            x = _row_expiry(row, priced_from)
-            if x is not None:
-                exp.append(x)
         if legs and len(legs) == e["n"]:
             head["slips"].append({"platform": e["app"], "entry_type": e["entry"], "n": e["n"], "legs": legs,
                                   "min_ev": min(x["ev"] for x in legs), "mean_ev": round(sum(x["ev"] for x in legs) / len(legs), 4),
-                                  "expires_at": _iso(min(exp)) if exp else None})
+                                  "expires_at": _iso(exp)})
     return head, d
 
 
@@ -234,13 +228,16 @@ def arb_part(srv, allowed, now=None, pace=None):
         except ValueError:
             continue                                     # stale, started, no margin after cent rounding: not a pair
         seen = [_ts(s.get("seen_at")) for s in dr["slips"]]
+        deadlines = [_ts(r.get(k)) for k in ("start_utc", "lock_utc") if r.get(k)]
+        if not seen or None in seen or None in deadlines:
+            continue
         pairs.append({"leg_id": r.get("leg_id"), "books": books, "sport": r.get("sport"),
                       "quote": [[l["book"], l["side"], l["odds"]] for l in r["legs"]],
                       "return_per_100": r.get("return_per_100"), "start_utc": r.get("start_utc"),
                       **{k: r.get(k) for k in ("player", "event", "stat_label", "period_label", "line")},
                       "total_stake": dr["total_stake"], "minimum_return": dr["minimum_return"], "profit": dr["profit_if_either_wins"],
                       "bets": [{k: s.get(k) for k in ("book", "book_label", "side", "odds", "american", "stake", "seen_at")} for s in dr["slips"]],
-                      "expires_at": _iso(min(seen) + max_age) if seen and None not in seen else None})
+                      "expires_at": _iso(min([min(seen) + max_age] + deadlines))})
         if len(pairs) >= ARB_MAX:
             break
         if pace is not None and checked % 10 == 0:

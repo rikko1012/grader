@@ -1,0 +1,178 @@
+"""Compact optional quoted alternatives. No offer here grants eligibility."""
+from datetime import datetime, timezone
+import hashlib
+import json
+import math
+import os
+import re
+
+from history_point import ladders
+
+
+PP, UD = "prizepicks", "underdog"
+SPORTS = ("nhl", "cfb", "cbb", "wnba", "mlb", "valorant", "cod")
+MAX_WIRE = 3_500_000
+MAX_GROUPS = 2400
+MAX_PRICES = 24
+LIFE = 300
+ANALYSIS_LIFE = 180
+IDENTITY = ("event_id", "player_id", "player", "role", "team", "team_name", "teams",
+            "opponent", "opponent_name", "match", "stat", "label", "scope", "start")
+OFFER = (*IDENTITY, "offer_id", "variant", "line", "revision")
+
+
+def enabled(app):
+    return (app in (PP, UD) and os.environ.get("SCOUT_RESEARCH_1220") != "0"
+            and (app != PP or ladders.enabled()))
+
+
+def number(value):
+    return type(value) in (int, float) and math.isfinite(value) and abs(value) <= 1_000_000
+
+
+def ts(s):
+    t = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    if not t.tzinfo:
+        raise ValueError("missing zone")
+    return t.timestamp()
+
+
+def iso(t):
+    return datetime.fromtimestamp(t, timezone.utc).isoformat()
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False,
+                                    separators=(",", ":")).encode()).hexdigest()[:32]
+
+
+def ident(o):
+    return (o["sport"], o["platform"], *(tuple(o[k]) if k == "teams" else o.get(k) for k in IDENTITY))
+
+
+def seal(o, prices):
+    return digest([o["sport"], o["platform"], o["observed_at"], [o.get(k) for k in OFFER], o["sides"], prices])
+
+
+def mask(o):
+    return int("over" in o["sides"]) + 2 * int("under" in o["sides"])
+
+
+def valid(o):
+    app = o["platform"]
+    sport = o["sport"]
+    if sport not in SPORTS or app not in (PP, UD) or not number(o["line"]):
+        return False
+    keys = ("event_id", "player_id", "offer_id", "player", "team", "opponent", "label", "scope", "stat", "start")
+    if not all(isinstance(o.get(k), str) and 0 < len(o[k]) <= 160 and o[k].strip() == o[k]
+               and not any(c in o[k] for c in "\n\r\0") for k in keys):
+        return False
+    prefix = sport + ":" + app + ":"
+    pair = o.get("teams")
+    # On esports PP sends the exact opponent + duration as the description,
+    # and no away/home metadata. The collector checks its league and game IDs.
+    named = (sport in ("valorant", "cod") and app == PP and pair == []
+             and o.get("match") == o["opponent"] + " " + o["label"].rsplit(" ", 1)[0])
+    return (all(o[k].startswith(prefix) and len(o[k]) > len(prefix) for k in ("event_id", "player_id"))
+            and o["team"] != o["opponent"] and " + " not in o["player"]
+            and (named or (isinstance(pair, list) and len(pair) == 2 and set(pair) == {o["team"], o["opponent"]}))
+            and re.fullmatch(r"[0-9a-f]{64}", o["revision"]) is not None
+            and ts(o["observed_at"]) < ts(o["start"]))
+
+
+def pack(o):
+    return [o.get(k) for k in OFFER] + [mask(o)]
+
+
+def unpack(sport, seen, data):
+    if not isinstance(data, list) or len(data) != len(OFFER)+1 or type(data[-1]) is not int or data[-1] not in (1, 2, 3):
+        return
+    o = dict(zip(OFFER, data), platform=PP, sport=sport, observed_at=seen)
+    o["sides"] = {side:{"multiplier":None} for bit, side in ((1,"over"),(2,"under")) if data[-1] & bit}
+    if o["variant"] in ladders.TYPES and valid(o):
+        return o
+
+
+def public(rows, offer, now, limit):
+    """Read only the exact primary's own provider, capture, sides and current clock."""
+    try:
+        app, seen = offer["platform"], offer["observed_at"]
+        if not enabled(app) or not rows or not valid(offer):
+            return []
+        stamp, choices = rows
+        if not isinstance(choices, list) or not 0 < len(choices) <= MAX_PRICES or stamp != seal(offer, choices):
+            return []
+        end = min(ts(offer["start"]), ts(seen) + LIFE, limit)
+        if not ts(seen) <= now < end:
+            return []
+        result, known = [], set()
+        for item in choices:
+            kind, line, bits = item[:3]
+            pair = kind, line
+            if (not number(line) or type(bits) is not int or bits not in (1,2,3)
+                    or pair in known or (offer["variant"] == "standard" and line == offer["line"])):
+                return []
+            known.add(pair)
+            expires = end
+            data = dict(platform=app, line_type=kind, line=line, over=bool(bits & 1), under=bool(bits & 2), seen_at=seen)
+            if app == PP:
+                if len(item) != 3 or kind not in ladders.TYPES:
+                    return []
+            else:
+                if len(item) != 6 or kind != "alternate" or not number(item[3] - ts(seen)):
+                    return []
+                expires = min(end, item[3])
+                if expires <= now:
+                    continue
+                for bit, mult, name in ((1,item[4],"over_multiplier"), (2,item[5],"under_multiplier")):
+                    if bits & bit:
+                        if not number(mult) or mult <= 0:
+                            return []
+                        data[name] = mult
+                    elif mult is not None:
+                        return []
+            result.append(dict(data, expires_at=iso(expires)))
+        if offer["variant"] != "standard" and [offer["variant"], offer["line"], mask(offer)] not in choices:
+            return []
+        return result
+    except (AttributeError, ValueError, OSError, KeyError, TypeError, OverflowError, IndexError):
+        return []
+
+
+def rid(o):
+    return "n-" + hashlib.sha256(f'{o["sport"]}|{o["platform"]}|{o["offer_id"]}'.encode()).hexdigest()[:24]
+
+
+def extra(sport, seen, data, now):
+    """Unpack one actual offer. A corrupt optional log cannot substitute another athlete."""
+    try:
+        compact, prices, analysis = data
+        o = unpack(sport, seen, compact)
+        if not o:
+            return
+        until = min(ts(seen) + LIFE, ts(o["start"]))
+        if not public(prices, o, now, until):
+            return
+        row = dict(offer=o, row_id=rid(o), no_forecast="stat_not_graded", price_ladder_only=True)
+        evaluated = seen
+        if analysis:
+            stamp, checked, lock, log = analysis
+            if (stamp != digest([sport, seen, compact, checked, lock, log]) or
+                    not ts(seen) - ANALYSIS_LIFE <= ts(checked) <= now):
+                return
+            evaluated = checked
+            if lock:
+                until = min(until, ts(lock))
+                row["source_lock"] = lock
+            if log:
+                if (log.get("scope") != o["scope"] or log.get("stat") != o["stat"]
+                        or not isinstance(log.get("games"), list) or not 0 < len(log["games"]) <= 20
+                        or any(log.get(k) for k in ("schedule_difference","participants","late_roster_at","prior_only"))):
+                    return
+                row["link"] = {k:log[k] for k in ("event_id", "player_id")}
+                row["research_log"] = log
+        if now < until:
+            row["quote"] = dict(fresh=True, observed_at=seen, evaluated_at=evaluated, expires_at=iso(until))
+            return row, prices
+    except (AttributeError, TypeError, KeyError, ValueError, OSError, IndexError, OverflowError):
+        return

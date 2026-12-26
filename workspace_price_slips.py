@@ -66,11 +66,12 @@ def positive_pool(legs, doc, horizon=20):
     elapsed = time.time()-built if built is not None else float('inf')
     def fresh(r):
         sources = r.get('sources') or []
-        return 0 <= elapsed <= 60 and bool(sources) and all(
+        times = [_ts(r[k]) for k in ('lock_utc', 'start_utc', 'offer_until') if r.get(k)]
+        return 0 <= elapsed <= 60 and all(t and t > built + elapsed + horizon for t in times) and bool(sources) and all(
             isinstance(s.get('age_s'), (int, float)) and 0 <= s['age_s']
-            and s['age_s']+elapsed+horizon <= limits.get(s.get('kind'), 0) for s in sources)
+            and s['age_s']+elapsed+horizon < limits.get(s.get('kind'), 0) for s in sources)
     rows = {(r['key'], r['side']): r for r in doc.get('rows', [])
-            if r.get('basis') == 'market' and isinstance(r.get('ev'), (int, float))
+            if not r.get('reference_only') and r.get('basis') == 'market' and isinstance(r.get('ev'), (int, float))
             and r['ev'] > 0 and 0 < r.get('p_market', 0) < 1 and fresh(r)}
     out = []
     for leg in legs:
@@ -78,6 +79,8 @@ def positive_pool(legs, doc, horizon=20):
             continue
         key = '|'.join((leg['sport'], leg['book'], str(leg['row_id'])))
         r = rows.get((key, leg['side']))
+        if r and leg.get('rev') and r.get('revision') and leg['rev'] != r['revision']:
+            continue
         if r and r['line'] == leg['line'] and leg.get('line_type') == 'standard' and leg.get('multiplier') in (None, 1, 1.0):
             priced = dict(leg, rank_p=r['p_market'])
             # Research order belongs to normal Auto-build only. This copy
@@ -102,6 +105,7 @@ def ev_expiry(legs, doc):
     out = []
     for leg in legs or ():
         r = rows.get(('|'.join((str(leg.get('sport')), str(leg.get('book')), str(leg.get('row_id')))), leg.get('side')))
+        out.extend(t for t in (_ts((r or {}).get(k)) for k in ('lock_utc', 'start_utc', 'offer_until')) if t is not None)
         for s in (r or {}).get('sources') or ():
             if s.get('kind') in limits and isinstance(s.get('age_s'), (int, float)):
                 out.append(built + limits[s['kind']] - s['age_s'])
@@ -151,11 +155,16 @@ def draft(doc, mode, leg_id, books, budget, now=None, expected=None):
             raise DraftRefused('The best prices for this line moved to other books. Refresh prices and generate again.', 'changed', legs)
         legs = [{'book': b, 'side': sd, 'was': o, 'now': None} for (b, sd), o in was.items()]
         raise DraftRefused('This opportunity is no longer available. Refresh prices.', 'withdrawn', legs)
+    if row.get("reference_only"):
+        raise DraftRefused('Comparison prices cannot be used to generate a slip.', 'not_bettable')
     if row.get('basis', 'market') != 'market' or row.get('chance_from') in ('Grader', 'Scout'):
         raise DraftRefused("This price is priced with Grader's chance, not by other books, so no bet slip is made from it.", 'model')
     start = _ts(row.get('start_utc'))
-    if start is None or start <= now:
+    lock = _ts(row.get('lock_utc') or row.get('start_utc'))
+    if start is None or lock is None or min(start, lock) <= now:
         raise DraftRefused('This game has started or its start time is unavailable.', 'started')
+    if mode == 'ev' and 'consensus_until' in row and (_ts(row['consensus_until']) or 0) <= now:
+        raise DraftRefused('The other books’ prices have expired. Refresh prices and generate again.', 'stale')
     legs = row['legs'] if mode == 'arb' else [row]
     if expected is not None and expected != [[l['book'],l['side'],l['odds']] for l in legs]:
         changed = [dict(_leg_now(l, now), was=was.get((l['book'], l['side']))) for l in legs
@@ -168,9 +177,9 @@ def draft(doc, mode, leg_id, books, budget, now=None, expected=None):
         limit = DRAFT_EV_MAX_AGE_S or m.get('ev_stale_s', 1800)
     for l in legs:
         seen = _ts(l.get('seen_at'))
-        if l.get('kind') != 'sportsbook' or l.get('flags'):
+        if l.get('kind') != 'sportsbook' or l.get('flags') or l.get('reference_only'):
             raise DraftRefused('A price cannot be used as a standalone sportsbook bet.', 'not_bettable', [_leg_now(l, now)])
-        if seen is None or not 0 <= now-seen <= limit:
+        if seen is None or not 0 <= now-seen < limit:
             raise DraftRefused(f'A price is older than {round(limit / 60)} minutes. Refresh prices and generate again.', 'stale',
                                [_leg_now(x, now) for x in legs])
         if not isinstance(l.get('odds'), (int, float)) or not math.isfinite(l['odds']) or l['odds'] <= 1:

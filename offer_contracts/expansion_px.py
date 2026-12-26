@@ -85,7 +85,9 @@ def correct(f, regrade, line_type=None, two_sided=False):
         out["range80"] = [round(max(0.0, x + new - mean), 1) for x in f["range80"]]
     if f.get("grade"):
         # the side's chance only moves toward 50%: a Lean stays a Lean, and a letter is re-read at the lower chance
-        out["grade"] = "Lean" if f["grade"] == "Lean" or v <= NO_SIGNAL or side >= f["p_side"] else regrade(side) or "Lean"
+        from .expansion_cal_tier import _rank
+        candidate = "Lean" if f["grade"] == "Lean" or v <= NO_SIGNAL or side >= f["p_side"] else regrade(side) or "Lean"
+        out["grade"] = candidate if _rank(candidate) >= _rank(f["grade"]) else f["grade"]
         if v <= NO_SIGNAL:
             out["px_no_signal"] = True
     return out

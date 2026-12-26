@@ -1,0 +1,227 @@
+"""Additional, research-only PrizePicks lines on the NBA and NFL player cards.
+
+The sports stream stores one copy of the event and athlete per market. The
+web service puts one *actual* line on the board only when the app has no
+ordinary quote for it. Other rungs are resolved at the instant a member opens
+them. No grade, movement, payout or availability is inferred from a sibling.
+"""
+from collections import Counter
+import hashlib
+import json
+import time
+
+from history_point import ladders, offer_stats
+
+APP = "prizepicks"
+PREFIX = "i-v-"
+MAX_CATALOG = 6_000_000
+MAX_BOARD = 6_000_000
+
+
+def _id(lg, row, kind):
+    data = json.dumps([lg, APP, kind, row], separators=(",", ":"), allow_nan=False).encode()
+    return PREFIX + hashlib.sha256(data).hexdigest()[:24]
+
+
+def special(rid):
+    return isinstance(rid, str) and rid.startswith(PREFIX)
+
+
+def _limited_proof(lg, proof, raw):
+    """Retain just the original signed components needed by a fantasy detail."""
+    if raw[8] not in offer_stats.FANTASY or not proof.get("fantasy_parts"):
+        return {}
+    key = offer_stats.binding(lg, raw)
+    if key not in proof["fantasy_parts"] or key not in proof.get("series", {}):
+        return {}
+    return {"at": proof["at"], "series": {key: proof["series"][key]},
+            "fantasy_parts": {key: proof["fantasy_parts"][key]}}
+
+
+def _terms(rec, count):
+    rec["price_ladder_only"] = True
+    rec["ladder_size"] = count
+    rec["research_only"] = rec["view_only"] = True
+    rec["slip_ok"] = False
+    rec.pop("manual_track", None)
+    sc = rec["scout"]
+    sc["units"] = 0.0
+    sc["stake_reason"] = "PrizePicks sets the return for the complete entry. This line has no standalone price."
+    if not rec.get("point_estimate") and not rec["history"].get("l5"):
+        sc["validation"].update(label="Listed line", detail="No matching game log for this market and period.")
+
+
+def _entry(info, selected, now):
+    """Build the card for the exact current revision of this choice."""
+    import workspace_listings as w
+    lg, at, expiry, ident, event, player, proved, ruled, small, _, choices = info
+    if not at <= now < expiry:
+        return
+    picked = next((x for x in choices if x[0] == selected), None)
+    if not picked:
+        return
+    rid, source, kind, cut, mask = picked
+    raw = [source, *ident[:10], cut, True if mask & 1 else None, True if mask & 2 else None, ident[10]]
+    if rid != _id(lg, raw, kind):
+        return
+    event_key = (raw[1], tuple(sorted((w._team(lg, raw[5]), w._team(lg, raw[6])))))
+    item = w._record(lg, APP, at, raw, {event_key: event}, {}, now, variant=kind,
+                     public_id=rid, verified=proved)
+    if not item:
+        return
+    _, rec, games = item
+    if rec["event"]["id"] != event["id"] or rec["player"]["id"] != player["id"]:
+        return
+    rec["player"] = player
+    if ruled:
+        w._apply_ruled_out(rec, {(event["id"],player["id"]):ruled})
+    _terms(rec, len(choices))
+    rec["inventory_until"] = int(expiry)
+    blobs = (w._dump(rec), w._dump(games), source)
+    proof = None
+    if small and games:
+        from history_point import fantasy
+        proof = fantasy.capture(lg, APP, raw, small, rec, blobs, now, w._team)
+    return blobs, proof
+
+
+def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, room):
+    """Build after all regular slots. An oversized extension cannot evict any of them."""
+    import workspace_listings as w
+    if (not source or not ladders.enabled() or not source.get("ladders")
+            or not 0 <= now - source["at"] < w.FRESH):
+        return None
+    at = source["at"]
+    index = (snap or {}).get("index") or {}
+    primary = {}
+    for r in source["rows"]:
+        if isinstance(r, list) and len(r) == 15:
+            k = ladders.identity(r)
+            primary[k] = r if k not in primary else None
+    out, linked, images = [], {}, {}
+    blocked = Counter()
+    cost = used = total = 0
+    until = float("inf")
+    for ident, rows in ladders.unpack(source, now):
+        try:
+            if ident in primary and not primary[ident]:
+                blocked["duplicate_primary"] += len(rows)
+                continue
+            standard = primary.get(ident)
+            kind, first = ladders.representative(rows)
+            base = standard or first
+            exposed = w._history(lg, base, proof, now, APP)
+            item = w._record(lg, APP, at, base, events, proof, now, names, verified=exposed)
+            if not item:
+                blocked["closed"] += len(rows)
+                continue
+            ordinary_id, root, _ = item
+            event, player = root["event"], root["player"]
+            expires = min(at + w.FRESH, w._ts(event.get("lock_utc") or event["start_utc"]))
+            if expires <= now:
+                continue
+            main = None
+            if standard:
+                original = APP, w._base_id(APP, standard[0])
+                if (APP, ordinary_id) in cards:
+                    main = ordinary_id
+                elif original in index and w._same(index[original], standard, snap, APP):
+                    native = json.loads(index[original]["rec"])
+                    if (native["event"]["id"] == event["id"] and native["player"]["id"] == player["id"]
+                            and native["market"]["line_type"] == "standard" and not index[original].get("started")):
+                        main = original[1]
+                if not main:
+                    blocked["unlinked_primary"] += len(rows)
+                    continue
+            choices = []
+            for code, raw in rows:
+                if (APP, w._base_id(APP, raw[0])) in index:
+                    blocked["already_native"] += 1
+                    continue
+                rid = _id(lg, raw, code)
+                mask = int(bool(raw[12])) + 2 * int(bool(raw[13]))
+                choices.append([rid, raw[0], code, raw[11], mask])
+            if not choices:
+                continue
+            choices.sort(key=lambda x: (x[3], x[2], x[0]))
+            hit = None if base[14] else ruled.get((event["id"], player["id"]))
+            public = [main, standard[11], bool(standard[12]), bool(standard[13])] if main else None
+            data = [lg, at, expires, ident, event, player, exposed, hit,
+                    _limited_proof(lg, proof, base), public, choices]
+            blob = w._dump(data)
+            # No copying arbitrary member docs per line. A group is one immutable
+            # byte string shared by every id referring to this exact athlete.
+            if not main:
+                leading = next((choice for choice in choices if choice[1] == first[0]), choices[0])
+                actual = _entry(data, leading[0], now)
+                if not actual:
+                    continue
+                lead = actual[0][0]
+                if used + len(lead) > min(room, MAX_BOARD):
+                    blocked["board_room"] += len(choices)
+                    continue
+            if cost + len(blob) > MAX_CATALOG:
+                blocked["catalog_room"] += len(choices)
+                continue
+            if main:
+                linked[main] = blob
+            else:
+                out.append(lead)
+                used += len(lead)
+                photos = (source.get("images") or {}).get(f"{lg}:{APP}:{base[3]}")
+                if isinstance(photos, list):
+                    images[player["id"]] = [u for u in photos[:2] if isinstance(u,str) and len(u)<=600
+                                            and bool(base[14]) == ("/CMBO_group_" in u)]
+            for choice in choices:
+                linked[choice[0]] = blob
+            total += len(choices)
+            cost += len(blob)
+            until = min(until, expires)
+        except (KeyError, TypeError, ValueError, IndexError, OverflowError, AttributeError):
+            blocked["shape"] += len(rows)
+    stats = dict(lines=total, extra_markets=len(out), board_bytes=used, catalog_bytes=cost, ignored=dict(blocked))
+    return linked, out, images, until, stats
+
+
+def _info(view, rid, now):
+    if not view or not ladders.enabled() or not view["at"] <= now < view["stop"]:
+        return
+    raw = (view.get("ladders") or {}).get(rid)
+    if raw:
+        data = json.loads(raw)
+        if data[1] <= now < data[2]:
+            return data
+
+
+def resolve(view, rid, now):
+    """Give the ordinary card builder an isolated one-row view. No mutation."""
+    data = _info(view, rid, now)
+    result = _entry(data, rid, now) if data else None
+    if result:
+        details = {(APP,rid): result[1]} if result[1] else {}
+        return dict(view, cards={(APP,rid): result[0]}, fantasy_details=details)
+
+
+def attach(view, rid, got, now=None):
+    if not got or got[0] != 200 or not view or rid not in (view.get("ladders") or {}):
+        return got
+    now = time.time() if now is None else now
+    data = _info(view, rid, now)
+    if not data:
+        return None if special(rid) else got
+    lg, at, expires, ident, event, player, _, _, _, main, choices = data
+    import workspace_listings as w
+    doc = json.loads(got[1])
+    r = doc["record"]
+    o = r["offer"]
+    if (o["offer_id"] != rid or o["platform"] != APP or r["sport"] != lg or r["event"]["id"] != event["id"]
+            or r["player"]["id"] != player["id"] or r["market"]["stat"] != ident[7]
+            or r["market"]["period"] != ident[9] or (not special(rid) and (not main or main[:2] != [rid, o["line"]]))):
+        return None if special(rid) else got
+    seen, until = w._iso(at), w._iso(expires)
+    doc["price_ladder"] = [dict(offer_id=i, platform=APP, line_type=kind, line=cut,
+                                 over=bool(mask & 1), under=bool(mask & 2), seen_at=seen, expires_at=until)
+                           for i, _, kind, cut, mask in choices]
+    if main:
+        doc["primary_offer_id"], doc["primary_line"], doc["primary_over"], doc["primary_under"] = main
+    return 200, w._dump(doc)

@@ -192,9 +192,9 @@ def groups(srv, sport, now):
     if recs is None:
         return None
     if sport in ("nba", "nfl"):
-        from workspace_live_prices import freshen
-        quotes, props = wb.book_quotes(s)
-        quotes = freshen(srv, sport, s, quotes, now)
+        from workspace_live_prices import board_quotes, freshen
+        quotes, props = board_quotes(sport, s, recs, now)
+        quotes = freshen(srv, sport, s, quotes, now, all_markets=True)
         recs_memo = {}
         for (plat, e, pkey, st, scope, line), b, x in quotes:
             g = out.get((e, pkey, st, wb._per(scope), line))
@@ -255,11 +255,11 @@ def _others(quotes, exclude, sport, book_rules):
 
 def _consensus(quotes, exclude, side, now, mt, worst_case, sport=None):
     """Mean over pricing FAMILIES of each other fresh, non-wide, two-sided sportsbook's worst-case fair chance for `side`
-    (books of one family are averaged first and count once) -> (p, books, width, families) or None."""
+    (books of one family are averaged first and count once) -> (p, books, width, families, valid_until) or None."""
     from gradecore import book_rules
-    by, books, widths = {}, [], []
+    by, books, widths, oldest = {}, [], [], now
     for q in _others(quotes, exclude, sport, book_rules):
-        if q["seen"] is None or now - q["seen"] > CONSENSUS_MAX_AGE_S:
+        if q["seen"] is None or not 0 <= now - q["seen"] < CONSENSUS_MAX_AGE_S:
             continue
         w = mt.market_width(q["over"], q["under"])
         if w["wide"]:
@@ -267,16 +267,18 @@ def _consensus(quotes, exclude, side, now, mt, worst_case, sport=None):
         wc = worst_case(q["over"], q["under"], 0 if side == "over" else 1)
         if wc is None:
             continue
+        oldest = min(oldest, q["seen"])
         by.setdefault(book_rules.family_of(q["book"]), []).append(wc[0]); books.append(q["book_label"]); widths.append(w["overround"])
     if len(by) < MIN_BOOKS:
         return None
     ps = [sum(v) / len(v) for v in by.values()]
-    return sum(ps) / len(ps), books, sum(widths) / len(widths), sorted(by)
+    return sum(ps) / len(ps), books, sum(widths) / len(widths), sorted(by), oldest + CONSENSUS_MAX_AGE_S
 
 
 def _row_base(g, sport):
     r = g["recs"][0]
     return {"sport": sport, "event": r["event"].get("label"), "event_id": r["event"]["id"], "start_utc": r["event"].get("start_utc"),
+            "lock_utc": r["event"].get("lock_utc") or r["event"].get("start_utc"),
             "player": r["player"].get("name"), "team": r["player"].get("team"), "stat": r["market"].get("stat"),
             "stat_label": r["market"].get("stat_label"), "period_label": r["market"].get("period_label"), "line": g["line"],
             "leg_id": "|".join(str(x) for x in (sport, r["event"]["id"], r["player"].get("key"), r["market"].get("stat"),
@@ -286,7 +288,10 @@ def _row_base(g, sport):
 def start_of(g):
     """The game's lock (or start) time for this group, None when the board does not carry one."""
     ev = (g["recs"][0].get("event") or {}) if g.get("recs") else {}
-    return wb._ts(ev.get("lock_utc") or ev.get("start_utc"))
+    if ev.get("status") == "started":
+        return 0.0
+    times = [wb._ts(ev[k]) for k in ("lock_utc", "start_utc") if ev.get(k)]
+    return min(times) if times and all(t is not None for t in times) else None
 
 
 def _own_withheld(g, book):
@@ -322,6 +327,14 @@ def _comparisons(gs, sport, now):
     A line with a current arbitrage is never a near miss; a book US members cannot use is never a leg.
     """
     from gradecore import book_rules, market_tools as mt
+    from workspace_market_research import varied
+
+    def priority(row):
+        return (row["line_type"] == "alternate", -row["_shared"], -row["_seen"], row["leg_id"])
+
+    def pair_rank(row):
+        return row["line_type"] == "alternate", row["reason"] == "too_old", -row["margin_pct"], row["oldest_leg_s"]
+
     by_book, pairs = {}, []
     for g in gs.values():
         start = start_of(g)
@@ -329,8 +342,11 @@ def _comparisons(gs, sport, now):
             continue
         quotes = [q for q in g["quotes"] if q["kind"] == "sportsbook"
                   and not q.get("exchange") and not q.get("multiplier")
-                  and q["seen"] is not None and 0 <= now - q["seen"] <= mt.EV_STALE_S]
+                  and q["seen"] is not None and 0 <= now - q["seen"] < mt.EV_STALE_S]
         valid = []
+        shared = len({book_rules.family_of(q["book"]) for q in quotes
+                      if q["over"] and q["under"] and _member_book(q["book"])
+                      and book_rules.confirmed(q["book"], sport) and q.get("line_type") != "alternate"})
         for q in quotes:
             prices = {side: q[side] for side in ("over", "under")
                       if q.get(side) and math.isfinite(q[side]) and q[side] > 1}
@@ -343,26 +359,27 @@ def _comparisons(gs, sport, now):
                                                 for side, price in prices.items()},
                        rules_confirmed=book_rules.confirmed(q["book"], sport), line_type=q.get("line_type"))
             bucket = by_book.setdefault(q["book"], [])
-            bucket.append((q["seen"], row))
-            if len(bucket) > 10:
-                bucket.remove(min(bucket, key=lambda x: x[0]))
+            # Sample across stats first, favoring the same multi-book lines at
+            # each book. A fresh block of assists must not erase every rebound.
+            bucket.append(dict(row, _shared=shared, _seen=q["seen"]))
+            if len(bucket) >= 40:
+                by_book[q["book"]] = varied(bucket, 10, priority)
         fresh_best, old_best = None, None
         for x, xp in valid:
             for y, yp in valid:
                 if ("over" not in xp or "under" not in xp or "over" not in yp or "under" not in yp
-                    or x["book"] in NOT_FOR_US or y["book"] in NOT_FOR_US
+                    or not _member_book(x["book"]) or not _member_book(y["book"])
                     or book_rules.family_of(x["book"]) == book_rules.family_of(y["book"])
                     or not book_rules.same_bet_at_line(x["book"], y["book"], sport, g["line"])):
                     continue
                 result = mt.arb_two_way(xp["over"], yp["under"])
-                if now - min(x["seen"], y["seen"]) <= mt.ARB_MAX_AGE_S:
+                if now - min(x["seen"], y["seen"]) < mt.ARB_MAX_AGE_S:
                     if fresh_best is None or result["margin_pct"] > fresh_best[0]:
                         fresh_best = (result["margin_pct"], x, y)
                 elif result["margin_pct"] > 0 and (old_best is None or result["margin_pct"] > old_best[0]):
                     old_best = (result["margin_pct"], x, y)
-        # a current positive pair belongs in arbitrage, never here; otherwise an old pair that would return more is the near
-        # miss (reason: its age), else the best current pairing that returns no more than the stake
-        best = None if fresh_best is not None and fresh_best[0] > 0 else old_best or fresh_best
+        # A positive live pair belongs in arbitrage. Prefer a current comparison to an old pair for the same line.
+        best = None if fresh_best is not None and fresh_best[0] > 0 else fresh_best or old_best
         if best is not None:
             margin, x, y = best
             pairs.append(dict(_row_base(g, sport), reference_only=True, margin_pct=round(margin, 3),
@@ -373,8 +390,13 @@ def _comparisons(gs, sport, now):
                                          odds=q[side], american=american(q[side]), seen_at=wb._iso(q["seen"]),
                                          age_s=round(now - q["seen"], 1), line_type=q.get("line_type"),
                                          kind="sportsbook") for q, side in ((x, "over"), (y, "under"))]))
-            pairs = heapq.nlargest(CLOSEST_ROWS, pairs, key=lambda x: x["margin_pct"])
-    return [r for bucket in by_book.values() for _, r in sorted(bucket, key=lambda x: -x[0])], pairs
+            if len(pairs) >= 2 * CLOSEST_ROWS:
+                pairs = varied(pairs, CLOSEST_ROWS, pair_rank)
+    comparisons = [r for bucket in by_book.values() for r in varied(bucket, 10, priority)]
+    for r in comparisons:
+        r.pop("_shared")
+        r.pop("_seen")
+    return comparisons, varied(pairs, CLOSEST_ROWS, pair_rank)
 
 
 def _bettable(q):
@@ -398,7 +420,7 @@ def arb_legs(gs, sport, now):
         if start is None or start <= now:
             continue
         for q in g["quotes"]:
-            if _bettable(q) and q["book"] not in NOT_FOR_US:
+            if _bettable(q) and _member_book(q["book"]):
                 seen.setdefault(q["book"], q["book_label"])
     return {b: label for b, label in seen.items()
             if any(o != b and book_rules.family_of(o) != book_rules.family_of(b) and book_rules.same_bet(b, o, sport) for o in seen)}
@@ -519,7 +541,7 @@ def _pricing_view(gs, sport, now, eligible):
                     or q["kind"] != "sportsbook" or q.get("exchange") or q["multiplier"]
                     or not book_rules.confirmed(base, sport)):
                 continue
-            if q["seen"] is None or not 0 <= now - q["seen"] <= mt.EV_STALE_S:
+            if q["seen"] is None or not 0 <= now - q["seen"] < mt.EV_STALE_S:
                 flags.add("expired")
                 continue
             prior = newest.get(base)
@@ -566,7 +588,7 @@ def _pricing_view(gs, sport, now, eligible):
         for (line, base), (q, _) in m["quotes"].items():
             family = catalog[q["book"]]["family"]
             families.add(family)
-            if now - q["seen"] <= CONSENSUS_MAX_AGE_S:
+            if now - q["seen"] < CONSENSUS_MAX_AGE_S:
                 by_line.setdefault(line, set()).add(family)
         if len(families) < 2:
             return None
@@ -675,7 +697,7 @@ def sheet(srv, sport, now):
         for q in sb:
             if book_rules.confirmed(q["book"], sport):
                 priced_by.setdefault(book_rules.family_of(q["book"]), set()).add((q["book"], q["book_label"]))
-        usable = [q for q in sb if q["book"] not in NOT_FOR_US]      # the age window counts only books that can be a pair leg
+        usable = [q for q in sb if _member_book(q["book"]) and q["over"] and q["under"]]
         same = [(a, b) for i, a in enumerate(usable) for b in usable[i + 1:]
                 if book_rules.family_of(a["book"]) != book_rules.family_of(b["book"])
                 and book_rules.same_bet_at_line(a["book"], b["book"], sport, g["line"])]
@@ -693,7 +715,7 @@ def sheet(srv, sport, now):
             # how often the 5-minute rule can be met: the newest price of each family, two families needed
             lag["two_family_lines"] += 1
             young = sorted(min((now - q["seen"]) if q["seen"] is not None else float("inf") for q in v) for v in fams.values())
-            if young[1] <= mt.ARB_MAX_AGE_S:
+            if young[1] < mt.ARB_MAX_AGE_S:
                 lag["both_under_limit"] += 1
         if same:
             possible["arb"] = True                          # two families that settle alike at one line: a pair can exist
@@ -701,7 +723,7 @@ def sheet(srv, sport, now):
             ages = [now - min(a["seen"], b["seen"]) for a, b in same if a["seen"] is not None and b["seen"] is not None]
             if ages:
                 pair_ages.append(min(ages))                 # the freshest compatible pairing of this line: its older price's age
-            if any(x <= mt.ARB_MAX_AGE_S for x in ages):
+            if any(x < mt.ARB_MAX_AGE_S for x in ages):
                 lag["same_rules_under_limit"] += 1
         if any(len({book_rules.family_of(o["book"]) for o in _others(quotes, b, sport, book_rules)}) >= MIN_BOOKS for b in two_sided):
             possible["ev"] = True                           # a priced book plus MIN_BOOKS other families: a fair chance can exist
@@ -715,7 +737,7 @@ def sheet(srv, sport, now):
             if q.get("exchange"):
                 ex("Prediction market: depth and fees not verified"); continue
             age = None if q["seen"] is None else now - q["seen"]
-            if age is None or age > mt.EV_STALE_S:
+            if age is None or age >= mt.EV_STALE_S:
                 ex("Quote older than 30 minutes"); continue
             if q["kind"] == "sportsbook" and not book_rules.confirmed(q["book"], sport):
                 # a book whose own settlement was not read (Unibet / PointsBet AU, BetRivers, Bovada NBA, DraftKings): never a
@@ -743,7 +765,7 @@ def sheet(srv, sport, now):
                     c = _consensus(quotes, q["book"], side, now, mt, worst_case, sport)
                     if c is None:
                         ex(NO_CONSENSUS); continue
-                    p, books, cwidth, cfams = c
+                    p, books, cwidth, cfams, valid_until = c
                     pp = 0.0
                     p_source = "No-vig consensus · " + ", ".join(books) + " (worst case of 4 devig methods)"
                     chance_from = "Other books (" + ", ".join(books) + ")"
@@ -758,11 +780,13 @@ def sheet(srv, sport, now):
                     flags.append("Pick'em multiplier: needs 2+ picks")
                 # 2026-11-30: a row priced with Grader's chance is a model estimate, not a book-supported price: its own list
                 # (ev_model), never in "ev" (what a straight-bet draft is built from) and never in the closest list
-                dest = (ev_model if value > 0 else None) if rel else (ev if value > 0 else near)
+                positive = round(value, 4) > 0
+                dest = (ev_model if positive else None) if rel else (ev if positive else near)
                 if dest is None:
                     continue
                 dest.append(dict(_row_base(g, sport), side=side, book=q["book"], book_label=q["book_label"], kind=q["kind"],
-                               odds=round(price, 3), p_cal=round(p, 4), p_push=round(pp, 4), p_source=p_source, ev=round(value, 4),
+                               odds=price, p_cal=round(p, 4), p_push=round(pp, 4), p_source=p_source, ev=round(value, 4),
+                               **({} if rel else {"consensus_until": wb._iso(valid_until)}),
                                width=own, consensus_width=round(cwidth, 4) if cwidth is not None else None,
                                age_s=round(age, 1), seen_at=wb._iso(q["seen"]), source=q["source"], flags=flags,
                                needs=round(mt.implied(price) * (1 - pp), 4), american=american(price), per_100=round(value * 100, 2),
@@ -783,7 +807,7 @@ def sheet(srv, sport, now):
         def leg_flags(q, side):
             f = []
             age = None if q["seen"] is None else now - q["seen"]
-            if age is None or age > mt.ARB_MAX_AGE_S:
+            if age is None or age >= mt.ARB_MAX_AGE_S:
                 f.append("Stale leg")
             if q.get("exchange") or q["kind"] == "prediction":
                 f.append("Prediction market: depth and fees not verified")
@@ -793,8 +817,8 @@ def sheet(srv, sport, now):
                 f.append("One-sided market")
             return f
 
-        overs = [q for s2, q in legs if s2 == "over" and q["over"] and q["book"] not in NOT_FOR_US]
-        unders = [q for s2, q in legs if s2 == "under" and q["under"] and q["book"] not in NOT_FOR_US]
+        overs = [q for s2, q in legs if s2 == "over" and q["over"] and _member_book(q["book"])]
+        unders = [q for s2, q in legs if s2 == "under" and q["under"] and _member_book(q["book"])]
         raw = [(x, y) for x in overs for y in unders if x["book"] != y["book"] and 1 / x["over"] + 1 / y["under"] < 1.0]
         # the two legs must come from different pricing families and settle the prop the same way - on a whole-number line
         # that includes the push (both books refund it: book_rules.same_bet_at_line); anything else is not a pair
@@ -822,20 +846,19 @@ def sheet(srv, sport, now):
                        families=[book_rules.family_of(x["book"]), book_rules.family_of(y["book"])], independent_books=2, one_book=False,
                        return_per_100=round(r["margin_pct"], 2), oldest_leg_s=None if None in ages else max(ages),
                        line_type=_pair_line_type([x.get("line_type"), y.get("line_type")]),
-                       legs=[{"side": "over", "book": x["book"], "book_label": x["book_label"], "kind": x["kind"], "odds": round(x["over"], 3),
+                       legs=[{"side": "over", "book": x["book"], "book_label": x["book_label"], "kind": x["kind"], "odds": x["over"],
                               "implied": round(r["implied"][0], 5), "stake_share": round(r["stake_share"][0], 5),
                               "stake_per_100": round(r["stake_share"][0] * 100, 2), "american": american(x["over"]),
                               "age_s": None if x["seen"] is None else round(now - x["seen"], 1), "seen_at": wb._iso(x["seen"]), "source": x["source"],
                               "flags": leg_flags(x, "over"), "line_type": x.get("line_type")},
-                             {"side": "under", "book": y["book"], "book_label": y["book_label"], "kind": y["kind"], "odds": round(y["under"], 3),
+                             {"side": "under", "book": y["book"], "book_label": y["book_label"], "kind": y["kind"], "odds": y["under"],
                               "implied": round(r["implied"][1], 5), "stake_share": round(r["stake_share"][1], 5),
                               "stake_per_100": round(r["stake_share"][1] * 100, 2), "american": american(y["under"]),
                               "age_s": None if y["seen"] is None else round(now - y["seen"], 1), "seen_at": wb._iso(y["seen"]), "source": y["source"],
                               "flags": leg_flags(y, "under"), "line_type": y.get("line_type")}])
             if clean and not fl:
                 if tools["arb"]:
-                    # The classic sheet rounds for display. The optional worksheet must
-                    # round down *from the original price* before calculating cents.
+                    # Preserve the pre-rounding price for worksheet clients that read quote_odds.
                     for leg, source in zip(row["legs"], (x, y)):
                         leg.update(quote_odds=source[leg["side"]], **_price_origin(source))
                     if sport in INTEGER_TOTALS and not any(
@@ -971,7 +994,8 @@ MEMBER_HIDDEN = ("flagged", "excluded", "excluded_lines", "lag")
 
 
 def _member_book(book):
-    return book not in NOT_FOR_US
+    from gradecore import book_rules
+    return bool(book) and book not in NOT_FOR_US and book_rules.base_book(book) not in NOT_FOR_US
 
 
 def _member_from(text):

@@ -103,3 +103,32 @@ def test_a_partial_team_list_cannot_override_a_conflicting_game(quote):
         assert bool(wb.match(wb.subjects([row]), dict(quote, event_teams=teams), rule)[0]) is expected
     for at in (None, float('nan'), float('inf')):
         assert not wb.match(wb.subjects([row]), dict(quote, event_start=at), rule)[0]
+
+@pytest.mark.parametrize("sport,club,abbr,rival", [
+    ("cs2", "Natus Vincere", "NAVI", "PRV"), ("cs2", "PARIVISION", "PRV", "NAVI"),
+    ("lol", "Dplus KIA", "DK", "BLG"), ("lol", "Bilibili Gaming", "BLG", "DK"),
+])
+def test_dabble_club_abbreviation_requires_both_teams_and_the_right_event(sport, club, abbr, rival):
+    from tests.test_pickem_readers import load, NOW, stats
+    detail = load(sport + "_details.json")
+    assert any(t["name"] == club and t["abbreviation"] == abbr for t in detail["data"]["teams"])
+    fixture = bp.parse_dabble(detail, NOW, sport, stats())[0][0]
+    o = dict(fixture, team=club, team_norm=bp.norm(club), player="Fixture player", player_norm=bp.norm("Fixture player"))
+    rule = bp.providers()["dabble"]["match"]
+
+    def record(team=abbr, teams=(abbr, rival), hours=0):
+        r = dict(game(o, hours, teams), sport=sport)
+        r["player"]["team"] = team
+        r["market"].update(stat=o["stat"], period=o["period"])
+        return r
+
+    for row in (record(), record(teams=(rival, abbr)), record(hours=3)):
+        assert wb.match(wb.subjects([row]), o, rule) == ([row], None)
+    for row in (record(team=rival), record(team=abbr + " Junior"), record(teams=(abbr,)), record(teams=(abbr, "Other")),
+                record(hours=4), dict(record(), sport="nba")):
+        assert wb.match(wb.subjects([row]), o, rule)[0] is None
+    for changed in (dict(o, event_teams=[]), dict(o, provider="splash"), dict(o, sport="nba"), dict(o, player_norm="other")):
+        assert wb.match(wb.subjects([record()]), changed, rule)[0] is None
+    one, two = record(), record()
+    two["event"]["id"] = "another meeting"
+    assert wb.match(wb.subjects([one, two]), o, rule) == (None, "two board players share this name")

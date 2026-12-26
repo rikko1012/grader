@@ -6,6 +6,7 @@ Its observation time never advances on a cache hit or when the board is rebuilt.
 There are no requests to books here. Roll back with SCOUT_LIVE_BOOK_PRICES=0.
 """
 
+import contextvars
 import math
 import os
 import threading
@@ -18,6 +19,7 @@ _DIRECT = ("fanduel", "betrivers", "hardrockbet", "bovada")
 _SCOPES = ("full_game", "regulation")
 _KEEP = 35 * 60
 _LOCKS = {lg: threading.Lock() for lg in ("nba", "nfl")}
+_OVERLAP = threading.Lock()
 _CACHE = {}
 
 
@@ -111,13 +113,14 @@ def _revision(row):
     return (player, stat, scope, float(line)), (over, under, variant)
 
 
-def active(srv, league, now):
+def _enabled():
     setting = os.environ.get("SCOUT_LIVE_BOOK_PRICES", "").strip().lower()
-    if (
-        league not in _LOCKS
-        or setting in ("off", "false", "no", "0")
-        or (not ws.internal_base() and setting not in ("1", "true", "on", "yes"))
-    ):
+    return setting not in ("off", "false", "no", "0") and (
+        ws.internal_base() or setting in ("1", "true", "on", "yes"))
+
+
+def active(srv, league, now):
+    if league not in _LOCKS or not _enabled():
         return {}
     # A late caller must not roll the cache backwards. A group already
     # advanced beyond that request's clock can't be priced on that request.
@@ -149,11 +152,107 @@ def revision(groups):
 
 def suffix(srv, now):
     """A newly observed withdrawal must invalidate older shared sheet answers."""
+    # Both tools ask for the same two internal snapshots. Start one read
+    # beside the other when both are due. Retain the per-league locks below:
+    # the cache key must include a withdrawal even if that read was slower.
+    # One helper at most across all members. No timer or extra source calls.
+    def due(league):
+        slot = _CACHE.get(league)
+        return not slot or slot["srv"] is not srv or slot["retry"] <= now
+
+    def second():
+        try:
+            _read(srv, "nfl", now)
+        finally:
+            _OVERLAP.release()
+
+    if _enabled() and all(due(lg) for lg in _LOCKS) and _OVERLAP.acquire(blocking=False):
+        try:
+            threading.Thread(target=contextvars.copy_context().run, args=(second,),
+                             name="prices-nfl", daemon=True).start()
+        except (RuntimeError, MemoryError):
+            _OVERLAP.release()  # Under thread pressure the existing serial path still reads both.
     revisions = tuple(revision(active(srv, league, now)) for league in _LOCKS)
     return (revisions,) if any(revisions) else ()
 
 
-def freshen(srv, league, snapshot, quotes, now, groups=None):
+def _same_price(previous, over, under, variant):
+    """The compact comparison in sports.market_view is rounded to four decimals.
+    Accept only the exact serialization of both sides of this same revision.
+    In particular, never round a line, splice two sides or relax direct conflicts.
+    """
+    if previous.get("variant") != variant:
+        return False
+    slim = previous.get("kind") in ("devig", "one_sided")
+    return all(a == b or (slim and b is not None and a == round(b, 4))
+               for a, b in ((previous.get("over"), over), (previous.get("under"), under)))
+
+
+def board_quotes(league, snapshot, records, now=None):
+    """Complete the pick'em comparisons with the books' own indexed prices.
+
+    A comparison may contain only the alternate nearest the app line, or no row
+    at all when neither app lists this prop. Use the original book's *whole*
+    quote, never a multiplier, grade, inventory listing or another period. A
+    newer suspended side supersedes both old sides. On a tied conflict neither
+    quote can be trusted. The live handoff still has the final say afterwards.
+    """
+    from gradecore import book_rules
+    joined, props = wb.book_quotes(snapshot)
+    index = snapshot.get("index") or {}
+    best = {key: (b, x) for key, b, x in joined}
+    for r in records:
+        o = r.get("offer") or {}
+        book = o.get("platform")
+        if (not book or book in wb.PICKEM or r.get("sport") != league or r.get("inventory_only")
+                or book_rules.base_book(book) in ("kalshi", "polymarket")
+                or not book_rules.confirmed(book, league)):
+            continue
+        x = index.get((book, o.get("offer_id")))
+        if not x or x.get("started") or not x.get("pid") or x.get("scope") not in _SCOPES:
+            continue
+        event, player, market = (r.get(k) or {} for k in ("event", "player", "market"))
+        key = book, event.get("id"), player.get("key"), market.get("stat"), market.get("period"), o.get("line")
+        if (not all(key[1:5]) or not _number(key[5], -1e6) or key[1:5] not in props
+                or key != tuple(x.get(k) for k in ("p", "e", "pkey", "st", "scope", "l"))
+                or player.get("id") != x["pid"]
+                or x.get("rev") != o.get("revision") or x.get("variant") not in ("main", "alternate", "ladder_rung")):
+            continue
+        seen = wb._ts(o.get("seen_at"))
+        if seen is None or not math.isfinite(seen):
+            continue
+        old, _ = best.get(key, ({}, None))
+        prior = wb._ts(old.get("seen_at"))
+        if prior is not None and seen < prior:
+            continue
+        # A later source can close a listing without erasing its last two
+        # prices. Suppress the compact copy as well as the standalone row.
+        end = min(wb._ts(event.get("start_utc")) or 0,
+                  wb._ts(event.get("lock_utc") or event.get("start_utc")) or 0)
+        if o.get("expires_at") is not None:
+            end = min(end, wb._ts(o["expires_at"]) or 0)
+        if (event.get("status", "scheduled") != "scheduled" or event.get("locked") or event.get("started")
+                or any(o.get(field) for field in ("closed", "suspended", "locked", "promotional"))
+                or o.get("price_side_known") is False or r.get("view_only") or r.get("comparison_only")
+                or not math.isfinite(end) or end <= (now if now is not None else seen)
+                or ((snapshot.get("feeds") or {}).get(book) or {}).get("state", "ok") != "ok"):
+            # Keep a tombstone while scanning alternate copies, so an older
+            # record later in the list cannot revive this price.
+            best[key] = (dict(seen_at=seen, withdrawn=True), x)
+            continue
+        if seen == prior and old.get("withdrawn"):
+            continue
+        sides = {}
+        for side in ("over", "under"):
+            leg = o.get(side) or {}
+            sides[side] = leg["price"] if leg.get("offered") is True and _number(leg.get("price"), 1) else None
+        if seen == prior and not _same_price(old, **sides, variant=x["variant"]):
+            sides = {"over": None, "under": None}
+        best[key] = (dict(platform=book, line=key[5], variant=x["variant"], seen_at=seen, kind="decimal", **sides), x)
+    return [(k, b, x) for k, (b, x) in best.items() if not b.get("withdrawn")], props
+
+
+def freshen(srv, league, snapshot, quotes, now, groups=None, *, all_markets=False):
     if groups is None:
         groups = active(srv, league, now)
     if not groups:
@@ -162,7 +261,7 @@ def freshen(srv, league, snapshot, quotes, now, groups=None):
     # cannot create a match. An inactive market cannot receive a fresh quote.
     targets = {}
     for (platform, _), x in (snapshot.get("index") or {}).items():
-        if platform not in wb.PICKEM or not x.get("pid") or x.get("scope") not in _SCOPES:
+        if (platform not in wb.PICKEM and not (all_markets and platform in _DIRECT)) or not x.get("pid") or x.get("scope") not in _SCOPES:
             continue
         key = x.get("e"), x["pid"], x.get("st"), x["scope"]
         if x.get("started") or not x.get("pkey") or (wb._ts(x.get("start")) or 0) <= now:
@@ -213,7 +312,7 @@ def freshen(srv, league, snapshot, quotes, now, groups=None):
             prior = wb._ts(prev.get("seen_at")) or 0
             if prior > stamp:
                 continue
-            same = (prev.get("over"), prev.get("under"), prev.get("variant")) == value
+            same = _same_price(prev, *value)
             if prior == stamp and not same:
                 continue
             over, under, variant = value
@@ -232,25 +331,32 @@ def freshen(srv, league, snapshot, quotes, now, groups=None):
     return final
 
 
-def attached(srv, league, snapshot, groups, now):
+def attached(srv, league, snapshot, groups, now, *, records=None):
     """Return per-market replacements for the pick'em price readers.
 
     The full snapshot and its embedded forecasts stay immutable. None means
     the old path. An empty list for an affected market is a withdrawal.
     """
-    if not groups:
+    if not groups and records is None:
         return None
-    current, _ = wb.book_quotes(snapshot)
+    current, _ = wb.book_quotes(snapshot) if records is None else board_quotes(league, snapshot, records, now)
+    events = {event for book, event in groups}
+    if records is not None:
+        # A source can withdraw the last active price on this event. Keep it
+        # in the batch so rows_for cannot fall back to the old compact copy.
+        events.update(x["e"] for (p, _), x in (snapshot.get("index") or {}).items()
+                      if p in wb.PICKEM and x.get("e") and x.get("pid"))
+        events.update(k[1] for k, _, x in current if k[1] and x.get("pid"))
     result = {}
     for _, quote, x in freshen(srv, league, snapshot, current, now, groups):
-        key = x.get("e"), x.get("pid"), x.get("st"), x.get("scope")
+        key = x.get("e"), x.get("pid"), x.get("st"), x.get("scope"), x.get("pkey")
         if key[1]:
             result.setdefault(key, []).append(quote)
-    return {event for book, event in groups}, result
+    return events, result
 
 
 def rows_for(batch, x):
     if batch and x.get("e") in batch[0] and x.get("pid") and x.get("scope") in _SCOPES:
-        return batch[1].get((x["e"], x["pid"], x.get("st"), x["scope"]), [])
+        return batch[1].get((x["e"], x["pid"], x.get("st"), x["scope"], x.get("pkey")), [])
     same, other = x.get("books") or ([], [])
     return list(same) + list(other)

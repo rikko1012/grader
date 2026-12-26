@@ -77,6 +77,7 @@ def _node(script):
 
 def test_hub_minimum_grade_filter_never_lists_a_side_the_app_does_not_offer():
     order = _js_fn("web/upgrade-hub.js", r"const gradeOrder = \[[^\]]*\];")
+    order += _js_fn("web/upgrade-hub.js", r"const gradeAll = \[[^\]]*\];")
     fn = _js_fn("web/upgrade-hub.js", r"const gradeMatches = [^\n]*\n")
     gr = _js_fn("web/upgrade-hub.js", r"const graded=[^\n]*\n")
     src = (ROOT / "web/upgrade-hub.js").read_text(encoding="utf-8")
