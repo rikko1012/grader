@@ -170,6 +170,27 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False):
             return history(path, sport, player, limit, as_of=as_of, _snapshot=con)
 
         read.prime_nhl = prime_nhl
+        if reuse_nhl:
+            def retry_nhl(path, player, *, as_of, deadline):
+                """One direct read from the SAME pinned WAL view after a transient error.
+
+                Never open a new view, trust partial data or wait on another writer.
+                """
+                import time
+                con = opened.get(Path(path))
+                if con is None or not con.in_transaction or time.monotonic() >= deadline:
+                    return None
+                wait = con.execute("PRAGMA busy_timeout").fetchone()[0]
+                con.execute("PRAGMA busy_timeout=0")
+                con.set_progress_handler(lambda: int(time.monotonic() >= deadline), 512)
+                try:
+                    rows = history(path, "nhl", player, 40, as_of=as_of, _snapshot=con)
+                    if con.in_transaction and time.monotonic() < deadline:
+                        return rows
+                finally:
+                    con.set_progress_handler(None, 0)
+                    con.execute(f"PRAGMA busy_timeout={int(wait)}")
+            read.retry_nhl = retry_nhl
         if reuse_vlr:
             read.vlr_windows = windows.values()
         yield read

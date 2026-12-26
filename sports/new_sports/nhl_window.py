@@ -5,6 +5,7 @@ Only for optional history on an existing, unsegmented WAL snapshot.
 Never used for forecast, identity or settlement. A miss means use store.history.
 """
 
+import json
 import sqlite3
 import time
 
@@ -81,7 +82,9 @@ def _read(con, players, cutoff, deadline, window=None):
     recent = {}
     needed = set()
     nbytes = 0
-    sql = f"""SELECT rowid,player,event,scope,start,observed,revision,payload
+    slim = sport == "nhl" and getattr(window, "wide", False) and len(players) > 64
+    column = "rowid" if slim else "payload"
+    sql = f"""SELECT rowid,player,event,scope,start,observed,revision,{column}
               FROM observations WHERE rowid IN (
                   SELECT rowid FROM observations INDEXED BY revision_latest
                   WHERE sport=? AND player IN ({marks}){filter_time} LIMIT ?
@@ -92,18 +95,19 @@ def _read(con, players, cutoff, deadline, window=None):
             return {}
         if window is None and start >= cutoff:
             continue
-        nbytes += len(raw)
+        nbytes += 0 if slim else len(raw)
         if nbytes > MAX_TEXT:
             return {}
         recent.setdefault(player, []).append((event, scope, start, stamp, rid, rev, raw))
         needed.add(rev)
-    # The availability table's key is a hash. Thousands of point lookups
-    # jump between unrelated pages. Stream once, keeping just requested stamps.
     imported = {}
     if needed and con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_availability'").fetchone():
-        for rev, stamp in con.execute("SELECT revision,imported_at FROM import_availability NOT INDEXED"):
+        for rev, stamp in _available(con, needed, sport == "nhl" and getattr(window, "wide", False)):
             if rev in needed:
                 imported[rev] = stamp
+    if slim:
+        needed.clear()
+        return _ranked(con, recent, imported, players, cutoff, window, deadline)
     out = {}
     for player in players:
         if time.monotonic() >= deadline:
@@ -113,6 +117,62 @@ def _read(con, players, cutoff, deadline, window=None):
             window.cache(player, values, cutoff)
         out[player] = select(values, cutoff)
     return out
+
+
+def _ranked(con, recent, imported, players, cutoff, window, deadline):
+    # Do not decode a full season of boxes only to discard all but 40.
+    # Keep all revisions if a later cutoff could change the ranking.
+    wanted, chosen, trimmed = set(), {}, {}
+    for player in players:
+        if time.monotonic() >= deadline:
+            return {}
+        values = [(*r, imported.get(r[5])) for r in recent.pop(player, ())]
+        if (len(values) > window.sample and
+                all(v[2] < cutoff and v[3] <= cutoff and (not v[7] or v[7] <= cutoff) for v in values)):
+            ids = {rid for rid, _, _ in select(values, cutoff, limit=window.sample)}
+            trimmed[player] = len(values)
+            values = [r for r in values if r[4] in ids]
+        chosen[player] = values
+        wanted.update(v[4] for v in values)
+    imported.clear()
+    nbytes, payload = 0, {}
+    if not con.in_transaction or time.monotonic() >= deadline:
+        return {}
+    if wanted:
+        query = """SELECT rowid,payload FROM observations
+                   WHERE rowid IN (SELECT value FROM json_each(?)) ORDER BY rowid"""
+        for rid, text in con.execute(query, (json.dumps(tuple(wanted)),)):
+            nbytes += len(text)
+            if nbytes > MAX_TEXT:
+                return {}
+            payload[rid] = text
+        if payload.keys() != wanted or not con.in_transaction:
+            return {}
+    out = {}
+    for player in players:
+        if time.monotonic() >= deadline:
+            return {}
+        values = [(*r[:6], payload[r[4]], r[7]) for r in chosen.pop(player)]
+        window.cache(player, values, cutoff, before_trim=trimmed.get(player, 0))
+        out[player] = select(values, cutoff)
+    return out
+
+
+def _available(con, revisions, wide):
+    # Only the small set of revision hashes in these source rows can affect
+    # this read. Visit matching stamps in physical order, not one complete
+    # database scan per batch of 48 skaters. One fixed statement on this WAL.
+    if (wide and len(revisions) <= 8192 and
+            all(isinstance(r, str) and len(r) <= 64 for r in revisions)):
+        try:
+            return con.execute("""SELECT revision, imported_at FROM import_availability
+                WHERE rowid IN (SELECT rowid FROM import_availability
+                    WHERE revision IN (SELECT value FROM json_each(?))) ORDER BY rowid""",
+                (json.dumps(tuple(revisions), separators=(",", ":")),))
+        except sqlite3.OperationalError as exc:
+            if not any(s in str(exc) for s in ("no such table: json_each", "no such column: rowid")):
+                raise
+    return con.execute("SELECT revision,imported_at FROM import_availability NOT INDEXED")
 
 
 def select(values, cutoff, *, limit=40):

@@ -117,15 +117,15 @@ class Window:
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             pass
 
-    def cache(self, player, values, cutoff=None):
-        if not self.con.in_transaction or len(values) > MAX_REVISIONS or player in self.players:
+    def cache(self, player, values, cutoff=None, *, before_trim=0):
+        if not self.con.in_transaction or max(len(values), before_trim) > MAX_REVISIONS or player in self.players:
             return
         if self.wide:
             # No data can become newly available in an unchanged snapshot
             # once every stored row, start and import is already in the past.
             # Keep all versions if any clock is pending. Never use a reduced
             # list for an earlier query. The DB/WAL stamp binds the whole set.
-            floor = None
+            floor = cutoff if before_trim else None
             if (cutoff and len(values) > self.sample
                     and all(r[2] < cutoff and r[3] <= cutoff and (not r[7] or r[7] <= cutoff) for r in values)):
                 chosen = {rev for _, _, rev in nhl_window.select(values, cutoff, limit=self.sample)}

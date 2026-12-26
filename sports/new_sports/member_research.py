@@ -162,14 +162,47 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # or spend a byte of an existing log's allowance on optional QB form.
     qb, qb_history, qb_room = [], {}, 512
 
+    # Do not memoize a transient miss as an empty history for every other
+    # market on this skater. Only retry the same auxiliary WAL snapshot.
+    retries = 0
+    retry_seconds = 0.
+
     @lru_cache(maxsize=96)
     def split_games(pid):
+        nonlocal retries, retry_seconds
         try:
             return history(split_db, sport, pid, 40, as_of=as_of)
-        except (sqlite3.Error, ValueError, OSError):
+        except (sqlite3.Error, ValueError, OSError) as exc:
             # A busy auxiliary store must not prevent regular markets loading.
             if metrics is not None:
                 metrics["split_read_errors"] = metrics.get("split_read_errors", 0) + 1
+            if sport == "nhl":
+                code = (getattr(exc, "sqlite_errorcode", 0) or 0) & 255
+                kind = {sqlite3.SQLITE_BUSY: "busy", sqlite3.SQLITE_LOCKED: "locked",
+                        sqlite3.SQLITE_INTERRUPT: "interrupt", sqlite3.SQLITE_IOERR: "io",
+                        sqlite3.SQLITE_CORRUPT: "corrupt"}.get(code)
+                if kind is None:
+                    kind = "decode" if isinstance(exc, ValueError) else "os" if isinstance(exc, OSError) else "other"
+                if metrics is not None:
+                    field = "nhl_split_error_" + kind
+                    metrics[field] = metrics.get(field, 0) + 1
+                retry = getattr(history, "retry_nhl", None)
+                now = time.monotonic()
+                if (retry and kind in ("busy", "locked", "interrupt", "decode")
+                        and retries < 64 and retry_seconds < .2 and now < end - .05):
+                    retries += 1
+                    if metrics is not None:
+                        metrics["nhl_split_rechecks"] = retries
+                    try:
+                        got = retry(split_db, pid, as_of=as_of, deadline=now + min(.025, .2 - retry_seconds))
+                        if got:
+                            if metrics is not None:
+                                metrics["nhl_split_recovered_reads"] = metrics.get("nhl_split_recovered_reads", 0) + 1
+                            return got
+                    except (sqlite3.Error, ValueError, OSError):
+                        pass
+                    finally:
+                        retry_seconds += time.monotonic() - now
             return []
 
     def read_prior(pid):
