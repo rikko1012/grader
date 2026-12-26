@@ -40,7 +40,21 @@ def _get(port, path, cookie, tries=12):
             c.request(method, API + path, body=body, headers={"Cookie": cookie, **({"Content-Type": "application/json"} if body else {})})
             r = c.getresponse()
             raw = r.read()
-            return r.status, json.loads(raw) if r.status == 200 else None
+            if r.status != 200:
+                return r.status, None
+            # Parse every full response but retain only what is asserted.
+            # Keeping all 700 decoded boards until the second wave used
+            # nearly 8 GB on the load generator, crowding out the server.
+            doc = json.loads(raw)
+            if path == "board":
+                records = doc["records"]
+                return r.status, ({f"{x['offer']['platform']}|{x['offer']['offer_id']}" for x in records},
+                                  records[0] if records else None)
+            if path == "board?sport=nba":
+                return r.status, len(doc["records"])
+            if path == "hits":
+                return r.status, set(doc.get("rows") or {})
+            return r.status, doc
         except ConnectionRefusedError:          # the client OS refused before the server saw it (Windows accept backlog full; a
             time.sleep(min(2.0, 0.25 * (k + 1)))  # browser's TCP stack retries the same way)
         finally:
@@ -79,9 +93,9 @@ def test_700_members_get_hit_rates_with_the_board_and_keep_lines_through_a_faile
     took = time.time() - t0
     codes = [st for out in res for st, _ in out.values()]
     assert codes.count(200) == len(codes), {c: codes.count(c) for c in set(codes)}
-    cs2_rows = {f"{r['offer']['platform']}|{r['offer']['offer_id']}" for r in res[0]["board"][1]["records"]}
-    nba_n = len(res[0]["board?sport=nba"][1]["records"])
-    res0_line = res[0]["board"][1]["records"][0]
+    cs2_rows, res0_line = res[0]["board"][1]
+    nba_n = res[0]["board?sport=nba"][1]
+    assert all(out["board"][1][0] == cs2_rows and out["board?sport=nba"][1] == nba_n for out in res)
     assert len(cs2_rows) == 600 and nba_n >= 400
     # N3: the hit rates arrive with the board - every row filled by the background thread, no member waited on a history read
     deadline = time.time() + 30
@@ -99,7 +113,7 @@ def test_700_members_get_hit_rates_with_the_board_and_keep_lines_through_a_faile
     assert sum(1 for t in threading.enumerate() if t.name == "ws-hits-fill") <= 1
     # a second crowd reads the filled copy: still no history read on any request thread, every row present
     res = _crowd(env, ("hits",))
-    assert all(out["hits"][0] == 200 and set(out["hits"][1]["rows"]) >= cs2_rows for out in res)
+    assert all(out["hits"][0] == 200 and out["hits"][1] >= cs2_rows for out in res)
     assert set(reads) == {"ws-hits-fill"} and len(reads) == len(cs2_rows)
 
     # N9 (review): 700 members ask "better line elsewhere?" at once; a direct extra book (Dabble) lists this prop on a big book
@@ -140,6 +154,6 @@ def test_700_members_get_hit_rates_with_the_board_and_keep_lines_through_a_faile
     res = _crowd(env, ("board?sport=nba",))
     codes = [out["board?sport=nba"][0] for out in res]
     assert codes.count(200) == N, {c: codes.count(c) for c in set(codes)}
-    assert all(len(out["board?sport=nba"][1]["records"]) == nba_n for out in res)
+    assert all(out["board?sport=nba"][1] == nba_n for out in res)
     print(f"crowd 3 (empty refresh): {N} of {N} members got the last good {nba_n} NBA lines")
     assert took < 150, took
