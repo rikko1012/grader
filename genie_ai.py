@@ -74,12 +74,17 @@ ABOUT = {                                         # one line per workspace_genie
     "move": "whether this line moved since it opened",
     "stats": "the player's saved stats: rates and averages per map, round or game, rating, maps or games played",
     "start": "when the match or game starts",
+    "team": "other players or teammates on this team, such as who is the best or highest-projected player or best prop on this team",
+    "match": "other players or top-graded props in this same game or match across both teams",
+    "player_props": "other props, stats or lines open on the board for this same player",
+    "board_top": "the best, top-graded or highest-chance props across the whole sport board or all sports tonight (only when asking about the whole board or another sport, not just one team or match)",
 }
 SYSTEM = (
-    "You sort questions for a sports prop site. A member is looking at one prop: one player, one stat, one line, Over or Under. "
-    "They typed a question about it. Say which topics from this list it asks about:\n"
+    "You sort questions for a sports prop site. A member is looking at one prop: one player, one stat, one line, Over or Under, "
+    "and can also ask about teammates on this team, other props in this match, this player's other props, or top props on the board. "
+    "They typed a question. Say which topics from this list it asks about:\n"
     + "\n".join(f"- {name}: {text}" for name, text in ABOUT.items())
-    + f"\n- {OFF}: anything else, such as other players, news, injuries, building a slip, account or payment help, small talk\n\n"
+    + f"\n- {OFF}: anything else not in Grader's board data, such as news, injuries, weather, building a slip, account or payment help, small talk\n\n"
     'Reply with JSON only: {"topics": ["name"], "side": null}\n'
     f"topics: 1 to 3 names from the list, the main one first, only what the question really asks. Use [\"{OFF}\"] alone when no other "
     "topic fits.\n"

@@ -383,3 +383,110 @@ def test_the_cards_own_book_is_not_a_better_line():
     out = genie.answer(doc, "x", "over", ["books"])
     assert out["cards"][0]["small"] == "already the best Over line listed" and [r[0] for r in out["cards"][0]["rows"]] == ["Betrivers"]
     assert "easiest Over line listed" not in " ".join(out["sentences"])
+
+
+def test_board_wide_questions_answer_from_verified_board_context():
+    bc = {
+        "team": "NAVI",
+        "team_stat": "Maps 1-2 Kills",
+        "team_players": [
+            {"player": "b1t", "team": "NAVI", "sport": "CS2", "stat": "Maps 1-2 Kills", "side": "Under", "line": 31.5, "projection": 42.1, "avg": 41.0, "grade": "B", "chance": 0.594},
+            {"player": "s1mple", "team": "NAVI", "sport": "CS2", "stat": "Maps 1-2 Kills", "side": "Over", "line": 38.5, "projection": 40.2, "avg": 39.5, "grade": "B+", "chance": 0.612},
+        ],
+        "team_top": [
+            {"player": "s1mple", "team": "NAVI", "sport": "CS2", "stat": "Maps 1-2 Kills", "side": "Over", "line": 38.5, "grade": "B+", "chance": 0.612},
+            {"player": "b1t", "team": "NAVI", "sport": "CS2", "stat": "Maps 1-2 Kills", "side": "Under", "line": 31.5, "grade": "B", "chance": 0.594},
+        ],
+        "match": "NAVI vs FaZe",
+        "match_top": [
+            {"player": "ropz", "team": "FaZe", "sport": "CS2", "stat": "Maps 1-2 Kills", "side": "Over", "line": 34.5, "grade": "A", "chance": 0.648},
+            {"player": "s1mple", "team": "NAVI", "sport": "CS2", "stat": "Maps 1-2 Kills", "side": "Over", "line": 38.5, "grade": "B+", "chance": 0.612},
+        ],
+        "player_other": [
+            {"player": "s1mple", "team": "NAVI", "sport": "CS2", "stat": "Maps 1-2 Headshots", "side": "Under", "line": 14.5, "grade": "B", "chance": 0.588},
+        ],
+        "board_scope": "the CS2 board",
+        "multi_sport": False,
+        "board_top": [
+            {"player": "ZywOo", "team": "Vitality", "sport": "CS2", "stat": "Maps 1-2 Kills", "side": "Over", "line": 39.5, "grade": "A+", "chance": 0.675},
+        ],
+    }
+    doc = dict(DOC, board_context=bc)
+    team = genie.answer(doc, "Who's the best player on the team?", "over", topics=["team", "board_top"])
+    assert team["matched"] and team["removed_numbers"] == 0 and team["topics"] == ["team"]
+    assert len(team["cards"]) == 1 and team["cards"][0]["big"] == "b1t"
+    assert "b1t leads NAVI" in team["sentences"][0] and "42.1" in team["sentences"][0]
+    assert "Highest graded prop on NAVI: s1mple" in team["sentences"][-1]
+
+    team_prop = genie.answer(doc, "Who has the best prop on this team?", "over", topics=["team"])
+    assert team_prop["matched"] and team_prop["cards"][0]["big"] == "s1mple"
+
+    match = genie.answer(doc, "Who else plays well in this match?", "over")
+    assert match["matched"] and match["removed_numbers"] == 0 and "ropz" in match["sentences"][0] and "64.8%" in match["sentences"][0]
+
+    other = genie.answer(doc, "What other props does he have?", "over")
+    assert other["matched"] and other["removed_numbers"] == 0 and "Headshots" in other["sentences"][0] and "14.5" in other["sentences"][0]
+
+    top = genie.answer(doc, "What are the best props on the board tonight?", "over")
+    assert top["matched"] and top["removed_numbers"] == 0 and "ZywOo" in top["sentences"][0] and "67.5%" in top["sentences"][0]
+
+
+def test_http_genie_reads_live_board_for_team_and_board_questions(genv, monkeypatch):
+    monkeypatch.setenv("SCOUT_GENIE", "1")
+    _, d = body(genv)
+    st, out = post(genv, "genie", dict(d, question="Who's the best player on the team?"))
+    assert st == 200 and out["matched"] and out["removed_numbers"] == 0 and out["topics"] == ["team"]
+    assert "is the only player listed for Maps 1-2 Kills on Halcyon" in out["sentences"][0]          # nobody to lead (2026-12-25)
+    st, out2 = post(genv, "genie", dict(d, question="What are the best props on the board tonight?"))
+    assert st == 200 and out2["matched"] and out2["removed_numbers"] == 0 and out2["topics"] == ["board_top"]
+    assert "Top graded props on" in out2["sentences"][0] or "No open graded props" in out2["sentences"][0]
+
+
+def test_board_answers_name_the_letters_members_read(monkeypatch):
+    """live 2026-12-25 (05e7619e): the raw rows were read, so an NBA answer named letters the board does not show (1,933 of 2,544)"""
+    import distinct_api
+    import grade_every
+    import workspace_api as wa
+    import workspace_books as wb
+
+    def row(i, who, grade, start="2099-01-01T00:00:00Z"):
+        return {"sport": "nba", "player": {"name": who, "team": "ATL"}, "event": {"id": "e1", "label": "ATL vs BOS", "start_utc": start, "status": "scheduled"},
+                "market": {"stat": "points", "stat_label": "Points", "period_label": "Full game"},
+                "offer": {"platform": "prizepicks", "offer_id": str(i), "line": 20.5, "over": {"offered": True}, "under": {"offered": True}},
+                "scout": {"side": "over", "p_over": .61, "p_under": .39, "p_side": .61, "grade": grade}}
+    raw = [row(1, "Raw Letter", "A"), row(2, "Same Letter", "B"), row(3, "Started Game", "A+", "2020-01-01T00:00:00Z"), row(4, "No Letter", None)]
+    seen = [dict(r, scout=dict(r["scout"], grade=None)) if r["player"]["name"] == "Raw Letter" else r for r in raw]
+    monkeypatch.setattr(wb, "records", lambda srv, sport: (raw, {}) if sport == "nba" else (None, None))
+    monkeypatch.setattr(grade_every, "member_rows", lambda sport, recs: seen)          # for_slips until 2026-12-25: Auto-build's copy, not the board's
+    monkeypatch.setattr(grade_every, "enabled", lambda: False)
+    distinct_api._BOARDS.pop("nba", None)
+    try:
+        for q in ("best props on the board", "best props across the board"):
+            got = wa._genie_board_context(None, "nba", raw[1], q, {"team", "match", "board_top"})
+            assert [[x["player"] for x in got[k]] for k in ("team_top", "match_top", "board_top")] == [["Same Letter"]] * 3
+            assert got["board_scope"] == "the NBA board"          # and only the boards that were read are named
+    finally:
+        distinct_api._BOARDS.pop("nba", None)
+
+
+def test_the_best_player_answer_never_compares_two_stats(monkeypatch):
+    """live 2026-12-25 (5787c89e): one player's pass yards led the team's 'Pass+Rush yards' when nobody else had that stat"""
+    import distinct_api
+    import workspace_api as wa
+    import workspace_books as wb
+
+    def row(i, who, stat, label, proj):
+        return {"sport": "nfl", "player": {"name": who, "team": "DET"}, "event": {"id": "e1", "start_utc": "2099-01-01T00:00:00Z", "status": "scheduled"},
+                "market": {"stat": stat, "stat_label": label, "period": "full", "period_label": "Full game"},
+                "offer": {"platform": "prizepicks", "offer_id": str(i), "line": 20.5, "over": {"offered": True}, "under": {"offered": True}},
+                "scout": {"side": "over", "p_over": .61, "p_under": .39, "p_side": .61, "projection": proj, "grade": "B"}}
+    rows = [row(1, "Passer", "pass_rush_yds", "Pass+Rush yards", 270.0), row(2, "Passer", "pass_yds", "Pass yards", 257.0),
+            row(3, "Runner", "rush_yds", "Rush yards", 105.0), row(4, "Second", "rush_yds", "Rush yards", 31.0)]
+    monkeypatch.setattr(wb, "records", lambda srv, sport: (rows, {}))
+    monkeypatch.setattr("grade_every.enabled", lambda: False)
+    distinct_api._BOARDS.pop("nfl", None)
+    try:
+        got = wa._genie_board_context(None, "nfl", rows[0], "best player on this team", {"team"})
+        assert got["team_stat"] == "Rush yards" and [x["player"] for x in got["team_players"]] == ["Runner", "Second"]
+    finally:
+        distinct_api._BOARDS.pop("nfl", None)

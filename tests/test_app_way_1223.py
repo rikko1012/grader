@@ -167,7 +167,7 @@ def test_back_leads_through_the_pay_page_to_the_same_plan_and_to_the_start(way):
     w.paid({"result": "payment", "paymentId": "pay_abcdef1"})
     w.on("body[data-state='done']")
     p.go_back(); w.scene(4)
-    w.tap("#dock [data-login]"); w.on("html[data-open='in']")
+    w.tap("#signin"); w.on("html[data-open='in']")
     p.go_back(); w.on("html[data-open='']")
     w.tap("#top [data-act='back']"); w.scene(0)
     w.tap("#top [data-act='back']"); w.scene("door")
@@ -225,7 +225,7 @@ def test_with_both_switches_off_everything_is_as_it_was(way, site, monkeypatch):
     monkeypatch.setenv("SCOUT_PAY", "0")
     assert [get(site, path)[0] for path in ("/pay", "/?pay=done")] == [302, 200]      # the form is gone and leads on to Whop; whoever comes back from a bank still gets words
     w = way(state={"step": 4})                             # the pay page alone is off: the step offers Whop only, before and after
-    assert w.names(ACTS) == ["Pay on Whop in your browser"] and w.names("#dock .have") == ["Already paid? Sign in"]
+    assert w.names(ACTS) == ["Pay on Whop in your browser"] and w.names("#dock .have") == [] and w.page.locator("#signin").is_visible()
     w.fits()
     w.tap("#dock .cta"); w.left(browser=[plans.checkout("monthly")]); w.came_back()
     assert w.names(ACTS) == ["I paid, sign me in", "Pay on Whop in your browser"] and "/pay" not in w.page.locator("#dock").inner_html()

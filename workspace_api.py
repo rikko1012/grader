@@ -5083,6 +5083,13 @@ def post_genie(h, srv, q, member, scratch, name, n):
         doc["extra_books"] = workspace_books.prop_lines(srv, sport, rec)
     except Exception:                           # noqa: BLE001 - the answer stands on the line's own payload
         doc["extra_books"] = []
+    need_board = (set(topics) if isinstance(topics, list) else set(genie.topics_of(question))) & _GENIE_BOARD_TOPICS
+    if need_board:
+        try:
+            acc = access(h, srv, q)
+            doc["board_context"] = _genie_board_context(srv, sport, rec, question, need_board, {s for s in read_sports() if s == "cs2" or acc.get(s)})
+        except Exception:                       # noqa: BLE001 - never break a line answer on board context lookup
+            doc["board_context"] = None         # the answer says the board could not be read, free
     out = genie.answer(doc, question, side, topics)
     if out["matched"]:
         try:
@@ -5094,6 +5101,14 @@ def post_genie(h, srv, q, member, scratch, name, n):
     else:
         quota = genie.quota(data_dir(), member)
     return h.send(200, dict(out, quota=quota, key=rec.get("key"), side=side, **({"ai_permission": allowed} if asks else {})))
+
+
+_GENIE_BOARD_TOPICS = frozenset(("team", "match", "player_props", "board_top"))
+
+
+def _genie_board_context(srv, sport, rec, question, need, allowed=None):
+    import genie_board
+    return genie_board.context(srv, sport, rec, question, need, allowed)
 
 
 GENIE_ASK_PER_MIN = 30          # setting the board's own filters is no question: apart from the card's ten a minute

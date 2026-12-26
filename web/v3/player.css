@@ -721,19 +721,28 @@ html[data-ui-v3] #u-hub #hub-detail #hub-decision>.v3p-lmeta>span:last-child{mar
 }
 /* Ask 12-25: one question, one drawn answer. The chips stay in one row above it, so nothing moves under the finger */
 html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask{gap:12px}
-html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask input{font-size:16px;min-height:48px;padding:0 14px}
-html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask [type=submit]{min-width:64px;min-height:48px}
-html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask .h-ask-sugg{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-inline:-16px;padding:1px 16px;scroll-padding:16px;overscroll-behavior-x:contain}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask input{font-size:16px;min-height:48px;padding:0 14px;border-radius:12px;transition:border-color .15s ease,box-shadow .15s ease}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask input:focus-visible{border-color:var(--sc-link);box-shadow:0 0 0 3px color-mix(in srgb,var(--sc-link) 22%,transparent);outline:0}
+html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail .h-ask [type=submit]{font-size:15px;min-width:68px;min-height:48px;border-radius:12px;font-weight:600;transition:transform .12s ease,opacity .15s ease}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask [type=submit]:active{transform:scale(.96)}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask .h-ask-sugg{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-inline:-16px;padding:2px 16px;scroll-padding:16px;overscroll-behavior-x:contain;gap:8px}
 html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask .h-ask-sugg::-webkit-scrollbar{display:none}
-html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask .h-ask-sugg button{flex:none;white-space:nowrap;border-radius:999px;font-size:15px}
+html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail .h-ask .h-ask-sugg button{flex:none;white-space:nowrap;border-radius:999px;font-size:15px;padding:8px 14px;transition:background-color .15s ease,box-shadow .15s ease,transform .12s ease}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask .h-ask-sugg button:active{transform:scale(.96)}
 html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail .h-ask .h-ask-sugg button[aria-pressed=true]{background:color-mix(in srgb,var(--sc-link) 18%,var(--sc-s2));color:var(--sc-text);box-shadow:inset 0 0 0 1px var(--sc-link)}
 html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out p{margin:0 0 6px;font-size:16px;line-height:1.5}
-html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out .h-ans-wait{min-height:148px;padding:16px;border-radius:var(--sc-r-md);background:var(--sc-s2)}
+@keyframes h-ans-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes h-ans-pulse{0%,100%{opacity:.45}50%{opacity:.9}}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out .h-ans-wait{min-height:132px;padding:18px 16px;border-radius:16px;background:var(--sc-s2);box-shadow:inset 0 0 0 1px var(--sc-hair);display:grid;gap:10px;align-content:center}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out .h-ans-sk{display:block;height:14px;border-radius:7px;background:color-mix(in srgb,var(--sc-text) 14%,transparent);animation:h-ans-pulse 1.2s ease-in-out infinite}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out .h-ans-sk-lg{width:54%;height:26px;border-radius:8px}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out .h-ans-sk-md{width:82%}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out .h-ans-wait-lbl{font-size:15px;color:var(--sc-muted);margin-top:2px}
 html[data-ui-v3] #u-hub #hub-detail .h-ask-out{scroll-margin:150px 0 160px}
-html[data-ui-v3] #u-hub #hub-detail .h-ans{padding:16px;border-radius:var(--sc-r-md);background:var(--sc-s2);box-shadow:inset 0 0 0 1px var(--sc-hair)}
+html[data-ui-v3] #u-hub #hub-detail .h-ans{padding:18px 16px;border-radius:16px;background:linear-gradient(180deg,color-mix(in srgb,var(--sc-text) 3.5%,var(--sc-s2)),var(--sc-s2));box-shadow:inset 0 1px 0 color-mix(in srgb,var(--sc-text) 8%,transparent),inset 0 0 0 1px var(--sc-hair);animation:h-ans-in .18s cubic-bezier(.2,.8,.2,1) both}
 html[data-ui-v3] #u-hub #hub-detail .h-ans+.h-ans{margin-top:10px}
-html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out .h-ans-big{margin:0;font:700 38px/1.08 var(--sc-font);letter-spacing:-.03em;color:var(--sc-text);font-variant-numeric:tabular-nums}
-html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out .h-ans-small{margin:4px 0 0;font-size:16px;line-height:1.35;color:var(--sc-muted)}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out .h-ans-big{margin:0;font:700 36px/1.08 var(--sc-font);letter-spacing:-.03em;color:var(--sc-text);font-variant-numeric:tabular-nums}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out .h-ans-small{margin:5px 0 0;font-size:15.5px;line-height:1.35;color:var(--sc-muted)}
 html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-bars{display:flex;align-items:flex-end;gap:5px;margin-top:16px}
 html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-bars span{flex:1;min-width:0;max-width:64px;display:grid;justify-items:center;gap:4px}
 html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-bars b{font-size:15px;line-height:1;font-weight:600;color:var(--sc-text);font-variant-numeric:tabular-nums}
@@ -742,6 +751,13 @@ html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-bars .is-hit 
 html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-bars .is-miss i{background:var(--sc-poor)}
 html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-rows{display:flex;flex-wrap:wrap;gap:12px 26px;margin:16px 0 0;padding-top:14px;border-top:1px solid var(--sc-hair)}
 html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-rows dt{font-size:15px;line-height:1.3;color:var(--sc-muted)}
-html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-rows dd{margin:2px 0 0;font-size:17px;line-height:1.2;font-weight:600;color:var(--sc-text);font-variant-numeric:tabular-nums}
-html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask .h-gem{padding:16px;border-radius:var(--sc-r-md);background:var(--sc-s2);box-shadow:inset 0 0 0 1px var(--sc-hair)}
+html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-rows dd{margin:2px 0 0;font-size:17px;line-height:1.25;font-weight:600;color:var(--sc-text);font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-rows.is-list{display:grid;gap:0;padding-top:10px}
+html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-rows.is-list>div{display:flex;align-items:baseline;justify-content:space-between;gap:10px 14px;flex-wrap:wrap;padding:10px 8px;border-bottom:1px solid var(--sc-hair)}
+html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-rows.is-list>div:last-child{border-bottom:0;padding-bottom:2px}
+html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-rows.is-list>div.is-lead{background:color-mix(in srgb,var(--sc-link) 9%,transparent);margin:0 -8px 2px;padding:10px 16px;border-bottom:0;border-radius:10px}
+html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-rows.is-list dt{font-size:15px;font-weight:600;color:var(--sc-text)}
+html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-rows.is-list dd{margin:0;font-size:15px;font-weight:500;color:var(--sc-muted);text-align:right;margin-left:auto}
+@media (prefers-reduced-motion:reduce){html[data-ui-v3] #u-hub #hub-detail .h-ans,html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out .h-ans-sk{animation:none}}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask .h-gem{padding:16px;border-radius:16px;background:var(--sc-s2);box-shadow:inset 0 0 0 1px var(--sc-hair)}
 html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail .h-ask .h-gem-row button{background:var(--sc-bg)}

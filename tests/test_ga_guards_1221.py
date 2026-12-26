@@ -276,7 +276,9 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                        # std-1 (for_slips, which only takes letters away): alerts, the bell, the slip explanation, the classic pages, the
                        # sheet, the public page and the softest-defenses list read the same letters as the board; never a new one
                        "workspace_alerts.py", "bell_feed.py", "distinct_api.py", "letter_containment.py", "workspace_lol.py", "workspace_markets.py",
-                       "landing_v3.py", "research_api.py"}, readers
+                       "landing_v3.py", "research_api.py",
+                       # 2026-12-25: Ask Genie names a board's props with the letters members read on it; it picks and saves nothing
+                       "genie_board.py"}, readers
     tree = ast.parse((ROOT / "workspace_api.py").read_text(encoding="utf-8"))
     users = {f.name for f in tree.body if isinstance(f, ast.FunctionDef)
              and any(isinstance(n, ast.Name) and n.id in ("grade_every", "_member_body", "_league_board") for n in ast.walk(f))}

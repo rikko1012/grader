@@ -41,6 +41,7 @@ _HITS = {"explain": {}, "events": {}, "review": {}}
 _SLOTS = threading.BoundedSemaphore(COMPUTE_SLOTS)
 _BOARDS = {}                    # sport -> (records list object, core.Board, generation)
 _BOARDS_LOCK = threading.Lock()
+_BOARD_LOCKS = {}               # sport -> lock: indexing one sport never holds up another
 _BOARD_GEN = [0]                # review-1220: rises by one per new core.Board, never reset (an answer key never meets an old number)
 _LOCK = threading.Lock()
 _CACHE = None
@@ -120,16 +121,23 @@ def board(srv, sport, gen=False):
         return (None, None, None) if gen else (None, None)
     hit = _BOARDS.get(sport)
     if not (hit and hit[0] is recs):
-        with _BOARDS_LOCK:
+        with _board_lock(sport):
             hit = _BOARDS.get(sport)
             if not (hit and hit[0] is recs):
                 import grade_every                   # std-1: explained, counted and picked with the letters members read
-                _BOARD_GEN[0] += 1
-                hit = (recs, core.Board(grade_every.for_slips(sport, recs)), _BOARD_GEN[0])
+                with _BOARDS_LOCK:
+                    _BOARD_GEN[0] += 1
+                    gen_no = _BOARD_GEN[0]
+                hit = (recs, core.Board(grade_every.for_slips(sport, recs)), gen_no)
                 newest = workspace_books._PARSED.get(sport)
                 if newest is None or newest[1] is recs:     # a new body came in while this one was indexed: this caller uses it, nobody keeps it
                     _BOARDS[sport] = hit
     return (hit[1], s, hit[2]) if gen else (hit[1], s)
+
+
+def _board_lock(sport):
+    with _BOARDS_LOCK:
+        return _BOARD_LOCKS.setdefault(sport, threading.Lock())
 
 
 def held(sport):
@@ -141,7 +149,7 @@ def held(sport):
 def drop_old(sport, recs):
     """workspace_books.records parsed a new body: an index over the records before it goes at once (150 MB and more on a big board), not
     at the next reader here. The next board() indexes the new records."""
-    with _BOARDS_LOCK:
+    with _board_lock(sport):
         hit = _BOARDS.get(sport)
         if hit and hit[0] is not recs:
             _BOARDS.pop(sport, None)

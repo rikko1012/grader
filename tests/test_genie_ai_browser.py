@@ -230,7 +230,7 @@ def test_a_change_of_side_puts_the_panel_away(card, google, env):  # noqa: F811
     p.wait_for_selector(PANEL)
     p.evaluate("[...document.querySelectorAll('#hub-decision button[data-hub]')].find(b => /Under/.test(b.innerText)).click()")
     p.wait_for_function("!document.querySelector('#hub-ask-perm')")
-    assert p.locator("#hub-ask .h-ask-sugg button").count() == 5 and not google.requests and not saved(env)
+    assert p.locator("#hub-ask .h-ask-sugg button").count() == 7 and not google.requests and not saved(env)
 
 
 def test_a_choice_that_was_not_saved_says_so(card, google, env):  # noqa: F811
