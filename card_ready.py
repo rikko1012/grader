@@ -585,13 +585,19 @@ def _books(srv, sport, e):
         if idx is None:
             return
         had = e.get("books")
-        if had and had["built"] == built and had["prop"] == e["prop"]:
+        if had and had["built"] == built and had["prop"] == e["prop"] and time.time() < had.get("until", float("inf")):
             return
         import self_audit
         gen = self_audit.gen()
         st, doc = card_books.card(srv, sport, e["prop"])
         if st == 200:
-            e["books"] = {"piece": Piece(json.dumps(doc, separators=(",", ":")).encode()), "at": time.time(), "built": built, "gen": gen, "prop": e["prop"]}
+            # A warm batch sends bytes only. After a quote ends, leave this
+            # block to the direct card read until the worker ranks it again.
+            until = min((_epoch(x["expires_at"]) or 0 for x in doc.get("lines") or ()
+                         if sport in ("nba", "nfl") and x.get("book") in ("prizepicks", "underdog")
+                         and x.get("expires_at") is not None), default=float("inf"))
+            e["books"] = {"piece": Piece(json.dumps(doc, separators=(",", ":")).encode()), "at": time.time(),
+                          "built": built, "gen": gen, "prop": e["prop"], "until": until}
             STATS["books"] += 1
     except Exception:                                 # noqa: BLE001 - the card is whole without it
         STATS["errors"] += 1
@@ -612,7 +618,9 @@ def _part(e, name, now):
         return e["parts"].get(name)
     import self_audit
     b = e.get("books")
-    return b["piece"] if b and now - b["at"] <= BOOKS_S and b["gen"] == self_audit.gen() else None
+    if b and 0 <= now - b["at"] <= BOOKS_S and now < b.get("until", float("inf")) and b["gen"] == self_audit.gen():
+        return b["piece"]
+    return None
 
 
 def _odds_here(srv, api, sport):

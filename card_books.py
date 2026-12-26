@@ -112,14 +112,21 @@ def _chances(r, extra=False):
     return (round(float(a), 6) if _num(a) else None), (round(float(b), 6) if _num(b) else None)   # 6 places: a chance rounded twice printed 63.4% under a 63.5% head
 
 
-def line_of(r, price_kind, *, open_id=None, extra=False, expires=None, main=None):
+def line_of(r, price_kind, *, open_id=None, extra=False, expires=None, main=None, sport=None):
     """A board-shaped record -> one contract line, or None when it has no number to show."""
     e, p, m, o, s = (r.get(k) or {} for k in ("event", "player", "market", "offer", "scout"))
     book, line = o.get("platform"), o.get("line")
     if not isinstance(book, str) or not _num(line):
         return None
-    lock = _ts(e.get("lock_utc") or e.get("start_utc"))
-    end = _expiry(book, o.get("seen_at"), lock, expires if expires is not None else o.get("expires_at"))
+    if book in we.APPS and (sport or r.get("sport")) in we.MARKET_SPORTS:
+        # Bind the original payout before _newer can update the listing time.
+        # _BOARD reuses these lines across reads, so store an absolute end.
+        end = wb._app_deadline(r)
+        if expires is not None:
+            end = min(end, _ts(expires) or 0)
+    else:
+        lock = _ts(e.get("lock_utc") or e.get("start_utc"))
+        end = _expiry(book, o.get("seen_at"), lock, expires if expires is not None else o.get("expires_at"))
     a, b = _side(o.get("over"), price_kind), _side(o.get("under"), price_kind)
     lt = m.get("line_type") or "standard"
     out = {"book": book, "book_label": o.get("platform_label") or book, "kind": kind_of(book), "player": p.get("name"),
@@ -159,7 +166,7 @@ def _board(sport, recs, s):
             continue
         if (feeds.get(book) or {}).get("state", "ok") != "ok":
             continue                             # the board hides a feed that is not current; so does the card
-        x = line_of(grade_every.member_row(sport, r), _price_kind(book, o), open_id=f"{sport}|{book}|{o.get('offer_id')}")
+        x = line_of(grade_every.member_row(sport, r), _price_kind(book, o), sport=sport, open_id=f"{sport}|{book}|{o.get('offer_id')}")
         if x:
             yield _key(r), x
 
@@ -499,6 +506,9 @@ def collect(srv, sport, recs, s, now):
         for pk, x in pairs:
             if now >= x["_end"] or x["kind"] != "app" and pk in other_td:
                 continue
+            if (sport in we.MARKET_SPORTS and x["book"] in we.APPS and x["seen_at"] is not None
+                    and not 0 < (wb._ts(x["seen_at"]) or 0) <= now):
+                continue
             k = (pk, x["book"], x["line"])
             old = seen.get(k)
             if old is not None:
@@ -523,6 +533,8 @@ def collect(srv, sport, recs, s, now):
             got = reads.get(x["line"])
             if got and not x["id"] and not x.get("_sleeper_listing"):
                 x["p_over"], x["p_under"] = got.get("p_over"), got.get("p_under")
+                if sport in we.MARKET_SPORTS and got["book"] in we.APPS and got["_end"] < x["_end"]:
+                    x["_read_until"] = got["_end"]
         _mains(lines)
     return out
 
@@ -536,7 +548,9 @@ def index(srv, sport):
             return 503, b""
         import workspace_api
         workspace_api.std_ready(srv, sport)
-        built = collect(srv, sport, recs, s, now)
+        # A quote may have arrived while we waited for the board. Do not
+        # restamp the publication, only check the inputs at collection time.
+        built = collect(srv, sport, recs, s, time.time() if sport in we.MARKET_SPORTS else now)
         with _LOCK:
             _IDX[sport] = (built, now)
         return 200, str(now).encode()
@@ -623,6 +637,8 @@ def counts(srv, sport, now):
     prints. {} when the index cannot be read."""
     try:
         idx = (ready(srv, sport)[0] if on() else None) or {}
+        if sport in we.MARKET_SPORTS:
+            now = max(now, time.time())
         return {pk: {x["book"]: x["line"] for x in lines if x["main"] and now < x["_end"]} for pk, lines in idx.items()}
     except Exception:                            # noqa: BLE001 - the tab's rows never depend on it
         return {}
@@ -722,6 +738,13 @@ def card(srv, sport, prop, now=None):
     old = ready_on() and time.time() - made >= TTL
     now = time.time() if now is None else now
     lines = [x for x in idx.get(prop) or () if now < x["_end"] and _still_listed(x, now)]
+    # A longer-lived sportsbook price can outlast the app whose displayed
+    # chance it borrowed. Keep that chance only with an exact live read.
+    for i, x in enumerate(lines):
+        if "_read_until" in x and now >= x["_read_until"] and not any(
+                y.get("id") and y["line"] == x["line"] and y.get("p_over") == x.get("p_over")
+                and y.get("p_under") == x.get("p_under") for y in lines):
+            lines[i] = dict(x, p_over=None, p_under=None)
     keep, doc = [], {"sport": sport, "prop": prop, "as_of": wb._iso(now), "ttl": TTL}
     if old:
         doc["again"] = AGAIN_S                   # the next copy is being made: the card asks once more in this many seconds
@@ -772,14 +795,14 @@ def on_board(srv, sport, props, now):
         idx, _ = peek_ready(srv, sport)
         if not idx:
             return props
-        cut = max(now, time.time()) if _can_defer(srv) else now
-        return summarise(copy.copy(props), idx, cut)
+        cut = max(now, time.time()) if sport in we.MARKET_SPORTS or _can_defer(srv) else now
+        return summarise(copy.copy(props), idx, cut, check_apps=sport in we.MARKET_SPORTS)
     except Exception as e:                       # noqa: BLE001 - the board never waits on this
         print("[card-books] board", sport, type(e).__name__, str(e)[:120], flush=True)
         return props
 
 
-def summarise(props, idx, now):
+def summarise(props, idx, now, *, check_apps=False):
     """The count and the best line per side the board prints, from the card's own index (in place; no per-book detail is added
     beyond a best quote's own row). A best quote that can expire carries its deadline and what replaces it. A prop only sportsbooks
     list has no row on the All board: its count travels with the book's own tab (book_tabs), not with every board load."""
@@ -798,6 +821,15 @@ def summarise(props, idx, now):
         if not n or pk not in props and (n == 1 or not any(x["id"] for x in lines)):
             continue                             # one book: the board row already names it
         ent = props.get(pk) or {"ls": [], "bk": []}
+        if check_apps and pk in props:
+            # The kept index can predate a new app line. A different set of app
+            # offers must not replace the current board's prices or count.
+            current = {(row[2], row[1]) for row in ent.get("bk") or () if row[2] in we.APPS}
+            cached = {(x["book"], x["line"]) for x in lines if x["book"] in we.APPS and now < x["_end"]
+                      and x["line_type"] in ("standard", "over only", "under only")
+                      and not (x.get("id") or "").split("|", 2)[-1].startswith("i-")}
+            if current != cached:
+                continue
         bk = [list(row) for row in ent.get("bk") or ()]
         have = {(row[2], row[1]): row for row in bk}
         later, best = {}, {}
