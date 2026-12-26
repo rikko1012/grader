@@ -31,6 +31,7 @@ import sys
 import threading
 import time
 import zlib
+from contextlib import contextmanager
 from dataclasses import replace
 from functools import lru_cache
 
@@ -274,6 +275,34 @@ def _listed_sides(offer, scout):
             and all((offer.get(s) or {}).get("offered") is (s == side) for s in sides))
 
 
+_SCANNING = {}
+
+
+@contextmanager
+def _scan(kind, key):
+    """One cold computation per exact input, across entries, sports tabs and members.
+    Network reads finish before entering. The paced background worker may pause
+    for a member burst so it must never occupy a slot in front of that burst.
+    """
+    if getattr(_PACE, "fn", None) is not None:
+        yield
+        return
+    ident = (kind, key)
+    with _LOCK:
+        slot = _SCANNING.get(ident)
+        if slot is None:
+            slot = _SCANNING[ident] = [threading.Lock(), 0]
+        slot[1] += 1
+    try:
+        with slot[0]:
+            yield
+    finally:
+        with _LOCK:
+            slot[1] -= 1
+            if not slot[1]:
+                _SCANNING.pop(ident, None)
+
+
 def _legs(srv):
     """Every open standard pick'em leg the boards hold -> (token, [leg]). leg = dict with the record's display fields, its
     quotes (NBA / NFL) and the printed chances. Memoised per board generation (the token = each board body's identity) and
@@ -281,8 +310,6 @@ def _legs(srv):
     import workspace_live_prices as live
     import workspace_listings as listing
     import workspace_market_research as research
-    import workspace_sports as ws
-    from gradecore import payouts
     terms_on = research.draft_terms_on()
     boards, token, feeds = [], [("draft_terms", terms_on)], {}
     now = time.time()
@@ -313,6 +340,16 @@ def _legs(srv):
                 token.append((sport, display))
             boards.append((sport, recs, s, groups, view, display))
     token = tuple(token)
+    with _scan("legs", token):
+        return _materialize(srv, boards, token, feeds, terms_on)
+
+
+def _materialize(srv, boards, token, feeds, terms_on):
+    import workspace_listings as listing
+    import workspace_live_prices as live
+    import workspace_market_research as research
+    import workspace_sports as ws
+    from gradecore import payouts
     now = time.time()
     with _LOCK:
         hit = _LEGS.get("v")
@@ -416,7 +453,9 @@ def _legs(srv):
                 if terms:
                     legs[-1]["_pick_terms"] = terms      # display only, no price, stake or slip input
     with _LOCK:
-        _LEGS["v"] = (token, now, legs, feeds)
+        hit = _LEGS.get("v")
+        if not hit or hit[1] <= now:
+            _LEGS["v"] = (token, now, legs, feeds)
     return token, legs
 
 
@@ -432,9 +471,14 @@ def _shown_p(sc, side):
 def _priced(srv, p, now, *, with_time=False):
     """The fair chance of every leg under these fair parameters, memoised per board generation (the entry type and the
     sports a member sees never re-price)."""
-    from gradecore import ev_board, fair
     token, legs = _legs(srv)
     fkey = (token, p[3:])
+    with _scan("fair", fkey):
+        return _scan_prices(fkey, legs, p, now, with_time)
+
+
+def _scan_prices(fkey, legs, p, now, with_time):
+    from gradecore import ev_board, fair
     with _LOCK:
         hit = _FAIR.get(fkey)
         if hit is not None and now - hit[0] < TTL:
@@ -468,7 +512,10 @@ def _priced(srv, p, now, *, with_time=False):
     with _LOCK:
         for k in [k for k, v in _FAIR.items() if now - v[0] >= TTL]:
             _FAIR.pop(k, None)
-        _FAIR[fkey] = (now, out)
+        # A slower background pass cannot replace a newer pass read by a member.
+        hit = _FAIR.get(fkey)
+        if hit is None or hit[0] <= now:
+            _FAIR[fkey] = (now, out)
     # A source's age is relative to the original pricing pass, not to a later
     # read of its cached result. A caller showing an expiring comparison needs it.
     return (legs, out, now) if with_time else (legs, out)
@@ -831,7 +878,10 @@ def shared(srv, q, allowed):
 
 def _current(srv, q, allowed, seen, fit=False):
     import smoke_ns
-    p = params(q, known_books(srv, allowed))
+    # Only the required-book and custom-weight filters need a book catalogue.
+    # Reading it on each cache hit reopened four boards before the shared lookup.
+    needs_books = q.get("req") or (q.get("preset") == "custom" and q.get("w"))
+    p = params(q, known_books(srv, allowed) if needs_books else ())
     ns = smoke_ns.active()
     if fit and not q.get("entry") and _plain(p):
         # the entry is worked out from the default entry's own board, at most once in LAST_S; when both are one, that board is the answer
