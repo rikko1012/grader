@@ -166,6 +166,8 @@ def fresh_words(engine, w, size, sport, key=None):
             g.p.wait_for_timeout(700)
             row = words(g.p.evaluate("k=>document.querySelector(`#hub-rows>tr[data-record=\"${k}\"]`).innerText", key))
             opened(g.p, key)
+            # the first card a server just started makes takes seconds: no tabs before its document is there
+            g.p.wait_for_selector("#hub-detail [data-v3p-tab]", state="attached", timeout=30000)
             g.p.wait_for_timeout(1800)
             own = g.p.evaluate("()=>document.querySelector('#hub-decision .h-side-toggle [aria-pressed=true]')?.dataset.id")
             tabs = g.p.evaluate("()=>[...document.querySelectorAll('#hub-detail [data-v3p-tab]')].map(b=>b.dataset.v3pTab)")
@@ -181,6 +183,7 @@ def fresh_words(engine, w, size, sport, key=None):
                 if got == before:
                     break
                 before = dict(got)
+            assert got and all(got.values()), (tabs, {k: len(v) for k, v in got.items()})
             return {"key": key, "row": row, "card": sorted({x for v in got.values() for x in v}), "by": got, "own": own, "tabs": tabs, "errs": g.errs}
     finally:
         w.env.mp.setenv("SCOUT_LIVE_LINES", "1")
