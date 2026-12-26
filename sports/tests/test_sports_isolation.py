@@ -75,6 +75,10 @@ _CONTRACTS = {
     "sports/tests/test_nfl_2h_combo_1226.py": {"workspace_listings"},
     # Exercise the player-only Valorant history on an unmatched game, through the member and grade adapters.
     "sports/tests/test_val_prior_pp_1226.py": {"grade_every", "workspace_newsports"},
+    # The signed-out study uses the actual sports policy for its ten-game example.
+    "tests/test_app_study_1225.py": {"sports.model.grade_policy"},
+    # Check identical aggregate evidence at the sports emitter and web watch.
+    "tests/test_pp_price_watch_1226.py": {"sports.new_sports.capture_health"},
 }
 
 
