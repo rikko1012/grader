@@ -44,6 +44,11 @@ def test_delays_get_a_clock_and_a_real_recovery(book, why):
     srv = fixture(book,NOW,why)
     first = lookup(srv,state,book,NOW)
     assert first.level == "look" and "waiting" in first.note
+    if why == "member":
+        assert "1 board, 1 waiting for member verification" in first.note
+        assert "waiting for board" not in first.note and "0 member" not in first.note
+    elif why == "snapshot":
+        assert "1 waiting for board" in first.note and "member verification" not in first.note
     # A second read of the same generation cannot prove prolonged omission.
     assert lookup(srv,state,book,NOW+290).level == "look"
     delayed = lookup(fixture(book,NOW+300,why),state,book,NOW+300)

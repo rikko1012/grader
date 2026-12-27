@@ -412,6 +412,7 @@ def _measure(srv, book, source, feed, stamp, now, snap, member):
         if member is None:
             delayed(c, current)
             c["waiting"] += 1
+            c["waiting_member"] += 1  # Board and index passed. Keep the original delay clock.
             continue
         if not any(_appears(member.get((book, o.rid)), o) for o in live):
             c["lost_member"] += 1
@@ -472,11 +473,15 @@ def summary(counts):
         if c["overdue"]:
             text += f", {c['overdue']} overdue"
             missing += c["overdue"]
-        if c["waiting"]:
-            text += f", {c['waiting']} waiting for board"
+        member_wait = c["waiting_member"]
+        board_wait = c["waiting"] - member_wait
+        if board_wait:
+            text += f", {board_wait} waiting for board"
         if c["intermediate_delivery"]:
             text += f", {c['intermediate_delivery']} delivered since last check"
-        if c["board"] or c["member"]:
+        if member_wait:
+            text += f", {c['board']} board, {member_wait} waiting for member verification"
+        elif c["board"] or c["member"]:
             text += f", {c['board']} board, {c['member']} member"
         for stage in ("id", "parser", "standard", "gate", "board", "index", "member"):
             n = c.get("lost_" + stage, 0)
