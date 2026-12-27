@@ -82,6 +82,12 @@
           study.click();
           await wait(470);
         }
+      }else if(scenario==='options'){
+        (await find('.sc-v3-tabs [data-v3="more"]')).click();
+        await phoneMenu();
+        (await find('#sc-v3-more button[data-pg-ios]','iPhone options')).click();
+        await wait(550);
+        if(document.querySelector('#sc-v3-more')?.hidden!==true)throw Error('Covered iPhone options');
       }else if(['more','slips','edge','picks'].includes(scenario)){
         (await find('.sc-v3-tabs ['+(scenario==='more'?'data-v3':'data-v3-nav')+'="'+scenario+'"]')).click();
         if(scenario==='slips') {

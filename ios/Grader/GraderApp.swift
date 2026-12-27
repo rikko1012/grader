@@ -125,8 +125,7 @@ struct SessionView:View {
     @ObservedObject var live:GraderSession
     @Environment(\.scenePhase) private var phase
     @State private var fileToRemove:URL?
-    @State private var clear=false
-    @AppStorage(PhoneFeedback.mutedKey) private var mutedFeedback=false
+    @State private var nextOption:PhoneAction?
     var body:some View{
         ZStack{
             Ink.base.ignoresSafeArea()
@@ -170,25 +169,134 @@ struct SessionView:View {
         .sheet(isPresented:Binding(get:{live.share != nil},set:{if !$0{live.share=nil}}),onDismiss:{
             if let file=fileToRemove {try? FileManager.default.removeItem(at:file);fileToRemove=nil}
         }){if let url=live.share{FileShare(item:url).onAppear{fileToRemove=url}}}
-        .confirmationDialog("On this iPhone",isPresented:$live.options,titleVisibility:.visible){
-            Button("Refresh"){live.refresh()}
-            Button("Open Line Lab"){live.study = .empty}
-            Button(mutedFeedback ? "Turn on tap feedback":"Turn off tap feedback"){mutedFeedback.toggle()}
-            Button("Manage Apple subscription"){live.appleAction("manage")}
-            Button("Restore Apple purchases"){live.appleAction("restore")}
-            Button("My picks"){Task{await live.quickAction("picks")}}
-            Button("Sign out and clear website data",role:.destructive){clear=true}
-            Button("Cancel",role:.cancel){}
+        .sheet(isPresented:$live.options, onDismiss: finishOptions) {
+            PhoneOptions { choice in
+                guard live.options,nextOption == nil else{return}
+                nextOption=choice
+                live.options=false
+            }
         }
-        .alert("Sign out on this iPhone?",isPresented:$clear) {
-            Button("Cancel",role:.cancel){}
-            Button("Sign out",role:.destructive){Task{await live.reset()}}
-        } message:{Text("Clears sessions, preferences and unsynced drafts on this phone. Saved account data and your membership stay active.")}
         .alert(item:$live.dialog){d in
             if let decline=d.decline{
                 return Alert(title:Text("Prop Grader"),message:Text(d.message),primaryButton:.default(Text("Continue"),action:d.accept),secondaryButton:.cancel(Text("Cancel"),action:decline))
             }
             return Alert(title:Text("Prop Grader"),message:Text(d.message),dismissButton:.default(Text("OK"),action:d.accept))
         }
+    }
+    // Present the next sheet only after the first sheet has fully disappeared.
+    // A swipe or Done with no chosen action is always a no-op.
+    private func finishOptions() {
+        guard let choice=nextOption else{return}
+        nextOption=nil
+        switch choice {
+        case .refresh: live.refresh()
+        case .lab: live.study = .empty
+        case .picks: Task { await live.quickAction("picks") }
+        case .manage: live.appleAction("manage")
+        case .restore: live.appleAction("restore")
+        case .clear: Task { await live.reset() }
+        }
+    }
+}
+
+// UserDefaults is device-local. This preference never grants access. It
+// controls only an unsolicited check for a plan when there is no session.
+enum PhoneSignIn {
+    static let manualKey = "pg.phone.apple.manual"
+    static var automatic: Bool { !UserDefaults.standard.bool(forKey: manualKey) }
+}
+
+private enum PhoneAction {
+    case refresh, lab, picks, manage, restore, clear
+}
+
+private struct PhoneOptions: View {
+    let choose: (PhoneAction) -> Void
+    @Environment(\.dismiss) private var close
+    @AppStorage(PhoneFeedback.mutedKey) private var muted = false
+    @AppStorage(PhoneSignIn.manualKey) private var manual = false
+    @State private var confirm = false
+    private var version: String {
+        let values = Bundle.main.infoDictionary
+        let release = values?["CFBundleShortVersionString"] as? String ?? ""
+        let build = values?["CFBundleVersion"] as? String ?? ""
+        return "Prop Grader \(release) (\(build))"
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    action(.lab, "Line Lab", "chart.bar.xaxis")
+                    action(.picks, "My picks", "checkmark.circle")
+                    action(.refresh, "Refresh", "arrow.clockwise")
+                    Toggle(isOn: Binding(get: { !muted }, set: { muted = !$0 })) {
+                        Label("Tap feedback", systemImage: "waveform")
+                    }
+                    .frame(minHeight: 44)
+                } header: { Text("Board") }
+                .listRowBackground(Ink.surface)
+
+                Section {
+                    Toggle(isOn: Binding(get: { !manual }, set: { manual = !$0 })) {
+                        Label("Automatic sign-in", systemImage: "person.crop.circle.badge.checkmark")
+                    }
+                    .frame(minHeight: 44)
+                    action(.manage, "Manage subscription", "creditcard")
+                    action(.restore, "Restore purchases", "arrow.counterclockwise")
+                } header: { Text("App Store") } footer: {
+                    Text(manual
+                         ? "Automatic sign-in is off on this iPhone. After signing out, use Restore purchases to open your Apple plan."
+                         : "Your active App Store plan can open your board when you launch the app. On a shared iPhone, turn this off before signing out.")
+                    .foregroundStyle(Ink.muted)
+                }
+                .listRowBackground(Ink.surface)
+
+                Section {
+                    Button(role: .destructive) { confirm = true } label: {
+                        Label("Sign out and clear data", systemImage: "rectangle.portrait.and.arrow.right")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .tint(.red)
+                } footer: { Text(version).foregroundStyle(Ink.muted).accessibilityLabel(version) }
+                .listRowBackground(Ink.surface)
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(Ink.base)
+            .navigationTitle("iPhone options")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { close() } }
+            }
+            .alert("Sign out on this iPhone?", isPresented: $confirm) {
+                Button("Cancel", role: .cancel) {}
+                Button("Sign out", role: .destructive) { choose(.clear) }
+            } message: {
+                Text("This clears website sessions, local preferences and unsynced drafts. Your membership and saved account data stay intact." +
+                     (manual ? "" : " Your Apple plan can sign you in again at the next launch."))
+            }
+            .tint(Ink.blue)
+        }
+        .presentationDragIndicator(.visible)
+    }
+    private func action(_ choice: PhoneAction, _ title: String, _ symbol: String) -> some View {
+        Button { choose(choice) } label: {
+            HStack(spacing: 8) {
+                Label {
+                    Text(title).foregroundStyle(.primary)
+                } icon: {
+                    Image(systemName: symbol).foregroundStyle(Ink.blue)
+                }
+                Spacer(minLength: 8)
+                if choice != .refresh {
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                        .foregroundStyle(Ink.muted).accessibilityHidden(true)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

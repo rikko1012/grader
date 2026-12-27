@@ -190,7 +190,7 @@ struct PageTicket {
         }
         if flags.contains("--fixture") {
             let action=flags.first(where:{$0.hasPrefix("--screen=")})?.dropFirst(9) ?? "board"
-            guard ["board","card","slips","more","edge","picks","lines","lab","tools","cs2","sport","potd","maps","compact","nfl","history","evidence","match","search"].contains(String(action)) else{return}
+            guard ["board","card","slips","more","options","edge","picks","lines","lab","tools","cs2","sport","potd","maps","compact","nfl","history","evidence","match","search"].contains(String(action)) else{return}
             load(URL(string:"http://127.0.0.1:8764/?screen=\(action)#/board?sport=\(action=="cs2" || action=="maps" ? "cs2":(action=="nfl" ? "nfl":"nba"))")!)
             return
         }

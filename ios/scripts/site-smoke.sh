@@ -15,8 +15,8 @@ for _ in {1..240}; do
 done
 grep -q '^Ready ' "$log" || { tail -n 15 "$log"; echo "::error::Loopback test service missing"; exit 1; }
 echo "Ready for iPhone UI checks"
-scenarios=(board nfl card compact lab slips more cs2 lines)
-if [[ -n "$stem" ]]; then scenarios=(board compact slips more); fi
+scenarios=(board nfl card compact lab slips more options cs2 lines)
+if [[ -n "$stem" ]]; then scenarios=(board compact slips more options); fi
 for mode in "${scenarios[@]}"; do
   echo "Opening $stem$mode"
   xcrun simctl launch --terminate-running-process "$device" com.propsgrader.ios --fixture "--screen=$mode"
