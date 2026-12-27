@@ -75,6 +75,7 @@ html[data-app-feel][data-fe-fit] .sc-v3-tabs a[aria-current=page]::before{
 html[data-app-feel][data-fe-fit] .sc-v3-tabs .sc-nav__n:empty{display:none}
 html[data-app-feel][data-fe-fit] .sc-v3-tabs .sc-nav__n:not(:empty){font-size:12px;top:4px;left:calc(50% + 9px)}
 html[data-app-feel][data-fe-fit] #sc-v3-more .sc-more__a{min-height:60px;font-size:17px}
+html[data-app-feel][data-fe-fit][data-ui-v3] #u-hub #hub-tools-section .v3-acct :is(a,a.v3-del){min-height:60px;font-size:17px}
 html[data-app-feel][data-fe-fit] #sc-v3-more .sc-more__a svg{width:21px;height:21px}
 
 /* Enlarge the footer itself. The add disc, saved state, choice prompt and
