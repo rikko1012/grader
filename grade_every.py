@@ -2072,6 +2072,12 @@ def _make(key, body, cut=0, hold_rev=0):
         # Never let a failed body delay a *different* snapshot.
         result.update(failures=failures, retry_at=time.monotonic() + 2 ** min(failures - 1, 4))
     _OUT[key] = result
+    if key == ("cs2", None) and not failures:
+        try:
+            import cs2_line_watch
+            cs2_line_watch.completed(result, result["at"])
+        except Exception:                  # Private diagnostics cannot fail a completed answer.
+            pass
     if book not in (None, "+"):                              # an app's tab nobody opened for a while; its further pages: the last few
         gone = [k for k, v in list(_OUT.items()) if k[1] not in (None, "+") and time.time() - v["at"] > TAB_KEEP_S]
         pages = [k for k in list(_OUT) if "#" in str(k[1] or "")]

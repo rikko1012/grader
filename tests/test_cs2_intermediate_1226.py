@@ -79,3 +79,61 @@ def test_a_partial_or_unrelated_snapshot_never_erases_the_delay(book, bad):
     assert sample["hs"]["overdue"] == 1 and not sample["hs"]["intermediate_delivery"]
     if bad in ("line", "side", "missing", "index", "alternate", "moved", "not_graded"):
         assert sample["kills"]["overdue"] == 0 and sample["kills"]["intermediate_delivery"] == 1
+
+
+@pytest.mark.parametrize("book", [UD, PP])
+def test_completed_member_before_next_refresh_breaks_a_false_gap(book, monkeypatch):
+    missed(book, NOW)
+    snap, hit = mid_cycle(book, NOW + 65)
+    # Publish through the real single-flight completion path, then let the
+    # provider and source snapshot both advance before the next site check.
+    monkeypatch.setattr(grade_every, "build", lambda *a, **kw: (hit["body"], {}, {}))
+    monkeypatch.setattr(grade_every.time, "time", lambda: NOW + 70)
+    assert grade_every._make(("cs2", None), snap["body"]) == hit["body"]
+    sample = missed(book, NOW+300)
+    assert sample["hs"]["waiting"] == 1 and not sample["hs"]["overdue"]
+    assert missed(book, NOW+600)["hs"]["overdue"] == 1
+
+
+@pytest.mark.parametrize("invalid", ["no_record", "bad_body", "duplicate", "not_same", "missing_index",
+                                    "different_line", "new_under", "no_side", "no_timestamp", "stale"])
+def test_observe_completed_does_not_clear_an_unproved_offer(invalid):
+    missed(UD, NOW)
+    snap, hit = mid_cycle(UD, NOW+65)
+    row = snap["index"][UD, "private-hs-id"]
+    at = NOW+70
+    if invalid == "bad_body":
+        hit["body"] = hit["body"][:-1]
+    if invalid == "not_same":
+        hit["src"] = b"unrelated"
+    if invalid == "missing_index":
+        snap["index"].pop((UD, row["id"]))
+    if invalid == "different_line":
+        row["line"] += 1
+    if invalid == "new_under":
+        row["graded_sides"] = {"under": False}
+    if invalid == "no_side":
+        row.pop("side")
+    if invalid == "no_timestamp":
+        row.pop("graded_at")
+    if invalid == "stale":
+        at += 601
+    if invalid == "duplicate":
+        doc = json.loads(hit["body"])
+        doc["records"] *= 2
+        hit["body"] = json.dumps(doc).encode()
+    if invalid == "no_record":
+        doc = json.loads(hit["body"])
+        doc["records"] = [r for r in doc["records"] if r["offer"]["offer_id"] != "private-hs-id"]
+        hit["body"] = json.dumps(doc).encode()
+    watch.completed(hit, at)
+    assert missed(UD, NOW+300)["hs"]["overdue"] == 1
+
+
+def test_absent_or_failed_observer_never_changes_a_user_answer(monkeypatch):
+    _, hit = mid_cycle(UD, NOW)
+    def failure(*a):
+        raise RuntimeError
+    monkeypatch.setattr(watch, "completed", failure)
+    monkeypatch.setattr(grade_every, "build", lambda *a, **kw: (hit["body"], {}, {}))
+    assert grade_every._make(("cs2", None), hit["src"]) == hit["body"]

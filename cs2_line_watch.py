@@ -222,6 +222,70 @@ def _appears(record, o):
             and _time(record["event"].get("start_utc")) == o.start)
 
 
+def _published(o, member, row, made):
+    """The same standard, same player and game, offered sides, and a finished grade at publication."""
+    gs = (row or {}).get("graded_sides") or {}
+    graded = _time((row or {}).get("graded_at"))
+    return (row and _same(row, o) and row.get("side") and not row.get("alt")
+            and (row.get("over_available"), row.get("under_available")) == o.sides
+            and row.get("graded_line") == o.line
+            and not ("under" in gs and gs["under"] is not True and o.sides[1])
+            and graded and max(graded, _time(row.get("at")) or 0) <= made
+            and _appears(member, o))
+
+
+def completed(hit, now):
+    """End only proven waits, even if both source and hub turn over between watch passes.
+
+    Runs once at publication when there is an outstanding clock. No fetch, second
+    grade or retained response. A later miss must start a fresh delay clock.
+    """
+    if not _CURRENT or not any(s[3] for s in _CURRENT.values()):
+        return
+    snap = getattr(sys.modules.get("workspace_api"), "_SNAP", {}).copy()
+    made = _time(snap.get("at"))
+    if (not made or not 0 <= now - made <= _FRESH or hit.get("failures")
+            or not hit.get("body") or len(hit["body"]) > 2_000_000
+            or hit.get("src") is not snap.get("body")):
+        return
+    wanted = {}
+    for book, source in _CURRENT.copy().items():
+        window = (snap.get("feeds") or {}).get(book) or {}
+        previous = (snap.get("last") or {}).get(book) or {}
+        stamp = _time(previous.get("updated"))
+        if (window.get("state") != "ok" or not stamp or not stamp <= made
+                or now - stamp > _FRESH or abs((_time(window.get("at")) or 0) - stamp) >= 1):
+            continue
+        for offer, clock in source[3].copy().items():
+            if clock[1] <= stamp and now < offer.start:
+                key = book, offer.rid
+                raw = (snap.get("index") or {}).get(key)
+                if raw and raw.get("id") == offer.rid:
+                    wanted[key] = source, offer, clock, raw
+    if not wanted:
+        return
+    # Validate the whole document before changing any clocks. Stream the
+    # already-built response one row at a time, without copying the board.
+    import member_coverage
+    proven, seen = [], set()
+    try:
+        for rec in member_coverage._records(hit["body"]):
+            o = rec.get("offer") or {}
+            key = o.get("platform"), o.get("offer_id")
+            if key in wanted:
+                if key in seen:
+                    return
+                seen.add(key)
+                source, offer, clock, raw = wanted[key]
+                if _published(offer, rec, raw, made):
+                    proven.append((key[0], source, offer, clock))
+    except (AttributeError, TypeError, KeyError, ValueError, OverflowError):
+        return
+    for book, source, offer, clock in proven:
+        if _CURRENT.get(book) is source and source[3].get(offer) is clock:
+            source[3].pop(offer, None)
+
+
 def _registered(o, book, ids):
     if book == PP:
         return o.rid in ids
@@ -261,11 +325,7 @@ def _measure(srv, book, source, feed, stamp, now, snap, member):
         key = book, o.rid
         r = prior_board.get(o.rid)
         x = (snap.get("index") or {}).get(key)
-        return (r and x and _same(r, o) and _same(x, o) and r.get("side") and not r.get("alt")
-                and (r.get("over_available"), r.get("under_available")) == o.sides
-                and r.get("graded_line") in (None, o.line) and not srv.side_opened(r, r)
-                and max(_time(r.get("graded_at")) or 0, _time(r.get("at")) or 0) <= made
-                and _appears(member.get(key), o))
+        return x and _same(x, o) and _published(o, member.get(key), r, made)
 
     def delayed(counter, candidates, *, board_wait=False):
         delivered_since = False
