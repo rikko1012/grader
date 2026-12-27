@@ -15,6 +15,7 @@ import pytest
 
 import grade_every
 import league_ready
+import live_lines
 import server
 import whop_auth
 import workspace_api
@@ -69,6 +70,14 @@ def _open(browser, env, size, flag, monkeypatch, tag):  # noqa: F811
             reads.append(code)
         return real(h, code, *a)
     monkeypatch.setattr(server.Handler, "send_response", status)
+    changes = live_lines.delta
+
+    def small(key, *a):                                       # the same look, asked as "what changed since" (live lines): nothing = the 304
+        raw, coding = changes(key, *a)
+        if b'"full"' not in raw[:24]:                       # that one is followed by the whole read
+            reads.append(304 if b'"same"' in raw[:24] else 200)
+        return raw, coding
+    monkeypatch.setattr(live_lines, "delta", small)
     env.at = env.now + 5
     p.clock.set_fixed_time(env.at)
     p.goto(env.url + "/#scout/board?sport=cs2")

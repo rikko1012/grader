@@ -8356,7 +8356,7 @@ export function mount(C) {
   const POLL_MS={nba:120000,nfl:120000}, POLL_DEFAULT=60000;
   function pollDue(){
     const active=visibleSports(), now=Date.now();discoverSports();refreshHints();
-    return active.filter(s=>!reading(s)&&(warmingSports.get(s)?.due||
+    return active.filter(s=>(!boardRequests.has(s)||boardRequests.get(s).live)&&(warmingSports.get(s)?.due||
       now-(H.polledAt[s]||0)>=(POLL_MS[s]||POLL_DEFAULT)-1500));
   }
   function pollBoards(){if(!isOpen()||document.hidden||H.section!=='board')return;const due=pollDue();if(due.length)load(true,due,false,true);}
