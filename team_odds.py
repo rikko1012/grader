@@ -138,7 +138,7 @@ def same_match(fit, a, b, x, y, gap, limit):
     return None if straight == crossed else crossed
 
 
-def board_events(snap, record):
+def board_events(snap, record, *, selected=None):
     """{event id: ([team, team], start)} of a board snapshot: single two-team matches only (a combo of two matches has no one price)."""
     out = {}
     for x in ((snap or {}).get("index") or {}).values():
@@ -146,6 +146,8 @@ def board_events(snap, record):
         teams, eid = e.get("teams") or [], e.get("id")
         if eid and eid not in out and ":combo:" not in str(eid) and len(teams) == 2 and all(teams) and teams[0] != teams[1]:
             out[eid] = (list(teams), _ts(e.get("start_utc")))
+            if selected is not None:
+                selected[eid] = e
     return out
 
 
@@ -458,6 +460,98 @@ def _local_cs2(srv, record):
         _LOCAL_CS2.release()
 
 
+def index_record(x):
+    return x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
+
+
+def _local_games(srv, sport):
+    """One small join across CS2, NFL and soccer. No fetch, stale window or second parsed board."""
+    import board_handoff
+    import membudget
+    import smoke_ns
+    import workspace_api as api
+    if smoke_ns.active() or not _LOCAL_CS2.acquire(False):
+        return None
+    try:
+        adapter = api._adapter(sport)
+        ttl = 20 if sport == "soccer" else adapter.BOARD_TTL
+        snap = adapter._SNAP.get(sport)
+        board = board_handoff.primary_key(sport)
+        prices = ("winner_games", sport)
+        if not snap or not 0 < len(snap["index"]) <= 16000:
+            return None
+        index, published, generation = snap["index"], snap["body"], snap.get("gen")
+
+        def current():
+            now = time.time()
+            if (adapter._SNAP.get(sport) is not snap or snap.get("ua") != api.units_all.key()
+                    or snap["index"] is not index or snap["body"] is not published or snap.get("gen") != generation
+                    or not 0 <= now - snap["at"] < ttl
+                    or any(snap.get(k) is not None and snap[k] <= now for k in ("price_due", "exchange_due"))):
+                return None
+            with srv._RG:
+                if any(k in srv._INFLIGHT or ("!fail", k) in srv._RESULTS for k in (board, prices)):
+                    return None
+                b, m = srv._RESULTS.get(board), srv._RESULTS.get(prices)
+            for hit, age in ((b, ttl), (m, 30)):
+                if not hit or hit[1] != 200 or not hit[0] <= now < min(hit[3], hit[0] + age):
+                    return None
+            if (b[2] is snap["body"] and isinstance(b[2], bytes) and b[2]
+                    and isinstance(m[2], bytes) and 0 < len(m[2]) <= _MAX_PRICES):
+                return m
+
+        hit = current()
+        if hit is None:
+            return None
+        with membudget.optional_turn(_LOCAL_MB) as admitted:
+            if not admitted:
+                return None
+            doc = json.loads(hit[2])
+            if (doc.get("league") != sport or doc.get("pending") or not isinstance(doc.get("games"), list)
+                    or not 0 < len(doc["games"]) <= 384):
+                return None
+            # NFL stores each full record as bytes. Its compact e is the
+            # record's own event id. Stop after the first valid pair per event.
+            selected = {}
+            decoded = 0
+
+            def first(x):
+                nonlocal decoded
+                eid = x["e"] if sport == "nfl" else x["rec"]["event"]["id"]
+                if eid in selected or ":combo:" in eid:
+                    return None
+                if sport == "nfl":
+                    decoded += 1
+                    if decoded > 96 or len(x["rec"]) > 32768:
+                        raise ValueError("large event set")
+                rec = index_record(x)
+                if len(selected) >= 96 or rec["sport"] != sport or rec["event"]["id"] != eid:
+                    raise ValueError("unsupported event")
+                return rec
+
+            events = board_events(snap, first, selected=selected)
+            if len(events) * len(doc["games"]) > 4096:
+                return None
+            now = datetime.now(timezone.utc)
+            rows = games(sport, events, doc, fits(sport, srv._norm_team()), now)
+            if not rows:
+                return None
+            body = json.dumps({"sport": sport, "events": rows}, separators=(",", ":")).encode()
+            now = datetime.now(timezone.utc)
+            for eid, quote in rows.items():
+                event = selected[eid]
+                if (event.get("status") != "scheduled" or _ts(event["start_utc"]) <= now
+                        or (event.get("lock_utc") and _ts(event["lock_utc"]) <= now)
+                        or not _ts(quote["seen_at"]) <= now < _ts(quote["expires_at"])):
+                    return None
+            if current() is hit:
+                return 200, body
+    except Exception:
+        return None  # The ordinary guarded loader owns every miss.
+    finally:
+        _LOCAL_CS2.release()
+
+
 def shared(srv, sport, snapshot, record):
     """(status, body): one build per sport per TTL however many cards are open. A failed read is a 503 the card ignores."""
     def compute():
@@ -467,6 +561,8 @@ def shared(srv, sport, snapshot, record):
             return 503, b'{"error":"team_odds_unavailable"}'
     if sport == "cs2":
         compute.local_cs2 = lambda: _local_cs2(srv, record)
+    elif sport in ("soccer", "nfl") and record is index_record:
+        compute.local_games = lambda: _local_games(srv, sport)
     try:                                   # a slow read never parks a crowd of cards: they ask again a minute later
         return srv.shared(("ws_team_odds", sport), compute, ttl=TTL, wait=8, stale=90)
     except Exception:
