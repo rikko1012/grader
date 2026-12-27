@@ -595,6 +595,7 @@ def test_bundle_parts_follow_the_flags(monkeypatch):
     monkeypatch.setenv("SCOUT_MY_SPORTS", "0")                         # my-sports-1223: and the sports sheet
     monkeypatch.setenv("SCOUT_TOOLS_NEW", "0")                         # tools-new-1224: and the door to Sheets and Compare
     monkeypatch.setenv("SCOUT_DELETE_ACCOUNT", "0")                    # delacct-1224: and the row "Delete account"
+    monkeypatch.setenv("SCOUT_NOTIFY", "0")                            # notify-1227: and the notifications
     monkeypatch.setenv("SCOUT_APP_FEEL", "0")                                  # app-feel-1222: the installed app's parts too
     monkeypatch.setenv("SCOUT_LAUNCH_OFF", "genieall")                 # genieall-1225: and the typed requests
     off_js, off_css = ui_v3.bundle("member.js"), ui_v3.bundle("member.css")

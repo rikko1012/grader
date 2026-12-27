@@ -5931,6 +5931,9 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         import bell_feed
         fn = bell_feed.route(method, name)
     # --- /changelog-bell-1220 ---
+    if fn is None and name == "notify-device":                  # notify-1227 (notify_devices.py, SCOUT_NOTIFY): off = the unknown-route answer
+        import notify_devices
+        fn = notify_devices.route(method, name)
     if fn is None and name == "genie" and os.environ.get("SCOUT_GENIE") == "1":
         fn = GENIE["GET" if method == "GET" else "POST"]
     if fn is None and method == "POST" and name == "genie-ask" and genie_all_on():      # launch part "genieall": off = the unknown-route answer

@@ -6,3 +6,5 @@ psycopg2-binary>=2.9   # hltv.py: reads the hltv-scraper database (optional)
 pillow>=11,<13      # reviews.py: member review photos re-encoded (metadata stripped); imported on the first upload only
 brotli>=1.1,<2      # server.py: smaller copies of the shared bodies (SCOUT_FAST_PAGES); not installed = gzip, as before
 app-store-server-library==4.0.0  # apple_purchase.py: checks Apple's signed subscriptions; imported only once SCOUT_APPLE_IAP=1 and its keys exist (then ~13 MB)
+cryptography>=43    # notify_devices.py: signs and encrypts notifications; imported with the first one (the App Store library brings it too)
+httpx[http2]>=0.28,<1  # notify_devices.py: Apple's push service speaks HTTP/2 only; imported with the first message to an iPhone (~18 MB)

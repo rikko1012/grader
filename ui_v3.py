@@ -347,6 +347,8 @@ def bundle(name):
             parts += ("tools-new" + name[6:],)
         if delete_on():
             parts += ("account-delete" + name[6:],)
+        if name == "member.js" and scout_flags.unless_off("SCOUT_NOTIFY"):      # notify-1227: window.scoutPush, before notify.js that uses it
+            parts += ("notify-device.js",)
     if name == "member.css" and cards_on():            # cards-1223
         parts = tuple(parts) + (CARDS_PART,)
     # --- changelog-bell-1220 (SCOUT_WB_POLISH, server DEFAULT_ON): bell + What's new + Share to Discord + page tours, last ---
