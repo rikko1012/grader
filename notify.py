@@ -86,6 +86,7 @@ TABLES = (
     "CREATE TABLE IF NOT EXISTS notify_meta(k TEXT PRIMARY KEY, v TEXT)")
 
 _LOCK = threading.Lock()
+_SAVE = threading.Lock()                        # members' choices are written one after another: many at once would wait for the file by chance
 _ME = {"root": None, "people": None}            # what /me says of a member, without a database read: {member: (live, tz)}
 _OPENED = deque(maxlen=8192)
 _SEEN = {}                                      # member -> the day (UTC) of the last opening that was written down
@@ -282,6 +283,15 @@ def clean(d):
 
 def change(root, member, user, sports, d, now=None):
     """Saves the member's own choice. -> the settings. What is switched on is told from this moment on, never what was there before."""
+    if not _SAVE.acquire(timeout=10):
+        raise sqlite3.OperationalError("busy")
+    try:
+        return _change(root, member, user, sports, d, now)
+    finally:
+        _SAVE.release()
+
+
+def _change(root, member, user, sports, d, now):
     import workspace_alerts as wa
     now = time.time() if now is None else now
     sports = sorted(sports)
@@ -777,7 +787,7 @@ def look(root, store, rows, seen, stars, access, now=None, after="", sports=None
         folk = people(db, now)
         first = {r[0] for r in db.execute("SELECT DISTINCT member FROM notify_waiting")}    # their results go first, the match stays for the next look
         subs = db.execute("SELECT * FROM subscriptions WHERE member>? AND expires_at>? ORDER BY member LIMIT 100", (after, now)).fetchall()
-        differences = None
+        differences, near = None, {}
         for sub in subs:
             m = sub["member"]
             out["scanned"] += 1
@@ -794,7 +804,9 @@ def look(root, store, rows, seen, stars, access, now=None, after="", sports=None
                 if db.execute("SELECT count(*) FROM deliveries WHERE member=? AND at>?", (m, now - 86400)).fetchone()[0] < wa.daily_cap():
                     continue
             differences = wa._different_lines(rows) if differences is None else differences
-            notices, capped = wa._scan(db, root, sub, store.get_state, rows, now, differences, True)
+            state = store.get_state(m)
+            rules = ((state.get("prefs") or {}).get("researchHub") or {}).get("alerts") or []
+            notices, capped = wa._scan(db, root, sub, lambda _: state, _near(rows, rules, near), now, differences, True)
             db.commit()
             if not notices or night:                                                     # the matches of the night are marked seen: nothing piles up
                 continue
@@ -806,6 +818,22 @@ def look(root, store, rows, seen, stars, access, now=None, after="", sports=None
             plain = wa.message(m, label, r, len(notices) - 1, tail="")[1]
             _SAVED[m] = {"title": title, "content": content, "body": plain, "path": path, "at": now}
     return out
+
+
+def _near(rows, rules, cache):
+    """The rows a member's filters can match at all, in the board's order: workspace_alerts.match refuses every other sport, app and stat first thing.
+    One pass over the board for each different (sport, app, stat), shared by everybody who asks for it."""
+    out = set()
+    for rule in rules[:12]:
+        f = rule.get("filters") if isinstance(rule, dict) else None
+        k = tuple(f.get(x, "all") for x in ("sport", "book", "stat")) if isinstance(f, dict) else (None,)
+        if not all(isinstance(v, str) for v in k):
+            continue
+        if k not in cache:
+            sport, book, st = k
+            cache[k] = [i for i, r in enumerate(rows) if sport in ("all", r["sport"]) and book in ("all", r["offer"]["platform"]) and st in ("all", f"{r['sport']}|{r['market']['stat']}")]
+        out.update(cache[k])
+    return [rows[i] for i in sorted(out)]
 
 
 def _star_due(db, member, watch, events, now):

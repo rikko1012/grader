@@ -474,6 +474,15 @@ def test_a_saved_filter_sends_the_same_words_as_before(box):
     assert len(box.sent) == 2
 
 
+def test_the_short_list_finds_what_the_whole_board_finds():
+    rows = [row(f"P{i} N", 10.5 + i, book=("prizepicks", "underdog")[i % 2], sport=("nba", "nfl")[i % 3 == 0], stat=("Points", "Assists")[i % 5 == 0]) for i in range(60)]
+    for r in rows:
+        r["scout"]["side"] = ("over", "under")[int(r["offer"]["line"]) % 2]
+    for f in ({}, {"sport": "nba"}, {"book": "underdog"}, {"sport": "nba", "stat": "nba|points"}, {"stat": "nfl|points", "side": "under"}, {"sport": "all", "book": "all", "q": "p1"}, {"sport": ["nba"]}):
+        rule = {"name": "x", "filters": f}
+        assert [r for r in notify._near(rows, [rule, None, {"filters": 3}], {}) if wa.match(r, f, [], rows, NOW, set())] == [r for r in rows if wa.match(r, f, [], rows, NOW, set())]
+
+
 # ------------------------------------------------------------------------------------------------------------- the sends
 def test_whop_answers(monkeypatch):
     monkeypatch.setenv("WHOP_API_KEY", "k")

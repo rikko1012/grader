@@ -379,7 +379,7 @@ def _alerts(user):
     if (Path(root) / "workspace_alerts.db").exists():
         workspace_alerts.subscription(root, wa.member_key(_sid(user)), False)
         import notify
-        with notify.connect(root) as db:                             # the choices, what was told and what still waits
+        with workspace_alerts.connect(root) as db:                   # the choices, what was told and what still waits; makes no table of its own
             notify.forget(db, wa.member_key(_sid(user)), everything=True)
         try:
             import notify_devices
