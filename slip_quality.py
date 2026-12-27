@@ -491,6 +491,11 @@ def _quote_until(rec):
     """Quote and allocation deadlines are hard stops, without the game's entry lead."""
     sc = rec.get("scout") or {}
     end = None
+    # Soccer and tennis publish observed_at as seen_at. Its five-minute
+    # cutoff can pass during search even if the board itself is unchanged.
+    if rec.get("sport") in EXPANSION_SPORTS and rec["offer"].get("seen_at") is not None:
+        seen = _leg_epoch(rec["offer"]["seen_at"])
+        end = seen + 300 if seen else 0
     for raw in (rec["offer"].get("expires_at"), rec.get("inventory_until"),
                 sc.get("stake_until") if sc.get("stake_basis") == "board" else None):
         if raw is not None:

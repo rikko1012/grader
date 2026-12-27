@@ -253,6 +253,49 @@ def test_newer_sport_wait_cannot_pin_old_cs2_rows(race, monkeypatch):
     assert len(seen["read"]) == 9 and len(seen["log"]) == len(seen["search"]) == 1
 
 
+@pytest.mark.parametrize("moment", ["read", "search", "unchanged", "unrelated"])
+def test_missing_sport_cannot_stamp_its_first_publication_as_searched(race, monkeypatch, moment):
+    """An unavailable pool can coexist with NBA slips, but a new CFB board
+    must never be cached as though it were part of that earlier search."""
+    import workspace_newsports as newer
+
+    app, _, seen = race
+    seen["native"] = False
+    monkeypatch.setattr(newer, "_SNAP", {})
+    sports = ("nba", "cfb")
+    read = api._slip_pool
+
+    def publish_first(sport="cfb"):
+        newer._SNAP[sport] = dict(gen=1, at=time.time(), built_at=time.time(),
+                                  body=b'{"records":[]}', index={}, feeds={})
+
+    def pool(srv, sport, table, snaps, stages, sources):
+        result = read(srv, sport, table, snaps, stages, sources)
+        if sport == "cfb":
+            assert result is None
+            if moment == "read":
+                publish_first()
+        return result
+
+    monkeypatch.setattr(api, "_slip_pool", pool)
+    if moment == "search":
+        seen["during"] = publish_first
+    if moment == "unrelated":
+        seen["during"] = lambda: publish_first("nhl")
+    status, reply = expanded_request(monkeypatch, app, sports)
+    assert len(seen["read"]) == 2 and len(seen["search"]) == 1
+    if moment in ("read", "search"):
+        assert status == 503 and reply.get("code") == "lines_changed"
+        assert not seen["log"]
+        assert api.GEN_STOPS[-1]["sport"] == "cfb"
+        assert api.GEN_STOPS[-1]["reason"] == "board"
+    else:
+        assert status == 200 and reply["pool"]["unavailable"] == ["cfb"]
+        assert len(picks(reply)) == 24 and len(seen["log"]) == 1
+        assert expanded_request(monkeypatch, app, sports) == (status, reply)
+        assert len(seen["read"]) == 2 and len(seen["log"]) == 1
+
+
 def test_wide_search_never_records_an_invalidated_selection(race, monkeypatch):
     app, _, seen = race
     seen["native"] = False

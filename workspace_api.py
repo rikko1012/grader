@@ -3904,7 +3904,7 @@ POOL_MAX_AGE_S = 120                    # workspace_sports.check_leg: a snapshot
 # (workspace_expansion.check_leg), CS2 SNAP_MAX_AGE_S (check_leg here). A healthy snapshot is rebuilt every few seconds, so these
 # remove nothing while sources answer (tests/test_autobuild_stages.py: the pool is identical); during an outage they stop the pool
 # offering lines that every recheck refuses. Rollback AUTOBUILD_POOL_AGE_MORE=0 (read per request).
-AGED_MORE = {"soccer": 120, "tennis": 120, "cs2": SNAP_MAX_AGE_S}
+AGED_MORE = {"soccer": 120, "tennis": 120, "cs2": SNAP_MAX_AGE_S, "dota": 120}  # workspace_dota.SNAP_MAX_AGE_S
 
 
 def aged_out_on():
@@ -4633,6 +4633,17 @@ def _gen_aged(sport, snap, now):
     return limit is not None and now - (snap.get("at") or 0) > limit
 
 
+def _gen_slot(sport):
+    if sport == "cs2":
+        return _SNAP
+    slots = getattr(_adapter(sport), "_SNAP", None) or {}
+    return slots if sport in ("dota", "lol") else slots.get(sport) or {}
+
+
+def _gen_revision(snap):
+    return snap.get("gen"), id(snap.get("body")), id(snap.get("index"))
+
+
 def _gen_publication(sports, sources=None, parts=None):
     """Fingerprint the participating publications without opening a board.
     Use the exact shallow copies the leader used, or just the published slots
@@ -4644,11 +4655,8 @@ def _gen_publication(sports, sources=None, parts=None):
     for sport in sports:
         if sources is not None and sport in sources:
             snap = sources[sport]
-        elif sport == "cs2":
-            snap = _SNAP
         else:
-            slots = getattr(_adapter(sport), "_SNAP", None) or {}
-            snap = slots if sport in ("dota", "lol") else slots.get(sport)
+            snap = _gen_slot(sport)
         snap = snap or {}
         aged = _gen_aged(sport, snap, now)
         due = snap.get("price_due")
@@ -4656,7 +4664,7 @@ def _gen_publication(sports, sources=None, parts=None):
         app = (id(view.get("cards")), id(view.get("omit")), id(view.get("payouts")),
                view.get("full_at"), now < (view.get("stop") or 0)) if view else None
         feeds = _gen_feeds(snap)
-        stamp.append((sport, snap.get("gen"), id(snap.get("body")), id(snap.get("index")),
+        stamp.append((sport, *_gen_revision(snap),
                       grade_every.mark(sport), feeds, app, aged, due is not None and now >= due))
     if parts is not None:
         parts.extend(stamp)
@@ -4721,6 +4729,18 @@ def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None, p
             if parts is not None:
                 _gen_stop("age", sport)
             return None
+        if sport in NEW_SPORTS:
+            # A pool can be reused when only private receipt times change.
+            # Bind this answer to the selected rows of its actual publication.
+            import workspace_newsports as newer
+            try:
+                built = sq._leg_epoch(snap["built_at"])
+                end = min(end, built + newer.SNAPSHOT_MAX_AGE_S if 0 < built <= now else 0)
+                for leg in legs:
+                    item = snap["index"][leg["book"], leg["row_id"]]
+                    end = min(end, newer._tab_deadline(item["row"]))
+            except (KeyError, TypeError, ValueError, AttributeError, OverflowError, OSError):
+                end = 0
         if len(_held_legs(sport, legs)) != len(legs):
             if parts is not None:
                 _gen_stop("selected_offer", sport)
@@ -4829,9 +4849,10 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
     # order for ranking, reserves and provenance. Views own their snapshots.
     mixed = (log and mode is None and view is None and view_cuts is None and ev_doc is None
              and len(o["sports"]) > 1)
-    staged = {}
+    staged, revisions = {}, {}
     if mixed:
         for sport in _gen_read_order(o["sports"], table):
+            revisions[sport] = _gen_revision(_gen_slot(sport))
             at, counts, cuts = {}, {}, {}
             staged[sport] = (_slip_pool(srv, sport, table, at, counts, cuts), at, counts, cuts)
 
@@ -4842,6 +4863,8 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
             stages.update(counts)
             sources.update(cuts)
         else:
+            if mixed:
+                revisions[sport] = _gen_revision(_gen_slot(sport))
             got = (_slip_pool(srv, sport, table, snaps, stages, sources, view_cuts=view_cuts)
                    if view_cuts is not None else _slip_pool(srv, sport, table, snaps, stages, sources))
         if got is None:
@@ -4996,6 +5019,14 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
     cuts = _gen_same_cs2(sources, b["slips"]) if mixed else sources
     before = [] if mixed else None
     batch = _gen_batch(doc, o["sports"], cuts, selected_slips=b["slips"], valid_until=deadline, parts=before)
+    if batch is not None and mixed and missing:
+        # A missing pool supplies no snapshot. Its first publication can
+        # otherwise be stamped as searched while another sport is grading.
+        for part in before[2:]:
+            if part[0] in missing and revisions[part[0]] != part[1:4]:
+                _gen_stop("board", part[0])
+                batch = None
+                break
     if batch is None or (mixed and not _gen_current(batch, o["sports"], before=before)):
         return (409 if ev_doc is not None else 503), b'{"error":"These lines changed. Refresh and generate again."}'
     if log:                                 # workspace_auto's background scan builds unlogged: the record keeps member-generated slips only
