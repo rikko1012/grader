@@ -232,7 +232,21 @@ def _findings(sport, row, key, signature, start, evidence=None, forms=None):
                 and _number(sample.get("until")) and sample["until"] > 0
                 and _history({"history": sample}) == "history_ready"):
             yield "player_sample"
-    if forms is not None:
+    if forms is not None and sport == "nhl":
+        # Missing history can replace both internal IDs while the same
+        # PrizePicks offer stays view-only. Bind to the provider terms.
+        player, event, market = (_obj(row.get(k)) for k in ("player", "event", "market"))
+        if (key and key[0] == "prizepicks" and offered and not reference
+                and row.get("price_ladder_only") is True and row.get("view_only") is True
+                and event.get("status") == "scheduled" and player.get("name")
+                and signature[0] and stat and period and start and _number(line)):
+            token = (key[1], signature[0], line, start, event.get("lock_utc"), stat, period,
+                     market.get("line_type"), over, under, player["name"], player.get("team"),
+                     player.get("opponent"), player.get("role"))
+            digest = hashlib.blake2b(repr(token).encode("utf8", "surrogatepass"), digest_size=16)
+            flags = 1 if status == "history_ready" else 2
+            forms.append((int.from_bytes(digest.digest(), "big") << 5) | flags)
+    elif forms is not None:
         view = bool(row.get("view_only"))
         ladder = bool(row.get("price_ladder_only"))
         if view:
@@ -459,7 +473,7 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
     # NBA/NFL extra listings are appended after publication_watch reads the
     # primary snapshot. They never enter the eligible forecast population.
     listed = sport in ("nba", "nfl")
-    provider = defaultdict(list) if listed or sport in ("soccer", "tennis") else None
+    provider = defaultdict(list) if listed or sport in ("soccer", "tennis", "nhl") else None
     for row in _records(body, result_meta):
         key = _key(row)
         signature = _signature(row)
@@ -1224,7 +1238,7 @@ def assess(sport, data, mem, now, up):
         removed, degraded = _breaks(item, mem, now)
         missing = _forecast_breaks(item, mem, now)
         lost, review, severe = _sample_losses(item, mem, now)
-        if sport in ("soccer", "tennis", "nba", "nfl"):
+        if sport in ("soccer", "tennis", "nba", "nfl", "nhl"):
             linked_lost, linked_review, link_alarm = _provider_losses(item, mem, now)
             # A single expired athlete link can affect one or two future
             # offers in each of many different periods and stat markets.
@@ -1243,7 +1257,10 @@ def assess(sport, data, mem, now, up):
     if n["units_without_evidence"]:
         text += f". {n['units_without_evidence']} with units but incomplete history or projection"
     if linked_lost:
-        text += f". Unchanged app offers that lost history and became view-only {linked_lost}"
+        if sport == "nhl":
+            text += f". Unchanged PrizePicks ladder offers that lost history {linked_lost}"
+        else:
+            text += f". Unchanged app offers that lost history and became view-only {linked_lost}"
     if linked_review:
         text += f". Check view-only history on changed markets ({linked_review} affected)"
     for name, count in lost.items():

@@ -451,7 +451,10 @@ def load_maps_cached(force=False, read=None):
     path = cache_dir() / 'maps.json.gz'
     # A forced refresh never needs the previous export on success. Avoid
     # inflating it alongside both large result sets in read_maps().
-    defer_cache = force and os.environ.get("SCOUT_DOTA_FIT_REUSE") == "1"
+    # The ordinary bounded fit starts with only one map export in memory.
+    # A caller can still opt out of just this optimization, or of the whole fit change.
+    defer_cache = force and os.environ.get("SCOUT_DOTA_FIT_REUSE",
+                                             os.environ.get("SCOUT_DOTA_FIT_BOUNDED", "1")) == "1"
     cached = None if defer_cache else _cached_maps(path)
     age = time.time() - _ts(cached['read_at']).timestamp() if cached else None
     if cached and not force and age < MAPS_EVERY:
@@ -486,11 +489,16 @@ def load_maps_cached(force=False, read=None):
 
 def read_maps(*, status=None):
     """The engine's own 6-month export (dota_projection_data.export_maps) over a forced read-only session."""
-    from psycopg2.extras import RealDictCursor
+    from psycopg2.extras import DictCursor, RealDictCursor
     from dota_projection_data import export_maps
+    # Both SQL results coexist while lanes are attached. DictCursor shares
+    # one column index per result instead of allocating a mapping per row.
+    # The exporter reads named fields and builds independent plain dicts.
+    compact_rows = os.environ.get("SCOUT_DOTA_ROW_INDEX",
+                                  os.environ.get("SCOUT_DOTA_FIT_BOUNDED", "1")) == "1"
     con = cap.ro_connect()
     try:
-        with con.cursor(cursor_factory=RealDictCursor) as cur:
+        with con.cursor(cursor_factory=DictCursor if compact_rows else RealDictCursor) as cur:
             maps = export_maps(cur, MAP_ROWS_LIMIT)
             if status is not None:
                 try:
@@ -516,7 +524,7 @@ def load_bundle():
     return bundle
 
 
-def fit_bundle(maps, version):
+def fit_bundle(maps, version, *, timing=None):
     """The job path's fit (dota_projection_job.timed_maps + training_examples + evaluate). evaluate() gets an empty line list,
     so its line report scores nothing (no synthetic lines) - only the artifact and the holdout residuals are used here."""
     from dota_projection import training_examples, digest
@@ -524,10 +532,25 @@ def fit_bundle(maps, version):
     from dota_projection_job import timed_maps, verified_share
     selected, verified = timed_maps(maps)
     fit_progress.stage("examples", len(selected))
-    examples = training_examples(selected)
-    if os.environ.get("SCOUT_DOTA_FIT_REUSE") == "1":
+    make_examples = training_examples
+    if os.environ.get("SCOUT_DOTA_FIT_BOUNDED", "1") == "1":
+        try:
+            import dota_fit_bounded
+        except ImportError:
+            pass  # changed engine imports also require the canonical path
+        else:
+            if dota_fit_bounded.matches(training_examples):
+                make_examples = dota_fit_bounded.bounded_examples
+    bounded = make_examples is not training_examples
+    started = time.monotonic()
+    examples = make_examples(selected)
+    del selected
+    if not bounded and os.environ.get("SCOUT_DOTA_FIT_REUSE") == "1":
         from dota_fit_reuse import share
         share(examples)
+    if timing is not None:
+        timing.update(bounded_examples=bounded, examples_s=round(time.monotonic() - started, 1),
+                      fit_speed=bounded and dota_fit_bounded.speed_history() is not None)
     fit_progress.stage("evaluate", len(examples))
     artifact, residuals, report = evaluate(examples, [])
     fit_progress.stage("assemble", len(residuals))
@@ -884,10 +907,11 @@ def _fit(st, fs, version, fcon, read_maps_fn):
             maps = loaded[0]
             st['maps'] = {'count': len(maps), 'read_at': loaded[1], 'from_cache': loaded[2]}
             _guard(st, 'maps')
-            fresh = fit_bundle(maps, version)
+            timing = {}
+            fresh = fit_bundle(maps, version, timing=timing)
             fit_at = now_iso()
             rss, peak = rss_mb()
-            timing = {'wall_s': round(time.time() - t, 1), 'rss_mb': rss, 'peak_rss_mb': peak, 'maps': len(maps)}
+            timing.update(wall_s=round(time.time() - t, 1), rss_mb=rss, peak_rss_mb=peak, maps=len(maps))
             fit_progress.stage("save_bundle")
             save_bundle(fresh, fit_at, fcon, timing)
             fresh['fit_at'] = fit_at

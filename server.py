@@ -364,7 +364,8 @@ def _build_shared(key, compute, *, optional=False, failure_event=None):
         return compute()
     # A cold team display can join two completed snapshots in a bounded
     # local turn. Misses still need normal admission, as do all refreshes.
-    if (key in (("ws_team_odds", "cs2"), ("ws_team_odds", "soccer"), ("ws_team_odds", "nfl"))
+    if (key in (("ws_team_odds", "cs2"), ("ws_team_odds", "soccer"), ("ws_team_odds", "tennis"),
+                ("ws_team_odds", "nba"), ("ws_team_odds", "nfl"))
             and not optional and background_turn.pressure_on()):
         local = getattr(compute, "local_cs2" if key[1] == "cs2" else "local_games", None)
         if local and (answer := local()) is not None:

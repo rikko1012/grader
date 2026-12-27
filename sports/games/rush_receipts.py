@@ -301,13 +301,29 @@ def overlay(db, game, extra, roster, boxes, wanted, receipts):
         try:
             scoring = _interception(plays, pid, roster, boxes)
             if scoring:
+                # Score only requested PP splits already reconciled on this game.
+                # Recheck the memo against the same plays as the interception.
+                # Missing rush counts still need apply() and its own receipt time.
+                prior = extra.get(pid, {})
+                scopes = [s for s in ("q1", "first_half") if (s, PP_NFL) in wanted[pid]
+                          and prior.get(s) and PP_NFL not in prior[s]]
                 result = {}
+                if scopes:
+                    try:
+                        split = scores.football(scoring, {pid: boxes[pid]}).get(pid, {})
+                        result[pid] = {s: split[s] for s in scopes if split.get(s) == prior[s]}
+                    except ERRORS:
+                        pass
                 scores.football_scores(scoring, {pid: boxes[pid]}, result, parts=True)
                 full = result.get(pid, {}).get("full_game", {})
                 if PP_NFL in full and UD_POINTS in full and "_parts" in full:
                     merged = dict(copy.get(pid, {}).get("full_game", {}), **full)
                     copy[pid] = dict(copy.get(pid, {}), full_game=merged)
                     verified[pid] = scoring
+                    for scope in scopes:
+                        part = result[pid].get(scope, {})
+                        if PP_NFL in part and "_parts" in part:
+                            copy[pid][scope] = part
         except ERRORS:
             continue
     if receipt:

@@ -264,6 +264,22 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                         pages[path] = active.stamp, at, packed, active.priority
             read.bind_nhl = bind_nhl
 
+            def resident_nhl(path, as_of):
+                """IDs for scheduling only. Never return a page or issue a player query."""
+                path = Path(path)
+                relay = relayed.get(path)
+                if relay is None or relay[1] != as_of:
+                    return ()
+                # Use only an already open view. A changed file, segmented
+                # archive or ended transaction gets no hints from the last pass.
+                con = opened.get(path)
+                active = windows.get(path)
+                if (active is None or not active.wide or active.sample != 40 or con is None
+                        or not con.in_transaction or active.stamp != relay[0]):
+                    return ()
+                return active.players.keys() | relay[2].keys()
+            read.resident_nhl = resident_nhl
+
             def plan_nhl(path, players, as_of, deadline):
                 nonlocal pp_pages
                 from . import nhl_window

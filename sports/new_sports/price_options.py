@@ -300,7 +300,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if counts is not None:
             for name in ("history_time_deferred", "history_size_deferred", "nhl_elapsed_ms", "nhl_cpu_ms", "nhl_box_reads",
                          "nhl_detail_reads", "history_read_errors", "nhl_reused_box", "nhl_reused_detail",
-                         "nhl_bulk_players", "nhl_bulk_ms", "nhl_1p_no_score_packet", "nhl_1p_warm"):
+                         "nhl_bulk_players", "nhl_bulk_ms", "nhl_reordered",
+                         "nhl_1p_no_score_packet", "nhl_1p_warm"):
                 if name in metrics:
                     counts["nhl_pp_" + name.split("_", 1)[1]] = metrics[name]
             if period_count:
