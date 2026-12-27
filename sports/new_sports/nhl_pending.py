@@ -3,6 +3,8 @@
 Never load a box. Observe only the current worker's already-read player rows.
 """
 from collections import defaultdict
+import hashlib
+import json
 import re
 import sqlite3
 import time
@@ -12,6 +14,29 @@ from . import identity, member, research
 _FIELDS = ("event_id", "player_id", "source", "team_id", "opponent_id", "source_start", "role")
 _POSITION = {"D": "D", "LW": "L", "RW": "R", "C": "C"}
 _ERRORS = (TypeError, KeyError, ValueError, IndexError, AttributeError, OverflowError)
+
+
+def _same_forward_goals(offer, old, role):
+    """One unchanged forward, two book prices. Never infer a missing role.
+
+    UD's shadow offer omits its role. Both original parser revisions must
+    bind the exact same book role and fixture, with only prices changed.
+    observe() separately requires both official proofs to agree on role.
+    """
+    if (offer["stat"] != "goals" or offer.get("label") != "Anytime Goalscorer"
+            or old["line"] != .5 or offer["line"] != .5
+            or role not in ("L", "C", "R") or offer["role"] not in ("LW", "C", "RW")
+            or old.get("role", offer["role"]) != offer["role"]
+            or offer.get("identity_status") != "provider_only"):
+        return False
+    # Mirror underdog.parse. A schema change must fail closed.
+    payload = {k: v for k, v in offer.items()
+               if k not in ("observed_at", "source_updated_at", "opponent_name", "revision")}
+    for q in (offer, old):
+        payload["line"], payload["sides"] = q["line"], q["sides"]
+        if hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest() != q["revision"]:
+            return False
+    return True
 
 
 class Pending:
@@ -42,7 +67,9 @@ class Pending:
                     or receipt["quote"].get("fresh") is not True or member.join_problem(old, receipt, self.now)
                     or not identity.instant(receipt["forecast_at"]) <= identity.instant(receipt["captured_at"])
                        < identity.instant(offer["observed_at"]) <= self.now
-                    or proof["source"] != "nhl" or proof["role"] != _POSITION[offer["role"]]
+                    or proof["source"] != "nhl"
+                    or (proof["role"] != _POSITION[offer["role"]]
+                        and not _same_forward_goals(offer, old, proof["role"]))
                     or proof["team_id"] == proof["opponent_id"]
                     or identity.instant(proof["source_start"]) != identity.instant(offer["start"])):
                 return
