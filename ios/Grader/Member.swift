@@ -934,6 +934,12 @@ extension GraderSession {
             return heard+String(format:" after %.1f s",Date().timeIntervalSince(start))
         }
         report("flag "+(await js("window.pgPush=m=>{window.pgSaid.push(m)};return String(window.pgPushOn)+' '+location.origin")))
+        // Asked without the page: tells a system that does not answer from an answer the page did not get.
+        let asked=Date()
+        Task{
+            let native=await PhoneNotices.shared.state()
+            report("native "+native+String(format:" after %.1f s",Date().timeIntervalSince(asked)))
+        }
         report("state "+(await post("state")))
         report("without a tap "+(await post("ask")))
         report("off "+(await post("off")))
