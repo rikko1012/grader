@@ -603,7 +603,7 @@ def _may_open(original, env):
     deleted = account_delete.was_deleted(_user({"apple": original, "env": env}))
     if deleted:
         raise Denied("deleted")
-    if deleted is None and whop_auth.delete_on():
+    if deleted is None:                        # also with the deletion switched off: an earlier one still counts
         raise Busy
 
 
