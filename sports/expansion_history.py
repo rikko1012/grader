@@ -1098,7 +1098,25 @@ def research_budget(sport, previous, remaining):
     return 15
 
 
-def collect(sport, max_requests=16, max_seconds=150):
+def _archive_event_shape(event):
+    """Reject incomplete responses before parsing an isolated soccer archive day."""
+    if (not isinstance(event, dict) or not isinstance(event.get("uid", ""), str)
+            or not isinstance(event.get("competitions"), list)):
+        return False
+    links = event.get("links") or []
+    if not isinstance(links, list) or not all(isinstance(link, dict) and
+            isinstance(link.get("href") or "", str) for link in links):
+        return False
+    for game in event["competitions"]:
+        if not isinstance(game, dict):
+            return False
+        sides = game.get("competitors")
+        if not isinstance(sides, list) or not all(isinstance(side, dict) for side in sides):
+            return False
+    return True
+
+
+def collect(sport, max_requests=16, max_seconds=150, *, archive_scoreboard=False):
     """One resumable small batch; live dates first, one older date per run.
 
     Separate files and connections per competition/tour. Existing sports jobs
@@ -1259,6 +1277,9 @@ def collect(sport, max_requests=16, max_seconds=150):
                 counts['phases']['backfill'] = 'paused'
                 continue
             for comp in (('all',) if sport == 'soccer' else ('atp', 'wta')):
+                # The GitHub worker can reconcile only this historical request. Never
+                # use live rows, summary totals or mere cursor movement as evidence.
+                audit = archive_scoreboard and sport == 'soccer' and phase == 'backfill'
                 try:
                     body = get(f'https://site.api.espn.com/apis/site/v2/sports/{sport}/{comp}/scoreboard',
                                {'dates': dates, 'limit': 1000})   # 200 cut busy days (Nov 21: 225 events)
@@ -1274,6 +1295,17 @@ def collect(sport, max_requests=16, max_seconds=150):
                         expansion_doubles.absorb(directory, expansion_doubles.parse(body, comp, now_utc()))
                     except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
                         counts['errors'].append('doubles_' + type(e).__name__)
+                if audit:
+                    if (not isinstance(body, dict) or not isinstance(body.get('events'), list)
+                            or body.get('error') or body.get('errors')
+                            or not all(_archive_event_shape(e) for e in body['events'])):
+                        retries.note(counts, 'scoreboard', comp, dates, ValueError())
+                        counts['errors'].append('ValueError')
+                        phase_ok = False
+                        continue
+                    verified = all(e.get('id') and isinstance(e.get('competitions'), list)
+                                   and not e.get('error') and not e.get('errors') for e in body['events'])
+                    finals = 0
                 grouped = {}
                 for event in body.get('events') or []:
                     actual = soccer_competition(event) if sport == 'soccer' else comp
@@ -1283,12 +1315,28 @@ def collect(sport, max_requests=16, max_seconds=150):
                     # One competition's write failure never aborts the other competitions or sources.
                     try:
                         feed = parse_scoreboard({'events': events}, actual, now_utc())
+                        before = counts['records']
                         if not persist(feed, actual, phase):
                             phase_ok = False
+                        elif audit:
+                            # put_many returns ids for inserts and confirmed duplicates,
+                            # but none for rejected or quarantined input.
+                            if (feed.rejected or len(feed.matches) != len(events)
+                                    or counts['records'] - before != len(feed.records)):
+                                verified = False
+                            for match in feed.matches:
+                                if match['status'] != 'final':
+                                    continue
+                                if len(match.get('scores') or {}) != 2:
+                                    verified = False
+                                elif (match.get('start') or '')[:10].replace('-', '') == dates:
+                                    finals += 1
                     except (ValueError, OSError, sqlite3.Error) as e:
                         retries.note(counts, 'event_write', actual, dates, e)
                         counts['errors'].append(type(e).__name__)
                         phase_ok = False
+                if audit and phase_ok and verified and finals:
+                    counts['archive_scoreboard'] = dict(competition=comp, date=dates, stored_finals=finals)
             if not phase_ok or phase not in counts['phases']:
                 counts['phases'][phase] = 'ok' if phase_ok else 'partial'
             if phase == 'backfill' and phase_ok:

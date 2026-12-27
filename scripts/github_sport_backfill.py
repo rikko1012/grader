@@ -1,5 +1,6 @@
 """Bounded GitHub-only history worker. Never writes to a serving database."""
 import argparse
+from datetime import date
 import json
 import os
 import shutil
@@ -109,7 +110,11 @@ class SourceRetries:
 
     def update(self, sport, report, state):
         if sport in ("soccer", "tennis"):
-            if report.get("storage") != "ok" or report.get("source_errors"):
+            if report.get("storage") != "ok":
+                return
+            if sport == "soccer":
+                self._scoreboard(report, state)
+            if report.get("source_errors"):
                 return
             if sport == "soccer":
                 self._csv(report, state)
@@ -142,6 +147,40 @@ class SourceRetries:
                 self._resolve(sport, report["date"], "index")
                 for key in report["verified_events"]:
                     self._resolve(sport, report["date"], key)
+
+    def _scoreboard(self, report, state):
+        phases = report.get("phases", {})
+        if (phases.get("live") != "ok" or report.get("stopped")
+                or any(v.get("errors") for v in report.get("sources", {}).values())):
+            return
+        errors = report.get("source_errors")
+        if (state in ("degraded", "failed") and phases.get("backfill") == "partial"
+                and report.get("errors") == ["HttpError"] and isinstance(errors, list)
+                and len(errors) == 1 and isinstance(errors[0], dict)):
+            e = errors[0]
+            # The transport omits http for a connection failure. Never forgive
+            # a local hold, a block or a possible Retry-After (429 or 503).
+            if (e.get("stage") != "scoreboard" or e.get("competition") != "all"
+                    or e.get("type") != "HttpError" or e.get("deferred") is not False
+                    or ("http" in e and e["http"] not in (500, 502, 504))):
+                return
+            day = e.get("subject")
+            if not isinstance(day, str) or len(day) != 8 or not day.isascii() or not day.isdigit():
+                return
+            try:
+                date(int(day[:4]), int(day[4:6]), int(day[6:]))
+            except ValueError:
+                return
+            key = ("soccer", "espn_scoreboard", "all:" + day)
+            if key not in self.due:  # one clean retry cannot erase repeated outages
+                self._track(*key)
+        elif (state == "collected" and phases.get("backfill") == "ok"
+              and errors == [] and report.get("errors") == []):
+            receipt = report.get("archive_scoreboard")
+            if (isinstance(receipt, dict) and receipt.get("competition") == "all"
+                    and isinstance(receipt.get("date"), str) and type(receipt.get("stored_finals")) is int
+                    and type(report.get("records")) is int and 0 < receipt["stored_finals"] * 3 <= report["records"]):
+                self._resolve("soccer", "espn_scoreboard", "all:" + receipt["date"])
 
     def _csv(self, report, state):
         phase = report.get("sources", {}).get("football_data") or {}
@@ -216,7 +255,8 @@ def main():
             finally:db.close()
         elif a.sport in ('soccer','tennis'):
             from sports.expansion_history import collect
-            report=collect(a.sport,max_requests=12,max_seconds=min(120,end-time.monotonic()-20))
+            report=collect(a.sport,max_requests=12,max_seconds=min(120,end-time.monotonic()-20),
+                           archive_scoreboard=a.sport=="soccer")
             for q in (report.get("final_boxes") or {}).get("excluded_reserves", []):
                 excluded_reserves.add(str(q["event"]))
                 print("::warning title=Conflicting unused soccer reserve::Excluded from both teams. "
