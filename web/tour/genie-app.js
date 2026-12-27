@@ -40,7 +40,10 @@ window.pgAskTour = t => {
       removeEventListener('pagehide',close);
       d.remove();
       if (current === d) current = null;
-      if (!current && trigger.isConnected && trigger.offsetWidth) trigger.focus({preventScroll:true});
+      // A StoreKit quote can replace the plan controls while this sheet is open.
+      const back = trigger.isConnected ? trigger : trigger.closest('.plan-try,.plan-footer') &&
+        [...root.querySelectorAll('.plan-try,.plan-footer [data-act]')].find(b => b.dataset.act === trigger.dataset.act);
+      if (!current && back?.offsetWidth) back.focus({preventScroll:true});
     }, {once:true});
     vv?.addEventListener('resize',size);
     vv?.addEventListener('scroll',size);
@@ -48,6 +51,7 @@ window.pgAskTour = t => {
     addEventListener('pagehide',close);
     size();
     d.showModal();
+    t.previewOpened?.();
     d.querySelector('h2')?.focus({preventScroll:true});
     return d;
   }

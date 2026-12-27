@@ -212,7 +212,8 @@
       if (!fault) T.dock.querySelector('.told')?.remove();
     }
     const {plan, step, out} = S, inside = S.in, price = Last.plan().price, channel = shown, order = held(), mine = turn;
-    const elsewhere = () => mine !== turn || document.hidden || S.step !== step || S.in !== inside || S.plan !== plan || S.out !== out ||
+    let abandoned = false;
+    const elsewhere = () => abandoned || mine !== turn || document.hidden || S.step !== step || S.in !== inside || S.plan !== plan || S.out !== out ||
       (action === 'subscribe' && (!b.isConnected || S.in || shown !== channel || Last.plan().price !== price ||
        stale() || paid() || held() !== order || paying() || phase in SAYS));
     const unquoted = action === 'subscribe' && !priced, signedIn = none();
@@ -222,6 +223,9 @@
       const deadline = turn && observed !== turn && asking ? LIMIT - 100 : CHECK;
       stopCheck();
       const task = busy = new AbortController();
+      // A preview is a new intent, even if it closes before this check returns.
+      // Finish an already-sent sign-out so the account stays in sync, never its old Apple tap.
+      task.abandon = () => { abandoned = true; if (!task.leaving) task.abort(); };
       let words = b.innerHTML;
       // Price updates rebuild the dock. A restore has no price; keep its
       // original tap and deadline only on this same screen and plan.
@@ -285,8 +289,13 @@
     const straight = action === 'subscribe' && direct() && shown === 'price';
     if (action === 'subscribe' && direct()) window.pgPurchase = straight ? purchase : undefined;
     if (!$('opened')) stopCheck();
-    if (!send('pgPurchase', {action, plan: APPLE.includes(plan) ? plan : 'monthly', next: BOARD})) { delete page.dataset.restore; if (S.step === T.LAST) dock(); return; }
-    if (straight) { ordered = plan; quiet(); turnTo('asked'); }
+    const command = {action, plan: APPLE.includes(plan) ? plan : 'monthly', next: BOARD};
+    if (straight && window.pgPurchaseAck === 1) command.attempt = 'tour-' + (++attemptCount);
+    if (!send('pgPurchase', command)) { delete page.dataset.restore; if (S.step === T.LAST) dock(); return; }
+    if (straight) {
+      directTap = {plan, price, attempt: command.attempt};
+      ordered = plan; quiet(); turnTo('asked');
+    }
     else if (!b.closest('#opened')) {
       sheetButtons(true);
       setTimeout(() => sheetButtons(false), 1500);
@@ -310,6 +319,10 @@
   const paid = () => (Boolean(MARKS.Paid) || !['apple-ended', 'apple-due', 'due'].includes(page.dataset.account)) && has('Paid', HOUR);
   const held = () => ['Took', 'Due', 'Open'].find(k => has(k)) || '';
   let phase = '', since = 0, guard = 0, fault = '', shut = false, up = false, ordered = '', deaf = 0;
+  // New shells honor a refusal before Apple's sheet opens. Earlier shells need
+  // to stay on the checking screen until a reply or the existing timeout.
+  let directTap = null, attemptCount = 0;
+  const beforeSheet = () => directTap && !directTap.confirmed;
   const ordering = () => ['asked', 'checking', 'confirm', 'opening'].includes(phase);
   const quiet = () => { fault = hint = ''; shut = false; };
   function turnTo(to) {
@@ -318,13 +331,30 @@
     const on = ordering();
     if (on) cancelSignIn();
     T.root.querySelectorAll('[data-login], #whop').forEach(a => { a.inert = on; });
-    if (AGAIN[to]) guard = setTimeout(() => { turnTo(''); tell('Nothing opened? Tap again.'); }, AGAIN[to]);
+    T.root.querySelectorAll('#top [data-act=back]').forEach(b => { b.inert = Boolean(beforeSheet() && !directTap.attempt); });
+    if (AGAIN[to]) guard = setTimeout(() => {
+      if (beforeSheet()) directTap = null;
+      turnTo(''); tell('Nothing opened? Tap again.');
+    }, AGAIN[to]);
     if (S.step === T.LAST) dock();
   }
   const closed = () => 'Apple hasn’t confirmed a payment. You can try again' + (restores() ? ', or tap Restore if you already paid.' : '.');      // closed on purpose or refused, and it can still come: we never say that nothing was bought
   function purchase(m) {
     const to = m && typeof m === 'object' ? m.state : '';
     if (!['checking', 'confirm', 'opening', 'pending', 'cancelled', 'failed'].includes(to)) return;
+    // Reject only a superseded sale or its price fallback. A previous attempt
+    // cannot borrow a new tap. Paid, pending and failed results always get through.
+    if (['checking', 'confirm', 'cancelled'].includes(to)) {
+      if ((m.attempt || directTap?.attempt) && m.attempt !== directTap?.attempt) return false;
+      if (beforeSheet() && directTap.attempt && (directTap.left || S.step !== T.LAST ||
+          S.in || S.plan !== directTap.plan || Last.plan().price !== directTap.price)) {
+        directTap = null;
+        if (ordering()) turnTo('');
+        return false;
+      }
+    }
+    if (to === 'confirm' && directTap) directTap.confirmed = true;
+    if (to !== 'checking' && to !== 'confirm') directTap = null;
     if (busy) interrupt();      // a late reply from an earlier order supersedes a tap still waiting on Whop
     if (to === 'opening') { ['Open', 'Took', 'Due'].forEach(k => keep(k, false)); keep('Paid', true); quiet(); turnTo(to); enter(); return; }
     shutIn(); quiet();
@@ -741,6 +771,7 @@
       window.pgLineCompare?.(t);
       window.pgReplay?.(t);
       window.pgCover?.(t);
+      t.previewOpened = () => busy?.abandon();
       window.pgAskTour?.(t);
       window.pgFlow?.(t);
       T.rails.addEventListener('keydown', planKeys);
@@ -772,6 +803,8 @@
       new ResizeObserver(fit).observe(T.more);
       opening = !T.saved && !T.calm && !S.in;
       T.root.addEventListener('click', e => {
+        // A slow checkout or support link may leave the tour onscreen past the Apple grace period.
+        if (e.target.closest('a[href]')) busy?.abandon();
         // A restored page can still have the old link under the user's finger.
         if (e.target.closest('a[data-out], a[href^="/pay?"]') && recentWhop()) {
           e.preventDefault();
@@ -815,11 +848,22 @@
       stopStaleTap();
       if (!ready || S.in !== (page.dataset.open === 'in')) slide(Boolean(quiet));
       ready = true;
-      if (S.step !== T.LAST) T.root.removeAttribute('data-neat');
+      if (S.step !== T.LAST) {
+        if (beforeSheet() && directTap.attempt) { directTap.left = true; T.rails.inert = false; }
+        T.root.removeAttribute('data-neat');
+      }
       Last.afterScene();
       if (S.step >= 0) calmDown();
     },
     back(was) {                                            // only the sign-in screen came or went: the page under it stays as it is
+      if (beforeSheet() && was.step === T.LAST && !was.in && (S.in || S.step !== T.LAST)) {
+        if (!directTap.attempt) { // A same-document swipe is invisible to the old native page ticket.
+          Object.assign(S, was);
+          history.pushState({pgTour: {...S}, inside: true}, '');
+          return true;
+        }
+        directTap.left = true;
+      }
       if (was.in === S.in || was.step !== S.step) return false;
       slide(!mine); mine = false;
       if (!S.in && from && from.isConnected) from.focus({preventScroll: true});
