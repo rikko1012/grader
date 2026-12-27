@@ -431,9 +431,15 @@
        const wait=askAgain(path,ttl,!doc?.at);
        cache.set(path,{data:doc,retry:Date.now()+(wait||(doc?.pending?12000:ttl))});
      },err=>{
-       if(teamSport&&!W.ScoutV3.teamPrices.get(teamSport))return;
+       const team=teamSport&&W.ScoutV3.teamPrices.get(teamSport);
+       if(teamSport&&!team)return;
        if(err?.status!==404)askAgain(path,ttl,true);
-       cache.set(path,{error:true,retry:Date.now()+(err?.status===404?300000:30000)});
+       // A sport switch can miss the team's timer. Keep its original deadline
+       // for the next visible read, including the cooldown after three retries.
+       const transient=err?.status===503||err?.status===429||err?.name==='AbortError';
+       const retry=transient&&team&&team.error===err&&Number.isFinite(team.due)?
+         team.due:Date.now()+(err?.status===404?300000:30000);
+       cache.set(path,{error:true,retry});
      }).finally(()=>{
        jobs--;pending.delete(path);pump();
        clearTimeout(timeout);timeout=setTimeout(()=>{if(H.section==='board'&&!document.hidden&&bar.isConnected)refresh();},80);

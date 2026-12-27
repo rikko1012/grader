@@ -18,6 +18,9 @@ def test_isolated_collect_and_resume_use_one_reviewed_build():
         text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf8")
         (pin,) = re.findall(r"(?m)^ +ref: ([0-9a-f]{40}) *$", text)
         revisions.append(pin)
+        assert pin != "266692e4ee08116b3e21a14333ecf914f7e61f12"
+        assert "git grep -q 'class _VlrArchive:' -- scripts/github_sport_backfill.py" in text
+        assert "git grep -q 'client.vlr_stored(' -- sports/new_sports/collect.py" in text
         assert pin != "5fab477ca0f62f95e92081c69c063273c0037ecd"
         assert "git grep -q 'unplayed_forfeits' -- sports/new_sports/collect.py" in text
         assert "git grep -q 'def confirmed(' -- sports/new_sports/vlr_forfeit.py" in text
@@ -107,6 +110,8 @@ def test_pinned_collector_has_expected_capabilities():
         ("sports/new_sports/cod_recovery.py", "series_format_conflict"),
         ("scripts/github_sport_backfill.py", "CoD result conflict"),
         ("scripts/github_sport_backfill.py", "class SourceRetries"),
+        ("scripts/github_sport_backfill.py", "class _VlrArchive:"),
+        ("sports/new_sports/collect.py", "client.vlr_stored("),
         ("scripts/github_sport_backfill.py", "self.csv_attempts"),
         ("sports/expansion_footballdata.py", "def _recheck_file("),
         ("sports/new_sports/cod_recovery.py", "series_winner_conflict"),

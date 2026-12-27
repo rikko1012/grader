@@ -101,21 +101,28 @@
   /* a sportsbook's line the board does not hold: the board's record of that same bet at the same number, on any book */
   const peer = (lg, r) => Object.values(V.boardRecs()).find(x => x.sport === lg && x.offer.line === r.line && x.player.id === r.pid && x.event.id === r.event && x.market.stat === r.stat && (x.market.period || 'full_game') === 'full_game' &&
     (r.m && r.m.scope || 'full_game') === 'full_game' && (x.market.line_type || 'standard') === 'standard' && x.scout.side && !x.scout.chance_withheld);
+  function toolRange(s, values, mu) {
+    const pair = window.GraderBoard?.forecastRange?.(s, values, mu);
+    return pair && line(pair[0]) !== line(pair[1]) ? pair : null;
+  }
   /* r = a SportsRows.propRow. Its shown numbers become the board's; `ready` false = the board is not here yet */
   function board(lg, r, ready) {
     const own = {scout: r.scout, shown: r.shown, market: r.market, lean: r.lean, leanOffered: r.leanOffered, pLean: r.pLean, mLean: r.mLean, edge: r.edge, gapPts: r.gapPts, gap: r.gap, conf: r.conf};
     const mu = r.scout ? r.scout.mu : null, iv = r.scout ? r.scout.iv : null, at = r.scout ? r.scout.at : null;
     Object.assign(r, {grade: null, letter: '', stake: null, note: '', sortKey: null, noLean: null, notValidated: null, rec: null, wait: false, key2: '', bare: !plain(r)});
+    // Leave the confidence calculation on the original input.
+    r.displayRange = null;
     if (r.oneSided) return r;
-    if (!plain(r)) { r.held = r.heldCode = null; return r; }
+    if (!plain(r)) { r.displayRange = toolRange(null, iv, mu); r.held = r.heldCode = null; return r; }
     r.held = r.heldCode = null; r.edge = r.gapPts = r.pLean = r.mLean = r.conf = r.lean = null; r.gap = false; r.chanceWithheld = false;
     const it = ready && recOf(lg, r), b = it || ready && S.isBook(r.book) && peer(lg, r), s = b && b.scout;
     r.wait = !ready;
     r.scout = nn(mu) ? {po: null, pu: null, pp: null, mu, iv, at} : null; r.shown = null;
     /* never on the board: a sportsbook's line keeps the chance read at that line, with its side alone: no letter, no stake */
     if (!it) r.bare = true;
-    if (!b) { if (ready && S.isBook(r.book)) Object.assign(r, own); return r; }
+    if (!b) { r.displayRange = toolRange(null, iv, mu); if (ready && S.isBook(r.book)) Object.assign(r, own); return r; }
     if (it) { r.rec = b; r.key2 = lg + '|' + r.book + '|' + b.offer.offer_id; }
+    if (it) r.displayRange = toolRange(s, s.range80, mu);
     const d = s.shown && s.shown.basis === 'excl_push' ? s.shown : s, look = window.GraderBoard.look(b);
     r.scout = Object.assign({}, r.scout, {mu: nn(s.projection) ? s.projection : mu, iv: s.range80 || iv, at: s.forecast_at || at, po: null, pu: null, pp: null});
     if (!s.chance_withheld && nn(d.p_over) && nn(d.p_under)) {

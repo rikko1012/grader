@@ -139,6 +139,7 @@ def test_only_the_list_moves_and_a_pull_refreshes_it(browser, env, expansion):  
 
 
 def test_research_finishing_during_back_keeps_the_outgoing_card_intact(browser, env, expansion, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("SCOUT_APP_LIKE", "1")  # AppPlace.go also lets the board repaint under a closing card.
     # Hold only fixture reads. Deliver them after the app has intercepted a real Back tap.
     gate = r"""(() => {
       const json = Response.prototype.json;
@@ -149,12 +150,29 @@ def test_research_finishing_during_back_keeps_the_outgoing_card_intact(browser, 
         if (/\/api\/upgrade\/(?:line|card-lines)\?/.test(this.url)) {
           window._cardRead = true;
           await wait;
-          if (document.querySelector('#hub-card').style.pointerEvents === 'none') window._returnedDuringBack = true;
+          if (document.querySelector('#hub-card').style.pointerEvents === 'none' && !window._returnedDuringBack) {
+            // Repainting the board also refreshes the line separately from the full player read.
+            // Exercise that path during the slide without waiting for a second network response.
+            const place = window.AppPlace, page = place.page();
+            const strip = document.querySelector('#hub-decision'), original = strip.firstElementChild;
+            place.go(page + 1);
+            place.go(page);
+            window._sameDecision = !!original && original.isConnected && strip.firstElementChild === original;
+            window._returnedDuringBack = true;
+          }
         }
         return doc;
       };
       window.addEventListener('click', e => {
-        if (e.isTrusted && e.target.closest('#hub-card [data-hub="card-close"]')) setTimeout(finish, 15);
+        const panel = e.isTrusted && e.target.closest('#hub-card [data-hub="card-close"]')?.closest('#hub-card');
+        if (!panel) return;
+        // Begin the delayed response at the transition itself. A timer can fire after the last frame on a busy phone.
+        const closing = new MutationObserver(() => {
+          if (panel.style.pointerEvents !== 'none') return;
+          closing.disconnect();
+          finish();
+        });
+        closing.observe(panel, {attributes: true, attributeFilter: ['style']});
       }, true);
     })();"""
     monkeypatch.setitem(globals(), "SPY", SPY + gate)
@@ -164,11 +182,13 @@ def test_research_finishing_during_back_keeps_the_outgoing_card_intact(browser, 
         a = p.evaluate(CARD)
         f.tap(a["x"], a["y"])
         p.wait_for_function("() => !document.querySelector('#hub-card').hidden && window._cardRead")
+        assert p.evaluate("typeof window.AppPlace?.go === 'function' && typeof window.AppPlace?.page === 'function'")
         assert rest(p)["card"]
         p.evaluate(WAY)
         f.on(BACK)
         p.wait_for_function("document.querySelector('#hub-card').hidden")
-        assert p.evaluate("window._returnedDuringBack")
+        assert p.evaluate("window._returnedDuringBack"), p.errors
+        assert p.evaluate("window._sameDecision")
         way = p.evaluate("window.__way")
         assert way["parts"] == [way["whole"]] and not way["layers"], way
         assert not rest(p)["card"]

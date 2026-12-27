@@ -111,7 +111,7 @@ export function mount(C) {
   const TOOLS_NEW=R.me?.features?.tools_new===true&&V3UI();
   const toolHref=(tool,old='',q='')=>TOOLS_NEW?`/#/tools?v3=${tool}${q}`:old;
   if(TOOLS_NEW)window.GraderBoard={sports:()=>allowed(),load:async s=>{if(!allowed().includes(s))return false;const b=await C.loadBoard(s);if(s==='cs2'&&!b.error)await C.loadHits();collectBoards();return !b.error;},
-    tallies:r=>C.tallies(r),
+    forecastRange:C.forecastRange, tallies:r=>C.tallies(r),
     look:r=>({kind:cardSeal(r).kind,stake:cardStake(r)}),card:()=>cardOpen()?H.expanded:null,open:openCard,game(s,e){H.sport=s;H.stat=H.league='all';load(false,[s]);actions['game-board'](s+'|'+e);},on:r=>!!C.onSlip(r),
     refuse:r=>r.extra||C.oneSided(r)||offFact(r)||notOffered(r)||!r.scout.side?'not offered':C.started(r)?'started':unavailableReason(r)||'',
     add(r){if(this.refuse(r)||C.onSlip(r))return false;C.addLeg(r,r.scout.side);refreshSlip();return !!C.onSlip(r);}};
@@ -1760,7 +1760,7 @@ export function mount(C) {
   const unitWord = (r,n) => r?.sport==='cs2'||r?.sport==='lol'?'series':r?.sport==='tennis'?(n===1?'match':'matches'):(n===1?'game':'games');
   /* owner 2026-11-09: the classic cards' factor panels and every book's odds, on the hub card (web/upgrade-cards.js, display only) */
   let PXc=null;
-  const PX = () => PXc||(PXc=cardPanels({esc,pct,when,sideWord}));
+  const PX = () => PXc||(PXc=cardPanels({esc,pct,when,sideWord,forecastRange:C.forecastRange}));
   const pxCtx = r => ({notOffered:notOffered(r),notOfferedWhy:notOffered(r)?notOfferedWhy(r):'',platforms:C.PLATFORMS,lineKind:C.lineKind,oddsPref:H.par.odds,age,bookLabel:p=>C.PLATFORMS[p]?.label||String(p||'').replace(/^./,c=>c.toUpperCase()),extra:MX?(bestOf(r)?.bk||[]):[]});
   const STRIP = [['l5','L5'],['l10','L10'],['l20','L20'],...(COLS?[['h2h','H2H'],['season','SZN']]:[])];
   const STRIP_TITLE = {l5:'Last 5 results at this line',l10:'Last 10 results at this line',l20:'Last 20 results at this line',h2h:"Past meetings with tonight's opponent, at this line",season:"This season's results, at this line"};
@@ -3458,16 +3458,24 @@ export function mount(C) {
         // If the timer fires while covered, keep only the next attempt
         // for this member and sport. Resume once on return.
         if(!visible()){moreDue={sp,owner,next:n};return;}
-        let d;
+        let d,retryAt=0;
         try{d=await api('more-props?sport='+encodeURIComponent(sp));}
-        catch(e){if(e?.status!==503)return;}
+        catch(e){
+          if(![502,503,504].includes(e?.status))return;
+          if(Number.isFinite(e.retryAt))retryAt=e.retryAt;
+        }
         if(!same()||(d&&d.sport!==sp))return;
         // A response received behind another page can be stale by the time
         // the member returns. Use only a remaining wait in the same budget.
         if(!visible()&&Array.isArray(d?.records))d=null;
         if(!d||d.warming===true){
           if(n>=3)return;
-          await new Promise(done=>setTimeout(done,[4000,10000,20000][n]+Math.random()*500));
+          // One bounded retry loop. A gateway or a warming response can
+          // lengthen a wait, never cause a parallel or earlier request.
+          const minWait=Number.isFinite(d?.retry_s)?d.retry_s*1000:retryAt-Date.now();
+          const delay=Math.max([4000,10000,20000][n],minWait)+Math.random()*500;
+          if(delay>2147483600)return;
+          await new Promise(done=>setTimeout(done,delay));
           continue;
         }
         if(!visible()||!Array.isArray(d.records))return;
@@ -4388,7 +4396,8 @@ export function mount(C) {
     const drivers=(doc?.context?.drivers||[]).filter(Boolean);
     if(drivers.length)blocks.push(block('What moved this forecast',`<ul>${drivers.map(d=>`<li>${esc(factText(d))}</li>`).join('')}</ul>`));
     const s=displayStake(r.scout), method=s.stake_basis==='board'?s.stake_reason:s.validation?.detail||s.stake_reason, notes=[];
-    if(Array.isArray(s.range80))notes.push(`<div><dt>80% range</dt><dd>${esc(s.range80[0])} to ${esc(s.range80[1])}</dd></div>`);
+    const range=C.forecastRange?.(s,s.range80,doc?.sports_card?.forecast?.mean);
+    if(range)notes.push(`<div><dt>80% range</dt><dd>${esc(range[0])} to ${esc(range[1])}</dd></div>`);
     if(doc?.forecast?.model_version||s.model_version)notes.push(`<div><dt>Model</dt><dd>${esc(PX().modelWord(doc?.forecast?.model_version||s.model_version))}</dd></div>`);
     if(notes.length||method)blocks.push(block('Forecast',`${notes.length?`<dl>${notes.join('')}</dl>`:''}${method?`<p>${esc(method)}</p>`:''}`));
     if(!blocks.length)return '';
@@ -5067,7 +5076,8 @@ export function mount(C) {
     Object.assign(G,{busy:true,err:null,ans:null,cards:null,perm:null});paintBody();
     try {
       const d=await api('genie',{sport:r.sport,book:r.offer.platform,id:r.offer.offer_id,revision:r.offer.revision,read_rev:r.scout?.read_rev,side:H.histSide,question:q,dialog:true,...(G.context?{context:G.context}:{}),...(allow===undefined?{ask_first:true}:{ai_permission:allow})});
-      if(R.me.features)R.me.features.genie_ai=d.ai_permission;
+      // Only an explicit, still-latest permission choice follows a card switch.
+      if(R.me.features&&(G.seq===tok||(allow!==undefined&&G.sent===tok)))R.me.features.genie_ai=d.ai_permission;
       if(G.seq!==tok&&allow!==undefined&&d.ai_permission==='ask')return lost(allow,tok);   /* answered, not kept */
       if(G.seq!==tok)return void(!G.busy&&!G.perm&&H.cardTab==='ask'&&paintBody());
       if(d.ai_permission==='ask'&&!d.sentences){G.perm={q};return;}
@@ -5077,6 +5087,11 @@ export function mount(C) {
     } catch(e) {
       if(G.seq!==tok)return void(allow!==undefined&&choiceLost(e)&&lost(allow,tok));
       const c=e.status||0;
+      if(c===401){
+        Object.assign(G,{turns:[],context:null,q:'',asked:'',quota:null,intro:null,unsaved:null,
+          err:'Check your account to continue with Genie.'});
+        return;
+      }
       if(c===429&&e.doc?.quota)G.quota=e.doc.quota;
       if(c===409){
         G.context=null;G.turns=[];
@@ -5102,7 +5117,7 @@ export function mount(C) {
     if(G.busy)return;
     const tok=++G.seq, again=!!G.unsaved;
     Object.assign(G,{busy:true,err:null,ans:null,unsaved:null,sent:tok});paintBody();
-    try {const d=await api('genie',{ai_permission:yes});if(R.me.features)R.me.features.genie_ai=d.ai_permission;}
+    try {const d=await api('genie',{ai_permission:yes});if(R.me.features&&G.sent===tok)R.me.features.genie_ai=d.ai_permission;}
     catch(e){if(G.seq===tok&&!again)G.err='Your choice was not saved. Try again.';else if(G.sent===tok)G.unsaved={yes};}
     finally {if(G.seq===tok){G.busy=false;paintBody();$('hub-ask-ai')?.focus({preventScroll:true});}else if(!G.busy&&!G.perm&&H.cardTab==='ask')paintBody();}   /* another side or line by now: only the switch is new */
   }
@@ -5260,9 +5275,12 @@ export function mount(C) {
     if(SWITCH()){markSwitch();box.__paint?.();aheadSoon(900);}
     restoreFocus();
   }
+  /* Board and Genie responses can redraw just part of a card without going through
+     paintDetail. Leave the outgoing card intact until iPhone Back finishes. */
   function paintStrip() {
     const el=$('hub-decision'), r=rec(H.detail);
     if(!el||!r||!cardOpen())return;
+    if($('hub-detail')?.__appClosing)return;
     const restore=focusAfter(el);if(SWITCH())$('hub-detail').__hold?.();
     el.innerHTML=el.__h=decisionHtml(r);syncPendingLine();restore();
   }
@@ -5273,6 +5291,7 @@ export function mount(C) {
   function paintBody() {
     const el=$('hub-card-body'), r=rec(H.detail);
     if(!el||!r||!cardOpen())return;
+    if($('hub-detail')?.__appClosing)return;
     const restore=focusAfter(el), had=document.activeElement?.id==='hub-ask-q';
     el.innerHTML=el.__h=tabHtml(r);
     if(H.cardTab==='overview')drawChart();
@@ -7944,7 +7963,12 @@ export function mount(C) {
   }
   const welcome=takeWelcome();
   /* applike-1223: the board's page, for app-like.js. go() answers whether the board has that page yet; a board that is still filling stays where it is */
-  if(window.AppPlace)Object.assign(window.AppPlace,{page:()=>H.page,early:onFirst,go(n){const was=H.page;if(n===was)return true;H.page=n;paintBoard();if(H.page===n)return true;H.page=was;paintBoard();return false;}});
+  function connectPlace(){
+    if(window.AppPlace)Object.assign(window.AppPlace,{page:()=>H.page,early:onFirst,go(n){const was=H.page;if(n===was)return true;H.page=n;paintBoard();if(H.page===n)return true;H.page=was;paintBoard();return false;}});
+  }
+  // The iPhone controls and the board load independently. Whichever finishes last connects the two.
+  if(window.AppPlace)connectPlace();
+  else if(document.documentElement.hasAttribute('data-app-feel'))window.addEventListener('scout:place-ready',connectPlace,{once:true});
   function mountResearch(late=false){
     if(H.research||!V3UI()||!window.ScoutResearch)return;
     try{

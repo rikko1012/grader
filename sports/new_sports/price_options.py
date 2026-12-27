@@ -1,6 +1,7 @@
 """Optional research quotes collected and delivered after the ordinary inventory."""
 from collections import Counter, defaultdict
 import json
+import os
 import time
 
 from history_point import ladders, ud_prices
@@ -203,6 +204,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     prior_locks, locks = _locks(locks_from), _locks(doc)
     out, refs, bare, renewals = [], [], [], []
     period_count = 0
+    remember = (sport == "nhl" and directory is not None and
+                os.getenv("SPORTS_NHL_PP_FACTS_1227", "1") == "1")
 
     def renew_periods():
         # Reserve all current prices and full-game histories first. An exact
@@ -257,6 +260,9 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if directory is not None and (not period or nhl_period.eligible(o)):
             refs.append(fresh)
             tmp = member._bare_row(sport, rid, o, now)
+            if remember:
+                # Local scratch only. The log is the only output per offer.
+                tmp["_ladder_key"] = wire.digest([compact, prices[1]])
             if period:
                 period_count += 1
                 tmp["price_ladder_only"] = True
@@ -301,7 +307,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             for name in ("history_time_deferred", "history_size_deferred", "nhl_elapsed_ms", "nhl_cpu_ms", "nhl_box_reads",
                          "nhl_detail_reads", "history_read_errors", "nhl_reused_box", "nhl_reused_detail",
                          "nhl_bulk_players", "nhl_bulk_ms", "nhl_reordered",
-                         "nhl_1p_no_score_packet", "nhl_1p_warm"):
+                         "nhl_1p_no_score_packet", "nhl_1p_warm", "nhl_fact_hits", "nhl_1p_fact_hits",
+                         "nhl_facts_kept", "nhl_fact_errors"):
                 if name in metrics:
                     counts["nhl_pp_" + name.split("_", 1)[1]] = metrics[name]
             if period_count:
@@ -376,6 +383,10 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                     or wire.ts(block["seen"]) != wire.ts(feed["at"])
                     or not 0 <= now.timestamp() - wire.ts(block["seen"]) < wire.LIFE):
                 continue
+            if (app == wire.PP and doc["sport"] == "nhl" and app in sources and directory is not None
+                    and block.get("other") == [] and os.getenv("SPORTS_NHL_PP_FACTS_1227", "1") == "1"):
+                from . import nhl_pp_facts
+                nhl_pp_facts.retire(directory)
             if app == wire.PP and doc["sport"] in wire.PERIOD_SCOPE and wire.periods_on():
                 report = wire.period_counts(block.get("period"))
                 if report and available > 384:

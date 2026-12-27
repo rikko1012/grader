@@ -271,6 +271,34 @@ def second_page(p):
     return p.evaluate(SHOWN), p.evaluate(TOP_ROW)
 
 
+def test_board_loaded_before_iphone_controls_still_recovers_page_two(app, env):  # noqa: F811
+    # A cached board can finish before the phone script. Hold only that section of
+    # the actual bundle so the board always mounts first, even on fast machines.
+    env.sports.boards["nba"] = big_nba_board(120)
+
+    def setup(p):
+        def delay(route):
+            response = route.fetch()
+            script = response.text()
+            start = script.index("/* ---- web/v3/app-like.js */")
+            end = script.index("/* ---- web/v3/app-live.js */", start)
+            route.fulfill(response=response, body=script[:start] + "window.finishPlace = () => {\n" + script[start:end] + "\n};\n" + script[end:])
+        p.route("**/v3/member.js*", delay, times=1)
+
+    p = app(path="/#/board?sport=nba", setup=setup)
+    assert p.evaluate("!window.AppPlace && typeof window.finishPlace === 'function'")
+    p.evaluate("window.finishPlace()")
+    assert p.evaluate("typeof AppPlace.page === 'function' && typeof AppPlace.go === 'function'")
+    shown, row = second_page(p)
+    assert p.evaluate("AppPlace.page()") == 1
+    p.reload()
+    p.wait_for_function(f"was => document.querySelector('#hub-pagination span') && {SHOWN} === was", arg=shown, timeout=20000)
+    p.wait_for_function("document.querySelector('#hub-center').scrollTop > 100")
+    p.wait_for_timeout(500)
+    now = p.evaluate(TOP_ROW)
+    assert now[0] == row[0] and abs(now[1] - row[1]) <= 2 and not p.errors
+
+
 def test_loaded_again_on_the_second_page_it_is_the_second_page(app, env):  # noqa: F811
     env.sports.boards["nba"] = big_nba_board(120)
     p = app(path="/#/board?sport=nba")

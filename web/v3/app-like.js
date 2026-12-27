@@ -16,6 +16,7 @@
   if (!V || !root.hasAttribute('data-app-feel')) return;
   function $(id) { return D.getElementById(id); }
   var P = window.AppPlace = V.place = {};          /* the installed app keeps places: upgrade-hub.js (the tab of Slips; it adds page() and go() of the board) and app-feel.js read it */
+  W.dispatchEvent(new Event('scout:place-ready'));
 
   /* ---------------------------------------------------------------- 2. no zoom */
   var vp = D.querySelector('meta[name="viewport"]');

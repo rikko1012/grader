@@ -125,6 +125,47 @@ background:linear-gradient(90deg,#52baff,transparent 46% 54%,#ff9b54) top/100% 2
 #af-first.a-fail :is(.a-ctl,.a-rows,.a-st,.a-h,.a-band,.a-3){display:none!important}
 @media (min-width:761px){#af-first>:not(.a-bar,.a-err){display:none!important}}
 @media (prefers-reduced-motion:reduce){#af-first .a-rows u{animation:none}}
+/* On the installed iPhone, match the point sizes in app-feel.css before any
+   requests return. Never resize the desktop or the normal Safari page. */
+@media (min-width:420px) and (max-width:640px){
+html[data-fe-fit] #af-first{
+  & .a-bar{height:60px;margin-bottom:0;gap:0;padding:0 6px 0 16px}
+  & .a-bar b{font-size:clamp(19px,4.15vw,22px);min-height:60px}
+  & img{width:34px;height:34px}
+  & .a-bar i{width:60px;height:60px;font-size:23px}
+  & .a-bar i svg{width:25px;height:25px;stroke-width:1.6}
+  & .a-tabs a{position:relative;isolation:isolate;gap:3px;font-size:14px;font-weight:550;letter-spacing:-.01em}
+  & .a-tabs svg{width:26px;height:26px}
+  & .a-tabs .a-on svg{stroke-width:1.85}
+  & .a-tabs .a-on::before{content:"";position:absolute;inset:4px 5px;z-index:-1;border-radius:20px;background:color-mix(in srgb,currentColor 11%,transparent)}
+  & :is(.a-sp,.a-sp>div,.a-r2,.a-vw,.a-vw>*){height:60px}
+  & .a-sp>div b{width:60px;font-size:15px;line-height:60px}
+  & .a-sp>div b::before{inset:9px 1px}
+  & .a-sp>div u{margin-inline:18px}
+  & .a-ctl .a-b{height:42px}
+  & .a-3{height:60px}
+  & .a-3 span{font-size:17px}
+  & .a-sp .a-b{font-size:15px}
+  & .a-ap u{width:9.5px}
+  & .a-no u{width:47.5px}
+  & :is(.a-go,.a-fi){min-width:56px}
+  & .a-vw>:is(b,span:not(.a-x,.a-c)){flex:0 1 60px;min-width:max-content;justify-content:center}
+  @media (max-width:525px){
+    & .a-cm .a-c{padding-inline:0 2px}
+    & .a-cm .a-x{padding-inline:2px 0;min-width:36px}
+  }
+  @media (min-width:481px) and (max-width:525px){
+    & .a-cm .a-c{padding-inline:0 5px}
+    & .a-cm .a-x{padding-inline:5px 0}
+  }
+  @media (max-width:479px){
+    & .a-go{min-width:0}
+  }
+  @media (min-width:526px){
+    & .a-vw>*{font-size:15px;min-width:60px;justify-content:center}
+  }
+}
+}
 </style>
 <div id="af-first" role="status" aria-label="Loading">
 <div class="a-bar" aria-hidden="true"><b><img src="/favicon-96.png" width="30" height="30" alt="">Prop Grader</b><i class="a-n"><svg width="18" height="18" viewBox="0 0 20 20"><path d="M10 3.2a4.6 4.6 0 00-4.6 4.6v2.7L4 13.4h12l-1.4-2.9V7.8A4.6 4.6 0 0010 3.2z"/><path d="M8.2 15.6a1.9 1.9 0 003.6 0"/></svg></i><i class="a-n">?</i><i><svg width="18" height="18" viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.6"/><path d="M13.2 13.2L17 17"/></svg></i><i><svg width="18" height="18" viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.4"/><path d="M10 2v1.8M10 16.2V18M2 10h1.8M16.2 10H18M4.3 4.3l1.3 1.3M14.4 14.4l1.3 1.3M4.3 15.7l1.3-1.3M14.4 5.6l1.3-1.3"/></svg></i></div>
@@ -141,6 +182,11 @@ background:linear-gradient(90deg,#52baff,transparent 46% 54%,#ff9b54) top/100% 2
 <script>(function(){
 'use strict';
 var W=window,D=document,L=location,r=D.documentElement,f=D.getElementById('af-first'),hub=r.classList.contains('scout-boot'),t0=Date.now(),place=null,mo=null,bad=0,said=false,calm=1200+Math.random()*1200;
+/* Use the same measurement as app-feel.js before its bundle is available. */
+if(r.hasAttribute('data-pg-iphone')&&W.visualViewport){
+  var scale=W.visualViewport.scale;
+  r.toggleAttribute('data-fe-fit',scale>0&&scale<.92);
+}
 function q(s){return f.querySelector(s);}
 /* every style sheet is in or lost; one that hangs is not waited for longer than 20 s */
 function css(){return Date.now()-t0>20000||![].some.call(D.querySelectorAll('link[data-af-css]'),function(l){return l.media!=='all';});}
