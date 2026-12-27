@@ -281,6 +281,7 @@ class _Catalog:
     def __init__(self, events, players):
         self.events, self.players = events, players
         self.owners, self.by_tag, self.by_team, self.keys = {}, {}, {}, {}
+        self.person_aliases = {}
         for pos, event in enumerate(events):
             teams = event.get("teams") or []
             for team in teams:
@@ -293,6 +294,14 @@ class _Catalog:
                     self.by_tag.setdefault(tag, []).append(pos)
         for player in players:
             self.by_team.setdefault((player.get("sport"),player.get("team_id")), []).append(player)
+
+    def nhl_names(self, player):
+        # Use the roster row itself. A provider ID can appear on two rows
+        # with different aliases. Book-specific additions stay local to an offer.
+        row = id(player)
+        if row not in self.person_aliases:
+            self.person_aliases[row] = frozenset(player_keys(player, espn=False))
+        return set(self.person_aliases[row])
 
     def candidates(self, tags):
         indices = {i for tag in tags for i in self.by_tag.get(tag, ())}
@@ -374,6 +383,7 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
                     abbr_owner.setdefault(key(v),set()).add(str(t.get('id')))
     if (nj or ud_nj) and abbr_owner.get('nj',set())-{'1'}:
         return {'resolved':False,'reason':'ambiguous_identity'}
+    offered_name = key(offer.get('player'))
     matched=[]
     numbered=set()
     for e in (catalog.candidates(own) if catalog else events):
@@ -441,7 +451,8 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
                 if not 0<=(at-instant(p['observed_at'])).total_seconds()<=max_age_s:continue
                 if p.get('roster_basis') and (offer.get('platform')!='prizepicks' or
                         p['roster_basis'][1:]!=[offer.get('event_id'),offer.get('start')]):continue
-                names=player_keys(p, espn=e.get('source') == 'espn')
+                names = (catalog.nhl_names(p) if catalog and sport == 'nhl'
+                         else player_keys(p, espn=e.get('source') == 'espn'))
                 # The Lightning's own profile uses "Jeff Viel", while its NHL
                 # roster lists Jeffrey Viel. Bind only this pair of IDs on
                 # Tampa's verified roster. Keep the normal ambiguity check.
@@ -460,7 +471,7 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
                     verified = _val_name(offer, e, team, p)
                     if verified:
                         names.add(verified)
-                if key(offer.get('player')) not in names and not _generation_twin(offer, p):
+                if offered_name not in names and not _generation_twin(offer, p):
                     if (sport!='cbb' or spelling or not offer.get('cbb_number')
                             or not (p.get('context') or {}).get('cbb_number')):
                         continue
@@ -478,7 +489,7 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
     if (sport == 'nhl' and offer.get('platform') == 'underdog'
             and offer.get('player_id') == 'nhl:underdog:d27de586-24cd-4090-981f-9127338e3b5b'):
         if (offer.get('team') != 'VAN' or offer.get('role') != 'C'
-                or key(offer.get('player')) != 'eliaspettersson'
+                or offered_name != 'eliaspettersson'
                 or any(e.get('source') != 'nhl' or str(t['id']) != '23' or 'VAN' not in t['aliases']
                        or key(p.get('name')) != 'eliaspettersson'
                        or (p['id'], p.get('role')) not in (('nhl:nhl:8480012', 'C'), ('nhl:nhl:8483678', 'D'))
