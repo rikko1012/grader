@@ -136,7 +136,7 @@ enum AppleMemberAPI {
     /// What has come so far. With seconds: up to that long for an answer, less as soon as all have come.
     func plan(within seconds:TimeInterval=0,_ runs:@MainActor (SubscriptionAccess.Proof)->Bool) async -> SubscriptionAccess.Proof? {
         let end=Date().addingTimeInterval(seconds)
-        while found==nil,open>0,Date()<end,!Task.isCancelled {try? await Task.sleep(for:.milliseconds(50))}
+        while found==nil,open>0,Date()<end,!Task.isCancelled {try? await Task.sleep(for:.milliseconds(20))}
         guard let found,runs(found) else{return nil}
         return found
     }
@@ -382,6 +382,9 @@ enum AppleMemberAPI {
         return all
     }
     static var records=kept                  // the purchase tests put other answers in its place
+    /// Seconds from the tap on that a purchase leaves them for an answer. "No plan" is one too: with all of them in, the sheet comes at once.
+    private static let hearing:TimeInterval=1
+    private var tapped=Date.distantPast
     private func askOthers()->OtherRecords {
         let all=OtherRecords()
         for record in Self.records(refused) {all.ask(record)}
@@ -604,7 +607,8 @@ enum AppleMemberAPI {
         return !owner.showPlans && page.web===owner.web && page.page==current.page
     }
     private func purchase(_ item:Product,op:UUID,prior:String?,page:PageTicket?=nil) async throws {
-        // Asked at the same time as the list, and looked at whenever something else has taken its time anyway: a new buyer waits for none of it.
+        // Asked at the same time as the list. The list and our server mostly take longer. If they are quick, Apple's sheet opened before a record
+        // could name the plan (iOS 26.2, Dec 27): the records have until a second after the tap, and less as soon as all have answered.
         let others=askOthers()
         if let existing=try await standing(item) {
             if op==operation{try await open(existing,fresh:false,op:op)}
@@ -624,7 +628,7 @@ enum AppleMemberAPI {
             return
         }
         guard op==operation else{return}
-        if let known=await others.plan(counts) {
+        if let known=await others.plan(within:tapped.addingTimeInterval(Self.hearing).timeIntervalSinceNow,counts) {
             if op==operation{try await open(known,fresh:false,op:op)}
             return
         }
@@ -760,13 +764,14 @@ enum AppleMemberAPI {
         guard !busy,!loadingPlans,!purchased,!needsRestore,issue != .billing,
               owner?.showPlans==true,let item=products.first(where:{$0.id==plan.product}) else{return}
         let op=operation
+        tapped=Date()
         await run{[self] op,prior in try await purchase(item,op:op,prior:prior)}
         await after(op)
     }
     /// From the page: no sheet of ours in between. Taken at once, so a second tap finds it busy.
     func buyFromPage(_ page:PageTicket,destination:URL,plan:AccessPlan) {
         prepare(destination:destination,restore:false,plan:plan,fromPage:true)
-        busy=true;asker=page
+        busy=true;asker=page;tapped=Date()
         let op=operation
         Task{await direct(page,op:op)}
     }

@@ -195,6 +195,9 @@ private final class HeldList:@unchecked Sendable {
     }
 }
 
+/// When Apple's sheet was asked for.
+@MainActor private final class SheetTime {var at:Date?}
+
 /// A list of plans that keeps its first questions waiting until the test lets them go, and answers every later one.
 private final class SlowList:@unchecked Sendable {
     private let lock=NSLock()
@@ -874,7 +877,7 @@ private final class ListLog:@unchecked Sendable {
         listsAreEmpty()
         try await ownsAlready()
     }
-    /// Somebody without a plan pays as before, also if the other records never answer.
+    /// Somebody without a plan pays as before, at most a second later, also if the other records never answer.
     func testSilentRecordsDoNotHoldUpANewBuyer() async throws {
         listsAreEmpty{
             try? await Task.sleep(for:.seconds(3600))
@@ -886,6 +889,42 @@ private final class ListLog:@unchecked Sendable {
         let said=await heard()
         XCTAssertEqual(said,["checking","confirm","opening"])
         XCTAssertEqual(bought,1)
+    }
+    /// Seconds from the tap to Apple's sheet, which is closed at once.
+    private func sheetDelay(_ records:@escaping @Sendable (UInt64?) -> [SubscriptionAccess.Record]) async throws -> Double {
+        let sheet=SheetTime()
+        SubscriptionAccess.records=records
+        SubscriptionAccess.sale={_ in
+            sheet.at=Date()
+            return .userCancelled
+        }
+        let start=Date()
+        try await tap(.monthly)
+        try await over("cancelled")
+        return try XCTUnwrap(sheet.at).timeIntervalSince(start)
+    }
+    /// Measured, not only by order: records that all say "no plan" add no wait for a new buyer. One that never answers adds a second at most.
+    func testANewBuyersSheetComesWithoutAnAddedWait() async throws {
+        listsAreEmpty()
+        var without=[Double](),none=[Double](),real=[Double](),silent=[Double]()
+        for _ in 0..<5 {
+            without.append(try await sheetDelay{_ in []})          // nothing to wait for
+            none.append(try await sheetDelay{_ in [{nil},{nil},{nil}]})
+            real.append(try await sheetDelay(SubscriptionAccess.kept))
+            silent.append(try await sheetDelay{_ in [{
+                try? await Task.sleep(for:.seconds(3600))
+                return nil
+            }]})
+        }
+        func middle(_ all:[Double])->Double {all.sorted()[2]}
+        let usual=middle(without)
+        func list(_ all:[Double])->String {all.map{String(format:"%.3f",$0)}.joined(separator:" ")}
+        print("PURCHASE WAIT iOS \(UIDevice.current.systemVersion) tap to sheet: no records \(list(without)) | all say none \(list(none)) | Apple's own \(list(real)) | silent \(list(silent))")
+        // A wait by mistake would be the whole second. The older simulators are too slow for a finer limit.
+        XCTAssertLessThan(middle(none)-usual,Self.patience>100 ? 0.3:0.1,"all have answered: nothing to wait for")
+        XCTAssertLessThan(middle(real)-usual,0.5,"Apple's own records of somebody without a plan")
+        XCTAssertLessThan(middle(silent)-usual,1.2,"a second at most")
+        XCTAssertEqual(bought,0)
     }
     /// A record our server has turned down does not stand in the way of a new sale.
     func testARecordOurServerTurnedDownIsNotUsedAgain() async throws {
@@ -2659,28 +2698,42 @@ private final class ListLog:@unchecked Sendable {
         let works=try await storeSimulatesErrors()
         try XCTSkipUnless(works,"the test store of this iOS has no simulated errors")
     }
-    /// Only a note in the log, nothing waits for it and nothing is decided by it: Apple's real list ends without a plan. Does its last record of our
-    /// two plans name one that ran before the question? "PURCHASE STORE" lines are counted in scripts/purchases.sh.
-    private static func compared(_ since:Date) async {
+    /// Only a note in the log, nothing waits for it and nothing is decided by it: the list of a case ends without a plan, or not in six seconds. What
+    /// do Apple's real list, its last record of our two plans and its unfinished sales say then? scripts/purchases.sh counts the "PURCHASE STORE" lines.
+    private static func compared(_ first:String,_ since:Date) async {
         let ids=[monthly,yearly]
-        let real:Bool?=await within(6){await SubscriptionAccess.listed(nil) != nil}
-        let last:Bool?=await within(6){
-            for id in ids {
-                if case .verified(let t)?=await StoreKit.Transaction.latest(for:id),t.revocationDate==nil,!t.isUpgraded,
-                   t.purchaseDate<since.addingTimeInterval(-1),(t.expirationDate ?? .distantPast)>Date() {return true}
-            }
-            return false
+        // A sale just before the question is named as one: "none" was written for it until Dec 27.
+        @Sendable func word(_ t:StoreKit.Transaction)->String? {
+            guard ids.contains(t.productID),t.revocationDate==nil,!t.isUpgraded,(t.expirationDate ?? .distantPast)>Date() else{return nil}
+            return t.purchaseDate<since.addingTimeInterval(-1) ? "running plan":"plan sold just now"
         }
-        func word(_ answer:Bool?)->String {answer.map{$0 ? "running plan":"none"} ?? "no answer"}
-        print("PURCHASE STORE iOS \(UIDevice.current.systemVersion) empty list, asked again: \(word(real)), latest: \(word(last))")
+        let real:Bool?=await within(6){await SubscriptionAccess.listed(nil) != nil}
+        let last:String?=await within(6){
+            for id in ids {
+                if case .verified(let t)?=await StoreKit.Transaction.latest(for:id),let plan=word(t){return plan}
+            }
+            return "none"
+        }
+        let open:String?=await within(6){
+            for await item in StoreKit.Transaction.unfinished {
+                if case .verified(let t)=item,let plan=word(t){return plan}
+            }
+            return "none"
+        }
+        print("PURCHASE STORE iOS \(UIDevice.current.systemVersion) \(first) list, asked again: \(real.map{$0 ? "plan":"none"} ?? "no answer"), latest: \(last ?? "no answer"), unfinished: \(open ?? "no answer")")
     }
     /// The same list, and what it answers is written down for the note of a failure.
     private static func noted(_ list:@escaping @Sendable (UInt64?) async -> SubscriptionAccess.Proof?) -> @Sendable (UInt64?) async -> SubscriptionAccess.Proof? {
         return {passed in
             let question=ListLog.shared.asked(),since=Date()
+            let silence=Task{
+                try await Task.sleep(for:.seconds(6))
+                await compared("silent",since)
+            }
+            defer{silence.cancel()}
             let plan=await list(passed)
             ListLog.shared.heard(question,plan==nil ? "empty":"plan")
-            if plan==nil,passed==nil{Task{await compared(since)}}
+            if plan==nil,passed==nil{Task{await compared("empty",since)}}
             return plan
         }
     }
