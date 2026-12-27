@@ -101,6 +101,12 @@ html[data-ui-v3] #u-hub .v3-acct .v3-plan{margin-left:auto}
 @media (max-width:920px){html[data-ui-v3] #u-hub .v3-acct .v3-plan{margin-left:0}}
 @media (min-width:761px) and (max-width:920px){html[data-ui-v3] #u-hub .v3-acct .v3-plan{margin-right:50%}}   /* a tablet held upright: always its own row, whatever the text beside Sign out measures */
 html[data-ui-v3] #u-hub .v3-acct button{min-height:44px;margin-top:10px;padding:0 16px;border:0;border-radius:var(--sc-r-md);background:none;color:var(--sc-text);font:600 15px/1 var(--sc-font);box-shadow:var(--sc-ring);cursor:pointer}
+/* the iPhone app in the App Store (account.js, mark "store"): a row of its own under Account, so nothing in that card moves */
+html[data-ui-v3] #u-hub #hub-tools-section .v3-getapp{display:flex;align-items:center;justify-content:space-between;gap:12px 16px;flex-wrap:wrap;margin:0 0 16px;padding:16px 22px}
+html[data-ui-v3] #u-hub #hub-tools-section .v3-getapp h2{margin:0;font-size:16px}
+html[data-ui-v3] #u-hub #hub-tools-section .v3-getapp p{margin:3px 0 0}
+html[data-ui-v3] #u-hub #hub-tools-section .v3-getapp a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:var(--sc-r-md);color:var(--sc-text);font:600 15px/1 var(--sc-font);text-decoration:none;box-shadow:var(--sc-ring)}
+html[data-ui-v3] #u-hub #hub-tools-section .v3-getapp a:hover{background:var(--sc-s2)}
 /* while Tools or Alerts is open, the centre column and its title sit on the v3 ground too (light theme: the hub's own frame is dark-only
    in this design; scoped by :has to these two sections, so the board and every other section keep their own group's styling) */
 html[data-ui-v3] #u-hub #hub-center:has(#hub-tools-section:not([hidden]),#hub-alerts-section:not([hidden])){background:var(--sc-bg);color:var(--sc-text)}

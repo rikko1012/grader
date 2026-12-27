@@ -23,15 +23,15 @@ def test_finished_parts_are_on_and_waiting_parts_are_off():
     assert marked() == sorted(ui_v3.LAUNCH)
     assert not set(ui_v3.LAUNCH) & set(ui_v3.LAUNCH_WAIT)
     assert {"calmedge", "evline", "evtop", "folding", "tour5", "why"} <= set(ui_v3.LAUNCH)     # owner, Dec 24: "Turn it all on"
-    assert "store" in ui_v3.LAUNCH_WAIT                                                        # until the App Store page is there
+    assert "store" in ui_v3.LAUNCH                                                             # the App Store page is up since Dec 27, 2026 (UTC)
 
 
 def test_a_switch_changes_the_very_next_page(monkeypatch):
     marked()                                                      # the page is kept: the kept copy must not win
-    monkeypatch.setenv("SCOUT_LAUNCH_ON", "store, facts")
+    monkeypatch.setenv("SCOUT_LAUNCH_ON", "when, facts")
     monkeypatch.setenv("SCOUT_LAUNCH_OFF", "slide,why")
     got = marked()
-    assert "store" in got and "facts" in got and "tour5" in got and "why" not in got and "slide" not in got and "crest" in got
+    assert "when" in got and "facts" in got and "tour5" in got and "why" not in got and "slide" not in got and "crest" in got
     monkeypatch.setenv("SCOUT_LAUNCH_OFF", "all")
     assert marked() == []
 

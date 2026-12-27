@@ -127,8 +127,9 @@ def test_request_path_follows_the_switch_and_keeps_one_bytes_object(page, monkey
 
 
 @pytest.mark.parametrize("round_1223", ["0", "1"], ids=["third-pass", "with-1223-and-hero"])
-def test_the_app_store_line_waits_for_its_mark_and_changes_both_places(page, monkeypatch, round_1223):
-    """launch-1225 4.3a: "nothing to install" stays until SCOUT_LAUNCH_ON=store, then it is gone everywhere, on the very next request."""
+def test_the_app_store_link_is_there_and_its_switch_gives_the_page_before(page, monkeypatch, round_1223):
+    """The app is in the App Store since Dec 27, 2026 (UTC): "nothing to install" is gone everywhere. SCOUT_LAUNCH_OFF=store = the page before, on the
+    very next request."""
     monkeypatch.setenv("SCOUT_LANDING_1223", round_1223)
     monkeypatch.setenv("SCOUT_HOME_HERO", round_1223)
     for k in ("SCOUT_LAUNCH_ON", "SCOUT_LAUNCH_OFF"):
@@ -136,15 +137,22 @@ def test_the_app_store_line_waits_for_its_mark_and_changes_both_places(page, mon
     landing_v3.reset()
     get = lambda: landing_v3.page(page, JOIN).decode("utf-8")
     raw = landing_multi3.TEMPLATE.read_text(encoding="utf-8")
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "store")
     off = get()
-    assert NEW3.split('"')[0] in off and len(re.findall("(?i)nothing to install", words(off))) >= 2 and "App Store" not in off
-    monkeypatch.setenv("SCOUT_LAUNCH_ON", "tour5,store")
+    assert NEW3.split('"')[0] in off and len(re.findall("(?i)nothing to install", words(off))) >= 2 and "App Store" not in off and "apps.apple.com" not in off
+    monkeypatch.delenv("SCOUT_LAUNCH_OFF")
     on = get()                                                       # the kept page does not win
+    assert set(re.findall(r'<a[^>]*href="(https://apps\.apple\.com[^"]*)"', on)) == {landing_multi3.STORE_URL} and on.count(landing_multi3.STORE_URL) == 3
+    assert "apps.apple.com" not in "".join(re.findall(r'<script type="application/ld\+json">.*?</script>', on, re.S))      # search engines read the words, no tags
     assert not re.search("(?i)to install", on) and all(raw.count(old) == 1 and on.count(now) >= 1 for old, now in landing_multi3.STORE)
     assert not hits(words(on)) and "App Store" in words(on)
     back = on
     for old, now in landing_multi3.STORE:                            # nothing else changed (the questions for search engines follow the page)
         back = back.replace(now, old)
+    assert back.count(landing_multi3.STORE_CSS) == 1
+    back = back.replace(landing_multi3.STORE_CSS, "")
+    # the words alone for search engines: the same sentence without its link
+    back = back.replace("and on iPhone from the App Store.", "@").replace("Prop Grader runs in your browser on phone and desktop, @", "Prop Grader runs in your browser on phone and desktop. There is nothing to install.")
     assert back == off
     monkeypatch.setenv("SCOUT_LAUNCH_OFF", "store")
     assert get() == off
@@ -271,8 +279,9 @@ def test_head_plans_checkout_and_legal_links_are_the_earlier_pages(page, monkeyp
     # owner 2026-12-19: the third pass carries a "Free Discord" link (header + footer); everything else in the footer is the earlier page's
     DISCORD = '<a href="https://discord.gg/EDS8SapbtH" target="_blank" rel="noopener">Free Discord</a>'
     assert new.count(DISCORD) == 2 and DISCORD not in old
-    assert foot(new).replace(DISCORD, "") == foot(old) and "Not affiliated with" in new and "1-800-GAMBLER" in new
-    assert set(re.findall(r'href="(https?://[^"]+)"', new)) - {"https://discord.gg/EDS8SapbtH"} == set(re.findall(r'href="(https?://[^"]+)"', old)) - {u for u in re.findall(r'href="(https?://[^"]+)"', old) if "fonts.g" in u}
+    APP = landing_multi3._APP % "iPhone app"
+    assert foot(new).count(APP) == 1 and foot(new).replace(DISCORD, "").replace(APP, "") == foot(old) and "Not affiliated with" in new and "1-800-GAMBLER" in new
+    assert set(re.findall(r'href="(https?://[^"]+)"', new)) - {"https://discord.gg/EDS8SapbtH", landing_multi3.STORE_URL} == set(re.findall(r'href="(https?://[^"]+)"', old)) - {u for u in re.findall(r'href="(https?://[^"]+)"', old) if "fonts.g" in u}
     assert plans.words() in re.sub(r"&#x27;", "'", new)
 
 

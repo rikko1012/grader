@@ -123,11 +123,16 @@ def ready():
     return bool(isinstance(doc, dict) and doc.get("sets") and doc.get("cards") and doc.get("builds") and (doc.get("screens") or {}).get("date"))
 
 
-# launch-1225 4.3 (waiting part "store", ui_v3.launch_parts): "nothing to install" is true until the app's page in the App Store is live. On
-# that day SCOUT_LAUNCH_ON=store changes both places at once; until then the page is the same byte for byte.
-STORE = (("Runs in your browser, nothing to install", "Runs in your browser, and on iPhone from the App Store"),
+# launch-1225 4.3 (part "store", ui_v3.launch_parts): the iPhone app is in the App Store since Dec 27, 2026 (UTC). The page says so in the two
+# places that said "nothing to install", with the link, and in the footer. SCOUT_LAUNCH_OFF=store = the page as it was, byte for byte.
+# No button and no banner up here: Apple's plan costs less and leaves out the 1Time Esports plays, and this page sells the plan that has them.
+STORE_URL = "https://apps.apple.com/us/app/prop-grader/id6849933534"
+_APP = f'<a class="appst" href="{STORE_URL}" target="_blank" rel="noopener">%s</a>'
+STORE = (("Runs in your browser, nothing to install", "Runs in your browser, and on iPhone from the " + _APP % "App Store"),
          ("Prop Grader runs in your browser on phone and desktop. There is nothing to install.",
-          "Prop Grader runs in your browser on phone and desktop, and on iPhone from the App Store."))
+          "Prop Grader runs in your browser on phone and desktop, and on iPhone from the " + _APP % "App Store" + "."),
+         ('<nav aria-label="Footer">', '<nav aria-label="Footer">' + _APP % "iPhone app"))
+STORE_CSS = ".appst{color:inherit;text-decoration:underline;text-underline-offset:3px;display:inline-block;padding:14px 0;margin:-14px 0}.foot .appst{text-decoration:none;display:inline-flex;margin:0;padding:0}"
 
 
 def store_on():
@@ -351,6 +356,7 @@ def _template():
     if store_on():
         for old, now in STORE:
             text = text.replace(old, now)
+        text = text.replace("</style>", STORE_CSS + "</style>", 1)
     _CACHE["tpl"] = (mt, text)
     return text
 

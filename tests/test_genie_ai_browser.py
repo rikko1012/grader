@@ -429,7 +429,11 @@ def test_a_choice_that_was_not_saved_says_so_after_a_change_of_side(card, google
         p.wait_for_selector(PANEL)               # the question is answered: nobody writes in genie.db while it is read here
     before, asked = saved(env), len(google.requests)
     p.route("**/api/upgrade/genie", lambda r: (p.wait_for_timeout(900), r.fulfill(status=503, body='{"error": "busy"}', content_type="application/json")))
-    p.locator("#hub-ask-ai").click() if what == "turn off" else press(p, "Allow" if yes else "Not now")
+    if what == "turn off":
+        open_settings(p)
+        p.locator("#hub-ask-ai").click()
+    else:
+        press(p, "Allow" if yes else "Not now")
     with p.expect_response("**/api/upgrade/genie"):
         p.evaluate(UNDER)
         p.locator("#hub-ask-q").fill("half a quest")
@@ -442,7 +446,7 @@ def test_a_choice_that_was_not_saved_says_so_after_a_change_of_side(card, google
     assert p.locator(LOST).count() == 1 and saved(env) == before
     p.unroute("**/api/upgrade/genie")
     p.locator(f"{LOST} button").click()
-    p.wait_for_function("w => document.querySelector('#hub-ask-ai')?.innerText === w", arg="Turn off" if yes else "Change")
+    p.wait_for_function("w => document.querySelector('#hub-ask-ai')?.textContent === w", arg="Turn off" if yes else "Change")
     assert saved(env) == [int(yes)] and "not saved" not in p.locator("#hub-ask").inner_text() and p.locator("#hub-ask-q").input_value() == "half a quest"
     assert len(google.requests) == asked
 
@@ -475,7 +479,7 @@ def test_an_older_choice_that_fails_late_does_not_cover_the_newer_one(card, goog
     typed(p)
     p.wait_for_selector(PANEL)
     press(p, "Allow")
-    p.wait_for_function("document.querySelector('#hub-ask-ai')?.innerText === 'Turn off'")
+    p.wait_for_function("document.querySelector('#hub-ask-ai')?.textContent === 'Turn off'")
     slow[0].fulfill(status=503, body='{"error": "busy"}', content_type="application/json")
     p.wait_for_timeout(400)
     assert saved(env) == [1] and p.locator(LOST).count() == 0
@@ -516,7 +520,7 @@ def test_the_research_sheet_says_it_too_when_the_line_changed(engines, env, goog
         assert saved(env) == []
         p.unroute("**/api/upgrade/genie")
         p.locator(f"{line} button").click()
-        p.wait_for_function("document.querySelector('#u-ask-ai')?.innerText === 'Turn off'")
+        p.wait_for_function("document.querySelector('#u-ask-ai')?.textContent === 'Turn off'")
         assert saved(env) == [1] and p.locator(line).count() == 0
     finally:
         c.close()
@@ -559,14 +563,14 @@ def test_the_research_sheet_asks_too(engines, env, google, engine, w, h, theme):
         p.locator("#u-ask .u-ai-settings summary").click()
         p.locator("#u-ask-ai", has_text="Change").click()
         press(p, "Allow", "#u-ask-perm")
-        p.wait_for_function("document.querySelector('#u-ask-ai')?.innerText === 'Turn off'")
+        p.wait_for_function("document.querySelector('#u-ask-ai')?.textContent === 'Turn off'")
         p.locator("#u-ask-q").fill(ASK)
         p.locator("#u-ask button[type=submit]").click()
         p.wait_for_function("document.querySelector('#u-ask').innerText.includes('23 of 25')")
         assert len(google.requests) == 1 and saved(env) == [1] and "saved projection" in p.locator("#u-ask-out").inner_text()
         fits(p, ".u-gem-line", 1)
         p.locator("#u-ask-ai").click()
-        p.wait_for_function("document.querySelector('#u-ask-ai')?.innerText === 'Change'")
+        p.wait_for_function("document.querySelector('#u-ask-ai')?.textContent === 'Change'")
         assert saved(env) == [0] and not errors, errors
     finally:
         c.close()
@@ -592,7 +596,7 @@ def test_the_research_sheets_switch_is_repainted_when_the_line_changed_before_it
         p.locator("#u-ask-ai").click()
         with p.expect_response("**/api/upgrade/genie"):
             p.evaluate("document.querySelector('#u-drawer [data-u=pline][aria-pressed=false]').click()")
-        p.wait_for_function("document.querySelector('#u-ask-ai')?.innerText === 'Change'", timeout=3000)
+        p.wait_for_function("document.querySelector('#u-ask-ai')?.textContent === 'Change'", timeout=3000)
         assert saved(env) == [0]
     finally:
         c.close()

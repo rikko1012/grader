@@ -167,7 +167,7 @@ html[data-ui-v3][data-v3-page] #u-hub #hub-picks-section .v3c-saw {
 
 /* The account and game lines have distinct grouped controls. Keep the game
    table's own scroll region and any errors inside the same card. */
-html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section :is(.v3-acct,.h-prefs,.h-tool-grid>article,.h-tools-alerts),
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section :is(.v3-acct,.v3-getapp,.h-prefs,.h-tool-grid>article,.h-tools-alerts),
 html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section #hub-game-prices,
 html[data-ui-v3][data-v3-page] #u-hub #hub-alerts-section #hub-alerts-body {
   padding:clamp(16px,2vw,22px);border:0;border-radius:var(--pg-r);background:var(--sc-s1);
@@ -175,7 +175,7 @@ html[data-ui-v3][data-v3-page] #u-hub #hub-alerts-section #hub-alerts-body {
 }
 html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section section.v3-acct {background:var(--pg-stripe)}
 html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section .v3-acct>div {min-width:0;overflow-wrap:anywhere}
-html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section .v3-acct a {
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section :is(.v3-acct,.v3-getapp) a {
   background:var(--sc-s1);box-shadow:inset 0 0 0 1px var(--sc-edge)
 }
 html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section #hub-game-prices {margin:0 0 16px}

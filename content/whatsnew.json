@@ -4,6 +4,9 @@
   "discord_url": "https://discord.gg/EDS8SapbtH",
   "videos": {"board": null, "card": null, "games": null, "heat": null, "discrepancies": null, "split": null, "ev": null},
   "entries": [
+    {"id": "iphone-app", "date": "2026-12-26", "title": "Prop Grader is on the App Store",
+     "text": "Install Prop Grader on your iPhone and sign in with the same account. Your plan, your board and your tracked picks are there too.",
+     "link": "/#/tools?v3=account", "sports": []},
     {"id": "build-modes", "date": "2026-12-17", "title": "More ways to Auto-build",
      "text": "Auto-build adds Correlated, One game, Build around a pick, Starting soon, Watchlist and Mixed sports next to Top picks. Every leg still shows its Grader chance.",
      "link": "/#/slips", "sports": []},

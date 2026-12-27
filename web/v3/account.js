@@ -33,6 +33,19 @@
     put(a);
   }
 
+  /* the iPhone app is in the App Store (mark "store"): a row of its own under Account for a member who has this page open in a browser, never
+     inside the app itself and not on Android. The same sign-in opens it there. */
+  var ROOT = document.documentElement;
+  var APP = (' ' + (ROOT.dataset.launch || '') + ' ').indexOf(' store ') >= 0 && !/Android/.test(navigator.userAgent) && !ROOT.hasAttribute('data-pg-iphone');
+  function getApp(sec) {
+    var row = document.createElement('section');
+    row.className = 'v3-getapp';
+    row.setAttribute('aria-labelledby', 'v3-getapp-t');
+    row.innerHTML = '<div><h2 id="v3-getapp-t">Prop Grader for iPhone</h2><p>Sign in with the same account.</p></div>' +
+      '<a href="https://apps.apple.com/us/app/prop-grader/id6849933534" target="_blank" rel="noopener">Open the App Store</a>';
+    sec.insertAdjacentElement('afterend', row);
+  }
+
   function card(hub) {
     var body = hub.querySelector('#hub-tools-body');
     if (!body || body.querySelector('.v3-acct')) return;
@@ -55,6 +68,7 @@
       } else if (CANCEL) plan(sec, 'https://apps.apple.com/account/subscriptions');
     } else if (CANCEL) plan(sec, 'https://whop.com/@me/settings/memberships');
     body.insertBefore(sec, body.firstChild);
+    if (APP && !body.querySelector('.v3-getapp')) getApp(sec);
   }
 
   /* journey 2026-11-30 (owner brief section 8): a Sign in / Check again link on a member page (the CS2 gate, the LoL and sports gates)

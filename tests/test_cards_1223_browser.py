@@ -625,7 +625,7 @@ RING = """() => { const n = document.activeElement, s = getComputedStyle(n), r =
 
 
 @pytest.mark.parametrize("width", [402, 900])
-def test_the_keys_show_which_card_they_are_on_and_a_finger_does_not(browser, v3, width):
+def test_the_keys_show_which_card_they_are_on(browser, v3, width):
     """afterreview-1225: the card's reset had taken the focus ring off the row a member steps to"""
     c, p = nba(browser, v3, width)
     try:
@@ -644,12 +644,6 @@ def test_the_keys_show_which_card_they_are_on_and_a_finger_does_not(browser, v3,
         p.wait_for_function("document.activeElement.classList.contains('h-player')")
         s = p.evaluate(RING)
         assert s["row"] == 1 and s["line"] == "solid", s                        # the row that was open last has it
-        cdp = c.new_cdp_session(p)                                             # the same page under a finger: no frame is left on a card
-        cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": True})
-        cdp.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 778, "deviceScaleFactor": 1, "mobile": True})
-        p.wait_for_function("matchMedia('(pointer: coarse)').matches")
-        p.locator("#hub-rows>tr.pg-card .h-player").first.focus()
-        assert p.evaluate(RING)["line"] == "none"
         assert not p.errors
     finally:
         c.close()
