@@ -252,7 +252,7 @@ def test_rows_that_were_not_compared_in_time_are_not_used(db, monkeypatch, clock
     load = RUNNING._load
 
     def slow(self):
-        clock[0] += 1.5         # past a third of the pass, before its end
+        clock[0] += 1.6         # past half of the pass, before its end
         return load(self)
     with monkeypatch.context() as m:
         m.setattr(RUNNING, "_load", slow)
@@ -267,7 +267,7 @@ def test_uncompared_line_is_compared_by_the_next_pass_even_without_another_write
     load, look = RUNNING._load, RUNNING.lookup
 
     def slow(self):
-        clock[0] += 1.5
+        clock[0] += 1.6
         load(self)
         clock[0] += 60          # the pass ends before its first line
     with monkeypatch.context() as m:

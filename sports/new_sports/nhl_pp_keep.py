@@ -154,24 +154,23 @@ class Kept(Facts):
         if version != VERSION or not 0 <= wire.ts(self.at) - wire.ts(checked) < LIFE:
             return
         self.seen = wire.ts(seen)
-        # Neither file was written: the same rows, without one query.
-        same = stamps == [self.box.stamp, self.rink.stamp if self.rink else None]
+        # A file nobody wrote holds the same rows, without one query. Most writes touch only the box file.
+        same_box = bool(stamps) and stamps[0] == self.box.stamp
+        same_rink = bool(stamps) and self.rink is not None and stamps[1] == self.rink.stamp
         for i, line in enumerate(self.lines):
             binding, pid, box, split, games, offers = _block(line)
-            if same:
-                self.marks[binding] = box, split
-            elif time.monotonic() >= self.stop:
+            if not (same_box and same_rink) and time.monotonic() >= self.stop:
                 # Not compared yet: no use in this pass. His earlier marks stay with the line for the next one.
                 self.marks[binding] = box, split
                 for key, (detail, values) in offers.items():
                     self.spare[key] = detail, i
                 continue
-            else:
-                new = self.box.added(pid, box)
-                more = self.rink.added(pid, split) if self.rink and split else None
-                self.marks[binding] = self.box.mark(pid), self.rink.mark(pid) if self.rink else None
+            new = [] if same_box else self.box.added(pid, box)
+            more = [] if same_rink else self.rink.added(pid, split) if self.rink and split else None
+            self.marks[binding] = (box if same_box else self.box.mark(pid),
+                                   split if same_rink else self.rink.mark(pid) if self.rink else None)
             for key, (detail, values) in offers.items():
-                if same or (_same_list(new, games, values) and (not detail or _same_list(more, games, values))):
+                if _same_list(new, games, values) and (not detail or _same_list(more, games, values)):
                     self.ready[key] = detail, i
                 else:
                     self.stale += 1

@@ -506,9 +506,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             and rows[0].get("_ladder_key") and os.getenv("SPORTS_NHL_PP_FACTS_1227", "1") == "1"):
         from . import nhl_pp_facts, nhl_pp_keep
         if nhl_pp_keep.enabled():
-            # Compare each skater's own rows. At most a third of this pass's time, the rest waits for the next one.
+            # Compare each skater's own rows. At most half of this pass's time, the rest waits for the next one.
             now = time.monotonic()
-            archived_games = nhl_pp_keep.Kept(directory, history, as_of, now + max(0, end - now) / 3)
+            archived_games = nhl_pp_keep.Kept(directory, history, as_of, now + max(0, end - now) / 2)
         else:
             archived_games = nhl_pp_facts.Facts(directory, history, as_of)
     large_nhl = cold and len(ordered) >= 400 and os.getenv("SPORTS_NHL_SHARED_PAGES_1226", "1") == "1"
