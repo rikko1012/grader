@@ -4286,11 +4286,12 @@ export function mount(C) {
       const kin=!!current&&kinMoved(current,before.get(current.sport)), pull=kin&&kinLeft();                             /* pull: another line of the prop moved while the card waits with its numbers */
       const priced=pull||other&&C.offerOf(was)!==C.offerOf(current);
       const most=!was||!current?0:priced?lineMoment(before.get(current.sport)?.recs,R.boards[current.sport]?.recs):cardAt&&taken(cardAt,current)?LINE_MS:cardAt&&['side','grade','units'].every(k=>cardAt.scout[k]===current.scout[k])?READ_MS:SIDE_MS;
+      const again=LINES_ON()&&!live&&!shown&&!!current&&H.detailState==='error'&&!H.detailReload;      /* live5-1227: a reading that did not come is asked for again at every timed look, not only by the button */
       const next=cardNext;let drawn=false;cardNext=null;
       if(next&&current&&key(next.record)===H.detail&&detailRev(next.record)===want&&C.sameShown(next.record,current)){      /* the row says now what the last reading said before it */
         clearPendingLine();H.detailSeq++;Object.assign(H,{detailDoc:stillOn(H.detailDoc,next),detailRev:want,detailIssue:null,detailState:'ready',detailReload:null});drawn=true;paintDetail();
       }
-      else if((shown||activeRev)&&(!current||want!==activeRev||historyArrived||H.detailDoc?.kept&&!live||due||pull)){
+      else if((shown||activeRev)&&(!current||want!==activeRev||historyArrived||H.detailDoc?.kept&&!live||due||pull||again)){
         if(!current){clearPendingLine();H.detailDoc=null;H.detailRev=null;H.detailIssue='removed';H.detailState='error';H.detailReload=null;H.detailSeq++;paintDetail();}
         else if(H.detailReload!==want||ours&&due||pull){
           clearPendingLine();H.awaitingHistory=waitingHistory(current);H.detailReload=want;const seq=++H.detailSeq,id=H.detail;

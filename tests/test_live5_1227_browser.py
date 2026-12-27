@@ -88,6 +88,33 @@ def test_a_card_stays_whole_however_long_its_reading_takes(engine, world, sport,
     f.g.c.close()
 
 
+def test_a_card_whose_reading_failed_is_whole_again_after_the_next_timed_look(engine, world):  # noqa: F811
+    """a refusal that no waiting helps: main's card with its button. The next timed look reads it again, once, without a press"""
+    f = Flow(engine, world, PHONE, "lol", rnd=.05).start()
+    f.p.evaluate(TAB, "evidence")
+    f.p.wait_for_timeout(600)
+    f.p.evaluate(PARTS)
+    asked = []
+
+    def answer(route):
+        asked.append(1)
+        if len(asked) == 1:
+            return route.fulfill(status=500, content_type="application/json", body='{"error":"unavailable"}')
+        route.continue_()
+    f.p.route("**/api/upgrade/line?*", answer)
+    f.change(lambda: put(world, "lol", S["lol"]["both"]), wait=0)
+    f.p.locator('#hub-detail [data-hub="detail-retry"]').wait_for(timeout=20000)
+    assert len(asked) == 1
+    f.p.wait_for_function("()=>!document.querySelector('#hub-detail [data-hub=\"detail-retry\"]')", timeout=80000)
+    f.p.wait_for_timeout(1200)
+    parts = f.p.evaluate("()=>__parts")
+    f.p.unroute_all(behavior="ignoreErrors")
+    assert set(parts[0][1].split(" ")) == set(parts[-1][1].split(" ")) and len(asked) == 2, (parts[0][1], parts[-1][1], len(asked))
+    to = S["lol"]["both"]
+    assert f"{to['proj']:g} vs {to['line']:g}" in parts[-1][2], parts[-1][2]
+    f.g.c.close()
+
+
 def test_a_page_asleep_asks_nothing_for_its_card_and_goes_on_when_it_wakes(engine, world):  # noqa: F811
     f = Flow(engine, world, PHONE, "lol", rnd=.05).start()
     f.p.evaluate(TAB, "evidence")
