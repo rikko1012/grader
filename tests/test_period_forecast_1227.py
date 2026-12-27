@@ -133,3 +133,41 @@ def test_switch_off_reads_the_average_again(monkeypatch):
     got = g.view(r)
     got["scout"].pop("period_forecast")
     assert {k: v for k, v in got["scout"].items() if k != "stake_reason"} == {k: v for k, v in g.view(plain)["scout"].items() if k != "stake_reason"}
+
+
+@pytest.mark.parametrize("unsupported", ["0", "1"])
+def test_the_same_player_under_another_apps_id_is_held_too(monkeypatch, unsupported):
+    """His line there has no history of its own. It shares the prop's number, so it shares the 0U and the sentence."""
+    monkeypatch.setenv(FLAG, "1")
+    monkeypatch.setenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", unsupported)
+    read = g.Read("nba", "rebounds", "Rebounds")
+    read.add(source("nba", "rebounds", "q1", 4.))
+    other = source("nba", "rebounds", "q1", 4., app="underdog")
+    del other["scout"]["period_forecast"]
+    other["history"] = None
+    s = g._supported_stake(g._view(other, read), other)["scout"]
+    assert s["projection"] == round(pf.typical("nba|rebounds|q1", 4.), 2) and s["period_forecast"]["mean"] == 4.
+    assert s["units"] == s["units_model"] == 0 and s["stake_reason"] == "Period projection for research. Stake 0U."
+
+
+def test_the_index_keeps_the_raw_mean_not_the_corrected_one(monkeypatch):
+    """pa-1b pulls the shown NFL number toward the line. The period shares were tested on the mean before it."""
+    import workspace_sports as ws
+    ca = {"po": .43, "pu": .57, "pp": 0., "raw": [.25, .75, 0.], "v": "pa-1b:2026-12-14", "mode": "L", "mu": 55.5, "mu0": 48.}
+    m = {"e": "e1", "pid": "p1", "n": "A Player", "st": "rec_yds", "sc": "full_game", "tm": "SF", "k": "e1|p1|rec_yds|full_game"}
+
+    def item(b=None, tp=1, **q):
+        doc = {"events": {"e1": {"start_utc": "2027-01-03T18:00:00Z"}}, "stats": {}, "fc": {"f1": {"m": "sm-1", "mu": 48., "po": .25, "pu": .75, "pp": 0., "tp": tp}}}
+        quote = dict({"p": "underdog", "l": 60.5, "v": "balanced", "o": [1, 1], "r": "r1", "f": "f1", "ca": ca, "x": {"b": b, "t": "held"} if b else {}}, **q)
+        rec, x = ws.record_of("nfl", doc, m, quote, {})
+        return rec, x
+    monkeypatch.setenv(FLAG, "1")
+    rec, x = item()
+    assert rec["scout"]["projection"] == 55.5 and x["pj"] == 48.
+    assert item("cap")[1]["pj"] == 48.                       # about a price, not about the player
+    for code in ("ratio_high", "ratio_low", "role_high", "role_low", "floor", "certain", "thin", "stale", "av_out"):
+        assert item(code)[1]["pj"] == 0, code
+    assert item(tp=None)[1]["pj"] == 0
+    monkeypatch.setenv(FLAG, "0")
+    off, y = item()
+    assert "pj" not in y and off == rec

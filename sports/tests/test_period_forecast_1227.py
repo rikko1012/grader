@@ -40,3 +40,34 @@ def test_sums_are_the_same_games(monkeypatch):
     key = research.binding("nfl", rows[0])
     assert sums[key] == [122, 102, 80] and research.binding("nfl", rows[1]) not in sums
     assert sum(v for _, _, v in plain[key][1]) == sums[key][1]
+
+
+def test_the_file_carries_the_sums_only_when_they_fit(tmp_path, monkeypatch):
+    import json
+    from sports import listed
+    from sports.tests.test_period_inventory_1213 import game_db
+    monkeypatch.setenv("SCOUT_PERIOD_LISTINGS", "1")
+    root = tmp_path / "new_sports"
+    root.mkdir()
+    game_db(tmp_path / "games.db").close()
+    r = listed.make_row("line", NOW + 200, "game", "1", "One Player", "GSW", "SAS", "G", "points", "Points", "full_game", 5.5, True, True)
+    listed.write(root, "nba", "prizepicks", dict(v=1, league="nba", book="prizepicks", at=NOW, rows=[r]))
+    key, real = research.binding("nba", r), research.compute
+
+    def compute(*a, sums=None, **kw):
+        out = real(*a, **kw)
+        if sums is not None:
+            sums.update({key: [60, 31, 14], "not published": [1, 1, 1]})
+        return out
+    monkeypatch.setattr(research, "compute", compute)
+
+    def written(flag):
+        monkeypatch.setenv(FLAG, flag)
+        final = root / "listed-nba-stats.json"
+        final.unlink(missing_ok=True)
+        assert research.run(root, at=NOW) == {"nba": 1}
+        return final.read_bytes()
+    off, on = written("0"), written("1")
+    assert json.loads(on) == dict(json.loads(off), period_sums={key: [60, 31, 14]})
+    monkeypatch.setattr(research, "WIRE_LIMIT", len(on) - 1)
+    assert written("1") == off

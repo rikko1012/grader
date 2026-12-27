@@ -187,7 +187,7 @@ def _apply(rec, original):
         why, detail = raw.get("no_stake") or s.get("no_stake") or "model_hold", "The model has a hold on this offer."
     elif inventory:
         why, detail = "unmatched_forecast", "Research only. No sport model forecast matches this offer."
-        if raw.get("period_forecast"):                     # the sentence of grade_every._supported_stake, without its stake
+        if raw.get("period_forecast") or s.get("period_forecast"):                     # the sentence of grade_every._supported_stake, without its stake
             detail = period_forecast.RESEARCH
     elif ap in SOURCE_ONLY or q is None:
         why, detail = "source_only", "This estimate lacks a priced forecast."

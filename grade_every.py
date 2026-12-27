@@ -214,7 +214,7 @@ def _supported_stake(rec, original):
     s = rec.get("scout") or {}
     source = original or rec
     raw = source.get("scout") or {}
-    period = s.get("ga") == MARK and bool(raw.get("period_forecast"))      # sm-1p: a projection for research, never a stake, whatever the switch below says
+    period = s.get("ga") == MARK and bool(raw.get("period_forecast") or s.get("period_forecast"))      # sm-1p: a projection for research, never a stake, whatever the switch below says
     if not (_num(s.get("units")) and s["units"] > 0 and (period or _zero_unsupported()) and enabled()):
         return rec
     usual = s.get("ga") == MARK and s.get("ap") == "usual" and not _num(s.get("projection"))
@@ -1984,6 +1984,8 @@ def _view(rec, read=None, now=None):
             new["p_under" if one[0] == "over" else "p_over"] = None
     if mid is not None:
         new["projection"] = round(mid, 2)
+    if read.period:                                          # also on a line whose app names the player differently: the same 0U and sentence
+        new["period_forecast"] = period_forecast.block(*read.period)
     if _short(rec, side):
         new["pays_less"] = True
     if not new.get("model_version"):

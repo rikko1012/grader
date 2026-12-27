@@ -133,6 +133,10 @@ def typical(key, mu):
     return 0.
 
 
+def block(part, mean):
+    return {"model": MODEL, "part": part, "mean": mean}
+
+
 def read(block):
     """(part, mean) of a record's block, or None."""
     if not isinstance(block, dict) or block.get("model") != MODEL or block.get("part") not in fitted():
@@ -169,5 +173,5 @@ def attach(rec, full, sums):
     m, p, ev = rec["market"], rec["player"], rec["event"]
     mu = mean(rec["sport"], m["stat"], m["period"], p.get("role"), full.get((ev["id"], p["id"], m["stat"])), sums)
     if mu is not None:
-        rec["scout"]["period_forecast"] = {"model": MODEL, "part": part(rec["sport"], m["stat"], m["period"]), "mean": mu}
+        rec["scout"]["period_forecast"] = block(part(rec["sport"], m["stat"], m["period"]), mu)
     return mu

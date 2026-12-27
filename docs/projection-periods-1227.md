@@ -83,3 +83,11 @@ the typical lines (new minus old). Attached = both rules met.
   they keep today's reading. On the players inside it the gain was -.4% (-1.8%, 1.1%): too few games to show it there.
 - Settled real lines, Dec 23 to 25, one per prop and line, both sides offered: NFL 221 lines in 3 games, new side right 51.6%
   (46.6, 58.1), old 52.0%; NBA 498 lines in 15 games, new 52.2% (46.1, 58.5), old 51.2%. Break-even is near 54%. Not proven against lines.
+- On those settled NFL lines the log loss of the printed chance was worse than today's: +.003 (.001, .007). NBA -.001 (-.006, .004).
+- Check after the test, no choice changed by it. The service looks at a player's last 20 games and leaves out those whose play log does not
+  match the box score; the test above reached further back instead. Scored again with the service's own window for the average and the share
+  (NFL 6,574 rows, NBA 44,065 used): every attached part still meets both rules, e.g. NFL receiving yards 1st quarter -.21 (-.33, -.09),
+  1st half -.22 (-.39, -.05), rushing yards 1st half -.41 (-.78, -.07), receptions -.018 and -.016. Rushing yards 1st quarter still
+  fails (-.09, -.36 to .18). Passing yards 1st half would pass (-1.26, -2.38 to -.11); it failed the test written down first, so it stays out.
+- A player can have another id in one app. His line there has no history of its own and is read from the same number, so it carries the same
+  block, 0U and sentence.
