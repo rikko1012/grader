@@ -290,7 +290,9 @@
     if (action === 'subscribe' && direct()) window.pgPurchase = straight ? purchase : undefined;
     if (!$('opened')) stopCheck();
     const command = {action, plan: APPLE.includes(plan) ? plan : 'monthly', next: BOARD};
-    if (straight && window.pgPurchaseAck === 1) command.attempt = 'tour-' + (++attemptCount);
+    // Each new page starts its counter at one. Late responses must not reuse that first tap.
+    if (straight && window.pgPurchaseAck === 1) command.attempt = window.crypto?.randomUUID?.() ||
+      'tour-' + (performance.timeOrigin || Date.now()) + '-' + (++attemptCount);
     if (!send('pgPurchase', command)) { delete page.dataset.restore; if (S.step === T.LAST) dock(); return; }
     if (straight) {
       directTap = {plan, price, attempt: command.attempt};
@@ -321,7 +323,7 @@
   let phase = '', since = 0, guard = 0, fault = '', shut = false, up = false, ordered = '', deaf = 0;
   // New shells honor a refusal before Apple's sheet opens. Earlier shells need
   // to stay on the checking screen until a reply or the existing timeout.
-  let directTap = null, attemptCount = 0;
+  let directTap = null, confirmedTap = null, attemptCount = 0;
   const beforeSheet = () => directTap && !directTap.confirmed;
   const ordering = () => ['asked', 'checking', 'confirm', 'opening'].includes(phase);
   const quiet = () => { fault = hint = ''; shut = false; };
@@ -353,7 +355,11 @@
         return false;
       }
     }
-    if (to === 'confirm' && directTap) directTap.confirmed = true;
+    if (to === 'confirm' && directTap) { directTap.confirmed = true; confirmedTap = directTap; }
+    // A newer tap can still be waiting for a busy reply when Apple's earlier order arrives.
+    // Keep its own renewal terms and explicit retry together. A stale wait cannot undo approval.
+    if (to === 'pending' && paid()) return true;
+    if ((to === 'pending' || to === 'opening') && m.attempt && m.attempt === confirmedTap?.attempt) ordered = confirmedTap.plan;
     if (to !== 'checking' && to !== 'confirm') directTap = null;
     if (busy) interrupt();      // a late reply from an earlier order supersedes a tap still waiting on Whop
     if (to === 'opening') { ['Open', 'Took', 'Due'].forEach(k => keep(k, false)); keep('Paid', true); quiet(); turnTo(to); enter(); return; }
