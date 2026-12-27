@@ -35,6 +35,9 @@ func waitFor<Answer:Sendable>(_ seconds:Int,_ ask:@escaping @Sendable () async -
     }
 }
 
+/// Our server is busy and names the seconds to stay away. For everybody who waits it is a failed delivery like any other.
+private struct Later:Error {let seconds:TimeInterval}
+
 // Never expose a signed transaction or session cookie to JavaScript, logs or shared caches.
 enum AppleMemberAPI {
     static func environment(_ value:AppStore.Environment)->String {
@@ -104,6 +107,9 @@ enum AppleMemberAPI {
             if renewing != nil && no.reason != "renewal_ended"{throw AccessIssue.delivery}
             throw AccessIssue.ended
         }
+        if [429,503].contains(http.statusCode),let text=http.value(forHTTPHeaderField:"Retry-After"),let wait=Double(text),wait>0 {
+            throw Later(seconds:min(wait,3600))
+        }
         struct Grant:Decodable {let ok:Bool;let renewed:Bool?}
         guard http.statusCode==200,let grant=try? JSONDecoder().decode(Grant.self,from:data),grant.ok,
               renewing==nil || grant.renewed==true,
@@ -143,13 +149,27 @@ enum AppleMemberAPI {
     private var again:Task<Void,Never>?
     private var byItself=false               // what the app is busy with now is its own look: nobody has tapped for it
     private var turned:UInt64?               // the purchase record our server said no to when the app asked by itself: not again in this run
-    private var unheard=false                // the app was opened without a session, and Apple's list still owes an answer. Any tap ends that
+    private var unheard=false                // the app was opened without a session, and no plan has opened the board yet. A tap does not end that
+    private var looking=false                // the app's own question to Apple's list is under way
+    private var silent=false                 // and the last one had no answer
+    private var misses=0                     // so often in a row our server had no answer when the app asked it by itself
+    private var rest=Date.distantPast        // and until then it is not asked that way again
     private var over:UInt64?                 // the purchase record whose end the member has been shown
     /// So long our server may call a plan ended that Apple sold here: Apple's own answer to it can come late.
     static var grace:TimeInterval=600
-    /// An approval our server could not take, or a list of Apple's that gave no answer: asked again after so many seconds, and whenever the
-    /// app is opened.
+    /// An approval our server could not take is asked again after so many seconds, and whenever the app is opened. So is Apple's list for a phone
+    /// without a session, and there the last pause goes on for as long as the signed-out page is open.
     static var pauses:[TimeInterval]=[10,10,20,20,30]
+    /// Our server's word about a plan, a deleted account among them. The looks end with it: from then on only an opening of the app takes one.
+    private static let refusals:[AccessIssue]=[.ended,.billing,.verification]
+    /// Apple's list is on the phone, our server is not. After the first six questions without an answer it gets more and more time between two
+    /// of the app's own, up to five minutes, also when the app is opened again.
+    static func rest(after misses:Int)->TimeInterval {misses<6 ? 0:min(300,Double(60<<min(misses-6,3)))}
+    private func missed(_ error:Error) {
+        if (error as? URLError)?.code == .notConnectedToInternet{return}          // it never left the phone
+        misses+=1
+        rest=Date().addingTimeInterval(max(Self.rest(after:misses),(error as? Later)?.seconds ?? 0))
+    }
     private static let awaitingKey="pg.apple.awaiting"
     /// This person went to Apple's payment sheet and has no board yet. Apple can sell the plan after that sheet has closed: approval by a
     /// parent, a bank's own check, the app closed in between. Kept across launches and while the sign-in is open, given up when somebody
@@ -165,18 +185,19 @@ enum AppleMemberAPI {
     func cancel() {
         stop()
         awaiting=false;destination=nil;arrived=nil;sure=nil;refused=nil;tried=nil;turned=nil;over=nil
+        unheard=false;misses=0;rest = .distantPast
         again?.cancel()
     }
     /// Ends what the app is doing now. The person is still the same: a plan still on its way opens the board as well.
     func stop() {
-        operation=UUID();busy=false;byItself=false;unheard=false;lastRefresh=nil
+        operation=UUID();busy=false;byItself=false;looking=false;lastRefresh=nil
         restoreRequested=false;loadingPlans=false;checkingApproval=false;asker=nil;stage=nil
     }
     /// Our own sheet was closed while the app was only looking something up: that ends here, and every button works again. What Apple's sheet
     /// or a paid plan is about goes on without our sheet.
     func left() {
-        guard busy,asker==nil,owner?.showPlans != true,stage != .confirm,stage != .opening else{return}
-        stop()
+        if busy,asker==nil,owner?.showPlans != true,stage != .confirm,stage != .opening{stop()}
+        goOn()
     }
     /// What the app is doing right now, for a page that asks while it is busy. Nothing if it is not.
     var now:PurchaseState? {PurchaseState.now(busy:busy,stage:stage)}
@@ -350,7 +371,7 @@ enum AppleMemberAPI {
     private func grant(_ proof:Proof, _ cookie:HTTPCookie, target:URL?, op:UUID, replacing:String?=nil) async throws {
         guard operation==op,let owner else{throw AccessIssue.interrupted}
         try await owner.installApple(cookie,destination:target,operation:op,replacing:replacing)
-        if operation==op{lastRefresh=Date();awaiting=false;arrived=nil;sure=nil;unheard=false}
+        if operation==op{lastRefresh=Date();awaiting=false;arrived=nil;sure=nil;unheard=false;misses=0;rest = .distantPast}
         guard case .verified(let t)=proof else{return}
         let _:Bool?=await within(6){
             await t.finish()
@@ -376,6 +397,7 @@ enum AppleMemberAPI {
         // A deliberate purchase or Restore remains a cookie-free exchange.
         do {cookie=try await ticket(proof,op:op,renewing:automatic ? existing:nil,opening:unasked)}
         catch {
+            if unasked,(error as? AccessIssue).map({Self.refusals.contains($0)}) != true{missed(error)}
             guard op==operation else{return}
             let ended=(error as? AccessIssue) == .ended
             if !fresh {
@@ -428,6 +450,7 @@ enum AppleMemberAPI {
     private func after(_ op:UUID) async {
         if op==operation{await settle(op)}
         if op != operation || late{await collect()}
+        goOn()
     }
     private var late:Bool {
         guard case .verified(let t)?=notice() else{return false}
@@ -444,7 +467,11 @@ enum AppleMemberAPI {
             guard op==operation else{return}
             try await action(op,prior?.value)
         } catch {
-            if op==operation {issue=(error as? AccessIssue) ?? .delivery}
+            if op==operation {
+                let no=(error as? AccessIssue) ?? .delivery
+                issue=no
+                if Self.refusals.contains(no){unheard=false}
+            }
         }
     }
 
@@ -604,6 +631,7 @@ enum AppleMemberAPI {
             if asker==nil{await owner?.tell(sold==op ? .opening:.cancelled,"",to:page)}
             await collect()
         }
+        goOn()
     }
     /// A shortcut or a shared line: the place it names opens, if there is a plan for it. False: there is none, and Whop's sign-in may follow.
     func collectBeforeLogin(_ target:URL) async -> Bool {
@@ -613,8 +641,8 @@ enum AppleMemberAPI {
         await collect(launch:target,opened:true)
         // Coming back to the app may have begun the same look a moment earlier: then its end counts here.
         while byItself,op==operation,!Task.isCancelled {try? await Task.sleep(for:.milliseconds(50))}
-        // A shared line stays on the screen meanwhile. Behind a shortcut Whop's sign-in opens now, and that ends the tries.
-        if unheard,!busy{tryLater()}
+        // A shared line stays on the screen meanwhile. Behind a shortcut Whop's sign-in opens now, and the looks wait until it has closed.
+        goOn()
         // A successful delivery installed its own board. A failed delivery
         // with an actual proof now has its recovery sheet, or is tried again
         // by itself. Neither needs Whop.
@@ -627,29 +655,43 @@ enum AppleMemberAPI {
     /// session at all. Only the phone's own list is asked, never AppStore.sync(), and nothing is said when nothing comes of it.
     /// `named`: the plan is in Apple's late answer to an earlier look, and the list is not asked again.
     func collect(again:Bool=false,quiet:Bool=false,launch:URL?=nil,opened:Bool=false,named:Proof?=nil) async {
+        // The question is open from here on, also if somebody is faster than the look: an answer right after the limit counts, and so does a
+        // plan the list leaves out at first. Not after our server's no.
+        if opened,!awaiting,turned==nil,refused==nil,owner?.signedOut==false{unheard=true}
         guard !busy,let owner,owner.canUseApple else{return}
-        let op=operation,waits=awaiting
-        guard waits || opened && owner.mayOpen else{return}
+        let op=operation,waits=awaiting,before=misses
+        guard waits || opened && owner.mayOpen && (launch != nil || !owner.paying) else{return}
         let session=await owner.memberCookie()?.value
         guard op==operation,!busy else{return}
-        if launch != nil || !waits,session != nil{return}
+        if launch != nil || !waits,session != nil {
+            unheard=false                    // the signed-out page is gone
+            return
+        }
         guard PurchaseState.stillExpected(session:session) else{cancel();return}
         let held:Held
         if let named{held = .plan(named)}
+        else if waits || launch != nil{held=await look(passing:refused,opening:waits ? nil:op)}
         else {
-            // The question is open from here on, not only after the limit: an answer right after the limit can be here before this look is over.
-            if !waits{unheard=true}
-            held=await look(passing:refused,opening:waits ? nil:op)
+            // One at a time. The answer to the look under way is the answer to this one as well, unless there was none.
+            if looking {
+                while looking,op==operation,!Task.isCancelled{try? await Task.sleep(for:.milliseconds(50))}
+                guard silent,op==operation,!Task.isCancelled,!busy,arrived==nil,owner.canUseApple,owner.mayOpen else{return}
+            }
+            looking=true
+            held=await look(passing:refused,opening:op)
+            if op==operation {
+                looking=false
+                if case .silent=held{silent=true}else{silent=false}
+            }
         }
         guard op==operation else{return}
-        // "No plan" is an answer as well. Only silence is asked about again, by the one who opened the app: see reopen().
-        if case .silent=held{}else{unheard=false}
         guard awaiting==waits,!busy,owner.canUseApple else{return}
         guard case .plan(let found)=held,case .verified(let t)=found else{return}
         if !waits {
-            // That look can take seconds: a session or our own sheet may have come meanwhile.
+            // That look can take seconds: a session, our own sheet or another question to our server may have come meanwhile.
             let newer=await owner.memberCookie()
-            guard newer==nil,t.id != turned,op==operation,!busy,owner.canUseApple,owner.mayOpen else{return}
+            guard newer==nil,t.id != turned,misses==before,Date()>=rest,op==operation,!busy,owner.canUseApple,owner.mayOpen,
+                  launch != nil || !owner.paying else{return}
             arrived=found;asker=nil
         }
         if let target=launch ?? (waits ? nil:owner.web.url.flatMap(Site.sharedLine)){destination=target}
@@ -666,37 +708,49 @@ enum AppleMemberAPI {
                 return
             }
             arrived=nil
-            if let issue,[.ended,.billing,.verification].contains(issue){turned=t.id}
+            if let issue,Self.refusals.contains(issue){turned=t.id}
             return
         }
         if launch != nil,op==operation,issue != nil{owner.openPlans()}
         // Our own sheet was closed during the question to our server, or Apple has named another plan: once more.
         if op != operation || late,!again{await collect(again:true,quiet:quiet)}
     }
-    /// The app has started or is on the screen again. A list that gives no answer now is asked again after each of the pauses, while the
-    /// signed-out page stays as it is. That ends with an answer, with any tap on a plan, Restore or a sign-in, and with a sign-out.
+    /// The app has started or is on the screen again. Apple's list can be silent then, or leave out a plan that runs: it is asked again after
+    /// each of the pauses, while the signed-out page stays as it is. That ends with a board, with a sign-out and with our server's no.
     func reopen() async {
         await collect(quiet:true,opened:true)
-        if unheard,!busy{tryLater()}
+        goOn()
     }
-    /// Apple's list has answered an opening of the app after the limit. That counts until somebody has tapped, or another look was answered.
+    /// The looks go on, from the first pause: after an opening that found no plan, and after a tap that came to nothing. A sign-in, our own
+    /// sheet, the options or a checkout may still be in front: collect() leaves them alone. Not for a plan that is named already, which has its
+    /// own tries, and not while an approval is awaited.
+    func goOn() {
+        guard unheard,arrived==nil,!awaiting,!busy else{return}
+        tryLater()
+    }
+    /// Apple's list has answered an opening of the app after the limit. A plan counts until somebody has tapped, or the board has opened.
     private func answered(_ held:Held,op:UUID) async {
-        guard unheard,op==operation else{return}
-        guard case .plan(let proof)=held else{unheard=false;return}
+        guard unheard,op==operation,case .plan(let proof)=held else{return}
         await collect(quiet:true,opened:true,named:proof)
     }
     /// Apple has named a plan and our server could not take it, during a restart of it for example, or Apple's list has not answered. Nobody
-    /// taps then: the person still reads that the approval is awaited, or has only opened the app. For somebody who has only opened it, the
-    /// tries belong to that opening: a tap on a plan, Restore or a sign-in ends them, also if nothing came of the tap. An approval that is
-    /// awaited keeps its tries.
+    /// taps then: the person still reads that the approval is awaited, or has only opened the app. For somebody who has only opened it, a tap
+    /// on a plan, Restore or a sign-in ends these tries, and goOn() begins new ones if Apple had named no plan. An approval that is awaited
+    /// keeps its tries. The pauses run on while the phone sleeps, so none are left over: after hours there is one look, at once.
     private func tryLater() {
         let op=operation,waits=awaiting
         again?.cancel()
         again=Task{[weak self] in
-            for pause in Self.pauses {
+            var n=0
+            while true {
+                let usual=Self.pauses
+                // An approval that is awaited has these tries and no more.
+                let next:TimeInterval? = n < usual.count ? usual[n]:(waits ? nil:usual.last)
+                guard let pause=next else{return}
+                n+=1
                 try? await Task.sleep(for:.seconds(pause))
                 guard !Task.isCancelled,let self,waits ? self.awaiting:self.operation==op,
-                      self.arrived != nil || self.unheard else{return}
+                      self.arrived != nil || !waits && self.unheard else{return}
                 // A plan that is named after a silence begins with all the pauses if our server cannot take it: collect() starts them anew.
                 let known = !self.awaiting && self.arrived != nil
                 // A task of its own: tries that begin anew end these, but not a question to our server that is on its way.

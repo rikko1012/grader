@@ -424,7 +424,12 @@ struct PageTicket {
         if web.canGoBack {web.goBack()}else{Task{await quickAction("home")}}
     }
     private func abandonAuth() {
-        if inFlightLogin{Task{[weak self] in await self?.subscriptions.collect()}}
+        if inFlightLogin {
+            Task{[weak self] in
+                await self?.subscriptions.collect()
+                self?.subscriptions.goOn()
+            }
+        }
         attempt=nil;authTask?.cancel();authTask=nil
         callbackIssued=false;callbackNavigation=nil
         let old=systemSheet;systemSheet=nil
@@ -735,6 +740,8 @@ extension GraderSession {
     var canUseApple:Bool { ready && !inFlightLogin && !signingOut && !logoutNeeded && !clearing }
     /// A plan nobody waits for may open the board by itself.
     var mayOpen:Bool { !signedOut && !showPlans && !options && PhoneSignIn.automatic }
+    /// Our own page for paying on the web is open. A plan the app finds by itself waits until it is left.
+    var paying:Bool { Site.firstParty(web.url) && web.url?.path.hasPrefix("/pay")==true }
     private func cancelApple() {
         signedOut=true
         showPlans=false

@@ -20,7 +20,7 @@ final class MemberServer:URLProtocol {
     static var orders:[Order] {lock.withLock{sold}}
     static var questions:Int {lock.withLock{asked}}
     private static var held=false,down=false,kept=false,refusing=false,broken=false
-    enum Reply {case ok, staleOnce, billing, changed, legacy, otherMember, ended, deleted}
+    enum Reply {case ok, staleOnce, billing, changed, legacy, otherMember, ended, deleted, later}
     private static var nextReply=Reply.ok, replyCount=0
     static var replies:Int {lock.withLock{replyCount}}
     /// How the app asked for a session, in order: "open" by itself, "renew" for the session it has, "asked" for somebody who tapped or waits.
@@ -110,6 +110,7 @@ final class MemberServer:URLProtocol {
                 if mode == .staleOnce{Self.nextReply = .ok}
                 return mode
             }
+            if mode == .later{answer(url,429,["Retry-After":"600"],["error":"busy"]);return}
             if mode == .staleOnce{answer(url,403,[:],["error":"not_entitled"]);return}
             if mode == .billing{answer(url,403,[:],["error":"not_entitled","reason":"billing_retry"]);return}
             if mode == .ended{answer(url,403,[:],renewing ? ["error":"not_entitled","reason":"renewal_ended"]:["error":"not_entitled"]);return}
@@ -220,11 +221,29 @@ private final class SlowList:@unchecked Sendable {
     }
 }
 
+/// What the phone's list answered in this case, in order: "plan" or "empty". A question still without an answer reads "silent".
+private final class ListLog:@unchecked Sendable {
+    static let shared=ListLog()
+    private let lock=NSLock()
+    private var answers=[String](),run=0
+    func clear(){lock.withLock{answers=[];run+=1}}
+    func asked()->[Int] {
+        lock.withLock{() -> [Int] in
+            answers.append("silent")
+            return [run,answers.count-1]
+        }
+    }
+    func heard(_ question:[Int],_ word:String){lock.withLock{if question[0]==run{answers[question[1]]=word}}}
+    /// The last twenty, and how many there were.
+    var words:String {lock.withLock{"\(answers.count) \(Array(answers.suffix(20)))"}}
+}
+
 @MainActor final class PurchaseTests:XCTestCase {
     private struct TooSlow:Error {let what:String}
     private static let monthly=AccessPlan.monthly.product,yearly=AccessPlan.yearly.product
     private static var offTheBoard:WKContentRuleList?
     private static var pageAtLook:[URL?]=[]
+    private static var leftOut=true          // the phone's list leaves the plan out: see leavesPlanOut()
     private static weak var launched:GraderSession?
     private var starting:Task<Void,Never>?   // the start of a launch
     private var watching:AnyCancellable?
@@ -839,7 +858,7 @@ private final class SlowList:@unchecked Sendable {
         try await tap(.monthly)
         try await over("cancelled")
         storeSellsAgain()
-        SubscriptionAccess.entitlement=SubscriptionAccess.listed
+        SubscriptionAccess.entitlement=Self.noted(SubscriptionAccess.listed)
         let before=session.revision
         try await tap(.monthly)
         try await board(Self.monthly,after:before)
@@ -864,7 +883,7 @@ private final class SlowList:@unchecked Sendable {
         try await until("our own sheet at work"){self.access.busy && self.session.presenter?.presentingViewController != nil}
         session.showPlans=false                 // what Close and a swipe do
         try await until("the app is free again",seconds:4){!self.access.busy}
-        SubscriptionAccess.entitlement=SubscriptionAccess.listed
+        SubscriptionAccess.entitlement=Self.noted(SubscriptionAccess.listed)
         try await until("no sheet of ours"){self.session.presenter?.presentingViewController==nil}
         let before=session.revision
         try await tap(.monthly)
@@ -1255,7 +1274,7 @@ private final class SlowList:@unchecked Sendable {
         Self.pageAtLook=[]
         try await launch(){
             PurchaseTests.launched=session
-            SubscriptionAccess.entitlement={passed in
+            SubscriptionAccess.entitlement=Self.noted{passed in
                 await MainActor.run{PurchaseTests.pageAtLook.append(PurchaseTests.launched?.web.url)}
                 return await SubscriptionAccess.listed(passed)
             }
@@ -1272,9 +1291,9 @@ private final class SlowList:@unchecked Sendable {
         try await boughtBefore(.monthly)
         noAppleSignIn()
         // Under way: nothing begins under it.
-        SubscriptionAccess.entitlement={_ in nil}
+        SubscriptionAccess.entitlement=Self.noted{_ in nil}
         try await openSignIn()
-        SubscriptionAccess.entitlement=SubscriptionAccess.listed
+        SubscriptionAccess.entitlement=Self.noted(SubscriptionAccess.listed)
         await session.returned()
         XCTAssertTrue(session.signingIn && MemberServer.ways.isEmpty)
         // Finished: that member stays, in this run and at the next launch.
@@ -1361,14 +1380,13 @@ private final class SlowList:@unchecked Sendable {
         XCTAssertEqual(places,[Site.board().absoluteString])
         XCTAssertEqual(bought,1)
     }
-    func testAListThatStaysSilentIsNotAskedForEver() async throws {
+    /// More questions than there are pauses: the last pause goes on.
+    func testAListThatStaysSilentIsAskedWhileThePageIsOpen() async throws {
         noAppleSignIn()
         let list=slowList(silent:Int.max,SubscriptionAccess.listed)
         SubscriptionAccess.pauses=[1,1]
         try await launch()
-        try await until("the last try"){list.questions==3}
-        try await Task.sleep(for:.seconds(10))         // its own six seconds, and more than another pause
-        XCTAssertEqual(list.questions,3)
+        try await until("a question after the last pause"){list.questions>3}
         try await nothingOpened()
         XCTAssertTrue(MemberServer.ways.isEmpty && session.canUseApple)
     }
@@ -1406,21 +1424,88 @@ private final class SlowList:@unchecked Sendable {
         XCTAssertFalse(session.showPlans)
         XCTAssertEqual(bought,1)
     }
-    /// Also if it is the first question that is answered with it, after the limit: then there is no second one.
-    func testNoPlanIsAnAnswerAndEndsTheTries() async throws {
+    /// "No plan" is no last word, also if it is the first question's answer and comes after the limit. The person sees nothing of it.
+    func testNoPlanIsAskedAboutAgainWhileThePageIsOpen() async throws {
         noAppleSignIn()
-        SubscriptionAccess.pauses=[5,1,1,1]
+        SubscriptionAccess.pauses=[1,1]
         for late in [false,true] {
             let list=slowList(silent:1){_ in nil}
             try await launch()
             await starting?.value
             if late {list.release()}
-            else {try await until("the second question"){list.questions==2}}
-            try await Task.sleep(for:.seconds(8))
-            XCTAssertEqual(list.questions,late ? 1:2)
+            try await until("a question after the last pause"){list.questions>4}
             try await nothingOpened()
-            XCTAssertTrue(MemberServer.ways.isEmpty)
+            XCTAssertTrue(MemberServer.ways.isEmpty && session.canUseApple)
         }
+    }
+    /// What a paying member met on iOS 26.2: the list answers, and the plan that runs is not in it yet. Nobody taps.
+    func testAPlanLeftOutOfTheListAtFirstStillOpensTheBoard() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        let list=SlowList(silent:0,SubscriptionAccess.listed)
+        SubscriptionAccess.entitlement=Self.noted{passed in
+            let plan=await list.ask(passed)
+            return list.questions<=3 ? nil:plan
+        }
+        SubscriptionAccess.pauses=[1]
+        try await launch()
+        try await opensByItself(after:0)
+        XCTAssertGreaterThan(list.questions,3)
+        XCTAssertEqual(MemberServer.ways,["open"])
+        XCTAssertEqual(bought,1)
+    }
+    /// Apple names the plan while iPhone options is open. It stays closed as long as they are, and opens after them.
+    func testAPlanNamedUnderTheOptionsOpensWhenTheyAreClosed() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        let list=HeldList()
+        SubscriptionAccess.entitlement=Self.noted{passed in
+            await list.wait()
+            return await SubscriptionAccess.listed(passed)
+        }
+        SubscriptionAccess.pauses=[1]
+        let before=session.revision,app=session!
+        let look=Task{await app.returned()}
+        try await until("the look for a plan"){list.wasAsked}
+        app.options=true
+        try await until("the options on the screen"){app.presenter?.presentingViewController != nil}
+        list.release()
+        await look.value
+        try await Task.sleep(for:.seconds(4))
+        XCTAssertTrue(app.options && app.revision==before && MemberServer.ways.isEmpty)
+        app.options=false
+        try await opensByItself(after:before)
+        XCTAssertEqual(MemberServer.ways,["open"])
+    }
+    /// Nothing the app finds by itself takes the place of our page for paying on the web. Left again, the board opens.
+    func testThePayPageIsLeftAlone() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        SubscriptionAccess.pauses=[1]
+        _=page.loadSimulatedRequest(URLRequest(url:Site.publicRoot.appendingPathComponent("pay")),responseHTML:"<!doctype html><title>Pay page</title>")
+        try await until("the pay page"){await self.js("return document.title")=="Pay page" && !self.page.isLoading}
+        let before=session.revision
+        await session.returned()
+        try await Task.sleep(for:.seconds(4))
+        XCTAssertTrue(session.paying && session.revision==before && MemberServer.ways.isEmpty)
+        _=page.loadSimulatedRequest(URLRequest(url:Site.publicRoot),responseHTML:"<!doctype html><title>Another page</title>")
+        try await opensByItself(after:before)
+        XCTAssertEqual(MemberServer.ways,["open"])
+    }
+    func testASignOutEndsTheLooksForAPlanLeftOut() async throws {
+        noAppleSignIn()
+        try await boughtBefore(.monthly)
+        let list=slowList(silent:0){_ in nil}
+        SubscriptionAccess.pauses=[1]
+        await session.returned()
+        try await until("the looks"){list.questions>2}
+        await session.reset()
+        let asked=list.questions,revision=session.revision
+        try await Task.sleep(for:.seconds(5))
+        try await staysOut()
+        XCTAssertEqual(list.questions,asked)
+        XCTAssertEqual(session.revision,revision)
+        XCTAssertTrue(MemberServer.ways.isEmpty)
     }
     func testASignOutEndsTheTries() async throws {
         try await boughtBefore(.monthly)
@@ -1483,7 +1568,7 @@ private final class SlowList:@unchecked Sendable {
         }
         let plan=known
         for wait in [5990,6000,6005,6020] {
-            SubscriptionAccess.entitlement={_ in
+            SubscriptionAccess.entitlement=Self.noted{_ in
                 try? await Task.sleep(for:.milliseconds(wait))
                 return plan
             }
@@ -1538,6 +1623,51 @@ private final class SlowList:@unchecked Sendable {
             self.session.showPlans=false
             try await self.until("no sheet of ours"){self.session.presenter?.presentingViewController==nil}
         }
+    }
+    /// Apple's list had no plan before the tap, and names it while our sheet or the sign-in is open: nothing moves under them. Nothing comes of
+    /// the tap, the looks go on, and the board opens.
+    private func looksGoOn(open:@MainActor () async throws -> Void,close:@MainActor () async throws -> Void) async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        leavesPlanOut()
+        SubscriptionAccess.pauses=[1]
+        await session.returned()
+        try await open()
+        Self.leftOut=false
+        let before=session.revision
+        try await Task.sleep(for:.seconds(4))
+        XCTAssertTrue(session.showPlans || session.signingIn)
+        XCTAssertTrue(session.revision==before && MemberServer.ways.isEmpty)
+        try await close()
+        try await opensByItself(after:before)
+        XCTAssertEqual(MemberServer.ways,["open"])
+        XCTAssertEqual(bought,1)
+    }
+    func testTheLooksGoOnAfterAClosedSignIn() async throws {
+        try await looksGoOn(open:{try await self.signInFromThePage()},close:{self.session.cancelLogin()})
+    }
+    func testTheLooksGoOnAfterAClosedPlanSheet() async throws {
+        try await looksGoOn(open:{try await self.sheet(.monthly)},close:{self.session.showPlans=false})
+    }
+    /// Our server says how long it wants to be left alone. The app's own questions keep to that, also when it is opened again. A tap does not
+    /// have to. Without such a word the time between two questions grows.
+    func testABusyServerIsLeftAlone() async throws {
+        XCTAssertEqual((1...10).map{SubscriptionAccess.rest(after:$0)},[0,0,0,0,0,60,120,240,300,300])
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        SubscriptionAccess.pauses=[1]
+        MemberServer.reply(.later)
+        try await launch()
+        try await until("the first question"){self.access.issue == .delivery && !self.access.busy}
+        await starting?.value
+        try await Task.sleep(for:.seconds(4))
+        await session.returned()
+        try await nothingOpened()
+        XCTAssertEqual(MemberServer.ways,["open"])
+        MemberServer.reply(.ok)
+        await access.restore()
+        try await board(Self.monthly,after:0)
+        XCTAssertEqual(MemberServer.ways,["open","asked"])
     }
     /// Somebody who waits for an approval and only looks at the sign-in meanwhile still gets the board by itself.
     func testAnAwaitedApprovalKeepsItsTriesAfterAClosedSignIn() async throws {
@@ -1606,7 +1736,7 @@ private final class SlowList:@unchecked Sendable {
         try await boughtBefore(.monthly)
         noAppleSignIn()
         let list=HeldList()
-        SubscriptionAccess.entitlement={passed in
+        SubscriptionAccess.entitlement=Self.noted{passed in
             await list.wait()
             return await SubscriptionAccess.listed(passed)
         }
@@ -1640,7 +1770,7 @@ private final class SlowList:@unchecked Sendable {
 
     func testAnEmptyListKeepsTheSession() async throws {
         let (member,revision)=try await subscribed()
-        SubscriptionAccess.entitlement={_ in nil}
+        SubscriptionAccess.entitlement=Self.noted{_ in nil}
         await access.refresh(force:true)
         let now=await session.memberCookie()
         XCTAssertEqual(now?.value,member)
@@ -1684,6 +1814,8 @@ private final class SlowList:@unchecked Sendable {
         executionTimeAllowance=Self.patience>100 ? 480:240
         MemberServer.install()
         MemberServer.beginCase()
+        ListLog.shared.clear()
+        SubscriptionAccess.entitlement=Self.noted(SubscriptionAccess.listed)
         let file=try XCTUnwrap(Bundle(for:PurchaseTests.self).url(forResource:"Plans",withExtension:"storekit"))
         store=try SKTestSession(contentsOf:file)
         store.resetToDefaultState()
@@ -1757,6 +1889,7 @@ private final class SlowList:@unchecked Sendable {
         watching=nil
         starting?.cancel()
         session?.showPlans=false
+        session?.options=false
         session?.cancelLogin()
         session?.subscriptions.cancel()
         await endSimulatedLaunch()
@@ -2026,15 +2159,33 @@ private final class SlowList:@unchecked Sendable {
         let works=try await storeSimulatesErrors()
         try XCTSkipUnless(works,"the test store of this iOS has no simulated errors")
     }
+    /// The same list, and what it answers is written down for the note of a failure.
+    private static func noted(_ list:@escaping @Sendable (UInt64?) async -> SubscriptionAccess.Proof?) -> @Sendable (UInt64?) async -> SubscriptionAccess.Proof? {
+        return {passed in
+            let question=ListLog.shared.asked()
+            let plan=await list(passed)
+            ListLog.shared.heard(question,plan==nil ? "empty":"plan")
+            return plan
+        }
+    }
+    /// The phone's list answers at once, without the plan that runs, until the test says otherwise.
+    private func leavesPlanOut(){
+        Self.leftOut=true
+        SubscriptionAccess.entitlement=Self.noted{passed in
+            let out=await MainActor.run{PurchaseTests.leftOut}
+            if out{return nil}
+            return await SubscriptionAccess.listed(passed)
+        }
+    }
     private func appleIsSilent(){
-        SubscriptionAccess.entitlement={_ in
+        SubscriptionAccess.entitlement=Self.noted{_ in
             try? await Task.sleep(for:.seconds(3600))
             return nil
         }
     }
     private func slowList(silent:Int,_ answer:@escaping @Sendable (UInt64?) async -> SubscriptionAccess.Proof?) -> SlowList {
         let list=SlowList(silent:silent,answer)
-        SubscriptionAccess.entitlement={passed in await list.ask(passed)}
+        SubscriptionAccess.entitlement=Self.noted{passed in await list.ask(passed)}
         return list
     }
     private func post(_ action:String) async {
@@ -2104,7 +2255,7 @@ private final class SlowList:@unchecked Sendable {
     private var progressNote:String {
         let states=(store?.allTransactions() ?? []).map{String(describing:$0.state)}
         guard let session else{return "No session. Store states \(states)"}
-        return "Revision \(session.revision), server exchanges \(MemberServer.orders.count), sheet \(session.showPlans), presented \(session.presenter?.presentingViewController != nil), busy \(access.busy), stage \(String(describing:access.stage)), issue \(String(describing:access.issue)), readiness \(MemberServer.questions), denials \(MemberServer.denials), store \(states)"
+        return "Revision \(session.revision), server exchanges \(MemberServer.orders.count), asked \(MemberServer.ways), list \(ListLog.shared.words), sheet \(session.showPlans), presented \(session.presenter?.presentingViewController != nil), busy \(access.busy), stage \(String(describing:access.stage)), issue \(String(describing:access.issue)), readiness \(MemberServer.questions), denials \(MemberServer.denials), store \(states)"
     }
     /// Simulators before iOS 26 run several times slower on GitHub's Macs.
     nonisolated private static let patience:Double={if #available(iOS 26,*){return 45};return 150}()
