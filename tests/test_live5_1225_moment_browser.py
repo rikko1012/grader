@@ -46,6 +46,10 @@ def walk(p, sides=("over", "under")):
     return out
 
 
+def places(ws):
+    return {x for x in ws if re.fullmatch(r"\d+ (books|apps)", x)}
+
+
 def until(p, js, arg=None, s=25):
     p.wait_for_function(js, arg=arg, timeout=s * 1000)
 
@@ -111,13 +115,17 @@ def test_every_tab_goes_with_the_row_and_ends_as_a_fresh_page(engine, expansion,
             if not lost and not still:
                 break
         last = row()
+        end = time.time() + 75                                     # how many books list the prop comes with the books' own reading, half a minute apart: it must get there
+        while places(row()) != places(states[to]["row"]):
+            assert time.time() < end, (places(row()), places(states[to]["row"]))
+            p.wait_for_timeout(500)
         assert not g.errs, g.errs
     print(json.dumps({"case": [sport, to], "waits": waits, "early": early, "words": [sum(map(len, before.values())), sum(kept.values()), sum(map(len, after.values()))], "lost": lost}, ensure_ascii=True))
     assert waits or to in TOLD, "a row whose card still waits said the new numbers"
     assert not waits or not early, f"{sport} {to}: words of the next moment on a card that waits: {json.dumps(early)[:1500]}"
     assert not still, f"after the document came: {still}"
     assert not lost, f"what a freshly opened card says and this one does not, after the document came: {lost}"
-    assert last & own[to] and not last & own["A"], (last & own[to], last & own["A"])
+    assert last & own[to] and not (last - places(last)) & own["A"], (last & own[to], last & own["A"])
     assert sum(kept.values()) > .9 * sum(map(len, before.values())), "the card has lost a part while it waits"
 
 
