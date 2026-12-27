@@ -61,6 +61,45 @@ def test_a_failed_read_does_not_keep_its_callers_boards(no_cleaner):
     assert [r() for r in seen] == [None] * 3
 
 
+@pytest.mark.parametrize("path", ["member", "refresh", "discovery"])
+def test_failure_telemetry_does_not_own_the_waiter_or_its_board(no_cleaner, monkeypatch, path):
+    """The cache can own a traceback for two seconds. That traceback must never own its event."""
+    import membudget
+    monkeypatch.setenv("SCOUT_ONE_HEAVY", "1")
+    monkeypatch.setenv("SCOUT_WEB_HEADROOM", "1")
+    monkeypatch.setattr(membudget, "process_memory", lambda: {
+        "container_limit_mb": 4295, "container_anon_mb": 1024, "container_mb": 1100})
+    key = ("ws_sports", "nba", path)
+    boards = []
+
+    def broken():
+        board = Board([1])
+        boards.append(weakref.ref(board))
+        raise Down("board reader unavailable")
+
+    def attempt():
+        ev = server._INFLIGHT[key] = threading.Event()
+        if path == "member":
+            try:
+                server._lead(key, broken, 60, ev)
+            except Down:
+                pass
+        elif path == "refresh":
+            server._lead_quietly(key, broken, 60, ev, 10)
+        else:
+            server._discover_quietly(key, broken, 60, ev, 10)
+        assert ev.is_set() and isinstance(ev.failed, Down)
+        ref = weakref.ref(ev)
+        del ev  # Do not retain the waiter in the frame of the test harness.
+        return ref
+
+    event = attempt()
+    assert key not in server._INFLIGHT and event() is None
+    assert len(boards) == 1 and boards[0]() is not None
+    server._RESULTS.pop(("!fail", key))
+    assert boards[0]() is None
+
+
 def test_nor_those_of_the_callers_who_waited_for_it(no_cleaner):
     seen, said, go = [], [], threading.Event()
 
