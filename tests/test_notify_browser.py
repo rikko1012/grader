@@ -150,7 +150,9 @@ def test_the_guide_says_how_only_to_who_has_the_switch(browser, site, monkeypatc
         assert ("Turn on notifications" in text) is whop_member and ("With notifications on, you also hear about them" in text) is whop_member
         assert not (whop_member and "Nothing is sent when it is closed" in text) and "classic board" not in text
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth") and p.errors == []
-        shot(p, name, "#sc-guide-notify")
+        p.locator("#sc-guide-notify").scroll_into_view_if_needed()                     # the guide scrolls in its own box, not the page
+        p.evaluate("document.querySelector('#sc-guide-notify').scrollIntoView({block: 'start'})")
+        shot(p, name)
     finally:
         c.close()
 
