@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from offer_contracts import new_sports_prices as wire, nhl_period
-from sports.new_sports import member_research, nhl_pp_facts as facts, nhl_sources, store
+from sports.new_sports import member_research, nhl_pp_facts as facts, nhl_sources, source_archive, store
 from sports.tests.nhl_period_case import details
 from sports.tests.test_nhl_pp_facts_1227 import blocked, db, publish  # noqa: F401
 from sports.tests.test_pp_nhl_period_research_1226 import NOW, attach, offer, rows as shown
@@ -227,6 +227,23 @@ def test_new_corrected_or_removed_row_of_the_skater_shows_in_the_next_pass(db, m
     for seconds in (100, 200):
         _, new = publish(db, seconds)
         assert logs(new) == logs(fresh(db, seconds + 1, monkeypatch))
+
+
+@pytest.mark.parametrize("target", ["base", "splits"])
+def test_archived_rows_send_the_line_back_to_the_ordinary_reader(db, monkeypatch, target):
+    """Sealing moves a skater's rows out of the live table. Row numbers are never compared across that."""
+    _, old = publish(db)
+    folder = db if target == "base" else db / "splits"
+    moved = source_archive.rotate(folder, "history", now=NOW + timedelta(days=600), max_rows=40)
+    assert moved["status"] == "archived"
+    with closing(sqlite3.connect(folder / "history.db")) as con:
+        assert not con.execute("SELECT COUNT(*) FROM observations WHERE player=?", (SKATER,)).fetchone()[0]
+    for seconds in (100, 200):
+        doc, new = publish(db, seconds)
+        # A box line never needed the split file. Every other line is read from the live and archived rows.
+        assert (doc["counts"].get("nhl_pp_fact_hits") or 0) == (0 if target == "base" else 1)
+        assert not doc["counts"].get("nhl_pp_1p_fact_hits")
+        assert logs(new) == logs(fresh(db, seconds + 1, monkeypatch)) == logs(old)
 
 
 def test_delivery_that_is_not_released_yet_is_never_fixed_as_the_result(db, monkeypatch):
