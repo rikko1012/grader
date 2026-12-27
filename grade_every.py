@@ -1524,24 +1524,90 @@ def _stake_snapshot(sport):
     return getattr(sys.modules.get(module), "_SNAP", {}).get(sport) or {}
 
 
+def _poll_horizon(rec, now, limit):
+    """A different row can expire even when the funded offers are unchanged.
+    Keep the first boundary only, never the decoded record or a list of clocks."""
+    event = rec.get("event") or {}
+    for key in ("start_utc", "lock_utc"):
+        value = event.get(key)
+        if value is not None:
+            end = value if _num(value) else _epoch(value)
+            if end and now < end < limit:
+                limit = end
+    forecast = (rec.get("scout") or {}).get("forecast_at")
+    if forecast is not None:
+        observed = _epoch(forecast)
+        if observed and now < observed < limit:
+            limit = observed
+    for key in ("offer", "market_chance"):
+        source = rec.get(key)
+        if not isinstance(source, dict):
+            continue
+        for field in ("expires_at", "seen_at"):
+            value = source.get(field)
+            if value is None:
+                continue
+            end = value if _num(value) else _epoch(value)
+            if not end:
+                continue
+            if field == "seen_at" and end <= now:
+                end += 300 if key == "offer" and _price_source(rec) in EXCHANGES else 1800
+            if now < end < limit:
+                limit = end
+    return limit
+
+
+def _poll_origin(src):
+    """Only confirmed reads may share the original observation and stop."""
+    current = src.get("at"), src.get("gen"), src.get("stop")
+    chain = src.get("_poll_chain")
+    return chain[0] if chain and chain[1:] == current else (current[0], current[2])
+
+
 def _proof_stamp(sport):
-    """Small cache identity. Never pin the worker snapshot or a player record."""
+    """Keep immutable proof inputs separate from poll times. No board or index is retained."""
     snap = _stake_snapshot(sport)
     flags = tuple(os.environ.get(k) for k in (
         "SCOUT_GEN_ALL_SPORTS", "SCOUT_GEN_BOARD_LETTERS", "SCOUT_GEN_SOURCE_HOLDS",
         "SCOUT_EVERY_TRACK", "SLIP_QUALITY_V2", "SLIP_BOOK_CHECK", "SLIP_SKIP_MARKETS",
         "SCOUT_PRICE_GUARD", "SCOUT_SELECTION_PRICE", "SCOUT_UNITS_ALL"))
     import self_audit
-    listings = None
+    listings = clocks = None
     if sport in ("nba", "nfl"):
         import workspace_listings
         v = workspace_listings._now(sport)
         if v:
-            listings = (v.get("gen"), v.get("at"), v.get("full_at"), v.get("stop"),
-                        id(v.get("omit")), id(v.get("payouts")), id(v.get("again")), workspace_listings.seen_again_on())
-    return (snap.get("gen"), snap.get("built_at"), snap.get("at"), id(snap.get("index")),
-            self_audit.gen(), listings, flags,
-            tuple((k, (v or {}).get("state")) for k, v in (snap.get("feeds") or {}).items()))
+            listings = (v.get("gen"), v.get("full_at"), id(v.get("omit")), id(v.get("payouts")),
+                        id(v.get("again")), workspace_listings.seen_again_on(), _poll_origin(v))
+            clocks = v.get("full_at"), v.get("at"), v.get("stop")
+    publication = (snap.get("gen"), snap.get("built_at"), id(snap.get("index")), self_audit.gen(),
+                   listings, flags, tuple((k, (v or {}).get("state")) for k, v in (snap.get("feeds") or {}).items()),
+                   _poll_origin(snap))
+    return publication, snap.get("at"), clocks, snap.get("price_due")
+
+
+def _unchanged_poll(proof, current, now):
+    """Only a confirmed poll inside all ORIGINAL deadlines can reuse a grade.
+    Never advance the cached proof, even across a long run of 304s."""
+    if proof["sport"] not in ("nba", "nfl"):
+        return False
+    import gen_sports
+    import workspace_listings
+    published, at, listing, due = proof["stamp"]
+    latest, new_at, new_listing, new_due = current
+    checked = proof.get("checked")
+    if (published != latest or due != new_due or not all(_num(x) for x in (checked, now, at, new_at))
+            or not 0 < at <= checked <= now or not at <= new_at <= now
+            or checked // 86400 != now // 86400 or now - at >= gen_sports.MAX_AGE_S
+            or (due is not None and (not _num(due) or now >= due))):
+        return False
+    if listing is None or new_listing is None:
+        return listing is new_listing
+    full, seen, stop = listing
+    _, new_seen, new_stop = new_listing
+    return (all(_num(x) for x in (full, seen, stop, new_seen, new_stop))
+            and 0 < full <= seen <= checked and seen <= new_seen <= now < stop <= new_stop
+            and now - seen < workspace_listings.NOW_S)
 
 
 def _proof_fresh(hit):
@@ -1551,7 +1617,10 @@ def _proof_fresh(hit):
     sport = proof["sport"]
     stamp = _stake_snapshot(sport).get("at")
     now = time.time()
-    if _proof_stamp(sport) != proof["stamp"]:
+    if now >= proof.get("poll_until", math.inf):
+        return False
+    current = _proof_stamp(sport)
+    if current != proof["stamp"] and not _unchanged_poll(proof, current, now):
         return False
     # A denial has no clock to expire. Only a newer publication can reverse it.
     return "until" not in proof or (_num(stamp) and 0 <= now - stamp < proof["age"] and now < proof["until"])
@@ -2079,12 +2148,18 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
     dec = json.JSONDecoder().raw_decode
     known = {k: v for k, v in (base or {}).items() if not v.bare()}
     reads, i, spans, people, pairs = {}, start, [], {}, []
+    horizon = math.inf if funding is not None and sport in ("nba", "nfl") else None
     found = {} if standard_line.on() else None               # std-1: {read: what the rule needs of each of its rows}
     n = len(text)
     while i < n and text[i] != "]":
         rec, j = dec(text, i)
         spans.append((i, j))
         rec = as_offered(rec) if isinstance(rec, dict) else rec
+        if horizon is not None and isinstance(rec, dict):
+            try:
+                horizon = _poll_horizon(rec, now, horizon)
+            except (ValueError, TypeError, AttributeError, OverflowError, OSError):
+                horizon = None  # malformed input cannot authorize reuse on a later poll
         try:
             if (isinstance(rec, dict) and not rec.get("price_ladder_only") and not rec.get("sleeper_listing_only")
                     and not rec.get("cs2_research_only") and not closed(rec, now)):
@@ -2134,7 +2209,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
             # A denial can recover without changing the public bytes. Fingerprint
             # before the private proof so that a racing replacement cannot pin it.
             if funding is not None and not funding and (rec.get("scout") or {}).get("ga") == MARK and _offer_zero(rec) == "grade_only":
-                funding.update(sport=sport, stamp=_proof_stamp(sport))
+                funding.update(sport=sport, stamp=_proof_stamp(sport), checked=now)
             new = view(rec, read, now)
             if (new.get("scout") or {}).get("std") and read is not None and read.given is None:
                 later.append((len(parts) + 1, rec, read))    # its standard line comes further down: this row is written once that is graded
@@ -2149,12 +2224,19 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
         if funding is not None and s.get("stake_basis") == "board" and _num(s.get("stake_until")):
             from gen_sports import MAX_AGE_S
             if not funding:
-                funding.update(sport=sport, stamp=_proof_stamp(sport))
+                funding.update(sport=sport, stamp=_proof_stamp(sport), checked=now)
             funding.update(age=MAX_AGE_S, until=min(funding.get("until", s["stake_until"]), s["stake_until"]))
         rows[str(o.get("platform")), str(o.get("offer_id"))] = s.get("grade"), s.get("p_side"), s.get("side")
     for at, rec, read in later:
         if read.given is not None:
             parts[at] = dump(view(rec, read, now)).encode()
+    if funding and sport in ("nba", "nfl"):
+        # A poll inside this pass could leave some rows using a newer clock
+        # than the one captured for grading. Do not cache that combination.
+        if horizon is None or funding["stamp"] != _proof_stamp(sport):
+            funding.pop("checked", None)
+        elif math.isfinite(horizon):
+            funding["poll_until"] = horizon
     STATS["rows"], STATS["graded"] = len(spans), changed
     if not (changed or gone):
         return body, reads, rows

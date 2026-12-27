@@ -962,7 +962,8 @@ def _again(cur, gen, tag, now):
         return None
     if not cur["full_at"] <= now < min(cur["hold"], cur["full_at"] + SKIP_S):
         return None
-    return dict(cur, at=now, stop=min(now + FRESH, cur["limit"]))
+    stop = min(now + FRESH, cur["limit"])
+    return dict(cur, at=now, stop=stop, _poll_chain=core._poll_chain(cur, now, stop))
 
 
 def _carry(lg, src, prior):
