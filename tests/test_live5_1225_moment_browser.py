@@ -144,6 +144,7 @@ def test_an_answer_goes_with_its_numbers_and_the_next_one_says_the_new(engine, e
         key = find(g.rows(sport), sport)
         opened(p, key)
         p.wait_for_timeout(1000)
+        p.wait_for_selector("#hub-detail [data-v3p-tab=ask]", state="attached", timeout=30000)      # the first card of a new server can take seconds
         p.evaluate(TAB, "ask")
         p.wait_for_selector("#hub-detail [data-hub=genie-ask]", state="attached")
         p.evaluate(ask)
@@ -174,6 +175,7 @@ def test_a_question_a_step_ahead_of_the_row_never_puts_new_numbers_on_the_old_ca
         g.rows("cs2")
         opened(p, VARGO)
         p.wait_for_timeout(1000)
+        p.wait_for_selector("#hub-detail [data-v3p-tab=ask]", state="attached", timeout=30000)      # the first card of a new server can take seconds
         p.evaluate(TAB, "ask")
         p.wait_for_selector("#hub-detail [data-hub=genie-ask]", state="attached")
         p.evaluate("()=>{const f=window.fetch;let go;const gate=new Promise(z=>{go=z});window.__go=go;window.fetch=async(...a)=>{const r=await f(...a);if(/upgrade\\/(live|board)/.test(String(a[0]?.url||a[0])))await gate;return r}}")
