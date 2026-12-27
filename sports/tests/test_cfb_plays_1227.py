@@ -54,7 +54,7 @@ def test_board_rows_and_switches(tmp_path, monkeypatch):
     doc = board(tmp_path, monkeypatch)
     got = packets(doc)
     td = {("full_game", "rush_rec_td"), ("full_game", "first_td_scorer"), ("first_half", "rec_td"), ("first_half", "rush_td")}
-    span = {("q1", "rec"), ("q1", "rush_yds"), ("first_half", "rush_yds")}
+    span = {("q1", "rush_yds"), ("first_half", "rush_yds")}
     assert set(got) == td | span | {("full_game", "rush_yds")}
     whole = got["full_game", "rush_rec_td"]
     assert all(got[k]["p_over"] <= whole["p_over"] and got[k]["projection"] <= whole["projection"] for k in td)
@@ -64,6 +64,9 @@ def test_board_rows_and_switches(tmp_path, monkeypatch):
     # the member's row: the model's chance, 0U, no wrong words, and the average gone
     for r in doc["rows"]:
         rec = web._bare_record(r, "cfb")
+        if (r["offer"]["scope"], r["offer"]["stat"]) == ("q1", "rec"):        # said more than came true: these keep the average
+            assert cy.FIELD not in r and rec["point_estimate"] and rec["scout"]["projection"] is None
+            continue
         p = r[cy.FIELD]
         assert rec["scout"]["model_version"] == p["model"] and "point_estimate" not in rec and rec["scout"]["projection"] == p["projection"]
         shown = grade_every.view(json.loads(json.dumps(rec)))
@@ -88,7 +91,7 @@ def test_board_rows_and_switches(tmp_path, monkeypatch):
 
 def test_withheld_states_and_the_letter_limit_on_every_line(tmp_path, monkeypatch):
     doc = board(tmp_path, monkeypatch)
-    rows = [r for r in doc["rows"] if r[cy.FIELD]["model"] != cy.VERSION]
+    rows = [r for r in doc["rows"] if cy.FIELD in r and r[cy.FIELD]["model"] != cy.VERSION]
     assert {(r["offer"]["scope"], r["offer"]["stat"]) for r in rows} == {k for *_, lines in cp.PARTS.values() for k in lines}
     for row in rows:
         what = row["offer"]["scope"], row["offer"]["stat"]
@@ -207,7 +210,7 @@ def test_an_average_across_the_line_is_shown_as_the_middle_game():
 
 def test_a_small_average_stays_for_volume_and_not_for_touchdowns():
     proof, prior = person("cfb:espn:1", 1)
-    for stat, scope, low, high in (("rec", "q1", .29, .3), ("rush_yds", "q1", 4.9, 5), ("rush_yds", "first_half", 7.9, 8), ("rush_rec_td", "full_game", None, 0)):
+    for stat, scope, low, high in (("rush_yds", "q1", 4.9, 5), ("rush_yds", "first_half", 7.9, 8), ("rush_rec_td", "full_game", None, 0)):
         for usual, there in ((low, False), (high, True)):
             if usual is not None:
                 b, r = cp.Board(stamp(0)), row(stat, .5, scope, usual)
