@@ -1631,9 +1631,22 @@ export function mount(C) {
     }
   }
   function fitStrip(){
-    {const st=$('hub-sports'),on=st.querySelector('[aria-pressed="true"]');if(on&&st.scrollWidth>st.clientWidth+1){const sr=st.getBoundingClientRect(),br=on.getBoundingClientRect();
-      if(br.left<sr.left+8)st.scrollLeft-=sr.left+8-br.left;else if(br.right>sr.right-8)st.scrollLeft+=br.right-(sr.right-8);}}
+    const st=$('hub-sports'),on=st?.querySelector('[aria-pressed="true"]');
+    if(!on||!st.clientWidth)return;
+    const active=on.dataset.id,view=window.innerWidth,last=st.__sportFit;
+    // A late board, price or count can repaint while a member is swiping to
+    // another league. Only follow the selection until they move the strip.
+    // A different selection, width or favorites layout starts a new fit.
+    if(last&&last.active===active&&last.view===view&&last.mine===st.__mine&&
+       Math.abs(st.scrollLeft-last.left)>1&&st.scrollWidth>st.clientWidth+1)return;
+    if(st.scrollWidth>st.clientWidth+1){
+      const sr=st.getBoundingClientRect(),br=on.getBoundingClientRect();
+      if(br.left<sr.left+8)st.scrollLeft-=sr.left+8-br.left;
+      else if(br.right>sr.right-8)st.scrollLeft+=br.right-(sr.right-8);
+    }
+    st.__sportFit={active,view,mine:st.__mine,left:st.scrollLeft};
   }
+  window.addEventListener('resize',()=>afterFrame('strip',fitStrip));
   function syncFields(opening=false) {
     H.graded=new Set((isExchange(H.book)||isExtra(H.book)&&additionalCount(H.book,visibleSports())?boardSource():currentLines()).filter(graded).map(r=>r.sport));
     for(const s of visibleSports()){const p=firstOf(s);if(p&&(p.f.counts.grade_a>0||[...p.recs.values()].some(graded)))H.graded.add(s);}
