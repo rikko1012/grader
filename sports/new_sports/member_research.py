@@ -462,9 +462,17 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     split_games, detail_reads = _nhl_readers(read_split, 96, reserve, len(keep))
     finish_end = wait_end
     hockey_rows = 0
-    if large_nhl and form_deadline is not None and len(ordered) >= 1000:
+    progress_scale = 2
+    if large_nhl and form_deadline is not None and not nhl_prices:
         hockey_rows = sum("forecast" not in r for r in ordered)
-        if hockey_rows >= 400:
+        # A mixed slate can still require hundreds of independent cold
+        # reads. Only let it finish while making measurable progress. Keep
+        # the half-complete rule for large slates and no extension for H2H.
+        middle = (len(ordered) < 1000 and 200 <= hockey_rows < 400
+                  and os.getenv("SPORTS_NHL_MIDDLE_1227", "1") == "1")
+        if middle:
+            progress_scale = 3
+        if middle or (len(ordered) >= 1000 and hockey_rows >= 400):
             # Finish only a productive pass waiting on I/O. Keep the same
             # hard job, per-sport, CPU, memory and optional H2H budgets.
             finish_end = min(form_deadline, started + min(seconds, 23.0))
@@ -486,6 +494,33 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 (extra_ids if "forecast" in row else primary).append(pid)
                 if split_ready and "forecast" not in row and splits.supported(sport, row["offer"]):
                     secondary.append(pid)
+        # Underdog's period IDs can be absent from the full-game link
+        # table. Resolve those skaters before the two bulk reads. These are
+        # read hints only. The ordinary join below still verifies every row.
+        if (large_nhl and not nhl_prices and split_ready and usual_end - time.monotonic() >= 1
+                and os.getenv("SPORTS_NHL_PERIOD_HINTS_1227", "1") == "1"):
+            hinted = set()
+            for row in ordered:
+                link = row.get("link") or {}
+                if "forecast" in row or row.get("identity") or link.get("player_id"):
+                    continue
+                o = row["offer"]
+                if o.get("scope") != "first_period" or not splits.supported("nhl", o):
+                    continue
+                if len(hinted) >= 128 or time.monotonic() + 1 >= usual_end:
+                    break
+                try:
+                    resolved = identity.resolve(o, events, players, now=as_of, memo=memo)
+                    pid = resolved.get("player_id")
+                    if (resolved["resolved"] and isinstance(pid, str) and pid.startswith("nhl:nhl:")
+                            and pid not in hinted and all(resolved.get(k) == v for k, v in link.items())):
+                        hinted.add(pid)
+                        primary.append(pid)
+                        secondary.append(pid)
+                except (KeyError, TypeError, ValueError):
+                    continue
+            if hinted and metrics is not None:
+                metrics["nhl_period_hints"] = len(hinted)
         # Never evict a missing player with a second load for a graded row.
         # On a sparse slate retain the normal single bulk seek.
         primary = list(dict.fromkeys(primary))
@@ -521,7 +556,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         # Only a productive large pass may finish under spare wall time.
         # No second pass or reuse of another snapshot. The CPU cap still applies.
         finishing = finish_end > tick >= wait_end and (
-            attached * 2 >= hockey_rows if large_nhl else offset * 2 >= len(ordered))
+            attached * progress_scale >= hockey_rows if large_nhl else offset * 2 >= len(ordered))
         waiting = (tick >= cutoff and "forecast" not in row and attached > 0 and room >= 200
                    and (tick < wait_end or finishing) and process_time() - cpu_start < 11.0)
         if waiting and metrics is not None:
