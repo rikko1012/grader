@@ -2207,6 +2207,8 @@
     }
     if (!html) { drop(box, 'v3p-ladder'); return after; }
     var node = put(box, 'v3p-ladder', html, after);
+    node.__periodQuote = periodQuote(r, id);
+    node.__periodEnd = Number(r.history_until) * 1000;
     var until = Number(node.firstElementChild.dataset.ladderUntil);
     ladderExpiry = setTimeout(function expire() {
       if (!node.isConnected || id !== box.dataset.id) return;
@@ -3228,12 +3230,62 @@
     var e = box.querySelector(':scope > ' + q);
     return e && e.getClientRects().length ? e.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop : Infinity;
   }
+  // An expired first-period history loses its official player/event link.
+  // Preserve the reading position only for the identical, still-open price.
+  function periodQuote(r, id) {
+    var o = r.offer, m = r.market;
+    return r.sport === 'nhl' && r.price_ladder_only && o.platform === 'prizepicks' &&
+      m.period === 'first_period' && o.revision && JSON.stringify([id, o.offer_id, o.revision, m.stat, m.line_type, o.line, o.seen_at]);
+  }
+  function holdPeriod(box, bounds, cover) {
+    var pane = box.querySelector(':scope > .v3p-ladder');
+    if (!pane || !pane.__periodQuote || !(pane.__periodEnd > 0)) return;
+    var details = pane.firstElementChild, label = details.querySelector('summary'), rect = label.getBoundingClientRect();
+    if (rect.bottom <= cover || rect.top >= bounds.bottom) return;
+    var active = document.activeElement;
+    return {quote: pane.__periodQuote, end: pane.__periodEnd, y: rect.top - bounds.top, open: details.open,
+      focus: active === label ? 'summary' : pane.contains(active) && active.dataset.ladderSide};
+  }
+  function settlePeriod(box) {
+    var pin = box.__periodPin;
+    if (!pin) return false;
+    box.__periodPin = null;
+    var pane = box.querySelector(':scope > .v3p-ladder');
+    if (!pane || pane.__periodQuote !== pin.quote || pane.__periodEnd > 0 || ladderTime() < pin.end ||
+        pin.view !== box.dataset.v3tab || performance.now() - pin.at > 1500) return false;
+    var details = pane.firstElementChild, label = details.querySelector('summary');
+    details.open = pin.open;
+    var button = pin.focus === 'summary' ? label : pin.focus && details.querySelector('[data-ladder-side="' + pin.focus + '"]');
+    if (button && !button.disabled && (document.activeElement === document.body || box.contains(document.activeElement))) {
+      button.focus({preventScroll: true});
+    }
+    var top = box.scrollTop + label.getBoundingClientRect().top - box.getBoundingClientRect().top - pin.y;
+    var missing = Math.ceil(top + box.clientHeight - box.scrollHeight), tail = box.querySelector(':scope > .v3p-top2');
+    if (missing > 0 && tail) {
+      // Let a tall screen keep its position after the chart contracts.
+      var before = tail.style.minHeight;
+      tail.style.minHeight = (tail.offsetHeight + missing) + 'px';
+      box.__periodTail = function () {
+        if (!tail.isConnected || !pane.isConnected || pane.__periodQuote !== pin.quote || pane.__periodEnd > 0 ||
+            box.scrollTop + box.clientHeight <= box.scrollHeight - missing) {
+          tail.style.minHeight = before;
+          box.__periodTail = null;
+        }
+      };
+    }
+    box.scrollTop = top;
+    return true;
+  }
   function hold(box) {
     if (!SWITCH || !L3 || !box.querySelector(':scope > .v3p-tabs3')) return null;
     var h = {top: box.scrollTop, view: box.dataset.v3tab, wait: box.hasAttribute('data-v3wait'), at: null, y: 0}, b = box.getBoundingClientRect(), head = box.querySelector(':scope > .h-card-head');
     var cover = head && getComputedStyle(head).position === 'sticky' ? head.getBoundingClientRect().bottom : b.top, rows = ['.h-player-markets', '.v3p-market-links'];
     /* at the very top nothing above is out of sight: what grows there pushes the rest down and the card stays, unless he just tapped a row */
     var tap = tapped && Date.now() - tapped.t < 20000 && tapped.q;
+    if (last.doc && last.doc.record && last.doc.record.sport === 'nhl') {
+      var pin = holdPeriod(box, b, cover);
+      if (pin) { pin.view = h.view; pin.at = performance.now(); box.__periodPin = pin; }
+    }
     if (h.top <= 1 && (!tap || tap === 'tabs')) return h;
     if (tap === rows[1]) rows.reverse();
     if (tap !== 'tabs') rows.some(function (q) {
@@ -3333,7 +3385,7 @@
       if (V.splits) V.splits.release();
       drop(box, 'v3p-market-links'); drop(box, 'v3p-extra');
     }
-    if (!head) { last.card = last.tabs = last.duo = null; return; }      /* closed: the next card starts fresh */
+    if (!head) { box.__periodPin = null; if (box.__periodTail) box.__periodTail(); last.card = last.tabs = last.duo = null; return; }      /* closed: the next card starts fresh */
     // WebKit clamps scrollTop while the chart is briefly detached during a
     // same-card repaint. Read the actual position before any layout work.
     var keepTop = L3 && doc && box.__v3pPainted === box.firstElementChild ? box.scrollTop : null;
@@ -3398,9 +3450,10 @@
     box.querySelector(':scope > .v3p-dock').classList.toggle('is-view', LX && (!dockAdd || (dockAdd.disabled && !!box.querySelector(':scope > .v3p-dock .v3p-dock-why'))));
     watchAdd(box);
     if (chart3) chart3();
+    if (box.__periodTail) box.__periodTail();
     /* the hub repainted the whole card: keep the member where they were (a tab change keeps the tabs in view) */
     var tab = box.dataset.tab;
-    if (stay && settle(box, stay)) {
+    if (settlePeriod(box) || (stay && settle(box, stay))) {
       last.top = box.scrollTop;
     } else if (keepTop !== null && keepView === box.dataset.v3tab && Math.abs(box.scrollTop - keepTop) > 0.5) {
       box.scrollTop = keepTop;
@@ -3569,7 +3622,10 @@
     document.addEventListener('pointerdown', function (e) { box.toggleAttribute('data-touch', e.pointerType === 'touch' || e.pointerType === 'pen'); }, {capture: true, passive: true});
     document.addEventListener('keydown', function () { box.removeAttribute('data-touch'); }, true);
     box.setAttribute('data-touch', '');      /* a card opened by a link: no finger and no key yet, so no ring either. The first key brings it */
-    box.addEventListener('scroll', function () { if (box.dataset.id === last.id) last.top = box.scrollTop; }, {passive: true});
+    box.addEventListener('scroll', function () {
+      if (box.dataset.id === last.id) last.top = box.scrollTop;
+      if (box.__periodTail) box.__periodTail();
+    }, {passive: true});
     schedule();
   });
   /* edge-1224: the books of a board row open the card at its Lines block (it opened at the top, a screen above them). The block, and what
