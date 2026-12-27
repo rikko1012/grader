@@ -607,6 +607,9 @@ def post_device(h, srv, q, member, scratch, name, n):
         if whop_auth.session_ended(h.cookie(whop_auth.COOKIE)):     # signed out while this request was under way
             remove(root, device=made)
             return h.send(401, {"error": "members_only"})
+        import notify
+        if notify.apple_on():                       # a plan bought through Apple: kept only while notifications are on
+            notify.remember(h, root, member, (h.member() or {}).get("user"))
     except sqlite3.Error:
         return h.send(503, {"error": "busy"}, headers={"Retry-After": "5"})
     return h.send(200, {"ok": True, "key": public_key(root) if d["kind"] == "web" else None}, headers={"Set-Cookie": cookie_line(made)})

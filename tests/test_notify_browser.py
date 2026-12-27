@@ -172,7 +172,7 @@ def test_a_phone_that_can_is_asked_only_after_the_tap(browser, site, monkeypatch
     from types import SimpleNamespace
     monkeypatch.setenv("SCOUT_NOTIFY_APPLE", "1")
     monkeypatch.setattr(w, "session", lambda v: {"user": "apple_1", "name": "Apple member", "ok": True, "billing_provider": "apple"} if v else None)
-    monkeypatch.setattr(notify, "_devices", lambda: SimpleNamespace(has=lambda root, m: True))
+    monkeypatch.setattr(notify, "_devices", lambda: SimpleNamespace(has=lambda root, m: True, configured=lambda: {"web": True, "apns": True}))
     c, p = opened(browser, site, setup=PUSH % ("'app'", answer))
     try:
         p.locator(TOOLS + " [data-nt=main]").wait_for()

@@ -38,6 +38,10 @@ Apple gives no clear answer a member keeps what Apple last said, at most KEEP_S 
 (POST /auth/apple/notify) make the next request ask at once, so a refund or an ended plan closes access within seconds.
 No receipt, key or subscription number is ever written to a log.
 
+A job of ours that has something for a member who is not here (notify.py, only with SCOUT_NOTIFY_APPLE=1) asks standing() with the Ticket it kept
+from that member's own sign-in. It shares the answers, the notices and the background questions above, and adds rules of its own: at most one
+question of the job per subscription and RECHECK_S, also when Apple stays silent, but for a notice; nobody waits; no sign-in, no cookie, no seat.
+
 Proof without a purchase: Apple can be asked to send one signed TEST notification to our own address. If it arrives and passes the check above,
 key, bundle, root certificate and address are right. Only the owner's GET /admin/apple_check.json does that (check()), never by itself.
 What it does not say:
@@ -59,6 +63,7 @@ import re
 import secrets
 import threading
 import time
+from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit
 
 import whop_auth
@@ -103,7 +108,9 @@ class _Lane:
         self.quiet = {}                      # subscription -> no new question before this time
         self.flights = {}                    # subscription -> Event of the question under way
         self.tries = {}                      # subscription -> [minute, how often it was sent in that minute]
-        self.queue = OrderedDict()           # subscriptions waiting for a background question
+        self.queue = OrderedDict()           # subscriptions waiting for a background question -> (config, the job asked it)
+        self.asked = {}                      # subscription -> (when the job last asked, is that question still open): standing()
+        self.apart = {}                      # with seats: subscription -> Apple's answer to the job, which takes no seat
         self.workers, self.most = 0, workers # background threads now / at most
         self.broken = (0.0, None)            # a key or library that does not work is not tried again by every request
         self.kept, self.keep, self.wait, self.seats, self.late = kept, keep, wait, seats, late
@@ -364,8 +371,9 @@ def _recent(lane, original, hit):
     return bool(lane.late and hit[0] >= hit[2] and now < hit[2] + lane.late)
 
 
-def _ask(config, original, fresh=False):
+def _ask(config, original, fresh=False, apart=False):
     """One question to Apple per subscription at a time; whoever comes meanwhile waits for the same answer (fresh: asks after it).
+    apart: for the job, in the test store: the answer takes no seat, and a notice stays for the member's own next request.
     -> (time, "yes" / "ended" / "due", paid until). Raises when Apple gave no clear answer."""
     lane = _lane(config)
     while True:
@@ -398,6 +406,12 @@ def _ask(config, original, fresh=False):
                 if current_notice != previous_notice:
                     previous_notice = current_notice
                     continue
+                if apart:
+                    if len(lane.apart) > lane.kept:
+                        lane.apart.clear()       # the job's own table has them
+                    lane.apart[original] = hit
+                    lane.quiet.pop(original, None)
+                    return hit
                 if hit[1] == "yes" and not lane.seat(original):
                     raise Busy
                 lane.remember(original, hit)
@@ -417,13 +431,17 @@ def _ask(config, original, fresh=False):
         flight.set()
 
 
-def _later(config, original):
-    """Ask in the background: the member who came by does not wait for Apple."""
+def _later(config, original, job=False):
+    """Ask in the background: the member who came by does not wait for Apple. job: standing() asks, nobody came by."""
     lane = _lane(config)
     with lane.guard:
         if original in lane.queue or original in lane.flights or time.time() < lane.quiet.get(original, 0) or len(lane.queue) > lane.kept:
             return
-        lane.queue[original] = config
+        lane.queue[original] = config, job
+        if job:
+            if len(lane.asked) > lane.kept:
+                lane.asked.clear()
+            lane.asked[original] = time.time(), True
         start = lane.workers < lane.most
         lane.workers += start
     if start:
@@ -436,11 +454,15 @@ def _work(lane):
             if not lane.queue:
                 lane.workers -= 1
                 return
-            original, config = lane.queue.popitem(last=False)
+            original, (config, job) = lane.queue.popitem(last=False)
         try:
-            _ask(config, original)
+            _ask(config, original, apart=job and bool(lane.seats))
         except Exception:
             pass                                 # no clear answer: the last one stays, "quiet" spaces the next question
+        if job:
+            with lane.guard:
+                if original in lane.asked:
+                    lane.asked[original] = lane.asked[original][0], False
 
 
 # ---------------------------------------------------------------- the cookie
@@ -594,6 +616,78 @@ def state_now(value):
         return None
     finally:
         lane.buying.release()
+
+
+# ---------------------------------------------------------------- a job of ours, while the member is not here
+class Ticket(NamedTuple):
+    """What notify.py keeps, in its own table alone, to ask about a plan later. Whoever prints it by accident sees no number."""
+    number: str                  # the subscription
+    store: str                   # "Production" or "Sandbox"
+    said: tuple = (0, "", 0)     # Apple's last answer: (when, "yes" / "ended" / "due", paid until)
+    asked: float = 0             # when the job last asked, in any process
+
+    def __repr__(self):
+        return "Ticket(...)"
+
+
+def ticket(value, user):
+    """The Ticket of the member behind this cookie, None when it is not one of ours or names somebody else than `user`. Asks nobody."""
+    got = _read(value)
+    return Ticket(got[1]["apple"], got[0][0], _newest(*got)) if got and _user(got[1]) == user else None
+
+
+def _view(lane, held):
+    """What is known of a Ticket now: (the newest answer, the time of a notice that came after it, the job's last question, is an answer on its way,
+    did Apple fail to answer a moment ago)."""
+    n = held.number
+    with lane.guard:
+        hit = max((h for h in (lane.known.get(n), lane.apart.get(n), held.said) if h), key=lambda h: h[0])
+        notice, (asked, still) = lane.stale.get(n), lane.asked.get(n, (0, None))
+        # Asked by another process, or before a restart, and nothing newer is known: what came of it is not known here either.
+        lost = still is None and held.asked > hit[0]
+        return (hit, notice if notice is not None and notice >= hit[0] else None, max(asked, held.asked),
+                bool(still) or lost, n in lane.queue or n in lane.flights, time.time() < lane.quiet.get(n, 0))
+
+
+def standing(held, claim=lambda before: True):
+    """Does the plan behind this Ticket still run? -> ("runs" / "ended" / "unknown", Apple's newest answer, for the caller's table). Never waits: a
+    question goes out behind it, as in session(), and the next call has the answer.
+      runs     Apple's last word was yes, and the paid day is still to come; or it is over, no question about it is open, and KEEP_S is not over yet
+      ended    Apple's last word was no (ended, refunded, revoked, could not charge), or it is a test purchase and SCOUT_APPLE_TESTERS is off
+      unknown  nobody can say now: a notice of Apple's or the end of the paid time is not cleared up yet, KEEP_S is over, Apple is switched off here
+    claim(before): the caller's word that no other process of ours has asked since `before`; asked right before a question, without a lock."""
+    config = _config()
+    if config and held.store != config[0]:
+        config = _testers(config)
+        if not config or held.store != config[0]:
+            return "ended", held.said
+    if not config or not _works(config):
+        return "unknown", held.said
+    lane, now = _lane(config), time.time()
+    hit, notice, asked, open_, coming, silent = _view(lane, held)
+    before = now - RECHECK_S
+    if notice is not None:
+        before = max(before, notice)             # a question from before the notice does not count
+        due = asked <= before
+    else:
+        # An answer from before the paid day says nothing about the time after it. That question must be free on the paid day itself, so the
+        # job asks nothing in the hour before it.
+        paid = hit[1] == "yes"
+        last = asked if paid and hit[0] < hit[2] <= now else max(asked, hit[0])
+        due = last <= before and not (paid and now < hit[2] < now + RECHECK_S)
+    if due and not coming and not silent:
+        if claim(before):
+            _later(config, held.number, job=True)
+            hit, notice, asked, open_, coming, silent = _view(lane, held)
+        else:
+            open_ = True                         # another process asked meanwhile: its answer comes with the caller's table
+    if notice is not None or not hit[1]:
+        return "unknown", hit
+    if hit[1] != "yes":
+        return "ended", hit
+    if hit[2] > now:
+        return "runs", hit
+    return "runs" if not open_ and not coming and lane.open(hit, now) else "unknown", hit
 
 
 # ---------------------------------------------------------------- the two addresses that take something

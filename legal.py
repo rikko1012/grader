@@ -279,6 +279,9 @@ ALERTS_BOTH = ("If you turn on notifications, they are sent to your Whop account
                "never a phone number or email address. A cookie marks that browser for up to 400 days, so that signing out there stops them.")
 NOTIFY_WORDS = (" With it we keep which notifications you chose, your time zone, so that nights stay quiet, and which ones were sent, so that you "
                 "get none twice. You can switch them off at any time in Account & tools, or with the link in a message on Whop.")
+# SCOUT_NOTIFY_APPLE=1 only (notify.py, the table notify_apple; the 30 days are notify.APPLE_FORGET_S)
+NOTIFY_APPLE_WORDS = (" If you subscribed through Apple, we also keep the number of that subscription while notifications are on, to check that the plan "
+                      "still runs, and delete it 30 days after the plan has ended.")
 
 
 def _switches():
@@ -315,11 +318,12 @@ DELETE_KEEPS = ("When you delete your account data, a code made from your accoun
                 "you. Older copies stay in backups and server logs until they expire. Deleting your data here does not close your Whop account.")
 
 
-def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False, delete_on=False, testers=False, genie_on=False, notify_on=False):
+def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False, delete_on=False, testers=False, genie_on=False, notify_on=False, notify_apple=False):
     out = []
     for h, paras in sections:
         if notify_on:
-            paras = [p.replace(ALERTS_WHOP, html.escape(ALERTS_BOTH + NOTIFY_WORDS, quote=False)) for p in paras]
+            words = ALERTS_BOTH + NOTIFY_WORDS + (NOTIFY_APPLE_WORDS if notify_apple else "")
+            paras = [p.replace(ALERTS_WHOP, html.escape(words, quote=False)) for p in paras]
         if delete_on and h == "Your choices":
             paras = [DELETE_WORDS, *(p.replace(*DELETE_HELP) for p in paras)]
         if delete_on and h == "How long we keep it":
@@ -417,9 +421,9 @@ def _app_contact():
     )
 
 
-def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, apple_on=False, delete_on=False, testers=False, genie_on=False, notify_on=False):
+def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, apple_on=False, delete_on=False, testers=False, genie_on=False, notify_on=False, notify_apple=False):
     title, desc, sections = PAGES[path]
-    sections = sections and _named(sections, pay_on, app_on, days, home_on, apple_on=apple_on, delete_on=delete_on, testers=testers, genie_on=genie_on, notify_on=notify_on)
+    sections = sections and _named(sections, pay_on, app_on, days, home_on, apple_on=apple_on, delete_on=delete_on, testers=testers, genie_on=genie_on, notify_on=notify_on, notify_apple=notify_apple)
     esc = html.escape
     out = []
     support = path == "/contact" and apple_on
@@ -467,7 +471,7 @@ def page(path, *, iphone=False):
     testers = apple and apple_purchase.testers_on()
     asks_google = path == "/privacy" and genie_ai.active()
     pixel = not iphone and landing_v3.whop_pixel_on()
-    key = (path, _origin(), iphone, pixel, (apple, delete, testers, asks_google, notify.on()), *_switches(), *_signin_words())
+    key = (path, _origin(), iphone, pixel, (apple, delete, testers, asks_google, notify.on(), notify.apple_on()), *_switches(), *_signin_words())
     hit = _CACHE.get(key)
     if hit is None:
         with _LOCK:
@@ -475,7 +479,7 @@ def page(path, *, iphone=False):
             if hit is None:
                 if len(_CACHE) > 16:
                     _CACHE.clear()
-                body = _body(path, key[1], *key[5:], apple_on=apple, delete_on=delete, testers=testers, genie_on=asks_google, notify_on=key[4][4])
+                body = _body(path, key[1], *key[5:], apple_on=apple, delete_on=delete, testers=testers, genie_on=asks_google, notify_on=key[4][4], notify_apple=key[4][5])
                 hit = _CACHE[key] = landing_v3.pixel_page(body) if pixel else body
     return hit
 
