@@ -75,7 +75,7 @@ def test_slow_nfl_does_not_invalidate_cs2_before_search(race, count, size):
     status, reply = mixed(app, slips=count, picks=size)
     assert status == 200, reply
     assert len(reply["slips"]) == count and all(len(s["legs"]) == size for s in reply["slips"])
-    assert seen["read"] == ["lol", "nba", "nfl", "cs2"]
+    assert seen["read"] == ["nba", "nfl", "lol", "cs2"]
     assert reply["options"]["sports"] == ["cs2", "lol", "nba", "nfl"]
     assert list(reply["pool"]["snapshots"]) == ["cs2", "nba"]
     assert len(seen["log"]) == len(seen["search"]) == 1
@@ -119,3 +119,77 @@ def test_search_cannot_log_or_replay_after_actual_change(race, change):
     status, reply = mixed(app)
     assert status == 503 and "lines changed" in reply.get("error", "") and "slips" not in reply
     assert not seen["log"] and len(seen["search"]) == 1 and len(seen["read"]) == 4
+
+
+def empty_lol(monkeypatch):
+    """The sport is requested, healthy and empty. No stand-in LoL legs."""
+    import workspace_lol as lol
+    cut = dict(gen=1, at=time.time(), body=b'{"records":[]}', index={},
+               feeds={"prizepicks": {"state": "ok"}})
+    monkeypatch.setattr(lol, "_SNAP", cut)
+    original = api._slip_pool
+
+    def pool(srv, sport, table, snaps, stages, sources):
+        result = original(srv, sport, table, snaps, stages, sources)
+        if sport == "lol":
+            grade = grade_every.mark(sport) if gen_sports.board_on() else "off"
+            sources[sport] = dict(cut, _selection=(grade, api._gen_feeds(cut), api.sq.source_holds_on()))
+            snaps[sport] = api._iso(cut["at"])
+            return [], {}
+        return result
+
+    monkeypatch.setattr(api, "_slip_pool", pool)
+    return cut
+
+
+def test_empty_league_poll_during_slow_football_read_is_taken_before_search(race, monkeypatch):
+    app, _, seen = race
+    seen["native"] = False
+    cut = empty_lol(monkeypatch)
+    seen["wait"] = lambda: cut.update(gen=2, at=time.time(), index={}, body=b'{"tick":2,"records":[]}')
+    code, reply = mixed(app, slips=4, picks=3)
+    assert code == 200 and len(reply["slips"]) == 4
+    assert len(picks(reply)) == 12 and all(leg["sport"] == "nba" for leg in picks(reply))
+    assert reply["pool"]["snapshots"]["lol"] == api._iso(cut["at"])
+    assert list(reply["pool"]["snapshots"]) == ["cs2", "lol", "nba"]
+    assert len(seen["read"]) == 4 and len(seen["log"]) == len(seen["search"]) == 1
+    assert mixed(app, slips=4, picks=3) == (200, reply)
+    assert len(seen["read"]) == 4 and len(seen["log"]) == 1
+
+
+def test_large_football_slate_cannot_age_a_smaller_slate_while_waiting(race, monkeypatch):
+    import workspace_sports as ws
+    app, _, seen = race
+    # Waiting for NFL spans a fresh NBA publication. The selected NBA
+    # source must come from after this wait, never a search on the old cut.
+    old = dict(gen=1, at=time.time(), body=b'{"records":[]}', index={}, feeds={})
+    large = dict(old, body=b'{"records":[],"other":"large"}')
+    monkeypatch.setattr(ws, "_SNAP", dict(ws._SNAP, nba=old, nfl=large))
+    seen["wait"] = lambda: ws._SNAP.update(nba=dict(old, gen=2, index={}))
+    observed = []
+    read = api._slip_pool
+
+    def pool(srv, sport, table, snaps, stages, sources):
+        result = read(srv, sport, table, snaps, stages, sources)
+        if sport == "nba":
+            snap = dict(ws._SNAP[sport])
+            observed.append(snap["gen"])
+            grade = grade_every.mark(sport) if gen_sports.board_on() else "off"
+            sources[sport] = dict(snap, _selection=(grade, api._gen_feeds(snap), api.sq.source_holds_on()))
+            return [], {}
+        return result
+
+    monkeypatch.setattr(api, "_slip_pool", pool)
+    code, reply = mixed(app)
+    assert code == 200 and picks(reply) and observed == [2]
+    assert seen["read"] == ["nfl", "nba", "lol", "cs2"]
+    assert len(seen["log"]) == len(seen["search"]) == 1
+
+
+def test_league_publication_after_search_still_invalidates_batch(race, monkeypatch):
+    app, _, seen = race
+    cut = empty_lol(monkeypatch)
+    seen["during"] = lambda: cut.update(gen=2, index={("prizepicks", "new"): {}})
+    code, reply = mixed(app)
+    assert code == 503 and reply.get("code") == "lines_changed"
+    assert not seen["log"] and len(seen["search"]) == 1

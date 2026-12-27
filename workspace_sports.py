@@ -1907,6 +1907,15 @@ def _expire_exchanges(lg):
     return _SNAP[lg]
 
 
+def _poll_chain(s, now, stop=None):
+    """Proof of consecutive unchanged reads. Never hold the board or its index."""
+    at, gen, old = s.get("at"), s.get("gen"), s.get("_poll_chain")
+    if gen is None or type(at) not in (float, int) or not 0 < at <= now:
+        return None
+    first = old[0] if old and old[1:] == (at, gen, s.get("stop")) else (at, s.get("stop"))
+    return first, now, gen, stop
+
+
 def _build(srv, lg):
     s = _expire_exchanges(lg)
     exchanges = _exchange_on()
@@ -1920,7 +1929,11 @@ def _build(srv, lg):
     if head is _NOT_MODIFIED and s["body"] is not None:
         v_doc, v_tag = _part(srv, lg, "view", s["etags"].get("view"))
         if v_doc is _NOT_MODIFIED or not v_doc:
-            s["at"] = time.time()
+            now = time.time()
+            # A missing view is not confirmation. Keep the normal board clock,
+            # but only two unchanged responses can preserve a grading proof.
+            chain = _poll_chain(s, now) if v_doc is _NOT_MODIFIED and not aging else None
+            s.update(at=now, _poll_chain=chain)
             return 200, s["body"]
         head, tag = _part(srv, lg, "primary", None)
     else:

@@ -4729,6 +4729,28 @@ def _gen_same_cs2(sources, slips):
     return dict(sources, cs2=dict(cut, gen=live["gen"], index=live["index"]))
 
 
+def _gen_read_order(sports, table):
+    """Take cold NBA/NFL boards before the faster esports publications.
+
+    Only scheduling hints from already published slots. No reads, waits,
+    retained snapshots or relaxation of the final publication check.
+    """
+    def cost(sport):
+        snap = _adapter(sport)._SNAP.get(sport) or {}
+        body = snap.get("body")
+        if not body:
+            return 0
+        cached = _SLIP_POOL.get(sport)
+        if cached and cached[1] is table and _pool_matches(cached, snap, sport):
+            return -1
+        return len(body)
+
+    order = sorted((s for s in sports if s in AGED_SPORTS), key=cost, reverse=True)
+    if "lol" in sports:
+        order.append("lol")
+    return order
+
+
 def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=None):
     """mode (bm-1, /generate with a build mode only): workspace_build_modes.settings' own; None = the batch as it always was."""
     now = datetime.now(timezone.utc)
@@ -4761,18 +4783,17 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
             return "mode_" + mode["mode"]
         return None
 
-    # Cold NBA/NFL grading can span several CS2 publications. Take the
-    # shortest-lived snapshot last, once, then consume the same pools in
-    # the original order for ranking, reserve selection and provenance.
+    # A slow football grade can span polls of NBA and even an empty LoL
+    # slate. Stage once, then consume pools in the requested order for
+    # ranking, reserves and provenance. CS2 is still taken last.
     mixed = (log and mode is None and view is None and view_cuts is None and ev_doc is None
              and "cs2" in o["sports"] and any(s in AGED_SPORTS for s in o["sports"])
              and all(s in ("cs2", "lol", "nba", "nfl") for s in o["sports"]))
     staged = {}
     if mixed:
-        for sport in o["sports"]:
-            if sport != "cs2":
-                at, counts, cuts = {}, {}, {}
-                staged[sport] = (_slip_pool(srv, sport, table, at, counts, cuts), at, counts, cuts)
+        for sport in _gen_read_order(o["sports"], table):
+            at, counts, cuts = {}, {}, {}
+            staged[sport] = (_slip_pool(srv, sport, table, at, counts, cuts), at, counts, cuts)
 
     for sport in o["sports"]:
         if sport in staged:
@@ -5166,15 +5187,16 @@ def get_generate(h, srv, q, member, scratch, name, *, view=None):
                 st_, body = fetch(0)
             if st_ == 200 and not _gen_current(body, o["sports"]):
                 st_, failure = 503, "delivery_changed"
-                return h.send(503, {"code": "lines_changed", "error": "These lines changed. Refresh and generate again."})
-        if st_ == 503 and body == b'{"error":"These lines changed. Refresh and generate again."}':
-            failure = "selection_changed"
-            return h.send(503, {"code": "lines_changed", "error": "These lines changed. Refresh and generate again."})
-        if view is None and not mode:
+        if st_ == 503 and (failure or body == b'{"error":"These lines changed. Refresh and generate again."}'):
+            # Finish accounting before sending the response, as for successful
+            # builds. Otherwise a completed 503 can have no diagnostic yet.
+            failure = failure or "selection_changed"
+            body = {"code": "lines_changed", "error": "These lines changed. Refresh and generate again."}
+        elif view is None and not mode:
             _community_note(o, (st_, body))
     except Exception:
         st_, failure = 503, "builder_error"
-        return h.send(503, {"error": "Grader could not build slips just now. Try again."})
+        body = {"error": "Grader could not build slips just now. Try again."}
     finally:
         with _GEN_LOCK:
             _GEN_NOW[0] -= 1
