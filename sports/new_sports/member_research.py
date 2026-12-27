@@ -289,6 +289,8 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
         bind = getattr(history, "bind_nhl", None) if sport == "nhl" and nhl_handoff is not None else None
         if bind and nhl_prices:
             bind(nhl_handoff, as_of, True, metrics)
+        elif bind and hasattr(history, "collect_nhl_splits"):
+            history.collect_nhl_splits(directory / "splits" / "history.db", as_of)
         result = _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs,
                          form_deadline, pending_hockey, nhl_prices, cfb_prices)
         if bind and not nhl_prices:
