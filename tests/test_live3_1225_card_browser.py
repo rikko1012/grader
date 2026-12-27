@@ -170,8 +170,8 @@ MEDIAN = "m=>document.getElementById('hub-detail').textContent.includes('median 
 
 @pytest.mark.parametrize("what", ["graded", "line"])
 def test_a_reading_that_fails_leaves_one_thing_said_and_is_asked_again(engine, env, nba, what):  # noqa: F811
-    """On the tab that prints what the forecast says at every line: its median and its chances belong to one forecast. Our numbers alone: the
-    card stays whole on the ones it had. Another line: main's card for a reading that is not there (the past games, no forecast)."""
+    """On the tab that prints what the forecast says at every line: its median and its chances belong to one forecast. The card asks again for as
+    long as it may wait and stays whole on what it said, our numbers or another line."""
     n = nba
     med = lambda: f"{n.row()['scout']['projection'] - .4:.1f}"  # noqa: E731
     with Page(engine, env, PHONE) as g:
@@ -182,21 +182,16 @@ def test_a_reading_that_fails_leaves_one_thing_said_and_is_asked_again(engine, e
         p.evaluate("()=>{Math.random=()=>.02}")
         n.fail = True
         news(g, n, p=.6271, projection=29.7, grade="A-", units=2, read_rev="r-new", **({"line": n.was["offer"]["line"] + 1} if what == "line" else {}))
-        p.wait_for_timeout(2500)
+        p.wait_for_timeout(2500 if what != "line" else 14000)
         assert n.lines                                           # asked, and refused
         now = p.evaluate(SEE)
-        if what == "line":
-            of_one_moment(p, n.key, now, n.was, n.row(), behind=False)      # it is asked again for a moment; ten seconds after the move at the latest the card says the line
-            now = says(p, "62.7%")
-            of_one_moment(p, n.key, now, n.row(), n.was, behind=False)
-        else:
-            assert p.evaluate(MEDIAN, first)
-            of_one_moment(p, n.key, now, n.was, n.row(), behind=False)
+        assert p.evaluate(MEDIAN, first)
+        of_one_moment(p, n.key, now, n.was, n.row(), behind=False)
         assert "unavailable for this line" not in now["text"], now
         n.fail = False
         n.lines.clear()
         n.put(units=1.5)                                         # the next news brings it
-        p.wait_for_function(MEDIAN, arg=med(), timeout=9000)
+        p.wait_for_function(MEDIAN, arg=med(), timeout=22000)
         of_one_moment(p, n.key, p.evaluate(SEE), n.row(), n.was, behind=False)
         assert n.lines and not g.errs
 
@@ -255,6 +250,41 @@ def test_what_a_member_must_know_is_not_held_back(engine, env, nba, what):  # no
             assert what != "hold" or "62.7%" in now["text"] or "Held" in now["text"] or "lineup" in now["text"], now["text"][:900]
             assert what != "stake" or not re.search(r"Stake 1U", now["text"]), now["text"][:900]
             assert what != "side" or not now["add"], now["add"]
+        assert not g.errs
+
+
+@pytest.mark.parametrize("what", ["ends", "taken down"])
+def test_an_old_price_goes_in_time_also_while_its_card_waits(engine, env, nba, what):  # noqa: F811
+    """the open card's line moved and the server cannot give its next document: card and row keep the line they said, but not past that price's own
+    end, and not when the prop is taken down"""
+    n = nba
+    old, new = n.was["offer"]["line"], n.was["offer"]["line"] + 2
+    stamp = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))      # noqa: E731
+    end = time.time() + (30 if what == "ends" else 900)
+    n.row()["offer"]["expires_at"] = stamp(end)
+    row = f"()=>({ROW})({json.dumps(n.key)})"
+    with Page(engine, env, DESK) as g:
+        p = g.p
+        n.open(p)
+        p.evaluate("()=>{Math.random=()=>.1}")
+        assert f"{old:g}" in p.evaluate(SEE)["head"] and f"{old:g}" in p.evaluate(row)
+        v = p.evaluate("()=>scoutLiveHooks.held('nba')")
+        n.fail = True
+        n.put(line=new, p=.6271, projection=29.7)
+        n.row()["offer"]["expires_at"] = stamp(end + 3600)
+        p.wait_for_function(KNOWS, arg=["nba", v], timeout=12000)
+        p.wait_for_timeout(3000)
+        assert time.time() < int(end) - 1, "too slow a machine for this test"
+        assert n.lines and f"{old:g}" in p.evaluate(SEE)["head"] and f"{old:g}" in p.evaluate(row) and "62.7%" not in p.evaluate(row)
+        if what == "ends":
+            p.wait_for_function(f"v=>({row})().includes(v)&&(document.querySelector('#hub-detail .v3p-sel3 h4')?.textContent||'').includes(v)", arg=f"{new:g}", timeout=32000)
+            assert int(end) - 1 <= time.time() < int(end) + 3, time.time() - end
+        else:
+            doc = copy.deepcopy(n.doc)
+            doc["records"].remove(n.row(doc))
+            n.doc = doc
+            p.wait_for_function(f"()=>!({row})()", timeout=12000)
+            p.wait_for_function("v=>!(document.querySelector('#hub-detail .v3p-sel3 h4')?.textContent||'').includes(v)", arg=f"{old:g}", timeout=3000)
         assert not g.errs
 
 

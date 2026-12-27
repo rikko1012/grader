@@ -207,11 +207,19 @@ def test_line_history_names_the_line_on_the_card(engine, world, monkeypatch):  #
         world.cs2("pp:7001", line=40.5, p_over=.5512, proj=41.3, grade="C", units=0)
         until(p, "()=>/PrizePicks 40\\.5/.test([...document.querySelectorAll('#hub-detail .h-lh')].map(e=>e.innerText.replace(/\\s+/g,' ')).join(' '))")
         assert "Underdog 38.5" in p.evaluate(LH)
+        hold.got.clear()
         sp.put("both")
-        until(p, "()=>/49\\.5/.test(document.querySelector('#hub-detail .v3p-sel3 h4').innerText)")
+        end = time.time() + 25
+        while not hold.got:                                        # the card asked for its next document and does not get it: all of it waits
+            assert time.time() < end
+            p.wait_for_timeout(50)
+        p.wait_for_timeout(2000)
+        head = "()=>document.querySelector('#hub-detail .v3p-sel3 h4').innerText"
+        assert "38.5" in p.evaluate(head) and "Underdog 38.5" in p.evaluate(LH) and "Underdog 49.5" not in p.evaluate(LH), p.evaluate(LH)
+        hold.go()
+        until(p, f"()=>/49\\.5/.test(({head})())")
         now = p.evaluate(LH)
         assert "Underdog 49.5" in now and "Underdog 38.5" not in now, now
-        hold.go()
         assert not g.errs, g.errs
 
 

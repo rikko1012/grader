@@ -54,6 +54,70 @@ def test_an_lol_card_never_loses_a_part_after_a_regrade(engine, world, what, tab
     f.g.c.close()
 
 
+@pytest.mark.parametrize("how", ["27 seconds", "busy", "too slow"])
+@pytest.mark.parametrize("sport,what", [("lol", "both"), ("lol", "nums"), ("nba", "both")])
+def test_a_card_stays_whole_however_long_its_reading_takes(engine, world, sport, what, how):  # noqa: F811
+    """an answer after 27 s (the page gives one up after 15), three refusals of the busy server, four of the gateway: old parts until the new ones are there"""
+    f = Flow(engine, world, PHONE, sport, rnd=.05).start()
+    f.p.evaluate(TAB, "evidence")
+    f.p.wait_for_timeout(600)
+    f.p.evaluate(PARTS)
+    asked = []
+
+    def answer(route):
+        asked.append(1)
+        if how == "busy" and len(asked) <= 3:
+            return route.fulfill(status=503, content_type="application/json", body='{"error":"temporarily_busy"}')
+        if how == "too slow" and len(asked) <= 4:
+            return route.fulfill(status=504, content_type="application/json", body='{"error":"unavailable"}')
+        if how == "27 seconds" and len(asked) == 1:
+            f.p.wait_for_timeout(27000)
+        route.continue_()
+    f.p.route("**/api/upgrade/line?*", answer)
+    f.change(lambda: put(world, sport, S[sport][what]), wait=0)
+    to = S[sport][what]
+    at, says = (".v3p-sel3 h4", f" {to['line']:g}") if what == "both" else (".h-dec-chance", f"{to['p'] * 100:.1f}%")
+    f.p.wait_for_function("([s,t])=>document.querySelector('#hub-detail '+s).textContent.includes(t)", arg=[at, says], timeout=70000)
+    f.p.wait_for_timeout(1200)
+    parts = f.p.evaluate("()=>__parts")
+    f.p.unroute_all(behavior="ignoreErrors")
+    first = set(parts[0][1].split(" "))
+    gone = [[t - parts[0][0], sorted(first - set(names.split(" ")))] for t, names, _ in parts if first - set(names.split(" "))]
+    assert len(first) >= 5 and not gone, json.dumps(gone[:6])
+    assert len(asked) >= {"27 seconds": 2, "busy": 4, "too slow": 5}[how] and not f.g.errs
+    f.g.c.close()
+
+
+def test_a_page_asleep_asks_nothing_for_its_card_and_goes_on_when_it_wakes(engine, world):  # noqa: F811
+    f = Flow(engine, world, PHONE, "lol", rnd=.05).start()
+    f.p.evaluate(TAB, "evidence")
+    f.p.wait_for_timeout(600)
+    f.p.evaluate(PARTS)
+    asked = []
+
+    def busy(route):
+        asked.append(1)
+        route.fulfill(status=503, content_type="application/json", body='{"error":"temporarily_busy"}')
+    f.p.route("**/api/upgrade/line?*", busy)
+    f.change(lambda: put(world, "lol", S["lol"]["both"]), wait=0)
+    for _ in range(300):
+        if asked:
+            break
+        f.p.wait_for_timeout(50)
+    f.p.evaluate("()=>__hide(true)")
+    n = len(asked)
+    f.p.wait_for_timeout(9000)
+    assert n and len(asked) == n
+    f.p.unroute("**/api/upgrade/line?*")
+    f.p.evaluate("()=>__hide(false)")
+    f.p.wait_for_function("()=>document.querySelector('#hub-detail .v3p-sel3 h4').textContent.includes(' 9.5')", timeout=20000)
+    f.p.wait_for_timeout(1000)
+    parts = f.p.evaluate("()=>__parts")
+    first = set(parts[0][1].split(" "))
+    assert len(first) >= 5 and not [names for _, names, _ in parts if first - set(names.split(" "))] and not f.g.errs
+    f.g.c.close()
+
+
 @pytest.mark.parametrize("what", ["nums", "both"])
 def test_a_reading_the_busy_server_refuses_at_first_costs_the_lol_card_nothing(engine, world, what):  # noqa: F811
     f = Flow(engine, world, PHONE, "lol", rnd=.05).start()

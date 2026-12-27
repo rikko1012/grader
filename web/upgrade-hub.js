@@ -4137,7 +4137,7 @@ export function mount(C) {
      member must know is never held back (told, taken): a side, letter or stake that was taken away, a price that ended, a match that began,
      a hold. ---- */
   let cardAt=null,cardRec=null,cardNext=null,cardKin=new Map();     /* cardNext: a reading the row has not caught up with. cardKin: the prop's other lines as they were beside cardAt */
-  const LINE_HOLD=10000;let lineUntil=0;
+  const LINE_HOLD=120000;let lineUntil=0;                           /* longer than the longest reading: it ends with the reading, this is for one that never comes */
   /* what a member must know at once: never held back */
   const told=r=>JSON.stringify([r.offer.over?.offered,r.offer.under?.offered,r.state?.kind,r.slip_ok,r.view_only,r.research_only,r.inventory_only,r.price_ladder_only,r.market.line_type,r.market.promo,
     r.event.id,r.event.start_utc,r.event.lock_utc,r.event.status,r.scout.std?'std':r.scout.hold??null,...['no_stake','chance_withheld','letter_held','offer_fact','elig','ga'].map(k=>r.scout[k]??null)]);      /* std: a side line's hold only names the letter of the standard line */
@@ -4184,10 +4184,12 @@ export function mount(C) {
   function holdLine(most){
     if(!cardAt||performance.now()<lineUntil)return;
     lineUntil=performance.now()+most+LINE_HOLD;
-    setTimeout(()=>{
+    const end=()=>{
+      if(document.hidden&&lineUntil){lineUntil=performance.now()+LINE_HOLD;setTimeout(end,LINE_HOLD+20);return;}      /* nobody looks, and nothing is read meanwhile */
       const r=rec(H.detail);
       if(cardOpen()&&!leaving()&&r&&cardAt&&lineUntil&&performance.now()>=lineUntil&&C.offerOf(cardAt)!==C.offerOf(r)&&!keepPast(r,detailRev(r)))paintDetail();      /* no reading yet: main's own card for that */
-    },most+LINE_HOLD+20);
+    };
+    setTimeout(end,most+LINE_HOLD+20);
   }
   /* what could not wait stands on the document of the numbers before: what the card says of the row is the row's own then */
   function onRow(d,r){
@@ -4220,6 +4222,8 @@ export function mount(C) {
     else cardDue={id,at:now+Math.random()*most};
     return new Promise(go=>setTimeout(go,cardDue.at-now));
   }
+  /* a live reading the server could not give (busy, too slow, no connection): how long until it is asked again, later each time. 0 = not a matter of time */
+  const readAgainIn=(e,n)=>[408,429,502,503,504].includes(e?.status)||e?.name==='AbortError'||e instanceof TypeError?Math.max((e.retryAt||0)-Date.now(),[450,3000,7000,12000][Math.min(e.status===503||e.status===429?n+1:n,3)]*(1+Math.random()*.4)):0;      /* one that says it is busy is left alone for three seconds first */
   /* the document of an open card says other numbers than its row (the server was a step ahead or behind): read again, twice at most for one row */
   let odd={at:'',n:0};
   function unlike(doc,r){
@@ -4294,10 +4298,15 @@ export function mount(C) {
           if(priced)holdLine(most);
           drawn=true;paintDetail();
           /* a live step: at a moment of this page's own. The row it was asked for may have moved on by then: that one is read. A page can hear of a
-             change a moment before the part of the server that makes the card: asked once more */
-          const ask=again=>{const now=rec(id);if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!now)throw new Error('left');
-            return C.researchDoc(now,true).catch(e=>{if(!again||e?.message!=='offer_changed')throw e;return new Promise(go=>setTimeout(go,3000+Math.random()*2000)).then(()=>ask(false));});};
-          cardRead(!live?C.researchDoc(current):cardMoment(id,most||LINE_MS).then(()=>ask(true)),current,seq,()=>H.detail===id).then(doc=>{
+             change a moment before the part of the server that makes the card: asked once more. The card stays whole while it is asked again */
+          const until=performance.now()+most+LINE_HOLD-16000;
+          const ask=(n,again)=>{const now=rec(id);if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!now)throw new Error('left');
+            if(document.hidden)return new Promise(go=>document.addEventListener('visibilitychange',go,{once:true})).then(()=>ask(n,again));
+            return C.researchDoc(now,true).catch(e=>{
+              const moved=e?.message==='offer_changed', wait=!moved?readAgainIn(e,n):again?3000+Math.random()*2000:0;
+              if(!wait||performance.now()+wait>until)throw e;
+              return new Promise(go=>setTimeout(go,wait)).then(()=>ask(moved?n:n+1,again&&!moved));});};
+          (live?cardMoment(id,most||LINE_MS).then(()=>ask(0,true)):cardRead(C.researchDoc(current),current,seq,()=>H.detail===id)).then(doc=>{
             const fresh=rec(id);
             if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want)return;
             if(doc?.record&&key(doc.record)===id&&detailRev(doc.record)===want&&unlike(doc,fresh)){
