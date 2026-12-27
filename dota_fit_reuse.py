@@ -39,10 +39,11 @@ def _same(a, b, remaining, depth=0):
     return a is None or (kind is bool and a == b)
 
 
-def share(examples):
+def share(examples, *, start=0):
     """Scan at most three ten-player maps back. Never mutate the source maps or target fields."""
     hits = 0
-    for i, row in enumerate(examples):
+    for i in range(start, len(examples)):
+        row = examples[i]
         if not row.get("series_id") or not row.get("player_id"):
             continue
         for j in range(i-1, max(i-31, -1), -1):
