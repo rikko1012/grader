@@ -139,6 +139,7 @@ def test_only_the_list_moves_and_a_pull_refreshes_it(browser, env, expansion):  
 
 
 def test_research_finishing_during_back_keeps_the_outgoing_card_intact(browser, env, expansion, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("SCOUT_APP_LIKE", "1")  # AppPlace.go also lets the board repaint under a closing card.
     # Hold only fixture reads. Deliver them after the app has intercepted a real Back tap.
     gate = r"""(() => {
       const json = Response.prototype.json;
@@ -181,6 +182,7 @@ def test_research_finishing_during_back_keeps_the_outgoing_card_intact(browser, 
         a = p.evaluate(CARD)
         f.tap(a["x"], a["y"])
         p.wait_for_function("() => !document.querySelector('#hub-card').hidden && window._cardRead")
+        assert p.evaluate("typeof window.AppPlace?.go === 'function' && typeof window.AppPlace?.page === 'function'")
         assert rest(p)["card"]
         p.evaluate(WAY)
         f.on(BACK)
