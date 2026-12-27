@@ -427,7 +427,7 @@ def _offer_errors(sport, row, before, issued_at=None):
         yield "soccer_goblin"
     rule = max(before, _restriction(row))
     # os-l1: the one letter such a row may carry is a D with no stake, off every slip
-    if rule == 2 and (s.get("grade") and not (s["grade"] == "D" and s.get("units") == 0 and not s.get("units_model")
+    if rule == 2 and (s.get("grade") and not (getattr(sys.modules.get("grade_every"), "one_sided_on", bool)() and s["grade"] == "D" and s.get("units") == 0 and not s.get("units_model")
                                               and s.get("side") in ("over", "under") and _obj(offer.get(s["side"])).get("offered") is True)
                       or row.get("slip_ok") is True):
         yield "unavailable_pick"

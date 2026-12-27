@@ -49,7 +49,7 @@ def test_real_offer_proof_is_preserved_across_board_card_and_reprocessing(monkey
     assert not chosen["slip_ok"] and not chosen["scout"]["units"] and chosen["scout"]["grade"] == letter
     payload = dict(on_side=True, scout_side="over", units=.1, grade="D", forecast_grade="Lean", forecast_p=p)
     receipt = ge.receipt("soccer", payload, r)
-    assert receipt["grade"] == letter and receipt["units"] == receipt["units_model"] == 0.
+    assert receipt["grade"] is None and receipt["units"] == receipt["units_model"] == 0.
     assert receipt["forecast_grade"] == "Lean" and receipt["displayed_p"] == raw["p_over"]
     assert ge.receipt("soccer", receipt, r) == receipt and payload["grade"] == "D"
     assert r == saved

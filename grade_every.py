@@ -1317,7 +1317,7 @@ def one_sided_on():
 def sold_letter(s):
     """This scout block carries the letter of a line sold only on the side our model is against: a fact for reading, never a pick."""
     f = s.get("offer_fact") if isinstance(s, dict) else None
-    return isinstance(f, dict) and f.get("actionable") is False and s.get("grade") == "D" and s.get("units") == 0 and s.get("side") in SIDES
+    return isinstance(f, dict) and f.get("actionable") is False and s.get("grade") == "D" and s.get("units") == 0 and s.get("side") in SIDES and one_sided_on()
 
 
 def _sold_side(rec, s, read=None, lines=None, now=None):
@@ -2913,7 +2913,8 @@ def receipt(sport, payload, rec=None):
         return payload
     if _binding_offer(rec) or (sport == "soccer" and _soccer_decision(rec)):
         s = view(rec, _read_of(sport, prop_key(rec))).get("scout") or {}
-        return dict(payload, displayed_p=s.get("p_" + payload["scout_side"]), grade=s.get("grade"),
+        # os-l1: the letter of a line sold only against our model is for reading; a tracked pick is stored as before, without one
+        return dict(payload, displayed_p=s.get("p_" + payload["scout_side"]), grade=None if sold_letter(s) else s.get("grade"),
                     units=0., units_model=0., stake_reason=s.get("stake_reason"))
     if _offer_zero(rec) in ("no_edge", "push_basis", "grade_only", "model_zero"):
         s = member_row(sport, rec).get("scout") or {}

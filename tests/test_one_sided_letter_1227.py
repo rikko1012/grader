@@ -56,7 +56,7 @@ def board(sport, *rows):
 
 
 def everywhere(sport, r):
-    """The row as the board, the card, the card's list of apps, the search and Form rows, the slips and a tracked receipt read it."""
+    """The row as the board, the card, the card's list of apps, the search and Form rows, the slips read it."""
     yield g.member_row(sport, r)                             # before the first board after a start
     shown = board(sport, r)[0]
     yield shown
@@ -97,11 +97,11 @@ def test_the_letter_is_the_ordinary_rule_and_the_under_reads_the_same():
     assert s["stake_reason"] == "Underdog offers Under only; Over is the likelier side. Stake 0U."
 
 
-def test_a_receipt_names_the_letter_and_never_a_stake():
+def test_a_receipt_is_stored_as_before_without_a_letter_or_a_stake():
     r = sold()
     board("soccer", r)
     got = g.receipt("soccer", dict(on_side=True, scout_side="over", units=.1, grade="Lean"), r)
-    assert (got["grade"], got["units"], got["units_model"], got["displayed_p"]) == ("D", 0, 0, .2419)
+    assert (got["grade"], got["units"], got["units_model"], got["displayed_p"]) == (None, 0, 0, .2419)
 
 
 @pytest.mark.parametrize("why", ["withheld", "reliability", "no chance", "data hold", "policy hold", "state", "started", "over half", "both sides"])
@@ -209,6 +209,25 @@ def test_genie_reads_the_same_letter_and_calls_it_no_pick():
     assert workspace_genie._verdict(v, "over") == "D Over"
     said = workspace_genie._read(v, "over")
     assert said == "Grader's read is D Over. Model: Under 75.8% · only Over offered."
+
+
+def test_genie_never_gives_away_a_chance_that_is_held_back():
+    r = sold(p=.11)
+    r["scout"]["offer_fact"] = dict(r["scout"]["offer_fact"], chance_withheld=True, label="Model: Under · only Over offered")
+    r["scout"]["offer_fact"].pop("model_p", None)
+    v = board("soccer", r)[0]
+    x = genie_board._row(v, "soccer", NOW)
+    assert (v["scout"]["grade"], x.grade, x.chance) == ("D", "D", None)
+    assert "%" not in workspace_genie._read(v, "over") + workspace_genie._verdict(v, "over")
+
+
+def test_switch_off_the_watch_and_genie_treat_such_a_letter_as_before(monkeypatch):
+    v = board("nhl", sold(sport="nhl"))[0]
+    assert "unavailable_pick" not in list(coverage._offer_errors("nhl", v, 0)) and genie_board._row(v, "nhl", NOW).grade == "D"
+    monkeypatch.setenv(FLAG, "0")
+    assert "unavailable_pick" in list(coverage._offer_errors("nhl", v, 0))
+    x = genie_board._row(v, "nhl", NOW)
+    assert (x.side, x.grade, x.chance) == (None, None, None)
 
 
 def test_the_first_rows_on_a_phone_keep_the_boards_order(monkeypatch):
