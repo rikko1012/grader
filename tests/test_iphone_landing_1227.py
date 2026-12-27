@@ -27,7 +27,7 @@ def capture(page, name):
         page.screenshot(path=path, quality=91)
 
 
-@pytest.mark.parametrize("width,height", [(320, 568), (360, 780), (390, 844), (768, 1024), (1061, 780), (1440, 900)])
+@pytest.mark.parametrize("width,height", [(320, 568), (360, 780), (375, 667), (390, 844), (402, 874), (768, 1024), (1061, 780), (1280, 810), (1440, 900)])
 def test_store_header(engine, site, width, height):
     phone = width < 700
     ctx, page = open_(engine, site, {"width": width, "height": height}, is_mobile=phone, has_touch=phone, reduced_motion="reduce")
