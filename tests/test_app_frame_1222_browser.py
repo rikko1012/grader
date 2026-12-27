@@ -1,5 +1,5 @@
 """The installed app's signed-in pages are the site's phone pages (owner 2026-12-23: "keep this header and style", "just don't make it look
-cluttered"): the same brand bar, two-row head, Slips page, sheets, card and bottom bar, place by place. What the app has of its own is how it
+cluttered"): the same brand bar, sport, page and market rows, Slips page, sheets, card and bottom bar, place by place. What the app has of its own is how it
 moves (app-feel.*), where it opens and what it says without a connection (app-open.js, app-live.*). WebKit with the iPhone app's user agent,
 the real page over the local fixture; nothing leaves this computer."""
 import re
@@ -24,7 +24,8 @@ LOOK = r"""() => { const out = [], w = innerWidth, h = innerHeight;
     if (n.closest('svg') && n.tagName !== 'svg') continue;
     const r = n.getBoundingClientRect(), s = getComputedStyle(n);
     if (r.width < 1 || r.height < 1 || r.bottom <= 0 || r.top >= h || r.right <= 0 || r.left >= w || s.visibility === 'hidden') continue;
-    const words = [...n.childNodes].filter(c => c.nodeType === 3).map(c => c.nodeValue.trim()).join(' ').replace(/\d+ ?(s|sec|min|m) ago|\d+:\d\d(:\d\d)?/g, '#');
+    const words = [...n.childNodes].filter(c => c.nodeType === 3).map(c => c.nodeValue.trim()).join(' ').replace(/\d+ ?(s|sec|min|m) ago|\d+:\d\d(:\d\d)?/g, '#')
+      .replace(/\bin (\d+h) \d+m\b/g, 'in $1 #m');  // opened separately, sometimes on either side of the minute
     out.push([n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + '.' + String(n.getAttribute('class') || '').trim().split(/\s+/).filter(c => !c.startsWith('fe-')).sort().join(' '), [r.left, r.top, r.width, Math.min(r.bottom, h) - r.top].map(Math.round).join(' '), s.color, s.backgroundColor, s.fontSize, s.fontWeight, s.borderRadius, s.boxShadow, words].join(' | ')); }
   return out; }"""
 
@@ -103,6 +104,15 @@ def same(a, b, what):
         pytest.fail("\n".join([what] + ["site " + k[:170] for k in x if k not in y][:8] + ["app  " + k[:170] for k in y if k not in x][:8]), pytrace=False)
 
 
+def check_market_row(p):
+    # The Markets selector and shortcuts now sit beneath Props on both surfaces.
+    rail = p.locator(".rx-markets-nav:visible")
+    assert rail.locator(".rx-market-rail button:visible").count() >= 2
+    box = rail.bounding_box()
+    assert (box["y"], box["height"]) == (146, 44)
+    assert p.evaluate(TOP, ROW) == box["y"] + box["height"] + 4
+
+
 def both(app, **how):
     return app(ua=SAFARI, **how), app(ua=APP, **how)
 
@@ -111,11 +121,21 @@ def both(app, **how):
 def test_the_board_is_the_sites_own(app, w, h, theme):
     site, p = both(app, w=w, h=h, theme=theme)
     assert p.evaluate("document.documentElement.hasAttribute('data-app-feel')") and not site.evaluate("document.documentElement.hasAttribute('data-app-feel')")
+    if 500 <= w <= 640:
+        # The app increases these two type sizes at compact scale. Reflow the
+        # reference with the expected sizes so an inline Edge figure's width
+        # is compared with the correct glyphs. All other geometry must match.
+        for selector, browser_px, app_px in (("tr.pg-card .pc-n>small", "11px", "13px"),
+                                              ("tr.pg-card .pc-n :is(b,.h-hit,.h-edge)", "13.5px", "15px")):
+            for page, size in ((site, browser_px), (p, app_px)):
+                sizes = page.locator(selector + ":visible").evaluate_all("nodes => nodes.map(n => getComputedStyle(n).fontSize)")
+                assert set(sizes) == {size}, (selector, sizes)
+            site.locator(selector).evaluate_all("(nodes, px) => nodes.forEach(n => n.style.setProperty('font-size', px, 'important'))", app_px)
     same(site, p, "board")
-    # the brand bar and the two rows, as they are live: nothing between them and the first card
+    # The board begins directly below the sport, page and market rows.
     assert p.locator(".sc-v3-bar .sc-brand").inner_text() == "Prop Grader" and p.locator(".sc-v3-bar button:visible").count() == 4
     assert p.locator(".sc-v3-bar").bounding_box() == {"x": 0, "y": 0, "width": w, "height": 48}
-    assert p.evaluate(TOP, ROW) == 146
+    check_market_row(p)
     # nothing of the app's own is drawn
     assert p.evaluate("""[...document.querySelectorAll('[class*="af-"],[data-af],#af-first')].filter(n => !n.matches('.af-say') && n.getClientRects().length).map(n => n.className)""") == []
     no_h_scroll(p)
@@ -131,6 +151,18 @@ def test_every_other_page_is_the_sites_own(app, path, ready):
     pages = both(app, path=path, wait=False)
     for p in pages:
         p.wait_for_selector(ready, state="visible", timeout=20000)
+    if path == "/#/tools":
+        # The download belongs on the website alone. Check it, then compare
+        # the rest of the account page at identical vertical positions.
+        site, phone = pages
+        install = site.locator("#hub-tools-body .v3-getapp")
+        install.wait_for(state="visible")
+        assert install.count() == 1
+        link = install.get_by_role("link", name="Open the App Store")
+        assert link.is_visible()
+        assert link.get_attribute("href") == "https://apps.apple.com/us/app/prop-grader/id6849933534"
+        assert phone.locator(".v3-getapp").count() == 0
+        install.evaluate("el => el.style.display = 'none'")
     same(*pages, path)
     assert not pages[1].errors
 
@@ -161,7 +193,8 @@ def test_sheets_the_card_and_more_are_the_sites_own(app):
     same(site, p, "card")
     p.go_back()                                                  # the edge swipe of the iPhone
     p.wait_for_function("document.querySelector('#hub-card').hidden")
-    assert p.evaluate(TOP, ROW) == 146 and not p.errors
+    check_market_row(p)
+    assert not p.errors
 
 
 def test_help_and_theme_stand_in_the_brand_bar(app):
@@ -214,7 +247,8 @@ def test_the_waiting_board_has_its_final_head(app):
         route.continue_()
     p.wait_for_selector(ROW, timeout=20000)
     p.wait_for_timeout(500)
-    assert p.evaluate(places) == early and p.evaluate(TOP, ROW) == 146 and not p.errors
+    check_market_row(p)
+    assert p.evaluate(places) == early and not p.errors
 
 
 def test_the_classic_page_is_the_sites_own_too(app):
