@@ -193,3 +193,95 @@ def test_league_publication_after_search_still_invalidates_batch(race, monkeypat
     code, reply = mixed(app)
     assert code == 503 and reply.get("code") == "lines_changed"
     assert not seen["log"] and len(seen["search"]) == 1
+
+
+NINE = ("cs2", "lol", "nba", "nfl", "soccer", "tennis", "cfb", "nhl", "valorant")
+
+
+def expanded_request(monkeypatch, app, sports):
+    # Use the production settings from the nine-sport request. These tests
+    # exercise the route through the same per-sport filters as other top builds.
+    monkeypatch.setattr(api, "access", lambda *a, **kw: dict.fromkeys(sports, True))
+    monkeypatch.setattr(api, "_new_on", lambda: tuple(s for s in api.NEW_SPORTS if s in sports))
+    monkeypatch.setattr(gen_sports, "on", lambda: True)
+    return make(app, mode="top", platform="prizepicks", type="power",
+                sports=",".join(sports), slips=8, picks=3)
+
+
+@pytest.mark.parametrize("sports", [NINE, NINE[1:], api.SLIP_SPORTS + api.NEW_SPORTS])
+def test_wide_search_takes_the_new_league_poll_once_after_heavy_sports(race, monkeypatch, sports):
+    app, _, seen = race
+    seen["native"] = False
+    cut = empty_lol(monkeypatch)
+    read = api._slip_pool
+
+    def pool(srv, sport, table, snaps, stages, sources):
+        if sport == "cfb":
+            cut.update(gen=2, at=time.time(), index={}, body=b'{"tick":2,"records":[]}')
+        return read(srv, sport, table, snaps, stages, sources)
+
+    monkeypatch.setattr(api, "_slip_pool", pool)
+    status, reply = expanded_request(monkeypatch, app, sports)
+    assert status == 200, reply
+    assert reply["options"]["sports"] == list(sports)
+    assert len(reply["slips"]) == 8 and len(picks(reply)) == 24
+    assert all(leg["sport"] == "nba" for leg in picks(reply))
+    assert set(seen["read"]) == set(sports) and len(seen["read"]) == len(sports)
+    assert seen["read"].index("cfb") < seen["read"].index("lol")
+    if "cs2" in sports:
+        assert seen["read"][-1] == "cs2"
+    assert reply["pool"]["snapshots"]["lol"] == api._iso(cut["at"])
+    assert len(seen["log"]) == len(seen["search"]) == 1
+    assert expanded_request(monkeypatch, app, sports) == (status, reply)
+    assert len(seen["read"]) == len(sports) and len(seen["log"]) == 1
+
+
+def test_newer_sport_wait_cannot_pin_old_cs2_rows(race, monkeypatch):
+    app, cut, seen = race
+    seen["native"] = False
+    read = api._slip_pool
+
+    def pool(srv, sport, table, snaps, stages, sources):
+        if sport == "nhl":
+            publish(cut, line=8.5, body=b'{"records":[{"line":8.5}]}')
+        return read(srv, sport, table, snaps, stages, sources)
+
+    monkeypatch.setattr(api, "_slip_pool", pool)
+    status, reply = expanded_request(monkeypatch, app, NINE)
+    assert status == 200 and len(picks(reply)) == 24
+    assert reply["pool"]["snapshots"]["cs2"] == api._iso(cut["at"])
+    assert len(seen["read"]) == 9 and len(seen["log"]) == len(seen["search"]) == 1
+
+
+def test_wide_search_never_records_an_invalidated_selection(race, monkeypatch):
+    app, _, seen = race
+    seen["native"] = False
+    cut = empty_lol(monkeypatch)
+    seen["during"] = lambda: cut.update(gen=2, index={("prizepicks", "new"): {}})
+    status, reply = expanded_request(monkeypatch, app, NINE)
+    assert status == 503 and reply.get("code") == "lines_changed"
+    assert not seen["log"] and len(seen["search"]) == 1 and len(seen["read"]) == 9
+    stop = api.gen_timings()["selection_stops"][-1]
+    assert stop == {"at": stop["at"], "reason": "board", "sport": "lol"}
+    assert "selection_stops" not in reply
+
+
+@pytest.mark.parametrize(("field", "reason"), [
+    (1, "board"), (2, "board"), (3, "index"), (4, "grades"), (5, "feed"),
+    (6, "inventory"), (7, "age"), (8, "price_due")])
+def test_diagnostic_keeps_only_the_first_sport_and_gate(monkeypatch, field, reason):
+    from collections import deque
+
+    stops = deque(maxlen=api.GEN_STOPS.maxlen)
+    monkeypatch.setattr(api, "GEN_STOPS", stops)
+    old = ("nba", *range(8))
+    new = list(old)
+    new[field] = "private-provider-change"
+    for i in range(75):
+        api._gen_changed([0, True, old], [0, True, tuple(new)])
+    assert len(stops) == 32
+    assert all(r == {"sport": "nba", "at": r["at"], "reason": reason} for r in stops)
+    api._gen_changed([0, True, old], [1, True, old])
+    assert stops[-1]["reason"] == "hold_policy" and stops[-1]["sport"] is None
+    api._gen_stop("age", "private-provider-value")
+    assert stops[-1]["sport"] is None

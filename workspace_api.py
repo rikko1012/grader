@@ -351,6 +351,7 @@ def reset():
     _LAST_BANDS.clear()
     build_modes._KEPT.clear()
     POOL_TIMES.clear()
+    GEN_STOPS.clear()
     _POOLS_DUE.clear()
     _TABLE_READS.update(failed=(), at=0.0, times={})
     AUTOBUILD_WARM.update(boot_done=False, boot_s=None, boot_stages=None, refreshes=0, last_refresh_s=None, last_at=None, fail_streak=0,
@@ -4632,7 +4633,7 @@ def _gen_aged(sport, snap, now):
     return limit is not None and now - (snap.get("at") or 0) > limit
 
 
-def _gen_publication(sports, sources=None):
+def _gen_publication(sports, sources=None, parts=None):
     """Fingerprint the participating publications without opening a board.
     Use the exact shallow copies the leader used, or just the published slots
     on a cache hit. An absent board does not trigger a cold read here."""
@@ -4657,13 +4658,35 @@ def _gen_publication(sports, sources=None):
         feeds = _gen_feeds(snap)
         stamp.append((sport, snap.get("gen"), id(snap.get("body")), id(snap.get("index")),
                       grade_every.mark(sport), feeds, app, aged, due is not None and now >= due))
+    if parts is not None:
+        parts.extend(stamp)
     return hashlib.sha256(repr(stamp).encode()).digest()
 
 
-def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None):
+def _gen_stop(reason, sport=None):
+    # Fixed labels only. The temporary comparison inputs stay on the stack.
+    if sport not in SLIP_SPORTS and sport not in NEW_SPORTS:
+        sport = None
+    GEN_STOPS.append({"at": round(time.time(), 1), "sport": sport, "reason": reason})
+
+
+def _gen_changed(before, after):
+    """Report the first difference observed by the check, without a later reread."""
+    if before[:2] != after[:2]:
+        return _gen_stop("hold_policy")
+    for a, b in zip(before[2:], after[2:]):
+        if a != b:
+            for i, name in enumerate(("board", "board", "index", "grades", "feed", "inventory",
+                                      "age", "price_due"), 1):
+                if a[i] != b[i]:
+                    return _gen_stop(name, a[0])
+    return _gen_stop("publication")
+
+
+def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None, parts=None):
     # A definitive withdrawal while the search ran already supersedes its
     # answer. Recheck just the selected legs before recording the batch.
-    stamp = _gen_publication(sports, sources)
+    stamp = _gen_publication(sports, sources, parts)
     for sport, snap in sources.items():
         selected = snap and snap.get("_selection")
         if selected is not None:
@@ -4671,6 +4694,8 @@ def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None):
             # Never stamp an old search with that newer publication.
             grade = grade_every.mark(sport) if sport in NEW_SPORTS or gen_sports.board_on() else "off"
             if selected != (grade, _gen_feeds(snap), sq.source_holds_on()):
+                if parts is not None:
+                    _gen_stop("pool", sport)
                 return None
     end, selected = valid_until if valid_until is not None else float("inf"), {}
     # Display fields can be omitted from the wire without weakening a lock.
@@ -4693,21 +4718,35 @@ def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None):
     for sport, legs in selected.items():
         snap = sources.get(sport)
         if snap and _gen_aged(sport, snap, now):
+            if parts is not None:
+                _gen_stop("age", sport)
             return None
         if len(_held_legs(sport, legs)) != len(legs):
+            if parts is not None:
+                _gen_stop("selected_offer", sport)
             return None
     if end <= datetime.now(timezone.utc).timestamp():
+        if parts is not None:
+            _gen_stop("deadline")
         return None
     result = _GeneratedBatch(json.dumps(doc, default=str, separators=(",", ":")), "utf8")
     result.receipt = (stamp, end)
     return result
 
 
-def _gen_current(body, sports):
+def _gen_current(body, sports, *, before=None):
     if not isinstance(body, _GeneratedBatch):
         return True
     stamp, end = body.receipt
-    return datetime.now(timezone.utc).timestamp() < end and stamp == _gen_publication(sports)
+    if not datetime.now(timezone.utc).timestamp() < end:
+        if before is not None:
+            _gen_stop("deadline")
+        return False
+    after = [] if before is not None else None
+    same = stamp == _gen_publication(sports, None, after)
+    if not same and before is not None:
+        _gen_changed(before, after)
+    return same
 
 
 def _gen_same_cs2(sources, slips):
@@ -4730,7 +4769,7 @@ def _gen_same_cs2(sources, slips):
 
 
 def _gen_read_order(sports, table):
-    """Take cold NBA/NFL boards before the faster esports publications.
+    """Take cold sports boards before the faster esports publications.
 
     Only scheduling hints from already published slots. No reads, waits,
     retained snapshots or relaxation of the final publication check.
@@ -4745,9 +4784,11 @@ def _gen_read_order(sports, table):
             return -1
         return len(body)
 
-    order = sorted((s for s in sports if s in AGED_SPORTS), key=cost, reverse=True)
-    if "lol" in sports:
-        order.append("lol")
+    # The shared adapters for soccer, tennis and the seven newer leagues
+    # use the same per-sport slots as NBA and NFL. The three single-board
+    # adapters publish more often. CS2 is taken in the consumption loop.
+    order = sorted((s for s in sports if s not in ("cs2", "lol", "dota")), key=cost, reverse=True)
+    order.extend(s for s in sports if s in ("dota", "lol"))
     return order
 
 
@@ -4783,12 +4824,11 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
             return "mode_" + mode["mode"]
         return None
 
-    # A slow football grade can span polls of NBA and even an empty LoL
-    # slate. Stage once, then consume pools in the requested order for
-    # ranking, reserves and provenance. CS2 is still taken last.
+    # Reading a large board (including CFB and NHL) can span a poll of an
+    # empty LoL slate. Stage each pool once, then consume in the member's
+    # order for ranking, reserves and provenance. Views own their snapshots.
     mixed = (log and mode is None and view is None and view_cuts is None and ev_doc is None
-             and "cs2" in o["sports"] and any(s in AGED_SPORTS for s in o["sports"])
-             and all(s in ("cs2", "lol", "nba", "nfl") for s in o["sports"]))
+             and len(o["sports"]) > 1)
     staged = {}
     if mixed:
         for sport in _gen_read_order(o["sports"], table):
@@ -4954,8 +4994,9 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
             for leg in slip['legs']:
                 leg['record'] = 'Ranked by book consensus at this exact line'
     cuts = _gen_same_cs2(sources, b["slips"]) if mixed else sources
-    batch = _gen_batch(doc, o["sports"], cuts, selected_slips=b["slips"], valid_until=deadline)
-    if batch is None or (mixed and not _gen_current(batch, o["sports"])):
+    before = [] if mixed else None
+    batch = _gen_batch(doc, o["sports"], cuts, selected_slips=b["slips"], valid_until=deadline, parts=before)
+    if batch is None or (mixed and not _gen_current(batch, o["sports"], before=before)):
         return (409 if ev_doc is not None else 503), b'{"error":"These lines changed. Refresh and generate again."}'
     if log:                                 # workspace_auto's background scan builds unlogged: the record keeps member-generated slips only
         _log_generated(srv, o, b["slips"], now, "ev-slips" if ev_doc is not None else "generate", table, sources, mode, b["shortage"])
@@ -5218,6 +5259,7 @@ def _community_note(o, out):
 
 # audit 2026-12-17: how long /generate takes on live, for /admin/timings. Settings and seconds only, never who asked.
 GEN_TIMES = deque(maxlen=400)
+GEN_STOPS = deque(maxlen=32)
 _GEN_NOW, _GEN_LOCK = [0], threading.Lock()     # members' /generate requests being answered now (the warm pass waits for them)
 
 
@@ -5230,7 +5272,7 @@ def gen_timings(n=60):
         return {"n": len(xs), **({"p50_s": xs[len(xs) // 2], "p95_s": xs[min(len(xs) - 1, int(len(xs) * .95))], "max_s": xs[-1]} if xs else {})}
     return {"recent": rows[-n:], "built": stats([r["s"] for r in rows if r["built"]]), "shared": stats([r["s"] for r in rows if not r["built"]]),
             "failed": sum(not r["ok"] for r in rows), "warm": {k: AUTOBUILD_WARM.get(k) for k in ("boot_done", "boot_s", "boot_stages")},
-            "pools": dict(POOL_TIMES)}
+            "pools": dict(POOL_TIMES), "selection_stops": list(GEN_STOPS)}
 
 
 def _advice_legs(d):

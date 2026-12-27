@@ -78,7 +78,10 @@ def test_the_page_offers_every_sport_and_stays_calm(browser, gen, monkeypatch, w
         shot(p, f"gen-made-{w}-{theme}")
         p.locator('#hub-generated .h-batch-about > summary').click()
         made = p.locator("#hub-generated").inner_text()
-        assert "Stake " in made and "No stake is recommended" not in made and "0U" not in made
+        amounts = p.locator("#hub-generated .h-gen-stake").all_inner_texts()
+        assert amounts and all("Board stake " in label and not label.endswith(" 0U") for label in amounts), amounts
+        # These are per-pick allocations. The draft itself is still research.
+        assert "No stake is recommended" not in made and "0U for this entry" in made
         assert "Each stake is for that pick, not for the whole slip. Check the final payout in your app." in made
         assert "A pick with no settled record yet counts closer to 50% in it." in made and "All-hit chance" in made
         assert not p.errors
