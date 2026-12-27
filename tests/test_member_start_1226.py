@@ -14,7 +14,7 @@ Date.now=()=>now; Math.random=()=>0;
 const firstClear=()=>{},firstHold=()=>null;
 const TOKEN='', API='', SESSION={}, BOARD_KEEP=45000, PLATFORMS={};
 const b={at:0,recs:new Map()}, R={boards:{nba:b}}, H={section:'board'};
-const retryBoards=new Map(), isOpen=()=>true, visibleSports=()=>['nba'], document={hidden:false,dispatchEvent(){}};
+const retryBoards=new Map(), isOpen=()=>true, visibleSports=()=>['nba'], document={hidden:false,dispatchEvent(){},addEventListener(type,fn){assert.equal(type,'visibilitychange');this.onvisible=fn;}};
 const timers=new Map(), setTimeout=(fn,ms)=>{timers.set(fn,ms);return fn;}, clearTimeout=fn=>timers.delete(fn);
 const load=()=>loaded++, failed=(status,doc)=>new ApiError(status,doc);
 const reply=(status,doc,after=null)=>({status,ok:status===200,json:async()=>doc,headers:{get:k=>k==='Retry-After'?after:null}});

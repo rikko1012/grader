@@ -10,7 +10,7 @@ pytestmark = pytest.mark.skipif(NODE is None, reason="node is needed")
 JS = ERR + """
 let now=1800000000000;
 Date.now=()=>now;
-const H={section:'board',sport:'all'}, document={hidden:false,dispatchEvent(){}}, window={};
+const H={section:'board',sport:'all'}, document={hidden:false,dispatchEvent(){},addEventListener(type, fn){assert.equal(type, 'visibilitychange');this.onvisible=fn;}}, window={};
 const names=['nba','nfl','nhl','soccer','cfb','cbb'];
 const R={me:{features:{sport_discovery:true,discovery_pending:true}},boards:{}};
 for(const s of names)R.boards[s]={at:0,recs:new Map()};

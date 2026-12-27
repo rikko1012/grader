@@ -31,6 +31,8 @@ ERR = next(x for x in UP.splitlines() if "class ApiError extends" in x) + "\n"
 def test_the_last_board_stays_on_screen_through_a_restart(tmp_path):
     run(ERR + """
 let clock=1e12, answer; const RealDate=Date; Date.now=()=>clock;
+const document={hidden:false,dispatchEvent(e){assert.equal(e.type,"scout-board-committed");},addEventListener(type,fn){assert.equal(type,"visibilitychange");this.onvisible=fn;}};
+const serverNow=()=>clock;
 const BOARD_KEEP=45000, PLATFORMS={}, own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
 const offerKey=(p,i)=>p+'|'+i, sportKey=(...a)=>a.join('|'), propKey=r=>r.player.key;
 const boardRead=async()=>{if(answer instanceof Error)throw answer;return answer;};
