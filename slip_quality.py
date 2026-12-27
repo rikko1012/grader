@@ -393,11 +393,33 @@ def source_holds_on():
     return os.environ.get("SCOUT_GEN_SOURCE_HOLDS", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+def stake_denied(rec):
+    """An explicit veto survives a stale positive display or an old pool approval.
+
+    A native zero or closed letter alone can still have an independent board stake.
+    Only a copy already admitted on that basis must prove positive board units.
+    """
+    sc = rec.get("scout") or {}
+    reason = sc.get("no_stake")
+    return (reason in ("cs2_history", "missing_history", "pair_research", "unmatched_forecast", "model_zero",
+                       "no_edge", "push_basis")
+            or sc.get("pe") is False or bool(sc.get("pb"))
+            or (reason == "grade_only" and rec.get("gen_board") is True)
+            or bool(reason and sc.get("sizing"))
+            or (rec.get("gen_board") is True and not units_all.positive(sc.get("units"))))
+
+
 def source_exclusion(rec, x=None):
     """Auto-build only. Consult the native record before a board read can replace it,
     and the displayed estimate afterwards. Closed letters alone remain eligible."""
-    if not source_holds_on():
-        return None
+    if x and (x.get("pe") is False or x.get("pb") or x.get("no_stake") in ("no_edge", "push_basis", "model_zero")):
+        return "no_stake"
+    if source_holds_on() and (why := _source_hold(rec, x)):
+        return why
+    return "no_stake" if stake_denied(rec) else None
+
+
+def _source_hold(rec, x):
     sc, x = rec.get("scout") or {}, x or {}
     fact, hold = sc.get("offer_fact") or {}, sc.get("hold")
     hold = hold if isinstance(hold, dict) else {}
@@ -446,6 +468,8 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
         return "sport"
     if why := source_exclusion(rec):
         return why
+    if sc.get("stake_basis") == "board" and (not _num(sc.get("stake_until")) or not now.timestamp() < sc["stake_until"]):
+        return "no_stake"
     if rec.get("gen_why"):                          # gen-2: what the board shows for this line is why it stays off (no B or better there)
         return rec["gen_why"]
     if newer and not ((offer.get("over") or {}).get("offered") and (offer.get("under") or {}).get("offered")):
@@ -454,8 +478,6 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
         return "held"
     if sc.get("hold") or sc.get("source_hold") or sc.get("reliability") or sc.get("chance_withheld"):
         return "held"
-    if sc.get("sizing") and sc.get("no_stake"):
-        return "no_stake"                           # binding in both the ranked pool and the relaxed reserve
     if sc.get("letter_held"):                       # letter containment lc-1: a held letter has no rating, never a leg
         return "contained"
     if sc.get("ga") and not newer:                  # ga-1 (owner 2026-12-21, letters only): an opened letter is 0U, never a leg
