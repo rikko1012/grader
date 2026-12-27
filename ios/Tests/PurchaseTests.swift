@@ -1543,6 +1543,7 @@ private final class ListLog:@unchecked Sendable {
     func testAnAnswerAfterCloseOpensTheBoardOnce() async throws {
         let held=holdSale(more:600,free:2),before=session.revision
         SubscriptionAccess.entitlement=Self.noted{_ in nil}          // only Apple's answer, or its notice, is left
+        SubscriptionAccess.records={_ in []}
         try await sheet(.monthly)
         let attempt=Task{await self.access.buy()}
         try await until("the sale and the way out"){held.sold==1 && self.access.unlocked}
@@ -1589,6 +1590,36 @@ private final class ListLog:@unchecked Sendable {
         let said=await heard()
         XCTAssertEqual(said,["checking","confirm"])
         XCTAssertEqual([held.asked,bought],[1,1])
+    }
+    /// The same with a list that stays blank: only Apple's other records name the plan, and only while its sheet is up.
+    func testAPlanOnlyTheOtherRecordsNameOpensTheBoardBesideTheSheet() async throws {
+        try await boughtBefore(.monthly)
+        let known=try await proof()
+        noAppleSignIn()
+        try await Task.sleep(for:.seconds(5))          // a sale counts as new from three seconds before the tap on
+        Self.leftOut=true
+        listsAreEmpty{
+            let out=await MainActor.run{PurchaseTests.leftOut}
+            return out ? nil:known
+        }
+        let held=holdSale(sells:false),before=session.revision
+        try await tap(.yearly)
+        try await until("Apple's sheet"){held.asked==1}
+        XCTAssertTrue(MemberServer.ways.isEmpty)
+        Self.leftOut=false
+        try await board(Self.monthly,after:before)
+        let said=await heard()
+        XCTAssertEqual(said,["checking","confirm"])
+        XCTAssertEqual([held.asked,bought],[1,1])
+    }
+    /// Apple sold the plan, never answers the purchase, and its list stays blank.
+    func testASaleWithoutAnAnswerOpensTheBoardWithABlankList() async throws {
+        let held=holdSale(),before=session.revision
+        listsAreEmpty()
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(MemberServer.ways,["asked"])
+        try await changesNothing(held)
     }
     /// The sign-in ends an attempt. As long as Apple owes its answer to it, there is no second one.
     func testTheSignInIsNoWayToASecondSale() async throws {

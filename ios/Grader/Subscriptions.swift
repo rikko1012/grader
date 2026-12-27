@@ -720,13 +720,17 @@ enum AppleMemberAPI {
             self.order?.late=true
         }
     }
-    /// Apple's own signed record of a running plan is an answer as well. The purchase gets a few seconds more to give its own, and then the plan
-    /// opens the board, once. Nothing is bought here. A plan that ran before the tap opens it too, but without a word about a payment.
+    /// Apple's own signed record of a running plan is an answer as well, from its list or from its other records. The purchase gets a few seconds
+    /// more to give its own, and then the plan opens the board, once. Nothing is bought here. A plan that ran before the tap opens it too, but
+    /// without a word about a payment.
     private func claim() async {
         guard let asked=order,awaiting,!claiming,owner?.canUseApple==true,asked.op==operation ? stage == .confirm:!busy else{return}
         claiming=true
         defer{claiming=false}
-        guard let proof=await current(),case .verified(let t)=proof,t.ownershipType == .purchased,running(t),order?.op==asked.op,asked.sent != t.id else{return}
+        let others=askOthers()
+        var named=await current()
+        if named==nil{named=await others.plan(within:1,counts)}
+        guard let proof=named,case .verified(let t)=proof,t.ownershipType == .purchased,running(t),order?.op==asked.op,asked.sent != t.id else{return}
         let end=Date().addingTimeInterval(Self.wait.more)
         while asked.op==operation,order?.op==asked.op,Date()<end {try? await Task.sleep(for:.milliseconds(100))}
         guard order?.op==asked.op,awaiting,t.id != refused,running(t),owner?.canUseApple==true,
