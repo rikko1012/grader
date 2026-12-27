@@ -538,6 +538,8 @@ def best_lines(srv, sport, recs, s, now):
                 px, needs = None, None
             offers.append((side, float(line), o.get("platform"), o.get("platform_label") or o.get("platform"), px, needs, True))
         add(prop_key(r), offers)
+    # Ranking needs only the compact facts above, never the source documents.
+    del extra, shown
     out = {}
     for pk, d in per.items():
         best = {}
