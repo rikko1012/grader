@@ -47,7 +47,7 @@ def _number(n):
 
 def _text(s):
     return (isinstance(s, str) and 0 < len(s) <= 160 and s.strip() == s
-            and not any(c in s for c in "\n\r\0|"))
+            and "\n" not in s and "\r" not in s and "\0" not in s and "|" not in s)
 
 
 def unpack(entry, now):
