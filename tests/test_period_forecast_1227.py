@@ -18,7 +18,7 @@ EVENT, PID = "nba:espn:401910195", "nba:player:espn:778"
 @pytest.mark.parametrize("key", sorted(pf.fitted()))
 def test_one_spread(key):
     sport, stat, period = key.split("|")
-    for full in (1.5, 4., 9., 22., 48.):
+    for full in (f for f in (1.5, 4., 9., 22., 48.) if f >= pf.fitted()[key]["least"]):
         for pos in pf.fitted()[key]["share"]:
             mu = pf.mean(sport, stat, period, pos, full, [0, 0, 0])
             half = pf.mean(sport, stat, "first_half", pos, full, [0, 0, 0])
@@ -36,14 +36,14 @@ def test_one_spread(key):
 
 
 def test_missing_input_is_no_number():
-    ok = ("nfl", "rec_yds", "q1", "WR", 60., [1200, 600, 260])
+    ok = ("nfl", "rec_yds", "first_half", "WR", 60., [1200, 600, 260])
     assert pf.mean(*ok) > 0
-    for i, bad in ((1, "pass_yds"), (2, "q4"), (3, "CB"), (3, None), (4, None), (4, 0), (4, float("nan")), (5, None), (5, [1, 2]), (5, [1, None, 2])):
+    for i, bad in ((1, "pass_yds"), (2, "q1"), (2, "q4"), (4, 7.), (3, "CB"), (3, None), (4, None), (4, 0), (4, float("nan")), (5, None), (5, [1, 2]), (5, [1, None, 2])):
         args = list(ok)
         args[i] = bad
         assert pf.mean(*args) is None
     assert pf.mean("nfl", "rush_yds", "q1", "RB", 60., [900, 450, 200]) is None      # not better than the average in the test
-    more, less = (pf.mean("nfl", "rec_yds", "q1", "WR", 60., [1200, 600, q]) for q in (400, 100))
+    more, less = (pf.mean("nfl", "rec_yds", "first_half", "WR", 60., [1200, h, 100]) for h in (800, 400))
     assert more > less
 
 
@@ -118,11 +118,11 @@ def test_always_no_stake(monkeypatch, guard, unsupported, mu):
 def test_two_apps_two_numbers_one_projection(monkeypatch):
     monkeypatch.setenv(FLAG, "1")
     read = g.Read("nfl", "rec_yds", "Rec Yards")
-    rows = [source("nfl", "rec_yds", "q1", 9.3, n, app=app) for app, n in (("prizepicks", 5.5), ("underdog", 6.5))]
+    rows = [source("nfl", "rec_yds", "first_half", 29.3, n, app=app) for app, n in (("prizepicks", 25.5), ("underdog", 26.5))]
     for r in rows:
         read.add(r)
     a, b = (g.view(r, read)["scout"] for r in rows)
-    assert a["projection"] == b["projection"] == round(pf.typical("nfl|rec_yds|q1", 9.3), 2) and a["p_over"] > b["p_over"]
+    assert a["projection"] == b["projection"] == round(pf.typical("nfl|rec_yds|first_half", 29.3), 2) and a["p_over"] > b["p_over"]
 
 
 def test_switch_off_reads_the_average_again(monkeypatch):
@@ -171,3 +171,111 @@ def test_the_index_keeps_the_raw_mean_not_the_corrected_one(monkeypatch):
     monkeypatch.setenv(FLAG, "0")
     off, y = item()
     assert "pj" not in y and off == rec
+
+
+# ------------------------------------------------------------------------------------------------ second round: size, ceiling, withheld states
+def bare(lg="nfl", stat="rec_yds", period="first_half", avg=30., role="WR", **kw):
+    r = source(lg, stat, period, 1.)
+    del r["scout"]["period_forecast"]
+    r["event"]["id"] = "e"
+    r["player"].update(id="p", role=role)
+    r["point_estimate"] = {"model": "history-p1", "projection": avg, "n": 10}
+    r.update(kw)
+    return r
+
+
+def got(r, full=60., sums=(1200, 600, 260), other=None):
+    return pf.attach(r, {("e", "p", r["market"]["stat"]): full}, list(sums), other)
+
+
+def test_from_the_size_of_average_where_it_beat_the_average():
+    assert got(bare(avg=24.)) and got(bare(avg=23.9)) is None
+    assert got(bare(stat="rec", period="q1", avg=.6), 5., (100, 50, 24)) and got(bare(stat="rec", period="q1", avg=.59), 5., (100, 50, 24)) is None
+    assert got(bare("nba", "assists", "q1", .49, "G"), 5., (100, 50, 24)) is None
+    assert "nfl|rec_yds|q1" not in pf.fitted()
+
+
+def test_a_first_quarter_never_stands_above_the_first_half():
+    half = bare(stat="rec", avg=1.5)
+    new = pf.typical("nfl|rec|first_half", got(half, 3., (60, 30, 14)))
+    low = {"projection": .5, "n": 10}                        # his first quarter keeps today's average: under .6
+    assert got(bare(stat="rec", avg=1.5), 3., (60, 30, 14), low)
+    rush = bare(stat="rush_yds", role="RB")
+    new = pf.typical("nfl|rush_yds|first_half", got(rush))
+    assert got(bare(stat="rush_yds", role="RB"), other={"projection": new - .1, "n": 10})
+    r = bare(stat="rush_yds", role="RB")
+    assert got(r, other={"projection": new + .1, "n": 10}) is None and "period_forecast" not in r["scout"]
+    quarter = bare(stat="rec", period="q1", avg=.9)
+    assert got(quarter, 5., (100, 50, 24), {"projection": .7, "n": 10}) is None       # the half keeps .7 there
+
+
+@pytest.mark.parametrize("why, kw", [
+    ("no point", dict(point_estimate=None)), ("too few games", dict(point_estimate={"projection": 30., "n": 2})),
+    ("no count", dict(point_estimate={"projection": 30.})), ("no number", dict(point_estimate={"projection": None, "n": 10})),
+    ("another club", dict(point_estimate={"projection": 30., "n": 10, "previous_clubs_only": True})),
+    ("last season only", dict(history={"prior_only": True}))])
+def test_no_number_where_the_average_is_withheld(why, kw):
+    r = bare(**kw)
+    assert got(r) is None and "period_forecast" not in r["scout"], why
+
+
+def test_another_clubs_games_withhold_it_for_the_whole_prop(monkeypatch):
+    monkeypatch.setenv(FLAG, "1")
+    a, b = source("nfl", "rec", "q1", 1.), source("nfl", "rec", "q1", 1., app="underdog")
+    b["point_estimate"] = {"projection": 1., "n": 10, "previous_clubs_only": True}
+    for order in ((a, b), (b, a)):
+        read = g.Read("nfl", "rec", "Receptions")
+        for r in order:
+            read.add(r)
+        assert read.period is None
+
+
+STATES = {
+    "the series is not bound to this player": lambda s, k: s["series"].pop(k),
+    "the count of games differs": lambda s, k: s["series"][k][2].update(n=4),
+    "the newest game differs": lambda s, k: s["series"][k][2].update(through="2027-02-28"),
+    "no point": lambda s, k: s["series"][k].__setitem__(2, None),
+    "the results are too old": lambda s, k: s.update(at=FIXTURE - 2401),
+    "another league": lambda s, k: s.update(league="nfl"),
+    "no sums": lambda s, k: s["period_sums"].pop(k),
+}
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_the_listing_in_every_withheld_state(monkeypatch, state):
+    real = lists.build
+
+    def build(lg, snap, src, now):
+        for r in src["books"][0]["rows"]:
+            STATES[state](src["research"], lists._binding("nba", r)) if state not in ("the results are too old", "another league") else STATES[state](src["research"], None)
+        return real(lg, snap, src, now)
+    monkeypatch.setattr(lists, "build", build)
+    new = listed(monkeypatch)
+    assert len(new) == 2 and not any("period_forecast" in r["scout"] for r in new)
+
+
+def test_after_the_lock_there_is_no_row_and_no_reading(monkeypatch):
+    real = lists.build
+    monkeypatch.setattr(lists, "build", lambda lg, snap, src, now: real(lg, snap, src, FIXTURE + 300) or {"body": '{"records": []}'})
+    assert listed(monkeypatch) == []
+    monkeypatch.setenv(FLAG, "1")
+    r = source("nba", "points", "q1", 5.)
+    r["event"]["lock_utc"] = r["event"]["start_utc"] = "2026-01-01T00:00:00Z"
+    s = g.view(r)["scout"]
+    assert s.get("projection") is None and s.get("grade") is None
+
+
+@pytest.mark.parametrize("sport, stat, period, top", [("nba", "points", "q1", .5890), ("nfl", "rec", "q1", .5744)])
+def test_the_letter_ceiling_is_the_clamp_of_the_recent_games(monkeypatch, sport, stat, period, top):
+    monkeypatch.setenv(FLAG, "1")
+    assert g._sig(g.FORM_SLOPE[sport] * g.CLAMP) == pytest.approx(top, abs=1e-4) and g.letter(sport, top, 1.) == "B"
+    r = source(sport, stat, period, 1., .5)
+    for side in g.SIDES:
+        assert g._no_better("A", r, side, True) == "B" and g._no_better("Lean", r, side, True) == "Lean" and g._no_better("D", r, side, True) == "D"
+    if sport == "nba":                                       # CROWDED stops a chance of this kind just under 60% there
+        return
+    monkeypatch.setattr(pf, "over", lambda *a: .995)
+    monkeypatch.setitem(g.WEIGHTS, sport, (.72, .11, .30))
+    assert g.view(r)["scout"]["grade"] == "B" and g.view(r)["scout"]["p_side"] > .6
+    monkeypatch.setattr(pf, "PROVEN", True)
+    assert g.view(r)["scout"]["grade"] == "A"

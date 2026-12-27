@@ -452,6 +452,14 @@ def _ruled_out(index, snap=None):
     return out
 
 
+def _twin_point(lg, r, proof):
+    """Today's average of the same player and stat in the other period (first quarter, first half), or None."""
+    twin = list(r)
+    twin[10] = "q1" if r[10] == "first_half" else "first_half"
+    item = (proof.get("series") or {}).get(_binding(lg, twin))
+    return item[2] if isinstance(item, list) and len(item) == 3 else None
+
+
 def _apply_ruled_out(rec, ruled):
     hit = ruled.get((rec["event"]["id"], rec["player"]["id"])) if ruled else None
     if not hit:
@@ -818,7 +826,7 @@ def build(lg, snap, src, now):
                 if not r[14]:
                     _apply_ruled_out(rec, ruled)
                     if full_games and r[10] in period_forecast.PERIODS and rec.get("point_estimate"):
-                        period_forecast.attach(rec, full_games, sums.get(_binding(lg, r)))
+                        period_forecast.attach(rec, full_games, sums.get(_binding(lg, r)), _twin_point(lg, r, proof))
                 blob = _dump(rec)
                 if allocated + len(blob) > MAX_BYTES:
                     if display_games:

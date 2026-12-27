@@ -104,3 +104,28 @@ Asked for by the check of the college part. Written down before the split below 
    on a line offered both ways the clamp of the recent-games reading (1.5 spreads), on a line sold on one side the share reading with every
    game won. `PROVEN` in `period_forecast.py` lifts it.
 3. **Withheld states.** No number where today's average is withheld.
+
+## Second round: results
+Absolute error, new minus old, by thirds of today's average (rows as tested; the service's own window gives the same signs).
+
+| part | low third | middle | high third | real-line band | now |
+|---|---|---|---|---|---|
+| NFL receptions 1st quarter | under .6: +.018 (.006, .031) | -.008 (-.018, .001) | -.039 (-.053, -.025) | +.006 (-.003, .015) | from .6 |
+| NFL receptions 1st half | under 1.4: +.008 (-.008, .023) | -.009 (-.022, .004) | -.032 (-.045, -.019) | -.001 (-.011, .010) | from 1.4 |
+| NFL receiving yards 1st quarter | under 6: +.41 (.30, .53) | -.03 (-.15, .08) | -.75 (-.94, -.55) | +.13 (.05, .20) | taken out |
+| NFL receiving yards 1st half | under 15: +.14 (-.08, .37) | +.06 (-.14, .25) | from 24: -.62 (-.88, -.38) | +.08 (-.07, .23) | from 24 |
+| NFL rushing yards 1st half | -.04 (-.48, .38) | -.65 (-1.10, -.18) | -.44 (-1.10, .21) | -.27 (-.58, .05) | all |
+| NBA points 1st quarter | -.030 | -.044 | -.052 | -.041 (-.056, -.027) | all |
+| NBA points 1st half | -.089 | -.059 | -.070 | -.066 (-.087, -.043) | all |
+| NBA rebounds 1st quarter / half | -.010 / -.026 | -.019 / -.030 | -.036 / -.047 | -.023 / no lines | all |
+| NBA assists 1st quarter | under .5: +.021 (.017, .025) | -.016 | -.027 | -.015 (-.019, -.012) | from .5 |
+| NBA assists 1st half | -.004 (-.009, .001) | -.014 | -.036 | no lines | all |
+
+- The first table's total for NFL receiving yards hid this: the gain came from players with high averages, the real lines are mostly on low ones.
+- NFL receiving yards 1st quarter is taken out as a whole, one step more than the rule asks: in its high third the printed chance was worse than
+  today's (log loss +.0042, .0003 to .0081), and the middle third alone is not certain. Decided after the split was read; it only takes away.
+- Elsewhere the log loss of the printed chance was lower in every third, also in the low ones that are left out. In NFL rushing yards the
+  high third is even (-.0002).
+- The bounds were read off the test itself, so the gain of the rows that remain is likely a little flattered.
+- Added after a look at the board: no number under the smallest full-game forecast of the test, and none that would put a player's first
+  quarter above his first half where one of the two keeps today's average. Before this 21 of 423 players on the Dec 23 board had that.

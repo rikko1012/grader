@@ -183,6 +183,7 @@ FORM = .08                          # other sports, CS2, LoL and tennis: own res
 FORM_BASE = {"soccer": -.16}        # soccer Unders won 54% of lines at the standard payout, also where the average sits just over the line
 PULL = .80                          # the share of the prices' centre in the projection (.7 to .85 did best in NBA, NFL and LoL)
 NEAR, NEAR_OFF = .015, ("nfl",)     # a price this close to even picked the winner 47-52% of the time where the projection disagreed (NFL: 54%)
+CLAMP = 1.5                         # own results count to this many spreads from the line: the best letter an average alone can give
 SHARE_K = 80.                       # a 17-for-20 player went Over the next line 57% of the time: 20 games weigh 1 in 5
 
 # how far one result lands from its line (median size -> standard deviation), 150,000 settled lines
@@ -835,11 +836,11 @@ class Read:
             return
         point = rec.get("point_estimate")
         if self.sport == "nfl" and isinstance(point, dict) and point.get("previous_clubs_only") is True:
-            self.previous_only = True
+            self.previous_only, self.period = True, None     # his average is withheld, so is a number read from his forecast
         sc, line = rec.get("scout") or {}, (rec.get("offer") or {}).get("line")
         if not _num(line):
             return
-        if self.period is None and sc.get("period_forecast") and period_forecast.on():
+        if self.period is None and not self.previous_only and sc.get("period_forecast") and period_forecast.on():
             self.period = period_forecast.read(sc["period_forecast"])
         f = _form(rec)                                       # one centre per prop: a projection beats an average, more games beat fewer
         if f and (self.form is None or f[2:] + f[1:2] > self.form[2:] + self.form[1:2]):
@@ -990,7 +991,7 @@ def chance(rec, read):
     stat, label = m.get("stat"), m.get("stat_label") or ""
     one = [s for s in SIDES if _side(rec, s)]
     form = read.form or _form(rec)
-    z = lambda c: max(-1.5, min(1.5, (c - line) / spread(sport, stat, max(line, .3), label)))
+    z = lambda c: max(-CLAMP, min(CLAMP, (c - line) / spread(sport, stat, max(line, .3), label)))
     price, model = read.price(line), read.model_at(line)
     if read.period:                                          # sm-1p: every line of the prop is read from the one fitted spread
         model = _logit(period_forecast.over(*read.period, line)), False, line
@@ -1039,6 +1040,22 @@ def letter(sport, p, r):
         if q >= lo:
             return name
     return "Lean"
+
+
+def _no_better(name, rec, side, both):
+    """A projection not yet proven against real lines gives no better letter than the player's own recent games could at this line."""
+    if name not in RANK:
+        return name
+    sport, r = rec.get("sport"), ratio(rec, side)
+    if both:
+        at = FORM_SLOPE.get(sport, FORM) * CLAMP * (1 if side == "over" else -1) + FORM_BASE.get(sport, 0.)
+        p = _sig(at) if side == "over" else 1 - _sig(at)
+    else:
+        p, n, won = _share(rec, side)
+        p += (n - won) / (n + SHARE_K)                       # every one of his games past the line
+    top = letter(sport, p, r)
+    top = top if top in RANK else "Lean"
+    return top if RANK.index(name) < RANK.index(top) else name
 
 
 def stake(sport, name, r=1., cap=None):
@@ -1962,6 +1979,8 @@ def _view(rec, read=None, now=None):
             name = top
         elif how in ("share", "payout") and len(one) == 2 and name != "D":
             name = "Lean"                                    # read from another app's one-sided line: a chance, never a letter
+    if read.period and how == "model" and not period_forecast.PROVEN:
+        name = _no_better(name, rec, side, len(one) == 2)
     held_back = bool(x.get("against")) and name not in ("Lean", "D") and agree(sport)
     if held_back:
         name = "Lean"

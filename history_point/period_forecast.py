@@ -3,7 +3,8 @@
 mean = scale x full-game mean x share. The half is the player's own share of his full games, the quarter his share of the half,
 both pulled to his position's share. Chances come from a spread fitted on real period results (docs/projection-periods-1227.md):
 "nb" a negative binomial, "gamma" a chance of nothing plus a gamma for the rest, "ratio" results divided by their mean.
-Only the stats and periods that beat the average of the last 20 games in the locked test are in the fitted file.
+Only the stats and periods that beat the average of the last 20 games in the locked test are in the fitted file, from the size of
+average ("from") where they did.
 Both services read it: sports sends the inputs, the website works out the row. No request, no file but the fitted numbers.
 Switch: SPORTS_PROJ_PERIOD_1227.
 """
@@ -18,6 +19,7 @@ FIT = Path(__file__).with_name("period_forecast_fit.json")
 STATS = {"nfl": ("rec", "rec_yds", "rush_yds"), "nba": ("points", "rebounds", "assists")}
 PERIODS = {"q1": 1, "first_half": 0}                      # -> the place of that period's share
 RESEARCH = "Period projection for research."
+PROVEN = False                                            # True once it won against real lines: lifts the letter ceiling (grade_every._no_better)
 
 
 def on():
@@ -48,7 +50,7 @@ def mean(sport, stat, period, role, full, sums):
     """full: the raw full-game mean. sums: the same finished games' (full game, first half, first quarter) totals. None = no number."""
     x = fitted().get(part(sport, stat, period))
     pos = position(sport, role)
-    if (not x or pos not in x["share"] or not _num(full) or not 0 < full < 1000
+    if (not x or pos not in x["share"] or not _num(full) or not max(.01, x.get("least", 0)) <= full < 1000
             or not isinstance(sums, (list, tuple)) or len(sums) != 3 or not all(map(_num, sums))):
         return None
     half, quarter = x["share"][pos]
@@ -168,10 +170,34 @@ def full_games(index):
     return {k: v for k, v in out.items() if v}
 
 
-def attach(rec, full, sums):
-    """Give one period row its block. The row keeps its hold, its reading time stays empty and its stake 0U."""
-    m, p, ev = rec["market"], rec["player"], rec["event"]
-    mu = mean(rec["sport"], m["stat"], m["period"], p.get("role"), full.get((ev["id"], p["id"], m["stat"])), sums)
-    if mu is not None:
-        rec["scout"]["period_forecast"] = block(part(rec["sport"], m["stat"], m["period"]), mu)
+def usual(point, h=None):
+    """Today's average, or None where it is withheld: no point, too few games, or games of another club only."""
+    if (not isinstance(point, dict) or not _num(point.get("projection")) or type(point.get("n")) is not int or point["n"] < 3
+            or point.get("previous_clubs_only") or (h or {}).get("prior_only")):
+        return None
+    return point["projection"]
+
+
+def _new(sport, stat, period, role, full, sums, avg):
+    x = fitted().get(part(sport, stat, period))
+    return mean(sport, stat, period, role, full, sums) if x and avg is not None and avg >= x.get("from", 0) else None
+
+
+def attach(rec, full, sums, other=None):
+    """Give one period row its block. The row keeps its hold, its reading time stays empty and its stake 0U.
+    other: today's average of the player's other period. A number that would put his first quarter above his first half is left out."""
+    m, p, ev, sport = rec["market"], rec["player"], rec["event"], rec["sport"]
+    stat, period = m["stat"], m["period"]
+    if period not in PERIODS:
+        return None
+    game, avg, there = full.get((ev["id"], p["id"], stat)), usual(rec.get("point_estimate"), rec.get("history")), usual(other)
+    mu = _new(sport, stat, period, p.get("role"), game, sums, avg)
+    if mu is None:
+        return None
+    twin = "q1" if period == "first_half" else "first_half"
+    if there is not None and _new(sport, stat, twin, p.get("role"), game, sums, there) is None:
+        mine = typical(part(sport, stat, period), mu)
+        if mine < there if period == "first_half" else mine > there:
+            return None
+    rec["scout"]["period_forecast"] = block(part(sport, stat, period), mu)
     return mu
