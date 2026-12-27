@@ -8,6 +8,7 @@ from functools import lru_cache
 from time import process_time
 
 from offer_contracts import nhl_period, pp_final
+from price_contracts.nhl_clubs import _NHL_SHORT
 from . import discover, identity, research, settle, store
 
 
@@ -128,12 +129,70 @@ def _nhl_order(ordered):
     return [row for _, row in sorted(enumerate(ordered), key=position)]
 
 
-def _nhl_readers(read, slots, reserve):
+def _pp_hint(o):
+    # PrizePicks gives period markets a different ID. This tuple only
+    # schedules a read. Every single row still requires identity.resolve.
+    team, name, role = o.get("team"), o.get("player"), o.get("role")
+    if not all(isinstance(v, str) and v for v in (team, name, role)):
+        return None
+    club = team.upper()
+    return _NHL_SHORT.get(club, club), identity.key(name), "F" if role in ("LW", "RW", "C") else role
+
+
+def _pp_tail(rows):
+    """Keep the full-game sequence. Prefer periods whose raw pages are still hot."""
+    from . import splits
+    last, first_id, repeated, detail, later = {}, {}, {}, set(), {}
+    for i, row in enumerate(rows):
+        o = row["offer"]
+        if o.get("platform") != "prizepicks" or "forecast" in row:
+            return rows, ()
+        key = _pp_hint(o)
+        if key is None or not isinstance(o.get("player_id"), str):
+            return rows, ()
+        if row.get("price_ladder_only") and o.get("scope") == "first_period":
+            later.setdefault(key, []).append(row)
+        elif later or o.get("scope") != "full_game":
+            return rows, ()
+        else:
+            if key in last:
+                prev = rows[last[key]]["offer"]
+                if prev.get("event_id") != o.get("event_id"):
+                    repeated[key] = None
+                elif prev.get("player_id") != o["player_id"]:
+                    # Distinct full-game IDs on one fixture make this hint
+                    # ambiguous. Keep the original order and ordinary cache.
+                    return rows, ()
+            first_id.setdefault(key, o["player_id"])
+            last[key] = i
+            if splits.supported("nhl", o):
+                detail.add(key)
+    if not last or not later:
+        return rows, ()
+    # Leave at least 16 nearby slots in each 96-page reader. Repeated
+    # full games take precedence over any optional period work.
+    warm = sorted(later, key=lambda k: (k not in detail, -len(later[k]), -last.get(k, -1)))
+    keep = set(list(repeated)[:80])
+    for k in warm:
+        if len(keep) >= 80 or k not in detail:
+            break
+        keep.add(k)
+
+    def rank(k):
+        return (k not in keep or k not in detail, k not in keep, -len(later[k]), -last.get(k, -1))
+
+    full = rows[:max(last.values()) + 1]
+    periods = [r for k in sorted(later, key=rank) for r in later[k]]
+    return full + periods, {first_id[k] for k in keep}
+
+
+def _nhl_readers(read, slots, reserve, reserved=0):
     """Split the same source-page cache. Never store identities or offer results."""
-    nearby = lru_cache(maxsize=slots - len(reserve))(read)
-    if not reserve:
+    count = max(len(reserve), reserved)
+    nearby = lru_cache(maxsize=slots - count)(read)
+    if not count:
         return nearby, (nearby,)
-    shared = lru_cache(maxsize=len(reserve))(read)
+    shared = lru_cache(maxsize=count)(read)
     return (lambda pid: (shared if pid in reserve else nearby)(pid)), (nearby, shared)
 
 
@@ -318,8 +377,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         # No forecast moves ahead of a missing log or changes position.
         ordered = _nhl_order(ordered)
     reserve = _nhl_repeats(ordered) if large_nhl and split_ready else ()
-    prior_games, box_reads = _nhl_readers(read_prior, 96 if split_ready else 24, reserve)
-    split_games, detail_reads = _nhl_readers(read_split, 96, reserve)
+    keep = ()
+    if large_nhl and nhl_prices and split_ready and not reserve:
+        ordered, keep = _pp_tail(ordered)
+        reserve, assigned = set(), set()
+    prior_games, box_reads = _nhl_readers(read_prior, 96 if split_ready else 24, reserve, len(keep))
+    split_games, detail_reads = _nhl_readers(read_split, 96, reserve, len(keep))
     finish_end = wait_end
     hockey_rows = 0
     if large_nhl and form_deadline is not None and len(ordered) >= 1000:
@@ -408,6 +471,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         if period and (not row.get("price_ladder_only") or "forecast" in row
                        or not nhl_period.eligible(o)):
             continue  # Never route these to a full-game or forecast reader.
+        if period and nhl_prices and metrics is not None:
+            metrics["nhl_1p_attempted"] = metrics.get("nhl_1p_attempted", 0) + 1
         detail = split_ready and (period or splits.supported(sport,o)) and "forecast" not in row
         final = o.get("stat") in pp_final.ALL
         if final and ("forecast" in row or not pp_final.eligible(o) or o["stat"] == pp_final.ANY and not detail):
@@ -454,6 +519,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 locks[k] = min(locks.get(k, stamp), stamp, key=identity.instant)
             if period and not detail:
                 continue
+            if keep and not period and len(reserve) < len(keep) and pid not in assigned:
+                # Route an official player once. A later spelling, role, team
+                # or second provider ID cannot move a page to another cache.
+                assigned.add(pid)
+                if o.get("player_id") in keep:
+                    reserve.add(pid)
             if detail:
                 if period:
                     evidence = nhl_period.target(o, proof, as_of)

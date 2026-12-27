@@ -181,6 +181,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     past = _past(sport, previous, at, now.timestamp()) if previous else {}
     prior_locks, locks = _locks(locks_from), _locks(doc)
     out, refs, bare, renewals = [], [], [], []
+    period_count = 0
 
     def renew_periods():
         # Reserve all current prices and full-game histories first. An exact
@@ -235,6 +236,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             refs.append(fresh)
             tmp = member._bare_row(sport, rid, o, now)
             if period:
+                period_count += 1
                 tmp["price_ladder_only"] = True
             if lock:
                 tmp["source_lock"] = lock
@@ -242,10 +244,16 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     counts = doc.get("counts") if sport == "nhl" and directory is not None else None
     if counts is not None:
         counts["nhl_pp_candidates"] = len(bare)
+        if period_count:
+            counts.update(nhl_pp_1p_candidates=period_count, nhl_pp_1p_attempted=0, nhl_pp_1p_logs=0)
     if not bare or room < 400 or deadline <= time.monotonic():
         if counts is not None and bare:
             counts["nhl_pp_size_deferred" if room < 400 else "nhl_pp_time_deferred"] = len(bare)
+            if period_count:
+                counts["nhl_pp_1p_size_deferred" if room < 400 else "nhl_pp_1p_time_deferred"] = period_count
         renew_periods()
+        if counts is not None and period_count:
+            counts["nhl_pp_1p_logs"] = sum(bool(item[2] and item[2][3]) for item, _, _ in renewals)
         return out
     from . import member_research
     try:
@@ -257,6 +265,13 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                          "nhl_detail_reads", "history_read_errors"):
                 if name in metrics:
                     counts["nhl_pp_" + name.split("_", 1)[1]] = metrics[name]
+            if period_count:
+                tried = counts["nhl_pp_1p_attempted"] = metrics.get("nhl_1p_attempted", 0)
+                # Report only offers skipped at an actual cutoff. A failed
+                # identity or an absent ledger is never a time deferral.
+                for kind in ("time", "size"):
+                    if tried < period_count and metrics.get("history_" + kind + "_deferred"):
+                        counts["nhl_pp_1p_" + kind + "_deferred"] = period_count - tried
     except Exception:  # A broken optional history store must never block a fresh offer.
         if counts is not None:
             counts["nhl_pp_unavailable"] = len(bare)
@@ -292,6 +307,9 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     # A fresh join is authoritative, including missing, revised and void data.
     if counts is not None:
         counts["nhl_pp_logs"] = sum(bool(e[0] and e[2] and e[2][3]) for e in refs)
+        if period_count:
+            counts["nhl_pp_1p_logs"] = sum(bool(e[0] and e[2] and e[2][3]) for e, r in zip(refs, bare)
+                                            if r.get("price_ladder_only"))
     return [r for r in out if r[0] is not None]
 
 
