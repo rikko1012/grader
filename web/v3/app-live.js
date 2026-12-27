@@ -188,8 +188,27 @@
       ask.call(W, '/site.webmanifest', {cache: 'no-store'}).then(function () { up(); }, function () { gap = Math.min(gap * 1.5, 45000); knock(); });
     }, gap + Math.random() * 2000);
   }
+  /* WebKit can cancel a pending read just after beforeunload, before pagehide.
+     Its fallback would start a second request from the outgoing document.
+     Finish the handoff without retrying. Leave writes (including draft saves)
+     and keepalive alone. If navigation is cancelled the current app stays usable. */
+  var leaving = false, resetLeave = 0;
+  function resumeReads() { clearTimeout(resetLeave); leaving = false; }
+  W.addEventListener('beforeunload', function (e) {
+    if (e.defaultPrevented) return;
+    leaving = true;
+    clearTimeout(resetLeave);
+    resetLeave = setTimeout(resumeReads, 500);
+  });
+  W.addEventListener('pagehide', function () { clearTimeout(resetLeave); leaving = true; });
+  W.addEventListener('pageshow', resumeReads);
   W.fetch = function (url, how) {
-    var p = ask.apply(W, arguments), path = typeof url === 'string' ? url.replace(location.origin, '') : '';
+    var path = typeof url !== 'string' ? '' : url.indexOf(location.origin + '/') === 0 ? url.slice(location.origin.length) : url;
+    if (leaving && /^\/(api\/upgrade|img\/index)\//.test(path) && !(how && how.keepalive) &&
+        (!how || !how.method || String(how.method).toUpperCase() === 'GET')) {
+      return Promise.reject(new DOMException('Leaving board', 'AbortError'));
+    }
+    var p = ask.apply(W, arguments);
     if (path.charAt(0) !== '/' || path.charAt(1) === '/') return p;
     var board = BOARD.exec(path), key = board && (board[1] || 'cs2'), from = Date.now(), page = how && how.signal;
     if (board) { asked[key] = from; if (last[key] && !(how && how.headers && how.headers['If-None-Match'])) gone[key] = true; }
@@ -202,7 +221,7 @@
     /* (the page gives a read 15 s: one that ends much later was cut off by a phone that slept, and says nothing about the server) */
     function late() { if (Date.now() - from < 30000) { slow = Date.now(); behind[key] = true; aged(); } }
     /* the page itself has stopped waiting: slow, not lost */
-    function stopped() { if (!page || !page.aborted) return false; late(); return true; }
+    function stopped() { if (leaving) return true; if (!page || !page.aborted) return false; late(); return true; }
     /* words that are not the server's own came all the same: the phone has its connection, the server is behind */
     function proxy() { if (off) up(); if (board) late(); }
     if (!board || !how || !how.headers || !how.headers['If-None-Match']) { real(p).then(ok, function (e) { if (e instanceof Response) proxy(); else if (board) stopped(); }); return p; }

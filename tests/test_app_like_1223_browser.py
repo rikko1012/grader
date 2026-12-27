@@ -20,6 +20,44 @@ def deep(p):
     return p.evaluate(TOP_ROW)
 
 
+def test_only_outgoing_board_reads_stop_during_reload(app):  # noqa: F811
+    # A cancelled settings read can start a chain of new reads before
+    # WebKit sends pagehide. Exercise the interval without racing a server.
+    seen = []
+
+    def setup(p):
+        def serve(route):
+            seen.append((route.request.method, route.request.url.split("probe=")[-1]))
+            route.fulfill(status=200, content_type="application/json", body="{}")
+        p.route("**/*?probe=*", serve)
+
+    p = app(path="/#/board?sport=nba", setup=setup)
+    calls = p.evaluate("""async () => {
+      const probe = (name, options, path='/api/upgrade/state') =>
+        fetch(path+'?probe='+name, options).then(r => r.status, e => e.name);
+      dispatchEvent(new Event('beforeunload', {cancelable:true}));
+      const tests = [
+        probe('retry'),
+        probe('face', {}, location.origin+'/img/index/cs2.json'),
+        probe('draft', {method:'POST', body:'{}', keepalive:true}),
+        probe('ordinary', {method:'POST', body:'{}'}),
+        probe('outside', {}, '/site.webmanifest')
+      ];
+      dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true}));
+      tests.push(probe('old'));
+      dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}));
+      tests.push(probe('returned'));
+      return await Promise.all(tests);
+    }""")
+    assert calls == ["AbortError", "AbortError", 200, 200, 200, "AbortError", 200]
+    assert sorted(seen) == [("GET", "outside"), ("GET", "returned"), ("POST", "draft"), ("POST", "ordinary")]
+    # Navigating away can be cancelled without ever firing pagehide or pageshow.
+    p.evaluate("dispatchEvent(new Event('beforeunload', {cancelable:true}))")
+    p.wait_for_timeout(650)
+    assert p.evaluate("fetch('/api/upgrade/state?probe=stayed').then(r=>r.status)") == 200
+    assert not p.errors
+
+
 def test_loaded_again_by_the_phone_the_list_stands_where_it_was(app):  # noqa: F811
     p = app(path="/#/board?sport=nba")
     row = deep(p)
