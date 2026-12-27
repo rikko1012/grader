@@ -551,7 +551,18 @@ def fit_bundle(maps, version, *, timing=None):
     if timing is not None:
         timing.update(bounded_examples=bounded, examples_s=round(time.monotonic() - started, 1),
                       fit_speed=bounded and dota_fit_bounded.speed_history() is not None)
-    fit_progress.stage("evaluate", len(examples))
+    count = len(examples)
+    if bounded and os.environ.get("SCOUT_DOTA_FIT_HOLDOUT", "1") == "1":
+        try:
+            import dota_fit_holdout
+        except ImportError:
+            pass  # A changed evaluator still has the canonical path.
+        else:
+            if dota_fit_holdout.enabled(count, evaluate):
+                evaluate = dota_fit_holdout.evaluate_owned
+                if timing is not None:
+                    timing["packed_holdout"] = True
+    fit_progress.stage("evaluate", count)
     artifact, residuals, report = evaluate(examples, [])
     fit_progress.stage("assemble", len(residuals))
     artifact['timing_verified'] = verified
@@ -559,7 +570,7 @@ def fit_bundle(maps, version, *, timing=None):
     artifact['id'] = digest({k: v for k, v in artifact.items() if k != 'id'})
     return {'artifact': artifact, 'residuals': residuals, 'model_version': version,
             'report': {k: report[k] for k in ('train_series', 'test_series', 'boundary', 'metrics')},
-            'examples': len(examples), 'residuals_digest': digest(residuals)}
+            'examples': count, 'residuals_digest': digest(residuals)}
 
 
 def save_bundle(bundle, fit_at, con, timing):
