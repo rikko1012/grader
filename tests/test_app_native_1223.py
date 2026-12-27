@@ -2,6 +2,9 @@
 import json
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
 
 import iphone_welcome
 import server
@@ -87,6 +90,14 @@ def test_no_style_sheet_script_or_answer_holds_up_the_apps_first_paint(v3env, mo
     assert all(h in tab for h in ui_v3.UPGRADE_SHEETS)
 
 
+@pytest.fixture
+def _launch_queue(monkeypatch):
+    # server.main starts the HTTP server with this backlog. The default
+    # of five drops connections before the handler sees them on Windows.
+    monkeypatch.setattr(server.ThreadingHTTPServer, "request_queue_size", 2048)
+
+
+@pytest.mark.usefixtures("_launch_queue")
 def test_seven_hundred_at_once_share_two_copies(v3env, monkeypatch):
     """Both kinds of phone at the same moment on a cold page: each copy is built once, each has its own ETag, and neither is ever
     answered 'not changed' for the other's."""
@@ -95,16 +106,26 @@ def test_seven_hundred_at_once_share_two_copies(v3env, monkeypatch):
     built, real = [], ui_v3._build
     monkeypatch.setattr(ui_v3, "_build", lambda body, name: built.append(name) or real(body, name))
     ui_v3._PAGE.clear()
-    out, gate = {APP: set(), SAFARI: set()}, threading.Barrier(40)
+    workers, reads = 40, 700
+    out, gate = {APP: set(), SAFARI: set()}, threading.Barrier(workers)
 
-    def one(ua):
-        gate.wait()
-        for _ in range(3):
+    def one(worker):
+        ua = APP if worker % 2 else SAFARI
+        answers = []
+        gate.wait(timeout=20)
+        for _ in range(worker, reads, workers):
             code, body, hdrs = ask(v3env.base, ua)[:3]
-            out[ua].add((code, hash(body), {k.lower(): v for k, v in dict(hdrs).items()}.get("etag")))
-    crowd = [threading.Thread(target=one, args=(APP if i % 2 else SAFARI,)) for i in range(40)]
-    [t.start() for t in crowd]
-    [t.join() for t in crowd]
+            assert code == 200 and body
+            answers.append((code, hash(body), {k.lower(): v for k, v in dict(hdrs).items()}.get("etag")))
+        return ua, answers
+
+    # A worker's exception must fail the test, even if another worker got a page.
+    totals = {APP: 0, SAFARI: 0}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for ua, answers in pool.map(one, range(workers)):
+            totals[ua] += len(answers)
+            out[ua].update(answers)
+    assert totals == {APP: 350, SAFARI: 350}
     assert len(out[APP]) == len(out[SAFARI]) == 1 and not out[APP] & out[SAFARI]
     assert built.count("cs2") == 2
     (_, _, app_tag), (_, _, tab_tag) = list(out[APP])[0], list(out[SAFARI])[0]
