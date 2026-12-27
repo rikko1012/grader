@@ -28,6 +28,7 @@ from .nhl_pp_facts import BAD, Facts, LIMIT, _publish, _raw, retire
 VERSION = "keep-1"
 LIFE = 1800              # between two passes. The rows themselves are compared every time a file changed.
 MAX_LINES = wire.MAX_GROUPS + wire.MAX_PERIOD_GROUPS
+TAIL = .25               # seconds after the last line of a pass to note which rows were read
 MAX_PLAYER = 8192        # bytes of one skater's saved games
 SHOWN = 20               # the reader's own limit: an older game cannot enter a full list
 IMPORTS = 8192           # newest import stamps to compare with this pass's clock
@@ -43,7 +44,7 @@ class Source:
     def __init__(self, view, cutoff):
         self.stamp, self.alive, self.con = wire.digest(view[0]), view[2], view[3]
         self.cutoff = cutoff
-        self.marks, self.done = {}, {}
+        self.marks, self.done, self.known = {}, {}, {}
         self.settled = None
 
     def _one(self, sql, *args):
@@ -71,6 +72,8 @@ class Source:
 
     def complete(self, pid):
         """True when no row he already has could become readable later through the clock alone."""
+        if self.known.get(pid) == self.cutoff:
+            return True         # the packed window saw every one of his rows
         if pid not in self.done:
             mark = self.mark(pid)
             self.done[pid] = bool(
@@ -126,7 +129,7 @@ class Kept(Facts):
         self.stop = stop                    # end of the comparison, on this pass's own clock
         self.box = self.rink = None
         self.lines, self.marks, self.whole, self.spare = [], {}, {}, {}
-        self.again = set()                  # skaters read the ordinary way in this pass
+        self.again = {}                     # skaters read the ordinary way in this pass
         self.open, self.stale, self.carried = (None, None), 0, 0
         self.sound = False
         super().__init__(directory, history, at)
@@ -179,15 +182,7 @@ class Kept(Facts):
     def lookup(self, row, proof, detail, warm):
         card = super().lookup(row, proof, detail, warm)
         if card is None and "_game_binding" in row:
-            # He is read the ordinary way now. Note, on this same pinned view, which rows that will be.
-            binding, pid = row["_game_binding"][0], proof["player_id"]
-            self.again.add(binding)
-            try:
-                self.whole[binding, detail] = self.box.complete(pid) and (not detail or self.rink.complete(pid))
-                old = self.marks.get(binding, (None, None))
-                self.marks[binding] = self.box.mark(pid), self.rink.mark(pid) if detail else old[1]
-            except BAD:
-                self.whole[binding, detail] = False
+            self.again[row["_game_binding"]] = proof["player_id"]
         return card
 
     def _games(self, entry, o, proof, binding, detail, key):
@@ -203,16 +198,36 @@ class Kept(Facts):
                 for g, v in zip(games, offers[key][1]) if v is not None]
 
     def detach(self):
+        # The snapshot is opened once in a batch and never begun again. While it is still alive, every read of this pass
+        # came from it, so the rows noted now are the rows that were read. No line waits for this.
+        stop = time.monotonic() + TAIL
+        for source, path in ((self.box, self.db), (self.rink, self.split)):
+            if source:
+                source.known = (self.read(path, self.at) or (None, {}))[1]
+        for (binding, detail), pid in self.again.items():
+            if not self.box or detail and not self.rink:
+                continue            # archived or unreadable: this kind of line is never kept
+            if time.monotonic() >= stop:
+                break
+            try:
+                old = self.marks.get(binding, (None, None))
+                marks = self.box.mark(pid), self.rink.mark(pid) if detail else old[1]
+                self.whole[binding, detail] = self.box.complete(pid) and (not detail or self.rink.complete(pid))
+                self.marks[binding] = marks
+            except BAD:
+                self.whole.pop((binding, detail), None)
         self.read = self.pinned = None
         for source in (self.box, self.rink):
             if source:
                 source.con = source.alive = None
+                source.known = {}
 
     def save(self, rows):
         if not self.box:
             return 0        # This pass could not pin the file. The last games stay and are compared again before any use.
         seen = rows[0]["offer"]["observed_at"]
         people, kept, carried, late = {}, 0, 0, False
+        again = {binding for binding, _ in self.again}
         for row in rows:
             key, record = row.get("_ladder_key"), row.get("research_log")
             if not key or row["offer"]["observed_at"] != seen:
@@ -226,7 +241,7 @@ class Kept(Facts):
                 detail, i = self.ready.get(key) or self.spare[key]
                 binding, pid, _, _, games, offers = _block(self.lines[i])
                 if key in self.spare:
-                    if binding in self.again:
+                    if binding in again:
                         continue            # his marks are newer than this line
                     late = True
                 people.setdefault((binding, pid), {})[key] = detail, [

@@ -246,6 +246,37 @@ def test_archived_rows_send_the_line_back_to_the_ordinary_reader(db, monkeypatch
         assert logs(new) == logs(fresh(db, seconds + 1, monkeypatch)) == logs(old)
 
 
+def test_archived_split_rows_do_not_stop_a_box_line_from_being_kept(db):
+    source_archive.rotate(db / "splits", "history", now=NOW + timedelta(days=600), max_rows=40)
+    first, old = publish(db)
+    assert first["counts"]["nhl_pp_facts_kept"] == 1 and all(logs(old))
+    doc, new = publish(db, 100)
+    assert doc["counts"]["nhl_pp_fact_hits"] == 1 and logs(new) == logs(old)
+
+
+@pytest.mark.parametrize("end", ["base", "splits"])
+def test_read_that_lost_its_snapshot_is_never_kept(db, monkeypatch, end):
+    """Whatever the ordinary reader found after an interruption may be newer than the rows noted for it."""
+    path, live, real = files(db)[end == "splits"], {}, nhl_sources.open_window
+
+    def bind(where, before, con):
+        if where == path:
+            live["con"] = con
+        return real(where, before, con)
+    look = RUNNING.lookup
+
+    def interrupt(self, *args):
+        found = look(self, *args)
+        live["con"].rollback()
+        return found
+    with monkeypatch.context() as m:
+        m.setattr(nhl_sources, "open_window", bind)
+        m.setattr(RUNNING, "lookup", interrupt)
+        doc, rows = publish(db)
+    assert all(logs(rows))
+    assert doc["counts"]["nhl_pp_facts_kept"] == (0 if end == "base" else 1)
+
+
 def test_delivery_that_is_not_released_yet_is_never_fixed_as_the_result(db, monkeypatch):
     """History deliveries publish rows first and release them in a second step."""
     publish(db)
