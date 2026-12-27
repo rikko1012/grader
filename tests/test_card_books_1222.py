@@ -325,3 +325,20 @@ def test_the_words_and_the_rows():
     assert out["gone"] == "" and out["px"] == ["\u2014", "Offered", "61\u00a2"]
     for w in ("hit rate", "win ", "profit", "no bet", "0.00"):
         assert w not in h.lower()
+
+
+@pytest.mark.parametrize("total_first", [True, False])
+def test_a_book_lists_one_number_once_and_an_app_keeps_its_goblin(monkeypatch, total_first):
+    """afterreview-1225: DraftKings has a total of 1.5 and a "2 or more"; the card printed 1.5 as its line and again under Other lines"""
+    def row(name, line, lt, main, **kw):
+        return "p", dict(ln(name, line, 1.9, 1.9, lt=lt, main=main, **kw), id=f"nba|{name}|{line}|{lt}")
+    dk = [row("draftkings", 1.5, "book line", True), row("draftkings", 1.5, "alternate", False), row("draftkings", 2.5, "alternate", False)]
+    app = [row("prizepicks", 1.5, lt, True, kind="app", pk="multiplier") for lt in ("standard", "goblin")]
+    for name in ("_live", "_listing_records", "_board", "_board_lines", "_snapshot_rows", "_live_rows", "_comparison_lines"):
+        monkeypatch.setattr(cb, name, lambda *a, _n=name: {} if _n == "_live" else [])
+    monkeypatch.setattr(cb, "_touchdowns", lambda *a: set())
+    monkeypatch.setattr(cb, "_extra_lines", lambda *a: (dk if total_first else dk[1::-1] + dk[2:]) + app)
+    lines = cb.collect(None, "nba", [], None, NOW)["p"]
+    mine = [(x["line"], x["line_type"], x["main"]) for x in lines if x["book"] == "draftkings"]
+    assert mine == [(1.5, "book line", True), (2.5, "alternate", False)]
+    assert sorted(x["line_type"] for x in lines if x["book"] == "prizepicks") == ["goblin", "standard"]

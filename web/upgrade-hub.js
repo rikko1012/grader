@@ -4888,7 +4888,7 @@ export function mount(C) {
      the evidence guide sits folded underneath (open when the Genie is off) */
   /* seq: one number per question; a reply whose seq is no longer current is dropped (bug sweep 2026-11-06 #13: switching side or line
      mid-question left busy=true for good and the Genie said 'Checking…' on every line until a reload) */
-  const G={key:null,q:'',busy:false,ans:null,err:null,quota:null,seq:0,perm:null,turns:[],context:null};
+  const G={key:null,q:'',busy:false,ans:null,err:null,quota:null,seq:0,perm:null,unsaved:null,sent:0,turns:[],context:null};
   function clearChat(k){
     G.seq++;
     Object.assign(G,{key:k,q:'',asked:'',busy:false,ans:null,cards:null,err:null,perm:null,turns:[],context:null});
@@ -4931,6 +4931,11 @@ export function mount(C) {
       <div class="h-gem-row"><button type="button" data-hub="genie-ok" data-id="0">Not now</button><button type="button" data-hub="genie-ok" data-id="1">Allow</button></div>
       <p class="h-gem-note"><a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></p></div>`;
   const permLine=()=>{const s=R.me.features?.genie_ai;return s!=='yes'&&s!=='no'?'':`<p class="h-gem-line"><span id="hub-ask-ai-s">Google’s Gemini ${s==='yes'?'reads':'does not read'} what you type here.</span> <button type="button" id="hub-ask-ai" data-hub="genie-ai" aria-describedby="hub-ask-ai-s">${s==='yes'?'Turn off':'Change'}</button></p>`;};
+  /* G.unsaved = {yes}: a choice whose saving failed after another side or line was opened. It belongs to the member, not to the line, so it stands
+     there until it is saved. G.sent = the newest choice sent: an older one that fails late says nothing. choiceLost: did this failure keep it from being saved? The server saves it before it looks at the line (404, 409, line_unavailable) and at the day's questions */
+  const lostLine=()=>G.unsaved?'<p class="h-gem-line" role="alert"><span>Your choice about Google’s Gemini was not saved.</span> <button type="button" data-hub="genie-again">Try again</button></p>':'';
+  const choiceLost=e=>![404,409].includes(e.status)&&!['daily_limit_reached','line_unavailable'].includes(e.doc?.error);
+  const lost=(yes,tok)=>{if(G.sent!==tok)return;G.unsaved={yes};if(!G.busy&&!G.perm&&H.cardTab==='ask')paintBody();};
   const plainSay=x=>(C.localSay||String)(x).replace(/That wish is outside my lamp\.\s*/,'').replace(/\s*Model\s+[0-9a-f]{6,}\.?/gi,'').replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu,'').trim();
   const phoneSheet=()=>launched('share')&&typeof navigator.share==='function'&&matchMedia('(pointer: coarse)').matches;
   const SUGGEST=['What is the projection?','How often did this line hit?','What is the head-to-head?','Is there a better line elsewhere?'];
@@ -4962,7 +4967,7 @@ export function mount(C) {
       ${plain&&!G.perm?conversation():''}${G.perm?'':`<div class="h-ask-out" id="hub-ask-out"${G.quota?` data-left="${Number(G.quota.remaining_questions)}"`:''} role="status" aria-live="polite" tabindex="-1">${out}</div>`}
       ${plain?'':`<label for="hub-ask-q">${persona?'Make a wish about this line':'Ask about this line'}</label>`}<div class="h-ask-row"><input id="hub-ask-q" type="text" maxlength="300" autocomplete="off" enterkeyhint="send"${plain?` placeholder="${prompt}" aria-label="${prompt}"`:''} value="${esc(G.q)}"><button type="submit"${G.busy?' aria-disabled="true"':''}>${G.busy?'Checking…':'Ask'}</button></div>
       ${G.perm?permHtml():`<div class="h-ask-sugg" role="group" aria-label="Suggested questions">${suggestions.map(([x,w])=>`<button type="button" data-hub="genie-ask" data-id="${esc(x)}"${plain?` aria-pressed="${G.asked===x&&(!!G.ans||G.busy)}"`:''}${G.busy?' aria-disabled="true"':''}>${esc(w)}</button>`).join('')}</div>
-      ${G.quota&&(!plain||G.quota.remaining_questions<=5)?`<p class="h-history-note">${Number(G.quota.remaining_questions)} of ${Number(G.quota.questions_limit)} questions left today.</p>`:''}`}</form>`:'';
+      ${G.quota&&(!plain||G.quota.remaining_questions<=5)?`<p class="h-history-note">${Number(G.quota.remaining_questions)} of ${Number(G.quota.questions_limit)} questions left today.</p>`:''}${lostLine()}`}</form>`:'';
     return `${form}<details class="h-guide"${!genie||G.guide?' open':''}><summary>Grader evidence guide${genie&&permLine()?' &amp; AI settings':''}</summary><p class="h-history-note">Answers use this offer's saved forecast and research data only.</p>${permLine()}
       <h5>${s.reliability?'What does this projection use?':'What supports this pick?'}</h5><p>${esc(r.player.name)} has a saved projection of ${num(s.projection)?esc(s.projection.toFixed(1)):'unavailable'} for ${esc(r.market.period_label)} ${esc(r.market.stat_label)}. ${s.chance_withheld?'Grader shows no chance on this line.':chance==null?'No probability was saved for the selected side.':`The saved chance for ${sideWord(side)} ${esc(r.offer.line)}${xs?', excluding pushes,':''} is ${pct(chance)}${xs?` (push ${pct(xs.p_push)})`:''}.`}${s.hold&&s.hold.reason?' '+esc(String(s.hold.reason).replace(/[.\s]+$/,''))+'.':''}</p>
       <h5>How often did this line hit?</h5><p>${t?.n?`${countOf(t,side)} of ${decidedOf(t)} decided results in the last ${t.n} hit ${sideWord(side)} at today's line of ${esc(r.offer.line)}; ${t.push||0} pushed.`:'Comparable past-game results are not available for this line.'} <button class="h-link" data-hub="card-tab" data-id="overview">See each result</button></p>
@@ -4978,19 +4983,21 @@ export function mount(C) {
     if(allow===undefined)G.at=$('hub-ask')?.querySelector('[type=submit]').getBoundingClientRect();
     G.asked=q;
     const tok=++G.seq;
+    if(allow!==undefined)Object.assign(G,{unsaved:null,sent:tok});
     const touch=matchMedia('(pointer: coarse)').matches;
     if(touch)box?.blur();                                                              /* the keyboard would lie over the answer */
     Object.assign(G,{busy:true,err:null,ans:null,cards:null,perm:null});paintBody();
     try {
       const d=await api('genie',{sport:r.sport,book:r.offer.platform,id:r.offer.offer_id,revision:r.offer.revision,read_rev:r.scout?.read_rev,side:H.histSide,question:q,dialog:true,...(G.context?{context:G.context}:{}),...(allow===undefined?{ask_first:true}:{ai_permission:allow})});
       if(R.me.features)R.me.features.genie_ai=d.ai_permission;
+      if(G.seq!==tok&&allow!==undefined&&d.ai_permission==='ask')return lost(allow,tok);   /* answered, not kept */
       if(G.seq!==tok)return void(!G.busy&&!G.perm&&H.cardTab==='ask'&&paintBody());
       if(d.ai_permission==='ask'&&!d.sentences){G.perm={q};return;}
       G.ans=Array.isArray(d.sentences)?d.sentences.map(x=>(C.localSay||String)(x)):[];G.cards=Array.isArray(d.cards)?d.cards:null;G.quota=d.quota||null;G.intro=typeof d.intro==='string'?d.intro:null;
       keepReply(d,q);
       if(G.q===q&&allow===undefined)G.q='';
     } catch(e) {
-      if(G.seq!==tok)return;
+      if(G.seq!==tok)return void(allow!==undefined&&choiceLost(e)&&lost(allow,tok));
       const c=e.status||0;
       if(c===429&&e.doc?.quota)G.quota=e.doc.quota;
       if(c===409){
@@ -5015,10 +5022,10 @@ export function mount(C) {
   }
   async function genieSwitch(yes) {
     if(G.busy)return;
-    const tok=++G.seq;
-    Object.assign(G,{busy:true,err:null,ans:null});paintBody();
+    const tok=++G.seq, again=!!G.unsaved;
+    Object.assign(G,{busy:true,err:null,ans:null,unsaved:null,sent:tok});paintBody();
     try {const d=await api('genie',{ai_permission:yes});if(R.me.features)R.me.features.genie_ai=d.ai_permission;}
-    catch(e){if(G.seq===tok)G.err='Your choice was not saved. Try again.';}
+    catch(e){if(G.seq===tok&&!again)G.err='Your choice was not saved. Try again.';else if(G.sent===tok)G.unsaved={yes};}
     finally {if(G.seq===tok){G.busy=false;paintBody();$('hub-ask-ai')?.focus({preventScroll:true});}else if(!G.busy&&!G.perm&&H.cardTab==='ask')paintBody();}   /* another side or line by now: only the switch is new */
   }
   function tabHtml(r) {
@@ -7133,6 +7140,7 @@ export function mount(C) {
     'genie-ask'(q){genieAsk(q);},
     'genie-clear'(){clearChat(G.key);paintBody();$('hub-ask-q')?.focus({preventScroll:true});},
     'genie-ok'(yes){if(performance.now()-G.perm?.at<700){G.perm.at=performance.now();return;}genieAllow(yes==='1');},   /* the finger that pressed Ask, not an answer; Escape does not come this way */
+    'genie-again'(){if(G.unsaved&&!G.busy)genieSwitch(G.unsaved.yes);},
     'genie-ai'(){G.guide=true;if(R.me.features?.genie_ai==='yes')return void genieSwitch(false);if(G.busy)return;const at=$('hub-ask-ai')?.getBoundingClientRect();G.perm={q:null};paintBody();permShow(at);},
     'detail-line':chooseCardLine,'detail-retry'(){selectDetail(H.detail);},'history-side'(id){H.histSide=id==='under'?'under':'over';paintDetail();},'history-window'(id){H.histN=Number(id);paintDetail();},'dota-games'(){H.dotaAll=!H.dotaAll;paintBody();},
     'detail-add-other'(){const r=rec(H.detail);if(!r||r.extra||C.oneSided(r)||!r.scout.side||notOffered(r))return;const o=r.scout.side==='over'?'under':'over';

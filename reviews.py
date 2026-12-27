@@ -846,6 +846,21 @@ def report_review(user_id, d, tester=False, paying=True):
 
 
 # ---------------------------------------------------------------- owner tools
+def waiting_reports():
+    """(reviews on the page with a report the owner has not looked at, when the oldest of those reports came or None), for the site's own
+    watch. Two numbers: no text, no name, no reason. Read only: it neither makes nor changes a database. A hidden review was looked at."""
+    p = db_path()
+    if not p.exists():
+        return 0, None
+    con = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
+    try:
+        n, oldest = con.execute("SELECT COUNT(DISTINCT w.review_id), MIN(w.reported_at) FROM review_reports w JOIN reviews r ON r.id=w.review_id"
+                                " WHERE w.resolved_at IS NULL AND r.hidden=0").fetchone()
+        return n, oldest
+    finally:
+        con.close()
+
+
 def admin_list():
     con = _connect()
     if con is None:

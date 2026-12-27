@@ -2483,7 +2483,7 @@
      every number checked there; a daily cap per member. Off, the tab is the evidence guide alone, unchanged. */
   /* seq: one number per question; a reply whose seq is no longer current is dropped (bug sweep 2026-11-06 #14: a line change
      mid-question left busy=true for good, a skeleton on every line until a reload) */
-  const G = { key: null, q: "", busy: false, ans: null, err: null, quota: null, seq: 0, perm: null };
+  const G = { key: null, q: "", busy: false, ans: null, err: null, quota: null, seq: 0, perm: null, unsaved: null, sent: 0 };
   /* genie-ai: the same question of permission as the card's (upgrade-hub.js permHtml, word for word): G.perm = {q}, or {q: null} for the switch alone */
   const permHtml = () => `<div class="u-gem" id="u-ask-perm" role="dialog" aria-labelledby="u-ask-perm-t" aria-describedby="u-ask-perm-d" tabindex="-1">
       <h4 id="u-ask-perm-t">Let Google’s Gemini read your questions?</h4>
@@ -2498,6 +2498,10 @@
     Object.assign(G, { key: k, q: "", asked: "", ans: null, err: null, busy: false, perm: null, context: null, turns: [] });
     G.seq++;
   }
+  /* a choice whose saving failed after another line was opened, as in upgrade-hub.js (lostLine, choiceLost, G.sent) */
+  const lostLine = () => G.unsaved ? '<p class="u-gem-line" role="alert"><span>Your choice about Google’s Gemini was not saved.</span> <button class="u-link" type="button" data-u="genie-again">Try again</button></p>' : "";
+  const choiceLost = (e) => ![404, 409].includes(e.status) && !["daily_limit_reached", "line_unavailable"].includes(e.doc?.error);
+  const lost = (yes, tok) => { if (G.sent !== tok) return; G.unsaved = { yes }; if (!G.busy && !G.perm && P.tab === "genie") paintDrawer(); };
   function askHtml(rec) {
     const k = [rec.sport, rec.key, rec.offer.platform, rec.offer.offer_id, rec.offer.revision, rec.scout?.read_rev, P.side].join("|");
     if (G.key !== k) clearChat(k);
@@ -2515,7 +2519,7 @@
       ${G.asked ? `<p class="u-talk-q">${esc(G.asked)}</p>` : ""}
       <div class="u-ask-out" id="u-ask-out" role="status" aria-live="polite" tabindex="-1">${out}${!G.busy && !G.err && last?.sources?.length ? `<p class="u-dim">${esc(last.sources.join(" · "))}</p>` : ""}</div>`}
       <label for="u-ask-q">${last ? "Ask a follow-up" : persona ? "Make a wish about this line" : "Ask about this line"}</label><div class="u-ask-row"><input id="u-ask-q" name="q" type="text" maxlength="300" autocomplete="off" enterkeyhint="send" value="${esc(G.q)}"><button class="u-btn u-gold" type="submit" data-u="genie-ask"${G.busy?' aria-disabled="true"':""}>Ask</button></div>
-      ${G.perm ? permHtml() : `<div class="u-ask-sugg" role="group" aria-label="Suggested questions">${sugg.map((x) => `<button class="u-btn" type="button" data-u="genie-ask" data-id="${esc(x)}">${esc(x)}</button>`).join("")}</div>${left}${permLine() ? `<details class="u-ai-settings"${G.settingsOpen ? " open" : ""}><summary>AI settings</summary>${permLine()}</details>` : ""}`}</form>`;
+      ${G.perm ? permHtml() : `<div class="u-ask-sugg" role="group" aria-label="Suggested questions">${sugg.map((x) => `<button class="u-btn" type="button" data-u="genie-ask" data-id="${esc(x)}">${esc(x)}</button>`).join("")}</div>${left}${lostLine()}${permLine() ? `<details class="u-ai-settings"${G.settingsOpen ? " open" : ""}><summary>AI settings</summary>${permLine()}</details>` : ""}`}</form>`;
   }
   async function genieAsk(text, allow) {
     const rec = P.rec, box = $("u-ask-q"), q = (text || (box ? box.value : "") || "").trim();
@@ -2525,10 +2529,12 @@
     if (allow === undefined && G.perm?.q === q) return permShow(G.at);                 /* this question waits for its answer already */
     if (allow === undefined) G.at = $("u-ask")?.querySelector("[type=submit]").getBoundingClientRect();
     const tok = ++G.seq;
+    if (allow !== undefined) Object.assign(G, { unsaved: null, sent: tok });
     Object.assign(G, { busy: true, err: null, ans: null, perm: null, asked: q }); paintDrawer();
     try {
       const d = await api("genie", { sport: rec.sport, book: rec.offer.platform, id: rec.offer.offer_id, revision: rec.offer.revision, read_rev: rec.scout?.read_rev, side: P.side, question: q, dialog: true, ...(G.context ? {context: G.context} : {}), ...(allow === undefined ? { ask_first: true } : { ai_permission: allow }) });
       if (R.me?.features) R.me.features.genie_ai = d.ai_permission;
+      if (G.seq !== tok && allow !== undefined && d.ai_permission === "ask") return lost(allow, tok);   /* answered, not kept */
       if (G.seq !== tok) return void (!G.busy && !G.perm && P.tab === "genie" && paintDrawer());   /* another side or line by now: only the switch is new */
       if (d.ai_permission === "ask" && !d.sentences) { G.perm = { q }; return; }
       G.ans = (d.topics?.[0] === "projection" ? d.sentences : d.reply || d.sentences).map(localSay);
@@ -2537,7 +2543,7 @@
       G.quota = d.quota; G.intro = d.intro || null;
       if (G.q === q) G.q = "";
     } catch (e) {
-      if (G.seq !== tok) return;
+      if (G.seq !== tok) return void (allow !== undefined && choiceLost(e) && lost(allow, tok));
       const c = e instanceof ApiError ? e.status : 0;
       if (c === 429 && e.doc && e.doc.quota) G.quota = e.doc.quota;
       if (c === 409) {
@@ -2584,10 +2590,10 @@
   }
   async function genieSwitch(yes) {
     if (G.busy) return;
-    const tok = ++G.seq;
-    Object.assign(G, { busy: true, err: null, ans: null }); paintDrawer();
+    const tok = ++G.seq, again = !!G.unsaved;
+    Object.assign(G, { busy: true, err: null, ans: null, unsaved: null, sent: tok }); paintDrawer();
     try { const d = await api("genie", { ai_permission: yes }); if (R.me?.features) R.me.features.genie_ai = d.ai_permission; }
-    catch (e) { if (G.seq === tok) G.err = "Your choice was not saved. Try again."; }
+    catch (e) { if (G.seq === tok && !again) G.err = "Your choice was not saved. Try again."; else if (G.sent === tok) G.unsaved = { yes }; }
     finally { if (G.seq === tok) { G.busy = false; paintDrawer(); $("u-ask-ai")?.focus({ preventScroll: true }); } else if (!G.busy && !G.perm && P.tab === "genie") paintDrawer(); }   /* another line by now: only the switch is new */
   }
   function genieHtml(rec) {
@@ -2902,6 +2908,7 @@
     "genie-ask": (q) => genieAsk(q),
     "genie-clear": () => { clearChat(G.key); paintDrawer(); $("u-ask-q")?.focus({preventScroll: true}); },
     "genie-ok": (yes) => { if (performance.now() - G.perm?.at < 700) { G.perm.at = performance.now(); return; } return genieAllow(yes === "1"); },   /* the finger that pressed Ask, not an answer; Escape does not come this way */
+    "genie-again": () => { if (G.unsaved && !G.busy) genieSwitch(G.unsaved.yes); },
     "genie-ai": () => { if (R.me?.features?.genie_ai === "yes") return genieSwitch(false); if (G.busy) return; const at = $("u-ask-ai")?.getBoundingClientRect(); G.perm = { q: null }; paintDrawer(); permShow(at); },
     'open-leg':id=>openBookLeg(T.legs.find(l=>l.id===id)),
     'open-entry':key=>{const e=entries().find(x=>x.key===key);if(!e)return;const before=sig(),same=()=>sig()===before;

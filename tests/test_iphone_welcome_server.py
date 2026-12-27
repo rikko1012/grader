@@ -208,7 +208,7 @@ def test_catalog_tracks_real_sport_and_provider_switches(request_page, monkeypat
         monkeypatch.setenv("SCOUT_" + sport + "_ENABLED", "1")
     full = examples(request_page()[2])
     assert len(full["sports"]) == 14 and set(full["sports"]) == set(ALL)
-    expected = [[key, label, "pickem"] for key, label in landing_multi.apps() if key != "epick"]
+    expected = [[key, label, "pickem"] for key, label in landing_multi.named_apps()]
     expected += [[key, label, "sportsbook"] for key, label in landing_multi.books()]
     expected += [["thunderpick", "Thunderpick", "sportsbook"],
                  ["kalshi", "Kalshi", "exchange"], ["polymarket", "Polymarket", "exchange"],
@@ -233,6 +233,14 @@ def test_catalog_tracks_real_sport_and_provider_switches(request_page, monkeypat
     # Neither malformed provider keys nor duplicates may displace a public choice.
     monkeypatch.setattr(landing_multi, "books", lambda: [("bad/id", "Bad"), ("underdog", "Other"), ("a" * 29, "Long")])
     assert examples(request_page()[2])["apps"] == base["apps"]
+
+
+def test_an_app_without_lines_is_not_offered(request_page):
+    dead = set(landing_multi.DEAD_FEEDS)
+    assert {"dabble", "epick"} == dead <= {key for key, _label in landing_multi.apps()}         # their switches are still on
+    body = request_page()[2]
+    assert not dead & {a[0] for a in examples(body)["apps"]}
+    assert "sleeper" in {a[0] for a in examples(body)["apps"]}
 
 
 def test_rollbacks_and_damaged_example_keep_browser_login(request_page, monkeypatch):

@@ -78,3 +78,29 @@ def test_other_line_cannot_inherit_probability_or_history(board):
 def test_half_point_line_is_not_treated_as_decimal_price(board):
     board[1]["line"] = 0.5
     assert dk.build(None, "nba", 1000)[1]["records"][0]["offer"]["line"] == 0.5
+
+
+@pytest.mark.parametrize('order', [1, -1])
+def test_the_card_lists_a_total_and_its_or_more_market_once(board, monkeypatch, order):
+    """afterreview-1225: ESPN sends "21 or more" as over 20.5, the number of the total: the card printed DraftKings 20.5 as its line and
+    again under Other lines. The real records go through the card's own reader here."""
+    import card_books as cb
+    _, prop, doc = board
+    rungs = [prop, dict(prop, kind='milestone', reported_prices=[-117]), dict(prop, kind='milestone', line=24.5, reported_prices=[240])]
+    doc['events'][0]['reference_props'] = rungs[::order]
+    st, tab = dk.build(None, 'nba', 1000)
+    assert st == 200 and sorted((r['offer']['line'], r['market']['line_type']) for r in tab['records']) == [
+        (20.5, 'alternate'), (20.5, 'book line'), (24.5, 'alternate')]                           # the tab keeps every market
+    for d in (cb._EXTRA, cb._BOARD):
+        d.clear()
+    monkeypatch.setattr(cb.bp, 'enabled_ids', lambda: ['draftkings'])
+    monkeypatch.setattr(cb.wb, 'board', lambda *a: (200, json.dumps(tab).encode()))
+    for name in ('_live', '_listing_records', '_board_lines', '_snapshot_rows', '_live_rows', '_comparison_lines'):
+        monkeypatch.setattr(cb, name, lambda *a, _n=name: {} if _n == '_live' else [])
+    try:
+        out = cb.collect(None, 'nba', [], None, 1000)
+    finally:
+        cb._EXTRA.clear()
+    assert len(out) == 1
+    assert [(x['line'], x['line_type'], x['main']) for x in sorted(next(iter(out.values())), key=lambda x: x['line'])] == [
+        (20.5, 'book line', True), (24.5, 'alternate', False)]
