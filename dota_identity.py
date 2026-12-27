@@ -298,17 +298,25 @@ def resolve_events(states, fixtures, aliases=None):
     for key, rows in by_event.items():
         platform = key[0]
         start = ts(rows[0]['start_utc'])
-        names = sorted({x for r in rows for x in (r['team'], r['opponent']) if x})
+        # A matchup label ("Rise") and the corresponding roster ("RISE")
+        # can have different capitalization. Use precisely the same comparison
+        # as _side_of_team. Keep the original quote and its revision intact.
+        spellings = sorted({x for r in rows for x in (r['team'], r['opponent']) if x})
+        canonical = {norm(x): x for x in spellings if norm(x)}
+        names = sorted(canonical.values())
+        if len(names) != 2 or any(norm(r['team']) and norm(r['team']) == norm(r['opponent']) for r in rows):
+            out[key] = {'fixture': None, 'reason': 'teams_unknown'}
+            continue
+        if any(ts(r['start_utc']) != start for r in rows):
+            out[key] = {'fixture': None, 'reason': 'event_start_inconsistent'}
+            continue
         listed = defaultdict(set)
         team_keys = defaultdict(set)
         for r in rows:
             listed[norm(r['team'])].add(norm(r['player']))
-            if r.get('team') and platform_team_key(r):
-                team_keys[r['team']].add(platform_team_key(r))
+            if norm(r.get('team')) and platform_team_key(r):
+                team_keys[canonical[norm(r['team'])]].add(platform_team_key(r))
         event_keys = {platform_event_key(r) for r in rows} - {None}
-        if len(names) != 2:
-            out[key] = {'fixture': None, 'reason': 'teams_unknown'}
-            continue
         if len(event_keys) > 1 or any(len(v) > 1 for v in team_keys.values()) \
                 or len({k for v in team_keys.values() for k in v}) < sum(len(v) for v in team_keys.values()):
             out[key] = {'fixture': None, 'reason': 'platform_ids_inconsistent'}
@@ -325,11 +333,12 @@ def resolve_events(states, fixtures, aliases=None):
             candidates = {n: listed[norm(n)].copy() for n in names}
             for r in rows:
                 p = _pro_name(r, f['players'])
-                if p and r['team'] in candidates and p.get('nickname'):
-                    candidates[r['team']].discard(norm(r['player']))
-                    candidates[r['team']].add(norm(p['nickname']))
+                team = canonical.get(norm(r['team']))
+                if p and team in candidates and p.get('nickname'):
+                    candidates[team].discard(norm(r['player']))
+                    candidates[team].add(norm(p['nickname']))
             return {n: _side_with_alias(n, candidates[n], f, talias.get(tkey[n], False) if tkey[n] else False) for n in names}
-        base = {'team_keys': tkey, 'event_key': ekey}
+        base = {'team_keys': tkey, 'event_key': ekey, 'canonical_teams': canonical}
         if ealias is None:
             out[key] = {'fixture': None, 'reason': 'event_alias_conflicted'}
             continue
@@ -407,10 +416,11 @@ def resolve(states, fixtures, con=None):
             out[sid] = {'status': 'ambiguous' if ev['reason'] == 'ambiguous_series' else 'unmatched', 'reason': ev['reason']}
             continue
         sides = ev['sides']
-        if not s.get('team') or s['team'] not in sides or sides[s['team']][0] is None:
+        team = ev['canonical_teams'].get(norm(s.get('team')))
+        if not team or team not in sides or sides[team][0] is None:
             out[sid] = {'status': 'unmatched', 'reason': 'team_missing', 'series_id': f['series_id']}
             continue
-        side, basis = sides[s['team']]
+        side, basis = sides[team]
         team_id = f['teams'][side]
         lineup = [p for p in f['players'] if p['team_id'] == team_id]
         n = norm(s['player'])
