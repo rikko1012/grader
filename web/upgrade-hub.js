@@ -5076,7 +5076,8 @@ export function mount(C) {
     Object.assign(G,{busy:true,err:null,ans:null,cards:null,perm:null});paintBody();
     try {
       const d=await api('genie',{sport:r.sport,book:r.offer.platform,id:r.offer.offer_id,revision:r.offer.revision,read_rev:r.scout?.read_rev,side:H.histSide,question:q,dialog:true,...(G.context?{context:G.context}:{}),...(allow===undefined?{ask_first:true}:{ai_permission:allow})});
-      if(R.me.features)R.me.features.genie_ai=d.ai_permission;
+      // Only an explicit, still-latest permission choice follows a card switch.
+      if(R.me.features&&(G.seq===tok||(allow!==undefined&&G.sent===tok)))R.me.features.genie_ai=d.ai_permission;
       if(G.seq!==tok&&allow!==undefined&&d.ai_permission==='ask')return lost(allow,tok);   /* answered, not kept */
       if(G.seq!==tok)return void(!G.busy&&!G.perm&&H.cardTab==='ask'&&paintBody());
       if(d.ai_permission==='ask'&&!d.sentences){G.perm={q};return;}
@@ -5086,6 +5087,11 @@ export function mount(C) {
     } catch(e) {
       if(G.seq!==tok)return void(allow!==undefined&&choiceLost(e)&&lost(allow,tok));
       const c=e.status||0;
+      if(c===401){
+        Object.assign(G,{turns:[],context:null,q:'',asked:'',quota:null,intro:null,unsaved:null,
+          err:'Check your account to continue with Genie.'});
+        return;
+      }
       if(c===429&&e.doc?.quota)G.quota=e.doc.quota;
       if(c===409){
         G.context=null;G.turns=[];
@@ -5111,7 +5117,7 @@ export function mount(C) {
     if(G.busy)return;
     const tok=++G.seq, again=!!G.unsaved;
     Object.assign(G,{busy:true,err:null,ans:null,unsaved:null,sent:tok});paintBody();
-    try {const d=await api('genie',{ai_permission:yes});if(R.me.features)R.me.features.genie_ai=d.ai_permission;}
+    try {const d=await api('genie',{ai_permission:yes});if(R.me.features&&G.sent===tok)R.me.features.genie_ai=d.ai_permission;}
     catch(e){if(G.seq===tok&&!again)G.err='Your choice was not saved. Try again.';else if(G.sent===tok)G.unsaved={yes};}
     finally {if(G.seq===tok){G.busy=false;paintBody();$('hub-ask-ai')?.focus({preventScroll:true});}else if(!G.busy&&!G.perm&&H.cardTab==='ask')paintBody();}   /* another side or line by now: only the switch is new */
   }
