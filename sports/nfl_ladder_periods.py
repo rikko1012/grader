@@ -122,9 +122,8 @@ class Samples:
                 if time.monotonic() >= end:
                     break
                 if row[3] != club:
-                    marks.append(False)
-                    continue
-                if isinstance(info, tuple):
+                    info = None
+                elif isinstance(info, tuple):
                     reader, n, tid, oid, totals, completed = info
                     plays = store.plays(reader, "nfl", row[0])
                     info = (_throws(plays, pid, tid, oid, totals, completed)
@@ -132,20 +131,21 @@ class Samples:
                 marks.append(bool(info))
                 if info:
                     games.append((row, info))
-            else:
-                if time.monotonic() >= end:
-                    metrics["ladder_period_budget"] = True
+                elif not marks[0] or marks[:3].count(False) >= 2:
+                    # Older games cannot repair a missing latest game or two
+                    # gaps in the first three. Spend no more time unpacking them.
+                    games.clear()
                     break
-                if not games or not marks[0] or marks[:3].count(False) >= 2:
-                    continue
-                for r in rows:
-                    if offer_stats.binding("nfl", r) in series:
-                        continue
-                    k = contract.key(r)
-                    bag[k] = contract.pack(k, at, pid, [[*row, info[r[8]]] for row, info in games])
+            if time.monotonic() >= end:
+                metrics["ladder_period_budget"] = True
+                break
+            if not games:
                 continue
-            metrics["ladder_period_budget"] = True
-            break
+            for r in rows:
+                if offer_stats.binding("nfl", r) in series:
+                    continue
+                k = contract.key(r)
+                bag[k] = contract.pack(k, at, pid, [[*row, info[r[8]]] for row, info in games])
         if bag and time.monotonic() < deadline - .05:
             tail = json.dumps({contract.FIELD: bag}, separators=(",", ":"), allow_nan=False).encode()
             if len(tail) <= WIRE_LIMIT and len(data) + len(tail) - 1 <= limit:

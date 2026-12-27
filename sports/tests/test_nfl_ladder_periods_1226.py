@@ -201,3 +201,80 @@ def test_reused_id_prior_club_and_switched_off_do_not_supply_stats(monkeypatch):
     assert reader.candidates("nfl", [r], {"ladder_photo_rows": 1}) is None
     monkeypatch.setenv(FLAG, "1")
     assert reader.candidates("nba", [r], {"ladder_photo_rows": 1}) is None
+
+
+def _sample_game(pid, i, problem=""):
+    game = [str(i), NOW - i * 86400, NOW - i * 86400 + 15000, "IND", "TEN"]
+    if problem == "missing":
+        return game, None
+    if problem == "transfer":
+        game[3] = "JAX"
+    passer = pid, "passer"
+    plays = [play(1, 1, "Pass Reception", 12, passer), play(2, 1, "Pass Incompletion", 0, passer),
+             play(3, 2, "Timeout", 0), play(4, 3, "Pass Interception Return", 0, passer),
+             play(5, 4, "Timeout", 0)]
+    if problem == "penalty":
+        plays[0]["penalty"] = 1
+    cols = list(plays[0])
+    body = json.dumps([[p[c] for c in cols] for p in plays]).encode()
+    packed = reader.research_periods.Packed(dict(cols=",".join(cols),
+                                                data=base64.b64encode(zlib.compress(body)).decode()))
+    return game, (packed, len(plays), "h", "v", (3, 1, 12, 0, 1), 1)
+
+
+@pytest.mark.parametrize("problems,expected", [
+    ({1: "penalty"}, ["1", "11"]),
+    ({1: "missing"}, ["11"]),
+    ({1: "transfer"}, ["11"]),
+    ({2: "penalty", 3: "transfer"}, ["1", "2", "11"]),
+    ({2: "missing", 3: "penalty"}, ["1", "3", "11"]),
+])
+def test_ineligible_qb_cannot_consume_next_complete_sample(monkeypatch, problems, expected):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv(FLAG, "1")
+    trial = reader.Samples([], set())
+    other = row()
+    other[3:5] = ["43", "Other Player"]
+    trial.bound["99"] = [other]
+    trial.bound[PID] = [row(), row(1)]
+    trial.logs["99"] = [_sample_game("99", i, problems.get(i)) for i in range(1, 11)]
+    trial.logs[PID] = [_sample_game(PID, 11)]
+    reads, metrics = [], {}
+    original = reader.store.plays
+
+    def counted(db, lg, eid):
+        reads.append(eid)
+        return original(db, lg, eid)
+
+    monkeypatch.setattr(reader.store, "plays", counted)
+    monkeypatch.setattr(reader, "time", SimpleNamespace(monotonic=lambda: len(reads) * .025))
+    proof = json.loads(trial.append(b'{"v":1}', {}, NOW, 1, reader.WIRE_LIMIT, web._team, metrics))
+    assert set(proof.get(contract.FIELD, {})) == {contract.key(row()), contract.key(row(1))}
+    proof.update(league="nfl", at=NOW)
+    assert [contract.lookup(row(i), proof, NOW, None, web._team)[1][0][-1] for i in (0, 1)] == [2, 0]
+    assert reads == expected and metrics == {"ladder_period_ready": 2}
+
+
+@pytest.mark.parametrize("cost,kept", [(0, True), (.025, False)])
+def test_complete_walk_required_even_with_one_permitted_early_gap(monkeypatch, cost, kept):
+    from types import SimpleNamespace
+
+    trial = reader.Samples([], set())
+    trial.bound[PID] = [row()]
+    trial.logs[PID] = [_sample_game(PID, i, "penalty" if i in (2, 4) else "") for i in range(1, 11)]
+    reads, metrics = [], {}
+    original = reader.store.plays
+
+    def counted(db, lg, eid):
+        reads.append(eid)
+        return original(db, lg, eid)
+
+    monkeypatch.setattr(reader.store, "plays", counted)
+    monkeypatch.setattr(reader, "time", SimpleNamespace(monotonic=lambda: len(reads) * cost))
+    proof = json.loads(trial.append(b'{"v":1}', {}, NOW, 1, reader.WIRE_LIMIT, web._team, metrics))
+    if kept:
+        assert [g[0] for g in proof[contract.FIELD][contract.key(row())][2]] == ["1", "3", "5", "6", "7", "8", "9", "10"]
+        assert len(reads) == 10
+    else:
+        assert contract.FIELD not in proof and metrics == {"ladder_period_budget": True}
