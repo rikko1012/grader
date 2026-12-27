@@ -36,7 +36,7 @@ Display only: nothing here is read by the grader, stakes, forecasts or settlemen
 import html
 import threading
 
-UPDATED = "December 25, 2026"                           # both pages: the day of the release that changes them
+UPDATED = "December 26, 2026"                           # both pages: the day of the release that changes them
 UPDATED_BEFORE = "December 22, 2026"                    # while neither the pay page nor the app's own first screens are switched on
 WHOP_STORE = "https://whop.com/1timeesports/"
 PATHS = ("/terms", "/privacy", "/contact")
@@ -253,7 +253,9 @@ APPLE_ADDS = {
     "What we collect": ("<b>Payments.</b>", (
         "<b>Apple subscriptions.</b> When you subscribe in the iPhone app, Apple handles the payment and we never see your card, your "
         "name or your Apple Account. We receive Apple's signed record of the subscription and ask Apple whether it is still running. "
-        "Your sign-in cookie holds its transaction number, and what you save is stored under a code made from that number.",)),
+        "Your sign-in cookie holds its transaction number, and what you save is stored under a code made from that number. After you sign out "
+        "in the app, a cookie remembers for up to 180 days, without your name, that a subscription through Apple was used there, so that one tap opens "
+        "your board again.",)),
 }
 # SCOUT_APPLE_TESTERS=1: purchases of Apple's test store open the product too, and the terms say what those are.
 TEST_WORDS = ("In a test version of our iPhone app (TestFlight) Apple charges nothing for a subscription. It is there to try the app, its periods "

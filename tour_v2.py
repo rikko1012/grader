@@ -68,7 +68,7 @@ NO_SLIP = ("corr", "game")
 
 
 # Someone signed in without a board: no membership, a payment on Whop that failed, an Apple subscription that ended or could not be charged.
-ACCOUNTS = ("none", "due", "apple-ended", "apple-due")
+ACCOUNTS = ("none", "due", "apple-ended", "apple-due", "apple-back")
 
 
 def handles(path: str) -> bool:
@@ -408,8 +408,8 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         html = html.replace("__FONT_HEAD__", iphone_welcome.PREFIX + "PGWDisplay-ExtraBold.woff2")
         html = re.sub(r"<noscript>.*?</noscript>\s*", "", html, flags=re.S)
     if not str(account).startswith("apple-"):               # what only an Apple subscriber reads is on their page alone
-        html = re.sub(r'[ \t]*<(button|p)\b[^>]*class="(?:cta )?a(?:end|due)"[^>]*>.*?</\1>\s*?\n|<span class="(?:aend|adue|ap)">.*?</span>', "", html)
-    if not restore:
+        html = re.sub(r'[ \t]*<(button|p)\b[^>]*class="(?:cta )?a(?:end|due|back)"[^>]*>.*?</\1>\s*?\n|<span class="(?:aend|adue|aback|ap)">.*?</span>', "", html)
+    if not restore or account == "apple-back":              # there the first button is the restore
         html = re.sub(r'[ \t]*<button\b[^>]*class="have rest"[^>]*>.*?</button>\s*?\n', "", html)
     if account:                                             # someone signed in with a Whop account that has no membership, or a payment that failed
         html, told = re.subn(r'<html lang="en"(?=[ >])', f'<html lang="en" data-account="{account if account in ACCOUNTS else "none"}"', html, count=1)

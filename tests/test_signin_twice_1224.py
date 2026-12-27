@@ -86,7 +86,7 @@ def test_it_is_forgotten_soon_and_an_error_releases_the_waiting_one(way, monkeyp
 def test_sign_out_in_the_app_asks_first():
     js = (ROOT / "web/v3/account.js").read_text(encoding="utf-8")
     at = js.index("Sign out on this phone?")
-    assert "hasAttribute('data-app-feel')" in js[at - 500:at] and "e.preventDefault()" in js[at:at + 200]
+    assert "hasAttribute('data-app-feel')" in js[at - 620:at] and "e.preventDefault()" in js[at:at + 400]
 
 
 def test_an_iphone_that_comes_back_twice_is_signed_in_the_first_time(site, monkeypatch):  # noqa: F811
@@ -131,6 +131,11 @@ def test_a_tap_on_sign_out_in_the_app_asks_and_cancel_stays(app):  # noqa: F811
     link.tap()
     p.wait_for_timeout(500)
     assert asked == ["Sign out on this phone? You will need to sign in with Whop again."] and not went and link.is_visible()
+    p.evaluate("document.querySelector('#u-hub').dataset.billing = 'apple'")      # an Apple plan needs no sign-in to come back
+    p.once("dialog", answer(False))
+    link.tap()
+    p.wait_for_timeout(300)
+    assert asked.pop() == "Sign out on this phone? Your Apple subscription stays active, so the app can open your board again next time." and not went
     p.once("dialog", answer(True))
     with p.expect_request("**/auth/logout"):
         link.tap()

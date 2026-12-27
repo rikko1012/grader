@@ -597,8 +597,10 @@ def state_now(value):
 
 
 # ---------------------------------------------------------------- the two addresses that take something
-def exchange(jws, *, renewing=None):
-    """The phone's signed record -> (cookie value, seconds). The app sends it at every start too, so a yes of the last RECHECK_S is good here as
+def exchange(jws, *, renewing=None, opening=False):
+    """opening: the app found the plan by itself at its start and nobody tapped (back-1227). Whoever deleted the account data comes back only by
+    a tap of their own.
+    The phone's signed record -> (cookie value, seconds). The app sends it at every start too, so a yes of the last RECHECK_S is good here as
     in session(); after a no, a notice from Apple or a longer time Apple is asked."""
     # Only the phone's *silent* refresh carries its existing cookie. A deliberate restore
     # on a new phone still needs only Apple's verified proof and current subscription status.
@@ -619,6 +621,10 @@ def exchange(jws, *, renewing=None):
     original, now = tx.originalTransactionId, time.time()
     if prior and (config[0] != prior[0][0] or original != prior[1]["apple"]):
         raise SessionChanged
+    if opening:
+        import account_delete
+        if account_delete.was_deleted(_user({"apple": original, "env": config[0]})):
+            raise Denied("deleted")
     with lane.guard:
         if len(lane.tries) > lane.kept:
             lane.tries.clear()
@@ -792,16 +798,19 @@ def handle_post(handler, n, notice=False):
             notified(jws)
             return handler.send(200, {"ok": True}, headers={"Cache-Control": "private, no-store"})
         refresh = h.get_all("X-PropGrader-Renew", [])
-        if refresh and refresh != ["1"]:
+        opening = h.get_all("X-PropGrader-Open", [])
+        if refresh and refresh != ["1"] or opening and (opening != ["1"] or refresh):
             return refuse(400)
-        if refresh:
+        if opening:
+            value, ttl = exchange(jws, opening=True)
+        elif refresh:
             value, ttl = exchange(jws, renewing=handler.cookie(whop_auth.COOKIE) or "")
         else:
             value, ttl = exchange(jws)
     except SessionChanged:
         return refuse(409)
     except Denied as no:
-        reason = "billing_retry" if no.args == ("due",) else "renewal_ended" if no.args == ("renewal_ended",) else None
+        reason = {("due",): "billing_retry", ("renewal_ended",): "renewal_ended", ("deleted",): "account_deleted"}.get(no.args)
         return refuse(403, reason)
     except Busy:
         return refuse(429)

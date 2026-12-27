@@ -8,7 +8,7 @@ import tour_v2
 from tests.test_app_tour_1223 import bought, env, kit, phone, site  # noqa: F401
 
 
-@pytest.mark.parametrize("account", ["none", "due", "apple-ended", "apple-due", "known"])
+@pytest.mark.parametrize("account", ["none", "due", "apple-ended", "apple-due", "apple-back", "known"])
 @pytest.mark.parametrize("size,shell,restore", [
     ((402, 778), "apple", True),
     ((320, 568), "apple", True),
@@ -53,7 +53,7 @@ def test_account_actions_stay_put_until_restore_is_ready(phone, site, monkeypatc
     page.wait_for_load_state()
     assert not errors and not ctx.away and not bought(page)
     assert actions() == before
-    enabled = restore and shell == "apple"
+    enabled = restore and shell == "apple" and account != "apple-back"      # there the first button is the restore
     assert button.is_visible() == enabled
     if enabled:
         # app.js also clears this flag if a later message cannot reach the bridge.

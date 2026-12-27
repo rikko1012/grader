@@ -93,6 +93,18 @@ def test_the_way_of_an_apple_subscriber(bought):
     time.sleep(1.1)
     new = buy()                                                           # the app sends its purchase again: in, and empty
     assert ap.user_of(new) == user and w.session(new)["ok"] and w.cookie_valid(new) and not w.cookie_valid(held)
+    # only by a tap: an app that finds the plan by itself at its start hears no, and gets no cookie
+    alone = client.post(url + "/auth/apple/purchase", json={"transaction": "a.b.c"}, headers={"X-PropGrader-Open": "1"})
+    assert (alone.status_code, alone.json()["reason"]) == (403, "account_deleted") and "Set-Cookie" not in alone.headers
+
+
+def test_the_app_may_open_a_running_plan_by_itself(bought):
+    client, url, _ = bought
+    ask = lambda **h: client.post(url + "/auth/apple/purchase", json={"transaction": "a.b.c"}, headers=h)      # noqa: E731
+    r = ask(**{"X-PropGrader-Open": "1"})
+    assert r.status_code == 200 and w.session(r.headers["Set-Cookie"].split(";")[0].partition("=")[2])["ok"]
+    assert ask(**{"X-PropGrader-Open": "yes"}).status_code == 400
+    assert ask(**{"X-PropGrader-Open": "1", "X-PropGrader-Renew": "1"}).status_code == 400
 
 
 @pytest.mark.parametrize("status, screen", [("EXPIRED", "apple-ended"), ("BILLING_RETRY", "apple-due")])
