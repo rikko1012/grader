@@ -391,9 +391,20 @@
    const archive=()=>data('research-index?sport='+encodeURIComponent(activeSp()));
    const archiveFor=sp=>data('research-index?sport='+encodeURIComponent(sp));
    function request(path,ttl,force=false){
+     enqueue(path,ttl,force);
+   }
+   function enqueue(path,ttl,force,boardSport){
      if(path.startsWith('team-odds?')&&W.ScoutV3?.teamPrices?.paused())return;
-     if(pending.has(path)||(!force&&(cache.get(path)?.retry||0)>Date.now()))return;
-     pending.add(path);queue.push({path,ttl});pump();
+     if(pending.has(path)){
+       // A card joining a queued board read still needs the answer after a tab switch.
+       if(!boardSport&&path.startsWith('team-odds?')){
+         const job=queue.find(q=>q.path===path);
+         if(job)job.boardSport=null;
+       }
+       return;
+     }
+     if(!force&&(cache.get(path)?.retry||0)>Date.now())return;
+     pending.add(path);queue.push({path,ttl,boardSport});pump();
    }
    /* one timer a list, however often it was asked by hand; ten times a minute apart, then every ten minutes. -> the wait, 0 = none */
    function askAgain(path,ttl,missing){
@@ -405,7 +416,10 @@
      return wait;
    }
    function pump(){
-     if(jobs>=2||!queue.length)return;
+     if(jobs>=2)return;
+     // All can queue a slate of team prices. Recheck the view before starting each read.
+     while(queue[0]?.boardSport&&!watching(queue[0].boardSport))pending.delete(queue.shift().path);
+     if(!queue.length)return;
      const {path,ttl}=queue.shift();
      jobs++;
      const teamSport=path.startsWith('team-odds?sport=')&&W.scoutTeamRead&&W.ScoutV3?.teamPrices ? path.split('=')[1] : null;
@@ -426,14 +440,14 @@
      });
    }
    const oddsPath=sp=>'team-odds?sport='+encodeURIComponent(sp);
+   const watching=sp=>H.section==='board'&&!document.hidden&&bar.isConnected&&allowed().includes(sp)&&
+     (H.sport===sp||H.sport==='all'&&pool.some(r=>r.sport===sp));
    if(W.ScoutV3?.teamPrices){
-     const watching=sp=>H.section==='board'&&!document.hidden&&bar.isConnected&&allowed().includes(sp)&&
-       (H.sport===sp||H.sport==='all'&&pool.some(r=>r.sport===sp));
      W.ScoutV3.teamPrices.clear=()=>{
        for(const k of cache.keys())if(k.startsWith('team-odds?'))cache.delete(k);
      };
      W.ScoutV3.teamPrices.retry=sp=>{
-       if(watching(sp)&&cache.has(oddsPath(sp)))request(oddsPath(sp),55000,true);
+       if(watching(sp)&&cache.has(oddsPath(sp)))enqueue(oddsPath(sp),55000,true,sp);
      };
      W.ScoutV3.teamPrices.changed=(sp,e)=>{
        const path=oddsPath(sp);
@@ -444,7 +458,7 @@
    }
    function fetchTeam(){
      const names=H.sport==='all'?new Set(pool.map(r=>r.sport)):[H.sport];
-     for(const sp of names)if(allowed().includes(sp))request(oddsPath(sp),55000);
+     for(const sp of names)if(allowed().includes(sp))enqueue(oddsPath(sp),55000,false,sp);
    }
    let refreshPrice=0,nextExpiry=Infinity;
    function recheckAt(until){

@@ -465,7 +465,7 @@ def index_record(x):
 
 
 def _local_games(srv, sport):
-    """One small join across CS2, NFL and soccer. No fetch, stale window or second parsed board."""
+    """One small join across CS2, NBA, NFL, soccer and tennis. No fetch, stale window or second parsed board."""
     import board_handoff
     import membudget
     import smoke_ns
@@ -474,7 +474,8 @@ def _local_games(srv, sport):
         return None
     try:
         adapter = api._adapter(sport)
-        ttl = 20 if sport == "soccer" else adapter.BOARD_TTL
+        compact = sport in ("nba", "nfl")
+        ttl = adapter.BOARD_TTL if compact else 20
         snap = adapter._SNAP.get(sport)
         board = board_handoff.primary_key(sport)
         prices = ("winner_games", sport)
@@ -510,17 +511,17 @@ def _local_games(srv, sport):
             if (doc.get("league") != sport or doc.get("pending") or not isinstance(doc.get("games"), list)
                     or not 0 < len(doc["games"]) <= 384):
                 return None
-            # NFL stores each full record as bytes. Its compact e is the
+            # NBA and NFL store each full record as bytes. The compact e is the
             # record's own event id. Stop after the first valid pair per event.
             selected = {}
             decoded = 0
 
             def first(x):
                 nonlocal decoded
-                eid = x["e"] if sport == "nfl" else x["rec"]["event"]["id"]
+                eid = x["e"] if compact else x["rec"]["event"]["id"]
                 if eid in selected or ":combo:" in eid:
                     return None
-                if sport == "nfl":
+                if compact:
                     decoded += 1
                     if decoded > 96 or len(x["rec"]) > 32768:
                         raise ValueError("large event set")
@@ -561,7 +562,7 @@ def shared(srv, sport, snapshot, record):
             return 503, b'{"error":"team_odds_unavailable"}'
     if sport == "cs2":
         compute.local_cs2 = lambda: _local_cs2(srv, record)
-    elif sport in ("soccer", "nfl") and record is index_record:
+    elif sport in ("soccer", "tennis", "nba", "nfl") and record is index_record:
         compute.local_games = lambda: _local_games(srv, sport)
     try:                                   # a slow read never parks a crowd of cards: they ask again a minute later
         return srv.shared(("ws_team_odds", sport), compute, ttl=TTL, wait=8, stale=90)

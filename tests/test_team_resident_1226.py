@@ -18,7 +18,7 @@ import workspace_game_books as winner
 from tests.test_web_headroom_1226 import limits  # noqa: F401
 
 
-@pytest.fixture(params=["soccer", "nfl"])
+@pytest.fixture(params=["soccer", "tennis", "nba", "nfl"])
 def pair(request, limits, monkeypatch):
     sport = request.param
     now = datetime.now(timezone.utc)
@@ -28,7 +28,7 @@ def pair(request, limits, monkeypatch):
     teams = ["North Club", "Pine Town"]
     event = {"id": sport + ":espn:40", "teams": teams, "start_utc": start, "lock_utc": start, "status": "scheduled"}
     rec = {"sport": sport, "event": event}
-    item = {"rec": rec} if soccer else {"e": event["id"], "rec": json.dumps(rec).encode()}
+    item = {"rec": rec} if sport in ("soccer", "tennis") else {"e": event["id"], "rec": json.dumps(rec).encode()}
     snap = {"body": b"published", "index": {i: item for i in range(10200)}, "at": now.timestamp(),
             "ua": api.units_all.key(), "price_due": now.timestamp() + 10, "gen": 11}
     quote = {"kind": "american", "prices": [135, 220, -110] if soccer else [-110, 135], "source": "Real book"}
@@ -71,7 +71,7 @@ def test_real_winner_pair_matches_guarded_payload_without_a_large_turn(pair, mon
     status, body = pair.read()
     assert status == 200 and body == {"sport": pair.sport, "events": expected}
     assert pair.read() == (status, body)
-    assert reads == ([32, 32] if pair.sport == "nfl" else [32])
+    assert reads == ([32, 32] if pair.sport in ("nba", "nfl") else [32])
     assert not team._EVENTS
 
 
@@ -95,7 +95,7 @@ def test_unproven_inputs_never_stand_in_for_cold_capacity(pair, monkeypatch, rea
     elif reason == "old-winner":
         stamp -= 35
     elif reason == "wrong-league":
-        raw = json.dumps(dict(pair.doc, league="tennis")).encode()
+        raw = json.dumps(dict(pair.doc, league="other")).encode()
     elif reason == "over-size":
         raw += b" " * team._MAX_PRICES
     elif reason == "rotated":
@@ -114,7 +114,7 @@ def test_unproven_inputs_never_stand_in_for_cold_capacity(pair, monkeypatch, rea
         status = 503
     elif reason == "locked":
         pair.event["lock_utc"] = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
-        if pair.sport == "nfl":
+        if pair.sport in ("nba", "nfl"):
             pair.item["rec"] = json.dumps({"event": pair.event, "sport": pair.sport}).encode()
     elif reason == "too-many":
         pair.snap["index"] = {i: pair.item for i in range(20000)}
@@ -150,7 +150,7 @@ def test_a_combined_team_label_does_not_hide_the_first_valid_pair(pair):
     # The first offer for an event can have one compound team field. Later
     # offers carry the ordered pair, just as in the regular board_events pass.
     rec = {"sport": pair.sport, "event": dict(pair.event, teams=["Pine/North"])}
-    item = {"rec": rec} if pair.sport == "soccer" else {"e": pair.event["id"], "rec": json.dumps(rec).encode()}
+    item = {"rec": rec} if pair.sport in ("soccer", "tennis") else {"e": pair.event["id"], "rec": json.dumps(rec).encode()}
     pair.snap["index"] = {0: item, 1: pair.item}
     status, payload = pair.read()
     assert status == 200 and payload["events"][pair.event["id"]]["prices"] == [-110, 135]
