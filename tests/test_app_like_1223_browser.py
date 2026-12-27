@@ -41,7 +41,7 @@ def test_loaded_again_with_a_card_open_the_card_is_open(app):  # noqa: F811
     assert p.evaluate("document.querySelector('#hub-detail').dataset.id") == was
     p.go_back()                                                              # and Back closes it, as before
     p.wait_for_function("document.querySelector('#hub-card').hidden")
-    assert p.locator(ROW).first.is_visible() and not p.errors
+    assert p.locator(ROW).first.is_visible() and not [e for e in p.errors if "/api/upgrade/live?" not in e]      # WebKit names a question that the reload cut off
 
 
 def test_a_new_opening_starts_at_the_top_and_a_changed_address_is_left_alone(app, env):  # noqa: F811

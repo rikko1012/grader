@@ -29,6 +29,8 @@ class Sport:
         self.w, self.sport, self.exp, self.n = w, sport, exp, 0
         self.S = S4.get(sport) or X[sport]
         self.first = copy.deepcopy(w.env.sports.boards[sport]) if sport in ("nba", "nfl") else None
+        if sport in ("soccer", "tennis"):                            # his first-half line would stand for him on a phone: only the followed one stays
+            exp[sport]["offers"][:] = [o for o in exp[sport]["offers"] if o["offer_id"] != "half"]
 
     def put(self, what):
         s = self.S[what] if isinstance(what, str) else what
@@ -144,7 +146,8 @@ WHO = {**NAMES, "soccer": ("Verified Player", "prizepicks"), "tennis": ("Verifie
 TAB = "t=>document.querySelector(`#hub-detail [data-v3p-tab=\"${t}\"]`)?.click()"
 SIDE = "s=>{const b=document.querySelector(`#hub-decision .h-side-toggle [data-id=${s}]`);if(b&&b.getAttribute('aria-pressed')!=='true')b.click()}"
 # the card's words. Not "Line movement": its chances are the estimate at each reading, so an earlier one is history there and not a leftover
-CARD = "()=>{const d=document.getElementById('hub-detail');let t=d.innerText;for(const e of d.querySelectorAll('.rt-panel'))if(e.innerText)t=t.replace(e.innerText,'');return t}"
+# WebKit writes the label "Line" and the first entry of its closed menu as one word: which app stands first there is no number
+CARD = "()=>{const d=document.getElementById('hub-detail');let t=d.innerText;for(const e of d.querySelectorAll('.rt-panel'))if(e.innerText)t=t.replace(e.innerText,'');return t.replace(/(^|\\n)Line(?=[A-Z])/g,'$1Line\\n')}"
 
 
 def find(rows, sport):

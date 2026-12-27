@@ -158,7 +158,8 @@ LEG = """()=>[...document.querySelectorAll('#hub-slip-content .u-leg, #hub-studi
 @pytest.mark.parametrize("sport", ["lol", "nfl"])
 @pytest.mark.parametrize("what", ["nums", "flip"])
 def test_a_leg_on_the_slip_never_mixes_two_moments(engine, world, size, sport, what):  # noqa: F811
-    """a pick keeps what it was added with; once its line or its forecast is another one it asks to be checked again (the slip's own rule) and says no number"""
+    """a pick keeps what it was added with; once its line or its forecast is another one it asks to be checked again (the slip's own rule) and says no
+    number but the server's own answer to that check, which is the new one. A phone's Slips page is a page of its own, no board is read there: it stays whole"""
     f = Flow(engine, world, size, sport, open_=False)
     p = f.p
     p.evaluate("k=>document.querySelector(`#hub-rows>tr[data-record=\"${k}\"]`).querySelector('.h-add,[data-hub=add],[data-hub*=add]').click()", f.key)
@@ -168,12 +169,16 @@ def test_a_leg_on_the_slip_never_mixes_two_moments(engine, world, size, sport, w
         p.wait_for_timeout(1500)
     chance = {"lol": "56.3%", "nfl": "50.9%"}[sport]
     whole = lambda t: set(re.findall(r"\d+\.\d%", t)) == {chance} and "Lean Over" in t and "Stake 0.5U" in t and "Recheck" not in t      # noqa: E731
-    asks = lambda t: "Recheck this pick" in t and not re.search(r"\d%|Lean|Stake", t)      # noqa: E731
+    check = re.compile(r"Grader's read changed: now (Lean )?Over (?!%s)\d+\.\d%%(, [\d.]+U)?\." % re.escape(chance))      # as the server writes it
+    asks = lambda t: "Recheck this pick" in t and not re.search(r"\d%|Lean|Stake", check.sub("", t))      # noqa: E731
     was = p.evaluate(LEG)
     assert whole(was), was
     p.evaluate("q=>{window.__legs=[];const f=new Function('return ('+q+')()');setInterval(()=>{const t=f();if(__legs.at(-1)!==t)__legs.push(t)},50)}", LEG)
     put(world, sport, S[sport][what])
-    p.wait_for_function("()=>/Recheck this pick/.test(__legs.at(-1)||'')", timeout=20000)      # within seconds, without a press
+    if size is PHONE:
+        p.wait_for_timeout(9000)
+    else:
+        p.wait_for_function("()=>/Recheck this pick/.test(__legs.at(-1)||'')", timeout=20000)      # within seconds, without a press
     p.wait_for_timeout(1500)
     seen = p.evaluate("()=>__legs")
     assert all(whole(t) or asks(t) for t in seen) and len(seen) <= 3, seen

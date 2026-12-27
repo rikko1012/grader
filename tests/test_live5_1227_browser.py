@@ -38,8 +38,9 @@ def test_an_lol_card_never_loses_a_part_after_a_regrade(engine, world, what, tab
     slow = Slow(f.p, wait=4000)
     f.change(lambda: put(world, "lol", S["lol"][what]), wait=0)
     was, to = S["lol"]["A"], S["lol"][what]
+    says = to["p"] if to["side"] == was["side"] else 1 - to["p"]        # the card stays on the side it was opened on
     f.p.wait_for_function("([a,b])=>{const t=document.getElementById('hub-detail').innerText;return !t.includes(a)&&t.includes(b)}",
-                          arg=[f"{was['p'] * 100:.1f}%", f"{to['p'] * 100:.1f}%"], timeout=30000)
+                          arg=[f"{was['p'] * 100:.1f}%", f"{says * 100:.1f}%"], timeout=30000)
     f.p.wait_for_timeout(1500)
     parts = f.p.evaluate("()=>__parts")
     assert slow.asked and not f.g.errs
