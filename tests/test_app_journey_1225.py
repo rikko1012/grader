@@ -11,7 +11,7 @@ import plans
 import server
 import tour_v2
 from tests.test_app_tour_1223 import (HALF, MONTH, PLUS, SIZES, WAIT, bought, clean, cookie, data_of, dock, get, kit, late, phone, picked,  # noqa: F401
-                                      sells, site, whop)
+                                      sells, site, waits, whop)
 from tests.test_upgrade_gate import env  # noqa: F401
 
 PRICES = "pgPrices({monthly: '$19.99', yearly: '$199.99'})"
@@ -145,6 +145,7 @@ def test_back_keeps_the_plan_on_the_websites_tour_as_well(phone, sells):
     assert p.locator(".stop[aria-checked='true']").get_attribute("data-id") == "yearly" and p.locator("#dock [data-act='apple']").count() == 0
 
 
+@pytest.mark.usefixtures("waits")
 def test_a_plan_that_was_tapped_stays(plan):
     assert plan().locator(".stop[aria-checked='true']").get_attribute("data-id") == "monthly"
     assert plan(state={"plan": "weekly"}).locator(".stop[aria-checked='true']").get_attribute("data-id") == "weekly"
@@ -201,6 +202,7 @@ def test_the_plan_step_says_price_period_apple_and_how_to_leave(plan, size):
         assert wrong not in page, wrong
 
 
+@pytest.mark.usefixtures("waits")
 def test_a_year_by_the_month_is_apples_price_over_twelve(plan):
     p = plan(prices=False)
     late(p)
@@ -214,6 +216,7 @@ def test_a_year_by_the_month_is_apples_price_over_twelve(plan):
         assert note() == ([month] if month else []), year
 
 
+@pytest.mark.usefixtures("waits")
 def test_weekly_says_that_it_is_whops_and_leads_back_to_apple(plan, monkeypatch):
     monkeypatch.setenv("SCOUT_PAY_APP", "0")               # as it is live: no card form of ours in the app
     assert plan().locator(".stop").evaluate_all("l => l.map(b => b.dataset.id)") == ["monthly", "yearly"]
@@ -227,6 +230,7 @@ def test_weekly_says_that_it_is_whops_and_leads_back_to_apple(plan, monkeypatch)
 
 
 # ---------------------------------------------------------------- Apple's price is not there yet, or never
+@pytest.mark.usefixtures("waits")
 def test_while_apples_price_is_on_its_way_nothing_passes_for_it(plan):
     p = plan(prices=False)
     assert dock(p) == [WAIT, PLUS.format("$24.99 a month")]
@@ -239,6 +243,7 @@ def test_while_apples_price_is_on_its_way_nothing_passes_for_it(plan):
     assert dock(p)[0] == SUB["yearly"]                     # it comes in place, on the plan that was chosen
 
 
+@pytest.mark.usefixtures("waits")
 @pytest.mark.parametrize("direct", [False, True])
 def test_when_no_price_comes_there_are_still_two_ways_to_pay(plan, direct):
     p = plan(prices=False, direct=direct, once=QUICK)
@@ -257,6 +262,7 @@ def test_when_no_price_comes_there_are_still_two_ways_to_pay(plan, direct):
     assert bought(q) == [{"action": "subscribe", "plan": "monthly", "next": BOARD}]
 
 
+@pytest.mark.usefixtures("waits")
 def test_without_apples_price_on_the_screen_the_app_opens_its_own_sheet(plan, monkeypatch):
     """Apple's payment sheet never comes from a screen that names Whop's price and terms: an app that finds nobody to answer to opens its own sheet, with Apple's."""
     monkeypatch.setenv("SCOUT_PAY_APP", "0")

@@ -4,7 +4,7 @@ import pytest
 import whop_auth
 from tests.test_app_checkout_1225 import hold_logout, pause_reply
 from tests.test_app_journey_1225 import BOARD, PAY, PRICES, QUICK, plan, tapped  # noqa: F401
-from tests.test_app_tour_1223 import bought, cookie, kit, late, phone, sells, site, whop  # noqa: F401
+from tests.test_app_tour_1223 import bought, cookie, kit, late, phone, sells, site, waits, whop  # noqa: F401
 from tests.test_upgrade_gate import env  # noqa: F401
 
 
@@ -38,6 +38,7 @@ def test_a_preview_during_logout_keeps_the_result_but_not_the_order(plan, whop):
     assert p.locator("dialog[open]").is_visible() and not bought(p)
 
 
+@pytest.mark.usefixtures("waits")
 def test_no_price_sheet_does_not_open_after_visitor_tries_auto_build(plan):
     p = plan(prices=False, once=QUICK, size=(320, 568))
     late(p)
@@ -63,6 +64,7 @@ def test_quote_replacing_a_preview_opener_preserves_keyboard_focus(plan):
     assert not bought(p)
 
 
+@pytest.mark.usefixtures("waits")
 def test_in_app_payment_link_retires_an_unquoted_apple_tap(plan, monkeypatch):
     import tour_v2
     monkeypatch.setattr(tour_v2, "pay_on", lambda: True)

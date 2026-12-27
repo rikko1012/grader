@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_app_tour_1223 import clean, env, get, kit, phone, sells, site  # noqa: F401
+from tests.test_app_tour_1223 import clean, env, get, kit, phone, sells, site, waits  # noqa: F401
 
 
 def test_cover_reuses_the_book_sprite_and_preloads_only_its_own_assets(site):
@@ -113,6 +113,7 @@ def test_auto_build_receipt_stays_exact_for_each_mode(phone):
     assert not p.context.away
 
 
+@pytest.mark.usefixtures("waits")
 @pytest.mark.parametrize("in_app", [True, False])
 def test_selected_plan_stays_in_step_with_late_prices_and_taps(phone, sells, monkeypatch, in_app):
     import tour_v2

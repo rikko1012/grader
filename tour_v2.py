@@ -116,6 +116,17 @@ def direct_on() -> bool:
     return scout_flags.unless_off("SCOUT_APPLE_DIRECT")
 
 
+# What Apple charges in the United States, the only country the app is sold in (owner, Dec 25). The plan step shows it at once with a button that works;
+# the App Store's own answer corrects it the moment it comes, and Apple's sheet always names the price before anybody confirms. Changed in App Store
+# Connect: change it here on the same day. Sold in a second country: SCOUT_APPLE_LISTED=0 until this knows the country.
+APPLE_PRICES = (("monthly", "$19.99"), ("yearly", "$199.99"))
+
+
+def listed_on() -> bool:
+    """SCOUT_APPLE_LISTED=0: the plan step waits for the App Store's answer before it shows a price, and after five seconds puts Whop first."""
+    return scout_flags.unless_off("SCOUT_APPLE_LISTED")
+
+
 def restore_on() -> bool:
     """Someone who has subscribed with Apple can come back: also while nothing new is sold (SCOUT_APPLE_OFFER=0), and for every account."""
     try:
@@ -289,7 +300,7 @@ def _poster(template, data):
 
 @lru_cache(maxsize=8)
 def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, app: bool, account, pay: bool, apple: bool = False,
-            restore: bool = False, more: bool = True, direct: bool = False) -> bytes:
+            restore: bool = False, more: bool = True, direct: bool = False, listed: tuple = ()) -> bytes:
     source, files = json.loads(public), dict(files)
     day, approved = json.loads(files["tour/day.json"]), {a[0] for a in apps}
     if iphone_welcome.VERSION not in source["about"] or iphone_welcome.VERSION not in day["about"]:
@@ -325,6 +336,8 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
         data.update(door=_door(board), pay=pay, pick=plans.FEATURED)
         if apple:
             data["purchases"] = True                        # web/tour/app.js offers it only if the installed app can sell as well
+            if listed:
+                data["listed"] = dict(listed)
         if restore:
             data["restore"] = True
         if direct:
@@ -434,7 +447,8 @@ def _build(web_file, app: bool, account=False) -> bytes:
     files = tuple((n, web_file(n)) for n in (*names, *(v[0] for v in INLINE.values())))
     face = web_file("iphone/" + iphone_welcome._PORTRAITS[("nfl", "LAC", "Ladd McConkey")])
     args = (sports, apps, files, web_file("v3/landing-multi3.json"), face, json.dumps(_plans_payload(), separators=(",", ":")),
-            app, account, app and pay_on(), app and apple_on(account), app and restore_on(), more_boards(), app and restore_on() and direct_on())
+            app, account, app and pay_on(), app and apple_on(account), app and restore_on(), more_boards(), app and restore_on() and direct_on(),
+            APPLE_PRICES if app and listed_on() else ())
     with _LOCK:                                             # a crowd at a cold start waits for one build; after that this is a lookup
         if _FAILED.get(args, 0) > time.monotonic():         # and one that failed is not tried again by every visitor
             raise ValueError("the tour could not be built from these files a moment ago")
