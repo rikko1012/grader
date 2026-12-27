@@ -324,13 +324,13 @@
   const keep = (name, on) => { MARKS[name] = on ? Date.now() + ' ' + ordered : ''; try { if (on) localStorage.setItem('pgApple' + name, MARKS[name]); else localStorage.removeItem('pgApple' + name); } catch (e) { /* the same */ } };
   const paid = () => (Boolean(MARKS.Paid) || !['apple-ended', 'apple-due', 'due'].includes(page.dataset.account)) && has('Paid', HOUR);
   const held = () => ['Took', 'Due', 'Open'].find(k => has(k)) || '';
-  let phase = '', since = 0, guard = 0, fault = '', shut = false, up = false, ordered = '', deaf = 0;
+  let phase = '', since = 0, guard = 0, fault = '', shut = false, mute = false, twice = '', up = false, ordered = '', deaf = 0;
   // New shells honor a refusal before Apple's sheet opens. Earlier shells need
   // to stay on the checking screen until a reply or the existing timeout.
   let directTap = null, confirmedTap = null, attemptCount = 0;
   const beforeSheet = () => directTap && !directTap.confirmed;
   const ordering = () => ['asked', 'checking', 'confirm', 'opening'].includes(phase);
-  const quiet = () => { fault = hint = ''; shut = false; };
+  const quiet = () => { fault = hint = twice = ''; shut = mute = false; };
   function turnTo(to) {
     clearTimeout(guard); phase = to; since = performance.now();
     // Starting Whop sign-in stops the native purchase. A late Apple reply can also arrive while sign-in is waiting.
@@ -345,12 +345,19 @@
     if (S.step === T.LAST) dock();
   }
   const closed = () => 'Apple hasn’t confirmed a payment. You can try again' + (restores() ? ', or tap Restore if you already paid.' : '.');      // closed on purpose or refused, and it can still come: we never say that nothing was bought
+  // Another tap while Apple still owes its answer to the first. Nobody knows yet whether that one was paid, and the app sells no second one meanwhile.
+  const MUTE = 'Apple hasn’t answered yet, so we can’t tell if you were charged. Your board opens by itself once Apple confirms your plan. If nothing happens, close the app and open it again.';
+  // Paying on Whop as well could then be a second payment: a tap on it is asked about first, here in its place. `twice` is the address that was tapped.
+  const TWICE = 'Apple may still charge you for the plan you just tapped. Pay on Whop only if you are sure it did not go through.';
+  const open = () => up && !paid();
   function purchase(m) {
     const to = m && typeof m === 'object' ? m.state : '';
     if (!['checking', 'confirm', 'opening', 'pending', 'cancelled', 'failed'].includes(to)) return;
     // Reject only a superseded sale or its price fallback. A previous attempt
     // cannot borrow a new tap. Paid, pending and failed results always get through.
-    if (['checking', 'confirm', 'cancelled'].includes(to)) {
+    const first = confirmedTap?.attempt, other = to === 'cancelled' && up && Boolean(first) && m.attempt !== first;
+    const counts = up && !directTap && to === 'cancelled' && Boolean(first) && m.attempt === first || other && !m.attempt && directTap?.confirmed;      // Apple's own answer after all, or the app's to Restore
+    if (!counts && ['checking', 'confirm', 'cancelled'].includes(to)) {
       if ((m.attempt || directTap?.attempt) && m.attempt !== directTap?.attempt) return false;
       if (beforeSheet() && directTap.attempt && (directTap.left || S.step !== T.LAST ||
           S.in || S.plan !== directTap.plan || Last.plan().price !== directTap.price)) {
@@ -375,10 +382,10 @@
     if (to === 'pending') keep('Open', true);
     // Apple's sheet was up, or an order still stands: whether anything was bought is not known here, so the app's last sentence about that is left out.
     if (up || held()) fault = fault.replace(/\s*Nothing (new )?was bought\.$/, '');
-    shut = to === 'cancelled' && up && !held(); up = to === 'confirm' || up && to === 'checking';
+    mute = other && !held(); shut = to === 'cancelled' && up && !other && !held(); up = to === 'confirm' || up && (to === 'checking' || other) || to === 'failed' && /hasn’t answered yet/.test(fault);
     turnTo(to === 'checking' || to === 'confirm' ? to : '');
     if (fault) { tick('light'); if (S.step !== T.LAST) T.speak(fault); }
-    else if (shut) T.speak(closed());
+    else if (shut || mute) T.speak(mute ? MUTE : closed());
     else if (to in SAYS) T.speak(SAYS[to].join('. '));
   }
   // Apple's sheet lies over this page: a finger that reaches the page says that it is gone, also if nobody told us. Not in the first seconds: the app
@@ -673,7 +680,7 @@
   function paymentStatus(why) {
     const then = restores() ? ' If it does not, tap Restore purchases.' : '';
     return paid() ? '' : why === 'Open' ? 'Someone has to approve this purchase first. Then your board opens here.' + then : why === 'Took' ? 'Apple may have taken your order. Look it up first: tap Restore purchases. That does not charge you.' :
-      why === 'Due' ? 'Apple is still trying to take your last payment. Check your payment method with Apple.' : shut ? closed() : '';
+      why === 'Due' ? 'Apple is still trying to take your last payment. Check your payment method with Apple.' : mute ? MUTE : shut ? closed() : '';
   }
   // A weekly Whop plan can stay selected even after StoreKit prices arrive.
   const throughApple = plan => Boolean(shown) && APPLE.includes(plan.key);
@@ -717,6 +724,11 @@
       const asks = why === 'Open' && about && shown === 'price' && !(phase in SAYS), first = why === 'Took' ? '<button type="button" class="cta" data-act="restore">Restore purchases</button>' : why === 'Due' ? '<button type="button" class="cta" data-act="manage">Open my Apple subscription</button>' : '';
       T.dock.innerHTML = note + '<div class="acts">' + (first || buys('cta')) + '</div>' + (why === 'Took' ? signs : row) +
         (asks ? '<button type="button" class="have" data-act="ask">Was it declined? <b>Ask again</b></button>' : '') + (sells && !first ? terms : '') + links;      // Apple tells nobody that a request was declined
+      return;
+    }
+    if (twice && open()) {
+      T.dock.innerHTML = '<div class="told" role="alert">' + MARK + '<p id="twice">' + TWICE + '</p></div><div class="acts" role="group" aria-labelledby="twice"><button type="button" class="cta" data-act="wait">Wait for Apple</button>' +
+        '<a class="alt" data-sure' + (twice.startsWith('/pay?') ? ' href="' + esc(twice) + '">Pay on Whop' : ' data-out href="' + esc(twice) + '">Pay on Whop' + OUT) + '</a></div>' + links;
       return;
     }
     // Changing tabs updates the buttons without rebuilding the heading.
@@ -822,6 +834,14 @@
           if (S.step === T.LAST) dock();
           return;
         }
+        const whop = open() && e.target.closest('a[data-out], a[href^="/pay?"]');
+        if (whop && T.dock.contains(whop) && !('sure' in whop.dataset)) {
+          e.preventDefault(); tick('light');
+          quiet(); twice = whop.getAttribute('href'); dock();
+          T.speak(TWICE); T.dock.querySelector('[data-act=wait]')?.focus({preventScroll: true});
+          return;
+        }
+        if (whop) twice = '';
         const a = e.target.closest('a[data-login], a[data-out]');
         if (!a) return;
         tick('light');
@@ -860,6 +880,7 @@
       if (!ready || S.in !== (page.dataset.open === 'in')) slide(Boolean(quiet));
       ready = true;
       if (S.step !== T.LAST) {
+        twice = '';
         if (beforeSheet() && directTap.attempt) { directTap.left = true; T.rails.inert = false; }
         T.root.removeAttribute('data-neat');
       }
@@ -899,6 +920,7 @@
     },
     plan(id) { if (!(phase in SAYS)) quiet(); pick(id); },
     apple(_, b, e) { if (e.isTrusted) buy('subscribe', b); },
+    wait() { tick('light'); quiet(); mute = open(); dock(); },
     ask(_, b, e) { if (e.isTrusted) buy('subscribe', b); },
     restore(_, b, e) {
       if (!e.isTrusted || b.hasAttribute('aria-disabled')) return;
