@@ -706,7 +706,7 @@
   }
   /* live-1223 (SCOUT_LIVE_LINES, the page part is live-lines.js): a page that holds a board asks for what changed since its version and
      works out the next answer, row for row what a whole read would have brought. held = {v, doc}: the server's answer as it came. */
-  const LIVE = { off: false, no: new Set(), full: new Map(), late: new Map() };
+  const LIVE = { off: false, no: new Set(), full: new Map(), late: new Map(), books: new Map() };      /* books: the open app tab's own rows, {"nba:sleeper": {v, doc}} */
   const liveVersion = (etag) => (/[0-9a-f]{24}/.exec(etag || "") || [null])[0];
   const liveAsked = () => R.me?.features?.live_lines === true && !LIVE.off && !TOKEN;
   const liveOn = () => liveAsked() && !!globalThis.ScoutLiveSteps;
@@ -749,7 +749,18 @@
     LIVE.full.set(board, held.v);
     return null;
   }
-  const heldVersion = (board) => R.boards[board]?.held?.v || null;
+  const heldVersion = (board) => (board.includes(":") ? LIVE.books.get(board) : R.boards[board]?.held)?.v || null;
+  /* an app's own tab (book-board): brought up to date in small steps as the boards are; any doubt = the whole answer, as ever */
+  async function bookRead(board, path) {
+    const app = board.split(":")[1], held = LIVE.books.get(board);
+    if (!liveOn()) return api(path);
+    for (const k of LIVE.books.keys()) if (k.split(":")[1] !== app) LIVE.books.delete(k);
+    const read = held && await liveRead(board, held) || await boardRead(path, held ? '"' + held.v + '"' : null);
+    if (read.same) return held.doc;
+    const now = liveHold(read.etag, read.doc);
+    if (now) LIVE.books.set(board, now); else LIVE.books.delete(board);
+    return read.doc;
+  }
   const liveWaits = (board) => LIVE.no.has(board) || performance.now() < (LIVE.late.get(board)?.until || 0) || LIVE.full.has(board) && LIVE.full.get(board) === heldVersion(board);
   const liveStop = () => { LIVE.off = true; };                          /* the server switched it off */
   let hitsFailures = 0, hitsFlight = null;
@@ -2724,12 +2735,13 @@
   const rowSig = (r) => JSON.stringify([r.offer.line, r.offer.revision, r.offer.moved_from, r.offer.over, r.offer.under, r.state, r.event.start_utc, r.event.status, r.slip_ok, !!r.history?.l5?.n,
     Object.entries(r.scout).filter(([f]) => f !== "forecast_at" && (f !== "stake_until" || !globalThis.ScoutLiveSteps)).sort(([a], [b]) => (a < b ? -1 : 1))]);   /* a board stake's end moves with every step: no reason to drop a copy */
   /* live5-1225: a row in two halves. OURS = what our side worked out for it, the times it was made or looked at again aside; offerOf = everything
-     else, the read times aside: line, prices, sides, state, match, past results. A field nobody listed belongs to offerOf, or to the numbers
+     else, the read times aside: line, prices, sides, state, match, past results. (parity and payout are our chance beside the app's price; the app's
+     own multiplier in there and the price are the offer's. A revision changes with a regrade too in some sports: alone it is no other offer.) A field nobody listed belongs to offerOf, or to the numbers
      when it is inside OURS: a new one makes two rows different, never the same (tests/test_live5_1227_fields.py). */
-  const OURS = ["scout", "point_estimate", "dota_estimate", "market_chance"], OUR_TIMES = ["forecast_at", "projection_at", "confirmed_at", "stake_until", "made_at"];
+  const OURS = ["scout", "point_estimate", "dota_estimate", "market_chance", "parity", "payout"], OUR_TIMES = ["forecast_at", "projection_at", "confirmed_at", "stake_until", "made_at"];
   const sorted = (o, not) => isObj(o) ? Object.entries(o).filter(([f]) => !not.includes(f)).sort(([a], [b]) => (a < b ? -1 : 1)) : o ?? null;
-  const numbersOf = (r) => JSON.stringify([r.offer.line, ...OURS.map((k) => sorted(r[k], OUR_TIMES))]);
-  const offerOf = (r) => JSON.stringify([sorted(r.offer, ["seen_at", "expires_at"]), sorted(r, ["offer", "inventory_until", ...OURS])]);
+  const numbersOf = (r) => JSON.stringify([r.offer.line, r.offer.revision ?? null, ...OURS.map((k) => sorted(r[k], OUR_TIMES))]);
+  const offerOf = (r) => JSON.stringify([r.payout?.multiplier ?? null, sorted(r.offer, ["seen_at", "expires_at", "revision"]), sorted(r, ["offer", "inventory_until", ...OURS])]);
   const SHOWN = ["side", "p_side", "p_over", "p_under", "grade", "units", "projection", "hold"];
   const sameShown = (a, b) => a.offer.line === b.offer.line && a.history_until === b.history_until && SHOWN.every((f) => JSON.stringify(a.scout[f] ?? null) === JSON.stringify(b.scout[f] ?? null));
   /* ct-1204 (card speed): one read per card at a time - a hover / press prefetch and the click that follows share it */
@@ -3501,7 +3513,7 @@
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        showClear, research, researchDoc, cachedResearch, keptResearch, periodHistory, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml, heldVersion, liveWaits, liveStop, propKey, numbersOf, offerOf, OURS, adviceMoved });
+        showClear, research, researchDoc, cachedResearch, keptResearch, periodHistory, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml, heldVersion, liveWaits, liveStop, propKey, numbersOf, offerOf, OURS, sameShown, adviceMoved, bookRead });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load

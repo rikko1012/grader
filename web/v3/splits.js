@@ -224,7 +224,7 @@
   let active = null;
   function selected(c) {
     const h = c.box.querySelector(':scope > .h-card-head');
-    return active === c && c.historyUntil === c.r.history_until && c.box.isConnected && c.box.dataset.id === c.id && h?.__v3Card?.doc === c.doc;
+    return active === c && c.historyUntil === c.r.history_until && c.box.isConnected && c.box.dataset.id === c.id && !!h?.__v3Card?.doc && (h.__v3Card.doc.same || h.__v3Card.doc) === (c.doc.same || c.doc);
   }
   function release() {
     const c = active;
@@ -234,6 +234,8 @@
     c.chartResize?.disconnect();
     c.logResize?.disconnect();
     clearTimeout(c.timer);
+    clearTimeout(c.again);
+    clearTimeout(c.later);
     clearTimeout(c.expiry);
     cancelEstimate(c);
     clearTimeout(c.estimateExpiry);
@@ -291,25 +293,25 @@
     asked = null;
     return a;
   }
-  async function load(c) {
+  async function load(c, again) {                               /* again: the same games' research a second time; what is shown stays until, and unless, it comes */
     if (c.researchState === 'loading' || !selected(c)) return;
     const expected = identity(c.r);
     const slot = JSON.stringify([c.head.__v3Card?.member, expected]), had = SWITCH && kept.get(slot);
-    if (had && Date.now() - had.at < KEEP_MS) {
-      c.research = had.data; c.timeOffset = had.offset; c.researchState = had.state; populate(c);
+    if (!again && had && Date.now() - had.at < KEEP_MS) {
+      c.readAt = had.at; c.research = had.data; c.timeOffset = had.offset; c.researchState = had.state; populate(c);
       return;
     }
     if (!c.fetch || !Object.values(expected).every(v => v != null && v !== '')) return;
     const query = researchQuery(expected), early = taken(query);
     const controller = early ? early.controller : new AbortController();
     c.controller = controller;
-    c.researchState = 'loading';
+    if (!again) c.researchState = 'loading';
     c.timer = setTimeout(() => controller.abort(), 15000);
     try {
       const res = early ? await early.answer : await c.fetch.call(window, '/api/upgrade/player-research?' + query, {
         credentials: 'same-origin', cache: 'no-store', signal: controller.signal
       });
-      if (!res.ok) throw new Error('unavailable');
+      if (!res.ok) throw new Error(res.status === 503 && /"busy"/.test(await res.text().catch(() => '')) ? 'busy' : 'unavailable');
       const served = Date.parse(res.headers.get('X-Served-At') || '');
       if (num(served)) c.timeOffset = served - (early?.received || Date.now());
       const data = await res.json();
@@ -320,12 +322,20 @@
           || (data.comparable === true && data.history_scope && data.history_scope !== expected.period)) {
         throw new Error('wrong research');
       }
+      c.busy = 0; c.readAt = Date.now();
       c.research = data;
       c.researchState = isList(data.series) || keyCount(data.matchup || {}) || keyCount(data.details || {}) || data.past ? 'ready' : 'empty';
       if (SWITCH) { kept.delete(slot); kept.set(slot, {data, at: Date.now(), offset: c.timeOffset, state: c.researchState}); while (kept.size > 12) kept.delete(kept.keys().next().value); }
       populate(c);
-    } catch (_) {
-      if (!selected(c)) return;
+    } catch (e) {
+      if (again || !selected(c)) return;
+      /* live4-1225: the server reads three players' games at a time and answers the others "busy" at once: a line that moves on many open
+         cards. Asked again four times, each card at its own moment (2-4, 4-8, 8-16, 16-32 s); until then it is still being read. */
+      if (window.ScoutLive && e?.message === 'busy' && (c.busy = (c.busy || 0) + 1) <= 4) {
+        const wait = 1000 * 2 ** c.busy;
+        c.later = setTimeout(() => { if (active === c && selected(c)) { c.researchState = 'empty'; load(c); } }, wait * (1 + Math.random()));
+        return;
+      }
       c.research = null;
       c.researchState = 'error';
       populate(c);
@@ -353,8 +363,9 @@
   function prepare(opts) {
     // A held price may lose just its 1P log. Discard the old study and
     // inspector as well, even when the accepted card is the very same object.
-    const retired = active && opts.doc === active.doc && active.historyUntil !== opts.r.history_until;
-    if (!active || retired || opts.id !== active.id || opts.doc !== active.doc || opts.box !== active.box) {
+    const reading = doc => doc?.same || doc;                    /* live-1225: the same reading under a newer row (upgrade-hub.js asNow, stillOn) */
+    const retired = active && reading(opts.doc) === reading(active.doc) && active.historyUntil !== opts.r.history_until;
+    if (!active || retired || opts.id !== active.id || reading(opts.doc) !== reading(active.doc) || opts.box !== active.box) {
       const old = active;
       release();
       const c = active = {...opts, historyUntil: opts.r.history_until, offeredLine: opts.line, research: null, researchState: 'empty', filters: {},
@@ -364,7 +375,13 @@
       if (!retired) load(c);
       adopt(c);
     }
-    const c = active;
+    const c = active, newer = c.doc.record !== opts.doc.record && !opts.doc.kept;
+    c.doc = opts.doc;
+    c.r = opts.r;
+    if (newer && c.researchState === 'error') load(c);          /* research that did not come is asked for again with the card's own reading */
+    /* A regrade gives every open card a new reading at once. Research older than ten minutes is read again beside it, each card at its own
+       moment of the five minutes after. */
+    else if (newer && !c.again && c.readAt && Date.now() - c.readAt > 600000) c.again = setTimeout(() => { c.again = 0; load(c, true); }, Math.random() * 300000);
     c.side = opts.side;
     c.head = opts.head;
     c.redraw = opts.redraw;
@@ -1222,7 +1239,7 @@
       c.metric = key;
       return openDialog(c, t);
     }
-    if (action === 'retry') { load(c); c.redraw(); return; }
+    if (action === 'retry') { c.busy = 0; load(c); c.redraw(); return; }
     if (action === 'performer') {
       const value = t.dataset.value;
       if (!['champion', 'hero'].includes(key) || !c.fields.get(key)?.values.includes(value)) return;

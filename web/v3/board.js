@@ -45,8 +45,11 @@
     soon();
     if (!early) document.dispatchEvent(new CustomEvent('scout-v3-recs'));
   };
+  /* live5-1227: the row of the open card says what the card says (upgrade-hub.js held) */
+  V.liveRow = function (r) { var h = typeof window === 'object' && window.scoutLiveHooks; return h && h.row ? h.row(r) : r; };
   V.rowRecord = function (tr) {
     var k = tr.getAttribute('data-record'), r = RECS[k] || XRECS[k] || ERECS[k], rev = tr.getAttribute('data-offer-rev');
+    if (r && V.liveRow) r = V.liveRow(r);
     return !r || (rev && rev !== String(r.offer.revision)) ? null : r;
   };
 
@@ -158,7 +161,9 @@
   }
   function paintMeta() {
     var m = document.querySelector('#u-hub .sc-bd-meta'), c = $('hub-count');
-    if (m && c && m.textContent !== c.textContent) m.textContent = c.textContent;
+    if (!m || !c || m.textContent === c.textContent) return;
+    var n = m.firstChild;                                    /* live-1223: the text changes where it stands, a new one makes the browser style the page again */
+    if (window.ScoutLive && n && n.nodeType === 3 && !n.nextSibling && c.textContent) n.data = c.textContent; else m.textContent = c.textContent;
   }
 
 
@@ -711,7 +716,7 @@
         paintMeta();
       });
       mo.observe(rows, {childList: true});
-      mo.observe(sports, {childList: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed']});
+      mo.observe(sports, {childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed']});
       if (count) mo.observe(count, {childList: true, characterData: true, subtree: true});
       var head = $('hub-table') && $('hub-table').tHead;
       if (head) mo.observe(head, {childList: true});

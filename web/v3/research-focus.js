@@ -201,7 +201,7 @@
  function visible(s){
    const {head,r,doc}=s.ctx;
    if(!head.isConnected||head.__v3Card?.doc!==doc||head.__v3Card.member!==s.member||
-      states.get(doc)!==s||JSON.stringify(identity(r))!==s.id||head.parentElement?.dataset.v3tab!=='matchup')return null;
+      states.get(doc.same||doc)!==s||JSON.stringify(identity(r))!==s.id||head.parentElement?.dataset.v3tab!=='matchup')return null;
    return head.parentElement.querySelector('[data-rf-panel="'+s.token+'"]');
  }
  function paint(s){
@@ -287,12 +287,12 @@
    if(!header?.features?.focus_tools||!header.api||!r.offer?.revision||!r.player.key||!r.event.id||
       !['cs2','lol','dota'].includes(r.sport)||doc!==header.doc)return '';
    const id=JSON.stringify(identity(r));
-   let s=states.get(doc);
+   let s=states.get(doc.same||doc);                              /* doc.same: the same reading under a newer row (upgrade-hub.js onRow) */
    if(!s||s.id!==id||s.member!==header.member){
      const names=r.sport==='dota'?['role']:['matchup','similar','role'];
      s={id,ctx,names,token:++sequence,tab:r.sport==='dota'?'role':'similar',member:header.member,
        waiting:new Set(),tries:Object.create(null),cache:new Map(),count:15,filters:Object.create(null)};
-     states.set(doc,s);
+     states.set(doc.same||doc,s);
    }
    s.ctx=ctx;
    queueMicrotask(()=>{if(visible(s))open(s);});
@@ -301,13 +301,13 @@
  // Enter the existing Matchup tool from the Role tab. The active card is
  // checked again on click. The normal Matchup paint owns loading and retries.
  build.hasRole=doc=>{
-   const s=states.get(doc), live=s?.ctx.head?.__v3Card;
+   const s=states.get(doc.same||doc), live=s?.ctx.head?.__v3Card;
    return !!(s&&live&&live.doc===doc&&live.member===s.member&&live.features?.focus_tools
      &&s.names.includes('role')&&s.id===JSON.stringify(identity(s.ctx.r)));
  };
  build.selectRole=doc=>{
    if(!build.hasRole(doc))return false;
-   states.get(doc).tab='role';
+   states.get(doc.same||doc).tab='role';
    return true;
  };
  if(typeof module==='object'&&module.exports)module.exports={identity,same,pathModel,series,peers,role};

@@ -502,6 +502,10 @@
   V.onHub(function () {
     tick();
     setInterval(tick, 1500);
+    /* live5-1227: the row of a pick says other numbers now: the check is asked for again, each page at a moment of its own (many slips hold the same pick) */
+    document.addEventListener('scout-live-slip', function () {
+      if (S.facts && !S.again) S.again = setTimeout(function () { S.again = 0; if (S.facts && !S.busy) explainNow(); }, 1500 + Math.random() * 18500);
+    });
     var body = $('hub-picks-body');
     if (window.MutationObserver) {
       var mo = new MutationObserver(function () { if (sectionShown()) { decorateReceipts(); openFromHash(); } });

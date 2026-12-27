@@ -163,12 +163,122 @@
     for (var i = 0; i < Math.max(1, Math.min(FIRST, n || 1)); i++) rows += '<li><span class="bl-row bl-wait"></span></li>';
     return '<section class="bl" aria-label="Lines at every book" aria-busy="true"><header><h4>Lines</h4></header><p class="bl-say bl-wait-say">Reading every book</p><ul>' + rows + '</ul></section>';
   };
-  if (typeof module === 'object' && module.exports) { module.exports = {price: price, ago: ago, say: say, html: html, tabHtml: tabHtml, tabBest: tabBest}; return; }
+  /* live4-1225: the answer may be made of a board up to a minute older (or newer) than the rows on screen, and a reading can fail. A line
+     that is a row of the board says what that row says now: its line, chance, side and letter; a book's own line keeps the chance its
+     number has on the board. With one line moved, what was compared over all of them (the sentence, the best line, "Best") is of another
+     moment: moved = it is left out until the next answer. doc itself is never changed.
+     r = the row the card stands on, row(id) = the board's row or nothing, offers = the prop's rows on the board. */
+  function onScreen(doc, r, row, offers) {
+    var idOf = function (q) { return [q.sport, q.offer.platform, q.offer.offer_id].join('|'); }, named = {}, was = {}, now = {}, moved = false;
+    var rows = [r].concat((offers || []).filter(function (q) { return idOf(q) !== idOf(r) && row(idOf(q)); }));
+    doc.lines.forEach(function (x) { if (x.id) named[x.id] = true; });
+    /* a feed that gives a moved line a new id: the book's line that left the board is its one line of that kind the answer does not name */
+    var next = function (x) {
+      var kind = function (t) { return t === 'main' || t === 'balanced' || t === 'book line' ? 'standard' : t || 'standard'; };
+      var left = doc.lines.filter(function (y) { return y.id && y.book === x.book && kind(y.line_type) === kind(x.line_type) && y.id !== idOf(r) && !row(y.id); });
+      var come = rows.filter(function (q) { return q.offer.platform === x.book && kind(q.market.line_type) === kind(x.line_type) && !named[idOf(q)]; });
+      return left.length === 1 && come.length === 1 ? come[0] : null;
+    };
+    var lines = doc.lines.map(function (x) {
+      var q = x.id && (x.id === idOf(r) ? r : row(x.id) || next(x));
+      if (!q || !q.scout || !num(+q.offer.line)) return x;
+      var s = q.scout, d = s.shown && s.shown.basis === 'excl_push' && num(s.shown.p_push) ? s.shown : s, no = s.chance_withheld, y = Object.assign({}, x, {id: idOf(q), line: +q.offer.line});
+      ['p_over', 'p_under', 'side', 'grade'].forEach(function (k) { delete y[k]; });
+      if (!no && num(d.p_over)) y.p_over = d.p_over;
+      if (!no && num(d.p_under)) y.p_under = d.p_under;
+      if (s.grade && !s.hold) { y.side = s.side; y.grade = s.grade; }
+      ['over', 'under'].forEach(function (sd) { if (q.offer[sd] && q.offer[sd].offered === false) y[sd] = null; });      /* a side the app took down stays down */
+      if (Date.parse(q.offer.expires_at) < Date.parse(y.expires_at || '9999')) y.expires_at = q.offer.expires_at;
+      if (y.line !== x.line) {                               /* another line has its own price, time and end; a saved pick is of the line the server knows */
+        moved = true;
+        ['over', 'under'].forEach(function (sd) {
+          var v = q.offer[sd], p = v && v[{ask: 'ask', multiplier: 'payout'}[x.price_kind] || 'price'];
+          y[sd] = v && v.offered ? {offered: true, price: num(p) && p > 0 ? p : null} : null;
+        });
+        y.seen_at = q.offer.seen_at; y.expires_at = q.offer.expires_at; delete y.track;
+      }
+      if (num(x.p_over) || num(x.p_under)) was[x.line] = true;
+      if ((num(y.p_over) || num(y.p_under)) && (!now[y.line] || y.book === 'prizepicks' || y.book === 'underdog')) now[y.line] = y;
+      return y;
+    }).map(function (x) {
+      if (x.id || !now[x.line] && !was[x.line]) return x;
+      var y = Object.assign({}, x), q = now[x.line] || {};
+      ['p_over', 'p_under'].forEach(function (k) { if (num(q[k])) y[k] = q[k]; else delete y[k]; });
+      return y;
+    });
+    var mine = doc.lines.some(function (x) { return x.id === idOf(r); }) || !lines.some(function (x) { return x.book === r.offer.platform; }) || lines.some(function (x) { return x.book === r.offer.platform && x.line === +r.offer.line; });
+    if (!mine) moved = true;                                 /* the answer does not know the card's own line yet */
+    var part = function (sd) { return moved ? {order: doc[sd].order, say: null} : doc[sd]; };
+    return Object.assign({}, doc, {lines: lines, over: part('over'), under: part('under'), moved: moved});
+  }
+  /* The block for one answer; '' when no book lists the prop. */
+  function html(doc, ctx) {
+    var pick = function (list) { return (list || []).map(function (i) { return doc.lines[i]; }).filter(function (x) { return x && alive(x, ctx.now); }); };
+    var mains = pick(doc[ctx.side].order), other = pick(doc.other);
+    if (!mains.length) return '';
+    var v = doc[ctx.side].say, whole = mains.length === doc[ctx.side].order.length;
+    ctx.best = {};
+    if (v && v.kind === 'better' && v.books.length * 2 <= mains.length) v.books.forEach(function (b) { ctx.best[b + '|' + v.line] = true; });
+    var marks = letters(mains.concat(other)), why = marks.pay(ctx.here.line, ctx.side);
+    ctx.letters = marks.show;
+    var shown = ctx.all ? mains : mains.slice(0, FIRST);
+    if (!ctx.all && ctx.id) mains.slice(FIRST).forEach(function (x) { if (x.id === ctx.id) shown = shown.slice(0, FIRST - 1).concat([x]); });
+    var n = mains.length, hidden = n - shown.length + other.length;
+    var line = whole ? say(doc, ctx.side, ctx.here, ctx.odds, ctx.names || function () { return ''; }) : '';
+    return '<section class="bl" aria-label="Lines at every book"><header><h4>Lines</h4><span>' + places(n, mains.map(bookOf)) + '</span></header>'
+      + (line ? '<p class="bl-say">' + esc(line) + '</p>' : '')
+      + (why ? '<p class="bl-why">' + word(ctx.side) + ' ' + esc(ctx.here.line) + ' has one chance at every app. The letter also counts the payout: where this side pays less than a standard pick, the letter is lower.</p>' : '')
+      + '<div class="bl-cols" aria-hidden="true"><span>Book</span><span>Line</span><span>Grader</span><span>Over</span><span>Under</span></div>'
+      + '<ul>' + shown.map(function (x, i) { return rowHtml(x, i, ctx); }).join('') + '</ul>'
+      + (ctx.all && other.length ? '<h5>Other lines</h5><ul>' + other.map(function (x, i) { return rowHtml(x, i, ctx); }).join('') + '</ul>' : '')
+      + (hidden > 0 || ctx.all && (n > FIRST || other.length) ? '<button type="button" class="bl-all" data-bl-all aria-expanded="' + (ctx.all ? 'true' : 'false') + '">'
+        + (ctx.all ? 'Show fewer' : n > shown.length ? 'Show all ' + places(n, mains.map(bookOf)) : 'Show ' + other.length + ' other ' + (other.length === 1 ? 'line' : 'lines')) + '</button>' : '')
+      + '</section>';
+  }
+  /* The Lines tab's own tables from the same answer: the same books, times and prices as the block above the tabs (Dec 24, 2026: the tab
+     read the card's older copy: PrizePicks twice, 19 minutes against 3, a book missing, "Best" on both sides of one number). */
+  function bestAt(doc, x, side) {
+    var v = doc[side] && doc[side].say;
+    if (!v || x.line !== v.line) return false;
+    return v.price ? v.price.book === x.book : v.kind === 'better' && v.books.length * 2 <= doc[side].order.length && v.books.indexOf(x.book) >= 0;      /* the block's own rule: a line most books have is not marked */
+  }
+  function tabRows(doc, ctx) {
+    var ids = doc[ctx.side].order.concat(doc.other || []);
+    return ids.map(function (i) { return doc.lines[i]; }).filter(function (x) { return x && alive(x, ctx.now); });
+  }
+  function tabHtml(doc, ctx) {
+    var rows = tabRows(doc, ctx), whole = rows.length === doc[ctx.side].order.length + (doc.other || []).length;
+    var cell = function (x, sd) {
+      if (x.reported) return sd === 'over' ? '<td>Line only</td>' : '<td class="h-odds-na"></td>';
+      var t = price(x, sd, ctx.odds), b = whole && bestAt(doc, x, sd);
+      return t === '—' ? '<td class="h-odds-na"></td>' : '<td class="' + (b ? 'is-best' : '') + '">' + esc(t) + (b ? ' <span class="h-odds-best">Best</span>' : '') + '</td>';
+    };
+    return rows.map(function (x) {
+      var tag = {goblin: 'Goblin', demon: 'Demon', 'over only': 'Over only', 'under only': 'Under only'}[x.line_type] || '', at = ago(x, ctx.now);
+      at = at ? 'checked ' + at.charAt(0).toLowerCase() + at.slice(1) : '';
+      return '<tr class="' + (x.id && x.id === ctx.id ? 'is-selected' : '') + '"><th scope="row">' + esc(x.book_label) + (tag ? ' <small>' + tag + '</small>' : '')
+        + (at ? '<small class="h-odds-seen-m">' + esc(at) + '</small>' : '') + '</th><td>' + (x.line === ctx.here.line ? '<b>' + esc(x.line) + '</b>' : esc(x.line)) + '</td>'
+        + cell(x, 'over') + cell(x, 'under') + '<td class="h-odds-seen">' + (x.seen_at ? '<time datetime="' + esc(x.seen_at) + '">' + esc(at) + '</time>' : '') + '</td></tr>';
+    }).join('');
+  }
+  /* the side's best line in one row, or null when the answer names none */
+  function tabBest(doc, side, odds) {
+    var v = doc[side] && doc[side].say;
+    if (!v) return null;
+    return {line: v.line, who: v.price ? v.price.label : v.kind === 'better' ? v.label + (v.books.length > 1 ? ' and ' + (v.books.length - 1) + ' more' : '') : v.kind === 'only' ? v.label + ' only' : 'Same at every book',
+      price: v.price ? price({over: v.price, under: v.price, price_kind: v.price.price_kind, book: v.price.book}, side, odds) : '', books: v.books, book: v.price ? v.price.book : v.book, kind: v.price ? 'price' : v.kind};
+  }
+  var waiting = function (n) {
+    var rows = '';
+    for (var i = 0; i < Math.max(1, Math.min(FIRST, n || 1)); i++) rows += '<li><span class="bl-row bl-wait"></span></li>';
+    return '<section class="bl" aria-label="Lines at every book" aria-busy="true"><header><h4>Lines</h4></header><p class="bl-say bl-wait-say">Reading every book</p><ul>' + rows + '</ul></section>';
+  };
+  if (typeof module === 'object' && module.exports) { module.exports = {price: price, ago: ago, say: say, html: html, tabHtml: tabHtml, tabBest: tabBest, onScreen: onScreen}; return; }
 
   /* ---------------------------------------------------------------- the card */
   var V = window.ScoutV3;
   if (!V) return;
-  var DOCS = {}, UI = {}, timer = 0, next = 0, redraw = null, shown = null, card = null, sideOn = 'over';
+  var DOCS = {}, UI = {}, timer = 0, next = 0, redraw = null, shown = null, card = null, sideOn = 'over', moved = 0;
   var propOf = function (r) { return [r.event && r.event.id, r.player && r.player.key, r.market && r.market.stat, r.market && r.market.period].join('|'); };
   var isDoc = function (d) { return !!d && Array.isArray(d.lines) && !!d.over && Array.isArray(d.over.order) && !!d.under && Array.isArray(d.under.order); };
   /* cards-1222: the lines that came with a card's early copy (player.js many). The card opens with its block in place; later it reads its
@@ -235,9 +345,15 @@
       if (due > Date.now()) soon(e); else redraw();
     }, Math.min(2147483600, Math.max(0, due - Date.now()) + 40));
   }
+  var seenNow = function (doc, r, model) {
+    if (!window.ScoutLiveSteps) return doc;
+    var recs = V.boardRecs ? V.boardRecs() : {}, h = window.scoutLiveHooks;
+    return onScreen(doc, r, function (id) { var q = recs[id]; return q && h && h.kin ? h.kin(q) : q; }, model.offers);
+  };
   /* r = the line on screen, model = the card's own model, side = the side on screen */
   V.bookLines = function (r, model, side, odds, again) {
     if (!r || !model || !model.features || model.features.card_lines !== true || !r.event || !r.player || !r.market) return '';
+    if (window.ScoutLiveSteps) FRESH = 30000;                /* live-1223: as often as the server makes a new one */
     redraw = again; shown = r; card = model; sideOn = side === 'under' ? 'under' : 'over';
     var prop = propOf(r), key = r.sport + '|' + prop, e = load(key, r.sport, prop, model), ui = UI[key] || {};
     var now = model.now ? model.now() : Date.now();
@@ -247,7 +363,7 @@
       (e.misses <= 3 ? 'Book lines are delayed. Checking again…' : 'Book lines are temporarily unavailable.') + '</p></section>';
     if (!e.doc) return e.fail ? '' : waiting((model.offers || []).length);
     var mine = model.mine ? model.mine() : [];
-    return html(e.doc, {side: sideOn, track: ui.track, tracked: function (x, sd) {
+    return html(seenNow(e.doc, r, model), {side: sideOn, track: ui.track, tracked: function (x, sd) {
       return mine.some(function (m) { return m.platform === x.book && m.nick === r.player.key && m.prop === r.market.stat && m.line === x.line && m.side.toLowerCase() === sd && m.match_slug === r.event.id && m.scope === r.market.period; });
     }, id: [r.sport, r.offer.platform, r.offer.offer_id].join('|'), here: {book: r.offer.platform === 'kalshi_props' ? 'kalshi' : r.offer.platform, line: r.offer.line},
       now: now, all: !!ui.all, open: ui.open, odds: function (v) { return odds('decimal', v); }, logo: V.bookLogo || function () { return ''; }});
@@ -256,6 +372,7 @@
   V.bookLinesTab = function (body, r, odds) {
     var e = shown && r && propOf(r) === propOf(shown) && r.sport === shown.sport && DOCS[r.sport + '|' + propOf(r)], d = e && e.doc, px = function (v) { return odds('decimal', v); };
     if (!d || !card) return false;
+    d = seenNow(d, r, card);
     var set = function (n, h) { if (n && (n.__bl !== h || n.__got !== n.innerHTML)) { n.innerHTML = h; n.__bl = h; n.__got = n.innerHTML; } };
     var now = card.now ? card.now() : Date.now(), ctx = {side: sideOn, id: [r.sport, r.offer.platform, r.offer.offer_id].join('|'), here: {line: r.offer.line}, now: now, odds: px};
     var rows = tabRows(d, ctx), sec = body.querySelector('.h-odds'), n = rows.length, m = new Set(rows.map(function (x) { return x.book; })).size;
@@ -272,6 +389,7 @@
         [1, 2, 3].forEach(function (j) { set(tr.cells[j], '—'); });
         return;
       }
+      if (d.moved) [1, 2, 3].forEach(function (j) { set(tr.cells[j], '—'); });      /* compared over lines that have moved since */
       if (!b) return;
       var had = tr.__had || (tr.__had = {text: tr.cells[1].textContent, price: tr.cells[2].textContent, needs: tr.cells[3].textContent});
       var same = b.kind === 'better' && had.text.indexOf(String(b.line)) === 0 && had.text.indexOf(d[sd].say.label) > 0;
@@ -287,6 +405,20 @@
     });
     return true;
   };
+  /* live-1223: a line of the prop on the open card moved: its block is read again now, not at its next turn */
+  document.addEventListener('scout-live-moved', function (ev) {
+    var key = shown && shown.sport + '|' + propOf(shown), e = key && DOCS[key], card = document.getElementById('hub-card');
+    if (!e || !redraw || !card || card.hidden || !ev.detail.props.has(key)) return;
+    redraw();                                                  /* live4-1225: another app's row of the prop moved: said at once */
+    if (e.busy) return;
+    /* live-1225: after a regrade hundreds of open cards hear it in the same second: each reads at a moment of its own */
+    clearTimeout(moved);
+    moved = setTimeout(function () {
+      if (e.busy || !redraw || card.hidden || !shown || shown.sport + '|' + propOf(shown) !== key) return;
+      e.at = e.tried = 0;
+      redraw();
+    }, Math.random() * 3000);
+  });
   function track(t) {
     var r = shown, key = r.sport + '|' + propOf(r), ui = UI[key] || (UI[key] = {}), id = t.getAttribute('data-bl-track'), p = id.split('|');
     if (!card || !card.trackBook || ui.track && ui.track.state === 'busy') return;

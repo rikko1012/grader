@@ -203,7 +203,8 @@
      nextExchange=until;clearTimeout(exchangeTimer);
      exchangeTimer=setTimeout(()=>{
        nextExchange=Infinity;resumeExchange=document.hidden||covered();
-       if(!resumeExchange&&H.section==='board')refresh();
+       /* the hub's own price clock rings for the same quote: its paint a moment ago has left it out already */
+       if(!resumeExchange&&H.section==='board'&&!env.drawnSince?.(until))(env.news||refresh)();
      },Math.max(250,until-now+1));
    }
    // grade_every.tail_body can add a display grade to a comparison row.
@@ -422,7 +423,7 @@
        cache.set(path,{error:true,retry:Date.now()+(err?.status===404?300000:30000)});
      }).finally(()=>{
        jobs--;pending.delete(path);pump();
-       clearTimeout(timeout);timeout=setTimeout(()=>{if(H.section==='board'&&!document.hidden&&bar.isConnected)refresh();},80);
+       clearTimeout(timeout);timeout=setTimeout(()=>{if(H.section==='board'&&!document.hidden&&bar.isConnected)(env.news||refresh)();},80);
      });
    }
    const oddsPath=sp=>'team-odds?sport='+encodeURIComponent(sp);
@@ -439,7 +440,7 @@
        const path=oddsPath(sp);
        if(!cache.has(path)||pending.has(path))return;
        cache.set(path,{data:e.doc,error:!!e.error,retry:e.due});
-       if(watching(sp)){clearTimeout(timeout);timeout=setTimeout(()=>{if(watching(sp))refresh();},80);}
+       if(watching(sp)){clearTimeout(timeout);timeout=setTimeout(()=>{if(watching(sp))(env.news||refresh)();},80);}
      };
    }
    function fetchTeam(){

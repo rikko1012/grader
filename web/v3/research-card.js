@@ -233,7 +233,7 @@
      const shaft=line.length>1&&end!==first?'<svg viewBox="0 0 500 68" role="img" aria-label="'+e(head+' · '+line.length+' recorded lines')+'" preserveAspectRatio="none"><path d="'+path+'" stroke="currentColor" fill="none" stroke-width="2.5" vector-effect="non-scaling-stroke"/><g fill="currentColor">'+marks+'</g></svg>':'';
      return '<div class="rx-ticks"><header>'+marker(head,opening?'Opened at '+opening.line:'Opening unknown')+
         (n(movement)&&movement!==0?'<span class="rx-delta">'+(movement>0?'↑':'↓')+' '+e(+Math.abs(movement).toFixed(3))+'</span>':'')+
-        marker(n(a.current)?a.current:'Off board',a.moves===1?'1 move':e(Number(a.moves)||0)+' moves')+'</header>'+shaft+'</div>';
+        marker(n(a.current)?a.current:'Off board',a.moves===null?'':a.moves===1?'1 move':e(Number(a.moves)||0)+' moves')+'</header>'+shaft+'</div>';
    }
    const fallback=offers.filter(q=>n(q.offer.moved_from)&&q.offer.moved_from!==q.offer.line);
    if(!entries.length){
