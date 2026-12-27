@@ -200,8 +200,9 @@ def _say(what):
 
 
 def was_deleted(user):
-    """This account's data was deleted at some time (KEEP_S): the app may not open a new one by itself (apple_purchase.exchange)."""
-    return bool(_load()) and code(user) in _ST["gone"]
+    """This account's data was deleted at some time (KEEP_S): the app may not open a new one by itself (apple_purchase.exchange).
+    None = the list cannot be read at the moment."""
+    return code(user) in _ST["gone"] if _load() else None
 
 
 def refused(user, at):

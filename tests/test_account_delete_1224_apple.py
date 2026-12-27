@@ -98,9 +98,17 @@ def test_the_way_of_an_apple_subscriber(bought):
     assert (alone.status_code, alone.json()["reason"]) == (403, "account_deleted") and "Set-Cookie" not in alone.headers
 
 
-def test_the_app_may_open_a_running_plan_by_itself(bought):
-    client, url, _ = bought
+def test_the_app_may_open_a_running_plan_by_itself(bought, monkeypatch):
+    client, url, buy = bought
     ask = lambda **h: client.post(url + "/auth/apple/purchase", json={"transaction": "a.b.c"}, headers=h)      # noqa: E731
+    with monkeypatch.context() as m:                       # the list of deleted accounts cannot be read: a tap opens, the app alone waits
+        m.setattr(ad, "was_deleted", lambda user: None)
+        assert ask(**{"X-PropGrader-Open": "1"}).status_code == 429 and buy()
+    with monkeypatch.context() as m:                       # deleted on another device while Apple was being asked
+        said = iter((False, True))
+        m.setattr(ad, "was_deleted", lambda user: next(said))
+        r = ask(**{"X-PropGrader-Open": "1"})
+        assert r.status_code == 403 and "Set-Cookie" not in r.headers
     r = ask(**{"X-PropGrader-Open": "1"})
     assert r.status_code == 200 and w.session(r.headers["Set-Cookie"].split(";")[0].partition("=")[2])["ok"]
     assert ask(**{"X-PropGrader-Open": "yes"}).status_code == 400

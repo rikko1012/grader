@@ -597,6 +597,16 @@ def state_now(value):
 
 
 # ---------------------------------------------------------------- the two addresses that take something
+def _may_open(original, env):
+    """Nobody tapped: a deleted account stays closed, and so does one we cannot tell about."""
+    import account_delete
+    deleted = account_delete.was_deleted(_user({"apple": original, "env": env}))
+    if deleted:
+        raise Denied("deleted")
+    if deleted is None and whop_auth.delete_on():
+        raise Busy
+
+
 def exchange(jws, *, renewing=None, opening=False):
     """opening: the app found the plan by itself at its start and nobody tapped (back-1227). Whoever deleted the account data comes back only by
     a tap of their own.
@@ -622,9 +632,7 @@ def exchange(jws, *, renewing=None, opening=False):
     if prior and (config[0] != prior[0][0] or original != prior[1]["apple"]):
         raise SessionChanged
     if opening:
-        import account_delete
-        if account_delete.was_deleted(_user({"apple": original, "env": config[0]})):
-            raise Denied("deleted")
+        _may_open(original, config[0])
     with lane.guard:
         if len(lane.tries) > lane.kept:
             lane.tries.clear()
@@ -661,6 +669,8 @@ def exchange(jws, *, renewing=None, opening=False):
         raise Busy
     if hit[1] != "yes":
         raise Denied("renewal_ended" if prior and hit[1] == "ended" else hit[1])
+    if opening:
+        _may_open(original, config[0])       # deleted on another device while Apple was asked
     sid = prior[1]["i"] if prior else secrets.token_hex(8)
     return _cookie(config, original, hit, sid, since), SESSION_S
 
