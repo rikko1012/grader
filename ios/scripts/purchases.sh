@@ -73,8 +73,13 @@ for ios in $wanted; do
   done
   xcrun xcresulttool get test-results tests --path "$work/$ios.xcresult" >"$out/ios-$ios.json" 2>/dev/null || true
   grep -E "PURCHASE iOS|error:|^Test Case.*(passed|failed)|Restarting after|TEST EXECUTE" "$out/ios-$ios.log" | cut -c1-600 | tail -70
-  passed=$(grep -cE "^Test [Cc]ase .* passed" "$out/ios-$ios.log")
-  skipped=$(grep -cE "^Test [Cc]ase .* skipped" "$out/ios-$ios.log")
+  # Counted from the result file. In the log a line of the app can run into the same line, and the case behind it is not seen: run 52066101952 said 66 of 78 where all 78 had passed.
+  passed= skipped=
+  read -r passed skipped <<<"$(python3 scripts/count_cases.py "$out/ios-$ios.json")" || true
+  if [[ -z "$passed" ]]; then
+    passed=$(grep -cE "^Test [Cc]ase .* passed" "$out/ios-$ios.log")
+    skipped=$(grep -cE "^Test [Cc]ase .* skipped" "$out/ios-$ios.log")
+  fi
   grep -E "PURCHASE STORE" "$out/ios-$ios.log" | sort | uniq -c
   # The app opened the way a person opens it: it still runs after half a minute, with a page on the screen.
   started=
