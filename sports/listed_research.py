@@ -16,7 +16,7 @@ import sqlite3
 import zlib
 import time
 
-from history_point import estimate, fantasy, nba_forms, offer_stats
+from history_point import estimate, fantasy, nba_forms, offer_stats, period_forecast
 from history_point.offer_stats import binding
 from . import names, listed, listed_stats as scores, nba_observed, listed_roster, listed_defense, listed_nfl_context as nfl_context
 from . import paired_games
@@ -300,7 +300,7 @@ def _nfl_raw(raw, full):
 
 
 def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=None, nba_cache=None,
-            photo_ids=None, fantasy_parts=None, pair_kicks=None, key_of=binding, ladder_log=None):
+            photo_ids=None, fantasy_parts=None, pair_kicks=None, key_of=binding, ladder_log=None, sums=None):
     # Exact raw boxes recur across games. Cache only their small, unreconciled
     # stat conversions within this read. Team checks get a fresh copy every time.
     small_box = lru_cache(maxsize=192)(_nfl_raw) if lg == "nfl" else None
@@ -526,6 +526,12 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
                 if not scores.number(value):
                     continue
                 samples[group].append((eid, g["start"], value))
+                if sums is not None and scope in period_forecast.PERIODS and stat in period_forecast.STATS.get(lg, ()):
+                    # the same finished games' full, half and quarter results (period_forecast.py)
+                    own = extra.get(pid, {})
+                    trio = [bx.get(stat), *(own.get(s, {}).get(stat) for s in ("first_half", "q1"))]
+                    if all(map(scores.number, trio)):
+                        sums[group] = [a + b for a, b in zip(sums.get(group, (0, 0, 0)), trio)]
                 detail[group].append([g["start"][:10], opponent, value])
                 if (fantasy_parts is not None and stat in offer_stats.FANTASY and start < ended <= fetched
                         and (group in fantasy_parts or len(fantasy_parts) < fantasy.MAX_ROWS)):
@@ -563,6 +569,8 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
         if point and key in prior_only:
             point=dict(point,previous_clubs_only=True)
         results[key] = [pid, detail[group], point]
+        if sums is not None and group in sums:
+            sums[key] = sums[group]
     for key, (pid, view, gid, aid) in (related or {}).items():
         if key not in results and lines[pid, view]:
             supporting[key] = [pid, view, gid, aid, lines[pid, view]]
@@ -810,6 +818,7 @@ def run(root, at=None, seconds=11):
                 db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 5000)
                 with research_periods.Summaries(root, lg) as periods:
                     context, photo_ids, parts = {}, {}, {}
+                    sums = {} if period_forecast.on() else None
                     kicks = {} if lg == "nfl" else None
                     ladder_log = None
                     if not pending and lg == "nfl":
@@ -818,7 +827,8 @@ def run(root, at=None, seconds=11):
                     out = compute(db, lg, inputs, at, deadline, rosters=rosters, periods=periods,
                                   supporting=context, nba_cache=nba_cache, photo_ids=photo_ids, fantasy_parts=parts,
                                   pair_kicks=kicks, key_of=key_of,
-                                  **({"ladder_log": ladder_log} if ladder_log else {}))
+                                  **({"ladder_log": ladder_log} if ladder_log else {}),
+                                  **({"sums": sums} if sums is not None else {}))
                 # Retain an already-computed NFL breakdown before optional
                 # photos and paired games consume the last fraction of a tick.
                 # Never spend more than the existing deadline or wire budget.
@@ -902,6 +912,11 @@ def run(root, at=None, seconds=11):
                     data = ladder_log.append(data, out, at, deadline, WIRE_LIMIT, team, stats)
                 except (TypeError, ValueError, KeyError, IndexError, AttributeError, OverflowError, zlib.error):
                     stats["ladder_period_invalid"] = True
+            if sums:
+                pack = b',"period_sums":' + json.dumps({k: sums[k] for k in out if k in sums}, separators=(",", ":")).encode() + b"}"
+                if len(data) - 1 + len(pack) <= WIRE_LIMIT:
+                    data = data[:-1] + pack
+                    stats["period_sums_bytes"] = len(pack)
             tmp.write_bytes(data)
             os.replace(tmp, final)
             stats.update(ready=len(out.keys() & active), file_bytes=len(data), age=0)

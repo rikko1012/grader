@@ -166,6 +166,7 @@ SWITCHES = (
     Switch("SPORTS_PREBUILT_ON_DEMAND", _S, "The slip pool of the old /sports page is built only while something asks for it."),
     Switch("SPORTS_EVENT_MARKS", _S, "Results and ledger: counts per settled game are kept, only new rows are read."),
     Switch("SPORTS_RESULTS_FPS_NEW", _S, "Results: only newly shown grades are read, not every one."),
+    Switch("SPORTS_PROJ_PERIOD_1227", _BOTH, "NFL and NBA quarter and half lines: a projection from the player's full-game forecast. Stake 0U."),
     Switch("SPORTS_RESULTS_KEEP", _S, "Results: the public file stays while nothing it is made of changed (at most 3 hours)."),
     Switch("SPORTS_WITHOUT_KEPT", _S, "Sheets: who played and who was on which team is kept between builds, only new rows are read."),
     Switch("SPORTS_SCHED_TABLE", _S, "Jobs keep their due times over a restart instead of all starting again."),
