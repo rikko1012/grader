@@ -196,7 +196,7 @@ def _locks(doc):
 
 
 def _extras(doc, block, room, now, previous, directory, deadline, max_rows, locks_from, nhl_handoff=None,
-            nhl_said=None):
+            said=None):
     from . import member
     at, sport = block["seen"], doc["sport"]
     primary = {_group(r["offer"]) for r in doc["rows"]}
@@ -295,10 +295,10 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         options = {"nhl_prices": True, "metrics": metrics} if sport == "nhl" else {}
         if sport == "nhl" and nhl_handoff is not None:
             options["nhl_handoff"] = nhl_handoff
-        if sport == "nhl" and nhl_said is not None:
-            options["nhl_said"] = nhl_said
         if sport == "cfb":
             options = {"cfb_prices": True, "metrics": metrics}
+        if said is not None:
+            options["said"] = said
         member_research.attach(directory, sport, bare, member._iso(now), room, deadline-time.monotonic(), **options)
         if college is not None:
             for name in ("history_time_deferred", "history_size_deferred", "cfb_elapsed_ms", "cfb_box_reads",
@@ -368,7 +368,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
 
 
 def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previous=None, max_rows=7000, locks_from=None,
-           nhl_handoff=None, nhl_said=None):
+           nhl_handoff=None, said=None):
     """Spend only the remaining room, after primary quotes and their histories."""
     doc.pop("pp_period_prices", None)
     if not sources and not (previous or {}).get("research_prices"):
@@ -416,7 +416,7 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                     current["other"] = list(wire.groups(doc["sport"],block["other"]))
                 else:
                     current["other"] = _extras(doc, block, spare, now, previous, directory, deadline,
-                                               max_rows, locks_from or previous, nhl_handoff, nhl_said)
+                                               max_rows, locks_from or previous, nhl_handoff, said)
             size = len(_encode(current)) + 32
             if size <= room and (main or current["other"]):
                 result[app] = current

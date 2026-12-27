@@ -964,18 +964,17 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     nhl_reuse = ({"nhl_handoff": {}} if sport == "nhl" and price_sources
                  and env.get("SCOUT_RESEARCH_1220") != "0" and env.get("SPORTS_NHL_PP_REUSE_1226", "1") == "1" else {})
     said = None
-    if sport == "nhl" and src_ok:
-        from . import nhl_link_keep
-        if nhl_link_keep.mode(env) != "0":
-            said = nhl_link_keep.Said()                 # the lines this pass reached and found without a match
-            nhl_reuse["nhl_said"] = said
+    if sport in ("nhl", "cfb") and src_ok:
+        from . import link_keep
+        if link_keep.mode(sport, env) != "0":
+            said = link_keep.Said()                     # the lines this pass reached and found without a match
     if src_ok and rows and (root / sport / "history.db").exists():
         # Use spare bytes for exact-opponent meetings and map forecasts after every offer has its place.
         try:
             from . import member_research
             n = member_research.attach(root / sport, sport, rows, _iso(now),
                                        max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0),
-                                       metrics=counts, **nhl_reuse,
+                                       metrics=counts, **nhl_reuse, **({"said": said} if said and sport == "nhl" else {}),
                                        **({"pending_hockey": pending_hockey} if pending_hockey and
                                           (pending_hockey.n or pending_hockey.position_links) else {}),
                                        **({"form_deadline":form_deadline} if sport in ("nhl", "cfb") else {}),
@@ -1056,7 +1055,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         from . import price_options
         directory = root / sport if src_ok and (root / sport / "history.db").exists() else None
         price_options.attach(doc, price_sources, now, max_bytes, directory=directory,
-                             seconds=budget_s - (clock()-t0) - .15, max_rows=max_rows, **nhl_reuse)
+                             seconds=budget_s - (clock()-t0) - .15, max_rows=max_rows, **nhl_reuse,
+                             **({"said": said} if said else {}))
     if (pending_hockey and (pending_hockey.done or pending_hockey.position_forms)
             and not counts.get("research_unavailable") and budget_s - (clock()-t0) > .25):
         try:

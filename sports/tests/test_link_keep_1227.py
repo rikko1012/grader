@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from offer_contracts import new_sports_prices as wire, nhl_period
-from sports.new_sports import current_quotes, member, member_research, nhl_link_keep as keep, store
+from sports.new_sports import current_quotes, link_keep as keep, member, member_research, research, splits, store
 from sports.tests.test_new_sports_member_1211 import on
 from sports.tests.test_pp_nhl_period_research_1226 import NOW, item, offer, setup
 
@@ -29,11 +29,20 @@ def ud(who, offer_id, stat="goals", **kw):
     return dict(o, **kw)
 
 
+NHL_SWITCH, CFB_SWITCH = "SPORTS_NHL_LINK_KEEP_1227", "SPORTS_CFB_LINK_KEEP_1227"
+
+
+def forget():
+    for sport, memory in keep._MEMORY.items():
+        memory.__init__(sport)
+
+
 class Service:
     """The collector's two files, the pass that writes the snapshot, and the reader the board asks."""
+    sport = "nhl"
 
     def __init__(self, root, monkeypatch):
-        self.root, self.folder, self.monkeypatch = root, root / "nhl", monkeypatch
+        self.root, self.folder, self.monkeypatch = root, root / self.sport, monkeypatch
         self.events, self.players = deepcopy(member_research.discover.load())
         monkeypatch.setattr(member_research.discover, "load", lambda *a: (self.events, self.players))
         self.players.append(dict(self.players[0], id=THREE, name="Second Player"))
@@ -45,10 +54,10 @@ class Service:
     def quotes(self, t):
         at = wire.iso(NOW.timestamp() + t)
         other = [item(dict(o, observed_at=at)) for o in self.pp]
-        block = dict(sport="nhl", platform=wire.PP, seen=at, main={}, other=other)
+        block = dict(sport=self.sport, platform=wire.PP, seen=at, main={}, other=other)
         for name, app, offers in (("offers.json", wire.PP, []), ("underdog-offers.json", wire.UD, self.ud)):
             offers = [dict(o, observed_at=at) for o in offers]
-            member.write(self.folder / name, dict(sport="nhl", inventory_v=1, platform=app, built_at=at, offers=offers,
+            member.write(self.folder / name, dict(sport=self.sport, inventory_v=1, platform=app, built_at=at, offers=offers,
                                                   received=len(offers) + 9, inventory_rows=len(offers),
                                                   **({"research_prices": block} if app == wire.PP else {})))
 
@@ -71,17 +80,17 @@ class Service:
             if not reach:
                 m.setattr(member_research, "_attach", lambda *a: 0)
             m.setattr(member, "source_success", lambda *a: now.timestamp() - 12)
-            doc = member.build(self.root, "nhl", now=now, env=self.env)
+            doc = member.build(self.root, self.sport, now=now, env=self.env)
         member.write(self.folder / member.SNAPSHOT_NAME, doc)
         return doc
 
     def board(self, t):
         now = NOW + timedelta(seconds=t)
-        doc = current_quotes.current(self.root, "nhl", self.env, now)
+        doc = current_quotes.current(self.root, self.sport, self.env, now)
         found = {r["offer"]["offer_id"]: r for r in doc["rows"]}
         block = doc["research_prices"][wire.PP]
         for x in block["other"]:
-            row = wire.extra("nhl", block["seen"], x, now.timestamp())
+            row = wire.extra(self.sport, block["seen"], x, now.timestamp())
             assert row, "a kept proof may never cost the line itself"
             found[row[0]["offer"]["offer_id"]] = row[0]
         assert len(found) == len(self.pp) + len(self.ud)
@@ -108,15 +117,15 @@ def service(games, tmp_path, monkeypatch):
     shutil.copytree(games[0], tmp_path / "nhl")
     monkeypatch.setattr(member_research.discover, "load", lambda *a: games[1])
     monkeypatch.setattr(member.os, "fsync", lambda fd: None)
-    for name in ("SCOUT_RESEARCH_1220", "SCOUT_PP_LADDERS", "SCOUT_PP_PERIOD_PRICES", keep.SWITCH):
+    for name in ("SCOUT_RESEARCH_1220", "SCOUT_PP_LADDERS", "SCOUT_PP_PERIOD_PRICES", NHL_SWITCH, CFB_SWITCH):
         monkeypatch.setenv(name, "1")
     for d in (member._BOARD, member._READ, current_quotes._CACHE):
         d.clear()
-    keep._MEMORY.__init__()
+    forget()
     yield Service(tmp_path, monkeypatch)
     for d in (member._BOARD, member._READ, current_quotes._CACHE):
         d.clear()
-    keep._MEMORY.__init__()
+    forget()
 
 
 def test_line_the_pass_did_not_reach_keeps_player_game_and_games(service):
@@ -252,7 +261,7 @@ def test_restart_and_a_gap_in_the_answers_remember_nothing(service):
     assert not service.games(131)
     service.work(260)
     service.board(261)
-    keep._MEMORY.__init__()
+    forget()
     current_quotes._CACHE.clear()
     service.work(390, reach=0)
     assert not service.games(391)
@@ -295,25 +304,27 @@ def test_first_period_proof_is_checked_again_and_still_ends(service):
     assert row["period_until"] == wire.ts(checked) + wire.ANALYSIS_LIFE
     assert wire.ts(checked) <= NOW.timestamp() + 131
     # The source's own times stay the ones that were read, and they still end the proof.
-    assert row["research_log"]["nhl_1p"][1] == keep._MEMORY.lines[wire.rid(row["offer"])].log["nhl_1p"][1]
-    line = keep._MEMORY.lines[wire.rid(row["offer"])]
+    assert row["research_log"]["nhl_1p"][1] == keep._MEMORY["nhl"].lines[wire.rid(row["offer"])].log["nhl_1p"][1]
+    line = keep._MEMORY["nhl"].lines[wire.rid(row["offer"])]
     line.log["nhl_1p"][1][4] = wire.iso(NOW.timestamp() - 21600)
     service.quotes(200)
     assert "5" not in service.games(201)
 
 
-def test_newer_prices_after_the_old_limit_do_not_empty_the_board(service):
+@pytest.mark.parametrize("t", [178, 250])       # just before and well after the last document is too old to be read
+def test_newer_prices_after_the_old_limit_do_not_empty_the_board(service, t):
     service.work(0)
     service.board(1)
-    service.quotes(178)
-    assert set(service.games(179)) == ALL
-    doc = current_quotes.current(service.root, "nhl", service.env, NOW + timedelta(seconds=179))
-    assert doc["counts"]["nhl_pp_sent_logs"] == 6
+    service.quotes(t)
+    assert set(service.games(t + 1)) == ALL
+    doc = current_quotes.current(service.root, "nhl", service.env, NOW + timedelta(seconds=t + 1))
+    if t == 178:
+        assert doc["counts"]["nhl_pp_sent_logs"] == 6
 
 
 def test_full_leaves_first_period_as_before(service, monkeypatch):
-    monkeypatch.setenv(keep.SWITCH, "full")
-    service.env = dict(service.env, **{keep.SWITCH: "full"})
+    monkeypatch.setenv(NHL_SWITCH, "full")
+    service.env = dict(service.env, **{NHL_SWITCH: "full"})
     service.work(0)
     service.board(1)
     service.work(130, reach=0)
@@ -321,14 +332,14 @@ def test_full_leaves_first_period_as_before(service, monkeypatch):
 
 
 def test_switch_off_is_the_board_of_before(service, monkeypatch):
-    monkeypatch.setenv(keep.SWITCH, "0")
-    service.env = dict(service.env, **{keep.SWITCH: "0"})
+    monkeypatch.setenv(NHL_SWITCH, "0")
+    service.env = dict(service.env, **{NHL_SWITCH: "0"})
     service.work(0)
     assert set(service.games(1)) == ALL
     assert not (service.folder / keep.NAME).exists()
     service.work(130, reach=0)
     assert not service.games(131)
-    assert not keep._MEMORY.lines
+    assert not keep._MEMORY["nhl"].lines
 
 
 def test_the_snapshot_and_the_last_answer_are_never_written_into(service):
@@ -359,3 +370,154 @@ def test_no_more_reads_or_requests(service, monkeypatch):
     service.work(130, reach=0)
     monkeypatch.setattr(store, "history", lambda *a, **k: pytest.fail("a board read may not open a history store"))
     assert set(service.games(131)) == ALL
+
+
+# ---------------------------------------------------------------- the shapes that were lost on Dec 27 (names and ids made up)
+
+def raw(doc):
+    """What the pass itself proved: {offer id: log or None} of the alternate groups, in the order of the document."""
+    return {x[0][wire.OFFER.index("offer_id")]: x[2] and x[2][3] for x in doc["research_prices"][wire.PP]["other"]}
+
+
+def test_hockey_slate_cut_inside_its_second_game(service):
+    """Goblin and demon groups of two games, first periods, a book with both sides. The clock ends in game two."""
+    late = wire.iso(wire.ts(offer()["start"]) + 7200)
+    service.events.append(dict(service.events[0], id="nhl:nhl:901", start=late,
+                               teams=[dict(id=3, aliases=["CCC"]), dict(id=9, aliases=["DDD"])]))
+    service.players[1].update(team_id=3)
+    second = dict(team="CCC", opponent="DDD", teams=["CCC", "DDD"], team_name="Charlie", opponent_name="Delta",
+                  match="CCC @ DDD", start=late)
+    markets = ("goals", "assists", "points", "shots_on_goal")
+    service.pp = [pp(4, 100 + i, k, variant=v, line=n) for i, (k, v, n) in enumerate(zip(markets, ("demon", "goblin") * 2, (2.5, .5) * 2))]
+    service.pp += [pp(3, 200 + i, k, event_id="nhl:prizepicks:902", variant="demon", line=2.5, **second) for i, k in enumerate(markets)]
+    service.pp += [pp(4, 300 + i, k, "first_period") for i, k in enumerate(markets)]
+    service.pp += [pp(3, 400 + i, k, "first_period", event_id="nhl:prizepicks:902", **second) for i, k in enumerate(markets)]
+    service.ud = [ud(4, "u%d" % i, k) for i, k in enumerate(markets[:3])]
+    service.ud += [ud(3, "w%d" % i, k, **dict(second, event_id="nhl:underdog:78")) for i, k in enumerate(markets[:3])]
+    everything = {o["offer_id"] for o in service.pp + service.ud}
+    service.work(0)
+    first = service.board(1)
+    assert {k for k, r in first.items() if r.get("research_log")} == everything
+    proven = {k for k, log in raw(service.work(130, reach=5)).items() if log}
+    assert {k for k in proven if k < "300"} == {"100", "101", "102", "103", "200"}      # all of game one, one line of game two
+    now = service.board(131)
+    for k, row in now.items():
+        log, old = row["research_log"], first[k]["research_log"]
+        assert (log["player_id"], log["event_id"], log["games"]) == (old["player_id"], old["event_id"], old["games"])
+        assert (log["player_id"], log["event_id"]) == ((THREE, "nhl:nhl:901") if k[0] in "24w" else (FOUR, "nhl:nhl:900"))
+
+
+class College(Service):
+    sport = "cfb"
+
+    def __init__(self, root, monkeypatch):
+        self.root, self.folder, self.monkeypatch = root, root / "cfb", monkeypatch
+        (self.folder / "splits").mkdir(parents=True)
+        for path in (self.folder / "history.db", self.folder / "splits" / "history.db"):
+            path.touch()
+        start, at = offer()["start"], wire.iso(NOW.timestamp() - 3600)
+        self.late = wire.iso(wire.ts(start) + 86400)
+        self.events = [dict(sport="cfb", id="cfb:espn:900", source="espn", observed_at=at, start=start, status="scheduled",
+                            teams=[dict(id="1", aliases=["AAA"]), dict(id="2", aliases=["BBB"])]),
+                       dict(sport="cfb", id="cfb:espn:901", source="espn", observed_at=at, start=self.late, status="scheduled",
+                            teams=[dict(id="3", aliases=["CCC"]), dict(id="4", aliases=["DDD"])])]
+        self.players = [dict(sport="cfb", id="cfb:espn:31", name="Made Up", team_id="1", observed_at=at, role="WR"),
+                        dict(sport="cfb", id="cfb:espn:32", name="Not Real", team_id="3", observed_at=at, role="RB")]
+        monkeypatch.setattr(member_research.discover, "load", lambda *a: (self.events, self.players))
+        boxes, detail = {}, {}
+        for n, p in enumerate(self.players):
+            boxes[p["id"]] = [dict(sport="cfb", source="espn", event_id=f"cfb:espn:{150 - i}", player_id=p["id"], scope="full_game",
+                                   start=wire.iso(NOW.timestamp() - 86400 * (7 * i + 3)), known_at=at, observed_at=at, team="AAA",
+                                   opponent="ZZZ", stats={k: (i + n) % 3 for k in research.MARKETS["cfb"]},
+                                   context={"opponent_id": "22", "completed": True}) for i in range(6)]
+            detail[p["id"]] = [splits._detail(b, {splits.ANYTIME: b["stats"]["rec_td"], "first_half:rec_yds": 40 + i}, at)
+                               for i, b in enumerate(boxes[p["id"]])]
+            for d in detail[p["id"]]:
+                d["context"]["pp_td_proof"] = "espn.scorer.1"
+
+        @contextmanager
+        def batch(**kw):
+            yield lambda path, sport, pid, n, as_of: (detail if "splits" in str(path) else boxes).get(pid, [])
+        monkeypatch.setattr(store, "history_batch", batch)
+        lines = (("pp_anytime_td", "Anytime TDs", "full_game", "demon", 2.5), ("rec_td", "Receiving TDs", "full_game", "demon", .5),
+                 ("rec", "Receptions", "full_game", "goblin", 2.5), ("rec_yds", "1H Receiving Yards", "first_half", "goblin", 19.5))
+        self.pp, self.ud = [], []
+        for n, p in enumerate(self.players):
+            a, b = ("AAA", "BBB") if n == 0 else ("CCC", "DDD")
+            for i, (stat, label, scope, kind, line) in enumerate(lines):
+                self.pp.append(dict(sport="cfb", platform=wire.PP, stat=stat, scope=scope, label=label, variant=kind, line=line,
+                                    offer_id=str(100 * (n + 1) + i), event_id=f"cfb:prizepicks:{8 + n}",
+                                    player_id=f"cfb:prizepicks:{41 + n}", start=start if n == 0 else self.late, player=p["name"],
+                                    team=a, opponent=b, teams=[a, b], team_name=a, opponent_name=b, match=a + " @ " + b,
+                                    role=p["role"], sides={"over": {"multiplier": None}}, revision="abcdef"[i] * 64))
+        self.env = on("cfb")
+
+
+@pytest.fixture
+def college(tmp_path, monkeypatch):
+    for name in ("SCOUT_RESEARCH_1220", "SCOUT_PP_LADDERS", "SCOUT_PP_PERIOD_PRICES", NHL_SWITCH, CFB_SWITCH):
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setattr(member.os, "fsync", lambda fd: None)
+    for d in (member._BOARD, member._READ, current_quotes._CACHE):
+        d.clear()
+    forget()
+    yield College(tmp_path, monkeypatch)
+    for d in (member._BOARD, member._READ, current_quotes._CACHE):
+        d.clear()
+    forget()
+
+
+GAME1, GAME2 = {"100", "101", "102", "103"}, {"200", "201", "202", "203"}
+
+
+def test_college_slate_cut_inside_its_second_game(college):
+    import workspace_newsports as web
+    college.work(0)
+    first = college.board(1)
+    assert {k for k, r in first.items() if r.get("research_log")} == GAME1 | GAME2
+    doc = college.work(130, reach=5)
+    assert {k for k, log in raw(doc).items() if log} == GAME1 | {"200"}
+    for k, row in college.board(131).items():
+        log, old = row["research_log"], first[k]
+        assert (log["player_id"], log["event_id"]) == (("cfb:espn:31", "cfb:espn:900") if k in GAME1 else ("cfb:espn:32", "cfb:espn:901"))
+        new, was = web._ladder_record(row, "cfb", 2), web._ladder_record(old, "cfb", 2)
+        assert new["history"]["l10"]["n"] == 6
+        for part in ("player", "event", "history", "market", "scout"):
+            assert new[part] == was[part]
+        assert not new["slip_ok"] and new["scout"]["grade"] is None and not new["scout"]["units"]
+
+
+def test_college_refusal_change_and_end(college):
+    college.work(0)
+    college.board(1)
+    college.pp[4] = dict(college.pp[4], revision="9" * 64)      # another offer now
+    college.pp[5] = dict(college.pp[5], player_id="cfb:prizepicks:99")
+    college.work(130, reach=0)
+    assert set(college.games(131)) == GAME1 | {"202", "203"}
+    del college.players[1]
+    college.work(260)
+    assert set(college.games(261)) == GAME1
+    college.work(390, reach=0)
+    assert set(college.games(391)) == GAME1
+    college.work(260 + keep.LIFE, reach=0)
+    assert not college.games(261 + keep.LIFE)
+
+
+def test_college_has_its_own_switch(college):
+    college.env = dict(college.env, **{CFB_SWITCH: "0"})
+    college.work(0)
+    college.board(1)
+    college.work(130, reach=0)
+    assert not college.games(131) and not (college.folder / keep.NAME).exists()
+
+
+def test_hockey_does_not_listen_to_the_college_switch(service):
+    service.env = dict(service.env, **{CFB_SWITCH: "0"})
+    service.work(0)
+    service.board(1)
+    service.work(130, reach=0)
+    assert set(service.games(131)) == ALL
+
+
+def test_other_sports_are_not_touched():
+    assert set(keep.SWITCH) == {"nhl", "cfb"}

@@ -306,7 +306,7 @@ def _nhl_repeats(rows):
 
 
 def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
-           form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False, nhl_handoff=None, nhl_said=None):
+           form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False, nhl_handoff=None, said=None):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
     prepared = []
     with store.history_batch(reuse_nhl=(sport == "nhl"), reuse_cfb=(sport == "cfb")) as history:
@@ -317,10 +317,10 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
             history.collect_nhl_splits(directory / "splits" / "history.db", as_of)
         try:
             result = _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs,
-                             form_deadline, pending_hockey, nhl_prices, cfb_prices, prepared, nhl_said)
+                             form_deadline, pending_hockey, nhl_prices, cfb_prices, prepared, said)
         except Exception:
-            if nhl_said is not None:
-                nhl_said.stopped()
+            if said is not None:
+                said.stopped()
             raise
         if bind and not nhl_prices:
             bind(nhl_handoff, as_of, False)
@@ -701,7 +701,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             break
         o = row["offer"]
         if said is not None and not warm:
-            said.tried(row)             # from here on, no log = no match (nhl_link_keep)
+            said.tried(row)             # from here on, no log = no match (link_keep)
         if sport == "cfb" and o.get("pair"):
             from . import cfb_pairs
             try:

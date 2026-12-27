@@ -466,9 +466,9 @@ def current(root, sport, env, now=None):
         if captures and result and research_on and (any(price_sources.values()) or (base or {}).get("research_prices")):
             from . import price_options
             price_options.attach(result, price_sources, now, m.MAX_BYTES, previous=base, locks_from=prior)
-        if sport == "nhl" and research_on:
-            from . import nhl_link_keep
-            result = nhl_link_keep.keep(directory, prior, result, now, m.MAX_BYTES, env=env)
+        if sport in ("nhl", "cfb") and research_on:
+            from . import link_keep
+            result = link_keep.keep(sport, directory, prior, result, now, m.MAX_BYTES, env=env)
         if result:
             _CACHE[sport] = (key, prior, result)
         else:

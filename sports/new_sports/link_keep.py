@@ -1,8 +1,9 @@
-"""A hockey line keeps its proven player, game and past games through a pass that did not get to it.
+"""A hockey or college football line keeps its proven player, game and past games through a pass that did not get to it.
 
-Every pass links every line again: about 1,130 PrizePicks goblin/demon groups inside 3 s, and the ordinary lines before them.
-What the clock left over went out with no link at all, and the next document replaced the good one (Dec 27: 773 lines of the
-12:17:50 pass, every line behind the fourth game). member.build has no earlier document to look at, by design.
+Every pass links every line again: about 1,130 hockey and 960 college PrizePicks goblin/demon groups, 3 s for each sport, and
+the ordinary lines before them. What the clock left over went out with no link at all, and the next document replaced the good
+one (Dec 27: 773 hockey lines of the 12:17:50 pass, every line behind the fourth game; 459 college lines at 11:50:50).
+member.build has no earlier document to look at, by design.
 
 Two halves. No request, no database read, nothing for the pass to wait for:
  * the pass notes the lines it REACHED and found without a match (Said -> a small file beside the snapshot). A line that ran
@@ -16,7 +17,10 @@ A pass this process never saw (restart, a gap in the list) = nothing is remember
 The first-period proof is sealed to the time it was checked. It is checked again here, with its own source times, and sealed
 to this answer; the 15 minutes still count from the pass that read the games.
 
-SPORTS_NHL_LINK_KEEP_1227: "1" (default); "full" = no first-period line is kept; "0" = as before, no file, no memory.
+College football: the PrizePicks goblin/demon groups only. Its ordinary lines were never lost and stay as they are.
+
+SPORTS_NHL_LINK_KEEP_1227 and SPORTS_CFB_LINK_KEEP_1227, each on its own: "1" (default); "0" = as before, no file, no memory;
+"full" (hockey) = no first-period line is kept.
 """
 import json
 import os
@@ -24,8 +28,9 @@ from pathlib import Path
 
 from offer_contracts import new_sports_prices as wire, nhl_period
 
-SWITCH = "SPORTS_NHL_LINK_KEEP_1227"
-NAME = ".nhl-pass-answers-v1.json"
+SWITCH = {"nhl": "SPORTS_NHL_LINK_KEEP_1227", "cfb": "SPORTS_CFB_LINK_KEEP_1227"}
+OFFICIAL = {"nhl": "nhl:nhl:", "cfb": "cfb:espn:"}       # ids of the league's own source, never a book's
+NAME = ".pass-answers-v1.json"
 LIFE = 900              # since the pass that read the games
 PASSES = 8              # answers of earlier passes, for a reader that did not see each document
 LIMIT = 1_000_000
@@ -35,8 +40,8 @@ OTHER = ("schedule_difference", "participants", "late_roster_at", "prior_only", 
 BAD = (TypeError, AttributeError, ValueError, OSError, KeyError, IndexError, OverflowError)
 
 
-def mode(env=None):
-    value = (os.environ if env is None else env).get(SWITCH, "1")
+def mode(sport, env=None):
+    value = (os.environ if env is None else env).get(SWITCH[sport], "1")
     return value if value in ("1", "full") else "0"
 
 
@@ -107,7 +112,8 @@ class _Line:
 
 
 class _Memory:
-    def __init__(self):
+    def __init__(self, sport):
+        self.sport = sport
         self.directory = self.doc = self.built = None
         self.lines = {}
 
@@ -139,19 +145,22 @@ class _Memory:
                 bound(*who, row.get("identity") or {})
                 continue
             bound(*who, row.get("link") or {})
+            if self.sport != "nhl":
+                bound(*who, row.get("research_log") or {})
+                continue
             offer, lock, log = [o.get(k) for k in MAIN], row.get("source_lock"), row.get("research_log")
             listed[row["row_id"]] = offer, lock
-            if log and _sound(log, o):
+            if log and _sound(self.sport, log, o):
                 bound(*who, log)
                 fresh[row["row_id"]] = _Line(offer, row.get("link"), log, wire.ts(row["quote"]["evaluated_at"]), lock, who)
         block = (doc.get("research_prices") or {}).get(wire.PP) or {}
-        for compact, _, proof in wire.groups("nhl", block.get("other", ())):
+        for compact, _, proof in wire.groups(self.sport, block.get("other", ())):
             o = dict(zip(wire.OFFER, compact))
-            rid = _rid(o)
+            rid = _rid(self.sport, o)
             _, checked, lock, log = proof or (None,) * 4
             who = wire.PP, o["event_id"], o["player_id"]
             listed[rid] = compact, lock
-            if log and _sound(log, o):
+            if log and _sound(self.sport, log, o):
                 bound(*who, log)
                 fresh[rid] = _Line(compact, None, log, wire.ts(checked), lock, who)
         # A proven line that now has no match: his other lines need a proof of this pass, and so does a game with no line left.
@@ -171,16 +180,17 @@ class _Memory:
         self.directory, self.doc, self.built, self.lines = directory, doc, built, lines
 
 
-_MEMORY = _Memory()
+_MEMORY = {sport: _Memory(sport) for sport in SWITCH}
 
 
-def _sound(log, o):
-    return ((log["scope"], log["stat"]) == (o["scope"], o["stat"]) and isinstance(log["games"], list) and 0 < len(log["games"]) <= 20
-            and not any(log.get(k) for k in OTHER))
+def _sound(sport, log, o):
+    return (all(str(log[k]).startswith(OFFICIAL[sport]) for k in ("event_id", "player_id"))
+            and (log["scope"], log["stat"]) == (o["scope"], o["stat"])
+            and isinstance(log["games"], list) and 0 < len(log["games"]) <= 20 and not any(log.get(k) for k in OTHER))
 
 
-def _rid(o):
-    return wire.rid(dict(sport="nhl", platform=wire.PP, offer_id=o["offer_id"]))
+def _rid(sport, o):
+    return wire.rid(dict(sport=sport, platform=wire.PP, offer_id=o["offer_id"]))
 
 
 def _current(line, now):
@@ -188,11 +198,11 @@ def _current(line, now):
             and wire.ts(line.log["games"][0][1]) < line.at)
 
 
-def _proof(compact, line, seen, now, period):
+def _proof(sport, compact, line, seen, now, period):
     """The four fields the board already reads, with the checks it makes itself (a refused proof would cost the line)."""
     checked = wire.iso(max(wire.ts(seen), now - 5))         # the board's clock may be a moment behind this one
     if period:
-        o = wire.unpack("nhl", seen, compact)
+        o = wire.unpack(sport, seen, compact)
         evidence = line.log["nhl_1p"][1]
         log = dict(line.log)
         log["nhl_1p"] = [nhl_period.seal(o, log, checked, evidence), evidence]
@@ -200,7 +210,7 @@ def _proof(compact, line, seen, now, period):
             return
     else:
         log = dict(line.log, history_at=wire.iso(line.at))
-    return [wire.digest(["nhl", seen, compact, checked, line.lock, log]), checked, line.lock, log]
+    return [wire.digest([sport, seen, compact, checked, line.lock, log]), checked, line.lock, log]
 
 
 def _row(row, line):
@@ -212,26 +222,25 @@ def _row(row, line):
     return dict(row, research_log=dict(log, history_at=wire.iso(line.at)), **({"link": line.link} if line.link else {}))
 
 
-def keep(directory, prior, result, now, room, *, env=None):
+def keep(sport, directory, prior, result, now, room, *, env=None):
     """`result` as it is, or a copy with the proofs of the lines the pass did not reach. Under the caller's lock."""
-    how = mode(env)
+    how, memory = mode(sport, env), _MEMORY[sport]
     if how == "0" or not prior or not result:
-        _MEMORY.__init__()
+        memory.__init__(sport)
         return result
     try:
-        _MEMORY.follow(str(directory), prior)
-        return _fill(result, now.timestamp(), room, how)
+        memory.follow(str(directory), prior)
+        return _fill(memory, result, now.timestamp(), room, how)
     except BAD:
-        _MEMORY.__init__()          # an unreadable document proves nothing about the last one
+        memory.__init__(sport)          # an unreadable document proves nothing about the last one
         return result
 
 
-def _fill(result, now, room, how):
+def _fill(memory, result, now, room, how):
     from .member import _canon
-    lines = _MEMORY.lines
+    sport, lines = memory.sport, memory.lines
     block = (result.get("research_prices") or {}).get(wire.PP)
     rows, others, used = {}, {}, 0
-    first = wire.PERIOD_SCOPE["nhl"]
     scope = wire.OFFER.index("scope")
     for i, row in enumerate(result["rows"]):
         line = lines.get(row["row_id"])
@@ -242,16 +251,16 @@ def _fill(result, now, room, how):
     full = period = 0
     for i, item in enumerate(block["other"] if block else ()):
         compact, prices, proof = item
-        late = compact[scope] == first
+        late = sport == "nhl" and compact[scope] == "first_period"
         if proof and proof[3] and not (late and how == "1" and now - wire.ts(proof[1]) > 60):
             continue            # a first-period proof ends 180 s after its check: it is checked again before that
         if late and how != "1":
             continue
-        line = lines.get(_rid(dict(zip(wire.OFFER, compact))))
+        line = lines.get(_rid(sport, dict(zip(wire.OFFER, compact))))
         if not line or line.offer != compact or line.lock != (proof[2] if proof else None) or not _current(line, now):
             continue
         try:
-            new = _proof(compact, line, block["seen"], now, late)
+            new = _proof(sport, compact, line, block["seen"], now, late)
         except BAD:
             continue
         if new:
@@ -271,8 +280,9 @@ def _fill(result, now, room, how):
     if others:
         block = dict(block, other=[others.get(i, x) for i, x in enumerate(block["other"])])
         out["research_prices"] = dict(result["research_prices"], **{wire.PP: block})
-    sent = [x[0][scope] == first for x in (block or {}).get("other", ()) if x[2] and x[2][3]]
+    sent = [x[0][scope] == "first_period" for x in (block or {}).get("other", ()) if x[2] and x[2][3]]
     if "nhl_pp_sent_logs" in out["counts"]:
         out["counts"].update(nhl_pp_sent_logs=len(sent), nhl_pp_1p_sent_logs=sum(sent))
-    out["counts"].update(nhl_links_kept=len(rows), nhl_pp_links_kept=full, nhl_pp_1p_links_kept=period)
+    out["counts"].update({sport + "_pp_links_kept": full}, **({"nhl_links_kept": len(rows), "nhl_pp_1p_links_kept": period}
+                                                             if sport == "nhl" else {}))
     return out
