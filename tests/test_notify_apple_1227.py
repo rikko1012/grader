@@ -184,6 +184,23 @@ def test_nothing_from_the_moment_of_apples_notice_and_again_when_the_plan_is_ren
     assert a.turn(DAY) == []
 
 
+def test_a_refund_is_not_forgotten_by_a_restart_before_the_next_message(a, monkeypatch):
+    me = a.join()
+    a.apple.word[NUMBER] = "ended"
+    a.apple.notice()
+    assert a.turn() == [] and len(a.apple.asked) == 1       # nothing to tell, and asked all the same
+    assert a.turn() == [] and a.rows()[0]["word"] == "ended" and len(a.apple.asked) == 1
+    fresh_lanes(monkeypatch)                                # a deploy: the notice was only in memory
+    a.result(me.m)
+    drop(a.box, a.clock[0])
+    assert a.turn(300) == [] and a.turn() == [] and len(a.apple.asked) == 1
+
+
+def test_without_a_notice_and_without_a_message_nobody_is_asked(a):
+    a.join()
+    assert [a.turn(HOUR) for _ in range(5)] == [[]] * 5 and a.apple.asked == []
+
+
 def test_a_plan_that_ends_without_a_notice_gets_nothing_after_its_last_day(a):
     me = a.join(paid=HOUR * 5)
     a.apple.word[NUMBER] = "ended"
@@ -402,7 +419,7 @@ def test_the_number_goes_with_the_switch(a):
     assert [r["member"] for r in a.rows()] == [other.m]
     wa.subscription(a.box.root, other.m, False)                         # the stop link
     assert a.rows() == []
-    raw = b"".join(p.read_bytes() for p in a.box.root.glob("workspace_alerts.db"))
+    raw = b"".join(p.read_bytes() for p in a.box.root.glob("workspace_alerts.db*"))
     assert NUMBER.encode() not in raw                                   # overwritten in the file, not only unlinked
 
 

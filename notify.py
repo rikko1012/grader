@@ -291,12 +291,12 @@ def plans(db):
 
 
 def _runs(db, r, ask=True):
-    """The plan of this row runs (apple_purchase.standing). Never waits for Apple. ask=False: only writes down what came of an earlier question, and
-    leaves the commit to the caller."""
+    """The plan of this row runs (apple_purchase.standing). Never waits for Apple. ask=False: nothing is to be sent. What is known by now is written
+    down (the commit is the caller's), and Apple is asked only when a notice of its own came."""
     import apple_purchase
 
     def claim(before):                                  # one question, however many processes there are
-        if not ask:
+        if not ask and before <= time.time() - apple_purchase.RECHECK_S:
             return False
         got = db.execute("UPDATE notify_apple SET asked=? WHERE member=? AND asked<=?", (time.time(), r["member"], before)).rowcount
         db.commit()
@@ -315,7 +315,8 @@ def _runs(db, r, ask=True):
 
 
 def _tidy_plans(db, now):
-    """Once a round: what the openings and the last questions brought, and away with every row that is no longer needed."""
+    """Once a round: what the openings, Apple's notices and the last questions brought, and away with every row that is no longer needed. A notice is
+    only in memory: asked about now and written down in the next round, a refund is not forgotten by a restart before the next message."""
     if not apple_on():
         if _have_plans(db):                             # switched off again: so is what was kept for it
             db.execute("PRAGMA secure_delete=ON")
@@ -328,9 +329,10 @@ def _tidy_plans(db, now):
             _keep_plan(db, member, held)
     if _have_plans(db):
         db.commit()
-        for r in db.execute("SELECT * FROM notify_apple WHERE asked > heard").fetchall():
+        for r in plans(db).values():
             _runs(db, r, ask=False)
         _drop_plans(db, "until < ? OR member NOT IN (SELECT member FROM notify_people WHERE live=1)", (now - APPLE_FORGET_S,))
+        db.commit()
 
 
 # ----------------------------------------------------------------------------------------------------------- the settings
