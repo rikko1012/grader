@@ -700,7 +700,11 @@ enum AppleMemberAPI {
                 // A plan that is named after a silence begins with all the pauses if our server cannot take it: collect() starts them anew.
                 let known = !self.awaiting && self.arrived != nil
                 // A task of its own: tries that begin anew end these, but not a question to our server that is on its way.
-                await Task{await self.collect(again:known,quiet:true,opened:true)}.value
+                // It begins a moment later, and a tap can come in between: the same question once more, right before the look.
+                await Task{
+                    guard waits ? self.awaiting:self.operation==op else{return}
+                    await self.collect(again:known,quiet:true,opened:true)
+                }.value
             }
         }
     }
