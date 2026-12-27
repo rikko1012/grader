@@ -4281,8 +4281,10 @@ export function mount(C) {
     if(!doc?.record||!cardAt||r===now||doc.record!==cardRec||C.sameShown(doc.record,now)){cardRec=doc?.record||null;stand(now);return now;}
     return r;
   }
-  /* a pick is made of the row's present numbers: card and row say them first. true = Grader's side, the line or its price is another one now: seen before it is taken */
-  function cardNow(){const r=rec(H.detail),was=r&&held(r);if(!r||was===r)return false;stand(r);paintDetail();return was.scout.side!==r.scout.side||C.offerOf(was)!==C.offerOf(r);}
+  /* a pick is made of the row's present numbers: card and row say them first. true = Grader's side, letter, stake, the line or its price is another one now: seen before it is taken */
+  function cardNow(){const r=rec(H.detail),was=r&&held(r);if(!r||was===r)return false;stand(r);paintDetail();return was.scout.side!==r.scout.side||was.scout.grade!==r.scout.grade||was.scout.units!==r.scout.units||C.offerOf(was)!==C.offerOf(r);}
+  /* Add: what the card did not show yet is shown first, and taken by the next tap */
+  function cardFirst(){if(!cardNow())return false;C.say('This pick just updated. Check it, then add it.');return true;}
   /* When an open card reads its document again after a live step: hundreds of them hear of a regrade in the same seconds, so each reads at a moment of
      its own (350 cards of 50 ms are 18 processor seconds: over 8 s a read took 11 s, over 30 s a tenth, test_live3_1225_dear_load700). A card that
      already waits keeps its moment when more news comes. */
@@ -5629,8 +5631,9 @@ export function mount(C) {
       <h5>What should I verify before tracking?</h5><p>Confirm ${esc(r.market.period_label)}, the ${esc(r.offer.platform_label)} line and offered side, the start time, and any player context. Grader rechecks the exact revision when you track.${s.stake_reason?' '+esc(s.stake_reason):''} <button class="h-link" data-hub="card-tab" data-id="stats">See saved stats</button></p></details>`;
   }
   async function genieAsk(text,allow) {
-    const r=rec(H.detail);if(!r||G.busy)return;
+    if(!rec(H.detail)||G.busy)return;
     const box=$('hub-ask-q'), q=(text||(box?box.value:'')||'').trim();
+    cardNow();const r=rec(H.detail);      /* the answer is about the row's present numbers: the card says them first */
     G.q=q;
     if(!q){G.err='Type a question about this line first.';G.perm=null;paintBody();return;}
     if(allow===undefined&&G.perm?.q===q)return permShow(G.at);
@@ -7822,14 +7825,14 @@ export function mount(C) {
     'genie-again'(){if(G.unsaved&&!G.busy)genieSwitch(G.unsaved.yes);},
     'genie-ai'(){G.guide=true;if(R.me.features?.genie_ai==='yes')return void genieSwitch(false);if(G.busy)return;const at=$('hub-ask-ai')?.getBoundingClientRect();G.perm={q:null};paintBody();permShow(at);},
     'detail-line':chooseCardLine,'detail-retry'(){selectDetail(H.detail);},'history-side'(id){H.histSide=id==='under'?'under':'over';paintDetail();},'history-window'(id){H.histN=Number(id);paintDetail();},'dota-games'(){H.dotaAll=!H.dotaAll;paintBody();},
-    'detail-add-other'(){cardNow();const r=rec(H.detail);if(!r||r.extra||C.oneSided(r)||!r.scout.side||notOffered(r))return;const o=r.scout.side==='over'?'under':'over';
+    'detail-add-other'(){if(cardFirst())return;const r=rec(H.detail);if(!r||r.extra||C.oneSided(r)||!r.scout.side||notOffered(r))return;const o=r.scout.side==='over'?'under':'over';
       if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[o]?.offered||r.offer[r.scout.side]?.offered)return;C.addLeg(r,o);refreshSlip();},
     'add-alt'(id){const r=rec(id),a=offeredAlt(r);if(!a)return;if(C.onSlip(a))return revealSlip(a);C.addLeg(a,nfSide(r));refreshSlip();paintBoard();if(cardOpen())paintDetail();},
-    'detail-add'(){cardNow();const r=rec(H.detail);if(!r||r.extra||r.cs2_research_only)return;if(C.oneSided(r)||offFact(r))return;if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[H.histSide].offered)return;C.addLeg(r,H.histSide);refreshSlip();},
+    'detail-add'(){if(cardFirst())return;const r=rec(H.detail);if(!r||r.extra||r.cs2_research_only)return;if(C.oneSided(r)||offFact(r))return;if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[H.histSide].offered)return;C.addLeg(r,H.histSide);refreshSlip();},
     // alert notices open the same card as the board
     research(id){const r=rec(id);if(!r)return C.say('This offer is no longer on the board. Refresh to see current lines.');if(H.section!=='board')section('board');openCard(id);},
     books(id){openCard(id,'lines');},
-    add(id){if(id===H.detail&&cardNow())return;const r=rec(id);if(!r)return H.research?.exchange?.quoteSheet?.(id);if(r.extra)return openCard(id,'overview');if(infoOnly(r)||notOffered(r))return openCard(id,'overview');if(C.oneSided(r))return openCard(id,'overview');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.scout.side||!r.offer[r.scout.side]?.offered)return openCard(id,'overview');C.addLeg(r,r.scout.side);refreshSlip();},
+    add(id){if(id===H.detail&&cardFirst())return;const r=rec(id);if(!r)return H.research?.exchange?.quoteSheet?.(id);if(r.extra)return openCard(id,'overview');if(infoOnly(r)||notOffered(r))return openCard(id,'overview');if(C.oneSided(r))return openCard(id,'overview');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.scout.side||!r.offer[r.scout.side]?.offered)return openCard(id,'overview');C.addLeg(r,r.scout.side);refreshSlip();},
     /* journey 2026-11-30: a link to this prop (player, market, period, book, line) that any member can open, through sign-in too */
     'copy-link'(id,btn){const r=rec(id);if(!r)return;
       const url=location.origin+'/?'+new URLSearchParams({sport:r.sport,player:r.player.key,stat:r.market.stat,period:r.market.period,book:r.offer.platform,line:String(r.offer.line)}).toString();

@@ -378,6 +378,10 @@
     const c = active, newer = c.doc.record !== opts.doc.record && !opts.doc.kept;
     c.doc = opts.doc;
     c.r = opts.r;
+    if (opts.line !== c.offeredLine) {                          /* the offered line moved under a kept chart: follow it unless the member picked another */
+      if (c.line === c.offeredLine) c.line = opts.line;
+      c.offeredLine = opts.line;
+    }
     if (newer && c.researchState === 'error') load(c);          /* research that did not come is asked for again with the card's own reading */
     /* A regrade gives every open card a new reading at once. Research older than ten minutes is read again beside it, each card at its own
        moment of the five minutes after. */
