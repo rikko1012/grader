@@ -1619,13 +1619,15 @@ def test_single_sided_total_cannot_supply_a_sibling_or_hide_a_changed_clock(tmp_
         assert wn._sibling_workload(modified, "cbb", shared) is None
 
 
+@pytest.mark.parametrize("letter", ["1", "0"])
 @pytest.mark.parametrize("sport,stat", [("cbb", "assists"), ("nhl", "goals")])
-def test_workload_keeps_offered_direction_in_member_grading(tmp_path, monkeypatch, sport, stat):
+def test_workload_keeps_offered_direction_in_member_grading(tmp_path, monkeypatch, sport, stat, letter):
     import grade_every
     import units_all
 
     for flag in ("SCOUT_GRADE_EVERY", "SCOUT_ONE_CHANCE", "SCOUT_PRICE_GUARD"):
         monkeypatch.setenv(flag, "1")
+    monkeypatch.setenv("SCOUT_ONE_SIDED_LETTER", letter)
     _sided_scenario(tmp_path, sport, stat)
     doc = member.build(tmp_path, sport, env=S.on(sport), now=S.NOW)
     records = [wn._record(r, sport) for r in doc["rows"]]
@@ -1644,7 +1646,9 @@ def test_workload_keeps_offered_direction_in_member_grading(tmp_path, monkeypatc
                 fact = sc["offer_fact"]
                 assert fact["kind"] == "model_side_not_offered"
                 assert fact["model_side"] == "under" and fact["actionable"] is False
-                assert (sc["side"], sc["p_side"], sc["grade"]) == (None, None, None)
+                # os-l1: the one side sold is read at its own chance, D at 0U; still no pick
+                want = ("over", pytest.approx(.47), "D") if letter == "1" else (None, None, None)
+                assert (sc["side"], sc["p_side"], sc["grade"]) == want
                 assert (sc["p_over"], sc["p_under"]) == pytest.approx((.47, .53))
                 assert sc["units"] == sc["units_model"] == 0
             else:
