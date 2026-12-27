@@ -113,11 +113,11 @@ def open_view(row):
 def test_not_proven_means_no_better_letter_than_recent_games_give(tmp_path, monkeypatch):
     assert grade_every.form_letter("cfb") == grade_every.form_letter("cfb", False) == grade_every.form_letter("nhl", False) == "Lean"
     ud = {"over": {"multiplier": 1.0}, "under": {"multiplier": 1.0}}
-    doc = build(tmp_path, monkeypatch, [("underdog", "rush_yds", 90.5, ud, "standard")])
-    shown = open_view(doc["rows"][0])
+    row = said(build(tmp_path, monkeypatch, [("underdog", "rush_yds", 45.5, ud, "standard")])["rows"][0], .59)
+    shown = open_view(row)
     assert shown["scout"]["side"] == "under" and shown["scout"]["p_side"] > .56 and shown["scout"]["grade"] == "Lean"
     monkeypatch.setitem(workspace_points.PROVEN, cy.VERSION, True)
-    shown = open_view(doc["rows"][0])
+    shown = open_view(row)
     assert shown["scout"]["grade"] in ("A+", "A", "A-", "B+", "B") and shown["scout"]["units"] == 0
 
 
@@ -229,3 +229,71 @@ def test_role_from_the_box_scores():
     assert cy.role([{"rush_att": 12, "rec": 3}] * 5) == "RB"
     assert cy.role([{"rec": 5}] * 4 + [{"rec": 4, "rush_att": 1}]) == "WR"
     assert cy.role([]) == "WR"
+
+
+UD = {"over": {"multiplier": 1.0}, "under": {"multiplier": 1.0}}
+
+
+def board_and_cards(rows, monkeypatch):
+    """What members see of these rows: {line id: record} of the board, and of every card opened from it."""
+    monkeypatch.setattr(grade_every.time, "time", lambda: T.timestamp())
+    grade_every.reset()
+    recs = [web._bare_record(r, "cfb") for r in rows]
+    key = lambda r: (r["offer"]["platform"], r["offer"]["offer_id"])
+    out = grade_every.board_body("cfb", json.dumps({"sport": "cfb", "records": recs}, separators=(",", ":")).encode(), wait=True)
+    board = {key(r): r for r in json.loads(out)["records"]}
+    cards = {key(r): json.loads(grade_every.card_body("cfb", *key(r), json.dumps({"record": r}).encode()))["record"] for r in recs}
+    grade_every.reset()
+    assert len(board) == len(rows)
+    return board, cards
+
+
+def said(row, p, top=None):
+    """The row with a projection that says `p` for its Under."""
+    packet = dict(row[cy.FIELD], p_under=p, p_over=round(1 - p, 6), p_push=0., projection=row["offer"]["line"] - 1)
+    packet.pop("top")
+    return dict(row, **{cy.FIELD: dict(packet, **({} if top is None else {"top": top}))})
+
+
+def test_an_unproven_projection_prints_no_pick_of_sixty_percent(tmp_path, monkeypatch):
+    rows = build(tmp_path, monkeypatch, [("underdog", "rush_yds", 45.5, UD, "standard"), ("prizepicks", "rush_yds", 60.5, TWO, "demon")])["rows"]
+    first = next(i for i, r in enumerate(rows) if cy.FIELD in r)
+    today = [{k: v for k, v in r.items() if k != cy.FIELD} for r in rows]
+    usual = board_and_cards(today, monkeypatch)
+    for p, stands in ((.59, True), (.5994, True), (.5996, False), (.60, False), (.71, False)):
+        now = [said(r, p) if i == first else r for i, r in enumerate(rows)]
+        board, cards = board_and_cards(now, monkeypatch)
+        assert board == cards
+        if stands:
+            row = next(r for r in board.values() if r["offer"]["line"] == 45.5)
+            assert row["scout"]["p_under"] == p and row["scout"]["model_version"] == cy.VERSION and row["scout"]["grade"] == "Lean"
+        else:                                                # projection, side, chance, letter, words, Track, and the demon beside it
+            assert (board, cards) == usual, p
+    monkeypatch.setitem(workspace_points.PROVEN, cy.VERSION, True)
+    board, cards = board_and_cards([said(r, .71) if i == first else r for i, r in enumerate(rows)], monkeypatch)
+    assert board == cards and next(r for r in board.values() if r["offer"]["line"] == 45.5)["scout"]["p_under"] == .71
+
+
+def test_one_too_sure_line_withholds_the_prop_on_every_app(tmp_path, monkeypatch):
+    near = [("underdog", "rush_yds", 45.5, UD, "standard")]
+    alone = build(tmp_path, monkeypatch, near)["rows"]
+    middle = math.floor(alone[0][cy.FIELD]["projection"]) + .5
+    rows = build(tmp_path, monkeypatch, [("underdog", "rush_yds", middle, UD, "standard"), ("prizepicks", "rush_yds", middle + 90, TWO, "standard")])["rows"]
+    got = {r["offer"]["platform"]: r[cy.FIELD] for r in rows}
+    assert len(got) == 2 and got["underdog"]["top"] == got["prizepicks"]["top"] >= .6 > max(got["underdog"]["p_over"], got["underdog"]["p_under"])
+    assert board_and_cards(rows, monkeypatch) == board_and_cards([{k: v for k, v in r.items() if k != cy.FIELD} for r in rows], monkeypatch)
+    # a line of the other app without a projection of its own does not borrow such a chance either
+    other = next(r for r in rows if r["offer"]["platform"] == "prizepicks")
+    other.pop(cy.FIELD)
+    mine = next(r for r in rows if r["offer"]["platform"] == "underdog")
+    mine[cy.FIELD].pop("top")
+    board, cards = board_and_cards(rows, monkeypatch)
+    plain = grade_every.view(web._bare_record(other, "cfb"), now=T.timestamp())["scout"]
+    shown = {r["offer"]["platform"]: r["scout"] for r in board.values()}
+    assert board == cards and shown["underdog"]["model_version"] == cy.VERSION
+    assert {k: shown["prizepicks"][k] for k in ("side", "p_side", "projection", "ap")} == {k: plain[k] for k in ("side", "p_side", "projection", "ap")} and plain["ap"] != "model"
+
+
+def test_the_pick_of_a_line_sold_on_one_side_is_that_side():
+    p = {"p_over": .3, "p_under": .6, "p_push": .1}
+    assert cy.picked(p, {"over": {}}) == pytest.approx(1 / 3) and cy.picked(p, TWO) == cy.picked(p, ()) == pytest.approx(2 / 3)
