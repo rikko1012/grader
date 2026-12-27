@@ -622,7 +622,7 @@ class Stars:
             old = self.lines.get(key)
             if old is None and offer[2]:                                                    # the match got its own id since: the same offer, no first line
                 before_ = self.offers.get(offer)
-                old = self.lines.get(before_) if before_ and before_[2] == key[2] and before_[4:] == key[4:] else None
+                old = self.lines.get(before_) if before_ and before_ not in cur and before_[2] == key[2] and before_[4:] == key[4:] else None
             told = (ready[unit] and unit in self.known.get(who, ()) and not got["held"] and line is not None
                     and (old is None or (old["line"] is not None and old["line"] != line)))
             if told:

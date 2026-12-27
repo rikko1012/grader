@@ -512,7 +512,7 @@ _BOARDS={'at':None}
 
 def board_gap_s():
     """The boards are read at most this often for messages: parsing the big ones (20 MB each) every minute would hold up page requests."""
-    try:return max(0.0,min(3600.0,float(os.getenv('SCOUT_NOTIFY_BOARD_S','180'))))
+    try:return max(0.0,min(240.0,float(os.getenv('SCOUT_NOTIFY_BOARD_S','180'))))       # notify.STAR_STALE_S is 360: two looks must fit
     except ValueError:return 180.0
 
 
@@ -525,7 +525,8 @@ def _round(srv,api,notify,cursor):
     result,state={'scanned':0,'cursor':cursor},'running'
     notify.before(root,store)
     sports,stars=notify.wanted(root,store)
-    if sports and (cursor or _BOARDS['at'] is None or time.monotonic()-_BOARDS['at']>=board_gap_s()):
+    began=time.monotonic()
+    if sports and (cursor or _BOARDS['at'] is None or began-_BOARDS['at']>=board_gap_s()-5):
         with membudget.optional_turn() as allowed:
             seen={}
             try:
@@ -534,7 +535,7 @@ def _round(srv,api,notify,cursor):
                 try:
                     if not membudget.optional_room():raise _Deferred()
                     result=notify.look(root,store,rows,seen,stars,whop_auth.has_access,after=cursor,sports=sports)
-                    _BOARDS['at']=time.monotonic()
+                    _BOARDS['at']=began
                 finally:del rows
             except _Deferred:state='deferred'
             except Exception as exc:                     # a board that cannot be read keeps nobody's results waiting

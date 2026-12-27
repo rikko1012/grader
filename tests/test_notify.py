@@ -668,6 +668,7 @@ def test_the_round_of_the_background_job(box, monkeypatch):
     monkeypatch.setattr(whop_auth, "has_access", lambda u: True)
     monkeypatch.setattr(notify, "to_whop", box.whop)
     monkeypatch.setattr(notify, "GAP_S", 0)
+    monkeypatch.setenv("SCOUT_NOTIFY_BOARD_S", "0")                 # every round (the pause between two reads: test_notify_repairs_1227)
     reads, room = [], [True]
     monkeypatch.setattr(membudget, "optional_turn", lambda: contextlib.nullcontext(room[0]))
     monkeypatch.setattr(membudget, "optional_room", lambda: room[0])

@@ -394,7 +394,7 @@ def _send_web(root, row, msg, now):
     if code in (404, 410):
         return "gone"
     _said("web push", f"{urlsplit(to['endpoint']).hostname.split('.', 1)[-1]} answered {code}")
-    return "busy" if code == 429 or code >= 500 else "refused" if 400 <= code < 500 else "failed"
+    return "busy" if code in (429, 503) else "refused" if 400 <= code < 500 else "failed"             # another 5xx: it may have got through
 
 
 # ---------------------------------------------------------------------------------------------------------------- Apple
@@ -513,7 +513,7 @@ def send(root, member, note, now=None):
     for r in rows:
         what, env = _send_apns(r, msg, now) if r["kind"] == "apns" else (_send_web(root, r, msg, now), None)
         out["failed" if what in ("refused", "busy") else what] += 1
-        if what == "busy":
+        if what in ("refused", "busy"):             # certainly not delivered: the planner may tell it later
             out["busy"] = out.get("busy", 0) + 1
         said.append((r, what, env))
     if any(what == "gone" or what == "refused" or env or (what == "sent" and r["fails"]) for r, what, env in said):

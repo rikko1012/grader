@@ -146,3 +146,21 @@ def test_the_boards_are_read_every_three_minutes_the_results_every_minute(monkey
     monkeypatch.setattr(membudget, "optional_room", lambda *a: False)         # no room: tried again at the next round, not three minutes later
     monkeypatch.setattr(wa, "_BOARDS", {"at": None})
     assert wa._round(None, api, n, "")[0] == "deferred" and wa._BOARDS["at"] is None
+
+
+def test_the_pause_between_two_looks_never_outlasts_what_a_star_remembers(monkeypatch):
+    for v, want in (("3600", 240.0), ("", 180.0), ("x", 180.0), ("60", 60.0)):
+        monkeypatch.setenv("SCOUT_NOTIFY_BOARD_S", v)
+        assert wa.board_gap_s() == want
+    assert 240 + 60 < notify.STAR_STALE_S
+
+
+def test_an_offer_id_used_for_two_matches_at_once_moves_nothing(box):  # noqa: F811
+    box.on("m")
+    star(box, "nba|lebron")
+    a = row("LeBron James", 25.5, offer="pp-1")
+    look(box, [a], NOW + 60)
+    b = json.loads(json.dumps(a))
+    b["event"]["id"], b["offer"]["line"] = "next-match", 27.5
+    look(box, [a, b], NOW + 120)
+    assert not any("moved" in n["title"] for _, n in box.sent)

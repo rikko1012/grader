@@ -187,7 +187,16 @@ def test_what_the_push_service_answers(tmp_path, monkeypatch, code, what, still)
     calls = []
     monkeypatch.setattr(nd, "_web_post", lambda *a: calls.append(1) or code)
     nd.register(tmp_path, A, "web", web(1))
-    assert nd.send(tmp_path, A, NOTE)[what] == 1 and nd.has(tmp_path, A) is still and len(calls) == 1      # never tried again by itself
+    got = nd.send(tmp_path, A, NOTE)
+    assert got[what] == 1 and nd.has(tmp_path, A) is still and len(calls) == 1      # never tried again by itself
+    assert got.get("busy", 0) == (code in (429, 503, 401, 403))                     # certainly not delivered: a result may be told later
+
+
+@pytest.mark.parametrize("code", [500, 502, 504])
+def test_an_answer_from_somewhere_on_the_way_says_nothing_about_the_message(tmp_path, monkeypatch, code):
+    monkeypatch.setattr(nd, "_web_post", lambda *a: code)
+    nd.register(tmp_path, A, "web", web(1))
+    assert nd.send(tmp_path, A, NOTE) == {"sent": 0, "gone": 0, "failed": 1}
 
 
 def test_a_device_that_keeps_refusing_is_no_way_to_the_member_until_it_registers_again(tmp_path, monkeypatch):
