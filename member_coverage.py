@@ -902,11 +902,14 @@ def _in_transition(sport, now, grader):
     cached = getattr(sys.modules.get("self_audit"), "_CACHE", {}).get(("board", sport))
     if cached and cached[2] is raw:
         raw = cached[0]
-    if raw is _snap(sport).get("body"):
+    snap = _snap(sport)
+    if raw is snap.get("body"):
         return False
     if sport in ("nba", "nfl"):
         listing = getattr(sys.modules.get("workspace_listings"), "LIVE", {}).get(sport)
-        if raw is _obj(listing).get("body"):
+        # LIVE retains the old list while the next one is built. Match _origin's generation and clock.
+        if (raw is _obj(listing).get("body") and listing.get("gen") == snap.get("gen")
+                and listing.get("at", math.inf) <= now < listing.get("stop", 0)):
             return False
     _, reason = _served(sport, built, now)
     return reason in ("grade_changed", "ready_expired", "no_ready_index", "no_ready_board")
@@ -1287,7 +1290,8 @@ def assess(sport, data, mem, now, up):
     if not empty:
         still_missing = [k for k in mem.get("lost_history") or [] if k in mem["markets"] and not mem["markets"][k][1]]
         if still_missing:
-            return "wrong", text + f". Missing recent form for {len(still_missing)} previous markets", True
+            return "wrong", text + (f". Missing recent form for {len(still_missing)} previous markets "
+                                    f"({', '.join(still_missing[:3])})"), True
         mem.pop("lost_history", None)
     if not _advanced(_obj(mem.get("loss")), clocks):
         return "unknown", "Waiting for fresh evidence of recovery", True

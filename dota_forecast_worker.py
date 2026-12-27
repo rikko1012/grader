@@ -239,7 +239,7 @@ def watch_once(rss=None, exit=os._exit):
             import membudget
             m = membudget.process_memory()
             if membudget.must_yield(m):
-                pressure = {'reason': 'container_pressure', 'held_mb': membudget.held_mb(m),
+                pressure = {'reason': 'container_pressure', 'pid': os.getpid(), 'held_mb': membudget.held_mb(m),
                             'limit_mb': m['container_limit_mb']}
                 stopping = True
         except Exception:
@@ -290,12 +290,33 @@ def fit_backoff_s(failures):
     return min(FIT_EVERY, FIT_RETRY_S * 2 ** max(0, int(failures) - 1))
 
 
+def _pressure_stop(fs):
+    """The supervisor may exit before collecting exit 73. Require this fit's own stop receipt."""
+    try:
+        from membudget import STOP_SHARE
+        with (cap.journal_dir() / 'pass_watch.json').open('rb') as reader:
+            data = reader.read(2049)
+        if len(data) > 2048:
+            return False
+        stop = json.loads(data)
+        started, pid = fs['started_at'], fs['pid']
+        rss, held, limit = stop['rss_mb'], stop['held_mb'], stop['limit_mb']
+        at = datetime.fromisoformat(stop['at'])
+        return (stop['reason'] == 'container_pressure' and type(pid) is int and pid > 0
+                and type(stop['pid']) is int and stop['pid'] == pid and stop['fit_started_at'] == started
+                and all(type(n) in (int, float) and 0 < n < float('inf') for n in (started, rss, held, limit))
+                and at.tzinfo is not None and started <= at.timestamp() <= time.time()
+                and rss <= stop['cap_mb'] == MAX_RSS_MB and held > limit * STOP_SHARE)
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+        return False
+
+
 def _mark_fit_interrupted(reason):
     """Count interruptions of a running fit. Only a proven pressure deferral uses the fixed retry."""
     fs = fit_state()
     if fs.get('state') != 'running':
         return False
-    pressure = reason == f'pass_exit_{PRESSURE_EXIT}'
+    pressure = reason == f'pass_exit_{PRESSURE_EXIT}' or (reason == 'interrupted' and _pressure_stop(fs))
     if pressure:
         reason = 'memory_admission'
     _write_json(_fit_state_path(), {'state': 'failed', 'failures': int(fs.get('failures') or 0) + (0 if pressure else 1),

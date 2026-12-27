@@ -121,3 +121,45 @@ def test_all_unmatched_checked_once_and_ordering_failure_is_local(monkeypatch, b
     result = audit.collect(NOW)
     assert result["nba"]["state"] == "unread"
     assert result["cfb"]["state"] == result["cod"]["state"] == "waiting"
+
+
+@pytest.mark.parametrize("sport", ["nba", "nfl"])
+@pytest.mark.parametrize("gap", ["expired", "generation", "future"])
+@pytest.mark.parametrize("replaced", [True, False])
+def test_stale_live_listing_waits_for_one_same_pass_refresh(monkeypatch, boards, sport, gap, replaced):
+    publish, grader, latest, ready, time = boards
+    monkeypatch.setattr(audit, "SPORTS", {sport: sport.upper(), "cfb": "CFB"})
+    old = publish(sport)
+    publish("cfb")
+    snap = latest[sport] = dict(old, gen=5, body=pack(sport=sport), index={})
+    view = dict(gen=5, at=NOW-3, stop=NOW+10, body=old["body"], cards=old["index"])
+    sys.modules["workspace_listings"].LIVE[sport] = view
+    proof = audit.bind(sport, snap, view, old["body"], NOW-1, grader)
+    assert proof
+    ready[sport] = dict(coverage=proof, at=NOW-1, snap_at=NOW-2, until=NOW)
+    if gap == "expired":
+        view["stop"] = NOW
+    elif gap == "generation":
+        snap["gen"] = 6
+    else:
+        view["at"] = NOW+9
+    original, measures = audit.measure, []
+
+    def check(league, *args, **kw):
+        measures.append(league)
+        if league == "cfb":
+            time[0] += 4
+            if replaced:
+                # A new valid listing arrives during a different league's verification.
+                sys.modules["workspace_listings"].LIVE[sport] = dict(view, gen=snap["gen"], at=NOW+3, stop=NOW+12)
+        return original(league, *args, **kw)
+
+    monkeypatch.setattr(audit, "measure", check)
+    seen = audit.collect(NOW)[sport]
+    if replaced:
+        assert seen["state"] == "read" and seen["evidence"] == "current"
+        assert seen["index_checked"] and seen["counts"]["listed"] == 1
+        assert measures == ["cfb", sport]
+    else:
+        assert seen["state"] == "waiting" and seen["cause"] == "ready_expired"
+        assert not seen["index_checked"] and measures == ["cfb"]
