@@ -66,6 +66,28 @@ enum PhoneBridge {
         #hub-detail .v3p-tabs3 > button[data-pg-ios]:active::before{opacity:.24}
         #hub-detail .v3p-tabs3 > button[data-pg-ios] svg{
           width:16px;height:16px;fill:none;stroke:var(--c-blue);stroke-width:2;stroke-linecap:round}
+        /* The fitted board uses a .75 viewport. Give actions a 45-point
+           target while keeping the history chart and board at the same scale. */
+        html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3>.v3p-tabs3{grid-template-columns:minmax(0,1fr) 100px}
+        html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3>.v3p-tabs3>button[data-pg-ios]{flex-basis:100px}
+        html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3>.v3p-dock:not(.is-view){
+          min-height:70px!important;padding-top:5px!important;padding-bottom:5px!important}
+        html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3>.v3p-dock>.v3p-dock-add{min-width:96px!important}
+        html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 .v3p-picker3:not([hidden]){height:60px}
+        html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 :is([data-hub=open-line],[data-hub=detail-line],[data-hub=line-target]){min-height:60px!important;font-size:15px}
+        html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3>.v3p-tabs3 button,
+        html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 :is(.v3p-c2__seg,.v3p-dock,.v3s-tools,.v3s-browse) button,
+        html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-step label{
+          min-height:60px!important;min-width:60px!important}
+        html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 :is(.v3p-tabs3,.v3p-c2__seg,.v3p-dock) button{
+          font-size:16px!important}
+        html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 .v3s-step input{height:27px;font-size:19px}
+        html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 .v3s-step label{font-size:14px}
+        html[data-app-feel][data-fe-fit] #u-hub #hub-card>.v3p-foldbar{height:62px}
+        html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3.is-folded>.v3p-tabs3{top:62px}
+        html[data-app-feel][data-fe-fit] #u-hub #hub-card>.v3p-foldbar>:is(.h-back,.h-share,.h-star){height:60px;width:60px}
+        html[data-app-feel][data-fe-fit] #u-hub #hub-card>.v3p-foldbar>p{font-size:15px}
+        html[data-app-feel][data-fe-fit] #u-hub #hub-card>.v3p-foldbar>p b{font-size:17px}
       `;
       document.head.appendChild(style);
       // The app's tour has draggable controls. The signed-in board owns its

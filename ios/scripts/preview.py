@@ -5,9 +5,11 @@ Uses the repository's real server templates, bundle builder, JS, CSS and fonts.
 import ast
 import datetime as dt
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-import json,os,sys,threading,time,urllib.parse
+import json,os,re,sys,threading,time,urllib.parse
 from pathlib import Path
-ROOT=Path(__file__).resolve().parents[2]
+# The distribution branch contains an older copy of the web client. CI pins
+# the hosted UI separately and never copies it into the application bundle.
+ROOT=Path(os.environ.get('PG_PHONE_WEB', Path(__file__).resolve().parents[2])).resolve()
 WEB=ROOT/'web'
 sys.path.insert(0,str(ROOT))
 import ui_v3
@@ -15,23 +17,29 @@ import ui_v3
 def member_page():
     # Isolate the server's pure page composition functions so CI needs no database or jobs.
     source=(ROOT/'server.py').read_text(encoding='utf-8')
-    wanted={'_upgrade_build','sports_nav','potd_page','potd_on','review_ask_page','review_ask_on','member_page'}
-    const={'_SPORTS_NAV_AFTER','_SPORTS_NAV','_POTD_TAG','_ASK_TAG','CLASSIC_MOUNT','FAST_HEAD','UI_TOKENS_ROUTE','UPGRADE_ROUTES'}
+    wanted={'upgrade_page','_upgrade_build','sports_nav','potd_page','potd_on','review_ask_page','review_ask_on','member_page',
+            'fast_head','fast_pages_on','classic_board_on','record_page_on','head_first_on','classic_lazy_on','_switch',
+            'ui_tokens_on','ui_next_default','page_flags','_split_head'}
+    const={'_SPORTS_NAV_AFTER','_SPORTS_NAV','_POTD_TAG','_ASK_TAG','CLASSIC_MOUNT','UI_TOKENS_ROUTE','UPGRADE_ROUTES',
+           '_FAST_OLD','_FAST_ASKS','_FAST_IMG','_FIRST_ASKS','_VIEWPORT','_LATE_FONT','_LATE_SHEETS',
+           'MY_SPORTS_HEAD','_LOST_JS','LOST_HEAD','NO_CLASSIC_HEAD','NO_RECORD_HEAD','TOOLS_NEW_HEAD'}
     defs=[]
-    ns=dict(os=os,_SPORTS_NAV_MEMO={},_POTD_MEMO={},_ASK_MEMO={},_UPGRADE_MEMO={},_UPGRADE_LOCK=threading.Lock())
+    ns=dict(os=os,re=re,_SPORTS_NAV_MEMO={},_POTD_MEMO={},_ASK_MEMO={},_UPGRADE_MEMO={},_UPGRADE_LOCK=threading.Lock())
     for item in ast.parse(source).body:
         if isinstance(item,ast.FunctionDef) and item.name in wanted:defs.append(item)
-        if isinstance(item,ast.Assign) and isinstance(item.targets[0],ast.Name) and item.targets[0].id in const:
-            ns[item.targets[0].id]=ast.literal_eval(item.value)
-    assert len(defs)==len(wanted)
+        if isinstance(item,ast.Assign) and len(item.targets)==1 and getattr(item.targets[0],"id",None) in const:
+            defs.append(item)
+    assert {d.name for d in defs if isinstance(d,ast.FunctionDef)}==wanted
+    assert {d.targets[0].id for d in defs if isinstance(d,ast.Assign)}==const
     exec(compile(ast.Module(body=defs,type_ignores=[]),'server.py','exec'),ns)
     os.environ.update(SCOUT_POTD='1',SCOUT_REVIEW_ASK='1',SCOUT_CS2_COMPARE='1')
     base=ns['sports_nav']((WEB/'index.html').read_bytes())
-    out=ns['_upgrade_build'](base,'cs2',(False,False,True),True)
+    out=ns['upgrade_page'](base,'cs2')
     _,out=ns['member_page']((),out)
-    return ui_v3.page(out,'cs2'),{k:v[0] for k,v in ns['UPGRADE_ROUTES'].items()}
+    return ui_v3.page(out,'cs2',app=True),{k:v[0] for k,v in ns['UPGRADE_ROUTES'].items()}
 
 PAGE,ROUTES=member_page()
+assert b'data-app-feel' in PAGE and b'initial-scale=0.75' in PAGE, 'Expected installed iPhone layout'
 ROUTES.update({'/upgrade/ev.js':'upgrade-ev.js','/upgrade/potd.js':'upgrade-potd.js','/upgrade/review-ask.js':'upgrade-review-ask.js','/upgrade/tokens.css':'upgrade-tokens.css','/scout-ui.css':'scout-ui.css','/scout-build.js':'scout-build.js'})
 tour=json.loads((WEB/'v3/landing-multi3.json').read_text(encoding='utf-8'))
 snap='2026-12-17T12:05:30Z'
@@ -83,13 +91,28 @@ features['parity']['break_even']={'prizepicks':{'be':1/(3**.5),'entry':'PrizePic
 boards={k:assemble(k,d) for k,d in tour['sets'].items()}
 
 
+pictures={}
+indexes={}
+for league, rows in boards.items():
+    idx=indexes[league]=dict(p={},n={})
+    for row in rows['records']:
+        a=row['player']
+        name={'nba:player:espn:1966':'sample-nba-james-2b344f870c.webp',
+              'nba:player:espn:6442':'replay-kyrie-6442.webp',
+              'nfl:player:espn:4612826':'replay-ladd-4612826.webp'}.get(a['id'])
+        if not name:continue
+        path='/img/p/'+league+'/'+a['id'].split(':')[-1]+'.webp'
+        pictures[path]=(WEB/'iphone'/name).read_bytes()
+        idx['p'][a['id']]=[path,'',a['team']]
+        idx['n'][a['name']]=a['id']
+
 def doc(path,args):
     if path=='/auth/me':
         return {'member':True,'signed_in':True}
     if not path.startswith('/api/upgrade/'):return None
     route=path[13:]
     if route=='me':return {'member':True,'scratch':False,'owner':False,'sports':{s:True for s in boards},'features':features}
-    if route=='board':
+    if route in ('board','board-first'):
         key=args.get('sport','cs2')
         return boards.get(key,dict(sport=key,records=[],board_at=snap,feeds={},platforms={}))
     if route=='state':return dict(rev=0,slip=dict(legs=[],types={}))
@@ -97,6 +120,18 @@ def doc(path,args):
     if route=='sport-lines':
         s=args.get('sport')
         return dict(sport=s,books=list(boards.get(s,{}).get('platforms',{})))
+    if route=='player-research':
+        # Only the same recorded games as the line, no extra matchup data.
+        item=catalog.get(args.get('id'))
+        if not item:return None
+        r=item['record']
+        key=dict(sport=r['sport'],book=r['offer']['platform'],id=r['offer']['offer_id'],
+                 revision=r['offer']['revision'],stat=r['market']['stat'],period=r['market']['period'],
+                 player=r['player']['key'],event_id=r['event']['id'])
+        # The replay only gives month and day. Never synthesize an ISO date.
+        # The card can show its abbreviated history without a secondary series.
+        return dict(identity=key,comparable=True,history_scope=key['period'],
+                    source='HLTV' if key['sport']=='cs2' else 'public replay')
     if route=='line':
         return catalog.get(args.get('id'))
     if route=='sports':return {'sports':{k:True for k in boards}}
@@ -123,12 +158,20 @@ class Handler(BaseHTTPRequestHandler):
         a=dict(urllib.parse.parse_qsl(u.query))
         p=u.path
         if p=='/':
-            stamp='''<script>const RealDate=window.Date;window.Date=class extends RealDate{constructor(...a){super(...(a.length?a:[window.Date.now()]))}static now(){return RealDate.parse('2026-12-17T12:14:03Z')+Math.floor(performance.now())}};</script>'''
+            stamp='''<script>localStorage.setItem("scout-tour-v1","seen");const RealDate=window.Date;window.Date=class extends RealDate{constructor(...a){super(...(a.length?a:[window.Date.now()]))}static now(){return RealDate.parse('2026-12-17T12:14:03Z')+Math.floor(performance.now())}};</script>'''
             js=(Path(__file__).parent/'exercise.js').read_text(encoding='utf8')
             page=PAGE.replace(b'<head>',b'<head>'+stamp.encode(),1).replace(b'</body>',b'<script>'+js.encode()+b'</script></body>')
             return self.answer(page,'text/html; charset=utf-8')
         if p in ('/favicon-96.png','/apple-touch-icon.png','/favicon-48.png'):
             return self.answer((WEB/'icons'/p[1:]).read_bytes(),'image/png')
+        if p in ('/book-logos/v1/prizepicks','/book-logos/v1/underdog','/iphone/PGWSans-Semibold.woff2'):
+            file,mime={'/book-logos/v1/prizepicks':('book-logos/prizepicks.png','image/png'),
+                       '/book-logos/v1/underdog':('book-logos/underdog.jpg','image/jpeg'),
+                       '/iphone/PGWSans-Semibold.woff2':('iphone/PGWSans-Semibold.woff2','font/woff2')}[p]
+            return self.answer((WEB/file).read_bytes(),mime)
+        if p in pictures:return self.answer(pictures[p],'image/webp')
+        if p.startswith('/img/index/'):
+            return self.answer(json.dumps(indexes.get(Path(p).stem,dict(p={},n={}))).encode(),'application/json')
         if p.startswith('/v3/'):
             item=ui_v3.route(p)
             if item:return self.answer(item[0],item[1])
