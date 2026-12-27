@@ -122,6 +122,26 @@ enum AppleMemberAPI {
     }
 }
 
+/// Apple's other records of a plan, asked beside its list. The first of them that names one counts, and nobody waits for the rest.
+@MainActor private final class OtherRecords {
+    private var found:SubscriptionAccess.Proof?,open=0
+    func ask(_ record:@escaping SubscriptionAccess.Record) {
+        open+=1
+        Task{
+            let proof=await record()
+            if found==nil{found=proof}
+            open-=1
+        }
+    }
+    /// What has come so far. With seconds: up to that long for an answer, less as soon as all have come.
+    func plan(within seconds:TimeInterval=0,_ runs:@MainActor (SubscriptionAccess.Proof)->Bool) async -> SubscriptionAccess.Proof? {
+        let end=Date().addingTimeInterval(seconds)
+        while found==nil,open>0,Date()<end,!Task.isCancelled {try? await Task.sleep(for:.milliseconds(50))}
+        guard let found,runs(found) else{return nil}
+        return found
+    }
+}
+
 @MainActor final class SubscriptionAccess:ObservableObject {
     private static let ids=AccessPlan.allCases.map(\.product)
     @Published var products:[Product]=[]
@@ -313,6 +333,41 @@ enum AppleMemberAPI {
                !t.isUpgraded,t.revocationDate==nil,t.id != passed {return proof}
         }
         return nil
+    }
+    /// The same plan from Apple's other records. The list can come back empty, or not at all, although a plan runs (iOS 18.6, Dec 27; reported
+    /// for real phones as well). Each record is a question of its own, so one without an answer does not hold up the others.
+    typealias Record=@Sendable () async -> Proof?
+    static let kept:@Sendable (UInt64?) -> [Record] = {passed in
+        let counts:@Sendable (Proof)->Bool={proof in
+            guard case .verified(let t)=proof else{return false}
+            return AccessPlan(product:t.productID) != nil && !t.isUpgraded && t.revocationDate==nil && t.id != passed && (t.expirationDate ?? .distantFuture)>Date()
+        }
+        var all:[Record]=AccessPlan.allCases.map{plan in
+            let id=plan.product
+            let sale:Record={
+                guard let proof=await StoreKit.Transaction.latest(for:id),counts(proof) else{return nil}
+                return proof
+            }
+            return sale
+        }
+        let open:Record={
+            for await proof in StoreKit.Transaction.unfinished where counts(proof) {return proof}
+            return nil
+        }
+        all.append(open)
+        return all
+    }
+    static var records=kept                  // the purchase tests put other answers in its place
+    /// The purchase itself. The purchase tests change Apple's answer here.
+    static var sale:@MainActor (@MainActor () async throws -> Product.PurchaseResult) async throws -> Product.PurchaseResult={try await $0()}
+    private func askOthers()->OtherRecords {
+        let all=OtherRecords()
+        for record in Self.records(refused) {all.ask(record)}
+        return all
+    }
+    private func counts(_ proof:Proof)->Bool {
+        guard case .verified(let t)=proof else{return false}
+        return t.id != refused && running(t)
     }
     static var entitlement=listed            // the purchase tests put a list in its place that never answers
     static let asked:@Sendable (Product) async -> [Product.SubscriptionInfo.Status]? = {try? await $0.subscription?.status}
@@ -523,11 +578,16 @@ enum AppleMemberAPI {
         return !owner.showPlans && page.web===owner.web && page.page==current.page
     }
     private func purchase(_ item:Product,op:UUID,prior:String?,page:PageTicket?=nil) async throws {
+        // Asked at the same time as the list, and looked at whenever something else has taken its time anyway: a new buyer waits for none of it.
+        let others=askOthers()
         if let existing=try await standing(item) {
             if op==operation{try await open(existing,fresh:false,op:op)}
             return
         }
         guard op==operation else{return}
+        // The list once more, beside the question to our server.
+        let list=Self.entitlement,passed=refused
+        others.ask{await list(passed)}
         var closed:Error?
         do {behind=try await AppleMemberAPI.checkReady()}
         catch {closed=error}
@@ -538,6 +598,11 @@ enum AppleMemberAPI {
             return
         }
         guard op==operation else{return}
+        if let known=await others.plan(counts) {
+            if op==operation{try await open(known,fresh:false,op:op)}
+            return
+        }
+        guard op==operation else{return}
         if let closed{throw closed}
         guard requesting(page,op:op),let owner else{return}
         let heard=await say(.confirm)
@@ -545,7 +610,9 @@ enum AppleMemberAPI {
         let active=await owner.memberCookie()
         guard requesting(page,op:op) else{return}
         guard active?.value==prior else{throw AccessIssue.conflict}
-        if let known=notice() {              // named in the last moment
+        let last=await others.plan(counts)
+        guard requesting(page,op:op) else{return}
+        if let known=notice() ?? last {      // named in the last moment
             await say(.checking)
             if op==operation{try await open(known,fresh:false,op:op)}
             return
@@ -554,7 +621,7 @@ enum AppleMemberAPI {
         let asked=Date().addingTimeInterval(behind)          // by our server's clock, so a phone that is hours off is no problem
         var outcome:Product.PurchaseResult?
         var fault:AccessIssue?
-        do {outcome=try await confirm(item)}
+        do {outcome=try await Self.sale{[self] in try await confirm(item)}}
         catch {fault=Self.fault(error)}
         // Apple also says yes by handing back a plan it holds already. One our server has just turned down is not a new sale, and neither is
         // one from before this tap, when the phone's own look for it came to nothing: our server is asked before anybody is called subscribed.
@@ -568,6 +635,18 @@ enum AppleMemberAPI {
         switch outcome {
         case .success(let proof)?:
             stage = .checking                // Apple's sheet is gone: ours may be closed while our server is asked
+            // Apple sold it, and this phone could not check the record that came with it. Before anybody is told so, Apple's other records are asked.
+            if case .unverified=proof {
+                let after=askOthers()
+                after.ask{await list(passed)}
+                let known=await after.plan(within:6,counts)
+                guard op==operation else{return}
+                if let known,case .verified(let t)=known {
+                    sold=op
+                    try await open(known,fresh:t.purchaseDate>=asked.addingTimeInterval(-3),op:op)
+                    return
+                }
+            }
             try await open(proof,fresh:fresh,op:op)
         case .pending?:throw AccessIssue.pending
         default:
@@ -785,7 +864,10 @@ enum AppleMemberAPI {
         let op=operation
         await run{[self] op,_ in
             // A plan this phone already knows opens at once. Only without one is Apple asked, which can bring up its sign-in: two minutes for that.
+            let others=askOthers()
             var held=await look(passing:refused)
+            guard op==operation else{return}
+            if case .plan=held{}else if let known=await others.plan(within:1,counts){held = .plan(known)}
             guard op==operation else{return}
             if case .plan(let proof)=held {
                 let delayedSale=sure?.delayed == true ? sure?.id:nil
