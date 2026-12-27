@@ -45,3 +45,9 @@ Typical lines: three per row, `floor(r x history-p1) + 0.5`, r = the quartiles o
 
 Settled real lines are joined afterwards: chosen side against the old side and break-even, with n and an interval. Where they are few
 the answer is "not proven against lines".
+
+## Second question, also written before its result: which full-game number feeds the period
+The board shows NFL full-game projections after pa-1b (pulled toward the line). Compared on props forecast live between Oct 25 and
+Dec 11 2026: the period mean built from the raw sm-1 mean, from pa-1b's walk-forward number, and today's average. Default is the raw mean,
+the one tested above. The corrected number replaces it only if its absolute error is lower on receptions, receiving and rushing yards
+together (scaled by today's error) with the whole game interval below zero.
