@@ -10,6 +10,8 @@ from collections import defaultdict
 import hashlib
 import json
 import math
+import os
+import sqlite3
 import time
 
 from . import esports_discover, store
@@ -132,6 +134,63 @@ def _match(group, events, players, now, *, saved=None, keep=None):
     return by_name, e["id"]
 
 
+def _prime(read, directory, people, as_of, deadline):
+    """Warm at most three adjacent, verified PP players on this batch's pinned source only."""
+    if os.environ.get("SPORTS_VAL_PP_GROUP_1226", "1") != "1":
+        return
+    window = next(iter(getattr(read, "vlr_windows", ())), None)
+    if (window is None or window.source != directory / "history.db" or window.sport != "valorant"
+            or window.sample != 200 or not window.con.in_transaction):
+        return
+    ids = [pid for pid, _ in people if pid not in window.players]
+    if not 2 <= len(ids) <= 3 or len(set(ids)) != len(ids) or any(not _id(p, VLR) for p in ids):
+        return
+    from . import nhl_sources, nhl_window
+    # As in Window.single, keep ALL revisions and import stamps. The existing
+    # reader still ranks each player at the current cutoff before decoding it.
+    limit = len(ids) * nhl_sources.MAX_REVISIONS
+    known = ("(SELECT imported_at FROM import_availability WHERE revision=o.revision)"
+             if window.has_import else "NULL")
+    # Skip payload pages entirely if any player needs the large-window reader.
+    # These bounded tests use the same covering index as the rowid lookup.
+    fits = " AND ".join("NOT EXISTS (SELECT 1 FROM observations INDEXED BY revision_latest "
+                        "WHERE sport='valorant' AND player=? LIMIT 1 OFFSET ?)" for _ in ids)
+    sql = f"""SELECT player,event,scope,start,observed,rowid,revision,payload,{known}
+        FROM observations o WHERE {fits} AND rowid IN (
+            SELECT rowid FROM observations INDEXED BY revision_latest
+            WHERE sport='valorant' AND player IN ({','.join('?' * len(ids))}) LIMIT ?
+        ) ORDER BY rowid"""
+    values, sizes = {p: [] for p in ids}, defaultdict(int)
+    con = window.con
+    con.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1024)
+    try:
+        checks = [value for pid in ids for value in (pid, nhl_sources.MAX_REVISIONS)]
+        for i, raw in enumerate(con.execute(sql, (*checks, *ids, limit + 1))):
+            pid, row = raw[0], raw[1:]
+            if i >= limit or time.monotonic() >= deadline:
+                return  # A partial player must never reach the cache.
+            sizes[pid] += len(row[6])
+            if sizes[pid] > window.player_bytes or len(values[pid]) >= nhl_sources.MAX_REVISIONS:
+                return
+            values[pid].append(row)
+        if not any(values.values()):
+            return  # Overflow and no hits both fall back to individual reads.
+        cutoff = store._instant(as_of)
+        ready = {}
+        for pid, rows in values.items():
+            if not con.in_transaction or time.monotonic() >= deadline:
+                return
+            window.cache(pid, rows, cutoff)
+            if pid in window.players:
+                # Consume this same source once without an immediate compression round trip.
+                ready[pid] = nhl_window.select(rows, cutoff, limit=window.sample)
+        return ready
+    except (sqlite3.Error, TypeError, ValueError, KeyError):
+        pass  # Unsupported index or damaged row. Fall through to the regular reader.
+    finally:
+        con.set_progress_handler(None, 0)
+
+
 def attach(directory, rows, as_of, room, deadline):
     from .vlr_history import _log
     groups, slots, by_pair = defaultdict(list), defaultdict(int), defaultdict(set)
@@ -148,8 +207,16 @@ def attach(directory, rows, as_of, room, deadline):
     events, players = esports_discover.load(directory, as_of)
     count = 0
     with store.history_batch(reuse_vlr=True, vlr_sample=200) as read:
+        page = {}
+
         def lookup(pid):
-            logs = read(directory / "history.db", "valorant", pid, 200, as_of=as_of)
+            packed = page.pop(pid, None)
+            if packed is not None and not any(w.source == directory / "history.db" and w.con.in_transaction
+                                               for w in read.vlr_windows):
+                page.clear()
+                packed = None  # The ordinary reader can recover a lost snapshot.
+            logs = (store._unpack(packed) if packed is not None else
+                    read(directory / "history.db", "valorant", pid, 200, as_of=as_of))
             for g in logs:
                 if (g["sport"] != "valorant" or g["source"] != "vlr" or g["player_id"] != pid or g["event_id"] == current
                         or not _id(g["event_id"], VLR) or g["scope"] not in ("map1", "map2", "map3", "map4", "map5")
@@ -172,11 +239,17 @@ def attach(directory, rows, as_of, room, deadline):
                 if not match:
                     continue
                 ids, current = match
-                for row in group:
+                page.clear()
+                people = [ids[_name(r["offer"]["team"]), _name(r["offer"]["player"])] for r in group]
+                for i, (row, (pid, tag)) in enumerate(zip(group, people)):
                     if room < 256 or time.monotonic() >= deadline:
                         return count
+                    # The first usual read pins the WAL view and checks the on-disk stamp.
+                    if i % 3 == 1 and room >= 768:
+                        page = _prime(read, directory, people[i:i + 3], as_of, deadline) or {}
+                        if time.monotonic() >= deadline:
+                            return count
                     o = row["offer"]
-                    pid, tag = ids[_name(o["team"]), _name(o["player"])]
                     log = _log(o, pid, tag, lookup, as_of, normalize=_name)
                     if not log:
                         continue

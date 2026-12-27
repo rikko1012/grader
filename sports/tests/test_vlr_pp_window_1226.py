@@ -79,6 +79,7 @@ def test_last_pp_player_recovers_under_the_same_half_second_budget(tmp_path, mon
     timer = SimpleNamespace(monotonic=lambda: seconds[0])
     monkeypatch.setattr(vlr_pp, "time", timer)
     monkeypatch.setattr(vlr_history, "time", timer)
+    monkeypatch.setenv("SPORTS_VAL_PP_GROUP_1226", "0")
     assert attach(folder, event, players, rows, maps) == 9
     assert "research_log" not in rows[-1]
     seconds[0] = 0.
