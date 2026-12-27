@@ -166,7 +166,7 @@ def line_timing():
             "by_history": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9)} for k, v in by_hist.items()},
             "steps": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9), "max": max(v)} for k, v in steps.items()},
             "slowest": sorted(rows, key=lambda r: -r["total_ms"])[:15], "card_warm": dict(CARD_WARM, on=card_warm_on(), cards_ready=__import__("card_ready").stats())}
-_HITS = {"recheck": {}, "track": {}, "state": {}, "mine": {}, "genie": {}, "genie_ai": {}, "genie_ask": {}, "generate": {}, "build_games": {}, "advice": {}, "report": {}, "review_ask": {}}
+_HITS = {"recheck": {}, "track": {}, "state": {}, "mine": {}, "genie": {}, "genie_ai": {}, "genie_ask": {}, "generate": {}, "build_games": {}, "advice": {}, "report": {}, "review_ask": {}, "notify": {}}
 _ST = {"store": None, "test_store": None}
 _ST_LOCK = threading.Lock()
 _SNAP = {"at": 0.0, "body": None, "index": {}, "props": {}, "last": {}, "doc": None, "gen": 0, "feeds": {}}
@@ -1914,6 +1914,9 @@ def get_me(h, srv, q, member, scratch, name):
     expansion = [s for s in ('soccer', 'tennis') if os.getenv(f'SCOUT_{s.upper()}_ENABLED') == '1']
     sports, new = access(h, srv, q), {}
     __import__("league_ready").used()                   # boards-1223: the app was opened, a league is tapped next
+    notify = __import__("notify").features(h, member, scratch, data_dir())      # notify-1227: absent when SCOUT_NOTIFY is off
+    if notify:
+        __import__("notify").opened(data_dir(), member, session.get("user"), [s for s, yes in sports.items() if yes])
     discovery_pending = False
     if _new_on():
         # ns-member-1: a switched-on new sport is listed (tab + label) only while its snapshot is current and not empty - never an
@@ -1939,6 +1942,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      "public_record": os.environ.get('SCOUT_PUBLIC_RECORD') == '1' and srv.record_page_on(),
                                      **({"reviews": True} if _reviews_page_on() else {}),
                                      "background_alerts": not apple_member and bool(workspace_alerts.configured()),
+                                     **notify,
                                      **({"apple_member": True} if apple_member else {}),
                                      **({"old_member_labels": True} if not _member_labels_on() else {}),   # ml-1204 rollback only
                                      "market_tools": os.getenv('SCOUT_MARKET_TOOLS')=='1', "book_links": bool(srv.PP_OPEN_LINK),
@@ -5919,6 +5923,9 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         fn = card_ready.get_lines if card_ready.on() else None
     if fn is None and name == "review-ask" and os.environ.get("SCOUT_REVIEW_ASK", "").strip() == "1":
         fn = REVIEW_ASK["GET" if method == "GET" else "POST"]
+    if fn is None and name == "notify":              # notify-1227 (notify.py, SCOUT_NOTIFY): off = the unknown-route answer
+        import notify
+        fn = notify.route(method, name)
     # --- changelog-bell-1220 (bell_feed.py, SCOUT_WB_POLISH): GET bell, POST tour-step; off = the unknown-route answer ---
     if fn is None and name in ("bell", "tour-step") and os.environ.get("SCOUT_WB_POLISH", "").strip() == "1":
         import bell_feed
