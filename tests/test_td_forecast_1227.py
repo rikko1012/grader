@@ -120,3 +120,50 @@ def test_the_games_come_from_the_checked_full_game_history(monkeypatch):
     monkeypatch.setattr(lists, "_history", lambda *a: (None, [], None))
     r[8] = "rush_rec_td"
     assert lists._touchdowns("nfl", "underdog", r, {}, 0) is None
+
+
+def test_a_chance_of_60_percent_keeps_todays_reading_on_every_app(monkeypatch):
+    import workspace_points
+    monkeypatch.setenv(FLAG, "1")
+    rows = [line(), line(app="prizepicks"), line(name="Other Player", app="underdog", both=True)]
+    rows[2]["player"].update(id="nfl:player:espn:3", key="other")
+    rows[2]["offer"]["offer_id"] = "other"
+    before = printed(rows)
+    for r in rows:
+        attach(r)
+    new = printed(rows)
+    assert all("period_forecast" in s and s["ap"] == "model" for s in new)
+    top = max(s["p_side"] for s in new)
+    assert workspace_points.UNPROVEN_LIMIT == .60 and top < .6
+    monkeypatch.setattr(workspace_points, "UNPROVEN_LIMIT", round(top, 3))
+    assert printed(rows) == before                                                   # all of it: number, side, chance, letter, sentence, stake text
+    assert g.view(rows[0])["scout"] == before[0]
+    monkeypatch.setattr(workspace_points, "UNPROVEN_LIMIT", round(top, 3) + .001)
+    assert printed(rows) == new
+    monkeypatch.setattr(workspace_points, "UNPROVEN_LIMIT", .5)
+    monkeypatch.setattr(td, "PROVEN", True)
+    assert all("period_forecast" in s for s in printed(rows))
+
+
+def test_a_side_line_or_a_period_line_at_the_limit(monkeypatch):
+    """Every family: from 60% on a standard line the prop goes back, an alternate line of it says nothing about the prop."""
+    import standard_line
+    from tests.test_period_forecast_1227 import prop
+    monkeypatch.setenv("SPORTS_PROJ_PERIOD_1227", "1")
+    monkeypatch.setitem(g.WEIGHTS, "nba", (.72, .11, .6))
+    monkeypatch.setattr(g, "CROWDED", {})
+
+    def scouts(rows):
+        body = g.build("nba", json.dumps({"sport": "nba", "records": rows}).encode())[0]
+        return [r["scout"] for r in json.loads(body)["records"]]
+    rows = [prop("first_half", 11., 9., line=5.5, app="prizepicks")]                 # Over far above 60%
+    plain = [json.loads(json.dumps(r)) for r in rows]
+    for r in plain:
+        r["scout"].pop("period_forecast")
+    assert scouts(rows) == scouts(plain) and scouts(rows)[0]["ap"] == "form"
+    near = [prop("first_half", 11., 9., line=10.5, app="prizepicks")]
+    assert scouts(near)[0]["ap"] == "model" and scouts(near)[0]["p_side"] < .6
+    if standard_line.on():
+        far = prop("first_half", 11., 9., line=3.5, app="prizepicks", oid="alt")
+        far["market"]["line_type"] = "goblin"
+        assert scouts([*near, far])[0]["ap"] == "model"

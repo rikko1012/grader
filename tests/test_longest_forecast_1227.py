@@ -10,6 +10,13 @@ from tests.test_grade_every_1223 import hist, row
 FLAG, PERIOD = "SPORTS_PROJ_LONGEST_1227", "SPORTS_PROJ_PERIOD_1227"
 
 
+@pytest.fixture(autouse=True)
+def any_chance(monkeypatch):
+    """These tests read lines far from the number. The 60% limit of unproven numbers has its own tests (test_td_forecast_1227.py)."""
+    import workspace_points
+    monkeypatch.setattr(workspace_points, "UNPROVEN_LIMIT", 2.)
+
+
 def line(stat="longest_rush", role="RB", at=12.5, **kw):
     r = row(sport="nfl", app="underdog", stat=stat, history=hist(10, 2, 12.), inventory_only=True, research_only=True, slip_ok=False, view_only=False,
             scout={"read_rev": "line-only", "hold": {"short": "Research", "reason": "No forecast"}}, **kw)

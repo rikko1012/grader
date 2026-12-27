@@ -51,6 +51,7 @@ import unicodedata
 from datetime import datetime
 
 import standard_line
+import workspace_points
 import offer_sizing
 from history_point import derived_forecast, offer_stats
 
@@ -743,14 +744,14 @@ def _two_sided_price(rec, plat):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given", "one", "said", "_quotes", "modifiers", "from_full", "previous_only", "period")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given", "one", "said", "_quotes", "modifiers", "from_full", "previous_only", "period", "sure")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
         self.books, self.own, self.model, self.form, self.both, self.mid = {}, {}, {}, None, set(), ()
         self._quotes = None
         self.from_full = False
-        self.previous_only = False
+        self.previous_only = self.sure = False               # sure: a new number printed a chance no unproven projection may (UNPROVEN_LIMIT)
         self.period = None                                   # sm-1p, sm-1l: (family, part, mean) of a number read from the full-game forecast; False = withdrawn
         self.modifiers = None
         self.lines, self.given = None, None                  # std-1: the prop's standard numbers, and the letter given at its standard line
@@ -1843,11 +1844,16 @@ def view(rec, read=None, now=None):
     return _bound_result(out, rec, lock)
 
 
+def _without_new(rec):
+    """The row without a number read from a full-game forecast."""
+    return dict(rec, scout={k: v for k, v in rec["scout"].items() if k != "period_forecast"})
+
+
 def _member_view(rec, read=None, now=None):
     """The member's copy of one row (a new dict), or the row itself when nothing changes: its own grade on a standard line, its chance and
     the standard line's grade on any other one (std-1)."""
     if read is not None and read.period is False and (rec.get("scout") or {}).get("period_forecast"):
-        rec = dict(rec, scout={k: v for k, v in rec["scout"].items() if k != "period_forecast"})     # withdrawn: this row as before
+        rec = _without_new(rec)                              # withdrawn: this row as before
     raw = rec
     if isinstance(rec, dict) and rec.get("sleeper_listing_only"):
         return _listed_quote(rec)
@@ -1861,7 +1867,10 @@ def _member_view(rec, read=None, now=None):
     else:
         if read is not None and isinstance(rec, dict):
             rec = as_one(rec, read.one.get((rec.get("offer") or {}).get("line")) if one_on() else None)
-        out = offer_sizing.apply(_supported_stake(_view(rec, read, now), raw), raw)
+        out = _view(rec, read, now)
+        if (raw.get("scout") or {}).get("period_forecast") and "period_forecast" not in (out.get("scout") or {}):
+            raw = _without_new(raw)                          # sent back to today's reading: its stake and sentence too
+        out = offer_sizing.apply(_supported_stake(out, raw), raw)
     lines = getattr(read, "lines", None)
     if not isinstance(rec, dict):
         return out
@@ -1976,6 +1985,10 @@ def _view(rec, read=None, now=None):
     po, how, x = read.once(line, lambda: chance(rec, read))
     side = one[0] if len(one) == 1 else ("over" if po >= .5 else "under")
     p = po if side == "over" else 1 - po
+    if read.period and how == "model" and not read.period[0].PROVEN and round(p, 3) >= workspace_points.UNPROVEN_LIMIT and not (
+            read.lines and read.lines.side(standard_line.entry(rec))):
+        read.sure = True                                     # too sure for a number not proven on real lines: today's reading; build() does so for the whole prop
+        return _view(_without_new(real), None, now)
     r = ratio(rec, side)
     name = letter(sport, p, r)
     if x.get("modifier_pair") and name != "D":
@@ -2177,9 +2190,10 @@ def _parts(sport, people):
 
 
 def _above(seen):
-    """The new reads whose printed number stands above a longer part of the game, or under a shorter one.
+    """The new reads that go back to today's: too sure on one of their lines, or a printed number above a longer part of the game or under a
+    shorter one.
     seen: {player's stat: [(period, printed number, read, ...)]}. The number on the page counts, whichever app and reading it is from."""
-    bad = []
+    bad = [x[2] for rows in seen.values() for x in rows if x[2].period and x[2].sure]
     for rows in seen.values():
         at = {}
         for period, x, read, *_ in rows:
@@ -2284,10 +2298,11 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
         except Exception:                                    # noqa: BLE001 - one odd row stays as it was, the board goes out
             STATS["errors"] += 1
         m = rec.get("market") or {}
-        if shares and read is not None and m.get("stat") in derived_forecast.ORDERED[sport] and _num((new.get("scout") or {}).get("projection")):
-            who = person(rec, bindings)
-            seen.setdefault(who[:4] if who else prop_key(rec)[:3], []).append(
-                (m.get("period"), new["scout"]["projection"], read, len(parts) + 1, a))
+        if shares and read is not None and (read.period or m.get("stat") in derived_forecast.ORDERED[sport]):
+            who, x = person(rec, bindings), (new.get("scout") or {}).get("projection")
+            if _num(x) or read.period:
+                seen.setdefault(who[:4] if who else prop_key(rec)[:3], []).append(
+                    (m.get("period"), x if _num(x) else None, read, len(parts) + 1, a))
         if new is rec:
             parts += (b",", text[a:b].encode("utf-8") if raw is None else raw[a:b])
             continue

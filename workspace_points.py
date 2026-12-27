@@ -20,3 +20,8 @@ def attach(record, point):
     record["point_estimate"] = {k:point[k] for k in ("model","projection","n","through") if k in point}
     if record.get("sport")=="nfl" and record.get("inventory_only") and point.get("previous_clubs_only") is True:
         record["point_estimate"]["previous_clubs_only"] = True
+
+
+# An unproven projection prints no pick this sure. From here on the whole prop keeps today's reading, on every app: one prop, one source.
+# Read as it is printed, 0.1% steps.
+UNPROVEN_LIMIT = .60

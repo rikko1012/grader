@@ -75,6 +75,10 @@ k = 8 games was chosen. Test: 3,047 player games in 315 games (anytime), 617 in 
 - The limits .10 and .21 come from the test itself. New games have to confirm them.
 - Not proven against real lines: past payouts are not kept, so R2 stands in for the reading that one-sided rows have today.
 
+## Limit for every projection not proven against real lines
+Where the printed chance of the picked side is 60% or more (`workspace_points.UNPROVEN_LIMIT`) on a line that is not an alternate one, the whole prop
+keeps today's reading on every app: number, side, chance, letter and sentence. On the board of Dec 27 no touchdown row reaches it (highest 56.6%).
+
 ## First touchdown of the game: not attached
 - Of 155 rows on the board 58 have no forecast (all quarterbacks, backs and receivers sm-1 does not cover), in every game.
 - The printed chances of today's reading already add up to .86 to 1.10 in the ten games of the board, over 100% in three. With new numbers for some of

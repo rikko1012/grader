@@ -12,6 +12,13 @@ from tests.test_grade_every_1223 import hist, row
 from tests.test_member_inventory_1213 import FIXTURE, document
 
 FLAG = "SPORTS_PROJ_PERIOD_1227"
+
+
+@pytest.fixture(autouse=True)
+def any_chance(monkeypatch):
+    """These tests read lines far from the number. The 60% limit of unproven numbers has its own tests (test_td_forecast_1227.py)."""
+    import workspace_points
+    monkeypatch.setattr(workspace_points, "UNPROVEN_LIMIT", 2.)
 EVENT, PID = "nba:espn:401910195", "nba:player:espn:778"
 
 
