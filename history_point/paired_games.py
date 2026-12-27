@@ -28,6 +28,8 @@ def _id(value):
 def _name(value):
     # The canonical feed sometimes drops a diacritic. Keep initials,
     # suffixes, punctuation and the complete name on both sides of the join.
+    if isinstance(value, str) and value.isascii():
+        return value
     return "".join(c for c in unicodedata.normalize("NFD", value) if not unicodedata.combining(c))
 
 
@@ -93,7 +95,7 @@ def key(row, league="nba"):
     return _digest([league, "prizepicks", row[:11]])[:32]
 
 
-def requests(rows, series, now, league="nba", people=()):
+def requests(rows, series, now, league="nba", people=(), *, key_of=binding):
     """Resolve both slots through unique singles in this exact PP fixture."""
     if not paired.active():
         return {}
@@ -121,7 +123,9 @@ def requests(rows, series, now, league="nba", people=()):
         singles[slot].add(r[3])
         owners[r[2], r[3]].add(slot)
         roles[slot].add(r[7])
-        item = series.get(binding(league, r))
+        # Only the price-free key can be shared with this worker pass.
+        # Always check current membership, conflicting slots and roles.
+        item = series.get(key_of(league, r))
         if (isinstance(item, list) and len(item) == 3 and _id(item[0]) and item[1]
                 and not (item[2] or {}).get("previous_clubs_only")):
             ids[slot].add(item[0])

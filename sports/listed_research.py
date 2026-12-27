@@ -7,6 +7,7 @@ A provider refresh never waits on this pass. No cached prices or picks here.
 
 from collections import defaultdict
 from contextlib import closing
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -130,7 +131,22 @@ def _verified_receiver(row, club, pid, rosters):
     return matches == [(club, name, "offense:" + row[7], pid)]
 
 
-def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None, prior_only=None, row_keys=None):
+def _pass_bindings():
+    """Only these source fields can affect a history binding. Keep no price, side or result."""
+    @lru_cache(maxsize=FANOUT, typed=True)
+    def cached(lg, *fields):
+        return binding(lg, (None, *fields))
+
+    def lookup(lg, row):
+        try:
+            return cached(lg, *row[1:11])
+        except TypeError:
+            return binding(lg, row)  # malformed, unhashable input follows the uncached path
+    return lookup
+
+
+def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None, prior_only=None,
+               row_keys=None, key_of=binding):
     # Normalize each exact spelling once for this pass only. A club
     # and the complete set of candidate IDs are still required below.
     requested, keys = {}, {}
@@ -207,7 +223,7 @@ def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None,
             if listed_defense.confirms_move(r,clubs[0],old_id,rosters):
                 ids={old_id}
                 if prior_only is not None:
-                    prior_only.add(binding(lg,r))
+                    prior_only.add(key_of(lg, r))
         if len(ids) != 1:
             continue
         pid = next(iter(ids))
@@ -223,7 +239,7 @@ def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None,
                 continue
         if not pid.isdigit():
             continue
-        key = binding(lg, r)
+        key = key_of(lg, r)
         if row_keys is not None:
             row_keys[i] = key
         if view:
@@ -233,7 +249,7 @@ def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None,
     return wanted, proof
 
 
-def _photo_links(data, lg, sources, verified, published, deadline):
+def _photo_links(data, lg, sources, verified, published, deadline, key_of=binding):
     """Preserve a verified identity when a specific period has no usable form.
 
     Private lookup for reusing a *current board* photo. No rows, history,
@@ -249,7 +265,7 @@ def _photo_links(data, lg, sources, verified, published, deadline):
                     return data
                 if r[14] or not r[7]:
                     continue
-                key = binding(lg, r)
+                key = key_of(lg, r)
                 pid = verified.get(key)
                 if key in published or not pid or not pid.isascii() or not pid.isdigit() or len(pid) > 12:
                     continue
@@ -274,8 +290,20 @@ _NFL_TOTALS = tuple((k, scores.NFL_FIELDS[k]) for k in (
 ))
 
 
+def _nfl_raw(raw, full):
+    facts = json.loads(raw or "{}")
+    if not isinstance(facts, dict):
+        return None, None
+    row = (scores.box("nfl", facts) if full else
+           {k: facts[f] for k, f in _NFL_TOTALS if f in facts and scores.number(facts[f])})
+    return facts, row
+
+
 def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=None, nba_cache=None,
-            photo_ids=None, fantasy_parts=None, pair_kicks=None):
+            photo_ids=None, fantasy_parts=None, pair_kicks=None, key_of=binding):
+    # Exact raw boxes recur across games. Cache only their small, unreconciled
+    # stat conversions within this read. Team checks get a fresh copy every time.
+    small_box = lru_cache(maxsize=192)(_nfl_raw) if lg == "nfl" else None
     participants = {} if _share() else None
     generation = db.execute('PRAGMA data_version').fetchone()[0] if participants is not None else None
     related = {} if lg == "nfl" and supporting is not None and nfl_context.on() else None
@@ -284,12 +312,12 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
     # binding by its input position, never by display name or another price.
     row_keys = [None] * len(rows)
     wanted, proof = identities(db, lg, rows, at, rosters=rosters, participants=participants,
-                               related=related, prior_only=prior_only, row_keys=row_keys)
+                               related=related, prior_only=prior_only, row_keys=row_keys, key_of=key_of)
     profiles = defaultdict(set)
     fantasy_roles = defaultdict(set)
     if lg == "nfl":
         for i, r in enumerate(rows):
-            if r[8] == offer_stats.PP_NFL and (pid := proof.get(row_keys[i] or binding(lg, r))):
+            if r[8] == offer_stats.PP_NFL and (pid := proof.get(row_keys[i] or key_of(lg, r))):
                 fantasy_roles[pid].add(r[7] == "K")
     lines = defaultdict(list)
     for pid, view, _, _ in (related or {}).values():
@@ -367,18 +395,22 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
         boxes, context_facts = {}, {}
         for pid, r in (roster if lg == "nfl" else players).items():
             try:
-                facts = json.loads(r["stats"] or "{}")
+                raw = r["stats"]
+                if small_box is not None:
+                    read = small_box if isinstance(raw, str) and len(raw) <= 512 else _nfl_raw
+                    facts, row = read(raw, pid in players)
+                    if row is not None:
+                        boxes[pid] = row.copy()
+                        if pid in profiles:
+                            context_facts[pid] = facts
+                    continue
+                facts = json.loads(raw or "{}")
             except (TypeError, ValueError):
                 continue
             if not isinstance(facts, dict):
                 continue
             if lg == "nba" and not (scores.number(facts.get("minutes")) and facts["minutes"] > 0):
                 continue
-            if lg == "nfl" and pid not in players:
-                boxes[pid] = {k: facts[f] for k, f in _NFL_TOTALS if f in facts and scores.number(facts[f])}
-                continue
-            if pid in profiles:
-                context_facts[pid] = facts
             boxes[pid] = scores.box(lg, facts)
             if pid in boxes_needed:
                 boxes[pid].update(nba_observed.observed(facts))
@@ -505,7 +537,7 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
     for i, r in enumerate(rows):
         if r[14]:
             continue
-        key = row_keys[i] or binding(lg, r)
+        key = row_keys[i] or key_of(lg, r)
         pid = proof.get(key)
         if not pid or key in results:
             continue
@@ -546,7 +578,7 @@ def _recent_nfl_file(final, at):
         return False
 
 
-def _prepare(root, lg, at, stats, final, photo_rows=None, punters=None):
+def _prepare(root, lg, at, stats, final, photo_rows=None, punters=None, key_of=binding):
     from . import pp_slate, research_keys
     from history_point import ladders
 
@@ -590,10 +622,10 @@ def _prepare(root, lg, at, stats, final, photo_rows=None, punters=None):
     if other:
         # A game log is a fact about a player, stat and period. A second price
         # requires a fresh tally, not another game lookup. Originals come first.
-        known = {binding(lg, r) for r in inputs if not r[14]}
+        known = {key_of(lg, r) for r in inputs if not r[14]}
         count = len(known)
         for r in other:
-            key = binding(lg, r)
+            key = key_of(lg, r)
             if len(known) >= FANOUT:
                 break
             if key not in known:
@@ -607,7 +639,7 @@ def _prepare(root, lg, at, stats, final, photo_rows=None, punters=None):
     if not inputs:
         return None
     inputs, active = research_keys.extend(
-        root, lg, inputs, source_times, at, CACHE_AGE, FANOUT, binding
+        root, lg, inputs, source_times, at, CACHE_AGE, FANOUT, key_of
     )
     stats.update(requests=len(active), research_rows=len(inputs))
     nba_boxes = lg == "nba" and nba_observed.enabled()
@@ -651,7 +683,7 @@ def _prepare(root, lg, at, stats, final, photo_rows=None, punters=None):
     if lg == "nfl" and nfl_context.on():
         # These logs also depend on the app's game and athlete ids.
         prefix += b"nfl-role-box-1|" + json.dumps(sorted(
-            (binding(lg, r), str(r[2]), str(r[3])) for r in inputs if nfl_context.kind(r)
+            (key_of(lg, r), str(r[2]), str(r[3])) for r in inputs if nfl_context.kind(r)
         )).encode()
     if lg == "nfl" and any(r[8] in (offer_stats.FIRST_RUSH, offer_stats.PASS_20, offer_stats.PASS_30) for r in inputs):
         prefix += b"nfl-recovery-check-1226|"
@@ -659,7 +691,7 @@ def _prepare(root, lg, at, stats, final, photo_rows=None, punters=None):
         prefix += fantasy.FORMAT.encode()
     token = hashlib.sha256(
         b"stat-history-1226-2|" + (prefix + json.dumps(rosters).encode() if prefix else b"")
-        + "".join(sorted({binding(lg, r) for r in inputs if not r[14]})).encode()
+        + "".join(sorted({key_of(lg, r) for r in inputs if not r[14]})).encode()
     ).hexdigest()
     if final.exists():
         try:
@@ -734,11 +766,12 @@ def run(root, at=None, seconds=11):
         final = root / ("listed-" + lg + "-stats.json")
         try:
             photo_rows = {}
-            plan = _prepare(root, lg, at, stats, final, photo_rows, punters)
+            key_of = _pass_bindings() if lg == "nfl" else binding
+            plan = _prepare(root, lg, at, stats, final, photo_rows, punters, key_of)
             if plan in ("current", "roster_deferred"):
                 report[lg] = plan
             elif plan:
-                pending[lg] = plan, photo_rows
+                pending[lg] = plan, photo_rows, key_of
         except Exception as exc:
             report[lg] = type(exc).__name__
         stats.update(state=report.get(lg), seconds=round(time.monotonic() - begin, 3))
@@ -747,7 +780,7 @@ def run(root, at=None, seconds=11):
     # league gets the unused time within the original combined budget.
     priority = _first(pending, recent)
     for lg in sorted(pending, key=lambda name: name != priority):
-        (inputs, active, token, rosters, nba_cache), photo_rows = pending.pop(lg)
+        (inputs, active, token, rosters, nba_cache), photo_rows, key_of = pending.pop(lg)
         final = root / ("listed-" + lg + "-stats.json")
         tmp = final.with_suffix(".part")
         periods = None
@@ -772,7 +805,7 @@ def run(root, at=None, seconds=11):
                     kicks = {} if lg == "nfl" else None
                     out = compute(db, lg, inputs, at, deadline, rosters=rosters, periods=periods,
                                   supporting=context, nba_cache=nba_cache, photo_ids=photo_ids, fantasy_parts=parts,
-                                  pair_kicks=kicks)
+                                  pair_kicks=kicks, key_of=key_of)
                 # Retain an already-computed NFL breakdown before optional
                 # photos and paired games consume the last fraction of a tick.
                 # Never spend more than the existing deadline or wire budget.
@@ -788,7 +821,7 @@ def run(root, at=None, seconds=11):
                         token = ""
                 paired = paired_games.extension(db, photo_rows.get("prizepicks"), out, at, deadline, team,
                                                 lg, kicks, punters if lg == "nfl" else (),
-                                                stats)
+                                                stats, key_of)
             regular = dict(v=1, league=lg, at=at, token=token, series=out)
             context = {k: v for k, v in context.items() if k in active}
             data = json.dumps(dict(regular, supporting=context) if context else regular,
@@ -808,7 +841,7 @@ def run(root, at=None, seconds=11):
             if len(data) > WIRE_LIMIT and stats.get("ladder_requests"):
                 # A large special-line slate cannot cost an ordinary market its history.
                 # photo_rows contains the accepted primary requests for each app.
-                ordinary = {binding(lg, r) for book, rows in photo_rows.items()
+                ordinary = {key_of(lg, r) for book, rows in photo_rows.items()
                             for r in (rows[:-stats["ladder_photo_rows"]] if book == "prizepicks" else rows)
                             if not r[14]}
                 out = {k: v for k, v in out.items() if k in ordinary}
@@ -819,7 +852,7 @@ def run(root, at=None, seconds=11):
                 raise ValueError("oversize research cache")
             if nba_cache is not None:
                 data = nba_cache.append(data, out, at, WIRE_LIMIT, deadline)
-            data = _photo_links(data, lg, photo_rows, photo_ids, out, deadline)
+            data = _photo_links(data, lg, photo_rows, photo_ids, out, deadline, key_of)
             if lg == "nba" and paired:
                 if len(data) - 1 + len(paired) <= WIRE_LIMIT:
                     data = data[:-1] + paired

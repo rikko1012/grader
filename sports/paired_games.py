@@ -1,6 +1,7 @@
 """Small, optional cache of actual appearances for same-game NBA and NFL combined lines."""
 
 from collections import defaultdict
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -105,6 +106,9 @@ def _read(db, wanted, at, deadline, team, league="nba", kicks=None, report=None)
         return {}
     sql = SQL.format(",".join("?" for _ in wanted))
     logs = defaultdict(dict)
+    # Consecutive rows usually share their exact event timestamps. Reuse
+    # parsing only for this cursor, and still enforce every clock below.
+    timestamp = lru_cache(maxsize=96)(listed.timestamp) if league == "nfl" else listed.timestamp
     before = listed.iso(at)
     seen = set()
     for i, r in enumerate(db.execute(sql, [league, *wanted, listed.iso(at - contract.LOOKBACK), before, before])):
@@ -120,12 +124,12 @@ def _read(db, wanted, at, deadline, team, league="nba", kicks=None, report=None)
         seen.add((pid, eid))
         if not eid.isascii() or not eid.isdigit():
             continue
-        start, known = listed.timestamp(r["start"]), listed.timestamp(r["fetched_at"])
+        start, known = timestamp(r["start"]), timestamp(r["fetched_at"])
         # A full, final box can exist without a play log. A recorded final
         # fetch before the board cutoff proves availability even in that case.
         if not (start and known and at - contract.LOOKBACK <= start < known <= at):
             continue
-        if r["ended_at"] is not None and not (start < (listed.timestamp(r["ended_at"]) or 0) <= known):
+        if r["ended_at"] is not None and not (start < (timestamp(r["ended_at"]) or 0) <= known):
             continue
         clubs = {r["home_id"]: r["home_abbr"], r["away_id"]: r["away_abbr"]}
         if (len(clubs) != 2 or not all(clubs) or not all(clubs.values())
@@ -155,7 +159,8 @@ def _read(db, wanted, at, deadline, team, league="nba", kicks=None, report=None)
     return logs
 
 
-def extension(db, rows, series, at, deadline, team, league="nba", kicks=None, people=(), report=None):
+def extension(db, rows, series, at, deadline, team, league="nba", kicks=None, people=(), report=None,
+              key_of=contract.binding):
     """One indexed batch. Omit optional work before it can displace regular stats."""
     # Operator-only bounded counts and reason codes. No input, ID or error text.
     started = time.monotonic()
@@ -171,7 +176,7 @@ def extension(db, rows, series, at, deadline, team, league="nba", kicks=None, pe
         nba = league == "nba" and deadline - started >= .70
         deadline = min(deadline - (.25 if nba else .05), started + (.45 if nfl or nba else .20))
         note["pair_budget_ms"] = round(1000 * (deadline - started))
-        requests = contract.requests(rows, series, at, league, people)
+        requests = contract.requests(rows, series, at, league, people, key_of=key_of)
         if league == "nba" and report is not None:
             targets = {contract.key(r, league) for r in rows if contract.parse(league, r, at)}
             note.update(pair_targets=len(targets), pair_matched=len(requests))
