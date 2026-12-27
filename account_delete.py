@@ -381,6 +381,11 @@ def _alerts(user):
         import notify
         with notify.connect(root) as db:                             # the choices, what was told and what still waits
             notify.forget(db, wa.member_key(_sid(user)), everything=True)
+        try:
+            import notify_devices
+        except ImportError:                                          # no device channel in this build
+            return
+        notify_devices.remove(root, member=wa.member_key(_sid(user)))
 
 
 def _genie(user):
