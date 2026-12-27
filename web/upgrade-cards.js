@@ -484,14 +484,22 @@ export function panels(X) {
     const same = (g.side || null) === side && near(g.chance, side ? D.p_side : null) && near(g.projection, sc.projection) && near(g.line, r.offer?.line);
     const proj = sc.projection, line = r.offer?.line, gap = num(proj) && num(line) ? proj - line : null;
     const rule = same ? g.letter_rule : null, stake = same ? g.stake : null, model = same ? g.model : null, sample = same ? g.sample : null;
+    /* CF-1 is the raw model's decision. A matching Lean can still carry the
+       board's grade-based amount. Explain that amount without changing either. */
+    const boardLean = stake?.units === 0 && g.sport === r.sport && (r.sport === 'nfl' || r.sport === 'nba')
+      && sc.uncalibrated && sc.grade === 'Lean' && sc.units_model === 0 && sc.units > 0 && !sc.no_stake && !sc.stake_basis;
+    const stakeText = boardLean ? 'The board sets this amount for a Lean. The model estimate is uncalibrated.' : stake?.rule;
     const letter = same ? (g.letter || g.lean || '') : '';
     const band = rule ? (rule.lower != null && rule.upper != null ? `${giP(rule.lower)} to below ${giP(rule.upper)}` : rule.lower != null ? `at least ${giP(rule.lower)}` : rule.upper != null ? `below ${giP(rule.upper)}` : '') : '';
+    const gapNote = !gap ? '' : gi1(Math.abs(gap)) === '0.0'
+      ? ' <small>Within 0.1 of the line</small>'
+      : ` <small class="${gap > 0 ? 'h-gi-up' : 'h-gi-dn'}"><span aria-hidden="true">${gap > 0 ? '▲' : '▼'}</span> ${gi1(Math.abs(gap))} ${gap > 0 ? 'above' : 'below'} the line</small>`;
     const def = [
-      giRow('Projection vs line', num(proj) && num(line) ? `<span class="h-gi-num">${gi1(proj)} vs ${esc(line)}</span>${gap ? ` <small class="${gap > 0 ? 'h-gi-up' : 'h-gi-dn'}"><span aria-hidden="true">${gap > 0 ? '▲' : '▼'}</span> ${gi1(Math.abs(gap))} ${gap > 0 ? 'above' : 'below'} the line</small>` : ''}` : num(proj) ? `<span class="h-gi-num">${gi1(proj)}</span>` : ''),
+      giRow('Projection vs line', num(proj) && num(line) ? `<span class="h-gi-num">${gi1(proj)} vs ${esc(line)}</span>${gapNote}` : num(proj) ? `<span class="h-gi-num">${gi1(proj)}</span>` : ''),
       giRow('Chance', side && num(D.p_side) ? `<span class="h-gi-num">${giP(D.p_side)}</span>${same && g.chance_rule ? ` <small>${esc(g.chance_rule)}</small>` : D !== sc ? ` <small>${esc(D.label || 'Chance excluding pushes')} (push ${giP(D.p_push)})</small>` : ''}` : ''),
       giRow('Side', side ? `<b class="h-gi-side-${side}">${esc(sideWord(side))}</b>` : ''),
       giRow('Letter', nf ? `<b>Not offered</b> <small>${esc(cx.notOfferedWhy || '')}</small>` : letter ? `<b>${esc(letter)}</b>${band ? ` <small>Why this letter: chance${rule.basis === 'excl_push' ? ' excluding pushes' : ''} ${band}</small>` : ''}` : ''),
-      giRow('Stake', !nf && side && num(sc.units) ? `<span class="h-gi-num">${giN(sc.units)}U</span>${sc.stake_reason && stake?.rule ? ` <small>${esc(stake.rule)}</small>` : ''}${sc.units > 0 && stake && num(stake.band_units) && stake.band_units !== sc.units ? ` <small>This chance band stakes ${giN(stake.band_units)}U before stake rules</small>` : ''}` : ''),
+      giRow('Stake', !nf && side && num(sc.units) ? `<span class="h-gi-num">${giN(sc.units)}U</span>${sc.stake_reason && stakeText ? ` <small>${esc(stakeText)}</small>` : ''}${sc.units > 0 && stake && num(stake.band_units) && stake.band_units !== sc.units ? ` <small>This chance band stakes ${giN(stake.band_units)}U before stake rules</small>` : ''}` : ''),
       /* qa-boards-1210 (boards-10): members read what the model is, never its internal id or version hash ("Model hs-cm2 version
          78646dfa25", "sm-1", "expansion-count-predictive-v1.1"); ids, versions and calibration tags stay in the admin pages */
       giRow('Model', model?.name ? `<b>${esc(modelWord(model.name))}</b>` : ''),

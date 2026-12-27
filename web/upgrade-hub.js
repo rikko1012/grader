@@ -3434,25 +3434,43 @@ export function mount(C) {
   }
   /* the props only sportsbooks list, on the All board of one sport: read after the board is on screen (book_tabs.more_props) */
   const moreAt={},moreLoading=new Set();
+  let moreDue=null;
+  function resumeMore(){
+    if(!moreDue||document.hidden||!isOpen()||H.section!=='board')return;
+    const {sp,owner}=moreDue;
+    if(H.sport!==sp||H.book!=='all'||owner!==R.me?.member||!R.me?.features?.more_props?.includes(sp)){
+      moreDue=null;return;
+    }
+    if(!boardRequests.has(sp))loadMore();
+  }
   async function loadMore() {
     const sp=H.sport;if(H.book!=='all'||!R.me.features?.more_props?.includes(sp))return;
     if(moreLoading.has(sp)||(H.extraRecs.some(isMore)&&Date.now()-(moreAt[sp]||0)<120000))return;
     const owner=R.me?.member;
-    const here=()=>isOpen()&&H.section==='board'&&!document.hidden&&H.book==='all'&&H.sport===sp&&
-      owner===R.me?.member&&R.me?.features?.more_props?.includes(sp);
+    const same=()=>H.book==='all'&&H.sport===sp&&owner===R.me?.member&&R.me?.features?.more_props?.includes(sp);
+    const visible=()=>isOpen()&&H.section==='board'&&!document.hidden;
+    if(!visible())return;
+    const start=moreDue?.sp===sp&&moreDue.owner===owner?moreDue.next:0;
+    moreDue=null;
     moreLoading.add(sp);
     try{
-      for(let n=0;here();n++){
+      for(let n=start;same();n++){
+        // If the timer fires while covered, keep only the next attempt
+        // for this member and sport. Resume once on return.
+        if(!visible()){moreDue={sp,owner,next:n};return;}
         let d;
         try{d=await api('more-props?sport='+encodeURIComponent(sp));}
         catch(e){if(e?.status!==503)return;}
-        if(!here()||(d&&d.sport!==sp))return;
+        if(!same()||(d&&d.sport!==sp))return;
+        // A response received behind another page can be stale by the time
+        // the member returns. Use only a remaining wait in the same budget.
+        if(!visible()&&Array.isArray(d?.records))d=null;
         if(!d||d.warming===true){
           if(n>=3)return;
           await new Promise(done=>setTimeout(done,[4000,10000,20000][n]+Math.random()*500));
           continue;
         }
-        if(!Array.isArray(d.records))return;
+        if(!visible()||!Array.isArray(d.records))return;
         moreAt[sp]=Date.now();
         if(d.records.length||H.extraRecs.length){H.extraRecs=d.records;paintBoard();}
         return;
@@ -6935,6 +6953,7 @@ export function mount(C) {
       if(from!=='board'&&visibleSports().some(boardStarting))queueMicrotask(resumeBoards);
       else if(from!=='board'&&([...warmingSports.values()].some(w=>w.due)||
           [...hintFailures.values()].some(w=>!w.passive&&w.at<=Date.now())))queueMicrotask(pollBoards);
+      if(from!=='board'&&H.book==='all'&&moreDue)queueMicrotask(resumeMore);
     }
     const games=name==='board'&&H.view==='games';if(name==='board')H.lastGames=games;
     if(navigate){const hash=(V2?'#/'+(games?'games':({studio:'slips'}[name]||name)):'#scout/'+(games?'games':name))+(name==='board'&&!games?'?sport='+H.sport:'');if(location.hash!==hash)history.pushState(null,'',hash);H.routeHash=location.pathname+location.hash;}
@@ -6970,7 +6989,7 @@ export function mount(C) {
       if(!open&&node.dataset.hubInert){node.inert=false;delete node.dataset.hubInert;}
     }
   }
-  window.addEventListener('pageshow',e=>{if(e.persisted){resumeExpiries();route();}});
+  window.addEventListener('pageshow',e=>{if(e.persisted){resumeExpiries();route();resumeMore();}});
   function route() {
     const query=new URLSearchParams(location.search),classic=query.get('view')==='classic'||query.has('slip')||query.has('p')||query.get('bv')==='1';
     const csBoard=/^#board(?:\/(?:all|prizepicks|underdog))?$/.test(location.hash);
@@ -7860,6 +7879,7 @@ export function mount(C) {
     const due=new Set(pollDue());
     visibleSports().filter(s=>R.boards[s]?.retry&&!boardRequests.has(s)).forEach(s=>due.add(s));
     if(due.size)load(true,[...due],false,true);
+    if(H.book==='all'&&!due.has(H.sport))resumeMore();
   }
   document.addEventListener('visibilitychange',resumeBoards);
   document.addEventListener('visibilitychange',resumePrices);
