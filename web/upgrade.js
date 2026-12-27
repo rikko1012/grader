@@ -80,7 +80,7 @@
     if (Number.isFinite(t)) SKEW = t - (r.scoutAt || Date.now());   /* scoutAt: when an early answer landed, not when it was read (server.FAST_HEAD) */
   }
   function withRetryTime(r, err, gateway = false) {
-    if (r.status === 429 || r.status === 503 || (gateway && r.status === 502)) {
+    if (r.status === 429 || r.status === 503 || (gateway && (r.status === 502 || r.status === 504))) {
       const raw = (r.headers.get("Retry-After") || "").trim();
       const seen = r.scoutAt || Date.now();
       const wait = /^\d+$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw) - (Date.parse(r.headers.get("Date")) || seen);
@@ -148,7 +148,7 @@
         if (r.status === 401 || r.status === 403) firstClear();
         const err = await failed(r.status, doc);
         if (receipt) throw withRetryTime({status:r.status, headers:r.headers, scoutAt:receipt.at}, err);
-        if (body === undefined && (path === "me" || path.startsWith("sport-lines?"))) throw withRetryTime(r, err, true);
+        if (body === undefined && (path === "me" || path.startsWith("sport-lines?") || path.startsWith("more-props?"))) throw withRetryTime(r, err, true);
         throw distinct || path.startsWith("card-lines?") || path.startsWith("market-edge?") ? withRetryTime(r, err) : err;
       }
       if (hitsMember && isObj(doc?.rows)) {
@@ -189,7 +189,7 @@
     for (let i = 0; ; i++) {
       try { return await apiOnce(path, body, keepalive); }
       catch (e) {
-        if (body !== undefined || (path === "me" && !R.me) || path.startsWith("card-lines?") || path.startsWith("market-edge?") || e?.retryAt || i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
+        if (body !== undefined || (path === "me" && !R.me) || path.startsWith("card-lines?") || path.startsWith("market-edge?") || path.startsWith("more-props?") || e?.retryAt || i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
         await new Promise((r) => setTimeout(r, 2000 + Math.random() * 1500));
       }
     }

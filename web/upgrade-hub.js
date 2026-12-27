@@ -3458,16 +3458,24 @@ export function mount(C) {
         // If the timer fires while covered, keep only the next attempt
         // for this member and sport. Resume once on return.
         if(!visible()){moreDue={sp,owner,next:n};return;}
-        let d;
+        let d,retryAt=0;
         try{d=await api('more-props?sport='+encodeURIComponent(sp));}
-        catch(e){if(e?.status!==503)return;}
+        catch(e){
+          if(![502,503,504].includes(e?.status))return;
+          if(Number.isFinite(e.retryAt))retryAt=e.retryAt;
+        }
         if(!same()||(d&&d.sport!==sp))return;
         // A response received behind another page can be stale by the time
         // the member returns. Use only a remaining wait in the same budget.
         if(!visible()&&Array.isArray(d?.records))d=null;
         if(!d||d.warming===true){
           if(n>=3)return;
-          await new Promise(done=>setTimeout(done,[4000,10000,20000][n]+Math.random()*500));
+          // One bounded retry loop. A gateway or a warming response can
+          // lengthen a wait, never cause a parallel or earlier request.
+          const minWait=Number.isFinite(d?.retry_s)?d.retry_s*1000:retryAt-Date.now();
+          const delay=Math.max([4000,10000,20000][n],minWait)+Math.random()*500;
+          if(delay>2147483600)return;
+          await new Promise(done=>setTimeout(done,delay));
           continue;
         }
         if(!visible()||!Array.isArray(d.records))return;
