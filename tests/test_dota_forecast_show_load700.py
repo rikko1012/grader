@@ -24,6 +24,7 @@ import workspace_dota as wd
 from tests.test_workspace_all_sports import env, API  # noqa: F401
 from tests.test_workspace_dota import feed
 from tests.test_workspace_dota_ud import shifted
+from tests.dota_loopback import initial_connect
 
 # The production artifact's 77 keys (cost_job.json, 6-month fit): the loader's real per-forecast cost (request-path lens major 1
 # measured 4.5 ms a forecast with O(keys^2) reasons; a 2-key artifact hid it).
@@ -167,18 +168,7 @@ def test_700_members_with_estimates_and_a_refreshing_journal(big_queue, env, mon
         out = []
         h = http.client.HTTPConnection("127.0.0.1", env.port, timeout=120)
         try:
-            # Windows may briefly refuse loopback sockets during the initial
-            # 700-way connect burst. Count refusals separately. Never retry
-            # a sent request, an HTTP response, or a server-side error.
-            for attempt in range(6):
-                try:
-                    h.connect()
-                    break
-                except ConnectionRefusedError as exc:
-                    if getattr(exc, "winerror", None) != 10061 or attempt == 5:
-                        raise
-                    refused.append(i)
-                    time.sleep(0.25 * (attempt + 1))
+            initial_connect(h, i, refused)
             for p in paths:
                 h.request("GET", API + p, headers={"Cookie": f"{whop_auth.COOKIE}=good-m{i}", "Accept-Encoding": "identity"})
                 x = h.getresponse()
