@@ -172,12 +172,16 @@ VERIFIED = r"""
           map_details:values.map((kills,j)=>({n:j+1,kills,rounds:20}))});
         if(window.qaCase==='verify-seven')g.champs=i<3?['Seven']:['Other'];
       });
-      r.offer.over.offered=true;r.offer.under.offered=true;
-      Object.assign(s,{letter_held:false,hold:false,chance_withheld:false,offer_fact:{actionable:true},rotation_split:false,line_chance:null});
+      // the board's row says the same as the card's reading, as from the server: a card whose row says other numbers is read again
+      const row=document.querySelector('.h-card-head').__v3Card.row;
+      for(const x of new Set([r,row])){
+        x.offer.over.offered=true;x.offer.under.offered=true;
+        Object.assign(x.scout,{letter_held:false,hold:false,chance_withheld:false,offer_fact:{actionable:true},rotation_split:false,line_chance:null});
+      }
       official={line:+r.offer.line,side:s.side,p_side:+s['p_'+s.side].toFixed(3)};
       if(window.qaCase==='verify-crossed')docs.series[0].map_details[0].n=3;
       if(window.qaCase==='verify-missing')delete docs.series[0].research_id;
-      if(window.qaCase==='verify-held')s.chance_withheld=true;
+      if(window.qaCase==='verify-held')s.chance_withheld=row.scout.chance_withheld=true;
       return new Response(JSON.stringify(docs),{headers:{'Content-Type':'application/json'}});
     }
     if(!url.pathname.endsWith('/api/upgrade/player-split'))return raw.call(this,input,...args);

@@ -125,7 +125,7 @@ def test_revised_forecast_clears_stale_genie_context_without_resending(site):
     speak(p, "What is his projection?")
     assert p.sent[-1][1].get("read_rev")
     requests = []
-    p.on("request", lambda r: requests.append(r.url) if "/api/upgrade/board?sport=nba" in r.url else None)
+    p.on("request", lambda r: requests.append(r.url) if any(x in r.url for x in ("/api/upgrade/board?sport=nba", "/api/upgrade/live?board=nba")) else None)      # the board, or what changed on it
     p.route("**/api/upgrade/genie", lambda r: r.fulfill(status=409, json={"error": "offer_changed"}), times=1)
     p.locator(INPUT).fill("Why?")
     with p.expect_response("**/api/upgrade/genie") as reply:
