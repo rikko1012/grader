@@ -126,13 +126,38 @@ def test_the_member_row(tmp_path, monkeypatch):
         assert plain["point_estimate"] and plain["scout"]["projection"] is None
         for switch in (FIRST, SHOTS):
             monkeypatch.setenv(switch, "1")
-        # a very likely Over: a Lean at most on a line sold on one side only, more once the part is proven
+        # an Over just under the limit of an unproven part: a Lean at most on a line sold on one side only, more once the part is proven
         r = json.loads(json.dumps(row))
-        r[np_.FIELD].update(p_over=.8, p_under=.2, projection=row["offer"]["line"] + 1)
+        r[np_.FIELD].update(p_over=.59, p_under=.41, projection=row["offer"]["line"] + 1, top=.59)
         assert (open_view(r)["scout"]["grade"], open_view(r)["scout"]["units"]) == ("Lean", 0)
         with monkeypatch.context() as m:
             m.setitem(workspace_points.PROVEN, p["model"], True)
             assert open_view(r)["scout"]["grade"] in ("A+", "A", "A-", "B+", "B")
+        for over, top in ((.6, .6), (.71, .71), (.59, .6)):          # .60 on this line or on another app's: the whole prop keeps today's reading
+            r[np_.FIELD].update(p_over=over, p_under=round(1 - over, 6), top=top)
+            assert web._bare_record(r, "nhl") == plain and open_view(r) == open_view({k: v for k, v in r.items() if k != np_.FIELD})
+
+
+def test_a_first_period_never_says_more_than_the_whole_game():
+    for whole, there in ((.2, False), (3., True), (None, True)):
+        b, (proof, boxes) = np_.Board(ASOF), skater(WHO, 0)
+        ids = dict(player_id=WHO, event_id=proof["event_id"])
+        row = dict(offer=dict(stat="shots_on_goal", scope="first_period", line=.5, variant="standard", sides=OVER), link=ids, research_log=dict(ids, stat="shots_on_goal", scope="first_period"))
+        b.add(row, proof, lambda _: boxes, [dict(event_id=x["event_id"], value=1) for x in boxes])
+        full = dict(offer=dict(stat="shots_on_goal", scope="full_game"), identity=ids, forecast=dict(projection=whole))
+        b.put(10 ** 6, None, [row, full])
+        assert (np_.FIELD in row) is there
+
+
+def test_the_highest_pick_of_a_prop_is_on_every_line():
+    b, (proof, boxes) = np_.Board(ASOF), skater(WHO, 0)
+    ids, rows = dict(player_id=WHO, event_id=proof["event_id"]), []
+    for line, sides in ((.5, OVER), (1.5, OVER), (1.5, {"over": {}, "under": {}})):
+        rows.append(dict(offer=dict(stat="shots_on_goal", scope="first_period", line=line, variant="standard", sides=sides), link=ids,
+                         research_log=dict(ids, stat="shots_on_goal", scope="first_period")))
+        b.add(rows[-1], proof, lambda _: boxes, [dict(event_id=x["event_id"], value=0) for x in boxes])
+    b.put(10 ** 6)
+    assert {r[np_.FIELD]["top"] for r in rows} == {rows[2][np_.FIELD]["p_under"]} and rows[0][np_.FIELD]["p_over"] < .6 < rows[0][np_.FIELD]["top"]
 
 
 def skater(pid, goals, event="nhl:nhl:e", start=NEXT):

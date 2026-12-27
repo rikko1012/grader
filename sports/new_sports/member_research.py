@@ -956,7 +956,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         nhl_position.stage(ordered, position_candidates, pending_hockey, players, events, history,
                            path, split_db, as_of, position_stop)
     if skaters is not None:
-        room = skaters.put(room, metrics)
+        room = skaters.put(room, metrics, rows)
     if qb and room >= 420 and time.monotonic() < end:
         try:
             from history_point import cfb_usage
