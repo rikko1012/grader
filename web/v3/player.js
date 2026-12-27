@@ -3386,6 +3386,7 @@
   }
   function paint() {
     var cur = current();
+    if (cur && cur.box.__appClosing) return;
     var hw = cur && cur.box.querySelector(':scope > .h-card-head'), mw = hw && hw.__v3Card;
     if (mw && mw.wait && L3 && !cur.doc && cur.box.querySelector(':scope > .v3p-tabs3')) { paintWait(cur.box, hw, mw); return; }
     var stay = cur && cur.doc && mw && last.card === mw.card ? held || hold(cur.box) : null;

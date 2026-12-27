@@ -399,6 +399,7 @@
       moves.forEach(function (m) { m.stop(); });
       moves = [];
       dim.hidden = true;
+      delete detail.__appClosing;
       if (panel.style.pointerEvents) panel.style.pointerEvents = '';
     }
     /* from (none: where it stands) / to: how far off to the right the card is, 0 to 1. The board goes a quarter as far and darkens. All
@@ -426,6 +427,9 @@
       if (panel.hidden || visit || still() || !detail.querySelector(CLOSE)) return false;
       out = true;
       slide(null, 1, 300, gone);
+      /* Keep the outgoing frame intact when the first research answer arrives mid-slide.
+         The hub still accepts the answer. halt clears this on every exit, including an interruption. */
+      detail.__appClosing = true;
       panel.style.pointerEvents = 'none';                    /* a quick tap is for the board under it */
       return true;
     }

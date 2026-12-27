@@ -5168,6 +5168,7 @@ export function mount(C) {
     }
     if(C.started(r)||expiredOffer(r)){closeCard();return;}
     noteGameClocks([r.event.start_utc,r.event.lock_utc]);
+    if(box.__appClosing)return;  /* iPhone Back is already taking this card offscreen */
     if(H.detailDoc?.record?.history_until!=null)C.periodHistory(H.detailDoc.record,H.detailDoc);
     if(H.detailState!=='loading')H.cardWait=false;
     const restoreFocus=focusAfter(box), body=$('hub-card-body'), top=body?body.scrollTop:0, outer=box.scrollTop, wasTab=box.dataset.tab, wasId=box.dataset.id;

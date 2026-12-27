@@ -138,6 +138,47 @@ def test_only_the_list_moves_and_a_pull_refreshes_it(browser, env, expansion):  
         c.close()
 
 
+def test_research_finishing_during_back_keeps_the_outgoing_card_intact(browser, env, expansion, monkeypatch):  # noqa: F811
+    # Hold only fixture reads. Deliver them after the app has intercepted a real Back tap.
+    gate = r"""(() => {
+      const json = Response.prototype.json;
+      let finish;
+      const wait = new Promise(done => { finish = done; });
+      Response.prototype.json = async function () {
+        const doc = await json.apply(this, arguments);
+        if (/\/api\/upgrade\/(?:line|card-lines)\?/.test(this.url)) {
+          window._cardRead = true;
+          await wait;
+          if (document.querySelector('#hub-card').style.pointerEvents === 'none') window._returnedDuringBack = true;
+        }
+        return doc;
+      };
+      window.addEventListener('click', e => {
+        if (e.isTrusted && e.target.closest('#hub-card [data-hub="card-close"]')) setTimeout(finish, 15);
+      }, true);
+    })();"""
+    monkeypatch.setitem(globals(), "SPY", SPY + gate)
+    c, p, f = member(browser, env)
+    try:
+        scroll(p, 700)
+        a = p.evaluate(CARD)
+        f.tap(a["x"], a["y"])
+        p.wait_for_function("() => !document.querySelector('#hub-card').hidden && window._cardRead")
+        assert rest(p)["card"]
+        p.evaluate(WAY)
+        f.on(BACK)
+        p.wait_for_function("document.querySelector('#hub-card').hidden")
+        assert p.evaluate("window._returnedDuringBack")
+        way = p.evaluate("window.__way")
+        assert way["parts"] == [way["whole"]] and not way["layers"], way
+        assert not rest(p)["card"]
+        f.tap(a["x"], a["y"])
+        p.wait_for_function("id => document.querySelector('#hub-detail').dataset.id === id && !!document.querySelector('#hub-card .h-card-head')?.__v3Card?.doc?.record", arg=a["id"])
+        assert rest(p)["card"] and not p.errors, p.errors
+    finally:
+        c.close()
+
+
 def test_a_card_slides_over_the_board_and_leaves_nothing_behind(browser, env, expansion):  # noqa: F811
     c, p, f = member(browser, env)
     try:
@@ -148,6 +189,8 @@ def test_a_card_slides_over_the_board_and_leaves_nothing_behind(browser, env, ex
         p.wait_for_function("() => !document.querySelector('#hub-card').hidden && !document.querySelector('.fe-dim').hidden")      # on its way in
         moves = p.evaluate("window.__moves")
         assert any(m[0] == "hub-card" and '"100% 0"' in m[1] for m in moves) and any(m[0] == "hub-center" and '"-24% 0"' in m[1] for m in moves), moves
+        # Test closing a loaded card. The interrupted first read is covered separately above.
+        p.wait_for_function("!!document.querySelector('#hub-card .h-card-head')?.__v3Card?.doc?.record")
         s = rest(p)
         assert s["card"] and s["focus"] == "hub-card-title" and s["top"] == s0["top"], s
         p.evaluate(WAY)
