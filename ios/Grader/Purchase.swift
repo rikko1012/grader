@@ -88,7 +88,7 @@ enum AccessIssue:Error,Equatable {
         case .unavailable:return .reload
         case .billing,.ended:return .manage
         case .conflict:return .close
-        case .verification,.delivery,.restoring,.restoreClosed:return .restore
+        case .pending,.verification,.delivery,.restoring,.restoreClosed:return .restore
         default:return .again
         }
     }

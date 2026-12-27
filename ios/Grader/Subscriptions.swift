@@ -203,12 +203,16 @@ enum AppleMemberAPI {
         return period.value==1 && period.unit==(plan == .monthly ? .month:.year)
     }
 
-    func prepare(destination:URL,restore:Bool,plan:AccessPlan?=nil){
+    func prepare(destination:URL,restore:Bool,plan:AccessPlan?=nil,fromPage:Bool=false){
+        // Simply reopening the sheet is not a new purchase request. Keep
+        // the plan Apple is reviewing until a deliberate check or retry.
+        let waiting = !fromPage && !restore && awaiting && issue == .pending
         stop()
         self.destination=destination
-        self.plan=plan ?? .monthly
+        if !waiting {self.plan=plan ?? .monthly}
         restoreRequested=restore
-        issue=nil;purchased=false;products=[]
+        issue=waiting ? .pending:nil
+        purchased=false;products=[]
     }
     // An interrupted restore must not lead straight into checkout. The existing
     // proof and Apple's billing settings work independently of the price list.
@@ -250,6 +254,7 @@ enum AppleMemberAPI {
         case "yearly":plan = .yearly
         case "unreachable":plan = .yearly;issue = .unreachable
         case "closed":issue = .closed
+        case "pending":plan = .yearly;issue = .pending
         case "billing":issue = .billing
         case "ended":issue = .ended
         case "unloaded":products=[];issue = .unavailable
@@ -535,7 +540,7 @@ enum AppleMemberAPI {
     }
     /// From the page: no sheet of ours in between. Taken at once, so a second tap finds it busy.
     func buyFromPage(_ page:PageTicket,destination:URL,plan:AccessPlan) {
-        prepare(destination:destination,restore:false,plan:plan)
+        prepare(destination:destination,restore:false,plan:plan,fromPage:true)
         busy=true;asker=page
         let op=operation
         Task{await direct(page,op:op)}

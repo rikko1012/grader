@@ -42,7 +42,11 @@ import JavaScriptCore
                 precondition(words.contains("Restore purchases")==[.verification,.delivery].contains(fault),words)
                 precondition(words.contains("last payment")==(fault == .billing),words)
             }
-            if fault == .pending {precondition(after==open && fault.state(paid:false) == .pending && fault.state(paid:true) == .pending);continue}
+            if fault == .pending {
+                precondition(after==open && fault.state(paid:false) == .pending && fault.state(paid:true) == .pending)
+                precondition(fault.wayOn(paid:false) == .restore)
+                continue
+            }
             // No plan runs: never "you're subscribed", whatever the phone's own record said before, and Apple's own page is the way on.
             if fault == .ended {
                 precondition(after==open && !open.contains("subscribed") && open.contains("no running"),open)

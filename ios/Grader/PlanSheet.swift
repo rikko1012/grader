@@ -53,6 +53,13 @@ struct SubscriptionSheet:View {
     /// Apple still tries to take an earlier payment: nothing is on sale until that is settled.
     private var due:Bool {access.issue == .billing && !paid}
     private var recovering:Bool {access.needsRestore}
+    private var waiting:Bool {access.issue == .pending && !paid}
+    private var heading:String {
+        if paid {return "You’re subscribed."}
+        if waiting {return "Waiting for Apple."}
+        if due {return "Your payment is due."}
+        return recovering ? "Restore your access.":"Get today’s board."
+    }
 
     var body:some View {
         NavigationStack {
@@ -77,7 +84,7 @@ struct SubscriptionSheet:View {
     private var offer:some View {
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
-                Text(paid ? "You’re subscribed.":(due ? "Your payment is due.":(recovering ? "Restore your access.":"Get today’s board.")))
+                Text(heading)
                     .font(.largeTitle.weight(.heavy)).tracking(-0.9)
                     .accessibilityAddTraits(.isHeader)
                 if paid {
@@ -85,6 +92,9 @@ struct SubscriptionSheet:View {
                         .font(.body).foregroundStyle(.white)
                 } else if due {
                     Text("Update your payment method with Apple. Then tap Restore purchases to open your board.")
+                        .font(.body).foregroundStyle(.white)
+                } else if waiting {
+                    Text("Your "+access.plan.label.lowercased()+" plan needs approval. You can close this screen or check an approved purchase without paying again.")
                         .font(.body).foregroundStyle(.white)
                 } else if recovering {
                     Text("Check the Apple Account that purchased Prop Grader. You can restore your plan without paying again.")
@@ -172,7 +182,8 @@ struct SubscriptionSheet:View {
             .foregroundStyle(active ? Ink.base:.white)
             .padding(.horizontal,active ? 11:0).padding(.vertical,6)
             .background(active ? Color.white:.clear,in:RoundedRectangle(cornerRadius:9))
-            .fixedSize()
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal:false,vertical:true)
     }
 
     // ---- what never scrolls away: the fault with its way on, the button, the price terms, Restore, Terms and Privacy
@@ -258,6 +269,7 @@ struct SubscriptionSheet:View {
         if access.busy {return access.stage == .confirm ? "Confirm with Apple":"Checking"}
         if access.loadingPlans {return "Loading plans"}
         if paid {return "Open my board"}
+        if waiting {return "Check approval"}
         if recovering {return "Restore purchases"}
         if due {return "Open my Apple subscription"}
         guard let item else{return "Load the plans again"}

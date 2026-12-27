@@ -937,6 +937,29 @@ final class MemberServer:URLProtocol {
             XCTAssertEqual(behind,ahead,accuracy:5)
         }
     }
+    func testPendingNativeSaleOnlyChecksApprovalOnAnotherTap() async throws {
+        store.askToBuyEnabled=true
+        try await sheet(.yearly)
+        await access.buy()
+        XCTAssertEqual(access.issue,.pending)
+        XCTAssertTrue(access.needsRestore)
+        let first=try XCTUnwrap(store.allTransactions().last)
+        let count=store.allTransactions().count
+        let questions=MemberServer.questions
+        await access.buy()
+        XCTAssertEqual(store.allTransactions().count,count)
+        XCTAssertEqual(MemberServer.questions,questions)
+        XCTAssertEqual(access.issue,.pending)
+        // A new presentation of the sheet does not switch plans or start a sale.
+        access.prepare(destination:Site.purchasedBoard(nil),restore:false,plan:.monthly)
+        await access.start()
+        XCTAssertEqual(access.plan,.yearly)
+        XCTAssertTrue(access.needsRestore)
+        let before=session.revision
+        try store.approveAskToBuyTransaction(identifier:first.identifier)
+        try await board(Self.yearly,after:before)
+        XCTAssertEqual(bought,1)
+    }
     /// Our own sheet is swiped away while our server is asked about the approval.
     func testOurSheetClosedWhileAnApprovalIsCheckedStillOpensTheBoard() async throws {
         store.askToBuyEnabled=true
