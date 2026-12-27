@@ -7948,7 +7948,12 @@ export function mount(C) {
   }
   const welcome=takeWelcome();
   /* applike-1223: the board's page, for app-like.js. go() answers whether the board has that page yet; a board that is still filling stays where it is */
-  if(window.AppPlace)Object.assign(window.AppPlace,{page:()=>H.page,early:onFirst,go(n){const was=H.page;if(n===was)return true;H.page=n;paintBoard();if(H.page===n)return true;H.page=was;paintBoard();return false;}});
+  function connectPlace(){
+    if(window.AppPlace)Object.assign(window.AppPlace,{page:()=>H.page,early:onFirst,go(n){const was=H.page;if(n===was)return true;H.page=n;paintBoard();if(H.page===n)return true;H.page=was;paintBoard();return false;}});
+  }
+  // The iPhone controls and the board load independently. Whichever finishes last connects the two.
+  if(window.AppPlace)connectPlace();
+  else if(document.documentElement.hasAttribute('data-app-feel'))window.addEventListener('scout:place-ready',connectPlace,{once:true});
   function mountResearch(late=false){
     if(H.research||!V3UI()||!window.ScoutResearch)return;
     try{
