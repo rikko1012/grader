@@ -472,6 +472,8 @@ def ld_json(obj):
 
 
 def _text(fragment):
+    # An inline link can end a sentence. Don't turn 'App Store</a>.' into 'App Store .'.
+    fragment = re.sub(r"</a>(?=[.,!?])", "", fragment)
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", fragment))).strip()
 
 
@@ -517,8 +519,20 @@ def landing_ld(page):
            "publisher": {"@id": b + "/#organization"}}
     if '<ul class="pk"' in page:                     # the page prints the plan cards: the same plans and prices as offers
         app["offers"] = [_offer(p) for p in plans.visible() if not p.trial_days]
-    graph = [_org(b), {"@type": "WebSite", "@id": b + "/#website", "url": b + "/", "name": "Prop Grader", "inLanguage": "en",
-                       "publisher": {"@id": b + "/#organization"}}, app]
+    site = {"@type": "WebSite", "@id": b + "/#website", "url": b + "/", "name": "Prop Grader", "inLanguage": "en",
+            "publisher": {"@id": b + "/#organization"}}
+    # The iPhone download and the website membership are sold separately.
+    # Keep Whop prices and ratings off the mobile app. Require both visible and machine-readable links.
+    if '<meta name="apple-itunes-app"' in page:
+        import landing_multi3 as storefront
+        if storefront._STORE_META in page and f'href="{storefront.STORE_URL}"' in page:
+            site["about"] = [
+                {"@id": app["@id"]},
+                {"@type": "MobileApplication", "@id": b + "/#iphone", "name": app["name"],
+                 "operatingSystem": "iOS", "applicationCategory": app["applicationCategory"],
+                 "installUrl": storefront.STORE_URL},
+            ]
+    graph = [_org(b), site, app]
     faq = faq_pairs(page)
     if faq:
         graph.append({"@type": "FAQPage", "@id": b + "/#faq", "mainEntity": [

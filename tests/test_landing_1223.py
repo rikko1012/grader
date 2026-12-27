@@ -65,6 +65,56 @@ def words(s):
 
 # ------------------------------------------------------------------------------------------------------------------------ facts
 
+def test_iphone_share_and_search_match_the_public_download(on, monkeypatch):
+    monkeypatch.setenv("SCOUT_SEO", "1")
+    monkeypatch.setenv("LANDING_PUBLIC_URL", "https://propsgrader.com/")
+    monkeypatch.delenv("SCOUT_LAUNCH_OFF", raising=False)
+    s = home(on)
+    ld = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', s, re.S)[1])
+    kinds = {n["@type"]: n for n in ld["@graph"]}
+    web = kinds["SoftwareApplication"]
+    related, iphone = kinds["WebSite"]["about"]
+    assert related == {"@id": web["@id"]}
+    assert web["operatingSystem"] == "Web" and "installUrl" not in web
+    assert iphone == {"@type": "MobileApplication", "@id": "https://propsgrader.com/#iphone", "name": "Prop Grader",
+                      "applicationCategory": "SportsApplication", "operatingSystem": "iOS", "installUrl": landing_multi3.STORE_URL}
+    assert "App Store. Already a member?" in json.dumps(kinds["FAQPage"])
+    assert "iPhone" in web["description"] and "pick’em apps" in web["description"]
+    for key, prop in (("property", "og"), ("name", "twitter")):
+        assert s.count(f'<meta {key}="{prop}:image" content="https://propsgrader.com/landing/iphone-1227.png">') == 1
+        assert f'<meta {key}="{prop}:image:alt" content="{landing_multi3._SHARE_ALT}">' in s
+        assert "iPhone" in re.search(fr'<meta {key}="{prop}:description" content="([^"]+)"', s)[1]
+    assert "about" not in seo.landing_ld(s.replace(landing_multi3._STORE_META, ""))["@graph"][1]
+    assert "about" not in seo.landing_ld(s.replace(landing_multi3.STORE_URL, "https://example.org/"))["@graph"][1]
+    monkeypatch.setenv("SCOUT_LAUNCH_OFF", "store")
+    old = home(on)
+    assert "apps.apple.com" not in old and "iphone-1227.png" not in old and "/landing/og.png" in old
+
+
+def test_public_launch_art_is_the_right_size_on_get_and_head(on):
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    httpd.daemon_threads = True
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        for method in ("GET", "HEAD"):
+            c = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=15)
+            c.request(method, landing_multi3._SHARE_IMAGE)
+            r = c.getresponse()
+            assert r.status == 200 and r.getheader("Content-Type") == "image/png"
+            assert "public" in r.getheader("Cache-Control")
+            assert 10000 < int(r.getheader("Content-Length")) < 1000000
+            data = r.read()
+            c.close()
+            if method == "GET":
+                assert data[:8] == b"\x89PNG\r\n\x1a\n"
+                assert int.from_bytes(data[16:20], "big") == 1200 and int.from_bytes(data[20:24], "big") == 630
+            else:
+                assert not data
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_home_start_and_tour_count_the_same_fourteen_sports(on):
     tour = iphone_welcome.catalog()[0]
     sp = m2.sports(landing_v3.sports_on())
