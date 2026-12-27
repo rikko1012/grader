@@ -299,6 +299,7 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                      "get_market_more",                        # read-only, unstaked pregame alternate groups
                      "_recommendation_scout",                  # a withdrawn or unpriced item can only be removed
                      "_gen_publication", "_gen_batch",          # Recheck the same grade revision at slip publication and on subsequent reads.
+                     "_live_board",                            # live-1223: the board a member's read makes, for the journal of its changes
                      "_board_mark",                            # gen-2: the number of the graded board a pool was built from
                      "_one_and_own"}, users                    # one-1: the leg check's two chances of one line; it picks and letters nothing
     guard = next(f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == "_recommendation_scout")

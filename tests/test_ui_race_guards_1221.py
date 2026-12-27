@@ -37,7 +37,7 @@ def test_detail_refresh_null_doc_and_choose_card_line_guards(tmp_path):
     refresh_block = _slice(
         hub,
         "    // An old completion cannot close or reload an unrelated open card.",
-        "    if(!unchanged)paintBoard();",
+        "    if(LINES_ON())slipSaid(before);",
     )
     detail_fns = _slice(
         hub,
@@ -63,6 +63,9 @@ const cardOpen = () => openFlag;
 const markOpen = () => true;
 const paintBoard = () => {};
 const paintDetail = () => { paints++; };
+/* a timed read of the whole board, live lines off: the parts of them this block names do nothing */
+const live = false, cardWas = null, before = new Map(), LINES_ON = () => false, kinMoved = () => false, unlike = () => false, stillOn = (old, doc) => doc, held = r => r;
+let cardNext = null;
 const requestAnimationFrame = fn => { rafs.push(fn); };
 const document = { activeElement: null };
 

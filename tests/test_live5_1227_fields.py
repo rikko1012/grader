@@ -16,7 +16,7 @@ UP = (ROOT / "web" / "upgrade.js").read_text(encoding="utf-8")
 SIDE = {"offered": True, "payout": 1.0, "price": 1.9, "ask": .52}
 ROW = {
     "sport": "nba", "key": "k", "slip_ok": True, "view_only": False, "research_only": False, "inventory_only": False, "manual_track": False, "price_ladder_only": False,
-    "inventory_until": 1798340000.0, "history_until": 1798340000, "parity": "x", "payout": {"over": 1}, "related_games": ["g"], "state": {"kind": "fresh", "label": "Current"},
+    "inventory_until": 1798340000.0, "history_until": 1798340000, "parity": {"ev": .1, "band": "premium", "hit": {"hits": 6}}, "payout": {"edge_vs_own_break_even": .07, "multiplier": {"over": 1}}, "related_games": ["g"], "state": {"kind": "fresh", "label": "Current"},
     "event": {"id": "e", "id_kind": "canonical", "label": "A at B", "teams": ["A", "B"], "competition": "c", "competition_label": "C", "best_of": 3, "start_utc": "2026-12-27T00:00:00Z",
               "lock_utc": "2026-12-27T00:00:00Z", "status": "scheduled"},
     "player": {"id": "p", "key": "p", "name": "N", "team": "A", "team_abbr": "A", "opponent": "B", "role": "G", "aka": "x", "awper": True, "source_id": 1},
@@ -39,7 +39,7 @@ ROW = {
 }
 # the times: when the app was read, a price's or a listing's own end, a board stake's end, when our side looked or worked it out. Each has its own guard on the page
 TIMES = {"offer.seen_at", "offer.expires_at", "inventory_until", "scout.stake_until", "scout.forecast_at", "scout.confirmed_at", "scout.projection_at", "dota_estimate.made_at"}
-OURS = ("scout", "point_estimate", "dota_estimate", "market_chance")
+OURS = ("scout", "point_estimate", "dota_estimate", "market_chance", "parity", "payout")
 
 
 def paths(o, at=""):
@@ -87,7 +87,9 @@ def test_every_field_on_its_own_makes_a_row_a_different_one(tmp_path, how):
             assert (numbers, rest) == (True, True), p                       # a newer read time alone is no change
         elif p == "offer.line":
             assert (numbers, rest) == (False, False), p
-        elif p.split(".")[0] in OURS:
+        elif p == "payout.multiplier" or p == "payout" and how != "other" or p.startswith("payout.multiplier."):
+            assert (numbers, rest) == (False, False), p                     # the app's own price, named a second time
+        elif p.split(".")[0] in OURS or p == "offer.revision":              # a regrade alone gives some sports' rows a new revision
             assert (numbers, rest) == (False, True), p                      # our numbers moved, the offer did not
         else:
             assert (numbers, rest) == (True, False), p

@@ -444,6 +444,8 @@ def test_layout3_states_at_every_width(browser, env, monkeypatch, size, theme):
             p.unroute("**/api/upgrade/player-research?*")
             if kind != "normal":
                 p.route("**/api/upgrade/line?*", mutate(kind))
+                # only the card's document is altered here, not its row: with live lines on a card goes by its row until the row says it too
+                monkeypatch.setenv("SCOUT_LIVE_LINES", "0" if kind == "withheld" else "1")
                 if kind in ("thin", "empty", "push"):
                     # Give the supplemental feed the same synthetic sample as the
                     # line doc. An unaltered second feed would undo this fixture.

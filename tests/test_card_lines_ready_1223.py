@@ -138,6 +138,7 @@ def test_the_card_on_screen_swaps_in_the_newest_lines_by_itself(browser, env, mo
         for x in d["lines"]:
             if x["book"] == "fanduel":
                 x["line"] = 77.5 if len(asks) == 1 else 88.5
+                x.pop("id", None)                                                                # a line that is a row of the board says the row's own line
         d.pop("again", None)
         if len(asks) == 1:
             d["again"] = 1

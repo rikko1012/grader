@@ -258,6 +258,8 @@ def test_layout2_states_at_every_width(browser, env, monkeypatch, size):
             p.unroute("**/api/upgrade/line?*")
             if kind != "normal":
                 p.route("**/api/upgrade/line?*", mutate(kind))
+                # only the card's document is altered here, not its row: with live lines on a card goes by its row until the row says it too
+                monkeypatch.setenv("SCOUT_LIVE_LINES", "0" if kind == "withheld" else "1")
                 p.reload()                                   # a card opened before keeps its doc: start clean for each state
                 p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
                 p.wait_for_function("document.querySelector('#hub-sports').textContent.includes('NFL')")

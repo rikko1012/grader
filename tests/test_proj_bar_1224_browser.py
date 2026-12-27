@@ -106,6 +106,7 @@ CASES = {
 def test_it_is_drawn_only_where_it_speaks_of_this_bet(engines, env, monkeypatch, case):  # noqa: F811
     change, drawn = CASES[case]
     setup(env, monkeypatch, "dark")
+    monkeypatch.setenv("SCOUT_LIVE_LINES", "0")          # only the card's document is altered here: with live lines on a card goes by its row
     c, p = page_with(engines("chromium"), env, {"width": 402, "height": 778}, "dark", [("**/api/upgrade/line?sport=nba*", lambda d: change(d) and None)])
     try:
         p.evaluate("localStorage.setItem('scout-card-layout', '3')")

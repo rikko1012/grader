@@ -120,6 +120,7 @@ def test_research_decision_and_build_time_note_survive_reload(browser, env, monk
 
 
 def test_a_batch_whose_picks_print_no_stake_says_so(browser, env, monkeypatch):
+    monkeypatch.setenv("SCOUT_LIVE_LINES", "0")          # the board is changed on its way below: it is read whole
     def no_stakes(route):
         r = route.fetch(headers={k: v for k, v in route.request.headers.items() if k != "if-none-match"})
         d = r.json()

@@ -598,6 +598,10 @@ def test_without_a_projection_and_a_book_price_the_last_games_are_still_told(bro
     def bare(d):
         d["record"]["scout"]["projection"] = None
         d["books"] = [b for b in d.get("books") or [] if b.get("platform") in ("prizepicks", "underdog")]
+
+    def rows(d):                                                                        # the row on the board has none either
+        for r in d.get("records") or []:
+            r["scout"]["projection"] = None
     orig = splits.context
 
     def ctx(b, e, s, user="the-owner"):
@@ -607,6 +611,7 @@ def test_without_a_projection_and_a_book_price_the_last_games_are_still_told(bro
         def new_page():
             p = page()
             reshape(p, "**/api/upgrade/line?*", bare)
+            reshape(p, "**/api/upgrade/board?*", rows)
             return p
         c.new_page = new_page
         return c
