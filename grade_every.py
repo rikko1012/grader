@@ -52,7 +52,7 @@ from datetime import datetime
 
 import standard_line
 import offer_sizing
-from history_point import offer_stats, period_forecast
+from history_point import derived_forecast, offer_stats
 
 VERSION = "ap-3"
 MARK = "ga-1"                       # the existing "display grade" mark: never a slip leg, alert or build by itself
@@ -301,7 +301,7 @@ def _supported_stake(rec, original):
               "The model assigned no stake to this line." if zero else
               "This player pair has no joint model allocation." if pair else
               "Player history only. Match details are unverified." if prior else
-              period_forecast.RESEARCH if period else
+              derived_forecast.research(raw.get("period_forecast") or s.get("period_forecast")) if period else
               "Research only. No sport model forecast matches this offer." if unmatched else
               "No verified recent sample or player projection for this market." if usual else
               "No verified recent sample for this market.")
@@ -750,7 +750,7 @@ class Read:
         self._quotes = None
         self.from_full = False
         self.previous_only = False
-        self.period = None                                   # sm-1p: (part, mean) of a quarter or half read from the full-game forecast
+        self.period = None                                   # sm-1p, sm-1l: (family, part, mean) of a number read from the full-game forecast
         self.modifiers = None
         self.lines, self.given = None, None                  # std-1: the prop's standard numbers, and the letter given at its standard line
         self.one, self.said = {}, {}                         # one-1: {line: (order, the published pick there)}, {line: the chance worked out there}
@@ -777,7 +777,7 @@ class Read:
         if self.mid != ():
             return self.mid
         if self.period:
-            self.mid = period_forecast.typical(*self.period)
+            self.mid = self.period[0].typical(*self.period[1:])
             return self.mid
         ours = self.form[0] if self.form else None
         table, at = {} if self.named() is not None else self._prices(), None
@@ -839,8 +839,8 @@ class Read:
         sc, line = rec.get("scout") or {}, (rec.get("offer") or {}).get("line")
         if not _num(line):
             return
-        if self.period is None and sc.get("period_forecast") and period_forecast.on():
-            self.period = period_forecast.read(sc["period_forecast"])
+        if self.period is None and sc.get("period_forecast"):
+            self.period = derived_forecast.read(sc["period_forecast"])
         f = _form(rec)                                       # one centre per prop: a projection beats an average, more games beat fewer
         if f and (self.form is None or f[2:] + f[1:2] > self.form[2:] + self.form[1:2]):
             self.form = f
@@ -993,7 +993,7 @@ def chance(rec, read):
     z = lambda c: max(-1.5, min(1.5, (c - line) / spread(sport, stat, max(line, .3), label)))
     price, model = read.price(line), read.model_at(line)
     if read.period:                                          # sm-1p: every line of the prop is read from the one fitted spread
-        model = _logit(period_forecast.over(*read.period, line)), False, line
+        model = _logit(read.period[0].over(*read.period[1:], line)), False, line
     wb, wm, alone = WEIGHTS.get(sport, WEIGHT)
     alone = width(sport) or alone                            # ap-3: a held chance is the same model, so the same width
     both = line in read.both or len(one) == 2                # another app offers both sides of this very line: read it as that one
@@ -1110,9 +1110,8 @@ def _basis(how, x, rec, side, p, one):
         if not _on("SCOUT_PRICES_SAID"):
             text = f"Our model and {x['books']} book price{'s' if x['books'] != 1 else ''} at this line, averaged."
     elif how == "model" and x.get("period"):
-        text = "From the player\u2019s full-game forecast and usual share of this period."
-        if _num(x.get("shown")):
-            text = f"Projection {x['shown']:.1f} from" + text[4:]
+        text = x["period"].TEXT
+        text = f"Projection {x['shown']:.1f} {text}" if _num(x.get("shown")) else text[0].upper() + text[1:]
     elif how == "model":
         text = _together(x.get("weighed"))
     elif how == "books":
@@ -1968,7 +1967,7 @@ def _view(rec, read=None, now=None):
     u = stake(sport, name, r)
     m = rec.get("market") or {}
     mid = shown(read, how, rec["offer"]["line"], po, sport, m.get("stat"), m.get("stat_label") or "")
-    text = _basis(how, dict(x, shown=mid, ours=read.form is not None, from_full=read.from_full, period=read.period is not None), rec, side, p, one[0] if len(one) == 1 else None)
+    text = _basis(how, dict(x, shown=mid, ours=read.form is not None, from_full=read.from_full, period=read.period and read.period[0]), rec, side, p, one[0] if len(one) == 1 else None)
     if held_back:
         text += " Our model is on the other side, so this stays a Lean."
     new = {k: v for k, v in sc.items() if k not in _DROP}
@@ -1985,7 +1984,7 @@ def _view(rec, read=None, now=None):
     if mid is not None:
         new["projection"] = round(mid, 2)
     if read.period:                                          # also on a line whose app names the player differently: the same 0U and sentence
-        new["period_forecast"] = period_forecast.block(*read.period)
+        new["period_forecast"] = read.period[0].block(*read.period[1:])
     if _short(rec, side):
         new["pays_less"] = True
     if not new.get("model_version"):

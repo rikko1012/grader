@@ -14,7 +14,7 @@ import time
 
 import workspace_sports as core
 import workspace_points
-from history_point import offer_stats, period_forecast, weighted
+from history_point import derived_forecast, offer_stats, period_forecast, weighted
 from history_point.offer_stats import binding as _binding
 
 
@@ -670,7 +670,7 @@ def build(lg, snap, src, now):
     names = _names(snap)
     index = (snap or {}).get("index", {})
     ruled = _ruled_out(index, snap)
-    full_games = period_forecast.full_games(index) if lg in ("nba", "nfl") and period_forecast.on() else None
+    full_games = period_forecast.full_games(index) if lg in ("nba", "nfl") and derived_forecast.on() else None
     sums = proof.get("period_sums") or {}
     counts = {}
     keep = keep_s()
@@ -817,8 +817,8 @@ def build(lg, snap, src, now):
                         supporting[app,rid] = _dump(boxes)
                 if not r[14]:
                     _apply_ruled_out(rec, ruled)
-                    if full_games and r[10] in period_forecast.PERIODS and rec.get("point_estimate"):
-                        period_forecast.attach(rec, full_games, sums.get(_binding(lg, r)))
+                    if full_games and rec.get("point_estimate"):
+                        derived_forecast.attach(rec, full_games, sums.get(_binding(lg, r)))
                 blob = _dump(rec)
                 if allocated + len(blob) > MAX_BYTES:
                     if display_games:

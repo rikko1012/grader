@@ -27,3 +27,17 @@ A stat is attached only if, in the test:
 Typical lines: `floor(r x today's number) + 0.5`, r = quartiles of real two-sided standard line / today's projection, Dec 27 board: 
 reception .77 .97 1.14, rush .89 1.01 1.16, completion .90 .98 1.09.
 Settled real lines are joined afterwards, as in part 1.
+
+# Results
+Test games: 312 to 315. Absolute error of the shown number and log loss of the printed chance, new minus old, 95% game interval.
+
+| stat | rows | old | new | difference | log loss | attached |
+|---|---|---|---|---|---|---|
+| Longest rush | 977 | 7.54 | 7.35 | -.18 (-.36, -.02) | -.0085 (-.0108, -.0060) | yes |
+| Longest reception | 2,503 | 9.37 | 9.29 | -.08 (-.16, .01) | -.0070 (-.0081, -.0058) | no |
+| Longest completion | 617 | 11.24 | 11.00 | -.24 (-.54, .06) | -.0063 (-.0088, -.0039) | no |
+
+- Brier was lower on all three. Reception and completion fail rule 1 only: the lower miss is not certain. They keep today's number.
+- Chosen for the rush: plays from sm-1's own carries (F), w = .25. For quarterbacks alone (66 rows) no gain shows: -.01 (-.34, .31).
+- The live sm-1 file on later games: rush -.31 (-.68, .03) on 212 rows.
+- Settled real lines Dec 23 to 25: 31 longest rush lines in 3 games. Not proven against lines.

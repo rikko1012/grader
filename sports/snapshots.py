@@ -49,7 +49,7 @@ from pathlib import Path
 
 from . import (availability, board_keep, board_read, board_view, cache, capabilities, config, context_reconcile, fair, flags, forecast_detail, game_lines,
                grade_rules, identity, market_view, markets, role_display, scout_chance, store)
-from history_point import period_forecast
+from history_point import derived_forecast
 from offer_contracts.projection_hold import initial_reason
 from . import std_lines
 from .names import team_abbr
@@ -2090,10 +2090,10 @@ def compact_forecasts(forecasts, rows):
         out[fid] = {"m": f["model_version"], "mu": f["projection_mean"], "po": f["p_over"], "pu": f["p_under"],
                     "pp": f["p_push"], "at": f["forecast_at"], "ro": 1 if f["research_only"] else 0,
                     "rv": f["for_revision"], "ln": f["line"], "k": f.get("kind")}
-        if (period_forecast.on() and f["model_version"] == "sm-1" and f.get("scope") == "full_game"
-                and f.get("stat") in period_forecast.STATS.get(f.get("league"), ())
+        if (f["model_version"] == "sm-1" and f.get("scope") == "full_game"
+                and derived_forecast.needs(f.get("league"), f.get("stat"))
                 and board_view.OVP_CODE not in (f.get("reason_codes") or ())):
-            out[fid]["tp"] = 1                               # inside the players the period shares were tested on
+            out[fid]["tp"] = 1                               # inside the players the derived numbers were tested on
         if f.get("league") == "nba" and f.get("rotation"):
             out[fid]["rotation"] = f["rotation"]
         # Only an exact native forecast may join same-version settlement evidence.

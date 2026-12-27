@@ -18,6 +18,7 @@ FIT = Path(__file__).with_name("period_forecast_fit.json")
 STATS = {"nfl": ("rec", "rec_yds", "rush_yds"), "nba": ("points", "rebounds", "assists")}
 PERIODS = {"q1": 1, "first_half": 0}                      # -> the place of that period's share
 RESEARCH = "Period projection for research."
+TEXT = "from the player\u2019s full-game forecast and usual share of this period."
 
 
 def on():
@@ -171,6 +172,8 @@ def full_games(index):
 def attach(rec, full, sums):
     """Give one period row its block. The row keeps its hold, its reading time stays empty and its stake 0U."""
     m, p, ev = rec["market"], rec["player"], rec["event"]
+    if m["period"] not in PERIODS:
+        return None
     mu = mean(rec["sport"], m["stat"], m["period"], p.get("role"), full.get((ev["id"], p["id"], m["stat"])), sums)
     if mu is not None:
         rec["scout"]["period_forecast"] = block(part(rec["sport"], m["stat"], m["period"]), mu)
