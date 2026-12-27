@@ -111,7 +111,7 @@ for ios in $wanted; do
   xcrun simctl terminate "$id" com.propsgrader.ios || true
   # The first purchase of a new phone can stay without an answer from the test store. One goes ahead, uncounted; its log is kept.
   limit "$warm_most" xcodebuild test-without-building -xctestrun "$plan" -destination "platform=iOS Simulator,id=$id" -only-testing:PropGraderTests/PurchaseTests/testBuyMonthlyFromThePage \
-    -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 >"$out/ios-$ios-warm.log" 2>&1
+    -test-timeouts-enabled YES -maximum-test-execution-time-allowance 600 >"$out/ios-$ios-warm.log" 2>&1
   ended=$?
   echo "Warm-up purchase on iOS $ios ended with $ended"
   if [[ "$ended" == 124 ]]; then
