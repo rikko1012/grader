@@ -252,7 +252,7 @@ window.pgReplay = function (t) {
   const mix = m => [...new Set(m.legs.map(l => l.sport))].map(s =>
     m.legs.filter(l => l.sport === s).length + ' ' + esc(t.SPORT[s])).join(' · ');
 
-  Last.acts.compareBuilds = () => {
+  Last.acts.compareBuilds = (_, trigger) => {
     const current = built.find(m => m.id === S.mode);
     if (!current || comparison?.open) return;
     const options = built.filter(m => m !== current);
@@ -272,13 +272,18 @@ window.pgReplay = function (t) {
       '<button type="button" class="diff-use" data-act="useBuild">Use this build' + icon('next') + '</button>';
     pinPick(d, '.diff-team > div', current);
     root.append(d);
-    d.addEventListener('close', () => d.remove(), {once:true});
+    d.addEventListener('close', () => {
+      d.remove();
+      // WebKit does not focus the opener on a tap the way it does on Enter.
+      if (trigger?.offsetWidth && !root.querySelector('dialog[open]')) trigger.focus({preventScroll:true});
+    }, {once:true});
     d.addEventListener('click', e => {
       const r = d.getBoundingClientRect();
       if (e.target === d && (e.clientY < r.top || e.clientX < r.left || e.clientX > r.right)) d.close();
     });
     preview(current,next);
     d.showModal();
+    t.sheetPull?.(d);
     t.buzz(7);
   };
   function preview(current,next) {

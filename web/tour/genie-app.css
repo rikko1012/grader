@@ -41,6 +41,22 @@ dialog.app-sheet::backdrop{background:#020610b5;-webkit-backdrop-filter:blur(9px
 .app-sheet>header button{position:relative;width:44px;height:44px;margin-left:auto;display:grid;place-items:center;border-radius:50%}
 .app-sheet>header button::before{content:"";position:absolute;inset:5px;background:#e1f0ff12;border-radius:50%}
 .app-sheet>header button svg{width:19px;height:19px}
+.app-sheet>header[data-pull],.build-diff>header[data-pull]{position:relative;touch-action:none;cursor:grab}
+header[data-pull]:active{cursor:grabbing}
+header[data-pull]::before{content:"";position:absolute;top:7px;left:50%;width:36px;height:4px;
+ transform:translateX(-50%);background:#a2b7d380;border-radius:4px}
+.build-diff>header[data-pull]::before{top:-5px;left:calc(50% - 3.5px)}
+@media(max-width:365px),(max-height:619px){
+ .build-diff>header[data-pull]::before{top:0}
+}
+@media(min-width:630px) and (min-height:740px){
+ .app-sheet:not([data-keyboard])>header[data-pull]{touch-action:manipulation;cursor:auto}
+ .app-sheet:not([data-keyboard])>header[data-pull]::before{display:none}
+}
+@media(prefers-reduced-motion:no-preference){
+ dialog.app-sheet[open]::backdrop{animation:sheet-dim .2s ease-out}
+ @keyframes sheet-dim{from{opacity:0}to{opacity:1}}
+}
 .app-sheet button:active{opacity:.74}
 .ask-replay[open]{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto auto;height:min(680px,var(--limit));padding-bottom:var(--lower)}
 .ask-switch{display:grid;grid-template-columns:2fr 3fr;align-items:center;margin:0 var(--space);padding:3px;border-radius:17px;background:#030b14a8}
