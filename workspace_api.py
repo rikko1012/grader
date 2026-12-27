@@ -5046,6 +5046,7 @@ def get_generate(h, srv, q, member, scratch, name, *, view=None):
            o["research"], o["side"], o["awp_hs"], hashlib.sha256("\n".join(o["exclude"]).encode()).hexdigest()[:16] if o["exclude"] else "",
            ",".join(o["stats"]), sq.source_holds_on())
     t0, built, st_ = time.perf_counter(), [False], None
+    failure = None
     view_cuts = None
 
     def compute():
@@ -5088,16 +5089,22 @@ def get_generate(h, srv, q, member, scratch, name, *, view=None):
             if not built[0]:
                 st_, body = fetch(0)
             if st_ == 200 and not _gen_current(body, o["sports"]):
-                st_ = 503
-                return h.send(503, {"error": "These lines changed. Refresh and generate again."})
+                st_, failure = 503, "delivery_changed"
+                return h.send(503, {"code": "lines_changed", "error": "These lines changed. Refresh and generate again."})
+        if st_ == 503 and body == b'{"error":"These lines changed. Refresh and generate again."}':
+            failure = "selection_changed"
+            return h.send(503, {"code": "lines_changed", "error": "These lines changed. Refresh and generate again."})
         if view is None and not mode:
             _community_note(o, (st_, body))
     except Exception:
+        st_, failure = 503, "builder_error"
         return h.send(503, {"error": "Grader could not build slips just now. Try again."})
     finally:
         with _GEN_LOCK:
             _GEN_NOW[0] -= 1
-        GEN_TIMES.append({"at": round(time.time(), 1), "s": round(time.perf_counter() - t0, 3), "built": built[0], "ok": st_ == 200,
+        # Only fixed gate names in diagnostics, never member, request or provider payloads.
+        GEN_TIMES.append({**({"failure": failure or "unavailable"} if st_ != 200 else {}),
+                          "at": round(time.time(), 1), "s": round(time.perf_counter() - t0, 3), "built": built[0], "ok": st_ == 200,
                           "mode": "from_view" if view is not None else mode["mode"] if mode else "top", "platform": o["platform"], "sports": ",".join(o["sports"]), "slips": o["count"], "picks": o["size"]})
     return h.send(st_, body)
 

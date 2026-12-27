@@ -5303,7 +5303,8 @@ export function mount(C) {
       /* R1 2026-11-30 (owner default, replaces T2's clear): a failed run keeps the earlier batch on screen with its own status and a line
          saying this run did not finish, so a reload never brings it back looking current; nothing saved is deleted */
       const kept=!!H.batch?.slips?.length;
-      const said=e.status===429?'You have built a lot of batches in the last minute. Wait a minute, then try again.'
+      const said=e.status===503&&e.doc?.code==='lines_changed'?'Lines changed during the final check. Tap Generate slips for current lines.'
+        :e.status===429?'You have built a lot of batches in the last minute. Wait a minute, then try again.'
         :e.status||['TypeError','AbortError','TimeoutError'].includes(e.name)?'Could not verify current offers. Your draft was kept. Try again.':e.message;
       status.textContent=said+(kept?' Your earlier batch stays below with its status.':'');
       /* a phone's bar shows one line of it: the whole reason is in the form too */
