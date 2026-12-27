@@ -12,8 +12,8 @@ no network request, no file read at request time.
 
 Evidence (scripts/study_cfb_plays_1227.py, rules committed before the first result; settings from Sept 12 - Oct 31, tested once on
 Nov 1 - Dec 26, 99% intervals grouped by game). PASSED and shown: anytime touchdown, first scorer, first-half receiving and rushing
-touchdowns, first-quarter and first-half rushing yards. PASSED and still not shown: first-quarter catches (an independent check on regular
-players: said 41%, came true 34%). FAILED and not shown: first-quarter touchdowns, first-half
+touchdowns, first-half rushing yards. PASSED and still not shown, after an independent check on regular players: first-quarter catches (said
+41%, came true 34%) and first-quarter rushing yards (46.0% and 39.7%). First-half rushing yards had 49.1% and 44.7%. FAILED and not shown: first-quarter touchdowns, first-half
 throwing touchdowns, quarter and half passing and receiving yards, first-half catches, longest plays, kicking: no better than how often the
 player passed such a line before, or not honest enough about the chance. Not proven against settled lines. Stakes stay 0U.
 SPORTS_PROJ_CFBTD_1227=0 and SPORTS_PROJ_CFBPERIODS_1227=0 = the average again.
@@ -31,10 +31,10 @@ from .cfb_yards import GAMES, LEAST, Catches, _gamma_cdf
 
 PARTS = {"td": ("SPORTS_PROJ_CFBTD_1227", "cfb-td-1", {("full_game", "rush_rec_td"), ("full_game", "first_td_scorer"),
                                                      ("first_half", "rec_td"), ("first_half", "rush_td")}),
-         "span": ("SPORTS_PROJ_CFBPERIODS_1227", "cfb-span-1", {("q1", "rush_yds"), ("first_half", "rush_yds")})}
-# an average under this stays: for these two the study's regular players begin here, and under it the chance was no better than the player's
+         "span": ("SPORTS_PROJ_CFBPERIODS_1227", "cfb-span-1", {("first_half", "rush_yds")})}
+# an average under this stays: for this one the study's regular players begin here, and under it the chance was no better than the player's
 # own record. The touchdown lines were better for everyone.
-USUAL = {("q1", "rush_yds"): 5, ("first_half", "rush_yds"): 8}
+USUAL = {("first_half", "rush_yds"): 8}
 
 TD = {"rush": ("rush_att", "rush_td"), "rec": ("rec", "rec_td"), "pass": ("pass_att", "pass_td")}
 
