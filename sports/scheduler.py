@@ -2284,6 +2284,28 @@ class Scheduler:
             self._cad[cad] = hit
         return hit[1]
 
+    def _settle_carry_age(self, t):
+        """Preserve an already urgent wait across a restart in queue order only.
+        Keep the boot stagger, the first collector turns and the normal handoff.
+        The saved wait ends at the first start, including a failed attempt.
+        """
+        job = JOBS["settle"]
+        anchor = self._carry.get("settle")
+        good = job.get("last_ok_at")
+        after = self.specs["settle"].get("urgent_after_s")
+        runs = job.get("recent_ran_s")
+        if (not self.launch or not self.starve_s or not after or not good or not anchor
+                or not good < anchor <= self.boot_t - after or t - anchor > CARRY_MAX_AGE_S
+                or t - good < 2100 or job.get("last_start") is not None or job.get("failures_in_a_row")
+                or self._table.get("settle", {}).get("cuts") or not runs or max(runs) + self.tick_s > 300):
+            return None
+        if any((JOBS[n].get("last_start") or 0) < self.boot_t for n in ("ingest-nba", "ingest-nfl")
+               if n in self.specs and JOBS[n].get("enabled")):
+            return None
+        # Age only the wait beyond normal member urgency. No extra collector
+        # hold and no change to the recorded due time or last success.
+        return t - anchor - after
+
     def due(self):
         t = self.now()
         out = []
@@ -2344,6 +2366,24 @@ class Scheduler:
                 break
         self._due_urgent = {n for n in out if not priorities[n][0]}
         out.sort(key=priorities.__getitem__)
+        # A restart resets next_start, even for a settlement already waiting
+        # behind the model. Move only that first attempt, never past a price
+        # reader or the launch tier for a board owed a fresh collector read.
+        if "settle" in out and self._urgency("settle", t) is None:
+            carried = self._settle_carry_age(t)
+            if carried is not None:
+                priority = (False, 0, self.specs["settle"]["prio"] - carried / self.aging_s, t)
+                old = new = out.index("settle")
+                while new:
+                    n = out[new - 1]
+                    if (priorities[n] <= priority or self.specs[n].get("collector") or n in self.lane
+                            or n in ("books", "ingest-kalshi", "tennis-quotes", "soccer-quotes",
+                                     "new-sports-quotes", "new-sports-underdog")):
+                        break
+                    new -= 1
+                if new < old:
+                    out.insert(new, out.pop(old))
+                    self._due_urgent.add("settle")
         return out
 
     def _handoff_target(self, due, t):
