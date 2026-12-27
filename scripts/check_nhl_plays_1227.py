@@ -1,4 +1,4 @@
-"""The hockey board as it would ship (sports/new_sports/nhl_plays.py of claude/proj-nhl-1227), run over the test weeks of study_nhl_plays_1227.py.
+"""The hockey board as it would ship (sports/new_sports/nhl_projection.py of claude/proj-nhl-1227), run over the test weeks of study_nhl_plays_1227.py.
 RULES COMMITTED BEFORE THE FIRST RESULT (Dec 27 2026). The log gets sums and errors only.
 
 Why      the study's form rates the teams anew every day. Live that means extra reads or numbers that grow old, so what would ship knows no
@@ -18,7 +18,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import study_nhl_plays_1227 as st  # noqa: E402
-from sports.new_sports import nhl_ship as ship  # noqa: E402  (the branch's nhl_plays.py under this name)
+from sports.new_sports import nhl_ship as ship  # noqa: E402  (nhl_projection.py of claude/proj-nhl-1227 under this name)
 
 KEY = {"first_goal_scorer": ("full_game", "first_goal_scorer"), "shots_1p": ("first_period", "shots_on_goal")}
 
