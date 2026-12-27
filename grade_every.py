@@ -51,6 +51,7 @@ import unicodedata
 from datetime import datetime
 
 import standard_line
+import workspace_points
 import offer_sizing
 from history_point import offer_stats
 
@@ -740,14 +741,14 @@ def _two_sided_price(rec, plat):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given", "one", "said", "_quotes", "modifiers", "from_full", "previous_only")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given", "one", "said", "_quotes", "modifiers", "from_full", "previous_only", "unproven")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
         self.books, self.own, self.model, self.form, self.both, self.mid = {}, {}, {}, None, set(), ()
         self._quotes = None
         self.from_full = False
-        self.previous_only = False
+        self.previous_only = self.unproven = False
         self.modifiers = None
         self.lines, self.given = None, None                  # std-1: the prop's standard numbers, and the letter given at its standard line
         self.one, self.said = {}, {}                         # one-1: {line: (order, the published pick there)}, {line: the chance worked out there}
@@ -833,6 +834,8 @@ class Read:
         sc, line = rec.get("scout") or {}, (rec.get("offer") or {}).get("line")
         if not _num(line):
             return
+        if workspace_points.PROVEN.get(sc.get("model_version")) is False:
+            self.unproven = True
         f = _form(rec)                                       # one centre per prop: a projection beats an average, more games beat fewer
         if f and (self.form is None or f[2:] + f[1:2] > self.form[2:] + self.form[1:2]):
             self.form = f
@@ -1029,6 +1032,11 @@ def letter(sport, p, r):
         if q >= lo:
             return name
     return "Lean"
+
+
+def form_letter(sport):
+    """The best letter recent games alone can earn: chance() reads them at most 1.5 spreads past the line. College football: a Lean."""
+    return letter(sport, _sig(FORM_SLOPE.get(sport, FORM) * 1.5 + abs(FORM_BASE.get(sport, 0.))), 1.)
 
 
 def stake(sport, name, r=1., cap=None):
@@ -1948,6 +1956,8 @@ def _view(rec, read=None, now=None):
             name = top
         elif how in ("share", "payout") and len(one) == 2 and name != "D":
             name = "Lean"                                    # read from another app's one-sided line: a chance, never a letter
+    if read.unproven and how == "model":                     # a projection not proven on settled lines stands in for that recent-games reading
+        name = max(name, form_letter(sport), key=RANK.index)
     held_back = bool(x.get("against")) and name not in ("Lean", "D") and agree(sport)
     if held_back:
         name = "Lean"

@@ -27,9 +27,12 @@ def attach(record, point):
 
 # proj-1227: a sport model beside ns-base-3 for the college lines that one cannot count. The sports service puts its numbers for this very
 # line on the row; the chance is the model's, the letter follows from it, the stake is always 0U. {model: (switch, sport, stats, words)}
-FORECASTS = {"cfb-yards-1": ("SPORTS_PROJ_CFBYARDS_1227", "cfb", ("rush_yds", "rec_yds", "rush_rec_yds"),
+FORECASTS = {"cfb-yards-1": ("SPORTS_PROJ_CFBYARDS_1227", "cfb", ("rush_yds", "rec_yds"),
                              "Volume and yards a play from the last {n} games. Half of his games should land above the projection.")}
 
+# False: not proven on settled lines yet, so its rows carry no better letter than recent games alone can give (grade_every.form_letter).
+# True lifts that for the one part.
+PROVEN = {"cfb-yards-1": False}
 
 NO_STAKE = "The model gives this line no stake. Stake 0U."
 

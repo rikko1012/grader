@@ -9,7 +9,7 @@ import grade_every
 import workspace_newsports as web
 import workspace_points
 from sports.new_sports import cfb_yards as cy
-from sports.new_sports import forecast, identity, member, member_research, store
+from sports.new_sports import forecast, identity, member, member_research, splits, store
 from sports.tests.test_usage_trials_1214 import T, _fixture, stamp
 
 OFF = "SPORTS_PROJ_CFBYARDS_1227"
@@ -21,7 +21,7 @@ def flags(monkeypatch):
     monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
 
 
-def build(tmp_path, monkeypatch, lines, games=8, change=None):
+def build(tmp_path, monkeypatch, lines, games=8, change=None, details=None):
     """A back's board: lines = (app, stat, line, sides, variant)."""
     fixtures, doc, box = _fixture(tmp_path, "cfb")
     base = tmp_path / "cfb"
@@ -40,6 +40,8 @@ def build(tmp_path, monkeypatch, lines, games=8, change=None):
             change(r, i)
         rows.append(r)
     store.append(base / "history.db", rows)
+    if details:
+        store.append(base / "splits" / "history.db", [splits._detail(r, details(r, i), r["observed_at"]) for i, r in enumerate(rows, 1)])
     offers = [dict(first, offer_id=f"o{n}", platform=app, stat=stat, line=line, sides=sides, variant=variant, player_id=f"cfb:{app}:p",
                    event_id=f"cfb:{app}:g") for n, (app, stat, line, sides, variant) in enumerate(lines)]
     for app, name in (("prizepicks", "offers.json"), ("underdog", "underdog-offers.json")):
@@ -63,14 +65,55 @@ def test_the_counting_model_is_untouched():
     assert forecast.ARTIFACT_SHA256 == "e0ca1d26d4b51d2a3457fb06603e9016087d891eb5fe7c13cd9520e856c7de63"
 
 
-def test_yards_get_a_projection_and_catches_keep_the_average(tmp_path, monkeypatch):
+def test_yards_get_a_projection_and_catches_and_the_sum_keep_the_average(tmp_path, monkeypatch):
     doc = build(tmp_path, monkeypatch, LINES)
     got = packets(doc)
-    assert set(got) == {("rush_yds", 45.5), ("rec_yds", 24.5), ("rush_rec_yds", 80.5)}
+    assert set(got) == {("rush_yds", 45.5), ("rec_yds", 24.5)}
     for (_, line), p in got.items():
         assert abs(p["p_over"] + p["p_under"] + p["p_push"] - 1) < 1e-5 and p["games"] == 8 and p["at"] == stamp(0)
         assert (p["projection"] > line) == (p["p_over"] > p["p_under"])
-    assert got["rush_yds", 45.5]["projection"] < got["rush_rec_yds", 80.5]["projection"]
+
+
+def test_a_small_average_stays(tmp_path, monkeypatch):
+    small = lambda r, i: r["stats"].update(rush_yds=12 + i, rec_yds=16 + i)
+    doc = build(tmp_path, monkeypatch, LINES, change=small)
+    point = {r["offer"]["stat"]: r["research_log"]["point"]["projection"] for r in doc["rows"]}
+    assert point["rush_yds"] < 20 <= point["rec_yds"] < 21
+    assert set(packets(doc)) == {("rec_yds", 24.5)}
+
+
+STATES = {
+    "quote_differs": lambda r: r["quote"].update(missing_reason="quote_differs"),
+    "forecast_stale": lambda r: r["quote"].update(missing_reason="forecast_stale"),
+    "identity_not_bound": lambda r: r["quote"].update(missing_reason="identity_not_bound"),
+    "late line-up": lambda r: r["research_log"].update(late_roster_at=stamp(0)),
+    "previous games only": lambda r: r["research_log"].update(prior_only=True),
+    "after the lock": lambda r: r.update(source_lock=stamp(-1)),
+    "no average": lambda r: r["research_log"].pop("point"),
+    "another number of games": lambda r: r["research_log"]["point"].update(n=3)}
+
+
+def test_where_the_average_may_not_stand_the_projection_may_not_either(tmp_path, monkeypatch):
+    row = build(tmp_path, monkeypatch, LINES[:1])["rows"][0]
+    assert web._bare_record(row, "cfb")["scout"]["projection"]
+    for name, change in STATES.items():
+        r = json.loads(json.dumps(row))
+        change(r)
+        new = web._bare_record(r, "cfb")
+        assert "point_estimate" not in new and new["scout"]["projection"] is None, name
+        r.pop(cy.FIELD)
+        assert new == web._bare_record(r, "cfb"), name
+
+
+def test_not_proven_means_no_better_letter_than_recent_games_give(tmp_path, monkeypatch):
+    assert grade_every.form_letter("cfb") == "Lean"
+    ud = {"over": {"multiplier": 1.0}, "under": {"multiplier": 1.0}}
+    doc = build(tmp_path, monkeypatch, [("underdog", "rush_yds", 90.5, ud, "standard")])
+    _, shown = member_view(doc["rows"][0])
+    assert shown["scout"]["side"] == "under" and shown["scout"]["p_side"] > .56 and shown["scout"]["grade"] == "Lean"
+    monkeypatch.setitem(workspace_points.PROVEN, cy.VERSION, True)
+    _, shown = member_view(doc["rows"][0])
+    assert shown["scout"]["grade"] in ("A+", "A", "A-", "B+", "B") and shown["scout"]["units"] == 0
 
 
 def test_the_shipped_numbers_are_the_studied_formula(tmp_path, monkeypatch):
