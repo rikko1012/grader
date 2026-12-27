@@ -106,6 +106,7 @@ class SourceRetries:
     def __init__(self):
         self.due = {}
         self.csv_attempts = {}
+        self.split_retries = {}
         self.recovered = 0
 
     def update(self, sport, report, state):
@@ -135,6 +136,32 @@ class SourceRetries:
                         and miss.get("held") is False and miss.get("error") == "HttpError"
                         and isinstance(miss.get("series"), str) and miss["series"]):
                     self._track(sport, "kalshi", miss["series"])
+        elif sport == "nhl" and report.get("sport") == sport and report.get("kind") == "splits":
+            tag = report.get("failed_target")
+            retry = report.get("retry_at")
+            if (state == "failed" and report.get("status") == "retry_scheduled"
+                    and report.get("error") == "ReadTimeout" and not report.get("errors")
+                    and isinstance(tag, str) and len(tag) == 64 and all(c in "0123456789abcdef" for c in tag)
+                    and type(retry) in (int, float) and 0 < retry < float("inf")):
+                # Keep every failure visible. One clean response can repair at most one.
+                self._track(sport, "splits", tag)
+                self.split_retries[tag] = retry
+            elif (state == "collected" and report.get("status") == "collected"
+                  and report.get("deferred") == {} and not report.get("errors") and not report.get("error")
+                  and type(report.get("pages")) is int and report["pages"] > 0
+                  and type(report.get("period_expected")) is int and report["period_expected"] > 0
+                  and type(report.get("period_verified")) is int and report["period_verified"] == report["period_expected"]
+                  and type(report.get("split_started_at")) in (int, float) and report["split_started_at"] < float("inf")
+                  and isinstance(report.get("verified_split_reads"), list)):
+                for tag in list(self.split_retries):
+                    if (tag in report["verified_split_reads"]
+                            and report["split_started_at"] >= self.split_retries[tag]):
+                        del self.split_retries[tag]
+                        key = (sport, "splits", tag)
+                        self.recovered += 1
+                        self.due[key] -= 1
+                        if not self.due[key]:
+                            del self.due[key]
         elif sport == "cbb" and report.get("sport") == sport and report.get("kind") == "backfill":
             if (state == "failed" and report.get("status") == "retry_scheduled"
                     and report.get("error") == "SSLError"):

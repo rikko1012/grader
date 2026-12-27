@@ -132,6 +132,10 @@ def tick(root, *, now=None, collector=collect, archive_collector=None, entity_co
                 con.execute('INSERT OR REPLACE INTO source_holds VALUES(?,?)',(source(sport),now+delay))
             con.execute('DELETE FROM lease WHERE token=?',(token,));con.commit()
             result={'status':'retry_scheduled','sport':sport,'kind':kind,'error':error,'retry_at':now+delay}
+            if sport == "nhl" and kind == "splits" and error == "ReadTimeout":
+                tag = getattr(exc, "nhl_split_target", None)
+                if isinstance(tag, str) and len(tag) == 64 and all(c in "0123456789abcdef" for c in tag):
+                    result["failed_target"] = tag
             target = getattr(exc, 'failed_target', None)
             if (sport == 'cbb' and kind == 'backfill' and error == 'SSLError'
                     and isinstance(target, str) and (target == 'index'
@@ -158,6 +162,8 @@ def tick(root, *, now=None, collector=collect, archive_collector=None, entity_co
             con.execute('UPDATE jobs SET day=?,attempts=0,last_error=NULL,last_success=?,due=?,report=? WHERE sport=? AND kind=?',
                         (str(day),now,now+interval,json.dumps(report),sport,kind))
             con.execute('DELETE FROM lease WHERE token=?',(token,));con.commit()
+            if sport == "nhl" and kind == "splits" and report.get("verified_split_reads"):
+                report["split_started_at"] = now
             return {'status':'collected','kind':kind,**report}
 
 

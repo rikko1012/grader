@@ -3,6 +3,7 @@
 Read final game ids from preserved history. Never create new games, copy play
 descriptions to disk, or change the tables used to fit and settle forecasts.
 """
+import hashlib
 import json
 import time
 from collections import defaultdict, Counter
@@ -10,12 +11,37 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from requests import HTTPError
+from requests import HTTPError, ReadTimeout
 
 from . import history_capacity, nhl_first_period, settle, splits, store, source_archive
 from .archive import save
 from .collect import Client
 from .identity import instant
+
+
+class _SplitReads:
+    """Record the exact NHL day, game revisions and GET without logging URLs.
+    The existing client retains its budget, pacing, timeouts and source holds.
+    """
+    def __init__(self, client, day, batch):
+        self.client = client
+        self.page = json.dumps([day, batch], separators=(",", ":"))
+        self.returned = []
+
+    @property
+    def remaining(self):
+        return getattr(self.client, "remaining", 0)
+
+    def get(self, url):
+        target = hashlib.sha256((self.page + "\n" + url).encode()).hexdigest()
+        try:
+            data = self.client.get(url)
+        except ReadTimeout as exc:
+            if exc.response is None:
+                exc.nhl_split_target = target
+            raise
+        self.returned.append(target)
+        return data
 
 
 def _inventory(path, sport, at):
@@ -255,6 +281,7 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
     attempted=0
     expected = verified = 0
     reasons=Counter()
+    verified_reads = []
     for key,batch in list(pending.items())[:max_details]:
         if (clock()-at).total_seconds()>75:break
         if sport == "nhl" and getattr(client, "remaining", 7) < 7:
@@ -266,7 +293,8 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
             if sport=="cfb":
                 a,b=_football(key,client)
             else:
-                data=json.loads(client.get("https://api-web.nhle.com/v1/score/"+key))
+                reads = _SplitReads(client, key, batch)
+                data=json.loads(reads.get("https://api-web.nhle.com/v1/score/"+key))
                 if data["currentDate"]!=key or not isinstance(data["games"],list):
                     raise ValueError("bad hockey score index")
                 for game in data["games"]:
@@ -274,17 +302,18 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
                     if k in scores or game["gameDate"]!=key:raise ValueError("ambiguous hockey index")
                     scores[k]=game
                 try:
-                    faces=_faceoffs(key,client)
+                    faces=_faceoffs(key,reads)
                 except HTTPError as exc:
                     if getattr(exc.response,"status_code",None)!=400:
                         raise
                     # Two index calls and at most four game calls per page.
                     # Leave other games unvisited so the next pass resumes them.
                     from .nhl_draws import fallback
+                    del reads.returned[1:]  # incomplete faceoff pagination is never a receipt
                     if len(batch)>2:
                         pending[key+"-deferred"]=batch[2:]
                         batch=batch[:2]
-                    faces=fallback(batch,scores,client,gamecenter=gamecenter)
+                    faces=fallback(batch,scores,reads,gamecenter=gamecenter)
                 # No new calls on a member request. The background collector
                 # stays within its existing absolute request and wall budgets.
                 for event in batch:
@@ -295,13 +324,14 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
                     if (getattr(client, "remaining", 0) < cost or (clock() - at).total_seconds() > 65):
                         break
                     unreported[eid] = {}
-                    periods[eid] = nhl_first_period.collect(scores[eid], client, gamecenter.get(eid), unreported[eid])
+                    periods[eid] = nhl_first_period.collect(scores[eid], reads, gamecenter.get(eid), unreported[eid])
         except HTTPError as exc:
             if getattr(exc.response,"status_code",None) not in (404,410):
                 raise  # shared source holds include 403, 429 and Retry-After
             absent=True
         checked=clock()
         at_iso=checked.isoformat()
+        proved_games = 0
         for eid,start,rev in batch:
             reason=None
             boxes = []
@@ -372,6 +402,8 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
                 scored = {f["player_id"] for f in facts if nhl_first_period.score_packet(f)
                           or (nhl_first_period.packet(f) and f["context"]["first_period"][0] == 0)}
                 state[eid]["score_complete"] = bool(skaters) and skaters <= scored
+                if not reason and not missing and state[eid]["score_complete"]:
+                    proved_games += 1
                 if not skaters:
                     state[eid]["period_missing"] = None
                 if not proved or missing:
@@ -387,8 +419,13 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
                         state[eid]["partial_retries"] = min(2, tries + 1)
                     state[eid]["next"] = checked.timestamp() + min(delay, retry)
         save(cursor,state)
+        # Only the newly checked, completely reconciled page after its cursor
+        # commit. Deferred games, retained packets and old totals cannot attest.
+        if sport == "nhl" and proved_games == len(pending[key]) and proved_games:
+            verified_reads.extend(reads.returned)
         attempted+=1
     return dict(sport=sport,cycle_complete=not waiting_scores and attempted>=len(pending),new_rows=total,pages=attempted,
+                **({"verified_split_reads": verified_reads} if verified_reads else {}),
                 **(dict(period_expected=expected, period_verified=verified, **_period_backlog(events, state)) if sport == "nhl" else {}),
                 queued_pages=len(pending)-attempted+waiting_scores,source_games=len(events),verified_games=sum(
                     1 for r in state.values() if r["verified"]),deferred=dict(reasons),
