@@ -341,6 +341,8 @@ def reset():
         _ST["sports"] = False
     if "board_first" in sys.modules:
         sys.modules["board_first"].reset()
+    if "live_lines" in sys.modules:
+        sys.modules["live_lines"].reset()
     _PRIVATE.clear()
     _SNAP.pop("publication_watch", None)
     _SNAP.update(at=0.0, body=None, hold_rev=0, held_stats=0, index={}, props={}, research_cards={}, last={}, doc=None, gen=0, feeds={})
@@ -2513,6 +2515,8 @@ def get_board(h, srv, q, member, scratch, name):
             got = league_ready.answer(srv, sport, _ready_board)
         except board_handoff.NotYet:
             return _again(h)
+        if got is not None and __import__("live_lines").ready(h, sport, got, lambda: league_ready._text(srv, got)):      # live-1223
+            return None
         return h.send(503, {"error": "board_unavailable"}) if got is None else league_ready.send(h, srv, got)
     league_ready.used()
     if sport == "cs2":
@@ -2533,6 +2537,8 @@ def get_board(h, srv, q, member, scratch, name):
             return _again(h)
         if got is None:
             return h.send(503, {"error": "board_unavailable"})
+        if got["etag"] is None:
+            h.no_journal = True                     # live-1223: the listing alone, or an answer whose end is not known: no version of the board
         return h.send_shared(("ws_board", sport), 200, got["body"], keep=60, **({"made": (got["etag"], got["br"])} if got["br"] else {}))
     v3 = _v3_request(h)
     if sport not in ("nba", "nfl", "lol", "dota"):      # start-1223: the first board of a sport after a start
@@ -2608,6 +2614,39 @@ def _first_board(srv, sport):
         snap = dict(snap)
     _first_note(srv, sport, _member_body(sport, snap["body"], snap), snap, before)
     return True
+
+
+def get_live(h, srv, q, member, scratch, name):
+    """live-1223 (live_lines, SCOUT_LIVE_LINES): the versions of the boards a page has open, or what changed since the version it holds."""
+    import book_providers
+    import live_lines
+    import workspace_books
+    acc = access(h, srv, q)
+    sports = {s for s in read_sports() if s == "cs2" or acc.get(s)}
+
+    def seen(key):
+        sport, _, book = key.partition(":")
+        return sport in sports and (not book or book in book_providers.providers() and book_providers.enabled(book)
+                                    and sport in book_providers.providers()[book]["sports"] and not workspace_books.withdrawn(book))
+    return live_lines.answer(h, srv, q, seen, _live_board)
+
+
+def _live_board(h, srv, key):
+    """(live_lines' pump: nobody waits) A board an open page shows, by the calls a member's read makes. One that is kept ready is made again
+    by its own background pass, not here; the others only while there is room for optional work."""
+    import league_ready
+    import membudget
+    import workspace_ready
+    sport, _, book = key.partition(":")
+    if book:
+        return get_book_board(h, srv, {"sport": sport, "book": book}, None, False, None) if membudget.optional_room() else None
+    if sport in league_ready.SPORTS and league_ready.on():
+        go = league_ready.look(sport)
+    elif sport in workspace_ready.SPORTS and workspace_ready.on():
+        go = workspace_ready.look(srv, sport, _league_board)
+    else:
+        go = membudget.optional_room()
+    return get_board(h, srv, {"sport": sport}, None, False, None) if go else None
 
 
 def get_board_first(h, srv, q, member, scratch, name):
@@ -5896,6 +5935,9 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
     if fn is None and method == "GET" and name == "board-first" and q.get("sport") and _v3_request(h):
         import board_first
         fn = get_board_first if board_first.on() else None      # board-instant 1222: off, "board-first" is the unknown-route answer
+    if fn is None and method == "GET" and name == "live" and _v3_request(h):
+        import live_lines
+        fn = get_live if live_lines.on() else None       # live-1223: off, "live" is the unknown-route answer
     if fn is None and method == "GET" and name == "player-maps" and _v3_request(h):
         fn = get_player_maps                         # v3 only: off, "player-maps" is the unknown-route answer
     if (fn is None and method == "GET" and name == "player-compare" and _v3_request(h)

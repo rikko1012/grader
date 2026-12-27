@@ -68,14 +68,19 @@ def reset():
 def _sources(sport, now):
     """(everything that must be equal, the price sources that have prices, their publications). A newer publication of the same source is
     an ordinary refresh (PRICES_S); a source that is gone (withdrawn, expired, switched off) is not."""
-    import self_audit
     import supplemental_quotes as sq
-    import units_all
     switches, pickem, secondary, member, sleeper = sq._inputs(sport, now)
+    have = {x[0] for x in pickem or ()} | ({"secondary"} if secondary else set()) | ({"sleeper"} if sleeper else set())
+    return (switches, member, *rules()), have, (pickem, secondary, sleeper)
+
+
+def rules():
+    """The part of _sources that takes a grade or a stake away: the switches, the stake rule and the self-audit holds. A few reads of memory."""
+    import self_audit
+    import units_all
     env = tuple(os.environ.get(k) for k in ("SCOUT_RESEARCH_1220", "SCOUT_PRICE_COMPARISON", "SCOUT_PERIOD_LISTINGS", "SCOUT_MARKET_COLUMN",
                                             "SCOUT_GRADE_EVERY", "SCOUT_ZERO_UNSUPPORTED_HISTORY"))
-    have = {x[0] for x in pickem or ()} | ({"secondary"} if secondary else set()) | ({"sleeper"} if sleeper else set())
-    return (switches, member, env, units_all.key(), self_audit.enabled(), self_audit._STATE["gen"]), have, (pickem, secondary, sleeper)
+    return env, units_all.key(), self_audit.enabled(), self_audit._STATE["gen"]
 
 
 def _end(srv, e):
@@ -152,6 +157,20 @@ def answer(srv, sport, make):
     return e
 
 
+def look(srv, sport, make):
+    """live lines: an open page keeps this board made, nobody waits for it. True = there is an answer to take now (or none was ever made: the
+    first reader's path). False = it may not be served any more: one background pass is asked for, nothing is built here."""
+    now, e = time.time(), _READY.get(sport)
+    if e is None:
+        return True
+    _ASKED[sport] = now
+    if _why_not(srv, sport, e, now) is None:
+        return True                                     # answer() starts the next pass when it is due
+    if now - _ENDED.get(sport, 0) >= LEAST_S and now >= _FAILED.get(sport, 0):
+        _start(srv, sport, make)
+    return False
+
+
 def _first(srv, sport, make, now):
     """No answer made by this process yet. The last process's answer (board_handoff, by its own rules) while one pass makes the first own
     one, else the reader waits for that pass a few seconds (board_handoff.NotYet: "ask again in a moment"). None = that pass is over and
@@ -206,8 +225,11 @@ def _cards(srv, sport):
 
 
 def keep(srv, sport, body, snap, listing, src):
-    """Store a finished answer with the deadlines of what is inside it. Same bytes = the same object, ETag and compressed copy."""
+    """Store a finished answer with the deadlines of what is inside it. Same bytes = the same object, ETag and compressed copy.
+    Live lines on: a reader who comes last with an older board, or with one made before a hold, gets the kept answer instead (readers make
+    the board side by side), and no open page is told of theirs."""
     import grade_every
+    import live_lines
     import supplemental_quotes as sq
     now = time.time()
     if not isinstance(body, bytes) or not snap or not snap.get("at"):
@@ -234,11 +256,21 @@ def keep(srv, sport, body, snap, listing, src):
             etag, br = srv.compress_br(body, "application/json")
         e = {"body": body, "etag": etag, "br": br, "at": now, "snap_at": snap["at"], "gen": snap["gen"], "until": until, "same": same,
              "proof_until": (listing or {}).get("proof_until"), "have": have, "prices": prices, "coverage": coverage}
+        if live_lines.on():
+            slow = old is not None and (old["gen"], old["at"]) > (e["gen"], now)
+            if slow or same != _sources(sport, now)[0]:
+                why = _why_not(srv, sport, old, now)
+                return old if why is None or old and _late_ok(old, why, now) else e
+        order = time.time()                             # inside the lock: the order in which the boards were kept
         if old is None or (old["gen"], old["at"]) <= (e["gen"], now):   # a slower pass never replaces a newer board
             _READY[sport] = e
     try:                                                # board-instant 1222: the small first page is cut from these same bytes
         import board_first
         board_first.note(srv, sport, body, snap, src, until)
+    except Exception:                                   # noqa: BLE001 - never the board's problem
+        STATS["errors"] += 1
+    try:                                                # live-1223: what changed, for the pages that hold the board before
+        live_lines.note(sport, body, etag, order=order, rules=(*same[2:], snap.get("hold_rev", 0)))
     except Exception:                                   # noqa: BLE001 - never the board's problem
         STATS["errors"] += 1
     import board_handoff

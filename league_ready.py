@@ -164,6 +164,24 @@ def answer(srv, sport, make):
     return e
 
 
+def look(sport):
+    """live lines: an open page keeps this league made, nobody waits for it. True = there is an answer to take now, or (CS2 and LoL, whose
+    answers live LIVE_S, and before the first one) it is made on the readers' own path. False = the worker has been asked for the next one."""
+    now, e = time.time(), _READY.get(sport)
+    if e is None or not warm_on():
+        return membudget.optional_room()
+    used(now)
+    _ASKED[sport] = now
+    why = _why_not(sport, e, max(now, e["at"]))
+    if why is None:
+        return True                                                 # answer() asks for the next one when it is due
+    if sport in LIVE:
+        return membudget.optional_room()
+    _DUE.add(sport)
+    _WAKE.set()
+    return False
+
+
 def _first(srv, sport, make, now):
     """Nothing is kept of this league (a start, or thirty quiet minutes): one pass makes it behind the readers. They get the finished
     answer of the process before this one, by board_handoff's own rules, else they wait for that pass FIRST_WAIT_S at most
