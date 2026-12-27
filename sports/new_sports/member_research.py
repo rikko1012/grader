@@ -444,6 +444,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                         retry_seconds += time.monotonic() - now
             return []
 
+    pending_turn = (sport == "nhl" and pending_hockey is not None and not nhl_prices
+                    and os.getenv("SPORTS_NHL_PENDING_TURN_1227", "1") == "1")
+    pending_end = end
+
     def read_prior(pid):
         try:
             games = history(path, sport, pid, 120 if sport in ("cod", "valorant") else 40, as_of=as_of)
@@ -454,7 +458,20 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 metrics["history_read_errors"] = metrics.get("history_read_errors", 0) + 1
             return []
         if pending_hockey is not None and sport == "nhl":
-            pending_hockey.observe(pid, games, events, players, as_of, memo, end)
+            # A productive pass can finish a sibling read after the ordinary
+            # deadline. Let the pending quote use that exact page, never
+            # another query or a new turn. Reserve the full 80 ms ceiling
+            # and a margin inside BOTH clocks. All original proof checks stay.
+            if (pending_end > end and pid in pending_hockey.wait
+                    and end <= time.monotonic() < pending_end - .1
+                    and process_time() - cpu_start < 10.9):
+                before = len(pending_hockey.done)
+                pending_hockey.observe(pid, games, events, players, as_of, memo, pending_end)
+                added = len(pending_hockey.done) - before
+                if added and metrics is not None:
+                    metrics["nhl_pending_turn"] = metrics.get("nhl_pending_turn", 0) + added
+            else:
+                pending_hockey.observe(pid, games, events, players, as_of, memo, end)
         return games
 
     @lru_cache(maxsize=8)
@@ -606,6 +623,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             attached * progress_scale >= hockey_rows if large_nhl else offset * 2 >= len(ordered))
         waiting = (tick >= cutoff and "forecast" not in row and attached > 0 and room >= 200
                    and (tick < wait_end or finishing) and process_time() - cpu_start < 11.0)
+        if pending_turn:
+            pending_end = (finish_end if finishing else wait_end) if waiting else end
         if waiting and metrics is not None:
             metrics["history_wait_rechecked"] = metrics.get("history_wait_rechecked", 0) + 1
             if finishing:

@@ -146,17 +146,20 @@ class Pending:
             return
         # Size rows individually. Do not make another board-sized string and
         # UTF-8 copy merely to add optional history on an already full slate.
+        # Match the wire's compact ASCII byte count. Sorting keys cannot
+        # affect that count. Reuse one encoder within this 150 ms pass.
+        encode = json.JSONEncoder(separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode
         free = max_bytes - 512
         stop = time.monotonic() + .15
         for k, v in doc.items():
-            free -= len(member._canon(k)) + 4
+            free -= len(encode(k)) + 4
             if k == "rows":
                 for i, value in enumerate(v):
                     if i % 32 == 0 and (time.monotonic() >= stop or free < 256):
                         return
-                    free -= len(member._canon(value)) + 1
+                    free -= len(encode(value)) + 1
             else:
-                free -= len(member._canon(v))
+                free -= len(encode(v))
         locked = {(r["offer"]["platform"], r["offer"]["event_id"]) for r in doc["rows"] if r.get("source_lock")}
         seen = {r["row_id"] for r in doc["rows"]}
         kept = []
@@ -165,7 +168,7 @@ class Pending:
                 break
             if row["row_id"] in seen or ("underdog", row["offer"]["event_id"]) in locked:
                 continue
-            size = len(member._canon(row)) + 1
+            size = len(encode(row)) + 1
             if size <= free:
                 free -= size
                 kept.append(row)
