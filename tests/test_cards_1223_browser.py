@@ -67,7 +67,7 @@ def board():
 def market():
     prop = lambda n, stat, bk, over, under: (f"{EV}|player{n}|{stat}|full_game", {"ls": [b[:3] for b in bk], "n": len(bk), "bk": bk, "over": over, "under": under})
     best = lambda book, label, short, line, price, needs: {"book": book, "label": label, "short": short, "line": line, "price": price, "needs": needs}
-    at = datetime.now(timezone.utc).isoformat()
+    at = datetime.now(timezone.utc).isoformat(timespec="seconds")      # whole seconds, as the server writes it: the page's clock is the Date header's
     q = lambda side, p: {"side": side, "p": p, "edge": p - BE, "books": ["FanDuel", "BetRivers", "DraftKings"]}
     return {"sport": "nba", "as_of": at, "min_books": 2, "gap_min": 1.0, "why": None,
             "rows": {"prizepicks|o1": {"fav": q("over", .561), "be": BE}},
