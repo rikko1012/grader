@@ -188,9 +188,13 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
             if (sport == reuse and as_of and path in windows and limit == windows[path].sample
                     and isinstance(player, str) and player.startswith(sport + ":")):
                 if (pp_pages is not None and path == pp_pages.path and pp_pages.at == as_of
-                        and path not in cached and player.startswith("nhl:nhl:")):
+                        and (path not in cached or cached[path][0] == as_of)
+                        and player.startswith("nhl:nhl:")):
+                    # A successful (or empty) prime only covers its own IDs.
+                    # Count both retained batches against the existing cap.
                     carried = relayed[path][2] if path in relayed else {}
-                    batch = pp_pages.take(windows[path], player, _instant(as_of), carried)
+                    primed = cached[path][1] if path in cached else {}
+                    batch = pp_pages.take(windows[path], player, _instant(as_of), carried, primed)
                     if batch is not None:
                         return _unpack(batch)
                     if not con.in_transaction:

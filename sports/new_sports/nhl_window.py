@@ -77,7 +77,7 @@ class PPReads:
         self.cursor = 0
         self.ready = {}
 
-    def take(self, active, player, cutoff, carried):
+    def take(self, active, player, cutoff, carried, primed=()):
         if player in self.ready:
             return self.ready.pop(player)
         pos = self.index.get(player, -1)
@@ -87,12 +87,12 @@ class PPReads:
         # retain a second bulk result, even if a roster hint was ambiguous.
         # Larger chunks can hit the deadline on slow volumes, leaving
         # fewer completed full-game rows than a single-player reader.
-        room = min(10, MAX_PLAYERS - len(carried))
+        room = min(10, MAX_PLAYERS - len(carried) - len(primed))
         if room < 8:
             return None
         group = []
         for pid in self.players[pos:pos + 96]:
-            if pid not in active.players and pid not in carried:
+            if pid not in active.players and pid not in carried and pid not in primed:
                 group.append(pid)
                 if len(group) == room:
                     break
@@ -148,7 +148,11 @@ def _read(con, players, cutoff, deadline, window=None, *, retain=True):
     recent = {}
     needed = set()
     nbytes = 0
-    slim = sport == "nhl" and getattr(window, "wide", False) and (not retain or len(players) > 64)
+    # A short PP read already visits every row for stamps and event IDs.
+    # Take the payload on that visit. A second random pass can exhaust the
+    # 240 ms deadline. Still bound all text and never cache one-shot rows.
+    slim = sport == "nhl" and getattr(window, "wide", False) and (
+        len(players) > 64 or (not retain and len(players) > 10))
     column = "rowid" if slim else "payload"
     sql = f"""SELECT rowid,player,event,scope,start,observed,revision,{column}
               FROM observations WHERE rowid IN (
@@ -181,7 +185,7 @@ def _read(con, players, cutoff, deadline, window=None, *, retain=True):
         if time.monotonic() >= deadline:
             return {}
         values = [(*r, imported.get(r[5])) for r in recent.get(player, ())]
-        if window is not None:
+        if window is not None and retain:
             window.cache(player, values, cutoff)
         out[player] = select(values, cutoff)
     return out
