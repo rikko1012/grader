@@ -655,6 +655,12 @@ def sells(monkeypatch):
 
 
 @pytest.fixture
+def waits(monkeypatch):
+    """SCOUT_APPLE_LISTED=0: the step waits for the App Store's answer, as before Dec 27. The step as it is: tests/test_app_apple_first_1227.py."""
+    monkeypatch.setenv("SCOUT_APPLE_LISTED", "0")
+
+
+@pytest.fixture
 def whop(site, monkeypatch):
     """Our real membership check with a Whop of our own behind it: .paid, .slow (seconds), .down, .asked."""
     from types import SimpleNamespace
@@ -699,6 +705,7 @@ def dock(p):
     return p.locator("#dock .acts").locator("a, button").all_inner_texts()
 
 
+@pytest.mark.usefixtures("waits")
 def test_apple_only_when_the_server_and_the_app_both_have_it(phone, monkeypatch):
     import apple_purchase
     make, show = phone
@@ -740,6 +747,7 @@ def test_apple_only_when_the_server_and_the_app_both_have_it(phone, monkeypatch)
     assert said() == today and p.locator("#dock [data-act='restore']").count() == 0
 
 
+@pytest.mark.usefixtures("waits")
 def test_apples_prices_are_the_app_stores_own(phone, sells):
     make, show = phone
     p = show(make(state={"step": 4}, shell="priceless"))
@@ -771,6 +779,7 @@ def test_a_late_price_answer_leaves_the_focus_on_the_plan(phone, sells):
     assert q.evaluate("document.activeElement === document.body")                                # nobody was there: it is not taken there
 
 
+@pytest.mark.usefixtures("waits")
 def test_beside_apples_button_the_list_is_true_for_apples_plan(phone, sells):
     """An Apple member gets no notifications (workspace_api: background_alerts), so no "alerts" where Apple's plan is sold."""
     make, show = phone
@@ -803,6 +812,7 @@ def test_one_lost_price_answer_does_not_hide_apples_button(phone, sells):
     clean(p)
 
 
+@pytest.mark.usefixtures("waits")
 def test_apple_is_prop_grader_alone_for_less_and_whop_has_the_plays_too(phone, sells):
     """Owner, Dec 25: paying outside the app brings the 1Time Esports plays, Apple's plan is Prop Grader only at a lower price."""
     make, show = phone
@@ -887,6 +897,7 @@ def test_someone_who_was_in_the_pay_form_is_not_offered_a_second_plan(phone, sel
     assert MONTH in dock(p)
 
 
+@pytest.mark.usefixtures("waits")
 @pytest.mark.parametrize("shell, key", [("apple", "weekly"), ("lab", "yearly")])
 def test_back_from_paid_whop_checkout_leaves_sign_in_without_another_order(phone, sells, shell, key):
     make, show = phone

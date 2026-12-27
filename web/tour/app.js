@@ -41,8 +41,10 @@
   // only while Apple's button is under it, and Whop's own button always names Whop's price.
   // While the App Store's answer is on its way (WAIT from the first look at the plans) Apple's plans stand there without a price: Whop's price is
   // never seen as Apple's. After that it is the step without Apple, with a way to Apple's own sheet that names no price, until the answer comes.
-  const WAIT = 5000; let late = false, waits = 0, shown = '';
-  const offer = () => !apple() || paying() || paid() || due() ? '' : priced ? 'price' : late && !held() ? '' : 'wait';
+  // D.listed (tour_v2.py APPLE_PRICES): what Apple charges is known here, so Apple's plans stand first with their prices and a button that works from the
+  // first moment, however long the App Store takes, and nothing swaps under the finger (owner, Dec 26). The rest of this is for a page without it.
+  const WAIT = 5000; let late = false, waits = 0, shown = '', listed = false;
+  const offer = () => !apple() || paying() || paid() || due() ? '' : priced || listed ? 'price' : late && !held() ? '' : 'wait';
   function tags() {
     const on = offer(), moved = on !== shown;
     shown = on;
@@ -67,9 +69,9 @@
   const PRICE_LIFE = 29 * 60000;
   const elapsed = (at, wall) => Math.max(performance.now() - at, Date.now() - wall);
   let quoted = -1e9, requested = 0, priceAt = 0, priceWall = 0;
-  const stale = () => priced && (Date.now() < priceWall || elapsed(priceAt, priceWall) >= PRICE_LIFE);
+  const old = () => priced && (Date.now() < priceWall || elapsed(priceAt, priceWall) >= PRICE_LIFE), stale = () => !listed && old();
   function quote(now) {
-    if (!apple() || document.hidden || ordering() || paid() || priced && !stale() ||
+    if (!apple() || document.hidden || ordering() || paid() || priced && !old() ||
         now !== true && Date.now() >= requested && elapsed(quoted, requested) < 6000) return;
     quoted = performance.now(); requested = Date.now();
     if (priced) {
@@ -78,9 +80,9 @@
       clearTimeout(waits);
       waits = setTimeout(() => {
         waits = 0;
-        if (!stale()) return;
+        if (!old()) return;
         priced = false; late = true;
-        if (S.step === T.LAST && !ordering()) dock();
+        if (S.step === T.LAST && !ordering() && !listed) dock();
       }, WAIT);
     }
     send('pgPurchase', {action: 'prices'});
@@ -89,13 +91,15 @@
     if (!said || typeof said !== 'object' || !apple()) return;
     const good = v => typeof v === 'string' && /\p{Decimal_Number}/u.test(v) && v.length <= 24 && !/[\x00-\x1f<>]/.test(v);
     if (!APPLE.every(k => good(said[k]) || !D.plans.some(p => p.key === k))) return;
-    D.plans.forEach(p => { if (APPLE.includes(p.key)) p.apple = [p.whop.replace(p.asks, () => said[p.key]), said[p.key]]; });
+    const same = listed && shown === 'price' && D.plans.every(p => !APPLE.includes(p.key) || p.price === said[p.key]);
+    asks(said);
     clearTimeout(waits); waits = 0; late = false;
     // A reply queued behind an app suspension must not start a new half hour on its own.
     priceAt = quoted; priceWall = requested; priced = true; tags();
     busy?.quoted?.();
-    if (S.step === T.LAST) redraw();
+    if (S.step === T.LAST && !same) redraw();                 // the same prices as on the screen: the button is not replaced under a finger
   }
+  function asks(said) { D.plans.forEach(p => { if (APPLE.includes(p.key)) p.apple = [p.whop.replace(p.asks, () => said[p.key]), said[p.key]]; }); }
   function redraw() {                                       // new prices under somebody who is choosing with a keyboard: they stay on the plan they were on
     const at = document.activeElement, id = T.rails.contains(at) && at.dataset.id;
     Last.show();
@@ -216,7 +220,7 @@
     const elsewhere = () => abandoned || mine !== turn || document.hidden || S.step !== step || S.in !== inside || S.plan !== plan || S.out !== out ||
       (action === 'subscribe' && (!b.isConnected || S.in || shown !== channel || Last.plan().price !== price ||
        stale() || paid() || held() !== order || paying() || phase in SAYS));
-    const unquoted = action === 'subscribe' && !priced, signedIn = none();
+    const unquoted = action === 'subscribe' && !priced && !listed, signedIn = none();
     if (signedIn || unquoted) {
       // Immediately after leaving for another window there may be a payment to reconcile.
       // If the return check is unsettled, keep the account when the gesture is about to expire.
@@ -795,7 +799,8 @@
       }
       D.plans.forEach(p => { p.whop = p.text; p.asks = p.price; });
       if (direct()) window.pgPurchase = purchase;
-      if (!T.saved && apple() && !APPLE.includes(S.plan)) S.plan = (D.plans.find(p => APPLE.includes(p.key)) || Last.plan()).key;      // it opens on a plan with Apple's button
+      if (D.listed && APPLE.every(k => D.listed[k] || !D.plans.some(p => p.key === k))) { asks(D.listed); listed = true; }
+      if ((!T.saved || listed && !S.out) && apple() && !APPLE.includes(S.plan)) S.plan = (D.plans.find(p => APPLE.includes(p.key)) || Last.plan()).key;      // it opens on a plan with Apple's button
       tags();
       quote(); [10, 25, 60].forEach(s => setTimeout(quote, s * 1000));     // the offer waits for the answer: no price from the App Store, no offer
       const code = (/^\?signin_error=([a-z_]+)$/.exec(location.search) || [])[1], say = Object.prototype.hasOwnProperty.call(NOTE, code) ? NOTE[code] : null;
