@@ -99,6 +99,9 @@
   };
   // Optional suggestions never outlive their tab. Keep the member's draft save independent.
   const adviceReads = new Set();
+  // A history response can change independently of the board. Revalidate the
+  // exact rows that were received, never a first-page seed or another account.
+  const hitCopies = new WeakMap();
   async function apiOnce(path, body, keepalive, teamClock) {
     const priceMember = teamClock && R.me?.member;
     if (SESSION.changed) throw accountChanged();
@@ -113,6 +116,9 @@
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
     try {
       const opt = { signal: ctl.signal, credentials: "same-origin", headers };
+      const hitsMember = path === "hits" && body === undefined && window.scoutFast === true && R.me?.member;
+      const priorHits = hitsMember && hitCopies.get(R.hits);
+      if (priorHits && priorHits.member === hitsMember) headers["If-None-Match"] = priorHits.tag;
       // The cookie still authenticates the request. Send only the opaque
       // account handle on the same-origin reads and writes that need it.
       const distinct = /^(?:pick-events|my-review|slip-explain|genie-slip)(?:\?|$)/.test(path);
@@ -125,6 +131,11 @@
       if (path === "slip-advice") adviceReads.add(ctl);
       const r = pre || await fetch(API + path, opt);
       noteServerTime(r);
+      if (r.status === 304 && priorHits && priorHits.member === hitsMember) {
+        if (SESSION.changed || R.me?.member !== hitsMember) throw accountChanged();
+        if (SESSION.ended) throw sessionError();
+        return priorHits.doc;
+      }
       const receipt = teamClock && { at: Date.now(), served: Date.parse(r.headers.get("X-Served-At") || "") || serverNow() };
       let doc = prefs?.doc ?? null;
       if (!prefs) {
@@ -139,6 +150,10 @@
         if (receipt) throw withRetryTime({status:r.status, headers:r.headers, scoutAt:receipt.at}, err);
         if (body === undefined && (path === "me" || path.startsWith("sport-lines?"))) throw withRetryTime(r, err, true);
         throw distinct || path.startsWith("card-lines?") || path.startsWith("market-edge?") ? withRetryTime(r, err) : err;
+      }
+      if (hitsMember && isObj(doc?.rows)) {
+        const tag = r.headers.get("ETag");
+        if (tag) hitCopies.set(doc.rows, { member: hitsMember, tag, doc });
       }
       if (path === "me") askPrefs(doc?.member);
       if (receipt && (SESSION.ended || priceMember !== R.me?.member)) throw sessionError();
