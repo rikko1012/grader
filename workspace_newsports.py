@@ -536,6 +536,15 @@ def _bare_record(row, sport):
     if games and sport == "nhl" and row.get("_nhl_reference"):
         rec["history"]["nhl_position_reference"] = True
         rec["history_until"] = row["period_until"]
+    if games and row.get("sport_forecast") and not rec.get("view_only"):          # proj-1227: SPORTS_PROJ_*_1227=0 = the average below
+        import workspace_points
+        if workspace_points.forecast(rec, row["sport_forecast"]):
+            offer_sides.apply(rec)
+            fact = rec["scout"].get("offer_fact")
+            if fact and fact.get("actionable"):                        # one side offered and it is the model's: 0U for the model's own reason
+                fact.pop("stake", None)
+                rec["scout"].update(units=0.0, stake_reason=workspace_points.NO_STAKE)
+            return rec
     current_form = False
     if (sport == "cfb" and games and (row.get("quote") or {}).get("missing_reason") == "quote_differs"
             and os.environ.get("SCOUT_CFB_PRICE_FORM", "1") == "1"):

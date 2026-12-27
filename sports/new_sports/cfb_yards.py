@@ -13,17 +13,37 @@ player's last games. Here every line of one player and one stat, on every app, i
 
 cfb-usage-form-1 (Dec 17) moved the average itself by a ridge on usage counts, and lost to the plain average for catches. This one keeps
 no regression on results: it shrinks two rates and states the whole distribution, and the projection is its middle.
+
+Evidence (scripts/study_cfb_yards_1227.py, study_cfb_catches_1227.py: rules committed before each result). Settings from games before
+Nov 1, tested on Nov 1 - Dec 26, regular players, error averaged over 300+ games, against the average members saw (history-p1):
+  rushing yards              1,687 player games, missed by 28.2 instead of 30.2: -2.0 [-2.6, -1.4]
+  receiving yards            2,507 player games, missed by 23.8 instead of 24.9: -1.1 [-1.7, -0.5] (second look, 99% interval)
+  rushing + receiving yards    914 player games, missed by 34.7 instead of 37.5: -2.9 [-4.3, -1.5] (second look, 99% interval)
+Catches (-0.02 [-0.04, 0.01]), passing yards (-0.3 [-2.7, 2.1]) and passing + rushing yards (-1.7 [-3.9, 0.6]) are no better than the average
+and keep it. An average times one constant does as well for receiving yards; what it cannot give is a chance for a line. Not proven
+against settled lines. Stakes stay 0U. SPORTS_PROJ_CFBYARDS_1227=0 = the average again.
 """
 from __future__ import annotations
 
+import functools
+import json
 import math
+import os
+import time
+from datetime import timedelta
+from pathlib import Path
 
 VERSION = "cfb-yards-1"
 KINDS = {"rec": ("rec", "rec_yds"), "rush": ("rush_att", "rush_yds"), "pass": ("pass_att", "pass_yds")}
 PARTS = {"rec": ("rec",), "rec_yds": ("rec",), "rush_yds": ("rush",), "pass_yds": ("pass",),
          "rush_rec_yds": ("rush", "rec"), "pass_rush_yds": ("pass", "rush")}
+ATTACHED = ("rush_yds", "rec_yds", "rush_rec_yds")                      # the stats that passed; the others keep the average
 GAMES = 20
 LEAST = 3
+PULL = .46                                                               # = cfb_role.PULL: the shown log-odds are drawn to 50%
+KNOWN_AFTER = timedelta(hours=24)                                        # a game counts from a day after its start, as in the study
+FIELD = "sport_forecast"
+SECONDS = .6
 
 
 def role(seen):
@@ -152,3 +172,92 @@ def chances(dist, line):
     under = dist.at_most(math.floor(line) - (1 if whole else 0))
     top = dist.at_most(math.floor(line))
     return 1. - top, under, max(0., top - under)
+
+
+def shown(dist, line):
+    """The member's chances: a push keeps its own chance, the decided rest is drawn to even."""
+    over, under, push = chances(dist, line)
+    p = min(.999, max(.001, over / max(1e-9, over + under)))
+    z = PULL * math.log(p / (1 - p))
+    p = (1 - push) / (1 + math.exp(-z))
+    return {"p_over": round(p, 6), "p_under": round(1 - push - p, 6), "p_push": round(push, 6)}
+
+
+def enabled(env=None):
+    return str((os.environ if env is None else env).get("SPORTS_PROJ_CFBYARDS_1227", "1")).strip().lower() not in ("0", "false", "off", "no")
+
+
+@functools.lru_cache(maxsize=1)
+def model():
+    doc = json.loads(Path(__file__).with_name("cfb_yards_1227.json").read_text(encoding="utf-8"))
+    if doc["version"] != VERSION:
+        raise ValueError("cfb yards numbers")
+    return doc
+
+
+class Board:
+    """One build's projections. Reads nothing: the games are the ones the game log of the same row was just made from."""
+
+    def __init__(self, as_of):
+        from .identity import instant
+        self.instant, self.as_of, self.people, self.found, self.spent = instant, as_of, {}, [], 0.
+
+    def _games(self, pid, eid, start, prior):
+        """(role, {kind: games}) of the games known a day before the start: plain numbers, the boxes themselves are not kept."""
+        cut, seen, used = self.instant(start) - KNOWN_AFTER, [], set()
+        for g in sorted(prior, key=lambda g: self.instant(g["start"]), reverse=True):
+            c = g.get("context") or {}
+            if (g.get("scope") != "full_game" or not c.get("completed") or c.get("did_not_play") or g["event_id"] == eid
+                    or g["event_id"] in used or g.get("player_id") != pid or self.instant(g["start"]) > cut):
+                continue
+            used.add(g["event_id"])
+            seen.append((g["stats"], str(c.get("opponent_id") or "")))
+        number = lambda v: type(v) in (int, float) and math.isfinite(v)
+        return role([s for s, _ in seen]), {k: [(s[u], s[y], o) for s, o in seen if number(s.get(u)) and number(s.get(y))][:GAMES]
+                                            for k, (u, y) in KINDS.items()}
+
+    def add(self, row, proof, prior):
+        """Before the row's log is stored. A row this cannot forecast keeps the average."""
+        o = row["offer"]
+        stat = o["stat"]
+        if (stat not in ATTACHED or o.get("scope") != "full_game" or o.get("variant") != "standard" or "forecast" in row
+                or self.spent >= SECONDS or type(o.get("line")) not in (int, float)):
+            return
+        began = time.perf_counter()
+        try:
+            pid, eid = proof["player_id"], proof["event_id"]
+            if (pid, eid) not in self.people:
+                self.people[pid, eid] = self._games(pid, eid, proof["source_start"], prior(pid)), {}
+            (who, games), made = self.people[pid, eid]
+            if stat not in made:
+                doc = model()
+                teams, fit = doc["teams"], doc["fit"]
+                own, opp = teams.get(str(proof.get("team_id")), (1., 0.)), str(proof.get("opponent_id") or "")
+                mismatch = own[1] - teams.get(opp, (1., 0.))[1] if opp in teams and str(proof.get("team_id")) in teams else 0.
+                rating = lambda t, side: teams.get(t, (1., 0.))[0] if side == "rush" else 1.
+                parts = {k: component(k, games[k], who, opp, fit, rating, mismatch) for k in PARTS[stat]}
+                dist = distribution(stat, parts, fit)
+                made[stat] = dist and (dist, round(dist.middle(), 2), min(len(games[k]) for k in PARTS[stat]))
+            if made[stat]:
+                dist, middle, n = made[stat]
+                self.found.append((row, pid, eid, {"model": VERSION, "at": self.as_of, "stat": stat, "line": o["line"],
+                                                   "projection": middle, "games": n, **shown(dist, o["line"])}))
+        except (KeyError, TypeError, ValueError, ArithmeticError, OSError):
+            pass
+        finally:
+            self.spent += time.perf_counter() - began
+
+    def put(self, room, metrics=None):
+        """After every log has its place. Only a row that carries its own log of the same player and game."""
+        n = 0
+        for row, pid, eid, packet in self.found:
+            log = row.get("research_log") or {}
+            cost = len(json.dumps(packet).encode()) + len(FIELD) + 6
+            if cost > room or (log.get("player_id"), log.get("event_id"), log.get("stat")) != (pid, eid, packet["stat"]):
+                continue
+            row[FIELD] = packet
+            room -= cost
+            n += 1
+        if metrics is not None and self.found:
+            metrics["cfb_yards"], metrics["cfb_yards_ms"] = n, int(1000 * self.spent)
+        return room
