@@ -2410,12 +2410,28 @@ private final class ListLog:@unchecked Sendable {
         let works=try await storeSimulatesErrors()
         try XCTSkipUnless(works,"the test store of this iOS has no simulated errors")
     }
+    /// Only a note in the log, nothing waits for it and nothing is decided by it: Apple's real list ends without a plan. Does its last record of our
+    /// two plans name one that ran before the question? "PURCHASE STORE" lines are counted in scripts/purchases.sh.
+    private static func compared(_ since:Date) async {
+        let ids=[monthly,yearly]
+        let real:Bool?=await within(6){await SubscriptionAccess.listed(nil) != nil}
+        let last:Bool?=await within(6){
+            for id in ids {
+                if case .verified(let t)?=await StoreKit.Transaction.latest(for:id),t.revocationDate==nil,!t.isUpgraded,
+                   t.purchaseDate<since.addingTimeInterval(-1),(t.expirationDate ?? .distantPast)>Date() {return true}
+            }
+            return false
+        }
+        func word(_ answer:Bool?)->String {answer.map{$0 ? "running plan":"none"} ?? "no answer"}
+        print("PURCHASE STORE iOS \(UIDevice.current.systemVersion) empty list, asked again: \(word(real)), latest: \(word(last))")
+    }
     /// The same list, and what it answers is written down for the note of a failure.
     private static func noted(_ list:@escaping @Sendable (UInt64?) async -> SubscriptionAccess.Proof?) -> @Sendable (UInt64?) async -> SubscriptionAccess.Proof? {
         return {passed in
-            let question=ListLog.shared.asked()
+            let question=ListLog.shared.asked(),since=Date()
             let plan=await list(passed)
             ListLog.shared.heard(question,plan==nil ? "empty":"plan")
+            if plan==nil,passed==nil{Task{await compared(since)}}
             return plan
         }
     }
