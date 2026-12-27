@@ -38,7 +38,7 @@
   .nav-in{height:60px;gap:8px}
   .nav-in .nav-cta{gap:14px}
   .nav-in .brand{gap:7px;font-size:17px}
-  .nav-in .btn-nav{display:none}
+  .js .nav-in .btn-nav{display:none}
 }
 @media(max-width:374px){
   .nav-in.wrap{padding-inline:12px}
@@ -58,3 +58,10 @@
   .nav,.hero-t,#iphone-install p{font-family:var(--hf)}
   .hero h1,.nav .brand,#iphone-install strong{font-weight:700}
 }
+@media(max-width:490px){
+  html:not(.js) .nav-in.wrap{padding-inline:12px}
+  html:not(.js) .nav-in .brand span[translate]{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  html:not(.js) .nav-in .brand{min-width:44px}
+  html:not(.js) .nav-in .nav-cta{gap:10px}
+}
+@media(max-width:339px){html:not(.js) .nav-in .ios-link{display:none}}
