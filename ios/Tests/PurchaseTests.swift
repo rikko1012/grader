@@ -959,8 +959,7 @@ private final class ListLog:@unchecked Sendable {
         listsAreEmpty()
         SubscriptionAccess.syncPurchases={}
         MemberServer.reset()
-        session.appleAction("restore")
-        try await until("an answer to Restore"){self.access.issue != nil && !self.access.busy}
+        await access.restore()               // waited for, so an answer from before cannot pass for this one
         XCTAssertEqual(access.issue,.missing)
         XCTAssertTrue(MemberServer.ways.isEmpty)
         let member=await session.memberCookie()
