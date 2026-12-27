@@ -466,7 +466,9 @@
     drop(); unping(); shut();
     still = calm || Boolean(quiet);
     if (still) root.classList.add('still');
-    root.dataset.scene = S.step < 0 ? 'door' : String(S.step);
+    const now = S.step < 0 ? 'door' : String(S.step);
+    if (root.dataset.scene !== now) root.scrollTop = 0;       // only a phone held sideways scrolls (tour.css)
+    root.dataset.scene = now;
     progress();
     $('when').textContent = 'Replay';
     (STEPS[S.step] || Last.door)();
