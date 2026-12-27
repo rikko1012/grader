@@ -438,6 +438,7 @@ def slim_row(r,shared=None):
     out={k:r[k] for k in ('sport','research_only','slip_ok') if k in r}
     for k in ('extra','comparison_only','inventory_only','view_only'):
         if r.get(k):out[k]=True
+    if isinstance(r.get('scout'),dict) and r['scout'].get('std'):out['side_line']=True      # std-1: beside the app's standard line (notify.Stars)
     for name,fields in _FIELDS.items():
         if name in r:out[name]=_keep(r[name],fields)
     if 'market' in r:out['market']=once(r['market'])

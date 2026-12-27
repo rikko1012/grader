@@ -405,7 +405,7 @@ def test_first_lines_are_one_message_and_come_only_after_the_feed_was_seen_witho
     star(box, "nba|lebron")
     look(box, [row("Stephen Curry", 27.5)], NOW + 60)
     look(box, [row("LeBron James", 25.5), row("LeBron James", 7.5, stat="Rebounds"), row("LeBron James", 8.5, stat="Assists"), row("LeBron James", 40.5, stat="Pts+Rebs+Asts"),
-               row("LeBron James", 20.5, market={"line_type": "goblin"}), row("LeBron James", 30.5, extra=True)], NOW + 120)
+               row("LeBron James", 20.5, market={"line_type": "goblin"}), row("LeBron James", 30.5, extra=True), row("LeBron James", 27.5, side_line=True)], NOW + 120)
     assert [(n["title"], n["body"]) for _, n in box.sent] == [("LeBron James: new lines", "Points 25.5, Rebounds 7.5, Assists 8.5 and 1 more on PrizePicks.")]
 
 

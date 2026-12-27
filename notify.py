@@ -575,7 +575,7 @@ class Stars:
                 if who not in wanted:
                     continue
                 m, o = r["market"], r["offer"]
-                if m.get("line_type") != "standard" or m.get("promo") or any(r.get(k) for k in ("extra", "comparison_only", "inventory_only", "view_only")):
+                if m.get("line_type") != "standard" or m.get("promo") or any(r.get(k) for k in ("side_line", "extra", "comparison_only", "inventory_only", "view_only")):
                     continue
                 if not num(o["line"]):
                     continue
