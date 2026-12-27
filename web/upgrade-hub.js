@@ -697,7 +697,27 @@ export function mount(C) {
   const FAST=window.scoutFast===true;
   const BF=FAST&&!!R.first?.on?.(), waitFields=new Map();        /* board-first-1222: on for this visit; toolbar fields a press left waiting */
   let LIVE=null;
-  const openLines=src=>src.filter(r=>!C.started(r)&&!unavailableReason(r));
+  // Rows share game clocks. Index the distinct deadlines during the existing
+  // pass, then wake the price timer once even on a board with thousands of rows.
+  function noteGameClocks(clocks){
+    let first=Infinity;
+    for(const stamp of clocks)if(stamp){const at=Date.parse(stamp);if(at<first)first=at;}
+    if(first<Infinity){
+      // A large paint can finish just after the first accepted event locks.
+      nextGameExpiry=Math.min(nextGameExpiry,first);
+      if(first<nextPriceExpiry){nextPriceExpiry=first;armExpiry();}
+    }
+  }
+  function openLines(src){
+    const clocks=new Set();
+    const lines=src.filter(r=>{
+      if(C.started(r)||unavailableReason(r))return false;
+      clocks.add(r.event.start_utc);clocks.add(r.event.lock_utc);
+      return true;
+    });
+    noteGameClocks(clocks);
+    return lines;
+  }
   const liveOf=src=>{if(!LIVE)return openLines(src);let l=LIVE.get(src);if(!l){l=openLines(src);LIVE.set(src,l);}return l;};
   function setHtml(el,html){if(FAST&&el.__h===html)return;el.innerHTML=html;el.__h=html;}
   function setText(el,t){if(!FAST||el.textContent!==t)el.textContent=t;}
@@ -837,11 +857,16 @@ export function mount(C) {
     return at != null && at === r.offer.line && [...by.values()].some(l => l != null && l !== at); };
   // An earlier fixture can expire while a newer one in the same feed is current.
   // Wake only for visible publications, never issue a book request from a client.
-  let nextPriceExpiry=Infinity,expiryTimer=0;
+  let nextPriceExpiry=Infinity,nextGameExpiry=Infinity,expiryTimer=0,retiringGames=false,cardWarmObserver;
+  function armExpiry(){
+    clearTimeout(expiryTimer);expiryTimer=0;
+    if(!$('u-hub')?.isConnected){nextPriceExpiry=nextGameExpiry=Infinity;return;}
+    if(!document.hidden&&Number.isFinite(nextPriceExpiry))
+      expiryTimer=setTimeout(expirePrices,Math.max(100,Math.min(2147483600,nextPriceExpiry-C.serverNow()+2)));
+  }
   function noteDeadline(until){
     if(!Number.isFinite(until)||until<=C.serverNow()||until>=nextPriceExpiry)return;
-    nextPriceExpiry=until;clearTimeout(expiryTimer);
-    expiryTimer=setTimeout(expirePrices,Math.max(100,Math.min(2147483600,until-C.serverNow()+2)));
+    nextPriceExpiry=until;armExpiry();
   }
   function expiredOffer(r){
     const o=r?.offer;
@@ -852,13 +877,22 @@ export function mount(C) {
     noteDeadline(end);return false;
   }
   function expirePrices(){
-    if(document.hidden)return;
     const t=C.serverNow();
-    if(t<nextPriceExpiry){const target=nextPriceExpiry;nextPriceExpiry=Infinity;noteDeadline(target);return;}
-    nextPriceExpiry=Infinity;clearTimeout(expiryTimer);
+    if(document.hidden||!$('u-hub')?.isConnected||t<nextPriceExpiry){armExpiry();return;}
+    nextPriceExpiry=Infinity;clearTimeout(expiryTimer);expiryTimer=0;
+    retiringGames=t>=nextGameExpiry;
+    if(retiringGames)nextGameExpiry=Infinity;
+    try{redrawExpired(t);}
+    finally{
+      // A clock-only repaint is not a request to prefetch a new set of cards.
+      if(retiringGames)cardWarmObserver?.takeRecords();
+      retiringGames=false;
+    }
+  }
+  function redrawExpired(t){
     if(MX)expireMarketPrices();
     const detail=H.detail&&rec(H.detail);
-    if(detail&&expiredOffer(detail)){closeCard();C.say('This line has expired. The board has been updated.');}
+    if(detail&&(C.started(detail)||expiredOffer(detail))){closeCard();C.say('This line has expired. The board has been updated.');}
     H.extraRecs=H.extraRecs.filter(r=>!expiredOffer(r));
     let reread=false;
     for(const [s,f] of Object.entries(H.bookFeeds?.dabble||{})){
@@ -875,7 +909,11 @@ export function mount(C) {
        H.studioTab==='build'&&H.batch?.slips?.length&&batchReads()!==H.batchReads))paintBatch();
     if(reread&&['board','books'].includes(H.section))loadBookLines(true);
   }
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&nextPriceExpiry<=C.serverNow())expirePrices();});
+  function resumeExpiries(){
+    if(!document.hidden&&nextPriceExpiry<=C.serverNow())expirePrices();
+    else armExpiry();
+  }
+  document.addEventListener('visibilitychange',resumeExpiries);
   const unavailableReason = r => {
     if(expiredOffer(r))return 'Price expired';
     const b=R.boards?.[r.sport];
@@ -3110,7 +3148,7 @@ export function mount(C) {
     laterJobs.delete('board');                                 /* speed-1222: this paint is the queued one */
     publishExtra();
     if(!isOpen()||H.section!=='board') return;
-    if(!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!R.boards[H.sport].refreshFailed&&
+    if(!retiringGames&&!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!R.boards[H.sport].refreshFailed&&
        !(slateHints.get(H.sport)?.at>R.boards[H.sport].at&&slateHints.get(H.sport).books.length)&&
        !isExtra(H.book)&&!isExchange(H.book)&&!keepsEmpty()&&!someOpen(R.boards[H.sport].recs)){
       /* my-sports-1223: the page opened on the member's first sport and it has no lines today: their next one */
@@ -3326,7 +3364,7 @@ export function mount(C) {
   /* the buttons beside the row (sports, Apps) come and grow after it: what fits is measured again before the next picture */
   if(MY_ON()&&typeof ResizeObserver!=='undefined')queueMicrotask(()=>{const st=$('hub-sports');let w=-1;if(st)new ResizeObserver(()=>{if(st.clientWidth!==w){w=st.clientWidth;fitMine();}}).observe(st);document.fonts?.ready?.then(fitMine);});
   const myLeave=()=>{if(H.section==='board')myKeep(H.sport);};
-  window.addEventListener('pagehide',myLeave);
+  window.addEventListener('pagehide',()=>{clearTimeout(expiryTimer);expiryTimer=0;myLeave();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)myLeave();});
   function filterChips() {
     if(askOn())return '';                                       /* genieall: the understood line under the search says them all, with Undo */
@@ -4022,7 +4060,7 @@ export function mount(C) {
   function openCard(id,tab='overview') {
     if(H.research?.exchange?.quoteSheet?.(id))return Promise.resolve();
     const r=rec(id);if(!r)return Promise.resolve();
-    if(r.cs2_research_only&&(unavailableReason(r)||C.started(r))){C.say('This line is no longer available.');return Promise.resolve();}
+    if(C.started(r)||(r.cs2_research_only&&unavailableReason(r))){C.say('This line is no longer available.');return Promise.resolve();}
     setTimeout(()=>edgeIfStale([r.sport]),0);          /* after the card is marked open (edgeVisible) */
     const same=cardOpen()&&H.expanded===id;
     H.cardTab=CARD_TABS.some(t=>t[0]===tab)?tab:'overview';
@@ -5128,7 +5166,8 @@ export function mount(C) {
       if(H.detailIssue==='removed'){closeCard();C.say(researchMessage('removed'));}
       return;
     }
-    if(expiredOffer(r)){closeCard();return;}
+    if(C.started(r)||expiredOffer(r)){closeCard();return;}
+    noteGameClocks([r.event.start_utc,r.event.lock_utc]);
     if(H.detailDoc?.record?.history_until!=null)C.periodHistory(H.detailDoc.record,H.detailDoc);
     if(H.detailState!=='loading')H.cardWait=false;
     const restoreFocus=focusAfter(box), body=$('hub-card-body'), top=body?body.scrollTop:0, outer=box.scrollTop, wasTab=box.dataset.tab, wasId=box.dataset.id;
@@ -6927,7 +6966,7 @@ export function mount(C) {
       if(!open&&node.dataset.hubInert){node.inert=false;delete node.dataset.hubInert;}
     }
   }
-  window.addEventListener('pageshow',e=>{if(e.persisted)route();});
+  window.addEventListener('pageshow',e=>{if(e.persisted){resumeExpiries();route();}});
   function route() {
     const query=new URLSearchParams(location.search),classic=query.get('view')==='classic'||query.has('slip')||query.has('p')||query.get('bv')==='1';
     const csBoard=/^#board(?:\/(?:all|prizepicks|underdog))?$/.test(location.hash);
@@ -7686,9 +7725,9 @@ export function mount(C) {
       else if(how==='ok'&&Date.now()-touched<AWAY){const ages=on.map(C.cardAge).filter(a=>a!=null);if(ages.length)arm(Math.max(3000,RENEW+100-Math.max(...ages)));}
     }
     const soon=()=>{tries=0;arm(running?700:450);};
-    const seen=new MutationObserver(soon);
-    seen.observe($('hub-rows'),{childList:true});
-    for(const id of ['hub-card','hub-board-section'])seen.observe($(id),{attributes:true,attributeFilter:['hidden']});
+    cardWarmObserver=new MutationObserver(soon);
+    cardWarmObserver.observe($('hub-rows'),{childList:true});
+    for(const id of ['hub-card','hub-board-section'])cardWarmObserver.observe($(id),{attributes:true,attributeFilter:['hidden']});
     document.addEventListener('scroll',()=>{moved=performance.now();touched=Date.now();soon();},{passive:true,capture:true});
     document.addEventListener('pointerdown',()=>{down=true;touched=Date.now();},{passive:true,capture:true});
     for(const ev of ['pointerup','pointercancel','touchend','touchcancel'])document.addEventListener(ev,()=>{down=false;soon();},{passive:true,capture:true});

@@ -226,14 +226,17 @@ def test_arbitrage_says_when_the_answer_took_too_long(browser, env, monkeypatch)
     c, p = edge_page(browser, env, monkeypatch, PHONE, "/#/arb", sheet="hang")
     try:
         p.wait_for_function("document.querySelector('#hub-market-tools')?.dataset.pgState === 'loading'", timeout=30000)
-        for _ in range(8):                                           # the read's own limit (30 s), and its retry if it has one
-            p.clock.run_for(8000)
-            p.wait_for_timeout(100)
+        # Check the 30 s request timeout before the independent one-minute refresh starts another read.
+        p.clock.run_for(20000)
+        assert p.hits["sheet"] == 1 and p.locator("#hub-market-tools").get_attribute("data-pg-state") == "loading"
+        p.clock.run_for(11000)
         p.wait_for_selector("#hub-market-results .pg-failed", timeout=8000)
         assert "took too long" in p.locator("#hub-market-results .pg-failed").inner_text()
+        assert p.hits["sheet"] == 1
         p.mode["sheet"] = 503                                        # the next one is refused at once: another text
         p.get_by_role("button", name="Try again", exact=True).click()
         p.wait_for_function("/could not be read/.test(document.querySelector('#hub-market-results .pg-failed')?.textContent || '')", timeout=8000)
+        assert p.hits["sheet"] == 2
         assert not p.errors, p.errors
     finally:
         c.close()

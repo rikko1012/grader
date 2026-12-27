@@ -1117,9 +1117,10 @@ def _current(srv, q, allowed, seen, fit=False):
         # the entry is worked out from the default entry's own board, at most once in LAST_S; when both are one, that board is the answer
         at = _FIT.get((p[0], seen, ns))
         if at is None or not 0 <= time.time() - at[0] < LAST_S:
-            st, body = _board(srv, p, seen, ns)
+            answer = _board(srv, p, seen, ns)
+            st, body = answer
             if st != 200:
-                return st, body
+                return answer  # preserve the shared admission marker through first-entry selection
             try:
                 got = srv.shared(("ws_ev_fit", p[0], seen, ns, zlib.crc32(body)),
                                  lambda: (200, json.dumps(fit_entry(srv, json.loads(body), dict.fromkeys(seen, True))).encode()), ttl=TTL)

@@ -451,6 +451,54 @@ def _source_hold(rec, x):
     return None
 
 
+def _leg_epoch(raw):
+    """A supplied bad clock closes the leg. Legacy naive ISO timestamps are UTC."""
+    try:
+        if type(raw) in (int, float):
+            t = raw
+        else:
+            stamp = _ts(raw) if isinstance(raw, str) else None
+            if stamp is None:
+                return 0
+            t = stamp.timestamp()
+        return t if 0 < t < 253402300800 else 0
+    except (OverflowError, OSError, ValueError):
+        return 0
+
+
+def _event_clock(event):
+    """Keep the earlier of kickoff and lock for both admission and later pool reads."""
+    start, lock = event.get("start_utc"), event.get("lock_utc")
+    if start is None:
+        return lock, _leg_epoch(lock)
+    at = _leg_epoch(start)
+    if lock is not None and lock != start:
+        end = _leg_epoch(lock)
+        if end <= at:  # On a UTC tie preserve the lock text already carried by saved legs.
+            return lock, end
+    return start, at
+
+
+def quote_end(leg):
+    """Internal deadline for the exact price and board grant, separate from event lead time."""
+    if "quote_until" not in leg:
+        return float("inf")
+    value = leg["quote_until"]
+    return float(value) if type(value) in (float, int) and 0 < value < 253402300800 else 0.0
+
+
+def _quote_until(rec):
+    """Quote and allocation deadlines are hard stops, without the game's entry lead."""
+    sc = rec.get("scout") or {}
+    end = None
+    for raw in (rec["offer"].get("expires_at"), rec.get("inventory_until"),
+                sc.get("stake_until") if sc.get("stake_basis") == "board" else None):
+        if raw is not None:
+            t = _leg_epoch(raw)
+            end = min(end, t) if end is not None else t
+    return end
+
+
 def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
     """None when this record is a pool leg, else the reason it is not. feeds: {platform: {"state"}} of the record's sport.
     relaxed: also accept an NBA / NFL C letter and a side the books put between 47% and the app's own floor (pool's reserve only)."""
@@ -468,7 +516,8 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
         return "sport"
     if why := source_exclusion(rec):
         return why
-    if sc.get("stake_basis") == "board" and (not _num(sc.get("stake_until")) or not now.timestamp() < sc["stake_until"]):
+    if sc.get("stake_basis") == "board" and (type(sc.get("stake_until")) not in (int, float)
+                                            or now.timestamp() >= _leg_epoch(sc["stake_until"])):
         return "no_stake"
     if rec.get("gen_why"):                          # gen-2: what the board shows for this line is why it stays off (no B or better there)
         return rec["gen_why"]
@@ -485,9 +534,19 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
     if feeds is not None and ((feeds or {}).get(book) or {}).get("state") != "ok":
         return "feed"
     ev = rec.get("event") or {}
-    start = _ts(ev.get("lock_utc")) or _ts(ev.get("start_utc"))
-    if ev.get("status") == "started" or start is None or (start - now).total_seconds() < LEAD_S:
+    at = now.timestamp()
+    if (not isinstance(ev, dict) or ev.get("started") or ev.get("locked")
+            or ev.get("cancelled") or ev.get("canceled")
+            or ev.get("status") not in (None, "scheduled", "pregame", "upcoming")
+            or _event_clock(ev)[1] - at < LEAD_S):
         return "started"
+    until = _quote_until(rec)
+    if (rec.get("stale") or offer.get("stale") or offer.get("available") is False
+            or offer.get("closed") or offer.get("locked") or offer.get("started") or offer.get("suspended")
+            or offer.get("status") in ("closed", "locked", "suspended", "withdrawn", "cancelled", "canceled", "expired")
+            or (until is not None and at >= until)
+            or (offer.get("seen_at") is not None and not 0 < _leg_epoch(offer["seen_at"]) <= at)):
+        return "feed"
     if side not in ("over", "under") or not (offer.get(side) or {}).get("offered"):
         return "side"
     if (sc.get("offer_fact") or {}).get("actionable") is False:
@@ -675,7 +734,12 @@ def make_leg(rec, table):
         r = (offer.get(side) or {}).get("payout")
         if _num(r) and 0 < r < 1:
             selection = {"worth": (0.5 + (p * r - 0.5) * RESEARCH_WEIGHT) * (1 - (sc.get("p_push") or 0.0))}
-    start = rec["event"].get("lock_utc") or rec["event"].get("start_utc")
+    start, end = _event_clock(rec["event"])
+    if type(start) in (int, float):
+        start = datetime.fromtimestamp(end, timezone.utc).isoformat()
+    until = _quote_until(rec)
+    if until is not None and 0 < until < end - LEAD_S:
+        selection = dict(selection, quote_until=until)
     return {"key": leg_key(offer["platform"], offer["offer_id"], side), "sport": rec["sport"], "book": offer["platform"], "row_id": str(offer["offer_id"]),
             "side": side, "line": offer.get("line"), "line_type": m.get("line_type") or "standard", "event": str(rec["event"]["id"]),
             "event_label": rec["event"].get("label") or "", "start": start, "player": rec["player"].get("name") or "", "pkey": rec["player"]["key"],

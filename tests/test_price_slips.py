@@ -82,7 +82,7 @@ def test_ev_generator_intersection_does_not_change_model_or_fill_with_negative_l
     monkeypatch.setattr(wa,'_wire_slip',lambda s,*args:dict(s))
     opts=dict(platform='underdog',entry_type='standard',count=2,size=2,sports=('cs2',),mix='single',same_match=False,
               no_repeat=True,lines='standard',research=True,exclude=(),side='any')
-    status,body=wa._generate(None,opts,doc);out=json.loads(body)
+    status,body=wa._generate(None,opts,doc,log=False);out=json.loads(body)
     assert status==200 and len(out['slips'])==2
     assert len({l['key'] for s in out['slips'] for l in s['legs']})==4
     assert all('all_hit' not in s and 'ev' not in s for s in out['slips'])

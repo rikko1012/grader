@@ -2269,10 +2269,18 @@ def get_pickem_ev(h, srv, q, member, scratch, name):
     if not workspace_ev.enabled():
         return h.send(404, {"error": "not found"})
     try:
-        st, body = workspace_ev.shared(srv, q, access(h, srv, q))
+        answer = workspace_ev.shared(srv, q, access(h, srv, q))
+        st, body = answer
     except Exception:                                  # noqa: BLE001 - the board stays usable without it
         return h.send(503, {"error": "pickem_ev_unavailable"})
+    # Only the visible prices page opts into a delayed read. No pending response
+    # for a repricing failure, a slip check, or the final attempt. The shared
+    # admission counters and backoff still include every refused build.
+    if q.get("ev_wait") == "1" and answer is getattr(srv, "_ADMISSION_BUSY", None):
+        return h.send(202, {"state": "pending", "retry_after_s": 5}, headers={"Retry-After": "5"})
     if st == 503 and body == b'{"error":"temporarily_busy"}':
+        if q.get("ev_wait") in ("0", "1"):
+            return h.send(503, {"error": "ev_busy"})  # the page owns the retry budget
         return h.send(503, {"error": "busy"})  # bounded GET retry, no replay of a generation action
     if st != 200:
         return h.send(503, {"error": "pickem_ev_unavailable"})
@@ -4241,7 +4249,13 @@ def _held_legs(sport, legs):
     line its app has pulled, moved or repriced since the last full board."""
     import self_audit
     import workspace_listings
-    return workspace_listings.drop_legs(sport, self_audit.drop_legs(sport, legs))
+    rows = workspace_listings.drop_legs(sport, self_audit.drop_legs(sport, legs))
+    # A cached pool can outlast one offer without any change to its source.
+    # This applies to regular and reserve legs, positive EV and final delivery.
+    now = datetime.now(timezone.utc).timestamp()
+    if any("quote_until" in leg and sq.quote_end(leg) <= now for leg in rows):
+        return [leg for leg in rows if sq.quote_end(leg) > now]
+    return rows
 
 
 # owner 2026-11-16: "awper hs are costing alot of slips add a filter to disable them when people have cs2 enabled in slip studio".
@@ -4664,7 +4678,7 @@ def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None):
         for leg in slip["legs"]:
             selected.setdefault(leg["sport"], []).append(leg)
             start = sq._ts(leg.get("start"))
-            end = min(end, start.timestamp() - sq.LEAD_S if start else 0)
+            end = min(end, start.timestamp() - sq.LEAD_S if start else 0, sq.quote_end(leg))
             if leg["sport"] == "lol" and pool_age_lol_on():
                 import workspace_lol
                 index = (sources.get("lol") or {}).get("index") or {}
