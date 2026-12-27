@@ -1,3 +1,4 @@
+import Combine
 import ObjectiveC
 import StoreKit
 import StoreKitTest
@@ -18,9 +19,12 @@ final class MemberServer:URLProtocol {
     static var orders:[Order] {lock.withLock{sold}}
     static var questions:Int {lock.withLock{asked}}
     private static var held=false,down=false,kept=false,refusing=false,broken=false
-    enum Reply {case ok, staleOnce, billing, changed, legacy, otherMember}
+    enum Reply {case ok, staleOnce, billing, changed, legacy, otherMember, ended, deleted}
     private static var nextReply=Reply.ok, replyCount=0
     static var replies:Int {lock.withLock{replyCount}}
+    /// How the app asked for a session, in order: "open" by itself, "renew" for the session it has, "asked" for somebody who tapped or waits.
+    static var ways:[String] {lock.withLock{came}}
+    private static var came:[String]=[]
     static func reply(_ mode:Reply){lock.withLock{nextReply=mode;replyCount=0}}
     /// The purchase itself waits from here on, up to fifteen seconds.
     static func keepOrders(){lock.withLock{kept=true}}
@@ -34,7 +38,7 @@ final class MemberServer:URLProtocol {
     /// Our server's clock, that many seconds ahead of the phone's.
     static func clock(_ ahead:TimeInterval){lock.withLock{time=ahead}}
     private static var time:TimeInterval=0
-    static func reset(){lock.withLock{time=0;sold=[];asked=0;held=false;down=false;kept=false;refusing=false;broken=false;nextReply = .ok;replyCount=0}}
+    static func reset(){lock.withLock{time=0;sold=[];asked=0;held=false;down=false;kept=false;refusing=false;broken=false;nextReply = .ok;replyCount=0;came=[]}}
     static func install(){_=once}
     private static let once:Void={
         let name=NSSelectorFromString("ephemeralSessionConfiguration")
@@ -66,10 +70,13 @@ final class MemberServer:URLProtocol {
             let now=form.string(from:Date().addingTimeInterval(Self.lock.withLock{Self.time}))
             answer(url,200,["Content-Type":"application/json","Date":now],["ready":true,"environment":store])
         case "/auth/apple/purchase":
+            let renewing=request.value(forHTTPHeaderField:"X-PropGrader-Renew")=="1"
+            let session=request.value(forHTTPHeaderField:"Cookie"),opening=request.value(forHTTPHeaderField:"X-PropGrader-Open")
+            Self.lock.withLock{Self.came.append(renewing ? "renew":opening != nil ? "open":"asked")}
+            // Like the server: only this one value, and never together with a session.
+            if let opening,opening != "1" || renewing || session != nil {answer(url,400,[:],[:]);return}
             if Self.lock.withLock({Self.broken}) {answer(url,503,[:],[:]);return}
             guard let order=received(),!Self.lock.withLock({Self.refusing}) else{answer(url,403,[:],["error":"not_entitled"]);return}
-            let renewing=request.value(forHTTPHeaderField:"X-PropGrader-Renew")=="1"
-            let session=request.value(forHTTPHeaderField:"Cookie")
             if renewing ? session?.hasPrefix("cs2s=apple.test-") != true : session != nil {
                 answer(url,400,[:],[:]);return
             }
@@ -81,6 +88,9 @@ final class MemberServer:URLProtocol {
             }
             if mode == .staleOnce{answer(url,403,[:],["error":"not_entitled"]);return}
             if mode == .billing{answer(url,403,[:],["error":"not_entitled","reason":"billing_retry"]);return}
+            if mode == .ended{answer(url,403,[:],renewing ? ["error":"not_entitled","reason":"renewal_ended"]:["error":"not_entitled"]);return}
+            // Whoever deleted the account data comes back only by a tap.
+            if mode == .deleted,opening != nil{answer(url,403,[:],["error":"not_entitled","reason":"account_deleted"]);return}
             // Like the server, only a request that pins a previous member can
             // refuse a different original transaction. An unbound Restore succeeds.
             if mode == .changed || (mode == .otherMember && renewing){answer(url,409,[:],["error":"session_changed"]);return}
@@ -122,10 +132,52 @@ final class MemberServer:URLProtocol {
     }
 }
 
+/// Our server's answer to the website's Sign out, which these tests never reach: the session is gone and a page comes. What the app makes of the
+/// two navigations is its own delegate's work: everything else goes there.
+@MainActor private final class SignOutServer:NSObject,WKNavigationDelegate {
+    private let app:GraderSession
+    private(set) var answered=false
+    init(_ app:GraderSession){self.app=app}
+    override func responds(to selector:Selector!)->Bool {super.responds(to:selector) || app.responds(to:selector)}
+    override func forwardingTarget(for selector:Selector!)->Any? {app}
+    func webView(_ w:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping (WKNavigationActionPolicy)->Void) {
+        guard action.request.url==Site.memberRoot.appendingPathComponent("auth/logout") else{
+            app.webView(w,decidePolicyFor:action,decisionHandler:decisionHandler)
+            return
+        }
+        app.webView(w,decidePolicyFor:action){choice in
+            decisionHandler(.cancel)
+            guard choice == .allow else{return}
+            Task{
+                let cookies=w.configuration.websiteDataStore.httpCookieStore
+                for cookie in await cookies.allCookies() where cookie.name=="cs2s" {await cookies.deleteCookie(cookie)}
+                _=w.loadSimulatedRequest(URLRequest(url:Site.publicRoot),responseHTML:"<!doctype html><title>Signed out</title>")
+                self.answered=true
+            }
+        }
+    }
+}
+/// A list of plans that answers when the test says so.
+private final class HeldList:@unchecked Sendable {
+    private let lock=NSLock()
+    private var asked=false,free=false
+    var wasAsked:Bool {lock.withLock{asked}}
+    func release(){lock.withLock{free=true}}
+    func wait() async {
+        lock.withLock{asked=true}
+        while !lock.withLock({free}) {try? await Task.sleep(for:.milliseconds(20))}
+    }
+}
+
 @MainActor final class PurchaseTests:XCTestCase {
     private struct TooSlow:Error {let what:String}
     private static let monthly=AccessPlan.monthly.product,yearly=AccessPlan.yearly.product
-    private static var offTheBoard=false
+    private static var offTheBoard:WKContentRuleList?
+    private static var pageAtLook:[URL?]=[]
+    private static weak var launched:GraderSession?
+    private var starting:Task<Void,Never>?   // the start of a launch
+    private var watching:AnyCancellable?
+    private var places:[String]=[]           // the address every new browser of the session was sent to
     private var looked=false
     private var store:SKTestSession!
     private var session:GraderSession!
@@ -1051,6 +1103,265 @@ final class MemberServer:URLProtocol {
         XCTAssertEqual(bought,1)
     }
 
+    // ---- Apple knows this person as a subscriber, and the phone has no session of ours
+
+    /// What happened to the owner on December 27: subscribed, the website's Sign out, the sales screens at the next launch, a tap on Restore.
+    func testSignOutOnTheWebsiteEndsWithThisRunOfTheApp() async throws {
+        noAppleSignIn()
+        let before=session.revision
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+        try await until("the first purchase is over"){!self.access.busy}
+        try await signOut()
+        try await staysOut()
+        try await launch()
+        try await opensByItself(after:0)
+        XCTAssertEqual(bought,1)
+    }
+    /// The same with "Sign out and clear website data" of the app's own menu.
+    func testSignOutInTheAppEndsWithThisRunOfTheApp() async throws {
+        noAppleSignIn()
+        let before=session.revision
+        try await tap(.yearly)
+        try await board(Self.yearly,after:before)
+        try await until("the first purchase is over"){!self.access.busy}
+        await session.reset()
+        try await staysOut()
+        try await launch()
+        try await opensByItself(Self.yearly,after:0)
+        XCTAssertEqual(bought,1)
+    }
+    func testAfterASignOutARestoreBringsTheOpeningByItselfBack() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        await session.reset()
+        try await staysOut()
+        let before=session.revision
+        await access.restore()
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(MemberServer.ways,["asked"])
+        XCTAssertFalse(session.signedOut)
+        await loseSession()
+        let lost=session.revision
+        await session.returned()
+        try await opensByItself(after:lost)
+    }
+    func testALaunchWithoutASessionOpensTheBoard() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        try await launch()
+        try await opensByItself(after:0)
+        XCTAssertEqual(MemberServer.ways,["open"])
+        XCTAssertEqual(places,[Site.board().absoluteString])
+        XCTAssertEqual(bought,1)
+    }
+    func testComingBackWithoutASessionOpensTheBoard() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        let before=session.revision
+        await session.returned()
+        try await opensByItself(after:before)
+        XCTAssertEqual(MemberServer.ways,["open"])
+    }
+    /// Most launches without a session are new buyers: the page is on its way before Apple is asked, and nothing else happens.
+    func testANewBuyerGetsThePageFirstAndNothingElse() async throws {
+        noAppleSignIn()
+        Self.pageAtLook=[]
+        try await launch(){
+            PurchaseTests.launched=session
+            SubscriptionAccess.entitlement={passed in
+                await MainActor.run{PurchaseTests.pageAtLook.append(PurchaseTests.launched?.web.url)}
+                return await SubscriptionAccess.listed(passed)
+            }
+        }
+        await starting?.value
+        XCTAssertEqual(Self.pageAtLook.map{$0?.host},[Site.publicRoot.host])
+        try await nothingOpened()
+        appleIsSilent()
+        await session.returned()
+        try await nothingOpened()
+        XCTAssertTrue(MemberServer.ways.isEmpty)
+    }
+    func testASignInWithWhopIsLeftAlone() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        // Under way: nothing begins under it.
+        SubscriptionAccess.entitlement={_ in nil}
+        try await openSignIn()
+        SubscriptionAccess.entitlement=SubscriptionAccess.listed
+        await session.returned()
+        XCTAssertTrue(session.signingIn && MemberServer.ways.isEmpty)
+        // Finished: that member stays, in this run and at the next launch.
+        let answer=["Set-Cookie":"cs2s=user_test.member; Path=/; Max-Age=3600; Secure; HttpOnly"]
+        let member=try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields:answer,for:Site.memberRoot).first)
+        await session.web.configuration.websiteDataStore.httpCookieStore.setCookie(member)
+        session.cancelLogin()
+        let before=session.revision
+        await session.returned()
+        XCTAssertEqual(session.revision,before)
+        try await launch()
+        await starting?.value
+        await session.returned()
+        let now=await session.memberCookie()
+        XCTAssertEqual(now?.value,member.value)
+        XCTAssertTrue(MemberServer.ways.isEmpty && session.revision==0 && !session.showPlans && !session.signingIn)
+    }
+    func testOurServersNoAtALaunchIsQuietAndNotAskedForAgain() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        for (reply,issue) in [(MemberServer.Reply.ended,AccessIssue.ended),(.billing,.billing)] {
+            MemberServer.reset();MemberServer.reply(reply)
+            try await launch()
+            try await until("our server's no"){self.access.issue==issue && !self.access.busy}
+            await starting?.value
+            await session.returned()
+            XCTAssertEqual(MemberServer.ways,["open"])
+            try await nothingOpened()
+        }
+    }
+    func testADeletedAccountComesBackOnlyByATap() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        MemberServer.reply(.deleted)
+        try await launch()
+        try await until("our server's no"){MemberServer.ways.count==1 && self.access.issue != nil && !self.access.busy}
+        await starting?.value
+        await session.returned()
+        XCTAssertEqual(MemberServer.ways,["open"])
+        try await nothingOpened()
+        await access.restore()               // no detour over Apple's sign-in either
+        try await board(Self.monthly,after:0)
+        XCTAssertEqual(MemberServer.ways,["open","asked"])
+    }
+    func testOurServerDownAtALaunchIsAskedAgainByItself() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        SubscriptionAccess.pauses=[5,3,5,5,10,20]
+        MemberServer.fail(true)
+        try await launch()
+        try await until("the first try"){self.access.issue == .delivery && !self.access.busy}
+        try await nothingOpened()
+        MemberServer.fail(false)
+        try await opensByItself(after:0)
+    }
+    func testOurServerDownAtALaunchIsAskedAgainOnReturn() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        SubscriptionAccess.pauses=[]
+        MemberServer.fail(true)
+        try await launch()
+        try await until("the first try"){self.access.issue == .delivery && !self.access.busy}
+        await starting?.value
+        await session.returned()
+        try await nothingOpened()
+        MemberServer.fail(false)
+        await session.returned()
+        try await opensByItself(after:0)
+    }
+    func testAShortcutOpensItsPlaceInsteadOfTheWhopSignIn() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        // In the running app, and as the start of it.
+        watch()
+        let before=session.revision
+        await session.quickAction("slips")
+        try await opensByItself(after:before)
+        XCTAssertEqual(places,[Site.board("slips").absoluteString])
+        try await until("the first opening is over"){!self.access.busy}
+        await loseSession()
+        MemberServer.reset()
+        try await launch("picks")
+        try await opensByItself(after:0)
+        await starting?.value
+        XCTAssertEqual(places,[Site.board("picks").absoluteString])
+        XCTAssertEqual(MemberServer.ways,["open"])
+        XCTAssertFalse(session.signingIn)
+    }
+    func testASharedLineOpensForASubscriberWithoutASession() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        let line=try XCTUnwrap(Site.shareURL(["nba","player","points","full_game","prizepicks","11.5"]))
+        try await launch(link:line)
+        try await opensByItself(after:0)
+        await starting?.value
+        XCTAssertEqual(places,[line.absoluteString])
+        XCTAssertEqual(MemberServer.ways,["open"])
+        XCTAssertFalse(session.signingIn)
+    }
+    func testOurOwnSheetWinsOverTheLookOfAReturn() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        let list=HeldList()
+        SubscriptionAccess.entitlement={passed in
+            await list.wait()
+            return await SubscriptionAccess.listed(passed)
+        }
+        let before=session.revision,app=session!
+        let look=Task{await app.returned()}
+        try await until("the look for a plan"){list.wasAsked}
+        app.openPlans()
+        list.release()
+        await look.value
+        XCTAssertTrue(app.showPlans && app.revision==before && MemberServer.ways.isEmpty)
+    }
+    /// A plan is on its way to its board: the sales page behind the opening cover is not shown, unless nothing comes of the plan.
+    func testTheOpeningCoverHidesTheSalesPageWhileAPlanIsOpened() async throws {
+        let usual=GraderSession.cover
+        defer{GraderSession.cover=usual}
+        GraderSession.cover=120
+        let app=GraderSession()
+        XCTAssertTrue(app.loading)
+        app.hold(true)
+        _=app.web.loadSimulatedRequest(URLRequest(url:Site.publicRoot),responseHTML:"<!doctype html><title>Sales page</title>")
+        try await until("the page behind the cover"){app.web.title=="Sales page" && !app.web.isLoading}
+        try await Task.sleep(for:.seconds(3))
+        XCTAssertTrue(app.loading)
+        app.hold(false)
+        XCTAssertFalse(app.loading)
+        app.hold(true)
+        XCTAssertFalse(app.loading,"a page somebody reads is never covered again")
+    }
+
+    // ---- the app never ends a session on its own guess
+
+    func testAnEmptyListKeepsTheSession() async throws {
+        let (member,revision)=try await subscribed()
+        SubscriptionAccess.entitlement={_ in nil}
+        await access.refresh(force:true)
+        let now=await session.memberCookie()
+        XCTAssertEqual(now?.value,member)
+        XCTAssertEqual(session.revision,revision)
+        XCTAssertTrue(MemberServer.ways.isEmpty)
+    }
+    func testAPaymentAppleStillTriesKeepsTheSession() async throws {
+        let (member,revision)=try await subscribed()
+        MemberServer.reply(.billing)
+        await access.refresh(force:true)
+        let now=await session.memberCookie()
+        XCTAssertEqual(now?.value,member)
+        XCTAssertEqual(session.revision,revision)
+        XCTAssertEqual(MemberServer.ways,["renew"])
+        XCTAssertFalse(session.showPlans)
+    }
+    /// Our server has the screen for a plan that ended. The app asks for it once, not under our own sheet, and the session stays.
+    func testAnEndedPlanShowsOurServersScreenAndKeepsTheSession() async throws {
+        let (member,revision)=try await subscribed()
+        MemberServer.reply(.ended)
+        session.openPlans()
+        await access.refresh(force:true)
+        XCTAssertEqual(session.revision,revision)
+        session.showPlans=false
+        watch()
+        await access.refresh(force:true)
+        XCTAssertEqual(session.revision,revision+1)
+        await access.refresh(force:true)
+        XCTAssertEqual(session.revision,revision+1,"once")
+        let now=await session.memberCookie()
+        XCTAssertEqual(now?.value,member)
+        XCTAssertEqual(MemberServer.ways,["renew","renew","renew"])
+        XCTAssertEqual(places,[Site.board().absoluteString])
+    }
+
     // ---- the running app, back at the start for every case
 
     override func setUp() async throws {
@@ -1066,14 +1377,15 @@ final class MemberServer:URLProtocol {
             self.session=Self.running()
             return self.session != nil && (self.session.web.url != nil || self.session.issue != nil)
         }
-        if !Self.offTheBoard {
+        if Self.offTheBoard==nil {
             // After a purchase the app opens the member board. The cookie here is made up: that request stays on this machine.
             let rules=#"[{"trigger":{"url-filter":"^https://cs2-scout\\.onrender\\.com/"},"action":{"type":"block"}}]"#
             let rule=try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier:"TestsStayOffTheBoard",encodedContentRuleList:rules)
             session.web.configuration.userContentController.add(try XCTUnwrap(rule))
-            Self.offTheBoard=true
+            Self.offTheBoard=rule
         }
         session.showPlans=false
+        session.signedOut=false
         access.cancel()
         try await until("no plan left over from the case before",seconds:60){
             let list=SubscriptionAccess.listed
@@ -1115,9 +1427,15 @@ final class MemberServer:URLProtocol {
         print("PURCHASE iOS \(UIDevice.current.systemVersion) \(name) page \(said) orders \(MemberServer.orders.map{$0.plan+" "+$0.store}) issue \(String(describing:session?.subscriptions.issue)) sold \((store?.allTransactions() ?? []).map{"\($0.identifier) \($0.purchaseDate.timeIntervalSince1970)"}) now \(Date().timeIntervalSince1970)")
         SubscriptionAccess.entitlement=SubscriptionAccess.listed
         SubscriptionAccess.statuses=SubscriptionAccess.asked
-        SubscriptionAccess.grace=600;SubscriptionAccess.pauses=[20,60]
+        SubscriptionAccess.grace=600;SubscriptionAccess.pauses=[10,10,20,20,30]
+        SubscriptionAccess.syncPurchases={try await AppStore.sync()}
+        watching=nil
+        starting?.cancel()
         session?.showPlans=false
         session?.cancelLogin()
+        session?.subscriptions.cancel()
+        await starting?.value                // a launch of this case does not go on in the next one
+        starting=nil
         session?.subscriptions.cancel()
         MemberServer.reset()
         store?.resetToDefaultState()
@@ -1142,10 +1460,89 @@ final class MemberServer:URLProtocol {
         session.subscriptions=SubscriptionAccess(owner:session)
         session.subscriptions.observe()
     }
-    /// Nobody is signed in, and a page of our own address is open. It only writes down what the app tells it.
-    private func signedOutPage() async throws {
+    /// A real launch, on the same phone: a session of its own that begins the way the app begins it. It has the same website data and purchases,
+    /// and nothing of what the run before kept in memory. `first` runs before the start.
+    private func launch(_ route:String?=nil,link:URL?=nil,first:()->Void={}) async throws {
+        try await until("the start before is over"){!self.access.busy}
+        let last=session!
+        last.subscriptions.cancel()
+        last.subscriptions=SubscriptionAccess(owner:last)          // that run is over: it hears no notice and opens nothing
+        last.signedOut=true
+        let app=GraderSession()
+        app.web.configuration.userContentController.add(try XCTUnwrap(Self.offTheBoard))
+        session=app
+        watch()
+        first()
+        if let link{app.openShared(link)}
+        starting=Task{await app.start(route)}
+    }
+    private func watch(){
+        let app=session!
+        places=[]
+        watching=app.$revision.dropFirst().sink{[weak self,weak app] _ in
+            Task{@MainActor [weak self,weak app] in self?.places.append(app?.web.url?.absoluteString ?? "nothing")}
+        }
+    }
+    /// The board came without a tap: no sheet, no sign-in, and our server was told that nobody asked.
+    private func opensByItself(_ plan:String=PurchaseTests.monthly,after:Int) async throws {
+        try await board(plan,after:after)
+        XCTAssertEqual(MemberServer.ways.last,"open")
+        XCTAssertFalse(session.showPlans || session.signingIn)
+    }
+    private func nothingOpened() async throws {
+        let member=await session.memberCookie()
+        XCTAssertNil(member)
+        XCTAssertTrue(session.revision==0 && !session.showPlans && !session.signingIn && !access.busy && !access.purchased)
+    }
+    /// After a sign-out: also after going to the background and coming back, although the phone still names the plan.
+    private func staysOut() async throws {
+        try await until("the plan in the phone's own list"){
+            let list=SubscriptionAccess.listed
+            let there:Bool?=await within(6){await list(nil) != nil}
+            return there==true
+        }
+        XCTAssertTrue(session.signedOut && session.canUseApple)
+        let revision=session.revision,asked=MemberServer.ways.count
+        for _ in 0..<2 {await session.returned()}
+        let member=await session.memberCookie()
+        XCTAssertNil(member)
+        XCTAssertTrue(session.revision==revision && MemberServer.ways.count==asked && !session.showPlans && !session.signingIn)
+    }
+    /// The website's own Sign out. Our server's answer to it is a stand-in, everything the app does is real.
+    private func signOut() async throws {
+        let server=SignOutServer(session)
+        page=session.web
+        page.stopLoading()
+        page.navigationDelegate=server
+        defer{if page.navigationDelegate===server{page.navigationDelegate=session}}
+        _=page.loadSimulatedRequest(URLRequest(url:Site.publicRoot),responseHTML:"<!doctype html><title>Member page</title>")
+        try await until("a page with Sign out"){await self.js("return document.title")=="Member page" && !self.page.isLoading}
+        _=await js("setTimeout(()=>location.assign('/auth/logout'),0);return ''")
+        try await until("the end of the sign-out"){server.answered && self.session.web !== self.page && self.session.canUseApple}
+        let member=await session.memberCookie()
+        XCTAssertNil(member)
+    }
+    private func noAppleSignIn(){
+        SubscriptionAccess.syncPurchases={XCTFail("AppStore.sync() can bring up Apple's own sign-in")}
+    }
+    /// A member with a session and a finished purchase: the session and the number of the browser it is shown in.
+    private func subscribed() async throws -> (String,Int) {
+        noAppleSignIn()
+        let before=session.revision
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+        try await until("the board's page is over"){!self.access.busy && !self.session.web.isLoading}
+        MemberServer.reset()
+        let member=await session.memberCookie()
+        return (try XCTUnwrap(member).value,session.revision)
+    }
+    private func loseSession() async {
         let cookies=session.web.configuration.websiteDataStore.httpCookieStore
         for cookie in await cookies.allCookies() where cookie.name=="cs2s" {await cookies.deleteCookie(cookie)}
+    }
+    /// Nobody is signed in, and a page of our own address is open. It only writes down what the app tells it.
+    private func signedOutPage() async throws {
+        await loseSession()
         try await until("no sheet of ours"){self.session.presenter?.presentingViewController==nil && self.session.web.window != nil}
         page=session.web
         page.stopLoading()

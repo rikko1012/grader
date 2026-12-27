@@ -59,7 +59,8 @@ enum AppleMemberAPI {
         clock.dateFormat="EEE, dd MMM yyyy HH:mm:ss zzz"
         return http.value(forHTTPHeaderField:"Date").flatMap(clock.date(from:))?.timeIntervalSinceNow ?? 0
     }
-    static func exchange(_ transaction:String, environment:String, renewing:HTTPCookie?=nil) async throws -> HTTPCookie {
+    /// `opening`: the app found this plan by itself and nobody tapped. An account its member has deleted does not come back that way.
+    static func exchange(_ transaction:String, environment:String, renewing:HTTPCookie?=nil, opening:Bool=false) async throws -> HTTPCookie {
         // The store is the one named in the purchase record StoreKit verified. The server checks that record again.
         // Nothing else may stand between a paid subscription and its board.
         guard let base=Site.purchaseRoot(environment:environment) else{throw AccessIssue.verification}
@@ -80,7 +81,7 @@ enum AppleMemberAPI {
                   let header=HTTPCookie.requestHeaderFields(with:[old])["Cookie"] else{throw AccessIssue.conflict}
             request.setValue("1",forHTTPHeaderField:"X-PropGrader-Renew")
             request.setValue(header,forHTTPHeaderField:"Cookie")
-        }
+        } else if opening {request.setValue("1",forHTTPHeaderField:"X-PropGrader-Open")}
         request.setValue("application/json",forHTTPHeaderField:"Content-Type")
         request.httpBody=try JSONEncoder().encode(["transaction":transaction])
         let (data,response)=try await session.data(for:request)
@@ -90,6 +91,7 @@ enum AppleMemberAPI {
         if http.statusCode==409,renewing != nil{throw AccessIssue.conflict}
         if http.statusCode==403,let no=try? JSONDecoder().decode(Refusal.self,from:data),no.error=="not_entitled" {
             if no.reason=="billing_retry"{throw AccessIssue.billing}
+            if no.reason=="account_deleted"{throw AccessIssue.verification}          // the plan runs: a tap on Restore still opens it
             if renewing != nil && no.reason != "renewal_ended"{throw AccessIssue.delivery}
             throw AccessIssue.ended
         }
@@ -130,10 +132,13 @@ enum AppleMemberAPI {
     private var sure:(id:UInt64,at:Date,delayed:Bool)?    // the purchase record Apple sold in this run of the app
     private var behind:TimeInterval=0        // how far the phone's clock is behind our server's, as far as known
     private var again:Task<Void,Never>?
+    private var byItself=false               // what the app is busy with now is its own look: nobody has tapped for it
+    private var turned:UInt64?               // the purchase record our server said no to when the app asked by itself: not again in this run
+    private var over:UInt64?                 // the purchase record whose end the member has been shown
     /// So long our server may call a plan ended that Apple sold here: Apple's own answer to it can come late.
     static var grace:TimeInterval=600
     /// An approval our server could not take: asked again after so many seconds, and whenever the app is opened.
-    static var pauses:[TimeInterval]=[20,60]
+    static var pauses:[TimeInterval]=[10,10,20,20,30]
     private static let awaitingKey="pg.apple.awaiting"
     /// This person went to Apple's payment sheet and has no board yet. Apple can sell the plan after that sheet has closed: approval by a
     /// parent, a bank's own check, the app closed in between. Kept across launches and while the sign-in is open, given up when somebody
@@ -148,12 +153,12 @@ enum AppleMemberAPI {
     /// Another person from here on.
     func cancel() {
         stop()
-        awaiting=false;destination=nil;arrived=nil;sure=nil;refused=nil;tried=nil
+        awaiting=false;destination=nil;arrived=nil;sure=nil;refused=nil;tried=nil;turned=nil;over=nil
         again?.cancel()
     }
     /// Ends what the app is doing now. The person is still the same: a plan still on its way opens the board as well.
     func stop() {
-        operation=UUID();busy=false;lastRefresh=nil
+        operation=UUID();busy=false;byItself=false;lastRefresh=nil
         restoreRequested=false;loadingPlans=false;checkingApproval=false;asker=nil;stage=nil
     }
     /// Our own sheet was closed while the app was only looking something up: that ends here, and every button works again. What Apple's sheet
@@ -164,6 +169,8 @@ enum AppleMemberAPI {
     }
     /// What the app is doing right now, for a page that asks while it is busy. Nothing if it is not.
     var now:PurchaseState? {PurchaseState.now(busy:busy,stage:stage)}
+    /// Something a person asked for is going on. The app's own look for a plan does not hold up the page that is being read.
+    var engaged:Bool {busy && !(byItself && asker==nil)}
     func words(_ issue:AccessIssue)->String {issue.words(paid:purchased,sent:awaiting)}
     /// A page asking again while busy only hears the status of its own
     /// request. Legacy pages have no attempt identifier.
@@ -319,11 +326,12 @@ enum AppleMemberAPI {
         return nil
     }
     /// Our server's session for this plan. The server asks Apple itself.
-    private func ticket(_ proof:Proof, op:UUID, renewing:HTTPCookie?=nil) async throws -> HTTPCookie {
+    private func ticket(_ proof:Proof, op:UUID, renewing:HTTPCookie?=nil, opening:Bool=false) async throws -> HTTPCookie {
         guard case .verified(let t)=proof,Self.ids.contains(t.productID),
               t.revocationDate==nil,!t.isUpgraded else{throw AccessIssue.verification}
         guard operation==op else{throw AccessIssue.interrupted}
-        return try await AppleMemberAPI.exchange(proof.jwsRepresentation,environment:AppleMemberAPI.environment(t.environment),renewing:renewing)
+        return try await AppleMemberAPI.exchange(proof.jwsRepresentation,environment:AppleMemberAPI.environment(t.environment),
+                                                 renewing:renewing,opening:opening)
     }
     private func grant(_ proof:Proof, _ cookie:HTTPCookie, target:URL?, op:UUID, replacing:String?=nil) async throws {
         guard operation==op,let owner else{throw AccessIssue.interrupted}
@@ -337,10 +345,11 @@ enum AppleMemberAPI {
     }
     /// The person hears that the plan is paid, then the board opens. `fresh`: Apple sold it just now, so that is heard at once. A plan that is
     /// only in the phone's own record may have ended or been refunded: our server is asked first, and nobody is called subscribed before.
-    private func open(_ proof:Proof, fresh new:Bool, op:UUID, automatic:Bool=false) async throws {
+    private func open(_ proof:Proof, fresh new:Bool, op:UUID, automatic:Bool=false, unasked:Bool=false) async throws {
         guard case .verified(let t)=proof else{throw AccessIssue.verification}
         let existing=await owner?.memberCookie()
         guard op==operation else{return}
+        if unasked,existing != nil{return}
         if let existing,!existing.value.hasPrefix("apple."){throw AccessIssue.conflict}
         if new{sure=(t.id,Date(),false)}
         let fresh=t.id==sure?.id && abs(sure?.at.timeIntervalSinceNow ?? 0)<Self.grace          // later on our server's word comes first again
@@ -351,7 +360,7 @@ enum AppleMemberAPI {
         // Late approvals are delivered automatically. Like a silent renewal,
         // only the same verified subscription may replace an existing member.
         // A deliberate purchase or Restore remains a cookie-free exchange.
-        do {cookie=try await ticket(proof,op:op,renewing:automatic ? existing:nil)}
+        do {cookie=try await ticket(proof,op:op,renewing:automatic ? existing:nil,opening:unasked)}
         catch {
             guard op==operation else{return}
             let ended=(error as? AccessIssue) == .ended
@@ -580,40 +589,70 @@ enum AppleMemberAPI {
             await collect()
         }
     }
+    /// A shortcut or a shared line: the place it names opens, if there is a plan for it. False: there is none, and Whop's sign-in may follow.
+    func collectBeforeLogin(_ target:URL) async -> Bool {
+        guard let owner,owner.canUseApple,awaiting || owner.mayOpen && !engaged else{return false}
+        let before=owner.revision,op=operation
+        if !awaiting{destination=target}
+        await collect(launch:target,opened:true)
+        // Coming back to the app may have begun the same look a moment earlier: then its end counts here.
+        while byItself,op==operation,!Task.isCancelled {try? await Task.sleep(for:.milliseconds(50))}
+        // A successful delivery installed its own board. A failed delivery
+        // with an actual proof now has its recovery sheet, or is tried again
+        // by itself. Neither needs Whop.
+        return before != owner.revision || op != operation || busy || owner.showPlans || !awaiting && arrived != nil
+    }
     /// The sign-in has closed, or Apple answered an attempt that was over by then. Transaction.updates does not name such a plan a second
     /// time before the next launch, so it is looked up here. Signed in with Whop: another person, and nothing opens by itself any more.
-    func collectBeforeLogin(_ target:URL) async -> Bool {
-        guard awaiting,let owner,owner.canUseApple else{return false}
-        let before=owner.revision,op=operation
-        await collect(launch:target)
-        // A successful delivery installed its own board. A failed delivery
-        // with an actual proof now has its recovery sheet. Neither needs Whop.
-        return before != owner.revision || op != operation || busy || owner.showPlans
-    }
-    func collect(again:Bool=false,quiet:Bool=false,launch:URL?=nil) async {
-        guard awaiting,!busy,let owner,owner.canUseApple else{return}
-        let op=operation
+    /// `opened`: the app has started or is on the screen again. Then nobody has to wait for a plan: somebody Apple knows as a subscriber never
+    /// stands in front of the sales screens because this phone has lost its session. Not after a sign-out in this run, and only if there is no
+    /// session at all. Only the phone's own list is asked, never AppStore.sync(), and nothing is said when nothing comes of it.
+    func collect(again:Bool=false,quiet:Bool=false,launch:URL?=nil,opened:Bool=false) async {
+        guard !busy,let owner,owner.canUseApple else{return}
+        let op=operation,waits=awaiting
+        guard waits || opened && owner.mayOpen else{return}
         let session=await owner.memberCookie()?.value
         guard op==operation,!busy else{return}
-        if launch != nil,session != nil{return}
+        if launch != nil || !waits,session != nil{return}
         guard PurchaseState.stillExpected(session:session) else{cancel();return}
-        guard let found=await current(),op==operation,awaiting,!busy,owner.canUseApple else{return}
-        if let launch{destination=launch}
-        await run{[self] op,_ in try await open(found,fresh:false,op:op,automatic:true)}
-        await settle(op,quiet:quiet)
+        guard let found=await current(),case .verified(let t)=found,
+              op==operation,awaiting==waits,!busy,owner.canUseApple else{return}
+        if !waits {
+            // That look can take seconds: a session or our own sheet may have come meanwhile.
+            let newer=await owner.memberCookie()
+            guard newer==nil,t.id != turned,op==operation,!busy,owner.canUseApple,owner.mayOpen else{return}
+            arrived=found;asker=nil
+        }
+        if let target=launch ?? (waits ? nil:owner.web.url.flatMap(Site.sharedLine)){destination=target}
+        byItself=quiet || !waits
+        owner.hold(true)
+        await run{[self] op,_ in try await open(found,fresh:false,op:op,automatic:true,unasked:!waits)}
+        await settle(op,quiet:quiet || !waits)
+        owner.hold(false)
+        if op==operation{byItself=false}
+        if !waits {
+            guard op==operation else{return}
+            if issue == .delivery {              // our server is starting anew: `arrived` keeps the plan for the next try
+                if !again{tryLater()}
+                return
+            }
+            arrived=nil
+            if let issue,[.ended,.billing,.verification].contains(issue){turned=t.id}
+            return
+        }
         if launch != nil,op==operation,issue != nil{owner.openPlans()}
         // Our own sheet was closed during the question to our server, or Apple has named another plan: once more.
         if op != operation || late,!again{await collect(again:true,quiet:quiet)}
     }
-    /// Apple has named an approved plan and our server could not take it, during a restart of it for example. Nobody taps then: the person
-    /// still reads that the approval is awaited.
+    /// Apple has named a plan and our server could not take it, during a restart of it for example. Nobody taps then: the person still reads
+    /// that the approval is awaited, or has only opened the app.
     private func tryLater() {
         again?.cancel()
         again=Task{[weak self] in
             for pause in Self.pauses {
                 try? await Task.sleep(for:.seconds(pause))
-                guard !Task.isCancelled,let self,self.awaiting,self.notice() != nil else{return}
-                await self.collect(quiet:true)
+                guard !Task.isCancelled,let self,self.arrived != nil else{return}
+                await self.collect(again:!self.awaiting,quiet:true,opened:true)
             }
         }
     }
@@ -715,7 +754,7 @@ enum AppleMemberAPI {
                 // While the sign-in is open nothing can open: collect() looks again when it has closed.
                 let expected=awaiting && t.id != refused && self.running(t)
                 if expected{arrived=change}
-                else if case .verified(let last)?=arrived,last.id==t.id{arrived=nil}          // refunded, replaced or over
+                else if awaiting || !self.running(t),case .verified(let last)?=arrived,last.id==t.id{arrived=nil}          // refunded, replaced or over
                 if expected && !busy && owner?.canUseApple==true {
                     // Apple also names a plan here that was sold long ago and never delivered: our server is asked before it is called paid.
                     let op=operation
@@ -727,6 +766,8 @@ enum AppleMemberAPI {
         }
     }
     // Do not silently replace a signed-out or Whop session. The server rechecks access too.
+    // Nothing here ends a session. An empty list is no proof that the plan is over: a renewal can be on its way, Apple can still be trying the
+    // card, and a slow phone can leave the list out. Our server asks Apple itself and has its own screens for a plan that ended or was not paid.
     func refresh(force:Bool=false) async {
         guard !busy,!refreshing,let owner else{return}
         refreshing=true
@@ -734,19 +775,16 @@ enum AppleMemberAPI {
         let op=operation
         guard let old=await owner.memberCookie(),old.value.hasPrefix("apple."),op==operation else{return}
         if !force,let lastRefresh,Date().timeIntervalSince(lastRefresh)<300{return}
-        switch await latest() {
-        case .silent:return                  // Apple said nothing: the session stays, and our server checks it on its own
-        case .nothing:
-            if force {await owner.expireApple(old,operation:op)}
-        case .plan(let proof):
-            do {
-                let cookie=try await ticket(proof,op:op,renewing:old)
-                try await grant(proof,cookie,target:nil,op:op,replacing:old.value)
-            }
-            catch AccessIssue.verification {await owner.expireApple(old,operation:op)}
-            catch AccessIssue.ended {await owner.expireApple(old,operation:op)}
-            catch { /* Preserve the existing server-checked cookie on transient errors. */ }
+        guard case .plan(let proof)=await latest(),case .verified(let t)=proof else{return}
+        do {
+            let cookie=try await ticket(proof,op:op,renewing:old)
+            try await grant(proof,cookie,target:nil,op:op,replacing:old.value)
+            over=nil
         }
+        catch AccessIssue.ended {            // said about this very session: its board is asked for anew, once
+            if t.id != over,await owner.showEnded(old,operation:op){over=t.id}
+        }
+        catch { /* Preserve the existing server-checked cookie. */ }
     }
 }
 
