@@ -611,6 +611,41 @@ def _tennis_player_log(offer, checked, catalogs, ramps, now, registry=None):
         return block
 
 
+def _finish_tennis_logs(waiting, players, members, protected, checked, catalogs, ramps, deadline):
+    """Use only spare time after every market has had its turn.
+
+    A slow local disk can use the whole draw allowance halfway through the
+    regular slate. Only finish *unattempted* reads for reviewed singles IDs.
+    Never carry a prior read, re-run a failed check, or turn a player into
+    a fixture. Dynamic identities still require the ordinary registry pass.
+    """
+    if not waiting or os.getenv("SPORTS_TENNIS_FINISH_LOGS", "1") != "1":
+        return 0
+    from . import expansion_history as history
+    from .contracts import parse_utc
+    from offer_contracts import tennis_player_log
+    until = min(deadline - .25, time.monotonic() + 2.5)
+    filled = 0
+    for k in waiting:
+        if time.monotonic() >= until:
+            break
+        o, entry = members.get(k), players.get(k)
+        if not o or not entry or k in protected or any(entry.get(v) for v in (
+                'identity', 'error', 'doubles', 'games', 'schedule_history', 'draw_withdrawn', 'athlete_log')):
+            continue
+        try:
+            if not tennis_player_log.athlete(o) or entry.get("fixture_binding") != expansion_context.binding(o):
+                continue
+            block = _tennis_player_log(o, checked, catalogs, ramps, now_utc())
+            if (block and time.monotonic() < until
+                    and tennis_player_log.games(o, block, parse_utc(now_utc()).timestamp())):
+                players[k] = dict(entry, athlete_log=block)
+                filled += 1
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, history.sqlite3.Error):
+            continue
+    return filled
+
+
 def _athlete_log_count(live, members, players, now):
     """Current card-only singles history, separate from verified fixture samples."""
     from offer_contracts import tennis_player_log
@@ -842,6 +877,7 @@ def _publish(sport, budget_s=20, results_at=None):
     if sport == "tennis" and tennis_schedule.enabled() and matches:
         draw = tennis_schedule.players(board["offers"], matches, now_utc())
     draw_left = min(2.5, max(0, budget_s) * .125)
+    deferred_logs = []
     after_deadline = 0
     # First serve never-read markets across BOTH queues. Reserving a
     # fraction for components must not repeatedly refresh known count rows
@@ -957,6 +993,9 @@ def _publish(sport, budget_s=20, results_at=None):
             except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, history.sqlite3.Error):
                 pass
             draw_left -= time.monotonic() - t_log
+        elif (sport == "tennis" and not identity and k in active_keys and k not in protected
+              and not entry.get("schedule_history") and draw_left <= 0):
+            deferred_logs.append(k)
         if identity:
             path = checked(identity['competition'])
             match = next((m for m in matches if m['event_id'] == identity['event_id']), {})
@@ -1225,6 +1264,8 @@ def _publish(sport, budget_s=20, results_at=None):
                     continue
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
             pass  # a damaged optional player index must not block research publication
+    if sport == 'tennis':
+        finished_logs = _finish_tennis_logs(deferred_logs, players, members, protected, checked, catalogs, ramps, deadline)
     doc, players = _publication(sport, players, {k: unique.get(k, {}).get('start') or member_starts.get(k, '') for k in players}, events,
                    results_at or history.results_at(sport), priority=active_keys)
     lu_stats = _line_usual(sport, board['offers'], players, doc)
@@ -1258,6 +1299,8 @@ def _publish(sport, budget_s=20, results_at=None):
         out["schedule_history"] = sum(bool(players[k].get("schedule_history")) for k in live)
     if sport == 'tennis':
         out['member_athlete_logs'] = _athlete_log_count(live, members, players, parse_utc(now_utc()).timestamp())
+        if deferred_logs:
+            out.update(athlete_logs_deferred=len(deferred_logs), athlete_logs_completed=finished_logs)
     if sport == 'tennis' and draw_links:
         out.update(draw_retry_candidates=len(recovered),
                    draw_recovered=sum(bool(players.get(k, {}).get('identity')) for k in recovered))
