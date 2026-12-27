@@ -1372,12 +1372,12 @@ class Scheduler:
                 {"new-sports-quotes", "new-sports-underdog"}) or st.get("next_carry")
                 or not _flag_on("SPORTS_MEMBER_FIRST_1213", True)):
             return
-        sport = self._member_receipt(t, st["every_s"], 900)
+        sport = self._member_receipt(t, st["every_s"], 900, boot=st)
         if sport:
             st["next_start"] = t
             st["member_resume"] = sport
 
-    def _member_receipt(self, t, min_age, max_age):
+    def _member_receipt(self, t, min_age, max_age, *, boot=None):
         import json
         from sports.new_sports.catalog import NEW_SPORTS
         root = Path(self.runs_path).parent / "new_sports"
@@ -1395,6 +1395,16 @@ class Scheduler:
                     continue
                 if min_age <= t - doc["checked_at"] < max_age:
                     return sport
+                # The verified write can finish much later than the board's
+                # data clock. Keep the ordinary stagger for a recent write.
+                if (boot is not None and 0 <= t - doc["checked_at"] < min_age
+                        and _flag_on("SPORTS_MEMBER_BOOT_TIE_1227", True)):
+                    stamp = doc.get("built_at")
+                    if isinstance(stamp, str) and stamp[10:11] == "T" and stamp.endswith(("+00:00", "Z")):
+                        built = _iso_ts(stamp)
+                        if (built is not None and 60 <= t - built < 180
+                                and 0 <= doc["checked_at"] - built <= 90):
+                            boot["member_tie_until"] = max(boot.get("member_tie_until", 0), built + 180)
             except (OSError, ValueError, OverflowError, RecursionError):
                 continue
         return None
@@ -2398,6 +2408,17 @@ class Scheduler:
                 break
         self._due_urgent = {n for n in out if not priorities[n][0]}
         out.sort(key=priorities.__getitem__)
+        # All three readers normally fall due together 23 s after boot.
+        # Use only an exact nonurgent tie on the first turn, before expiry.
+        member = "new-sports-member"
+        if (member in priorities and t < JOBS[member].get("member_tie_until", 0)
+                and not JOBS[member]["starts"] and not JOBS[member]["failures_in_a_row"]
+                and member not in self._due_urgent):
+            i = out.index(member)
+            while (i and out[i - 1] in ("soccer-history", "tennis-history")
+                   and priorities[out[i - 1]] == priorities[member]):
+                out[i - 1], out[i] = out[i], out[i - 1]
+                i -= 1
         # A restart resets next_start, even for a settlement already waiting
         # behind the model. Move only that first attempt, never past a price
         # reader or the launch tier for a board owed a fresh collector read.
