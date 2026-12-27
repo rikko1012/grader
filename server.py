@@ -6881,8 +6881,8 @@ class Handler(BaseHTTPRequestHandler):
                                  {"Cache-Control": "public, max-age=3600"})
             if u.path == APPLE_PAY_PATH:
                 return self.send(200, web_file(APPLE_PAY_PATH[1:]), "application/octet-stream", {"Cache-Control": "public, max-age=3600"})
-            if u.path == "/landing/og.png":                 # the link-preview image (original art, no numbers): public, cached like the screenshots
-                return self.send(200, web_file("landing/og.png"), "image/png", {"Cache-Control": "public, max-age=86400"})
+            if u.path in ("/landing/og.png", "/landing/iphone-1227.png"):   # original public link art only, no data calls
+                return self.send(200, web_file(u.path[1:]), "image/png", {"Cache-Control": "public, max-age=86400"})
             if u.path in ("/support", "/support/"):          # the address people (and the App Store) try first
                 return self.redirect("/contact")
             if legal.handles(u.path):                       # legal-1210: /terms /privacy /contact, public on every host (no flag)

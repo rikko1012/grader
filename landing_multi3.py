@@ -144,6 +144,23 @@ STORE = (("Runs in your browser, nothing to install", "Use your membership on th
 _STORE_ASSETS = tuple(TEMPLATE.with_name(n) for n in ("iphone-download.css", "iphone-download.html", "app-store-us.svg", "iphone-qr.png"))
 
 
+_SHARE_IMAGE = "/landing/iphone-1227.png"
+_SHARE_ALT = "Prop Grader for iPhone. Every player prop. One graded board."
+
+
+def _iphone_share(text):
+    """Launch metadata belongs only to the public homepage with the App Store badge."""
+    search = ("Compare player props from {{APP_N}} pick’em apps for {{SPORT_LEAD}}. "
+              "See projections and grades on iPhone or the web.")
+    share = ("Compare the same prop across apps, see the grade at each line and build a slip on iPhone or the web.")
+    for name, value in (('name="description"', search), ('property="og:description"', share),
+                        ('name="twitter:description"', share), ('property="og:image:alt"', _SHARE_ALT)):
+        text = re.sub(r'(<meta ' + re.escape(name) + r' content=")[^"]*(">)',
+                      lambda m: m[1] + value + m[2], text, count=1)
+    text = text.replace('{{BASE}}/landing/og.png', '{{BASE}}' + _SHARE_IMAGE)
+    return text.replace('<meta name="twitter:image"', f'<meta name="twitter:image:alt" content="{_SHARE_ALT}"><meta name="twitter:image"', 1)
+
+
 def _ios_header(centred):
     """Self-contained header. No new requests, external QR service, or client script."""
     from base64 import b64encode
@@ -382,6 +399,8 @@ def _template():
     if store_on():
         for old, now in STORE:
             text = text.replace(old, now)
+        if landing_1223.MARK in text:
+            text = _iphone_share(text)
         bar, rules = _ios_header(home_hero.MARK in text)
         text = text.replace(_STORE_SIGN, _STORE_SIGN + bar, 1).replace("</style>", rules + "</style>", 1)
     _CACHE["tpl"] = (mt, text)
