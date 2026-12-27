@@ -497,7 +497,7 @@
       : !h || /^#board(?:\/(?:all|prizepicks|underdog))?$/.test(h) ? { "/": "cs2", "/lol": "lol" }[location.pathname] : null;
     if (s && /^[a-z0-9]{2,12}$/.test(s)) firstAsk(s);
   }
-  async function loadBoard(sport, force) {
+  async function loadBoard(sport, force, live) {                   /* live: only what changed since the version in hand, never a whole download (live-1223) */
     /* start-1223: every release stops the server for up to half a minute. NBA / NFL are read every two minutes, so a failed read found a
        copy older than BOARD_KEEP and the whole board went blank. The last board stays for four minutes while the page asks again (the
        hub's retryBoard). Nothing else is relaxed: a line whose price ended, whose game began or that is five minutes old still leaves. */
@@ -505,9 +505,10 @@
     const b = R.boards[sport];
     if (b.publishing) return b;
     if (b.busy) {
-      if (force && !b.followed && !(b.retryAt > Date.now())) b.follow = true;
+      if (force && !live && !b.followed && !(b.retryAt > Date.now())) b.follow = b.follow === "sure" ? "sure" : force;
       return b.busy;
     }
+    if (live && (!b.held || b.retryAt > Date.now())) return b;
     if (b.retryAt > Date.now()) {
       if (!held(b)) { b.error = true; b.etag = null; }
       if (b.error) publishBoard(sport);
@@ -515,12 +516,20 @@
     }
     b.retryAt = 0;
     if (!force && !b.error && !b.refreshFailed && Date.now() - b.at < BOARD_KEEP) return b;
-    const readOnce = async () => {
+    const readOnce = async (how, only) => {
+      let news = null;
       try {
+        /* live-1223: the changes since this version, when the server can say them; they go through the same commit as a whole board. "sure" (the
+           Refresh button) = "nothing changed" is what the board's own route says. */
+        news = b.held && b.at && !b.error && !b.early && liveOn() ? await liveRead(sport, b.held) : null;
+        if (news?.same && how === "sure") news = null;
+        if (only && !news) return null;
+        if (news) document.dispatchEvent(new CustomEvent("scout-board-live", { detail: { sport } }));       /* as good as a whole read: whoever dates the lines hears of it */
         const fetchBoard = () => boardRead(sport === "cs2" ? "board" : "board?sport=" + sport, b.at && !b.error ? b.etag : null, () => firstHold(sport));
-        const read = await (R.readBoard ? R.readBoard(sport, fetchBoard) : fetchBoard());
+        const read = news || await (R.readBoard ? R.readBoard(sport, fetchBoard) : fetchBoard());
+        const at = news ? Math.max(b.at > Date.now() ? 0 : b.at, Date.now() - news.age) : Date.now();      /* as old as the server's own last look at it */
         if (read.same) {
-          Object.assign(b, { at: Date.now(), starting: 0, error: false, refreshFailed: false, retry: Boolean(b.coverage?.quote_only) });
+          Object.assign(b, { at, starting: 0, error: false, refreshFailed: false, retry: Boolean(b.coverage?.quote_only) });
           return b;
         }
         const doc = read.doc;
@@ -531,6 +540,8 @@
           throw new Error("Incomplete board");
         // Validate a whole replacement before retiring the previous indexes and ETag.
         // A malformed line cannot poison the other cards or become an empty slate.
+        if (news) await new Promise((r) => setTimeout(r));             /* worked out here, not waited for: a finger comes first */
+        const base = liveHold(read.etag, doc);                         /* before the page changes a row of its own (periodHistory) */
         const { recs, props, keys, invalid } = indexBoard(sport, doc);
         if (invalid && !recs.size) throw new Error("No usable rows");
         // Supplemental exchange strikes travel outside records. Keep them out of
@@ -541,9 +552,13 @@
           Array.isArray(doc.novig_rows) && doc.novig_rows.length <= 4096 ? doc.novig_rows : [];
         const comparisonRows = R.me?.features?.exchange_filters === true &&
           Array.isArray(doc.comparison_rows) && doc.comparison_rows.length <= 4096 ? doc.comparison_rows : [];
-        Object.assign(b, { at: Date.now(), starting: 0, etag: invalid ? null : read.etag, invalid, exchangeRows, novigRows, comparisonRows,
+        Object.assign(b, { at, starting: 0, etag: invalid ? null : read.etag, held: invalid ? null : base, changed: news ? news.rows : null, invalid, exchangeRows, novigRows, comparisonRows,
           retry: Boolean(invalid || doc.coverage?.quote_only), refreshFailed: false, recs, props, keys, feeds: doc.feeds || {}, coverage: doc.coverage || null, omitted: doc.omitted || null, error: false, early: false, first: null });   /* audit-nbacap-1210: rows the row cap left out, counted */
       } catch (e) {
+        if (news) {                                                    /* the next answer worked out here is no board: that is not a failed read. This version is read whole */
+          LIVE.full.set(sport, b.held.v);
+          return only ? null : readOnce(how);
+        }
         const temporary = !(e instanceof ApiError) || e.status >= 500 || e.status === 408 || e.status === 429;
         if (temporary && e?.retryAt > Date.now()) b.retryAt = e.retryAt;
         b.starting = e?.status === 503 && ["board_starting", "temporarily_busy"].includes(e.doc?.error) ? (b.starting || 0) + 1 : 0;
@@ -562,25 +577,28 @@
       return b;
     };
     b.busy = (async () => {
+      let said = true;
       b.follow = false;
       b.followed = false;
       try {
-        await readOnce();
+        said = await readOnce(force, live);
         if (b.follow) {
+          const how = b.follow;
+          said = true;
           b.follow = false;
           b.followed = true;
           if (b.retryAt > Date.now()) {
             if (!held(b)) { b.error = true; b.etag = null; }
           } else if (!b.refreshFailed) {
             b.retryAt = 0;
-            await readOnce();
+            await readOnce(how);
           }
         }
       } finally {
         b.busy = null;
         b.follow = false;
         b.followed = false;
-        publishBoard(sport);
+        if (said) publishBoard(sport);                                 /* a live look that brought nothing: nothing was accepted or refused */
       }
       return b;
     })();
@@ -686,10 +704,58 @@
       b.publishing = false;
     }
   }
+  /* live-1223 (SCOUT_LIVE_LINES, the page part is live-lines.js): a page that holds a board asks for what changed since its version and
+     works out the next answer, row for row what a whole read would have brought. held = {v, doc}: the server's answer as it came. */
+  const LIVE = { off: false, no: new Set(), full: new Map(), late: new Map() };
+  const liveVersion = (etag) => (/[0-9a-f]{24}/.exec(etag || "") || [null])[0];
+  const liveAsked = () => R.me?.features?.live_lines === true && !LIVE.off && !TOKEN;
+  const liveOn = () => liveAsked() && !!globalThis.ScoutLiveSteps;
+  const LIVE_LISTS = ["records", "exchange_rows", "novig_rows", "comparison_rows"];      /* live-lines.js LISTS */
+  /* the page's own copies: it sorts its lists, and periodHistory changes a row and the coverage where they are */
+  function liveHold(etag, doc) {
+    const v = liveAsked() ? liveVersion(etag) : null;                  /* the board may be here before live-lines.js is: kept all the same */
+    if (!v) return null;
+    const copy = Object.assign({}, doc);
+    if (isObj(copy.coverage)) copy.coverage = { ...copy.coverage };
+    for (const k of LIVE_LISTS) if (Array.isArray(copy[k])) copy[k] = copy[k].map((r) => r?.history_until != null ? { ...r, scout: { ...r.scout } } : r);
+    return { v, doc: copy };
+  }
+  /* {same, age} | {doc, etag, rows, age} | null = no such answer: read the whole board. Why there was none decides when this version is asked
+     about again: lost or late = in a few seconds, with more patience each time; the server cannot lead it on, or its steps do not fit = not
+     before the page holds another version; not this member's board = never. */
+  async function liveRead(board, held) {
+    const was = LIVE.late.get(board);
+    if (!liveOn() || SESSION.ended || SESSION.changed || liveWaits(board)) return null;
+    const late = () => { LIVE.late.set(board, { n: (was?.n || 0) + 1, until: performance.now() + 5000 + Math.random() * 4000 }); return null; };
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), [4000, 8000, 12000][Math.min(was?.n || 0, 2)]);
+    let d, age;
+    try {
+      const r = await fetch(API + "live?board=" + encodeURIComponent(board) + "&since=" + held.v, { signal: ctl.signal, credentials: "same-origin", cache: "no-store" });
+      if (r.status === 404) { LIVE.no.add(board); return null; }
+      if (!r.ok) return late();
+      noteServerTime(r);
+      age = Math.max(0, Number(r.headers.get("X-Live-Age")) || 0) * 1000;
+      d = await r.json();
+    } catch (e) { return late(); }
+    finally { clearTimeout(t); }
+    if (SESSION.ended || SESSION.changed) return null;
+    if (!d || d.wait) return late();
+    LIVE.late.delete(board);
+    try {
+      if (d.same && d.to === held.v) return { same: true, age };
+      const next = d.full ? null : globalThis.ScoutLiveSteps.apply(held, d.steps);
+      if (next && next.v === d.to) return { doc: next.doc, etag: '"' + next.v + '"', rows: next.rows, age };
+    } catch (e) { /* a step that does not fit */ }
+    LIVE.full.set(board, held.v);
+    return null;
+  }
+  const heldVersion = (board) => R.boards[board]?.held?.v || null;
+  const liveWaits = (board) => LIVE.no.has(board) || performance.now() < (LIVE.late.get(board)?.until || 0) || LIVE.full.has(board) && LIVE.full.get(board) === heldVersion(board);
+  const liveStop = () => { LIVE.off = true; };                          /* the server switched it off */
   let hitsFailures = 0, hitsFlight = null;
-  async function loadHits() {                                     /* CS2 only: a board row carries L10, the shared pass adds L5 and L20 */
+  async function loadHits(least) {                                /* CS2 only: a board row carries L10, the shared pass adds L5 and L20 */
     if (hitsFlight) return hitsFlight;
-    if (Date.now() - R.hitsAt < (R.hitsComplete ? BOARD_KEEP : HITS_RETRY)) return;
+    if (Date.now() - R.hitsAt < (R.hitsComplete ? least || BOARD_KEEP : HITS_RETRY)) return;
     R.hitsAt = Date.now();
     hitsFlight = readHits();
     try { return await hitsFlight; } finally { hitsFlight = null; }
@@ -1464,10 +1530,22 @@
       const doc = await api("slip-advice", { legs: T.legs.map((l) => Object.assign(wireLeg(l), { stat: l.stat, period: l.period, player_key: l.player_key,
         line_type: R.boards[l.sport]?.recs?.get(offerKey(l.book, l.row_id))?.market?.line_type || undefined })),
         entry_types: Object.fromEntries(entries().map((e) => [e.platform, typeOf(e)])), lines: T.slipLines || "no_goblins", awp_hs: T.awpHs === "allow" ? "allow" : "out" });
-      if (sig() === before && rule === (T.slipLines || "no_goblins") + "|" + (T.awpHs || "out")) { T.advice = { sig: before, legs: Object.fromEntries((doc.legs || []).map((r) => [r.id, r])) }; paintTray(); }
+      if (sig() === before && rule === (T.slipLines || "no_goblins") + "|" + (T.awpHs || "out")) { T.advice = { sig: before, legs: Object.fromEntries((doc.legs || []).map((r) => [r.id, r])), of: adviceOf(doc.legs || []) }; paintTray(); }
     } catch (e) { /* advice is extra: the check stays the authority */ }
   }
   const scheduleAdvice = debounce(runAdvice, 900);
+  /* live5-1225: a swap offered on the slip names another row's line and chance. Once that row says other numbers (or left) it is not offered,
+     and the advice is asked for again at a moment of this page's own: many slips can hold the same pick. */
+  const adviceRow = (rep) => R.boards[rep.sport]?.recs?.get(offerKey(rep.book, rep.row_id)) || null;
+  const adviceOf = (legs) => Object.fromEntries(legs.filter((x) => x.replacement).map((x) => { const r = adviceRow(x.replacement); return [x.id, r && r.offer.line === x.replacement.line ? offerOf(r) + numbersOf(r) : null]; }));
+  const adviceStands = (id) => { const rep = T.advice?.legs[id]?.replacement, was = T.advice?.of?.[id], r = rep && adviceRow(rep);
+    return !!rep && (!window.ScoutLive || (!r ? was == null : was === offerOf(r) + numbersOf(r))); };
+  let adviceAgain = 0;
+  function adviceMoved() {
+    if (!T.legs.length || T.advice?.sig !== sig() || Object.entries(T.advice.legs).every(([id, x]) => !x.replacement || adviceStands(id))) return false;
+    if (!adviceAgain) adviceAgain = setTimeout(() => { adviceAgain = 0; runAdvice(); }, 2000 + Math.random() * 20000);
+    return true;
+  }
   async function replaceLeg(id) {
     const before = sig(), adv = T.advice && T.advice.sig === before ? T.advice.legs[id] : null, rep = adv && adv.replacement;
     if (!rep || !T.legs.some((l) => l.id === id)) return;
@@ -2105,7 +2183,7 @@
     const term = !refused && info?.term ? " · " + esc(info.term) : "";
     const stamp = info ? ` data-draft-terms="1" data-draft-lock="${esc(info.row?.event?.lock_utc || l.start_utc || "")}"${boardStake ? ' data-stake-basis="board"' : ''}` : "";
     const noResult = c && c.ok && c.current && c.current.no_result ? `<div class="u-leg-notes"><p>${esc(c.current.no_result)}</p></div>` : "";
-    const notes = legNotes(l, launched("slip")), adv = T.advice && T.advice.sig === sig() ? T.advice.legs[l.id] : null, rep = adv && adv.replacement;
+    const notes = legNotes(l, launched("slip")), adv = T.advice && T.advice.sig === sig() && (!T.advice.legs[l.id]?.replacement || adviceStands(l.id)) ? T.advice.legs[l.id] : null, rep = adv && adv.replacement;
     const noteHtml = notes.length ? `<div class="u-leg-notes">${notes.map((t) => `<p>${esc(t)}</p>`).join("")}</div>` : "";
     const advHtml = rep ? `<p class="u-leg-advice">${rep ? `${adv.in_pool ? "Ranks higher here" : "Best replacement"}: ${esc(rep.player)} ${cap(rep.side)} ${esc(rep.line)} ${esc(rep.stat_label)}, ${esc(rep.period_label)} · ${pct(rep.p)}<button class="u-btn" type="button" data-u="replace" data-id="${esc(l.id)}">Swap in</button>` : ""}</p>` : "";
     const lr = info ? (refused ? null : info.row) : R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)), lt = l.line_type || (lr && lr.market.line_type);
@@ -2644,7 +2722,14 @@
      read for: line, prices, side, chances, letter, stake, projection, hold. A row that changed drops the copy and the card reads again. */
   const cardsReady = () => window.scoutFast === true && !TOKEN && !SESSION.ended && !SESSION.changed && R.me?.features?.cards_ready !== false && !!window.scoutCards;
   const rowSig = (r) => JSON.stringify([r.offer.line, r.offer.revision, r.offer.moved_from, r.offer.over, r.offer.under, r.state, r.event.start_utc, r.event.status, r.slip_ok, !!r.history?.l5?.n,
-    Object.entries(r.scout).filter(([f]) => f !== "forecast_at").sort(([a], [b]) => (a < b ? -1 : 1))]);
+    Object.entries(r.scout).filter(([f]) => f !== "forecast_at" && (f !== "stake_until" || !globalThis.ScoutLiveSteps)).sort(([a], [b]) => (a < b ? -1 : 1))]);   /* a board stake's end moves with every step: no reason to drop a copy */
+  /* live5-1225: a row in two halves. OURS = what our side worked out for it, the times it was made or looked at again aside; offerOf = everything
+     else, the read times aside: line, prices, sides, state, match, past results. A field nobody listed belongs to offerOf, or to the numbers
+     when it is inside OURS: a new one makes two rows different, never the same (tests/test_live5_1227_fields.py). */
+  const OURS = ["scout", "point_estimate", "dota_estimate", "market_chance"], OUR_TIMES = ["forecast_at", "projection_at", "confirmed_at", "stake_until", "made_at"];
+  const sorted = (o, not) => isObj(o) ? Object.entries(o).filter(([f]) => !not.includes(f)).sort(([a], [b]) => (a < b ? -1 : 1)) : o ?? null;
+  const numbersOf = (r) => JSON.stringify([r.offer.line, ...OURS.map((k) => sorted(r[k], OUR_TIMES))]);
+  const offerOf = (r) => JSON.stringify([sorted(r.offer, ["seen_at", "expires_at"]), sorted(r, ["offer", "inventory_until", ...OURS])]);
   const SHOWN = ["side", "p_side", "p_over", "p_under", "grade", "units", "projection", "hold"];
   const sameShown = (a, b) => a.offer.line === b.offer.line && a.history_until === b.history_until && SHOWN.every((f) => JSON.stringify(a.scout[f] ?? null) === JSON.stringify(b.scout[f] ?? null));
   /* ct-1204 (card speed): one read per card at a time - a hover / press prefetch and the click that follows share it */
@@ -3416,7 +3501,7 @@
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        showClear, research, researchDoc, cachedResearch, keptResearch, periodHistory, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        showClear, research, researchDoc, cachedResearch, keptResearch, periodHistory, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml, heldVersion, liveWaits, liveStop, propKey, numbersOf, offerOf, OURS, adviceMoved });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load

@@ -558,6 +558,13 @@ def _chain(b, since):
     return got if ok and sum(x[3] for x in got) <= max(262_144, FULL_SHARE * b.size) else None
 
 
+def age(key):
+    """Seconds since this board was last found to stand (the page dates a "nothing changed" by it, not by when it asked)."""
+    with _L:
+        b = _B.get(key)
+        return 0.0 if b is None else max(0.0, time.time() - b.at)
+
+
 def delta(key, since, coding="br"):
     """(answer bytes, its coding or None). One answer per version a page can hold, made once. "wait": the next version is not known here
     yet (a hold or a switch has just changed, nobody has read the board for a while), so the page may ask again soon."""
@@ -759,7 +766,9 @@ def answer(h, srv, q, allowed, make):
             return h.send(200, b'{"v":1,"full":true}', headers=head)
         accept = h.headers.get("Accept-Encoding")
         coding = "br" if srv.accepts_brotli(accept) else "gzip" if srv.accepts_gzip(accept) else ""
+        old = age(sport)
         body, used = delta(sport, since, coding)
+        head["X-Live-Age"] = f"{old:.1f}"
         if used:
             head.update({"Content-Encoding": used, "Vary": "Accept-Encoding"})
         return h.send(200, body, "application/json", headers=head)

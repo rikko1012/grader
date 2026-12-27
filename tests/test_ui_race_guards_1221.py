@@ -581,6 +581,7 @@ const R = { boards: { nba: { at: 0, busy: null, recs: new Map(), props: new Map(
 let publishCalls = 0, stormTrigger = false;
 globalThis.CustomEvent = class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
 globalThis.document = {
+  addEventListener() {},
   dispatchEvent(ev) {
     publishCalls++;
     if (stormTrigger) {

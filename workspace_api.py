@@ -1958,6 +1958,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"grade_every": True} if grade_every.enabled() else {}),     # ap-1: rollback SCOUT_GRADE_EVERY=0
                                      **({"price_guard": True} if offer_sizing.enabled() else {}),
                                      **({"draft_terms": True} if draft_terms_on() else {}),
+                                     **({"live_lines": True} if __import__("live_lines").on() else {}),
                                      **({"entry_check": True} if os.getenv("SCOUT_ENTRY_CHECK") == "1" else {}),
                                      **({"gen_all": True} if gen_sports.on() else {}),               # gen-1: rollback SCOUT_GEN_ALL_SPORTS=0
                                      **({"gen_board": True} if gen_sports.board_on() else {}),       # gen-2: rollback SCOUT_GEN_BOARD_LETTERS=0
