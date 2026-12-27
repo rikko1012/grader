@@ -4713,10 +4713,17 @@ def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None, p
             start = sq._ts(leg.get("start"))
             end = min(end, start.timestamp() - sq.LEAD_S if start else 0, sq.quote_end(leg))
             if leg["sport"] == "lol" and pool_age_lol_on():
+                import esports_stale
                 import workspace_lol
+                from math import nextafter
                 index = (sources.get("lol") or {}).get("index") or {}
-                checked = sq._ts((index.get((leg["book"], leg["row_id"])) or {}).get("checked"))
+                row = index.get((leg["book"], leg["row_id"])) or {}
+                checked = sq._ts(row.get("checked"))
                 end = min(end, checked.timestamp() + workspace_lol.QUOTE_MAX_AGE_S if checked else 0)
+                # Preflight includes the forecast limit itself. Use the next
+                # representable instant for the receipt's exclusive deadline.
+                until = esports_stale.lol_row_until(row.get("checked"), row.get("fresh_board"))
+                end = min(end, nextafter(until, float("inf")) if until is not None else 0)
     now = time.time()
     # A successful poll can confirm the same state, but cannot restart
     # the age limit of a batch already built from an earlier read.
