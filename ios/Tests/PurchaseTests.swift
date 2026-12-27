@@ -817,6 +817,181 @@ private final class ListLog:@unchecked Sendable {
         }
         XCTAssertEqual(bought,1)
     }
+    // ---- Apple's list leaves out the plan that runs, or never answers (iOS 18.6, December 27). Its other records still name it.
+
+    /// Both lists come back without the plan. `named`: the other records, as they are or as the case wants them.
+    private func listsAreEmpty(_ named:(@Sendable () async -> SubscriptionAccess.Proof?)?=nil){
+        SubscriptionAccess.entitlement=Self.noted{_ in nil}
+        SubscriptionAccess.statuses={_ in []}
+        if let named{SubscriptionAccess.records={_ in [named]}}
+    }
+    /// The plan of this case, once Apple's own list names it.
+    private func proof() async throws -> SubscriptionAccess.Proof {
+        var known:SubscriptionAccess.Proof?
+        try await until("the plan in Apple's list"){
+            let list=SubscriptionAccess.listed
+            known=await within(6){await list(nil)}
+            return known != nil
+        }
+        return try XCTUnwrap(known)
+    }
+    private func ownsAlready() async throws {
+        for plan in [AccessPlan.monthly,.yearly] {
+            let before=session.revision
+            try await tap(plan)
+            try await board(Self.monthly,after:before)
+            let said=await heard()
+            XCTAssertEqual(said,["checking","opening"],"Apple's sheet stays shut, and nothing is sold")
+            try await signedOutPage()
+        }
+        XCTAssertEqual(bought,1)
+    }
+    func testAnEmptyListDoesNotOpenApplesSheetAgain() async throws {
+        try await boughtBefore(.monthly)
+        let known=try await proof()
+        listsAreEmpty{known}
+        try await ownsAlready()
+    }
+    func testASilentListDoesNotOpenApplesSheetAgain() async throws {
+        try await boughtBefore(.monthly)
+        let known=try await proof()
+        listsAreEmpty{known}
+        appleIsSilent()
+        try await ownsAlready()
+    }
+    /// With Apple's own records, not with ones of the case.
+    func testApplesOtherRecordsNameThePlan() async throws {
+        try await boughtBefore(.monthly)
+        try await until("a record of the sale"){
+            for record in SubscriptionAccess.records(nil) {
+                let named:Bool?=await within(6){await record() != nil}
+                if named==true{return true}
+            }
+            return false
+        }
+        listsAreEmpty()
+        try await ownsAlready()
+    }
+    /// Somebody without a plan pays as before, also if the other records never answer.
+    func testSilentRecordsDoNotHoldUpANewBuyer() async throws {
+        listsAreEmpty{
+            try? await Task.sleep(for:.seconds(3600))
+            return nil
+        }
+        let before=session.revision
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+        let said=await heard()
+        XCTAssertEqual(said,["checking","confirm","opening"])
+        XCTAssertEqual(bought,1)
+    }
+    /// A record our server has turned down does not stand in the way of a new sale.
+    func testARecordOurServerTurnedDownIsNotUsedAgain() async throws {
+        try await needsSimulatedErrors()        // the same stores do not answer a purchase of a running plan
+        try await boughtBefore(.monthly)
+        let known=try await proof()
+        listsAreEmpty{known}
+        MemberServer.refuse()
+        try await tap(.monthly)
+        try await over(nil)
+        let first=await heard()
+        XCTAssertFalse(first.contains("confirm") || first.contains("opening"),"\(first)")
+        try await tap(.monthly)
+        try await over(nil)
+        let second=await heard()
+        XCTAssertTrue(second.contains("confirm"),"\(second)")
+    }
+    private func soldUnreadable(){
+        SubscriptionAccess.sale={ask in
+            let answer=try await ask()
+            guard case .success(.verified(let t))=answer else{return answer}
+            return .success(.unverified(t,.invalidSignature))
+        }
+    }
+    /// Apple sold it, and the phone could not check the record that came with the sale: "couldn't be checked" was the end of it.
+    func testASaleWhoseRecordCannotBeReadOpensTheBoard() async throws {
+        soldUnreadable()
+        let before=session.revision
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+        let said=await heard()
+        XCTAssertFalse(said.contains{$0.hasPrefix("failed")},"\(said)")
+        XCTAssertEqual(bought,1)
+    }
+    /// Nothing names the sale: nobody is told that it runs, and nobody that nothing was bought.
+    func testASaleNobodyCanReadIsNotCalledSubscribed() async throws {
+        soldUnreadable()
+        listsAreEmpty{nil}
+        try await tap(.monthly)
+        try await until("an end"){await self.heard().last.map{$0.hasPrefix("failed") || $0=="opening"} ?? false}
+        let said=await heard()
+        // Apple's own notice of the sale can be faster than that. Then the board opens, which is right.
+        XCTAssertTrue(said.last=="opening" || said.last=="failed: "+AccessIssue.verification.words(paid:false),"\(said)")
+        XCTAssertEqual(bought,1)
+    }
+    /// The app's own look at a start and at a return does not use the other records: whoever deleted the account comes back only by a tap.
+    func testNothingOpensByItselfFromTheOtherRecords() async throws {
+        try await boughtBefore(.monthly)
+        let known=try await proof(),asked=HeldList()
+        listsAreEmpty{
+            asked.release();await asked.wait()          // only notes that it was asked
+            return known
+        }
+        MemberServer.reply(.deleted)
+        SubscriptionAccess.pauses=[1,1]
+        try await launch()
+        await starting?.value
+        await session.returned()
+        try await Task.sleep(for:.seconds(4))
+        XCTAssertFalse(asked.wasAsked)
+        XCTAssertTrue(MemberServer.ways.isEmpty)
+        try await nothingOpened()
+    }
+    /// Apple's own records, asked until none of them names a plan that counts. Then a tap on Restore opens nothing and asks our server nothing.
+    private func noRecordOpens() async throws {
+        try await until("no record that counts"){
+            for record in SubscriptionAccess.kept(nil) {
+                let named:Bool?=await within(6){await record() != nil}
+                guard named==false else{return false}
+            }
+            return true
+        }
+        listsAreEmpty()
+        SubscriptionAccess.syncPurchases={}
+        MemberServer.reset()
+        session.appleAction("restore")
+        try await until("an answer to Restore"){self.access.issue != nil && !self.access.busy}
+        XCTAssertEqual(access.issue,.missing)
+        XCTAssertTrue(MemberServer.ways.isEmpty)
+        let member=await session.memberCookie()
+        XCTAssertNil(member)
+    }
+    func testARefundedPlanStaysClosed() async throws {
+        try await boughtBefore(.monthly)
+        try store.refundTransaction(identifier:try XCTUnwrap(store.allTransactions().last).identifier)
+        try await noRecordOpens()
+    }
+    func testAnExpiredPlanStaysClosed() async throws {
+        try await boughtBefore(.monthly)
+        try store.expireSubscription(productIdentifier:Self.monthly)
+        try await noRecordOpens()
+    }
+    func testAPlanThatWaitsForAFamilysYesStaysClosed() async throws {
+        _=try await askToBuy(.monthly)
+        try await noRecordOpens()
+        XCTAssertEqual(bought,0)
+    }
+    func testRestoreWithAnEmptyListOpensWithoutApplesSignIn() async throws {
+        try await boughtBefore(.monthly)
+        let known=try await proof()
+        listsAreEmpty{known}
+        noAppleSignIn()
+        let before=session.revision
+        session.appleAction("restore")
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(MemberServer.ways,["asked"])
+        XCTAssertEqual(bought,1)
+    }
     func testTwoQuickTapsBuyOnce() async throws {
         let before=session.revision
         try await tap(.monthly,times:2)
@@ -963,6 +1138,7 @@ private final class ListLog:@unchecked Sendable {
         try await boughtBefore(.monthly)
         MemberServer.refuse()
         appleIsSilent()
+        SubscriptionAccess.records={_ in []}
         SubscriptionAccess.statuses={_ in
             try? await Task.sleep(for:.seconds(3600))
             return nil
@@ -2125,6 +2301,8 @@ private final class ListLog:@unchecked Sendable {
         print("PURCHASE iOS \(UIDevice.current.systemVersion) \(name) page \(said) orders \(MemberServer.orders.map{$0.plan+" "+$0.store}) issue \(String(describing:session?.subscriptions.issue)) sold \((store?.allTransactions() ?? []).map{"\($0.identifier) \($0.purchaseDate.timeIntervalSince1970)"}) now \(Date().timeIntervalSince1970)")
         SubscriptionAccess.entitlement=SubscriptionAccess.listed
         SubscriptionAccess.statuses=SubscriptionAccess.asked
+        SubscriptionAccess.records=SubscriptionAccess.kept
+        SubscriptionAccess.sale={try await $0()}
         SubscriptionAccess.grace=600;SubscriptionAccess.pauses=[10,10,20,20,30]
         SubscriptionAccess.syncPurchases={try await AppStore.sync()}
         watching=nil
