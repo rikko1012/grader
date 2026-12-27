@@ -69,6 +69,11 @@ def test_store_header(engine, site, width, height):
         page.evaluate("document.querySelector('#board').scrollIntoView({behavior:'instant'})")
         page.wait_for_function("document.documentElement.classList.contains('hero-past')",timeout=4500)
         check()
+        page.wait_for_timeout(320)   # let the sticky web action settle
+        capture(page, f"{width}-after")
+        target = page.locator(".nav-cta .btn-nav" if width>1060 else "#dock .btn")
+        assert target.is_visible() and target.get_attribute("href") == page.locator("#hero-cta .btn").get_attribute("href")
+        assert target.bounding_box()["y"] + target.bounding_box()["height"] <= height + 1
         assert button.is_visible()
         assert not page.errs and not page.bad
         assert page.hosts == {'127.0.0.1'}

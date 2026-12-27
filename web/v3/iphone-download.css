@@ -26,6 +26,8 @@
   .nav-in .links{margin:0 auto}
   .nav-in .nav-cta{min-width:299px;justify-content:flex-end}
   .js:not(.hero-past) .nav-in .btn-nav{display:none}
+}
+@media(min-width:1061px) and (max-width:1179px){
   .js.hero-past .nav-in .ios-scan{display:none}
 }
 @media(min-width:1061px) and (max-width:1180px){
