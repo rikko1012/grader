@@ -678,7 +678,7 @@ def build(lg, snap, src, now):
     names = _names(snap)
     index = (snap or {}).get("index", {})
     ruled = _ruled_out(index, snap)
-    full_games = period_forecast.full_games(index) if lg in ("nba", "nfl") and derived_forecast.on() else None
+    full_games = period_forecast.full_games(index) if lg in ("nba", "nfl") and derived_forecast.on(lg) else None
     sums = proof.get("period_sums") or {}
     counts = {}
     keep = keep_s()

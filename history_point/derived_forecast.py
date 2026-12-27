@@ -4,13 +4,13 @@ from . import longest_forecast, period_forecast
 FAMILIES = {f.MODEL: f for f in (period_forecast, longest_forecast)}
 
 
-def on():
-    return any(f.on() for f in FAMILIES.values())
+def on(sport=None):
+    return any(f.on(sport) for f in FAMILIES.values())
 
 
 def needs(sport, stat):
     """True when an open family reads this full-game stat."""
-    return any(f.on() and stat in f.STATS.get(sport, ()) for f in FAMILIES.values())
+    return any(f.on(sport) and stat in f.STATS.get(sport, ()) for f in FAMILIES.values())
 
 
 def family(block):
@@ -20,8 +20,8 @@ def family(block):
 def read(block):
     """(family, part, mean) of a record's block while its switch is on, or None."""
     f = family(block)
-    got = f.read(block) if f and f.on() else None
-    return (f, *got) if got else None
+    got = f.read(block) if f else None
+    return (f, *got) if got and f.on(got[0].split("|")[0]) else None
 
 
 def research(block):
@@ -31,7 +31,7 @@ def research(block):
 def attach(rec, full, sums, other=None):
     """Give one listed row its block. The row keeps its hold, its reading time stays empty and its stake 0U."""
     for f in FAMILIES.values():
-        if f.on():
+        if f.on(rec["sport"]):
             got = f.attach(rec, full, sums, other)
             if got is not None:
                 return got

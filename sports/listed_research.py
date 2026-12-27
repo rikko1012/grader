@@ -818,7 +818,7 @@ def run(root, at=None, seconds=11):
                 db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 5000)
                 with research_periods.Summaries(root, lg) as periods:
                     context, photo_ids, parts = {}, {}, {}
-                    sums = {} if period_forecast.on() else None
+                    sums = {} if period_forecast.on(lg) else None
                     kicks = {} if lg == "nfl" else None
                     ladder_log = None
                     if not pending and lg == "nfl":

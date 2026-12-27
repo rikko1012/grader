@@ -3,7 +3,8 @@
 The number of carries is negative binomial around the forecast, each carry an independent draw from the yards a carry of his position,
 stretched a little toward his own forecast yards a carry (docs/projection-longest-1227.md). Longest reception and longest completion did
 not beat today's number in the locked test, so they are not in the fitted file. Running backs from a forecast of 6 carries only: quarterbacks
-showed no gain. Switch: SPORTS_PROJ_LONGEST_1227.
+showed no gain. Switch: SPORTS_PROJ_LONGEST_1227, off unless set: with the live model
+file the smaller miss is not certain.
 """
 import json
 import math
@@ -22,8 +23,8 @@ RESEARCH = "Longest play projection for research."
 TEXT = "from the player\u2019s full-game carries and rushing yards forecast."
 
 
-def on():
-    return os.environ.get("SPORTS_PROJ_LONGEST_1227", "").strip().lower() in ("1", "true", "yes", "on")
+def on(sport=None):
+    return sport in (None, *STATS) and os.environ.get("SPORTS_PROJ_LONGEST_1227", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 @lru_cache(maxsize=1)

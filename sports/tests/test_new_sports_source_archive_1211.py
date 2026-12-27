@@ -415,6 +415,9 @@ def test_rowid_cursor_audit_every_reader_is_listed():
         "sports/research_catalog.py",          # local tie-break only; declines relevant segments (test_research_catalog)
         "sports/new_sports/store.py",           # rowid only as a ranking tie-break (read-through keeps original rowids)
         "sports/new_sports/nhl_sources.py",     # unsegmented snapshot only, tie-break only, invalidated on rotation (test_nhl_sources_1213)
+        # Compares one player's count and newest rowid between two unsegmented snapshots. Any sealed row ends that:
+        # history_snapshot gives no view, nothing kept is used (real rotation in test_nhl_pp_keep_1227).
+        "sports/new_sports/nhl_pp_keep.py",
         "sports/new_sports/nhl_window.py",      # batch-local tie-break/order, segmented stores use store.history (test_nhl_window_1213)
         "sports/new_sports/forecast.py",        # same (population_rows)
         "sports/new_sports/role_league.py",        # revision tie-break across verified segments, resume by player only

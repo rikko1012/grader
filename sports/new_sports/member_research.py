@@ -325,6 +325,8 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
             kept = prepared[0].save(rows)
             if metrics is not None:
                 metrics["nhl_facts_kept"] = kept
+                if prepared[0].first_reads:
+                    metrics["nhl_facts_carried"] = prepared[0].carried
         except nhl_pp_facts.BAD:
             if metrics is not None:
                 metrics["nhl_fact_errors"] = 1
@@ -502,8 +504,13 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     archived_games = None
     if (sport == "nhl" and nhl_prices and rows and hasattr(history, "nhl_fact_source")
             and rows[0].get("_ladder_key") and os.getenv("SPORTS_NHL_PP_FACTS_1227", "1") == "1"):
-        from . import nhl_pp_facts
-        archived_games = nhl_pp_facts.Facts(directory, history, as_of)
+        from . import nhl_pp_facts, nhl_pp_keep
+        if nhl_pp_keep.enabled():
+            # Compare each skater's own rows. At most half of this pass's time, the rest waits for the next one.
+            now = time.monotonic()
+            archived_games = nhl_pp_keep.Kept(directory, history, as_of, now + max(0, end - now) / 2)
+        else:
+            archived_games = nhl_pp_facts.Facts(directory, history, as_of)
     large_nhl = cold and len(ordered) >= 400 and os.getenv("SPORTS_NHL_SHARED_PAGES_1226", "1") == "1"
     if large_nhl:
         # Keep both books' requests on the same immutable source pages.
@@ -518,7 +525,16 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if archived_games and archived_games.ready:
         # Current full-game quotes always go first. Within each market,
         # finish verified in-memory games before the cold optional tail.
-        ordered.sort(key=lambda r: (r["offer"]["scope"] == "first_period",
+        # With the kept games, a cold full-game line no longer delays a first-period line that needs no read at all.
+        waits = archived_games.first_reads
+        turn = set()
+        if waits and len(archived_games.ready) >= 400:
+            # Some unread full-game lines, others in each pass, still go before the first-period lines.
+            unread = [r for r in ordered if r["offer"]["scope"] != "first_period" and r.get("_ladder_key") not in archived_games.ready]
+            at = int(identity.instant(as_of).timestamp()) // 60 * 48 % max(1, len(unread))
+            turn = {id(r) for r in (unread[at:] + unread[:at])[:48]}
+        ordered.sort(key=lambda r: (waits and r.get("_ladder_key") not in archived_games.ready and id(r) not in turn,
+                                    r["offer"]["scope"] == "first_period",
                                     r.get("_ladder_key") not in archived_games.ready))
     if (large_nhl and nhl_prices and hasattr(history, "plan_nhl") and end - time.monotonic() >= .5
             and os.getenv("SPORTS_NHL_PP_BATCH_1226", "1") == "1"):
@@ -905,6 +921,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             prepared.append(archived_games)
             if metrics is not None:
                 metrics.update(nhl_fact_hits=archived_games.hits, nhl_1p_fact_hits=archived_games.first)
+                if archived_games.first_reads:
+                    metrics.update(nhl_facts_changed=archived_games.stale, nhl_facts_waiting=len(archived_games.spare))
         except nhl_pp_facts.BAD:
             if metrics is not None:
                 metrics["nhl_fact_errors"] = 1

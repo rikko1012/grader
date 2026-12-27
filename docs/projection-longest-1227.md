@@ -65,3 +65,9 @@ Backs with a forecast of 6 carries or more: 858 of the 977 test rows. New minus 
 
 Both conditions hold on the group and no third is worse, so there is no lower bound. In the middle third, and on the range of the real lines, the
 smaller miss is not certain; the better chance is. Not proven against real lines.
+
+# Decision (Dec 27, after an independent check): not released, switch off by default
+- With the live model file the smaller miss is not certain: -.36 yards (-.75, +.01), 71 games. One stat of three passing is also what chance
+  alone gives about one time in seven (p about .14).
+- The better chance is real: log loss -.0079 (-.0131, -.0025). So the code stays, with `SPORTS_PROJ_LONGEST_1227` off unless somebody sets it.
+- To decide it, about 170 to 620 more games are needed.
