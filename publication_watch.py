@@ -12,6 +12,7 @@ from datetime import datetime
 
 DAY = 86400
 LIMIT = 12
+_EVIDENCE = 7  # low bits: player history, dated model, full matchup
 
 
 def _limit(item, cs2):
@@ -101,6 +102,11 @@ def _sample(records, counts=None):
         # reverse loses matchup evidence, even if the same games remain.
         bits = (int(full or (type(alt) is int and alt > 0)) + 4 * full
                 + 2 * bool(sc.get("forecast_at") and sc.get("model_version")))
+        # Pack an opaque exact revision above the three evidence bits. No
+        # second board index, provider data, or changes to gap eligibility.
+        rev = o.get("revision")
+        if o.get("revision_kind") == "exact" and type(rev) is str and rev:
+            bits |= (hash(rev) & ((1 << 55) - 1) or 1) << 3
         # Never attribute a loss to one of two rows with the very same ID.
         current[key] = bits if key not in current else None
     return current
@@ -112,24 +118,38 @@ def _next(prior, current, now):
     count = prior.get("count", 0)
     gone = prior.get("retired", 0)
     waiting = {}
+    revised = {}
+    prev_revised = prior.get("revised") or {}
     for k, bits in (prior.get("waiting") or {}).items():
         received = current.get(k)
         if received is None:
             gone += 1
         elif received & bits != bits:
             waiting[k] = bits
+            still = prev_revised.get(k, 0) & ~received
+            if still:
+                revised[k] = still
     old = prior.get("samples") or {}
     for k, bits in current.items():
         last = old.get(k)
-        if last and bits is not None and last & ~bits:
+        if not last or bits is None:
+            continue
+        lost = last & ~bits & _EVIDENCE
+        if lost:
             if k not in waiting:
                 count += 1
-            waiting[k] = waiting.get(k, 0) | (last & ~bits)
+            waiting[k] = waiting.get(k, 0) | lost
+            # Retain only missing components that disappeared at the
+            # revision boundary. A later reprice cannot explain an old gap.
+            if last >> 3 and bits >> 3 and last >> 3 != bits >> 3:
+                revised[k] = revised.get(k, 0) | lost
     if start and (now < start or (now == start and not waiting)):
         return dict(prior, unread=True)
     result = {"samples":current}
     if waiting:
         result.update(start=start or now, count=count, retired=gone, waiting=waiting)
+        if revised:
+            result["revised"] = revised
     elif start and start < now:
         history.append((start, now, count, gone))
     if history:
@@ -253,8 +273,11 @@ def _losses(state):
             forecast += 1
     # The first three counts partition active. The final count is a subset
     # whose player-only logs still exist after losing full matchup evidence.
-    return {"losses": {"history_only": history, "dated_forecast_only": forecast,
-                       "both": both, "retained_player_sample": sample_left}}
+    report = {"losses": {"history_only": history, "dated_forecast_only": forecast,
+                         "both": both, "retained_player_sample": sample_left}}
+    if state.get("revised"):
+        report["revised_at_loss"] = len(state["revised"])
+    return report
 
 
 def summary(snap):
@@ -315,6 +338,10 @@ def judge(sport, report, mem, now, level, note, pending, clear_s, *, read_until=
         return "wrong", note + ". The publication check is incomplete", True
     if n:
         state = "wrong" if level == "wrong" or now - first >= 60 else "look"
+        revised = signal.get("revised_at_loss")
+        if type(revised) is int and 0 < revised <= n:
+            return state, (note + f". Player data missing on {n} offers at the same line"
+                           f". The quote changed on {revised} when the data dropped"), True
         return state, note + f". Player data missing on {n} unchanged offers", True
     episodes = []
     for begin, stop, count, gone in (signal.get("closed") or [])[-LIMIT:]:
