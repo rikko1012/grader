@@ -751,7 +751,7 @@ class Read:
         self._quotes = None
         self.from_full = False
         self.previous_only = False
-        self.period = None                                   # sm-1p: (part, mean) of a quarter or half read from the full-game forecast
+        self.period = None                                   # sm-1p: (part, mean) of a quarter or half read from the full-game forecast; False = withdrawn
         self.modifiers = None
         self.lines, self.given = None, None                  # std-1: the prop's standard numbers, and the letter given at its standard line
         self.one, self.said = {}, {}                         # one-1: {line: (order, the published pick there)}, {line: the chance worked out there}
@@ -836,11 +836,11 @@ class Read:
             return
         point = rec.get("point_estimate")
         if self.sport == "nfl" and isinstance(point, dict) and point.get("previous_clubs_only") is True:
-            self.previous_only, self.period = True, None     # his average is withheld, so is a number read from his forecast
+            self.previous_only, self.period = True, False    # his average is withheld, so is a number read from his forecast
         sc, line = rec.get("scout") or {}, (rec.get("offer") or {}).get("line")
         if not _num(line):
             return
-        if self.period is None and not self.previous_only and sc.get("period_forecast") and period_forecast.on():
+        if self.period is None and sc.get("period_forecast") and period_forecast.on(self.sport):
             self.period = period_forecast.read(sc["period_forecast"])
         f = _form(rec)                                       # one centre per prop: a projection beats an average, more games beat fewer
         if f and (self.form is None or f[2:] + f[1:2] > self.form[2:] + self.form[1:2]):
@@ -1838,6 +1838,8 @@ def view(rec, read=None, now=None):
 def _member_view(rec, read=None, now=None):
     """The member's copy of one row (a new dict), or the row itself when nothing changes: its own grade on a standard line, its chance and
     the standard line's grade on any other one (std-1)."""
+    if read is not None and read.period is False and (rec.get("scout") or {}).get("period_forecast"):
+        rec = dict(rec, scout={k: v for k, v in rec["scout"].items() if k != "period_forecast"})     # withdrawn: this row as before
     raw = rec
     if isinstance(rec, dict) and rec.get("sleeper_listing_only"):
         return _listed_quote(rec)
@@ -2165,6 +2167,28 @@ def _parts(sport, people):
             read.from_full = True
 
 
+def _above(seen):
+    """The new quarter and half reads whose printed number stands above a longer part of the game, or a half under its first quarter.
+    seen: {player's stat: [(period, printed number, read, ...)]}. The number on the page counts, whichever app and reading it is from."""
+    bad = []
+    for rows in seen.values():
+        at = {}
+        for period, x, read, *_ in rows:
+            if x is None:
+                continue
+            low, high, reads = at.get(period, (x, x, ()))
+            at[period] = min(low, x), max(high, x), (*reads, read)
+        for period, longer in (("q1", ("first_half", "full_game")), ("first_half", ("full_game",))):
+            if period not in at:
+                continue
+            new = [r for r in at[period][2] if r.period]
+            over = any(at[period][1] > at[k][0] + 1e-9 for k in longer if k in at)
+            under = period == "first_half" and "q1" in at and at[period][0] < at["q1"][1] - 1e-9
+            if over or under:
+                bad += new
+    return list({id(r): r for r in bad}.values())
+
+
 def build(sport, body, base=None, now=None, drop=True, funding=None):
     """(answer body, {prop: Read}, {(app, offer id): member scout block}) from one board body. Two passes over the rows: first
     what every app says about each prop, then each row's own grade. base: the board's reads, for an extra app's tab (a prop the
@@ -2235,6 +2259,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
     # mem-1223: the answer is written once, from pieces of the body and the changed rows (four copies of 20 MB lay side by side here)
     raw = memoryview(body) if len(body) == n else None         # one byte per character: a place in the text is a place in the body
     parts, rows, changed, gone, later = [], {}, 0, 0, []
+    shares = sport in period_forecast.STATS and any(r.period for r in reads.values())
+    seen = {}                                                # sm-1p: the printed numbers of the players with a new quarter or half
     dump = json.JSONEncoder(separators=(",", ":"), ensure_ascii=True).encode
     for a, b in spans:
         rec, _ = dec(text, a)
@@ -2253,6 +2279,11 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
                 later.append((len(parts) + 1, rec, read))    # its standard line comes further down: this row is written once that is graded
         except Exception:                                    # noqa: BLE001 - one odd row stays as it was, the board goes out
             STATS["errors"] += 1
+        m = rec.get("market") or {}
+        if shares and read is not None and m.get("stat") in period_forecast.STATS[sport] and _num((new.get("scout") or {}).get("projection")):
+            who = person(rec, bindings)
+            seen.setdefault(who[:4] if who else prop_key(rec)[:3], []).append(
+                (m.get("period"), new["scout"]["projection"], read, len(parts) + 1, a))
         if new is rec:
             parts += (b",", text[a:b].encode("utf-8") if raw is None else raw[a:b])
             continue
@@ -2268,6 +2299,11 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
     for at, rec, read in later:
         if read.given is not None:
             parts[at] = dump(view(rec, read, now)).encode()
+    try:
+        while seen and (bad := [r for r in _above(seen) if not any(r is k for k in known.values())]):
+            _withdraw(bad, seen, parts, rows, lambda a: dec(text, a)[0], dump, now)
+    except Exception:                                        # noqa: BLE001 - the board goes out
+        STATS["errors"] += 1
     if funding and sport in ("nba", "nfl"):
         # A poll inside this pass could leave some rows using a newer clock
         # than the one captured for grading. Do not cache that combination.
@@ -2281,6 +2317,25 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
     first, last = (text[:start].encode("utf-8"), text[i:].encode("utf-8")) if raw is None else (raw[:start], raw[i:])
     del text, spans
     return b"".join((first, *parts[1:], last)), reads, rows
+
+
+def _withdraw(bad, seen, parts, rows, row, dump, now):
+    """sm-1p: these props go back to the reading of before; their rows are written again."""
+    for read in bad:
+        read.period, read.mid, read.said, read.given = False, (), {}, None
+    mine = {id(r) for r in bad}
+    again = [(who, i) for who, v in seen.items() for i, x in enumerate(v) if id(x[2]) in mine]
+    for last in (False, True):                               # twice: another line of the prop reads the letter of its standard line
+        for who, i in again:
+            period, _, read, at, a = seen[who][i]
+            rec = row(a)
+            new = view(rec, read, now)
+            if not last:
+                continue
+            s, o = new.get("scout") or {}, rec.get("offer") or {}
+            parts[at] = dump(new).encode()
+            rows[str(o.get("platform")), str(o.get("offer_id"))] = s.get("grade"), s.get("p_side"), s.get("side")
+            seen[who][i] = period, s.get("projection") if _num(s.get("projection")) else None, read, at, a
 
 
 def _standard(found):

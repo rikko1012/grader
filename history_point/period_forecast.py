@@ -6,7 +6,7 @@ both pulled to his position's share. Chances come from a spread fitted on real p
 Only the stats and periods that beat the average of the last 20 games in the locked test are in the fitted file, from the size of
 average ("from") where they did.
 Both services read it: sports sends the inputs, the website works out the row. No request, no file but the fitted numbers.
-Switch: SPORTS_PROJ_PERIOD_1227.
+Switch: SPORTS_PROJ_PERIOD_1227: 1 = both leagues, nba or nfl = that one alone, 0 = off. Both services read it here.
 """
 import json
 import math
@@ -16,14 +16,16 @@ from pathlib import Path
 
 MODEL = "sm-1p"
 FIT = Path(__file__).with_name("period_forecast_fit.json")
-STATS = {"nfl": ("rec", "rec_yds", "rush_yds"), "nba": ("points", "rebounds", "assists")}
+STATS = {"nfl": ("rec", "rec_yds"), "nba": ("points", "rebounds", "assists")}
 PERIODS = {"q1": 1, "first_half": 0}                      # -> the place of that period's share
 RESEARCH = "Period projection for research."
 PROVEN = False                                            # True once it won against real lines: lifts the letter ceiling (grade_every._no_better)
 
 
-def on():
-    return os.environ.get("SPORTS_PROJ_PERIOD_1227", "").strip().lower() in ("1", "true", "yes", "on")
+def on(sport=None):
+    """The switch for one league; without a league: for any of them."""
+    v = os.environ.get("SPORTS_PROJ_PERIOD_1227", "").strip().lower()
+    return v in ("1", "true", "yes", "on") or v in STATS and sport in (None, v)
 
 
 @lru_cache(maxsize=1)

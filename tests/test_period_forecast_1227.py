@@ -42,7 +42,8 @@ def test_missing_input_is_no_number():
         args = list(ok)
         args[i] = bad
         assert pf.mean(*args) is None
-    assert pf.mean("nfl", "rush_yds", "q1", "RB", 60., [900, 450, 200]) is None      # not better than the average in the test
+    for period in pf.PERIODS:                                # not better than the average in the test, or not certain on the live file
+        assert pf.mean("nfl", "rush_yds", period, "RB", 60., [900, 450, 200]) is None
     more, less = (pf.mean("nfl", "rec_yds", "first_half", "WR", 60., [1200, h, 100]) for h in (800, 400))
     assert more > less
 
@@ -200,10 +201,9 @@ def test_a_first_quarter_never_stands_above_the_first_half():
     new = pf.typical("nfl|rec|first_half", got(half, 3., (60, 30, 14)))
     low = {"projection": .5, "n": 10}                        # his first quarter keeps today's average: under .6
     assert got(bare(stat="rec", avg=1.5), 3., (60, 30, 14), low)
-    rush = bare(stat="rush_yds", role="RB")
-    new = pf.typical("nfl|rush_yds|first_half", got(rush))
-    assert got(bare(stat="rush_yds", role="RB"), other={"projection": new - .1, "n": 10})
-    r = bare(stat="rush_yds", role="RB")
+    new = pf.typical("nfl|rec_yds|first_half", got(bare()))      # his first quarter always keeps today's average
+    assert got(bare(), other={"projection": new - .1, "n": 10})
+    r = bare()
     assert got(r, other={"projection": new + .1, "n": 10}) is None and "period_forecast" not in r["scout"]
     quarter = bare(stat="rec", period="q1", avg=.9)
     assert got(quarter, 5., (100, 50, 24), {"projection": .7, "n": 10}) is None       # the half keeps .7 there
@@ -227,7 +227,7 @@ def test_another_clubs_games_withhold_it_for_the_whole_prop(monkeypatch):
         read = g.Read("nfl", "rec", "Receptions")
         for r in order:
             read.add(r)
-        assert read.period is None
+        assert not read.period
 
 
 STATES = {
@@ -299,3 +299,88 @@ def test_a_withheld_full_game_forecast_gives_no_number(monkeypatch, why):
     if why != "forecast hours old":
         assert pf.full_games({1: x, 2: fresh}) == {}
     assert listed(monkeypatch, pj=x.get("pj")) == listed(monkeypatch, "0")
+
+
+# ------------------------------------------------------------------------------------------------ release: one league alone, and the printed order
+@pytest.mark.parametrize("value, nba, nfl", [("1", True, True), ("nba", True, False), (" NBA ", True, False), ("nfl", False, True), ("0", False, False),
+                                             ("", False, False), ("nhl", False, False), ("off", False, False)])
+def test_one_league_alone(monkeypatch, value, nba, nfl):
+    monkeypatch.setenv(FLAG, value)
+    assert (pf.on("nba"), pf.on("nfl"), pf.on()) == (nba, nfl, nba or nfl)
+    for lg, stat, want in (("nba", "points", nba), ("nfl", "rec", nfl)):
+        read = g.Read(lg, stat, stat)
+        read.add(source(lg, stat, "first_half", 9.))
+        assert bool(read.period) is want
+        s = g.view(source(lg, stat, "first_half", 9.))["scout"]
+        assert s["units"] == 0 and (s["ap"] == "model") is want
+
+
+def board(rows):
+    return json.dumps({"sport": rows[0]["sport"], "records": rows}, separators=(",", ":")).encode()
+
+
+def printed(rows):
+    body, reads, scouts = g.build(rows[0]["sport"], board(rows))
+    return [r["scout"] for r in json.loads(body)["records"]], reads
+
+
+def prop(period, mu=None, avg=None, app="underdog", line=9.5, player="Test Guard", oid=None):
+    r = source("nba", "points", period, mu or 1., line, app=app)
+    if mu is None:
+        del r["scout"]["period_forecast"]
+    if avg is not None:
+        r["point_estimate"] = {"model": "history-p1", "projection": avg, "n": 10}
+        r["history"] = hist(10, 2, avg)
+    r["player"]["name"] = player
+    r["offer"]["offer_id"] = oid or f"{app}-{period}-{line}"
+    return r
+
+
+def test_the_printed_first_quarter_half_and_game_stand_in_order(monkeypatch):
+    monkeypatch.setenv(FLAG, "1")
+    half = pf.typical("nba|points|first_half", 11.)
+    old = [r for r in printed([prop("first_half", avg=7., line=9.5)])[0]]
+    for app in ("underdog", "prizepicks"):                   # the longer part of the game may stand on another app's row, with another spelling
+        rows = [prop("first_half", 11., 7.), prop("full_game", avg=half - 2., app=app, line=8.5, player="Test Guard Jr.")]
+        got, reads = printed(rows)
+        assert "period_forecast" not in got[0] and got[0] == old[0]
+        assert got[0]["units"] == 0 and got[0]["stake_reason"] == old[0]["stake_reason"] != "Period projection for research. Stake 0U."
+        rec = g.view(rows[0], reads[g.prop_key(rows[0])])    # the card reads the board's own decision
+        assert rec["scout"] == got[0]
+        got, _ = printed([rows[0], prop("full_game", avg=half + 6., app=app, line=14.5)])
+        assert got[0]["period_forecast"] and got[0]["projection"] == round(half, 2)
+
+
+def test_a_withdrawn_half_takes_the_first_quarter_with_it(monkeypatch):
+    monkeypatch.setenv(FLAG, "1")
+    rows = [prop("q1", 6., 3., line=5.5), prop("first_half", 11., 4., line=9.5), prop("full_game", avg=6., line=6.5)]
+    got, _ = printed(rows)
+    assert not any("period_forecast" in s for s in got)
+    q1, first_half, full = (s["projection"] for s in got)
+    assert q1 <= first_half <= full
+    plain = [json.loads(json.dumps(r)) for r in rows]
+    for r in plain:
+        r["scout"].pop("period_forecast", None)
+    assert got == printed(plain)[0]
+
+
+def test_an_extra_tab_keeps_the_boards_decision(monkeypatch):
+    monkeypatch.setenv(FLAG, "1")
+    _, reads, _ = g.build("nba", board([prop("first_half", 11., 7.)]))
+    tab = [prop("first_half", avg=7., app="sleeper", line=8.5), prop("full_game", avg=5., app="sleeper", line=5.5)]
+    body, _, _ = g.build("nba", board(tab), base=reads)
+    assert json.loads(body)["records"][0]["scout"]["projection"] == round(pf.typical("nba|points|first_half", 11.), 2)
+
+
+def test_the_admin_list_shows_one_league_as_on():
+    import scout_flags as sf
+    for value, on in (("1", True), ("nba", True), ("nfl", True), ("0", False)):
+        for service in sf.PROCESSES:
+            assert {s["name"]: s["on"] for s in sf.effective(service, {FLAG: value})["switches"]}[FLAG] is on
+    env = {FLAG: "nba"}
+    sf.apply(sf.WEB, env)
+    assert env[FLAG] == "nba"
+
+
+def test_the_listing_follows_the_league(monkeypatch):
+    assert listed(monkeypatch, "nba") == listed(monkeypatch, "1") and listed(monkeypatch, "nfl") == listed(monkeypatch, "0")

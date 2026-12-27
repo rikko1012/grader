@@ -2090,7 +2090,7 @@ def compact_forecasts(forecasts, rows):
         out[fid] = {"m": f["model_version"], "mu": f["projection_mean"], "po": f["p_over"], "pu": f["p_under"],
                     "pp": f["p_push"], "at": f["forecast_at"], "ro": 1 if f["research_only"] else 0,
                     "rv": f["for_revision"], "ln": f["line"], "k": f.get("kind")}
-        if (period_forecast.on() and f["model_version"] == "sm-1" and f.get("scope") == "full_game"
+        if (period_forecast.on(f.get("league")) and f["model_version"] == "sm-1" and f.get("scope") == "full_game"
                 and f.get("stat") in period_forecast.STATS.get(f.get("league"), ())
                 and board_view.OVP_CODE not in (f.get("reason_codes") or ())):
             out[fid]["tp"] = 1                               # inside the players the period shares were tested on

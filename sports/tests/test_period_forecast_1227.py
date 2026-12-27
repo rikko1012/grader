@@ -25,12 +25,20 @@ def test_mark(monkeypatch):
     for kw in (dict(reason_codes=[board_view.OVP_CODE]), dict(stat="pra"), dict(scope="q1"), dict(model_version="mc-1"), dict(league="nfl")):
         assert "tp" not in mark(**kw)
     on = mark()
+    nfl = dict(league="nfl", stat="rec")
+    assert mark(**nfl)["tp"] == 1 and "tp" not in mark(league="nfl", stat="rush_yds")
+    monkeypatch.setenv(FLAG, "nba")
+    assert mark() == on and "tp" not in mark(**nfl)
+    monkeypatch.setenv(FLAG, "nfl")
+    assert "tp" not in mark() and mark(**nfl)["tp"] == 1
     monkeypatch.setenv(FLAG, "0")
     off = mark()
     assert "tp" not in off and off == {k: v for k, v in on.items() if k != "tp"}
 
 
 def test_sums_are_the_same_games(monkeypatch):
+    # the shared plays are carries; which stats are open is the fitted file's matter, not that of the counting
+    monkeypatch.setitem(research.period_forecast.STATS, "nfl", ("rec", "rec_yds", "rush_yds"))
     db, logs = build([GOOD_61, ZERO, GOOD_61, ZERO])
     monkeypatch.setattr(research, "store", SimpleNamespace(plays=lambda _r, _lg, eid: [dict(p) for p in logs[eid]]))
     rows = [row("first_half"), row("full_game")]

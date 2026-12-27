@@ -1037,7 +1037,7 @@ def record_of(lg, doc, m, q, view):
          "lean": lean, "start": ev.get("start_utc"), "started": bool(ev.get("started") or ev.get("locked")), "e": m.get("e"), "pid": m.get("pid"), "name": m.get("n") or "", "team": team, "st": m.get("st"),
          "scope": scope, "rev": rec["offer"]["revision"], "read_rev": rec["scout"]["read_rev"], "rid": rid, "pkey": pkey, "variant":q.get('v'),
          "line_type": rec["market"]["line_type"], "oid": oid}
-    if period_forecast.on() and scope == "full_game" and x["line_type"] == "standard" and m.get("st") in period_forecast.STATS.get(lg, ()):
+    if period_forecast.on(lg) and scope == "full_game" and x["line_type"] == "standard" and m.get("st") in period_forecast.STATS.get(lg, ()):
         raw = 0 if withdrawn else period_forecast.full_game((doc.get("fc") or {}).get(q.get("f") or (q.get("lr") or {}).get("f")), signal.get("b"))
         if raw is not None:
             x["pj"] = raw                          # server-side only: the full-game mean the quarter and half lines are read from

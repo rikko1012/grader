@@ -131,3 +131,16 @@ Absolute error, new minus old, by thirds of today's average (rows as tested; the
 - Added after a look at the board: no number under the smallest full-game forecast of the test, and none that would put a player's first
   quarter above his first half where one of the two keeps today's average. Before this 21 of 423 players on the Dec 23 board had that.
 - The letter follows the new chance: a row can go from B or C to Lean (on the Dec 23 board 9 NFL and 14 NBA rows). None is left without a grade.
+
+# Release (Dec 27, after an independent check)
+- **Attached**: NBA points, rebounds and assists, first quarter and first half; NFL receptions first quarter and first half; NFL receiving yards
+  first half. **NFL rushing yards first half is out**: with the live model file its smaller miss is not certain (-.42 yards, -1.28 to +.50).
+- **Switch**: `SPORTS_PROJ_PERIOD_1227` = 1 (both leagues), `nba` or `nfl` (that league alone), 0 (off). Set the same value on both services.
+- **Order**: first quarter <= first half <= full game, on the numbers printed on the finished board, whichever app and reading a number is from.
+  Where a new number breaks it, that prop goes back to today's reading on every app (`grade_every._above`). Two old numbers are left as they are.
+- **NBA full-game number**: 2,810 of 2,913 full-game lines carry the number of the minutes model (nmr-1), written over sm-1's own mean. The test
+  above used sm-1 means, so the first link of the NBA chain is not the one that was tested. The shares and the spread are the same.
+- **Lower bounds**: chosen on one half of the games and scored on the other they hold up, with almost no flattery. New games still have to confirm them.
+- **Known error in the NFL fit**: 191 true zeros (a player in the game without a catch in that period) were dropped, so `scale` is about 2.5% high.
+  To be corrected with the next refit, not in this release.
+- Stake 0U on every row; not proven against real lines.
