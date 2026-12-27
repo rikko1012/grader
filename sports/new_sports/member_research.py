@@ -678,6 +678,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                         qb.append((row, proof, qb_history[pid]))
         except (KeyError, ValueError, TypeError):
             continue
+    if (sport == "nhl" and pending_hockey is not None and not nhl_prices and room >= 200
+            and os.environ.get("SPORTS_NHL_PENDING_WARM_1226", "1") == "1"):
+        pending_hockey.finish_warm(history, path, events, players, as_of, memo, end, metrics)
     if large_nhl and metrics is not None:
         metrics["nhl_elapsed_ms"] = int(1000 * (time.monotonic() - started))
         metrics["nhl_cpu_ms"] = int(1000 * (process_time() - cpu_start))

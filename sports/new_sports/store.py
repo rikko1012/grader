@@ -231,6 +231,27 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                 pp_pages = nhl_window.PPReads(Path(path), players, as_of, deadline, pp_metrics)
             read.plan_nhl = plan_nhl
 
+            def warm_nhl(path, player, *, as_of):
+                """Use only source facts already in the current pinned view. No SQL on a miss."""
+                path = Path(path)
+                active = windows.get(path)
+                if (active is None or active.sport != "nhl" or active.sample != 40
+                        or not active.con.in_transaction or not isinstance(player, str)
+                        or not player.startswith("nhl:nhl:")
+                        or path.parent.name != "nhl" or not as_of):
+                    return None
+                if path in cached:
+                    at, packed = cached[path]
+                    if at == as_of and player in packed:
+                        return _unpack(packed[player])
+                # A window hit still rechecks import times and the cutoff.
+                # Never fall through to Window.single or a new snapshot.
+                if not active.wide or not active.players.get(player, "").startswith("w"):
+                    return None
+                packed = active.get(player, _instant(as_of))
+                return _unpack(packed) if packed else None
+            read.warm_nhl = warm_nhl
+
             def retry_nhl(path, player, *, as_of, deadline):
                 """One direct read from the SAME pinned WAL view after a transient error.
 

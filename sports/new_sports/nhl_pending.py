@@ -4,6 +4,7 @@ Never load a box. Observe only the current worker's already-read player rows.
 """
 from collections import defaultdict
 import re
+import sqlite3
 import time
 
 from . import identity, member, research
@@ -82,6 +83,36 @@ class Pending:
             except _ERRORS:
                 continue
         self.remaining -= time.monotonic() - start
+
+    def finish_warm(self, history, path, events, players, at, memo, deadline, metrics):
+        """A repriced skater can have no sibling asking for his box.
+
+        Spend only the remainder of the existing 80ms on source pages
+        already present. Recheck the complete event and roster proof.
+        """
+        peek = getattr(history, "warm_nhl", None)
+        if not self.wait or not peek or self.remaining <= 0:
+            return
+        until = min(deadline, time.monotonic() + self.remaining)
+        before = len(self.done)
+        for pid in tuple(self.wait):
+            start = time.monotonic()
+            if start >= until or self.remaining <= 0:
+                break
+            try:
+                rows = peek(path, pid, as_of=at)
+            except _ERRORS + (sqlite3.Error, RecursionError, OSError):
+                continue
+            finally:
+                self.remaining -= time.monotonic() - start
+            if rows:
+                self.observe(pid, rows, events, players, at, memo, until)
+        if metrics is not None:
+            metrics["nhl_pending_staged"] = self.n
+            if self.wait:
+                metrics["nhl_pending_box_unseen"] = sum(map(len, self.wait.values()))
+            if len(self.done) > before:
+                metrics["nhl_pending_warm"] = len(self.done) - before
 
     def publish(self, doc, max_rows, max_bytes):
         if not self.done or len(doc["rows"]) >= max_rows:
