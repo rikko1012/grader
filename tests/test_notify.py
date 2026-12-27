@@ -598,6 +598,32 @@ def test_pick_of_the_day(box, monkeypatch):
     assert [(m, n["title"], n["body"], n["path"]) for m, n in box.sent] == [("m", "Pick of the Day: NBA", "LeBron James Under 25.5 points, graded A.", "/?#/tools?v3=potd")]
 
 
+def test_the_pick_of_the_day_is_the_shared_card(monkeypatch, tmp_path):
+    import potd
+    from tests.test_potd_browser import pick
+    monkeypatch.setenv("SCOUT_POTD", "1")
+    monkeypatch.setenv("CS2_DATA_DIR", str(tmp_path))
+    potd.reset()
+    try:
+        assert notify._potd_today(time.time()) == []
+        potd.freeze("cs2", dict(pick(), frozen_at=iso(time.time())))
+        got = notify._potd_today(time.time())
+        assert [x["sport"] for x in got] == ["cs2"] and time.time() - got[0]["at"] < 60 and got[0]["start"] > time.time()
+        assert notify.potd_note([(got[0]["label"], got[0]["card"])]) == ("Pick of the Day: CS2", "vargo Over 38.5 kills (Maps 1-2), graded B.")
+        assert notify._potd_today(time.time() + notify.POTD_LIFE_S + 60) == []
+    finally:
+        potd.reset()
+
+
+def test_what_the_board_read_leaves_out_is_noted(monkeypatch):
+    from tests.test_alert_rows_slim_1223 import Board
+    b, seen = Board(monkeypatch), {}
+    rows = wa.live_rows(None, {"cs2", "soccer"}, seen=seen)
+    assert rows and rows == wa.live_rows(None, {"cs2", "soccer"})
+    assert {r["offer"]["offer_id"] for r in seen["held"]} == {"o4"} and all("history" not in r for r in seen["held"])
+    assert seen["feeds"] == {(s, k): v["state"] == "ok" for s in ("cs2", "soccer") for k, v in b.docs[s]["feeds"].items()}
+
+
 def test_no_message_uses_a_word_we_never_use(box):
     x = {"player": "A B", "side": "over", "line": 1.5, "stat": "Kills (Maps 1-2)", "final": 2}
     notes = [notify.results_note([dict(x, result=r) for r in rs], sl) for rs in (("hit",), ("miss",), ("push",), ("hit",) * 5, ("push", "push"), ("hit", "miss", "push"))
