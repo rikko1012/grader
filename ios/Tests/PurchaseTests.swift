@@ -1451,6 +1451,94 @@ private final class SlowList:@unchecked Sendable {
         XCTAssertEqual(MemberServer.ways,["open"])
         XCTAssertEqual(session.revision,1)
     }
+    /// The list answers at the very end of the six seconds, a little before or after it. The next try is too far away to help.
+    func testAnAnswerRightAtTheLimitOpensTheBoardOnce() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        SubscriptionAccess.pauses=[600]
+        var known:SubscriptionAccess.Proof?
+        try await until("the plan in the phone's own list"){
+            let list=SubscriptionAccess.listed
+            known=await within(6){await list(nil)}
+            return known != nil
+        }
+        let plan=known
+        for wait in [5990,6000,6005,6020] {
+            SubscriptionAccess.entitlement={_ in
+                try? await Task.sleep(for:.milliseconds(wait))
+                return plan
+            }
+            let before=session.revision
+            await session.returned()
+            try await opensByItself(after:before)
+            try await Task.sleep(for:.seconds(1))
+            XCTAssertEqual(MemberServer.ways,["open"],"answered after \(wait) ms")
+            XCTAssertEqual(session.revision,before+1)
+            MemberServer.reset()
+            await loseSession()
+        }
+        XCTAssertEqual(bought,1)
+    }
+
+    // ---- the tries belong to one opening of the app
+
+    /// Our server is down at an opening, somebody taps, and nothing comes of the tap: the tries of before do not go on behind it. The next
+    /// opening of the app begins anew.
+    private func triesEnd(after tap:@MainActor () async throws -> Void) async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        SubscriptionAccess.pauses=[8,2,2,2]
+        MemberServer.fail(true)
+        await session.returned()
+        try await until("the first try"){self.access.issue == .delivery && !self.access.busy}
+        let opening=access.operation
+        try await tap()
+        XCTAssertNotEqual(access.operation,opening)
+        XCTAssertFalse(access.busy || session.showPlans || session.signingIn)
+        let before=session.revision,asked=MemberServer.ways.count
+        MemberServer.fail(false)
+        try await Task.sleep(for:.seconds(18))
+        let member=await session.memberCookie()
+        XCTAssertNil(member)
+        XCTAssertEqual(MemberServer.ways.count,asked)
+        XCTAssertEqual(session.revision,before)
+        await session.returned()
+        try await opensByItself(after:before)
+        XCTAssertEqual(MemberServer.ways.count,asked+1)
+        XCTAssertEqual(bought,1)
+    }
+    func testAClosedSignInEndsTheTriesOfBefore() async throws {
+        try await triesEnd{
+            try await self.signInFromThePage()
+            self.session.cancelLogin()
+        }
+    }
+    func testAClosedPlanSheetEndsTheTriesOfBefore() async throws {
+        try await triesEnd{
+            try await self.sheet(.monthly)
+            self.session.showPlans=false
+            try await self.until("no sheet of ours"){self.session.presenter?.presentingViewController==nil}
+        }
+    }
+    /// Somebody who waits for an approval and only looks at the sign-in meanwhile still gets the board by itself.
+    func testAnAwaitedApprovalKeepsItsTriesAfterAClosedSignIn() async throws {
+        let waiting=try await askToBuy(.monthly)
+        SubscriptionAccess.pauses=[8,3,3,3,5,5,10,20]
+        MemberServer.fail(true)
+        launchAgain()
+        try store.approveAskToBuyTransaction(identifier:waiting)
+        try await until("the end of the question"){self.access.issue == .delivery && !self.access.busy}
+        let opening=access.operation
+        try await signInFromThePage()
+        session.cancelLogin()
+        XCTAssertNotEqual(access.operation,opening)
+        // The closing sign-in asks once by itself. After that only the tries are left.
+        try await until("the question after the sign-in"){MemberServer.ways.count>1 && !self.access.busy}
+        let before=session.revision
+        MemberServer.fail(false)
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+    }
     func testADeletedAccountStaysClosedAfterASilentList() async throws {
         try await boughtBefore(.monthly)
         noAppleSignIn()
@@ -1832,6 +1920,18 @@ private final class SlowList:@unchecked Sendable {
     private func openSignIn() async throws {
         await session.quickAction("board")
         XCTAssertTrue(session.signingIn && !access.busy)
+    }
+    /// The same from the page's own sign-in link. A link, because before iOS 18.6 the app takes nothing else for the page's own.
+    private func signInFromThePage() async throws {
+        _=await js("""
+            const link=document.createElement('a');
+            link.href='/auth/login';link.textContent='Sign in';
+            document.body.append(link);
+            setTimeout(()=>link.click(),0);
+            return '';
+            """)
+        try await until("the sign-in"){self.session.signingIn}
+        XCTAssertFalse(access.busy)
     }
     private func js(_ body:String,_ values:[String:Any]=[:]) async -> String {
         (try? await page.callAsyncJavaScript(body,arguments:values,in:nil,contentWorld:.page)) as? String ?? ""

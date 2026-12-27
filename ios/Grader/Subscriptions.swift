@@ -143,7 +143,7 @@ enum AppleMemberAPI {
     private var again:Task<Void,Never>?
     private var byItself=false               // what the app is busy with now is its own look: nobody has tapped for it
     private var turned:UInt64?               // the purchase record our server said no to when the app asked by itself: not again in this run
-    private var unheard=false                // the app was opened without a session, and Apple's list has not answered yet. Any tap ends that
+    private var unheard=false                // the app was opened without a session, and Apple's list still owes an answer. Any tap ends that
     private var over:UInt64?                 // the purchase record whose end the member has been shown
     /// So long our server may call a plan ended that Apple sold here: Apple's own answer to it can come late.
     static var grace:TimeInterval=600
@@ -614,7 +614,7 @@ enum AppleMemberAPI {
         // Coming back to the app may have begun the same look a moment earlier: then its end counts here.
         while byItself,op==operation,!Task.isCancelled {try? await Task.sleep(for:.milliseconds(50))}
         // A shared line stays on the screen meanwhile. Behind a shortcut Whop's sign-in opens now, and that ends the tries.
-        if unheard{tryLater()}
+        if unheard,!busy{tryLater()}
         // A successful delivery installed its own board. A failed delivery
         // with an actual proof now has its recovery sheet, or is tried again
         // by itself. Neither needs Whop.
@@ -636,12 +636,15 @@ enum AppleMemberAPI {
         guard PurchaseState.stillExpected(session:session) else{cancel();return}
         let held:Held
         if let named{held = .plan(named)}
-        else{held=await look(passing:refused,opening:waits ? nil:op)}
-        guard op==operation,awaiting==waits,!busy,owner.canUseApple else{return}
-        if !waits {
-            // "No plan" is an answer. Only silence is asked about again, by the one who opened the app: see reopen().
-            if case .silent=held{unheard=true}else{unheard=false}
+        else {
+            // The question is open from here on, not only after the limit: an answer right after the limit can be here before this look is over.
+            if !waits{unheard=true}
+            held=await look(passing:refused,opening:waits ? nil:op)
         }
+        guard op==operation else{return}
+        // "No plan" is an answer as well. Only silence is asked about again, by the one who opened the app: see reopen().
+        if case .silent=held{}else{unheard=false}
+        guard awaiting==waits,!busy,owner.canUseApple else{return}
         guard case .plan(let found)=held,case .verified(let t)=found else{return}
         if !waits {
             // That look can take seconds: a session or our own sheet may have come meanwhile.
@@ -674,7 +677,7 @@ enum AppleMemberAPI {
     /// signed-out page stays as it is. That ends with an answer, with any tap on a plan, Restore or a sign-in, and with a sign-out.
     func reopen() async {
         await collect(quiet:true,opened:true)
-        if unheard{tryLater()}
+        if unheard,!busy{tryLater()}
     }
     /// Apple's list has answered an opening of the app after the limit. That counts until somebody has tapped, or another look was answered.
     private func answered(_ held:Held,op:UUID) async {
@@ -683,15 +686,21 @@ enum AppleMemberAPI {
         await collect(quiet:true,opened:true,named:proof)
     }
     /// Apple has named a plan and our server could not take it, during a restart of it for example, or Apple's list has not answered. Nobody
-    /// taps then: the person still reads that the approval is awaited, or has only opened the app.
+    /// taps then: the person still reads that the approval is awaited, or has only opened the app. For somebody who has only opened it, the
+    /// tries belong to that opening: a tap on a plan, Restore or a sign-in ends them, also if nothing came of the tap. An approval that is
+    /// awaited keeps its tries.
     private func tryLater() {
+        let op=operation,waits=awaiting
         again?.cancel()
         again=Task{[weak self] in
             for pause in Self.pauses {
                 try? await Task.sleep(for:.seconds(pause))
-                guard !Task.isCancelled,let self,self.arrived != nil || self.unheard else{return}
+                guard !Task.isCancelled,let self,waits ? self.awaiting:self.operation==op,
+                      self.arrived != nil || self.unheard else{return}
                 // A plan that is named after a silence begins with all the pauses if our server cannot take it: collect() starts them anew.
-                await self.collect(again:!self.awaiting && self.arrived != nil,quiet:true,opened:true)
+                let known = !self.awaiting && self.arrived != nil
+                // A task of its own: tries that begin anew end these, but not a question to our server that is on its way.
+                await Task{await self.collect(again:known,quiet:true,opened:true)}.value
             }
         }
     }
