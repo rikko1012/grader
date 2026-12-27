@@ -44,8 +44,9 @@ def offer(sport, reason):
 
 
 @pytest.mark.parametrize("sport", SPORTS)
-@pytest.mark.parametrize("reason", ["withheld", "payout", "unavailable"])
-def test_explicit_holds_bind_everywhere(sport, reason):
+@pytest.mark.parametrize("reason,letters", [("withheld", "1"), ("payout", "1"), ("unavailable", "1"), ("unavailable", "0")])
+def test_explicit_holds_bind_everywhere(monkeypatch, sport, reason, letters):
+    monkeypatch.setenv("SCOUT_ONE_SIDED_LETTER", letters)
     raw = offer(sport, reason)
     previous = deepcopy(raw)
     cold = g.member_row(sport, raw)
@@ -67,7 +68,9 @@ def test_explicit_holds_bind_everywhere(sport, reason):
         assert "sizes_pct" not in (shown.get("parity") or {})
         assert shown.get("manual_track") is True
         if reason == "unavailable":
-            assert s["grade"] is None and s["offer_fact"]["actionable"] is False and not shown["slip_ok"]
+            # os-l1: a D at the most, and none beside the other app's published Over on this very line
+            assert s["grade"] is None or letters == "1" and s["grade"] == "D" and shown not in (board, card["record"])
+            assert s["offer_fact"]["actionable"] is False and not shown["slip_ok"]
         if reason == "payout":
             assert s["stake_reason"] == s["offer_fact"]["stake"]
         if reason == "withheld":

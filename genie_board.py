@@ -53,7 +53,7 @@ def _row(r, sport, now):
     x, per = Row(), str(mk.get("period_label") or "").strip()
     label = str(mk.get("stat_label") or mk.get("stat") or "").strip()
     baseline = genie.prior_only(s)
-    held = bool(baseline or s.get("hold") or s.get("chance_withheld") or (s.get("offer_fact") or {}).get("actionable") is False)
+    held = bool(baseline or s.get("hold") or s.get("chance_withheld") or (s.get("offer_fact") or {}).get("actionable") is False and not grade_every.sold_letter(s))
     side = s.get("side") if not held and s.get("side") in ("over", "under") else None
     if side and genie._offers(offer, side) is not True:                  # the side its app does not take is no pick
         side = None
@@ -67,7 +67,7 @@ def _row(r, sport, now):
     x.app_label = offer.get("platform_label") or x.app
     x.side = side
     x.grade = None if not side or not s.get("grade") else "Lean" if s.get("letter_held") else s["grade"]      # as the board prints a letter it holds
-    x.chance = chance_of(s, side)
+    x.chance = None if (s.get("offer_fact") or {}).get("chance_withheld") else chance_of(s, side)      # its other side would give the held one away
     if x.chance is not None and not 0 <= x.chance <= 1:
         x.chance = None
     x.restriction = ("Research only" if r.get("slip_ok") is False or r.get("view_only") or r.get("inventory_only")

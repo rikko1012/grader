@@ -19,8 +19,10 @@ def settings(monkeypatch):
 
 @pytest.mark.parametrize("price_guard", ["0", "1"])
 @pytest.mark.parametrize("p", [.04, .37])
-def test_real_offer_proof_is_preserved_across_board_card_and_reprocessing(monkeypatch, p, price_guard):
+@pytest.mark.parametrize("letter", ["D", None])
+def test_real_offer_proof_is_preserved_across_board_card_and_reprocessing(monkeypatch, p, price_guard, letter):
     monkeypatch.setenv("SCOUT_PRICE_GUARD", price_guard)
+    monkeypatch.setenv("SCOUT_ONE_SIDED_LETTER", "1" if letter else "0")
     r, _ = fixture("soccer", p, "underdog", one=True)
     other, _ = fixture("soccer", .60)
     saved = copy.deepcopy(r)
@@ -33,16 +35,18 @@ def test_real_offer_proof_is_preserved_across_board_card_and_reprocessing(monkey
         s = v["scout"]
         assert v["offer"] == r["offer"] and v["history"] == r["history"]
         assert not v["slip_ok"] and s["offer_fact"] == fact
-        assert s["grade"] is None and s["units"] == s["units_model"] == 0
+        # os-l1: the letter of the only side offered, and none where the other app's published pick on this very line is that side
+        assert s["grade"] in (None, letter) and s["units"] == s["units_model"] == 0
         assert s["p_side"] == s["p_over"] == raw["p_over"]
         if p == .04:
             assert s["p_under"] is None and "model_p" not in fact
             assert "%" not in str(fact)
         else:
             assert s["p_under"] == fact["model_p"] and fact["model_side"] == "under"
-        assert ge.view(v) == v
+        assert ge.view(v) == v or letter and not s["grade"]
+    ge.reset()
     chosen = ge.for_slips("soccer", [r])[0]
-    assert not chosen["slip_ok"] and not chosen["scout"]["units"] and not chosen["scout"]["grade"]
+    assert not chosen["slip_ok"] and not chosen["scout"]["units"] and chosen["scout"]["grade"] == letter
     payload = dict(on_side=True, scout_side="over", units=.1, grade="D", forecast_grade="Lean", forecast_p=p)
     receipt = ge.receipt("soccer", payload, r)
     assert receipt["grade"] is None and receipt["units"] == receipt["units_model"] == 0.

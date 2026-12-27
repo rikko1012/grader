@@ -471,6 +471,11 @@ def open_only(board, now=None):
     return dict(board, records=keep)
 
 
+def _sold_only(sc):
+    """os-l1: the letter of a line sold only on the side our model is against is for members to read, never an example on the free page."""
+    return bool(sc.get("grade")) and (sc.get("offer_fact") or {}).get("actionable") is False
+
+
 def _groups(board):
     """Every eligible market by the stated rule: graded standard CS2 props with a lock after the board's own time, one group per
     player/stat/maps market (every app's line on it), the lettered line first. [(priority, lock, rows, gap, moved)] in rule order:
@@ -480,7 +485,7 @@ def _groups(board):
     groups = {}
     for r in recs:
         sc, mk, ev = r.get("scout") or {}, r.get("market") or {}, r.get("event") or {}
-        if mk.get("line_type") != "standard" or not sc.get("side") or sc.get("p_side") is None or (r.get("state") or {}).get("kind") != "ok":
+        if mk.get("line_type") != "standard" or not sc.get("side") or sc.get("p_side") is None or (r.get("state") or {}).get("kind") != "ok" or _sold_only(sc):
             continue
         lock = _ts(ev.get("lock_utc") or ev.get("start_utc"))
         if lock is None or (at and lock <= at):
@@ -818,7 +823,7 @@ def _pool_candidates(board):
         sc, mk, ev, pl, of = r.get("scout") or {}, r.get("market") or {}, r.get("event") or {}, r.get("player") or {}, r.get("offer") or {}
         line = of.get("line")
         if (mk.get("stat") != "kills" or mk.get("period") != "maps12" or mk.get("line_type") != "standard" or not sc.get("grade")
-                or (r.get("state") or {}).get("kind") != "ok" or not pl.get("name") or isinstance(line, bool)
+                or (r.get("state") or {}).get("kind") != "ok" or _sold_only(sc) or not pl.get("name") or isinstance(line, bool)
                 or not isinstance(line, (int, float)) or line <= 0):
             continue
         lock = _ts(ev.get("lock_utc") or ev.get("start_utc"))

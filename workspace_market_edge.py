@@ -266,7 +266,8 @@ def edges(srv, sport, recs, now, *, snapshot=None):
             row["evidence"] = evidence
         else:
             row["until"] = until * 1000
-        sd = grade_every.shown_side(sport, app, o.get("offer_id")) or s.get("side")     # ap-1: the side the member's row shows
+        off = (s.get("offer_fact") or {}).get("actionable") is False      # os-l1: its letter is about the side the app sells, not Grader's side
+        sd = not off and grade_every.shown_side(sport, app, o.get("offer_id")) or s.get("side")     # ap-1: the side the member's row shows
         if sd in ("over", "under") and sd != fav["side"]:
             if sd in got:
                 row["scout"] = got[sd]

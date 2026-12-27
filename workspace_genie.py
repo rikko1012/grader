@@ -177,6 +177,11 @@ def _cap(s):
     return s[:1].upper() + s[1:] if s else s
 
 
+def _sold(s):
+    """The letter of a line sold only on the side Grader's model is against (grade_every.sold_letter; upgrade.js soldLetter): no pick."""
+    return (s.get("offer_fact") or {}).get("actionable") is False and s.get("grade") == "D" and s.get("units") == 0 and s.get("side") in ("over", "under")
+
+
 def _verdict(rec, side):
     """upgrade.js verdictText, word for word, so the Genie and the drawer name a pick the same way."""
     s = rec.get("scout") or {}
@@ -184,6 +189,8 @@ def _verdict(rec, side):
     if s.get("reliability") and s.get("chance_withheld"):
         return "No pick · History only"
     f = s.get("offer_fact") or {}
+    if _sold(s) and sd == s["side"]:             # os-l1: the letter of the only side offered (upgrade.js verdictText, the same words)
+        return f"{s['grade']} {_cap(sd)}"
     if f.get("actionable") is False:             # os-3: no pick on this line (upgrade.js verdictText, the same words)
         return f.get("label") or f.get("text")
     if not sd:
@@ -218,6 +225,8 @@ def _read(rec, side, where=""):
     f = s.get("offer_fact") or {}
     if s.get("reliability") and s.get("chance_withheld"):
         return f"Grader has no pick{where}. " + (s.get("hold") or {}).get("reason", "")
+    if _sold(s):                                 # os-l1: its letter first, then the same fact
+        return f"Grader's read{where} is {s['grade']} {_cap(s['side'])}. {f.get('label') or f.get('text')}."
     if f.get("actionable") is False:             # os-3: a fact, never a pick ("Model: Under 88.2% · only Over offered")
         return f"Grader has no pick{where}: {f.get('label') or f.get('text')}."
     if s.get("side") and side and side != s.get("side"):
