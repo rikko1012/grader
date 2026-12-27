@@ -113,6 +113,7 @@ enum AppleMemberAPI {
     @Published var stage:PurchaseState?
     @Published var issue:AccessIssue?
     @Published var loadingPlans=false
+    @Published private(set) var checkingApproval=false
     @Published var purchased=false
     weak var owner:GraderSession?
     private(set) var operation=UUID()
@@ -153,7 +154,7 @@ enum AppleMemberAPI {
     /// Ends what the app is doing now. The person is still the same: a plan still on its way opens the board as well.
     func stop() {
         operation=UUID();busy=false;lastRefresh=nil
-        restoreRequested=false;loadingPlans=false;asker=nil;stage=nil
+        restoreRequested=false;loadingPlans=false;checkingApproval=false;asker=nil;stage=nil
     }
     /// Our own sheet was closed while the app was only looking something up: that ends here, and every button works again. What Apple's sheet
     /// or a paid plan is about goes on without our sheet.
@@ -615,6 +616,23 @@ enum AppleMemberAPI {
                 await self.collect(quiet:true)
             }
         }
+    }
+    /// An unapproved request has no active entitlement yet. Keep waiting
+    /// unless the customer explicitly asks to review plans after a decline.
+    /// Use the same account checks as a delayed approval. Ordinary Restore
+    /// remains a separate, deliberate request to sync with the App Store.
+    func checkApproval(reviewPlans:Bool=false) async {
+        guard let owner,owner.canUseApple,owner.showPlans,awaiting,
+              !busy,!checkingApproval,!loadingPlans,!purchased,issue == .pending else{return}
+        let op=operation
+        checkingApproval=true
+        defer{if operation==op{checkingApproval=false}}
+        await collect(quiet:true)
+        guard reviewPlans,operation==op,owner.canUseApple,owner.showPlans,awaiting,
+              !busy,!purchased,issue == .pending else{return}
+        // A late approval is still observed. Only a fresh Subscribe tap can buy.
+        issue=nil
+        await load()
     }
     private enum Sync:Sendable {case done, closed, failed}
     func restore() async {

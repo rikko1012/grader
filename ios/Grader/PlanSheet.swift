@@ -96,6 +96,10 @@ struct SubscriptionSheet:View {
                 } else if waiting {
                     Text("Your "+access.plan.label.lowercased()+" plan needs approval. You can close this screen or check an approved purchase without paying again.")
                         .font(.body).foregroundStyle(.white)
+                    Button{Task{await access.checkApproval(reviewPlans:true)}} label:{
+                        Text("Request declined? Review plans").font(.footnote.weight(.semibold))
+                            .frame(minHeight:44).contentShape(Rectangle())
+                    }.disabled(working)
                 } else if recovering {
                     Text("Check the Apple Account that purchased Prop Grader. You can restore your plan without paying again.")
                         .font(.body).foregroundStyle(.white)
@@ -264,10 +268,11 @@ struct SubscriptionSheet:View {
             Text(words).font(.footnote.weight(.bold)).frame(minHeight:44).contentShape(Rectangle())
         }.disabled(access.busy).padding(.leading,26)
     }
-    private var working:Bool {access.busy || access.loadingPlans}
+    private var working:Bool {access.busy || access.loadingPlans || access.checkingApproval}
     private var caption:String {
         if access.busy {return access.stage == .confirm ? "Confirm with Apple":"Checking"}
         if access.loadingPlans {return "Loading plans"}
+        if access.checkingApproval {return "Checking approval"}
         if paid {return "Open my board"}
         if waiting {return "Check approval"}
         if recovering {return "Restore purchases"}
@@ -277,7 +282,8 @@ struct SubscriptionSheet:View {
     }
     private func act() {
         // Capture the purpose of this tap before an asynchronous status change.
-        if paid || recovering {Task{await access.restore()}}
+        if waiting {Task{await access.checkApproval()}}
+        else if paid || recovering {Task{await access.restore()}}
         else if due {access.manage()}
         else if item==nil {Task{await access.load()}}
         else {Task{await access.buy()}}

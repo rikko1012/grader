@@ -248,7 +248,11 @@ final class MemberServer:URLProtocol {
         let waiting=try await askToBuy(.monthly)
         session.subscriptions=SubscriptionAccess(owner:session)
         try store.approveAskToBuyTransaction(identifier:waiting)
-        try await until("the verified approval"){await SubscriptionAccess.listed(nil) != nil}
+        try await until("the verified approval"){
+            let list=SubscriptionAccess.listed
+            let confirmed:Bool?=await within(6){await list(nil) != nil}
+            return confirmed==true
+        }
         let before=session.revision
         await session.quickAction("picks")
         XCTAssertFalse(session.signingIn)
@@ -259,7 +263,11 @@ final class MemberServer:URLProtocol {
         let waiting=try await askToBuy(.monthly)
         session.subscriptions=SubscriptionAccess(owner:session)
         try store.approveAskToBuyTransaction(identifier:waiting)
-        try await until("the verified approval"){await SubscriptionAccess.listed(nil) != nil}
+        try await until("the verified approval"){
+            let list=SubscriptionAccess.listed
+            let confirmed:Bool?=await within(6){await list(nil) != nil}
+            return confirmed==true
+        }
         MemberServer.fail(true)
         let line=try XCTUnwrap(Site.shareURL(["nba","player","points","full_game","prizepicks","11.5"]))
         let handled=await access.collectBeforeLogin(line)
@@ -955,10 +963,50 @@ final class MemberServer:URLProtocol {
         await access.start()
         XCTAssertEqual(access.plan,.yearly)
         XCTAssertTrue(access.needsRestore)
+        let sync=SubscriptionAccess.syncPurchases
+        defer{SubscriptionAccess.syncPurchases=sync}
+        SubscriptionAccess.syncPurchases={XCTFail("Checking approval must not start another Apple sign-in")}
+        await access.checkApproval()
+        XCTAssertEqual(access.issue,.pending)
+        XCTAssertTrue(access.needsRestore)
+        XCTAssertFalse(access.checkingApproval)
+        XCTAssertEqual(access.plan,.yearly)
+        XCTAssertEqual(store.allTransactions().count,count)
+        XCTAssertEqual(MemberServer.questions,questions)
         let before=session.revision
         try store.approveAskToBuyTransaction(identifier:first.identifier)
         try await board(Self.yearly,after:before)
         XCTAssertEqual(bought,1)
+    }
+    func testReviewAfterADeclineOnlyReloadsThePlans() async throws {
+        try await sheet(.yearly)
+        // The phone gets no new entitlement when a request is declined.
+        UserDefaults.standard.set(true,forKey:"pg.apple.awaiting")
+        access.issue = .pending
+        await access.checkApproval(reviewPlans:true)
+        XCTAssertNil(access.issue)
+        XCTAssertEqual(access.plan,.yearly)
+        XCTAssertEqual(access.products.count,2)
+        XCTAssertFalse(access.busy || access.checkingApproval || access.loadingPlans)
+        XCTAssertEqual(MemberServer.questions,0)
+        XCTAssertEqual(bought,0)
+        XCTAssertTrue(MemberServer.orders.isEmpty)
+    }
+    func testCheckingApprovalCannotReplaceAnExistingAppleMember() async throws {
+        try await boughtBefore(.monthly)
+        try await sheet(.monthly)
+        let other=try await putDifferentAppleSession()
+        UserDefaults.standard.set(true,forKey:"pg.apple.awaiting")
+        access.issue = .pending
+        MemberServer.reply(.otherMember)
+        let before=session.revision
+        await access.checkApproval(reviewPlans:true)
+        let active=await session.memberCookie()
+        XCTAssertEqual(active?.value,other)
+        XCTAssertEqual(session.revision,before)
+        XCTAssertEqual(MemberServer.replies,1)
+        XCTAssertTrue(MemberServer.orders.isEmpty)
+        XCTAssertEqual(access.issue,.conflict)
     }
     /// Our own sheet is swiped away while our server is asked about the approval.
     func testOurSheetClosedWhileAnApprovalIsCheckedStillOpensTheBoard() async throws {
@@ -1030,8 +1078,14 @@ final class MemberServer:URLProtocol {
         try await until("no plan left over from the case before",seconds:60){
             let list=SubscriptionAccess.listed
             let left:Bool?=await within(6){await list(nil) != nil}
-            if left==true{self.store.clearTransactions()}
-            return left != true
+            // A timeout is not evidence of an empty entitlement list. A prior
+            // approval must not satisfy the pending step in another case.
+            guard let left else{return false}
+            if left || !self.store.allTransactions().isEmpty {
+                self.store.clearTransactions()
+                return false
+            }
+            return true
         }
         launchAgain()
         // The first case of a phone can start before the test store has taken over from the App Store: its file is handed in again then.
@@ -1044,10 +1098,14 @@ final class MemberServer:URLProtocol {
                     self.store=again
                 }
             }
-            let plans=(try? await Product.products(for:[Self.monthly,Self.yearly])) ?? []
+            // until() cannot poll the clock while its callback is suspended.
+            // Bound each store read so the existing reinitialization can run.
+            let ids=[Self.monthly,Self.yearly]
+            let plans:[Product]=await within(18){try? await Product.products(for:ids)} ?? []
             return plans.count==2 && plans.allSatisfy{$0.displayName=="Test plan"}
         }
-        let prices=try await SubscriptionAccess.prices()
+        let quote:[String:String]?=await within(18){try? await SubscriptionAccess.prices()}
+        let prices=try XCTUnwrap(quote,"The local store did not return the plan prices")
         XCTAssertEqual(prices,["monthly":"$19.99","yearly":"$199.99"])
         try await signedOutPage()
         MemberServer.reset()
@@ -1154,8 +1212,9 @@ final class MemberServer:URLProtocol {
     }
     /// The test store of iOS 27.0 and 27.1 answers a simulated error with one of its own (ASDServerErrorDomain 907). Asked here without the app.
     private func storeSimulatesErrors() async throws -> Bool {
-        let plans=try await Product.products(for:[Self.monthly])
-        let item=try XCTUnwrap(plans.first)
+        let ids=[Self.monthly]
+        let plans:[Product]?=await within(18){try? await Product.products(for:ids)}
+        let item=try XCTUnwrap(plans?.first,"The local store did not return the monthly plan")
         try await store.setSimulatedError(.generic(.userCancelled),forAPI:.purchase)
         var honoured=false
         do {if case .userCancelled=try await item.purchase(){honoured=true}}
@@ -1218,10 +1277,13 @@ final class MemberServer:URLProtocol {
     }
     /// Plans sold in the test store, whatever the app thinks.
     private var bought:Int {store.allTransactions().filter{$0.state == .purchased}.count}
-    private static func unfinished() async -> Int {
-        var n=0
-        for await _ in StoreKit.Transaction.unfinished{n+=1}
-        return n
+    private static func unfinished() async -> Int? {
+        // A silent enumeration is not proof that the queue is empty.
+        await within(6){
+            var n=0
+            for await _ in StoreKit.Transaction.unfinished{n+=1}
+            return n
+        }
     }
     /// Simulators before iOS 26 run several times slower on GitHub's Macs.
     nonisolated private static let patience:Double={if #available(iOS 26,*){return 45};return 150}()

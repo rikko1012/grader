@@ -41,7 +41,9 @@ for ios in $wanted; do
   fi
   if [[ -z "$phone" ]]; then
     echo "::endgroup::"
+    bad=1
     note "iOS $ios: NOT AVAILABLE on this runner"
+    echo "::error::The required iOS $ios simulator is unavailable. No cases ran on this runtime."
     continue
   fi
   read -r kind runtime build <<<"$phone"
