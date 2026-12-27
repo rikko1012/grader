@@ -5261,9 +5261,12 @@ export function mount(C) {
     if(SWITCH()){markSwitch();box.__paint?.();aheadSoon(900);}
     restoreFocus();
   }
+  /* Board and Genie responses can redraw just part of a card without going through
+     paintDetail. Leave the outgoing card intact until iPhone Back finishes. */
   function paintStrip() {
     const el=$('hub-decision'), r=rec(H.detail);
     if(!el||!r||!cardOpen())return;
+    if($('hub-detail')?.__appClosing)return;
     const restore=focusAfter(el);if(SWITCH())$('hub-detail').__hold?.();
     el.innerHTML=el.__h=decisionHtml(r);syncPendingLine();restore();
   }
@@ -5274,6 +5277,7 @@ export function mount(C) {
   function paintBody() {
     const el=$('hub-card-body'), r=rec(H.detail);
     if(!el||!r||!cardOpen())return;
+    if($('hub-detail')?.__appClosing)return;
     const restore=focusAfter(el), had=document.activeElement?.id==='hub-ask-q';
     el.innerHTML=el.__h=tabHtml(r);
     if(H.cardTab==='overview')drawChart();
