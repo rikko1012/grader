@@ -111,7 +111,7 @@ export function mount(C) {
   const TOOLS_NEW=R.me?.features?.tools_new===true&&V3UI();
   const toolHref=(tool,old='',q='')=>TOOLS_NEW?`/#/tools?v3=${tool}${q}`:old;
   if(TOOLS_NEW)window.GraderBoard={sports:()=>allowed(),load:async s=>{if(!allowed().includes(s))return false;const b=await C.loadBoard(s);if(s==='cs2'&&!b.error)await C.loadHits();collectBoards();return !b.error;},
-    tallies:r=>C.tallies(r),
+    forecastRange:C.forecastRange, tallies:r=>C.tallies(r),
     look:r=>({kind:cardSeal(r).kind,stake:cardStake(r)}),card:()=>cardOpen()?H.expanded:null,open:openCard,game(s,e){H.sport=s;H.stat=H.league='all';load(false,[s]);actions['game-board'](s+'|'+e);},on:r=>!!C.onSlip(r),
     refuse:r=>r.extra||C.oneSided(r)||offFact(r)||notOffered(r)||!r.scout.side?'not offered':C.started(r)?'started':unavailableReason(r)||'',
     add(r){if(this.refuse(r)||C.onSlip(r))return false;C.addLeg(r,r.scout.side);refreshSlip();return !!C.onSlip(r);}};
@@ -1760,7 +1760,7 @@ export function mount(C) {
   const unitWord = (r,n) => r?.sport==='cs2'||r?.sport==='lol'?'series':r?.sport==='tennis'?(n===1?'match':'matches'):(n===1?'game':'games');
   /* owner 2026-11-09: the classic cards' factor panels and every book's odds, on the hub card (web/upgrade-cards.js, display only) */
   let PXc=null;
-  const PX = () => PXc||(PXc=cardPanels({esc,pct,when,sideWord}));
+  const PX = () => PXc||(PXc=cardPanels({esc,pct,when,sideWord,forecastRange:C.forecastRange}));
   const pxCtx = r => ({notOffered:notOffered(r),notOfferedWhy:notOffered(r)?notOfferedWhy(r):'',platforms:C.PLATFORMS,lineKind:C.lineKind,oddsPref:H.par.odds,age,bookLabel:p=>C.PLATFORMS[p]?.label||String(p||'').replace(/^./,c=>c.toUpperCase()),extra:MX?(bestOf(r)?.bk||[]):[]});
   const STRIP = [['l5','L5'],['l10','L10'],['l20','L20'],...(COLS?[['h2h','H2H'],['season','SZN']]:[])];
   const STRIP_TITLE = {l5:'Last 5 results at this line',l10:'Last 10 results at this line',l20:'Last 20 results at this line',h2h:"Past meetings with tonight's opponent, at this line",season:"This season's results, at this line"};
@@ -4388,7 +4388,8 @@ export function mount(C) {
     const drivers=(doc?.context?.drivers||[]).filter(Boolean);
     if(drivers.length)blocks.push(block('What moved this forecast',`<ul>${drivers.map(d=>`<li>${esc(factText(d))}</li>`).join('')}</ul>`));
     const s=displayStake(r.scout), method=s.stake_basis==='board'?s.stake_reason:s.validation?.detail||s.stake_reason, notes=[];
-    if(Array.isArray(s.range80))notes.push(`<div><dt>80% range</dt><dd>${esc(s.range80[0])} to ${esc(s.range80[1])}</dd></div>`);
+    const range=C.forecastRange?.(s,s.range80,doc?.sports_card?.forecast?.mean);
+    if(range)notes.push(`<div><dt>80% range</dt><dd>${esc(range[0])} to ${esc(range[1])}</dd></div>`);
     if(doc?.forecast?.model_version||s.model_version)notes.push(`<div><dt>Model</dt><dd>${esc(PX().modelWord(doc?.forecast?.model_version||s.model_version))}</dd></div>`);
     if(notes.length||method)blocks.push(block('Forecast',`${notes.length?`<dl>${notes.join('')}</dl>`:''}${method?`<p>${esc(method)}</p>`:''}`));
     if(!blocks.length)return '';

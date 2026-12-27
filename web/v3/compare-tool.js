@@ -100,7 +100,7 @@
         ['vs books', r => nn(r.edge) ? `<b class="${r.edge > 0 ? 'vt-up' : ''}">${R.edgeText(r.edge)}</b>${r.gap ? '<small>Far from the books</small>' : ''}` : '–'],
         ['Over', r => r.shown ? pct(r.shown.po) : '–'], ['Under', r => r.shown ? pct(r.shown.pu) : '–'], ['Push', r => r.shown && r.shown.pp > .0005 ? pct(r.shown.pp) : '–'],
         ['Books', r => r.market ? `${pct(r.market.po)} over<small>${pct(r.market.pu)} under · ${S.plural(r.market.n, 'book')}</small>` : '–'],
-        ['Projection', r => r.scout && nn(r.scout.mu) ? `<b>${num(r.scout.mu, 1)}</b>${r.scout.iv && nn(r.scout.iv[0]) ? `<small>Usually ${line(r.scout.iv[0])} to ${line(r.scout.iv[1])}</small>` : ''}` : '–'],
+        ['Projection', r => r.scout && nn(r.scout.mu) ? `<b>${num(r.scout.mu, 1)}</b>${r.displayRange ? `<small>Usually ${line(r.displayRange[0])} to ${line(r.displayRange[1])}</small>` : ''}` : '–'],
         ['Last 10', r => hit(r.hit && r.hit.l10)], ['Last 5', r => hit(r.hit && r.hit.l5)],
         ['Confidence', r => r.conf && nn(r.conf.score) ? `<span title="${esc(r.conf.why.join('; '))}">${r.conf.score} of 5</span>` : '–'],
         ['Game', r => `${esc(r.matchup)}<small>${esc(when(r.start, DAY))}</small>`],

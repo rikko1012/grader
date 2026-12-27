@@ -2462,14 +2462,23 @@
     if (!by.size) return "";
     return `<div class="u-sec-h"><h3>By map, last ${res.length} series</h3></div><table class="u-tbl"><thead><tr><th scope="col">Map</th><th scope="col">Played</th><th scope="col">Average per map</th></tr></thead><tbody>${[...by.entries()].sort((a, b) => b[1].n - a[1].n).map(([name, e]) => `<tr><td>${esc(name)}</td><td>${e.n}</td><td>${(e.t / e.n).toFixed(1)}</td></tr>`).join("")}</tbody></table>`;
   }
+  function forecastRange(s, interval, nativeMean) {
+    // A replacement estimate has no distribution of its own. A direct model
+    // read can keep its interval when the mean is merely rounded for display.
+    if (s?.source_hold || (s?.ap && s.ap !== "model")) return null;
+    if (s?.ap === "model" && isNum(nativeMean) && isNum(s.projection) && Math.abs(nativeMean - s.projection) > .0050001) return null;
+    return Array.isArray(interval) && interval.length === 2 && isNum(interval[0]) && isNum(interval[1])
+      && interval[0] < interval[1] ? interval : null;
+  }
   function forecastHtml(rec, side) {
+    const range = forecastRange(rec.scout, rec.scout.range80);
     const s = rec.scout, p = printedChanceOf(rec, side), val = s.validation || {}, off = s.side && side !== s.side && p == null;
     const board = s.stake_basis === "board";
     const funded = !board || (!s.no_stake && isNum(s.stake_until) && serverNow() < s.stake_until * 1000);
     if (board && funded) HUB?.noteDeadline?.(s.stake_until * 1000);
     const method = board ? (funded ? s.stake_reason : "Board stake expired. Refresh this line. Stake 0U.") : val.detail || s.stake_reason;
     const stake = side === s.side && funded && (!s.hold || "units_model" in s) && s.units > 0 ? ` · ${board ? "Board stake" : "Stake"} ${esc(s.units)}U` : '';   /* ua-1: a side with no letter yet shows its Lean stake */
-    return `<div class="u-forecast"><div class="u-fc-num">${off ? "--" : pct(p)}</div><div><p>${off ? `Grader saved a chance for ${cap(s.side)} only` : `Grader chance (model estimate) of ${cap(side)} ${esc(rec.offer.line)}`}${!off && chanceNote(rec) ? ` <small>${esc(chanceNote(rec))}</small>` : ""}</p><p><b>${esc(verdictText(rec, side))}</b>${stake}</p></div></div>${s.range80 ? `<p class="u-dim">80% range ${esc(s.range80[0])} to ${esc(s.range80[1])}</p>` : ""}${method ? `<details class="u-det"><summary>Grade methodology</summary><p>${esc(method)}</p></details>` : ""}`;
+    return `<div class="u-forecast"><div class="u-fc-num">${off ? "--" : pct(p)}</div><div><p>${off ? `Grader saved a chance for ${cap(s.side)} only` : `Grader chance (model estimate) of ${cap(side)} ${esc(rec.offer.line)}`}${!off && chanceNote(rec) ? ` <small>${esc(chanceNote(rec))}</small>` : ""}</p><p><b>${esc(verdictText(rec, side))}</b>${stake}</p></div></div>${range ? `<p class="u-dim">80% range ${esc(range[0])} to ${esc(range[1])}</p>` : ""}${method ? `<details class="u-det"><summary>Grade methodology</summary><p>${esc(method)}</p></details>` : ""}`;
   }
   function sidesHtml(rec, side) {
     const b = (sd) => {
@@ -3430,7 +3439,7 @@
         catch (e) { if (!n) window.scoutBuild?.assetFailed?.(); throw e; }
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
-      HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
+      HUB = hub.mount({ api, forecastRange, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
         showClear, research, researchDoc, cachedResearch, keptResearch, periodHistory, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
