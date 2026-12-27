@@ -178,8 +178,8 @@ def _cap(s):
 
 
 def _sold(s):
-    import grade_every
-    return grade_every.sold_letter(s)
+    """The letter of a line sold only on the side Grader's model is against (grade_every.sold_letter; upgrade.js soldLetter): no pick."""
+    return (s.get("offer_fact") or {}).get("actionable") is False and s.get("grade") == "D" and s.get("units") == 0 and s.get("side") in ("over", "under")
 
 
 def _verdict(rec, side):

@@ -1780,7 +1780,7 @@ export function mount(C) {
   const shownWindow=(r,w)=>C.tallies(r)[w]||researchWindows(r)?.[w];
   function stripCell(r,w,label) {
     const own=C.tallies(r)[w], alt=!own&&researchWindows(r);
-    const t=own||alt?.[w], side=r.scout.side, opp=r.player.opponent||'this opponent';
+    const t=own||alt?.[w], side=rowSide(r), opp=r.player.opponent||'this opponent';
     const scope=alt?(alt.kind==='player'?'Player history only. Matchup unverified. ':'First half in verified starts only. '):'';
     const what=n=>w==='h2h'?`of the last ${n} ${n===1?'meeting':'meetings'} with ${opp}`:w==='season'?`of ${n} ${t?.season?t.season+' ':''}season ${n===1?'result':'results'}`:`of the last ${n} at this line`;
     if(!t||!t.n) {
@@ -1806,7 +1806,7 @@ export function mount(C) {
   }
   /* card-and-chips 2026-11-06: a row with no side shows "Over-Under" counts ("3-2"): its phone labels say so ("L5 O-U"); a row with no
      past result in any window (and none still loading) gets no strip line on the phone card at all (h-nohits), not five dashes */
-  const stripHtml = r => `<div class="h-strip">${STRIP.map(([w,l])=>`<span class="h-strip-cell h-s-${w}" data-label="${l}${r.scout.side?'':' O-U'}">${stripCell(r,w,l)}</span>`).join('')}</div>`;
+  const stripHtml = r => `<div class="h-strip">${STRIP.map(([w,l])=>`<span class="h-strip-cell h-s-${w}" data-label="${l}${rowSide(r)?'':' O-U'}">${stripCell(r,w,l)}</span>`).join('')}</div>`;
   const noHits = r => STRIP.every(([w])=>!shownWindow(r,w)?.n)&&!C.hitsPending(r);
   /* Edge vs break-even (owner 2026-11-05): the row's current Grader chance minus the platform's published per-pick break-even.
      Underdog standard at a 1.0x pick: the gradecore payout table (gradecore/payouts.py, Underdog's published payouts, the server sends
@@ -1965,6 +1965,9 @@ export function mount(C) {
   const nfSide=r=>offFact(r)?.model_side||r.scout.side;
   const nfP=r=>{const f=offFact(r);return f?.chance_withheld?null:f&&num(f.model_p)?f.model_p:disp(r.scout).p_side;};
   const soldLetter=r=>!!C.soldLetter?.(r);     /* os-l1: the letter of the only side offered; the row keeps its fact and stays no pick, in every sport */
+  const soldChip=r=>`<span class="h-grade h-grade-c" title="${esc(r.scout.stake_reason||'')}">${esc(r.scout.grade)}</span>`;
+  /* past results keep the side they were counted for before the letter: the model's own, or both where the row named none */
+  const rowSide=r=>!soldLetter(r)?r.scout.side:offFact(r)?.kind==='side_not_offered'?offFact(r).model_side:NOT_OFFERED_SPORTS.includes(r.sport)?r.scout.side:null;
   const notOffered=r=>!!r&&(NOT_OFFERED_SPORTS.includes(r.sport)||soldLetter(r))&&(!r.extra||!!r.extra.graded&&!r.extra.reference_only)&&!C.oneSided(r)&&(r.scout.side==='over'||r.scout.side==='under')&&(!r.offer[r.scout.side]?.offered||!!offFact(r));
   const PICKEM=['prizepicks','underdog'];
   /* qa-boards-1210 (boards-16): a book id that is a sportsbook (not PrizePicks / Underdog, not an extra pick'em book such as Sleeper) */
@@ -2002,7 +2005,7 @@ export function mount(C) {
     const s=r.scout;
     if(personalSide(r)) return '<span class="h-grade-text" title="Only this side is offered. Personal tracking only.">Track only · 0U</span>';
     if(C.oneSided(r)) return `<span class="h-grade-text h-one-sided">${esc(C.oneSided(r))}</span>`;
-    if(soldLetter(r)) return `<span class="h-grade h-grade-c" title="${esc(r.scout.stake_reason||'')}">${esc(r.scout.grade)}</span> <span class="h-grade-text h-not-offered" title="${esc(notOfferedWhy(r))}">${sideWord(r.scout.side)} only · 0U</span>`;
+    if(soldLetter(r)) return `${soldChip(r)} <span class="h-grade-text h-not-offered" title="${esc(notOfferedWhy(r))}">${sideWord(r.scout.side)} only · 0U</span>`;
     if(notOffered(r)) return `<span class="h-grade-text h-not-offered" title="${esc(notOfferedWhy(r))}">${esc(nfText(r))}</span>`;
     const band=estimateBand(r);
     if(band){
@@ -2419,7 +2422,9 @@ export function mount(C) {
     }
     if(r.extra&&!s.side&&!(num(s.p_over)&&num(s.p_under)))return '';
     if(C.oneSided(r)) return `<div class="h-scout"><div class="h-direction-options" title="${esc(C.oneSidedNote(r))}"><span class="h-one-sided">${esc(C.oneSided(r))}</span></div></div>`;
-    if(s.side&&notOffered(r)){const a=offeredAlt(r),ms=nfSide(r),mdl=offFact(r)?.kind==='model_side_not_offered'||soldLetter(r);return `<div class="h-scout h-scout-nf"${mdl?` aria-label="${esc(offFact(r).label||'')}"`:''}><div class="h-direction ${ms}"><b>${mdl?'Model: ':''}${ms==='over'?'↗ Over':'↘ Under'}</b>${s.chance_withheld||!num(nfP(r))?'':`<span>${pct(nfP(r))}</span>`}</div><div class="h-scout-grade">${gradeChip(r)}</div>${a?`<small class="h-alt-note">${esc(altText({side:ms,r:a}))}</small>`:''}</div>`;}
+    if(soldLetter(r)){const ms=nfSide(r);   /* os-l1: the same fact as before, then the letter of the only side offered and its 0U */
+      return `<div class="h-scout h-scout-nf" aria-label="${esc(offFact(r).label||'')}"><div class="h-direction-options"><span>Model: ${sideWord(ms)}${num(nfP(r))?` <b>${pct(nfP(r))}</b>`:''}</span><span class="h-one-side">Only ${sideWord(s.side)} offered</span></div><div class="h-scout-grade">${soldChip(r)} <span class="h-grade-text">0U</span></div></div>`;}
+    if(s.side&&notOffered(r)){const a=offeredAlt(r),ms=nfSide(r),mdl=offFact(r)?.kind==='model_side_not_offered';return `<div class="h-scout h-scout-nf"${mdl?` aria-label="${esc(offFact(r).label||'')}"`:''}><div class="h-direction ${ms}"><b>${mdl?'Model: ':''}${ms==='over'?'↗ Over':'↘ Under'}</b>${s.chance_withheld||!num(nfP(r))?'':`<span>${pct(nfP(r))}</span>`}</div><div class="h-scout-grade">${gradeChip(r)}</div>${a?`<small class="h-alt-note">${esc(altText({side:ms,r:a}))}</small>`:''}</div>`;}
     if(s.side) return `<div class="h-scout"><div class="h-direction ${s.side}"><b>${s.side==='over'?'↗ Over':'↘ Under'}</b>${s.chance_withheld?'':chanceSpan(s,disp(s).p_side,'span','','Grader chance (model estimate)')}</div><div class="h-scout-grade">${gradeChip(r)}${P('ev_band')&&!(P('edge')&&H.showEdge)?bandChip(r):''}</div>${H.showEdge?(NEXT?belowChip(r).replace('class="h-below"','class="h-below h-below-alt"'):''):belowChip(r)}</div>`;   /* UI_NEXT: where the redesign hides the Edge column (phone, card open, narrow desktop) the Grader cell carries the same chip; CSS shows one of the two */
     const both=num(s.p_over)&&num(s.p_under);
     /* H16: a line its app offers on one side only shows that side's chance, as the card does ("Over only") */
@@ -2682,7 +2687,7 @@ export function mount(C) {
     if(leanRow(r))h=h.replace(holdChip(s),`<span class="h-grade-text sc-lean">Lean ${sideWord(s.side)}</span>`);
     h=h.replace(/<a (class="h-grade [^"]*?) rx-grade-link"[^>]*>([^<]*)<\/a>/,'<span $1">$2</span>');
     const m=/class="h-(?:grade h-grade|band)-[abc][^"]*"[^>]*>([^<]+)</.exec(h), word=m?m[1].trim():'';
-    const kind=/^[ABCD][+-]?$/.test(word)?word[0].toLowerCase():/>Lean (?:Over|Under)</.test(h)?'lean':/h-scout-nf|h-one-sided/.test(h)?'fact':/h-hold-why/.test(h)?'hold':h?'plain':'none';
+    const kind=soldLetter(r)?'fact':/^[ABCD][+-]?$/.test(word)?word[0].toLowerCase():/>Lean (?:Over|Under)</.test(h)?'lean':/h-scout-nf|h-one-sided/.test(h)?'fact':/h-hold-why/.test(h)?'hold':h?'plain':'none';
     return {kind,html:h&&`${h}${st==null?'':`<small class="pc-stake"${s.stake_basis==='board'&&st!=='0'?' title="Board stake. The sport model assigned 0U."':''}>Stake <b>${esc(st)}U</b></small>`}`};
   }
   /* a figure: a small label over its value, the same shape for every number on the card */
@@ -2705,7 +2710,7 @@ export function mount(C) {
   const hasRun=f=>num(f?.streak)&&f.streak>1&&(f.run==='O'||f.run==='U');
   function cardPast(r) {
     if(r.comparison_only)return [];
-    const sd=r.scout.side;
+    const sd=rowSide(r);
     return STRIP.map(([w,l])=>{
       const x=shownWindow(r,w), cell=stripCell(r,w,l);
       if(/class="h-hit empty"/.test(cell))return '';
