@@ -8,7 +8,7 @@ verified period facts the game log of the same row was just made from: no read, 
   shots          first period: negative binomial around the expected number.
 
 Evidence: scripts/study_nhl_plays_1227.py (rules before the result, settings from Feb 1 - Nov 14 2026, one look at Nov 15 - Dec 26) and
-scripts/check_nhl_plays_1227.py for exactly this form, which knows no opponent (branch claude/proj-cfbnhl-1227). Stakes stay 0U.
+scripts/check_nhl_plays_1227.py for exactly this form, which knows no opponent (branch claude/proj-nhl-study-1227). Stakes stay 0U.
 SPORTS_PROJ_NHLFIRST_1227=0 and SPORTS_PROJ_NHL1P_1227=0 = the average again.
 """
 from __future__ import annotations

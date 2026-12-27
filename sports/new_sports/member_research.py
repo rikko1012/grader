@@ -417,8 +417,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     qb, qb_history, qb_room = [], {}, 512
     skaters = None                                      # proj-1227, first goal and first-period shots: off = SPORTS_PROJ_NHLFIRST_1227 / _NHL1P_1227 = 0
     if sport == "nhl" and not nhl_prices:
-        from . import nhl_plays
-        skaters = nhl_plays.Board(as_of) if any(map(nhl_plays.enabled, nhl_plays.PARTS)) else None
+        from . import nhl_projection
+        skaters = nhl_projection.Board(as_of) if any(map(nhl_projection.enabled, nhl_projection.PARTS)) else None
 
     # Do not memoize a transient miss as an empty history for every other
     # market on this skater. Only retry the same auxiliary WAL snapshot.

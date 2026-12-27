@@ -8,7 +8,7 @@ import pytest
 import grade_every
 import workspace_newsports as web
 import workspace_points
-from sports.new_sports import member_research, nhl_first_period as period, nhl_plays as np_, splits, store
+from sports.new_sports import member_research, nhl_first_period as period, nhl_projection as np_, splits, store
 from sports.tests.nhl_period_case import GAME, fixture
 from sports.tests.test_verified_splits_1213 import AT, ASOF, NEXT, START
 
