@@ -734,7 +734,7 @@ extension GraderSession:ASWebAuthenticationPresentationContextProviding {
 extension GraderSession {
     var canUseApple:Bool { ready && !inFlightLogin && !signingOut && !logoutNeeded && !clearing }
     /// A plan nobody waits for may open the board by itself.
-    var mayOpen:Bool { !signedOut && !showPlans }
+    var mayOpen:Bool { !signedOut && !showPlans && !options && PhoneSignIn.automatic }
     private func cancelApple() {
         signedOut=true
         showPlans=false

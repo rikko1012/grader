@@ -1167,6 +1167,24 @@ private final class HeldList:@unchecked Sendable {
         await session.returned()
         try await opensByItself(after:lost)
     }
+    func testManualSignInOnASharedPhoneStillAllowsRestore() async throws {
+        let defaults=UserDefaults.standard
+        let previous=defaults.object(forKey:PhoneSignIn.manualKey)
+        defaults.set(true,forKey:PhoneSignIn.manualKey)
+        defer{defaults.set(previous,forKey:PhoneSignIn.manualKey)}
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        try await launch()
+        await starting?.value
+        await session.returned()
+        try await nothingOpened()
+        XCTAssertTrue(MemberServer.ways.isEmpty)
+        await access.restore()
+        try await board(Self.monthly,after:0)
+        XCTAssertEqual(MemberServer.ways,["asked"])
+        XCTAssertFalse(PhoneSignIn.automatic)
+        XCTAssertEqual(bought,1)
+    }
     func testALaunchWithoutASessionOpensTheBoard() async throws {
         try await boughtBefore(.monthly)
         noAppleSignIn()

@@ -349,7 +349,7 @@ enum AppleMemberAPI {
         guard case .verified(let t)=proof else{throw AccessIssue.verification}
         let existing=await owner?.memberCookie()
         guard op==operation else{return}
-        if unasked,existing != nil{return}
+        if unasked,existing != nil || owner?.mayOpen != true{return}
         if let existing,!existing.value.hasPrefix("apple."){throw AccessIssue.conflict}
         if new{sure=(t.id,Date(),false)}
         let fresh=t.id==sure?.id && abs(sure?.at.timeIntervalSinceNow ?? 0)<Self.grace          // later on our server's word comes first again
@@ -380,9 +380,11 @@ enum AppleMemberAPI {
             }
             throw error
         }
-        guard op==operation else{return}
+        // An unsolicited lookup may be in flight when this iPhone's
+        // owner switches to manual sign-in. A restore remains user-driven.
+        guard op==operation,!unasked || owner?.mayOpen==true else{return}
         if !fresh{await paid()}
-        guard op==operation else{return}
+        guard op==operation,!unasked || owner?.mayOpen==true else{return}
         try await grant(proof,cookie,target:destination ?? Site.board(),op:op,replacing:existing?.value)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
