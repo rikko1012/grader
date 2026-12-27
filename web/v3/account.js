@@ -85,7 +85,9 @@
      again (owner, Dec 24). In the app it asks first; the shell draws the question as the phone's own alert. */
   if (document.documentElement.hasAttribute('data-app-feel')) document.addEventListener('click', function (e) {
     var a = e.target.closest && e.target.closest('a[href="/auth/logout"]');
-    if (a && !window.confirm('Sign out on this phone? You will need to sign in with Whop again.')) { e.preventDefault(); e.stopPropagation(); }
+    /* an Apple plan belongs to this phone: it opens the board again without any sign-in (back-1227) */
+    if (a && !window.confirm('Sign out on this phone? ' + (document.querySelector('#u-hub[data-billing="apple"]') ?
+      'Your Apple subscription stays active, so the app can open your board again next time.' : 'You will need to sign in with Whop again.'))) { e.preventDefault(); e.stopPropagation(); }
   }, true);
   /* a signed-in visitor without access (never paid, or a membership that ended) reads one more line on the gate: how to get back in */
   function renewLine(g) {

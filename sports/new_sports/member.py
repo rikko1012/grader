@@ -699,6 +699,10 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     for p, t in aged.items():
         if (feeds.get(p) or {}).get("state") == "ok" and not any(q == p for q, _ in offers):
             feeds[p] = {"state": "stale", "at": _iso(t)}
+    if (sport == "nhl" and (feeds.get("prizepicks") or {}).get("state") == "ok"
+            and "prizepicks" not in price_sources and os.getenv("SPORTS_NHL_PP_FACTS_1227", "1") == "1"):
+        from . import nhl_pp_facts
+        nhl_pp_facts.retire(root / sport)
     # Duplicates: one offer id twice in a platform's snapshot. Identical copies are one row; copies that differ in anything
     # (line, revision, sides, start ...) are ambiguous - neither is on the board.
     by_id = {}
@@ -729,6 +733,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             and env.get("SCOUT_QUOTE_HISTORY", "1") != "0"):
         from .nhl_pending import Pending
         pending_hockey = Pending(now)
+        if env.get("SPORTS_NHL_POSITION_FORM_1227", "1") == "1":
+            pending_hockey.position_links = {}
     src_why = None if src_ok else "source_unknown" if src is None else "source_stale"
     if not src_ok:
         # the history source is stale or unknown: every forecast of this sport rests on it - no forecast joins. An offer that
@@ -872,6 +878,12 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 "history": {"games": games, "windows": windows,
                             "avg": (sum(g["value"] for g in games[:10]) / len(games[:10])) if games else None},
             })
+            if (pending_hockey is not None and pending_hockey.position_links is not None
+                    and platform == "underdog" and o["stat"] == "shots_on_goal" and o["scope"] == "full_game"):
+                if len(pending_hockey.position_links) < 256:
+                    pending_hockey.position_links[rid] = ident
+                else:
+                    pending_hockey.position_links = None  # Never rely on a partial set of anchors.
             if sport == "cbb" and o["platform"] == "underdog":
                 from .cbb_roster import binding
                 rows[-1]["identity"]["cbb_binding"] = binding(o, rows[-1], numbered="cbb_number" in ident["proof"])
@@ -958,7 +970,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             n = member_research.attach(root / sport, sport, rows, _iso(now),
                                        max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0),
                                        metrics=counts, **nhl_reuse,
-                                       **({"pending_hockey": pending_hockey} if pending_hockey and pending_hockey.n else {}),
+                                       **({"pending_hockey": pending_hockey} if pending_hockey and
+                                          (pending_hockey.n or pending_hockey.position_links) else {}),
                                        **({"form_deadline":form_deadline} if sport in ("nhl", "cfb") else {}),
                                        **({"map_logs":map_logs} if sport in ("valorant", "cod") and
                                           env.get("SCOUT_RESEARCH_1220") != "0" else {}),
@@ -1038,7 +1051,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         directory = root / sport if src_ok and (root / sport / "history.db").exists() else None
         price_options.attach(doc, price_sources, now, max_bytes, directory=directory,
                              seconds=budget_s - (clock()-t0) - .15, max_rows=max_rows, **nhl_reuse)
-    if pending_hockey and pending_hockey.done and not counts.get("research_unavailable") and budget_s - (clock()-t0) > .25:
+    if (pending_hockey and (pending_hockey.done or pending_hockey.position_forms)
+            and not counts.get("research_unavailable") and budget_s - (clock()-t0) > .25):
         try:
             pending_hockey.publish(doc, max_rows, max_bytes)
         except (TypeError, ValueError, OverflowError):

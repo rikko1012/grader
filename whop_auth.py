@@ -172,6 +172,25 @@ def find_on():
     return _env("SCOUT_FIND_SIGNIN", "1").lower() not in ("0", "false", "no", "off")
 
 
+# back-1227: the app was signed out while it held an Apple subscription (owner, Dec 26: signed out, then the sales screens and Restore). That
+# plan belongs to the phone's Apple ID, so the next first page says "Welcome back" with one button to the board. Kept on the member
+# address only, holds "1", never who; a Whop sign-out takes it away. SCOUT_APPLE_BACK=0 = the opening screen, as before.
+APPLE_NOTE = "cs2s_apple"
+
+
+def apple_back_on():
+    return scout_flags.unless_off("SCOUT_APPLE_BACK")
+
+
+def apple_note(session_cookie, had):
+    """The Set-Cookie of a sign-out. A sign-out without any sign-in (asked twice) says nothing about how that person comes in."""
+    if not session_cookie:
+        return []
+    if apple_back_on() and str(session_cookie).startswith("apple."):
+        return [f"{APPLE_NOTE}=1; Max-Age={STAY_DAYS * 86400}; Path=/; HttpOnly; Secure; SameSite=Lax"]
+    return [f"{APPLE_NOTE}=; Max-Age=0; Path=/"] if had else []
+
+
 def home_note(value, app=False):
     age = STAY_DAYS * 86400 if value == "1" else HOME_REST_APP_S if app and value == "0" else HOME_REST_S
     return f"{HOME_NOTE}={value}; Max-Age={age}; Path=/; HttpOnly; Secure; SameSite=Lax"

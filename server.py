@@ -28,6 +28,7 @@ import os
 import sys
 import threading
 import traceback
+import weakref
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import html as htmllib
@@ -363,7 +364,8 @@ def _build_shared(key, compute, *, optional=False, failure_event=None):
         return compute()
     # A cold team display can join two completed snapshots in a bounded
     # local turn. Misses still need normal admission, as do all refreshes.
-    if (key in (("ws_team_odds", "cs2"), ("ws_team_odds", "soccer"), ("ws_team_odds", "nfl"))
+    if (key in (("ws_team_odds", "cs2"), ("ws_team_odds", "soccer"), ("ws_team_odds", "tennis"),
+                ("ws_team_odds", "nba"), ("ws_team_odds", "nfl"))
             and not optional and background_turn.pressure_on()):
         local = getattr(compute, "local_cs2" if key[1] == "cs2" else "local_games", None)
         if local and (answer := local()) is not None:
@@ -525,7 +527,10 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
     (+ the stale window), hand a failure to the waiters and keep it FAIL_KEEP s, then wake everyone waiting on ev."""
     failed = None
     try:
-        out = _build_shared(key, compute, optional=optional, failure_event=ev)
+        # The event owns the original exception for waiters. Its traceback
+        # retains _build_shared and the admission context, so neither can
+        # own the event in return. _lead keeps it alive through ev.set().
+        out = _build_shared(key, compute, optional=optional, failure_event=weakref.proxy(ev))
         status, body = out[0], out[1]
         asked = out[2] if len(out) > 2 and out[2] else None
         keep = asked or ttl + (stale or 0)              # a result may ask to be reused for less time (outage grades): no stale window
@@ -575,8 +580,12 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
 def _discover_quietly(key, compute, ttl, ev, stale):
     # A new thread has its own admission state. An optional inventory
     # refresh must still leave the last slot for a foreground board.
-    with background_turn.discovery():
-        _lead_quietly(key, compute, ttl, ev, stale)
+    try:
+        with background_turn.discovery():
+            _lead_quietly(key, compute, ttl, ev, stale)
+    finally:
+        # The failed refresh frame also points back to this caller.
+        ev = None
 
 
 def _lead_quietly(key, compute, ttl, ev, stale):
@@ -1088,8 +1097,12 @@ def prune_board(feeds, now=None):
         # another UTC offset compared wrong - the 2026-10-13 audit fixed the same in _before_start)
         live |= {r["id"] for r in (fb or {}).get("rows") or [] if not _started(r.get("start"), now_)}
     drop = [k for k in list(BOARD) if k not in live and ("prizepicks" if str(k).startswith("pp:") else "underdog") in known]
+    changed = set()
     for k in drop:
-        BOARD.pop(k, None)
+        if (BOARD.pop(k, None) or {}).get("side"):
+            changed.add("prizepicks" if str(k).startswith("pp:") else "underdog")
+    for book in changed:
+        _GB_READY[book] = object()
     return len(drop)
 
 
@@ -4175,6 +4188,26 @@ _GB = {}                                                      # book -> (built_a
 _GB_LOCKS = {"underdog": threading.Lock(), "prizepicks": threading.Lock()}
 
 
+_GB_READY = {}  # per-book marker for visibility and staking constraints
+
+
+def _cs2_board_gate(g):
+    """Only constraints on a visible grade. Retry times/counts and ordinary regrade clocks stay hot."""
+    if not g.get("side"):
+        return None
+    return (g["side"], g.get("graded_line"), g.get("graded_sides"), g.get("match_start"),
+            g.get("state"), g.get("available") is False, bool(g.get("hltv_retry")),
+            g.get("units"), g.get("ua_cap"))
+
+
+def _publish_cs2_grade(r, graded):
+    """Expire this book's payload on admission, removal, or a change to the active constraints."""
+    prior = BOARD.get(r["id"]) or {}
+    BOARD[r["id"]] = graded
+    if _cs2_board_gate(prior) != _cs2_board_gate(graded):
+        _GB_READY[r.get("book") or "underdog"] = object()
+
+
 def _beside():
     """std-1: both apps' rows, only to name a prop's standard line; none on a failed read (each app's own rows then decide)."""
     try:
@@ -4185,14 +4218,15 @@ def _beside():
 
 
 def graded_board(book, max_age=5.0):
-    """board_payload(book), rebuilt by ONE thread at most every `max_age` seconds; everyone else gets that copy (700
-    Build presses = one board rebuild, not 700)."""
+    """One builder per book. Readers share the payload until max_age or a change of constraints."""
     # Containment affects the allocation under the eligible-only exposure rule.
-    ua = letter_containment.key("cs2") if _eligible_cap_enabled() else units_all.enabled()
+    units = letter_containment.key("cs2") if _eligible_cap_enabled() else units_all.enabled()
+    ua = units, _GB_READY.get(book)
     hit = _GB.get(book)
     if hit and time.time() - hit[0] <= max_age and hit[2:3] == (ua,):
         return hit[1]
     with _GB_LOCKS[book]:
+        ua = units, _GB_READY.get(book)
         hit = _GB.get(book)
         if not hit or time.time() - hit[0] > max_age or hit[2:3] != (ua,):
             hit = _GB[book] = (time.time(), board_payload(book), ua)
@@ -4780,21 +4814,21 @@ def board_forever():
                     if res.get("error"):
                         old = BOARD.get(r["id"]) or {}
                         if old.get("side") and (old.get("nf_retries") or 0) < 3:   # a graded line is not dropped on one failed
-                            BOARD[r["id"]] = dict(old, at=time.time() - BOARD_EVERY + HLTV_RETRY, nf_retries=(old.get("nf_retries") or 0) + 1)
+                            _publish_cs2_grade(r, dict(old, at=time.time() - BOARD_EVERY + HLTV_RETRY, nf_retries=(old.get("nf_retries") or 0) + 1))
                             return                                                 # context build (BO3.gg blip): tried again soon
-                        BOARD[r["id"]] = {"at": time.time(), "state": "NOT FOUND", "reason": res["error"]}
+                        _publish_cs2_grade(r, {"at": time.time(), "state": "NOT FOUND", "reason": res["error"]})
                         return
                     if benched_hold(res.get("player_block")):    # av-cs2-1: benched on his own team - held, not logged
-                        BOARD[r["id"]] = avail_hold_row(r, res.get("player_block") or {})
+                        _publish_cs2_grade(r, avail_hold_row(r, res.get("player_block") or {}))
                         return
                     v = verdict(res.get("grade"))
                     g = res.get("grade") or {}
                     kept = keep_last_hltv_grade(BOARD.get(r["id"]), g, r)
                     if kept:
-                        BOARD[r["id"]] = kept
+                        _publish_cs2_grade(r, kept)
                         return
                     if grade_transient(g):                # nothing to keep: the line waits (hidden) and is tried again soon -
-                        BOARD[r["id"]] = outage_placeholder(BOARD.get(r["id"]), r, g=g)   # never an old-pipeline / fallback-odds grade for a transient reason
+                        _publish_cs2_grade(r, outage_placeholder(BOARD.get(r["id"]), r, g=g))   # never an old-pipeline / fallback-odds grade for a transient reason
                         return
                     pb = res.get("player_block") or {}
                     if (r.get("scope") or "12") == "123":   # display only: his Maps 1-3 record (never a grade input)
@@ -4854,7 +4888,7 @@ def board_forever():
                     # audit-1215 #1: a sr-bo3-2 shadow grade is never stored as a member row, not even while the steps
                     # below run (a board build in that window published its side / chance / letter / stake); #50: it
                     # carries its model / match so it is not regraded first as an "older model" after every restart
-                    BOARD[r["id"]] = (_shadow_row(r, g, v, row, pb=pb) if grade_display.bo3_shadow(g) else row)
+                    _publish_cs2_grade(r, _shadow_row(r, g, v, row, pb=pb) if grade_display.bo3_shadow(g) else row)
                     res["verdict"] = v
                     try:                                  # the hub card's copy of the classic card's panels (display only,
                         import cs2_card_ctx               # memory only; never a grade input - cs2_card_ctx.py)
@@ -4944,7 +4978,7 @@ def board_forever():
                     if grade_display.bo3_shadow(g):
                         # sr-bo3-2: a BO3.gg-route projection is logged exactly as above but never shown - the stored row has
                         # no side, so the board, slips, compare table and content book skip the line (admin sees it as SHADOW)
-                        BOARD[r["id"]] = _shadow_row(r, g, v, row, pb=pb)
+                        _publish_cs2_grade(r, _shadow_row(r, g, v, row, pb=pb))
                 except Exception:
                     traceback.print_exc()
                 if len(BOARD) % 10 == 0:
@@ -6845,13 +6879,18 @@ class Handler(BaseHTTPRequestHandler):
             if u.path in SITE_ICONS:                        # favicon-1210: the brand mark for browser tabs + search results (public, any host)
                 f, ct = SITE_ICONS[u.path]
                 return self.send(200, web_file("icons/" + f), ct, {"Cache-Control": "public, max-age=604800"})
+            if u.path == "/sw.js":                          # notify-1227: shows a notification and opens it, nothing else; off = unknown route
+                import notify_devices
+                script = notify_devices.worker_script(self)
+                if script is not None:
+                    return self.send(200, script, "text/javascript; charset=utf-8", {"Cache-Control": "no-cache"})
             if u.path == AASA_PATH:                         # aasa-1220: public on any host, before every gate
                 return self.send(200, web_file(".well-known/apple-app-site-association"), "application/json",
                                  {"Cache-Control": "public, max-age=3600"})
             if u.path == APPLE_PAY_PATH:
                 return self.send(200, web_file(APPLE_PAY_PATH[1:]), "application/octet-stream", {"Cache-Control": "public, max-age=3600"})
-            if u.path == "/landing/og.png":                 # the link-preview image (original art, no numbers): public, cached like the screenshots
-                return self.send(200, web_file("landing/og.png"), "image/png", {"Cache-Control": "public, max-age=86400"})
+            if u.path in ("/landing/og.png", "/landing/iphone-1227.png"):   # original public link art only, no data calls
+                return self.send(200, web_file(u.path[1:]), "image/png", {"Cache-Control": "public, max-age=86400"})
             if u.path in ("/support", "/support/"):          # the address people (and the App Store) try first
                 return self.redirect("/contact")
             if legal.handles(u.path):                       # legal-1210: /terms /privacy /contact, public on every host (no flag)
@@ -7070,8 +7109,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._signin_home(q)
             if u.path == "/auth/logout":
                 import account_delete
+                import notify_devices
                 whop_auth.end_session(self.cookie(whop_auth.COOKIE))
-                return self.redirect("/", [whop_auth.set_cookie("", 0), *account_delete.drop_note(self)])
+                return self.redirect("/", [whop_auth.set_cookie("", 0), *account_delete.drop_note(self), *notify_devices.signed_out(self),
+                                           *whop_auth.apple_note(self.cookie(whop_auth.COOKIE), self.cookie(whop_auth.APPLE_NOTE))])
             if u.path in ("/api/search", "/api/grade", "/api/board", "/api/line_check", "/api/match_compare", "/api/moneylines", "/api/moneyline-games", "/api/veto",
                           "/api/slip_studio/batch", "/api/slip_studio/capacity", "/api/slip_studio/history", "/api/slip_studio/tails",
                           "/api/results") and not self.allowed():
@@ -8712,6 +8753,8 @@ class Handler(BaseHTTPRequestHandler):
         away = [whop_auth.set_cookie("", 0)] if whop_auth.session_ended(self.cookie(whop_auth.COOKIE)) else []
         if not gone or seo.canonical_host(host) or not os.environ.get("PUBLIC_URL"):
             return self.redirect(target, away)
+        if app and target == "/" and self._apple_back():    # its "Welcome back" page stands on this address, where the note is
+            return self.redirect(target, away)
         return self.redirect(seo.base() + whop_auth.HOME_PATH + ("?next=" + quote(target, safe="") if target != "/" else ""), away)
 
     def _apple_check(self):
@@ -8743,11 +8786,17 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(200, {"clear": said is not None, "member": said is True,
                                **({"past_due": True} if due else {})})
 
+    def _apple_back(self):
+        """Signed out of an Apple subscription in this app, and it can still be brought back here (whop_auth.APPLE_NOTE)."""
+        import tour_v2
+        return self.cookie(whop_auth.APPLE_NOTE) == "1" and whop_auth.apple_back_on() and tour_v2.app_on() and tour_v2.restore_on()
+
     def _app_first_page(self, u):
         """What the iPhone app opens with for someone without a board; True when it was sent. Only for '/' asked by the app's own web view
         (iphone_welcome.eligible: a sign-in that came back with a code counts too).
         - signed out: opening screen, sign-in, tour and plans (tour_v2.app_page). SCOUT_APP_TOUR=0, or a page that cannot be built, gives
           the earlier welcome instead, and if that fails too the landing answers as it does for Safari.
+        - signed out of an Apple subscription: the same page, opened on "Welcome back" with one button to the board (_apple_back).
         - signed in with a Whop account that has no membership, or whose last payment failed: the same page, opened on the screen that says
           so. Off or broken, the member page's own gate stays as it was.
         A member, Safari and every other address get what they always got; nothing here opens or changes a session."""
@@ -8756,14 +8805,16 @@ class Handler(BaseHTTPRequestHandler):
         import iphone_welcome as welcome
         if not welcome.eligible(u.path, u.query, self.headers.get("User-Agent")):
             return False
-        account = not self.signed_out()
-        if account:
+        signed = account = not self.signed_out()
+        if signed:
             who = whop_auth.cookie_refused(self.cookie(whop_auth.COOKIE)) and self.member() or {}
             if who.get("ok") is not False:
                 return False
             account = "due" if whop_auth.past_due(who.get("user")) else "none"      # a payment that failed, or no membership at all
             if who.get("billing_provider") == "apple":      # subscribed in the app: Apple says it ended, or that it could not charge
                 account = "apple-due" if who.get("due") else "apple-ended"
+        elif self._apple_back():
+            account = "apple-back"
 
         def tour():
             import tour_v2
@@ -8773,9 +8824,9 @@ class Handler(BaseHTTPRequestHandler):
                 body = body.replace(b'<a href="/terms">Terms</a></nav>', b'<a href="/terms">Terms</a><a href="/?account=delete">Delete account</a></nav>', 1)
             return body
 
-        leave = bool(account) and whop_auth.delete_on()      # delacct-1224: signed in without a plan, so without the account card
+        leave = signed and whop_auth.delete_on()      # delacct-1224: signed in without a plan, so without the account card
         ways = [(("page", "app-tour", account, *(("delete",) if leave else ())), "app_tour_fallback", tour)]
-        if not account:
+        if not signed:
             ways.append((("page", "iphone-welcome"), "iphone_welcome_fallback", lambda: welcome.page(web_file)))
         for key, stat, build in ways:
             try:

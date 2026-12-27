@@ -257,6 +257,8 @@
 #tour[data-app] .sky .up{background:radial-gradient(58% 34% at 50% 100%,#c6612a9c,transparent 73%),linear-gradient(0deg,#813a2070,transparent 43%)}
 #tour[data-app] .sky .down{background:radial-gradient(57% 32% at 50% 0,#1872bda3,transparent 78%),linear-gradient(180deg,#0b417c7a,transparent 41%)}
 #tour[data-app] :is(#dock,.go) .cta{font:800 16px/1.2 var(--athlete);letter-spacing:-.02em;border-radius:15px;box-shadow:none;background:#eff6ff;color:#071426}
+/* where the first button is another one (the card, Apple, back to the board), another account stays the quiet choice (app.css) */
+:is([data-account=due],[data-account^=apple-]) #tour[data-app] .go #whop{background:var(--s2);color:var(--text);box-shadow:inset 0 0 0 1px var(--hair)}
 #tour[data-app] :is(#dock,.go) .cta:disabled{opacity:.65}
 #tour[data-app] :is(.chip,.alt,.panel,.peek,.stop){border-color:#b6d8ff27}
 #tour[data-app] :is(.panel,.peek){background:linear-gradient(104deg,#142334ec,#101725fa);box-shadow:inset 0 0 0 1px #cde6ff21}

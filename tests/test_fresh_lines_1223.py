@@ -158,7 +158,9 @@ def test_the_switch_keeps_the_old_time(monkeypatch):
 
 def test_the_admin_page_counts_rows_the_app_no_longer_lists(monkeypatch):
     v, s, _ = listed(monkeypatch, second=True)
-    assert v["stats"]["prizepicks"] == dict(read_at=NOW - 30, listed=1, again=1, replaced=0, payout_moved=0, missing_standard=1)
+    assert v["stats"]["prizepicks"] == dict(
+        read_at=NOW - 30, listed=1, again=1, replaced=0, payout_moved=0, missing_standard=1,
+        pairs_at_build=dict(proof_at=None, staged=0, confirmed=0, listed=0, cards=0, shared_games=0))
     assert v["missing"] == {("prizepicks", "s-gone"): NOW - 30} and not v["omit"]
     assert len(json.loads(v["body"])["records"]) == 2                                      # still on the board
     lists.LIVE["nba"] = v

@@ -659,6 +659,9 @@ class Observer:
         in this response. Only the native Q1 price joins the research ladder.
         """
         from history_point import paired
+        # _pregame_league already requires matching game and metadata
+        # states, an NFL external ID, and a non-live, unended fixture.
+        states = ("scheduled", "created") if self.created else ("scheduled",)
         full, actors = {}, {}
         occurrences = Counter(t[0] for _, t in self.ladder_buffer
                               if t[0] in self.nfl_quarters or t[0] in self.nfl_clocks)
@@ -670,7 +673,7 @@ class Observer:
             try:
                 player, pid = self.refs[person], self.nfl_kickers.get(person, "")
                 if (self.refs[league] != "NFL" or player[4] != "NFL" or not self.nfl_clocks.get(game)
-                        or self.nfl_clocks[game] != self.nfl_clocks[key] or self.refs[game][1] != "scheduled"
+                        or self.nfl_clocks[game] != self.nfl_clocks[key] or self.refs[game][1] not in states
                         or t[8] != self.refs[game][0] or not player[1]):
                     continue
                 _, row = self._pp_row(t, at)
@@ -695,7 +698,7 @@ class Observer:
                 start, state, away, home, cross, parent = refs[game]
                 group = full.get((game, name, team), ())
                 if (lg != "NFL1Q" or refs[league] != lg or refs[duration] != "1Q" or parent != "NFL"
-                        or combo is not False or pos != "K" or state != "scheduled" or cross or t[8] != start
+                        or combo is not False or pos != "K" or state not in states or cross or t[8] != start
                         or team != f"{away}/{home}" or not 0 < (num(t[7]) or 0) < 5000 or len(group) != 1
                         or self.nfl_quarters[key] != (self.nfl_clocks[game], f"{home}/{away} 1Q")):
                     continue

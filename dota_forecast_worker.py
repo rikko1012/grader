@@ -239,7 +239,7 @@ def watch_once(rss=None, exit=os._exit):
             import membudget
             m = membudget.process_memory()
             if membudget.must_yield(m):
-                pressure = {'reason': 'container_pressure', 'held_mb': membudget.held_mb(m),
+                pressure = {'reason': 'container_pressure', 'pid': os.getpid(), 'held_mb': membudget.held_mb(m),
                             'limit_mb': m['container_limit_mb']}
                 stopping = True
         except Exception:
@@ -290,12 +290,33 @@ def fit_backoff_s(failures):
     return min(FIT_EVERY, FIT_RETRY_S * 2 ** max(0, int(failures) - 1))
 
 
+def _pressure_stop(fs):
+    """The supervisor may exit before collecting exit 73. Require this fit's own stop receipt."""
+    try:
+        from membudget import STOP_SHARE
+        with (cap.journal_dir() / 'pass_watch.json').open('rb') as reader:
+            data = reader.read(2049)
+        if len(data) > 2048:
+            return False
+        stop = json.loads(data)
+        started, pid = fs['started_at'], fs['pid']
+        rss, held, limit = stop['rss_mb'], stop['held_mb'], stop['limit_mb']
+        at = datetime.fromisoformat(stop['at'])
+        return (stop['reason'] == 'container_pressure' and type(pid) is int and pid > 0
+                and type(stop['pid']) is int and stop['pid'] == pid and stop['fit_started_at'] == started
+                and all(type(n) in (int, float) and 0 < n < float('inf') for n in (started, rss, held, limit))
+                and at.tzinfo is not None and started <= at.timestamp() <= time.time()
+                and rss <= stop['cap_mb'] == MAX_RSS_MB and held > limit * STOP_SHARE)
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+        return False
+
+
 def _mark_fit_interrupted(reason):
     """Count interruptions of a running fit. Only a proven pressure deferral uses the fixed retry."""
     fs = fit_state()
     if fs.get('state') != 'running':
         return False
-    pressure = reason == f'pass_exit_{PRESSURE_EXIT}'
+    pressure = reason == f'pass_exit_{PRESSURE_EXIT}' or (reason == 'interrupted' and _pressure_stop(fs))
     if pressure:
         reason = 'memory_admission'
     _write_json(_fit_state_path(), {'state': 'failed', 'failures': int(fs.get('failures') or 0) + (0 if pressure else 1),
@@ -430,7 +451,10 @@ def load_maps_cached(force=False, read=None):
     path = cache_dir() / 'maps.json.gz'
     # A forced refresh never needs the previous export on success. Avoid
     # inflating it alongside both large result sets in read_maps().
-    defer_cache = force and os.environ.get("SCOUT_DOTA_FIT_REUSE") == "1"
+    # The ordinary bounded fit starts with only one map export in memory.
+    # A caller can still opt out of just this optimization, or of the whole fit change.
+    defer_cache = force and os.environ.get("SCOUT_DOTA_FIT_REUSE",
+                                             os.environ.get("SCOUT_DOTA_FIT_BOUNDED", "1")) == "1"
     cached = None if defer_cache else _cached_maps(path)
     age = time.time() - _ts(cached['read_at']).timestamp() if cached else None
     if cached and not force and age < MAPS_EVERY:
@@ -465,11 +489,16 @@ def load_maps_cached(force=False, read=None):
 
 def read_maps(*, status=None):
     """The engine's own 6-month export (dota_projection_data.export_maps) over a forced read-only session."""
-    from psycopg2.extras import RealDictCursor
+    from psycopg2.extras import DictCursor, RealDictCursor
     from dota_projection_data import export_maps
+    # Both SQL results coexist while lanes are attached. DictCursor shares
+    # one column index per result instead of allocating a mapping per row.
+    # The exporter reads named fields and builds independent plain dicts.
+    compact_rows = os.environ.get("SCOUT_DOTA_ROW_INDEX",
+                                  os.environ.get("SCOUT_DOTA_FIT_BOUNDED", "1")) == "1"
     con = cap.ro_connect()
     try:
-        with con.cursor(cursor_factory=RealDictCursor) as cur:
+        with con.cursor(cursor_factory=DictCursor if compact_rows else RealDictCursor) as cur:
             maps = export_maps(cur, MAP_ROWS_LIMIT)
             if status is not None:
                 try:
@@ -495,7 +524,7 @@ def load_bundle():
     return bundle
 
 
-def fit_bundle(maps, version):
+def fit_bundle(maps, version, *, timing=None):
     """The job path's fit (dota_projection_job.timed_maps + training_examples + evaluate). evaluate() gets an empty line list,
     so its line report scores nothing (no synthetic lines) - only the artifact and the holdout residuals are used here."""
     from dota_projection import training_examples, digest
@@ -503,11 +532,37 @@ def fit_bundle(maps, version):
     from dota_projection_job import timed_maps, verified_share
     selected, verified = timed_maps(maps)
     fit_progress.stage("examples", len(selected))
-    examples = training_examples(selected)
-    if os.environ.get("SCOUT_DOTA_FIT_REUSE") == "1":
+    make_examples = training_examples
+    if os.environ.get("SCOUT_DOTA_FIT_BOUNDED", "1") == "1":
+        try:
+            import dota_fit_bounded
+        except ImportError:
+            pass  # changed engine imports also require the canonical path
+        else:
+            if dota_fit_bounded.matches(training_examples):
+                make_examples = dota_fit_bounded.bounded_examples
+    bounded = make_examples is not training_examples
+    started = time.monotonic()
+    examples = make_examples(selected)
+    del selected
+    if not bounded and os.environ.get("SCOUT_DOTA_FIT_REUSE") == "1":
         from dota_fit_reuse import share
         share(examples)
-    fit_progress.stage("evaluate", len(examples))
+    if timing is not None:
+        timing.update(bounded_examples=bounded, examples_s=round(time.monotonic() - started, 1),
+                      fit_speed=bounded and dota_fit_bounded.speed_history() is not None)
+    count = len(examples)
+    if bounded and os.environ.get("SCOUT_DOTA_FIT_HOLDOUT", "1") == "1":
+        try:
+            import dota_fit_holdout
+        except ImportError:
+            pass  # A changed evaluator still has the canonical path.
+        else:
+            if dota_fit_holdout.enabled(count, evaluate):
+                evaluate = dota_fit_holdout.evaluate_owned
+                if timing is not None:
+                    timing["packed_holdout"] = True
+    fit_progress.stage("evaluate", count)
     artifact, residuals, report = evaluate(examples, [])
     fit_progress.stage("assemble", len(residuals))
     artifact['timing_verified'] = verified
@@ -515,7 +570,7 @@ def fit_bundle(maps, version):
     artifact['id'] = digest({k: v for k, v in artifact.items() if k != 'id'})
     return {'artifact': artifact, 'residuals': residuals, 'model_version': version,
             'report': {k: report[k] for k in ('train_series', 'test_series', 'boundary', 'metrics')},
-            'examples': len(examples), 'residuals_digest': digest(residuals)}
+            'examples': count, 'residuals_digest': digest(residuals)}
 
 
 def save_bundle(bundle, fit_at, con, timing):
@@ -863,10 +918,11 @@ def _fit(st, fs, version, fcon, read_maps_fn):
             maps = loaded[0]
             st['maps'] = {'count': len(maps), 'read_at': loaded[1], 'from_cache': loaded[2]}
             _guard(st, 'maps')
-            fresh = fit_bundle(maps, version)
+            timing = {}
+            fresh = fit_bundle(maps, version, timing=timing)
             fit_at = now_iso()
             rss, peak = rss_mb()
-            timing = {'wall_s': round(time.time() - t, 1), 'rss_mb': rss, 'peak_rss_mb': peak, 'maps': len(maps)}
+            timing.update(wall_s=round(time.time() - t, 1), rss_mb=rss, peak_rss_mb=peak, maps=len(maps))
             fit_progress.stage("save_bundle")
             save_bundle(fresh, fit_at, fcon, timing)
             fresh['fit_at'] = fit_at

@@ -44,6 +44,8 @@ class Pending:
         self.now = now
         self.wait = defaultdict(list)
         self.done = []
+        self.position_links = None
+        self.position_forms = []
         self.n = 0
         self.remaining = .08
 
@@ -142,21 +144,24 @@ class Pending:
                 metrics["nhl_pending_warm"] = len(self.done) - before
 
     def publish(self, doc, max_rows, max_bytes):
-        if not self.done or len(doc["rows"]) >= max_rows:
+        if not self.position_forms and (not self.done or len(doc["rows"]) >= max_rows):
             return
         # Size rows individually. Do not make another board-sized string and
         # UTF-8 copy merely to add optional history on an already full slate.
+        # Match the wire's compact ASCII byte count. Sorting keys cannot
+        # affect that count. Reuse one encoder within this 150 ms pass.
+        encode = json.JSONEncoder(separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode
         free = max_bytes - 512
         stop = time.monotonic() + .15
         for k, v in doc.items():
-            free -= len(member._canon(k)) + 4
+            free -= len(encode(k)) + 4
             if k == "rows":
                 for i, value in enumerate(v):
                     if i % 32 == 0 and (time.monotonic() >= stop or free < 256):
                         return
-                    free -= len(member._canon(value)) + 1
+                    free -= len(encode(value)) + 1
             else:
-                free -= len(member._canon(v))
+                free -= len(encode(v))
         locked = {(r["offer"]["platform"], r["offer"]["event_id"]) for r in doc["rows"] if r.get("source_lock")}
         seen = {r["row_id"] for r in doc["rows"]}
         kept = []
@@ -165,7 +170,7 @@ class Pending:
                 break
             if row["row_id"] in seen or ("underdog", row["offer"]["event_id"]) in locked:
                 continue
-            size = len(member._canon(row)) + 1
+            size = len(encode(row)) + 1
             if size <= free:
                 free -= size
                 kept.append(row)
@@ -177,3 +182,15 @@ class Pending:
             counts["nhl_pending_logs"] = len(kept)
             for key in ("research_logs", "prices_underdog_expected", "awaiting_analysis"):
                 counts[key] = counts.get(key, 0) + len(kept)
+        # References come last. A price or a pending log always wins a tight byte budget.
+        for row, packet in self.position_forms:
+            if time.monotonic() >= stop or free < 256:
+                break
+            if row["row_id"] not in seen or ("underdog", row["offer"]["event_id"]) in locked:
+                continue
+            size = len(member._canon({"nhl_position_form": packet}))
+            if size <= free:
+                free -= size
+                row["nhl_position_form"] = packet
+                counts = doc["counts"]
+                counts["nhl_position_forms"] = counts.get("nhl_position_forms", 0) + 1

@@ -23,7 +23,7 @@ ${line(H,'const openLines=')+line(H,'const waitingHistory=')+line(H,'const askWi
 ${span(H,'const rec = id => {','get(id);};')}
 ${span(H,'const infoOnly=', ';\n')}
 ${span(H,'const unavailableReason = r => {','\n  };')}
-${['expiredOffer','scoutCell','cardStake','cardSeal','addControl','openCard','selectDetail','cardRead','decisionHtml','researchIssue'].map(n=>fn(H,n)).join('')}
+${['expiredOffer','scoutCell','displayStake','cardStake','cardSeal','addControl','openCard','selectDetail','cardRead','decisionHtml','researchIssue'].map(n=>fn(H,n)).join('')}
 ${line(H,'const leanRow=')}
 ${['hmUrlOf','hmUrl','hltvOnly','tallyOf'].map(n=>fn(V,n)).join('')}
 ${line(V,'function series(')}

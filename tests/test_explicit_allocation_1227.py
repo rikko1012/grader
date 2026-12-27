@@ -32,6 +32,7 @@ def quote(sport="nba", reason=None, n=2, app="underdog", grade="B", p=.59):
 @pytest.mark.parametrize("reason", ["no_edge","push_basis","grade_only"])
 @pytest.mark.parametrize("held_first", [False,True])
 def test_local_price_veto_survives_same_line_card_receipt_and_slips(sport,units,reason,held_first,monkeypatch):
+    prior_errors = ge.STATS["errors"]  # cumulative across tests, including the malformed-input cases
     monkeypatch.setenv("SCOUT_UNITS_ALL",units)
     monkeypatch.setattr(ws,"_SNAP",{})
     apps = ("prizepicks","underdog") if held_first else ("underdog","prizepicks")
@@ -60,7 +61,7 @@ def test_local_price_veto_survives_same_line_card_receipt_and_slips(sport,units,
     h,g = ge.for_slips(sport,[held,good])
     assert h["scout"]["units"] == 0 and not h.get("slip_ok")
     assert g["scout"]["units"] == .5
-    assert snapshot == [held,good] and ge.STATS["errors"] == 0
+    assert snapshot == [held,good] and ge.STATS["errors"] == prior_errors
 
 
 @pytest.mark.parametrize("sport",["cfb","cbb","nhl","valorant","cod","mlb","wnba","soccer","tennis"])

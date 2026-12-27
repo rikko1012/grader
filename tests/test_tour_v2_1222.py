@@ -446,6 +446,29 @@ def test_a_link_can_open_the_plans_on_one_plan(browser, env):
     assert not errors, errors
 
 
+@pytest.mark.parametrize("size", [(568, 320), (667, 375), (844, 390), (932, 430)])
+def test_a_phone_held_sideways_reaches_the_board(browser, env, size):
+    """The steps scroll there. The button is always in reach with nothing on top of it: "Swap it in" once lay under the slip."""
+    ctx, p, errors = _phone(browser, env, size, reduced_motion="reduce")
+    on_top = """() => { const b = document.querySelector('#dock .cta'), r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return r.top >= 0 && r.bottom <= innerHeight && b.contains(e) && document.documentElement.scrollWidth <= innerWidth; }"""
+    try:
+        for _ in range(14):
+            if p.locator("#field[data-mode='ask'] .half.over").is_visible():
+                p.locator(".half.over").tap()
+            p.locator("#dock .cta").wait_for()
+            p.wait_for_function(on_top)
+            if p.locator("#tour[data-stage='board']").count():
+                break
+            p.evaluate("document.querySelector('#tour').scrollTop = 200")
+            _next(p, p.locator("#dock .cta").get_attribute("data-act"))
+            p.wait_for_timeout(250)
+        assert p.locator("#tour[data-stage='board']").count() and p.evaluate("document.querySelector('#tour').scrollTop") == 0
+    finally:
+        ctx.close()
+    assert not errors, errors
+
+
 @pytest.mark.parametrize("size", [(320, 568), (390, 763), (402, 700)])
 def test_every_game_stays_in_sight_beside_the_apps(browser, env, size):
     """The second step's ten games: none under a logo or a line's number, none outside the field, whatever the phone."""

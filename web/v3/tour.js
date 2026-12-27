@@ -325,6 +325,7 @@
       },
       body: function () {
         return '<p>The <b>bell</b> lists what changed for you, each with Grader\u2019s number: Pick of the Day, your tracked picks as they settle, moved lines on your open picks, saved-view matches and new lines for starred players. <b>What\u2019s new</b> lists new features by date.</p>' +
+          (window.scoutNotify && window.scoutNotify.shown() ? '<p>Turn on <b>notifications</b> there to hear when new lines go up, a starred player\u2019s line moves or your pick is settled.</p>' : '') +
           (helpBtn() ? '<p><b>?</b> explains the page on screen: tour it, take this walkthrough again or open the full guide.</p>' : '');
       }},
     {id: 'more', title: 'More', last: true, has: function () { return true; },
@@ -349,7 +350,7 @@
       var all = bold(first(['.rx-sport-list']));
       return say('Tap a sport to see its props' + (all ? ', or ' + all + ' for the full list' : '') + '.');
     }},
-    {id: 'read', title: 'Read a card', has: STEPS[1].has, prep: STEPS[1].prep, target: STEPS[1].target, body: function (el) {
+    {id: 'read', title: 'Read a card', words: '#hub-rows', has: STEPS[1].has, prep: STEPS[1].prep, target: STEPS[1].target, body: function (el) {
       var q = function (s) { return bold(el && el.querySelector(s)); };
       var g = q('.h-grade'), p = q('.h-direction span'), u = q('.pc-stake b') || q('.sc-stake b'), out = [];
       if (/^<b>Lean\b/.test(g)) g = '';                             /* the side in words, not a letter */
@@ -556,7 +557,7 @@
     c.style.left = Math.round(Math.max(8, left)) + 'px';
     c.style.top = Math.round(Math.max(8, Math.min(vh - ch - 8, top))) + 'px';
   }
-  /* "7 sports" becomes "8 sports" as the boards come in: the sentence that names the button reads it again */
+  /* Late boards can replace both the sport count and the highlighted row. Re-read the current target. */
   function follow(step) {
     if (T.words) { T.words.disconnect(); T.words = null; }
     /* a button that comes into the opened pick later makes it taller: the light and the card take their places again */
@@ -574,7 +575,7 @@
     if (!el || !window.MutationObserver) return;
     T.words = new MutationObserver(function () {
       if (!T.on || T.list[T.i] !== step) { this.disconnect(); return; }
-      D.getElementById('sc-tour-b').innerHTML = step.body(el);
+      D.getElementById('sc-tour-b').innerHTML = step.body(step.target());
       soon();
     });
     T.words.observe(el, {childList: true, subtree: true, characterData: true});
@@ -645,6 +646,7 @@
   function close() {
     if (!T.on) return;
     T.on = false; T.seq++;
+    if (T.words) { T.words.disconnect(); T.words = null; }
     T.el.hidden = true;
     root.classList.remove('sc-tour-on');
     root.removeAttribute('data-tour-step');
@@ -730,6 +732,7 @@
     var l3 = cardLayout3(), genie = f.genie === true, ev = f.grade_every === true, bg = m.alerts === 'Alerts', links = f.book_links === true, desk = vis(D.querySelector('.sc-v3-bar .sc-nav [data-v3-nav="tools"]'));
     var has = function (k) { return m.sports.indexOf(k) >= 0; }, qol = f.qol === true;   /* qol-1223 */
     /* tour-update-1221: what this page loaded for the features added since 8d2a06431 (read only) */
+    var typed = genie && (' ' + (root.dataset.launch || '') + ' ').indexOf(' genieall ') >= 0;     /* genieall: typed requests on the board, in Auto-build and on the slip */
     var rx = researchOn(), dx = distinctOn(), bell = bellOn(), tickets = !!window.ScoutTickets, pageTours = !!window.scoutPageTours;
     var extras = (Array.isArray(f.extra_books) ? f.extra_books : []).filter(function (b) {
       return b && b.label && (!Array.isArray(b.sports) || b.sports.some(function (s) { return has(s); }));
@@ -752,7 +755,7 @@
       ['App buttons', 'Show the lines of one app (PP is PrizePicks, UD is Underdog), with how many lines it has on this board.'],
       extras.length ? ['Other apps and books', 'Your board also has ' + list(extras.map(function (b) { return String(b.label); })) + '. Each has its own button with its own lines.' +
         (tp ? ' Thunderpick shows CS2 player kill lines with Thunderpick\u2019s prices.' : '')] : null,
-      f.exchange_filters === true ? ['KA \u00b7 PM', 'Kalshi and Polymarket on the NBA and NFL boards: prediction-market contract asks, marked Contract ask and View only. No grade or slip is available for a contract.'] : null,
+      f.exchange_filters === true ? ['KA \u00b7 PM', 'Kalshi and Polymarket on the NBA and NFL boards: prediction-market contract asks, marked Contract ask and View only. ' + (ev ? 'Some carry a grade; none can go on a slip.' : 'No grade or slip is available for a contract.')] : null,
       ['Filters', 'Narrow the board by stat, league, side, grade and more.'],
       ['Views', 'Save your filters and sort to use again, and set up line ' + (bg ? 'alerts' : 'highlights') + '.'],
       quick ? ['Quick filters', 'A grades, Starts within 1h and Line moved narrow the board in one tap; the number is how many lines match.'] : null,
@@ -795,7 +798,7 @@
       ['Grader chance', 'The model\u2019s estimate of the chance Grader\u2019s side comes in at this line. It is labelled Model estimate.'],
       ['Grade letter', ('How strong that chance is: the higher the letter, the higher the chance. ' + letters).trim()],
       ev ? ['Every prop is graded at its standard line', 'Goblins, demons and alternate lines show their own chance and name the standard line and its grade, such as Graded at 6.5 \u00b7 C. They carry no letter or stake of their own. When a side pays less than a standard pick, its letter counts that.'] : null,
-      ev ? ['Where a grade comes from', 'A prop the sport\u2019s own model leaves open still gets a grade and a stake: from the sportsbook prices on that prop, the player\u2019s own results and what the line pays. The card says which. ' + (f.every_track === true ? 'You can add them to a slip and track them. ' + (late.length ? 'Auto-build uses them in ' + esc(list(late)) + '; in the other sports they stay out of it.' : 'They stay out of Auto-build.') : 'These lines stay out of Auto-build and tracked slips.')]
+      ev ? ['Where a grade comes from', 'A prop the sport\u2019s own model leaves open still gets a grade: from the sportsbook prices on that prop, the player\u2019s own results and what the line pays. The card says which, and shows the stake. ' + (f.every_track === true ? 'You can add them to a slip and track them. ' + (late.length ? 'Auto-build uses them in ' + esc(list(late)) + '; in the other sports they stay out of it.' : 'They stay out of Auto-build.') : 'These lines stay out of Auto-build and tracked slips.')]
         : ['Model grade', 'A letter marked Model estimate describes the estimated chance at this line. These grades carry 0U and stay out of Auto-build.'],
       ['Stake', 'The units Grader puts on the pick, such as 0.5U or 1U. ' + (ev ? 'The lower the grade or the longer the payout, the smaller the stake.' : 'A graded pick can show Stake 0U when a stake rule holds it at zero; the card says why.')],
       ev ? ['D', 'The app offers one side of this line only, and that side is less likely than not. The stake is the smallest one, 0.1U.'] : null,
@@ -837,7 +840,7 @@
       /* tour-update-1221: distinct.js (slip check, Explain this slip, Genie slip) and research-tickets.js (Sportsbook slip) */
       dx ? ['Slip check', 'With two or more legs on your slip: legs that share a side in one match, a team or a player, and each leg\u2019s Grader read now.'] : null,
       dx ? ['Explain this slip', 'How the legs go together, what changed since you added each leg, and Grader\u2019s strongest leg. From Grader\u2019s saved board data.'] : null,
-      dx && genie ? ['Ask the Genie about this slip', 'Four set questions answered from the same saved data. Each answer counts toward your daily Genie questions.'] : null,
+      dx && genie ? ['Ask the Genie about this slip', (typed ? 'In Explain this slip: type a question or tap one of the ready ones. Answers come' : 'Four set questions answered') + ' from the same saved data. Each answer counts toward your daily Genie questions.'] : null,
       tickets ? ['Sportsbook slip', 'In Games, the star on a moneyline price adds it to the Sportsbook slip. Recheck price, then Track price saves it to My picks. Tracking records a price and never places a bet.'] : null
     ])});
     S.push({id: 'autobuild', h: 'Auto-build', show: true, html: '<p>Auto-build makes whole slips from PrizePicks and Underdog lines for the sports and entry size you choose. Review each slip before you add it.</p>' +
@@ -861,20 +864,29 @@
     ])});
     S.push({id: 'record', h: 'Public Record', show: !!hubBtn('record'), html: '<p>Grader\u2019s stated chances beside actual outcomes. Different sport cohorts stay separate, and each card says its counting rule.</p>' +
       (f.public_record ? '<p>It also has a shareable page.</p>' : '')});
-    S.push({id: 'genie', h: 'Genie', show: genie, html: '<p>On a player card, <b>Ask</b> takes a question about that line. Answers use the line\u2019s saved Grader data only. Questions have a daily limit that resets at midnight UTC.</p>'});
-    S.push({id: 'alerts', h: m.alerts, show: true, html: bg
+    S.push({id: 'genie', h: 'Genie', show: genie, html: '<p>On a player card, <b>Ask</b> takes a question about that line. Answers use the line\u2019s saved Grader data only. Questions have a daily limit that resets at midnight UTC.</p>' +
+      (typed ? dl([
+        ['On the board', 'Type what you want to see in the search field, then tap Ask. Genie sets the filters for you, and you can undo it.'],
+        ['In Auto-build', 'Tell Genie what to build. It sets the builder and makes the slips.']
+      ]) : '')});
+    /* notify-1227: a member with the notifications switch (notify.js) reads what it does, and never that nothing is sent */
+    var note = !!(window.scoutNotify && window.scoutNotify.shown());
+    S.push({id: 'alerts', h: m.alerts, show: true, html: note
+      ? '<p>Save a filter and Grader highlights new matching lines and line changes. With notifications on, you also hear about them when Prop Grader is closed.</p>'
+      : bg
       ? '<p>Save a filter and Grader highlights new matching lines and line changes. You can also opt in to personal Whop notifications while Grader is closed; they use your Whop account for delivery and the consent expires after 30 days.</p>'
       : '<p>Save a filter and Grader highlights new matching lines and line changes while this screen is open. Nothing is sent when it is closed.</p>'});
     /* tour-update-1221: bell.js (SCOUT_WB_POLISH + SCOUT_WB_ALERTS) and page-tours.js ("?") */
     S.push({id: 'notify', h: 'Notifications, What\u2019s new and Community', show: bell, html: dl([
       ['Bell', 'In the header: one list of what changed for you, each with Grader\u2019s number. Pick of the Day, your tracked picks as they settle, moved lines on your open picks, saved-view matches, new lines for starred players, and new batches of PrizePicks or Underdog lines that include a saved view or a starred player. Never a win, loss or money total.'],
+      note ? ['Turn on notifications', 'Open the settings from the bell and switch them on. Then pick what you want to hear about: new lines on the board, your starred players, your tracked picks, saved filters and Pick of the Day. Quiet at night sends nothing from 10 PM to 8 AM, and results wait until the morning. Send a test shows where they arrive.'] : null,
       ['What\u2019s new', 'New features with their date, in the bell\u2019s second tab.'],
       ['Share', 'On a bell item, Share (Copy for Discord) copies the pick\u2019s saved numbers (line, side, letter, model estimate and forecast time) with a link to the prop.'],
       ['Community', 'In More: ' + (f.community_slips === true ? 'Community slips, ' : '') + 'What\u2019s new' + (discord ? ' and the Discord invite' : '') + '.'],
       pageTours ? ['?', 'Beside the bell: Tour this page walks through the page on screen, plus the full tour, What everything does and What\u2019s new.'] : null
     ])});
     S.push({id: 'more', h: 'More, account and help', show: true, html: dl([
-      ['More', 'Everything not in the bar: Auto-build, Tracked slips, By game, ' + m.alerts + ', the classic board and the legal pages (Terms, Privacy, Contact).'],
+      ['More', 'Everything not in the bar: Auto-build, Tracked slips, By game, ' + m.alerts + ' and the legal pages (Terms, Privacy, Contact).'],
       [desk ? 'Tools' : 'All tools', 'Your account (signed in with Whop, Sign out) and preferences, plus every research tool outside the board.'],
       ['Theme', 'The sun or moon button switches between light and dark.'],
       ['Help', 'Take the tour and What everything does, in More' + (pageTours ? ' or the ? button in the header' : '') + ', any time.']

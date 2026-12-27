@@ -119,6 +119,7 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
         cached = {}
         windows = {}
         relayed = {}
+        split_path, split_at, split_room, split_pages = None, None, 0, {}
         pp_metrics = None
         pp_pages = None
         if sum(map(bool, (reuse_nhl, reuse_cfb, reuse_vlr))) > 1:
@@ -142,7 +143,7 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                         windows[path] = active
             if path in relayed and path in windows:
                 active = windows[path]
-                stamp, at, _, priority = relayed[path]
+                stamp, at, _, priority = relayed[path][:4]
                 if (active.wide and active.sample == 40 and active.con.in_transaction
                         and at == as_of and active.stamp == stamp):
                     # Keep the immutable primary roster even when a price
@@ -166,6 +167,7 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                     nhl_window.prefetch_rest(active, roster[:active.limit], cutoff, deadline)
 
         def read(path, sport, player, limit=200, *, as_of=None, _cbb_events=None):
+            nonlocal split_room
             path = Path(path)
             if sport == "nhl" and limit == 40 and path in cached:
                 stamp, by_player = cached[path]
@@ -173,7 +175,7 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                     return _unpack(by_player[player])
             con = snapshot(path, as_of)
             if sport == "nhl" and limit == 40 and path in relayed:
-                stamp, at, packed, _ = relayed[path]
+                stamp, at, packed, _ = relayed[path][:4]
                 # A fresh, independently pinned snapshot must still match. Do
                 # not trust the DB filename, game ID or cutoff by itself.
                 active = windows.get(path)
@@ -209,11 +211,34 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                         return history(path, sport, player, limit, as_of=as_of)
                 hit = windows[path].single(player, _instant(as_of))
                 if hit is not None:
-                    return _unpack(hit)
+                    result = _unpack(hit)
+                    # An interrupted primary split prime leaves its packed slots
+                    # empty. Keep only complete single-player results recovered
+                    # on that same transaction. No new reads or decoded copies.
+                    if (split_room and path == split_path and split_at == as_of and hit
+                            and path in cached and cached[path][0] == as_of and not cached[path][1] and con.in_transaction
+                            and player in windows[path].priority and player not in split_pages):
+                        from . import nhl_window
+                        if len(split_pages) < min(nhl_window.MAX_PLAYERS, nhl_window.MAX_OBSERVATIONS // 40):
+                            size = sum(len(payload) + len(stamp or "") + len(rev) for payload, stamp, rev in hit)
+                            if size <= split_room:
+                                split_pages[player] = hit
+                                split_room -= size
+                    return result
             return history(path, sport, player, limit, as_of=as_of, _snapshot=con)
 
+        # Optional workload pages must use this same WAL transaction. For
+        # segmented stores snapshot returns None and history() reads the union.
+        read.rate_snapshot = lambda path: snapshot(Path(path), None)
         read.prime_nhl = prime_nhl
         if reuse_nhl:
+            def collect_nhl_splits(path, as_of):
+                nonlocal split_path, split_at, split_room
+                from . import nhl_window
+                split_path, split_at, split_room = Path(path), as_of, nhl_window.MAX_TEXT
+                split_pages.clear()
+            read.collect_nhl_splits = collect_nhl_splits
+
             def bind_nhl(pages, as_of, prices, metrics=None):
                 """Move the primary batch's packed rows into ONE price pass.
 
@@ -234,8 +259,42 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                     active = windows.get(path)
                     if (at == as_of and active is not None and active.sample == 40
                             and opened[path].in_transaction and (packed or active.wide and active.priority)):
-                        pages[path] = active.stamp, at, packed, active.priority
+                        if not packed and path == split_path and split_at == at:
+                            packed = split_pages
+                        pages[path] = active.stamp, at, packed, active.priority, active.complete_at
             read.bind_nhl = bind_nhl
+
+            def fact_source(path, as_of, pin=False):
+                """Version and terminal IDs only. No new player queries."""
+                path = Path(path)
+                if pin:
+                    snapshot(path, as_of)
+                active = windows.get(path)
+                if (active is None or active.complete_at is None or active.sample != 40
+                        or not active.con.in_transaction or active.sport != "nhl"):
+                    return None
+                ready = dict(active.complete_at)
+                relay = relayed.get(path)
+                if relay and len(relay) == 5 and relay[1] == as_of and relay[0] == active.stamp and relay[4]:
+                    ready.update(relay[4])
+                return active.stamp, ready, lambda: windows.get(path) is active and active.con.in_transaction
+            read.nhl_fact_source = fact_source
+
+            def resident_nhl(path, as_of):
+                """IDs for scheduling only. Never return a page or issue a player query."""
+                path = Path(path)
+                relay = relayed.get(path)
+                if relay is None or relay[1] != as_of:
+                    return ()
+                # Use only an already open view. A changed file, segmented
+                # archive or ended transaction gets no hints from the last pass.
+                con = opened.get(path)
+                active = windows.get(path)
+                if (active is None or not active.wide or active.sample != 40 or con is None
+                        or not con.in_transaction or active.stamp != relay[0]):
+                    return ()
+                return active.players.keys() | relay[2].keys()
+            read.resident_nhl = resident_nhl
 
             def plan_nhl(path, players, as_of, deadline):
                 nonlocal pp_pages
@@ -243,17 +302,20 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                 pp_pages = nhl_window.PPReads(Path(path), players, as_of, deadline, pp_metrics)
             read.plan_nhl = plan_nhl
 
-            def warm_nhl(path, player, *, as_of):
+            def warm_nhl(path, player, *, as_of, period=False):
                 """Use only source facts already in the current pinned view. No SQL on a miss."""
                 path = Path(path)
                 active = windows.get(path)
                 if (active is None or active.sport != "nhl" or active.sample != 40
                         or not active.con.in_transaction or not isinstance(player, str)
                         or not player.startswith("nhl:nhl:")
-                        or path.parent.name != "nhl" or not as_of):
+                        or not as_of or (not period and path.parent.name != "nhl")
+                        or (period and path.parts[-3:] != ("nhl", "splits", "history.db"))):
                     return None
                 if path in cached:
                     at, packed = cached[path]
+                    if period and at != as_of:
+                        return None
                     if at == as_of and player in packed:
                         return _unpack(packed[player])
                 # A window hit still rechecks import times and the cutoff.

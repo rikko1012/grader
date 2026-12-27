@@ -335,7 +335,7 @@ def _past_club(sport, opponent):
 
 def _past_games(row, sport):
     """Only the exact market in the verified snapshot. Never read a chance from a game log."""
-    log = row.get("research_log")
+    log = row.get("_nhl_reference") if sport == "nhl" and "_nhl_reference" in row else row.get("research_log")
     if not isinstance(log, dict):
         return []
     o = row["offer"]
@@ -533,12 +533,15 @@ def _bare_record(row, sport):
     # Carry that restriction into the shared adapter for both pick'em apps.
     if games and sport == "valorant" and row["research_log"].get("prior_only"):
         rec["history"]["prior_only"] = True
+    if games and sport == "nhl" and row.get("_nhl_reference"):
+        rec["history"]["nhl_position_reference"] = True
+        rec["history_until"] = row["period_until"]
     current_form = False
     if (sport == "cfb" and games and (row.get("quote") or {}).get("missing_reason") == "quote_differs"
             and os.environ.get("SCOUT_CFB_PRICE_FORM", "1") == "1"):
         from history_point.cfb_form import verified
         current_form = verified(row)
-    if games and not row["research_log"].get("prior_only") and not row["research_log"].get("late_roster_at") and (current_form or
+    if games and not row.get("_nhl_reference") and not row["research_log"].get("prior_only") and not row["research_log"].get("late_roster_at") and (current_form or
             (row.get("quote") or {}).get("missing_reason") not in (
                 "quote_differs", "forecast_stale", "identity_not_bound")):
         import workspace_points
@@ -920,7 +923,36 @@ def _ladder_record(row, sport, count):
     return rec
 
 
+def _nhl_references(checked, now):
+    """Validate the exact forward and both live offers. Do not create a research_log."""
+    from offer_contracts import nhl_position
+    anchors = {}
+    for row, why in checked:
+        if not why and "forecast" in row and row["offer"]["platform"] == "underdog":
+            rid = row["row_id"]
+            anchors[rid] = None if rid in anchors else row
+    out = []
+    for row, why in checked:
+        if not why:
+            if "_nhl_reference" in row or "period_until" in row:
+                row = {k: v for k, v in row.items() if k not in ("_nhl_reference", "period_until")}
+            if "nhl_position_form" in row and os.getenv("SCOUT_NHL_POSITION_FORM_1227", "1") == "1":
+                try:
+                    main = anchors.get(row["nhl_position_form"][1][0])
+                except (IndexError, KeyError, TypeError):
+                    main = None
+                verified = main and nhl_position.checked(row, main, now)
+                if verified:
+                    log, stop = verified
+                    row = dict(row, _nhl_reference=log, period_until=stop)
+        out.append((row, why))
+    return out
+
+
 def _without_period(row):
+    if "_nhl_reference" in row:
+        # Keep the independently verified full-game identity as before.
+        return {k: v for k, v in row.items() if k not in ("_nhl_reference", "nhl_position_form", "period_until")}
     return {k: v for k, v in row.items() if k not in ("research_log", "link", "period_until")}
 
 
@@ -982,7 +1014,8 @@ def _retire_periods(srv):
                 due = min(due, stop)
                 continue
             row = _without_period(item["row"])
-            rec = _ladder_record(row, "nhl", len(item["price_data"][1]))
+            rec = (_ladder_record(row, "nhl", len(item["price_data"][1]))
+                   if row.get("price_ladder_only") else _bare_record(row, "nhl"))
             index[key] = dict(item, row=row, rec=rec)
             retired += bool(item["rec"]["history"]["l10"])
         coverage = dict(s["coverage"])
@@ -1039,6 +1072,9 @@ def _build(srv, sport):
     open_until = 0
     shown, expired = {}, {}                  # per book: rows on the board / rows that aged out (newest observed_at)
     checked = [(row, _row_problem(row, sport, now)) for row in (doc.get("rows") or [])[:MAX_ROWS]]
+    if sport == "nhl" and any(not why and ("nhl_position_form" in row or "_nhl_reference" in row or "period_until" in row)
+                              for row, why in checked):
+        checked = _nhl_references(checked, now)
     shared = _shared_workload([row for row, why in checked if not why], sport)
     for row, why in checked:
         if why:
@@ -1182,14 +1218,19 @@ def _vlr_previous(row, games):
 def price_state(snap, book, rid):
     """A pinned card cannot outlive a shorter price, even during the shared card TTL."""
     x = (snap.get("index") or {}).get((book, rid))
-    if not x or not x.get("price_data"):
+    if not x:
         return ()
     row = x["row"]
     now = time.time()
-    current = prices.public(x["price_data"], row["offer"], now, _tab_deadline(row))
-    key = (("prices", x["price_data"][0], len(current)),)
+    key = ()
+    if x.get("price_data"):
+        current = prices.public(x["price_data"], row["offer"], now, _tab_deadline(row))
+        key = (("prices", x["price_data"][0], len(current)),)
     if now < row.get("period_until", 0):
-        key += (("period", row["research_log"]["nhl_1p"][0]),)
+        if row.get("_nhl_reference"):
+            key += (("position", row["nhl_position_form"][0]),)
+        elif x.get("price_data"):
+            key += (("period", row["research_log"]["nhl_1p"][0]),)
     return key
 
 
@@ -1204,10 +1245,10 @@ def line_doc(srv, sport, book, rid, snap=None):
     ladder = prices.public(x["price_data"], row["offer"], now, _tab_deadline(row)) if x.get("price_data") else []
     if extra and not ladder:
         return 404, {"error": "offer_unavailable"}
-    if extra and "period_until" in row and now >= row["period_until"]:
+    if (extra or row.get("_nhl_reference")) and "period_until" in row and now >= row["period_until"]:
         # Drop only expired evidence, leaving the same still-open price.
         row = _without_period(row)
-        r = _ladder_record(row, sport, len(ladder))
+        r = _ladder_record(row, sport, len(ladder)) if extra else _bare_record(row, sport)
     options = {"price_ladder": ladder} if ladder else {}
     import workspace_h2h
     opp = r["player"].get("opponent")
@@ -1241,7 +1282,7 @@ def line_doc(srv, sport, book, rid, snap=None):
                         context.extend(data)
             except (ValueError,KeyError,TypeError,IndexError,AttributeError,OverflowError):
                 pass
-        if games and sport in ("cfb","nhl") and row["research_log"].get("verified_splits"):
+        if games and sport in ("cfb","nhl") and (row.get("_nhl_reference") or row["research_log"].get("verified_splits")):
             market = row["offer"]["stat"]
             if sport=="cfb":
                 desc = ("Opening touchdown of the game. A pass goes to the receiver." if market=="first_td_scorer"
@@ -1262,6 +1303,10 @@ def line_doc(srv, sport, book, rid, snap=None):
                         if market in ("goals", "assists", "points") and row["offer"]["scope"]=="first_period"
                         else "Goals and assists on the power play, excluding shootouts.")
                 context.append({"label":"NHL scoring log","value":desc,"group":"Game log"})
+                if row.get("_nhl_reference"):
+                    context.append({"label":"Forward position", "group":"Game log",
+                                    "value":"The NHL and Underdog list different forward positions. "
+                                            "These shots are shown for comparison only."})
         if games and sport == "cod":
             if row["research_log"].get("active_series"):
                 context.append({"label":"Series in progress","group":"Game log",

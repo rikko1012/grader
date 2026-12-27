@@ -199,6 +199,12 @@ def _say(what):
     sys.stderr.write("  account deletion: " + what + "\n")
 
 
+def was_deleted(user):
+    """This account's data was deleted at some time (KEEP_S): the app may not open a new one by itself (apple_purchase.exchange).
+    None = the list cannot be read at the moment."""
+    return code(user) in _ST["gone"] if _load() else None
+
+
 def refused(user, at):
     """whop_auth and apple_purchase ask this for every cookie they open: is this sign-in from before the deletion?"""
     if not _load() or not _ST["gone"]:
@@ -372,6 +378,14 @@ def _alerts(user):
     root = wa.data_dir()
     if (Path(root) / "workspace_alerts.db").exists():
         workspace_alerts.subscription(root, wa.member_key(_sid(user)), False)
+        import notify
+        with workspace_alerts.connect(root) as db:                   # the choices, what was told and what still waits; makes no table of its own
+            notify.forget(db, wa.member_key(_sid(user)), everything=True)
+        try:
+            import notify_devices
+        except ImportError:                                          # no device channel in this build
+            return
+        notify_devices.remove(root, member=wa.member_key(_sid(user)))
 
 
 def _genie(user):
@@ -668,7 +682,7 @@ def drop_note(h):
 
 def _cookies(h, user):
     import reviews
-    names = [whop_auth.PKCE_COOKIE, reviews.NEXT_COOKIE, "pg_from", "scout_design", "scout_v3", "_wuid"]
+    names = [whop_auth.PKCE_COOKIE, reviews.NEXT_COOKIE, whop_auth.APPLE_NOTE, "pg_from", "scout_design", "scout_v3", "_wuid"]
     note = whop_auth._sign({"gone": code(user), "t": int(time.time())})
     secure = "Secure; " if (h.headers.get("X-Forwarded-Proto") or "").lower() == "https" else ""       # a copy without https: WebKit keeps no Secure cookie there
     return [f"{n}=; Max-Age=0; Path=/; Secure; SameSite=Lax" for n in names] + [f"{DONE_COOKIE}={note}; Max-Age=900; Path=/; HttpOnly; {secure}SameSite=Lax"]

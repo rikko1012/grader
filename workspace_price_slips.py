@@ -91,6 +91,7 @@ def positive_pool(legs, doc, horizon=20):
     """
     from workspace_books import _ts
     from workspace_ev import price_limits
+    from slip_quality import quote_end
     limits = price_limits()
     built = _ts(doc.get('as_of'))
     elapsed = time.time()-built if built is not None else float('inf')
@@ -107,6 +108,8 @@ def positive_pool(legs, doc, horizon=20):
     rows = _price_rows(doc.get('rows') or ())
     out = []
     for leg in legs:
+        if quote_end(leg) <= built + elapsed + horizon:
+            continue
         if leg.get('board'):          # gen-2: price-based slips keep to the sport's own live letters
             continue
         r = rows.get(_price_key(leg))
@@ -127,7 +130,7 @@ def positive_pool(legs, doc, horizon=20):
 def ev_expiry(legs, doc):
     """Earliest actual book or offer deadline, including the generator's
     existing lead before lock. Every selected leg needs its own evidence."""
-    from slip_quality import LEAD_S
+    from slip_quality import LEAD_S, quote_end
     from workspace_books import _ts
     from workspace_ev import price_limits
     built = _ts(doc.get('as_of'))
@@ -140,6 +143,12 @@ def ev_expiry(legs, doc):
         r = rows.get(_price_key(leg))
         if not offer_matches(leg, r) or not r.get("sources"):
             return None
+        if "quote_until" in leg:
+            # A newer board can shorten a price without changing the kickoff.
+            end = quote_end(leg)
+            if not end:
+                return None
+            out.append(end)
         for field in ("lock_utc", "start_utc", "offer_until"):
             if r.get(field) is not None:
                 at = _ts(r[field])

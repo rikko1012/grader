@@ -75,6 +75,67 @@ def test_hidden_and_other_sports_do_not_consume_a_retry(tmp_path):
 """, tmp_path)
 
 
+BOARD = QUEUE + cut(RESEARCH, "   function fetchTeam()", "   let refreshPrice=")
+
+
+@pytest.mark.parametrize("failure,wait", [
+    ("busy(6000)", 6000), ("busy(47000)", 47000),
+    ("Promise.reject({status:429,retryAt:now+9500})", 9500),
+    ("Promise.reject({name:'AbortError'})", 4000),
+])
+def test_returning_to_visible_games_uses_the_team_retry_deadline(tmp_path, failure, wait):
+    run(ENGINE + BOARD + """
+(async()=>{
+  const wait=""" + str(wait) + """, start=now;
+  opened='';H.view='games';reply=()=>""" + failure + """;
+  fetchTeam();await flush();
+  H.sport='nfl';await step(wait-1);
+  H.sport='nba';fetchTeam();fetchTeam();await flush();
+  assert.equal(calls.length,1);
+  H.sport='nfl';await step(1);assert.equal(calls.length,1);
+  // Switching sports does not produce visibilitychange or online.
+  reply=s=>Promise.resolve(answer(s));H.sport='nba';
+  fetchTeam();fetchTeam();await flush();
+  assert.deepEqual(calls,[['nba',start],['nba',start+wait]]);
+  assert.equal(cache.get(oddsPath('nba')).data.sport,'nba');
+  assert.ok(teamOdds(row));
+})();
+""", tmp_path)
+
+
+def test_team_retries_shared_with_all_stop_at_the_original_budget(tmp_path):
+    run(ENGINE + BOARD + """
+(async()=>{
+  opened='';H.view='games';reply=()=>busy();
+  fetchTeam();await flush();
+  for(const wait of [4000,8000,16000]){
+    H.sport='nfl';await step(wait);
+    H.sport='all';fetchTeam();fetchTeam();await flush();
+  }
+  assert.equal(calls.length,4);
+  await step(59999);fetchTeam();await flush();assert.equal(calls.length,4);
+  await step(1);assert.equal(calls.length,4); // No fourth retry timer.
+  reply=s=>Promise.resolve(answer(s));fetchTeam();await flush();
+  assert.equal(calls.length,5);assert.ok(teamOdds(row));
+})();
+""", tmp_path)
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_return_after_refusal_does_not_replay_team_read(tmp_path, status):
+    run(ENGINE + BOARD + """
+(async()=>{
+  opened='';reply=()=>busy();
+  fetchTeam();await flush();
+  reply=()=>Promise.reject({status:""" + str(status) + """});
+  await step(4000);assert.equal(calls.length,2);
+  H.sport='nfl';await step(60000);
+  H.sport='nba';fetchTeam();await flush();
+  assert.equal(calls.length,2);assert.equal(teamOdds(row),null);
+})();
+""", tmp_path)
+
+
 def test_busy_refresh_does_not_extend_expiry_lock_or_authorization(tmp_path):
     run(ENGINE + """
 (async()=>{

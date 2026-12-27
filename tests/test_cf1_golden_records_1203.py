@@ -63,8 +63,19 @@ def test_nba_records_x_and_cards_are_byte_identical_to_the_reviewed_branch_golde
     out = recs.run(json.loads(json.dumps(b)), json.loads(json.dumps(ms)))
     gold = BR["golden_records_nba"]
     assert sorted(out) == sorted(gold) and BR["main_sha"] == FIX["main_sha"]
-    for k in sorted(gold):
-        assert [_h(_plain(x) if k == "records" else x) for x in out[k]] == gold[k], k
+    # Auto-build now retains the original price veto and cap privately.
+    # Require both exact sets of fields before comparing the old wire hashes.
+    signals = [q["x"] for m in ms for q in m["q"]]
+    private = [dict(x) for x in out["x"]]
+    assert len(signals) == len(private) == len(gold["x"])
+    for i in (16, 18, 21):
+        assert signals[i]["pe"] is False and out["records"][i]["scout"]["no_stake"] == "no_edge"
+        assert private[i].pop("pe") is False
+    for i in (17, 19, 20):
+        assert private[i].pop("gen_hold") == signals[i]["b"] == "cap"
+    assert [_h(x) for x in private] == gold["x"]
+    assert [_h(_plain(x)) for x in out["records"]] == gold["records"]
+    assert [_h(x) for x in out["cards"]] == gold["cards"]
 
 
 def test_binding_default_changes_only_the_thirteen_legacy_stakes_and_their_wording(monkeypatch):

@@ -187,6 +187,8 @@ def _read(con, players, cutoff, deadline, window=None, *, retain=True):
         values = [(*r, imported.get(r[5])) for r in recent.get(player, ())]
         if window is not None and retain:
             window.cache(player, values, cutoff)
+        elif hasattr(window, "mark_complete"):
+            window.mark_complete(player, values, cutoff)
         out[player] = select(values, cutoff)
     return out
 
@@ -227,6 +229,8 @@ def _ranked(con, recent, imported, players, cutoff, window, deadline, *, retain=
         values = [(*r[:6], payload[r[4]], r[7]) for r in chosen.pop(player)]
         if retain:
             window.cache(player, values, cutoff, before_trim=trimmed.get(player, 0))
+        elif hasattr(window, "mark_complete"):
+            window.mark_complete(player, values, cutoff)
         out[player] = select(values, cutoff)
     return out
 

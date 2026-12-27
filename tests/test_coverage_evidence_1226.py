@@ -170,3 +170,29 @@ def test_single_transient_read_recovers_before_public_announcement():
         assert x.level == ("wrong" if dt == 300 else "good")
         assert not sw.update(state, {"coverage_nba": x}, NOW+dt)
     assert not state["open"]
+
+
+@pytest.mark.parametrize("n", [2, 5])
+def test_continued_missing_form_names_at_most_three_markets_and_recovers(n):
+    memory = {}
+    stats = ["pass_att", "pass_int", "pass_cmp", "pass_yds", "rush_att"][:n]
+    rows = [sample("nfl", rid=f"private-offer-{i}") for i in range(n)]
+    for stat, row in zip(stats, rows):
+        row.update(inventory_only=True, research_only=True, slip_ok=False)
+        row["market"].update(stat=stat, period="q1")
+    keys = sorted(f"prizepicks|{stat}|q1" for stat in stats)
+
+    def check(batch, dt):
+        board = summary(*batch, sport="nfl", at=NOW + dt)
+        return audit.assess("nfl", board, memory, NOW + dt, 3600)
+
+    clean = deepcopy(rows)
+    check(clean, 0)
+    remove(rows, "history", n)
+    assert check(rows, 300)[0] == "wrong"
+    level, note, pending = check(rows, 600)
+    assert level == "wrong" and pending
+    assert f"Missing recent form for {n} previous markets ({', '.join(keys[:3])})" in note
+    assert all(k not in note for k in keys[3:])
+    assert "private-offer" not in note and "private-id" not in note
+    assert check(clean, 900)[0] != "wrong"

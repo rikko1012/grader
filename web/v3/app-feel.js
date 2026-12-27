@@ -24,6 +24,17 @@
   function up(n, q) { return n && n.closest ? n.closest(q) : null; }
   function make(cls, html) { var n = D.createElement('div'); n.className = cls; n.setAttribute('aria-hidden', 'true'); if (html) n.innerHTML = html; return n; }
   function still() { return CALM.matches || !PHONE.matches; }
+  /* At the app's compact viewport a 44px button is only 33 points wide. Use the
+     actual scale, not the user agent alone. A browser, a Home Screen shortcut
+     or an app running at full scale keeps the original member layout. */
+  if (root.hasAttribute('data-pg-iphone') && W.visualViewport) {
+    function measureControls() {
+      var scale = W.visualViewport.scale;
+      root.toggleAttribute('data-fe-fit', scale > 0 && scale < .92);
+    }
+    measureControls();
+    on(W.visualViewport, 'resize', measureControls);
+  }
   /* launch-1225 "throw" (html[data-launch]): a sheet goes where it was thrown. A finger's speed (px a ms, down is +) carries it on by speed x 499
      (.998/.002, how far iOS lets a list coast); past the middle it goes, thrown up it stays */
   var THROW = (' ' + (root.dataset.launch || '') + ' ').indexOf(' throw ') >= 0, COAST = 499;
@@ -388,6 +399,7 @@
       moves.forEach(function (m) { m.stop(); });
       moves = [];
       dim.hidden = true;
+      delete detail.__appClosing;
       if (panel.style.pointerEvents) panel.style.pointerEvents = '';
     }
     /* from (none: where it stands) / to: how far off to the right the card is, 0 to 1. The board goes a quarter as far and darkens. All
@@ -415,6 +427,9 @@
       if (panel.hidden || visit || still() || !detail.querySelector(CLOSE)) return false;
       out = true;
       slide(null, 1, 300, gone);
+      /* Keep the outgoing frame intact when the first research answer arrives mid-slide.
+         The hub still accepts the answer. halt clears this on every exit, including an interruption. */
+      detail.__appClosing = true;
       panel.style.pointerEvents = 'none';                    /* a quick tap is for the board under it */
       return true;
     }

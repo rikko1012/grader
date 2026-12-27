@@ -677,6 +677,7 @@
   document.addEventListener('visibilitychange', toForeground);
   window.addEventListener('online', toForeground);
   document.addEventListener('scout:session-ended', V.teamPrices.stop);
+  document.addEventListener('scout:account-changed', V.teamPrices.stop);
   window.addEventListener('pagehide', toClear);
   window.addEventListener('pageshow', function (ev) {
     if (ev.persisted && !toEnded) { toPaused = false; toForeground(); }

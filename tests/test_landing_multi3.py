@@ -130,6 +130,7 @@ def test_request_path_follows_the_switch_and_keeps_one_bytes_object(page, monkey
 def test_the_app_store_link_is_there_and_its_switch_gives_the_page_before(page, monkeypatch, round_1223):
     """The app is in the App Store since Dec 27, 2026 (UTC): "nothing to install" is gone everywhere. SCOUT_LAUNCH_OFF=store = the page before, on the
     very next request."""
+    monkeypatch.setenv("SCOUT_SEO", "1")
     monkeypatch.setenv("SCOUT_LANDING_1223", round_1223)
     monkeypatch.setenv("SCOUT_HOME_HERO", round_1223)
     for k in ("SCOUT_LAUNCH_ON", "SCOUT_LAUNCH_OFF"):
@@ -142,17 +143,30 @@ def test_the_app_store_link_is_there_and_its_switch_gives_the_page_before(page, 
     assert NEW3.split('"')[0] in off and len(re.findall("(?i)nothing to install", words(off))) >= 2 and "App Store" not in off and "apps.apple.com" not in off
     monkeypatch.delenv("SCOUT_LAUNCH_OFF")
     on = get()                                                       # the kept page does not win
-    assert set(re.findall(r'<a[^>]*href="(https://apps\.apple\.com[^"]*)"', on)) == {landing_multi3.STORE_URL} and on.count(landing_multi3.STORE_URL) == 3
-    assert "apps.apple.com" not in "".join(re.findall(r'<script type="application/ld\+json">.*?</script>', on, re.S))      # search engines read the words, no tags
+    assert re.findall(r'<a[^>]*href="(https://apps\.apple\.com[^"]*)"', on) == [landing_multi3.STORE_URL] * 3
+    graph = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', on, re.S)[1])["@graph"]
+    nodes = {n["@type"]: n for n in graph}
+    assert nodes["WebSite"]["about"][1]["installUrl"] == landing_multi3.STORE_URL
+    assert json.dumps(graph).count("apps.apple.com") == 1   # only installUrl, no links in the FAQ or web offers
     assert not re.search("(?i)to install", on) and all(raw.count(old) == 1 and on.count(now) >= 1 for old, now in landing_multi3.STORE)
     assert not hits(words(on)) and "App Store" in words(on)
-    back = on
+    back = on.replace(',"about":' + seo.ld_json(nodes["WebSite"]["about"]), "")
+    if round_1223 == "1":
+        # Undo the launch metadata and matching SoftwareApplication description only.
+        back = back.replace(f'<meta name="twitter:image:alt" content="{landing_multi3._SHARE_ALT}">', "")
+        for tag in ("description", "og:description", "twitter:description", "og:image:alt", "og:image", "twitter:image"):
+            expr = r'<meta (?:name|property)="' + tag + r'" content="([^"]+)">'
+            before, after = re.findall(expr, off), re.findall(expr, on)
+            assert len(before) == len(after) == 1 and before != after, tag
+            back = back.replace(after[0], before[0])   # same URL and description in both sets of tags
     for old, now in landing_multi3.STORE:                            # nothing else changed (the questions for search engines follow the page)
         back = back.replace(now, old)
-    assert back.count(landing_multi3.STORE_CSS) == 1
-    back = back.replace(landing_multi3.STORE_CSS, "")
-    # the words alone for search engines: the same sentence without its link
-    back = back.replace("and on iPhone from the App Store.", "@").replace("Prop Grader runs in your browser on phone and desktop, @", "Prop Grader runs in your browser on phone and desktop. There is nothing to install.")
+    bar, rules = landing_multi3._ios_header('data-hh="1"' in on)
+    assert on.count(bar) == on.count(rules) == 1 and 'id="iphone-install"' in bar
+    assert back.count(landing_multi3._STORE_META) == 0
+    back = back.replace(rules, "").replace(bar, "")
+    # The JSON-LD FAQ uses the same exact words as the phone and plan answers.
+    back = back.replace(re.sub(r"<[^>]*>", "", landing_multi3._STORE_FAQ), landing_multi3._STORE_PHONE)
     assert back == off
     monkeypatch.setenv("SCOUT_LAUNCH_OFF", "store")
     assert get() == off
@@ -272,7 +286,9 @@ def test_head_plans_checkout_and_legal_links_are_the_earlier_pages(page, monkeyp
     def head(s):
         h = s[:s.index("</head>")]
         return (re.findall(r"<title>.*?</title>", h), re.findall(r'<meta (?:name|property)="[^"]+" content="[^"]*">', h), re.findall(r'<link rel="(?:canonical|icon|manifest|apple-touch-icon)"[^>]*>', h))
-    assert head(new) == head(old)
+    banner = '<meta name="apple-itunes-app" content="app-id=6849933534">'
+    assert new.count(banner) == 1 and banner not in old
+    assert head(new.replace(banner, "")) == head(old)
     grid = lambda s: re.search(r'<ul class="pk".*?</ul>', s, re.S).group(0)         # noqa: E731
     assert grid(new) == grid(old)
     foot = lambda s: re.search(r'<nav aria-label="Footer">.*?</nav>', s, re.S).group(0)  # noqa: E731

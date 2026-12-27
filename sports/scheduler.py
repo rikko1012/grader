@@ -1372,12 +1372,12 @@ class Scheduler:
                 {"new-sports-quotes", "new-sports-underdog"}) or st.get("next_carry")
                 or not _flag_on("SPORTS_MEMBER_FIRST_1213", True)):
             return
-        sport = self._member_receipt(t, st["every_s"], 900)
+        sport = self._member_receipt(t, st["every_s"], 900, boot=st)
         if sport:
             st["next_start"] = t
             st["member_resume"] = sport
 
-    def _member_receipt(self, t, min_age, max_age):
+    def _member_receipt(self, t, min_age, max_age, *, boot=None):
         import json
         from sports.new_sports.catalog import NEW_SPORTS
         root = Path(self.runs_path).parent / "new_sports"
@@ -1395,6 +1395,16 @@ class Scheduler:
                     continue
                 if min_age <= t - doc["checked_at"] < max_age:
                     return sport
+                # The verified write can finish much later than the board's
+                # data clock. Keep the ordinary stagger for a recent write.
+                if (boot is not None and 0 <= t - doc["checked_at"] < min_age
+                        and _flag_on("SPORTS_MEMBER_BOOT_TIE_1227", True)):
+                    stamp = doc.get("built_at")
+                    if isinstance(stamp, str) and stamp[10:11] == "T" and stamp.endswith(("+00:00", "Z")):
+                        built = _iso_ts(stamp)
+                        if (built is not None and 60 <= t - built < 180
+                                and 0 <= doc["checked_at"] - built <= 90):
+                            boot["member_tie_until"] = max(boot.get("member_tie_until", 0), built + 180)
             except (OSError, ValueError, OverflowError, RecursionError):
                 continue
         return None
@@ -1583,6 +1593,25 @@ class Scheduler:
             if rec.get("started") is not None:
                 cuts += 1
                 st["restart_cuts"] = cuts               # ops (additive)
+            if (name == "ingest-kalshi" and self.catchup_1222
+                    and (due > t or "deferred_due" in rec) and type(doc.get("v")) is int and doc["v"] == 1
+                    and "started" not in rec and "cuts" not in rec
+                    and ("deferred_due" not in rec or num(rec["deferred_due"]) == due)):
+                # TABLE_AGAIN keeps its normal boot start. Preserve only a completed
+                # short deferral that had already used its retry. A second restart
+                # must revalidate the same worker receipt against the original due.
+                done = num(rec.get("deferred_at"))
+                recent = st.get("recent_ran_s") or ()
+                if (done and 0 < done <= at and 0 < due - done <= 4020 and t - done < 7200
+                        and ("ok" not in rec or (ok and 0 < ok < done))
+                        and len(recent) == RECENT_RUNS and max(recent) <= 60):
+                    from . import kalshi_cycle
+                    cycle = kalshi_cycle.last_cycle()
+                    checked = num(cycle.get("checked_at")) if isinstance(cycle, dict) else None
+                    if (checked and cycle.get("state") == "deferred" and num(cycle.get("next_retry")) == 0
+                            and 0 < checked <= min(t, done + .1)
+                            and done - recent[-1] - .2 <= checked and (ok is None or ok < checked)):
+                        st.update(deferred_carry_at=done, deferred_due=due)
             if due > t:
                 if self.specs[name].get("collector") or name in TABLE_AGAIN:
                     continue                            # the app reads follow every start at once, as before
@@ -1595,7 +1624,7 @@ class Scheduler:
                 continue
             self._table.setdefault(name, {})["cuts"] = cuts
             if (name == "ingest-kalshi" and self.catchup_1222 and not cuts and doc.get("v") == 1
-                    and rec.get("started") is None and not rec.get("cuts")):
+                    and rec.get("started") is None and not rec.get("cuts") and "deferred_due" not in rec):
                 # A restart used to forget why a short, fully deferred pass
                 # left the last good price unchanged. Match the completed
                 # child to the same worker cycle before recovering priority.
@@ -1652,7 +1681,11 @@ class Scheduler:
                     if st["failures_in_a_row"]:
                         a = min(a, (st.get("last_exit") or {}).get("at") or a)
                     rec["due"] = round(a, 1)
-                    if name == "ingest-kalshi" and self.catchup_1222 and self._deferred_kalshi(st, t):
+                    if (name == "ingest-kalshi" and self.catchup_1222 and st.get("deferred_due")
+                            and 0 <= t - st["deferred_carry_at"] < 7200):
+                        rec.update(due=st["deferred_due"], deferred_due=st["deferred_due"],
+                                   deferred_at=st["deferred_carry_at"])
+                    elif name == "ingest-kalshi" and self.catchup_1222 and self._deferred_kalshi(st, t):
                         done = (st.get("last_exit") or {}).get("at") or st.get("deferred_carry_at")
                         if done and 0 < done <= a and 0 <= t - done < 7200:
                             rec["deferred_at"] = round(done, 1)
@@ -1740,6 +1773,9 @@ class Scheduler:
     def _starve_ns(self, name):
         """The time the starve rule counts from: next_start, or the anchor carried over a restart when earlier."""
         ns = JOBS[name]["next_start"]
+        if (name == "ingest-kalshi" and JOBS[name].get("deferred_due")
+                and self._deferred_kalshi(JOBS[name], self.now())):
+            return JOBS[name]["deferred_due"]
         c = self._carry.get(name)
         return ns if (c is None or ns is None) else min(ns, c)
 
@@ -1901,7 +1937,7 @@ class Scheduler:
         if job.get("last_exit"):
             return job.get("rate_deferred") and job["last_exit"].get("code") == 0
         done = job.get("deferred_carry_at")
-        return done is not None and 0 <= now - done < 7200
+        return done is not None and 0 <= now - done < 7200 and now >= job.get("deferred_due", done)
 
     @staticmethod
     def _prior_kalshi(job, now):
@@ -2398,6 +2434,17 @@ class Scheduler:
                 break
         self._due_urgent = {n for n in out if not priorities[n][0]}
         out.sort(key=priorities.__getitem__)
+        # All three readers normally fall due together 23 s after boot.
+        # Use only an exact nonurgent tie on the first turn, before expiry.
+        member = "new-sports-member"
+        if (member in priorities and t < JOBS[member].get("member_tie_until", 0)
+                and not JOBS[member]["starts"] and not JOBS[member]["failures_in_a_row"]
+                and member not in self._due_urgent):
+            i = out.index(member)
+            while (i and out[i - 1] in ("soccer-history", "tennis-history")
+                   and priorities[out[i - 1]] == priorities[member]):
+                out[i - 1], out[i] = out[i], out[i - 1]
+                i -= 1
         # A restart resets next_start, even for a settlement already waiting
         # behind the model. Move only that first attempt, never past a price
         # reader or the launch tier for a board owed a fresh collector read.
@@ -2468,7 +2515,7 @@ class Scheduler:
             if (not self.catchup_1222 or "SPORTS_SCHED_KALSHI_TURN" in os.environ
                     or name != "model-forward" or not (self._deferred_kalshi(job, t) or self._prior_kalshi(job, t))
                     or max(rec) > 60
-                    or job.get("next_start") is None or t - job["next_start"] < 120):
+                    or job.get("next_start") is None or t - job.get("deferred_due", job["next_start"]) < 120):
                 return False
         key = (name, JOBS[name].get("next_start"))
         if self._kalshi_pass == key or self._fit_gate(k) is not None:
@@ -2572,6 +2619,7 @@ class Scheduler:
         st.pop("board_wait_since", None)
         st.pop("turn_wait_since", None)
         st.pop("deferred_carry_at", None)
+        st.pop("deferred_due", None)
         st.pop("deferred_scan_at", None)
         self._carry.pop(name, None)                     # hist-starve-1211: the carried wait ends at the first start
         self._next_drain.pop(name, None)                # sched-sweep-1212: so does the carried drain clock
@@ -2661,6 +2709,7 @@ class Scheduler:
             # A spawn failure also ends the prior claim, before start() can clear it.
             st.pop("deferred_scan_at", None)
             st.pop("deferred_carry_at", None)
+            st.pop("deferred_due", None)
             st["rate_deferred"]=no_quotes
         if rc == 0 and not no_quotes:
             st["last_ok_at"] = self.now()

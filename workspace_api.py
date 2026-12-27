@@ -166,7 +166,7 @@ def line_timing():
             "by_history": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9)} for k, v in by_hist.items()},
             "steps": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9), "max": max(v)} for k, v in steps.items()},
             "slowest": sorted(rows, key=lambda r: -r["total_ms"])[:15], "card_warm": dict(CARD_WARM, on=card_warm_on(), cards_ready=__import__("card_ready").stats())}
-_HITS = {"recheck": {}, "track": {}, "state": {}, "mine": {}, "genie": {}, "genie_ai": {}, "genie_ask": {}, "generate": {}, "build_games": {}, "advice": {}, "report": {}, "review_ask": {}}
+_HITS = {"recheck": {}, "track": {}, "state": {}, "mine": {}, "genie": {}, "genie_ai": {}, "genie_ask": {}, "generate": {}, "build_games": {}, "advice": {}, "report": {}, "review_ask": {}, "notify": {}}
 _ST = {"store": None, "test_store": None}
 _ST_LOCK = threading.Lock()
 _SNAP = {"at": 0.0, "body": None, "index": {}, "props": {}, "last": {}, "doc": None, "gen": 0, "feeds": {}}
@@ -353,6 +353,7 @@ def reset():
     _LAST_BANDS.clear()
     build_modes._KEPT.clear()
     POOL_TIMES.clear()
+    GEN_STOPS.clear()
     _POOLS_DUE.clear()
     _TABLE_READS.update(failed=(), at=0.0, times={})
     AUTOBUILD_WARM.update(boot_done=False, boot_s=None, boot_stages=None, refreshes=0, last_refresh_s=None, last_at=None, fail_streak=0,
@@ -770,10 +771,22 @@ def _build(srv):
     if _SNAP["body"] == body:
         body = _SNAP["body"]                    # identical bytes: the same object, so nothing is compressed again
     import publication_watch
-    audit = publication_watch.advance(_SNAP, records, time.time())
-    _SNAP.update(at=time.time(), body=body, index=index, props=props, research_cards=research,
-                 held_stats=held_stats, hold_rev=publication_watch.hold_revision(_SNAP, index, body, cs2=True, held_stats=held_stats),
-                 publication_watch=audit, feeds=feeds, gen=_SNAP["gen"] + 1, ua=units_all.key())
+    now, ua = time.time(), units_all.key()
+    audit = publication_watch.advance(_SNAP, records, now)
+    rev = publication_watch.hold_revision(_SNAP, index, body, cs2=True, held_stats=held_stats)
+    # A successful poll of the identical CS2 state updates its read time
+    # and audit. Only a new publication invalidates concurrent selections.
+    # Compare the private input order too, since ranking can use tie order.
+    previous = _SNAP.get("index")
+    same = (not failed and all(f["state"] == "ok" for f in feeds.values())
+            and body is _SNAP["body"] and 0 < len(index) <= 2048
+            and 0 <= now - _SNAP["at"] < SNAP_MAX_AGE_S and _SNAP.get("price_due") is None
+            and ua == _SNAP.get("ua") and rev == _SNAP.get("hold_rev") and held_stats == _SNAP.get("held_stats")
+            and feeds == _SNAP.get("feeds") and props == _SNAP.get("props") and research == _SNAP.get("research_cards")
+            and index == previous and all(a == b for a, b in zip(index, previous)))
+    _SNAP.update(at=now, body=body, index=previous if same else index, props=props, research_cards=research,
+                 held_stats=held_stats, hold_rev=rev, publication_watch=audit, feeds=feeds,
+                 gen=_SNAP["gen"] if same else _SNAP["gen"] + 1, ua=ua)
     if _HITS_FILL["srv"] is not None:              # site audit N3: once /hits is read here, each new board is filled in the background
         _hits_kick(srv, _SNAP)
     return 200, body
@@ -1904,6 +1917,9 @@ def get_me(h, srv, q, member, scratch, name):
     expansion = [s for s in ('soccer', 'tennis') if os.getenv(f'SCOUT_{s.upper()}_ENABLED') == '1']
     sports, new = access(h, srv, q), {}
     __import__("league_ready").used()                   # boards-1223: the app was opened, a league is tapped next
+    notify = __import__("notify").features(h, member, scratch, data_dir())      # notify-1227: absent when SCOUT_NOTIFY is off
+    if notify:
+        __import__("notify").opened(data_dir(), member, session.get("user"), [s for s, yes in sports.items() if yes])
     discovery_pending = False
     if _new_on():
         # ns-member-1: a switched-on new sport is listed (tab + label) only while its snapshot is current and not empty - never an
@@ -1929,6 +1945,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      "public_record": os.environ.get('SCOUT_PUBLIC_RECORD') == '1' and srv.record_page_on(),
                                      **({"reviews": True} if _reviews_page_on() else {}),
                                      "background_alerts": not apple_member and bool(workspace_alerts.configured()),
+                                     **notify,
                                      **({"apple_member": True} if apple_member else {}),
                                      **({"old_member_labels": True} if not _member_labels_on() else {}),   # ml-1204 rollback only
                                      "market_tools": os.getenv('SCOUT_MARKET_TOOLS')=='1', "book_links": bool(srv.PP_OPEN_LINK),
@@ -2260,10 +2277,18 @@ def get_pickem_ev(h, srv, q, member, scratch, name):
     if not workspace_ev.enabled():
         return h.send(404, {"error": "not found"})
     try:
-        st, body = workspace_ev.shared(srv, q, access(h, srv, q))
+        answer = workspace_ev.shared(srv, q, access(h, srv, q))
+        st, body = answer
     except Exception:                                  # noqa: BLE001 - the board stays usable without it
         return h.send(503, {"error": "pickem_ev_unavailable"})
+    # Only the visible prices page opts into a delayed read. No pending response
+    # for a repricing failure, a slip check, or the final attempt. The shared
+    # admission counters and backoff still include every refused build.
+    if q.get("ev_wait") == "1" and answer is getattr(srv, "_ADMISSION_BUSY", None):
+        return h.send(202, {"state": "pending", "retry_after_s": 5}, headers={"Retry-After": "5"})
     if st == 503 and body == b'{"error":"temporarily_busy"}':
+        if q.get("ev_wait") in ("0", "1"):
+            return h.send(503, {"error": "ev_busy"})  # the page owns the retry budget
         return h.send(503, {"error": "busy"})  # bounded GET retry, no replay of a generation action
     if st != 200:
         return h.send(503, {"error": "pickem_ev_unavailable"})
@@ -3923,7 +3948,7 @@ POOL_MAX_AGE_S = 120                    # workspace_sports.check_leg: a snapshot
 # (workspace_expansion.check_leg), CS2 SNAP_MAX_AGE_S (check_leg here). A healthy snapshot is rebuilt every few seconds, so these
 # remove nothing while sources answer (tests/test_autobuild_stages.py: the pool is identical); during an outage they stop the pool
 # offering lines that every recheck refuses. Rollback AUTOBUILD_POOL_AGE_MORE=0 (read per request).
-AGED_MORE = {"soccer": 120, "tennis": 120, "cs2": SNAP_MAX_AGE_S}
+AGED_MORE = {"soccer": 120, "tennis": 120, "cs2": SNAP_MAX_AGE_S, "dota": 120}  # workspace_dota.SNAP_MAX_AGE_S
 
 
 def aged_out_on():
@@ -4051,6 +4076,8 @@ def _pool_matches(hit, snap, sport, grades=True):
     if sport in NEW_SPORTS:                         # gen-1: made from the board as members read it, so also from these very grades
         return len(hit) > 5 and hit[5] == grade_every.mark(sport)
     # Private version proofs may change while the displayed bytes are reused.
+    if sport == "cs2":
+        return len(hit) > 5 and hit[5] == (snap.get("gen"), id(snap.get("index")))
     return sport not in ("nba", "nfl") or (len(hit) > 5 and hit[5] is snap.get("index"))
 
 
@@ -4182,7 +4209,11 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
                     if source_event != leg["event"] and canon.get(source_event) == leg["event"]:
                         leg["source_event"] = source_event
         _SLIP_RESERVE[sport] = (legs, spare)
-        _SLIP_POOL[sport] = (body, table, legs, why, books, made if sport in NEW_SPORTS else snap.get("index") if sport in ("nba", "nfl") else None,
+        # The CS2 pool reads private fields such as graded_line. Keep only
+        # the publication identity, never a previous board or its rows.
+        proof = (made if sport in NEW_SPORTS else (snap.get("gen"), id(snap.get("index"))) if sport == "cs2"
+                 else snap.get("index") if sport in ("nba", "nfl") else None)
+        _SLIP_POOL[sport] = (body, table, legs, why, books, proof,
                              *(() if sport in NEW_SPORTS else (made if gen_sports.board_on() else "off",)), feed_states, sq.source_holds_on())
         _pool_time(sport, laps + [time.perf_counter()])
         if books_out is not None:
@@ -4263,7 +4294,13 @@ def _held_legs(sport, legs):
     line its app has pulled, moved or repriced since the last full board."""
     import self_audit
     import workspace_listings
-    return workspace_listings.drop_legs(sport, self_audit.drop_legs(sport, legs))
+    rows = workspace_listings.drop_legs(sport, self_audit.drop_legs(sport, legs))
+    # A cached pool can outlast one offer without any change to its source.
+    # This applies to regular and reserve legs, positive EV and final delivery.
+    now = datetime.now(timezone.utc).timestamp()
+    if any("quote_until" in leg and sq.quote_end(leg) <= now for leg in rows):
+        return [leg for leg in rows if sq.quote_end(leg) > now]
+    return rows
 
 
 # owner 2026-11-16: "awper hs are costing alot of slips add a filter to disable them when people have cs2 enabled in slip studio".
@@ -4640,7 +4677,18 @@ def _gen_aged(sport, snap, now):
     return limit is not None and now - (snap.get("at") or 0) > limit
 
 
-def _gen_publication(sports, sources=None):
+def _gen_slot(sport):
+    if sport == "cs2":
+        return _SNAP
+    slots = getattr(_adapter(sport), "_SNAP", None) or {}
+    return slots if sport in ("dota", "lol") else slots.get(sport) or {}
+
+
+def _gen_revision(snap):
+    return snap.get("gen"), id(snap.get("body")), id(snap.get("index"))
+
+
+def _gen_publication(sports, sources=None, parts=None):
     """Fingerprint the participating publications without opening a board.
     Use the exact shallow copies the leader used, or just the published slots
     on a cache hit. An absent board does not trigger a cold read here."""
@@ -4651,11 +4699,8 @@ def _gen_publication(sports, sources=None):
     for sport in sports:
         if sources is not None and sport in sources:
             snap = sources[sport]
-        elif sport == "cs2":
-            snap = _SNAP
         else:
-            slots = getattr(_adapter(sport), "_SNAP", None) or {}
-            snap = slots if sport in ("dota", "lol") else slots.get(sport)
+            snap = _gen_slot(sport)
         snap = snap or {}
         aged = _gen_aged(sport, snap, now)
         due = snap.get("price_due")
@@ -4663,15 +4708,37 @@ def _gen_publication(sports, sources=None):
         app = (id(view.get("cards")), id(view.get("omit")), id(view.get("payouts")),
                view.get("full_at"), now < (view.get("stop") or 0)) if view else None
         feeds = _gen_feeds(snap)
-        stamp.append((sport, snap.get("gen"), id(snap.get("body")), id(snap.get("index")),
+        stamp.append((sport, *_gen_revision(snap),
                       grade_every.mark(sport), feeds, app, aged, due is not None and now >= due))
+    if parts is not None:
+        parts.extend(stamp)
     return hashlib.sha256(repr(stamp).encode()).digest()
 
 
-def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None):
+def _gen_stop(reason, sport=None):
+    # Fixed labels only. The temporary comparison inputs stay on the stack.
+    if sport not in SLIP_SPORTS and sport not in NEW_SPORTS:
+        sport = None
+    GEN_STOPS.append({"at": round(time.time(), 1), "sport": sport, "reason": reason})
+
+
+def _gen_changed(before, after):
+    """Report the first difference observed by the check, without a later reread."""
+    if before[:2] != after[:2]:
+        return _gen_stop("hold_policy")
+    for a, b in zip(before[2:], after[2:]):
+        if a != b:
+            for i, name in enumerate(("board", "board", "index", "grades", "feed", "inventory",
+                                      "age", "price_due"), 1):
+                if a[i] != b[i]:
+                    return _gen_stop(name, a[0])
+    return _gen_stop("publication")
+
+
+def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None, parts=None):
     # A definitive withdrawal while the search ran already supersedes its
     # answer. Recheck just the selected legs before recording the batch.
-    stamp = _gen_publication(sports, sources)
+    stamp = _gen_publication(sports, sources, parts)
     for sport, snap in sources.items():
         selected = snap and snap.get("_selection")
         if selected is not None:
@@ -4679,6 +4746,8 @@ def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None):
             # Never stamp an old search with that newer publication.
             grade = grade_every.mark(sport) if sport in NEW_SPORTS or gen_sports.board_on() else "off"
             if selected != (grade, _gen_feeds(snap), sq.source_holds_on()):
+                if parts is not None:
+                    _gen_stop("pool", sport)
                 return None
     end, selected = valid_until if valid_until is not None else float("inf"), {}
     # Display fields can be omitted from the wire without weakening a lock.
@@ -4686,31 +4755,69 @@ def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None):
         for leg in slip["legs"]:
             selected.setdefault(leg["sport"], []).append(leg)
             start = sq._ts(leg.get("start"))
-            end = min(end, start.timestamp() - sq.LEAD_S if start else 0)
+            end = min(end, start.timestamp() - sq.LEAD_S if start else 0, sq.quote_end(leg))
             if leg["sport"] == "lol" and pool_age_lol_on():
+                import esports_stale
                 import workspace_lol
+                from math import nextafter
                 index = (sources.get("lol") or {}).get("index") or {}
-                checked = sq._ts((index.get((leg["book"], leg["row_id"])) or {}).get("checked"))
+                row = index.get((leg["book"], leg["row_id"])) or {}
+                checked = sq._ts(row.get("checked"))
                 end = min(end, checked.timestamp() + workspace_lol.QUOTE_MAX_AGE_S if checked else 0)
+                # Preflight includes the forecast limit itself. Use the next
+                # representable instant for the receipt's exclusive deadline.
+                until = esports_stale.lol_row_until(row.get("checked"), row.get("fresh_board"))
+                end = min(end, nextafter(until, float("inf")) if until is not None else 0)
     now = time.time()
+    # A successful poll can confirm the same state, but cannot restart
+    # the age limit of a batch already built from an earlier read.
+    cs2 = sources.get("cs2")
+    if cs2 and pool_age_more_on() and not _gen_aged("cs2", cs2, now):
+        end = min(end, (cs2.get("at") or 0) + AGED_MORE["cs2"])
     for sport, legs in selected.items():
         snap = sources.get(sport)
         if snap and _gen_aged(sport, snap, now):
+            if parts is not None:
+                _gen_stop("age", sport)
             return None
+        if sport in NEW_SPORTS:
+            # A pool can be reused when only private receipt times change.
+            # Bind this answer to the selected rows of its actual publication.
+            import workspace_newsports as newer
+            try:
+                built = sq._leg_epoch(snap["built_at"])
+                end = min(end, built + newer.SNAPSHOT_MAX_AGE_S if 0 < built <= now else 0)
+                for leg in legs:
+                    item = snap["index"][leg["book"], leg["row_id"]]
+                    end = min(end, newer._tab_deadline(item["row"]))
+            except (KeyError, TypeError, ValueError, AttributeError, OverflowError, OSError):
+                end = 0
         if len(_held_legs(sport, legs)) != len(legs):
+            if parts is not None:
+                _gen_stop("selected_offer", sport)
             return None
     if end <= datetime.now(timezone.utc).timestamp():
+        if parts is not None:
+            _gen_stop("deadline")
         return None
     result = _GeneratedBatch(json.dumps(doc, default=str, separators=(",", ":")), "utf8")
     result.receipt = (stamp, end)
     return result
 
 
-def _gen_current(body, sports):
+def _gen_current(body, sports, *, before=None):
     if not isinstance(body, _GeneratedBatch):
         return True
     stamp, end = body.receipt
-    return datetime.now(timezone.utc).timestamp() < end and stamp == _gen_publication(sports)
+    if not datetime.now(timezone.utc).timestamp() < end:
+        if before is not None:
+            _gen_stop("deadline")
+        return False
+    after = [] if before is not None else None
+    same = stamp == _gen_publication(sports, None, after)
+    if not same and before is not None:
+        _gen_changed(before, after)
+    return same
 
 
 def _gen_same_cs2(sources, slips):
@@ -4730,6 +4837,30 @@ def _gen_same_cs2(sources, slips):
             or index != live.get("index")):
         return sources
     return dict(sources, cs2=dict(cut, gen=live["gen"], index=live["index"]))
+
+
+def _gen_read_order(sports, table):
+    """Take cold sports boards before the faster esports publications.
+
+    Only scheduling hints from already published slots. No reads, waits,
+    retained snapshots or relaxation of the final publication check.
+    """
+    def cost(sport):
+        snap = _adapter(sport)._SNAP.get(sport) or {}
+        body = snap.get("body")
+        if not body:
+            return 0
+        cached = _SLIP_POOL.get(sport)
+        if cached and cached[1] is table and _pool_matches(cached, snap, sport):
+            return -1
+        return len(body)
+
+    # The shared adapters for soccer, tennis and the seven newer leagues
+    # use the same per-sport slots as NBA and NFL. The three single-board
+    # adapters publish more often. CS2 is taken in the consumption loop.
+    order = sorted((s for s in sports if s not in ("cs2", "lol", "dota")), key=cost, reverse=True)
+    order.extend(s for s in sports if s in ("dota", "lol"))
+    return order
 
 
 def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=None):
@@ -4764,18 +4895,17 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
             return "mode_" + mode["mode"]
         return None
 
-    # Cold NBA/NFL grading can span several CS2 publications. Take the
-    # shortest-lived snapshot last, once, then consume the same pools in
-    # the original order for ranking, reserve selection and provenance.
+    # Reading a large board (including CFB and NHL) can span a poll of an
+    # empty LoL slate. Stage each pool once, then consume in the member's
+    # order for ranking, reserves and provenance. Views own their snapshots.
     mixed = (log and mode is None and view is None and view_cuts is None and ev_doc is None
-             and "cs2" in o["sports"] and any(s in AGED_SPORTS for s in o["sports"])
-             and all(s in ("cs2", "lol", "nba", "nfl") for s in o["sports"]))
-    staged = {}
+             and len(o["sports"]) > 1)
+    staged, revisions = {}, {}
     if mixed:
-        for sport in o["sports"]:
-            if sport != "cs2":
-                at, counts, cuts = {}, {}, {}
-                staged[sport] = (_slip_pool(srv, sport, table, at, counts, cuts), at, counts, cuts)
+        for sport in _gen_read_order(o["sports"], table):
+            revisions[sport] = _gen_revision(_gen_slot(sport))
+            at, counts, cuts = {}, {}, {}
+            staged[sport] = (_slip_pool(srv, sport, table, at, counts, cuts), at, counts, cuts)
 
     for sport in o["sports"]:
         if sport in staged:
@@ -4784,6 +4914,8 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
             stages.update(counts)
             sources.update(cuts)
         else:
+            if mixed:
+                revisions[sport] = _gen_revision(_gen_slot(sport))
             got = (_slip_pool(srv, sport, table, snaps, stages, sources, view_cuts=view_cuts)
                    if view_cuts is not None else _slip_pool(srv, sport, table, snaps, stages, sources))
         if got is None:
@@ -4936,8 +5068,17 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
             for leg in slip['legs']:
                 leg['record'] = 'Ranked by book consensus at this exact line'
     cuts = _gen_same_cs2(sources, b["slips"]) if mixed else sources
-    batch = _gen_batch(doc, o["sports"], cuts, selected_slips=b["slips"], valid_until=deadline)
-    if batch is None or (mixed and not _gen_current(batch, o["sports"])):
+    before = [] if mixed else None
+    batch = _gen_batch(doc, o["sports"], cuts, selected_slips=b["slips"], valid_until=deadline, parts=before)
+    if batch is not None and mixed and missing:
+        # A missing pool supplies no snapshot. Its first publication can
+        # otherwise be stamped as searched while another sport is grading.
+        for part in before[2:]:
+            if part[0] in missing and revisions[part[0]] != part[1:4]:
+                _gen_stop("board", part[0])
+                batch = None
+                break
+    if batch is None or (mixed and not _gen_current(batch, o["sports"], before=before)):
         return (409 if ev_doc is not None else 503), b'{"error":"These lines changed. Refresh and generate again."}'
     if log:                                 # workspace_auto's background scan builds unlogged: the record keeps member-generated slips only
         _log_generated(srv, o, b["slips"], now, "ev-slips" if ev_doc is not None else "generate", table, sources, mode, b["shortage"])
@@ -5169,15 +5310,16 @@ def get_generate(h, srv, q, member, scratch, name, *, view=None):
                 st_, body = fetch(0)
             if st_ == 200 and not _gen_current(body, o["sports"]):
                 st_, failure = 503, "delivery_changed"
-                return h.send(503, {"code": "lines_changed", "error": "These lines changed. Refresh and generate again."})
-        if st_ == 503 and body == b'{"error":"These lines changed. Refresh and generate again."}':
-            failure = "selection_changed"
-            return h.send(503, {"code": "lines_changed", "error": "These lines changed. Refresh and generate again."})
-        if view is None and not mode:
+        if st_ == 503 and (failure or body == b'{"error":"These lines changed. Refresh and generate again."}'):
+            # Finish accounting before sending the response, as for successful
+            # builds. Otherwise a completed 503 can have no diagnostic yet.
+            failure = failure or "selection_changed"
+            body = {"code": "lines_changed", "error": "These lines changed. Refresh and generate again."}
+        elif view is None and not mode:
             _community_note(o, (st_, body))
     except Exception:
         st_, failure = 503, "builder_error"
-        return h.send(503, {"error": "Grader could not build slips just now. Try again."})
+        body = {"error": "Grader could not build slips just now. Try again."}
     finally:
         with _GEN_LOCK:
             _GEN_NOW[0] -= 1
@@ -5199,6 +5341,7 @@ def _community_note(o, out):
 
 # audit 2026-12-17: how long /generate takes on live, for /admin/timings. Settings and seconds only, never who asked.
 GEN_TIMES = deque(maxlen=400)
+GEN_STOPS = deque(maxlen=32)
 _GEN_NOW, _GEN_LOCK = [0], threading.Lock()     # members' /generate requests being answered now (the warm pass waits for them)
 
 
@@ -5211,7 +5354,7 @@ def gen_timings(n=60):
         return {"n": len(xs), **({"p50_s": xs[len(xs) // 2], "p95_s": xs[min(len(xs) - 1, int(len(xs) * .95))], "max_s": xs[-1]} if xs else {})}
     return {"recent": rows[-n:], "built": stats([r["s"] for r in rows if r["built"]]), "shared": stats([r["s"] for r in rows if not r["built"]]),
             "failed": sum(not r["ok"] for r in rows), "warm": {k: AUTOBUILD_WARM.get(k) for k in ("boot_done", "boot_s", "boot_stages")},
-            "pools": dict(POOL_TIMES)}
+            "pools": dict(POOL_TIMES), "selection_stops": list(GEN_STOPS)}
 
 
 def _advice_legs(d):
@@ -5900,11 +6043,17 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         fn = card_ready.get_lines if card_ready.on() else None
     if fn is None and name == "review-ask" and os.environ.get("SCOUT_REVIEW_ASK", "").strip() == "1":
         fn = REVIEW_ASK["GET" if method == "GET" else "POST"]
+    if fn is None and name == "notify":              # notify-1227 (notify.py, SCOUT_NOTIFY): off = the unknown-route answer
+        import notify
+        fn = notify.route(method, name)
     # --- changelog-bell-1220 (bell_feed.py, SCOUT_WB_POLISH): GET bell, POST tour-step; off = the unknown-route answer ---
     if fn is None and name in ("bell", "tour-step") and os.environ.get("SCOUT_WB_POLISH", "").strip() == "1":
         import bell_feed
         fn = bell_feed.route(method, name)
     # --- /changelog-bell-1220 ---
+    if fn is None and name == "notify-device":                  # notify-1227 (notify_devices.py, SCOUT_NOTIFY): off = the unknown-route answer
+        import notify_devices
+        fn = notify_devices.route(method, name)
     if fn is None and name == "genie" and os.environ.get("SCOUT_GENIE") == "1":
         fn = GENIE["GET" if method == "GET" else "POST"]
     if fn is None and method == "POST" and name == "genie-ask" and genie_all_on():      # launch part "genieall": off = the unknown-route answer

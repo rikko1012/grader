@@ -216,7 +216,13 @@ def test_every_answer_is_the_one_a_full_build_gives(listed, monkeypatch):
             held = wl.LIVE.get("nba")
             n = listed["built"]
             v = wl.view(Srv(), "nba", BOARD)
-            got[on_] = v and {k: v[k] for k in v if k not in ("full_at", "hold", "tag")}
+            # Full and skipped builds have different private cache metadata.
+            # Keep comparing the entire delivered body and all app decisions.
+            if v:
+                assert b'"_poll_chain"' not in v["body"]
+                if v.get("_poll_chain"):
+                    assert on_ == "1" and v["_poll_chain"][1:] == (v["at"], v["gen"], v["stop"])
+            got[on_] = v and {k: v[k] for k in v if k not in ("full_at", "hold", "tag", "_poll_chain")}
             if on_ == "1":
                 kept, mine = kept + (listed["built"] == n), wl.LIVE.get("nba")
             wl.LIVE["nba"] = mine if on_ == "0" else held

@@ -3,6 +3,7 @@ build, keyboard use, a saved batch and its build, the entry points on a card and
 Every request that leaves this machine is refused. BM_SHOTS=<folder> keeps a screenshot per state."""
 import json
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ import server
 import workspace_api
 import workspace_build_modes as bm
 from tests.slip_modes_fixture import table_doc
-from tests.test_autobuild_saved_status_browser import reopen, state
+from tests.test_autobuild_saved_status_browser import iso, reopen, save_studio, state
 from tests.test_build_modes_api import board
 from tests.test_slip_modes import BANNED
 from tests.test_ui_v3_browser import DESK, PHONE, v3_page
@@ -128,11 +129,16 @@ def test_the_buttons_and_a_correlated_batch(browser, fx, monkeypatch, size):    
         p.locator("#hub-generated [data-hub=use-generated]").first.click()
         p.wait_for_selector("#hub-studio-body .u-leg")
         assert p.locator("#hub-studio-body .u-leg").count() == 3
-        # after a reload the batch is back with its build, and a fresh batch keeps it
+        # Age the saved fixture so we can use the real fresh-batch control.
+        now = datetime.now(timezone.utc)
+        batch["built_at"] = iso(now - timedelta(hours=6))
+        for slip in batch["slips"]:
+            for leg in slip["legs"]:
+                leg["start_utc"] = iso(now - timedelta(hours=5))
+        save_studio(p, batch)
         reopen(p, fx)
-        assert "Correlated" in p.locator("#hub-generated .h-batch-head").inner_text() and pressed(p) == ["top"]
-        done(p, lambda: p.evaluate("()=>document.querySelector('#hub-generated').insertAdjacentHTML('beforeend','<button id=t-fresh data-hub=\"fresh-batch\">x</button>')")
-             or p.locator("#t-fresh").click())
+        assert "Correlated" in p.locator("#hub-generated .h-batch-head").text_content() and pressed(p) == ["top"]
+        done(p, lambda: p.locator("#hub-generated .h-batch-status [data-hub=fresh-batch]").click())
         assert pressed(p) == ["corr"] and p.locator(".bm-pairs").count() == 4
         assert not p.errors, p.errors
     finally:
@@ -193,7 +199,9 @@ def test_build_around_from_a_card_and_a_slip_pick_and_the_watchlist(browser, fx,
         p.wait_for_selector("#hub-detail [data-hub=build-around], #hub-card [data-hub=build-around]")
         b = p.locator("#hub-card [data-hub=build-around]").first
         assert b.inner_text() == "Build around this"
-        b.scroll_into_view_if_needed()
+        # The card can repaint as its prices arrive. Wait for the current
+        # visible and actionable control instead of holding its old element.
+        b.click(trial=True)
         shot(p, "after-card-button")
         done(p, lambda: b.click())
         assert len(names(p)) >= 1 and all("plr30x" in s for s in names(p)) and pressed(p) == ["around"]

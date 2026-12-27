@@ -87,3 +87,17 @@ def test_the_links_on_the_landing_page(browser, base, size):  # noqa: F811
     p.wait_for_timeout(700)
     shot(p, f"line_{size[0]}")
     c.close()
+
+
+@pytest.mark.parametrize("ua, there", [(IPHONE, True), (APP, False)], ids=["browser", "app"])
+def test_the_news_entry_is_not_told_to_people_in_the_app(browser, real, monkeypatch, ua, there):  # noqa: F811
+    monkeypatch.setenv("SCOUT_WB_POLISH", "1")
+    c, p = account(browser, real, (402, 778), "dark", ua)
+    try:
+        p.wait_for_function("window.scoutBell")
+        p.evaluate("scoutBell.open('news')")
+        p.wait_for_selector(".sc-bell__list .sc-bi, .sc-bell__list li, .sc-bell__list article")
+        said = p.locator(".sc-bell__list").inner_text()
+        assert ("Prop Grader is on the App Store" in said) is there and len(said) > 200 and p.errors == []
+    finally:
+        c.close()

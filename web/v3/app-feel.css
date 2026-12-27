@@ -1,6 +1,6 @@
 /* app-feel.css (app-feel-1222, owner: "our app feels and act's like a site"): how the installed app moves under a finger.
    Every rule starts with html[data-app-feel], a mark only the iPhone app and a page opened from the home screen carry (ui_v3.APP_MARK);
-   a browser tab has none of it. Nothing here changes a colour, a size, a word or a place at rest. Movement: app-feel.js. */
+   a browser tab has none of it. The compact iPhone viewport gets its own touch sizing at the end. Movement: app-feel.js. */
 html[data-app-feel]{-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none}
 @media (max-width:1023px){
 /* ------------------------------------------------------------------ 1. one still screen: only the list between the bars moves */
@@ -51,3 +51,147 @@ html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_) :is(.h-star,.h-add)[data-fe-dow
 html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_) .h-prop-toggle[data-fe-down]{transform:scale(.95)!important}
 }
 @media (prefers-reduced-motion:reduce){html[data-app-feel] .fe-pull.is-on svg{animation:none}}
+
+/* The compact iPhone viewport still shows the same number of columns. The controls
+   are 60 CSS px tall (44.4 points even at 0.74), without extending a hit box over
+   a neighbouring action. The minimum width fits the brand and four controls
+   at this size. Keep the existing dock height and safe area. */
+@media (min-width:420px) and (max-width:640px){
+html[data-app-feel][data-fe-fit]{--sc-top-h:60px}
+html[data-app-feel][data-fe-fit] .sc-appbar.sc-v3-bar{height:var(--sc-top-h);gap:6px;padding:0 6px 0 16px}
+html[data-app-feel][data-fe-fit] .sc-v3-bar .sc-brand{font-size:clamp(19px,4.15vw,22px);min-height:60px}
+html[data-app-feel][data-fe-fit] .sc-v3-bar .sc-brand__mark{height:34px;width:34px}
+html[data-app-feel][data-fe-fit] .sc-v3-bar .sc-appbar__end{gap:0}
+html[data-app-feel][data-fe-fit] .sc-v3-bar .sc-iconbtn{min-width:60px;height:60px}
+html[data-app-feel][data-fe-fit] .sc-v3-bar .sc-iconbtn svg{width:25px;height:25px;stroke-width:1.6}
+html[data-app-feel][data-fe-fit] .sc-v3-bar .sc-helpbtn b{font-size:23px}
+html[data-app-feel][data-fe-fit] .sc-tabbar.sc-v3-tabs a{gap:3px;font-size:14px;font-weight:550;letter-spacing:-.01em;isolation:isolate}
+html[data-app-feel][data-fe-fit] .sc-v3-tabs a svg{width:26px;height:26px}
+html[data-app-feel][data-fe-fit] .sc-v3-tabs a[aria-current=page] svg{stroke-width:1.85}
+html[data-app-feel][data-fe-fit] .sc-v3-tabs a[aria-current=page]::before{
+  content:"";position:absolute;inset:4px 5px;z-index:-1;pointer-events:none;
+  border-radius:20px;background:color-mix(in srgb,currentColor 11%,transparent)
+}
+html[data-app-feel][data-fe-fit] .sc-v3-tabs .sc-nav__n:empty{display:none}
+html[data-app-feel][data-fe-fit] .sc-v3-tabs .sc-nav__n:not(:empty){font-size:12px;top:4px;left:calc(50% + 9px)}
+html[data-app-feel][data-fe-fit] #sc-v3-more .sc-more__a{min-height:60px;font-size:17px}
+html[data-app-feel][data-fe-fit][data-ui-v3] #u-hub #hub-tools-section .v3-acct :is(a,a.v3-del){min-height:60px;font-size:17px}
+html[data-app-feel][data-fe-fit] #sc-v3-more .sc-more__a svg{width:21px;height:21px}
+
+/* Enlarge the footer itself. The add disc, saved state, choice prompt and
+   information chevron share their original button and remain centred. */
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_)>td.h-c-compare{height:60px!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-c-compare button{height:60px!important;min-width:60px!important;margin-block:0!important;box-sizing:border-box!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-prop-toggle{font-size:14px!important;line-height:60px!important;padding-inline:4px!important;text-align:center!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-ask-btn{font-size:19px!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-ask-btn::before{inset:12px!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-star::after{-webkit-mask-size:26px!important;mask-size:26px!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-add::before{left:12px!important;top:12px!important;width:36px!important;height:36px!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-add::after{left:19px!important;top:19px!important;width:22px!important;height:22px!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-add.selected:not(.is-on)::before{left:4px!important;width:52px!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-add.selected:not(.is-on){font-size:14px!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) :is(.pc-list,.pc-b){height:24px!important;gap:6px!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .pc-b .pg-book-logo{width:22px!important;height:22px!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) :is(.pc-b,.h-compare strong){font-size:14px!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-compare{gap:7px!important}
+
+/* Use the space above the buttons for readable player, line and form labels.
+   Long names keep the existing smaller styles. Stake and hold labels stay intact. */
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) :is(.pc-name:not(.pc-name-s,.pc-name-xs),.pc-bet){font-size:18px!important;line-height:24px!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) :is(.pc-l2 small,.pc-stat){font-size:14px!important;line-height:20px!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .pc-n>small{font-size:13px!important;line-height:17px!important;color:var(--pc-soft)!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .pc-n :is(b,.h-hit,.h-edge){font-size:15.5px!important;line-height:20px!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:is(.pc-is-a,.pc-is-b,.pc-is-c):not(#_#_#_#_#_#_) .h-direction>span{font-size:20px!important;line-height:23px!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:is(.pc-is-a,.pc-is-b,.pc-is-c):not(#_#_#_#_#_#_) .pc-seal :is(.h-grade,.h-model-band>b){min-width:37px!important;height:37px!important;font-size:18px!important}
+
+/* Player detail and entry controls. */
+/* The visible letter keeps its size. Include the space around it in Show the evidence. */
+html[data-app-feel][data-fe-fit][data-launch~="evidence"] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance :is(.h-grade,.h-grade-text,.h-model-band)::after{width:max(100%,60px);height:60px}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3>.h-card-head.v3p-head :is(.h-back,.h-share,.h-star){min-width:60px!important;min-height:60px!important}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail .v3p-head>.h-back{font-size:17px!important}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail .v3p-head>.h-star{font-size:24px!important}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail .v3p-head>.h-share svg{width:23px!important;height:23px!important}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail .v3p-head #hub-card-title{font-size:22px!important;line-height:1.2!important}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail #hub-decision :is(#hub-card-line,[data-hub=history-side],.h-dec-add,.h-dec-alt,.bm-around,.open-line){min-height:60px!important;font-size:17px!important}
+
+/* The shipping iPhone app sets 48 CSS px (36 pt) on Line Lab. Match the
+   touch targets in 1.1 without changing type, colours or the prop layout.
+   The pinned controls and the strip below must share the same boundary. */
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 .v3p-picker3:not([hidden]){height:60px}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3>.v3p-dock:not(.is-view){min-height:70px!important;padding-block:5px!important}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3>.v3p-dock>:is(.v3p-dock-slip,.v3p-dock-add){min-height:60px!important}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3>.v3p-dock>.v3p-dock-slip{min-width:60px!important}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3>.v3p-tabs3 button,
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 :is(.v3p-c2__seg,.v3s-tools,.v3s-browse) button,
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-step label{min-height:60px!important;min-width:60px!important}
+html[data-app-feel][data-fe-fit] #u-hub #hub-card>.v3p-foldbar{height:62px}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3.is-folded>.v3p-tabs3{top:62px}
+html[data-app-feel][data-fe-fit] #u-hub #hub-card>.v3p-foldbar>:is(.h-back,.h-share,.h-star){height:60px;width:60px}
+
+/* Clear both the 60 px tab bar and the 70 px player actions. Offline uses its measured offset. */
+html[data-app-feel][data-fe-fit].v3p-dock-on:not(.af-says):has(#u-hub.h-card-open #hub-detail>.v3p-dock:not(.is-view)) .u-toast{bottom:calc(138px + env(safe-area-inset-bottom))!important}
+html[data-app-feel][data-fe-fit] #u-toast .u-toast-undo{min-height:60px!important;min-width:60px!important}
+
+/* A thumb can hit the compact sport rail and the filters independently.
+   Give the two rows equal pitch. The visible 42px buttons keep their
+   centre, with the existing touch extension meeting at each boundary. */
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) :is(#hub-sports,#hub-sports>button,.rx-bar,.rx-tabs,.rx-tabs>button,.rx-markets-nav button){height:60px!important;min-height:60px!important}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) #hub-sports>button{font-size:15px!important;min-width:60px!important}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) #hub-sports>button[aria-pressed=true]::before{inset:9px 1px}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) :is(.rx-sport-list,.rx-book-list,.pg-board-tools,.rx-actions>button){height:42px}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) :is(.rx-sport-list,.rx-book-list,.pg-board-tools,.rx-actions>button)::after{inset:-9px -2px}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) :is(.rx-sport-list,.rx-book-list,.rx-markets-nav button){font-size:15px}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-markets-nav button{min-width:60px}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-markets-nav button::before{inset:9px 0}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame]) #hub-q{min-height:60px!important;font-size:18px!important}
+
+/* Press the symbol, not the touch area under the finger. */
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) :is(.h-star,.h-add,.h-prop-toggle):is([data-fe-down],:active){transform:none!important}
+@media (max-width:479px){
+/* Stack the freshness label under the logos when expanding props leaves
+   very little room. Keep each "Best" marker with the app it describes. */
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-compare{flex-direction:column!important;align-items:flex-start!important;justify-content:center!important;gap:2px!important;flex-basis:0!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .pc-list{max-width:100%!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-compare strong{max-width:100%!important;overflow:hidden!important;text-overflow:ellipsis!important;font-size:13px!important}
+}
+/* Expand Props and Form into free space before the research tools. A short row
+   can still give that space back to Community, Explore or an applied filter. */
+@media (max-width:525px){
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-tabs>button:is([data-rid=board],[data-rid=form]){box-sizing:border-box;flex:0 1 60px;min-width:max-content;justify-content:center}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button[data-rid=community]{padding-inline:0 2px}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button.rx-explore{padding-inline:2px 0;min-width:36px}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-actions>button[data-rx=filters]{min-width:56px}
+}
+@media (min-width:481px) and (max-width:525px){
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button[data-rid=community]{padding-inline:0 5px}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button.rx-explore{padding-inline:5px 0}
+}
+@media (min-width:480px) and (max-width:525px){
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-actions>button{min-width:56px}
+}
+@media (min-width:526px){
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-tabs>button{font-size:15px;min-width:60px;justify-content:center}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-actions>button{min-width:56px}
+}
+@media (prefers-reduced-motion:no-preference){
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) :is(.h-star,.h-add)[data-fe-down]::after,
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-add[data-fe-down]::before{transform:scale(.86)!important}
+}
+
+/* The same bar height on the other main tabs, including Auto-build. */
+html[data-app-feel][data-fe-fit] #sc-v3-more .sc-more__h{font-size:16px;color:var(--sc-muted)}
+html[data-app-feel][data-fe-fit] #u-hub:not(.h-board-mode) #hub-title{--pg-title:PGBoardStrong,var(--sc-font)}
+html[data-app-feel][data-fe-fit] #u-hub:not(.h-board-mode) :is(.sc-lit__title,.h-empty h3,.h-picks-part>h3,.h-generator>h2,#hub-build-modes-h){font-family:PGBoardStrong,var(--sc-font)!important;letter-spacing:-.025em!important}
+html[data-app-feel][data-fe-fit] #u-hub #hub-studio-section :is(.h-studio-tabs button,.sb-qs-book,.sb-qs-jump,.sb-preset){min-height:60px;font-size:15px}
+html[data-app-feel][data-fe-fit] #u-hub #hub-studio-section .h-studio-tabs button{font-size:17px}
+html[data-app-feel][data-fe-fit] #u-hub #hub-studio-section .sb-preset{padding-inline:12px}
+html[data-app-feel][data-fe-fit] #u-hub #hub-studio-section .sb-preset b{font-size:16px}
+html[data-app-feel][data-fe-fit] #u-hub #hub-studio-section .sb-preset small{font-size:14px}
+html[data-app-feel][data-fe-fit] #u-hub #hub-studio-section .h-generator>h2{font-size:20px}
+html[data-app-feel][data-fe-fit] #u-hub #hub-studio-section .h-generator>p{font-size:15px}
+html[data-app-feel][data-fe-fit] #u-hub #hub-build-modes .bm-b:not([data-id=corr]) b{font-size:15.5px}
+html[data-app-feel][data-fe-fit] #u-hub #hub-build-modes .bm-b:not([data-id=corr]) small{font-size:13.5px}
+html[data-app-feel][data-fe-fit] #u-hub #hub-picks-section :is(.rt-head,.h-empty button,.v3c-star-chip){min-height:60px;font-size:16px}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail .v3p-head>.h-back{color:var(--sc-accent)!important}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail .v3p-head>.h-back>span[aria-hidden]{display:inline-block;width:.69em;height:.69em;font-size:inherit;border:solid currentColor;border-width:0 0 2.5px 2.5px;transform:rotate(45deg);overflow:hidden;text-indent:-999px;vertical-align:.02em;margin:0 .15em}
+}

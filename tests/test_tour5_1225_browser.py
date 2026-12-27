@@ -180,13 +180,44 @@ def test_a_member_who_finished_the_longer_tour_is_not_asked_again(visit):
 @pytest.mark.parametrize("chip", ["", "Lean Over"], ids=["none", "lean"])
 def test_a_row_without_a_letter_is_read_as_it_is(visit, chip):
     p = visit(store={"scout-tour-v1": "seen"})
-    p.evaluate("t => document.querySelectorAll('#hub-rows .h-grade').forEach(e => t ? e.textContent = t : e.remove())", chip)
+    # Late board responses redraw the graded fixture while step one is open. Keep the intended chips on each redraw.
+    p.evaluate('''t => {
+        const rows = document.getElementById('hub-rows');
+        const apply = () => rows.querySelectorAll('.h-grade').forEach(e => {
+            if (!t) e.remove();
+            else if (e.textContent !== t) e.textContent = t;
+        });
+        new MutationObserver(apply).observe(rows, {childList: true, subtree: true});
+        apply();
+    }''', chip)
     p.evaluate("window.scoutTour.start()")
     p.wait_for_function(READY % "sports")
     press(p, "next")
     p.wait_for_function(READY % "read")
+    assert set(p.locator("#hub-rows .h-grade").all_text_contents()) == ({chip} if chip else set())
     body = p.locator(".sc-tour__b").inner_text()
     assert "is the grade" not in body and ("the chance of Grader’s side" in body or body.startswith("Each card shows")), body
+
+
+def test_read_step_follows_replaced_row_and_changed_grade(visit):
+    p = visit(store={"scout-tour-v1": "seen"})
+    p.evaluate("window.scoutTour.start()")
+    p.wait_for_function(READY % "sports")
+    press(p, "next")
+    p.wait_for_function(READY % "read")
+    assert "is the grade" in p.locator("#sc-tour-b").inner_text()
+    p.evaluate("""() => {
+        const rows = document.getElementById('hub-rows');
+        const next = rows.cloneNode(true);
+        next.querySelectorAll('.h-grade').forEach(e => e.textContent = 'Lean Over');
+        next.querySelectorAll('.pc-stake b,.sc-stake b').forEach(e => e.textContent = '0U');
+        rows.replaceChildren(...next.childNodes);
+    }""")
+    p.wait_for_function("document.getElementById('sc-tour-b').innerText.includes('is the chance of Grader’s side')", timeout=2000)
+    body = p.locator("#sc-tour-b").inner_text()
+    assert "is the grade" not in body and "0U the stake" in body, body
+    p.evaluate("document.querySelectorAll('#hub-rows .h-grade').forEach(e => e.textContent = 'A-')")
+    p.wait_for_function("document.getElementById('sc-tour-b').innerText.startsWith('A- is the grade')", timeout=2000)
 
 
 def test_the_open_step_waits_until_the_line_chance_and_stake_have_their_places(visit):

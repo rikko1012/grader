@@ -101,14 +101,20 @@ def test_no_additional_allocation_after_memory_error(monkeypatch):
         w.load_maps_cached(force=True, read=memory)
 
 
-def test_off_means_original_forced_read_order(monkeypatch):
+@pytest.mark.parametrize("mode", ["rollback", "cache_only", "default"])
+def test_forced_read_order_is_reversible(monkeypatch, mode):
     assert w.load_maps_cached(read=lambda: [1])[0] == [1]
     monkeypatch.delenv("SCOUT_DOTA_FIT_REUSE")
+    monkeypatch.delenv("SCOUT_DOTA_FIT_BOUNDED", raising=False)
+    if mode == "rollback":
+        monkeypatch.setenv("SCOUT_DOTA_FIT_BOUNDED", "0")
+    elif mode == "cache_only":
+        monkeypatch.setenv("SCOUT_DOTA_FIT_REUSE", "0")
     order = []
     real = json.load
     monkeypatch.setattr(json, "load", lambda f: order.append("cache") or real(f))
     assert w.load_maps_cached(force=True, read=lambda: order.append("fresh") or [2])[0] == [2]
-    assert order == ["cache", "fresh"]
+    assert order == (["fresh"] if mode == "default" else ["cache", "fresh"])
 
 
 def test_same_feature_blocks_reuse_only_verified_equal_in_order_current_series_fields(monkeypatch):
@@ -169,6 +175,8 @@ def test_no_unbounded_lookback_or_copy():
 
 def test_worker_opt_in_means_identical_complete_bundle_and_original_input(monkeypatch):
     import dota_fit_reuse
+    # Exercise the legacy post-collection opt-in on the rollback path.
+    monkeypatch.setenv("SCOUT_DOTA_FIT_BOUNDED", "0")
     data = maps()[:54]
     before = serial(data)
     hits = []

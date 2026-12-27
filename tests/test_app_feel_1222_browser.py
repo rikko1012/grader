@@ -138,6 +138,67 @@ def test_only_the_list_moves_and_a_pull_refreshes_it(browser, env, expansion):  
         c.close()
 
 
+def test_research_finishing_during_back_keeps_the_outgoing_card_intact(browser, env, expansion, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("SCOUT_APP_LIKE", "1")  # AppPlace.go also lets the board repaint under a closing card.
+    # Hold only fixture reads. Deliver them after the app has intercepted a real Back tap.
+    gate = r"""(() => {
+      const json = Response.prototype.json;
+      let finish;
+      const wait = new Promise(done => { finish = done; });
+      Response.prototype.json = async function () {
+        const doc = await json.apply(this, arguments);
+        if (/\/api\/upgrade\/(?:line|card-lines)\?/.test(this.url)) {
+          window._cardRead = true;
+          await wait;
+          if (document.querySelector('#hub-card').style.pointerEvents === 'none' && !window._returnedDuringBack) {
+            // Repainting the board also refreshes the line separately from the full player read.
+            // Exercise that path during the slide without waiting for a second network response.
+            const place = window.AppPlace, page = place.page();
+            const strip = document.querySelector('#hub-decision'), original = strip.firstElementChild;
+            place.go(page + 1);
+            place.go(page);
+            window._sameDecision = !!original && original.isConnected && strip.firstElementChild === original;
+            window._returnedDuringBack = true;
+          }
+        }
+        return doc;
+      };
+      window.addEventListener('click', e => {
+        const panel = e.isTrusted && e.target.closest('#hub-card [data-hub="card-close"]')?.closest('#hub-card');
+        if (!panel) return;
+        // Begin the delayed response at the transition itself. A timer can fire after the last frame on a busy phone.
+        const closing = new MutationObserver(() => {
+          if (panel.style.pointerEvents !== 'none') return;
+          closing.disconnect();
+          finish();
+        });
+        closing.observe(panel, {attributes: true, attributeFilter: ['style']});
+      }, true);
+    })();"""
+    monkeypatch.setitem(globals(), "SPY", SPY + gate)
+    c, p, f = member(browser, env)
+    try:
+        scroll(p, 700)
+        a = p.evaluate(CARD)
+        f.tap(a["x"], a["y"])
+        p.wait_for_function("() => !document.querySelector('#hub-card').hidden && window._cardRead")
+        assert p.evaluate("typeof window.AppPlace?.go === 'function' && typeof window.AppPlace?.page === 'function'")
+        assert rest(p)["card"]
+        p.evaluate(WAY)
+        f.on(BACK)
+        p.wait_for_function("document.querySelector('#hub-card').hidden")
+        assert p.evaluate("window._returnedDuringBack"), p.errors
+        assert p.evaluate("window._sameDecision")
+        way = p.evaluate("window.__way")
+        assert way["parts"] == [way["whole"]] and not way["layers"], way
+        assert not rest(p)["card"]
+        f.tap(a["x"], a["y"])
+        p.wait_for_function("id => document.querySelector('#hub-detail').dataset.id === id && !!document.querySelector('#hub-card .h-card-head')?.__v3Card?.doc?.record", arg=a["id"])
+        assert rest(p)["card"] and not p.errors, p.errors
+    finally:
+        c.close()
+
+
 def test_a_card_slides_over_the_board_and_leaves_nothing_behind(browser, env, expansion):  # noqa: F811
     c, p, f = member(browser, env)
     try:
@@ -148,6 +209,8 @@ def test_a_card_slides_over_the_board_and_leaves_nothing_behind(browser, env, ex
         p.wait_for_function("() => !document.querySelector('#hub-card').hidden && !document.querySelector('.fe-dim').hidden")      # on its way in
         moves = p.evaluate("window.__moves")
         assert any(m[0] == "hub-card" and '"100% 0"' in m[1] for m in moves) and any(m[0] == "hub-center" and '"-24% 0"' in m[1] for m in moves), moves
+        # Test closing a loaded card. The interrupted first read is covered separately above.
+        p.wait_for_function("!!document.querySelector('#hub-card .h-card-head')?.__v3Card?.doc?.record")
         s = rest(p)
         assert s["card"] and s["focus"] == "hub-card-title" and s["top"] == s0["top"], s
         p.evaluate(WAY)

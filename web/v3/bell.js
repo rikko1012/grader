@@ -383,7 +383,10 @@
   }
   function newsItems() {
     var w = R.doc && R.doc.whatsnew || {};
-    return (w.entries || []).map(function (e) {
+    /* whoever reads this inside the iPhone app has it already */
+    var inApp = document.documentElement.hasAttribute('data-pg-iphone');
+    var canNotify = !!(window.scoutNotify && window.scoutNotify.shown());       /* only for somebody who has the switch */
+    return (w.entries || []).filter(function (e) { return !(inApp && e.id === 'iphone-app') && !(e.id === 'notifications-1227' && !canNotify); }).map(function (e) {
       return {id: 'new:' + e.id, kind: 'news', at: Date.parse(e.date) || 0, head: e.date, title: e.title, sub: e.text, go: {href: e.link}};
     });
   }

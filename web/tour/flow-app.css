@@ -134,7 +134,7 @@ dialog:is(.tour-path,.trial-build)[open]{display:flex;flex-direction:column;max-
 .path-menu .face+.face{margin-left:-11px}
 .path-menu button>span:nth-child(2){display:grid;gap:5px}
 .path-menu b{font:730 clamp(15px,4.1vw,17px)/1.2 var(--athlete);letter-spacing:-.022em}
-.path-menu small{font:450 14px/1.42 var(--body);color:#b7c7d8}
+.path-menu small{font:450 14px/1.42 var(--body);color:#b7c7d8;text-wrap:balance}
 .path-menu span svg{width:27px;stroke:#92d6ff;stroke-width:1.6}
 .path-menu button>svg{width:16px;color:#a4c3db}
 .path-bottom{padding:17px var(--space) var(--lower)}

@@ -18,6 +18,7 @@ import whop_auth
 import workspace_api
 import workspace_dota as wd
 from tests.test_workspace_all_sports import env, API  # noqa: F401
+from tests.dota_loopback import initial_connect
 from tests.test_workspace_dota import feed
 from tests.test_workspace_dota_ud import shifted
 from tests.test_dota_player_data import lane_map
@@ -116,10 +117,13 @@ def test_700_members_with_the_batched_history_read(big_queue, env, monkeypatch):
             server._RESULTS.clear()
             time.sleep(0.1)
 
+    refused = []
+
     def member(i):
         out = []
         h = http.client.HTTPConnection("127.0.0.1", env.port, timeout=120)
         try:
+            initial_connect(h, i, refused)
             for p in paths:
                 h.request("GET", API + p, headers={"Cookie": f"{whop_auth.COOKIE}=good-m{i}", "Accept-Encoding": "identity"})
                 x = h.getresponse()
@@ -147,7 +151,9 @@ def test_700_members_with_the_batched_history_read(big_queue, env, monkeypatch):
     swings = max(1, round(took / 0.1))
     print(f"\nload700 dota player data: {dict((k, codes.count(k)) for k in set(codes))} players {len(players)} "
           f"rows {len(year)} db reads {box['conns']} statements/read {sorted(set(box['stmts']))} took {took:.1f}s")
-    assert codes and set(codes) == {200}, {k: codes.count(k) for k in set(codes)}
+    print(f"Pre-request loopback refusals {len(refused)}, members affected {len(set(refused))}")
+    assert len(codes) == 700 * len(paths)
+    assert set(codes) == {200}, {k: codes.count(k) for k in set(codes)}
     assert set(box["stmts"]) <= {5}, box["stmts"]                 # one batched read: five SELECTs, never one per player
     assert box["conns"] <= 2 * swings + 4, (box["conns"], took)   # shared rebuilds, never one read per member
     assert took < 55, took

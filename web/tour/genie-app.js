@@ -7,6 +7,66 @@ window.pgAskTour = t => {
   const gem = root.querySelector('.ask-open svg').outerHTML;
   let current;
 
+  // Only the fixed heading is a handle. Leave taps on Close, the keyboard,
+  // nested lists and the sport / question carousels to the system.
+  t.sheetPull = d => {
+    const bar = d.querySelector(':scope > header');
+    if (!bar?.setPointerCapture || !d.animate) return;
+    const still = matchMedia('(prefers-reduced-motion: reduce)');
+    const move = y => 'translate3d(0,' + y + 'px,0)';
+    let held, spring, leaving = false;
+    bar.setAttribute('data-pull','');
+    function settle(dismiss) {
+      const start = held?.pull;
+      held = null;
+      d.style.transform = '';
+      if (!start || !d.open) return;
+      leaving = dismiss;
+      const done = () => { if (dismiss && d.open) d.close(); };
+      if (still.matches) {
+        // Keep the modal above the board through the synthetic touch click.
+        if (dismiss) requestAnimationFrame(done);
+        return;
+      }
+      spring = d.animate([{transform:move(start)}, {transform:move(dismiss ? d.offsetHeight + 24 : 0)}],
+        {duration:dismiss ? 170 : 225, easing:dismiss ? 'cubic-bezier(.28,.66,.5,1)' : 'cubic-bezier(.18,.85,.24,1)'});
+      if (dismiss) spring.finished.then(done,done);
+    }
+    d.addEventListener('click',e => {
+      if (leaving) { e.preventDefault(); e.stopImmediatePropagation(); }
+    },true);
+    bar.addEventListener('pointerdown', e => {
+      if (leaving || !d.open || !e.isPrimary || e.button !== 0 || e.target.closest('button,a') ||
+          getComputedStyle(bar).touchAction !== 'none') return;
+      e.preventDefault(); // A canceled grab should not blur Genie's question field.
+      spring?.cancel();
+      bar.setPointerCapture(e.pointerId);
+      held = {id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp,pull:0};
+    });
+    bar.addEventListener('pointermove', e => {
+      if (held?.id !== e.pointerId) return;
+      const dy = e.clientY - held.y, dx = Math.abs(e.clientX - held.x);
+      if (!held.pull && Math.max(dx,Math.abs(dy)) < 8) return;
+      if (!held.pull && dy < dx) { held = null; return; }
+      held.pull = Math.max(0,dy);
+      if (!still.matches) d.style.transform = move(held.pull);
+    });
+    bar.addEventListener('pointerup', e => {
+      if (held?.id !== e.pointerId) return;
+      const dy = Math.min(held.pull,e.clientY - held.y);
+      settle(dy > Math.min(115,d.clientHeight * .22) ||
+        (dy > 48 && dy / Math.max(1,e.timeStamp - held.time) > .65));
+    });
+    const cancel = e => {
+      if (held?.id === e.pointerId && (e.type === 'pointercancel' || e.target === bar)) settle(false);
+    };
+    bar.addEventListener('pointercancel',cancel);
+    bar.addEventListener('lostpointercapture',cancel);
+    const background = () => { if (document.hidden && held) settle(false); };
+    document.addEventListener('visibilitychange',background);
+    d.addEventListener('close',() => document.removeEventListener('visibilitychange',background),{once:true});
+  };
+
   // Native modal focus handling, with enough room for the iPhone keyboard.
   function open(kind, trigger, contents) {
     if (current?.open || S.in || document.hidden || !window.HTMLDialogElement?.prototype.showModal) return;
@@ -51,6 +111,7 @@ window.pgAskTour = t => {
     addEventListener('pagehide',close);
     size();
     d.showModal();
+    t.sheetPull(d);
     t.previewOpened?.();
     d.querySelector('h2')?.focus({preventScroll:true});
     return d;

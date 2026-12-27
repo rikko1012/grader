@@ -38,7 +38,10 @@ def test_paged_index_respects_side_and_filters(data,monkeypatch):
     row, = person["records"]
     assert row["player"]["name"]=="Éva Key" and row["price_ladder_only"]
     assert not row["slip_ok"] and not row["scout"].get("units")
-    assert not row["offer"]["under"]["offered"]
+    # The lower, over-only Goblin is excluded from soccer. The remaining
+    # 3.5 Demon in this feed has both sides and is comparison-only.
+    assert row["market"]["line_type"] == "demon" and row["offer"]["line"] == 3.5
+    assert row["offer"]["under"]["offered"] and row["offer"]["over"]["offered"]
     assert not set(row).intersection({"rungs","raw","token","facts"})
     assert not snap["index"].get(("prizepicks",row["offer"]["offer_id"]))
     monkeypatch.setattr(workspace_expansion.time,"time",lambda:now+100)

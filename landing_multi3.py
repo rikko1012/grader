@@ -123,16 +123,59 @@ def ready():
     return bool(isinstance(doc, dict) and doc.get("sets") and doc.get("cards") and doc.get("builds") and (doc.get("screens") or {}).get("date"))
 
 
-# launch-1225 4.3 (part "store", ui_v3.launch_parts): the iPhone app is in the App Store since Dec 27, 2026 (UTC). The page says so in the two
-# places that said "nothing to install", with the link, and in the footer. SCOUT_LAUNCH_OFF=store = the page as it was, byte for byte.
-# No button and no banner up here: Apple's plan costs less and leaves out the 1Time Esports plays, and this page sells the plan that has them.
+# The web plan includes 1Time plays. Apple sells access to the Grader separately.
+# Keep the Web checkout and Sign in intact. SCOUT_LAUNCH_OFF=store restores the
+# original landing HTML, including its original structured FAQ, in one request.
 STORE_URL = "https://apps.apple.com/us/app/prop-grader/id6849933534"
 _APP = f'<a class="appst" href="{STORE_URL}" target="_blank" rel="noopener">%s</a>'
-STORE = (("Runs in your browser, nothing to install", "Runs in your browser, and on iPhone from the " + _APP % "App Store"),
-         ("Prop Grader runs in your browser on phone and desktop. There is nothing to install.",
-          "Prop Grader runs in your browser on phone and desktop, and on iPhone from the " + _APP % "App Store" + "."),
-         ('<nav aria-label="Footer">', '<nav aria-label="Footer">' + _APP % "iPhone app"))
-STORE_CSS = ".appst{color:inherit;text-decoration:underline;text-underline-offset:3px;display:inline-block;padding:14px 0;margin:-14px 0}.foot .appst{text-decoration:none;display:inline-flex;margin:0;padding:0}"
+_STORE_META = '<meta name="apple-itunes-app" content="app-id=6849933534">'
+_STORE_SIGN = '<a class="tl" href="/auth/login">Sign in</a>'
+_STORE_PHONE = "Prop Grader runs in your browser on phone and desktop. There is nothing to install."
+_STORE_FAQ = ("Prop Grader runs in your browser and on iPhone. Download it from the " + _APP % "App Store" +
+              ". Already a member? Sign in with your existing account. Apple subscriptions include Prop Grader. "
+              "The plans on this page also include 1Time Esports plays.")
+STORE = (("Runs in your browser, nothing to install", "Use your membership on the web and on iPhone"),
+         ("Every plan opens every sport, app and tool, plus", "Every web plan includes Prop Grader on iPhone and desktop, plus"),
+         ("Yes. Membership includes 1Time’s", "Yes. Web membership includes 1Time’s"),
+         ("Every plan opens the same Grader and renews", "Each web plan opens the same Grader and renews"),
+         (_STORE_PHONE, _STORE_FAQ),
+         ('<nav aria-label="Footer">', '<nav aria-label="Footer">' + _APP % "iPhone app"),
+         ('<meta charset="utf-8">', '<meta charset="utf-8">' + _STORE_META))
+_STORE_ASSETS = tuple(TEMPLATE.with_name(n) for n in ("iphone-download.css", "iphone-download.html", "app-store-us.svg", "iphone-qr.png"))
+
+
+_SHARE_IMAGE = "/landing/iphone-1227.png"
+_SHARE_ALT = "Prop Grader for iPhone. Every player prop. One graded board."
+
+
+def _iphone_share(text):
+    """Launch metadata belongs only to the public homepage with the App Store badge."""
+    search = ("Compare player props from {{APP_N}} pick’em apps for {{SPORT_LEAD}}. "
+              "See projections and grades on iPhone or the web.")
+    share = ("Compare the same prop across apps, see the grade at each line and build a slip on iPhone or the web.")
+    for name, value in (('name="description"', search), ('property="og:description"', share),
+                        ('name="twitter:description"', share), ('property="og:image:alt"', _SHARE_ALT)):
+        text = re.sub(r'(<meta ' + re.escape(name) + r' content=")[^"]*(">)',
+                      lambda m: m[1] + value + m[2], text, count=1)
+    text = text.replace('{{BASE}}/landing/og.png', '{{BASE}}' + _SHARE_IMAGE)
+    return text.replace('<meta name="twitter:image"', f'<meta name="twitter:image:alt" content="{_SHARE_ALT}"><meta name="twitter:image"', 1)
+
+
+def _ios_header(centred):
+    """Self-contained header. No new requests, external QR service, or client script."""
+    from base64 import b64encode
+    css, snippet, badge, qr = _STORE_ASSETS
+    try:
+        rules = css.read_text("utf-8").strip()
+        if not centred:                    # the previous hero keeps Join visible at every scroll position
+            rules = "\n".join(line for line in rules.splitlines() if ".hero-past" not in line)
+        bar = snippet.read_text("utf-8").strip().replace("{{STORE}}", STORE_URL)
+        for token, asset in (("{{BADGE}}", badge), ("{{QR}}", qr)):
+            bar = bar.replace(token, b64encode(asset.read_bytes()).decode("ascii"))
+        return bar, rules
+    except OSError:
+        # A partial asset rollout must never break Sign in or the checkout.
+        return _APP % "iPhone app", ".nav-cta .appst{display:inline-flex;align-items:center;min-height:44px}"
 
 
 def store_on():
@@ -141,7 +184,7 @@ def store_on():
 
 
 def mtimes():                                                           # also part of the key landing_v3.page() keeps its page under
-    return ("multi3", lm._mt(TEMPLATE)) + tuple(lm._mt(f) for f in ASSETS.values()) + (lm._mt(DATA),) + home_hero.mtimes() + landing_1223.mtimes() + (("store",) if store_on() else ())
+    return ("multi3", lm._mt(TEMPLATE)) + tuple(lm._mt(f) for f in ASSETS.values()) + (lm._mt(DATA),) + home_hero.mtimes() + landing_1223.mtimes() + (("store", *(lm._mt(f) for f in _STORE_ASSETS)) if store_on() else ())
 
 
 # ------------------------------------------------------------------------------------------------------------------ pieces
@@ -356,7 +399,10 @@ def _template():
     if store_on():
         for old, now in STORE:
             text = text.replace(old, now)
-        text = text.replace("</style>", STORE_CSS + "</style>", 1)
+        if landing_1223.MARK in text:
+            text = _iphone_share(text)
+        bar, rules = _ios_header(home_hero.MARK in text)
+        text = text.replace(_STORE_SIGN, _STORE_SIGN + bar, 1).replace("</style>", rules + "</style>", 1)
     _CACHE["tpl"] = (mt, text)
     return text
 

@@ -80,7 +80,7 @@
     if (Number.isFinite(t)) SKEW = t - (r.scoutAt || Date.now());   /* scoutAt: when an early answer landed, not when it was read (server.FAST_HEAD) */
   }
   function withRetryTime(r, err, gateway = false) {
-    if (r.status === 429 || r.status === 503 || (gateway && r.status === 502)) {
+    if (r.status === 429 || r.status === 503 || (gateway && (r.status === 502 || r.status === 504))) {
       const raw = (r.headers.get("Retry-After") || "").trim();
       const seen = r.scoutAt || Date.now();
       const wait = /^\d+$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw) - (Date.parse(r.headers.get("Date")) || seen);
@@ -99,8 +99,13 @@
   };
   // Optional suggestions never outlive their tab. Keep the member's draft save independent.
   const adviceReads = new Set();
+  // A history response can change independently of the board. Revalidate the
+  // exact rows that were received, never a first-page seed or another account.
+  const hitCopies = new WeakMap();
   async function apiOnce(path, body, keepalive, teamClock) {
-    const priceMember = teamClock && R.me?.member;
+    // A signed-out page can still receive a question that was already on its way.
+    const genie = path === "genie" || path === "genie-ask" || path === "genie-slip";
+    const owner = (teamClock || genie) && R.me?.member;
     if (SESSION.changed) throw accountChanged();
     if (SESSION.ended) throw sessionError();
     // These two shared GETs can wait for a cold build. Price age checks still use the original timestamps.
@@ -113,6 +118,9 @@
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
     try {
       const opt = { signal: ctl.signal, credentials: "same-origin", headers };
+      const hitsMember = path === "hits" && body === undefined && window.scoutFast === true && R.me?.member;
+      const priorHits = hitsMember && hitCopies.get(R.hits);
+      if (priorHits && priorHits.member === hitsMember) headers["If-None-Match"] = priorHits.tag;
       // The cookie still authenticates the request. Send only the opaque
       // account handle on the same-origin reads and writes that need it.
       const distinct = /^(?:pick-events|my-review|slip-explain|genie-slip)(?:\?|$)/.test(path);
@@ -125,6 +133,11 @@
       if (path === "slip-advice") adviceReads.add(ctl);
       const r = pre || await fetch(API + path, opt);
       noteServerTime(r);
+      if (r.status === 304 && priorHits && priorHits.member === hitsMember) {
+        if (SESSION.changed || R.me?.member !== hitsMember) throw accountChanged();
+        if (SESSION.ended) throw sessionError();
+        return priorHits.doc;
+      }
       const receipt = teamClock && { at: Date.now(), served: Date.parse(r.headers.get("X-Served-At") || "") || serverNow() };
       let doc = prefs?.doc ?? null;
       if (!prefs) {
@@ -137,11 +150,15 @@
         if (r.status === 401 || r.status === 403) firstClear();
         const err = await failed(r.status, doc);
         if (receipt) throw withRetryTime({status:r.status, headers:r.headers, scoutAt:receipt.at}, err);
-        if (body === undefined && (path === "me" || path.startsWith("sport-lines?"))) throw withRetryTime(r, err, true);
+        if (body === undefined && (path === "me" || path.startsWith("sport-lines?") || path.startsWith("more-props?"))) throw withRetryTime(r, err, true);
         throw distinct || path.startsWith("card-lines?") || path.startsWith("market-edge?") ? withRetryTime(r, err) : err;
       }
+      if (hitsMember && isObj(doc?.rows)) {
+        const tag = r.headers.get("ETag");
+        if (tag) hitCopies.set(doc.rows, { member: hitsMember, tag, doc });
+      }
       if (path === "me") askPrefs(doc?.member);
-      if (receipt && (SESSION.ended || priceMember !== R.me?.member)) throw sessionError();
+      if ((receipt || genie) && (SESSION.ended || owner !== R.me?.member)) throw sessionError();
       if (receipt) return { ...receipt, doc };
       return doc;
     } finally { if (path === "slip-advice") adviceReads.delete(ctl); clearTimeout(t); }
@@ -174,7 +191,7 @@
     for (let i = 0; ; i++) {
       try { return await apiOnce(path, body, keepalive); }
       catch (e) {
-        if (body !== undefined || (path === "me" && !R.me) || path.startsWith("card-lines?") || path.startsWith("market-edge?") || e?.retryAt || i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
+        if (body !== undefined || (path === "me" && !R.me) || path.startsWith("card-lines?") || path.startsWith("market-edge?") || path.startsWith("more-props?") || e?.retryAt || i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
         await new Promise((r) => setTimeout(r, 2000 + Math.random() * 1500));
       }
     }
@@ -190,7 +207,7 @@
   function accountChanged() {
     if (!SESSION.changed) {
       SESSION.changed = true;
-      window.ScoutV3?.teamPrices?.stop?.();
+      try { document.dispatchEvent(new Event("scout:account-changed")); } catch (e) { /* keep blocking stale controls */ }
       window.scoutCardsReady = false;
       forgetMine();
       // Keep this tab's unsynced draft in its original account's storage.
@@ -2536,14 +2553,23 @@
     if (!by.size) return "";
     return `<div class="u-sec-h"><h3>By map, last ${res.length} series</h3></div><table class="u-tbl"><thead><tr><th scope="col">Map</th><th scope="col">Played</th><th scope="col">Average per map</th></tr></thead><tbody>${[...by.entries()].sort((a, b) => b[1].n - a[1].n).map(([name, e]) => `<tr><td>${esc(name)}</td><td>${e.n}</td><td>${(e.t / e.n).toFixed(1)}</td></tr>`).join("")}</tbody></table>`;
   }
+  function forecastRange(s, interval, nativeMean) {
+    // A replacement estimate has no distribution of its own. A direct model
+    // read can keep its interval when the mean is merely rounded for display.
+    if (s?.source_hold || (s?.ap && s.ap !== "model")) return null;
+    if (s?.ap === "model" && isNum(nativeMean) && isNum(s.projection) && Math.abs(nativeMean - s.projection) > .0050001) return null;
+    return Array.isArray(interval) && interval.length === 2 && isNum(interval[0]) && isNum(interval[1])
+      && interval[0] < interval[1] ? interval : null;
+  }
   function forecastHtml(rec, side) {
+    const range = forecastRange(rec.scout, rec.scout.range80);
     const s = rec.scout, p = printedChanceOf(rec, side), val = s.validation || {}, off = s.side && side !== s.side && p == null;
     const board = s.stake_basis === "board";
     const funded = !board || (!s.no_stake && isNum(s.stake_until) && serverNow() < s.stake_until * 1000);
     if (board && funded) HUB?.noteDeadline?.(s.stake_until * 1000);
     const method = board ? (funded ? s.stake_reason : "Board stake expired. Refresh this line. Stake 0U.") : val.detail || s.stake_reason;
     const stake = side === s.side && funded && (!s.hold || "units_model" in s) && s.units > 0 ? ` · ${board ? "Board stake" : "Stake"} ${esc(s.units)}U` : '';   /* ua-1: a side with no letter yet shows its Lean stake */
-    return `<div class="u-forecast"><div class="u-fc-num">${off ? "--" : pct(p)}</div><div><p>${off ? `Grader saved a chance for ${cap(s.side)} only` : `Grader chance (model estimate) of ${cap(side)} ${esc(rec.offer.line)}`}${!off && chanceNote(rec) ? ` <small>${esc(chanceNote(rec))}</small>` : ""}</p><p><b>${esc(verdictText(rec, side))}</b>${stake}</p></div></div>${s.range80 ? `<p class="u-dim">80% range ${esc(s.range80[0])} to ${esc(s.range80[1])}</p>` : ""}${method ? `<details class="u-det"><summary>Grade methodology</summary><p>${esc(method)}</p></details>` : ""}`;
+    return `<div class="u-forecast"><div class="u-fc-num">${off ? "--" : pct(p)}</div><div><p>${off ? `Grader saved a chance for ${cap(s.side)} only` : `Grader chance (model estimate) of ${cap(side)} ${esc(rec.offer.line)}`}${!off && chanceNote(rec) ? ` <small>${esc(chanceNote(rec))}</small>` : ""}</p><p><b>${esc(verdictText(rec, side))}</b>${stake}</p></div></div>${range ? `<p class="u-dim">80% range ${esc(range[0])} to ${esc(range[1])}</p>` : ""}${method ? `<details class="u-det"><summary>Grade methodology</summary><p>${esc(method)}</p></details>` : ""}`;
   }
   function sidesHtml(rec, side) {
     const b = (sd) => {
@@ -2634,7 +2660,8 @@
     Object.assign(G, { busy: true, err: null, ans: null, perm: null, asked: q }); paintDrawer();
     try {
       const d = await api("genie", { sport: rec.sport, book: rec.offer.platform, id: rec.offer.offer_id, revision: rec.offer.revision, read_rev: rec.scout?.read_rev, side: P.side, question: q, dialog: true, ...(G.context ? {context: G.context} : {}), ...(allow === undefined ? { ask_first: true } : { ai_permission: allow }) });
-      if (R.me?.features) R.me.features.genie_ai = d.ai_permission;
+      // Only an explicit, still-latest permission choice follows a card switch.
+      if (R.me?.features && (G.seq === tok || (allow !== undefined && G.sent === tok))) R.me.features.genie_ai = d.ai_permission;
       if (G.seq !== tok && allow !== undefined && d.ai_permission === "ask") return lost(allow, tok);   /* answered, not kept */
       if (G.seq !== tok) return void (!G.busy && !G.perm && P.tab === "genie" && paintDrawer());   /* another side or line by now: only the switch is new */
       if (d.ai_permission === "ask" && !d.sentences) { G.perm = { q }; return; }
@@ -2646,6 +2673,11 @@
     } catch (e) {
       if (G.seq !== tok) return void (allow !== undefined && choiceLost(e) && lost(allow, tok));
       const c = e instanceof ApiError ? e.status : 0;
+      if (c === 401) {
+        Object.assign(G, { turns: [], context: null, q: "", asked: "", quota: null, intro: null, unsaved: null,
+          err: "Check your account to continue with Genie." });
+        return;
+      }
       if (c === 429 && e.doc && e.doc.quota) G.quota = e.doc.quota;
       if (c === 409) {
         G.context = null; G.turns = [];
@@ -2693,7 +2725,7 @@
     if (G.busy) return;
     const tok = ++G.seq, again = !!G.unsaved;
     Object.assign(G, { busy: true, err: null, ans: null, unsaved: null, sent: tok }); paintDrawer();
-    try { const d = await api("genie", { ai_permission: yes }); if (R.me?.features) R.me.features.genie_ai = d.ai_permission; }
+    try { const d = await api("genie", { ai_permission: yes }); if (R.me?.features && G.sent === tok) R.me.features.genie_ai = d.ai_permission; }
     catch (e) { if (G.seq === tok && !again) G.err = "Your choice was not saved. Try again."; else if (G.sent === tok) G.unsaved = { yes }; }
     finally { if (G.seq === tok) { G.busy = false; paintDrawer(); $("u-ask-ai")?.focus({ preventScroll: true }); } else if (!G.busy && !G.perm && P.tab === "genie") paintDrawer(); }   /* another line by now: only the switch is new */
   }
@@ -3512,7 +3544,7 @@
         catch (e) { if (!n) window.scoutBuild?.assetFailed?.(); throw e; }
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
-      HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
+      HUB = hub.mount({ api, forecastRange, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
         showClear, research, researchDoc, cachedResearch, keptResearch, periodHistory, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml, heldVersion, liveWaits, liveStop, propKey, numbersOf, offerOf, OURS, sameShown, adviceMoved, bookRead });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();

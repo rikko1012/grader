@@ -79,6 +79,15 @@ class Samples:
             if len(keys) != 1:
                 self.bound.pop(pid, None)
 
+    def _discard(self, pid):
+        # Never publish a truncated walk. Release only this player's charges,
+        # even when another player holds the very same packed game.
+        self.bound.pop(pid)
+        for _, info in self.logs.pop(pid):
+            if isinstance(info, tuple):
+                row = info[0].row
+                self.retained -= len(row["data"]) + len(row["cols"])
+
     def observe(self, g, roster, boxes, labels, extra, reader, start, ended, fetched):
         for pid in self.bound.keys() & roster.keys():
             sample = self.logs[pid]
@@ -89,19 +98,23 @@ class Samples:
             row = [g["event_id"], start, fetched, own, opp]
             item = [row, None]
             sample.append(item)
-            if (not start < ended <= fetched or g["pbp_source"] != "full" or g["participants"] != 1
-                    or not 0 < (g["n_plays"] or 0) <= 1800):
-                continue
-            doc = extra.get(pid, {})
+            eligible = (start < ended <= fetched and g["pbp_source"] == "full" and g["participants"] == 1
+                        and 0 < (g["n_plays"] or 0) <= 1800)
+            doc = extra.get(pid, {}) if eligible else {}
             if self.bound[pid][0][7] == "K":
-                item[1] = _kicks(box, doc.get("full_game", {}))
+                if eligible:
+                    item[1] = _kicks(box, doc.get("full_game", {}))
                 continue
             complete = doc.get("q1", {}).get("pass_cmp")
             if not stats.number(complete) or not isinstance(reader, research_periods.Packed):
+                # append rejects a missing newest game or two gaps in the first
+                # three. Neither can be repaired by storing any older games.
+                if len(sample) <= 3 and (len(sample) == 1 or any(v is None for _, v in sample[:-1])):
+                    self._discard(pid)
                 continue
             size = len(reader.row["data"]) + len(reader.row["cols"])
             if self.retained + size > PACKED_LIMIT:
-                self.bound.pop(pid)
+                self._discard(pid)
                 continue
             self.retained += size
             totals = tuple(box.get(k) for k in ("pass_att", "pass_cmp", "pass_yds", "pass_td", "pass_int"))
@@ -122,9 +135,8 @@ class Samples:
                 if time.monotonic() >= end:
                     break
                 if row[3] != club:
-                    marks.append(False)
-                    continue
-                if isinstance(info, tuple):
+                    info = None
+                elif isinstance(info, tuple):
                     reader, n, tid, oid, totals, completed = info
                     plays = store.plays(reader, "nfl", row[0])
                     info = (_throws(plays, pid, tid, oid, totals, completed)
@@ -132,20 +144,21 @@ class Samples:
                 marks.append(bool(info))
                 if info:
                     games.append((row, info))
-            else:
-                if time.monotonic() >= end:
-                    metrics["ladder_period_budget"] = True
+                elif not marks[0] or marks[:3].count(False) >= 2:
+                    # Older games cannot repair a missing latest game or two
+                    # gaps in the first three. Spend no more time unpacking them.
+                    games.clear()
                     break
-                if not games or not marks[0] or marks[:3].count(False) >= 2:
-                    continue
-                for r in rows:
-                    if offer_stats.binding("nfl", r) in series:
-                        continue
-                    k = contract.key(r)
-                    bag[k] = contract.pack(k, at, pid, [[*row, info[r[8]]] for row, info in games])
+            if time.monotonic() >= end:
+                metrics["ladder_period_budget"] = True
+                break
+            if not games:
                 continue
-            metrics["ladder_period_budget"] = True
-            break
+            for r in rows:
+                if offer_stats.binding("nfl", r) in series:
+                    continue
+                k = contract.key(r)
+                bag[k] = contract.pack(k, at, pid, [[*row, info[r[8]]] for row, info in games])
         if bag and time.monotonic() < deadline - .05:
             tail = json.dumps({contract.FIELD: bag}, separators=(",", ":"), allow_nan=False).encode()
             if len(tail) <= WIRE_LIMIT and len(data) + len(tail) - 1 <= limit:

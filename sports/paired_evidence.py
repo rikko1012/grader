@@ -105,13 +105,33 @@ def _fixture(db, event, at):
     return info.get("start_utc") if info.get("event_id") == event else None
 
 
+def _side(q):
+    # Exchange records keep prices in bid/ask, never in the sportsbook price field.
+    # Keep the original side and revision, including when _offer packs a cold quote.
+    side = _only(q, "side offered price price_format multiplier".split())
+    if side["price_format"] != "exchange_yes_no":
+        return side
+    for key in ("bid", "ask"):
+        price = q.get(key)
+        if type(price) not in (int, float) or not 0 <= price <= 1:
+            continue
+        if key == "ask" and price < side.get("bid", 0):
+            # A crossed quote is not a usable price on either side of this book.
+            return _only(q, "side offered price price_format multiplier".split())
+        side[key] = price
+        size = q.get(key + "_size")
+        if type(size) in (int, float) and 0 <= size < math.inf:
+            side[key + "_size"] = size
+    return side
+
+
 def _book(d):
     z = _only(
         d,
         "platform league event_id player_id stat scope line variant availability rule_version observed_at source_updated_at known_at promotional".split(),
     )
     z["sides"] = [
-        _only(q, "side offered price price_format multiplier".split())
+        _side(q)
         for q in (d.get("sides") or ())
         if isinstance(q, dict)
     ][:2]

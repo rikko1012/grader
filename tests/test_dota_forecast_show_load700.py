@@ -24,6 +24,7 @@ import workspace_dota as wd
 from tests.test_workspace_all_sports import env, API  # noqa: F401
 from tests.test_workspace_dota import feed
 from tests.test_workspace_dota_ud import shifted
+from tests.dota_loopback import initial_connect
 
 # The production artifact's 77 keys (cost_job.json, 6-month fit): the loader's real per-forecast cost (request-path lens major 1
 # measured 4.5 ms a forecast with O(keys^2) reasons; a 2-key artifact hid it).
@@ -63,6 +64,7 @@ def body_for(rec, made_at, bump=0.0):
 def test_700_members_with_estimates_and_a_refreshing_journal(big_queue, env, monkeypatch, tmp_path, owner_on):
     # owner-letters (dota-grades-on-1211): SCOUT_DOTA_GRADES_OWNER_ON = the cohort, every kills card carries the shared policy's letter
     monkeypatch.setenv("SCOUT_DOTA_ENABLED", "1")
+    monkeypatch.setenv("SCOUT_DOTA_CARD_DATA", "1")
     monkeypatch.setenv("SCOUT_DOTA_FORECAST_SHOW", "1")
     monkeypatch.setenv("DOTA_FORECAST_DIR", str(tmp_path / "forecast"))
     monkeypatch.setenv("DOTA_RELEASE_DIR", str(tmp_path / "release"))
@@ -82,6 +84,14 @@ def test_700_members_with_estimates_and_a_refreshing_journal(big_queue, env, mon
     now = time.time()
     ud = [r for r in wd.ud_normalize(du.parse(shifted(), now), du.stamp(now)) if 'Kills' in r['market']['stat']]
     assert len(ud) > 100
+    # The historical board includes one account with an explicit roster
+    # binding. The simulated worker writes DLTV player 1 for everybody
+    # and the history stub supplies no proof. That player's offer must
+    # stay on the board without a grade even during a journal refresh.
+    all_ids = {r["offer"]["offer_id"] for r in ud}
+    held_id, = [r["offer"]["offer_id"] for r in ud if r["player"]["id"] == "ud-b6ce54f4-4ae2-417d-a1fb-813e1a92bf03"]
+    expected = all_ids - {held_id}
+    assert len(all_ids) == len(ud) and len(expected) > 100
     con = w.forecasts_db()
     with con:
         con.execute('INSERT INTO models VALUES(?,?,?,?)', (ART['id'], MV, '2026-12-03T00:00:00+00:00', json.dumps({'artifact': ART})))
@@ -117,7 +127,10 @@ def test_700_members_with_estimates_and_a_refreshing_journal(big_queue, env, mon
     st, b = _get(env.port, "board?sport=dota")
     recs = json.loads(b)["records"]
     shown = [r for r in recs if r.get("dota_estimate")]
-    assert st == 200 and len(shown) == len(ud), (len(shown), len(ud))
+    assert st == 200 and len(shown) == len(expected)
+    assert {r["offer"]["offer_id"] for r in shown} == expected
+    held, = [r for r in recs if r["offer"]["offer_id"] == held_id]
+    assert not held.get("dota_estimate") and not held["scout"]["grade"] and not held["scout"]["units"]
     assert all(set(r["dota_estimate"]["chances"]) == {"over"} for r in shown)      # Over-only lines: the Over only
     if owner_on:                                               # lettered: the shared policy's side and letter on every estimate row
         assert all(r["scout"]["side"] == "over" and r["scout"]["grade"] for r in shown)
@@ -126,7 +139,7 @@ def test_700_members_with_estimates_and_a_refreshing_journal(big_queue, env, mon
         assert all(r["scout"]["side"] is None and r["scout"]["grade"] is None and r["slip_ok"] is False for r in recs)
     kills = [r for r in shown][:3]
     fantasy = next(r for r in recs if "Fantasy" in r["market"]["stat"])
-    paths = ["board?sport=dota"] + [f"line?sport=dota&book=underdog&id={r['offer']['offer_id']}" for r in kills + [fantasy]]
+    paths = ["board?sport=dota"] + [f"line?sport=dota&book=underdog&id={r['offer']['offer_id']}" for r in kills + [fantasy, held]]
     stop = threading.Event()
     writes = [0]
 
@@ -149,10 +162,13 @@ def test_700_members_with_estimates_and_a_refreshing_journal(big_queue, env, mon
         finally:
             c.close()
 
+    refused = []
+
     def member(i):
         out = []
         h = http.client.HTTPConnection("127.0.0.1", env.port, timeout=120)
         try:
+            initial_connect(h, i, refused)
             for p in paths:
                 h.request("GET", API + p, headers={"Cookie": f"{whop_auth.COOKIE}=good-m{i}", "Accept-Encoding": "identity"})
                 x = h.getresponse()
@@ -160,11 +176,13 @@ def test_700_members_with_estimates_and_a_refreshing_journal(big_queue, env, mon
                 ok = x.status
                 if x.status == 200 and p.startswith("board"):
                     # a byte count, not a parse: 700 client threads parsing the whole board would starve the server's accept loop
-                    ok = 200 if body.count(b'"dota_estimate"') == len(ud) else 598
+                    ok = 200 if body.count(b'"dota_estimate"') == len(expected) and held_id.encode() in body else 598
                 elif x.status == 200 and p.startswith("line"):
                     d = json.loads(body)
                     e = (d.get("dota") or {}).get("estimate")
-                    if "Fantasy" in d["record"]["market"]["stat"]:
+                    if d["record"]["offer"]["offer_id"] == held_id:
+                        ok = 200 if not e and not d["record"]["scout"]["grade"] and not d["record"]["scout"]["units"] else 596
+                    elif "Fantasy" in d["record"]["market"]["stat"]:
                         ok = 200 if e is None and "dota" not in d else 597
                     else:
                         ok = 200 if e and set(e["chances"]) == {"over"} and (e["letter"] is not None) == owner_on else 599
@@ -190,7 +208,9 @@ def test_700_members_with_estimates_and_a_refreshing_journal(big_queue, env, mon
     loads = opened.count('dota-estimates')
     print(f"\nload700 dota estimates: {dict((k, codes.count(k)) for k in set(codes))} offers {len(ud)} journal writes {writes[0]} "
           f"journal loads {loads} took {took:.1f}s")
-    assert codes and set(codes) == {200}, {k: codes.count(k) for k in set(codes)}
+    print(f"Pre-request loopback refusals {len(refused)}, members affected {len(set(refused))}")
+    assert len(codes) == 700 * len(paths)
+    assert set(codes) == {200}, {k: codes.count(k) for k in set(codes)}
     assert writes[0] > 0 and loads >= 1                         # the journal did change and was re-read during the run
     assert set(opened) <= {"dota-estimates", "journal-writer"}, set(opened)   # never a member request thread, never the board build
     st_est = est.status()

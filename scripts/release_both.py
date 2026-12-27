@@ -2,6 +2,7 @@
 
     python scripts/release_both.py <commit>                                release
     python scripts/release_both.py <commit> --web-only                     website files only: no restart of the sports service
+    python scripts/release_both.py <commit> --urgent                       urgent recovery without waiting for Dota training
     python scripts/release_both.py --web-back <commit> --sports-back <commit>    undo (the release prints this line filled in)
 
 cs2-scout deploys itself on every push to main, so the commit is pushed to main (fast-forward only, never forced). scout-sports-api
@@ -178,7 +179,19 @@ def web_warm(sha, timeout, every):
         time.sleep(min(every, left))
 
 
-def release(commit, timeout, every, web_only=False):
+def wait_for_training():
+    """Check only from a configured operator checkout. Never hold the ship lock while waiting."""
+    ops = Path(os.environ.get("SCOUT_OPS_DIR") or Path.home() / "cs2_scout_ops")
+    if not (ops / ".admin_token").is_file():
+        return False
+    if __name__ == "__main__" and not __package__:
+        import dota_release_guard
+    else:
+        from scripts import dota_release_guard
+    return dota_release_guard.wait(ops, git("remote", "get-url", "--push", "origin"))
+
+
+def release(commit, timeout, every, web_only=False, urgent=False):
     git("fetch", "-q", "origin")
     sha, main = full(commit), full("origin/main")
     if sha != main and contains(main, sha):
@@ -186,6 +199,11 @@ def release(commit, timeout, every, web_only=False):
     if not contains(sha, main):
         raise Stop(f"main has moved on: merge origin/main ({main[:9]}) into {sha[:9]} first")
     url = None if web_only else hook()                          # before the push: a missing hook must not leave half a release
+    if sha != main and not urgent and wait_for_training():
+        # An urgent release or rollback may have overtaken this one.
+        git("fetch", "-q", "origin", "main")
+        if full("origin/main") != main:
+            raise Stop("main changed while waiting for Dota training. Check the newer release first.")
     before = {s: live(s) for s in HEALTH}
     before["web"] = before["web"] or main
     print(f"now: cs2-scout {before['web'][:9]}, scout-sports-api {(before['sports'] or 'unknown')[:9]}", flush=True)
@@ -244,6 +262,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("commit", nargs="?")
     p.add_argument("--web-only", action="store_true", help="leave scout-sports-api on its commit; its jobs need about 25 minutes after a restart")
+    p.add_argument("--urgent", "--no-wait", action="store_true", help="emergency release without waiting for Dota training")
     p.add_argument("--web-back", metavar="COMMIT")
     p.add_argument("--sports-back", metavar="COMMIT")
     p.add_argument("--timeout", type=float, default=1500, help="seconds to wait for both health pages (default 1500)")
@@ -255,7 +274,7 @@ def main(argv=None):
         p.error("--web-only goes with a commit to release")
     try:
         if a.commit:
-            return release(a.commit, a.timeout, a.every, a.web_only)
+            return release(a.commit, a.timeout, a.every, a.web_only, a.urgent)
         return back(a.web_back, a.sports_back, a.timeout, a.every)
     except Stop as e:
         print(f"Nothing released: {e}")

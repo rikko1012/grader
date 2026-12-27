@@ -5,6 +5,7 @@ import re
 import threading
 import time
 from datetime import date
+from html.parser import HTMLParser
 from http.client import HTTPConnection
 from urllib.parse import urlsplit
 
@@ -70,6 +71,21 @@ def get(site, path="/", ua=APP, session=None, **headers):
         conn.close()
 
 
+def _has_app_mode(body):
+    """Match an HTML attribute. Shared styles and scripts also mention [data-app]."""
+    class AppMarker(HTMLParser):
+        enabled = False
+
+        def handle_starttag(self, tag, attrs):
+            if "data-app" in dict(attrs):
+                self.enabled = True
+
+    marker = AppMarker()
+    marker.feed(body.decode("utf-8"))
+    marker.close()
+    return marker.enabled
+
+
 def data_of(body):
     return json.loads(re.search(rb'<script type="application/json" id="pg-tour-data">(.*?)</script>', body, re.S)[1])
 
@@ -77,7 +93,7 @@ def data_of(body):
 # ---------------------------------------------------------------- who gets it
 def test_the_signed_out_app_gets_it_with_the_headers_of_before(site, monkeypatch):
     status, h, body = get(site)
-    assert status == 200 and b"data-app" in body and b"Get started" in body and h.get_content_type() == "text/html"
+    assert status == 200 and _has_app_mode(body) and b"Get started" in body and h.get_content_type() == "text/html"
     assert not re.search(rb"__[A-Z][A-Z_]+__|/\*TOUR_|<!--part:", body)
     assert b">Pay on Whop in your browser" in body and b">Pay here in the app<" in body        # each way to pay says where it happens
     monkeypatch.setenv("SCOUT_APP_TOUR", "0")
@@ -110,14 +126,15 @@ def test_safari_members_and_the_website_never_see_it(site, monkeypatch):
         monkeypatch.setenv("SCOUT_APP_TOUR", "0")
         before = get(site, session=cookie(ok, age=age))
         monkeypatch.delenv("SCOUT_APP_TOUR")
-        assert member[2] == before[2] and b'data-app="1"' not in member[2]
+        assert member[2] == before[2] and not _has_app_mode(member[2])
         assert "Set-Cookie" not in member[1] and "Set-Cookie" not in before[1]
         monkeypatch.setenv("SCOUT_APP_FEEL", "0")
         assert get(site, session=cookie(ok, age=age))[2] == get(site, ua=SAFARI, session=cookie(ok, age=age))[2]
         monkeypatch.delenv("SCOUT_APP_FEEL")
     assert site.asked == []
     tour = get(site, "/tour", ua=SAFARI)[2]
-    assert get(site, "/tour?plan=yearly", ua=APP)[2] == tour and b"data-app" not in tour
+    assert get(site, "/tour?plan=yearly", ua=APP)[2] == tour
+    assert not _has_app_mode(tour)
 
 
 def test_an_account_without_a_membership_is_told_so(site, monkeypatch):
@@ -179,7 +196,7 @@ def test_the_switch_brings_the_welcome_back_and_a_broken_page_never_strands_anyo
         monkeypatch.setattr(server, "web_file", lambda n, name=name, bad=bad: bad if n == name else real(n))
         assert get(site)[2] == welcome, name
         gate = get(site, session=cookie(False))[2]         # a broken page leaves this visitor the member page's own gate
-        assert b'data-app="1"' not in gate and gate != welcome, name
+        assert not _has_app_mode(gate) and gate != welcome, name
     assert stats["app_tour_fallback"] == before[0] + 6
     monkeypatch.setattr(server, "web_file", lambda n: b"{}" if n == "v3/landing-multi3.json" else real(n))
     assert get(site)[2] == LANDING and stats["iphone_welcome_fallback"] == before[1] + 1

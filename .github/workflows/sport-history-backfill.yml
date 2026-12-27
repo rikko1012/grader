@@ -31,16 +31,25 @@ jobs:
       # silently alter the default-branch automation or enable member features.
       - uses: actions/checkout@v4
         with:
-          ref: c820ded4f8402af323f1e2955b94be0e8d84d81d
+          ref: 56ef10070f71bf3ab8ef45d671ce2e84a5414f54
       - name: Record the collector actually running
         run: |
           echo "Collector build $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
           git grep -q 'series_score_without_map_boxes' -- sports/new_sports/cod_recovery.py
+          git grep -q 'unplayed_forfeits' -- sports/new_sports/collect.py
+          git grep -q 'def confirmed(' -- sports/new_sports/vlr_forfeit.py
           git grep -q 'series_format_conflict' -- sports/new_sports/cod_recovery.py
           git grep -q 'series_winner_conflict' -- sports/new_sports/cod_recovery.py
           git grep -q 'def _recheck_file' -- sports/expansion_footballdata.py
           git grep -q 'self.csv_attempts' -- scripts/github_sport_backfill.py
           git grep -q 'class SourceRetries' -- scripts/github_sport_backfill.py
+          git grep -q 'class _VlrArchive:' -- scripts/github_sport_backfill.py
+          git grep -q 'client.vlr_stored(' -- sports/new_sports/collect.py
+          git grep -q 'def _scoreboard(self, report, state)' -- scripts/github_sport_backfill.py
+          git grep -q 'stored_finals=finals' -- sports/expansion_history.py
+          git grep -q 'self.split_retries = {}' -- scripts/github_sport_backfill.py
+          git grep -q 'class _SplitReads:' -- sports/new_sports/split_collect.py
+          git grep -q 'nhl_split_target' -- sports/new_sports/automatic.py
           git grep -q 'soccer_final.exclude_unused' -- sports/expansion_history.py
           git grep -q 'CBB_HANDOFF_SECONDS' -- scripts/upload_sport_history.py
           git grep -q 'def _box_starts(' -- sports/new_sports/collect.py

@@ -645,7 +645,7 @@ def test_a_plain_question_is_answered_at_once_and_drawn(card, google, env, engin
     p = card(engine, theme=theme)
     typed(p, "How many times has he cleared")
     said = answer(p)
-    assert re.search(r"\d+ of \d+\n", said) and "went Over" in said and "Position" not in said
+    assert p.locator("#hub-ask-out .h-talk-a > p strong").inner_text() == "6 of 10" and "went Over" in said and "Position" not in said
     assert not google.requests and not saved(env) and p.locator(PANEL).count() == 0
     fits(p, "#hub-ask .h-ans", .75)
     assert min(p.evaluate(CONTRAST, "#hub-ask-out .h-ans :is(p, dt, dd, b)")) >= 4.5
@@ -653,7 +653,9 @@ def test_a_plain_question_is_answered_at_once_and_drawn(card, google, env, engin
     assert box["y"] > 100 and box["y"] + box["height"] <= foot + 1, (box, foot)
     shot(p, f"cleared-{engine}-{theme}")
     p.locator("#hub-ask .h-ask-sugg button", has_text="Better line").click()
-    p.wait_for_function("document.querySelector('#hub-ask-out').innerText.includes('line listed')")
+    p.wait_for_function("document.querySelector('#hub-ask-out').dataset.left === '23'")
+    comparison = answer(p)
+    assert "also lists Over 38.5" in comparison and "easier main line" in comparison
     assert p.locator("#hub-ask .h-ask-sugg button[aria-pressed=true]").inner_text() == "Better line"
     shot(p, f"books-{engine}-{theme}")
     p.locator("#hub-ask .h-ask-sugg button", has_text="Grader").click()

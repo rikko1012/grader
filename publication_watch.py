@@ -340,9 +340,19 @@ def judge(sport, report, mem, now, level, note, pending, clear_s, *, read_until=
         state = "wrong" if level == "wrong" or now - first >= 60 else "look"
         revised = signal.get("revised_at_loss")
         if type(revised) is int and 0 < revised <= n:
-            return state, (note + f". Player data missing on {n} offers at the same line"
-                           f". The quote changed on {revised} when the data dropped"), True
-        return state, note + f". Player data missing on {n} unchanged offers", True
+            note += (f". Player data missing on {n} offers at the same line"
+                     f". The quote changed on {revised} when the data dropped")
+        else:
+            note += f". Player data missing on {n} unchanged offers"
+        # Only display a complete partition of this publication's open gaps.
+        # A retained player sample is a subset, never a fourth loss.
+        losses = signal.get("losses")
+        if isinstance(losses, dict):
+            counts = [losses.get(k) for k in ("history_only", "dated_forecast_only", "both")]
+            if all(type(x) is int and x >= 0 for x in counts) and sum(counts) == n:
+                labels = ("History only", "Forecast only", "History and forecast")
+                note += "".join(f". {label} {x}" for label, x in zip(labels, counts) if x)
+        return state, note, True
     episodes = []
     for begin, stop, count, gone in (signal.get("closed") or [])[-LIMIT:]:
         if not (_time(begin, now) and _time(stop, now) and now - DAY < begin < stop):

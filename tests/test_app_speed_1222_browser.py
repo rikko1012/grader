@@ -169,3 +169,53 @@ def test_one_open_and_one_refresh_paint_the_board_a_few_times(browser, members, 
     assert new_open <= 8 and new_open < old_open, counts            # 11 on main with this same test (Dec 23, evening); 7 or 8 here, by when each read lands
     assert new_refresh <= 2 and new_refresh < old_refresh, counts   # was: before the read, after it, market edge, hits
     assert new_slip <= 1 <= old_slip, counts                        # the same empty slip is written once
+
+
+def test_rechecks_history_independently_of_an_unchanged_board(browser, members, monkeypatch):  # noqa: F811
+    """The board and recent results have separate validators. A late history still fills the same card."""
+    monkeypatch.setenv("SCOUT_CARDS_1223", "1")
+    sent, statuses = {}, []
+    original = server.Handler.send_response
+
+    def status(h, code, *args):
+        if h.path == "/api/upgrade/hits":
+            statuses.append(code)
+        return original(h, code, *args)
+
+    def answer(srv, snap):
+        return ("test-app-hits",), sent["body"]
+
+    def history(n):
+        rows = {}
+        for r in json.loads(workspace_api.snapshot(server)["body"])["records"]:
+            o = r["offer"]
+            rows[o["platform"] + "|" + o["offer_id"]] = {
+                "line": o["line"], "revision": o["revision"], "stat": r["market"]["stat"],
+                "event": r["event"]["id"], "player": r["player"]["key"], "period": r["market"]["period"],
+                "l10": {"over": n, "under": 10 - n, "push": 0, "n": 10},
+            }
+        sent["body"] = json.dumps({"rows": rows, "complete": True}).encode()
+
+    monkeypatch.setattr(server.Handler, "send_response", status)
+    monkeypatch.setattr(workspace_api, "_hits_answer", answer)
+    history(2)
+    c, p, reads = _open(browser, members, PHONE, "1", monkeypatch, "history")
+    try:
+        cells = p.locator("#hub-rows > tr[data-record] .pc-w-l10 .h-hit")
+        before = cells.all_text_contents()
+        assert len(before) > 10 and statuses == [200]
+        for n, code in [(2, 304), (4, 200), (4, 304)]:
+            if code == 200:
+                history(n)
+            members.at += 65
+            p.clock.set_fixed_time(members.at)
+            assert _refresh(p, reads, timed=True) == 304
+            assert statuses[-1] == code
+            after = cells.all_text_contents()
+            assert len(after) == len(before)
+            assert (after == before) == (code == 304)
+            before = after
+        assert statuses == [200, 304, 200, 304]
+        assert not p.errs, p.errs
+    finally:
+        c.close()

@@ -45,6 +45,7 @@ SWITCHES = (
     Switch("SCOUT_POST_FILTER", _W, "Refuses slurs, sexual insults, threats, links and phone numbers in what members publish; 0 = nothing is checked."),
     Switch("SCOUT_DELETE_ACCOUNT", _BOTH, "A member can delete the account data; 0 on both services takes it away."),
     Switch("SCOUT_APPLE_LISTED", _W, "App: the plan step shows Apple's known prices at once, Apple always first; 0 = it waits for the App Store's answer."),
+    Switch("SCOUT_APPLE_BACK", _W, "App: whoever signed out of an Apple subscription opens on Welcome back, one tap from the board; 0 = the opening screen."),
     Switch("SCOUT_APPLE_DIRECT", _W, "App: the plan step leads straight to Apple's payment sheet in an app that can; 0 = the app's own purchase sheet first."),
     # ---- other apps and sportsbooks that need no key. Not here: SCOUT_BOOK_POINTSBET_AU and SCOUT_BOOK_HARDROCK (both feeds answer
     # 403), SCOUT_BOOK_ODDSAPI (paid). Hard Rock returns with SCOUT_BOOK_HARDROCK=1 on cs2-scout + SPORTS_HARDROCK=1 on the sports service.
@@ -104,6 +105,7 @@ SWITCHES = (
     Switch("CAL_TIER_1220", _BOTH, "Shown chance per grade tier where its test passed (NBA); CAL_TIER_1220_<SPORT>=0 for one sport."),
     Switch("SCOUT_WB_POLISH", _W, "Bell, What's new, page tours and Share to Discord."),
     Switch("SCOUT_WB_ALERTS", _W, "New-board notices in the bell."),
+    Switch("SCOUT_NOTIFY", _W, "Notifications a member switches on: new lines, starred players, picks, saved filters, Pick of the Day (notify.py); 0 = saved filters only, as before."),
     # ---- grading
     Switch("SCOUT_ROLE_WEEK", _W, "CS2: this week's HLTV weapon page can change a player's role between AWPer and rifler (rr-1205)."),
     Switch("SCOUT_GRADE_EVERY", _BOTH, "Every line on the board carries a grade and a stake (ap-1); off = the models' own letters only. On the sports "

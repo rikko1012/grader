@@ -18,6 +18,12 @@ def test_isolated_collect_and_resume_use_one_reviewed_build():
         text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf8")
         (pin,) = re.findall(r"(?m)^ +ref: ([0-9a-f]{40}) *$", text)
         revisions.append(pin)
+        assert pin != "266692e4ee08116b3e21a14333ecf914f7e61f12"
+        assert "git grep -q 'class _VlrArchive:' -- scripts/github_sport_backfill.py" in text
+        assert "git grep -q 'client.vlr_stored(' -- sports/new_sports/collect.py" in text
+        assert pin != "5fab477ca0f62f95e92081c69c063273c0037ecd"
+        assert "git grep -q 'unplayed_forfeits' -- sports/new_sports/collect.py" in text
+        assert "git grep -q 'def confirmed(' -- sports/new_sports/vlr_forfeit.py" in text
         assert "git grep -q 'def split_limit('" in text
         assert pin != "f84fd773cfb57d6fe56d792e45d65f3d361b4860"
         assert "git grep -q 'espn.scorer.1' -- sports/new_sports/splits.py" in text
@@ -46,6 +52,11 @@ def test_isolated_collect_and_resume_use_one_reviewed_build():
         assert "Collector build $(git rev-parse HEAD)" in text
         assert "git grep -q 'series_format_conflict'" in text
         assert "git grep -q 'class SourceRetries'" in text
+        assert "git grep -q 'def _scoreboard(self, report, state)' -- scripts/github_sport_backfill.py" in text
+        assert "git grep -q 'stored_finals=finals' -- sports/expansion_history.py" in text
+        assert "git grep -q 'self.split_retries = {}' -- scripts/github_sport_backfill.py" in text
+        assert "git grep -q 'class _SplitReads:' -- sports/new_sports/split_collect.py" in text
+        assert "git grep -q 'nhl_split_target' -- sports/new_sports/automatic.py" in text
         assert "git grep -q 'def _recheck_file'" in text
         assert "git grep -q 'self.csv_attempts'" in text
         assert "git grep -q 'series_winner_conflict'" in text
@@ -93,9 +104,14 @@ def test_pinned_collector_has_expected_capabilities():
         ("sports/tests/test_nhl_split_capacity_1221.py", "test_old_limit_retry_preserves_history_and_import_clock"),
         ("sports/new_sports/cod_recovery.py", "Asia Pacific|Latin America"),
         ("sports/new_sports/cod_recovery.py", "series_score_without_map_boxes"),
+        ("sports/new_sports/collect.py", "unplayed_forfeits"),
+        ("sports/new_sports/vlr_forfeit.py", "def confirmed("),
+        ("sports/new_sports/vlr_forfeit.py", "source_archive.view("),
         ("sports/new_sports/cod_recovery.py", "series_format_conflict"),
         ("scripts/github_sport_backfill.py", "CoD result conflict"),
         ("scripts/github_sport_backfill.py", "class SourceRetries"),
+        ("scripts/github_sport_backfill.py", "class _VlrArchive:"),
+        ("sports/new_sports/collect.py", "client.vlr_stored("),
         ("scripts/github_sport_backfill.py", "self.csv_attempts"),
         ("sports/expansion_footballdata.py", "def _recheck_file("),
         ("sports/new_sports/cod_recovery.py", "series_winner_conflict"),
@@ -109,6 +125,11 @@ def test_pinned_collector_has_expected_capabilities():
         ("sports/new_sports/history.py", "def cbb_confirmed_box("),
         ("sports/new_sports/collect.py", "def cbb_gaps("),
         ("scripts/github_sport_backfill.py", "series_only"),
+        ("scripts/github_sport_backfill.py", "def _scoreboard(self, report, state)"),
+        ("sports/expansion_history.py", "stored_finals=finals"),
+        ("scripts/github_sport_backfill.py", "self.split_retries = {}"),
+        ("sports/new_sports/split_collect.py", "class _SplitReads:"),
+        ("sports/new_sports/automatic.py", "nhl_split_target"),
         ("sports/expansion_history.py", "soccer_final."),
         ("sports/new_sports/collect.py", "def mlb_completed("),
         ("sports/new_sports/priority.py", "collect.mlb_completed("),

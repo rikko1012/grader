@@ -61,8 +61,9 @@ OPEN = [row(1), row(2, player="p2", history=hist(15, 5, 14.0)), row(3, player="p
 
 
 def test_every_line_a_member_can_take_has_a_grade_and_a_stake():
+    prior_errors = g.STATS["errors"]  # cumulative across tests, including the malformed-input cases
     out = read(g.board_body("nba", body(*OPEN)))
-    assert len(out) == len(OPEN) and g.STATS["errors"] == 0
+    assert len(out) == len(OPEN) and g.STATS["errors"] == prior_errors
     for r in out.values():
         s = r["scout"]
         if r["offer"]["offer_id"] == "o6":                      # one-1: a demon of a prop without a standard line shows its chance only

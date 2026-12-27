@@ -111,7 +111,7 @@ export function mount(C) {
   const TOOLS_NEW=R.me?.features?.tools_new===true&&V3UI();
   const toolHref=(tool,old='',q='')=>TOOLS_NEW?`/#/tools?v3=${tool}${q}`:old;
   if(TOOLS_NEW)window.GraderBoard={sports:()=>allowed(),load:async s=>{if(!allowed().includes(s))return false;const b=await C.loadBoard(s);if(s==='cs2'&&!b.error)await C.loadHits();collectBoards();return !b.error;},
-    tallies:r=>C.tallies(r),
+    forecastRange:C.forecastRange, tallies:r=>C.tallies(r),
     look:r=>({kind:cardSeal(r).kind,stake:cardStake(r)}),card:()=>cardOpen()?H.expanded:null,open:openCard,game(s,e){H.sport=s;H.stat=H.league='all';load(false,[s]);actions['game-board'](s+'|'+e);},on:r=>!!C.onSlip(r),
     refuse:r=>r.extra||C.oneSided(r)||offFact(r)||notOffered(r)||!r.scout.side?'not offered':C.started(r)?'started':unavailableReason(r)||'',
     add(r){if(this.refuse(r)||C.onSlip(r))return false;C.addLeg(r,r.scout.side);refreshSlip();return !!C.onSlip(r);}};
@@ -699,7 +699,27 @@ export function mount(C) {
   const BF=FAST&&!!R.first?.on?.(), waitFields=new Map();        /* board-first-1222: on for this visit; toolbar fields a press left waiting */
   let paintedAt=0,paintW=null,paints=0;                           /* paintedAt: the board's clock when the last whole paint began; paints: whole-board paints so far (paintRows gives way to one) */
   let LIVE=null;
-  const openLines=src=>src.filter(r=>!C.started(r)&&!unavailableReason(r));
+  // Rows share game clocks. Index the distinct deadlines during the existing
+  // pass, then wake the price timer once even on a board with thousands of rows.
+  function noteGameClocks(clocks){
+    let first=Infinity;
+    for(const stamp of clocks)if(stamp){const at=Date.parse(stamp);if(at<first)first=at;}
+    if(first<Infinity){
+      // A large paint can finish just after the first accepted event locks.
+      nextGameExpiry=Math.min(nextGameExpiry,first);
+      if(first<nextPriceExpiry){nextPriceExpiry=first;armExpiry();}
+    }
+  }
+  function openLines(src){
+    const clocks=new Set();
+    const lines=src.filter(r=>{
+      if(C.started(r)||unavailableReason(r))return false;
+      clocks.add(r.event.start_utc);clocks.add(r.event.lock_utc);
+      return true;
+    });
+    noteGameClocks(clocks);
+    return lines;
+  }
   const liveOf=src=>{if(!LIVE)return openLines(src);let l=LIVE.get(src);if(!l){l=openLines(src);LIVE.set(src,l);}return l;};
   function setHtml(el,html){if(FAST&&el.__h===html)return;el.innerHTML=html;el.__h=html;}
   function setText(el,t){if(!FAST||el.textContent!==t)el.textContent=t;}
@@ -882,11 +902,16 @@ export function mount(C) {
     return at != null && at === r.offer.line && [...by.values()].some(l => l != null && l !== at); };
   // An earlier fixture can expire while a newer one in the same feed is current.
   // Wake only for visible publications, never issue a book request from a client.
-  let nextPriceExpiry=Infinity,expiryTimer=0;
+  let nextPriceExpiry=Infinity,nextGameExpiry=Infinity,expiryTimer=0,retiringGames=false,cardWarmObserver;
+  function armExpiry(){
+    clearTimeout(expiryTimer);expiryTimer=0;
+    if(!$('u-hub')?.isConnected){nextPriceExpiry=nextGameExpiry=Infinity;return;}
+    if(!document.hidden&&Number.isFinite(nextPriceExpiry))
+      expiryTimer=setTimeout(expirePrices,Math.max(100,Math.min(2147483600,nextPriceExpiry-C.serverNow()+2)));
+  }
   function noteDeadline(until){
     if(!Number.isFinite(until)||until<=C.serverNow()||until>=nextPriceExpiry)return;
-    nextPriceExpiry=until;clearTimeout(expiryTimer);
-    expiryTimer=setTimeout(expirePrices,Math.max(100,Math.min(2147483600,until-C.serverNow()+2)));
+    nextPriceExpiry=until;armExpiry();
   }
   function expiredOffer(r){
     const o=r?.offer;
@@ -897,13 +922,22 @@ export function mount(C) {
     noteDeadline(end);return false;
   }
   function expirePrices(){
-    if(document.hidden)return;
     const t=C.serverNow();
-    if(t<nextPriceExpiry){const target=nextPriceExpiry;nextPriceExpiry=Infinity;noteDeadline(target);return;}
-    nextPriceExpiry=Infinity;clearTimeout(expiryTimer);
+    if(document.hidden||!$('u-hub')?.isConnected||t<nextPriceExpiry){armExpiry();return;}
+    nextPriceExpiry=Infinity;clearTimeout(expiryTimer);expiryTimer=0;
+    retiringGames=t>=nextGameExpiry;
+    if(retiringGames)nextGameExpiry=Infinity;
+    try{redrawExpired(t);}
+    finally{
+      // A clock-only repaint is not a request to prefetch a new set of cards.
+      if(retiringGames)cardWarmObserver?.takeRecords();
+      retiringGames=false;
+    }
+  }
+  function redrawExpired(t){
     if(MX)expireMarketPrices();
     const detail=H.detail&&rec(H.detail);
-    if(detail&&expiredOffer(detail)){closeCard();C.say('This line has expired. The board has been updated.');}
+    if(detail&&(C.started(detail)||expiredOffer(detail))){closeCard();C.say('This line has expired. The board has been updated.');}
     H.extraRecs=H.extraRecs.filter(r=>!expiredOffer(r));
     let reread=false;
     for(const [s,f] of Object.entries(H.bookFeeds?.dabble||{})){
@@ -920,7 +954,11 @@ export function mount(C) {
        H.studioTab==='build'&&H.batch?.slips?.length&&batchReads()!==H.batchReads))paintBatch();
     if(reread&&['board','books'].includes(H.section))loadBookLines(true);
   }
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&nextPriceExpiry<=C.serverNow())expirePrices();});
+  function resumeExpiries(){
+    if(!document.hidden&&nextPriceExpiry<=C.serverNow())expirePrices();
+    else armExpiry();
+  }
+  document.addEventListener('visibilitychange',resumeExpiries);
   const unavailableReason = r => {
     if(expiredOffer(r))return 'Price expired';
     const b=R.boards?.[r.sport];
@@ -1767,7 +1805,7 @@ export function mount(C) {
   const unitWord = (r,n) => r?.sport==='cs2'||r?.sport==='lol'?'series':r?.sport==='tennis'?(n===1?'match':'matches'):(n===1?'game':'games');
   /* owner 2026-11-09: the classic cards' factor panels and every book's odds, on the hub card (web/upgrade-cards.js, display only) */
   let PXc=null;
-  const PX = () => PXc||(PXc=cardPanels({esc,pct,when,sideWord}));
+  const PX = () => PXc||(PXc=cardPanels({esc,pct,when,sideWord,forecastRange:C.forecastRange}));
   const pxCtx = r => ({notOffered:notOffered(r),notOfferedWhy:notOffered(r)?notOfferedWhy(r):'',platforms:C.PLATFORMS,lineKind:C.lineKind,oddsPref:H.par.odds,age,bookLabel:p=>C.PLATFORMS[p]?.label||String(p||'').replace(/^./,c=>c.toUpperCase()),extra:MX?(bestOf(r)?.bk||[]):[]});
   const STRIP = [['l5','L5'],['l10','L10'],['l20','L20'],...(COLS?[['h2h','H2H'],['season','SZN']]:[])];
   const STRIP_TITLE = {l5:'Last 5 results at this line',l10:'Last 10 results at this line',l20:'Last 20 results at this line',h2h:"Past meetings with tonight's opponent, at this line",season:"This season's results, at this line"};
@@ -2245,7 +2283,7 @@ export function mount(C) {
   const mxBusy=new Set(),mxNext=new Set(),mxQueued=new Set(),mxRetry=new Map();
   function priceVisible(s){
     return isOpen()&&!document.hidden&&(H.section==='board'&&visibleSports().includes(s)||
-      cardOpen()&&H.detail?.startsWith(s+'|'));
+      cardOpen()&&H.detail?.startsWith(s+'|')&&allowed().includes(s));
   }
   function retryPrice(s,error){
     if(error?.status>=400&&error.status<500&&![408,429].includes(error.status)){
@@ -2271,8 +2309,11 @@ export function mount(C) {
     },Math.min(2147483600,state.at-Date.now()));
   }
   function resumePrices(){
-    const due=[];
-    for(const s of visibleSports()){
+    if(!MX||document.hidden||!isOpen())return;
+    // A starred player's card can be open over a different sport or page.
+    const due=[],targets=new Set(visibleSports());
+    if(cardOpen()&&H.detail)targets.add(H.detail.split('|',1)[0]);
+    for(const s of targets){
       if(!priceVisible(s)||boardRequests.has(s)||mxBusy.has(s)||mxQueued.has(s))continue;
       const wait=mxRetry.get(s),v=mxValidity.get(H.mx[s]);
       if(wait?wait.due:!v||C.serverNow()>=v.until)due.push(s);
@@ -2830,7 +2871,9 @@ export function mount(C) {
     let left=room-lead.reduce((s,x)=>s+10+wideOf(x,short&&!mineAt(x)),-10);
     const counted=emOf(say)*12.5+10<=left;if(counted)left-=emOf(say)*12.5+10;
     if(counted)for(const x of list)if(!shown.has(x)&&wideOf(x)+10<=left){shown.add(x);left-=wideOf(x)+10;}
-    return `${tag}<span class="pc-list">${list.filter(x=>shown.has(x)).map(x=>one(x,short&&!mineAt(x))).join('')}</span>${counted?`<strong>${said()}</strong>`:''}</button>`;
+    // Keep the quote age alongside the count even when the best line needs the full first row.
+    const stacked=!counted&&n>1&&emOf(say)*12.5<=room;
+    return `${stacked?tag.replace('class="pc-books','class="pc-books pc-stacked'):tag}<span class="pc-list">${list.filter(x=>shown.has(x)).map(x=>one(x,short&&!mineAt(x))).join('')}</span>${counted||stacked?`<strong>${said()}</strong>`:''}</button>`;
   }
   /* today: the hour; the next six days: the weekday; later: the date */
   function cardWhen(iso) {
@@ -3182,7 +3225,7 @@ export function mount(C) {
      it at once; paintQuiet (live-1223) does the same parts one after the other and leaves the rows that did not change alone. */
   function boardPage(list){
     const grouped=new Map(), firsts=onFirst();
-    boardShown={rows:list.length,slip:slipKeys()};             /* speed-1222: what this paint showed (load's first paint, refreshSlip) */
+    boardShown={rows:list.length,slip:slipKeys(),hits:R.hits,complete:R.hitsComplete};             /* speed-1222: what this paint showed (load's first paint, refreshSlip) */
     if(!NEXT)for(const r of list){const k=boardPlayerKey(r);if(!grouped.has(k))grouped.set(k,[]);grouped.get(k).push(r);}
     H.groups=grouped;
     const players=[...grouped.values()],size=40,total=firsts?firstSum(c=>c.players,s=>players.filter(g=>g[0].sport===s).length):players.length,
@@ -3253,7 +3296,7 @@ export function mount(C) {
     publishExtra();
     if(!isOpen()||H.section!=='board') return;
     lateDone();                                                /* live-1223: every row is drawn from what is known now */
-    if(!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!R.boards[H.sport].refreshFailed&&
+    if(!retiringGames&&!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!R.boards[H.sport].refreshFailed&&
        !(slateHints.get(H.sport)?.at>R.boards[H.sport].at&&slateHints.get(H.sport).books.length)&&
        !isExtra(H.book)&&!isExchange(H.book)&&!keepsEmpty()&&!someOpen(R.boards[H.sport].recs)){
       /* my-sports-1223: the page opened on the member's first sport and it has no lines today: their next one */
@@ -3416,7 +3459,7 @@ export function mount(C) {
   /* the buttons beside the row (sports, Apps) come and grow after it: what fits is measured again before the next picture */
   if(MY_ON()&&typeof ResizeObserver!=='undefined')queueMicrotask(()=>{const st=$('hub-sports');let w=-1;if(st)new ResizeObserver(()=>{if(st.clientWidth!==w){w=st.clientWidth;fitMine();}}).observe(st);document.fonts?.ready?.then(fitMine);});
   const myLeave=()=>{if(H.section==='board')myKeep(H.sport);};
-  window.addEventListener('pagehide',myLeave);
+  window.addEventListener('pagehide',()=>{clearTimeout(expiryTimer);expiryTimer=0;myLeave();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)myLeave();});
   function filterChips() {
     if(askOn())return '';                                       /* genieall: the understood line under the search says them all, with Undo */
@@ -3483,25 +3526,51 @@ export function mount(C) {
   }
   /* the props only sportsbooks list, on the All board of one sport: read after the board is on screen (book_tabs.more_props) */
   const moreAt={},moreLoading=new Set();
+  let moreDue=null;
+  function resumeMore(){
+    if(!moreDue||document.hidden||!isOpen()||H.section!=='board')return;
+    const {sp,owner}=moreDue;
+    if(H.sport!==sp||H.book!=='all'||owner!==R.me?.member||!R.me?.features?.more_props?.includes(sp)){
+      moreDue=null;return;
+    }
+    if(!boardRequests.has(sp))loadMore();
+  }
   async function loadMore() {
     const sp=H.sport;if(H.book!=='all'||!R.me.features?.more_props?.includes(sp))return;
     if(moreLoading.has(sp)||(H.extraRecs.some(isMore)&&Date.now()-(moreAt[sp]||0)<120000))return;
     const owner=R.me?.member;
-    const here=()=>isOpen()&&H.section==='board'&&!document.hidden&&H.book==='all'&&H.sport===sp&&
-      owner===R.me?.member&&R.me?.features?.more_props?.includes(sp);
+    const same=()=>H.book==='all'&&H.sport===sp&&owner===R.me?.member&&R.me?.features?.more_props?.includes(sp);
+    const visible=()=>isOpen()&&H.section==='board'&&!document.hidden;
+    if(!visible())return;
+    const start=moreDue?.sp===sp&&moreDue.owner===owner?moreDue.next:0;
+    moreDue=null;
     moreLoading.add(sp);
     try{
-      for(let n=0;here();n++){
-        let d;
+      for(let n=start;same();n++){
+        // If the timer fires while covered, keep only the next attempt
+        // for this member and sport. Resume once on return.
+        if(!visible()){moreDue={sp,owner,next:n};return;}
+        let d,retryAt=0;
         try{d=await api('more-props?sport='+encodeURIComponent(sp));}
-        catch(e){if(e?.status!==503)return;}
-        if(!here()||(d&&d.sport!==sp))return;
+        catch(e){
+          if(![502,503,504].includes(e?.status))return;
+          if(Number.isFinite(e.retryAt))retryAt=e.retryAt;
+        }
+        if(!same()||(d&&d.sport!==sp))return;
+        // A response received behind another page can be stale by the time
+        // the member returns. Use only a remaining wait in the same budget.
+        if(!visible()&&Array.isArray(d?.records))d=null;
         if(!d||d.warming===true){
           if(n>=3)return;
-          await new Promise(done=>setTimeout(done,[4000,10000,20000][n]+Math.random()*500));
+          // One bounded retry loop. A gateway or a warming response can
+          // lengthen a wait, never cause a parallel or earlier request.
+          const minWait=Number.isFinite(d?.retry_s)?d.retry_s*1000:retryAt-Date.now();
+          const delay=Math.max([4000,10000,20000][n],minWait)+Math.random()*500;
+          if(delay>2147483600)return;
+          await new Promise(done=>setTimeout(done,delay));
           continue;
         }
-        if(!Array.isArray(d.records))return;
+        if(!visible()||!Array.isArray(d.records))return;
         moreAt[sp]=Date.now();
         if(d.records.length||H.extraRecs.length){H.extraRecs=d.records;paintBoard();}
         return;
@@ -4355,7 +4424,12 @@ export function mount(C) {
     if(hitRead){
       const before=R.hits,complete=R.hitsComplete;
       await hitRead;
-      if(before!==R.hits||complete!==R.hitsComplete)quiet?boardNews(paintBoard):paintBoard();else if(!unchanged&&!quiet)paintBoardSoon();
+      // The read can finish before or after the board. Redraw only when the
+      // rows on screen still need the matching history or its completion flag.
+      const paint=quiet?()=>boardNews(paintBoard):paintBoard;
+      if(FAST){
+        if(boardShown.hits!==R.hits||boardShown.complete!==R.hitsComplete)paint();
+      }else if(before!==R.hits||complete!==R.hitsComplete)paint();else if(!unchanged&&!quiet)paintBoardSoon();
       pollHits();
     }
   }
@@ -4489,7 +4563,7 @@ export function mount(C) {
       earlyFields.clear();
       adoptMy(p.sports);
       $('hub-studio-section')?.dispatchEvent(new Event('change'));      /* the summary card reads the settings just restored */
-      if(R.me.features?.background_alerts)api('alert-delivery').then(d=>{H.delivery=d;paintAlerts();}).catch(()=>{H.saveError=true;});
+      if(R.me.features?.background_alerts&&!R.me.features.notify)api('alert-delivery').then(d=>{H.delivery=d;paintAlerts();}).catch(()=>{H.saveError=true;});
     } catch(e) {H.saveError=true;}
   }
   /* A saved alert uses the literal board search it was saved with. Price targets are
@@ -4559,7 +4633,7 @@ export function mount(C) {
   /* line alerts: one body, shown on the Tools page (managed right there) and on its own #/alerts route */
   function alertsHtml(full) {
     return `${full?`<h2>${BG?'Follow the lines that matter.':'Live highlight'}</h2><p>${BG?'Saved filters flag new matching offers and revisions.':'Saved filters highlight new matching offers and revisions while this research screen is open. Nothing is sent when it is closed.'} Always recheck the line before building a slip.</p>`:`<div class="h-sec-head"><h3>${ALERT_WORD}</h3><button data-hub="section" data-id="alerts">${BG?'Alert settings':'Live highlight'} →</button></div>`}
-      ${full?(R.me.features?.background_alerts?`<div class="h-alert"><div><b>Whop notifications</b><p>${H.delivery?.enabled?`Enabled for this account, including when Grader is closed. At most ${H.delivery.daily_cap??12} a day, one every ${Math.round((H.delivery.cooldown_s??900)/60)} minutes; each opens the prop. Every message has a one-tap stop link.`:'Opt in to personal Whop notifications while Grader is closed. Uses your Whop account for delivery; consent expires after 30 days.'}</p>${H.delivery?.status?.startsWith('delivery_')?'<p class="h-warning">The last delivery could not be confirmed. Live highlight still works on this screen.</p>':''}</div><button data-hub="toggle-delivery" ${H.deliveryBusy?'disabled':''}>${H.delivery?.enabled?'Turn off':'Enable Whop alerts'}</button></div>`:''):''}
+      ${full&&!R.me.features?.notify?(R.me.features?.background_alerts?`<div class="h-alert"><div><b>Whop notifications</b><p>${H.delivery?.enabled?`Enabled for this account, including when Grader is closed. At most ${H.delivery.daily_cap??12} a day, one every ${Math.round((H.delivery.cooldown_s??900)/60)} minutes; each opens the prop. Every message has a one-tap stop link.`:'Opt in to personal Whop notifications while Grader is closed. Uses your Whop account for delivery; consent expires after 30 days.'}</p>${H.delivery?.status?.startsWith('delivery_')?'<p class="h-warning">The last delivery could not be confirmed. Live highlight still works on this screen.</p>':''}</div><button data-hub="toggle-delivery" ${H.deliveryBusy?'disabled':''}>${H.delivery?.enabled?'Turn off':'Enable Whop alerts'}</button></div>`:''):''}
       ${full&&H.deliveryError?`<p class="h-warning" role="status">${esc(H.deliveryError)}</p>`:''}
       ${H.saveError?'<p class="h-warning">Preferences have not synced. <button data-hub="save-retry">Retry save</button></p>':''}
       <h3>${BG?'Your alerts':'Your saved filters'}</h3>${H.alerts.length?H.alerts.map((a,i)=>`<div class="h-alert"><b>${esc(a.name)}</b><span>${esc(a.filters.sport==='all'?'All sports':SPORTS[a.filters.sport]||a.filters.sport)} · ${esc(!a.filters.book||a.filters.book==='all'?'All apps':C.PLATFORMS[a.filters.book]?.label||EXTRA?.find(x=>x.id===a.filters.book)?.label||a.filters.book)}${'lineTarget' in a.filters?`<br>${esc(String(a.filters.lineTarget?.label||'').slice(0,200))}<br><strong>${esc(targetCondition(a.filters))}</strong>`:''}</span><button data-hub="delete-alert" data-id="${i}" aria-label="Remove ${esc(a.name)}">Remove</button></div>`).join(''):`<p>Nothing saved yet. Set your board filters, then choose Views › ${BG?'Alert me on these filters':'Live highlight these filters'}.</p><button class="h-alert-new" data-hub="alerts-new">Set filters on the board</button>`}
@@ -4578,7 +4652,7 @@ export function mount(C) {
   function openCard(id,tab='overview') {
     if(H.research?.exchange?.quoteSheet?.(id))return Promise.resolve();
     const r=rec(id);if(!r)return Promise.resolve();
-    if(r.cs2_research_only&&(unavailableReason(r)||C.started(r))){C.say('This line is no longer available.');return Promise.resolve();}
+    if(C.started(r)||(r.cs2_research_only&&unavailableReason(r))){C.say('This line is no longer available.');return Promise.resolve();}
     setTimeout(()=>edgeIfStale([r.sport]),0);          /* after the card is marked open (edgeVisible) */
     const same=cardOpen()&&H.expanded===id;
     H.cardTab=CARD_TABS.some(t=>t[0]===tab)?tab:'overview';
@@ -4882,7 +4956,8 @@ export function mount(C) {
     const drivers=(doc?.context?.drivers||[]).filter(Boolean);
     if(drivers.length)blocks.push(block('What moved this forecast',`<ul>${drivers.map(d=>`<li>${esc(factText(d))}</li>`).join('')}</ul>`));
     const s=displayStake(r.scout), method=s.stake_basis==='board'?s.stake_reason:s.validation?.detail||s.stake_reason, notes=[];
-    if(Array.isArray(s.range80))notes.push(`<div><dt>80% range</dt><dd>${esc(s.range80[0])} to ${esc(s.range80[1])}</dd></div>`);
+    const range=C.forecastRange?.(s,s.range80,doc?.sports_card?.forecast?.mean);
+    if(range)notes.push(`<div><dt>80% range</dt><dd>${esc(range[0])} to ${esc(range[1])}</dd></div>`);
     if(doc?.forecast?.model_version||s.model_version)notes.push(`<div><dt>Model</dt><dd>${esc(PX().modelWord(doc?.forecast?.model_version||s.model_version))}</dd></div>`);
     if(notes.length||method)blocks.push(block('Forecast',`${notes.length?`<dl>${notes.join('')}</dl>`:''}${method?`<p>${esc(method)}</p>`:''}`));
     if(!blocks.length)return '';
@@ -5561,7 +5636,8 @@ export function mount(C) {
     Object.assign(G,{busy:true,err:null,ans:null,cards:null,perm:null});paintBody();
     try {
       const d=await api('genie',{sport:r.sport,book:r.offer.platform,id:r.offer.offer_id,revision:r.offer.revision,read_rev:r.scout?.read_rev,side:H.histSide,question:q,dialog:true,...(G.context?{context:G.context}:{}),...(allow===undefined?{ask_first:true}:{ai_permission:allow})});
-      if(R.me.features)R.me.features.genie_ai=d.ai_permission;
+      // Only an explicit, still-latest permission choice follows a card switch.
+      if(R.me.features&&(G.seq===tok||(allow!==undefined&&G.sent===tok)))R.me.features.genie_ai=d.ai_permission;
       if(G.seq!==tok&&allow!==undefined&&d.ai_permission==='ask')return lost(allow,tok);   /* answered, not kept */
       if(G.seq!==tok)return void(!G.busy&&!G.perm&&H.cardTab==='ask'&&paintBody());
       if(d.ai_permission==='ask'&&!d.sentences){G.perm={q};return;}
@@ -5571,6 +5647,11 @@ export function mount(C) {
     } catch(e) {
       if(G.seq!==tok)return void(allow!==undefined&&choiceLost(e)&&lost(allow,tok));
       const c=e.status||0;
+      if(c===401){
+        Object.assign(G,{turns:[],context:null,q:'',asked:'',quota:null,intro:null,unsaved:null,
+          err:'Check your account to continue with Genie.'});
+        return;
+      }
       if(c===429&&e.doc?.quota)G.quota=e.doc.quota;
       if(c===409){
         G.context=null;G.turns=[];
@@ -5596,7 +5677,7 @@ export function mount(C) {
     if(G.busy)return;
     const tok=++G.seq, again=!!G.unsaved;
     Object.assign(G,{busy:true,err:null,ans:null,unsaved:null,sent:tok});paintBody();
-    try {const d=await api('genie',{ai_permission:yes});if(R.me.features)R.me.features.genie_ai=d.ai_permission;}
+    try {const d=await api('genie',{ai_permission:yes});if(R.me.features&&G.sent===tok)R.me.features.genie_ai=d.ai_permission;}
     catch(e){if(G.seq===tok&&!again)G.err='Your choice was not saved. Try again.';else if(G.sent===tok)G.unsaved={yes};}
     finally {if(G.seq===tok){G.busy=false;paintBody();$('hub-ask-ai')?.focus({preventScroll:true});}else if(!G.busy&&!G.perm&&H.cardTab==='ask')paintBody();}   /* another side or line by now: only the switch is new */
   }
@@ -5685,7 +5766,9 @@ export function mount(C) {
       if(H.detailIssue==='removed'){closeCard();C.say(researchMessage('removed'));}
       return;
     }
-    if(expiredOffer(r)){closeCard();return;}
+    if(C.started(r)||expiredOffer(r)){closeCard();return;}
+    noteGameClocks([r.event.start_utc,r.event.lock_utc]);
+    if(box.__appClosing)return;  /* iPhone Back is already taking this card offscreen */
     if(H.detailDoc?.record?.history_until!=null)C.periodHistory(H.detailDoc.record,H.detailDoc);
     if(H.detailState==='ready')H.detailDoc=asNow(H.detailDoc,r);
     if(H.detailState!=='loading')H.cardWait=false;
@@ -5754,9 +5837,12 @@ export function mount(C) {
     if(SWITCH()){markSwitch();box.__paint?.();aheadSoon(900);}
     restoreFocus();
   }
+  /* Board and Genie responses can redraw just part of a card without going through
+     paintDetail. Leave the outgoing card intact until iPhone Back finishes. */
   function paintStrip() {
     const el=$('hub-decision'), r=cardRow();
     if(!el||!r||!cardOpen())return;
+    if($('hub-detail')?.__appClosing)return;
     const restore=focusAfter(el);if(SWITCH())$('hub-detail').__hold?.();
     el.innerHTML=el.__h=decisionHtml(r);syncPendingLine();restore();
   }
@@ -5767,6 +5853,7 @@ export function mount(C) {
   function paintBody() {
     const el=$('hub-card-body'), r=cardRow();
     if(!el||!r||!cardOpen())return;
+    if($('hub-detail')?.__appClosing)return;
     const restore=focusAfter(el), had=document.activeElement?.id==='hub-ask-q';
     el.innerHTML=el.__h=tabHtml(r);
     if(H.cardTab==='overview')drawChart();
@@ -7451,6 +7538,7 @@ export function mount(C) {
       if(from!=='board'&&visibleSports().some(boardStarting))queueMicrotask(resumeBoards);
       else if(from!=='board'&&([...warmingSports.values()].some(w=>w.due)||
           [...hintFailures.values()].some(w=>!w.passive&&w.at<=Date.now())))queueMicrotask(pollBoards);
+      if(from!=='board'&&H.book==='all'&&moreDue)queueMicrotask(resumeMore);
     }
     const games=name==='board'&&H.view==='games';if(name==='board')H.lastGames=games;
     if(navigate){const hash=(V2?'#/'+(games?'games':({studio:'slips'}[name]||name)):'#scout/'+(games?'games':name))+(name==='board'&&!games?'?sport='+H.sport:'');if(location.hash!==hash)history.pushState(null,'',hash);H.routeHash=location.pathname+location.hash;}
@@ -7486,7 +7574,7 @@ export function mount(C) {
       if(!open&&node.dataset.hubInert){node.inert=false;delete node.dataset.hubInert;}
     }
   }
-  window.addEventListener('pageshow',e=>{if(e.persisted)route();});
+  window.addEventListener('pageshow',e=>{if(e.persisted){resumeExpiries();route();resumeMore();}});
   function route() {
     const query=new URLSearchParams(location.search),classic=query.get('view')==='classic'||query.has('slip')||query.has('p')||query.get('bv')==='1';
     const csBoard=/^#board(?:\/(?:all|prizepicks|underdog))?$/.test(location.hash);
@@ -8246,9 +8334,9 @@ export function mount(C) {
       else if(how==='ok'&&Date.now()-touched<AWAY){const ages=on.map(C.cardAge).filter(a=>a!=null);if(ages.length)arm(Math.max(3000,RENEW+100-Math.max(...ages)));}
     }
     const soon=()=>{tries=0;arm(running?700:450);};
-    const seen=new MutationObserver(soon);
-    seen.observe($('hub-rows'),{childList:true});
-    for(const id of ['hub-card','hub-board-section'])seen.observe($(id),{attributes:true,attributeFilter:['hidden']});
+    cardWarmObserver=new MutationObserver(soon);
+    cardWarmObserver.observe($('hub-rows'),{childList:true});
+    for(const id of ['hub-card','hub-board-section'])cardWarmObserver.observe($(id),{attributes:true,attributeFilter:['hidden']});
     document.addEventListener('scroll',()=>{moved=performance.now();touched=Date.now();soon();},{passive:true,capture:true});
     document.addEventListener('pointerdown',()=>{down=true;touched=Date.now();},{passive:true,capture:true});
     for(const ev of ['pointerup','pointercancel','touchend','touchcancel'])document.addEventListener(ev,()=>{down=false;soon();},{passive:true,capture:true});
@@ -8377,6 +8465,7 @@ export function mount(C) {
     const due=new Set(pollDue());
     visibleSports().filter(s=>R.boards[s]?.retry&&!boardRequests.has(s)).forEach(s=>due.add(s));
     if(due.size)load(true,[...due],false,true);
+    if(H.book==='all'&&!due.has(H.sport))resumeMore();
   }
   document.addEventListener('visibilitychange',resumeBoards);
   document.addEventListener('visibilitychange',resumePrices);
@@ -8437,7 +8526,12 @@ export function mount(C) {
   }
   const welcome=takeWelcome();
   /* applike-1223: the board's page, for app-like.js. go() answers whether the board has that page yet; a board that is still filling stays where it is */
-  if(window.AppPlace)Object.assign(window.AppPlace,{page:()=>H.page,early:onFirst,go(n){const was=H.page;if(n===was)return true;H.page=n;paintBoard();if(H.page===n)return true;H.page=was;paintBoard();return false;}});
+  function connectPlace(){
+    if(window.AppPlace)Object.assign(window.AppPlace,{page:()=>H.page,early:onFirst,go(n){const was=H.page;if(n===was)return true;H.page=n;paintBoard();if(H.page===n)return true;H.page=was;paintBoard();return false;}});
+  }
+  // The iPhone controls and the board load independently. Whichever finishes last connects the two.
+  if(window.AppPlace)connectPlace();
+  else if(document.documentElement.hasAttribute('data-app-feel'))window.addEventListener('scout:place-ready',connectPlace,{once:true});
   function mountResearch(late=false){
     if(H.research||!V3UI()||!window.ScoutResearch)return;
     try{
