@@ -54,3 +54,28 @@ Stake 0U. First quarter <= first half <= full game on the printed numbers.
 Chance of a player = `M / L x (1 - exp(-L))`, L = all touchdowns of a game, defence and special teams included, so that all players together stay
 under 100%. The printed chances of a game must also add up to at most 100% over **every** row of that game. If players without a forecast make that
 impossible, first touchdown is not attached and the reason is written here.
+
+# Results
+k = 8 games was chosen. Test: 3,047 player games in 315 games (anytime), 617 in 312 (passing). Log loss at line 0.5, new minus old, 95% game interval.
+
+| part | real / said | against his recent rate (R1) | against today's one-sided reading (R2) | later games, live file: R1, R2 | attached |
+|---|---|---|---|---|---|
+| Anytime, full game | 29.3% / 29.6% | -.0261 (-.0349, -.0174) | -.0099 (-.0166, -.0035) | -.0258, -.0218 | yes |
+| Anytime, first half | 16.1% / 16.4% | -.0265 (-.0354, -.0182) | -.0058 (-.0104, -.0014) | -.0207, -.0092 | yes, not in the middle third |
+| Anytime, first quarter | 7.4% / 7.0% | -.0124 (-.0198, -.0054) | -.0037 (-.0068, -.0006) | **+.0001**, -.0008 | no |
+| Passing, first half | 49.3% / 50.4% | -.0145 (-.0353, **+.0037**) | -.0158 (-.0277, -.0030) | -.0120, -.0312 | no |
+| Passing, first quarter | 24.1% / 23.5% | -.0226 (-.0437, -.0026) | -.0072 (-.0151, **+.0014**) | **+.0028**, -.0124 | no |
+
+- Brier was lower on both attached parts. Said against real in five bins, full game: 16/16, 22/25, 28/28, 34/32, 48/46 (%). Half: 8/9, 12/12, 15/15,
+  19/18, 28/27. Passing, first half, was 8 points too high in its lowest bin, passing, first quarter, 7 points.
+- Two-sided rows against today's printed chance (R3): full game -.0183 (-.0198, -.0168), first half -.0520 (-.0541, -.0500).
+- Thirds of his recent average, against R2: full game -.0072, -.0070, -.0153, the low third not certain (-.0193, +.0050). First half -.0066,
+  **+.0019**, -.0127: an average above .10 and up to .21 keeps today's reading.
+- A back's receptions added nothing (rate 0 in the fit), so backs are read from carries alone, with or without a receptions forecast.
+- The limits .10 and .21 come from the test itself. New games have to confirm them.
+- Not proven against real lines: past payouts are not kept, so R2 stands in for the reading that one-sided rows have today.
+
+## First touchdown of the game: not attached
+- Of 155 rows on the board 58 have no forecast (all quarterbacks, backs and receivers sm-1 does not cover), in every game.
+- The printed chances of today's reading already add up to .86 to 1.10 in the ten games of the board, over 100% in three. With new numbers for some of
+  the players only, a game's sum cannot be kept to 100%. It needs a forecast for every listed player. The model was not scored on it.

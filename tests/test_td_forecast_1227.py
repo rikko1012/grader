@@ -1,0 +1,122 @@
+"""sm-1t: anytime touchdowns, full game and first half, from forecast workload and the player's own recent touchdowns. Always 0U."""
+import json
+
+import pytest
+
+import grade_every as g
+import workspace_listings as lists
+from history_point import derived_forecast as df
+from history_point import td_forecast as td
+from tests.test_display_stake_history_1226 import on, shown  # noqa: F401
+from tests.test_grade_every_1223 import hist, row
+
+FLAG = "SPORTS_PROJ_TD_1227"
+FULL, HALF = "nfl|rush_rec_td|full_game", "nfl|rush_rec_td|first_half"
+GAMES = [1, 0, 0, 1, 0, 0, 0, 1, 0, 0]
+
+
+def line(period="full_game", role="WR", avg=.3, both=True, name="Test Player", app="underdog", **kw):
+    r = row(sport="nfl", app=app, stat="rush_rec_td", history=hist(10, 3, avg), inventory_only=True, research_only=True, slip_ok=False, view_only=False,
+            scout={"read_rev": "line-only", "hold": {"short": "Research", "reason": "No forecast"}})
+    r["market"].update(period=period, stat_label="Anytime TDs")
+    r["event"]["id"] = "nfl:espn:1"
+    r["player"].update(id="nfl:player:espn:2", role=role, name=name)
+    r["offer"].update(line=.5, offer_id=f"{app}-{period}")
+    if not both:
+        r["offer"]["under"] = None
+        r["market"]["line_type"] = "over only"
+    r["point_estimate"] = {"model": "history-p1", "projection": avg, "n": 10}
+    r.update(kw)
+    return r
+
+
+def attach(r, work=None, games=GAMES):
+    k = r["event"]["id"], r["player"]["id"]
+    return df.attach(r, {(*k, "rec"): 5., (*k, "rush_att"): 15.} if work is None else work, None, None, games)
+
+
+@pytest.mark.parametrize("key", sorted(td.fitted()))
+def test_one_spread(key):
+    for mu in (.03, .2, .5, .69, .8, 1.6):
+        c = [td.over(key, mu, k / 2) for k in range(1, 12)]
+        assert all(a >= b for a, b in zip(c, c[1:])) and .005 <= c[-1] <= c[0] <= .995
+        assert abs(sum(td.below(key, mu, k) - td.below(key, mu, k - 1) for k in range(15)) - 1) < 1e-6
+        assert abs(sum(k * (td.below(key, mu, k) - td.below(key, mu, k - 1)) for k in range(15)) - mu) < 1e-3
+        mid = td.typical(key, mu)
+        assert (mid > .5) == (td.over(key, mu, .5) > .5)
+
+
+def test_own_touchdowns_and_the_half():
+    base = td.mean(FULL, "WR", 5., [0] * 10)
+    assert 0 < base < td.mean(FULL, "WR", 5., GAMES) < td.mean(FULL, "WR", 5., [1] * 10)
+    assert td.mean(FULL, "RB", 10., GAMES) < td.mean(FULL, "RB", 18., GAMES)
+    for role in ("RB", "WR", "TE"):
+        assert td.mean(HALF, role, 6., GAMES) < td.mean(FULL, role, 6., GAMES)
+    for bad in (dict(role="QB"), dict(role="FB"), dict(role=None), dict(work=None), dict(work=.2), dict(games=None), dict(games=[1, 0]), dict(games=[1, None, 0]),
+                dict(games=[1] * 21)):
+        a = dict(dict(role="WR", work=5., games=GAMES), **bad)
+        assert td.mean(FULL, a["role"], a["work"], a["games"]) is None
+
+
+def test_what_gets_a_number(monkeypatch):
+    monkeypatch.setenv(FLAG, "1")
+    assert attach(line()) and attach(line("first_half")) and attach(line(role="RB"))
+    r = line()
+    k = r["event"]["id"], r["player"]["id"]
+    for bad, kw in ((line("q1"), {}), (line(role="QB"), {}), (line(role="FB"), {}), (line(), dict(work={(*k, "rush_att"): 15.})), (line(role="RB"), dict(work={(*k, "rec"): 5.})),
+                    (line(), dict(games=None)), (line("first_half", avg=.15), {}), (line(point_estimate=None), {}), (line(point_estimate={"projection": .3, "n": 2}), {}),
+                    (line(point_estimate={"projection": .3, "n": 10, "previous_clubs_only": True}), {}), (line(history={"prior_only": True}), {})):
+        assert attach(bad, **kw) is None and "period_forecast" not in bad["scout"]
+    assert attach(line("first_half", avg=.1)) and attach(line("first_half", avg=.22))
+    monkeypatch.setenv(FLAG, "0")
+    r = line()
+    assert attach(r) is None and not df.needs("nfl", "rec")
+
+
+@pytest.mark.parametrize("both", [True, False])
+@pytest.mark.parametrize("guard", ["0", "1"])
+def test_always_no_stake(monkeypatch, guard, both):
+    monkeypatch.setenv(FLAG, "1")
+    monkeypatch.setenv("SCOUT_PRICE_GUARD", guard)
+    for role, games in (("WR", GAMES), ("RB", [2] * 20)):
+        r = line(role=role, both=both)
+        attach(r, games=games)
+        for rec in (shown(r), g.view(r)):
+            s = rec["scout"]
+            assert s["units"] == s["units_model"] == 0 and s["stake_reason"] == "Touchdown projection for research. Stake 0U."
+            assert rec["slip_ok"] is False and s["grade"] not in ("A", "A-", "A+", "B+")
+            if both:
+                assert (s["projection"] > .5) == (s["side"] == "over")
+
+
+def printed(rows, **kw):
+    return [r["scout"] for r in json.loads(g.build("nfl", json.dumps({"sport": "nfl", "records": rows}).encode(), **kw)[0])["records"]]
+
+
+def test_order_and_the_quarter_scaled_from_the_game(monkeypatch):
+    monkeypatch.setenv(FLAG, "1")
+    monkeypatch.setenv("SPORTS_PROJ_PERIOD_1227", "0")
+    game, half, quarter = line(avg=.4), line("first_half", avg=.05), line("q1", point_estimate=None, history=None)
+    before = printed([game, half, quarter])
+    attach(game)
+    got = printed([game, half, quarter])
+    assert got[0]["period_forecast"] and got[1:] == before[1:]                       # the scaled quarter does not move with the game's new number
+    assert got[2]["projection"] <= got[1]["projection"] <= got[0]["projection"] or got[2] == before[2]
+    high = line("first_half", avg=1.4)                                               # his half keeps an average above the game's new number
+    before = printed([line(avg=2.4), high])
+    game = line(avg=2.4)
+    attach(game)
+    assert printed([game, high]) == before
+
+
+def test_the_games_come_from_the_checked_full_game_history(monkeypatch):
+    seen = []
+    monkeypatch.setattr(lists, "_history", lambda lg, r, proof, now, app=None: (seen.append((r[8], r[10])) or ("2", [["2026-12-20", "GB", 1], ["2026-12-13", "NE", 0]], {})))
+    r = [None] * 15
+    r[8], r[10] = "rush_rec_td", "first_half"
+    assert lists._touchdowns("nfl", "underdog", r, {}, 0) == [1, 0] and seen == [("rush_rec_td", "full_game")] and r[10] == "first_half"
+    r[8] = "rec"
+    assert lists._touchdowns("nfl", "underdog", r, {}, 0) is None and len(seen) == 1
+    monkeypatch.setattr(lists, "_history", lambda *a: (None, [], None))
+    r[8] = "rush_rec_td"
+    assert lists._touchdowns("nfl", "underdog", r, {}, 0) is None

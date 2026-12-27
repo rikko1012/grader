@@ -52,7 +52,7 @@ from datetime import datetime
 
 import standard_line
 import offer_sizing
-from history_point import derived_forecast, offer_stats, period_forecast
+from history_point import derived_forecast, offer_stats
 
 VERSION = "ap-3"
 MARK = "ga-1"                       # the existing "display grade" mark: never a slip leg, alert or build by itself
@@ -791,6 +791,15 @@ class Read:
             line = at if at in self.both else min(self.both, key=lambda x: (abs(x - got), x))
             got = typical(got, line, self.sport, self.stat, self.label)
         self.mid = got = got if got is None or _signed(self.sport, self.stat) else max(0., got)
+        return got
+
+    def usual_centre(self):
+        """The centre without a number read from another forecast: what a period without results of its own is scaled from."""
+        if not self.period:
+            return self.centre()
+        kept, self.period, self.mid = self.period, None, ()
+        got = self.centre()
+        self.period, self.mid = kept, ()
         return got
 
     def _quote(self, line, rec, book, at, current):
@@ -2158,16 +2167,17 @@ def _parts(sport, people):
         got = None
         share = _PART.get((table, period))
         full = people.get(same + (stat, "full_game")) if share else None
-        if full is not None and full is not read and full.centre() is not None:
+        centre = full.usual_centre() if full is not None and full is not read else None
+        if centre is not None:
             a, b = share.get(stat) or share[""]
-            got = max(0., a * full.centre() - b), full.form[1] if full.form else 0
+            got = max(0., a * centre - b), full.form[1] if full.form else 0
         if got:
             read.form, read.mid = (got[0], got[1], 1), ()
             read.from_full = True
 
 
 def _above(seen):
-    """The new quarter and half reads whose printed number stands above a longer part of the game, or a half under its first quarter.
+    """The new reads whose printed number stands above a longer part of the game, or under a shorter one.
     seen: {player's stat: [(period, printed number, read, ...)]}. The number on the page counts, whichever app and reading it is from."""
     bad = []
     for rows in seen.values():
@@ -2177,14 +2187,9 @@ def _above(seen):
                 continue
             low, high, reads = at.get(period, (x, x, ()))
             at[period] = min(low, x), max(high, x), (*reads, read)
-        for period, longer in (("q1", ("first_half", "full_game")), ("first_half", ("full_game",))):
-            if period not in at:
-                continue
-            new = [r for r in at[period][2] if r.period]
-            over = any(at[period][1] > at[k][0] + 1e-9 for k in longer if k in at)
-            under = period == "first_half" and "q1" in at and at[period][0] < at["q1"][1] - 1e-9
-            if over or under:
-                bad += new
+        for short, long in (("q1", "first_half"), ("q1", "full_game"), ("first_half", "full_game")):
+            if short in at and long in at and at[short][1] > at[long][0] + 1e-9:
+                bad += [r for r in (*at[short][2], *at[long][2]) if r.period]
     return list({id(r): r for r in bad}.values())
 
 
@@ -2258,7 +2263,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
     # mem-1223: the answer is written once, from pieces of the body and the changed rows (four copies of 20 MB lay side by side here)
     raw = memoryview(body) if len(body) == n else None         # one byte per character: a place in the text is a place in the body
     parts, rows, changed, gone, later = [], {}, 0, 0, []
-    shares = sport in period_forecast.STATS and any(r.period for r in reads.values())
+    shares = sport in derived_forecast.ORDERED and any(r.period for r in reads.values())
     seen = {}                                                # sm-1p: the printed numbers of the players with a new quarter or half
     dump = json.JSONEncoder(separators=(",", ":"), ensure_ascii=True).encode
     for a, b in spans:
@@ -2279,7 +2284,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
         except Exception:                                    # noqa: BLE001 - one odd row stays as it was, the board goes out
             STATS["errors"] += 1
         m = rec.get("market") or {}
-        if shares and read is not None and m.get("stat") in period_forecast.STATS[sport] and _num((new.get("scout") or {}).get("projection")):
+        if shares and read is not None and m.get("stat") in derived_forecast.ORDERED[sport] and _num((new.get("scout") or {}).get("projection")):
             who = person(rec, bindings)
             seen.setdefault(who[:4] if who else prop_key(rec)[:3], []).append(
                 (m.get("period"), new["scout"]["projection"], read, len(parts) + 1, a))
