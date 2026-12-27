@@ -1151,8 +1151,8 @@ def as_one(rec, one):
     if not one or not graded(rec) or _soccer_decision(rec) or _binding_offer(rec) or all(sc.get(k) == (None if v is _NONE else v) for k, v in zip(ONE, one[1])):
         return rec
     new = {**{k: v for k, v in sc.items() if k not in ONE}, **{k: v for k, v in zip(ONE, one[1]) if v is not _NONE}}
-    if rec.get("sport") == "cs2":
-        # A line shares a chance and letter, but the match exposure budget
+    if rec.get("sport") == "cs2" or sc.get("no_stake") or new.get("no_stake"):
+        # A line shares a chance and letter, but the exposure or price veto
         # belongs to this app. Never borrow another app's stake or veto.
         for key in ("units", "units_model", "no_stake", "stake_reason"):
             if key in sc:
@@ -1437,7 +1437,7 @@ def _bound_result(rec, original, lock=None):
     elif lock == "native_research":
         reason = "Research only. Stake 0U."
     else:
-        reason = raw.get("stake_reason") or "The sport model allocated 0U."
+        reason = (None if raw.get("units") else raw.get("stake_reason")) or "The sport model allocated 0U."
     # Keep the specific evidence warning on an already restricted research
     # card. The final veto still clears every allocation and featured marker.
     detail = lock == "withheld" and sc.get("no_stake") == "missing_history" and rec.get("research_only")
@@ -1445,6 +1445,8 @@ def _bound_result(rec, original, lock=None):
         reason = "No verified recent sample for this market. Stake 0U."
     s = dict(sc, units=0., units_model=0., no_stake="missing_history" if detail else "model_zero", stake_reason=reason)
     s.pop("featured", None)
+    s.pop("stake_basis", None)
+    s.pop("stake_until", None)
     if lock == "payout":
         s["offer_fact"] = fact
     if lock == "withheld" and isinstance(s.get("validation"), dict) and s.get("ap"):
@@ -1475,10 +1477,236 @@ def _shared_side(rec, original):
     return rec
 
 
+# A price veto is attached to a specific book, even where one-1 shares a
+# probability. The generic ap-1 fallback also writes units_model=0; that
+# placeholder alone is not a native risk decision.
+_OFFER_ZERO = {
+    "no_edge": "The book price leaves no edge. Stake 0U.",
+    "push_basis": "The grade depends on excluding pushes. Stake 0U.",
+    "grade_only": "This grade is for research only. Stake 0U.",
+    "model_zero": "The model assigned no stake to this line. Stake 0U.",
+    "missing_history": "No verified recent sample for this market. Stake 0U.",
+    "pair_research": "This player pair has no joint model allocation. Stake 0U.",
+    "unmatched_forecast": "No sport model forecast matches this offer. Stake 0U.",
+}
+
+
+def _offer_zero(rec):
+    if not isinstance(rec, dict):
+        return
+    sc = rec.get("scout") or {}
+    if sc.get("pe") is False:
+        return "no_edge"
+    if sc.get("pb"):
+        return "push_basis"
+    key = sc.get("no_stake")
+    if isinstance(key, str) and key in _OFFER_ZERO:
+        return key
+    if sc.get("ga") == MARK and not sc.get("ap") and rec.get("slip_ok") is False:
+        return "grade_only"
+    if sc.get("elig") and sc.get("units") == 0:
+        return "model_zero"
+
+
+def _stake_snapshot(sport):
+    import sys
+    module = ("workspace_sports" if sport in ("nba", "nfl") else
+              "workspace_expansion" if sport in ("soccer", "tennis") else "workspace_newsports")
+    return getattr(sys.modules.get(module), "_SNAP", {}).get(sport) or {}
+
+
+def _proof_stamp(sport):
+    """Small cache identity. Never pin the worker snapshot or a player record."""
+    snap = _stake_snapshot(sport)
+    flags = tuple(os.environ.get(k) for k in (
+        "SCOUT_GEN_ALL_SPORTS", "SCOUT_GEN_BOARD_LETTERS", "SCOUT_GEN_SOURCE_HOLDS",
+        "SCOUT_EVERY_TRACK", "SLIP_QUALITY_V2", "SLIP_BOOK_CHECK", "SLIP_SKIP_MARKETS",
+        "SCOUT_PRICE_GUARD", "SCOUT_SELECTION_PRICE", "SCOUT_UNITS_ALL"))
+    import self_audit
+    listings = None
+    if sport in ("nba", "nfl"):
+        import workspace_listings
+        v = workspace_listings._now(sport)
+        if v:
+            listings = (v.get("gen"), v.get("at"), v.get("full_at"), v.get("stop"),
+                        id(v.get("omit")), id(v.get("payouts")), id(v.get("again")), workspace_listings.seen_again_on())
+    return (snap.get("gen"), snap.get("built_at"), snap.get("at"), id(snap.get("index")),
+            self_audit.gen(), listings, flags,
+            tuple((k, (v or {}).get("state")) for k, v in (snap.get("feeds") or {}).items()))
+
+
+def _proof_fresh(hit):
+    proof = hit.get("funding")
+    if not proof:
+        return True
+    sport = proof["sport"]
+    stamp = _stake_snapshot(sport).get("at")
+    now = time.time()
+    if _proof_stamp(sport) != proof["stamp"]:
+        return False
+    # A denial has no clock to expire. Only a newer publication can reverse it.
+    return "until" not in proof or (_num(stamp) and 0 <= now - stamp < proof["age"] and now < proof["until"])
+
+
+def _stake_deadline(raw, rec, x, snap, now, lead, newer):
+    """All bounds apply together. The lead belongs to tip and lock, not quote expiry."""
+    import self_audit
+    sport = rec["sport"]
+    o, event = rec["offer"], rec["event"]
+    key = o["platform"], o["offer_id"]
+    if (not all(key) or self_audit.held_key(sport, *key)
+            or closed(raw, now) or closed(rec, now) or event.get("status") != "scheduled"
+            or any(item.get(k) for item in (x, event, o)
+                   for k in ("started", "cancelled", "canceled", "closed", "locked", "suspended"))
+            or o.get("promotional") or rec["market"].get("promo")):
+        return 0
+    def deadline(value):
+        return value if _num(value) else (_epoch(value) or 0)
+    stop = deadline(event.get("start_utc")) - lead
+    for value in (event.get("lock_utc"), x.get("start"), x.get("lock_utc")):
+        if value is not None:
+            stop = min(stop, deadline(value) - lead)
+    for source in (raw, rec, o, x, event, raw["scout"], rec["scout"]):
+        for k in ("expires_at", "history_until", "inventory_until", "stake_until"):
+            if source.get(k) is not None:
+                stop = min(stop, deadline(source[k]))
+    if sport in ("nba", "nfl"):
+        import workspace_listings as listings
+        import workspace_sports as ws
+        latest = listings._now(sport)
+        if latest and (key in (latest.get("omit") or ()) or key in (latest.get("payouts") or ())):
+            return 0
+        if str(key[1]).startswith("i-"):     # no independent funding from a listing-only row
+            return 0
+        seen = deadline(o.get("seen_at"))
+        if not 0 < seen <= now:
+            return 0
+        if (latest and latest.get("gen") is not None and latest["gen"] == snap.get("gen")
+                and listings.seen_again_on() and now < (latest.get("stop") or 0)):
+            again = (latest.get("again") or {}).get(key)
+            if _num(again) and seen < again <= now:
+                seen = again
+                stop = min(stop, latest["stop"])
+        stop = min(stop, seen + ws.STALE_S)
+    elif newer:
+        import workspace_newsports as ws
+        if not 0 < snap["built_at"] <= now:
+            return 0
+        stop = min(stop, ws._tab_deadline(x["row"]), snap["built_at"] + ws.SNAPSHOT_MAX_AGE_S)
+    else:
+        import workspace_expansion as ws
+        if not ws._eligible(x["offer"], sport, now):
+            return 0
+        stop = min(stop, deadline(x["offer"]["observed_at"]) + 300, deadline(x["offer"]["start"]) - lead)
+    return stop
+
+
+def _board_proof(raw, rec, now):
+    """Only an independently qualified board letter can fund a grade-only row.
+
+    Read the current private index in memory, never start a fetch or rebuild
+    a pool from inside a board build. A stale/missing join cannot authorize.
+    """
+    sc, o = rec["scout"], rec.get("offer") or {}
+    if (not _num(sc.get("units"))
+            or sc["units"] <= 0 or sc.get("sizing") or rec.get("extra")
+            or (rec.get("market") or {}).get("line_type") != "standard"
+            or not all((o.get(k) or {}).get("offered") for k in SIDES)):
+        return False
+    from datetime import timezone
+    import gen_sports as gen
+    import slip_quality as sq
+    sport, src = rec.get("sport"), raw["scout"]
+    newer = sport in sq.NEWER_SPORTS
+    if newer:
+        if not gen.is_newer(sport) or not gen.every_track.on():
+            return False
+    elif sport not in ("nba", "nfl", "soccer", "tennis") or not gen.board_on():
+        return False
+    book = o.get("platform")
+    snap = _stake_snapshot(sport)
+    now = time.time() if now is None else now
+    if not _num(snap.get("at")) or not 0 <= now - snap["at"] < gen.MAX_AGE_S:
+        return False
+    x = (snap.get("index") or {}).get((book, o.get("offer_id")))
+    reserve = newer and sc.get("grade") in sq.FILL_GRADES and sc.get("grade") not in sq.NEWER_GRADES
+    checked = dict(rec, scout=dict(sc, no_stake=None), gen_board=not newer, pick_ok=True, result_ok=True)
+    if (not x or not o.get("revision") or not src.get("read_rev") or not src.get("forecast_at")
+            or src.get("ga") != MARK or not src.get("model_version")
+            or any(s.get("pe") is False or s.get("pb") or s.get("no_stake") not in (None, "grade_only")
+                   or any(s.get(k) for k in ("elig", "uncalibrated", "source_hold", "letter_held",
+                          "reliability", "chance_withheld", "sizing", "hold", "std")) for s in (src, sc, x))
+            or _binding_offer(raw) or sq.source_exclusion(raw, x)
+            or (not reserve and not gen.letter_ok(checked))):
+        return False
+    if sport in ("nba","nfl"):
+        if not (x.get("ga") == MARK and x.get("rev") == o["revision"] and x.get("read_rev") == src["read_rev"]
+                and x.get("l") == o.get("line") and x.get("e") == raw["event"]["id"]
+                and x.get("pid") == raw["player"]["id"] and x.get("st") == raw["market"]["stat"]
+                and x.get("scope") == raw["market"]["period"]):
+            return False
+    else:
+        published = x.get("rec") or {}
+        if not isinstance(published, dict):
+            return False
+        origin, price = published.get("scout") or {}, published.get("offer") or {}
+        if not (origin.get("ga") == MARK and origin.get("read_rev") == src["read_rev"]
+                and price.get("revision") == o["revision"] and price.get("line") == o.get("line")
+                and prop_key(published) == prop_key(raw)):
+            return False
+    stamp = datetime.fromtimestamp(now, timezone.utc)
+    stop = _stake_deadline(raw, rec, x, snap, now, sq.LEAD_S, newer)
+    if not now < stop or not 0 < (_epoch(src.get("forecast_at")) or 0) <= now:
+        return False
+    why = sq.exclusion(checked, stamp, snap.get("feeds") or {}, True)
+    if reserve and why == "grade":
+        # Existing gen-1 reserve only. The ranked board gate never accepts these.
+        why = sq.exclusion(checked, stamp, snap.get("feeds") or {}, True, relaxed=True)
+    return stop if not why and gen.readable(sport, x, raw, rec, snap) else False
+
+
+def _offer_budget(rec, original, now=None, *, board=True):
+    key = _offer_zero(original)
+    if not key:
+        return rec
+    s, raw = rec.get("scout") or {}, original["scout"]
+    # Keep the comparison's lack of a stake, or a more specific guard
+    # applied during this read. None of these can authorize a board stake.
+    if not s.get("units") and not s.get("featured") and (s.get("std") or
+            (s.get("no_stake") in RESEARCH_ONLY_REASONS and s.get("stake_reason")) or s.get("sizing")):
+        return rec
+    if key == "grade_only" and board:
+        try:
+            if until := _board_proof(original, rec, now):
+                funded = dict(s, units_model=0., stake_basis="board",
+                              stake_reason=f"Board stake {s['units']:g}U. The sport model assigned 0U.")
+                funded.pop("no_stake", None)
+                funded["stake_until"] = until
+                return dict(rec, scout=funded)
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError, OSError):
+            pass   # malformed or incomplete private evidence is no proof
+    reason = raw.get("stake_reason")
+    if not (isinstance(reason, str) and "0U" in reason and not raw.get("units")):
+        reason = _OFFER_ZERO[key]
+    blocked = dict(s, units=0., units_model=0., no_stake=key, stake_reason=reason)
+    blocked.pop("featured", None)
+    blocked.pop("stake_basis", None)
+    blocked.pop("stake_until", None)
+    out = dict(rec, scout=blocked)
+    if original.get("manual_track") is True:
+        out["manual_track"] = True
+    if (rec.get("parity") or {}).get("sizes_pct") is not None:
+        out["parity"] = {k:v for k,v in rec["parity"].items() if k != "sizes_pct"}
+    return out
+
+
 def _slip_bound(rec, original):
     lock = _binding_offer(original)
     if not lock:
-        return _shared_side(rec, original)
+        shared = _shared_side(rec, original)
+        if _offer_zero(original):
+            return dict(_offer_budget(shared, original, board=False), slip_ok=False)
+        return shared
     return dict(_bound_result(rec, original, lock), slip_ok=False)
 
 
@@ -1491,7 +1719,7 @@ def view(rec, read=None, now=None):
         return _restricted_view(rec, "unavailable")
     out = _member_view(rec, read, now)
     if not lock or _soccer_decision(rec):
-        return _shared_side(out, rec)
+        return _offer_budget(_shared_side(out, rec), rec, now)
     return _bound_result(out, rec, lock)
 
 
@@ -1532,7 +1760,7 @@ def _member_view(rec, read=None, now=None):
     return out
 
 
-_ASIDE = ("grade", "units", "units_model", "stake_reason", "no_stake", "sizing", "featured", "letter_held", "model_grade", "line_chance")
+_ASIDE = ("grade", "units", "units_model", "stake_basis", "stake_until", "stake_reason", "no_stake", "sizing", "featured", "letter_held", "model_grade", "line_chance")
 
 
 def _orphan(rec, lines):
@@ -1821,20 +2049,20 @@ def _parts(sport, people):
             read.from_full = True
 
 
-def build(sport, body, base=None, now=None, drop=True):
+def build(sport, body, base=None, now=None, drop=True, funding=None):
     """(answer body, {prop: Read}, {(app, offer id): member scout block}) from one board body. Two passes over the rows: first
     what every app says about each prop, then each row's own grade. base: the board's reads, for an extra app's tab (a prop the
     board knows keeps the board's read, so the tab never disagrees with it). drop: leave out lines nobody can take now."""
     now = time.time() if now is None else now
     bindings = {}
-    result = _build(sport, body, base, now, drop, bindings, False)
+    result = _build(sport, body, base, now, drop, bindings, False, funding)
     # A namesake found late must not let an earlier provider-only row inherit
     # either athlete. Only ambiguous boards repeat the read pass, after its
     # first allocations have been released. No snapshot is kept for retries.
-    return result if result is not None else _build(sport, body, base, now, drop, bindings, True)
+    return result if result is not None else _build(sport, body, base, now, drop, bindings, True, funding)
 
 
-def _build(sport, body, base, now, drop, bindings, retry):
+def _build(sport, body, base, now, drop, bindings, retry, funding=None):
     text = body.decode("utf-8")
     start = _rows(text)
     if start is None:
@@ -1894,6 +2122,10 @@ def _build(sport, body, base, now, drop, bindings, retry):
                 gone += 1
                 continue
             read = reads.get(prop_key(rec))
+            # A denial can recover without changing the public bytes. Fingerprint
+            # before the private proof so that a racing replacement cannot pin it.
+            if funding is not None and not funding and (rec.get("scout") or {}).get("ga") == MARK and _offer_zero(rec) == "grade_only":
+                funding.update(sport=sport, stamp=_proof_stamp(sport))
             new = view(rec, read, now)
             if (new.get("scout") or {}).get("std") and read is not None and read.given is None:
                 later.append((len(parts) + 1, rec, read))    # its standard line comes further down: this row is written once that is graded
@@ -1905,6 +2137,11 @@ def _build(sport, body, base, now, drop, bindings, retry):
         changed += 1
         parts += (b",", dump(new).encode())
         o, s = rec.get("offer") or {}, new["scout"]
+        if funding is not None and s.get("stake_basis") == "board" and _num(s.get("stake_until")):
+            from gen_sports import MAX_AGE_S
+            if not funding:
+                funding.update(sport=sport, stamp=_proof_stamp(sport))
+            funding.update(age=MAX_AGE_S, until=min(funding.get("until", s["stake_until"]), s["stake_until"]))
         rows[str(o.get("platform")), str(o.get("offer_id"))] = s.get("grade"), s.get("p_side"), s.get("side")
     for at, rec, read in later:
         if read.given is not None:
@@ -1983,7 +2220,7 @@ def for_slips(sport, recs, *, comparison_tail=None):
         if any(isinstance(r, dict) and r.get("sleeper_listing_only") for r in recs):
             recs = [_listed_quote(r) if isinstance(r, dict) and r.get("sleeper_listing_only") else r for r in recs]
         sized = [offer_sizing.apply(r) for r in recs] if offer_sizing.enabled() else recs
-        if not enabled() or not any(_binding_offer(r) for r in recs):
+        if not enabled() or not any(_binding_offer(r) or _offer_zero(r) for r in recs):
             return sized
         return [_slip_bound(x, r) for x, r in zip(sized, recs)]
     return _joined_views(sport, recs, _slip_bindings(recs), recs)
@@ -2076,6 +2313,7 @@ def _make(key, body, cut=0, hold_rev=0):
     """cut: only what comes after this byte can hold price-only rows (the board before it is graded already)."""
     sport, book = key
     zero_unsupported = _zero_unsupported()
+    funding = {}
     failures = 0
     t = time.perf_counter()
     base, of = (_OUT.get((sport, None)) or {}).get("reads") if book is not None else None, _std_of(key)
@@ -2089,7 +2327,7 @@ def _make(key, body, cut=0, hold_rev=0):
             if _swap(sport, body, out):
                 body = out
         else:
-            out, reads, rows = build(sport, body, base, drop=book is None)
+            out, reads, rows = build(sport, body, base, drop=book is None, funding=funding)
     except Exception:                                        # noqa: BLE001 - never a broken board: the body goes out as it was
         STATS["errors"] += 1
         last = _OUT.get(key) or {}
@@ -2100,7 +2338,7 @@ def _make(key, body, cut=0, hold_rev=0):
     # std-2: a tab's own ladders (props the board does not list, more than one number) stay readable for the cards opened from it
     own = reads if book is None else {k: r for k, r in reads.items() if k not in (base or ()) and len({*r.model, *r.own, *r.books, *r.both}) > 1}
     result = {"id": next(_SERIAL), "hold_rev": hold_rev, "src": body, "body": out, "reads": own, "rows": rows if book is None else {}, "price_guard": offer_sizing.enabled(),
-              "zero_unsupported": zero_unsupported,
+              "zero_unsupported": zero_unsupported, "funding": funding,
               "n": len(rows), "at": time.time(), "tail": book == "+", "std": _numbers(reads) if book is None else of}
     if failures:
         # A transient exception is not a finished grade. Coalesce requests
@@ -2256,7 +2494,7 @@ TAB_STD_S = 60                       # a tab whose own list stayed the same foll
 def _made(hit, body, key=None):
     """This kept answer is the one of `body` (or `body` is that finished answer itself). key: an app's tab also names the board's standard
     lines, so it is made again when those changed."""
-    if not hit or hit.get("zero_unsupported", False) != _zero_unsupported() or hit.get("price_guard", False) != offer_sizing.enabled() or not (
+    if not hit or not _proof_fresh(hit) or hit.get("zero_unsupported", False) != _zero_unsupported() or hit.get("price_guard", False) != offer_sizing.enabled() or not (
             hit["src"] is body or hit["body"] is body and hit.get("tail") is True):
         return False
     if hit.get("failures"):
@@ -2279,7 +2517,7 @@ def board_body(sport, body, book=None, wait=False, cut=0, hold_rev=0):
     with _LOCK:
         lk = _LOCKS.setdefault(key, threading.Lock())
         old_ok = False
-        if (hit is not None and not (wait or _wait() or hit.get("failures"))
+        if (hit is not None and _proof_fresh(hit) and not (wait or _wait() or hit.get("failures"))
                 and (not hold_rev or hit.get("hold_rev") == hold_rev)
                 and hit.get("zero_unsupported", False) == _zero_unsupported()
                 and hit.get("price_guard", False) == offer_sizing.enabled()):
@@ -2329,7 +2567,7 @@ def mark(sport):
     """The number of the board the current grades were made from, or None: for caches built from member_row (compare with ==). A number
     and not the board, so that nothing kept with it holds an old board in memory."""
     board = _OUT.get((sport, None)) or {}
-    return board.get("id") if enabled() and board.get("zero_unsupported", False) == _zero_unsupported() else None
+    return board.get("id") if enabled() and _proof_fresh(board) and board.get("zero_unsupported", False) == _zero_unsupported() else None
 
 
 def shown_side(sport, app, rid):
@@ -2365,7 +2603,7 @@ def member_row(sport, rec):
         if rec.get("price_ladder_only"):
             return view(rec, _read_of(sport, prop_key(rec)))
         if not base:                                         # no board graded yet: the row as it is, but no letter on a named side line
-            if _binding_offer(rec) or _soccer_decision(rec):
+            if _binding_offer(rec) or _soccer_decision(rec) or _offer_zero(rec):
                 return view(rec)
             return _aside(rec) if _by_name(rec) else offer_sizing.apply(rec)
         return view(rec, _read_of(sport, prop_key(rec)))
@@ -2411,6 +2649,8 @@ def card_body(sport, book, rid, body):
     if kept and kept[0] is body and kept[1] == made and time.time() - kept[3] < 60:
         return kept[2]
     out = _card(sport, body)
+    if b'"stake_basis":"board"' in out or b'"no_stake":"grade_only"' in out:
+        return out  # Standalone cards must follow both expiry and recovery.
     with _LOCK:
         _CARDS[key] = (body, made, out, time.time())
         _CARDS.move_to_end(key)
@@ -2483,7 +2723,7 @@ def _card(sport, body):
             s, f = new["scout"], doc.get("forecast")
             if sport == "cs2" and (s.get("pays_less") or s.get("units_model") == 0):
                 _cs2_payout_evidence(doc, new)
-            if (_soccer_decision(rec) or _binding_offer(rec)) and isinstance(f, dict):
+            if (_soccer_decision(rec) or _binding_offer(rec) or _offer_zero(rec)) and isinstance(f, dict):
                 f.update({k: s.get(k) for k in ("grade", "p_side", "p_over", "p_under", "p_push", "units") if k in f})
             elif reread(sport) and isinstance(f, dict) and f.get("grade") and not s.get("ap"):     # ap-3: the card's own line reads as the board's
                 f.update({k: s[k] for k in ("grade", "p_side") if k in f and k in s})
@@ -2493,7 +2733,7 @@ def _card(sport, body):
             if not base and q.get("grade") and _by_name({"offer": q, "market": q}):
                 q["grade"], hit = None, True
                 continue
-            if ((_soccer_decision(rec) or _binding_offer(rec)) and q.get("platform") == rec["offer"].get("platform")
+            if ((_soccer_decision(rec) or _binding_offer(rec) or _offer_zero(rec)) and q.get("platform") == rec["offer"].get("platform")
                     and q.get("row_id") == rec["offer"].get("offer_id")):
                 q.update({k: new["scout"].get(k) for k in ("grade", "p_side", "units") if k in q})
                 hit = True
@@ -2520,6 +2760,16 @@ def receipt(sport, payload, rec=None):
         s = view(rec, _read_of(sport, prop_key(rec))).get("scout") or {}
         return dict(payload, displayed_p=s.get("p_" + payload["scout_side"]), grade=s.get("grade"),
                     units=0., units_model=0., stake_reason=s.get("stake_reason"))
+    if _offer_zero(rec) in ("no_edge", "push_basis", "grade_only", "model_zero"):
+        s = member_row(sport, rec).get("scout") or {}
+        funded = s.get("stake_basis") == "board" and s.get("side") == payload["scout_side"]
+        current = dict(payload, displayed_p=s.get("p_" + payload["scout_side"]), grade=s.get("grade"),
+                       units=s["units"] if funded else 0., units_model=0., stake_reason=s.get("stake_reason"))
+        if funded:
+            current["stake_basis"] = "board"
+        else:
+            current.pop("stake_basis", None)
+        return current
     # ET receipts carry the checked value, even with rec=None or after a feature switch.
     every = payload.get("every")
     if (isinstance(every, dict) and every.get("mark") == MARK

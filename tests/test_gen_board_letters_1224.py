@@ -221,7 +221,7 @@ def test_a_stale_feed_a_side_the_books_oppose_and_a_result_nobody_can_read_stay_
 
 
 @pytest.mark.parametrize("historical_floor", [False,True])
-@pytest.mark.parametrize("own, kind", [(dict(pe=False), "no_edge"), (dict(ga="ga-1"), "grade_only")])
+@pytest.mark.parametrize("own, kind", [(dict(pe=False), "no_edge"), (dict(pb=True), "push_basis"), (dict(ga="ga-1"), "grade_only"), (dict(pe=False, ga="ga-1"), "no_edge"), (dict(pb=True, ga="ga-1"), "push_basis")])
 def test_the_sports_own_letter_at_no_stake_of_its_own_goes_on_with_the_boards(nba, own, kind, historical_floor, monkeypatch):
     """Luka Doncic Under 7.5 assists, Dec 24: the sport's own A, opened without a stake of its own (scout.ga, no ap), 1U on the board."""
     import community_slips as cs
@@ -230,8 +230,22 @@ def test_the_sports_own_letter_at_no_stake_of_its_own_goes_on_with_the_boards(nb
     put(nba, rows(x=dict(OWN, pl=.72, **own)))
     snap = snap_of(nba)
     raw = gen_sports.raw_of("nba", next(v for k, v in snap["index"].items() if k[0] == "underdog"))
-    assert raw["scout"]["grade"] == "A" and raw["scout"]["no_stake"] == kind and bool(raw["scout"].get("ga")) == (kind == "grade_only") and sq.exclusion(raw, datetime.now(timezone.utc), None, True) == "no_stake"
+    assert raw["scout"]["grade"] == "A" and raw["scout"]["no_stake"] == kind and bool(raw["scout"].get("ga")) == bool(own.get("ga")) and sq.exclusion(raw, datetime.now(timezone.utc), None, True) == "no_stake"
     st, doc = make(nba)
+    if kind in ("no_edge", "push_basis"):
+        # A conflicting cached letter must obey the price veto, even on a
+        # board built before the worker started demoting this quote to Lean.
+        assert st == 200 and not doc["slips"]
+        shown = grade_every.member_row("nba", raw)["scout"]
+        # The raw price veto stays binding. Where the same opened letter also
+        # has no history, the member receives the missing-sample warning first.
+        missing = bool(own.get("ga")) and not historical_floor
+        if missing:
+            assert all(raw["history"][k] is None for k in ("l5", "l10", "l20"))
+        assert shown["grade"] == "A" and shown["units"] == 0
+        assert shown["no_stake"] == ("missing_history" if missing else kind)
+        assert not shown.get("stake_basis") and not shown.get("stake_until")
+        return
     if kind == "grade_only" and not historical_floor:
         assert all(raw["history"][k] is None for k in ("l5","l10","l20"))
         assert st == 200 and not doc["slips"] and doc["pool"]["excluded"]["grade"] == 12
@@ -241,6 +255,7 @@ def test_the_sports_own_letter_at_no_stake_of_its_own_goes_on_with_the_boards(nb
     assert len(doc["slips"]) == 2 and all(l.get("board") for l in picks(doc)), doc["pool"]
     rs = [seen(nba, l) for l in doc["slips"][0]["legs"]]
     assert all(r["scout"]["grade"] == "A" and r["scout"]["units"] > 0 for r in rs)
+    assert all(r["scout"]["stake_basis"] == "board" and r["scout"]["units_model"] == 0 for r in rs)
     legs = [wire(r) for r in rs]
     got = recheck(nba, legs)
     assert all(v["ok"] for v in got.values()), got

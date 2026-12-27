@@ -1031,22 +1031,58 @@ def _published():
     return (("publication", tuple(versions)),) if versions else ()
 
 
+def _row_end(row, pair, max_age):
+    """The earliest price, start or lock ends the whole opportunity."""
+    legs = row.get("legs") if pair else (row,)
+    if pair and (not isinstance(legs, (tuple, list)) or len(legs) != 2):
+        return 0.
+    end = min((wb._ts(q.get("seen_at")) or 0) + max_age for q in legs)
+    for q in (row, *legs) if pair else legs:
+        for field in ("start_utc", "lock_utc", "consensus_until", "expires_at"):
+            if q.get(field):
+                end = min(end, wb._ts(q[field]) or 0)
+    return end
+
+
+def _sections(doc):
+    from gradecore import market_tools as mt
+    for sport in (doc.get("sports") or {}).values():
+        for name in ("ev", "ev_model", "arbitrage"):
+            if sport.get(name):
+                pair = name == "arbitrage"
+                yield sport, name, pair, mt.ARB_MAX_AGE_S if pair else mt.EV_STALE_S
+
+
+def _retire_closed(doc, now):
+    """A long build can outlast one price. Use only independent rows from
+    that same build. Do not rewrite a timestamp, fetch a replacement, or
+    silently turn a fully expired board into a successful empty one.
+    """
+    removed = retained = 0
+    for sport, name, pair, age in _sections(doc):
+        rows = sport[name]
+        kept = [r for r in rows if _row_end(r, pair, age) > now]
+        retained += len(kept)
+        if len(kept) != len(rows):
+            removed += len(rows) - len(kept)
+            sport[name] = kept
+    if removed:
+        if not retained:
+            return False
+        doc["books"] = _books(doc["sports"].values())
+        import background_turn
+        background_turn.sheet_delivery("partial_expiry")
+    return True
+
+
 def _lifetime(doc, limit):
     """A positive or arbitrage pair must not outlive the clock the client
     and draft check use. Reference examples do not shorten the whole sheet."""
-    from gradecore import market_tools as mt
     now = time.time()
     end = now + limit
-    for sport in (doc.get("sports") or {}).values():
-        for section in ("ev", "ev_model", "arbitrage"):
-            pair = section == "arbitrage"
-            max_age = mt.ARB_MAX_AGE_S if pair else mt.EV_STALE_S
-            for row in sport.get(section) or ():
-                for field in ("start_utc", "lock_utc", "consensus_until"):
-                    if row.get(field):
-                        end = min(end, wb._ts(row[field]) or 0)
-                for q in (row["legs"] if pair else (row,)):
-                    end = min(end, (wb._ts(q.get("seen_at")) or 0) + max_age)
+    for sport, name, pair, age in _sections(doc):
+        for row in sport[name]:
+            end = min(end, _row_end(row, pair, age))
     # A zero TTL would mean "use the default" in server.shared.
     return max(.001, end - now)
 
@@ -1096,6 +1132,8 @@ def shared(srv, view=False):
 
     def compute():
         doc = build(srv)
+        if not _retire_closed(doc, time.time()):
+            return 503, b'{"error":"sheet_expired"}'
         _log(doc)
         # kept for the page whoever built it (the slip builder reads the same sheet); a reader without view still takes it for TTL s only
         body = json.dumps(doc, default=str, separators=(",", ":")).encode()

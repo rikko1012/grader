@@ -31,7 +31,7 @@ jobs:
       # silently alter the default-branch automation or enable member features.
       - uses: actions/checkout@v4
         with:
-          ref: a0f60c652664e54e4cc097085a8dfceaaee331ac
+          ref: c820ded4f8402af323f1e2955b94be0e8d84d81d
       - name: Record the collector actually running
         run: |
           echo "Collector build $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
@@ -54,6 +54,10 @@ jobs:
           git grep -q 'scorer_proof' -- sports/new_sports/split_collect.py
           git grep -q 'period_checked' -- sports/new_sports/split_collect.py
           git grep -q 'period_missing_skaters' -- sports/new_sports/split_collect.py
+          git grep -q 'period_scoring_pending' -- sports/new_sports/split_collect.py
+          git grep -q 'def score_packet(' -- sports/new_sports/nhl_first_period.py
+          git grep -q 'nhl_first_period.score_packet' -- sports/new_sports/handoff.py
+          git grep -q 'nhl_first_period.add_score' -- sports/new_sports/splits.py
           git grep -q 'def unchanged(' -- sports/new_sports/nhl_first_period.py
           git grep -q 'handoff-pending.json' -- scripts/upload_sport_history.py
           git grep -q 'def reconcile(' -- sports/new_sports/nhl_first_period.py

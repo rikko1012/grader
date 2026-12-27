@@ -100,6 +100,7 @@ class Window:
         self.path = path.with_name("." + self.sport + "-card-sources-v1.bin")
         self.players = {}
         self.priority = frozenset()
+        self.primary_priority = None  # Same-build NHL roster only, never written to disk.
         self.full = False
         self.dirty = False
         self.reused = self.loaded = 0
@@ -161,7 +162,8 @@ class Window:
                 if self.sport == "cfb" and not self.priority:
                     self.full = True
                     return
-                victim = next((pid for pid in self.players if pid not in self.priority), None)
+                priority = self.primary_priority or self.priority
+                victim = next((pid for pid in self.players if pid not in priority), None)
                 if victim is None:
                     return
                 retained -= len(self.players.pop(victim))
@@ -250,8 +252,9 @@ class Window:
             # Keep full histories for the active ungraded slate first, even
             # after the optional matchup loop visits more than 128 players.
             keys = list(reversed(self.players))
-            if self.priority:
-                keys.sort(key=lambda k: k not in self.priority)
+            priority = self.primary_priority or self.priority
+            if priority:
+                keys.sort(key=lambda k: k not in priority)
             for k in keys:
                 v = self.players[k]
                 size = len(v) + len(_encode(k)) + 8

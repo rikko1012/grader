@@ -67,7 +67,9 @@ def test_hub_record_gives_a_restored_lean_0u_and_auto_build_leaves_it_out(monkey
     assert s["side"] == "over" and s["grade"] == "Lean"
     assert s["units"] == 0 and units_all.model_units(s) == 0 and not units_all.staked(s)
     assert s["stake_reason"] == N4_STAKE_TEXT == ws.N4_STAKE_TEXT
-    assert slip_quality.exclusion(rec, datetime(2026, 12, 3, 21, tzinfo=timezone.utc), None, True) == "grade"
+    # The price veto survives even the reserve path, including a conflicting letter.
+    for relaxed in (False, True):
+        assert slip_quality.exclusion(rec, datetime(2026, 12, 3, 21, tzinfo=timezone.utc), None, True, relaxed=relaxed) == "no_stake"
     # the same row with a positive edge keeps the ua-1 stake of its letter
     xp = dict(x, pe=True, gr="A")
     rec2, _ = ws.record_of("nba", doc, m, dict(q, x=xp), {})

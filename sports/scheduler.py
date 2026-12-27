@@ -2062,6 +2062,38 @@ class Scheduler:
         return (150 <= elapsed and timeout <= 90
                 and elapsed + timeout + self.tick_s < self.specs["grades-daily"]["timeout_s"])
 
+    def _import_during_results(self, t):
+        """Use a measured gap in a model reservation, never a running job's cap.
+
+        A results build holds the model out for minutes. A member refresh and
+        books can leave no room *beside the future model* for a short drain,
+        even though it fits now. Empty drains also publish up to 27 s of
+        research. Require measured time for that work before the board turns
+        over and for the full import timeout before results are expected back.
+        Recent light drains peaked at 27-32 MB, heavier ones at 59-65 MB.
+        """
+        name, member = "new-sports-import", "new-sports-member"
+        job = JOBS[name]
+        status = job.get("delivery") or {}
+        recent = job.get("recent_ran_s")
+        ok = job.get("last_ok_at")
+        last = job.get("last_exit") or {}
+        peak = last.get("peak_rss_mb")
+        timeout = self.specs[name]["timeout_s"]
+        if (not _flag_on("SPORTS_IMPORT_RESULTS_FILL_1227", True)
+                or status.get("unread") is not False or status.get("pending") != 0
+                or status.get("oldest_at") is not None or not 0 <= t - status.get("at", 0) < 10
+                or job.get("failures_in_a_row") or last.get("code") != 0 or ok is None or t - ok < 120
+                or self._overdue(name, t) < 60 or not recent or max(recent) > 35
+                or type(peak) not in (int, float) or not 0 < peak <= 40
+                or not 0 < timeout <= 90 or member not in self.running or not JOBS[member].get("recent_ran_s")
+                or self._left_s([member]) <= 35 + self.tick_s
+                or any("new-sports-history" in self.specs[n].get("locks", ()) for n in self.running)):
+            return False
+        return any(n in self.running and JOBS[n].get("recent_ran_s")
+                   and self._left_s([n]) > timeout + self.tick_s
+                   for n in ("results-public", "results-ledger"))
+
     def _daily_fills(self, due, t):
         """Bounded exceptions to a waiting reservation, never to a running job's gates.
 
@@ -2809,8 +2841,10 @@ class Scheduler:
                     shadow_mb = self.specs["new-sports-shadow"]["cap_mb"]
                     if shadow_mb + self.specs[excl]["cap_mb"] > self.budget:
                         beside -= shadow_mb
-                if self._beside(spec) and self._fits(name) and \
-                        beside + spec["cap_mb"] + self.specs[excl]["cap_mb"] <= self.budget:
+                if (self._beside(spec) and self._fits(name) and
+                        (beside + spec["cap_mb"] + self.specs[excl]["cap_mb"] <= self.budget
+                         or (name == "new-sports-import" and excl == "model-forward"
+                             and self._import_during_results(t)))):
                     self.start(name)
                     continue
                 # a heavy job that ends before the running ones may take the idle heavy slot: the exclusive job

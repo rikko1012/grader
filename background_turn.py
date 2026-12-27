@@ -140,7 +140,7 @@ def cold_failure(kind, event, *, admission=False, key=None, reason=None):
 
 def sheet_delivery(event):
     """Fixed page outcomes alongside raw shared-build errors, never request or price details."""
-    if type(event) is str and event in ("sheet_expired", "cut_expired", "revision_reused", "revision_unavailable"):
+    if type(event) is str and event in ("sheet_expired", "cut_expired", "revision_reused", "revision_unavailable", "partial_expiry"):
         with _COUNTER_LOCK:
             _add(_row("sheet", False), event)
 

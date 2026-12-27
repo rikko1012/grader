@@ -3238,13 +3238,19 @@
     return r.sport === 'nhl' && r.price_ladder_only && o.platform === 'prizepicks' &&
       m.period === 'first_period' && o.revision && JSON.stringify([id, o.offer_id, o.revision, m.stat, m.line_type, o.line, o.seen_at]);
   }
+  function periodCuts(strip) {
+    // Compare the exact ordered line labels, excluding the result counts which just expired.
+    return [].map.call(strip.children, function (row) { return row.firstElementChild.textContent; }).join('|');
+  }
   function holdPeriod(box, bounds, cover) {
     var pane = box.querySelector(':scope > .v3p-ladder');
     if (!pane || !pane.__periodQuote || !(pane.__periodEnd > 0)) return;
     var details = pane.firstElementChild, label = details.querySelector('summary'), rect = label.getBoundingClientRect();
-    if (rect.bottom <= cover || rect.top >= bounds.bottom) return;
+    var strip = details.open && details.querySelector('.v3p-ladder__rows');
+    if (rect.top >= bounds.bottom || (rect.bottom <= cover && !(strip && strip.getBoundingClientRect().bottom > cover))) return;
     var active = document.activeElement;
     return {quote: pane.__periodQuote, end: pane.__periodEnd, y: rect.top - bounds.top, open: details.open,
+      inner: strip && strip.scrollTop > 0 && {top: strip.scrollTop, cuts: periodCuts(strip)},
       focus: active === label ? 'summary' : pane.contains(active) && active.dataset.ladderSide};
   }
   function settlePeriod(box) {
@@ -3259,6 +3265,10 @@
     var button = pin.focus === 'summary' ? label : pin.focus && details.querySelector('[data-ladder-side="' + pin.focus + '"]');
     if (button && !button.disabled && (document.activeElement === document.body || box.contains(document.activeElement))) {
       button.focus({preventScroll: true});
+    }
+    if (pin.inner) {
+      var strip = details.querySelector('.v3p-ladder__rows');
+      if (strip && periodCuts(strip) === pin.inner.cuts) strip.scrollTop = pin.inner.top;
     }
     var top = box.scrollTop + label.getBoundingClientRect().top - box.getBoundingClientRect().top - pin.y;
     var missing = Math.ceil(top + box.clientHeight - box.scrollHeight), tail = box.querySelector(':scope > .v3p-top2');

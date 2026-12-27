@@ -918,8 +918,8 @@ def record_of(lg, doc, m, q, view):
     # Keep the displayed side and grade, but never apply a legacy stake floor.
     if lg == "nfl" and lean and grade in ("A", "B", "C") and (q.get("ca") or {}).get("calfb"):
         signal = dict(signal, ga="ga-1")
-    if lean and grade and signal.get("ga"):
-        no_stake = "grade_only"     # ga-1: an opened letter - 0U, never a leg (no_edge / push_basis never mark such a quote)
+    if lean and grade and signal.get("ga") and not no_stake:
+        no_stake = "grade_only"     # Never erase a stronger quote veto on a mixed-version read.
     # pb-2 display basis: keyed on the SERVER's x.pbasis / x.pp (a board built before pb-2 has neither - then every chance
     # prints as before), and only when x.pp is the record's own push chance (x.pp is rounded to 4 dp)
     pp_, xpp = (sc.get("pp") if sc else None), signal.get("pp")
@@ -1042,6 +1042,10 @@ def record_of(lg, doc, m, q, view):
         x["gen_hold"] = signal["b"]            # private source reason for Auto-build, never in member board bytes
     if rec["scout"].get("ga"):
         x["ga"] = rec["scout"]["ga"]
+    if signal.get("pe") is False:
+        x["pe"] = False
+    if signal.get("pb"):
+        x["pb"] = True
     if str(signal.get("b") or "").startswith("av_"):
         # fix-labels-1220 (D7): server-side only (never in the board body) - workspace_listings names the same fact on period rows
         x["av"], x["av_t"] = signal["b"], signal.get("t")

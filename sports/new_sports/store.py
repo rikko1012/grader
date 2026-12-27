@@ -125,7 +125,7 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
             raise ValueError("one sport per batch")
         reuse = "nhl" if reuse_nhl else "cfb" if reuse_cfb else "valorant" if reuse_vlr else None
 
-        def snapshot(path):
+        def snapshot(path, as_of):
             if path not in opened and len(opened) < 2 and path.is_file():
                 if reuse:
                     from . import nhl_sources
@@ -140,6 +140,14 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                         if reuse_vlr and vlr_sample == 200 and active.sport == "valorant":
                             active.sample = 200
                         windows[path] = active
+            if path in relayed and path in windows:
+                active = windows[path]
+                stamp, at, _, priority = relayed[path]
+                if (active.wide and active.sample == 40 and active.con.in_transaction
+                        and at == as_of and active.stamp == stamp):
+                    # Keep the immutable primary roster even when a price
+                    # prime replaces its hints or consumes the packed rows.
+                    active.primary_priority = priority
             return opened.get(path)
 
         def prime_nhl(path, players, as_of, deadline):
@@ -148,7 +156,7 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
             roster = list(dict.fromkeys(players))
             group = roster[:nhl_window.MAX_PLAYERS]
             if reuse in (None, "nhl") and len(group) >= 24 and path not in cached and len(cached) < 2:
-                con = snapshot(path)
+                con = snapshot(path, as_of)
                 active = windows.get(path)
                 cutoff = _instant(as_of)
                 cached[path] = (as_of, nhl_window.prime(con, group, cutoff, deadline, active))
@@ -163,9 +171,9 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                 stamp, by_player = cached[path]
                 if as_of == stamp and player in by_player:
                     return _unpack(by_player[player])
-            con = snapshot(path)
+            con = snapshot(path, as_of)
             if sport == "nhl" and limit == 40 and path in relayed:
-                stamp, at, packed = relayed[path]
+                stamp, at, packed, _ = relayed[path]
                 # A fresh, independently pinned snapshot must still match. Do
                 # not trust the DB filename, game ID or cutoff by itself.
                 active = windows.get(path)
@@ -224,9 +232,9 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                 pages.clear()
                 for path, (at, packed) in cached.items():
                     active = windows.get(path)
-                    if (packed and at == as_of and active is not None and active.sample == 40
-                            and opened[path].in_transaction):
-                        pages[path] = active.stamp, at, packed
+                    if (at == as_of and active is not None and active.sample == 40
+                            and opened[path].in_transaction and (packed or active.wide and active.priority)):
+                        pages[path] = active.stamp, at, packed, active.priority
             read.bind_nhl = bind_nhl
 
             def plan_nhl(path, players, as_of, deadline):

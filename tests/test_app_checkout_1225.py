@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import pytest
 
 from tests.test_app_journey_1225 import BOARD, PAY, PRICES, QUICK, plan, say, tapped  # noqa: F401
-from tests.test_app_tour_1223 import bought, choose_path, clean, cookie, kit, late, phone, sells, site, whop  # noqa: F401
+from tests.test_app_tour_1223 import bought, choose_path, clean, cookie, kit, late, phone, sells, site, waits, whop  # noqa: F401
 from tests.test_upgrade_gate import env  # noqa: F401
 
 DELIVERY_FAILURE = "You’re subscribed, but your board didn’t open yet. Opening it again never charges you."
@@ -36,6 +36,7 @@ def quotes(p):
     return p.evaluate("__sent.filter(([name,m]) => name === 'buy' && m.action === 'prices').length")
 
 
+@pytest.mark.usefixtures("waits")
 @pytest.mark.parametrize("event,clock", [("visibilitychange", "Date"), ("pageshow", "performance")])
 def test_returning_to_an_expired_quote_requires_a_new_tap_at_the_updated_price(plan, event, clock):
     p = plan(state={"plan": "yearly"})
@@ -57,6 +58,7 @@ def test_returning_to_an_expired_quote_requires_a_new_tap_at_the_updated_price(p
     assert bought(p) == [{"action": "subscribe", "plan": "yearly", "next": BOARD}]
 
 
+@pytest.mark.usefixtures("waits")
 def test_an_expired_quote_on_an_open_screen_waits_then_falls_back_safely(plan):
     p = plan(once=QUICK)
     age_quote(p, 1900)
@@ -158,6 +160,7 @@ def test_backgrounding_during_the_fresh_whop_check_cancels_the_tap(plan, whop, a
     assert not whop_auth.session_ended(mine) and bought(p) == []
 
 
+@pytest.mark.usefixtures("waits")
 def test_returning_while_waiting_for_prices_frees_the_next_restore_tap(plan, whop):
     p = plan(prices=False, once=QUICK, session=cookie(False, "user_waiting_for_price"))
     late(p)
@@ -436,6 +439,7 @@ def test_a_shortcut_allows_cancelling_switching_plans_and_restoring_paid_access(
     assert p.context.away == []
 
 
+@pytest.mark.usefixtures("waits")
 def test_a_fresh_visit_keeps_the_weekly_choice_when_prices_arrive(phone, sells, monkeypatch):
     """No saved history entry. The visitor deliberately chose Weekly while Apple was slow."""
     monkeypatch.setenv("SCOUT_PAY_APP", "0")
@@ -467,6 +471,7 @@ def test_localized_digits_stay_in_the_store_price_on_the_selected_plan(plan):
     assert bought(p) == [{"action": "subscribe", "plan": "yearly", "next": BOARD}]
 
 
+@pytest.mark.usefixtures("waits")
 @pytest.mark.parametrize("quoted", [False, True])
 def test_a_new_price_during_logout_requires_a_new_tap(plan, whop, quoted):
     """A tap without a price, or at a different price, never opens Apple's confirmation directly."""

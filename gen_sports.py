@@ -128,7 +128,7 @@ def letter_ok(rec, *, generated=True):
     units = sc.get("units")
     return (sc.get("grade") in sq.NEWER_GRADES and sq._num(units) and units > 0 and sc.get("side") in ("over", "under")
             and bool((o.get(sc["side"]) or {}).get("offered")) and (rec.get("state") or {}).get("kind") == "ok"
-            and (not generated or not sq.source_exclusion(rec)) and not any(sc.get(k) for k in ("hold", "std", "letter_held", "chance_withheld", "source_hold", "reliability")))
+            and (not generated or (sc.get("no_stake") != "grade_only" and not sq.source_exclusion(rec))) and not any(sc.get(k) for k in ("hold", "std", "letter_held", "chance_withheld", "source_hold", "reliability")))
 
 
 def readable(sport, x, raw, rec, snap=None):
@@ -170,9 +170,10 @@ def board_row(sport, x, raw, snap=None):
     if why := sq.source_exclusion(raw, x):
         return None, why
     rec = checked_layer(grade_every.member_row(sport, raw), x)
-    if why := sq.source_exclusion(rec):
+    # Preserve the board's existing exclusion counts for an unstaked letter.
+    if (why := sq.source_exclusion(rec)) and why != "no_stake":
         return None, why
-    if not letter_ok(rec):
+    if why or not letter_ok(rec):
         shown = rec.get("scout") or {}
         return None, "grade" if shown.get("grade") and not shown.get("std") and not shown.get("hold") else None
     # the sport's own chance and projection say "certain" or "about nothing": not a pick, whatever the board made of it
@@ -192,6 +193,9 @@ def with_board(sport, recs, rows, snap, now):
         try:
             if why := sq.source_exclusion(raw, x):
                 out.append(dict(rec, gen_why=why))
+                continue
+            if sq.stake_denied(rec):                       # the prepared copy may already have a newer veto
+                out.append(rec)
                 continue
             if not (rec.get("scout") or {}).get("std") and sq.exclusion(rec, now, None, True) in OWN and sq.exclusion(rec, now, None, True, relaxed=True) is not None:
                 new, why = board_row(sport, x, raw, snap)
