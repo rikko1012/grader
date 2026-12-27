@@ -199,6 +199,13 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
     cost = used = total = confirmed = reconfirmed = 0
     checked = None
     until = float("inf")
+    collisions = None
+    if (lg == "nfl"
+            and isinstance(proof, dict) and proof.get("nfl_ladder_periods")
+            and isinstance(source["ladders"], list) and len(source["ladders"]) <= ladders.MAX_GROUPS):
+        from history_point import nfl_ladder_periods as periods
+        if periods.enabled():
+            collisions = periods.conflicts(source["rows"], source["ladders"])
     for ident, rows in ladders.unpack(source, now):
         try:
             if ident in primary and not primary[ident]:
@@ -213,6 +220,13 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
                 if base[8] in nba_forms.MILESTONES:
                     item = nba_forms.lookup(proof, base, now, milestone=True)
                     history_proof = {"series": {offer_stats.binding(lg, base): item}}
+            if collisions is not None and not standard:
+                if periods.accepts(base) and periods.unique(base, collisions):
+                    token = offer_stats.binding(lg, base)
+                    target = events.get((base[1], tuple(sorted(w._team(lg, t) for t in base[5:7]))))
+                    entry = periods.lookup(base, proof, now, target, w._team)
+                    if entry and token not in proof.get("series", {}):
+                        history_proof = {"series": {token: entry}}
             exposed = w._history(lg, base, history_proof, now, APP)
             item = w._record(lg, APP, at, base, events, proof, now, names, verified=exposed)
             if not item:

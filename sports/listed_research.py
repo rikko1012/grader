@@ -300,7 +300,7 @@ def _nfl_raw(raw, full):
 
 
 def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=None, nba_cache=None,
-            photo_ids=None, fantasy_parts=None, pair_kicks=None, key_of=binding):
+            photo_ids=None, fantasy_parts=None, pair_kicks=None, key_of=binding, ladder_log=None):
     # Exact raw boxes recur across games. Cache only their small, unreconciled
     # stat conversions within this read. Team checks get a fresh copy every time.
     small_box = lru_cache(maxsize=192)(_nfl_raw) if lg == "nfl" else None
@@ -328,6 +328,8 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
         return {}
     if photo_ids is not None:
         photo_ids.update((key, val) for key, val in proof.items() if key not in prior_only)
+    if ladder_log is not None:
+        ladder_log.bind(proof, prior_only)
     if nba_cache is not None:
         nba_cache.bind(proof)
     boxes_needed = {
@@ -452,6 +454,7 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
             for pid, bx in boxes.items()
         )
         extra = {}
+        reader = None
         if (
             need_pbp
             and g["pbp_source"] == "full"
@@ -479,6 +482,11 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
                 # Keep this game's verified full boxes and the rest of the
                 # slate. A corrupt play record cannot invent a split.
                 extra = {}
+        if ladder_log is not None:
+            try:
+                ladder_log.observe(g, players, boxes, labels, extra, reader, start, ended, fetched)
+            except (TypeError, ValueError, IndexError, AttributeError, KeyError, OverflowError):
+                ladder_log.bound.clear()
         # Supplemental proof never changes the ordinary inputs or memo.
         added = {}
         if lg == "nfl" and fantasy_parts is not None:
@@ -803,9 +811,14 @@ def run(root, at=None, seconds=11):
                 with research_periods.Summaries(root, lg) as periods:
                     context, photo_ids, parts = {}, {}, {}
                     kicks = {} if lg == "nfl" else None
+                    ladder_log = None
+                    if not pending and lg == "nfl":
+                        from . import nfl_ladder_periods
+                        ladder_log = nfl_ladder_periods.candidates(lg, photo_rows.get("prizepicks", ()), stats)
                     out = compute(db, lg, inputs, at, deadline, rosters=rosters, periods=periods,
                                   supporting=context, nba_cache=nba_cache, photo_ids=photo_ids, fantasy_parts=parts,
-                                  pair_kicks=kicks, key_of=key_of)
+                                  pair_kicks=kicks, key_of=key_of,
+                                  **({"ladder_log": ladder_log} if ladder_log else {}))
                 # Retain an already-computed NFL breakdown before optional
                 # photos and paired games consume the last fraction of a tick.
                 # Never spend more than the existing deadline or wire budget.
@@ -884,6 +897,11 @@ def run(root, at=None, seconds=11):
                         data = extended
                 except (KeyError, IndexError, TypeError, ValueError, OverflowError):
                     stats["milestone_invalid"] = True
+            if ladder_log is not None and not stats.get("ladder_overflow"):
+                try:
+                    data = ladder_log.append(data, out, at, deadline, WIRE_LIMIT, team, stats)
+                except (TypeError, ValueError, KeyError, IndexError, AttributeError, OverflowError, zlib.error):
+                    stats["ladder_period_invalid"] = True
             tmp.write_bytes(data)
             os.replace(tmp, final)
             stats.update(ready=len(out.keys() & active), file_bytes=len(data), age=0)
