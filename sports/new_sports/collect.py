@@ -306,7 +306,16 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
             if score_archive and not rows:
                 from .cod_recovery import score_only
                 score = score_only(path,day,tournament,cursor_name,event,raw,at)
-            if score:
+            forfeit = None
+            if sport == "valorant" and not rows and name.startswith("archive-") and name[8:].isdigit():
+                from . import vlr_forfeit
+                forfeit = vlr_forfeit.confirmed(url, str(source_event), raw, at)
+            if forfeit:
+                if vlr_forfeit.record(path, forfeit):
+                    report.setdefault("unplayed_forfeits", []).append(forfeit)
+                else:
+                    report["errors"].append({"event": str(source_event), "reason": "forfeit_conflicts_with_history"})
+            elif score:
                 scores[str(source_event)] = score
                 report.setdefault('series_only',[]).append(score)
                 store.coverage(path,source_event,at,0,missing=score["reason"])
@@ -320,7 +329,7 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
                 report.setdefault("verified_events", []).append(str(source_event))
             if rows and sport=='nhl' and all(r.get('event_id')=='nhl:nhl:'+str(source_event) for r in rows):
                 report.setdefault('verified_events',[]).append(str(source_event))
-            if not rows and not score:
+            if not rows and not score and not forfeit:
                 # Forfeits and low-tier matches sometimes have no player box score.
                 # Record the gap and continue; one missing match must not starve an
                 # entire sport. The next slate/correction sweep retries the page.
