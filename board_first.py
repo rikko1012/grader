@@ -511,7 +511,8 @@ def note(srv, sport, body, snap, same_have, until=None):
     if _SEEN.get(sport) == key:
         return False
     due = snap.get("price_due")
-    ends = [x for x in (until, snap.get("exchange_due"), due if due and due > now else None, at + _life(srv)) if x is not None]
+    ends = [x for x in (until, snap.get("history_until"), snap.get("exchange_due"),
+                          due if due and due > now else None, at + _life(srv)) if x is not None]
     with _LOCK:
         if _SEEN.get(sport) == key:
             return False

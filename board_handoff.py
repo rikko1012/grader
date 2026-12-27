@@ -114,7 +114,7 @@ def note(sport, body, snap, now=None):
         priced = b'"comparison_rows":' in body[-sq.MAX_BYTES:]
         ends = [x for x in (snap.get("exchange_due"), snap.get("price_due"), snap.get("open_until"), cur[6] if cur and priced else None) if x]
         _NOTED[sport] = (id(body), len(body), snap.get("at") or 0, min([x for x in ends if x > now], default=None), now,
-                         not (priced and cur is None))
+                         not (priced and cur is None), snap.get("history_until"))
 
 
 def _answers(srv, now):
@@ -131,8 +131,8 @@ def _answers(srv, now):
         if e.get("br") and sport in league_ready.LEAGUES and now < e["hard"]:
             until = min(e["until"], e["hard"])
             out.append((sport, {"body": None, "br": e["br"], "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"],
-                                "until": until if until < 1e12 else None}))
-    for sport, (oid, size, snap_at, until, _, known) in list(_NOTED.items()):
+                                "until": until if until < 1e12 else None, "proof_until": e.get("proof_until")}))
+    for sport, (oid, size, snap_at, until, _, known, proof) in list(_NOTED.items()):
         hit = getattr(srv, "_RESULTS", {}).get(("!br", ("ws_board", sport)))
         if any(s == sport for s, _ in out):
             continue
@@ -140,7 +140,8 @@ def _answers(srv, now):
             continue
         body, etag = hit[1]
         if id(body) == oid and len(body) == size:        # the entry holds that object, so its address cannot be another one's
-            out.append((sport, {"body": body, "br": hit[2], "etag": etag, "at": min(hit[0], now), "snap_at": snap_at, "until": until}))
+            out.append((sport, {"body": body, "br": hit[2], "etag": etag, "at": min(hit[0], now),
+                                "snap_at": snap_at, "until": until, "proof_until": proof}))
     return out
 
 

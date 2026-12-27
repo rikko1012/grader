@@ -218,12 +218,13 @@
   }
   function identity(r) {
     return {sport: r.sport, book: r.offer.platform, id: r.offer.offer_id, revision: r.offer.revision,
-      stat: r.market.stat, period: r.market.period, player: r.player.key, event_id: r.event.id};
+      stat: r.market.stat, period: r.market.period, player: r.player.key, event_id: r.event.id,
+      ...(r.history_until == null ? {} : {history_until: r.history_until})};
   }
   let active = null;
   function selected(c) {
     const h = c.box.querySelector(':scope > .h-card-head');
-    return active === c && c.box.isConnected && c.box.dataset.id === c.id && h?.__v3Card?.doc === c.doc;
+    return active === c && c.historyUntil === c.r.history_until && c.box.isConnected && c.box.dataset.id === c.id && h?.__v3Card?.doc === c.doc;
   }
   function release() {
     const c = active;
@@ -350,14 +351,17 @@
     c.want = null;
   }
   function prepare(opts) {
-    if (!active || opts.id !== active.id || opts.doc !== active.doc || opts.box !== active.box) {
+    // A held price may lose just its 1P log. Discard the old study and
+    // inspector as well, even when the accepted card is the very same object.
+    const retired = active && opts.doc === active.doc && active.historyUntil !== opts.r.history_until;
+    if (!active || retired || opts.id !== active.id || opts.doc !== active.doc || opts.box !== active.box) {
       const old = active;
       release();
-      const c = active = {...opts, offeredLine: opts.line, research: null, researchState: 'empty', filters: {},
+      const c = active = {...opts, historyUntil: opts.r.history_until, offeredLine: opts.line, research: null, researchState: 'empty', filters: {},
         sortKey: 'date', sortDir: -1, dialog: null};
       if (SWITCH && old && opts.card && old.card === opts.card) c.want = old.want || old.filters;
       populate(c);
-      load(c);
+      if (!retired) load(c);
       adopt(c);
     }
     const c = active;

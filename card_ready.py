@@ -277,7 +277,7 @@ def signature(sport, book, rid, now=None):
     if here is None:
         return None
     s, slot = here
-    cut = (s.get("gen"), s.get("at"), self_audit.gen(), units_all.key(), _graded(sport).get("at"))
+    cut = (s.get("gen"), s.get("at"), self_audit.gen(), units_all.key(), _graded(sport).get("at"), s.get("history_until"))
     kept = _SIGS.get(slot)
     if kept is None or kept[0] != cut:
         kept = _SIGS[slot] = (cut, {})
@@ -561,6 +561,8 @@ def prepare(srv, key, settle=False):
             return "later"
     odds = _odds_here(srv, api, sport)
     until = sig[2] if sig and sig[2] and sig[2] > at else None
+    if sport == "nhl" and rec.get("price_ladder_only") and rec.get("offer", {}).get("expires_at"):
+        until = min(until or float("inf"), rec["inventory_until"], rec.get("history_until", float("inf")))
     import workspace_market_edge
     e = {"sig": sig[0] if sig else None, "full": sig[1] if sig else None, "at": at, "until": until, "research_at": research_at, "odds": odds,
          "life": api.LINE_TTL if not sig else SHORT_S if short else LIFE_S, "parts": parts, "key": Piece((json.dumps(name_of(key)) + ":").encode()),

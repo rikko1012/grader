@@ -63,6 +63,7 @@ FULL = {"full_game": "Full game", "q1": "1st quarter", "first_half": "1st half",
 NO_FORECAST = {"no_forecast": "", "stat_not_graded": "Market not supported", "line_not_graded": "Line not modelled"}
 DISPLAY_MIN, DISPLAY_MAX = 0.001, 0.999   # = gradecore.dota_policy.DISPLAY_MIN / DISPLAY_MAX (pinned by a test)
 _SNAP = {}
+_PERIOD_LOCK = threading.Lock()
 
 
 # /me is on the sign-in path. Never stack a remote timeout per enabled sport.
@@ -834,7 +835,7 @@ def _tab_deadline(row):
     return deadline
 
 
-def _held_until(rows, checked, now):
+def _held_until(rows, checked, now, periods=True):
     """How long a snapshot shows exactly these lines while the sports service still sends the same document: to the first time one of
     them ends. A row left off because one of its times lies ahead (a clock a second behind) = not at all: it is read again."""
     for row, why in checked:
@@ -842,7 +843,8 @@ def _held_until(rows, checked, now):
             return 0
     gaps = [_ts(((r.get("quote") or {}).get("history_requirement") or {}).get("until")) for r in rows
             if isinstance((r.get("quote") or {}).get("history_requirement"), dict)]        # when that count's own sentence ends
-    gaps.extend(r["period_until"] for r in rows if "period_until" in r)
+    if periods:
+        gaps.extend(r["period_until"] for r in rows if "period_until" in r)
     return min([_tab_deadline(r) for r in rows] + [t for t in gaps if t and t > now], default=float("inf"))
 
 
@@ -887,21 +889,11 @@ def _price_rows(doc, sport, index, now):
             if not decoded:
                 continue
             row, opts = decoded
-            # An exact quote renewal may carry a shorter-lived period log.
-            # Shared and ready boards can keep their original body until the
-            # snapshot deadline. Never let that extend the evidence clock.
-            if "period_until" in row:
-                published = _ts(doc.get("built_at")) or now
-                if row["period_until"] < min(published + SNAPSHOT_MAX_AGE_S, _tab_deadline(row)):
-                    row = {k:v for k,v in row.items() if k not in ("research_log", "link", "period_until")}
             o, rid = row["offer"], row["row_id"]
             if ((app, rid) in index or key(o) in covered or _bare_problem(row, sport, now, alternative=True)):
                 continue
             try:
-                rec = _bare_record(row, sport)
-                rec["market"]["line_type"] = o["variant"]
-                rec["inventory_until"] = int(_tab_deadline(row))
-                workspace_ladders._terms(rec, len(opts[1]))
+                rec = _ladder_record(row, sport, len(opts[1]))
                 room -= len(json.dumps(rec, separators=(",", ":"), allow_nan=False)) + 1
             except (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError):
                 continue
@@ -910,6 +902,26 @@ def _price_rows(doc, sport, index, now):
             covered.add(key(o))
             index[app, rid] = {"row": row, "rec": rec, "offer": o, "price_data": opts}
             yield rec, _tab_deadline(row)
+
+
+def _ladder_record(row, sport, count):
+    import workspace_ladders
+    rec = _bare_record(row, sport)
+    rec["market"]["line_type"] = row["offer"]["variant"]
+    until = _tab_deadline(row)
+    rec["inventory_until"] = int(until)
+    if sport == "nhl" and row["offer"]["scope"] == "first_period":
+        rec["inventory_until"] = until
+        rec["offer"]["expires_at"] = prices.iso(until)
+    if "period_until" in row:
+        rec["history_until"] = row["period_until"]
+        rec["history"]["listed_ids"] = [row["offer"]["event_id"], row["offer"]["player_id"]]
+    workspace_ladders._terms(rec, count)
+    return rec
+
+
+def _without_period(row):
+    return {k: v for k, v in row.items() if k not in ("research_log", "link", "period_until")}
 
 
 def _period_coverage(doc, sport, records, left, now):
@@ -936,6 +948,61 @@ def _period_coverage(doc, sport, records, left, now):
     return {"period_prices":dict(report, sent=sent, shown=shown, held=held)}
 
 
+def _board_bytes(sport, records, feeds, coverage):
+    return json.dumps({"sport": sport, "records": records, "feeds": feeds, "coverage": coverage,
+                       "platforms": {k: {"label": v, "kind": "pickem"} for k, v in remote.LABEL.items()}},
+                      separators=(",", ":")).encode()
+
+
+def _period_limit(snap, due):
+    # The grade and first-page caches already compare hold revisions. Do
+    # not let the previous read survive a change in the proof window.
+    snap["good_until"] = min(snap["quote_until"], due)
+    if due == float("inf"):
+        snap.pop("history_until", None)
+        snap["hold_rev"] = -1
+    else:
+        snap.update(history_until=due, hold_rev=int(due * 1_000_000))
+
+
+def _retire_periods(srv):
+    """One replacement per boundary. Keep the original quote, source clocks, locks and feed revision."""
+    with _PERIOD_LOCK:
+        s = _SNAP.get("nhl")
+        now = time.time()
+        if not s or now < s.get("history_until", float("inf")):
+            return s
+        index = dict(s["index"])
+        due, retired = float("inf"), 0
+        for key, item in index.items():
+            stop = item["row"].get("period_until")
+            if not stop:
+                continue
+            if now < stop:
+                due = min(due, stop)
+                continue
+            row = _without_period(item["row"])
+            rec = _ladder_record(row, "nhl", len(item["price_data"][1]))
+            index[key] = dict(item, row=row, rec=rec)
+            retired += bool(item["rec"]["history"]["l10"])
+        coverage = dict(s["coverage"])
+        coverage["with_history"] -= retired
+        coverage["pending_history"] += retired
+        body = _board_bytes("nhl", [x["rec"] for x in index.values()], s["feeds"], coverage)
+        fresh = dict(s, index=index, body=body, coverage=coverage)
+        _period_limit(fresh, due)
+        # shared() uses the same bytes to coalesce readers. Swap just that reference,
+        # retaining the original expiry and conservative charge. Never touch a newer result.
+        if hasattr(srv, "_RG"):
+            with srv._RG:
+                key = ("ws_newsports", "nhl")
+                hit = getattr(srv, "_RESULTS", {}).get(key)
+                if hit and hit[2] is s["body"]:
+                    srv._RESULTS[key] = (*hit[:2], body, *hit[3:])
+        _SNAP["nhl"] = fresh
+        return fresh
+
+
 def _build(srv, sport):
     query = {"sport": sport}
     import supplemental_books
@@ -945,16 +1012,19 @@ def _build(srv, sport):
     # not read, built, graded and compressed again - as long as none of its lines has reached its own end.
     prev, path = _SNAP.get(sport), "/api/sports/newsports/board"
     price_flags = prices.enabled(prices.PP), prices.enabled(prices.UD), prices.periods_on()
-    same = (prev if remote.same_on() and prev and prev.get("etag") and prev["query"] == query and time.time() < prev["good_until"]
+    same = (prev if remote.same_on() and prev and prev.get("etag") and prev["query"] == query and time.time() < prev.get("quote_until", prev["good_until"])
             and prev.get("price_flags", price_flags) == price_flags
             else None)
     doc, etag = remote.call(srv, path, query, **({"etag": same["etag"]} if same else {}))
     now = time.time()
     if doc is remote._NOT_MODIFIED:
-        if now < same["good_until"] and 0 <= now - same["built_at"] <= SNAPSHOT_MAX_AGE_S:
-            same["at"] = now
-            _SNAP[sport] = same
-            return 200, same["body"]
+        if now < same.get("quote_until", same["good_until"]) and 0 <= now - same["built_at"] <= SNAPSHOT_MAX_AGE_S:
+            # Even a 304 spanning the evidence boundary can keep the exact quote.
+            if sport == "nhl" and now >= same.get("history_until", float("inf")):
+                same = _retire_periods(srv)
+            if same is not None:
+                same["at"] = now
+                return 200, same["body"]
         doc, etag = remote.call(srv, path, query)       # a line ended while we asked
         now = time.time()
     if (not isinstance(doc, dict) or doc.get("schema") != SCHEMA or doc.get("sport") != sport
@@ -1013,14 +1083,10 @@ def _build(srv, sport):
         else:
             f.update(state="empty", error=None)
     with_history=sum(1 for x in index.values() if "forecast" in x["row"] or x["rec"]["history"]["l10"])
-    body = json.dumps({"sport": sport, "records": records, "feeds": feeds,
-                       "coverage": {"current_offers": len(records),
-                                    **_period_coverage(doc, sport, records, left, now),
-                                    "with_history": with_history,
-                                    "pending_history": len(records)-with_history,
-                                    "history_at": doc.get("analysis_at", doc.get("built_at"))},
-                       "platforms": {k: {"label": v, "kind": "pickem"} for k, v in remote.LABEL.items()}},
-                      separators=(",", ":")).encode()
+    coverage = {"current_offers": len(records), **_period_coverage(doc, sport, records, left, now),
+                "with_history": with_history, "pending_history": len(records)-with_history,
+                "history_at": doc.get("analysis_at", doc.get("built_at"))}
+    body = _board_bytes(sport, records, feeds, coverage)
     import spent                              # mem-1223: one player's games and match lie on dozens of lines; kept once from here on
     spent.equal([x["rec"] for x in index.values()])
     spent.equal([x["row"] for x in index.values()])
@@ -1031,17 +1097,26 @@ def _build(srv, sport):
     import primary_offer_parity
     import publication_watch
     gap = publication_watch.advance(prev, records, now)
-    _SNAP[sport] = {"body": body, "index": index, "props": props, "at": now, "built_at": built, "feeds": feeds,
+    publication = {"body": body, "index": index, "props": props, "at": now, "built_at": built, "feeds": feeds,
                     "publication_watch": gap,
                     "primary_parity": primary_offer_parity.check(doc, records, index, now, checked=checked),
                     "etag": etag if isinstance(etag, str) else None, "query": query, "price_flags": price_flags,
-                    "good_until": _held_until([x["row"] for x in index.values()], checked, now),
+                    "good_until": _held_until([x["row"] for x in index.values()], checked, now, periods=sport != "nhl"),
                     # Private input for /img/index only. Neither the offer nor the public card includes upstream URLs.
                     "images": doc["images"] if isinstance(doc.get("images"), dict) else {},
                     **({"research_weather": doc["research_weather"]} if sport == "cfb" and doc.get("research_weather") else {}),
                     **({"research_maps": doc["research_maps"]} if sport in ("valorant", "cod") and doc.get("research_maps") else {}),
                     **({"research_boxes": doc["research_boxes"]} if sport in ("wnba","cbb","nhl","mlb","cfb") and doc.get("research_boxes") else {}),
                     "rows": len(records), "left": left, "open_until": open_until}
+    if sport == "nhl":
+        due = min((r["history_until"] for r in records if "history_until" in r), default=float("inf"))
+        publication["coverage"] = coverage
+        publication["quote_until"] = publication["good_until"]
+        _period_limit(publication, due)
+        with _PERIOD_LOCK:
+            _SNAP[sport] = publication
+    else:
+        _SNAP[sport] = publication
     if not (prev and prev["body"] is body):
         import workspace_api
         workspace_api.pools_due()                       # gen-1: Auto-build's picks of this board are made behind the readers
@@ -1059,6 +1134,8 @@ def snapshot(srv, sport):
     except Exception:                                  # noqa: BLE001 - transient-failure rule: the age limit below decides
         pass
     s = _SNAP.get(sport)
+    if sport == "nhl" and s and s.get("history_until", float("inf")) <= time.time() <= s["built_at"] + SNAPSHOT_MAX_AGE_S:
+        s = _retire_periods(srv)
     if s is None or not 0 <= time.time() - s["built_at"] <= SNAPSHOT_MAX_AGE_S:
         return None
     return s
@@ -1129,12 +1206,8 @@ def line_doc(srv, sport, book, rid, snap=None):
         return 404, {"error": "offer_unavailable"}
     if extra and "period_until" in row and now >= row["period_until"]:
         # Drop only expired evidence, leaving the same still-open price.
-        import workspace_ladders
-        row = {k:v for k,v in row.items() if k not in ("research_log", "link", "period_until")}
-        r = _bare_record(row, sport)
-        r["market"]["line_type"] = row["offer"]["variant"]
-        r["inventory_until"] = int(_tab_deadline(row))
-        workspace_ladders._terms(r, len(ladder))
+        row = _without_period(row)
+        r = _ladder_record(row, sport, len(ladder))
     options = {"price_ladder": ladder} if ladder else {}
     import workspace_h2h
     opp = r["player"].get("opponent")

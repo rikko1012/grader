@@ -84,7 +84,8 @@ def identity(record):
     offer, market = record.get("offer") or {}, record.get("market") or {}
     return {"sport": record.get("sport"), "book": offer.get("platform"), "id": offer.get("offer_id"),
             "revision": offer.get("revision"), "stat": market.get("stat"), "period": market.get("period"),
-            "player": (record.get("player") or {}).get("key"), "event_id": (record.get("event") or {}).get("id")}
+            "player": (record.get("player") or {}).get("key"), "event_id": (record.get("event") or {}).get("id"),
+            **({"history_until": record["history_until"]} if "history_until" in record else {})}
 
 
 def bound(snap, ident):

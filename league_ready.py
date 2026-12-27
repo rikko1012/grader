@@ -221,7 +221,7 @@ def _hard(sport, snap):
     if sport not in LEAGUES or not snap.get("built_at"):
         return float("inf")
     import workspace_newsports as wn
-    return snap["built_at"] + wn.SNAPSHOT_MAX_AGE_S
+    return min(snap["built_at"] + wn.SNAPSHOT_MAX_AGE_S, snap.get("history_until", float("inf")))
 
 
 def _keep(srv, sport, body, snap, src):
@@ -245,7 +245,8 @@ def _keep(srv, sport, body, snap, src):
     old = _READY.get(sport)
     e = {"etag": etag, "br": br, "gz": None, "raw": body if len(body) < srv.GZIP_MIN else None, "size": len(body), "lock": threading.Lock(),
          "at": now, "snap_at": snap["at"], "src": hash(snap["body"]), "until": max(until, now + 1), "hard": hard, "same": src[0], "have": src[1],
-         "prices": src[2], "coverage": coverage, "hold_rev": snap.get("hold_rev", 0)}
+         "prices": src[2], "coverage": coverage, "hold_rev": snap.get("hold_rev", 0),
+         "proof_until": snap.get("history_until")}
     if old and old["etag"] == etag:
         e.update(br=old["br"], gz=old["gz"])
     elif br is None and e["raw"] is None:                           # no brotli on this machine

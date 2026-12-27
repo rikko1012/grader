@@ -3697,7 +3697,7 @@ export function mount(C) {
      new row brings its own chance, grade and prices; what was worked out for the old line goes. The next board read asks again. */
   function keepPast(r,want){
     const d=H.detailDoc;
-    if(!d?.record||d.record.player?.key!==r.player.key||d.record.market.stat!==r.market.stat||d.record.market.period!==r.market.period||!d.history?.series?.length)return false;
+    if(!d?.record||d.record.history_until!=null||r.history_until!=null||d.record.player?.key!==r.player.key||d.record.market.stat!==r.market.stat||d.record.market.period!==r.market.period||!d.history?.series?.length)return false;
     const kept={...d,record:r,kept:true};
     for(const k of ['forecast','books','market_books','market','grade_inputs','matchup_estimate','h2h'])delete kept[k];
     if(kept.sports_card){kept.sports_card={...kept.sports_card};for(const k of ['forecast','detail','quotes','kalshi','engine'])delete kept.sports_card[k];}
@@ -3737,7 +3737,8 @@ export function mount(C) {
       const activeRev=shown?detailRev(shown):H.detailRev, want=detailRev(current);
       /* H4: the open card's line moved (or its research was re-read) during a refresh: research for the new revision loads in place,
          the old one stays on screen until it lands (same tab and scroll). Only a line that left the board says it changed. */
-      const historyArrived=current?.sport==='dota'&&current.history?.l5?.n&&H.awaitingHistory&&!shown?.history?.l5?.n;
+      const historyArrived=(current?.sport==='dota'&&current.history?.l5?.n&&H.awaitingHistory&&!shown?.history?.l5?.n)||
+        (shown&&current?.sport==='nhl'&&shown.history_until!==current.history_until);
       if((shown||activeRev)&&(!current||want!==activeRev||historyArrived||H.detailDoc?.kept)){
         if(!current){clearPendingLine();H.detailDoc=null;H.detailRev=null;H.detailIssue='removed';H.detailState='error';H.detailReload=null;H.detailSeq++;paintDetail();}
         else if(H.detailReload!==want){
@@ -5093,6 +5094,7 @@ export function mount(C) {
       return;
     }
     if(expiredOffer(r)){closeCard();return;}
+    if(H.detailDoc?.record?.history_until!=null)C.periodHistory(H.detailDoc.record,H.detailDoc);
     if(H.detailState!=='loading')H.cardWait=false;
     const restoreFocus=focusAfter(box), body=$('hub-card-body'), top=body?body.scrollTop:0, outer=box.scrollTop, wasTab=box.dataset.tab, wasId=box.dataset.id;
     const lineRef=wasTab==='lines'&&H.cardTab==='lines'&&wasId===H.detail?(box.querySelector('.h-line-shop [data-hub="detail-line"][aria-busy="true"]')||box.querySelector('.h-line-shop [data-hub="detail-line"][aria-pressed="true"]')):null;
@@ -7889,5 +7891,8 @@ export function mount(C) {
     if(e.detail?.sport!=='cs2'||!isOpen())return;
     if(T.legs.length&&(document.querySelector('#u-hub .u-leg-pick .u-pays')||T.legs.some(legPay)))refreshSlip();
   });
-  return {refreshSlip,noteDeadline};
+  return {refreshSlip,noteDeadline,historyTick(){
+    if(H.section==='board')paintBoard();
+    if(cardOpen()&&rec(H.detail)?.sport==='nhl')paintDetail();
+  }};
 }
