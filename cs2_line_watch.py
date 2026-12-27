@@ -245,8 +245,30 @@ def _measure(srv, book, source, feed, stamp, now, snap, member):
     counts = {"hs": Counter(), "kills": Counter()}
 
     seen = {}
+    # A provider can complete several polls between two site checks. A member
+    # publication in that interval is evidence for its own issue only. It does
+    # not verify the newer source or make that source's wait disappear.
+    previous = _time(last.get("updated"))
+    prior_board = None
+    if (clocks and member and previous and made and previous < stamp and previous <= made <= now
+            and now - previous <= _FRESH and window.get("state") == "ok"
+            and abs((_time(window.get("at")) or 0) - previous) < 1):
+        prior_board = {str(r["id"]): r for r in last.get("rows") or ()}
 
-    def delayed(counter, candidates):
+    def delivered(o, since):
+        if not prior_board or previous < since:
+            return False
+        key = book, o.rid
+        r = prior_board.get(o.rid)
+        x = (snap.get("index") or {}).get(key)
+        return (r and x and _same(r, o) and _same(x, o) and r.get("side") and not r.get("alt")
+                and (r.get("over_available"), r.get("under_available")) == o.sides
+                and r.get("graded_line") in (None, o.line) and not srv.side_opened(r, r)
+                and max(_time(r.get("graded_at")) or 0, _time(r.get("at")) or 0) <= made
+                and _appears(member.get(key), o))
+
+    def delayed(counter, candidates, *, board_wait=False):
+        delivered_since = False
         # The source timestamp has to advance, even when several members
         # or the monitor see the same stale assembly. Never persist IDs.
         overdue = False
@@ -254,11 +276,16 @@ def _measure(srv, book, source, feed, stamp, now, snap, member):
             first, last = clocks.get(offer, (stamp, stamp))
             if not 0 <= stamp - last <= _FRESH:
                 first = stamp
+            elif board_wait and first < stamp and delivered(offer, last):
+                delivered_since = True
+                first = stamp
             seen[offer] = first, stamp
             if stamp - first >= _WAIT_S:
                 overdue = True
         if overdue:
             counter["overdue"] += 1
+        if delivered_since:
+            counter["intermediate_delivery"] += 1
 
     for group in groups:
         c = counts[group[0].prop]
@@ -311,7 +338,7 @@ def _measure(srv, book, source, feed, stamp, now, snap, member):
         c["graded"] += 1
         if board is None or any(max(_time(g.get("at")) or 0, _time(g.get("graded_at")) or 0) > made for _, g in current):
             c["waiting"] += 1
-            delayed(c, current)
+            delayed(c, current, board_wait=True)
             continue
         visible = [o for o, _ in current if o.rid in board and _same(board[o.rid], o)]
         if not visible:
@@ -387,6 +414,8 @@ def summary(counts):
             missing += c["overdue"]
         if c["waiting"]:
             text += f", {c['waiting']} waiting for board"
+        if c["intermediate_delivery"]:
+            text += f", {c['intermediate_delivery']} delivered since last check"
         if c["board"] or c["member"]:
             text += f", {c['board']} board, {c['member']} member"
         for stage in ("id", "parser", "standard", "gate", "board", "index", "member"):
