@@ -231,7 +231,7 @@ def _pp_warm_turns(ordered, pairs, staged, deadline):
             cpu -= process_time() - began
 
 
-def _pp_order_hint(rows, players):
+def _pp_order_hint(rows, players, *, aliases=None):
     """Suggest page locality only. Never use these names to attach evidence."""
     roster = {}
     for p in players:
@@ -249,7 +249,30 @@ def _pp_order_hint(rows, players):
         pid = roster.get(identity.key(o.get("player")))
         if pid:
             seen[pid] = None
+            if aliases is not None:
+                aliases[id(row)] = pid
     return list(seen)
+
+
+def _pp_resident_first(ordered, aliases, boxes, details):
+    """Avoid a cold seek blocking full games with both pages already on hand.
+
+    Only reorder the local work queue. Keep every skater's markets together,
+    the full game ahead of the optional period, and the original quote order
+    on the wire. Hints confer no identity or access to a cached result.
+    """
+    from . import splits
+    needs_split = set()
+    for row in ordered:
+        o = row["offer"]
+        if "forecast" in row or o.get("platform") != "prizepicks":
+            return ordered
+        if o.get("scope") == "full_game" and splits.supported("nhl", o):
+            needs_split.add(aliases.get(id(row)))
+    ready = boxes - (needs_split - details)
+    if not ready:
+        return ordered
+    return sorted(ordered, key=lambda r: aliases.get(id(r)) not in ready)
 
 
 def _nhl_readers(read, slots, reserve, reserved=0):
@@ -454,12 +477,16 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         ordered = _nhl_order(ordered)
     reserve = _nhl_repeats(ordered) if large_nhl and split_ready else ()
     keep = ()
+    aliases = None
     if large_nhl and nhl_prices and split_ready and not reserve:
         ordered, keep = _pp_tail(ordered)
         reserve, assigned = set(), set()
     if (large_nhl and nhl_prices and hasattr(history, "plan_nhl") and end - time.monotonic() >= .5
             and os.getenv("SPORTS_NHL_PP_BATCH_1226", "1") == "1"):
-        history.plan_nhl(path, _pp_order_hint(ordered, players), as_of, end)
+        if (metrics is not None and len(ordered) * 2048 <= room and hasattr(history, "resident_nhl")
+                and os.getenv("SPORTS_NHL_PP_RESIDENT_1227", "1") == "1"):
+            aliases = {}
+        history.plan_nhl(path, _pp_order_hint(ordered, players, aliases=aliases), as_of, end)
     prior_games, box_reads = _nhl_readers(read_prior, 96 if split_ready else 24, reserve, len(keep))
     split_games, detail_reads = _nhl_readers(read_split, 96, reserve, len(keep))
     finish_end = wait_end
@@ -555,6 +582,24 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     for offset, row, warm in turns:
         cutoff = usual_end if "forecast" in row else end
         tick = time.monotonic()
+        if (aliases and not warm and tick + .025 < cutoff
+                and tick >= started + (end - started) / 3 and offset * 3 < len(aliases)):
+            # Less than a third of the full-game hints reached after a third
+            # of the allowance. A slow split can do this even when the
+            # box queries succeed. Leave the current skater's turn intact.
+            start = offset + 1
+            while (start < len(ordered) and ordered[start]["offer"].get("player_id")
+                   == row["offer"].get("player_id")):
+                start += 1
+            boxes = history.resident_nhl(path, as_of)
+            if boxes and start < len(ordered):
+                details = history.resident_nhl(split_db, as_of) if split_ready else ()
+                tail = _pp_resident_first(ordered[start:], aliases, boxes, set(details))
+                metrics["nhl_reordered"] = sum(ordered[i] is not r for i, r in enumerate(tail, start))
+                ordered[start:] = tail
+                del tail
+            aliases = None
+            tick = time.monotonic()
         # Only a productive large pass may finish under spare wall time.
         # No second pass or reuse of another snapshot. The CPU cap still applies.
         finishing = finish_end > tick >= wait_end and (
