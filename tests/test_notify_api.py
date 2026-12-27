@@ -62,8 +62,13 @@ def test_a_bad_request_changes_nothing(web, body, code):
 
 
 def test_who_cannot_get_messages(web, monkeypatch):
-    assert me(web, "apple-1")["notify"]["whop"] is False                                             # no Whop account and no device: the block is not drawn
-    assert req(web, "POST", "/api/upgrade/notify", {"on": True}, "apple-1")[0] == 409
+    assert "notify" not in me(web, "apple-1")                                                       # nobody here can say whether a plan bought through Apple still runs
+    monkeypatch.setattr(notify, "_devices", lambda: SimpleNamespace(has=lambda root, m: True))
+    assert "notify" not in me(web, "apple-1") and req(web, "POST", "/api/upgrade/notify", {"on": True}, "apple-1")[0] == 409
+    assert req(web, "POST", "/api/upgrade/notify", {"test": True}, "apple-1")[0] == 409 and web["sent"] == []
+    monkeypatch.setenv("SCOUT_NOTIFY_APPLE", "1")                                                   # once that check exists
+    monkeypatch.setattr(notify, "_devices", lambda: None)
+    assert me(web, "apple-1")["notify"]["whop"] is False and req(web, "POST", "/api/upgrade/notify", {"on": True}, "apple-1")[0] == 409
     monkeypatch.setattr(notify, "_devices", lambda: SimpleNamespace(has=lambda root, m: True))
     st, d, _ = req(web, "POST", "/api/upgrade/notify", {"on": True}, "apple-1")
     assert st == 200 and d["on"] and d["device"] and not d["whop"]

@@ -235,7 +235,16 @@ def possible():
     return on() and bool(wa.configured() or _devices())
 
 
+def served(user):
+    """Whether this member may have notifications at all. Whop says whether a Whop plan still runs. For a plan bought through Apple nobody here can
+    say it (it is only in the phone's own sign-in): until that check exists (then SCOUT_NOTIFY_APPLE=1) these members are not offered the switch and
+    get no message."""
+    return str(user or "").startswith("user_") or (bool(user) and os.environ.get("SCOUT_NOTIFY_APPLE", "").strip() == "1")
+
+
 def ways(root, member, user):
+    if not served(user):
+        return {"whop": False, "device": False}
     nd = _devices()
     return {"whop": whop_way(user), "device": bool(nd and nd.has(root, member))}
 
@@ -575,7 +584,7 @@ class Stars:
         self.clear()
 
     def clear(self):
-        self.units, self.lines, self.events, self.known = {}, {}, {}, {}
+        self.units, self.lines, self.events, self.known, self.offers = {}, {}, {}, {}, {}
 
     def look(self, rows, held, feeds, wanted, now):
         """rows: slim board rows; held: rows the self-audit holds (known, never told); feeds: {(sport, app): ok}; wanted: {sport|player}"""
@@ -609,12 +618,18 @@ class Stars:
             if not feeds.get(unit):
                 continue
             line = next(iter(got["lines"])) if len(got["lines"]) == 1 else None             # a ladder of lines moves nowhere
+            offer = (*unit, str(got["row"]["offer"].get("offer_id") or ""))
             old = self.lines.get(key)
+            if old is None and offer[2]:                                                    # the match got its own id since: the same offer, no first line
+                before_ = self.offers.get(offer)
+                old = self.lines.get(before_) if before_ and before_[2] == key[2] and before_[4:] == key[4:] else None
             told = (ready[unit] and unit in self.known.get(who, ()) and not got["held"] and line is not None
                     and (old is None or (old["line"] is not None and old["line"] != line)))
             if told:
                 self.events.setdefault(who, []).append(self._event(key, got["row"], old["line"] if old else None, line, now))
             self.lines[key] = {"line": line, "t": now}
+            if offer[2]:
+                self.offers[offer] = key
         by_sport = {}
         for unit, ok in feeds.items():
             if ok:
@@ -625,6 +640,7 @@ class Stars:
                 self.known.setdefault(who, set()).update(seen)
         for k in [k for k, v in self.lines.items() if now - v["t"] > GONE_KEEP_S or k[0] + "|" + k[2] not in wanted]:
             del self.lines[k]
+        self.offers = {o: k for o, k in self.offers.items() if k in self.lines}
         self.prune(now)
 
     def prune(self, now):
@@ -735,7 +751,7 @@ def waiting_results(store, member, waiting, told):
         kind = review_ask.classify(legs[0]["legs"], got)
         if (kind and legs[0]["entry_type"] != "single" and legs[0]["legs"] > 1 and ("slip", slip) not in told and any(r["receipt_id"] in out["receipts"] for r in legs)
                 and ("hit" in got or "miss" in got)):
-            out["slips"].append({"won": kind == "won", "results": got})
+            out["slips"].append({"won": kind == "won" and got.count("hit") >= 2, "results": got})      # one pick left: the apps take no entry of one, the stake goes back
             out["slip_ids"].append(slip)
     out["gone"] = sorted(want - have)                                                    # the pick was deleted
     return out
@@ -813,6 +829,7 @@ def look(root, store, rows, seen, stars, access, now=None, after="", sports=None
                 continue
             if capped:
                 db.execute("UPDATE subscriptions SET status='daily_cap' WHERE member=?", (m,))
+                db.commit()
                 continue
             label, r = notices[0]
             title, content, path = wa.message(m, label, r, len(notices) - 1)
@@ -849,9 +866,8 @@ def _star_due(db, member, watch, events, now):
 
 
 def allowed(user, access):
-    """The member still has a plan. Whop is asked for a Whop member (whop_auth.has_access keeps its answers); an Apple member's plan is on the
-    phone's own sign-in, which signs the device out when it ends (notify_devices)."""
-    return bool(access(user)) if str(user).startswith("user_") else bool(user)
+    """The member still has a plan: Whop is asked (whop_auth.has_access keeps its answers). See served() for a plan bought through Apple."""
+    return bool(access(user)) if str(user).startswith("user_") else served(user)
 
 
 def _potd_today(now):
@@ -971,12 +987,19 @@ def _mark(db, member, marks, receipts, now):
 
 def _tell(db, root, p, note, now, whop=None):
     """The ledger, then the send. -> its state, "limited" (certainly not sent, all taken back) or None (no way out, nothing written)"""
+    import workspace_alerts as wa
     m = p["member"]
     way = ways(root, m, p["user"])
     if not way["device"] and not way["whop"]:
         return None
     if not db.execute("SELECT 1 FROM notify_people WHERE member=? AND live=1", (m,)).fetchone():
         return None                                                                       # switched off while this round was running
+    db.commit()
+    db.execute("BEGIN IMMEDIATE")                                                         # another process (a deploy) may have told this member since the round began
+    newest = db.execute("SELECT max(at) FROM deliveries WHERE member=?", (m,)).fetchone()[0]
+    if newest is not None and now - newest < wa.cooldown_s():
+        db.rollback()
+        return None
     before_ = [(m, k, r, a[0] if a else None) for k, r in note["marks"] for a in [db.execute("SELECT at FROM notify_told WHERE member=? AND kind=? AND ref=?", (m, k, r)).fetchone()]]
     kept = [tuple(x) for r in note["receipts"] for x in db.execute("SELECT member, receipt, slip, at FROM notify_waiting WHERE member=? AND receipt=?", (m, r))]
     _mark(db, m, note["marks"], note["receipts"], now)
@@ -996,6 +1019,10 @@ def _tell(db, root, p, note, now, whop=None):
         STATUS["paused_until"] = now + float(state.split(":")[1])
         db.execute("UPDATE subscriptions SET last_sent=0 WHERE member=?", (m,))
         state = "limited"
+    elif state == "delivery_busy":                                                         # every service said "not now": a result is told in a later message, after the usual gap
+        db.executemany("DELETE FROM notify_told WHERE member=? AND kind=? AND ref=?", [(mm, k, r) for mm, k, r, at in before_ if at is None and k in ("pick", "slip")])
+        db.executemany("INSERT OR IGNORE INTO notify_waiting VALUES(?,?,?,?)", kept)
+        state = "delivery_failed"
     for t in ("notify_people", "subscriptions"):
         db.execute(f"UPDATE {t} SET status=? WHERE member=?", (state, m))
     db.commit()
@@ -1003,8 +1030,8 @@ def _tell(db, root, p, note, now, whop=None):
 
 
 def send(root, p, note, way, whop=None):
-    """One message, one way: the member's own devices first. -> queued / delivery_refused / delivery_failed / delivery_unknown / limited:<seconds>.
-    Never repeated: only a 429 says for certain that nothing went out."""
+    """One message, one way: the member's own devices first. -> queued / delivery_refused / delivery_failed / delivery_busy / delivery_unknown / limited:<seconds>.
+    Never repeated at once: only a 429 or a 5xx says for certain that nothing went out."""
     if way["device"]:
         try:
             got = _devices().send(root, p["member"], {k: note[k] for k in ("title", "body", "path", "tag", "kind")})
@@ -1013,7 +1040,7 @@ def send(root, p, note, way, whop=None):
         if got.get("sent"):
             return "queued"
         if got.get("failed"):
-            return "delivery_failed"
+            return "delivery_busy" if got.get("busy") == got["failed"] else "delivery_failed"
         if not way["whop"]:                             # every device was gone
             return "delivery_refused"
     try:
@@ -1078,7 +1105,7 @@ def features(h, member, scratch, root):
         return {}
     try:
         user = _who(h, member, scratch)
-        return {"notify": {"whop": whop_way(user), **me(root, member)}} if user else {}
+        return {"notify": {"whop": whop_way(user), **me(root, member)}} if user and served(user) else {}
     except Exception:                                   # noqa: BLE001 - the page opens without it
         return {}
 
@@ -1092,11 +1119,15 @@ def get(h, srv, q, member, scratch, name):
 
 
 def post(h, srv, q, member, scratch, name, n):
+    import reviews
     import workspace_alerts as wa
     import workspace_api as api
     if n > BODY_MAX:
         h.rfile.read(n)
         return h.send(413, {"error": "request too large"})
+    if not reviews.same_origin(h):
+        h.rfile.read(n)
+        return h.send(403, {"error": "cross-origin request refused"})
     d = api._read_json(h, srv, n)
     user = _who(h, member, scratch)
     if not user:

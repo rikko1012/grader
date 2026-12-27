@@ -273,6 +273,10 @@ GENIE_WORDS = ("If you allow it, a question or request you type on a prop card, 
 
 # notify-1227 (notify.py): what is kept for the notifications a member switches on
 ALERTS_END = "that, never a phone number or email address."
+ALERTS_WHOP = ("If you turn on alert notifications, they are sent to your Whop account through Whop; we keep only your Whop user id for " + ALERTS_END)
+ALERTS_BOTH = ("If you turn on notifications, they are sent to your Whop account through Whop, or to the browser you turned them on in, through that browser's own "
+               "push service (Google, Mozilla, Microsoft or Apple). We keep your Whop user id for that and, for a browser, the address and keys it gives us, "
+               "never a phone number or email address. A cookie marks that browser for up to 400 days, so that signing out there stops them.")
 NOTIFY_WORDS = (" With it we keep which notifications you chose, your time zone, so that nights stay quiet, and which ones were sent, so that you "
                 "get none twice. You can switch them off at any time in Account & tools, or with the link in a message on Whop.")
 
@@ -315,7 +319,7 @@ def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False, delete_on
     out = []
     for h, paras in sections:
         if notify_on:
-            paras = [p.replace(ALERTS_END, ALERTS_END + html.escape(NOTIFY_WORDS)) for p in paras]
+            paras = [p.replace(ALERTS_WHOP, html.escape(ALERTS_BOTH + NOTIFY_WORDS, quote=False)) for p in paras]
         if delete_on and h == "Your choices":
             paras = [DELETE_WORDS, *(p.replace(*DELETE_HELP) for p in paras)]
         if delete_on and h == "How long we keep it":

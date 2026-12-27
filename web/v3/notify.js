@@ -98,6 +98,7 @@
   }
   function where() {
     if (S.dev === 'on') return can() === 'app' ? 'They arrive on this phone.' : 'They arrive in this browser, also when Prop Grader is closed.';
+    if (S.doc && S.doc.device) return 'They arrive in the browser you switched them on in.';
     return (feature() || {}).whop ? 'They arrive in the Whop app, on the account you signed in with.' : '';
   }
   function html() {

@@ -141,7 +141,7 @@ def test_turn_on_from_the_bell(browser, site):  # noqa: F811
 
 def test_who_cannot_get_messages_sees_nothing(browser, site, monkeypatch):  # noqa: F811
     monkeypatch.setattr(w, "session", lambda v: {"user": "apple_1", "name": "Apple member", "ok": True, "billing_provider": "apple"} if v else None)
-    c, p = opened(browser, site, setup=";delete window.PushManager")                 # and a browser without notifications of its own
+    c, p = opened(browser, site)                                                    # also in a browser that could show them
     try:
         p.locator("#hub-tools-body .v3-acct").wait_for()
         p.wait_for_timeout(800)
@@ -149,6 +149,7 @@ def test_who_cannot_get_messages_sees_nothing(browser, site, monkeypatch):  # no
         p.locator("[data-v3-bell]").click()
         p.locator("#sc-bell .sc-bell__head").wait_for()
         assert p.locator("[data-nt-bell]").count() == 0 and p.errors == []
+        assert p.get_by_text("Prop Grader is on the App Store").count() and p.get_by_text("Turn on notifications and hear when").count() == 0      # nor the news about them
     finally:
         c.close()
 
@@ -156,6 +157,7 @@ def test_who_cannot_get_messages_sees_nothing(browser, site, monkeypatch):  # no
 @pytest.mark.parametrize("answer, on", [("'on'", True), ("'blocked'", False), ("'off'", False)])
 def test_a_phone_that_can_is_asked_only_after_the_tap(browser, site, monkeypatch, answer, on):  # noqa: F811
     from types import SimpleNamespace
+    monkeypatch.setenv("SCOUT_NOTIFY_APPLE", "1")
     monkeypatch.setattr(w, "session", lambda v: {"user": "apple_1", "name": "Apple member", "ok": True, "billing_provider": "apple"} if v else None)
     monkeypatch.setattr(notify, "_devices", lambda: SimpleNamespace(has=lambda root, m: True))
     c, p = opened(browser, site, setup=PUSH % ("'app'", answer))

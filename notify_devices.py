@@ -372,7 +372,7 @@ def _web_post(url, data, headers):
 
 
 def _send_web(root, row, msg, now):
-    """'sent', 'gone', 'refused' (this device), or 'failed' (the service or the way there: says nothing about the device)."""
+    """'sent', 'gone', 'refused' (this device), 'busy' (the service said "not now": nothing went out) or 'failed' (the way there: nothing is known)."""
     to = json.loads(row["address"])
     if not endpoint_ok(to["endpoint"]):
         return "gone"
@@ -394,7 +394,7 @@ def _send_web(root, row, msg, now):
     if code in (404, 410):
         return "gone"
     _said("web push", f"{urlsplit(to['endpoint']).hostname.split('.', 1)[-1]} answered {code}")
-    return "refused" if 400 <= code < 500 and code != 429 else "failed"
+    return "busy" if code == 429 or code >= 500 else "refused" if 400 <= code < 500 else "failed"
 
 
 # ---------------------------------------------------------------------------------------------------------------- Apple
@@ -512,7 +512,9 @@ def send(root, member, note, now=None):
     said = []
     for r in rows:
         what, env = _send_apns(r, msg, now) if r["kind"] == "apns" else (_send_web(root, r, msg, now), None)
-        out["failed" if what == "refused" else what] += 1
+        out["failed" if what in ("refused", "busy") else what] += 1
+        if what == "busy":
+            out["busy"] = out.get("busy", 0) + 1
         said.append((r, what, env))
     if any(what == "gone" or what == "refused" or env or (what == "sent" and r["fails"]) for r, what, env in said):
         with _db(root) as con:

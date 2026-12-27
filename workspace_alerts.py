@@ -343,7 +343,7 @@ def tick(root,state_for,rows,access,send=deliver,now=None,after='',sports=None):
         for sub in subs:
             m=sub['member']; stats['scanned']+=1; stats['cursor']=m
             if sports is not None and not set(json.loads(sub['sports']))<=sports:continue
-            if not access(sub['destination']):continue
+            if not sub['destination'] or not access(sub['destination']):continue      # notify-1227: "" = a member whose way is a device
             notices,capped=_scan(db,root,sub,state_for,rows,now,differences,True)
             db.commit()
             if notices and capped:
@@ -507,15 +507,25 @@ def _notify():
     return notify if notify.possible() else None
 
 
+_BOARDS={'at':None}
+
+
+def board_gap_s():
+    """The boards are read at most this often for messages: parsing the big ones (20 MB each) every minute would hold up page requests."""
+    try:return max(0.0,min(3600.0,float(os.getenv('SCOUT_NOTIFY_BOARD_S','180'))))
+    except ValueError:return 180.0
+
+
 def _round(srv,api,notify,cursor):
-    """One round with notify.py: what needs no board, then the boards in one turn, then the messages, when the boards are gone."""
+    """One round with notify.py: what needs no board, then (every board_gap_s, or while members are still to be looked at) the boards in one
+    turn, then the messages, when the boards are gone."""
     import membudget
     import whop_auth
     root,store=api.data_dir(),api.store()
     result,state={'scanned':0,'cursor':cursor},'running'
     notify.before(root,store)
     sports,stars=notify.wanted(root,store)
-    if sports:
+    if sports and (cursor or _BOARDS['at'] is None or time.monotonic()-_BOARDS['at']>=board_gap_s()):
         with membudget.optional_turn() as allowed:
             seen={}
             try:
@@ -524,6 +534,7 @@ def _round(srv,api,notify,cursor):
                 try:
                     if not membudget.optional_room():raise _Deferred()
                     result=notify.look(root,store,rows,seen,stars,whop_auth.has_access,after=cursor,sports=sports)
+                    _BOARDS['at']=time.monotonic()
                 finally:del rows
             except _Deferred:state='deferred'
             except Exception as exc:                     # a board that cannot be read keeps nobody's results waiting
