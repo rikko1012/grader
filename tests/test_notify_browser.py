@@ -169,7 +169,7 @@ def test_a_phone_that_can_is_asked_only_after_the_tap(browser, site, monkeypatch
         else:
             p.locator(TOOLS + " .sc-nt__say.is-bad:not(:empty)").wait_for()
             assert p.locator(TOOLS + " .sc-nt__row").count() == 0
-            shot(p, "phone-dark-" + answer.strip("'"), TOOLS)
+            shot(p, "device-" + answer.strip("'"), TOOLS)
         assert p.evaluate("scoutPush.asked") == 1 and p.errors == []
     finally:
         c.close()

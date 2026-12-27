@@ -163,7 +163,7 @@
     if (ok && !gear) head.querySelector('.sc-bell__x').insertAdjacentHTML('beforebegin', '<button type="button" class="sc-bell__x" data-nt-bell="set" aria-label="Notification settings">' + GEAR + '</button>');
     if (!ok && gear) gear.remove();
     if (want && !line) head.insertAdjacentHTML('afterend', '<div class="sc-nt-hint"><p>Get told when a line moves or your pick hits.</p><button type="button" data-nt-bell="on">Turn on</button>' +
-      '<button type="button" class="sc-bell__x" data-nt-bell="x" aria-label="Do not show this again">' + p.querySelector('.sc-bell__x svg').outerHTML + '</button></div>');
+      '<button type="button" class="sc-bell__x" data-nt-bell="x" aria-label="Do not show this again">' + head.querySelector('[data-bell=close] svg').outerHTML + '</button></div>');
     if (!want && line) line.remove();
   }
 
