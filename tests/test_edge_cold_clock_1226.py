@@ -113,3 +113,27 @@ def test_app_deadline_uses_first_boundary_even_for_a_single_price(monkeypatch, f
     for invalid in ("bad", False, float("inf"), float("nan")):
         where[field] = invalid
         assert wb._app_deadline(r, NOW) == 0
+
+
+@pytest.mark.skipif(NODE is None, reason="node is needed")
+def test_an_answer_of_this_very_second_is_taken_at_once(monkeypatch, tmp_path):
+    """The page's clock is the Date header's: whole seconds, so up to one behind. An answer stamped with a fraction is of its future, is
+    refused and asked for again 5 s later: the server writes whole seconds, and so does the board tests' own answer (red now and then, Dec 27)."""
+    from tests import test_cards_1223_browser as cards
+    monkeypatch.setattr(time, "time", lambda: NOW + .93)
+    monkeypatch.setattr(wb, "records", lambda *_: ([], {}))
+    for part in ("best_lines", "edges"):
+        monkeypatch.setattr(edge, part, lambda *_, **__: {})
+    monkeypatch.setattr(card_books, "on", lambda: False)
+    real = edge.build(None, "nba")[1]
+
+    class Clock(cards.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(NOW + .93, tz)
+    monkeypatch.setattr(cards, "datetime", Clock)
+    stub = cards.market()
+    run("const [real,stub,second]= " + json.dumps([real, stub, int(NOW) * 1000]) + ";\n" + cut(HUB, "const mxEditions=", "function mxDoc(r)") + """
+const H={mx:{}}, R={boards:{nba:{recs:new Map()}}}, C={serverNow:()=>second};
+for(const d of [real,stub]){delete H.mx.nba;assert.equal(keepPrices('nba',d,mxEdition('nba')),true,d.as_of);}
+""", tmp_path)
