@@ -14,7 +14,8 @@ final class MemberServer:URLProtocol {
     struct Order {let plan:String;let store:String}
     private static let lock=NSLock()
     private static var sold:[Order]=[]
-    private static var asked=0
+    private static var asked=0, denied=0
+    static var denials:Int {lock.withLock{denied}}
     static var orders:[Order] {lock.withLock{sold}}
     static var questions:Int {lock.withLock{asked}}
     private static var held=false,down=false,kept=false,refusing=false,broken=false
@@ -34,7 +35,7 @@ final class MemberServer:URLProtocol {
     /// Our server's clock, that many seconds ahead of the phone's.
     static func clock(_ ahead:TimeInterval){lock.withLock{time=ahead}}
     private static var time:TimeInterval=0
-    static func reset(){lock.withLock{time=0;sold=[];asked=0;held=false;down=false;kept=false;refusing=false;broken=false;nextReply = .ok;replyCount=0}}
+    static func reset(){lock.withLock{time=0;sold=[];asked=0;denied=0;held=false;down=false;kept=false;refusing=false;broken=false;nextReply = .ok;replyCount=0}}
     static func install(){_=once}
     private static let once:Void={
         let name=NSSelectorFromString("ephemeralSessionConfiguration")
@@ -67,7 +68,12 @@ final class MemberServer:URLProtocol {
             answer(url,200,["Content-Type":"application/json","Date":now],["ready":true,"environment":store])
         case "/auth/apple/purchase":
             if Self.lock.withLock({Self.broken}) {answer(url,503,[:],[:]);return}
-            guard let order=received(),!Self.lock.withLock({Self.refusing}) else{answer(url,403,[:],["error":"not_entitled"]);return}
+            guard let order=received() else{answer(url,403,[:],["error":"not_entitled"]);return}
+            let denied=Self.lock.withLock{() -> Bool in
+                if Self.refusing {Self.denied+=1}
+                return Self.refusing
+            }
+            if denied {answer(url,403,[:],["error":"not_entitled"]);return}
             let renewing=request.value(forHTTPHeaderField:"X-PropGrader-Renew")=="1"
             let session=request.value(forHTTPHeaderField:"Cookie")
             if renewing ? session?.hasPrefix("cs2s=apple.test-") != true : session != nil {
@@ -918,14 +924,28 @@ final class MemberServer:URLProtocol {
         try await tap(.monthly)
         try await over("failed: "+AccessIssue.verification.words(paid:true))
         XCTAssertTrue(access.purchased)
+        XCTAssertEqual(access.issue,.verification)
+        XCTAssertEqual(MemberServer.denials,1)
+        let sale=access.operation
         SubscriptionAccess.grace=0
         let original=SubscriptionAccess.syncPurchases
         defer{SubscriptionAccess.syncPurchases=original}
         // If another sync were started now, the cancellation would overwrite
         // the server's answer and could keep this member waiting two minutes.
-        SubscriptionAccess.syncPurchases={throw StoreKitError.userCancelled}
+        SubscriptionAccess.syncPurchases={
+            XCTFail("A second denial of this sale must finish without another Apple sign-in")
+            throw StoreKitError.userCancelled
+        }
         session.appleAction("restore")
+        XCTAssertTrue(session.showPlans)
+        XCTAssertNotEqual(access.operation,sale)
+        // SwiftUI presents the real sheet before its task starts Restore.
+        // A quick completion may precede this test's first poll.
+        try await until("Restore to start on the sheet"){
+            self.access.busy || self.access.issue != nil
+        }
         try await until("our server's second no",seconds:20){self.access.issue != nil && !self.access.busy}
+        XCTAssertEqual(MemberServer.denials,2)
         XCTAssertEqual(access.issue,.ended)
         XCTAssertFalse(access.purchased)
         let member=await session.memberCookie()
@@ -933,6 +953,7 @@ final class MemberServer:URLProtocol {
         try await until("the original purchase in the test store"){self.bought>0}
         XCTAssertEqual(bought,1)
         // A new explicit Restore is still allowed to ask Apple to sync.
+        SubscriptionAccess.syncPurchases={throw StoreKitError.userCancelled}
         await access.restore()
         XCTAssertEqual(access.issue,.restoreClosed)
         XCTAssertTrue(access.needsRestore)
@@ -1202,8 +1223,9 @@ final class MemberServer:URLProtocol {
     private func tap(_ plan:AccessPlan,times:Int=1) async throws {
         try await until("the last attempt is over"){!self.access.busy}
         _=await js("window.said.length=0; return ''")
-        session.noteGesture()
-        await post(plan,times:times)
+        // As on the page, the gesture and its action leave WebKit in one event.
+        // A busy simulator can spend the entire tap window waiting to run JS.
+        await post(plan,times:times,gesture:true)
     }
     /// Ends a simulated error. Set to nil instead, the test store of iOS 26.2 fails every later purchase with StoreKitError.unknown.
     private func storeSellsAgain(){
@@ -1237,9 +1259,15 @@ final class MemberServer:URLProtocol {
     private func post(_ action:String) async {
         _=await js("window.webkit.messageHandlers.pgPurchase.postMessage({action:action,next:'/#/board?welcome=1&sports=&apps=&focus=board'}); return ''",["action":action])
     }
-    private func post(_ plan:AccessPlan,times:Int=1) async {
-        _=await js("for (let i=0;i<times;i++) window.webkit.messageHandlers.pgPurchase.postMessage({action:'subscribe',plan:plan,next:'/#/board?welcome=1&sports=&apps=&focus=board'}); return ''",
-                   ["plan":plan.rawValue,"times":times])
+    private func post(_ plan:AccessPlan,times:Int=1,gesture:Bool=false) async {
+        _=await js("""
+            const handlers=window.webkit.messageHandlers;
+            if (gesture) handlers[bridge].postMessage({action:'gesture'});
+            for (let i=0;i<times;i++) handlers.pgPurchase.postMessage({
+                action:'subscribe',plan:plan,next:'/#/board?welcome=1&sports=&apps=&focus=board'
+            });
+            return '';
+            """,["plan":plan.rawValue,"times":times,"gesture":gesture,"bridge":PhoneBridge.name])
     }
     /// Our own purchase screen, open with both plans.
     private func sheet(_ plan:AccessPlan) async throws {
@@ -1256,8 +1284,9 @@ final class MemberServer:URLProtocol {
             let last=await self.heard().last ?? ""
             return (last=="cancelled" || last.hasPrefix("failed: ") || last.hasPrefix("pending: ")) && !self.access.busy
         }
-        let last=await heard().last ?? ""
-        if let words{XCTAssertEqual(last,words)}
+        let replies=await heard()
+        let last=replies.last ?? ""
+        if let words{XCTAssertEqual(last,words,"States \(replies.map{$0.prefix(12)}). \(progressNote)")}
         if last != "cancelled"{XCTAssertGreaterThan(last.count,30)}          // closed by the person: the page has its own words for that
         let member=await session.memberCookie()
         XCTAssertNil(member)
@@ -1285,6 +1314,12 @@ final class MemberServer:URLProtocol {
             return n
         }
     }
+    /// No purchase identifiers or session values in a failure report.
+    private var progressNote:String {
+        let states=(store?.allTransactions() ?? []).map{String(describing:$0.state)}
+        guard let session else{return "No session. Store states \(states)"}
+        return "Sheet \(session.showPlans), presented \(session.presenter?.presentingViewController != nil), busy \(access.busy), stage \(String(describing:access.stage)), issue \(String(describing:access.issue)), readiness \(MemberServer.questions), denials \(MemberServer.denials), store \(states)"
+    }
     /// Simulators before iOS 26 run several times slower on GitHub's Macs.
     nonisolated private static let patience:Double={if #available(iOS 26,*){return 45};return 150}()
     private func until(_ what:String,seconds:Double=PurchaseTests.patience,_ ready:@MainActor () async -> Bool) async throws {
@@ -1294,7 +1329,7 @@ final class MemberServer:URLProtocol {
             try await Task.sleep(for:.milliseconds(100))
         }
         let told=await heard()
-        XCTFail("Waited \(Int(seconds)) s for: \(what). Page \(told), issue \(String(describing:session?.subscriptions.issue))")
+        XCTFail("Waited \(Int(seconds)) s for: \(what). Page \(told). \(progressNote)")
         throw TooSlow(what:what)
     }
 }
