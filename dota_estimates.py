@@ -635,6 +635,12 @@ def current(now=None):
     return index, first and (start or busy)
 
 
+def publication_clock():
+    """Last completed index swap and active read start, without polling disk."""
+    with _LOCK:
+        return _S["loaded_at"], _S["busy"]
+
+
 def ready():
     """True once a forecast load has completed in this process (or estimates are off). dota-coldstart-1211: until then the board
     holds back every row a forecast would decide (transient-failure rule: a cold start never shows a lettered line as ungraded)."""

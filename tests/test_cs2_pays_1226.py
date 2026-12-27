@@ -19,14 +19,14 @@ function block(src,start,end){
 const fn=(src,n)=>block(src,'  function '+n+'(','\n  }\n');
 const real=[
   ...['esc','cap','isNum','offerKey','chanceOf','shownBasis','printedChanceOf','legId','lineKind','lineKindHtml'].map(n=>block(up,'  const '+n+' = ',';\n')),
-  ...['cs2Pays','makeLeg','layerShown','legWithheld','legLabel','legPrinted','legHtml','batchStatus'].map(n=>fn(up,n)),
+  ...['cs2Pays','makeLeg','layerShown','legWithheld','legLabel','legPrinted','draftInfo','legHtml','batchStatus'].map(n=>fn(up,n)),
   // Include the entire arrow body. genRec and batchReads contain indented statements.
   ...['genRec','cardPrice','priceRow','legPay','batchReads'].map(n=>{
     const start=hub.indexOf('  const '+n+'=');
     assert(start>=0,n);
     return hub.slice(start).match(/^[\s\S]*?;\n(?=  [^\s}])/)[0];
   }),
-  ...['quoteSide','bookPriceSummary','cardBooks','decisionHtml','readRow','legRead1209','paintBatch','slipAnswer'].map(n=>fn(hub,n))
+  ...['displayStake','quoteSide','bookPriceSummary','cardBooks','decisionHtml','readRow','legRead1209','paintBatch','slipAnswer'].map(n=>fn(hub,n))
 ].join('\n');
 eval('('+check.toString().replace('function check(){',()=> 'function check(){\n'+real+'\n')+')()');
 function check(){

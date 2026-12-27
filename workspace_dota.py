@@ -190,13 +190,15 @@ def _apply_estimates(rows):
     'dota_estimate' block, labelled by the gradecore Dota policy. A row without one stays exactly main's row (no status label:
     owner rule, hide rather than label). A forecast made for another DLTV player than the row's own history entry is not shown.
     scout.side / p_side / p_over / p_under / grade / units stay None and slip_ok stays False: nothing becomes a pick, a Lean, a
-    stake or a slip leg. -> True while the first load runs."""
+    stake or a slip leg. -> True if this publication needs the shorter cache window."""
     import dota_estimates
     _TL.cold = False
     _TL.trace_conflicts = set()
     if not dota_estimates.show_enabled():
         return False
+    published, _ = dota_estimates.publication_clock()
     index, loading = dota_estimates.current()
+    missed = False
     # dota-coldstart-1211: no forecast load has completed since boot (the first one running, or it failed): an empty index is
     # not an answer about any line. Hold actions until the first lookup completes.
     _TL.cold = not dota_estimates.ready() and (loading or not index)
@@ -204,6 +206,8 @@ def _apply_estimates(rows):
     for r in rows:
         est = dota_estimates.estimate_for(r, index)
         if est is None:
+            if not missed and not r.get("stale") and dota_estimates.stat_key((r.get("market") or {}).get("stat")):
+                missed = True
             continue
         key = r['offer']['platform'], r['offer']['offer_id']
         source = _psrc().get(key, {})
@@ -234,6 +238,13 @@ def _apply_estimates(rows):
             r['scout']['hold'] = {'short': est['label'], 'reason': est['explanation']}
             r['scout']['validation'] = dict(r['scout']['validation'], label=est['label'])   # dw-1211: the estimate's own label
         _pest()[(r['offer']['platform'], r['offer']['offer_id'])] = est
+    if missed and published is not None and not loading:
+        # A warm read can start a background swap and still return the
+        # preceding index. Give a missing market one short cache window.
+        # A slow or failed reload must not keep rebuilding the whole board.
+        finished, started = dota_estimates.publication_clock()
+        if finished != published or (started and 0 <= time.time() - started < SHORT_KEEP):
+            return True
     return loading
 
 

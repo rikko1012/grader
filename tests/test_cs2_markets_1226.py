@@ -15,6 +15,7 @@ function part(s,a,b){const i=s.indexOf(a),j=s.indexOf(b,i+1);assert(i>=0&&j>i,a)
 const shared=part(hub,'  const fold=s=>','\n')+ '\n'+part(hub,'  const SEARCH_TEXT=','  const supplemental=');
 const real=part(rx,' function button(action',' const text=')+part(rx,'   const marketNav=','   bar.className=')+
   part(rx,'   let directory=', '   function marketOptions(')+part(rx,'   function selectMarket(', '   function drawBar(');
+const f={},M=require('./web/v3/research-metrics.js');
 const H={sport:'cs2',stat:'all',book:'all',side:'all',q:'',view:'list'},pool=rows;
 let page=3,list=[],updates=0,notice='',hidden=new Set();
 const e=String,C={say:t=>notice=t},dlg={open:false},icon=()=>'',display=String,finite=Number.isFinite;

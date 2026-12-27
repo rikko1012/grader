@@ -1096,8 +1096,12 @@ def prune_board(feeds, now=None):
         # another UTC offset compared wrong - the 2026-10-13 audit fixed the same in _before_start)
         live |= {r["id"] for r in (fb or {}).get("rows") or [] if not _started(r.get("start"), now_)}
     drop = [k for k in list(BOARD) if k not in live and ("prizepicks" if str(k).startswith("pp:") else "underdog") in known]
+    changed = set()
     for k in drop:
-        BOARD.pop(k, None)
+        if (BOARD.pop(k, None) or {}).get("side"):
+            changed.add("prizepicks" if str(k).startswith("pp:") else "underdog")
+    for book in changed:
+        _GB_READY[book] = object()
     return len(drop)
 
 
@@ -4183,6 +4187,26 @@ _GB = {}                                                      # book -> (built_a
 _GB_LOCKS = {"underdog": threading.Lock(), "prizepicks": threading.Lock()}
 
 
+_GB_READY = {}  # per-book marker for visibility and staking constraints
+
+
+def _cs2_board_gate(g):
+    """Only constraints on a visible grade. Retry times/counts and ordinary regrade clocks stay hot."""
+    if not g.get("side"):
+        return None
+    return (g["side"], g.get("graded_line"), g.get("graded_sides"), g.get("match_start"),
+            g.get("state"), g.get("available") is False, bool(g.get("hltv_retry")),
+            g.get("units"), g.get("ua_cap"))
+
+
+def _publish_cs2_grade(r, graded):
+    """Expire this book's payload on admission, removal, or a change to the active constraints."""
+    prior = BOARD.get(r["id"]) or {}
+    BOARD[r["id"]] = graded
+    if _cs2_board_gate(prior) != _cs2_board_gate(graded):
+        _GB_READY[r.get("book") or "underdog"] = object()
+
+
 def _beside():
     """std-1: both apps' rows, only to name a prop's standard line; none on a failed read (each app's own rows then decide)."""
     try:
@@ -4193,14 +4217,15 @@ def _beside():
 
 
 def graded_board(book, max_age=5.0):
-    """board_payload(book), rebuilt by ONE thread at most every `max_age` seconds; everyone else gets that copy (700
-    Build presses = one board rebuild, not 700)."""
+    """One builder per book. Readers share the payload until max_age or a change of constraints."""
     # Containment affects the allocation under the eligible-only exposure rule.
-    ua = letter_containment.key("cs2") if _eligible_cap_enabled() else units_all.enabled()
+    units = letter_containment.key("cs2") if _eligible_cap_enabled() else units_all.enabled()
+    ua = units, _GB_READY.get(book)
     hit = _GB.get(book)
     if hit and time.time() - hit[0] <= max_age and hit[2:3] == (ua,):
         return hit[1]
     with _GB_LOCKS[book]:
+        ua = units, _GB_READY.get(book)
         hit = _GB.get(book)
         if not hit or time.time() - hit[0] > max_age or hit[2:3] != (ua,):
             hit = _GB[book] = (time.time(), board_payload(book), ua)
@@ -4788,21 +4813,21 @@ def board_forever():
                     if res.get("error"):
                         old = BOARD.get(r["id"]) or {}
                         if old.get("side") and (old.get("nf_retries") or 0) < 3:   # a graded line is not dropped on one failed
-                            BOARD[r["id"]] = dict(old, at=time.time() - BOARD_EVERY + HLTV_RETRY, nf_retries=(old.get("nf_retries") or 0) + 1)
+                            _publish_cs2_grade(r, dict(old, at=time.time() - BOARD_EVERY + HLTV_RETRY, nf_retries=(old.get("nf_retries") or 0) + 1))
                             return                                                 # context build (BO3.gg blip): tried again soon
-                        BOARD[r["id"]] = {"at": time.time(), "state": "NOT FOUND", "reason": res["error"]}
+                        _publish_cs2_grade(r, {"at": time.time(), "state": "NOT FOUND", "reason": res["error"]})
                         return
                     if benched_hold(res.get("player_block")):    # av-cs2-1: benched on his own team - held, not logged
-                        BOARD[r["id"]] = avail_hold_row(r, res.get("player_block") or {})
+                        _publish_cs2_grade(r, avail_hold_row(r, res.get("player_block") or {}))
                         return
                     v = verdict(res.get("grade"))
                     g = res.get("grade") or {}
                     kept = keep_last_hltv_grade(BOARD.get(r["id"]), g, r)
                     if kept:
-                        BOARD[r["id"]] = kept
+                        _publish_cs2_grade(r, kept)
                         return
                     if grade_transient(g):                # nothing to keep: the line waits (hidden) and is tried again soon -
-                        BOARD[r["id"]] = outage_placeholder(BOARD.get(r["id"]), r, g=g)   # never an old-pipeline / fallback-odds grade for a transient reason
+                        _publish_cs2_grade(r, outage_placeholder(BOARD.get(r["id"]), r, g=g))   # never an old-pipeline / fallback-odds grade for a transient reason
                         return
                     pb = res.get("player_block") or {}
                     if (r.get("scope") or "12") == "123":   # display only: his Maps 1-3 record (never a grade input)
@@ -4862,7 +4887,7 @@ def board_forever():
                     # audit-1215 #1: a sr-bo3-2 shadow grade is never stored as a member row, not even while the steps
                     # below run (a board build in that window published its side / chance / letter / stake); #50: it
                     # carries its model / match so it is not regraded first as an "older model" after every restart
-                    BOARD[r["id"]] = (_shadow_row(r, g, v, row, pb=pb) if grade_display.bo3_shadow(g) else row)
+                    _publish_cs2_grade(r, _shadow_row(r, g, v, row, pb=pb) if grade_display.bo3_shadow(g) else row)
                     res["verdict"] = v
                     try:                                  # the hub card's copy of the classic card's panels (display only,
                         import cs2_card_ctx               # memory only; never a grade input - cs2_card_ctx.py)
@@ -4952,7 +4977,7 @@ def board_forever():
                     if grade_display.bo3_shadow(g):
                         # sr-bo3-2: a BO3.gg-route projection is logged exactly as above but never shown - the stored row has
                         # no side, so the board, slips, compare table and content book skip the line (admin sees it as SHADOW)
-                        BOARD[r["id"]] = _shadow_row(r, g, v, row, pb=pb)
+                        _publish_cs2_grade(r, _shadow_row(r, g, v, row, pb=pb))
                 except Exception:
                     traceback.print_exc()
                 if len(BOARD) % 10 == 0:

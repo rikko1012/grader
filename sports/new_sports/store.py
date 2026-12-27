@@ -119,6 +119,7 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
         cached = {}
         windows = {}
         relayed = {}
+        split_path, split_at, split_room, split_pages = None, None, 0, {}
         pp_metrics = None
         pp_pages = None
         if sum(map(bool, (reuse_nhl, reuse_cfb, reuse_vlr))) > 1:
@@ -166,6 +167,7 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                     nhl_window.prefetch_rest(active, roster[:active.limit], cutoff, deadline)
 
         def read(path, sport, player, limit=200, *, as_of=None, _cbb_events=None):
+            nonlocal split_room
             path = Path(path)
             if sport == "nhl" and limit == 40 and path in cached:
                 stamp, by_player = cached[path]
@@ -209,7 +211,20 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                         return history(path, sport, player, limit, as_of=as_of)
                 hit = windows[path].single(player, _instant(as_of))
                 if hit is not None:
-                    return _unpack(hit)
+                    result = _unpack(hit)
+                    # An interrupted primary split prime leaves its packed slots
+                    # empty. Keep only complete single-player results recovered
+                    # on that same transaction. No new reads or decoded copies.
+                    if (split_room and path == split_path and split_at == as_of and hit
+                            and path in cached and cached[path][0] == as_of and not cached[path][1] and con.in_transaction
+                            and player in windows[path].priority and player not in split_pages):
+                        from . import nhl_window
+                        if len(split_pages) < min(nhl_window.MAX_PLAYERS, nhl_window.MAX_OBSERVATIONS // 40):
+                            size = sum(len(payload) + len(stamp or "") + len(rev) for payload, stamp, rev in hit)
+                            if size <= split_room:
+                                split_pages[player] = hit
+                                split_room -= size
+                    return result
             return history(path, sport, player, limit, as_of=as_of, _snapshot=con)
 
         # Optional workload pages must use this same WAL transaction. For
@@ -217,6 +232,13 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
         read.rate_snapshot = lambda path: snapshot(Path(path), None)
         read.prime_nhl = prime_nhl
         if reuse_nhl:
+            def collect_nhl_splits(path, as_of):
+                nonlocal split_path, split_at, split_room
+                from . import nhl_window
+                split_path, split_at, split_room = Path(path), as_of, nhl_window.MAX_TEXT
+                split_pages.clear()
+            read.collect_nhl_splits = collect_nhl_splits
+
             def bind_nhl(pages, as_of, prices, metrics=None):
                 """Move the primary batch's packed rows into ONE price pass.
 
@@ -237,6 +259,8 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                     active = windows.get(path)
                     if (at == as_of and active is not None and active.sample == 40
                             and opened[path].in_transaction and (packed or active.wide and active.priority)):
+                        if not packed and path == split_path and split_at == at:
+                            packed = split_pages
                         pages[path] = active.stamp, at, packed, active.priority
             read.bind_nhl = bind_nhl
 
