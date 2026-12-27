@@ -1239,6 +1239,7 @@ private final class ListLog:@unchecked Sendable {
         defaults.set(true,forKey:PhoneSignIn.manualKey)
         defer{defaults.set(previous,forKey:PhoneSignIn.manualKey)}
         try await boughtBefore(.monthly)
+        try await listed()                   // a list that is late is another case's: here Restore may not need Apple's sign-in
         noAppleSignIn()
         try await launch()
         await starting?.value
@@ -1812,6 +1813,8 @@ private final class ListLog:@unchecked Sendable {
         continueAfterFailure=false
         // A wait has to end before the case does, or nobody reads what it waited for. On iOS 18.6 the start of a case took 90 s, and one wait has 150.
         executionTimeAllowance=Self.patience>100 ? 480:240
+        // Kept by the phone, so a case that crashed under it left it on: then no plan opened the board by itself in all cases after it (iOS 18.6, Dec 27).
+        UserDefaults.standard.removeObject(forKey:PhoneSignIn.manualKey)
         MemberServer.install()
         MemberServer.beginCase()
         ListLog.shared.clear()
@@ -2011,13 +2014,16 @@ private final class ListLog:@unchecked Sendable {
         XCTAssertNil(member)
         XCTAssertTrue(session.revision==0 && !session.showPlans && !session.signingIn && !access.busy && !access.purchased)
     }
-    /// After a sign-out: also after going to the background and coming back, although the phone still names the plan.
-    private func staysOut() async throws {
+    private func listed() async throws {
         try await until("the plan in the phone's own list"){
             let list=SubscriptionAccess.listed
             let there:Bool?=await within(6){await list(nil) != nil}
             return there==true
         }
+    }
+    /// After a sign-out: also after going to the background and coming back, although the phone still names the plan.
+    private func staysOut() async throws {
+        try await listed()
         XCTAssertTrue(session.signedOut && session.canUseApple)
         let revision=session.revision,asked=MemberServer.ways.count
         for _ in 0..<2 {await session.returned()}
@@ -2040,7 +2046,7 @@ private final class ListLog:@unchecked Sendable {
         XCTAssertNil(member)
     }
     private func noAppleSignIn(){
-        SubscriptionAccess.syncPurchases={XCTFail("AppStore.sync() can bring up Apple's own sign-in")}
+        SubscriptionAccess.syncPurchases={XCTFail("AppStore.sync() can bring up Apple's own sign-in. List \(ListLog.shared.words)")}
     }
     /// A member with a session and a finished purchase: the session and the number of the browser it is shown in.
     private func subscribed() async throws -> (String,Int) {
@@ -2266,7 +2272,7 @@ private final class ListLog:@unchecked Sendable {
             try await Task.sleep(for:.milliseconds(100))
         }
         let told=await heard()
-        XCTFail("Waited \(Int(seconds)) s for: \(what). Page \(told). \(progressNote)")
+        XCTFail("Waited \(Int(seconds)) s for: \(what). Page \(told). Opens by itself \(PhoneSignIn.automatic). \(progressNote)")
         throw TooSlow(what:what)
     }
 }
