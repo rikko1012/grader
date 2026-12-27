@@ -70,7 +70,7 @@ def hold_revision(prev, index, body, *, cs2=False, held_stats=0):
     return rev
 
 
-def _sample(records):
+def _sample(records, counts=None):
     # The keyed hash is process-local. Never use it to transfer results,
     # identify a player, change a line or carry state across a restart.
     current = {}
@@ -82,6 +82,16 @@ def _sample(records):
                 o.get("line") is not None and m.get("stat") and m.get("period")):
             continue
         key = hash((o["platform"], o["offer_id"], o["line"], e["start_utc"], m["stat"], m["period"]))
+        # The exchange can keep its ID and line while withdrawing both
+        # sides. Mirror the member board's removal only on explicit evidence.
+        if (o["platform"] in ("polymarket", "kalshi") and rec.get("sport") in ("nba", "nfl")
+                and e.get("status") == "scheduled" and (rec.get("state") or {}).get("kind") == "ok"
+                and all(isinstance(o.get(s), dict) and o[s].get("offered") is False for s in ("over", "under"))):
+            import grade_every
+            if grade_every.enabled() and grade_every.empty(rec):
+                if counts is not None:
+                    counts["unavailable_exchange"] = counts.get("unavailable_exchange", 0) + 1
+                continue
         h = ((rec.get("history") or {}).get("l10") or {}).get("n")
         sc = rec.get("scout") or {}
         # A form estimate inferred later from payout proves neither.
@@ -132,7 +142,11 @@ def advance(prev, records, now):
         return {}
     prior = (prev or {}).get("publication_watch") or {}
     try:
-        return _next(prior, _sample(records), now)
+        counts = {}
+        result = _next(prior, _sample(records, counts), now)
+        if not result.get("unread"):
+            result.update(counts)
+        return result
     except Exception:  # a malformed observation cannot prevent publication
         return dict(prior, unread=True)
 
@@ -246,7 +260,7 @@ def _losses(state):
 def summary(snap):
     state = snap.get("publication_watch") or {}
     if not (state.get("closed") or state.get("waiting") or state.get("unread")
-            or state.get("alt_open") or state.get("alt_closed")):
+            or state.get("alt_open") or state.get("alt_closed") or state.get("unavailable_exchange")):
         return {}
     # Major sports supply an ISO build timestamp. A retained board may
     # refresh its local cache time without publishing a new source result.
@@ -257,7 +271,7 @@ def summary(snap):
             at = dt.timestamp() if dt.tzinfo is not None else None
         except (OSError, ValueError, OverflowError):
             at = None
-    return {**{k:state[k] for k in ("alt_open", "alt_closed") if state.get(k)},
+    return {**{k:state[k] for k in ("alt_open", "alt_closed", "unavailable_exchange") if state.get(k)},
             **_losses(state),
             "active": len(state.get("waiting") or {}),
             "since": state.get("start"), "at": at,
@@ -281,6 +295,9 @@ def judge(sport, report, mem, now, level, note, pending, clear_s, *, read_until=
         return level, note, pending
     if signal.get("unread"):
         return "wrong", note + ". The publication check failed", True
+    unavailable = signal.get("unavailable_exchange")
+    if type(unavailable) is int and unavailable > 0:
+        note += f". Exchange offers with both sides unavailable {unavailable}"
     # A loss observed during the local scan can begin after its start.
     # Do not use this later clock to confirm a recovery or extend a timer.
     observed = read_until if type(read_until) in (int, float) and now <= read_until < float("inf") else now
