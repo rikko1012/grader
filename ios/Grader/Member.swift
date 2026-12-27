@@ -213,7 +213,7 @@ struct PageTicket {
         await quickAction(launchRoute)
         await refreshApple()
         // A plan Apple sold while the app was closed, also if its own notice does not come, or the plan of a phone that lost its session.
-        await subscriptions.collect(quiet:true,opened:true)
+        await subscriptions.reopen()
     }
     private func hasMemberSession()async ->Bool {
         // Only check existence. WebKit owns the secure cookie and performs every authenticated request.
@@ -807,7 +807,7 @@ extension GraderSession {
     /// phone that lost its session.
     func returned() async {
         await refreshApple()
-        await subscriptions.collect(quiet:true,opened:true)
+        await subscriptions.reopen()
     }
     func refreshApple() async {
         guard canUseApple,!showPlans else{return}

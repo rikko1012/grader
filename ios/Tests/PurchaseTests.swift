@@ -175,6 +175,32 @@ private final class HeldList:@unchecked Sendable {
     }
 }
 
+/// A list of plans that keeps its first questions waiting until the test lets them go, and answers every later one.
+private final class SlowList:@unchecked Sendable {
+    private let lock=NSLock()
+    private let silent:Int
+    private let answer:@Sendable (UInt64?) async -> SubscriptionAccess.Proof?
+    private var asked=0,free=false
+    init(silent:Int,_ answer:@escaping @Sendable (UInt64?) async -> SubscriptionAccess.Proof?) {
+        self.silent=silent
+        self.answer=answer
+    }
+    var questions:Int {lock.withLock{asked}}
+    func release(){lock.withLock{free=true}}
+    private func next()->Int {
+        lock.lock()
+        defer{lock.unlock()}
+        asked+=1
+        return asked
+    }
+    func ask(_ passed:UInt64?) async -> SubscriptionAccess.Proof? {
+        if next()<=silent {
+            while !lock.withLock({free}) {try? await Task.sleep(for:.milliseconds(100))}
+        }
+        return await answer(passed)
+    }
+}
+
 @MainActor final class PurchaseTests:XCTestCase {
     private struct TooSlow:Error {let what:String}
     private static let monthly=AccessPlan.monthly.product,yearly=AccessPlan.yearly.product
@@ -1299,6 +1325,146 @@ private final class HeldList:@unchecked Sendable {
         await session.returned()
         try await opensByItself(after:0)
     }
+    // ---- opened, and Apple's list gives no answer
+
+    func testASilentListAtALaunchIsAskedAgainByItself() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        let list=slowList(silent:1,SubscriptionAccess.listed)
+        SubscriptionAccess.pauses=[5,3,5,5,10,20]
+        try await launch()
+        await starting?.value
+        XCTAssertEqual(list.questions,1)
+        try await nothingOpened()
+        try await opensByItself(after:0)
+        XCTAssertGreaterThan(list.questions,1)
+        XCTAssertEqual(MemberServer.ways,["open"])
+        XCTAssertEqual(places,[Site.board().absoluteString])
+        XCTAssertEqual(bought,1)
+    }
+    func testAListThatStaysSilentIsNotAskedForEver() async throws {
+        noAppleSignIn()
+        let list=slowList(silent:Int.max,SubscriptionAccess.listed)
+        SubscriptionAccess.pauses=[1,1]
+        try await launch()
+        try await until("the last try"){list.questions==3}
+        try await Task.sleep(for:.seconds(10))         // its own six seconds, and more than another pause
+        XCTAssertEqual(list.questions,3)
+        try await nothingOpened()
+        XCTAssertTrue(MemberServer.ways.isEmpty && session.canUseApple)
+    }
+    /// The page is the same one as before, nothing covers it, it is told nothing, and its Subscribe button sells as always.
+    func testTheSignedOutPageStaysUsableWhileTheListIsSilent() async throws {
+        noAppleSignIn()
+        let list=slowList(silent:Int.max,SubscriptionAccess.listed)
+        SubscriptionAccess.pauses=[1,1,1,1,1]
+        let before=session.revision
+        await session.returned()
+        try await until("the second question"){list.questions>1}
+        let same=await js("return String(Array.isArray(window.said) && window.said.length===0)")
+        XCTAssertEqual(same,"true")
+        XCTAssertFalse(session.loading || access.busy || session.showPlans || session.signingIn)
+        XCTAssertEqual(session.revision,before)
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(MemberServer.ways,["asked"])
+        XCTAssertEqual(bought,1)
+    }
+    /// The tap on Restore ends the tries, and the first question's own answer comes too late to count.
+    func testRestoreDuringASilentListIsTheOnlyExchange() async throws {
+        try await boughtBefore(.monthly)
+        let list=slowList(silent:1,SubscriptionAccess.listed)
+        SubscriptionAccess.pauses=[8,1,1,1]
+        let before=session.revision
+        await session.returned()
+        XCTAssertEqual(list.questions,1)
+        session.appleAction("restore")
+        list.release()
+        try await board(Self.monthly,after:before)
+        try await Task.sleep(for:.seconds(12))
+        XCTAssertEqual(MemberServer.ways,["asked"])
+        XCTAssertEqual(session.revision,before+1)
+        XCTAssertFalse(session.showPlans)
+        XCTAssertEqual(bought,1)
+    }
+    /// Also if it is the first question that is answered with it, after the limit: then there is no second one.
+    func testNoPlanIsAnAnswerAndEndsTheTries() async throws {
+        noAppleSignIn()
+        SubscriptionAccess.pauses=[5,1,1,1]
+        for late in [false,true] {
+            let list=slowList(silent:1){_ in nil}
+            try await launch()
+            await starting?.value
+            if late {list.release()}
+            else {try await until("the second question"){list.questions==2}}
+            try await Task.sleep(for:.seconds(8))
+            XCTAssertEqual(list.questions,late ? 1:2)
+            try await nothingOpened()
+            XCTAssertTrue(MemberServer.ways.isEmpty)
+        }
+    }
+    func testASignOutEndsTheTries() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        let list=slowList(silent:1,SubscriptionAccess.listed)
+        SubscriptionAccess.pauses=[5,1,1,1]
+        await session.returned()
+        XCTAssertEqual(list.questions,1)
+        await session.reset()
+        let revision=session.revision
+        list.release()
+        try await Task.sleep(for:.seconds(10))
+        try await staysOut()
+        XCTAssertEqual(list.questions,1)
+        XCTAssertEqual(session.revision,revision)
+        XCTAssertTrue(MemberServer.ways.isEmpty)
+    }
+    func testALateAnswerToTheFirstQuestionOpensTheBoard() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        let list=slowList(silent:1,SubscriptionAccess.listed)
+        SubscriptionAccess.pauses=[600]
+        try await launch()
+        await starting?.value
+        try await nothingOpened()
+        list.release()
+        try await opensByItself(after:0)
+        XCTAssertEqual(list.questions,1)
+        XCTAssertEqual(MemberServer.ways,["open"])
+        XCTAssertEqual(bought,1)
+    }
+    /// The second question has found the plan, and the first one is answered while our server is asked: one exchange.
+    func testALateAnswerDuringTheOpeningIsNotSentAsWell() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        let list=slowList(silent:1,SubscriptionAccess.listed)
+        SubscriptionAccess.pauses=[1,1,1,1]
+        MemberServer.keepOrders()
+        try await launch()
+        try await until("our server at work"){MemberServer.orders.count==1}
+        list.release()
+        try await Task.sleep(for:.seconds(4))
+        XCTAssertEqual(MemberServer.ways,["open"])
+        MemberServer.release()
+        try await opensByItself(after:0)
+        try await Task.sleep(for:.seconds(4))
+        XCTAssertEqual(MemberServer.ways,["open"])
+        XCTAssertEqual(session.revision,1)
+    }
+    func testADeletedAccountStaysClosedAfterASilentList() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        let list=slowList(silent:1,SubscriptionAccess.listed)
+        SubscriptionAccess.pauses=[1,1,1,1]
+        MemberServer.reply(.deleted)
+        try await launch()
+        try await until("our server's no"){MemberServer.ways.count==1 && self.access.issue != nil && !self.access.busy}
+        list.release()
+        try await Task.sleep(for:.seconds(4))
+        await session.returned()
+        XCTAssertEqual(MemberServer.ways,["open"])
+        try await nothingOpened()
+    }
     func testAShortcutOpensItsPlaceInsteadOfTheWhopSignIn() async throws {
         try await boughtBefore(.monthly)
         noAppleSignIn()
@@ -1407,7 +1573,8 @@ private final class HeldList:@unchecked Sendable {
 
     override func setUp() async throws {
         continueAfterFailure=false
-        executionTimeAllowance=240
+        // A wait has to end before the case does, or nobody reads what it waited for. On iOS 18.6 the start of a case took 90 s, and one wait has 150.
+        executionTimeAllowance=Self.patience>100 ? 480:240
         MemberServer.install()
         let file=try XCTUnwrap(Bundle(for:PurchaseTests.self).url(forResource:"Plans",withExtension:"storekit"))
         store=try SKTestSession(contentsOf:file)
@@ -1711,6 +1878,11 @@ private final class HeldList:@unchecked Sendable {
             try? await Task.sleep(for:.seconds(3600))
             return nil
         }
+    }
+    private func slowList(silent:Int,_ answer:@escaping @Sendable (UInt64?) async -> SubscriptionAccess.Proof?) -> SlowList {
+        let list=SlowList(silent:silent,answer)
+        SubscriptionAccess.entitlement={passed in await list.ask(passed)}
+        return list
     }
     private func post(_ action:String) async {
         _=await js("window.webkit.messageHandlers.pgPurchase.postMessage({action:action,next:'/#/board?welcome=1&sports=&apps=&focus=board'}); return ''",["action":action])
