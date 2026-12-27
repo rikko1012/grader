@@ -112,6 +112,24 @@ html[data-app-feel][data-fe-fit] #u-hub #hub-detail .v3p-head>.h-share svg{width
 html[data-app-feel][data-fe-fit] #u-hub #hub-detail .v3p-head #hub-card-title{font-size:22px!important;line-height:1.2!important}
 html[data-app-feel][data-fe-fit] #u-hub #hub-detail #hub-decision :is(#hub-card-line,[data-hub=history-side],.h-dec-add,.h-dec-alt,.bm-around,.open-line){min-height:60px!important;font-size:17px!important}
 
+/* The shipping iPhone app sets 48 CSS px (36 pt) on Line Lab. Match the
+   touch targets in 1.1 without changing type, colours or the prop layout.
+   The pinned controls and the strip below must share the same boundary. */
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 .v3p-picker3:not([hidden]){height:60px}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3>.v3p-dock:not(.is-view){min-height:70px!important;padding-block:5px!important}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3>.v3p-dock>:is(.v3p-dock-slip,.v3p-dock-add){min-height:60px!important}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3>.v3p-dock>.v3p-dock-slip{min-width:60px!important}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3>.v3p-tabs3 button,
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 :is(.v3p-c2__seg,.v3s-tools,.v3s-browse) button,
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-step label{min-height:60px!important;min-width:60px!important}
+html[data-app-feel][data-fe-fit] #u-hub #hub-card>.v3p-foldbar{height:62px}
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3.is-folded>.v3p-tabs3{top:62px}
+html[data-app-feel][data-fe-fit] #u-hub #hub-card>.v3p-foldbar>:is(.h-back,.h-share,.h-star){height:60px;width:60px}
+
+/* Clear both the 60 px tab bar and the 70 px player actions. Offline uses its measured offset. */
+html[data-app-feel][data-fe-fit].v3p-dock-on:not(.af-says):has(#u-hub.h-card-open #hub-detail>.v3p-dock:not(.is-view)) .u-toast{bottom:calc(138px + env(safe-area-inset-bottom))!important}
+html[data-app-feel][data-fe-fit] #u-toast .u-toast-undo{min-height:60px!important;min-width:60px!important}
+
 /* A thumb can hit the compact sport rail and the filters independently.
    Give the two rows equal pitch. The visible 42px buttons keep their
    centre, with the existing touch extension meeting at each boundary. */
