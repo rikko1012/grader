@@ -697,8 +697,8 @@ export function mount(C) {
      - afterFrame: reads that need a finished layout wait until the frame is drawn instead of forcing a layout in the middle of one */
   const FAST=window.scoutFast===true;
   const BF=FAST&&!!R.first?.on?.(), waitFields=new Map();        /* board-first-1222: on for this visit; toolbar fields a press left waiting */
-  let paintedAt=0;                                               /* the board's clock when the last whole paint began */
-  let LIVE=null,paintW=null,paints=0;                             /* paints: whole-board paints so far (paintRows gives way to one) */
+  let paintedAt=0,paintW=null,paints=0;                           /* paintedAt: the board's clock when the last whole paint began; paints: whole-board paints so far (paintRows gives way to one) */
+  let LIVE=null;
   const openLines=src=>src.filter(r=>!C.started(r)&&!unavailableReason(r));
   const liveOf=src=>{if(!LIVE)return openLines(src);let l=LIVE.get(src);if(!l){l=openLines(src);LIVE.set(src,l);}return l;};
   function setHtml(el,html){if(FAST&&el.__h===html)return;el.innerHTML=html;el.__h=html;}
@@ -912,7 +912,7 @@ export function mount(C) {
       if(until>t){noteDeadline(until);continue;}
       if(H.bookFresh?.delete('dabble|'+s))reread=true;
     }
-    if(H.section==='board'){if(LINES_ON())aroundWas=null;boardNews(paintBoard);}      /* its row leaves, the others stay as they are; null: the menus are counted again too */
+    if(H.section==='board')paintBoard(true);
     if(H.section==='books')paintBookStrip();
     if(cardOpen())paintDetail();
     if(document.querySelector('#u-hub .u-leg-pick .u-pays, #u-hub .u-leg[data-stake-basis="board"]'))refreshSlip();
@@ -3244,7 +3244,9 @@ export function mount(C) {
     if(FAST&&$('hub-views').value!=='')$('hub-views').value='';     /* as a rebuilt list: nothing chosen */
     $('hub-views').disabled=!H.views.length;
   }
+  /* paintBoard(true): only rows whose price ended go, the others stay as they are (live-1223) */
   function paintBoard() {
+    if(arguments[0]===true&&LINES_ON()){aroundWas=null;boardNews(paintBoard);return;}      /* null: the menus are counted again too */
     /* innerWidth lays out whatever has changed since: read before the paint changes anything, once */
     if(FAST&&!LIVE){LIVE=new Map();paintW=innerWidth;try{return paintBoard();}finally{LIVE=null;paintW=null;}}
     laterJobs.delete('board');                                 /* speed-1222: this paint is the queued one */
