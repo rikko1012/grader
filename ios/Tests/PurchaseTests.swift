@@ -904,6 +904,58 @@ private final class ListLog:@unchecked Sendable {
         XCTAssertTrue(said.last=="opening" || said.last=="failed: "+AccessIssue.verification.words(paid:false),"\(said)")
         XCTAssertEqual(bought,1)
     }
+    /// The app's own look at a start and at a return does not use the other records: whoever deleted the account comes back only by a tap.
+    func testNothingOpensByItselfFromTheOtherRecords() async throws {
+        try await boughtBefore(.monthly)
+        let known=try await proof(),asked=HeldList()
+        listsAreEmpty{
+            asked.release();await asked.wait()          // only notes that it was asked
+            return known
+        }
+        MemberServer.reply(.deleted)
+        SubscriptionAccess.pauses=[1,1]
+        try await launch()
+        await starting?.value
+        await session.returned()
+        try await Task.sleep(for:.seconds(4))
+        XCTAssertFalse(asked.wasAsked)
+        XCTAssertTrue(MemberServer.ways.isEmpty)
+        try await nothingOpened()
+    }
+    /// Apple's own records, asked until none of them names a plan that counts. Then a tap on Restore opens nothing and asks our server nothing.
+    private func noRecordOpens() async throws {
+        try await until("no record that counts"){
+            for record in SubscriptionAccess.kept(nil) {
+                let named:Bool?=await within(6){await record() != nil}
+                guard named==false else{return false}
+            }
+            return true
+        }
+        listsAreEmpty()
+        SubscriptionAccess.syncPurchases={}
+        MemberServer.reset()
+        session.appleAction("restore")
+        try await until("an answer to Restore"){self.access.issue != nil && !self.access.busy}
+        XCTAssertEqual(access.issue,.missing)
+        XCTAssertTrue(MemberServer.ways.isEmpty)
+        let member=await session.memberCookie()
+        XCTAssertNil(member)
+    }
+    func testARefundedPlanStaysClosed() async throws {
+        try await boughtBefore(.monthly)
+        try store.refundTransaction(identifier:try XCTUnwrap(store.allTransactions().last).identifier)
+        try await noRecordOpens()
+    }
+    func testAnExpiredPlanStaysClosed() async throws {
+        try await boughtBefore(.monthly)
+        try store.expireSubscription(productIdentifier:Self.monthly)
+        try await noRecordOpens()
+    }
+    func testAPlanThatWaitsForAFamilysYesStaysClosed() async throws {
+        _=try await askToBuy(.monthly)
+        try await noRecordOpens()
+        XCTAssertEqual(bought,0)
+    }
     func testRestoreWithAnEmptyListOpensWithoutApplesSignIn() async throws {
         try await boughtBefore(.monthly)
         let known=try await proof()
