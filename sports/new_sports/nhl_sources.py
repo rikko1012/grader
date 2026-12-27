@@ -23,6 +23,7 @@ MAX_REVISIONS = 256
 MAX_PLAYERS = 128
 NHL_SLATE = 320       # compressed player slots only. File and per-query limits are unchanged.
 CFB_PLAYERS = 256
+CFB_SLOTS = 512       # Storage only. The grouped query still stops at CFB_PLAYERS.
 MAX_SECONDS = 900
 
 
@@ -93,9 +94,13 @@ class Window:
         self.wide = self.sport == "nhl" and os.environ.get("SPORTS_NHL_LARGE_SLATE_1217", "1") == "1"
         if self.wide:
             self.limit = NHL_SLATE
+        elif self.sport == "cfb" and os.environ.get("SPORTS_CFB_LARGE_SLATE_1226", "1") == "1":
+            self.wide = True
+            self.limit = CFB_SLOTS
         self.path = path.with_name("." + self.sport + "-card-sources-v1.bin")
         self.players = {}
         self.priority = frozenset()
+        self.full = False
         self.dirty = False
         self.reused = self.loaded = 0
         self.started = time.time()
@@ -117,8 +122,10 @@ class Window:
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             pass
 
-    def cache(self, player, values, cutoff=None, *, before_trim=0):
+    def cache(self, player, values, cutoff=None, *, before_trim=0, replacing=0):
         if not self.con.in_transaction or max(len(values), before_trim) > MAX_REVISIONS or player in self.players:
+            return
+        if self.full and not self.priority and not replacing:
             return
         if self.wide:
             # No data can become newly available in an unchanged snapshot
@@ -126,7 +133,7 @@ class Window:
             # Keep all versions if any clock is pending. Never use a reduced
             # list for an earlier query. The DB/WAL stamp binds the whole set.
             floor = cutoff if before_trim else None
-            if (cutoff and len(values) > self.sample
+            if (self.sport == "nhl" and cutoff and len(values) > self.sample
                     and all(r[2] < cutoff and r[3] <= cutoff and (not r[7] or r[7] <= cutoff) for r in values)):
                 chosen = {rev for _, _, rev in nhl_window.select(values, cutoff, limit=self.sample)}
                 values = [r for r in values if r[5] in chosen]
@@ -137,11 +144,23 @@ class Window:
         if len(raw) > self.player_bytes:
             return
         if self.wide:
-            packed = "w" + base64.b64encode(zlib.compress(raw, 5)).decode("ascii")
+            packed = "w" + base64.b64encode(zlib.compress(raw, 1 if self.sport == "cfb" else 5)).decode("ascii")
             # The temporary compressed pool is also bounded. Drop optional
             # reads first. A miss always has the ordinary source reader.
             retained = sum(map(len, self.players.values()))
-            while len(self.players) >= self.limit or retained + len(packed) > 2 * FILE_LIMIT:
+            # Keep space for the file header and player IDs. With a sequential
+            # slate larger than the byte budget, FIFO would lose every hit.
+            # Only an explicit CFB primary group can displace a resident slot.
+            pool = FILE_LIMIT - 4096 - self.limit * 64 if self.sport == "cfb" else 2 * FILE_LIMIT
+            if replacing and self.sport == "cfb" and len(packed) <= replacing:
+                # A full legacy file can still shrink one validated entry at
+                # a time. Never exceed the original total, even temporarily.
+                pool = min(FILE_LIMIT, max(pool, retained + replacing))
+                self.full = False
+            while len(self.players) >= self.limit or retained + len(packed) > pool:
+                if self.sport == "cfb" and not self.priority:
+                    self.full = True
+                    return
                 victim = next((pid for pid in self.players if pid not in self.priority), None)
                 if victim is None:
                     return
@@ -182,7 +201,11 @@ class Window:
                 # Free the space taken by legacy hex slots, on demand and
                 # only after validation against the same snapshot.
                 self.players.pop(player)
-                self.cache(player, values, cutoff)
+                if self.sport == "cfb":
+                    self.cache(player, values, cutoff, replacing=len(packed))
+                    self.players.setdefault(player, packed)
+                else:
+                    self.cache(player, values, cutoff)
             return nhl_window.select(values, cutoff, limit=self.sample)
         except (ValueError, zlib.error, TypeError, KeyError, RecursionError, IndexError):
             self.players.pop(player, None)
