@@ -798,8 +798,16 @@
       r.offer?.[d]?.offered===true&&r.offer?.[f.model_side]?.offered===false&&
       s.p_side>0&&s.p_side<1&&s.p_side===s['p_'+d]&&layerLeg(r));
   }
+  /* os-l1 (owner 2026-12-27): a standard line the app sells only on the side Grader's model is against carries its letter (D), at 0 units.
+     It is still no pick: offer_fact stays not actionable, so no slip, Auto-build or stake takes it */
+  function soldLetter(r) {
+    const s = r?.scout;
+    return !!(s && s.grade === "D" && s.units === 0 && !s.hold && s.offer_fact?.actionable === false && r.slip_ok !== true &&
+      (s.side === "over" || s.side === "under") && r.offer?.[s.side]?.offered === true);
+  }
   function verdictText(rec, side) {
     const s = rec.scout, sd = side || s.side;
+    if (soldLetter(rec) && sd === s.side) return `${s.grade} ${cap(sd)}`;
     if (s.reliability && s.chance_withheld) return 'No pick · History only';
     if (oneSided(rec)) return oneSided(rec);
     if (s.personal_side && sd === s.personal_side && personalSide(rec)) return "Model estimate " + cap(sd);
@@ -3448,7 +3456,7 @@
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, forecastRange, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        showClear, research, researchDoc, cachedResearch, keptResearch, periodHistory, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        showClear, research, researchDoc, cachedResearch, keptResearch, periodHistory, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, soldLetter, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load

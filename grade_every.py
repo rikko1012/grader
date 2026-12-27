@@ -1308,9 +1308,50 @@ def _soccer_decision(rec):
         return "payout"
 
 
-def _restricted_view(rec, decision):
+def one_sided_on():
+    """os-l1 (owner orders Dec 23 and Dec 27, 2026): a standard line sold only on the side our model is against shows its letter. Off:
+    SCOUT_ONE_SIDED_LETTER=0."""
+    return _on("SCOUT_ONE_SIDED_LETTER")
+
+
+def sold_letter(s):
+    """This scout block carries the letter of a line sold only on the side our model is against: a fact for reading, never a pick."""
+    f = s.get("offer_fact") if isinstance(s, dict) else None
+    return isinstance(f, dict) and f.get("actionable") is False and s.get("grade") == "D" and s.get("units") == 0 and s.get("side") in SIDES
+
+
+def _sold_side(rec, s, read=None, lines=None, now=None):
+    """The one side this app sells, where our own chance for it stands on this very row and is under 50%; else None and the row has no
+    letter. s: the row's scout block after _restricted_view. Nothing is worked out here: a chance the model holds back, a line that is
+    not the prop's standard one and a line another app shows with our pick on the sold side stay as they are."""
+    if not one_sided_on() or rec.get("extra") or rec.get("price_ladder_only") or closed(rec, time.time() if now is None else now):
+        return None
+    sold = [side for side in SIDES if _side(rec, side)]
+    fact = s.get("offer_fact") if isinstance(s.get("offer_fact"), dict) else {}
+    hold = s.get("hold") or {}
+    if (len(sold) != 1 or fact.get("actionable") is not False or fact.get("model_side") not in SIDES or fact["model_side"] == sold[0]
+            or s.get("chance_withheld") or s.get("reliability") or s.get("std") or s.get("personal_side")
+            or not isinstance(hold, dict) or hold and hold.get("short") != ESTIMATE):
+        return None
+    p = s.get("p_" + sold[0])
+    if not _num(p) or not 0 < p < .5:
+        return None
+    lines = lines if lines is not None else getattr(read, "lines", None)
+    if standard_line.named(rec) or (rec.get("market") or {}).get("promo") is True:
+        return None
+    if lines is None:                                        # the prop's other lines are not known here: an exchange lists many numbers as "standard"
+        if (rec.get("offer") or {}).get("platform") not in _FIRST:
+            return None
+    elif lines.side(standard_line.entry(as_offered(rec))) or _orphan(rec, lines):
+        return None
+    lead = read.one.get(rec["offer"]["line"]) if read is not None and one_on() else None
+    return None if lead and lead[1][0] == sold[0] else sold[0]            # one-1: never two answers for one line (ONE[0] is the side)
+
+
+def _restricted_view(rec, decision, read=None, lines=None, now=None):
     """Keep the offered-side estimate and the model's separate availability fact.
     A withheld inverse does not withhold the independently verified offered side.
+    read, lines: what is known of the prop and of its standard line, for the letter of a one-sided line (os-l1).
     """
     s = dict(rec.get("scout") or {})
     fact = s.get("offer_fact") or {}
@@ -1363,6 +1404,11 @@ def _restricted_view(rec, decision):
             if _num(p) and 0 < p < 1:
                 s.update(ga=MARK, ap="model", hold=None, side=sides[0], p_side=p, personal_side=sides[0])
                 reason = "Only this side is offered. Personal tracking only. Stake 0U."
+    if decision == "unavailable" and (sold := _sold_side(rec, s, read, lines, now)):
+        p = s["p_" + sold]
+        other = WORD[fact["model_side"]]
+        reason = f"{(rec.get('offer') or {}).get('platform_label') or 'This app'} offers {WORD[sold]} only; {other} is the likelier side. Stake 0U."
+        s.update(side=sold, p_side=p, grade=letter(rec.get("sport"), p, ratio(rec, sold)), hold=None)
     s.update(units=0., units_model=0., no_stake="model_zero", stake_reason=reason)
     out = dict(rec, scout=s)
     if decision != "payout":
@@ -1430,13 +1476,13 @@ def _binding_offer(rec):
             return "native_research"
 
 
-def _bound_result(rec, original, lock=None):
+def _bound_result(rec, original, lock=None, read=None, lines=None):
     """Final veto after grade sharing, sizing and comparison-line formatting."""
     lock = lock or _binding_offer(original)
     if not lock or not isinstance(rec, dict):
         return rec
     if lock == "unavailable":
-        return _restricted_view(original, "unavailable")
+        return _restricted_view(original, "unavailable", read, lines)
     sc, raw = rec.get("scout") or {}, original.get("scout") or {}
     # A comparison without any units already has its own explanation.
     if (sc.get("std") or (lock == "withheld" and sc.get("sizing") and sc.get("no_stake"))) and not sc.get("units") and not sc.get("featured"):
@@ -1781,14 +1827,14 @@ def _offer_budget(rec, original, now=None, *, board=True):
     return out
 
 
-def _slip_bound(rec, original):
+def _slip_bound(rec, original, read=None, lines=None):
     lock = _binding_offer(original)
     if not lock:
         shared = _shared_side(rec, original)
         if _offer_zero(original):
             return dict(_offer_budget(shared, original, board=False), slip_ok=False)
         return shared
-    return dict(_bound_result(rec, original, lock), slip_ok=False)
+    return dict(_bound_result(rec, original, lock, read, lines), slip_ok=False)
 
 
 def view(rec, read=None, now=None):
@@ -1797,7 +1843,7 @@ def view(rec, read=None, now=None):
         return cs2_research_listings.display(rec)
     lock = _binding_offer(rec)
     if lock == "unavailable" and not _soccer_decision(rec):
-        return _restricted_view(rec, "unavailable")
+        return _restricted_view(rec, "unavailable", read, now=now)
     out = _member_view(rec, read, now)
     if not lock or _soccer_decision(rec):
         return _offer_budget(_shared_side(out, rec), rec, now)
@@ -1814,7 +1860,7 @@ def _member_view(rec, read=None, now=None):
         return _special_view(rec, read, now)
     decision = _soccer_decision(rec)
     if decision:
-        out = _restricted_view(rec, decision)
+        out = _restricted_view(rec, decision, read, now=now)
         if decision != "payout":
             return out
     else:
@@ -2379,8 +2425,11 @@ def _joined_views(sport, recs, bindings, targets):
         if isinstance(r, dict) and r.get("sleeper_listing_only"):
             out.append(_listed_quote(r))
             continue
+        read = lines = None
         if isinstance(r, dict) and protected(r.get("scout")):
-            out.append(_slip_bound(dict(r, slip_ok=False) if r.get("slip_ok") else r, original))
+            if _binding_offer(r) == "unavailable":
+                read, lines = _known(r, board, ones, by)
+            out.append(_slip_bound(dict(r, slip_ok=False) if r.get("slip_ok") else r, original, read, lines))
             continue
         try:
             k = prop_key(r)
@@ -2399,8 +2448,20 @@ def _joined_views(sport, recs, bindings, targets):
                         sc["units"], sc["stake_reason"] = lowered(r, was["units"])
         except Exception:                                    # noqa: BLE001 - one odd row stays as it was
             STATS["errors"] += 1
-        out.append(_slip_bound(offer_sizing.apply(r, original), original))
+        if _binding_offer(original) == "unavailable":
+            read, lines = _known(original, board, ones, by)
+        out.append(_slip_bound(offer_sizing.apply(r, original), original, read, lines))
     return out
+
+
+def _known(rec, board, ones, by):
+    """(the prop's read, its standard lines) for a row of _joined_views: the board's own first, as for its chance."""
+    try:
+        k = prop_key(rec)
+    except Exception:                                        # noqa: BLE001 - an odd row stands by itself
+        STATS["errors"] += 1
+        return None, None
+    return board.get(k) or ones.get(k), by.get(k)
 
 
 def _make(key, body, cut=0, hold_rev=0):

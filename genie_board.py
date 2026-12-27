@@ -53,7 +53,7 @@ def _row(r, sport, now):
     x, per = Row(), str(mk.get("period_label") or "").strip()
     label = str(mk.get("stat_label") or mk.get("stat") or "").strip()
     baseline = genie.prior_only(s)
-    held = bool(baseline or s.get("hold") or s.get("chance_withheld") or (s.get("offer_fact") or {}).get("actionable") is False)
+    held = bool(baseline or s.get("hold") or s.get("chance_withheld") or (s.get("offer_fact") or {}).get("actionable") is False and not grade_every.sold_letter(s))
     side = s.get("side") if not held and s.get("side") in ("over", "under") else None
     if side and genie._offers(offer, side) is not True:                  # the side its app does not take is no pick
         side = None

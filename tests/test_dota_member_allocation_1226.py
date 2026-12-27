@@ -52,7 +52,9 @@ def test_native_stake_and_history_only_receipt_keep_different_rights():
 
 @pytest.mark.parametrize("sport", ["dota", "cfb", "cs2", "soccer", "nba", "nfl", "nhl", "valorant"])
 @pytest.mark.parametrize("with_field", [False, True])
-def test_opposite_side_withdrawn_board_and_card(sport, with_field):
+@pytest.mark.parametrize("letter", ["D", None])
+def test_opposite_side_withdrawn_board_and_card(monkeypatch, sport, with_field, letter):
+    monkeypatch.setenv("SCOUT_ONE_SIDED_LETTER", "1" if letter else "0")
     rec = native(units=.5, p_over=.266, p_under=.734, p_side=.266, grade="Lean", projection=5.84)
     rec.update(sport=sport)
     rec["offer"].update(platform="underdog", line=7.5,
@@ -68,9 +70,9 @@ def test_opposite_side_withdrawn_board_and_card(sport, with_field):
         assert out["slip_ok"] is False and out["research_only"] is True
         sc = out["scout"]
         assert sc["units"] == sc["units_model"] == 0 and sc["no_stake"] == "model_zero"
-        # The only offered side is the opposite of the model. No synthetic
-        # letter for that side, no substitute stake. Preserve both raw facts.
-        assert sc["side"] == "over" and sc["grade"] is None and sc["p_side"] == .266 and sc["projection"] == 5.84
+        # The only offered side is the opposite of the model. Its letter (os-l1)
+        # is read from its own chance, no substitute stake. Preserve both raw facts.
+        assert sc["side"] == "over" and sc["grade"] == letter and sc["p_side"] == .266 and sc["projection"] == 5.84
         assert sc["offer_fact"]["model_side"] == "under" and sc["offer_fact"]["actionable"] is False
         assert sc.get("featured") is None
         assert not gen_sports.letter_ok(out) and "0U" in sc["stake_reason"]

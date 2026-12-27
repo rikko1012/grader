@@ -112,6 +112,7 @@ SWITCHES = (
     Switch("SCOUT_SELECTION_PRICE", _W, "Recheck the exact offer, side and eligibility in Auto-build and the daily pick."),
     Switch("SCOUT_ENTRY_CHECK", _W, "Check a quoted payout locally for a verified slip without changing its grades or tracking."),
     Switch("SCOUT_NBA_AGREE", _W, "NBA: a line graded from book prices and our model has a letter only where our model is on the same side."),
+    Switch("SCOUT_ONE_SIDED_LETTER", _W, "A standard line sold only on the side our model is against shows its letter, at 0 units."),
     Switch("LOL_LPF3", _W, "LoL assists: newer model file (lpf-3); off = lpf-2 and its file."),
     Switch("NBA_ASSISTS_CAL2", _BOTH, "NBA assists: shown chance pulled toward 50% (ac-2)."),
     Switch("SCOUT_TENNIS_SIDES", _S, "Tennis singles: the side and chance are the average of the live model and the joint model "

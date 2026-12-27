@@ -71,7 +71,7 @@ def test_every_line_a_member_can_take_has_a_grade_and_a_stake():
             continue
         assert s["side"] in ("over", "under") and r["offer"][s["side"]]["offered"], r["offer"]["offer_id"]
         if r["offer"]["offer_id"] == "o11":
-            assert s["offer_fact"]["actionable"] is False and s["units"] == 0 and s["grade"] is None
+            assert s["offer_fact"]["actionable"] is False and s["units"] == 0 and s["grade"] == "D"
             assert not r["slip_ok"]
             continue
         assert 0 < s["p_side"] < 1 and s["units"] > 0 and not s.get("hold") and s["stake_reason"]
@@ -81,14 +81,16 @@ def test_every_line_a_member_can_take_has_a_grade_and_a_stake():
     assert out["o13"]["scout"]["units"] == .5 and out["o13"]["scout"]["grade"] is None          # CS2 prints its own Lean wording
 
 
-def test_generic_one_sided_grade_cannot_replace_a_soccer_unavailable_side():
+@pytest.mark.parametrize("letter", ["D", None])
+def test_generic_one_sided_grade_cannot_replace_a_soccer_unavailable_side(monkeypatch, letter):
+    monkeypatch.setenv("SCOUT_ONE_SIDED_LETTER", "1" if letter else "0")
     out = read(g.board_body("nba", body(*OPEN)))
     ordinary = out["o4"]["scout"]
     assert (ordinary["side"], ordinary["grade"], ordinary["units"]) == ("over", "D", .1)
     assert "offers Over only; Under is the likelier side" in ordinary["validation"]["detail"]
     assert "offer_fact" not in ordinary
     soccer = out["o11"]["scout"]
-    assert (soccer["side"], soccer["grade"], soccer["units"]) == ("over", None, 0)
+    assert (soccer["side"], soccer["grade"], soccer["units"]) == ("over", letter, 0)          # os-l1: its letter, never the smallest stake
     assert soccer["p_side"] == pytest.approx(.118)
     assert soccer["offer_fact"] == {"actionable":False, "model_side":"under", "model_p":.882}
 

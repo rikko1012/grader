@@ -124,7 +124,7 @@ def _off_fact(s):
 
 def _not_offered(r, s, o):
     side, extra = s.get("side"), r.get("extra")
-    if r["sport"] not in NOT_OFFERED or side not in ("over", "under") or (extra and not _d(extra).get("graded")):
+    if r["sport"] not in NOT_OFFERED and not (s.get("grade") == "D" and s.get("units") == 0 and _off_fact(s)) or side not in ("over", "under") or (extra and not _d(extra).get("graded")):
         return False
     if _d(s.get("hold")).get("label") in ("Over only", "Under only"):           # C.oneSided
         return False
