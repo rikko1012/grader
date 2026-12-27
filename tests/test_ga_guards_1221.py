@@ -263,7 +263,10 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
     readers = {p.name for p in ROOT.glob("*.py") if "grade_every" in p.read_text(encoding="utf-8")
                and any(isinstance(n, (ast.Import, ast.ImportFrom)) and "grade_every" in ast.unparse(n) or
                        isinstance(n, ast.Constant) and n.value == "grade_every" for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))))}
-    assert readers <= {"server.py", "workspace_api.py", "workspace_ready.py", "book_tabs.py", "card_books.py",
+    watch = ast.parse((ROOT / "publication_watch.py").read_text(encoding="utf-8"))
+    assert {n.attr for n in ast.walk(watch) if isinstance(n, ast.Attribute)
+            and isinstance(n.value, ast.Name) and n.value.id == "grade_every"} == {"enabled", "empty"}
+    assert readers <= {"publication_watch.py", "server.py", "workspace_api.py", "workspace_ready.py", "book_tabs.py", "card_books.py",
                        # what members read (a shared slip, the side a market edge belongs to), the kept copies of it, one line of page text
                        "community_slips.py", "workspace_market_edge.py", "workspace_market_research.py",
                        # cards-1222: the finished copies of the cards members open
@@ -295,12 +298,14 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                      "shown_letters", "_frozen", "std_ready", "_first_board",
                      "get_market_more",                        # read-only, unstaked pregame alternate groups
                      "_recommendation_scout",                  # a withdrawn or unpriced item can only be removed
+                     "_gen_publication", "_gen_batch",          # Recheck the same grade revision at slip publication and on subsequent reads.
                      "_board_mark",                            # gen-2: the number of the graded board a pool was built from
                      "_one_and_own"}, users                    # one-1: the leg check's two chances of one line; it picks and letters nothing
     guard = next(f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == "_recommendation_scout")
     page = next(f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == "get_market_more")
     research = ast.parse((ROOT / "workspace_market_research.py").read_text(encoding="utf-8"))
-    for scope, expected in ((guard, {"closed", "member_row"}), (page, {"member_row"}),
+    caches = [f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name in ("_gen_publication", "_gen_batch")]
+    for scope, expected in (*((fn, {"mark"}) for fn in caches), (guard, {"closed", "member_row"}), (page, {"member_row"}),
                             (research, {"closed", "_fantasy", "_listed"})):
         assert {n.attr for n in ast.walk(scope) if isinstance(n, ast.Attribute)
                 and isinstance(n.value, ast.Name) and n.value.id == "grade_every"} == expected
@@ -461,7 +466,7 @@ def test_client_automated_and_alert_paths_read_the_guard():
     assert "${r.research_only&&!r.slip_ok&&r.manual_track!==true&&!layerLeg(r)?`<div class=\"h-dec-act h-dec-view\">" in hub
     # gen-1: the newer sports' board grades may be generated (C.autoBlocked); every other automated leg reads gaBlocked, with the switch off all do
     assert "const blocked=r=>(r.slip_ok===false&&!newer(r)&&!C.boardGen?.(r))||!!(C.autoBlocked||C.gaBlocked)?.(r);" in build and "||blocked(r)||" in build
-    assert 'const autoBlocked = (r) => ["missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(r?.scout?.no_stake) || !!(r?.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));' in UPG
+    assert 'const autoBlocked = (r) => ["cs2_history", "missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(r?.scout?.no_stake) || !!(r?.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));' in UPG
     assert "R.me?.features?.gen_all === true && !!R.me.features.new_sports?.[r && r.sport]" in UPG
     assert bell.count("(H.ga && H.ga(r))") == 3          # saved-view notices, starred players, board-drop matches / best
     assert "gaRow, gaBlocked, autoBlocked, checkGenerated" in UPG

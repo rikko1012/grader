@@ -24,12 +24,13 @@ def nba(env, monkeypatch):  # noqa: F811
     grade_every.reset()
 
 
-@pytest.mark.parametrize("w,h,own", [(390, 763, None), (1440, 900, None), (390, 763, dict(ga="ga-1")), (390, 763, dict(pe=False))])
+@pytest.mark.parametrize("w,h,own", [(390, 763, None), (1440, 900, None), (390, 763, dict(ga="ga-1"))])
 def test_a_made_nba_slip_is_opened_and_tracked_with_the_boards_numbers(browser, nba, monkeypatch, w, h, own):  # noqa: F811
     if own and own.get("ga"):
         # The archived display-only example has explicit empty samples.
         # Verify legacy receipts under rollback and check the current UI separately.
         monkeypatch.setenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", "0")
+        monkeypatch.setenv("SCOUT_UNITS_ALL", "0")
     if own:                                                          # the sport's own A, opened without a stake of its own
         put(nba, rows(8, x=dict(OWN, pl=.72, **own)))
     c, p = v3_page(browser, nba, monkeypatch, "slips", {"width": w, "height": h}, "dark")
@@ -40,14 +41,18 @@ def test_a_made_nba_slip_is_opened_and_tracked_with_the_boards_numbers(browser, 
         assert "slips generated and rechecked" in said, said
         assert not p.locator(".h-batch-state").inner_text().startswith("Needs")
         made = p.locator("#hub-generated").inner_text()
-        assert "Stake " in made and "0U" not in made.replace("0.5U", "") and "Too few" not in made and "excluded" not in made, made
+        assert "Too few" not in made and "excluded" not in made, made
+        amounts = p.locator("#hub-generated .h-gen-stake").all_inner_texts()
+        assert amounts and all(("Board stake " if own else "Stake ") in label and not label.endswith(" 0U") for label in amounts), amounts
+        if own:
+            assert "0U for this entry" in made, made
         no_h_scroll(p)
         shot(p, f"gen2-made-{w}")
         p.locator("#hub-generated [data-hub=use-generated]").first.click()
         p.locator("[role=tab][data-hub=studio-tab][data-id=slip]").click()
         p.wait_for_selector("#hub-studio-body .u-entry.ready", timeout=20000)
         if own:
-            p.wait_for_function("()=>{const x=[...document.querySelectorAll('#hub-studio-body .u-leg .sb-stake')];return x.length===2&&x.every(e=>e.textContent.trim()==='Stake 1U')}",
+            p.wait_for_function("()=>{const x=[...document.querySelectorAll('#hub-studio-body .u-leg .sb-stake')];return x.length===2&&x.every(e=>e.textContent.trim()==='Board stake 1U')}",
                                 timeout=20000)                       # slips.js draws it a frame after the pick
         shot(p, f"gen2-slip-{w}-{next(iter(own or {}), 'held')}")
         p.locator('#hub-studio-body [data-u="track"]').first.click()
@@ -59,9 +64,15 @@ def test_a_made_nba_slip_is_opened_and_tracked_with_the_boards_numbers(browser, 
         c.close()
 
 
-def test_phone_will_not_generate_a_slip_from_empty_history_research(browser, nba, monkeypatch):
-    monkeypatch.setenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", "1")
-    put(nba, rows(8, x=dict(OWN, pl=.72, ga="ga-1")))
+@pytest.mark.parametrize("own,guard", [
+    (dict(ga="ga-1"), "1"), (dict(pe=False), "1"), (dict(pb=True), "1"),
+    (dict(pe=False), "0"), (dict(pb=True), "0"),
+])
+def test_phone_respects_missing_history_and_offer_holds(browser, nba, monkeypatch, own, guard):
+    # A high letter cannot clear an explicit price or push hold, even on
+    # the older history policy that can display a separate board allocation.
+    monkeypatch.setenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", guard)
+    put(nba, rows(8, x=dict(OWN, pl=.72, **own)))
     c, p = v3_page(browser, nba, monkeypatch, "slips", {"width":390, "height":763}, "dark")
     try:
         studio(p, nba)

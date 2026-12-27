@@ -131,9 +131,11 @@
       lkEl.remove();
     }
     if (!V.stakeOf) return;
-    var st = leg.dataset.stake || (r ? V.stakeOf(r, null) : null), have = read.querySelector('.sb-stake');
+    // An unverified legacy row key omits the revision and cannot fund a board allocation.
+    var st = !checked && r && r.scout && r.scout.stake_basis === 'board' ? null : leg.dataset.stake || (r ? V.stakeOf(r, null) : null);
+    var have = read.querySelector('.sb-stake');
     if (st == null) { if (have) have.remove(); return; }
-    var html = 'Stake <b>' + esc(st) + 'U</b>';
+    var html = (checked && leg.dataset.stakeBasis === 'board' && Number(st) > 0 ? 'Board stake' : 'Stake') + ' <b>' + esc(st) + 'U</b>';
     if (!have) { have = document.createElement('small'); have.className = 'sb-stake'; read.appendChild(have); }
     if (have.innerHTML !== html) have.innerHTML = html;
     if (r && V.leanOnly && V.leanOnly(r)) {
