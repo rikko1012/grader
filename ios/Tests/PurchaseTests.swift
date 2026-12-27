@@ -1438,6 +1438,9 @@ private final class HeldList:@unchecked Sendable {
         await starting?.value                // a launch of this case does not go on in the next one
         starting=nil
         session?.subscriptions.cancel()
+        // That run of the app is over. Without this the session of a launch() went on hearing Apple's notices, and in later cases it asked our
+        // server and set the shared cookie next to the session under test. cancel() does not end the listening, a new object does.
+        if let session {session.subscriptions=SubscriptionAccess(owner:session)}
         MemberServer.reset()
         // A plan this case sold and never delivered is still unfinished, and the listener of the next case may hear of it: it would open there.
         let _:Bool?=await within(6){
