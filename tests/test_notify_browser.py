@@ -139,6 +139,22 @@ def test_the_news_about_them_is_there_for_who_has_the_switch(browser, site):  # 
         c.close()
 
 
+@pytest.mark.parametrize("name, size, ua, whop_member", [("guide-phone", (402, 778), APP, True), ("guide-computer", (1366, 850), None, True), ("guide-without", (402, 778), APP, False)])
+def test_the_guide_says_how_only_to_who_has_the_switch(browser, site, monkeypatch, name, size, ua, whop_member):  # noqa: F811
+    if not whop_member:
+        monkeypatch.setattr(w, "session", lambda v: {"user": "apple_1", "name": "Apple member", "ok": True, "billing_provider": "apple"} if v else None)
+    c, p = opened(browser, site, "/#/tools?v3=guide", size=size, ua=ua)
+    try:
+        p.locator("#sc-guide-notify").wait_for()
+        text = p.locator("#sc-guide").inner_text()
+        assert ("Turn on notifications" in text) is whop_member and ("With notifications on, you also hear about them" in text) is whop_member
+        assert not (whop_member and "Nothing is sent when it is closed" in text) and "classic board" not in text
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth") and p.errors == []
+        shot(p, name, "#sc-guide-notify")
+    finally:
+        c.close()
+
+
 def test_turn_on_from_the_bell(browser, site):  # noqa: F811
     c, p = opened(browser, site, "/#/board")
     try:
