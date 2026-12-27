@@ -1,7 +1,7 @@
 """Controlled clocks on the actual JavaScript. No account, browser or provider."""
 import pytest
 
-from tests.test_page_restart_1223 import HUB, NODE, UP, cut, run
+from tests.test_page_restart_1223 import ERR, HUB, NODE, UP, cut, run
 
 pytestmark = pytest.mark.skipif(NODE is None, reason="node is needed")
 
@@ -10,8 +10,9 @@ let now=1800000000000;
 Date.now=()=>now;
 const H={section:'board',sport:'all',mx:{},mxAt:{}},MX=true;
 const R={boards:{nba:{at:4,recs:new Map()},nfl:{at:8,recs:new Map()}}},boardRequests=new Map();
-const document={hidden:false},isOpen=()=>true,visibleSports=()=>['nba','nfl'];
-const cardOpen=()=>false,paintBoardSoon=()=>{},noteDeadline=()=>{},unpricedPP=()=>false;
+const document={hidden:false},isOpen=()=>true,allowed=()=>Object.keys(R.boards);
+const draws=[],cardOpen=()=>!!H.detail,paintDetail=()=>draws.push(H.detail);
+const paintBoardSoon=()=>{},noteDeadline=()=>{},unpricedPP=()=>false;
 const C={serverNow:()=>now,started:r=>r.started},expiredOffer=r=>r.expired;
 const calls=[],timers=new Map();
 Math.random=()=>0;
@@ -29,7 +30,8 @@ function api(path){
 }
 const doc=s=>({sport:s,as_of:new Date(now).toISOString(),rows:{},props:{}});
 const busy=(status=503,retryAt)=>Promise.reject({status,retryAt,doc:{error:'temporarily_busy'}});
-''' + cut(HUB, '  function readQueue(', '  const slateHints=') + cut(
+''' + cut(HUB, '  const visibleSports =', '  /* QOL 2026-11-07: the refresh button') + cut(
+    HUB, '  function readQueue(', '  const slateHints=') + cut(
     HUB, '  const mxEditions=', '  const mxValue =') + cut(
     HUB, '  const edgeVisible =', '  /* ---- Dota model estimates')
 
@@ -142,3 +144,91 @@ const apiOnce=async ()=>{count++;throw Object.assign(new ApiError(),{status:503,
 })();
 """, tmp_path)
     assert 'path.startsWith("market-edge?") ? withRetryTime(r, err)' in UP
+
+
+# A starred player opens above the current page without changing the board's sport.
+HIDDEN_CARD = """
+  H.sport='nba';H.detail='nfl|app|line';H.cardTab='lines';
+  response=()=>busy(503,now+7000);
+  await loadMarketEdge(['nfl']);
+  document.hidden=true;await step(7000);resumePrices();await flush();
+  assert.deepEqual(calls,['nfl']);
+  assert.equal(mxRetry.get('nfl').due,true);
+  response=s=>Promise.resolve(doc(s));
+"""
+
+
+@pytest.mark.parametrize('section', ['board', 'studio', 'all'])
+def test_price_retry_resumes_only_once_for_the_open_card(tmp_path, section):
+    view = "H.sport='all';" if section == "all" else f"H.section='{section}';"
+    run(ENGINE + "(async()=>{" + HIDDEN_CARD + view + """
+  if(H.section==='board')assert.ok(keepPrices('nba',doc('nba'),mxEdition('nba')));
+  document.hidden=false;resumePrices();resumePrices();await flush();resumePrices();await flush();
+  assert.deepEqual(calls,['nfl','nfl']);
+  assert.deepEqual(draws,[H.detail]);
+  assert.ok(mxDoc({sport:'nfl'}));
+  assert.equal(mxRetry.size,0);
+})();
+""", tmp_path)
+
+
+@pytest.mark.parametrize('away', ["H.detail=null", "H.detail='nba|app|other'", "document.hidden=true", "delete R.boards.nfl"])
+def test_queued_card_retry_rechecks_visibility_before_sending(tmp_path, away):
+    run(ENGINE + "(async()=>{" + HIDDEN_CARD + """
+  H.section='studio';document.hidden=false;resumePrices();
+  assert.ok(mxQueued.has('nfl'));
+  """ + away + """;
+  await flush();resumePrices();await flush();
+  assert.deepEqual(calls.filter(s=>s==='nfl'),['nfl']);
+  assert.equal(mxQueued.has('nfl'),false);
+  assert.equal(mxRetry.get('nfl').due,true);
+  assert.equal(mxDoc({sport:'nfl'}),null);
+})();
+""", tmp_path)
+
+
+@pytest.mark.parametrize('during', [False, True], ids=['queued', 'in-flight'])
+def test_resumed_card_cannot_send_or_commit_after_an_account_change(tmp_path, during):
+    # Exercise the real preflight and response account gates on the resumed read.
+    api = cut(UP, '  async function apiOnce(', '  /* board-first-1222:') + cut(
+        UP, '  async function api(path,', '  /* journey 2026-11-30:')
+    engine = ENGINE.replace(cut(ENGINE, "function api(path){", "const doc=s=>"), "")
+    run(ERR + engine + """
+  let release;
+  const SESSION={},TOKEN='',API='',noteServerTime=()=>{},firstClear=()=>{};
+  const accountChanged=()=>new ApiError(401,{error:'account_changed'});
+  const fetch=()=>new Promise(resolve=>{calls.push('nfl');release=resolve;});
+  """ + api + """
+(async()=>{
+  H.section='studio';H.sport='nba';H.detail='nfl|app|line';H.cardTab='lines';
+  document.hidden=true;retryPrice('nfl',{status:503});await step(5000);
+  const during=""" + ('true' if during else 'false') + """;
+  document.hidden=false;resumePrices();
+  assert.ok(mxQueued.has('nfl'));
+  if(during)await flush();
+  SESSION.changed=true;
+  if(during)release({ok:true,json:async()=>doc('nfl')});
+  await flush();resumePrices();await step(60000);
+  assert.deepEqual(calls,during?['nfl']:[]);
+  assert.equal(mxDoc({sport:'nfl'}),null);
+  assert.equal(timers.size,0);
+})();
+""", tmp_path)
+
+
+def test_pending_all_prices_follow_only_the_foreground_sport(tmp_path):
+    run(ENGINE + """
+(async()=>{
+  response=()=>busy(503,now+7000);
+  await loadMarketEdge(['nba','nfl']);
+  document.hidden=true;await step(7000);resumePrices();await flush();
+  assert.deepEqual(calls,['nba','nfl']);
+  H.sport='nba';document.hidden=false;response=s=>Promise.resolve(doc(s));
+  resumePrices();await flush();
+  assert.deepEqual(calls,['nba','nfl','nba']);
+  assert.equal(mxRetry.get('nfl').due,true);
+  H.sport='nfl';edgeIfStale();await flush();
+  assert.deepEqual(calls,['nba','nfl','nba','nfl']);
+  assert.equal(mxRetry.size,0);
+})();
+""", tmp_path)

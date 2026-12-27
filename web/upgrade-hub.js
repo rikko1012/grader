@@ -2209,7 +2209,7 @@ export function mount(C) {
   const mxBusy=new Set(),mxNext=new Set(),mxQueued=new Set(),mxRetry=new Map();
   function priceVisible(s){
     return isOpen()&&!document.hidden&&(H.section==='board'&&visibleSports().includes(s)||
-      cardOpen()&&H.detail?.startsWith(s+'|'));
+      cardOpen()&&H.detail?.startsWith(s+'|')&&allowed().includes(s));
   }
   function retryPrice(s,error){
     if(error?.status>=400&&error.status<500&&![408,429].includes(error.status)){
@@ -2235,8 +2235,11 @@ export function mount(C) {
     },Math.min(2147483600,state.at-Date.now()));
   }
   function resumePrices(){
-    const due=[];
-    for(const s of visibleSports()){
+    if(!MX||document.hidden||!isOpen())return;
+    // A starred player's card can be open over a different sport or page.
+    const due=[],targets=new Set(visibleSports());
+    if(cardOpen()&&H.detail)targets.add(H.detail.split('|',1)[0]);
+    for(const s of targets){
       if(!priceVisible(s)||boardRequests.has(s)||mxBusy.has(s)||mxQueued.has(s))continue;
       const wait=mxRetry.get(s),v=mxValidity.get(H.mx[s]);
       if(wait?wait.due:!v||C.serverNow()>=v.until)due.push(s);
