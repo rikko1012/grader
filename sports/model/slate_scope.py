@@ -7,7 +7,7 @@ semantics. Never resolve an ambiguous team or event by cursor order.
 from collections import defaultdict
 
 from forecast_feedback import opportunity as op
-from .. import listed, listed_research as research, store
+from .. import board_read, listed, listed_research as research, store
 
 
 def _rosters(scon, league, at, pids):
@@ -33,6 +33,37 @@ def _rosters(scon, league, at, pids):
         yield from scon.execute(q, [*batch, cut])
 
 
+def _schedule(scon, league, cut):
+    # Event.identity() uses the immutable event_id as source_key, including
+    # for non-ESPN start sources. Group the non-late heads in the covering
+    # index. Only these winners need a visit to their payload pages.
+    args = [league, league + ":espn:*"]
+    if board_read.on() and board_read.ready(scon) and "event" not in store.archived_kinds(scon):
+        rows = scon.execute(
+            f"""SELECT r.known_at, r.observed_at, r.last_seen_at, r.payload FROM (
+                SELECT rid, source, source_key, MAX(revision)
+                FROM records INDEXED BY records_current_league
+                WHERE kind='event' AND {store.CURRENT_SQL} AND league=? AND source_key GLOB ?
+                GROUP BY source, source_key
+            ) z CROSS JOIN records r WHERE r.rid=z.rid AND r.kind='event'
+            ORDER BY r.known_at DESC, z.source, z.source_key LIMIT 4097""",
+            args,
+        )
+        first = rows.fetchone()
+        if first is None:
+            return
+        # The newest head proves all winners were known at the cutoff.
+        # Otherwise the ordinary as-of query must consider older revisions.
+        if first["known_at"] <= cut:
+            yield first
+            yield from rows
+            return
+        rows.close()
+    yield from store._latest_rows(
+        scon, "event", "league = ? AND event_id GLOB ?", args, cut, 4097, stream=True
+    )
+
+
 def current(scon, league, at, pids=None, stage=None):
     if league not in ("nfl", "nba"):
         raise ValueError("unsupported slate")
@@ -56,9 +87,7 @@ def current(scon, league, at, pids=None, stage=None):
     events = defaultdict(set)
     # The same revision already has the receipt timestamps. Do not request
     # metadata again for every game or decode unrelated non-ESPN payloads.
-    for r in store._latest_rows(
-        scon, "event", "league = ? AND event_id GLOB ?", [league, league + ":espn:*"], cut, 4097, stream=True
-    ):
+    for r in _schedule(scon, league, cut):
         seen = r["last_seen_at"] or r["observed_at"]
         if not seen or not 0 <= at - op.ts(seen) < 24 * 3600:
             continue

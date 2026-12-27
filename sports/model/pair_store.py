@@ -184,14 +184,14 @@ def review(db, scon, games, lg, at, end):
     return saved
 
 
-def _capture(root, lg, db, clock, end, report):
+def _capture(root, lg, db, clock, end, report, stage):
     at = report["checked"]
     counts = report["counts"]
-    report["phase"] = "read"
+    stage("read")
     offers = pf.collect(root, lg, at, counts)
     if not offers and not db.execute("SELECT 1 FROM pregame LIMIT 1").fetchone():
         return {}
-    report["phase"] = "databases"
+    stage("databases")
     with (
         closing(store.connect(root.parent / "canonical.db", read_only=True)) as scon,
         closing(
@@ -203,15 +203,15 @@ def _capture(root, lg, db, clock, end, report):
             con.execute("PRAGMA busy_timeout=35")
             con.execute("PRAGMA cache_size=-2048")
             con.set_progress_handler(lambda: int(time.monotonic() >= end), 2500)
-        report["phase"] = "finals"
+        stage("finals")
         counts["corrections_and_finals"] = review(db, scon, games, lg, at, end)
         if not offers:
             return {}
         players = {p["pid"] for q in offers for p in q["players"]}
         if len(offers) > 750 or len(players) > 400:
             raise OverflowError("offer limit")
-        report["phase"] = "membership"
-        members, events = pf.slate_scope.current(scon, lg, at, players)
+        members, events = pf.slate_scope.current(scon, lg, at, players, stage)
+        stage("matching")
         accepted = {}
         for q in offers:
             q = pf.eligible(q, members, events)
@@ -224,12 +224,12 @@ def _capture(root, lg, db, clock, end, report):
                 counts["conflict"] += 1
                 continue
             accepted[k] = q
-        report["phase"] = "history"
+        stage("history")
         logs = pf.logs(games, lg, [p["pid"] for q in accepted.values() if q for p in q["players"]], at, end)
     batch = []
     public = {}
     issued = clock()
-    report["phase"] = "estimates"
+    stage("estimates")
     for key, q in accepted.items():
         if not q or issued >= pf.deadline(q) - 2:
             continue
@@ -243,7 +243,7 @@ def _capture(root, lg, db, clock, end, report):
         public[q["signature"]] = prediction["display"]
     if time.monotonic() >= end:
         raise TimeoutError("time")
-    report["phase"] = "commit"
+    stage("commit")
     for i in range(0, len(batch), journal.WRITE_BATCH):
         counts["saved"] += freeze(
             db, batch[i : i + journal.WRITE_BATCH], clock, issued, bool(os.environ.get("RENDER_SERVICE_ID"))
@@ -265,12 +265,23 @@ def run(root, lg, seconds=1.35, clock=time.time):
     ):
         return {"status": "reserve"}
     path.parent.mkdir(parents=True, exist_ok=True)
-    report = dict(checked=clock(), model=pf.MODEL, counts=Counter())
+    report = dict(checked=clock(), model=pf.MODEL, counts=Counter(), phase="setup", stage_ms={})
+    mark = start
+
+    def stage(key=None):
+        nonlocal mark
+        now = time.monotonic()
+        report["stage_ms"][report["phase"]] = round((now - mark) * 1000, 1)
+        if key is not None:
+            if now >= end:
+                raise TimeoutError("time")
+            report["phase"], mark = key, now
+
     with closing(sqlite3.connect(path, timeout=0.04)) as db:
         journal.schema(db)
         try:
-            out = _capture(root, lg, db, clock, end, report)
-            report["phase"] = "publish"
+            out = _capture(root, lg, db, clock, end, report, stage)
+            stage("publish")
             # This optional sidecar never changes the standard inventory or history.
             final = path.with_suffix(".json")
             raw = op.encode(dict(v=paired.VERSION, sport=lg, at=clock(), pairs=out))
@@ -282,6 +293,7 @@ def run(root, lg, seconds=1.35, clock=time.time):
             report.update(status="ok", published=len(out), bytes=len(raw))
         except Exception as e:
             report.update(status="budget" if time.monotonic() >= end else "error", failure=type(e).__name__)
+        stage()
         report["ms"] = round(1000 * (time.monotonic() - start), 1)
         with db:
             db.execute("INSERT OR REPLACE INTO worker VALUES(1,?)", (json.dumps(report),))
