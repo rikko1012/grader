@@ -71,6 +71,9 @@ class Client:
         time.sleep(max(0,1.0-(time.monotonic()-self.last)))
         self.last=time.monotonic()
         with requests.get(url,timeout=(5,20),stream=True,headers={'User-Agent':'PropGrader research collector/1.0'}) as r:
+            if hasattr(self, "vlr_direct"):  # GitHub-only observer. Never change the HTTP result or retry policy.
+                self.vlr_direct = (self.vlr_direct is not False and getattr(r, "url", None) == url
+                                   and getattr(r, "history", None) == [] and r.status_code in (200, 500))
             r.raise_for_status()  # 403/429 stop; never rotate IPs or retry blocked requests
             parts=[];size=0;limit=response_limit(url)
             for part in r.iter_content(65536):
@@ -323,6 +326,8 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
                 if rows:
                     scores.pop(str(source_event),None)
                 store.coverage(path,source_event,at,len(rows))
+            if sport == "valorant" and hasattr(client, "vlr_stored"):
+                client.vlr_stored(str(source_event), rows)  # GitHub archive proof, only after both writes
             if recheck and rows:
                 receipts[mid]=cod_recovery.remember(event,at)
             if sport == "cbb" and any(r["stats"] for r in rows):

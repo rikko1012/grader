@@ -97,6 +97,84 @@ class Gaps:
         return sorted({eid for ids in self.outstanding for _,eid in ids})
 
 
+def _vlr_target(url):
+    """Only public, canonical VLR requests. A changed match slug is a different request."""
+    import hashlib
+    import re
+    root = "https://www.vlr.gg/"
+    if url == root + "matches/results":
+        return "page:1"
+    page = re.fullmatch(r"https://www\.vlr\.gg/matches/results/\?page=([1-9][0-9]{0,3})", url)
+    if page and 2 <= int(page[1]) <= 2000:
+        return "page:" + page[1]
+    match = re.fullmatch(r"https://www\.vlr\.gg/([1-9][0-9]{0,11})/[A-Za-z0-9-]{1,220}", url)
+    if match:
+        return "match:" + match[1] + ":" + hashlib.sha256(url.encode()).hexdigest()
+
+
+class _VlrArchive:
+    """One GitHub archive tick. Observe the existing requests and their writes, never replay them."""
+    def batch(self, sport, day, root, max_details):
+        from sports.new_sports import archive, collect
+        self.http = collect.Client(max_details + 2)
+        self.started = time.time()
+        self.reads, self.stored, self.failed = [], [], None
+        self.clean = True
+        result = archive.batch(sport, day, root, max_details, client=self)
+        if self.clean and not result.get("errors") and self.reads[1:] == self.stored:
+            result.update(vlr_started_at=self.started, verified_vlr_reads=self.reads)
+        return result
+
+    def get(self, url):
+        from requests import HTTPError
+        tag = _vlr_target(url)
+        self.http.vlr_direct = None  # Only this client asks for final URL proof.
+        try:
+            raw = self.http.get(url)
+        except HTTPError as exc:
+            response = exc.response
+            if (tag and self.http.vlr_direct is True and response is not None and response.status_code == 500
+                    and not any(k.lower() == "retry-after" for k in response.headers)
+                    and self.clean and self.reads[1:] == self.stored):
+                self.failed = tag
+            raise
+        self.clean = self.clean and tag is not None and self.http.vlr_direct is True
+        self.reads.append(tag)
+        return raw
+
+    def vlr_stored(self, event, rows):
+        """Listen after the history and coverage commits. Bad evidence can only withhold proof."""
+        try:
+            import re
+            def whole(n, minimum):
+                return type(n) in (int, float) and n >= minimum and float(n).is_integer()
+
+            tag = self.reads[-1]
+            maps = {r["scope"] for r in rows}
+            if (not tag or not tag.startswith("match:" + event + ":") or not rows
+                    or len(rows) != 10 * len(maps) or maps != {f"map{i+1}" for i in range(len(maps))}
+                    or len({(r["scope"], r["player_id"]) for r in rows}) != len(rows)
+                    or any(sum(r["scope"] == m for r in rows) != 10 for m in maps)
+                    or not all(r["event_id"] == "valorant:vlr:" + event and r["context"]["completed"] is True
+                               and re.fullmatch(r"valorant:vlr:[1-9][0-9]{0,11}", r["player_id"])
+                               and whole(r["stats"]["kills"], 0) and whole(r["stats"]["rounds"], 1) for r in rows)):
+                self.clean = False
+            else:
+                self.stored.append(tag)
+        except Exception:
+            self.clean = False
+
+
+def _vlr_tick(tick, root):
+    observer = _VlrArchive()
+    report = tick(root, sport="valorant", catch_up=True, archive_collector=observer.batch)
+    if (report.get("status") == "retry_scheduled" and report.get("kind") == "archive"
+            and report.get("error") == "HTTPError HTTP 500" and getattr(observer, "failed", None)):
+        report["failed_target"] = observer.failed
+    return report
+
+
+
 class SourceRetries:
     """Reconcile transient archive failures against the actual retried target.
 
@@ -107,6 +185,7 @@ class SourceRetries:
         self.due = {}
         self.csv_attempts = {}
         self.split_retries = {}
+        self.vlr_retries = {}
         self.recovered = 0
 
     def update(self, sport, report, state):
@@ -136,6 +215,8 @@ class SourceRetries:
                         and miss.get("held") is False and miss.get("error") == "HttpError"
                         and isinstance(miss.get("series"), str) and miss["series"]):
                     self._track(sport, "kalshi", miss["series"])
+        elif sport == "valorant" and report.get("sport") == sport and report.get("kind") == "archive":
+            self._vlr(report, state)
         elif sport == "nhl" and report.get("sport") == sport and report.get("kind") == "splits":
             tag = report.get("failed_target")
             retry = report.get("retry_at")
@@ -174,6 +255,42 @@ class SourceRetries:
                 self._resolve(sport, report["date"], "index")
                 for key in report["verified_events"]:
                     self._resolve(sport, report["date"], key)
+
+    def _vlr(self, report, state):
+        import re
+        def valid(tag):
+            return isinstance(tag, str) and re.fullmatch(r"(?:page:[1-9][0-9]{0,3}|match:[1-9][0-9]{0,11}:[0-9a-f]{64})", tag)
+
+        if report.get("source_errors") or report.get("deferred") or report.get("unavailable"):
+            return
+        tag, due = report.get("failed_target"), report.get("retry_at")
+        if (state == "failed" and report.get("status") == "retry_scheduled"
+                and report.get("error") == "HTTPError HTTP 500" and not report.get("errors")
+                and valid(tag) and type(due) in (int, float) and 0 < due < float("inf")):
+            self._track("valorant", "vlr", tag)
+            self.vlr_retries[tag] = due
+            return
+        reads, start = report.get("verified_vlr_reads"), report.get("vlr_started_at")
+        fetched, related = report.get("fetched"), report.get("related_details", 0)
+        if not (state == "collected" and report.get("status") == "collected" and report.get("errors") == []
+                and not report.get("error") and not report.get("unplayed_forfeits") and not tag
+                and type(start) in (int, float) and 0 < start < float("inf")
+                and type(fetched) is int and fetched > 0 and type(related) is int and 0 <= related <= 2
+                and type(report.get("archive_page")) is int and 1 <= report["archive_page"] <= 2000
+                and type(report.get("new_rows")) is int and report["new_rows"] >= 0
+                and isinstance(reads, list) and len(reads) == 1 + fetched + related
+                and reads[0] == "page:" + str(report["archive_page"])
+                and all(valid(t) and t.startswith("match:") for t in reads[1:])):
+            return
+        for tag in list(self.vlr_retries):
+            if start >= self.vlr_retries[tag] and tag in reads:
+                del self.vlr_retries[tag]
+                key = ("valorant", "vlr", tag)
+                self.recovered += 1  # repeated outages stay visible
+                self.due[key] -= 1
+                if not self.due[key]:
+                    del self.due[key]
+
 
     def _scoreboard(self, report, state):
         phases = report.get("phases", {})
@@ -293,7 +410,10 @@ def main():
             # Let the durable queue run roster discovery and active-team history
             # as well as the full historical sweep. Selecting only "backfill"
             # stranded those prerequisite jobs after moving history off Render.
-            report=tick(root/'new_sports',sport=a.sport,catch_up=True,include_splits=a.sport in ('cfb','nhl'))
+            if a.sport == "valorant":
+                report = _vlr_tick(tick, root / 'new_sports')
+            else:
+                report=tick(root/'new_sports',sport=a.sport,catch_up=True,include_splits=a.sport in ('cfb','nhl'))
             if a.sport=='cod' and report.get('series_only'):
                 if not series_only:
                     print('::warning title=CoD series scores only::The source published tournament scores without '
