@@ -1,0 +1,270 @@
+"""Keep a skater's finished games for his PrizePicks lines as long as HIS stored rows are the same ones.
+
+nhl_pp_facts compares the two whole history files. On the live service that lost games from reading to reading:
+ * the collector writes a coverage row for every box it reads again, new result or not, and each delivery from GitHub touches
+   the split file: every saved game of every skater was dropped, and one pass (3 s) cannot read them all again;
+ * a skater with more than 256 stored split rows (about four versions of every game) is read past the packed window, which is
+   the only place that marked a history complete: his first-period, shots and power-play lines were never saved at all;
+ * a commit during a pass emptied the file, and 300 s between two passes did too.
+
+Here the pinned read counts one skater's rows through the index (count, newest row id, newest observation). The same three
+numbers = the same rows, in the same append-only table. New rows are looked at one by one: a row for one of the listed
+games, or for any game that could enter the list, or a row that is gone, drops the line to the ordinary reader. Every offer
+still resolves its own skater, team, role, event and start in this pass, exactly as before, and only then may use a value.
+No quote, projection, grade or period proof is stored. A game without a value for a market stays absent, never zero.
+
+SPORTS_NHL_PP_KEEP_1227 ("1" by default). "0" = nhl_pp_facts alone.
+"""
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+import time
+
+from offer_contracts import new_sports_prices as wire
+from .nhl_pp_facts import BAD, Facts, LIMIT, _publish, _raw, retire
+
+VERSION = "keep-1"
+LIFE = 1800              # between two passes. The rows themselves are compared every time a file changed.
+MAX_LINES = wire.MAX_GROUPS + wire.MAX_PERIOD_GROUPS
+MAX_PLAYER = 8192        # bytes of one skater's saved games
+SHOWN = 20               # the reader's own limit: an older game cannot enter a full list
+IMPORTS = 8192           # newest import stamps to compare with this pass's clock
+
+
+def enabled():
+    return os.getenv("SPORTS_NHL_PP_KEEP_1227", "1") == "1"
+
+
+class Source:
+    """One pinned history file. Index reads only: no page with a result is opened, nothing is decided by a name."""
+
+    def __init__(self, view, cutoff):
+        self.stamp, self.alive, self.con = wire.digest(view[0]), view[2], view[3]
+        self.cutoff = cutoff
+        self.marks, self.done = {}, {}
+        self.settled = None
+
+    def _one(self, sql, *args):
+        if not self.alive():
+            raise sqlite3.OperationalError("the pinned read has ended")
+        return self.con.execute(sql, args).fetchone()
+
+    def mark(self, pid):
+        if pid not in self.marks:
+            found = self._one("SELECT COUNT(*),MAX(rowid),MAX(observed) FROM observations INDEXED BY revision_latest "
+                              "WHERE sport='nhl' AND player=?", pid)
+            self.marks[pid] = list(found) if found[0] else None
+        return self.marks[pid]
+
+    def added(self, pid, old):
+        """[(event, start)] of the rows stored since `old`, or None when one of the earlier rows is gone."""
+        now = self.mark(pid)
+        if now == old:
+            return []
+        if not now or not old or now[1] <= old[1]:
+            return None
+        rows = self.con.execute("SELECT event,start FROM observations INDEXED BY revision_latest "
+                                "WHERE sport='nhl' AND player=? AND rowid>?", (pid, old[1])).fetchall()
+        return rows if now[0] == old[0] + len(rows) else None
+
+    def complete(self, pid):
+        """True when no row he already has could become readable later through the clock alone."""
+        if pid not in self.done:
+            mark = self.mark(pid)
+            self.done[pid] = bool(
+                mark and mark[2] <= self.cutoff and self._stamped()
+                and self._one("SELECT MAX(start) FROM observations INDEXED BY player_history "
+                              "WHERE sport='nhl' AND player=?", pid)[0] < self.cutoff)
+        return self.done[pid]
+
+    def _stamped(self):
+        # Import stamps are written in row order. A delivery newer than this pass's own clock is not readable yet.
+        if self.settled is None:
+            if not self._one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_availability'"):
+                self.settled = True
+            else:
+                newest = self._one("SELECT MAX(imported_at) FROM (SELECT imported_at FROM import_availability "
+                                   "ORDER BY rowid DESC LIMIT %d)" % IMPORTS)[0]
+                self.settled = newest is None or newest <= self.cutoff
+        return self.settled
+
+
+def _block(line):
+    """One skater: [binding, id, box mark, split mark, [[event, start, opponent]...], {line key: [split?, [value...]]}]."""
+    binding, pid, box, split, games, offers = json.loads(line)
+    prev = None
+    for eid, start, _ in games:
+        at = wire.ts(start)
+        if not eid.startswith("nhl:nhl:") or (prev is not None and at >= prev):
+            raise ValueError("invalid saved game")
+        prev = at
+    if len({g[0] for g in games}) != len(games) or not games:
+        raise ValueError("repeated saved game")
+    for detail, values in offers.values():
+        if type(detail) is not bool or len(values) != len(games) or not 0 < sum(v is not None for v in values) <= SHOWN:
+            raise ValueError("invalid saved line")
+    return binding, pid, box, split, games, offers
+
+
+def _same_list(added, games, values):
+    """True when none of the added rows can change this line's list."""
+    if added is None:
+        return False
+    if not added:
+        return True
+    listed = [g for g, v in zip(games, values) if v is not None]
+    ids, last = {g[0] for g in listed}, wire.ts(listed[-1][1])
+    return len(listed) == SHOWN and all(eid not in ids and wire.ts(start) < last for eid, start in added)
+
+
+class Kept(Facts):
+    first_reads = True
+
+    def __init__(self, directory, history, at, stop=float("inf")):
+        self.stop = stop                    # end of the comparison, on this pass's own clock
+        self.box = self.rink = None
+        self.lines, self.marks, self.whole, self.spare = [], {}, {}, {}
+        self.again = set()                  # skaters read the ordinary way in this pass
+        self.open, self.stale, self.carried = (None, None), 0, 0
+        self.sound = False
+        super().__init__(directory, history, at)
+        if not self.sound:
+            self.ready.clear()
+            self.spare.clear()
+
+    def _load(self):
+        view = self.read(self.db, self.at, pin=True)
+        if not view:
+            return
+        self.box = Source(view, self.cutoff)
+        view = self.read(self.split, self.at, pin=True) if self.split.is_file() else None
+        self.rink = Source(view, self.cutoff) if view else None
+        self.pinned = self.box.alive, self.rink.alive if self.rink else (lambda: False)
+        try:
+            with self.path.open("rb") as f:
+                checksum, blob = f.read(32), f.read(LIMIT)
+        except FileNotFoundError:
+            return
+        if len(blob) + 32 > LIMIT or checksum != hashlib.sha256(blob).digest():
+            return
+        header, *self.lines = blob.splitlines()
+        version, checked, seen, stamps = json.loads(header)
+        if version != VERSION or not 0 <= wire.ts(self.at) - wire.ts(checked) < LIFE:
+            return
+        self.seen = wire.ts(seen)
+        # Neither file was written: the same rows, without one query.
+        same = stamps == [self.box.stamp, self.rink.stamp if self.rink else None]
+        for i, line in enumerate(self.lines):
+            binding, pid, box, split, games, offers = _block(line)
+            if same:
+                self.marks[binding] = box, split
+            elif time.monotonic() >= self.stop:
+                # Not compared yet: no use in this pass. His earlier marks stay with the line for the next one.
+                self.marks[binding] = box, split
+                for key, (detail, values) in offers.items():
+                    self.spare[key] = detail, i
+                continue
+            else:
+                new = self.box.added(pid, box)
+                more = self.rink.added(pid, split) if self.rink and split else None
+                self.marks[binding] = self.box.mark(pid), self.rink.mark(pid) if self.rink else None
+            for key, (detail, values) in offers.items():
+                if same or (_same_list(new, games, values) and (not detail or _same_list(more, games, values))):
+                    self.ready[key] = detail, i
+                else:
+                    self.stale += 1
+        self.sound = True
+
+    def lookup(self, row, proof, detail, warm):
+        card = super().lookup(row, proof, detail, warm)
+        if card is None and "_game_binding" in row:
+            # He is read the ordinary way now. Note, on this same pinned view, which rows that will be.
+            binding, pid = row["_game_binding"][0], proof["player_id"]
+            self.again.add(binding)
+            try:
+                self.whole[binding, detail] = self.box.complete(pid) and (not detail or self.rink.complete(pid))
+                old = self.marks.get(binding, (None, None))
+                self.marks[binding] = self.box.mark(pid), self.rink.mark(pid) if detail else old[1]
+            except BAD:
+                self.whole[binding, detail] = False
+        return card
+
+    def _games(self, entry, o, proof, binding, detail, key):
+        i = entry[1]
+        if self.open[0] != i:
+            self.open = i, _block(self.lines[i])
+        previous, pid, _, _, games, offers = self.open[1]
+        if (previous != binding or pid != proof["player_id"] or offers[key][0] != detail
+                or not self.seen <= wire.ts(o["observed_at"]) < self.seen + LIFE
+                or wire.ts(games[0][1]) >= wire.ts(self.at) or any(g[0] == proof["event_id"] for g in games)):
+            return
+        return [dict(event_id=g[0], start=g[1], opponent=g[2], value=v)
+                for g, v in zip(games, offers[key][1]) if v is not None]
+
+    def detach(self):
+        self.read = self.pinned = None
+        for source in (self.box, self.rink):
+            if source:
+                source.con = source.alive = None
+
+    def save(self, rows):
+        if not self.box:
+            return 0        # This pass could not pin the file. The last games stay and are compared again before any use.
+        seen = rows[0]["offer"]["observed_at"]
+        people, kept, carried, late = {}, 0, 0, False
+        for row in rows:
+            key, record = row.get("_ladder_key"), row.get("research_log")
+            if not key or row["offer"]["observed_at"] != seen:
+                continue
+            if record and "_game_binding" in row:
+                binding, detail = row["_game_binding"]
+                if row.get("_games_matched") or self.whole.get((binding, detail)):
+                    people.setdefault((binding, record["player_id"]), {})[key] = detail, record["games"]
+            elif not record and (key in self.ready or key in self.spare):
+                # The clock ran out before this current line. Offer its games to the next pass, with the rows they came from.
+                detail, i = self.ready.get(key) or self.spare[key]
+                binding, pid, _, _, games, offers = _block(self.lines[i])
+                if key in self.spare:
+                    if binding in self.again:
+                        continue            # his marks are newer than this line
+                    late = True
+                people.setdefault((binding, pid), {})[key] = detail, [
+                    [*g, v] for g, v in zip(games, offers[key][1]) if v is not None]
+                carried += 1
+        # With a line that was never compared, the next pass must look at the rows even when no file changes.
+        stamps = None if late else [self.box.stamp, self.rink.stamp if self.rink else None]
+        data = bytearray(_raw([VERSION, self.at, seen, stamps]) + b"\n")
+        for (binding, pid), offers in people.items():
+            box, split = self.marks.get(binding, (None, None))
+            first = {}
+            for _, listed in offers.values():
+                for g in listed:
+                    first.setdefault(g[0], g[:3])
+            games = sorted(first.values(), key=lambda g: wire.ts(g[1]), reverse=True)
+            lines = {}
+            for key, (detail, listed) in offers.items():
+                values = {g[0]: g[3] for g in listed}
+                if (box and (split or not detail) and all(g[:3] == first[g[0]] for g in listed)
+                        and all(type(v) in (int, float) and -1000 <= v <= 1000 for v in values.values())):
+                    lines[key] = [detail, [values.get(g[0]) for g in games]]
+            line = _raw([binding, pid, box, split, games, lines])
+            try:
+                _block(line)
+            except BAD:
+                continue
+            if not lines or len(line) > MAX_PLAYER:
+                continue
+            if len(data) + len(line) + 33 > LIMIT or kept + len(lines) > MAX_LINES:
+                break
+            data += line + b"\n"
+            kept += len(lines)
+        self.carried = carried
+        if not kept:
+            retire(self.path.parent)
+            return 0
+        if shutil.disk_usage(self.path.parent).free < 512 * 1024 * 1024:
+            return 0
+        _publish(self.path, data)
+        return kept

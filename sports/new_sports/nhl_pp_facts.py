@@ -35,6 +35,8 @@ def _source(view):
 
 
 class Facts:
+    first_reads = False     # nhl_pp_keep.Kept: every line that needs no read goes before the lines that do
+
     def __init__(self, directory, history, at):
         self.path = directory / NAME
         self.db = directory / "history.db"
@@ -100,27 +102,33 @@ class Facts:
             # Interrupted transactions must take the authoritative fallback.
             if not self.pinned[0]() or (detail and not self.pinned[1]()):
                 return
-            if not self.seen <= wire.ts(o["observed_at"]) < self.seen + wire.LIFE:
+            card = self._games(entry, o, proof, binding, detail, key)
+            if not card:
                 return
-            previous, games = json.loads(entry[1])
-            if previous != binding or not isinstance(games, list) or not 0 < len(games) <= 20:
-                return
-            card = []
-            prev = wire.ts(self.at)
-            ids = {proof["event_id"]}
-            for eid, start, opponent, count in games:
-                if (not eid.startswith("nhl:nhl:") or eid in ids or wire.ts(start) >= prev
-                        or type(count) not in (int, float) or not -1000 <= count <= 1000):
-                    return
-                prev = wire.ts(start)
-                ids.add(eid)
-                card.append(dict(event_id=eid, start=start, opponent=opponent, value=count))
             self.hits += 1
             self.first += o["scope"] == "first_period"
             row["_games_matched"] = True
             return card
         except BAD:
             return
+
+    def _games(self, entry, o, proof, binding, detail, key):
+        if not self.seen <= wire.ts(o["observed_at"]) < self.seen + wire.LIFE:
+            return
+        previous, games = json.loads(entry[1])
+        if previous != binding or not isinstance(games, list) or not 0 < len(games) <= 20:
+            return
+        card = []
+        prev = wire.ts(self.at)
+        ids = {proof["event_id"]}
+        for eid, start, opponent, count in games:
+            if (not eid.startswith("nhl:nhl:") or eid in ids or wire.ts(start) >= prev
+                    or type(count) not in (int, float) or not -1000 <= count <= 1000):
+                return
+            prev = wire.ts(start)
+            ids.add(eid)
+            card.append(dict(event_id=eid, start=start, opponent=opponent, value=count))
+        return card
 
     def detach(self):
         # Filesystem writes happen outside both pinned read transactions.

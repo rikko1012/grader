@@ -277,7 +277,7 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                 relay = relayed.get(path)
                 if relay and len(relay) == 5 and relay[1] == as_of and relay[0] == active.stamp and relay[4]:
                     ready.update(relay[4])
-                return active.stamp, ready, lambda: windows.get(path) is active and active.con.in_transaction
+                return active.stamp, ready, lambda: windows.get(path) is active and active.con.in_transaction, active.con
             read.nhl_fact_source = fact_source
 
             def resident_nhl(path, as_of):
