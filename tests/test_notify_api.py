@@ -66,10 +66,12 @@ def test_who_cannot_get_messages(web, monkeypatch):
     monkeypatch.setattr(notify, "_devices", lambda: SimpleNamespace(has=lambda root, m: True))
     assert "notify" not in me(web, "apple-1") and req(web, "POST", "/api/upgrade/notify", {"on": True}, "apple-1")[0] == 409
     assert req(web, "POST", "/api/upgrade/notify", {"test": True}, "apple-1")[0] == 409 and web["sent"] == []
-    monkeypatch.setenv("SCOUT_NOTIFY_APPLE", "1")                                                   # once that check exists
+    monkeypatch.setenv("SCOUT_NOTIFY_APPLE", "1")                                                   # tests/test_notify_apple_1227.py has the plan itself
     monkeypatch.setattr(notify, "_devices", lambda: None)
+    assert "notify" not in me(web, "apple-1") and req(web, "POST", "/api/upgrade/notify", {"on": True}, "apple-1")[0] == 409      # nothing could reach them
+    monkeypatch.setattr(notify, "_devices", lambda: SimpleNamespace(has=lambda root, m: False, configured=lambda: {"web": True, "apns": False}))
     assert me(web, "apple-1")["notify"]["whop"] is False and req(web, "POST", "/api/upgrade/notify", {"on": True}, "apple-1")[0] == 409
-    monkeypatch.setattr(notify, "_devices", lambda: SimpleNamespace(has=lambda root, m: True))
+    monkeypatch.setattr(notify, "_devices", lambda: SimpleNamespace(has=lambda root, m: True, configured=lambda: {"web": True, "apns": False}))
     st, d, _ = req(web, "POST", "/api/upgrade/notify", {"on": True}, "apple-1")
     assert st == 200 and d["on"] and d["device"] and not d["whop"]
     monkeypatch.setattr(server.Handler, "load_test", lambda self: True)

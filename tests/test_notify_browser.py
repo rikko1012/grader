@@ -185,12 +185,35 @@ def test_who_cannot_get_messages_sees_nothing(browser, site, monkeypatch):  # no
         c.close()
 
 
+@pytest.mark.parametrize("bridge, keys, seen", [(False, True, False), (True, False, False), (True, True, True)])
+def test_a_member_of_apple_s_in_the_app_sees_only_a_switch_that_works(browser, site, monkeypatch, bridge, keys, seen):  # noqa: F811
+    """Versions 1.0 and 1.1 have no push (no bridge, and no Web Push inside an app); a build with push needs Apple's keys on this server."""
+    from types import SimpleNamespace
+    monkeypatch.setenv("SCOUT_NOTIFY_APPLE", "1")
+    monkeypatch.setattr(w, "session", lambda v: {"user": "apple_1", "name": "Apple member", "ok": True, "billing_provider": "apple"} if v else None)
+    monkeypatch.setattr(notify, "_devices", lambda: SimpleNamespace(has=lambda root, m: False, configured=lambda: {"web": True, "apns": keys}))
+    setup = "delete window.PushManager;" + ("window.pgPushOn=1;window.webkit={messageHandlers:{pgPush:{postMessage(){}}}};" if bridge else "")
+    c, p = opened(browser, site, setup=setup)
+    try:
+        p.wait_for_function("window.scoutNotify && window.scoutPush && document.querySelector('#hub-tools-body > *')")
+        if seen:
+            p.locator(TOOLS + " [data-nt=main]").wait_for()
+        p.wait_for_timeout(1500)
+        assert p.evaluate("[scoutPush.can(), scoutNotify.shown()]") == ["app" if bridge else None, seen]
+        assert p.locator(TOOLS).count() == int(seen) and p.errors == []
+        p.locator("[data-v3-bell]").click()
+        p.locator("#sc-bell .sc-bell__head").wait_for()
+        assert p.locator("[data-nt-bell=on]").count() == int(seen)
+    finally:
+        c.close()
+
+
 @pytest.mark.parametrize("answer, on", [("'on'", True), ("'blocked'", False), ("'off'", False)])
 def test_a_phone_that_can_is_asked_only_after_the_tap(browser, site, monkeypatch, answer, on):  # noqa: F811
     from types import SimpleNamespace
     monkeypatch.setenv("SCOUT_NOTIFY_APPLE", "1")
     monkeypatch.setattr(w, "session", lambda v: {"user": "apple_1", "name": "Apple member", "ok": True, "billing_provider": "apple"} if v else None)
-    monkeypatch.setattr(notify, "_devices", lambda: SimpleNamespace(has=lambda root, m: True))
+    monkeypatch.setattr(notify, "_devices", lambda: SimpleNamespace(has=lambda root, m: True, configured=lambda: {"web": True, "apns": True}))
     c, p = opened(browser, site, setup=PUSH % ("'app'", answer))
     try:
         p.locator(TOOLS + " [data-nt=main]").wait_for()

@@ -31,6 +31,14 @@ Rules kept here
   - the first look after switching on, after a restart or after a feed came back is a baseline: nothing is told from it.
   - every number comes from the data. A final number nobody has is left out.
 Ways out: a device of the member (notify_devices.py: web push, iPhone) when there is one, else the member's Whop account.
+
+A plan bought in the iPhone app with Apple (SCOUT_NOTIFY_APPLE=1, off until the owner sets it). Whop knows nothing of it, and what Apple said stands
+only in the member's own sign-in, which this job does not have. So while notifications are on, the table notify_apple keeps the subscription's
+number, its store and Apple's last answer, and apple_purchase.standing() says before every message whether the plan runs. Its rules are there. Here:
+  - "ended" or "unknown" = nothing is sent and nothing is written off: results wait (WAIT_DAYS), and go out when the plan runs again
+  - the row goes when the member switches notifications off or deletes the account, and APPLE_FORGET_S after the plan was over
+  - the number is in no log, no answer to the page and no exception text
+Without the switch there is no such table, and these members are not offered notifications.
 """
 import json
 import os
@@ -48,6 +56,7 @@ KINDS = ("drops", "starred", "results", "saved", "potd")
 FIRST = ("drops", "starred", "results")         # on when a member switches notifications on for the first time
 NIGHT = (22, 8)                                 # quiet from 10 PM to 8 AM on the member's own clock
 OPEN_DAYS = 30                                  # nothing is sent to somebody who has not opened the app for this long
+APPLE_FORGET_S = OPEN_DAYS * 86400              # a plan of Apple's that is over for this long is forgotten: by then OPEN_DAYS stops every message anyway
 FLUSH_S = 45.0
 GAP_S = 0.12                                    # between two sends: Whop documents no limit, so no burst either
 DROP_REST_S = 130                               # a drop still grows while the app puts lines up: told once a bell pass added nothing ...
@@ -84,12 +93,17 @@ TABLES = (
     "CREATE TABLE IF NOT EXISTS notify_told(member TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(member,kind,ref)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS notify_waiting(member TEXT NOT NULL, receipt TEXT NOT NULL, slip TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(member,receipt)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS notify_meta(k TEXT PRIMARY KEY, v TEXT)")
+# apple_purchase.Ticket of a member. heard and word: Apple's last answer. until: paid until, or since when it is over. asked: the job's last question.
+APPLE_TABLE = ("CREATE TABLE IF NOT EXISTS notify_apple(member TEXT PRIMARY KEY, number TEXT NOT NULL, store TEXT NOT NULL, heard REAL NOT NULL, word TEXT NOT NULL, "
+               "until REAL NOT NULL, asked REAL NOT NULL DEFAULT 0) WITHOUT ROWID")
 
 _LOCK = threading.Lock()
 _SAVE = threading.Lock()                        # members' choices are written one after another: many at once would wait for the file by chance
 _ME = {"root": None, "people": None}            # what /me says of a member, without a database read: {member: (live, tz)}
 _OPENED = deque(maxlen=8192)
 _SEEN = {}                                      # member -> the day (UTC) of the last opening that was written down
+_PLANS = deque(maxlen=8192)                     # (member, Ticket) of openings, written by the next round
+_PLAN_SEEN = {}                                 # member -> the day (UTC) an opening last put one there
 _TESTS = {}
 _TEST_SLOTS = threading.BoundedSemaphore(2)
 STATUS = {"flushed_at": None, "sent": 0, "waiting": 0, "paused_until": 0.0, "last_error": None}
@@ -97,6 +111,11 @@ STATUS = {"flushed_at": None, "sent": 0, "waiting": 0, "paused_until": 0.0, "las
 
 def on():
     return os.environ.get(FLAG, "").strip() == "1"
+
+
+def apple_on():
+    """Members who pay through Apple may have notifications too."""
+    return os.environ.get("SCOUT_NOTIFY_APPLE", "").strip() == "1"
 
 
 # ------------------------------------------------------------------------------------------------------------------ store
@@ -127,6 +146,7 @@ def forget(db, member, everything=False):
                 db.execute(f"DELETE FROM {t} WHERE member=?", (member,))
         else:
             db.execute("UPDATE notify_people SET live=0, user='', status='off' WHERE member=?", (member,))
+    _drop_plans(db, "member=?", (member,))
     _known(member, False)
 
 
@@ -176,6 +196,8 @@ def reset():
         _ME.update(root=None, people=None)
     _OPENED.clear()
     _SEEN.clear()
+    _PLANS.clear()
+    _PLAN_SEEN.clear()
     _TESTS.clear()
     _PREFS.clear()
     _SAVED.clear()
@@ -213,6 +235,106 @@ def _renew(db, now):
         db.execute("UPDATE subscriptions SET expires_at=?, sports=? WHERE member=?", (at + OPEN_DAYS * 86400, json.dumps(sports), member))
 
 
+# ------------------------------------------------------------------------------------------------- a plan bought through Apple
+
+def _have_plans(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='notify_apple'").fetchone() is not None
+
+
+def _drop_plans(db, where, args=()):
+    if _have_plans(db):
+        db.execute("PRAGMA secure_delete=ON")           # overwritten, not only unlinked
+        db.execute("DELETE FROM notify_apple WHERE " + where, args)
+
+
+def ticket_of(h, user):
+    """What this member's own request says of their plan, None for everybody Whop knows and while SCOUT_NOTIFY_APPLE is off."""
+    if not user or not apple_on() or str(user).startswith("user_"):
+        return None
+    import apple_purchase
+    import whop_auth
+    return apple_purchase.ticket(h.cookie(whop_auth.COOKIE), user)
+
+
+def remember(h, root, member, user, daily=False):
+    """A request of somebody who pays through Apple and has notifications on: what it says of the plan is written with the next round."""
+    if not user or not apple_on() or str(user).startswith("user_"):
+        return
+    try:
+        day = int(time.time() // 86400)
+        if not me(root, member)["on"] or daily and _PLAN_SEEN.get(member) == day:
+            return
+        held = ticket_of(h, user)
+        if held:
+            if len(_PLAN_SEEN) > 20000:
+                _PLAN_SEEN.clear()
+            _PLAN_SEEN[member] = day
+            _PLANS.append((member, held))
+    except Exception as e:                              # noqa: BLE001 - the page goes on without it, the next opening says it again
+        STATUS["last_error"] = "plan: " + type(e).__name__
+
+
+def _keep_plan(db, member, held):
+    """Written only when it says something newer than the row does."""
+    if held is None:
+        return
+    db.execute(APPLE_TABLE)
+    heard, word, paid = held.said
+    db.execute("INSERT INTO notify_apple(member, number, store, heard, word, until) VALUES(?,?,?,?,?,?) ON CONFLICT(member) DO UPDATE SET number=excluded.number, "
+               "store=excluded.store, heard=excluded.heard, word=excluded.word, until=CASE excluded.word WHEN 'yes' THEN excluded.until ELSE min(until, excluded.until) END "
+               "WHERE excluded.heard > heard", (member, held.number, held.store, heard, word, paid if word == "yes" else heard))
+
+
+def plans(db):
+    """{member: row} of everybody who pays through Apple and has notifications on. Without SCOUT_NOTIFY_APPLE: nobody."""
+    return {r["member"]: r for r in db.execute("SELECT * FROM notify_apple")} if apple_on() and _have_plans(db) else {}
+
+
+def _runs(db, r, ask=True):
+    """The plan of this row runs (apple_purchase.standing). Never waits for Apple. ask=False: nothing is to be sent. What is known by now is written
+    down (the commit is the caller's), and Apple is asked only when a notice of its own came."""
+    import apple_purchase
+
+    def claim(before):                                  # one question, however many processes there are
+        if not ask and before <= time.time() - apple_purchase.RECHECK_S:
+            return False
+        got = db.execute("UPDATE notify_apple SET asked=? WHERE member=? AND asked<=?", (time.time(), r["member"], before)).rowcount
+        db.commit()
+        return got == 1
+    try:
+        said = (r["heard"], r["word"], r["until"] if r["word"] == "yes" else 0)
+        word, newest = apple_purchase.standing(apple_purchase.Ticket(r["number"], r["store"], said, r["asked"]), claim)
+        if newest[0] > r["heard"]:
+            _keep_plan(db, r["member"], apple_purchase.Ticket(r["number"], r["store"], newest))
+            if ask:
+                db.commit()
+        return word == "runs"
+    except Exception as e:                              # noqa: BLE001 - nobody can say it now: no message, and what waits goes on waiting
+        STATUS["last_error"] = "plan: " + type(e).__name__
+        return False
+
+
+def _tidy_plans(db, now):
+    """Once a round: what the openings, Apple's notices and the last questions brought, and away with every row that is no longer needed. A notice is
+    only in memory: asked about now and written down in the next round, a refund is not forgotten by a restart before the next message."""
+    if not apple_on():
+        if _have_plans(db):                             # switched off again: so is what was kept for it
+            db.execute("PRAGMA secure_delete=ON")
+            db.execute("DROP TABLE notify_apple")
+        _PLANS.clear()
+        return
+    while _PLANS:
+        member, held = _PLANS.popleft()
+        if db.execute("SELECT 1 FROM notify_people WHERE member=? AND live=1", (member,)).fetchone():
+            _keep_plan(db, member, held)
+    if _have_plans(db):
+        db.commit()
+        for r in plans(db).values():
+            _runs(db, r, ask=False)
+        _drop_plans(db, "until < ? OR member NOT IN (SELECT member FROM notify_people WHERE live=1)", (now - APPLE_FORGET_S,))
+        db.commit()
+
+
 # ----------------------------------------------------------------------------------------------------------- the settings
 
 def _devices():
@@ -236,10 +358,9 @@ def possible():
 
 
 def served(user):
-    """Whether this member may have notifications at all. Whop says whether a Whop plan still runs. For a plan bought through Apple nobody here can
-    say it (it is only in the phone's own sign-in): until that check exists (then SCOUT_NOTIFY_APPLE=1) these members are not offered the switch and
-    get no message."""
-    return str(user or "").startswith("user_") or (bool(user) and os.environ.get("SCOUT_NOTIFY_APPLE", "").strip() == "1")
+    """Whether this member may have notifications at all. Whop says whether a Whop plan still runs. For a plan bought through Apple Apple is asked
+    (_runs), but only with SCOUT_NOTIFY_APPLE=1: without it these members are not offered the switch and get no message."""
+    return str(user or "").startswith("user_") or (bool(user) and apple_on())
 
 
 def ways(root, member, user):
@@ -291,17 +412,18 @@ def clean(d):
     return d
 
 
-def change(root, member, user, sports, d, now=None):
-    """Saves the member's own choice. -> the settings. What is switched on is told from this moment on, never what was there before."""
+def change(root, member, user, sports, d, now=None, held=None):
+    """Saves the member's own choice. -> the settings. What is switched on is told from this moment on, never what was there before.
+    held: ticket_of() this request, written in the same step as the choice."""
     if not _SAVE.acquire(timeout=10):
         raise sqlite3.OperationalError("busy")
     try:
-        return _change(root, member, user, sports, d, now)
+        return _change(root, member, user, sports, d, now, held)
     finally:
         _SAVE.release()
 
 
-def _change(root, member, user, sports, d, now):
+def _change(root, member, user, sports, d, now, held):
     import workspace_alerts as wa
     now = time.time() if now is None else now
     sports = sorted(sports)
@@ -336,6 +458,8 @@ def _change(root, member, user, sports, d, now):
                 db.execute(f"DELETE FROM {t} WHERE member=?", (member,))
         if not p["kinds"].get("results"):
             db.execute("DELETE FROM notify_waiting WHERE member=?", (member,))
+        if p["on"]:
+            _keep_plan(db, member, held)
         out = _doc(root, db, member, user, now)
     _known(member, p["on"], p["tz"])
     return out
@@ -765,6 +889,7 @@ def before(root, store, now=None):
     with connect(root) as db:
         _adopt(db, now)
         _renew(db, now)
+        _tidy_plans(db, now)
         folk = {r[0]: (bool(r[1]), r[2]) for r in db.execute("SELECT member, live, tz FROM notify_people")}
     with _LOCK:
         if _ME["root"] == str(root) and _ME["people"] is not None:
@@ -804,7 +929,7 @@ def look(root, store, rows, seen, stars, access, now=None, after="", sports=None
         folk = people(db, now)
         first = {r[0] for r in db.execute("SELECT DISTINCT member FROM notify_waiting")}    # their results go first, the match stays for the next look
         subs = db.execute("SELECT * FROM subscriptions WHERE member>? AND expires_at>? ORDER BY member LIMIT 100", (after, now)).fetchall()
-        differences, near = None, {}
+        differences, near, paid = None, {}, plans(db)
         for sub in subs:
             m = sub["member"]
             out["scanned"] += 1
@@ -813,7 +938,7 @@ def look(root, store, rows, seen, stars, access, now=None, after="", sports=None
             if p is None or (sports is not None and not set(json.loads(sub["sports"])) <= sports):
                 continue
             mine = prefs_of(store, m, now)
-            if not mine["alerts"] or not allowed(p["user"], access):
+            if not mine["alerts"] or not allowed(p["user"], access, db, paid.get(m)):
                 continue
             night = quiet(p, now)
             if not night and (m in first or (p["kinds"].get("starred") and _star_due(db, m, mine["watch"], events, now))):
@@ -865,9 +990,11 @@ def _star_due(db, member, watch, events, now):
     return False
 
 
-def allowed(user, access):
-    """The member still has a plan: Whop is asked (whop_auth.has_access keeps its answers). See served() for a plan bought through Apple."""
-    return bool(access(user)) if str(user).startswith("user_") else served(user)
+def allowed(user, access, db=None, plan=None):
+    """The member still has a plan: Whop is asked (whop_auth.has_access keeps its answers), or Apple about the row of plans() (_runs)."""
+    if str(user).startswith("user_"):
+        return bool(access(user))
+    return served(user) and plan is not None and _runs(db, plan)
 
 
 def _potd_today(now):
@@ -919,7 +1046,7 @@ def flush(root, store, access, now=None, budget=FLUSH_S, gap=GAP_S, whop=None, c
     for m in [m for m, s in _SAVED.items() if now - s["at"] > cooldown]:
         del _SAVED[m]
     with connect(root) as db:
-        folk = people(db, now)
+        folk, paid = people(db, now), plans(db)
         waiting = {}
         for r in db.execute("SELECT member, receipt, slip FROM notify_waiting ORDER BY member, at"):
             waiting.setdefault(r[0], []).append((r[1], r[2]))
@@ -960,8 +1087,8 @@ def flush(root, store, access, now=None, budget=FLUSH_S, gap=GAP_S, whop=None, c
                 db.commit()
             note = plan(p, prefs_of(store, m, now), now, mine, len({at for (k, _), at in mine.items() if k == "drop" and at > now - 86400}),
                         results, starred.get(m) or {}, _SAVED.get(m), potd, drops)
-            if note is None or not allowed(p["user"], access):
-                continue
+            if note is None or not allowed(p["user"], access, db, paid.get(m)):
+                continue                                                                  # nothing is taken from the ledger yet: results wait
             state = _tell(db, root, p, note, now, whop)
             if state == "limited":
                 out["left"] = len(todo) - n
@@ -1099,13 +1226,28 @@ def _who(h, member, scratch):
     return sess.get("user") if sess.get("ok") else None
 
 
+def _reach(h):
+    """This server can send to devices of the kind this page is open on: the iPhone app gets Apple's push only, a browser its own. What the device
+    itself can do is the page's to know (window.scoutPush.can)."""
+    nd = _devices()
+    return bool(nd and nd.configured().get("apns" if "PropGraderApp/" in (h.headers.get("User-Agent") or "") else "web"))
+
+
 def features(h, member, scratch, root):
-    """What /me says: absent = no notifications for this page (the switch is off, or nobody signed in)."""
+    """What /me says: absent = no notifications for this page (the switch is off, or nobody signed in, or somebody without Whop whom no message
+    could reach here)."""
     if not on():
         return {}
     try:
         user = _who(h, member, scratch)
-        return {"notify": {"whop": whop_way(user), **me(root, member)}} if user and served(user) else {}
+        if not user or not served(user):
+            return {}
+        doc = {"whop": whop_way(user), **me(root, member)}
+        if not str(user).startswith("user_"):
+            if not doc["on"] and not _reach(h):
+                return {}
+            remember(h, root, member, user, daily=True)
+        return {"notify": doc}
     except Exception:                                   # noqa: BLE001 - the page opens without it
         return {}
 
@@ -1115,6 +1257,7 @@ def get(h, srv, q, member, scratch, name):
     user = _who(h, member, scratch)
     if not user:
         return h.send(200, {"on": False, "kinds": {k: k in FIRST for k in KINDS}, "quiet": True, "tz": None, "whop": False, "device": False, "status": "off"})
+    remember(h, api.data_dir(), member, user)
     return h.send(200, settings(api.data_dir(), member, user))
 
 
@@ -1144,7 +1287,7 @@ def post(h, srv, q, member, scratch, name, n):
     if d.get("on") and not way["whop"] and not way["device"]:
         return h.send(409, {"error": "This device cannot get notifications yet."})
     try:
-        out = change(root, member, user, [s for s, yes in api.access(h, srv, q).items() if yes], d)
+        out = change(root, member, user, [s for s, yes in api.access(h, srv, q).items() if yes], d, held=ticket_of(h, user))
     except sqlite3.OperationalError:
         return h.send(503, {"error": "Not saved. Try again in a moment."}, headers={"Retry-After": "3"})
     wa.start(srv)
