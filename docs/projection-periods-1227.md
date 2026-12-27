@@ -126,6 +126,8 @@ Absolute error, new minus old, by thirds of today's average (rows as tested; the
   today's (log loss +.0042, .0003 to .0081), and the middle third alone is not certain. Decided after the split was read; it only takes away.
 - Elsewhere the log loss of the printed chance was lower in every third, also in the low ones that are left out. In NFL rushing yards the
   high third is even (-.0002).
-- The bounds were read off the test itself, so the gain of the rows that remain is likely a little flattered.
+- The lower bounds come from the test itself, so the gain of the rows that remain is likely a little flattered. New games must confirm
+  them: they are not proven until the same split holds on games after Dec 12 2026.
 - Added after a look at the board: no number under the smallest full-game forecast of the test, and none that would put a player's first
   quarter above his first half where one of the two keeps today's average. Before this 21 of 423 players on the Dec 23 board had that.
+- The letter follows the new chance: a row can go from B or C to Lean (on the Dec 23 board 9 NFL and 14 NBA rows). None is left without a grade.

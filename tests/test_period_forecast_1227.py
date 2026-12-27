@@ -279,3 +279,23 @@ def test_the_letter_ceiling_is_the_clamp_of_the_recent_games(monkeypatch, sport,
     assert g.view(r)["scout"]["grade"] == "B" and g.view(r)["scout"]["p_side"] > .6
     monkeypatch.setattr(pf, "PROVEN", True)
     assert g.view(r)["scout"]["grade"] == "A"
+
+
+@pytest.mark.parametrize("why", ["forecast hours old", "chance withheld", "ruled out", "starter changed"])
+def test_a_withheld_full_game_forecast_gives_no_number(monkeypatch, why):
+    """An old forecast is no longer sent with the line (snapshots.league_stale); every other hold travels as a code on the quote."""
+    import workspace_sports as ws
+    monkeypatch.setenv(FLAG, "1")
+    fc = {"f1": {"m": "sm-1", "mu": 21.4, "po": .5, "pu": .5, "pp": 0., "tp": 1}}
+    doc = {"events": {"e1": {"start_utc": "2027-04-30T18:00:00Z"}}, "stats": {}, "fc": fc}
+    m = {"e": "e1", "pid": "p1", "n": "Test Guard", "st": "points", "tm": "SA", "k": "e1|p1|points|full_game"}
+    q = {"p": "underdog", "l": 20.5, "v": "balanced", "o": [1, 1], "r": "r1", "f": "f1", "x": {}}
+    assert ws.record_of("nba", doc, m, q, {})[1]["pj"] == 21.4
+    held = dict(q, f=None) if why == "forecast hours old" else dict(q, x={"b": {"chance withheld": "unsupported", "ruled out": "av_out", "starter changed": "starter_change"}[why], "t": why, "wh": 1})
+    x = ws.record_of("nba", doc, m, held, {})[1]
+    assert not x.get("pj") and pf.full_games({1: x}) == {}
+    # another app's line of the same player, not held yet, does not bring the number back; an old forecast is missing from every line
+    fresh = ws.record_of("nba", doc, m, dict(q, p="prizepicks", r="r2"), {})[1]
+    if why != "forecast hours old":
+        assert pf.full_games({1: x, 2: fresh}) == {}
+    assert listed(monkeypatch, pj=x.get("pj")) == listed(monkeypatch, "0")
