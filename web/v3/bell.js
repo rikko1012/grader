@@ -119,7 +119,7 @@
   function numbers(r, H) {
     if (!r) return null;
     var sc = r.scout || {}, p = chanceOf(r), e = null;
-    var sold = sc.offer_fact && sc.offer_fact.actionable === false && sc.grade === 'D';     /* os-l1: a letter for reading, never one of Grader's picks */
+    var sold = sc.offer_fact && sc.offer_fact.actionable === false && sc.grade === 'D';     /* os-l1: a letter for reading, never a pick */
     if (sold) p = null;
     try { e = H && H.edge ? H.edge(r) : null; } catch (err) { e = null; }
     var ok = e && num(e.v);
