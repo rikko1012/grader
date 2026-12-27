@@ -93,8 +93,8 @@ def person(pid, tds, plays=12, games=8, opp="251"):
     return proof, lambda _: rows
 
 
-def row(stat, line=.5, scope="full_game"):
-    return dict(offer=dict(stat=stat, scope=scope, variant="standard", line=line))
+def row(stat, line=.5, scope="full_game", usual=60):
+    return dict(offer=dict(stat=stat, scope=scope, variant="standard", line=line), research_log=dict(point=dict(projection=usual)))
 
 
 def finish(b, rows):
@@ -175,6 +175,16 @@ def test_an_average_across_the_line_is_shown_as_the_middle_game():
         for p in got:
             assert (p["projection"] > p["line"]) == (p["p_over"] > .5)
         assert got[2]["projection"] <= got[0]["projection"] and got[3]["projection"] <= got[1]["projection"]
+
+
+def test_a_small_average_stays_for_volume_and_not_for_touchdowns():
+    proof, prior = person("cfb:espn:1", 1)
+    for stat, scope, low, high in (("rec", "q1", .29, .3), ("rush_yds", "q1", 4.9, 5), ("rush_yds", "first_half", 7.9, 8), ("rush_rec_td", "full_game", None, 0)):
+        for usual, there in ((low, False), (high, True)):
+            if usual is not None:
+                b, r = cp.Board(stamp(0)), row(stat, .5, scope, usual)
+                b.add(r, proof, prior)
+                assert bool(finish(b, [(r, "cfb:espn:1")])[0]) is there
 
 
 def test_too_few_games_or_a_damaged_box_give_nothing():

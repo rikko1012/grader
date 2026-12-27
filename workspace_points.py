@@ -30,13 +30,16 @@ def attach(record, point):
 _YARDS = "Volume and yards a play from the last {n} games. Half of his games should land above the projection."
 _TD = "Touches and touchdowns a touch from the last {n} games, and the opponent."
 _SPAN = "Full-game volume from the last {n} games and the usual share of this period. Half of his games should land above the projection."
-FORECASTS = {"cfb-yards-1": ("SPORTS_PROJ_CFBYARDS_1227", "cfb", {("full_game", s): _YARDS for s in ("rush_yds", "rec_yds", "rush_rec_yds")}),
+FORECASTS = {"cfb-yards-1": ("SPORTS_PROJ_CFBYARDS_1227", "cfb", {("full_game", s): _YARDS for s in ("rush_yds", "rec_yds")}),
              "cfb-td-1": ("SPORTS_PROJ_CFBTD_1227", "cfb", {
                  ("full_game", "rush_rec_td"): _TD, ("first_half", "rec_td"): _TD, ("first_half", "rush_td"): _TD,
                  ("full_game", "first_td_scorer"): "His share of the touchdowns expected in this game, from the last {n} games. "
                                                    "The listed players of a game together never pass 100%."}),
              "cfb-span-1": ("SPORTS_PROJ_CFBPERIODS_1227", "cfb", {(p, s): _SPAN for p, s in (("q1", "rec"), ("q1", "rush_yds"), ("first_half", "rush_yds"))})}
 
+# False: not proven on settled lines yet, so its rows carry no better letter than recent games alone can give (grade_every.form_letter).
+# True lifts that for the one part.
+PROVEN = {"cfb-yards-1": False, "cfb-td-1": False, "cfb-span-1": False}
 
 NO_STAKE = "The model gives this line no stake. Stake 0U."
 

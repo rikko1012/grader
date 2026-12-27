@@ -22,6 +22,13 @@ Chances  lines: half numbers next to .7, .85, 1 and 1.15 times history-p1, and f
 Attach   a stat is attached only if, for regular players in the test weeks, (1) error minus history-p1's has an upper bound below 0,
          (2) error is no higher than the control's, (3) log loss minus today's has an upper bound below 0, and (4) for all players
          the error is no higher than history-p1's. Otherwise members keep what they have.
+After    AN INDEPENDENT CHECK (Dec 27 2026) reproduced the numbers and added two limits. Under an average of 20 yards the new number was the
+the look worse one for both stats, so the average stays there. rush_rec_yds is NOT attached: a game without a carry or without a catch was left out
+         (39% of the regular players' games), so its number stands too high; with them only 42% of games end above it.
+         Next look at rush_rec_yds, written down before any later game: where the box is complete and lists him in one of rushing, receiving and
+         passing, a category that lists other players of his team but not him is a real 0 (played, no carry); where his team's category is
+         missing altogether the game stays out. Games from Dec 28 2026 on, once, when 150 have results, settings of Dec 27, rules (1) - (4)
+         and as (5) 47 to 53% of the results above the middle. Until then the average stays.
 Lines    real settled lines are not in this job. scripts/judge_cfb_yards_1227.py does that locally if the history file is allowed there.
 """
 import collections

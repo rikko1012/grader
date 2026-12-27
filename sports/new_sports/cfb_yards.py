@@ -37,7 +37,8 @@ VERSION = "cfb-yards-1"
 KINDS = {"rec": ("rec", "rec_yds"), "rush": ("rush_att", "rush_yds"), "pass": ("pass_att", "pass_yds")}
 PARTS = {"rec": ("rec",), "rec_yds": ("rec",), "rush_yds": ("rush",), "pass_yds": ("pass",),
          "rush_rec_yds": ("rush", "rec"), "pass_rush_yds": ("pass", "rush")}
-ATTACHED = ("rush_yds", "rec_yds", "rush_rec_yds")                      # the stats that passed; the others keep the average
+ATTACHED = ("rush_yds", "rec_yds")                                      # the stats that passed; the others keep the average
+USUAL = 20                                                               # an average under this stays: there it was the closer number (rushing by .82 yards, receiving by .36)
 GAMES = 20
 LEAST = 3
 PULL = .46                                                               # = cfb_role.PULL: the shown log-odds are drawn to 50%
@@ -228,10 +229,14 @@ class Board:
     def _wants(self, o):
         return o.get("scope") == "full_game" and o["stat"] in ATTACHED
 
+    def _usual(self, row):
+        """The average is one this forecast beat."""
+        return ((row.get("research_log") or {}).get("point") or {}).get("projection", 0) >= USUAL
+
     def add(self, row, proof, prior):
-        """Before the row's log is stored. A row this cannot forecast keeps the average."""
+        """After the row got its log. A row this cannot forecast keeps the average."""
         o = row["offer"]
-        if not self._wants(o) or o.get("variant") != "standard" or "forecast" in row or type(o.get("line")) not in (int, float):
+        if not self._wants(o) or not self._usual(row) or o.get("variant") != "standard" or "forecast" in row or type(o.get("line")) not in (int, float):
             return
         began = time.perf_counter()
         try:

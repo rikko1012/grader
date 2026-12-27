@@ -31,6 +31,9 @@ from .cfb_yards import GAMES, LEAST, Catches, _gamma_cdf
 PARTS = {"td": ("SPORTS_PROJ_CFBTD_1227", "cfb-td-1", {("full_game", "rush_rec_td"), ("full_game", "first_td_scorer"),
                                                      ("first_half", "rec_td"), ("first_half", "rush_td")}),
          "span": ("SPORTS_PROJ_CFBPERIODS_1227", "cfb-span-1", {("q1", "rec"), ("q1", "rush_yds"), ("first_half", "rush_yds")})}
+# an average under this stays: for these three the study's regular players begin here, and under it the chance was no better than the player's
+# own record. The touchdown lines were better for everyone.
+USUAL = {("q1", "rec"): .3, ("q1", "rush_yds"): 5, ("first_half", "rush_yds"): 8}
 
 TD = {"rush": ("rush_att", "rush_td"), "rec": ("rec", "rec_td"), "pass": ("pass_att", "pass_td")}
 
@@ -181,6 +184,10 @@ class Board(cy.Board):
 
     def _wants(self, o):
         return (o.get("scope"), o["stat"]) in self.want and (o["stat"] != "first_td_scorer" or o.get("line") == .5)
+
+    def _usual(self, row):
+        o = row["offer"]
+        return ((row.get("research_log") or {}).get("point") or {}).get("projection", 0) >= USUAL.get((o["scope"], o["stat"]), 0)
 
     def _person(self, proof, seen):
         number = lambda v: type(v) in (int, float) and math.isfinite(v)
