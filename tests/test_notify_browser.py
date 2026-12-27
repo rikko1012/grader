@@ -141,7 +141,7 @@ def test_turn_on_from_the_bell(browser, site):  # noqa: F811
 
 def test_who_cannot_get_messages_sees_nothing(browser, site, monkeypatch):  # noqa: F811
     monkeypatch.setattr(w, "session", lambda v: {"user": "apple_1", "name": "Apple member", "ok": True, "billing_provider": "apple"} if v else None)
-    c, p = opened(browser, site)
+    c, p = opened(browser, site, setup=";delete window.PushManager")                 # and a browser without notifications of its own
     try:
         p.locator("#hub-tools-body .v3-acct").wait_for()
         p.wait_for_timeout(800)

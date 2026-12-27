@@ -17,7 +17,7 @@
     ['saved', 'Saved filters', 'When a new line matches one of your saved filters'],
     ['potd', 'Pick of the Day', 'When the pick of the day is out']
   ];
-  var S = {doc: null, sure: null, want: null, busy: false, next: null, asked: false, say: '', bad: false, dev: null, nodes: {}};
+  var S = {doc: null, sure: null, want: null, busy: false, saves: 0, next: null, asked: false, say: '', bad: false, dev: null, nodes: {}};
   var GEAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>';
 
   function feature() {
@@ -44,8 +44,10 @@
   function load() {
     if (S.asked) return;
     S.asked = true;
+    var saves = S.saves;
     Promise.all([call(), device()]).then(function (a) {
-      if (!S.busy) S.doc = S.sure = a[0];
+      if (!S.busy && S.saves === saves) S.doc = S.sure = a[0];
+      else if (!S.sure) S.sure = a[0];                  /* something was saved meanwhile: that answer is newer than this one */
       paint();
     }, function (e) { S.asked = false; tell(e.message, true); });
   }
@@ -66,7 +68,7 @@
     S.busy = true; paint();
     call(change).then(function (d) {
       var more = S.next;
-      S.busy = false; S.next = null; S.want = null; S.doc = S.sure = d;
+      S.busy = false; S.saves++; S.next = null; S.want = null; S.doc = S.sure = d;
       if (more) save(more, done); else tell(done || '');
     }, function (e) { S.busy = false; S.next = null; S.want = null; S.doc = S.sure; tell(e.message, true); });
   }
