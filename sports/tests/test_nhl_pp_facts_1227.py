@@ -6,9 +6,16 @@ import sqlite3
 import pytest
 
 from offer_contracts import new_sports_prices as wire, nhl_period
-from sports.new_sports import member_research, nhl_pp_facts as facts, nhl_sources, store
+from sports.new_sports import member_research, nhl_pp_facts as facts, nhl_pp_keep, nhl_sources, store
 from sports.tests.nhl_period_case import details
 from sports.tests.test_pp_nhl_period_research_1226 import NOW, offer, setup, rows, attach
+
+
+@pytest.fixture(autouse=True, params=["0", "1"], ids=["files", "skater"])
+def rule(request, monkeypatch):
+    """Every guard of the first refresh rule also holds when each skater's own rows are compared."""
+    monkeypatch.setenv("SPORTS_NHL_PP_KEEP_1227", request.param)
+    return nhl_pp_keep.Kept if request.param == "1" else facts.Facts
 
 
 @pytest.fixture
@@ -65,7 +72,7 @@ def test_later_verified_publication_without_player_reads(db, monkeypatch):
 
 @pytest.mark.parametrize("fault", ["revision", "role", "id", "missing", "duplicate", "team",
                                    "late", "old", "shift", "off", "price", "truncated", "origin"])
-def test_changed_terms_or_loss_of_binding_never_use_old_period(db, monkeypatch, fault):
+def test_changed_terms_or_loss_of_binding_never_use_old_period(db, monkeypatch, fault, rule):
     _, old = publish(db)
     assert old[1]["research_log"]["games"]
     events, players = member_research.discover.load()
@@ -86,7 +93,7 @@ def test_changed_terms_or_loss_of_binding_never_use_old_period(db, monkeypatch, 
     elif fault == "team":
         players[0]["team_id"] = 2
     elif fault == "late":
-        now += timedelta(seconds=wire.LIFE)
+        now += timedelta(seconds=nhl_pp_keep.LIFE if rule is nhl_pp_keep.Kept else wire.LIFE)
         new["observed_at"] = wire.iso(now.timestamp()-1)
     elif fault == "old":
         now = NOW - timedelta(seconds=5)
@@ -163,14 +170,14 @@ def test_future_unavailable_correction_does_not_freeze_prior_games(db):
     assert all("research_log" not in r for r in current[1:])
 
 
-def test_tight_disk_or_memo_write_failure_does_not_lose_active_logs(db, monkeypatch):
+def test_tight_disk_or_memo_write_failure_does_not_lose_active_logs(db, monkeypatch, rule):
     monkeypatch.setattr(facts.shutil, "disk_usage", lambda p: type("Disk", (), {"free": 0}))
     first, old = publish(db)
     assert not (db / facts.NAME).exists() and not first["counts"]["nhl_pp_facts_kept"]
     assert len(old) == 5 and all(r["research_log"] for r in old)
     def fail(*args):
         raise OSError()
-    monkeypatch.setattr(facts.Facts, "save", fail)
+    monkeypatch.setattr(rule, "save", fail)
     final, current = publish(db, 30)
     assert final["counts"]["nhl_pp_fact_errors"] == 1
     assert all(r["research_log"] for r in current)
@@ -199,7 +206,7 @@ def test_complete_withdrawal_breaks_the_previous_slate(db, monkeypatch, change):
 
 
 @pytest.mark.parametrize("end", ["base", "splits"])
-def test_aborted_transaction_during_replay_returns_to_regular_selection(db, monkeypatch, end):
+def test_aborted_transaction_during_replay_returns_to_regular_selection(db, monkeypatch, end, rule):
     publish(db)
     real = nhl_sources.open_window
     target = db/"history.db" if end == "base" else db/"splits"/"history.db"
@@ -208,13 +215,13 @@ def test_aborted_transaction_during_replay_returns_to_regular_selection(db, monk
         if path == target:
             live["con"] = con
         return real(path, before, con)
-    original = facts.Facts._load
+    original = rule._load
     def interrupt(self):
         original(self)
         assert self.ready
         live["con"].rollback()
     monkeypatch.setattr(nhl_sources, "open_window", bind)
-    monkeypatch.setattr(facts.Facts, "_load", interrupt)
+    monkeypatch.setattr(rule, "_load", interrupt)
     doc, fresh = publish(db, 30)
     assert doc["counts"]["nhl_pp_fact_hits"] == (1 if end == "splits" else 0)
     assert all(r["research_log"] for r in fresh)
