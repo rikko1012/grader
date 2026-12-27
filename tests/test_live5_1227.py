@@ -157,6 +157,28 @@ def test_without_room_no_other_board_is_built_for_open_pages(lines, monkeypatch)
     assert built == ["get_board", "get_book_board"]
 
 
+def test_the_look_of_an_open_page_gives_way_to_a_members_own_read(lines, monkeypatch):
+    """nobody waits for it: its builds are optional ones that leave the last slot free, and the mark ends with the look, also after an error"""
+    import background_turn
+    import league_ready
+    import membudget
+    marks, mark = [], lambda: getattr(background_turn.LOCAL, "discovery", False)
+    monkeypatch.setattr(league_ready, "on", lambda: False)
+    monkeypatch.setattr(membudget, "optional_room", lambda *a: True)
+    for name in ("get_board", "get_book_board"):
+        monkeypatch.setattr(workspace_api, name, lambda *a: marks.append(mark()))
+    workspace_api._live_board(None, None, "cs2")
+    workspace_api._live_board(None, None, "nba:novig")
+    assert marks == [True, True] and not mark()
+
+    def broken(*a):
+        raise RuntimeError("no board")
+    monkeypatch.setattr(workspace_api, "get_board", broken)
+    with pytest.raises(RuntimeError):
+        workspace_api._live_board(None, None, "cs2")
+    assert not mark()
+
+
 def test_a_withdrawn_board_is_not_led_on(env, lines, monkeypatch):
     import book_providers
     import workspace_books

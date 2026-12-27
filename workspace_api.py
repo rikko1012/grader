@@ -2659,20 +2659,23 @@ def get_live(h, srv, q, member, scratch, name):
 
 def _live_board(h, srv, key):
     """(live_lines' pump: nobody waits) A board an open page shows, by the calls a member's read makes. One that is kept ready is made again
-    by its own background pass, not here; the others only while there is room for optional work."""
+    by its own background pass, not here; the others only while there is room for optional work. Nobody waits for it, so it never takes
+    the last build slot from a member's own read (background_turn.discovery)."""
+    import background_turn
     import league_ready
     import membudget
     import workspace_ready
-    sport, _, book = key.partition(":")
-    if book:
-        return get_book_board(h, srv, {"sport": sport, "book": book}, None, False, None) if membudget.optional_room() else None
-    if sport in league_ready.SPORTS and league_ready.on():
-        go = league_ready.look(sport)
-    elif sport in workspace_ready.SPORTS and workspace_ready.on():
-        go = workspace_ready.look(srv, sport, _league_board)
-    else:
-        go = membudget.optional_room()
-    return get_board(h, srv, {"sport": sport}, None, False, None) if go else None
+    with background_turn.discovery():
+        sport, _, book = key.partition(":")
+        if book:
+            return get_book_board(h, srv, {"sport": sport, "book": book}, None, False, None) if membudget.optional_room() else None
+        if sport in league_ready.SPORTS and league_ready.on():
+            go = league_ready.look(sport)
+        elif sport in workspace_ready.SPORTS and workspace_ready.on():
+            go = workspace_ready.look(srv, sport, _league_board)
+        else:
+            go = membudget.optional_room()
+        return get_board(h, srv, {"sport": sport}, None, False, None) if go else None
 
 
 def get_board_first(h, srv, q, member, scratch, name):
