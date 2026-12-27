@@ -4673,6 +4673,25 @@ def _gen_current(body, sports):
     return datetime.now(timezone.utc).timestamp() < end and stamp == _gen_publication(sports)
 
 
+def _gen_same_cs2(sources, slips):
+    """Pin a CS2 republication only if both the published bytes and the
+    private rows agree. Keep the original clock and pool selection. This is
+    a bounded check on the leader only, never on cached answers."""
+    cut = sources.get("cs2")
+    if not cut or not cut.get("_selection") or cut.get("gen") == _SNAP.get("gen"):
+        return sources
+    if not slips or any(leg.get("model_staked") is not True for slip in slips for leg in slip["legs"]):
+        return sources
+    live = dict(_SNAP)
+    index = cut.get("index")
+    if (not isinstance(cut.get("body"), bytes) or not cut["body"] or cut["body"] is not live.get("body")
+            or not isinstance(index, dict) or not 0 < len(index) <= 2048
+            or any(cut.get(k) != live.get(k) for k in ("ua", "held_stats", "hold_rev", "price_due", "feeds"))
+            or index != live.get("index")):
+        return sources
+    return dict(sources, cs2=dict(cut, gen=live["gen"], index=live["index"]))
+
+
 def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=None):
     """mode (bm-1, /generate with a build mode only): workspace_build_modes.settings' own; None = the batch as it always was."""
     now = datetime.now(timezone.utc)
@@ -4705,9 +4724,28 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
             return "mode_" + mode["mode"]
         return None
 
+    # Cold NBA/NFL grading can span several CS2 publications. Take the
+    # shortest-lived snapshot last, once, then consume the same pools in
+    # the original order for ranking, reserve selection and provenance.
+    mixed = (log and mode is None and view is None and view_cuts is None and ev_doc is None
+             and "cs2" in o["sports"] and any(s in AGED_SPORTS for s in o["sports"])
+             and all(s in ("cs2", "lol", "nba", "nfl") for s in o["sports"]))
+    staged = {}
+    if mixed:
+        for sport in o["sports"]:
+            if sport != "cs2":
+                at, counts, cuts = {}, {}, {}
+                staged[sport] = (_slip_pool(srv, sport, table, at, counts, cuts), at, counts, cuts)
+
     for sport in o["sports"]:
-        got = (_slip_pool(srv, sport, table, snaps, stages, sources, view_cuts=view_cuts)
-               if view_cuts is not None else _slip_pool(srv, sport, table, snaps, stages, sources))
+        if sport in staged:
+            got, at, counts, cuts = staged.pop(sport)
+            snaps.update(at)
+            stages.update(counts)
+            sources.update(cuts)
+        else:
+            got = (_slip_pool(srv, sport, table, snaps, stages, sources, view_cuts=view_cuts)
+                   if view_cuts is not None else _slip_pool(srv, sport, table, snaps, stages, sources))
         if got is None:
             missing.append(sport)
             continue
@@ -4857,8 +4895,9 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
             slip['expires_at'] = datetime.fromtimestamp(exp, timezone.utc).isoformat(timespec="seconds")
             for leg in slip['legs']:
                 leg['record'] = 'Ranked by book consensus at this exact line'
-    batch = _gen_batch(doc, o["sports"], sources, selected_slips=b["slips"], valid_until=deadline)
-    if batch is None:
+    cuts = _gen_same_cs2(sources, b["slips"]) if mixed else sources
+    batch = _gen_batch(doc, o["sports"], cuts, selected_slips=b["slips"], valid_until=deadline)
+    if batch is None or (mixed and not _gen_current(batch, o["sports"])):
         return (409 if ev_doc is not None else 503), b'{"error":"These lines changed. Refresh and generate again."}'
     if log:                                 # workspace_auto's background scan builds unlogged: the record keeps member-generated slips only
         _log_generated(srv, o, b["slips"], now, "ev-slips" if ev_doc is not None else "generate", table, sources, mode, b["shortage"])

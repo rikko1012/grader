@@ -93,7 +93,10 @@ def test_a_build_before_the_hltv_tables_are_read_never_waits_for_them(monkeypatc
 
 def _row(rid, match_id, slug, player, team, opp, start=T0, p=0.62, book="underdog"):
     r = rec("cs2", book=book, rid=rid, event=match_id or slug or "x", player=player, team=team, p=p, now=datetime.now(timezone.utc))
-    x = {"match_id": match_id, "match_slug": slug, "team_name": team, "opp_name": opp, "matchup": f"{team} v {opp}", "start": start.isoformat(), "_rec": r}
+    # Supply the same private line proof as test_autobuild_stages._cs2_row.
+    # These fixtures exercise event identity after the native leg check.
+    x = {"match_id": match_id, "match_slug": slug, "team_name": team, "opp_name": opp, "matchup": f"{team} v {opp}", "start": start.isoformat(), "_rec": r,
+         "p": p, "line": r["offer"]["line"], "graded_line": r["offer"]["line"], "graded_model": "test-version"}
     r["event"]["id"] = workspace_api.event_id(x)[0]
     return x
 
