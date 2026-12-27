@@ -157,11 +157,16 @@ def register(root, member, kind, address, env=None, now=None, device=None):
     device: the id this browser had, whose address may have changed since."""
     now = time.time() if now is None else now
     address, env, mark = _clean(kind, address, env)
+    def known(r):
+        return r is not None and r["member"] == member and r["address"] == address and r["env"] == env and not r["fails"] and now - r["seen"] <= 3600
     with _db(root) as con:
+        r = con.execute("SELECT * FROM devices WHERE mark=?", (mark,)).fetchone()
+        if known(r) and device in (None, r["id"]):      # an ordinary page view: nothing is written, nobody waits for a lock
+            return r["id"]
         con.execute("BEGIN IMMEDIATE")
         r = con.execute("SELECT * FROM devices WHERE mark=?", (mark,)).fetchone()
         if r is not None and r["member"] == member:
-            if r["address"] != address or r["env"] != env or r["fails"] or now - r["seen"] > 3600:       # not a write for every page view
+            if not known(r):
                 con.execute("UPDATE devices SET address=?, env=?, seen=?, fails=0 WHERE id=?", (address, env, now, r["id"]))
             if device and device != r["id"]:
                 con.execute("DELETE FROM devices WHERE id=? AND member=? AND kind=?", (device, member, kind))
@@ -186,6 +191,7 @@ def remove(root, member=None, device=None):
     where = [("member=?", member)] if member else []
     where += [("id=?", device)] if device else []
     with _db(root) as con:
+        con.execute("PRAGMA synchronous=FULL")              # a sign-out is not lost, whatever happens to the machine
         con.execute("PRAGMA secure_delete=ON")
         return con.execute("DELETE FROM devices WHERE " + " AND ".join(w for w, _ in where), [v for _, v in where]).rowcount
 
