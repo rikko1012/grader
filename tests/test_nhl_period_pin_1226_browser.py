@@ -17,7 +17,7 @@ from tests.test_board_first_1222 import board_of
 from tests.test_new_sports_prices_1226_web import fixture
 
 
-def documents(directory, mp):
+def documents(directory, mp, cuts):
     """Real worker renewal and member serializers. Leave 20s on the history clock."""
     for name in ("SCOUT_RESEARCH_1220", "SCOUT_PP_LADDERS", "SCOUT_PP_PERIOD_PRICES"):
         mp.setenv(name, "1")
@@ -40,16 +40,21 @@ def documents(directory, mp):
     prior = attach(directory, old, now=checked)
     fresh = [dict(o, observed_at=block["seen"]) for o in old]
     response = attach(None, fresh, now=built, previous=prior)
+    if cuts > 2:
+        for compact, menu, proof in response["research_prices"][prices.PP]["other"]:
+            menu[1].extend([["demon", n + .5, 1] for n in range(2, cuts)])
+            menu[0] = prices.seal(prices.unpack("nhl", block["seen"], compact), menu[1])
     block["other"].extend(response["research_prices"][prices.PP]["other"])
     snap = web.snapshot(server, "nhl")
     cards = {key: web.line_doc(server, "nhl", app, key, snap=snap)[1] for app, key in snap["index"]}
     return json.loads(snap["body"]), cards, int(snap["history_until"] * 1000), int(now * 1000)
 
 
-@pytest.mark.parametrize("width,height,fold", [(320, 590, False), (390, 763, True), (440, 918, False)])
-def test_renewed_period_comparison_holds_position(phone, tmp_path, monkeypatch, width, height, fold):
+@pytest.mark.parametrize("width,height,fold,cuts", [(320, 590, False, 2), (390, 763, True, 2),
+                                                    (440, 918, False, 2), (390, 763, False, 16)])
+def test_renewed_period_comparison_holds_position(phone, tmp_path, monkeypatch, width, height, fold, cuts):
     with monkeypatch.context() as mp:
-        board, docs, end, now = documents(tmp_path / "nhl", mp)
+        board, docs, end, now = documents(tmp_path / "nhl", mp, cuts)
     # The fixture owns the clock, including the /me response sent on app resume.
     monkeypatch.setattr(server.Handler, "date_time_string", lambda self, timestamp=None: "")
     monkeypatch.setenv("SCOUT_BOARD_FIRST", "0")
@@ -119,6 +124,18 @@ def test_renewed_period_comparison_holds_position(phone, tmp_path, monkeypatch, 
       s.focus({preventScroll:true});
     }""")
     p.wait_for_timeout(110)
+    if cuts > 2:
+        strip = p.locator("#hub-detail .v3p-ladder__rows")
+        strip.evaluate("el => {el.scrollTop = 340}")
+        p.wait_for_timeout(100)
+        def visible_line():
+            return strip.evaluate("""el => {
+              const box = el.getBoundingClientRect();
+              const row = document.elementFromPoint(box.x+12, box.y+17).closest('.v3p-ladder__rung');
+              return [el.scrollTop, row && row.querySelector('b').innerText];
+            }""")
+        position = visible_line()
+        assert position[0] > 300 and position[1]
     rect = label.bounding_box()
     x, y = rect["x"] + rect["width"]/2, rect["y"] + rect["height"]/2
     count = hits.count("board")
@@ -130,8 +147,10 @@ def test_renewed_period_comparison_holds_position(phone, tmp_path, monkeypatch, 
         assert label.evaluate("""(s, pos) => s === document.activeElement &&
           document.elementFromPoint(...pos).closest('summary') === s""", [x, y])
         assert label.evaluate("s=>s.parentNode.open") != fold
-        assert p.locator("#hub-detail .v3p-ladder__rung").count() == 2
-        assert p.locator("#hub-detail .v3p-ladder__dots i").count() == (2 if offset < 0 else 0)
+        assert p.locator("#hub-detail .v3p-ladder__rung").count() == cuts
+        assert p.locator("#hub-detail .v3p-ladder__dots i").count() == (cuts if offset < 0 else 0)
+        if cuts > 2:
+            assert visible_line() == position
         assert p.locator("#hub-detail [data-ladder-id]").get_attribute("data-ladder-id") == key
         assert not p.locator('#hub-detail button[data-hub="detail-add"]:enabled').count()
         assert hits.count("board") == count and hits.count(rid) == 1
