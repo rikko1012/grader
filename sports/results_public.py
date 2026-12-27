@@ -56,6 +56,7 @@ import time
 from array import array
 from collections import defaultdict
 from functools import lru_cache
+from operator import itemgetter
 from pathlib import Path
 
 from . import grade_rules, snapshots, store
@@ -119,10 +120,19 @@ def _bootstrap_draws(n, reps, seed):
     One bounded packed buffer (2 MB payload, under 5 MB during replacement); larger
     cohorts retain the original streaming path. No Python-int matrix is kept.
     """
-    if n * reps * array('I').itemsize > 2_000_000:
+    code = 'H' if n <= 65536 else 'I'
+    if n * reps * array(code).itemsize > 2_000_000:
         return None
     rng = random.Random(seed)
-    return array('I', (rng.randrange(n) for _ in range(n * reps)))
+    # CPython's integer randrange draws k bits and rejects values >= n.
+    # Keep its exact bit length (including powers of two) and draw order.
+    # Other implementations retain the native randrange path.
+    if (sys.implementation.name == "cpython" and type(n) is int and n > 0 and reps > 0
+            and getattr(type(rng), "_randbelow", None) is getattr(type(rng), "_randbelow_with_getrandbits", False)):
+        bits = itertools.repeat(n.bit_length())
+        accepted = filter(n.__gt__, map(rng.getrandbits, bits))
+        return array(code, itertools.islice(accepted, n * reps))
+    return array(code, (rng.randrange(n) for _ in range(n * reps)))
 
 
 def _bootstrap_samples(n, reps, seed):
@@ -148,9 +158,16 @@ def ci_mean(per, reps=1000, seed=7):
     lens = [len(v) for v in per]
     chain = itertools.chain.from_iterable
     for pick in _bootstrap_samples(n, reps, seed):
-        cnt = sum(lens[i] for i in pick)
+        if n > 1024:
+            cnt = sum(lens[i] for i in pick)
+            if cnt:
+                vals.append(sum(chain([per[i] for i in pick])) / cnt)
+            continue
+        # Select the same ordered lists twice without expanding any game.
+        select = itemgetter(*pick)
+        cnt = sum(select(lens))
         if cnt:
-            vals.append(sum(chain([per[i] for i in pick])) / cnt)
+            vals.append(sum(chain(select(per))) / cnt)
     return _ci_end(vals, reps)
 
 
@@ -160,7 +177,16 @@ def ci_ratio(per, reps=1000, seed=7):
     if n < 2:
         return None
     vals = []
+    counts = n <= 1024 and all(type(a) is int and type(b) is int for a, b in per)
+    if counts:
+        nums, dens = zip(*per)
     for pick in _bootstrap_samples(n, reps, seed):
+        if counts:
+            select = itemgetter(*pick)
+            b = sum(select(dens))
+            if b:
+                vals.append(sum(select(nums)) / b)
+            continue
         a = b = 0
         for index in pick:
             pa, pb = per[index]
