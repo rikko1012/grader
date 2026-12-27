@@ -46,6 +46,8 @@ def test_isolated_collect_and_resume_use_one_reviewed_build():
         assert "Collector build $(git rev-parse HEAD)" in text
         assert "git grep -q 'series_format_conflict'" in text
         assert "git grep -q 'class SourceRetries'" in text
+        assert "git grep -q 'def _scoreboard(self, report, state)' -- scripts/github_sport_backfill.py" in text
+        assert "git grep -q 'stored_finals=finals' -- sports/expansion_history.py" in text
         assert "git grep -q 'def _recheck_file'" in text
         assert "git grep -q 'self.csv_attempts'" in text
         assert "git grep -q 'series_winner_conflict'" in text
@@ -109,6 +111,8 @@ def test_pinned_collector_has_expected_capabilities():
         ("sports/new_sports/history.py", "def cbb_confirmed_box("),
         ("sports/new_sports/collect.py", "def cbb_gaps("),
         ("scripts/github_sport_backfill.py", "series_only"),
+        ("scripts/github_sport_backfill.py", "def _scoreboard(self, report, state)"),
+        ("sports/expansion_history.py", "stored_finals=finals"),
         ("sports/expansion_history.py", "soccer_final."),
         ("sports/new_sports/collect.py", "def mlb_completed("),
         ("sports/new_sports/priority.py", "collect.mlb_completed("),
