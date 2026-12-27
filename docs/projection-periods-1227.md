@@ -51,3 +51,35 @@ The board shows NFL full-game projections after pa-1b (pulled toward the line). 
 Dec 11 2026: the period mean built from the raw sm-1 mean, from pa-1b's walk-forward number, and today's average. Default is the raw mean,
 the one tested above. The corrected number replaces it only if its absolute error is lower on receptions, receiving and rushing yards
 together (scaled by today's error) with the whole game interval below zero.
+
+# Results
+Absolute error (mean of today's number, mean of the new one, difference with its 95% game interval) and log loss of the printed chance at
+the typical lines (new minus old). Attached = both rules met.
+
+| part | games | rows | old | new | difference | log loss | attached |
+|---|---|---|---|---|---|---|---|
+| NFL receptions, 1st quarter | 315 | 2,532 | .736 | .726 | -.009 (-.017, -.002) | -.0141 (-.0153, -.0129) | yes |
+| NFL receptions, 1st half | 315 | 2,532 | 1.138 | 1.126 | -.012 (-.020, -.003) | -.0088 (-.0095, -.0080) | yes |
+| NFL receiving yards, 1st quarter | 315 | 2,528 | 9.67 | 9.56 | -.12 (-.21, -.03) | -.0056 (-.0076, -.0037) | yes |
+| NFL receiving yards, 1st half | 315 | 2,528 | 16.16 | 16.03 | -.14 (-.26, -.01) | -.0025 (-.0035, -.0016) | yes |
+| NFL rushing yards, 1st quarter | 315 | 983 | 9.52 | 9.36 | -.15 (-.41, .11) | -.0094 (-.0114, -.0072) | no |
+| NFL rushing yards, 1st half | 315 | 983 | 14.83 | 14.46 | -.37 (-.70, -.06) | -.0047 (-.0068, -.0026) | yes |
+| NFL passing yards, 1st quarter | 312 | 632 | 24.14 | 23.94 | -.20 (-.82, .47) | -.0038 (-.0064, -.0010) | no |
+| NFL passing yards, 1st half | 312 | 632 | 42.18 | 41.84 | -.35 (-1.23, .56) | -.0051 (-.0075, -.0028) | no |
+| NBA points, 1st quarter | 944 | 14,734 | 2.267 | 2.226 | -.042 (-.051, -.032) | -.0110 (-.0117, -.0102) | yes |
+| NBA points, 1st half | 944 | 14,734 | 3.320 | 3.247 | -.073 (-.090, -.056) | -.0143 (-.0153, -.0134) | yes |
+| NBA rebounds, 1st quarter | 944 | 14,632 | .934 | .912 | -.021 (-.026, -.017) | -.0229 (-.0240, -.0217) | yes |
+| NBA rebounds, 1st half | 944 | 14,632 | 1.326 | 1.292 | -.034 (-.041, -.027) | -.0233 (-.0246, -.0221) | yes |
+| NBA assists, 1st quarter | 944 | 14,699 | .727 | .719 | -.008 (-.011, -.004) | -.0196 (-.0207, -.0186) | yes |
+| NBA assists, 1st half | 944 | 14,699 | 1.031 | 1.013 | -.018 (-.021, -.014) | -.0157 (-.0165, -.0148) | yes |
+
+- Squared error was lower on every row of the table. The spread chosen: gamma with a chance of nothing (NFL yards), negative binomial
+  (receptions, rebounds, assists), result divided by its mean (NBA points). Own share: 20 or 50 average games of the position weigh against
+  it; NBA first-half rebounds use the position's share alone.
+- nflverse and ESPN quarter totals agree on every player-game compared but one (a passing half).
+- Second question: the raw sm-1 mean stays. On 2,755 receiving and rushing props per period forecast live Oct 25 to Dec 11 (87 games) the
+  corrected number missed by more than the raw one (+.010 of today's error, .002 to .018).
+- That live sample also shows the limit of the NFL part. Players outside sm-1's tested population (39% of those rows) gain nothing, so
+  they keep today's reading. On the players inside it the gain was -.4% (-1.8%, 1.1%): too few games to show it there.
+- Settled real lines, Dec 23 to 25, one per prop and line, both sides offered: NFL 221 lines in 3 games, new side right 51.6%
+  (46.6, 58.1), old 52.0%; NBA 498 lines in 15 games, new 52.2% (46.1, 58.5), old 51.2%. Break-even is near 54%. Not proven against lines.
