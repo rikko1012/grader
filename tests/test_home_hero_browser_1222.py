@@ -139,3 +139,37 @@ def test_no_layout_shift(browser, home):  # noqa: F811
             assert p.evaluate("window.__cls") < 0.02, size
         finally:
             c.close()
+
+
+def test_late_fonts_keep_the_join_button_in_place(browser, home):  # noqa: F811
+    """The first paint keeps the same headline and intro line counts, even with cold fonts."""
+    c = browser.new_context(viewport=PHONE)
+    try:
+        p = c.new_page()
+        waiting = []
+        p.route("**/font/*.woff2", lambda route: waiting.append(route))
+        p.goto(home + "/", wait_until="domcontentloaded")
+        p.wait_for_function("document.fonts.status === 'loading' && document.querySelector('#hero-cta .btn')")
+        widths = (320, 360, 375, 390, 414, 768, 820, 900, 1024, 1440)
+
+        def positions():
+            rows = {}
+            for w in widths:
+                p.set_viewport_size({"width": w, "height": 844})
+                rows[w] = p.evaluate("""()=>['.hero h1','.hero-s','#hero-cta','#stage'].map(s=>{
+                    const r=document.querySelector(s).getBoundingClientRect();
+                    return [Math.round(r.top), Math.round(r.height)]})""")
+            return rows
+
+        before = positions()
+        assert len(waiting) == 2
+        for route in waiting:
+            route.continue_()
+        p.evaluate("document.fonts.ready")
+        assert p.evaluate("document.fonts.check('800 42px Manrope') && document.fonts.check('16px Inter')")
+        after = positions()
+        for w in widths:
+            for old, new in zip(before[w], after[w]):
+                assert abs(old[0] - new[0]) <= 2 and abs(old[1] - new[1]) <= 2, (w, before[w], after[w])
+    finally:
+        c.close()
