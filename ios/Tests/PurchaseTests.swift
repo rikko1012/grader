@@ -1146,8 +1146,10 @@ private final class HeldList:@unchecked Sendable {
         try await tap(.yearly)
         try await board(Self.yearly,after:before)
         try await until("the first purchase is over"){!self.access.busy}
+        let listener=ObjectIdentifier(access)
         await session.reset()
         try await staysOut()
+        XCTAssertEqual(ObjectIdentifier(access),listener,"Clearing data and returning must reuse the listener")
         try await launch()
         try await opensByItself(Self.yearly,after:0)
         XCTAssertEqual(bought,1)
@@ -1474,9 +1476,11 @@ private final class HeldList:@unchecked Sendable {
         session?.showPlans=false
         session?.cancelLogin()
         session?.subscriptions.cancel()
-        await starting?.value                // a launch of this case does not go on in the next one
-        starting=nil
-        session?.subscriptions.cancel()
+        await endSimulatedLaunch()
+        // XCTest retains completed cases. Release the harness's references
+        // even for tests that only borrowed the host app's window.
+        page=nil
+        session=nil
         MemberServer.reset()
         // A plan this case sold and never delivered is still unfinished, and the listener of the next case may hear of it: it would open there.
         let _:Bool?=await within(6){
@@ -1505,14 +1509,45 @@ private final class HeldList:@unchecked Sendable {
         session.subscriptions=SubscriptionAccess(owner:session)
         session.subscriptions.observe()
     }
+    /// launch() owns a separate session. It has no window of its own. If a
+    /// completed case holds it, its StoreKit listener can receive the next
+    /// case's approval and write a cookie to the same website data store.
+    /// Keep the app's deinit path under test, including cancellation of
+    /// Transaction.updates. Never stop the real host app's session here.
+    private func endSimulatedLaunch() async {
+        guard starting != nil else{return}
+        watching=nil
+        starting?.cancel()
+        session?.subscriptions.cancel()
+        await starting?.value
+        starting=nil
+        session?.subscriptions.cancel()
+        weak var oldSession:GraderSession?=session
+        weak var oldListener:SubscriptionAccess?=session?.subscriptions
+        session=nil
+        // Let in-flight UI work release its last references on the main actor.
+        for _ in 0..<120 {
+            if oldSession==nil && oldListener==nil {
+                print("PURCHASE launch released session and listener",name)
+                return
+            }
+            try? await Task.sleep(for:.milliseconds(100))
+        }
+        XCTFail("Simulated launch survived its test. Session retained: \(oldSession != nil), listener retained: \(oldListener != nil)")
+    }
     /// A real launch, on the same phone: a session of its own that begins the way the app begins it. It has the same website data and purchases,
     /// and nothing of what the run before kept in memory. `first` runs before the start.
     private func launch(_ route:String?=nil,link:URL?=nil,first:()->Void={}) async throws {
         try await until("the start before is over"){!self.access.busy}
-        let last=session!
-        last.subscriptions.cancel()
-        last.subscriptions=SubscriptionAccess(owner:last)          // that run is over: it hears no notice and opens nothing
-        last.signedOut=true
+        if starting != nil {
+            // A case can simulate two launches on the same phone.
+            await endSimulatedLaunch()
+        } else {
+            let last=session!
+            last.subscriptions.cancel()
+            last.subscriptions=SubscriptionAccess(owner:last)      // the real host stays in its window
+            last.signedOut=true
+        }
         let app=GraderSession()
         app.web.configuration.userContentController.add(try XCTUnwrap(Self.offTheBoard))
         session=app
@@ -1739,7 +1774,7 @@ private final class HeldList:@unchecked Sendable {
     private var progressNote:String {
         let states=(store?.allTransactions() ?? []).map{String(describing:$0.state)}
         guard let session else{return "No session. Store states \(states)"}
-        return "Sheet \(session.showPlans), presented \(session.presenter?.presentingViewController != nil), busy \(access.busy), stage \(String(describing:access.stage)), issue \(String(describing:access.issue)), readiness \(MemberServer.questions), denials \(MemberServer.denials), store \(states)"
+        return "Revision \(session.revision), server exchanges \(MemberServer.orders.count), sheet \(session.showPlans), presented \(session.presenter?.presentingViewController != nil), busy \(access.busy), stage \(String(describing:access.stage)), issue \(String(describing:access.issue)), readiness \(MemberServer.questions), denials \(MemberServer.denials), store \(states)"
     }
     /// Simulators before iOS 26 run several times slower on GitHub's Macs.
     nonisolated private static let patience:Double={if #available(iOS 26,*){return 45};return 150}()
