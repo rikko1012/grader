@@ -178,6 +178,12 @@ def test_phone_sport_strip_never_overlaps_with_many_sports(browser, env, ns, mon
         page.locator(f'[data-hub="sport"][data-id="{last}"]').click()
         page.wait_for_timeout(300)
         tabs_clean(page)
+        if ui == "v3":
+            # Even when the browser rounds scrollLeft to an integer, the
+            # right fade must not touch the selected last league's label.
+            rail = page.evaluate(TAB_BOXES)
+            active = next(b for b in rail["tabs"] if b["on"])
+            assert active["text"][1] <= rail["strip"][1] - 14, (rail["strip"], active)
         page.locator('[data-hub="sport"][data-id="cs2"]').click()
         page.wait_for_timeout(300)
         tabs_clean(page)
