@@ -149,10 +149,12 @@ def test_the_app_store_link_is_there_and_its_switch_gives_the_page_before(page, 
     back = on
     for old, now in landing_multi3.STORE:                            # nothing else changed (the questions for search engines follow the page)
         back = back.replace(now, old)
-    assert back.count(landing_multi3.STORE_CSS) == 1
-    back = back.replace(landing_multi3.STORE_CSS, "")
-    # the words alone for search engines: the same sentence without its link
-    back = back.replace("and on iPhone from the App Store.", "@").replace("Prop Grader runs in your browser on phone and desktop, @", "Prop Grader runs in your browser on phone and desktop. There is nothing to install.")
+    bar, rules = landing_multi3._ios_header('data-hh="1"' in on)
+    assert on.count(bar) == on.count(rules) == 1 and 'id="iphone-install"' in bar
+    assert back.count(landing_multi3._STORE_META) == 0
+    back = back.replace(rules, "").replace(bar, "")
+    # The JSON-LD FAQ uses the same exact words as the phone and plan answers.
+    back = back.replace(re.sub(r"<[^>]*>", "", landing_multi3._STORE_FAQ), landing_multi3._STORE_PHONE)
     assert back == off
     monkeypatch.setenv("SCOUT_LAUNCH_OFF", "store")
     assert get() == off
@@ -272,7 +274,9 @@ def test_head_plans_checkout_and_legal_links_are_the_earlier_pages(page, monkeyp
     def head(s):
         h = s[:s.index("</head>")]
         return (re.findall(r"<title>.*?</title>", h), re.findall(r'<meta (?:name|property)="[^"]+" content="[^"]*">', h), re.findall(r'<link rel="(?:canonical|icon|manifest|apple-touch-icon)"[^>]*>', h))
-    assert head(new) == head(old)
+    banner = '<meta name="apple-itunes-app" content="app-id=6849933534">'
+    assert new.count(banner) == 1 and banner not in old
+    assert head(new.replace(banner, "")) == head(old)
     grid = lambda s: re.search(r'<ul class="pk".*?</ul>', s, re.S).group(0)         # noqa: E731
     assert grid(new) == grid(old)
     foot = lambda s: re.search(r'<nav aria-label="Footer">.*?</nav>', s, re.S).group(0)  # noqa: E731

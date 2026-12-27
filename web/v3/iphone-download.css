@@ -1,0 +1,58 @@
+.appst{color:inherit;text-decoration:underline;text-underline-offset:3px;display:inline-block;padding:14px 0;margin:-14px 0}
+.foot .appst{text-decoration:none;display:inline-flex;margin:0;padding:0}
+.nav-in{gap:16px}
+.nav-in .nav-cta{gap:12px}
+.nav-in .nav-cta .tl,.js .nav-in .nav-cta .tl{padding:0;transform:none}
+.nav-in .nav-cta .btn-nav{order:2}
+.nav-in .nav-cta .ios-link{display:inline-flex;align-items:center;justify-content:center;height:44px;min-width:120px;flex:none;text-decoration:none;border-radius:7px}
+.ios-link img{display:block;flex:none;width:auto;height:40px}
+.ios-scan,.ios-close{display:none;place-items:center;width:44px;height:44px;background:none;border:0;border-radius:12px;color:inherit;padding:0}
+.ios-scan svg,.ios-close svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8}
+.ios-scan:hover,.ios-close:hover{background:#ffffff10;color:#8ad0ff}
+#iphone-install{display:none}
+@supports selector(:popover-open){
+  @media(min-width:768px){
+    .ios-scan{display:grid;border:1px solid #ffffff30;color:#e1ebff}
+  }
+  #iphone-install:popover-open{display:block;position:fixed;inset:76px max(26px,calc((100vw - 1180px)/2)) auto auto;width:316px;max-height:calc(100dvh - 92px);overflow:auto;overscroll-behavior:contain;margin:0;padding:26px;background:linear-gradient(142deg,#1c2848,#0b1025 66%);border:1px solid #ffffff36;border-radius:24px;color:#f7faff;text-align:center;box-shadow:0 18px 70px #02061799}
+  .ios-close{display:grid;position:absolute;right:5px;top:5px;color:#cdd8ed}
+  .ios-close svg{width:18px;height:18px}
+  .ios-qr{display:block;width:196px;height:196px;margin:18px auto 20px;border-radius:16px;image-rendering:pixelated}
+  #iphone-install strong{display:block;font:800 21px/1.24 var(--hf);letter-spacing:-.035em}
+  #iphone-install p{font:500 15px/1.45 Inter,Arial,sans-serif;color:#d2ddf6;text-wrap:balance;margin-top:10px}
+}
+@media(min-width:1061px){
+  .nav-in{grid-template-columns:auto 1fr auto}
+  .nav-in .links{margin:0 auto}
+  .nav-in .nav-cta{min-width:299px;justify-content:flex-end}
+  .js:not(.hero-past) .nav-in .btn-nav{display:none}
+  .js.hero-past .nav-in .ios-scan{display:none}
+}
+@media(min-width:1061px) and (max-width:1180px){
+  .nav-in .links a{padding:0 7px}
+  .nav-in{gap:10px}
+}
+@media(max-width:767px){
+  .nav-in{height:60px;gap:8px}
+  .nav-in .nav-cta{gap:14px}
+  .nav-in .brand{gap:7px;font-size:17px}
+  .nav-in .btn-nav{display:none}
+}
+@media(max-width:374px){
+  .nav-in.wrap{padding-inline:12px}
+  .nav-in .brand{font-size:15px;gap:5px}
+  .nav-in .mark{width:26px;height:26px}
+  .nav-in .nav-cta{gap:10px}
+  .nav-in .nav-cta .tl{font-size:14px}
+}
+@media(max-width:339px){
+  .nav-in .brand span[translate]{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .nav-in .brand{min-width:44px}
+  .nav-in .mark{width:32px;height:32px}
+}
+@media(max-width:275px){.nav-in .ios-link{min-width:0}.nav-in .brand{min-width:32px}.nav-in.wrap{padding-inline:6px}}
+@supports (-webkit-hyphens:auto){
+  :root{--hf:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+  .nav,.hero-t,#iphone-install p{font-family:var(--hf)}
+  .hero h1,.nav .brand,#iphone-install strong{font-weight:700}
+}
