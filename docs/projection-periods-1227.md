@@ -91,3 +91,16 @@ the typical lines (new minus old). Attached = both rules met.
   fails (-.09, -.36 to .18). Passing yards 1st half would pass (-1.26, -2.38 to -.11); it failed the test written down first, so it stays out.
 - A player can have another id in one app. His line there has no history of its own and is read from the same number, so it carries the same
   block, 0U and sentence.
+
+# Second round (after the test above, before its split was read)
+Asked for by the check of the college part. Written down before the split below was computed.
+
+1. **Size of the average.** The test rows of every attached part are split by today's number (history-p1): in thirds of the test rows, and
+   in the band where the real lines lie (10% to 90% of the averages of players with a line on the Dec 27 board). The new number is
+   compared as before, mean against mean, on the rows as tested and again on the service's own window.
+   Rule: a third whose absolute error is higher (the middle of the interval above zero) in either of the two keeps today's reading. Bounds are
+   on today's number, rounded to the unit of the stat (whole yards; tenths for the rest). The rule only takes away, it never adds a part.
+2. **Letter ceiling.** Until a part is proven against real lines its rows carry no better letter than the reading they replace could give:
+   on a line offered both ways the clamp of the recent-games reading (1.5 spreads), on a line sold on one side the share reading with every
+   game won. `PROVEN` in `period_forecast.py` lifts it.
+3. **Withheld states.** No number where today's average is withheld.
