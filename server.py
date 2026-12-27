@@ -28,6 +28,7 @@ import os
 import sys
 import threading
 import traceback
+import weakref
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import html as htmllib
@@ -525,7 +526,10 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
     (+ the stale window), hand a failure to the waiters and keep it FAIL_KEEP s, then wake everyone waiting on ev."""
     failed = None
     try:
-        out = _build_shared(key, compute, optional=optional, failure_event=ev)
+        # The event owns the original exception for waiters. Its traceback
+        # retains _build_shared and the admission context, so neither can
+        # own the event in return. _lead keeps it alive through ev.set().
+        out = _build_shared(key, compute, optional=optional, failure_event=weakref.proxy(ev))
         status, body = out[0], out[1]
         asked = out[2] if len(out) > 2 and out[2] else None
         keep = asked or ttl + (stale or 0)              # a result may ask to be reused for less time (outage grades): no stale window
@@ -575,8 +579,12 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
 def _discover_quietly(key, compute, ttl, ev, stale):
     # A new thread has its own admission state. An optional inventory
     # refresh must still leave the last slot for a foreground board.
-    with background_turn.discovery():
-        _lead_quietly(key, compute, ttl, ev, stale)
+    try:
+        with background_turn.discovery():
+            _lead_quietly(key, compute, ttl, ev, stale)
+    finally:
+        # The failed refresh frame also points back to this caller.
+        ev = None
 
 
 def _lead_quietly(key, compute, ttl, ev, stale):

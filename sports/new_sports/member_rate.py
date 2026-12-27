@@ -143,18 +143,28 @@ def attach(path, doc, pending, room, seconds):
         "errors": 0,
         "reads": 0,
     }
+    history_seconds = 0.0
     with store.history_batch() as read:
-        for (player, at), group in groups.items():
+        items = groups.items()
+        if sport == "nhl":
+            from . import nhl_rate_batch
+            items, read = nhl_rate_batch.prepare(read, path, groups, end, stats, time.monotonic)
+        for (player, at), group in items:
             if time.monotonic() >= end or room < 512:
                 stats["limited"] = 1
                 break
+            if sport == "nhl":
+                started = time.monotonic()
             try:
                 rows = read(path, sport, player, 500, as_of=at)
                 stats["reads"] += 1
             except Exception:
                 stats["errors"] += 1
                 continue
-            # Only this player's rows at a single forecast time are in memory.
+            finally:
+                if sport == "nhl":
+                    history_seconds += time.monotonic() - started
+            # Decode only this player's observations at the exact forecast time.
             cache = {}
             for row, data in group:
                 if time.monotonic() >= end or room < 512:
@@ -194,6 +204,9 @@ def attach(path, doc, pending, room, seconds):
                     size = len(
                         json.dumps({"workload": payload}, allow_nan=False).encode()
                     )
+                    if sport == "nhl" and time.monotonic() >= end:
+                        stats["limited"] = 1
+                        break
                     if size <= room:
                         row["workload"] = payload
                         stats["display"] += 1
@@ -201,4 +214,6 @@ def attach(path, doc, pending, room, seconds):
                 except Exception:
                     stats["errors"] += 1
     stats["ms"] = round(1000 * (time.monotonic() - start))
+    if sport == "nhl":
+        stats["history_ms"] = round(1000 * history_seconds)
     counts["workload"] = stats

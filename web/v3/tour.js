@@ -349,7 +349,7 @@
       var all = bold(first(['.rx-sport-list']));
       return say('Tap a sport to see its props' + (all ? ', or ' + all + ' for the full list' : '') + '.');
     }},
-    {id: 'read', title: 'Read a card', has: STEPS[1].has, prep: STEPS[1].prep, target: STEPS[1].target, body: function (el) {
+    {id: 'read', title: 'Read a card', words: '#hub-rows', has: STEPS[1].has, prep: STEPS[1].prep, target: STEPS[1].target, body: function (el) {
       var q = function (s) { return bold(el && el.querySelector(s)); };
       var g = q('.h-grade'), p = q('.h-direction span'), u = q('.pc-stake b') || q('.sc-stake b'), out = [];
       if (/^<b>Lean\b/.test(g)) g = '';                             /* the side in words, not a letter */
@@ -556,7 +556,7 @@
     c.style.left = Math.round(Math.max(8, left)) + 'px';
     c.style.top = Math.round(Math.max(8, Math.min(vh - ch - 8, top))) + 'px';
   }
-  /* "7 sports" becomes "8 sports" as the boards come in: the sentence that names the button reads it again */
+  /* Late boards can replace both the sport count and the highlighted row. Re-read the current target. */
   function follow(step) {
     if (T.words) { T.words.disconnect(); T.words = null; }
     /* a button that comes into the opened pick later makes it taller: the light and the card take their places again */
@@ -574,7 +574,7 @@
     if (!el || !window.MutationObserver) return;
     T.words = new MutationObserver(function () {
       if (!T.on || T.list[T.i] !== step) { this.disconnect(); return; }
-      D.getElementById('sc-tour-b').innerHTML = step.body(el);
+      D.getElementById('sc-tour-b').innerHTML = step.body(step.target());
       soon();
     });
     T.words.observe(el, {childList: true, subtree: true, characterData: true});
@@ -645,6 +645,7 @@
   function close() {
     if (!T.on) return;
     T.on = false; T.seq++;
+    if (T.words) { T.words.disconnect(); T.words = null; }
     T.el.hidden = true;
     root.classList.remove('sc-tour-on');
     root.removeAttribute('data-tour-step');

@@ -212,6 +212,9 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                     return _unpack(hit)
             return history(path, sport, player, limit, as_of=as_of, _snapshot=con)
 
+        # Optional workload pages must use this same WAL transaction. For
+        # segmented stores snapshot returns None and history() reads the union.
+        read.rate_snapshot = lambda path: snapshot(Path(path), None)
         read.prime_nhl = prime_nhl
         if reuse_nhl:
             def bind_nhl(pages, as_of, prices, metrics=None):

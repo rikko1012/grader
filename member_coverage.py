@@ -224,6 +224,14 @@ def _findings(sport, row, key, signature, start, evidence=None, forms=None):
         yield "research"
     status = _history(row)
     yield status
+    # An athlete-only chart can be valid while the match is unlinked.
+    # Keep it outside the fixture, forecast and slip evidence counters.
+    if sport == "tennis" and status == "history_absent" and row.get("view_only"):
+        sample = _obj(row.get("research_sample"))
+        if (sample.get("kind") == "player" and _number(line) and sample.get("line") == line
+                and _number(sample.get("until")) and sample["until"] > 0
+                and _history({"history": sample}) == "history_ready"):
+            yield "player_sample"
     if forms is not None:
         view = bool(row.get("view_only"))
         ladder = bool(row.get("price_ladder_only"))
@@ -375,7 +383,8 @@ def _restriction(row):
     fact = _obj(s.get("offer_fact"))
     if fact.get("actionable") is False:
         return 2
-    if fact.get("stake") or fact.get("chance_withheld") or s.get("no_stake") == "model_zero":
+    if (fact.get("stake") or fact.get("chance_withheld") or s.get("pe") is False or s.get("pb")
+            or s.get("no_stake") in ("model_zero", "push_basis", "no_edge")):
         return 1
     if row.get("sport") == "cs2" and not s.get("ap"):
         # Independent of the renderer. A native Lean needs dated proof of
@@ -389,11 +398,14 @@ def _restriction(row):
     if s.get("source_hold") or s.get("chance_withheld") or s.get("reliability"):
         module = sys.modules.get("grade_every")
         check = getattr(module, "_requires_source_hold", None)
-        return int(not check or check(row))
-    return 0
+        if not check or check(row):
+            return 1
+    # -1 means the original grade was shown without a model allocation.
+    # Only a separate, identified and bounded board decision can fund it.
+    return -1 if s.get("no_stake") == "grade_only" else 0
 
 
-def _offer_errors(sport, row, before):
+def _offer_errors(sport, row, before, issued_at=None):
     s = _obj(row.get("scout"))
     offer = _obj(row.get("offer"))
     if (sport == "soccer" and offer.get("platform") == "prizepicks" and
@@ -402,11 +414,24 @@ def _offer_errors(sport, row, before):
     rule = max(before, _restriction(row))
     if rule == 2 and (s.get("grade") or row.get("slip_ok") is True):
         yield "unavailable_pick"
-    if rule and ((_number(s.get("units")) and s["units"] > 0) or s.get("featured")):
-        yield "stake_conflict"
+    if (_number(s.get("units")) and s["units"] > 0) or s.get("featured"):
+        if rule > 0 or s.get("no_stake"):
+            yield "stake_conflict"
+        elif before == -1 or s.get("stake_basis") == "board":
+            until = s.get("stake_until")
+            event = _obj(row.get("event"))
+            start = _ts(event.get("start_utc"))
+            # This is a cached board audit. Compare with its publication,
+            # not today's wall clock on a later read of the same bytes.
+            floor = issued_at if _number(issued_at) and issued_at > 0 else 0
+            if (s.get("stake_basis") != "board" or not _number(until) or not start
+                    or not floor < until <= start or any(
+                        value and until > (_ts(value) or 0)
+                        for value in (event.get("lock_utc"), offer.get("expires_at")))):
+                yield "stake_conflict"
 
 
-def measure(sport, original, body, *, empty=None, index=None, warming=(), envelope=None):
+def measure(sport, original, body, *, empty=None, index=None, warming=(), envelope=None, issued_at=None):
     """Count and reconcile exact keys, including a lost and replaced line at equal totals."""
     totals, records, groups, books = Counter(before=0, listed=0), {}, defaultdict(Counter), defaultdict(Counter)
     rules = {}
@@ -467,7 +492,7 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
         flags = evidence[name] if name != "other" else None
         forms = (provider[name] if provider is not None and name != "other"
                  and (not listed or (row.get("inventory_only") is True and not row.get("price_ladder_only"))) else None)
-        for k in _offer_errors(sport, row, rules.get(key, 0)):
+        for k in _offer_errors(sport, row, rules.get(key, 0), issued_at):
             group[k] += 1
             book[k] += 1
         for k in _findings(sport, row, key, signature, start, flags, forms):
@@ -821,7 +846,7 @@ def _observe(sport, now, grader):
         index, warming = tuple(index), tuple(warming)
         meta = {}
         data = measure(sport, raw, final, empty=grader.empty if on else None, index=index,
-                       warming=warming, envelope=meta)
+                       warming=warming, envelope=meta, issued_at=_ts(built.get("at") if on else snap.get("at")))
         feeds = {k: {"at": _ts(f.get("at")), "state": _tag(f.get("state"))}
                  for k in PRIMARY if (f := _obj(_obj(meta.get("feeds")).get(k)))}
         if temporary:
