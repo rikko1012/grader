@@ -143,15 +143,36 @@ def _past(sport, prior, at, now):
     old = (prior or {}).get("research_prices", {}).get(wire.PP) or {}
     seen = old.get("seen")
     out = {}
-    if not seen or not 0 <= wire.ts(at) - wire.ts(seen) < wire.LIFE:
+    if not seen:
+        return out
+    start, renewed = wire.ts(seen), wire.ts(at)
+    if not (start <= renewed < start + wire.LIFE and renewed <= now < renewed + wire.LIFE):
+        return out
+    expired = now >= start + wire.LIFE
+    if expired and (sport != "nhl" or old.get("sport") != sport or old.get("platform") != wire.PP):
         return out
     for item in wire.groups(sport, old.get("other", ())):
-        if not item[2]:
+        compact, prices, analysis = item
+        if not analysis:
             continue
-        result = wire.extra(sport, seen, item, now)
-        if result:
+        verify_at = now
+        if expired:
+            # A worker can finish its research after a replacement quote arrives.
+            # Validate the old receipt during the overlap, never after its lock.
+            # Only the new receipt can supply a price, at the actual serve time.
+            try:
+                checked = wire.ts(analysis[1])
+                verify_at = max(renewed, checked)
+                if not checked <= now < checked + wire.ANALYSIS_LIFE or verify_at >= start + wire.LIFE:
+                    continue
+                if analysis[2] and wire.ts(analysis[2]) <= now:
+                    continue
+            except ERRORS:
+                continue
+        result = wire.extra(sport, seen, item, verify_at)
+        if result and result[0].get("research_log"):
             o = result[0]["offer"]
-            out[o["offer_id"]] = item
+            out[o["offer_id"]] = compact, prices[1], analysis[1], result[0]["research_log"]
     return out
 
 
@@ -214,9 +235,10 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if lock and wire.ts(lock) <= now.timestamp():
             continue
         checked, log = at, None
-        if prior and prior[0] == compact and prior[1][1] == prices[1]:
-            if 0 <= now.timestamp() - wire.ts(prior[2][1]) <= wire.ANALYSIS_LIFE:
-                checked, log = prior[2][1], prior[2][3]
+        if prior and prior[0] == compact and prior[1] == prices[1]:
+            age = now.timestamp() - wire.ts(prior[2])
+            if 0 <= age < wire.ANALYSIS_LIFE or (sport != "nhl" and age == wire.ANALYSIS_LIFE):
+                checked, log = prior[2:]
         period = sport == "nhl" and o["scope"] == "first_period"
         if period and log:
             if not lock and (directory is None or deadline <= time.monotonic()):
@@ -390,5 +412,16 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                                          if compact[wire.OFFER.index("scope")] == scope)
         if result:
             doc["research_prices"] = result
+        if (doc["sport"] == "nhl" and "counts" in doc and available >= 1024
+                and (directory is not None or previous or "nhl_pp_logs" in doc["counts"])):
+            # The worker counts its own join. This response may carry a newer,
+            # narrower ladder, or lose histories at a lock, expiry or byte cap.
+            sent = first = 0
+            scope_index = wire.OFFER.index("scope")
+            for compact, _, proof in result.get(wire.PP, {}).get("other", ()):
+                if isinstance(proof, list) and len(proof) == 4 and proof[3]:
+                    sent += 1
+                    first += compact[scope_index] == "first_period"
+            doc["counts"].update(nhl_pp_sent_logs=sent, nhl_pp_1p_sent_logs=first)
     except ERRORS:
         return

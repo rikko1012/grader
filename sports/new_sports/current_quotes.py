@@ -375,6 +375,9 @@ def _combine(sport, base, prior, captures, now):
     doc.pop("research_maps", None)
     doc.pop("research_boxes", None)
     doc.pop("research_prices", None)
+    # These belong to the response, not the original worker join.
+    counts.pop("nhl_pp_sent_logs", None)
+    counts.pop("nhl_pp_1p_sent_logs", None)
     m.fit_rows(doc, m.MAX_ROWS, m.MAX_BYTES)
     counts.update(rows=len(rows), rows_joined=sum("forecast" in r for r in rows),
                   awaiting_analysis=sum(r.get("quote", {}).get("missing_reason") == "refresh_pending" for r in rows))
