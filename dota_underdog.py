@@ -38,7 +38,9 @@ FAILED = "Grader could not read this feed just now"     # workspace_api._feed_st
 # (dota_history.UD_FANTASY, owner 2026-12-03) when SCOUT_DOTA_CARD_DATA is on (workspace_dota._ud_part / history_supported);
 # with it off the card says 'History unavailable for this scoring format', as before.
 STATS = {("kills_on_maps_1_2", "kills on maps 1+2"): ("MAPS 1-2 Kills", "Maps 1-2", True),
-         ("fantasy_points_on_games_1_2", "fantasy points in games 1+2"): ("MAPS 1-2 Fantasy Points", "Maps 1-2", False)}
+         ("kills_on_maps_1_2_3", "kills on maps 1+2+3"): ("MAPS 1-3 Kills", "Maps 1-3", True),
+         ("fantasy_points_on_games_1_2", "fantasy points in games 1+2"): ("MAPS 1-2 Fantasy Points", "Maps 1-2", False),
+         ("fantasy_points_on_games_1_2_3", "fantasy points in games 1+2+3"): ("MAPS 1-3 Fantasy Points", "Maps 1-3", False)}
 HISTORY_STATS = {stat for stat, _p, h in STATS.values() if h}
 
 _B = {"at": 0.0, "tried": 0.0, "body": None, "seen": None, "error": None, "busy": 0.0, "gen": 0}

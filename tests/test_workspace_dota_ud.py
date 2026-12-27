@@ -28,6 +28,15 @@ def test_dota_fantasy_and_kills_never_bind_a_competing_event(change):
     assert not du.parse(body, SAMPLE_AT.timestamp())
 
 
+def test_dota_underdog_maps_1_3_parses_to_maps_1_3_not_1_2():
+    kills = du.parse(one_line(stat=('kills_on_maps_1_2_3', 'Kills on Maps 1+2+3')), time.time())
+    assert len(kills) == 1 and kills[0]['stat'] == 'MAPS 1-3 Kills' and kills[0]['period'] == 'Maps 1-3'
+    assert dota_history.scope_numbers(kills[0]['period']) == [1, 2, 3]
+    fp = du.parse(one_line(stat=('fantasy_points_on_games_1_2_3', 'Fantasy Points in Games 1+2+3')), time.time())
+    assert len(fp) == 1 and fp[0]['stat'] == 'MAPS 1-3 Fantasy Points' and fp[0]['period'] == 'Maps 1-3'
+    assert dota_history.scope_numbers(fp[0]['period']) == [1, 2, 3]
+
+
 def sample():
     return json.loads(SAMPLE.read_text(encoding='utf-8'))
 
@@ -146,7 +155,7 @@ def test_only_standard_lines_of_the_two_exact_stats():
     assert du.parse(one_line(mult='1.25'), now) == []                       # a boosted side is not the standard line
     assert du.parse(one_line(status='suspended'), now) == []
     assert du.parse(one_line(stat=('assists_on_maps_1_2', 'Assists on Maps 1+2')), now) == []
-    assert du.parse(one_line(stat=('kills_on_maps_1_2_3', 'Kills on Maps 1+2+3')), now) == []
+    assert du.parse(one_line(stat=('kills_on_maps_1_5', 'Kills on Maps 1-5')), now) == []
     assert du.parse(one_line(stat=('kills_on_maps_1_2', 'Kills on Maps 1+2+3')), now) == []    # code and label must agree
     assert len(du.parse(one_line(stat=('fantasy_points_on_games_1_2', 'Fantasy Points in Games 1+2')), now)) == 1
 
