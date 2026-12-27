@@ -72,6 +72,7 @@ def test_ev_generate_stays_on_ev_and_keeps_studio_untouched(browser,env,monkeypa
     records=c.request.get(env.url+'/api/upgrade/board?sport=cs2').json()['records']
     board={r['key']:r for r in records}
     original=we.shared
+    changed = set()
     def prices(srv,q,allowed):
         st,body=original(srv,q,allowed);d=json.loads(body)
         d['sports']=['cs2'];d['rows']=[];d['model_only']=[]
@@ -81,6 +82,7 @@ def test_ev_generate_stays_on_ev_and_keeps_studio_untouched(browser,env,monkeypa
                 player=r['player']['name'],team=r['player']['team'],event=r['event']['label'],
                 stat_label=r['market']['stat_label'],period_label=r['market']['period_label'],start_utc=r['event']['start_utc'],
                 side=r['scout']['side'],line=r['offer']['line'],basis='market',ev=.12,p_market=.65,
+                revision='repriced' if changed else r['offer']['revision'],
                 books=2,sources=[dict(kind='sportsbook',age_s=30)],american=-150,be=.58,p_model=r['scout']['p_side']))
         d['rows_total']=len(d['rows'])
         return st,json.dumps(d).encode()
@@ -105,6 +107,12 @@ def test_ev_generate_stays_on_ev_and_keeps_studio_untouched(browser,env,monkeypa
         p.wait_for_function("document.querySelector('.ev-generated [role=status]').textContent.includes('Rechecked and copied')")
         copied=p.evaluate('navigator.clipboard.readText()')
         assert 'PrizePicks power' in copied
+        # The same line on a new revision must fail before the separate app check.
+        changed.add('revision')
+        p.locator('[data-ev="copy-generated"]').click()
+        p.wait_for_function("document.querySelector('.ev-generated [role=status]').textContent.includes('Refresh prices and generate again')")
+        assert p.evaluate('navigator.clipboard.readText()')==copied
+        changed.clear()
         # Recheck failure must stay on EV and refuse copying the old offer.
         p.route('**/api/upgrade/recheck',lambda r:r.fulfill(status=409,json={'error':'A line changed. Generate again.'}))
         p.locator('[data-ev="copy-generated"]').click()

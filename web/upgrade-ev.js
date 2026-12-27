@@ -101,15 +101,38 @@ function query() {
 }
 async function fetchDoc() {
   /* evopen-1224: the page's first read (and an app just picked) may be the last answer the server has: it comes at once and carries its
-     time; the server then makes the next one, which the minute read brings. Nothing extra is asked for. */
-  const seq = ++S.seq, ask = () => 'pickem-ev?' + query() + (!S.doc || !S.p.entry ? '&open=1' : ''); S.loading = true; render();      /* a failure stays on the page until an answer replaces it, never "checking" again in between */
+     time. A cold deferral instead asks only this visible page to check again. */
+  const seq = ++S.seq, owner = box, settings = query();
+  const path = 'pickem-ev?' + settings + (!S.doc || !S.p.entry ? '&open=1' : '');
+  S.loading = true; S.pending = false; render();
   try {
-    let d;
-    try { d = await C.api(ask()); }
-    catch (e) {
-      // A cold price build may outlast the request. Retry this read once, never a generation action.
-      if (e.name !== 'AbortError' || seq !== S.seq || !onScreen()) throw e;
-      d = await C.api(ask());
+    let d, aborted = false;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (seq !== S.seq) return;
+      if (attempt && (owner !== box || !onScreen() || settings !== query())) {
+        S.loading = S.pending = false;
+        return;
+      }
+      const last = attempt === 2;
+      let retry;
+      try { d = await C.api(path + '&ev_wait=' + (last ? '0' : '1')); }
+      catch (e) {
+        if (seq !== S.seq) return;
+        // One timeout retry inside the same three-read budget. Never repeat a slip action.
+        if (e.name === 'AbortError' && !aborted && !last && onScreen()) { aborted = true; continue; }
+        if (e.status !== 503 || e.doc?.error !== 'ev_busy') throw e;
+        retry = e;  // The input changed twice while pricing. No old result is safe.
+      }
+      if (seq !== S.seq) return;
+      if (!retry && d?.state !== 'pending') break;
+      // Prices from before a deferral are not proof. Drop them even on a
+      // previously open board. Only the original visible read may continue.
+      S.doc = S.docP = S.error = null;
+      const wait = retry ? 3 : d.retry_after_s;
+      if (last || !Number.isInteger(wait) || wait < 1 || wait > 10) throw retry || new Error('Prices unavailable');
+      S.pending = true; render();
+      if (!onScreen()) { S.loading = S.pending = false; return; }
+      await new Promise(resolve => setTimeout(resolve, wait * 1000 + Math.random() * 750));
     }
     if (seq !== S.seq) return; S.error = null; S.doc = d; S.p.app = d.app; S.p.entry = d.entry; S.p.n = d.n; S.docP = JSON.parse(JSON.stringify(S.p));
     if (S.restored) {
@@ -125,12 +148,12 @@ async function fetchDoc() {
   }
   catch (e) {
     if (seq === S.seq) {
-      S.error = S.doc ? 'Prices could not be refreshed.' : e && e.name === 'AbortError' ? 'The answer took too long.' : e && e.status ? 'The price service answered with an error.' : 'The price service did not answer.';
+      S.error = e?.doc?.error === 'ev_busy' ? 'Prices are still busy. Try again in a moment.' : S.doc ? 'Prices could not be refreshed.' : e && e.name === 'AbortError' ? 'The answer took too long.' : e && e.status ? 'The price service answered with an error.' : 'The price service did not answer.';
       // bug #54: the board on screen is the last good copy - its app / entry / filters stay the ones it was asked with
       if (S.doc && S.docP) S.p = JSON.parse(JSON.stringify(S.docP));
     }
   }
-  if (seq === S.seq) { S.loading = false; render(); }
+  if (seq === S.seq) { S.loading = S.pending = false; render(); }
 }
 
 const esc = s => C.esc(s);
@@ -766,6 +789,7 @@ function paintBox() {
   box.dataset.evState = d ? '' : S.error ? 'failed' : 'loading';
   if (!d) {
     box.innerHTML = head() + (S.error ? `<div class="ev-state ev-fail" role="alert"><p><b>Prices did not load</b>${esc(S.error)}</p><button data-ev="refresh"${S.loading ? ' disabled' : ''}>${S.loading ? 'Trying…' : 'Try again'}</button></div>`
+      : S.pending ? '<p class="ev-state" role="status">Prices are busy. Checking again shortly…</p>'
       : '<p class="ev-state" role="status">Checking current prices…</p>');
     return;
   }
