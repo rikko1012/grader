@@ -106,9 +106,9 @@ struct SubscriptionSheet:View {
                 } else {
                     // With very large type the plans and their terms come first: they are what the button under them is about.
                     if type.isAccessibilitySize {plans;terms;gains} else {gains;plans.padding(.top,2)}
-                    Text("Apple’s plan is Prop Grader. Pay on Whop outside the app and you get the 1Time Esports plays too.")
+                    Text("Subscribe with Apple. No Whop account needed. 1Time Esports plays are separate.")
                         .font(.footnote).foregroundStyle(.white)
-                    Text("Already a member through Whop? Close this and sign in, so you don’t pay twice.")
+                    Text("Already a Whop member? Close this screen and sign in to avoid paying twice.")
                         .font(.footnote).foregroundStyle(Ink.muted)
                 }
                 if !due {
