@@ -768,10 +768,22 @@ def _build(srv):
     if _SNAP["body"] == body:
         body = _SNAP["body"]                    # identical bytes: the same object, so nothing is compressed again
     import publication_watch
-    audit = publication_watch.advance(_SNAP, records, time.time())
-    _SNAP.update(at=time.time(), body=body, index=index, props=props, research_cards=research,
-                 held_stats=held_stats, hold_rev=publication_watch.hold_revision(_SNAP, index, body, cs2=True, held_stats=held_stats),
-                 publication_watch=audit, feeds=feeds, gen=_SNAP["gen"] + 1, ua=units_all.key())
+    now, ua = time.time(), units_all.key()
+    audit = publication_watch.advance(_SNAP, records, now)
+    rev = publication_watch.hold_revision(_SNAP, index, body, cs2=True, held_stats=held_stats)
+    # A successful poll of the identical CS2 state updates its read time
+    # and audit. Only a new publication invalidates concurrent selections.
+    # Compare the private input order too, since ranking can use tie order.
+    previous = _SNAP.get("index")
+    same = (not failed and all(f["state"] == "ok" for f in feeds.values())
+            and body is _SNAP["body"] and 0 < len(index) <= 2048
+            and 0 <= now - _SNAP["at"] < SNAP_MAX_AGE_S and _SNAP.get("price_due") is None
+            and ua == _SNAP.get("ua") and rev == _SNAP.get("hold_rev") and held_stats == _SNAP.get("held_stats")
+            and feeds == _SNAP.get("feeds") and props == _SNAP.get("props") and research == _SNAP.get("research_cards")
+            and index == previous and all(a == b for a, b in zip(index, previous)))
+    _SNAP.update(at=now, body=body, index=previous if same else index, props=props, research_cards=research,
+                 held_stats=held_stats, hold_rev=rev, publication_watch=audit, feeds=feeds,
+                 gen=_SNAP["gen"] if same else _SNAP["gen"] + 1, ua=ua)
     if _HITS_FILL["srv"] is not None:              # site audit N3: once /hits is read here, each new board is filled in the background
         _hits_kick(srv, _SNAP)
     return 200, body
@@ -4011,6 +4023,8 @@ def _pool_matches(hit, snap, sport, grades=True):
     if sport in NEW_SPORTS:                         # gen-1: made from the board as members read it, so also from these very grades
         return len(hit) > 5 and hit[5] == grade_every.mark(sport)
     # Private version proofs may change while the displayed bytes are reused.
+    if sport == "cs2":
+        return len(hit) > 5 and hit[5] == (snap.get("gen"), id(snap.get("index")))
     return sport not in ("nba", "nfl") or (len(hit) > 5 and hit[5] is snap.get("index"))
 
 
@@ -4142,7 +4156,11 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
                     if source_event != leg["event"] and canon.get(source_event) == leg["event"]:
                         leg["source_event"] = source_event
         _SLIP_RESERVE[sport] = (legs, spare)
-        _SLIP_POOL[sport] = (body, table, legs, why, books, made if sport in NEW_SPORTS else snap.get("index") if sport in ("nba", "nfl") else None,
+        # The CS2 pool reads private fields such as graded_line. Keep only
+        # the publication identity, never a previous board or its rows.
+        proof = (made if sport in NEW_SPORTS else (snap.get("gen"), id(snap.get("index"))) if sport == "cs2"
+                 else snap.get("index") if sport in ("nba", "nfl") else None)
+        _SLIP_POOL[sport] = (body, table, legs, why, books, proof,
                              *(() if sport in NEW_SPORTS else (made if gen_sports.board_on() else "off",)), feed_states, sq.source_holds_on())
         _pool_time(sport, laps + [time.perf_counter()])
         if books_out is not None:
@@ -4653,6 +4671,11 @@ def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None):
                 checked = sq._ts((index.get((leg["book"], leg["row_id"])) or {}).get("checked"))
                 end = min(end, checked.timestamp() + workspace_lol.QUOTE_MAX_AGE_S if checked else 0)
     now = time.time()
+    # A successful poll can confirm the same state, but cannot restart
+    # the age limit of a batch already built from an earlier read.
+    cs2 = sources.get("cs2")
+    if cs2 and pool_age_more_on() and not _gen_aged("cs2", cs2, now):
+        end = min(end, (cs2.get("at") or 0) + AGED_MORE["cs2"])
     for sport, legs in selected.items():
         snap = sources.get(sport)
         if snap and _gen_aged(sport, snap, now):
