@@ -1008,6 +1008,7 @@ def test_tampering_never_shows_the_trial(tmp_path, monkeypatch, fault):
 
 
 def test_stale_and_non_qb_do_not_capture(tmp_path, monkeypatch):
+    monkeypatch.setenv("SPORTS_PROJ_CFBYARDS_1227", "0")      # the average itself; its projection stands in test_cfb_yards_1227
     from sports.tests.test_cfb_usage_1217 import build, enable_usage, T
     enable_usage(monkeypatch)
     d, _ = build(tmp_path, monkeypatch, market="rush_yds")
