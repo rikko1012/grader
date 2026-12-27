@@ -181,3 +181,25 @@ def test_role_from_the_box_scores():
     assert cy.role([{"rush_att": 12, "rec": 3}] * 5) == "RB"
     assert cy.role([{"rec": 5}] * 4 + [{"rec": 4, "rush_att": 1}]) == "WR"
     assert cy.role([]) == "WR"
+
+
+@pytest.mark.parametrize("held", [
+    lambda r: r["quote"].update(missing_reason="quote_differs"), lambda r: r["quote"].update(missing_reason="forecast_stale"),
+    lambda r: r["quote"].update(missing_reason="identity_not_bound"), lambda r: r["research_log"].update(late_roster_at=stamp(0)),
+    lambda r: r["research_log"].update(prior_only=True), lambda r: r.update(source_lock=stamp(-1)),
+    lambda r: r["research_log"].pop("point"), lambda r: r["research_log"]["point"].update(n=3)])
+def test_no_projection_where_the_average_is_held_back(tmp_path, monkeypatch, held):
+    row = build(tmp_path, monkeypatch, LINES[:1])["rows"][0]
+    assert web._bare_record(json.loads(json.dumps(row)), "cfb")["scout"]["projection"] == row[cy.FIELD]["projection"]
+    held(row)
+    rec = web._bare_record(row, "cfb")
+    assert row[cy.FIELD] and "point_estimate" not in rec and rec["scout"]["projection"] is None and not rec["scout"].get("grade")
+
+
+def test_a_small_average_stays(tmp_path, monkeypatch):
+    """Under the size it was tested at the projection was worse than the average: the average is what the member reads."""
+    small = lambda r, i: r["stats"].update(rush_yds=16 + i % 3, rec_yds=17 + i % 3)
+    doc = build(tmp_path, monkeypatch, LINES, change=small)
+    assert set(packets(doc)) <= {("rush_rec_yds", 80.5)}
+    row = next(r for r in doc["rows"] if r["offer"]["stat"] == "rush_yds")
+    assert row["research_log"]["point"]["projection"] < 20 and web._bare_record(row, "cfb")["point_estimate"]["projection"] < 20

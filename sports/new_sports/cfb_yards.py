@@ -38,6 +38,7 @@ KINDS = {"rec": ("rec", "rec_yds"), "rush": ("rush_att", "rush_yds"), "pass": ("
 PARTS = {"rec": ("rec",), "rec_yds": ("rec",), "rush_yds": ("rush",), "pass_yds": ("pass",),
          "rush_rec_yds": ("rush", "rec"), "pass_rush_yds": ("pass", "rush")}
 ATTACHED = ("rush_yds", "rec_yds", "rush_rec_yds")                      # the stats that passed; the others keep the average
+USUAL = {"rush_yds": 20, "rec_yds": 20, "rush_rec_yds": 35}              # today's average a game from which it was better than that average; under it the average stays
 GAMES = 20
 LEAST = 3
 PULL = .46                                                               # = cfb_role.PULL: the shown log-odds are drawn to 50%
@@ -222,6 +223,8 @@ class Board:
         stat = o["stat"]
         if (stat not in ATTACHED or o.get("scope") != "full_game" or o.get("variant") != "standard" or "forecast" in row
                 or self.spent >= SECONDS or type(o.get("line")) not in (int, float)):
+            return
+        if ((row.get("research_log") or {}).get("point") or {}).get("projection", 0) < USUAL[stat]:
             return
         began = time.perf_counter()
         try:
