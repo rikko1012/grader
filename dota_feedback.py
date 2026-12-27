@@ -45,10 +45,17 @@ def cycle(root, forecasts, maps, docs, now=None):
         for g in maps:
             if g.get('timing_verified') and fb._ts(g['ended_at']) <= at and fb._ts(g['observed_at']) <= at:
                 by_series.setdefault(g['series_id'], []).append(g)
+        refs = list({ref for _, ref in due if ref is not None})
+        saved_map = {}
+        for i in range(0, len(refs), 400):
+            chunk = refs[i:i + 400]
+            q = 'SELECT id, body FROM forecasts WHERE id IN (%s)' % ','.join('?' * len(chunk))
+            for fid, fb_body in forecasts.execute(q, chunk):
+                saved_map[fid] = fb_body
         for k, ref in due:
-            saved = forecasts.execute('SELECT body FROM forecasts WHERE id=?', (ref,)).fetchone()
-            if saved:
-                doc = json.loads(saved[0])
+            raw_body = saved_map.get(ref)
+            if raw_body:
+                doc = json.loads(raw_body)
                 f = row(doc)
                 sid = doc['dltv']['series_id']
                 result = observed_result(dict(doc, source_series_id=sid, source_player_id=doc['dltv']['player_id']),

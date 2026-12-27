@@ -57,7 +57,7 @@ PARENT = {"name": "1Time Esports", "url": "https://1timeesports.com",
 ICONS = {"/favicon.ico": ("favicon.ico", "image/x-icon"), "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
          "/apple-touch-icon-precomposed.png": ("apple-touch-icon.png", "image/png"),
          "/icon-192.png": ("icon-192.png", "image/png"), "/icon-512.png": ("icon-512.png", "image/png")}
-TEXT_ROUTES = ("/robots.txt", "/sitemap.xml", "/site.webmanifest")
+TEXT_ROUTES = ("/robots.txt", "/sitemap.xml", "/site.webmanifest", "/llms.txt")
 # legal-1210: the legal pages (legal.py serves them on every host, with or without this module) and the day their copy last changed
 LEGAL_PATHS = ("/terms", "/privacy", "/contact")
 LEGAL_DATE = "2026-12-10"
@@ -432,6 +432,34 @@ def robots_txt():
     return _cached(("robots", base()), make)
 
 
+def llms_txt():
+    def make():
+        b = base()
+        lines = [
+            "# Prop Grader",
+            "",
+            "> Player prop research and grading across major sports and esports (CS2, LoL, Dota 2, NBA, NFL, Soccer, Tennis) from PrizePicks, Underdog, and major sportsbooks.",
+            "",
+            "## Public Pages",
+            f"- [Home]({b}/): Product overview, supported sports, and member plans.",
+            f"- [Member Reviews]({b}/reviews): Unfiltered reviews written by paying Prop Grader members.",
+        ]
+        for s in active_sports():
+            c = COPY.get(s)
+            if c and s in SPORT_PATHS:
+                lines.append(f"- [{c['crumb']}]({b}{SPORT_PATHS[s]}): {c['desc']}")
+        lines += [
+            "",
+            "## Legal",
+            f"- [Privacy Policy]({b}/privacy): How Prop Grader handles member data and privacy.",
+            f"- [Terms of Service]({b}/terms): Membership terms, billing, and cancellation rules.",
+            f"- [Support]({b}/contact): How to contact Prop Grader support.",
+            "",
+        ]
+        return "\n".join(lines).encode("utf-8")
+    return _cached(("llms", base(), tuple(active_sports())), make)
+
+
 def sitemap_urls():
     """(path, lastmod, priority) for every public indexable page: the landing, the sport pages that are on, the reviews page,
     the Terms and Privacy pages (legal-1210)."""
@@ -651,6 +679,8 @@ def handle_get(h, srv, path):
         return h.send(200, body, ctype, {"Cache-Control": "public, max-age=86400"})
     if path == "/robots.txt":
         return h.send(200, robots_txt(), "text/plain; charset=utf-8", {"Cache-Control": "public, max-age=3600"})
+    if path == "/llms.txt":
+        return h.send(200, llms_txt(), "text/plain; charset=utf-8", {"Cache-Control": "public, max-age=3600"})
     if path == "/sitemap.xml":
         return h.send(200, sitemap_xml(), "application/xml; charset=utf-8", {"Cache-Control": "public, max-age=3600"})
     if path == "/site.webmanifest":

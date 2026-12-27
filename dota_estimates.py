@@ -526,10 +526,11 @@ def load(path, now=None, cache=None):
         stats['rows'] = len(rows)
         ids = sorted({(b.get('identity') or {}).get('artifact_id') for b in bodies} - {None})
         arts = {}
-        for aid in ids:
-            row = con.execute('SELECT body FROM models WHERE artifact_id=?', (aid,)).fetchone()
-            if row:
-                arts[aid] = (json.loads(row[0]) or {}).get('artifact')
+        for i in range(0, len(ids), 400):
+            chunk = ids[i:i + 400]
+            q = 'SELECT artifact_id, body FROM models WHERE artifact_id IN (%s)' % ','.join('?' * len(chunk))
+            for aid, ab in con.execute(q, chunk):
+                arts[aid] = (json.loads(ab) or {}).get('artifact')
         facts = {}
         if 'card_facts' in tables and bodies:
             want = [b['id'] for b in bodies if b.get('id')]

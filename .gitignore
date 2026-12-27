@@ -32,6 +32,7 @@ slips_recommended.jsonl
 
 # any local secrets file (2026-10-13: .env.thunderpick holds the Thunderpick partner key)
 .env.*
+!.env.example
 
 # Local regression runs (including Windows socket-enabled runs).
 .test-tmp/
@@ -53,3 +54,14 @@ sports/tests/_shots/
 # Private Dota source exports, fitted artifacts and candidate journals.
 /dota-research/
 /dota_candidates.db*
+
+# Local tooling, caches, logs, and audit reports
+.venv/
+venv/
+.pytest_cache/
+*.log
+.DS_Store
+*.db-wal
+*.db-shm
+goshipit.md
+prelaunch-report.md
