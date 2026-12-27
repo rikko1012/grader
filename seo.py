@@ -444,7 +444,7 @@ def llms_txt():
             f"- [Home]({b}/): Product overview, supported sports, and member plans.",
             f"- [Member Reviews]({b}/reviews): Unfiltered reviews written by paying Prop Grader members.",
         ]
-        for s in active_sports():
+        for s in sports():
             c = COPY.get(s)
             if c and s in SPORT_PATHS:
                 lines.append(f"- [{c['crumb']}]({b}{SPORT_PATHS[s]}): {c['desc']}")
@@ -457,7 +457,7 @@ def llms_txt():
             "",
         ]
         return "\n".join(lines).encode("utf-8")
-    return _cached(("llms", base(), tuple(active_sports())), make)
+    return _cached(("llms", base(), tuple(sports())), make)
 
 
 def sitemap_urls():
