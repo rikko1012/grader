@@ -65,11 +65,68 @@ struct FileShare:UIViewControllerRepresentable {
     func updateUIViewController(_ controller:UIActivityViewController,context:Context){}
     static func dismantleUIViewController(_ uiViewController:UIActivityViewController,coordinator:()){ }
 }
+// Same ink as the native launch screen and company mark used by the board.
+// No timed splash. A slower connection progressively offers offline research.
+private struct ConnectionView:View {
+    @ObservedObject var live:GraderSession
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var extended=false
+    private var readyForLab:Bool { extended || live.reconnecting || live.issue != nil }
+    var body:some View {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing:22) {
+                    Image("GraderMark").resizable().frame(width:68,height:68)
+                        .shadow(color:Ink.blue.opacity(0.12),radius:20,y:6)
+                        .accessibilityHidden(true)
+                    if let issue=live.issue {
+                        Text("Couldn’t open Prop Grader").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                        Text(issue).foregroundStyle(Ink.muted).fixedSize(horizontal:false,vertical:true)
+                        Button {live.retry()} label:{
+                            Label("Try again",systemImage:"arrow.clockwise")
+                                .frame(maxWidth:.infinity,minHeight:44)
+                                .foregroundStyle(Ink.base)
+                        }.buttonStyle(.borderedProminent).font(.headline)
+                    } else {
+                        Text("Prop Grader").font(.title.bold()).tracking(-0.7).accessibilityAddTraits(.isHeader)
+                        ProgressView().tint(Ink.blue)
+                            .accessibilityLabel(live.reconnecting ? "Reconnecting":"Opening Prop Grader")
+                        if live.reconnecting {
+                            Text("Reconnecting automatically").font(.subheadline).foregroundStyle(Ink.muted)
+                        }
+                    }
+                    if readyForLab && !live.signingIn && !live.signingOut {
+                        Button {live.study = .empty} label:{
+                            Label("Use Line Lab offline",systemImage:"chart.bar")
+                                .frame(maxWidth:.infinity,minHeight:44)
+                        }.buttonStyle(.bordered)
+                        if live.issue != nil {
+                            Button("iPhone options"){live.options=true}.frame(minHeight:44)
+                        }
+                    }
+                }
+                .frame(maxWidth:360)
+                .padding(.horizontal,24).padding(.vertical,34)
+                .frame(maxWidth:.infinity,minHeight:geometry.size.height)
+                .multilineTextAlignment(.center)
+                .animation(still ? nil:.easeOut(duration:0.22),value:readyForLab)
+            }.scrollBounceBehavior(.basedOnSize)
+        }
+        .background(Ink.base).tint(Ink.blue)
+        .task(id:live.issue){
+            extended=false
+            guard live.issue==nil else{return}
+            do{try await Task.sleep(for:.seconds(4))}catch{return}
+            extended=true
+        }
+    }
+}
 struct SessionView:View {
     @ObservedObject var live:GraderSession
     @Environment(\.scenePhase) private var phase
     @State private var fileToRemove:URL?
     @State private var clear=false
+    @AppStorage(PhoneFeedback.mutedKey) private var mutedFeedback=false
     var body:some View{
         ZStack{
             Ink.base.ignoresSafeArea()
@@ -79,36 +136,19 @@ struct SessionView:View {
                 if live.auxPage && !live.signingIn {
                     HStack{
                         Button{live.goBack()}label:{Label("Back",systemImage:"chevron.left").frame(minHeight:44)}
+                            .keyboardShortcut(.cancelAction)
+                            .accessibilityAction(.escape){live.goBack()}
                         Spacer()
                     }.padding(.horizontal,12).tint(Ink.blue)
                 }
                 ProductView(session:live).id(live.revision)
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
             }
-            if let issue=live.issue {
-                VStack(spacing:18){
-                    Image(systemName:"wifi.exclamationmark").font(.system(size:38)).foregroundStyle(Ink.blue)
-                    Text("Cannot refresh Prop Grader").font(.title2.bold())
-                    Text(issue).foregroundStyle(Ink.muted)
-                    Button("Try again"){live.retry()}.buttonStyle(.borderedProminent).controlSize(.large)
-                    Button("Use Line Lab offline"){live.study = .empty}
-                    Button("iPhone options"){live.options=true}
-                }.tint(Ink.blue).multilineTextAlignment(.center).padding(30)
-                    .frame(maxWidth:.infinity,maxHeight:.infinity).background(Ink.base)
-            }else if live.loading {
-                if live.welcome {OpeningBoard()}
-                else if live.reconnecting {
-                    ZStack {
-                        Ink.base
-                        VStack(spacing:16) {
-                            ProgressView().tint(Ink.blue)
-                            Text("Reconnecting to Prop Grader").font(.headline)
-                            Text("Trying again automatically.").foregroundStyle(Ink.muted)
-                            Button("Use Line Lab offline"){live.study = .empty}.tint(Ink.blue)
-                        }.padding(24).multilineTextAlignment(.center)
-                    }
-                }
-                else {ZStack{Ink.base;ProgressView().tint(Ink.blue).accessibilityLabel("Opening Prop Grader")}}
+            .accessibilityHidden(live.issue != nil || live.loading)
+            .allowsHitTesting(live.issue==nil && !live.loading)
+            if live.issue != nil || live.loading {
+                if live.issue==nil && live.welcome && !live.reconnecting {OpeningBoard()}
+                else {ConnectionView(live:live)}
             }else if live.signingIn {
                 VStack{
                     Spacer()
@@ -124,13 +164,16 @@ struct SessionView:View {
             if phase == .background{Ink.base.ignoresSafeArea().accessibilityHidden(true)}
         }
         .sheet(isPresented:$live.showPlans,onDismiss:{live.subscriptions.left()}){SubscriptionSheet(access:live.subscriptions)}
-        .sheet(item:$live.study){study in ResearchSheet(study:study)}
+        .sheet(item:$live.study){study in
+            ResearchSheet(study:study).presentationDragIndicator(.visible)
+        }
         .sheet(isPresented:Binding(get:{live.share != nil},set:{if !$0{live.share=nil}}),onDismiss:{
             if let file=fileToRemove {try? FileManager.default.removeItem(at:file);fileToRemove=nil}
         }){if let url=live.share{FileShare(item:url).onAppear{fileToRemove=url}}}
         .confirmationDialog("On this iPhone",isPresented:$live.options,titleVisibility:.visible){
             Button("Refresh"){live.refresh()}
             Button("Open Line Lab"){live.study = .empty}
+            Button(mutedFeedback ? "Turn on tap feedback":"Turn off tap feedback"){mutedFeedback.toggle()}
             Button("Manage Apple subscription"){live.appleAction("manage")}
             Button("Restore Apple purchases"){live.appleAction("restore")}
             Button("My picks"){Task{await live.quickAction("picks")}}

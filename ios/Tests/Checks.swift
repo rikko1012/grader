@@ -151,6 +151,16 @@ import JavaScriptCore
         }
         precondition(Site.board("slips").fragment=="/slips?tab=build")
         purchases()
+        var feedback=FeedbackGate()
+        precondition(PhoneFeedback(rawValue:"select") == .select && PhoneFeedback(rawValue:"success") == .success)
+        precondition(PhoneFeedback(rawValue:"gesture")==nil && PhoneFeedback(rawValue:"pending")==nil)
+        precondition(feedback.allow(.select,at:1))
+        precondition(!feedback.allow(.light,at:1.015))
+        precondition(feedback.allow(.success,at:1.060)) // Result of the same press, delayed by the board
+        precondition(!feedback.allow(.error,at:1.064))
+        for i in 2...7 {precondition(feedback.allow(.light,at:1.0+Double(i)*0.1))}
+        precondition(!feedback.allow(.medium,at:1.9))
+        precondition(feedback.allow(.select,at:2.01))
         for name in ["board","slips","edge","picks"] {
             let next=URLComponents(url:Site.login(for:name),resolvingAgainstBaseURL:false)!.queryItems!.first!
             precondition(next.name=="next" && next.value=="/#"+Site.shortcuts[name]!)
@@ -189,6 +199,12 @@ import JavaScriptCore
         let samples:[Double]=[4,5,5,6,7]
         precondition(Split(samples,line:5)?.ties==2 && Split(samples,line:5)?.above==2 && Split(samples,line:5)?.below==1)
         precondition(Split([],line:0)==nil)
+        let grid=Split.bounds([-1.2,10.6],target:5,current:5)
+        precondition(grid == (-1.5...11.0))
+        precondition(Split.bounds([-1.2,10.6],target:5,current:11)==grid)
+        precondition(Split.bounds([],target:0,current:12.5)==(-5.0...12.5))
+        precondition(Split.bounds([10000],target:9999,current:10000)==(9994.0...10000.0))
+        precondition(Split.bounds([-10000],target:-9998,current:-10000)==(-10000.0 ... -9993.0))
         precondition(Split.numbers("7 -2.5, 0 2")==[7,-2.5,0,2])
         precondition(Split.numbers("inf")==nil && Split.numbers("nan")==nil && Split.numbers("500000")==nil)
         precondition(Split.numbers(Array(repeating:"0",count:51).joined(separator:" "))==nil)

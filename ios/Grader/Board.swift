@@ -68,7 +68,16 @@ enum PhoneBridge {
           width:16px;height:16px;fill:none;stroke:var(--c-blue);stroke-width:2;stroke-linecap:round}
       `;
       document.head.appendChild(style);
+      // The app's tour has draggable controls. The signed-in board owns its
+      // own pull inside #hub-center. Neither should reload the whole page.
+      let inside;
+      function syncPull(force=false) {
+        const owns=!!(document.getElementById('tour') || document.querySelector('#u-hub .fe-pull'));
+        if (force || inside!==owns) {inside=owns;send({action:'pullOwner',inside});}
+      }
+      window.addEventListener('pageshow',()=>syncPull(true));
       function install() {
+        syncPull();
         const sheet=document.getElementById('sc-v3-more');
         if(sheet && !sheet.hidden && !sheet.querySelector('[data-pg-ios]')) {
           const g=document.createElement('div');g.className='sc-more__g';g.dataset.pgIos='1';
@@ -101,7 +110,7 @@ enum PhoneBridge {
       const request=()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;install()})}};
       new MutationObserver(list=>{
         for(const change of list) {
-          if(change.target?.id==='hub-detail'||change.target?.id==='sc-v3-more'||change.target?.classList?.contains('v3p-tabs3')){request();return;}
+          if(change.target?.id==='u-hub'||change.target?.id==='hub-detail'||change.target?.id==='sc-v3-more'||change.target?.classList?.contains('v3p-tabs3')){request();return;}
           for(const n of change.addedNodes) {
             if(n.nodeType===1 && !n.hasAttribute('data-pg-ios') && (
               n.id==='sc-v3-more'||n.id==='hub-detail'||n.classList.contains('v3p-tabs3')||
@@ -113,6 +122,34 @@ enum PhoneBridge {
       document.addEventListener('click',e=>{if(e.target.closest?.('[data-v3="more"]'))request()},true);
       install();
     })();
+    """#
+    // Wait for an actual frame of the new document, not WebKit's first
+    // response bytes. Images and analytics must never hold up entry.
+    static let firstPaint = #"""
+    if (document.readyState==='loading')
+        await new Promise(resolve=>document.addEventListener('DOMContentLoaded',()=>resolve(),{once:true}));
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+    return true;
+    """#
+    // Use the visible board's own in-place refresh. Its busy flag measures
+    // the real read. True also means "keep this page" on a duplicate pull.
+    static let refresh = #"""
+    if (document.getElementById('tour')) return true;
+    const hub=document.getElementById('u-hub');
+    if(!hub || hub.hidden) return false;
+    const markets=Array.from(hub.querySelectorAll('[data-hub="refresh-markets"]')).find(b=>b.getClientRects().length);
+    const b=markets || hub.querySelector('.h-refresh[data-hub="refresh"]') || hub.querySelector('[data-hub="refresh"]');
+    if(!b || b.getAttribute('aria-disabled')==='true') return true;
+    const busy=()=>b.isConnected && (b.disabled || b.getAttribute('aria-busy')==='true');
+    if(!busy()) b.click();
+    if(!busy()) return true;
+    await new Promise(resolve=>{
+        const observer=new MutationObserver(()=>{if(!busy()) done();});
+        const timeout=setTimeout(done,7000);
+        function done(){clearTimeout(timeout);observer.disconnect();resolve();}
+        observer.observe(b,{attributes:true,attributeFilter:['aria-busy','disabled']});
+    });
+    return true;
     """#
     static let privacy = #"""
     if (['propsgrader.com','www.propsgrader.com','cs2-scout.onrender.com'].includes(location.hostname)){

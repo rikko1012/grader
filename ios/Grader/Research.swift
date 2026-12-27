@@ -149,6 +149,23 @@ enum Site {
     }
 }
 
+// The installed board and tour both use this vocabulary. Feedback has no
+// connection to the user gesture needed for sign-in, purchases or links.
+enum PhoneFeedback:String {
+    case select,light,medium,success,error
+    static let mutedKey="pg.phone.feedback.muted"
+}
+struct FeedbackGate {
+    private var recent:[TimeInterval]=[]
+    mutating func allow(_ kind:PhoneFeedback,at time:TimeInterval)->Bool {
+        recent.removeAll { time<$0 || time-$0>=1 }
+        let answer=kind == .success || kind == .error
+        guard recent.count<8, recent.last.map({time-$0 >= (answer ? 0.045:0.075)}) ?? true else{return false}
+        recent.append(time)
+        return true
+    }
+}
+
 struct Sample:Decodable,Hashable {
     let label:String
     let value:Double
@@ -197,6 +214,13 @@ struct Split: Equatable {
         ties=n-above-below
         average=s.reduce(0,+)/Double(n)
         median=(s[(n-1)/2]+s[n/2])/2
+    }
+    /// Keep every drag on the same half-point grid. A fractional result must
+    /// not shift the thumb's ticks, nor may a drag move its own end stops.
+    static func bounds(_ values:[Double],target:Double,current:Double)->ClosedRange<Double> {
+        let low=min(target-5,values.min() ?? 0,current)
+        let high=max(target+5,values.max() ?? 5,current)
+        return max(-10000,floor(low*2)/2)...min(10000,ceil(high*2)/2)
     }
     static func windows(_ n:Int)->[Int] {
         n>0 ? [5,10,20].filter{$0<n}+[n] : []

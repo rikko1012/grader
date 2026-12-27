@@ -15,7 +15,10 @@ struct ResearchSheet:View {
     @State private var raw=""
     @State private var custom=false
     @State private var focus:String?
+    @State private var dragBounds:ClosedRange<Double>?
     @FocusState private var editing:Bool
+    @AppStorage(PhoneFeedback.mutedKey) private var mutedFeedback=false
+    @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.dismiss) private var close
     init(study:Study){
         self.study=study
@@ -64,13 +67,21 @@ struct ResearchSheet:View {
                                 Text(line.label).font(.system(size:37,weight:.bold)).contentTransition(.numericText()).minimumScaleFactor(0.6).lineLimit(1)
                             }
                             Spacer()
-                            Stepper("Test line",value:$line,in:-10000...10000,step:0.5).labelsHidden().accessibilityValue(line.label)
+                            Stepper("Test line",value:$line,in:-10000...10000,step:0.5)
+                                .labelsHidden().accessibilityLabel("Step by half a point").accessibilityValue(line.label)
+                                .frame(minHeight:44)
                         }
-                        let floor=max(-10000,min(study.target-5,source.map(\.value).min() ?? 0,line-1))
-                        let roof=min(10000,max(study.target+5,source.map(\.value).max() ?? 5,line+1))
-                        Slider(value:$line,in:floor...roof,step:0.5).accessibilityLabel("Change test line")
-                        if study.link != nil {
-                            Button("Reset to "+study.target.label){line=study.target}.disabled(line==study.target)
+                        let domain=Split.bounds(source.map(\.value),target:study.target,current:line)
+                        Slider(value:$line,in:dragBounds ?? domain,step:0.5,onEditingChanged:{active in
+                            dragBounds=active ? domain:nil
+                        })
+                            .frame(minHeight:44)
+                            .accessibilityLabel("Test line").accessibilityValue(line.label)
+                        if !study.samples.isEmpty || study.link != nil {
+                            Button {line=study.target} label:{
+                                Label("Reset to "+study.target.label,systemImage:"arrow.counterclockwise")
+                                    .font(.subheadline.weight(.medium)).frame(minHeight:44)
+                            }.disabled(line==study.target)
                         }
                     }.padding(16).background(Ink.surface,in:RoundedRectangle(cornerRadius:16))
                     if options.count>1 {
@@ -80,11 +91,18 @@ struct ResearchSheet:View {
                     }
                     if let stats=Split(shown.map(\.value),line:line){
                         Results(points:shown,summary:stats,line:line,focus:$focus)
+                            .sensoryFeedback(.selection,trigger:focus){old,new in !mutedFeedback && new != nil && new != old}
+                        if !custom,line != study.target,let original=Split(shown.map(\.value),line:study.target) {
+                            Text("Original line \(study.target.label)   ·   \(original.above) above, \(original.ties) tied, \(original.below) below")
+                                .font(.footnote).foregroundStyle(Ink.muted)
+                        }
                     }
                     Text("Historical counts only. Adjusting this line has no effect on the live grade, projection or slip.")
                         .foregroundStyle(Ink.muted).font(.footnote)
                 }.padding(18).monospacedDigit()
             }
+            .onChange(of:raw){_,_ in focus=nil}
+            .transaction{if still {$0.animation=nil}}
             .scrollDismissesKeyboard(.interactively)
             .background(Ink.base).navigationTitle("Line Lab").navigationBarTitleDisplayMode(.inline)
             .toolbar{
@@ -105,11 +123,18 @@ private struct Results:View {
         let pad=(high-low)*0.12
         let selected=focus.flatMap{Int($0)}.flatMap{points.indices.contains($0) ? $0 : nil}
         VStack(alignment:.leading,spacing:12) {
-            HStack {
-                Text("\(summary.above) above").foregroundStyle(Ink.blue)
-                Spacer();Text("\(summary.ties) tied").foregroundStyle(Ink.muted)
-                Spacer();Text("\(summary.below) below").foregroundStyle(Ink.orange)
-            }.font(.subheadline.bold())
+            ViewThatFits(in:.horizontal) {
+                HStack {
+                    Text("\(summary.above) above").foregroundStyle(Ink.blue).fixedSize()
+                    Spacer();Text("\(summary.ties) tied").foregroundStyle(Ink.muted).fixedSize()
+                    Spacer();Text("\(summary.below) below").foregroundStyle(Ink.orange).fixedSize()
+                }
+                VStack(alignment:.leading,spacing:4){
+                    Text("\(summary.above) above").foregroundStyle(Ink.blue)
+                    Text("\(summary.ties) tied").foregroundStyle(Ink.muted)
+                    Text("\(summary.below) below").foregroundStyle(Ink.orange)
+                }
+            }.font(.subheadline.bold()).accessibilityElement(children:.combine)
             Chart{
                 ForEach(points.indices,id:\.self){i in
                     let p=points[i]
@@ -127,7 +152,11 @@ private struct Results:View {
             }.chartXScale(domain:points.indices.map{String($0)}).chartXAxis(.hidden)
                 .chartYScale(domain:(low-pad)...(high+pad)).chartXSelection(value:$focus).frame(height:180)
             if let selected {
-                Text(points[selected].label+" · "+points[selected].value.label).font(.subheadline.bold())
+                let result=points[selected]
+                Text((result.label.isEmpty ? "Result \(selected+1)":result.label)+" · "+result.value.label)
+                    .font(.subheadline.bold())
+            } else {
+                Text("Touch the chart to inspect a result.").font(.footnote).foregroundStyle(Ink.muted)
             }
             Text("Mean \(summary.average.label)  ·  Median \(summary.median.label)").font(.subheadline).foregroundStyle(Ink.muted)
         }

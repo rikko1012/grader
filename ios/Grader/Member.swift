@@ -25,6 +25,18 @@ import UniformTypeIdentifiers
             return
         }
         guard message.name==PhoneBridge.name else{return}
+        if body["action"] as? String=="haptic" {
+            guard Site.firstParty(source),Site.firstParty(owner.web.url),
+                  source.path==owner.web.url?.path,!source.path.hasPrefix("/auth/"),
+                  let word=body["kind"] as? String,let kind=PhoneFeedback(rawValue:word) else{return}
+            owner.respond(kind)
+            return
+        }
+        if body["action"] as? String=="pullOwner" {
+            guard source.path==owner.web.url?.path,let inside=body["inside"] as? Bool else{return}
+            owner.boardPull(inside)
+            return
+        }
         if body["action"] as? String=="gesture"{owner.noteGesture();return}
         if body["action"] as? String=="settings"{owner.options=true;return}
         guard body["action"] as? String=="lab" else{return}
@@ -94,6 +106,45 @@ struct PageTicket {
     var activeDownload:WKDownload?
     var downloadPath:URL?
     private let control=UIRefreshControl()
+    private var feedback=FeedbackGate()
+    private var showing:Task<Void,Never>?
+    private var refreshing:UUID?
+    func respond(_ kind:PhoneFeedback) {
+        guard !UserDefaults.standard.bool(forKey:PhoneFeedback.mutedKey),
+              web.window?.windowScene?.activationState == .foregroundActive,
+              !loading,issue==nil,!signingOut,!signingIn,!showPlans,study==nil,dialog==nil,
+              feedback.allow(kind,at:Date().timeIntervalSinceReferenceDate) else{return}
+        // UIKit respects the device haptics setting. Use view-bound generators
+        // where available, and retain the same interaction on iOS 17.4.
+        switch kind {
+        case .select:
+            if #available(iOS 17.5,*) {UISelectionFeedbackGenerator(view:web).selectionChanged()}
+            else {UISelectionFeedbackGenerator().selectionChanged()}
+        case .light,.medium:
+            let style:UIImpactFeedbackGenerator.FeedbackStyle=kind == .medium ? .medium:.light
+            if #available(iOS 17.5,*) {UIImpactFeedbackGenerator(style:style,view:web).impactOccurred()}
+            else {UIImpactFeedbackGenerator(style:style).impactOccurred()}
+        case .success,.error:
+            let result:UINotificationFeedbackGenerator.FeedbackType=kind == .success ? .success:.error
+            if #available(iOS 17.5,*) {UINotificationFeedbackGenerator(view:web).notificationOccurred(result)}
+            else {UINotificationFeedbackGenerator().notificationOccurred(result)}
+        }
+    }
+    // The member board has its own inner scroller with an in-place refresh.
+    // Never let an outer rubber band trigger a second load of the same data.
+    func boardPull(_ inside:Bool) {
+        let scroll=web.scrollView
+        if inside {
+            if scroll.refreshControl != nil {control.endRefreshing();scroll.refreshControl=nil}
+        } else if scroll.refreshControl==nil {scroll.refreshControl=control}
+        scroll.alwaysBounceVertical = !inside
+    }
+    private func prepareScroll(_ w:WKWebView) {
+        w.scrollView.contentInsetAdjustmentBehavior = .never
+        w.scrollView.keyboardDismissMode = .interactive
+        w.scrollView.alwaysBounceVertical=true
+        w.scrollView.refreshControl=control
+    }
     private let dataStore=WKWebsiteDataStore.default()
     lazy var web:WKWebView = {
         let config=WKWebViewConfiguration()
@@ -110,10 +161,10 @@ struct PageTicket {
         w.isOpaque=false
         w.backgroundColor = .clear
         w.underPageBackgroundColor = UIColor(red:0.04,green:0.05,blue:0.065,alpha:1)
-        w.scrollView.contentInsetAdjustmentBehavior = .never
         control.addTarget(self,action:#selector(refresh),for:.valueChanged)
-        w.scrollView.alwaysBounceVertical=true
-        w.scrollView.refreshControl=control
+        control.tintColor=UIColor(Ink.blue)
+        control.accessibilityLabel="Refresh Prop Grader"
+        prepareScroll(w)
         return w
     }()
     func start(_ route:String?=nil)async {
@@ -271,23 +322,41 @@ struct PageTicket {
         }
     }
     @objc func refresh() {
-        control.endRefreshing()
-        issue=nil
-        if signingIn || signingOut || inFlightLogin {return}
-        if logoutNeeded {retry();return}
+        guard refreshing==nil else{return}
+        guard !signingIn,!signingOut,!inFlightLogin,!showPlans else{control.endRefreshing();return}
+        if logoutNeeded || issue != nil {control.endRefreshing();retry();return}
         guard let url=web.url,Site.firstParty(url) || Site.testOrigin(url),!url.path.hasPrefix("/auth/") else{
-            load(lastSiteURL ?? Site.publicRoot);return
+            control.endRefreshing();load(lastSiteURL ?? Site.publicRoot);return
         }
-        // Retain the open card, current filters and slip when the site can refresh in place.
-        web.evaluateJavaScript("""
-          (()=>{const h=document.getElementById('u-hub');
-            if(!h||h.hidden)return false;
-            const b=h.querySelector('.h-refresh[data-hub="refresh"]') || h.querySelector('[data-hub="refresh"]');
-            if(b&&!b.disabled)b.click();
-            return true;})()
-          """){[weak self] value,_ in
-            guard let self,self.web.url==url else{return}
-            if value as? Bool != true {self.web.reload()}
+        let browser=web,id=UUID(),document=page
+        refreshing=id
+        browser.callAsyncJavaScript(PhoneBridge.refresh,arguments:[:],in:nil,in:.defaultClient) { [weak self,weak browser] result in
+            guard let self,let browser,self.web===browser,self.refreshing==id else{return}
+            self.refreshing=nil;self.control.endRefreshing()
+            guard self.page==document,browser.url==url,!browser.isLoading,
+                  !self.signingIn,!self.signingOut,!self.showPlans else{return}
+            // A failed script is never a reason to discard a card, draft or selection.
+            if case let .success(answer)=result,answer as? Bool == false {browser.reload()}
+        }
+    }
+    private func cancelPresentation(){
+        showing?.cancel();showing=nil
+        refreshing=nil;control.endRefreshing()
+    }
+    private func reveal(_ browser:WKWebView) {
+        guard loading,!signingOut,!inFlightLogin,Site.firstParty(browser.url) || Site.testOrigin(browser.url) else{return}
+        let document=page
+        // No minimum delay. The short fallback also works for suspended frames.
+        showing=Task { [weak self,weak browser] in
+            do {try await Task.sleep(for:.milliseconds(1500))}catch{return}
+            guard let self,let browser,browser===self.web,document==self.page,
+                  !self.signingOut,!self.inFlightLogin,!Task.isCancelled else{return}
+            self.showing=nil;self.loading=false
+        }
+        browser.callAsyncJavaScript(PhoneBridge.firstPaint,arguments:[:],in:nil,in:.defaultClient){[weak self,weak browser] result in
+            guard let self,let browser,browser===self.web,self.page==document,self.showing != nil,
+                  !self.signingOut,!self.inFlightLogin,case .success=result else{return}
+            self.showing?.cancel();self.showing=nil;self.loading=false
         }
     }
 
@@ -317,9 +386,8 @@ struct PageTicket {
         let w=WKWebView(frame:.zero,configuration:config)
         w.navigationDelegate=self;w.uiDelegate=self;w.allowsBackForwardNavigationGestures=true
         w.isOpaque=false;w.backgroundColor = .clear;w.underPageBackgroundColor=web.underPageBackgroundColor
-        w.scrollView.contentInsetAdjustmentBehavior = .never
-        w.scrollView.alwaysBounceVertical=true
-        w.scrollView.refreshControl=control
+        cancelPresentation()
+        prepareScroll(w)
         web=w;revision+=1
     }
     private func dismissSiteDialog() {
@@ -551,9 +619,11 @@ struct PageTicket {
     func webView(_ w:WKWebView,didCommit navigation:WKNavigation!){
         guard w===web else{return}
         stopRootRead()
+        cancelPresentation()
         page=UUID()
         if logoutNeeded && !signingOut{return}
-        issue=nil;loading=false
+        boardPull(false)
+        issue=nil
         if let u=w.url, Site.firstParty(u), !u.path.hasPrefix("/auth/"){
             if signingOut {
                 loading=true
@@ -577,17 +647,21 @@ struct PageTicket {
             auxPage=Site.showsBack(u)
             if u.path=="/" && u.query==nil {lastSiteURL=u}
         }
+        reveal(w)
     }
     func webView(_ w:WKWebView,didFinish navigation:WKNavigation!) {
         guard w===web else{return}
         if signingOut || logoutNeeded{return}
-        control.endRefreshing();loading=false;issue=nil
+        // A cached page may finish before WebKit has drawn its first frame.
+        if showing==nil || inFlightLogin {cancelPresentation();loading=false}
+        issue=nil
         if !inFlightLogin,let line=inbound {openShared(line);return}
         if let u=w.url,Site.firstParty(u),!u.path.hasPrefix("/auth/"){retryLine=nil}
         if Site.memberHost(w.url?.host),!inFlightLogin,pending=="edge",w.url?.path=="/"{followEdge()}
         if Site.firstParty(w.url),w.url?.path=="/",w.url?.query==nil{lastSiteURL=w.url}
     }
     private func failure(_ message:String) {
+        cancelPresentation()
         stopRootRead()
         if attempt != nil || clearing{return}
         abandonAuth();pending=nil;loading=false;issue=logoutNeeded ? "Sign-out did not finish. Try again or clear this phone’s website data in iPhone options.":message
@@ -612,7 +686,10 @@ struct PageTicket {
         }
         if let recovery, Date().timeIntervalSince(recovery)<45 {failure("Reopen your board to continue.");return}
         recovery=Date()
-        if let u=w.url,Site.firstParty(u),!u.path.hasPrefix("/auth/") {w.reload()}else{retry()}
+        cancelPresentation()
+        loading=true
+        if let u=w.url,Site.firstParty(u),!u.path.hasPrefix("/auth/"),w.reload() != nil{return}
+        retry()
     }
     func webView(_ w:WKWebView,runJavaScriptAlertPanelWithMessage message:String,initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping ()->Void) {
         guard w===web,!signingOut,!inFlightLogin,frame.isMainFrame,Site.firstParty(frame.address),dialog==nil else{completionHandler();return}
