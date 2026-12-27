@@ -2755,7 +2755,9 @@ export function mount(C) {
     let left=room-lead.reduce((s,x)=>s+10+wideOf(x,short&&!mineAt(x)),-10);
     const counted=emOf(say)*12.5+10<=left;if(counted)left-=emOf(say)*12.5+10;
     if(counted)for(const x of list)if(!shown.has(x)&&wideOf(x)+10<=left){shown.add(x);left-=wideOf(x)+10;}
-    return `${tag}<span class="pc-list">${list.filter(x=>shown.has(x)).map(x=>one(x,short&&!mineAt(x))).join('')}</span>${counted?`<strong>${said()}</strong>`:''}</button>`;
+    // Keep the quote age alongside the count even when the best line needs the full first row.
+    const stacked=!counted&&n>1&&emOf(say)*12.5<=room;
+    return `${stacked?tag.replace('class="pc-books','class="pc-books pc-stacked'):tag}<span class="pc-list">${list.filter(x=>shown.has(x)).map(x=>one(x,short&&!mineAt(x))).join('')}</span>${counted||stacked?`<strong>${said()}</strong>`:''}</button>`;
   }
   /* today: the hour; the next six days: the weekday; later: the date */
   function cardWhen(iso) {

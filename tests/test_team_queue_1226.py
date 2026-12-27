@@ -1,7 +1,7 @@
 """A phone's card prefetch, research and held lines share the real player.js loader."""
 import pytest
 
-from tests.test_team_retry_1226 import ENGINE, PLAYER, QUEUE, NODE, cut, run
+from tests.test_team_retry_1226 import ENGINE, PLAYER, QUEUE, NODE, UP, cut, run
 
 pytestmark = pytest.mark.skipif(NODE is None, reason="node is needed")
 
@@ -61,7 +61,9 @@ def test_tapped_card_overtakes_the_wait_and_joins_queued_readers(tmp_path):
 """, tmp_path)
 
 
-def test_hidden_queued_and_late_calls_are_cleared_on_session_end(tmp_path):
+@pytest.mark.parametrize("change", [False, True], ids=["session-ended", "account-changed"])
+def test_hidden_queued_and_late_calls_are_cleared_on_session_end(tmp_path, change):
+    stop = cut(UP, "      SESSION.changed = true;", "      window.scoutCardsReady = false;") if change else "events['scout:session-ended']();"
     run(WARM + """
 (async()=>{
   ['cs2','soccer','nba'].forEach(ahead);
@@ -69,7 +71,11 @@ def test_hidden_queued_and_late_calls_are_cleared_on_session_end(tmp_path):
   document.hidden=true;await finish('cs2');assert.deepEqual(asked(),['cs2']);
   document.hidden=false;events.visibilitychange();
   assert.deepEqual(asked(),['cs2','soccer']);
-  events['scout:session-ended']();await flush();
+  const SESSION={};
+  document.dispatchEvent=e=>events[e.type](e);
+  """ + stop + """
+  assert.equal(V.teamPrices.paused(),true);
+  await flush();
   assert.equal(pending.size,0);
   await finish('soccer');
   events.pageshow({persisted:true});events.online();await flush();

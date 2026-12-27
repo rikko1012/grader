@@ -190,7 +190,7 @@
   function accountChanged() {
     if (!SESSION.changed) {
       SESSION.changed = true;
-      window.ScoutV3?.teamPrices?.stop?.();
+      try { document.dispatchEvent(new Event("scout:account-changed")); } catch (e) { /* keep blocking stale controls */ }
       window.scoutCardsReady = false;
       forgetMine();
       // Keep this tab's unsynced draft in its original account's storage.

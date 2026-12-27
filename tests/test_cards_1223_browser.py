@@ -216,6 +216,9 @@ def test_the_best_price_and_an_easier_line_are_the_servers_answer(browser, v3):
         assert "is-own" in own.locator(".is-best").get_attribute("class")
         assert re.sub(r"\s+", " ", own.locator(".is-best").inner_text()) == "Best"
         assert "Better line" not in own.inner_text()
+        for button in (easier, own):
+            assert button.evaluate("""e=>{const a=e.querySelector('.is-best').getBoundingClientRect(), b=e.querySelector('strong').getBoundingClientRect(), r=e.getBoundingClientRect();
+                return b.left>=r.left-1 && b.right<=r.right+1 && b.bottom<=r.bottom+1 && (a.right<=b.left || a.bottom<=b.top+1);}""")
         assert "3 books · now" in words(easier) and "2 books · now" in words(own)                 # and when this row's line was last read
     finally:
         c.close()
