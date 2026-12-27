@@ -10,7 +10,7 @@ import workspace_points
 from sports.new_sports import cfb_plays as cp
 from sports.new_sports import cfb_yards as cy
 from sports.new_sports import member
-from sports.tests.test_cfb_yards_1227 import build
+from sports.tests.test_cfb_yards_1227 import STATES, build, open_view
 from sports.tests.test_usage_trials_1214 import T, stamp
 
 TD, SPAN = "SPORTS_PROJ_CFBTD_1227", "SPORTS_PROJ_CFBPERIODS_1227"
@@ -84,6 +84,34 @@ def test_board_rows_and_switches(tmp_path, monkeypatch):
         assert set(packets(less)) == left
         assert [{k: v for k, v in r.items() if k != cy.FIELD} for r in less["rows"]] == [{k: v for k, v in r.items() if k != cy.FIELD} for r in doc["rows"]]
         monkeypatch.setenv(off, "1")
+
+
+def test_withheld_states_and_the_letter_limit_on_every_line(tmp_path, monkeypatch):
+    doc = board(tmp_path, monkeypatch)
+    rows = [r for r in doc["rows"] if r[cy.FIELD]["model"] != cy.VERSION]
+    assert {(r["offer"]["scope"], r["offer"]["stat"]) for r in rows} == {k for *_, lines in cp.PARTS.values() for k in lines}
+    for row in rows:
+        what = row["offer"]["scope"], row["offer"]["stat"]
+        assert web._bare_record(row, "cfb")["scout"]["projection"] is not None, what
+        for name, change in STATES.items():
+            r = json.loads(json.dumps(row))
+            change(r)
+            new = web._bare_record(r, "cfb")
+            assert "point_estimate" not in new and new["scout"]["projection"] is None and new["scout"]["p_over"] is None, (what, name)
+            r.pop(cy.FIELD)
+            assert new == web._bare_record(r, "cfb"), (what, name)
+        # a very likely Over, sold on this side only and on both: a Lean at most, a letter once the part is proven
+        for sides in ({"over": {"multiplier": 1.0}}, {"over": {"multiplier": 1.0}, "under": {"multiplier": 1.0}}):
+            r = json.loads(json.dumps(row))
+            r["offer"]["sides"] = sides
+            line = r["offer"]["line"]
+            r[cy.FIELD].update(p_over=.8, p_under=.2, p_push=0., projection=line + 2)
+            part = r[cy.FIELD]["model"]
+            s = open_view(r)["scout"]
+            assert (s["side"], s["grade"], s["units"]) == ("over", "Lean", 0), (what, s)
+            with monkeypatch.context() as m:
+                m.setitem(workspace_points.PROVEN, part, True)
+                assert open_view(r)["scout"]["grade"] in ("A+", "A", "A-", "B+", "B"), what
 
 
 def person(pid, tds, plays=12, games=8, opp="251"):
