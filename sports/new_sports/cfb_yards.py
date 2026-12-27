@@ -197,13 +197,14 @@ def model():
 
 class Board:
     """One build's projections. Reads nothing: the games are the ones the game log of the same row was just made from."""
+    name = "cfb_yards"
 
     def __init__(self, as_of):
         from .identity import instant
         self.instant, self.as_of, self.people, self.found, self.spent = instant, as_of, {}, [], 0.
 
-    def _games(self, pid, eid, start, prior):
-        """(role, {kind: games}) of the games known a day before the start: plain numbers, the boxes themselves are not kept."""
+    def _seen(self, pid, eid, start, prior):
+        """[(box numbers, opponent id)] of the games known a day before the start, newest first."""
         cut, seen, used = self.instant(start) - KNOWN_AFTER, [], set()
         for g in sorted(prior, key=lambda g: self.instant(g["start"]), reverse=True):
             c = g.get("context") or {}
@@ -212,6 +213,11 @@ class Board:
                 continue
             used.add(g["event_id"])
             seen.append((g["stats"], str(c.get("opponent_id") or "")))
+        return seen
+
+    def _games(self, pid, eid, start, prior):
+        """(role, {kind: games}): plain numbers, the boxes themselves are not kept."""
+        seen = self._seen(pid, eid, start, prior)
         number = lambda v: type(v) in (int, float) and math.isfinite(v)
         return role([s for s, _ in seen]), {k: [(s[u], s[y], o) for s, o in seen if number(s.get(u)) and number(s.get(y))][:GAMES]
                                             for k, (u, y) in KINDS.items()}
@@ -253,11 +259,12 @@ class Board:
         for row, pid, eid, packet in self.found:
             log = row.get("research_log") or {}
             cost = len(json.dumps(packet).encode()) + len(FIELD) + 6
-            if cost > room or (log.get("player_id"), log.get("event_id"), log.get("stat")) != (pid, eid, packet["stat"]):
+            if (cost > room or (log.get("player_id"), log.get("event_id"), log.get("stat")) != (pid, eid, packet["stat"])
+                    or log.get("scope", "full_game") != packet.get("scope", "full_game")):
                 continue
             row[FIELD] = packet
             room -= cost
             n += 1
         if metrics is not None and self.found:
-            metrics["cfb_yards"], metrics["cfb_yards_ms"] = n, int(1000 * self.spent)
+            metrics[self.name], metrics[self.name + "_ms"] = n, int(1000 * self.spent)
         return room

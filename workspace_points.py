@@ -26,9 +26,16 @@ def attach(record, point):
 
 
 # proj-1227: a sport model beside ns-base-3 for the college lines that one cannot count. The sports service puts its numbers for this very
-# line on the row; the chance is the model's, the letter follows from it, the stake is always 0U. {model: (switch, sport, stats, words)}
-FORECASTS = {"cfb-yards-1": ("SPORTS_PROJ_CFBYARDS_1227", "cfb", ("rush_yds", "rec_yds", "rush_rec_yds"),
-                             "Volume and yards a play from the last {n} games. Half of his games should land above the projection.")}
+# line on the row; the chance is the model's, the letter follows from it, the stake is always 0U. {model: (switch, sport, {(period, stat): words})}
+_YARDS = "Volume and yards a play from the last {n} games. Half of his games should land above the projection."
+_TD = "Touches and touchdowns a touch from the last {n} games, and the opponent."
+_SPAN = "Full-game volume from the last {n} games and the usual share of this period. Half of his games should land above the projection."
+FORECASTS = {"cfb-yards-1": ("SPORTS_PROJ_CFBYARDS_1227", "cfb", {("full_game", s): _YARDS for s in ("rush_yds", "rec_yds", "rush_rec_yds")}),
+             "cfb-td-1": ("SPORTS_PROJ_CFBTD_1227", "cfb", {
+                 ("full_game", "rush_rec_td"): _TD, ("first_half", "rec_td"): _TD, ("first_half", "rush_td"): _TD,
+                 ("full_game", "first_td_scorer"): "His share of the touchdowns expected in this game, from the last {n} games. "
+                                                   "The listed players of a game together never pass 100%."}),
+             "cfb-span-1": ("SPORTS_PROJ_CFBPERIODS_1227", "cfb", {(p, s): _SPAN for p, s in (("q1", "rec"), ("q1", "rush_yds"), ("first_half", "rush_yds"))})}
 
 
 NO_STAKE = "The model gives this line no stake. Stake 0U."
@@ -37,13 +44,13 @@ NO_STAKE = "The model gives this line no stake. Stake 0U."
 def forecast(record, packet):
     """Set the record's model forecast from the packet of its row. -> True when it was used; a damaged one leaves the row as it was."""
     try:
-        switch, sport, stats, words = FORECASTS[packet["model"]]
+        switch, sport, lines = FORECASTS[packet["model"]]
         sc, m, o = record["scout"], record["market"], record["offer"]
         ps, n, mid = [packet[k] for k in ("p_over", "p_under", "p_push")], packet["games"], packet["projection"]
         fine = lambda v: type(v) in (int, float) and math.isfinite(v)
         if (str(os.environ.get(switch, "1")).strip().lower() in ("0", "false", "off", "no")
-                or record["sport"] != sport or m["stat"] not in stats or m["period"] != "full_game"
-                or packet["stat"] != m["stat"] or packet["line"] != o["line"] or not isinstance(packet["at"], str)
+                or record["sport"] != sport or (m["period"], m["stat"]) not in lines
+                or packet["stat"] != m["stat"] or packet.get("scope", "full_game") != m["period"] or packet["line"] != o["line"] or not isinstance(packet["at"], str)
                 or not all(fine(p) and 0 <= p <= 1 for p in ps) or abs(sum(ps) - 1) > 1e-5 or ps[2] >= 1
                 or not fine(mid) or mid < 0 or type(n) is not int or not 3 <= n <= 20
                 or sc.get("side") or sc.get("grade") or sc.get("projection") is not None):
@@ -54,7 +61,7 @@ def forecast(record, packet):
     over, under = ps[0] / decided, ps[1] / decided
     side = "over" if over > under else "under" if under > over else None
     side = side if side and o[side]["offered"] else None
-    text = words.format(n=n)
+    text = lines[m["period"], m["stat"]].format(n=n)
     rev = hashlib.sha256(json.dumps([packet["model"], mid, n, o["line"], ps]).encode()).hexdigest()[:20]
     sc.update(side=side, p_side=(over if side == "over" else under) if side else None, p_over=over, p_under=under, p_push=ps[2],
               projection=mid, read_rev="proj-" + rev, model_version=packet["model"], forecast_at=packet["at"],

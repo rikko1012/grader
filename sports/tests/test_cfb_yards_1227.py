@@ -9,7 +9,7 @@ import grade_every
 import workspace_newsports as web
 import workspace_points
 from sports.new_sports import cfb_yards as cy
-from sports.new_sports import forecast, identity, member, member_research, store
+from sports.new_sports import forecast, identity, member, member_research, splits, store
 from sports.tests.test_usage_trials_1214 import T, _fixture, stamp
 
 OFF = "SPORTS_PROJ_CFBYARDS_1227"
@@ -21,7 +21,7 @@ def flags(monkeypatch):
     monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
 
 
-def build(tmp_path, monkeypatch, lines, games=8, change=None):
+def build(tmp_path, monkeypatch, lines, games=8, change=None, details=None):
     """A back's board: lines = (app, stat, line, sides, variant)."""
     fixtures, doc, box = _fixture(tmp_path, "cfb")
     base = tmp_path / "cfb"
@@ -40,6 +40,8 @@ def build(tmp_path, monkeypatch, lines, games=8, change=None):
             change(r, i)
         rows.append(r)
     store.append(base / "history.db", rows)
+    if details:
+        store.append(base / "splits" / "history.db", [splits._detail(r, details(r, i), r["observed_at"]) for i, r in enumerate(rows, 1)])
     offers = [dict(first, offer_id=f"o{n}", platform=app, stat=stat, line=line, sides=sides, variant=variant, player_id=f"cfb:{app}:p",
                    event_id=f"cfb:{app}:g") for n, (app, stat, line, sides, variant) in enumerate(lines)]
     for app, name in (("prizepicks", "offers.json"), ("underdog", "underdog-offers.json")):

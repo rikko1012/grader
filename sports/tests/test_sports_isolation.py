@@ -77,6 +77,7 @@ _CONTRACTS = {
     "sports/tests/test_val_prior_pp_1226.py": {"grade_every", "workspace_newsports"},
     # A college projection goes from the box scores to the member's row through the web adapter and the letter rule.
     "sports/tests/test_cfb_yards_1227.py": {"grade_every", "workspace_newsports", "workspace_points"},
+    "sports/tests/test_cfb_plays_1227.py": {"grade_every", "workspace_newsports", "workspace_points"},
     # The signed-out study uses the actual sports policy for its ten-game example.
     "tests/test_app_study_1225.py": {"sports.model.grade_policy"},
     # Check identical aggregate evidence at the sports emitter and web watch.

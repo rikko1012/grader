@@ -1,0 +1,161 @@
+"""cfb-td-1 and cfb-span-1: touchdowns, the first scorer, quarter and half lines, from the box scores to the member's row."""
+import json
+import random
+
+import pytest
+
+import grade_every
+import workspace_newsports as web
+import workspace_points
+from sports.new_sports import cfb_plays as cp
+from sports.new_sports import cfb_yards as cy
+from sports.new_sports import member
+from sports.tests.test_cfb_yards_1227 import build
+from sports.tests.test_usage_trials_1214 import T, stamp
+
+TD, SPAN = "SPORTS_PROJ_CFBTD_1227", "SPORTS_PROJ_CFBPERIODS_1227"
+OVER = {"over": {"multiplier": 1.6}}
+LINES = [("underdog", s, x, OVER, "standard") for s, x in (("rush_rec_td", .5), ("first_td_scorer", .5), ("rush_yds", 45.5))]
+PERIODS = [("first_half", "rec_td", .5), ("first_half", "rush_td", .5), ("q1", "rec", .5), ("q1", "rush_yds", 9.5), ("first_half", "rush_yds", 22.5)]
+
+
+@pytest.fixture(autouse=True)
+def flags(monkeypatch):
+    for name in (TD, SPAN, "SPORTS_PROJ_CFBYARDS_1227", "SCOUT_GRADE_EVERY"):
+        monkeypatch.setenv(name, "1")
+
+
+def scores(r, i):
+    r["stats"].update(rush_td=int(i % 2 == 0), rec_td=int(i % 5 == 0))
+
+
+def details(r, i):
+    s = r["stats"]
+    return {"full_game:rush_rec_td": s["rush_td"] + s["rec_td"], "full_game:first_td_scorer": int(i == 4), "first_half:rec_td": 0,
+            "first_half:rush_td": int(i % 4 == 0), "q1:rec": i % 2, "q1:rec_yds": 9 * (i % 2), "q1:rush_yds": 8 + i, "first_half:rush_yds": 20 + i}
+
+
+def board(tmp_path, monkeypatch):
+    from sports.new_sports import offers  # noqa: F401  (the offer snapshots name the scope themselves)
+    doc = build(tmp_path, monkeypatch, LINES, change=scores, details=details)
+    path = tmp_path / "cfb" / "underdog-offers.json"
+    saved = json.loads(path.read_text())
+    first = saved["offers"][0]
+    saved["offers"] += [dict(first, offer_id=f"p{n}", scope=scope, stat=stat, line=line) for n, (scope, stat, line) in enumerate(PERIODS)]
+    path.write_text(json.dumps(saved))
+    return doc and member.build(tmp_path, "cfb", now=T)
+
+
+def packets(doc):
+    return {(r["offer"]["scope"], r["offer"]["stat"]): r[cy.FIELD] for r in doc["rows"] if cy.FIELD in r}
+
+
+def test_board_rows_and_switches(tmp_path, monkeypatch):
+    doc = board(tmp_path, monkeypatch)
+    got = packets(doc)
+    td = {("full_game", "rush_rec_td"), ("full_game", "first_td_scorer"), ("first_half", "rec_td"), ("first_half", "rush_td")}
+    span = {("q1", "rec"), ("q1", "rush_yds"), ("first_half", "rush_yds")}
+    assert set(got) == td | span | {("full_game", "rush_yds")}
+    whole = got["full_game", "rush_rec_td"]
+    assert all(got[k]["p_over"] <= whole["p_over"] and got[k]["projection"] <= whole["projection"] for k in td)
+    assert got["q1", "rush_yds"]["projection"] < got["first_half", "rush_yds"]["projection"] < got["full_game", "rush_yds"]["projection"]
+    for k, p in got.items():
+        assert abs(p["p_over"] + p["p_under"] + p["p_push"] - 1) < 1e-5 and p["at"] == stamp(0)
+    # the member's row: the model's chance, 0U, no wrong words, and the average gone
+    for r in doc["rows"]:
+        rec = web._bare_record(r, "cfb")
+        p = r[cy.FIELD]
+        assert rec["scout"]["model_version"] == p["model"] and "point_estimate" not in rec and rec["scout"]["projection"] == p["projection"]
+        shown = grade_every.view(json.loads(json.dumps(rec)))
+        s = shown["scout"]
+        assert s["units"] == 0 and s["units_model"] == 0 and s["no_stake"] == "model_zero" and shown["slip_ok"] is False
+        said = json.dumps([rec["scout"], s]).lower()
+        assert not any(w in said for w in ("no sport model forecast", "no bet", "hit rate", "does not settle", "model has a hold"))
+        if s.get("side"):
+            assert s["side"] == "over" and abs(s["p_over"] - p["p_over"]) < 1e-5
+        else:
+            assert s["offer_fact"]["model_side"] == "under" and s["offer_fact"]["model_p"] == pytest.approx(p["p_under"], abs=1e-5)
+        moved = dict(r, **{cy.FIELD: dict(p, scope="q1" if p.get("scope") != "q1" else "first_half")})
+        assert "point_estimate" in web._bare_record(moved, "cfb")
+    # each part goes off by itself, and off is the document without its packets
+    for off, left in ((TD, span | {("full_game", "rush_yds")}), (SPAN, td | {("full_game", "rush_yds")})):
+        monkeypatch.setenv(off, "0")
+        less = member.build(tmp_path, "cfb", now=T)
+        assert set(packets(less)) == left
+        assert [{k: v for k, v in r.items() if k != cy.FIELD} for r in less["rows"]] == [{k: v for k, v in r.items() if k != cy.FIELD} for r in doc["rows"]]
+        monkeypatch.setenv(off, "1")
+
+
+def person(pid, tds, plays=12, games=8, opp="251"):
+    rows = [dict(event_id=f"cfb:espn:{pid}{i}", player_id=pid, scope="full_game", start=stamp(-24 * 7 * (i + 1)), context={"completed": True, "opponent_id": opp},
+                 stats=dict(rush_att=plays, rush_yds=5 * plays, rush_td=tds, rec=2, rec_yds=15, rec_td=0)) for i in range(games)]
+    proof = dict(player_id=pid, event_id="cfb:espn:next", source_start=stamp(3), team_id="61", opponent_id=opp)
+    return proof, lambda _: rows
+
+
+def row(stat, line=.5, scope="full_game"):
+    return dict(offer=dict(stat=stat, scope=scope, variant="standard", line=line))
+
+
+def finish(b, rows):
+    for r, pid in rows:
+        r["research_log"] = dict(player_id=pid, event_id="cfb:espn:next", stat=r["offer"]["stat"], scope=r["offer"]["scope"])
+    b.put(10 ** 6)
+    return [r.get(cy.FIELD) for r, _ in rows]
+
+
+def test_the_players_of_a_game_share_one_first_touchdown():
+    b, rows = cp.Board(stamp(0)), []
+    for n in range(14):
+        proof, prior = person(f"cfb:espn:{n + 1}", 3)
+        for _ in range(2):                                  # two apps list him: still one share
+            r = row("first_td_scorer")
+            b.add(r, proof, prior)
+            rows.append((r, proof["player_id"]))
+    got = finish(b, rows)
+    assert all(got) and sum(p["p_over"] for p in got[::2]) <= 1 and got[0]["p_over"] == got[1]["p_over"]
+    assert sum(p["p_over"] for p in got[::2]) > .95                       # fourteen scorers of three a game: the sum is the limit
+
+
+def test_more_touches_and_scores_mean_a_higher_chance():
+    b, rows = cp.Board(stamp(0)), []
+    for pid, tds, plays in (("cfb:espn:1", 0, 4), ("cfb:espn:2", 0, 18), ("cfb:espn:3", 1, 18), ("cfb:espn:4", 2, 18)):
+        proof, prior = person(pid, tds, plays)
+        for stat in ("rush_rec_td", "first_td_scorer"):
+            r = row(stat)
+            b.add(r, proof, prior)
+            rows.append((r, pid))
+    got = finish(b, rows)
+    assert got[0]["p_over"] < got[2]["p_over"] < got[4]["p_over"] < got[6]["p_over"]
+    assert all(a["p_over"] < w["p_over"] for w, a in zip(got[::2], got[1::2]))
+
+
+def test_too_few_games_or_a_damaged_box_give_nothing():
+    for change in (lambda g: g[:2], lambda g: [dict(x, stats={"tackles": 3}) for x in g], lambda g: [dict(x, player_id="other") for x in g]):
+        proof, prior = person("cfb:espn:1", 1)
+        b, r = cp.Board(stamp(0)), row("rush_rec_td")
+        b.add(r, proof, lambda _: change(prior(None)))
+        assert finish(b, [(r, "cfb:espn:1")]) == [None]
+
+
+def test_distributions_are_whole_and_ordered():
+    rnd = random.Random(5)
+    for _ in range(40):
+        plays, per = rnd.uniform(.3, 14), rnd.uniform(1, 16)
+        for d in (cp.Span(plays, per, rnd.choice((2, 6, 60)), 1.4, rnd.choice((0, 3))), cp.Counts(cp.nb(plays / 3, 6))):
+            last = 1.
+            for half in range(-9, 200, 5):
+                over, under, push = cy.chances(d, half / 2)
+                assert min(over, under, push) >= -1e-9 and abs(over + under + push - 1) < 1e-9
+                if half % 2:
+                    assert over <= last + 1e-9
+                    last = over
+            mid = d.middle()
+            assert mid >= 0 and (mid == 0 or abs(1 - cy.chances(d, int(mid) + .5)[0] - .5) < .5)
+
+
+def test_words():
+    lines = {k: words for *_, stats in workspace_points.FORECASTS.values() for k, words in stats.items()}
+    assert lines and all("{n}" in w for w in lines.values())
+    for part, (switch, version, stats) in cp.PARTS.items():
+        assert workspace_points.FORECASTS[version][0] == switch and set(workspace_points.FORECASTS[version][2]) == stats
