@@ -130,12 +130,16 @@ def _verified_receiver(row, club, pid, rosters):
     return matches == [(club, name, "offense:" + row[7], pid)]
 
 
-def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None, prior_only=None):
-    requested = {}
+def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None, prior_only=None, row_keys=None):
+    # Normalize each exact spelling once for this pass only. A club
+    # and the complete set of candidate IDs are still required below.
+    requested, keys = {}, {}
     for r in rows:
         if r[14] or r[1] <= at or r[8].startswith(("pp_combo_", "ud_combo_")):
             continue
-        requested.setdefault(names.key(r[4]), set()).add(team(lg, r[5]))
+        if r[4] not in keys:
+            keys[r[4]] = names.key(r[4])
+        requested.setdefault(keys[r[4]], set()).add(team(lg, r[5]))
     if not requested:
         return {}, {}
     # Bound the matching universe to final games only. The same name against
@@ -151,7 +155,6 @@ def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None,
            WHERE g.league=? AND g.start>=? AND g.start<? AND g.completed=1
              AND g.state='post' AND g.fetched_at<=? AND g.ended_at<=? AND g.season_type IN (2,3)
              AND p.played=1"""
-    keys = {}
     # This read spans every played appearance, across seasons. Unpack the
     # row once. Indexed name lookup alone would lose earlier spellings.
     for n, (eid, k, player, pid, tid, home, away, ha, aa) in enumerate(db.execute(sql, (*args, latest, latest))):
@@ -181,14 +184,14 @@ def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None,
     proof = {}
     nba_boxes = lg == 'nba' and nba_observed.enabled()
     current = {(club, name): pid for club, name, pid in rosters} if nba_boxes else {}
-    for r in rows:
+    for i, r in enumerate(rows):
         if r[14] or r[1] <= at or not offer_stats.accepts(lg, r):
             continue
         view = nfl_context.kind(r) if related is not None and lg == "nfl" else None
         nfl_fantasy = lg == "nfl" and r[8] == nfl_context.FANTASY
         if not nfl_fantasy and r[8] in nba_observed.LABELS and not (nba_boxes and nba_observed.admissible(lg, r)):
             continue
-        k = names.key(r[4])
+        k = keys.get(r[4]) or names.key(r[4])
         clubs = [team(lg, r[5])]
         if lg == "nba" and r[5] == "LA":
             clubs = ["LAC", "LAL"]
@@ -220,9 +223,12 @@ def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None,
                 continue
         if not pid.isdigit():
             continue
+        key = binding(lg, r)
+        if row_keys is not None:
+            row_keys[i] = key
         if view:
-            related[binding(lg, r)] = (pid, view, r[2], r[3])
-        proof[binding(lg, r)] = pid
+            related[key] = (pid, view, r[2], r[3])
+        proof[key] = pid
         wanted[pid].add((r[10], r[8]))
     return wanted, proof
 
@@ -260,19 +266,30 @@ def _photo_links(data, lg, sources, verified, published, deadline):
     return data
 
 
+# Non-target NFL players still have to balance the five complete team
+# totals in listed_stats.reconcile. No other statistics from their boxes
+# are used. A malformed box still prevents team reconciliation.
+_NFL_TOTALS = tuple((k, scores.NFL_FIELDS[k]) for k in (
+    "rush_att", "rec", "pass_att", "defensive_ints", "fumbles_lost"
+))
+
+
 def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=None, nba_cache=None,
             photo_ids=None, fantasy_parts=None, pair_kicks=None):
     participants = {} if _share() else None
     generation = db.execute('PRAGMA data_version').fetchone()[0] if participants is not None else None
     related = {} if lg == "nfl" and supporting is not None and nfl_context.on() else None
     prior_only=set()
+    # The input sequence is immutable for this one pass. Reuse an exact
+    # binding by its input position, never by display name or another price.
+    row_keys = [None] * len(rows)
     wanted, proof = identities(db, lg, rows, at, rosters=rosters, participants=participants,
-                               related=related,prior_only=prior_only)
+                               related=related, prior_only=prior_only, row_keys=row_keys)
     profiles = defaultdict(set)
     fantasy_roles = defaultdict(set)
     if lg == "nfl":
-        for r in rows:
-            if r[8] == offer_stats.PP_NFL and (pid := proof.get(binding(lg, r))):
+        for i, r in enumerate(rows):
+            if r[8] == offer_stats.PP_NFL and (pid := proof.get(row_keys[i] or binding(lg, r))):
                 fantasy_roles[pid].add(r[7] == "K")
     lines = defaultdict(list)
     for pid, view, _, _ in (related or {}).values():
@@ -356,6 +373,9 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
             if not isinstance(facts, dict):
                 continue
             if lg == "nba" and not (scores.number(facts.get("minutes")) and facts["minutes"] > 0):
+                continue
+            if lg == "nfl" and pid not in players:
+                boxes[pid] = {k: facts[f] for k, f in _NFL_TOTALS if f in facts and scores.number(facts[f])}
                 continue
             if pid in profiles:
                 context_facts[pid] = facts
@@ -482,10 +502,10 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
                     seen = added.get((pid, scope), fetched)
                     fantasy_parts.setdefault(group, []).append([eid, start, seen, *map(int, raw)])
     results = {}
-    for r in rows:
+    for i, r in enumerate(rows):
         if r[14]:
             continue
-        key = binding(lg, r)
+        key = row_keys[i] or binding(lg, r)
         pid = proof.get(key)
         if not pid or key in results:
             continue
