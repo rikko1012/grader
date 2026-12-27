@@ -86,6 +86,7 @@ def test_phone_stake_explanation_follows_the_offered_side(phone, monkeypatch, wi
     assert decision.locator(".h-dec-pick").inner_text().strip() == label
     note = decision.locator(".h-allocation")
     assert note.is_visible() and note.inner_text() == reason, decision.inner_text()
+    page.wait_for_function("() => Math.abs(document.getElementById('hub-detail').getBoundingClientRect().left) < 1")      # the card slides in for a quarter of a second
     assert note.evaluate("""el => {
       const b = el.getBoundingClientRect();
       return el.scrollWidth <= el.clientWidth + 1 && b.left >= -1 && b.right <= innerWidth + 1;
