@@ -1,0 +1,29 @@
+# Longest play projections (SPORTS_PROJ_LONGEST_1227): definitions
+
+Written and committed before any result was read. NFL longest reception, longest rush and longest completion, full game, of players whose
+full game sm-1 already forecasts. Data, dates, sm-1 refits, fit / choose / test split and intervals as in `projection-periods-1227.md`.
+
+## What is compared
+- **Rows**: a finished game sm-1 is allowed to forecast (its own rule), with at least 3 earlier games. Result = the longest single play of
+  the play-by-play, 0 without one. A play with a lateral counts the player's own yards.
+- **Today's number**: the weighted average of the last 20 earlier longest plays times the board's factor for a typical game
+  (.85 reception, .83 rush, .95 completion), as members see it.
+- **New number**: the middle of the distribution below, so both numbers stand for a typical game.
+- **Distribution**: the number of plays is negative binomial with mean `c x R` and spread `a`; each play is an independent draw from the
+  position's yards per play, stretched by `s`. P(longest <= L) = (1 + a c R (1 - G(L / s))) ^ (-1 / a).
+  - G: yards per play of the position (WR, TE, RB; rushing RB, QB; passing QB) in the fit season, as a table by whole yard.
+  - M = sm-1 full-game mean yards. R, two candidates: (F) sm-1's own mean of receptions / carries; (O) M / own yards per play, the own
+    figure from the last 20 earlier games pulled to the position's with the weight of 30 plays. Completions have no sm-1 mean: only (O).
+  - s = ((M / R) / position yards per play) ^ w, w from 0, .25, .5, .75, 1.
+  - c and a: likelihood of the longest plays of the fit season.
+- **Second family** (D): longest play = b x M ^ e times a gamma, plus a chance of zero that depends on M; fitted the same way.
+- Family, R and w are chosen on "choose" only, by CRPS. Then one test. Shipped numbers are refitted on all rows with the same choices.
+
+## Rule
+A stat is attached only if, in the test:
+1. the absolute error of the shown number is lower with the whole 95% interval below zero; and
+2. log loss of the chance as printed is lower at typical lines with the whole interval below zero, and Brier is not higher.
+
+Typical lines: `floor(r x today's number) + 0.5`, r = quartiles of real two-sided standard line / today's projection, Dec 27 board: 
+reception .77 .97 1.14, rush .89 1.01 1.16, completion .90 .98 1.09.
+Settled real lines are joined afterwards, as in part 1.
