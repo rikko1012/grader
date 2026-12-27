@@ -128,6 +128,17 @@ def test_the_bell_leads_there_and_asks_once(browser, site):  # noqa: F811
         c.close()
 
 
+def test_the_news_about_them_is_there_for_who_has_the_switch(browser, site):  # noqa: F811
+    c, p = opened(browser, site)
+    try:
+        p.locator(TOOLS + " [data-nt=main]").wait_for()
+        p.evaluate("window.scoutBell.open('news')")
+        p.get_by_text("Turn on notifications and hear when").first.wait_for()
+        assert p.errors == []
+    finally:
+        c.close()
+
+
 def test_turn_on_from_the_bell(browser, site):  # noqa: F811
     c, p = opened(browser, site, "/#/board")
     try:
@@ -149,7 +160,9 @@ def test_who_cannot_get_messages_sees_nothing(browser, site, monkeypatch):  # no
         p.locator("[data-v3-bell]").click()
         p.locator("#sc-bell .sc-bell__head").wait_for()
         assert p.locator("[data-nt-bell]").count() == 0 and p.errors == []
-        assert p.get_by_text("Prop Grader is on the App Store").count() and p.get_by_text("Turn on notifications and hear when").count() == 0      # nor the news about them
+        p.locator("#sc-bell [data-bell-tab=news]").click()
+        p.get_by_text("More ways to Auto-build").first.wait_for()
+        assert p.get_by_text("Turn on notifications and hear when").count() == 0      # nor the news about them
     finally:
         c.close()
 
