@@ -2,7 +2,8 @@
 
 The number of carries is negative binomial around the forecast, each carry an independent draw from the yards a carry of his position,
 stretched a little toward his own forecast yards a carry (docs/projection-longest-1227.md). Longest reception and longest completion did
-not beat today's number in the locked test, so they are not in the fitted file. Switch: SPORTS_PROJ_LONGEST_1227.
+not beat today's number in the locked test, so they are not in the fitted file. Running backs from a forecast of 6 carries only: quarterbacks
+showed no gain. Switch: SPORTS_PROJ_LONGEST_1227.
 """
 import json
 import math
@@ -81,7 +82,7 @@ def read(b):
     if not isinstance(b, dict) or b.get("model") != MODEL or b.get("part") not in fitted():
         return None
     mu = b.get("mean")
-    ok = isinstance(mu, (list, tuple)) and len(mu) == 2 and all(map(_num, mu)) and 0 < mu[0] < 1000 and .2 <= mu[1] < 100
+    ok = isinstance(mu, (list, tuple)) and len(mu) == 2 and all(map(_num, mu)) and 0 < mu[0] < 1000 and fitted()[b["part"]]["least"] <= mu[1] < 100
     return (b["part"], (float(mu[0]), float(mu[1]))) if ok else None
 
 

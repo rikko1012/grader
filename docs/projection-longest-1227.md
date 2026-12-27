@@ -51,3 +51,17 @@ Known when this was written: the results above, also that backs alone had a bett
   absolute error is higher (the middle of the interval above zero), on the test rows or on the later games of the live file, keeps today's number.
   The bound is a whole yard. The rule only takes away.
 - **Letter ceiling and withheld states**: as in projection-periods-1227.md, second round (the same functions).
+
+## Second round: results
+Backs with a forecast of 6 carries or more: 858 of the 977 test rows. New minus old, 95% game interval.
+
+| today's number | rows | absolute error | log loss | later games, live file: absolute error |
+|---|---|---|---|---|
+| all | 858 | -.20 (-.38, -.02) | -.0088 (-.0113, -.0062) | -.36 (-.75, -.01), 191 rows |
+| under 11 | 284 | -.13 (-.38, .11) | -.0073 (-.0124, -.0028) | -.26 (-.78, .27) |
+| 11 to 13.9 | 312 | -.01 (-.17, .14) | -.0040 (-.0066, -.0013) | -.02 (-.33, .28) |
+| from 14 | 262 | -.49 (-1.00, .02) | -.0161 (-.0221, -.0101) | -1.05 (-2.24, .05) |
+| real lines, 4.8 to 14.8 | 641 | -.08 (-.22, .05) | -.0055 (-.0081, -.0029) | -.17 (-.46, .12) |
+
+Both conditions hold on the group and no third is worse, so there is no lower bound. In the middle third, and on the range of the real lines, the
+smaller miss is not certain; the better chance is. Not proven against real lines.

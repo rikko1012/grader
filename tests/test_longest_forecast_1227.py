@@ -17,6 +17,7 @@ def line(stat="longest_rush", role="RB", at=12.5, **kw):
     r["event"]["id"] = "nfl:espn:1"
     r["player"].update(id="nfl:player:espn:2", role=role)
     r["offer"]["line"] = at
+    r["point_estimate"] = {"model": "history-p1", "projection": 12., "n": 10}
     return r
 
 
@@ -77,3 +78,36 @@ def test_a_switched_off_family_is_not_read(monkeypatch):
     monkeypatch.setenv(PERIOD, "1")
     s = g.view(r)["scout"]
     assert s["ap"] != "model" and s["units"] == 0
+
+
+def test_backs_from_six_carries_only(monkeypatch):
+    monkeypatch.setenv(FLAG, "1")
+    assert list(lf.fitted()) == ["nfl|longest_rush|RB"]
+    for bad, carries in ((line(role="QB"), 14.), (line(), 5.9), (line(role="QB"), 3.)):
+        assert df.attach(bad, full(bad, carries=carries), None) is None and "period_forecast" not in bad["scout"]
+    r = line()
+    assert df.attach(r, full(r, carries=6.), None) == [62., 6.]
+    # a block that should not exist is not read either
+    for key, mu in (("nfl|longest_rush|QB", [62., 14.]), ("nfl|longest_rush|RB", [62., 5.9])):
+        assert df.read({"model": lf.MODEL, "part": key, "mean": mu}) is None
+
+
+@pytest.mark.parametrize("kw", [dict(point_estimate=None), dict(point_estimate={"projection": 12., "n": 2}), dict(point_estimate={"projection": 12.}),
+                                dict(point_estimate={"projection": 12., "n": 10, "previous_clubs_only": True}), dict(history={"prior_only": True})])
+def test_no_number_where_the_average_is_withheld(monkeypatch, kw):
+    monkeypatch.setenv(FLAG, "1")
+    r = line()
+    r.update(kw)
+    assert df.attach(r, full(r), None) is None and "period_forecast" not in r["scout"]
+
+
+def test_no_better_letter_than_recent_games_could_give(monkeypatch):
+    monkeypatch.setenv(FLAG, "1")
+    r = line()
+    df.attach(r, full(r), None)
+    monkeypatch.setattr(lf, "over", lambda *a: .995)
+    monkeypatch.setitem(g.WEIGHTS, "nfl", (.72, .11, .30))
+    s = g.view(r)["scout"]
+    assert s["grade"] == "B" and s["p_side"] > .6 and s["units"] == 0
+    monkeypatch.setattr(lf, "PROVEN", True)
+    assert g.view(r)["scout"]["grade"] == "A"
