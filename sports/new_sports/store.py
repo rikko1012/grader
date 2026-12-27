@@ -112,7 +112,7 @@ def append(path, rows, max_mb=None):
 
 
 @contextmanager
-def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False):
+def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_sample=120):
     """Hold at most a main and split reader for one timed board build."""
     with ExitStack() as handles:
         opened = {}
@@ -131,6 +131,11 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False):
                 if reuse:
                     active = nhl_sources.open_window(path, before, opened[path])
                     if active is not None:
+                        # Non-trimmed VLR windows hold every source revision.
+                        # PP checks the last 200 maps, the delayed series 120.
+                        # Both rerank the complete rows at their own cutoff.
+                        if reuse_vlr and vlr_sample == 200 and active.sport == "valorant":
+                            active.sample = 200
                         windows[path] = active
             return opened.get(path)
 

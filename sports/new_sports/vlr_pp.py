@@ -147,7 +147,7 @@ def attach(directory, rows, as_of, room, deadline):
     saved, keep = _read(directory), {}
     events, players = esports_discover.load(directory, as_of)
     count = 0
-    with store.history_batch() as read:
+    with store.history_batch(reuse_vlr=True, vlr_sample=200) as read:
         def lookup(pid):
             logs = read(directory / "history.db", "valorant", pid, 200, as_of=as_of)
             for g in logs:
