@@ -309,6 +309,15 @@ def _supported_stake(rec, original):
         scout["units_model"] = 0.0
     if inventory and isinstance(s.get("validation"), dict) and s["validation"].get("kind") == "every_prop":
         scout["validation"] = dict(s["validation"], label="Research grade")
+    # Player-only logs can be available even when this fixture is unverified.
+    # They never supply the sport-wide rate and can expire independently.
+    if (usual and reason == "missing_history" and not (prior or inventory or s.get("source_hold"))
+            and source.get("sport") == "tennis" and source.get("view_only") is True
+            and raw.get("read_rev") == "history-only" and not raw.get("forecast_at")
+            and isinstance(s.get("validation"), dict) and s["validation"].get("kind") == "every_prop"):
+        scout["validation"] = dict(s["validation"], label="Tennis baseline",
+                                   detail="This grade uses the overall tennis rate. Player history is separate from the grade.")
+        scout["stake_reason"] = "No player projection for this match. Stake 0U."
     scout.pop("featured", None)
     out = dict(rec, scout=scout, slip_ok=False, research_only=True)
     if (original or {}).get("manual_track") is True:
