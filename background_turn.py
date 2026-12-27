@@ -72,6 +72,11 @@ COUNTS = {"running": 0, "high": 0, "delayed": 0, "admitted": 0, "deferred": 0}
 _WAITING = 0
 _BOARD_WAITING = 0
 _COUNTER_LOCK = threading.Lock()
+_CAPACITY = []  # A primitive wake latch per blocked leader only. No request or result references.
+_LOCK_CLOCK = time.monotonic
+_HINT_ROOM = threading.Condition(_COUNTER_LOCK)
+_HINT_WAITING = 0
+HINT_WAIT_S = .35
 _BY_KIND = {"cold": {}, "optional": {}}
 _COLD_FAILURES = {}
 # These labels describe shared builds. A board may also be requested by another view.
@@ -148,12 +153,13 @@ def pressure_on():
 
 
 @contextmanager
-def discovery():
+def discovery(*, first_hint=None):
     """Inventory reads can help populate the cache but never take its last build slot."""
     prior = getattr(LOCAL, "discovery", False)
     if not prior:
         LOCAL.discovery_deferred = False
         LOCAL.discovery_until = 0
+        LOCAL.first_hint = first_hint
     LOCAL.discovery = True
     try:
         yield
@@ -162,6 +168,28 @@ def discovery():
         if not prior:
             LOCAL.discovery_deferred = False
             LOCAL.discovery_until = 0
+            LOCAL.first_hint = None
+
+
+def hint_primary(key, flights, *, joining=False):
+    first = getattr(LOCAL, "first_hint", None)
+    return first and discovering() and first(key, flights, joining)
+
+
+def hint_room(key, flights):
+    """No shared event, memory reservation or permit is held while the tab waits."""
+    global _HINT_WAITING
+    if not hint_primary(key, flights):
+        return False
+    with _HINT_ROOM:
+        _HINT_WAITING += 1
+        try:
+            _HINT_ROOM.wait_for(lambda: _WAITING or COUNTS["running"] < MAX_LEADERS - 1, HINT_WAIT_S)
+        finally:
+            _HINT_WAITING -= 1
+        if _WAITING or COUNTS["running"] >= MAX_LEADERS - 1:
+            return False
+    return hint_primary(key, flights)
 
 
 def discovered_busy(stale_until=0):
@@ -183,18 +211,90 @@ def discovering():
     return getattr(LOCAL, "discovery", False) and pressure_on()
 
 
-def _take_slot(optional, kind, waited):
-    if not _HEAVY.acquire(blocking=False):
-        return False
-    if ((optional and (_WAITING or discovering())) or
-            (kind != "boards" and (_BOARD_WAITING or (_WAITING and not waited)))):
-        # Leave the last slot for an earlier member, even if a second price
-        # read arrives between polls. The primary board still has priority.
-        try:
-            return _HEAVY.acquire(blocking=False)
-        finally:
+def _take_slot(optional, kind):
+    inventory = optional and discovering()
+    with _COUNTER_LOCK:
+        # New work can use a spare, never a slot due to an older member.
+        # A selected board still comes ahead of prices, in board arrival order.
+        ahead = _WAITING if optional or kind != "boards" else _BOARD_WAITING
+        if ahead >= MAX_LEADERS or not _HEAVY.acquire(False):
+            return False
+        keep = ahead or inventory
+        if keep:
+            held = 0
+            try:
+                while held < keep:
+                    if not _HEAVY.acquire(False):
+                        _HEAVY.release()
+                        return False
+                    held += 1
+            finally:
+                for _ in range(held):
+                    _HEAVY.release()
+        if optional and not _OPTIONAL.acquire(False):
             _HEAVY.release()
-    return True
+            return False
+        return True
+
+
+def _wake_first():
+    # Under _COUNTER_LOCK. The latch remembers a return even just before
+    # the waiter parks. Coalesce returns, never wake the entire queue.
+    if _CAPACITY and _CAPACITY[0].locked():
+        _CAPACITY[0].release()
+
+
+def _wait_slot(kind, end, first):
+    """One FIFO position through all rechecks. Never wait with a permit or a lock held."""
+    global _WAITING, _BOARD_WAITING
+    gate = threading.Lock()
+    gate.acquire()
+    board = kind == "boards"
+    progress = None
+    with _COUNTER_LOCK:
+        if first:
+            COUNTS["delayed"] += 1
+            _add(_row(kind, False), "delayed_capacity")
+            if kind in ("cards", "edge"):
+                progress = COUNTS["admitted"] - COUNTS["running"]
+        _CAPACITY.insert(_BOARD_WAITING if board else _WAITING, gate)
+        _WAITING += 1
+        _BOARD_WAITING += int(board)
+    try:
+        while True:
+            # Recheck immediately to cover a return before registration.
+            with _COUNTER_LOCK:
+                if _CAPACITY[0] is gate and _HEAVY.acquire(False):
+                    return True
+            left = end - time.monotonic()
+            if left <= 0 and progress is not None:
+                with _COUNTER_LOCK:
+                    if COUNTS["admitted"] - COUNTS["running"] > progress:
+                        # Keep the original single grace for real progress only.
+                        grace = min(1.5, COLD_WAIT_S / 2)
+                        end += grace
+                        left += grace
+                        if left > 0:
+                            _add(_row(kind, False), "capacity_grace")
+                progress = None
+            if left <= 0:
+                return False
+            delay = min(RECHECK_S, left)
+            if time.monotonic is _LOCK_CLOCK:
+                gate.acquire(timeout=delay)
+            else:
+                # A simulated clock cannot advance inside a native lock wait.
+                time.sleep(delay)
+    finally:
+        with _COUNTER_LOCK:
+            head = _CAPACITY[0] is gate
+            _CAPACITY.remove(gate)
+            _WAITING -= 1
+            _BOARD_WAITING -= int(board)
+            # Two leaders can finish before the first waiter gets the CPU.
+            if head and _CAPACITY and _HEAVY.acquire(False):
+                _HEAVY.release()
+                _wake_first()
 
 
 @contextmanager
@@ -205,7 +305,6 @@ def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None):
     gets a short chance for an earlier build to finish. A nested input must
     never queue behind its own caller. All limits are released on failure.
     """
-    global _WAITING, _BOARD_WAITING
     if not pressure_on():
         yield True
         return
@@ -225,17 +324,15 @@ def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None):
     started = time.monotonic()
     end = started + (0 if optional else COLD_WAIT_S)
     waited = False
-    # The price and card routes can spend a few more polls behind a board
-    # that really is finishing. Never extend a memory refusal or a stalled queue.
-    progress = None
     while True:
         reason = "capacity"
-        acquired = _take_slot(optional, kind, waited)
-        if acquired and optional and not _OPTIONAL.acquire(blocking=False):
-            _HEAVY.release()
-            acquired = False
+        acquired = _take_slot(optional, kind)
+        if not acquired and not optional and time.monotonic() < end:
+            acquired = _wait_slot(kind, end, not waited)
+            waited = True
         if acquired:
             reason = "memory"
+            admitted = False
             try:
                 with membudget.optional_turn(reserve_mb) as allowed:
                     if allowed:
@@ -245,6 +342,7 @@ def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None):
                             COUNTS["running"] += 1
                             COUNTS["high"] = max(COUNTS["running"], COUNTS["high"])
                             COUNTS["admitted"] += 1
+                            admitted = True
                             row = _row(kind, optional)
                             _add(row, "admitted")
                             if waited:
@@ -253,31 +351,27 @@ def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None):
                             yield True
                         finally:
                             LOCAL.building = LOCAL.optional = False
-                            with _COUNTER_LOCK:
-                                COUNTS["running"] -= 1
                         return
             finally:
-                if optional:
-                    _OPTIONAL.release()
-                _HEAVY.release()
-        if reason == "memory":
-            progress = None
-            end = min(end, started + COLD_WAIT_S)
+                with _COUNTER_LOCK:
+                    if admitted:
+                        COUNTS["running"] -= 1
+                    if optional:
+                        _OPTIONAL.release()
+                    _HEAVY.release()
+                    if admitted and _WAITING:
+                        _wake_first()
+                    if _HINT_WAITING:
+                        _HINT_ROOM.notify_all()
         left = end - time.monotonic()
-        if left <= 0 and progress is not None:
-            with _COUNTER_LOCK:
-                if COUNTS["admitted"] - COUNTS["running"] > progress:
-                    # Still inside the 10s shared read and 15s client limits.
-                    end += min(1.5, COLD_WAIT_S / 2)
-                    left = end - time.monotonic()
-                    if left > 0:
-                        _add(_row(kind, False), "capacity_grace")
-                progress = None
         if left <= 0:
             with _COUNTER_LOCK:
                 COUNTS["deferred"] += 1
                 row = _row(kind, optional)
                 _add(row, "deferred_" + reason)
+                if (optional and kind == "boards" and reason == "capacity" and failure_event is not None
+                        and getattr(LOCAL, "first_hint", None) and not _WAITING and COUNTS["running"] >= MAX_LEADERS - 1):
+                    failure_event.hint_capacity = True
                 if not optional:
                     _wait_peak(row, started)
             if failure_event is not None and not optional:
@@ -287,21 +381,6 @@ def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None):
         if not waited:
             with _COUNTER_LOCK:
                 COUNTS["delayed"] += 1
-                if reason == "capacity" and not optional and kind in ("cards", "edge"):
-                    progress = COUNTS["admitted"] - COUNTS["running"]
                 _add(_row(kind, optional), "delayed_" + reason)
             waited = True
-        if reason == "capacity":
-            with _COUNTER_LOCK:
-                _WAITING += 1
-                if kind == "boards":
-                    _BOARD_WAITING += 1
-            try:
-                time.sleep(min(RECHECK_S, left))
-            finally:
-                with _COUNTER_LOCK:
-                    _WAITING -= 1
-                    if kind == "boards":
-                        _BOARD_WAITING -= 1
-        else:
-            time.sleep(min(RECHECK_S, left))
+        time.sleep(min(RECHECK_S, left))

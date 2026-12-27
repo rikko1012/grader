@@ -457,6 +457,11 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
         finally:
             failed = fail = None                        # see _raise_or_return
     if not leader:
+        # A first primary may have started just after the tab checked for it.
+        # Recheck the actual event in the route instead of waiting behind it.
+        if not hit and background_turn.hint_primary(key, _INFLIGHT, joining=True) and not ev.is_set():
+            background_turn.discovered_busy()
+            return _ADMISSION_BUSY
         if not ev.wait(900 if wait is None else wait):
             if wait is not None:
                 if _large(key):
@@ -480,11 +485,36 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
     try:
         if _large(key) and background_turn.discovering():
             result = _lead(key, compute, ttl, ev, stale, optional=True)
+            skipped = getattr(ev, "hint_skip", None)
+            if result is _ADMISSION_BUSY and not hit and skipped is not None:
+                result = _retry_first_hint(key, compute, ttl, stale, skipped)
             if result is _ADMISSION_BUSY:
                 background_turn.discovered_busy()
             return result
         result = _lead(key, compute, ttl, ev, stale)
         return _cold_result(key, result, "leader_503", getattr(ev, "refused", None))
+    finally:
+        ev = fail = None
+
+
+def _retry_first_hint(key, compute, ttl, stale, skipped):
+    # The original leader has already released its event. A member can start
+    # immediately. Use their completed result, or leave their live build alone.
+    room = background_turn.hint_room(key, _INFLIGHT)
+    try:
+        with _RG:
+            now = time.time()
+            hit = _RESULTS.get(key)
+            if hit and len(hit) > 3 and now < min(hit[3], hit[0] + ttl):
+                return hit[1], hit[2]
+            fail = _RESULTS.get(("!fail", key))
+            if fail and now < fail[3] and fail[1] is not _REFRESH_SKIPPED:
+                return _raise_or_return(fail[1])
+            if not room or hit or key in _INFLIGHT or fail is not skipped or now >= skipped[3]:
+                return _ADMISSION_BUSY
+            ev = _INFLIGHT[key] = threading.Event()
+        # One try under the original optional limits. No new waiter or retry loop.
+        return _lead(key, compute, ttl, ev, stale, optional=True)
     finally:
         ev = fail = None
 
@@ -529,6 +559,8 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
                 reason = getattr(ev, "refused", None) if failed is _ADMISSION_BUSY else None
                 _store_result(("!fail", key), failed, reason, FAIL_KEEP, FAIL_KEEP,
                               cost=_result_size((0, failed, None, 0)))
+                if failed is _REFRESH_SKIPPED and getattr(ev, "hint_capacity", False):
+                    ev.hint_skip = _RESULTS.get(("!fail", key))
             else:
                 _RESULTS.pop(("!fail", key), None)
         if failed is _REFRESH_SKIPPED:

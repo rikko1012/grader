@@ -2358,7 +2358,20 @@ def get_sport_lines(h, srv, q, member, scratch, name):
     sport = _sport_q(h, srv, q)
     if sport is None:
         return h.send(404, {"error": "not found"})
-    with background_turn.discovery():
+
+    def first_hint(key, flights, joining):
+        if (sport not in ("nba", "nfl", "soccer", "tennis", *NEW_SPORTS)
+                or getattr(srv, "_INFLIGHT", None) is not flights):
+            return False
+        import board_handoff
+        adapter = _adapter(sport)
+        if sport in NEW_SPORTS and sport not in adapter.enabled():
+            return False
+        current = (getattr(adapter, "_SNAP", None) or {}).get(sport)
+        return ((current or {}).get("body") is None and key == board_handoff.primary_key(sport)
+                and (joining or not board_handoff.queued_primary(srv, sport, key)))
+
+    with background_turn.discovery(first_hint=first_hint):
         return _sport_lines(h, srv, sport)
 
 
