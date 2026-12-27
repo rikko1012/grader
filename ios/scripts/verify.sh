@@ -167,8 +167,13 @@ grep -q 'PROBE flag 1 ' "$RUNNER_TEMP/direct.log"
 grep -q 'PROBE said \[{.*cancelled' "$RUNNER_TEMP/direct.log"
 grep -q 'PROBE said .*checking' "$RUNNER_TEMP/direct.log"
 # Notifications: the member page's questions, a tapped notification's page, and the system's own question after a tap. Nothing is sent.
+# On a freshly started phone: Apple's own sign-in from the purchase above stays on the screen and would stand in front of the question.
+xcrun simctl terminate "$device" com.propsgrader.ios || true
+xcrun simctl shutdown "$device"
+xcrun simctl boot "$device"
+xcrun simctl bootstatus "$device" -b
 xcrun simctl launch --console-pty --terminate-running-process "$device" com.propsgrader.ios --notice-probe >"$RUNNER_TEMP/notice.log" 2>&1 &
-for n in {1..75}; do
+for n in {1..120}; do
   sleep 1
   if grep -q 'PROBE end' "$RUNNER_TEMP/notice.log"; then break; fi
 done

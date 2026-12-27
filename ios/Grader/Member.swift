@@ -921,10 +921,17 @@ extension GraderSession {
         func js(_ body:String) async -> String {
             (try? await web.callAsyncJavaScript(body,arguments:[:],in:nil,contentWorld:.page)) as? String ?? "no answer"
         }
-        func post(_ action:String) async -> String {
+        // The answer as soon as it is there, and how long it took. A slow test Mac is not a silent app.
+        func post(_ action:String,wait:Int=20) async -> String {
+            let start=Date()
             _=await js("window.pgSaid=[];window.webkit.messageHandlers.pgPush.postMessage({action:'"+action+"'});return ''")
-            try? await Task.sleep(for:.seconds(2))
-            return await js("return JSON.stringify(window.pgSaid)")
+            var heard="[]"
+            for _ in 0..<wait*2 {
+                try? await Task.sleep(for:.milliseconds(500))
+                heard=await js("return JSON.stringify(window.pgSaid)")
+                if heard != "[]"{break}
+            }
+            return heard+String(format:" after %.1f s",Date().timeIntervalSince(start))
         }
         report("flag "+(await js("window.pgPush=m=>{window.pgSaid.push(m)};return String(window.pgPushOn)+' '+location.origin")))
         report("state "+(await post("state")))
@@ -936,7 +943,7 @@ extension GraderSession {
             report("page "+(web.url?.absoluteString ?? "none"))
         }
         noteGesture()
-        report("with a tap "+(await post("ask")))
+        report("with a tap "+(await post("ask",wait:4)))
         report("end")
     }
     private func report(_ line:String){print("PROBE "+line);fflush(stdout)}
