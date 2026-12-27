@@ -378,6 +378,9 @@ def _alerts(user):
     root = wa.data_dir()
     if (Path(root) / "workspace_alerts.db").exists():
         workspace_alerts.subscription(root, wa.member_key(_sid(user)), False)
+        import notify
+        with notify.connect(root) as db:                             # the choices, what was told and what still waits
+            notify.forget(db, wa.member_key(_sid(user)), everything=True)
 
 
 def _genie(user):

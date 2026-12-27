@@ -78,6 +78,8 @@ def connect(root):
 
 def _forget(db,member):
     for table in ('subscriptions','seen','baselines','deliveries'):db.execute(f'DELETE FROM {table} WHERE member=?',(member,))
+    import notify
+    notify.forget(db,member)                         # notify-1227: every kind of message stops with it, whatever SCOUT_NOTIFY says
 
 
 def subscription(root,member,enabled=None,destination=None,sports=(),now=None):
@@ -265,6 +267,11 @@ def prop_path(r):
 
 
 def deliver(destination,title,content,session=None,rest_path=ALERTS_PATH):
+    return post(destination,title,content,session,rest_path)[0]
+
+
+def post(destination,title,content,session=None,rest_path=ALERTS_PATH):
+    """-> (state, seconds): the seconds only after a 429, when it is certain that nothing was sent and how long Whop asks us to wait"""
     import requests
     sender=session or requests
     path=rest_path if isinstance(rest_path,str) and rest_path.startswith('/?#') and len(rest_path)<=400 else ALERTS_PATH
@@ -273,16 +280,22 @@ def deliver(destination,title,content,session=None,rest_path=ALERTS_PATH):
             'experience_id':os.environ['WHOP_NOTIFICATION_EXPERIENCE_ID'],'user_ids':[destination],
             'title':title[:100],'content':content[:500],'rest_path':path})
     # Never log the response or token. An uncertain result is not blindly resent.
-    if response.status_code==200 and response.json().get('success') is True:return 'queued'
-    return 'delivery_refused' if response.status_code in (401,403,404) else 'delivery_failed'
+    # Whop's documented answer is 202 "notification queued" (docs of 2026-12); 200 {success: true} is the one of before.
+    if response.status_code==202 or (response.status_code==200 and response.json().get('success') is True):return 'queued',0
+    if response.status_code==429:
+        try:wait=float(response.headers.get('Retry-After') or 0)
+        except (AttributeError,TypeError,ValueError):wait=0
+        return 'delivery_failed',max(5,min(wait or 60,3600))
+    return ('delivery_refused' if response.status_code in (401,403,404) else 'delivery_failed'),0
 
 
-def message(member,label,r,more,base=None):
-    """(title, content, rest_path) of one delivery. Content stays within Whop's 500 characters with the unsubscribe link kept whole."""
+def message(member,label,r,more,base=None,tail=None):
+    """(title, content, rest_path) of one delivery. Content stays within Whop's 500 characters with the unsubscribe link kept whole.
+    tail="": for a member's own device, which needs no link."""
     text=(f"{label}: {r['player']['name']} · {r['offer']['line']} {r['market']['stat_label']} · {r['offer']['platform']}"
           +(f", plus {more} more matching line{'s' if more>1 else ''}" if more else '')+". Recheck the current line in Prop Grader.")
-    stop=unsub_url(member,base)
-    tail=f" Stop these alerts: {stop}" if stop else " Turn alerts off in Prop Grader > Alerts."
+    stop=unsub_url(member,base) if tail is None else None
+    if tail is None:tail=f" Stop these alerts: {stop}" if stop else " Turn alerts off in Prop Grader > Alerts."
     content=text[:max(0,500-len(tail))]+tail
     return 'Prop Grader · '+str(label),content,(prop_path(r) if deeplink_on() else ALERTS_PATH)
 
@@ -458,8 +471,9 @@ class _Deferred(Exception):
     """No partial alert pass. Keep the cursor and try at the next ordinary tick."""
 
 
-def live_rows(srv,sports=None,optional=False):
-    """The rows the job reads: every sport's shared snapshot (or only `sports`), fresh feeds only, one parsed board at a time."""
+def live_rows(srv,sports=None,optional=False,seen=None):
+    """The rows the job reads: every sport's shared snapshot (or only `sports`), fresh feeds only, one parsed board at a time.
+    seen: a dict that gets what is left out here (notify.Stars): 'feeds' {(sport, app): its feed is ok}, 'held' the rows the self-audit holds."""
     import workspace_api as api
     import membudget
     records=[]
@@ -476,6 +490,9 @@ def live_rows(srv,sports=None,optional=False):
             import self_audit  # sa-1221: a line the self-audit holds is never alerted (no hold = no change)
             import grade_every  # std-1: a rule matches the letters members read, never one on a side line or before its payout
             slim,shared=slim_on(),{}
+            if seen is not None:
+                seen.setdefault('feeds',{}).update({(sport,b):(f or {}).get('state')=='ok' for b,f in feeds.items()})
+                seen.setdefault('held',[]).extend(slim_row(r,shared) for r in doc.get('records',[]) if self_audit.held_record(sport,r))
             records.extend(slim_row(r,shared) if slim else r for r in grade_every.for_slips(sport,doc.get('records',[]))
                            if (feeds.get(r['offer']['platform']) or {}).get('state')=='ok' and not self_audit.held_record(sport,r))
             del doc,feeds,shared                      # before the next board is parsed
@@ -483,9 +500,41 @@ def live_rows(srv,sports=None,optional=False):
     return records
 
 
+def _notify():
+    """notify.py while SCOUT_NOTIFY is on and some way out is set up, else None: this job then works exactly as before."""
+    import notify
+    return notify if notify.possible() else None
+
+
+def _round(srv,api,notify,cursor):
+    """One round with notify.py: what needs no board, then the boards in one turn, then the messages, when the boards are gone."""
+    import membudget
+    import whop_auth
+    root,store=api.data_dir(),api.store()
+    result,state={'scanned':0,'cursor':cursor},'running'
+    notify.before(root,store)
+    sports,stars=notify.wanted(root,store)
+    if sports:
+        with membudget.optional_turn() as allowed:
+            seen={}
+            try:
+                if not allowed:raise _Deferred()
+                rows=live_rows(srv,sports,optional=True,seen=seen)
+                try:
+                    if not membudget.optional_room():raise _Deferred()
+                    result=notify.look(root,store,rows,seen,stars,whop_auth.has_access,after=cursor,sports=sports)
+                finally:del rows
+            except _Deferred:state='deferred'
+            except Exception as exc:                     # a board that cannot be read keeps nobody's results waiting
+                state='error';_STATUS['error']=type(exc).__name__
+            finally:del seen
+    out=notify.flush(root,store,whop_auth.has_access)
+    return state,dict(result,queued=out['sent'],left=out['left'])
+
+
 def start(srv):
     global _THREAD
-    if not configured():return
+    if not configured() and not _notify():return
     with _LOCK:
         if _THREAD and _THREAD.is_alive():return
         def run():
@@ -493,7 +542,16 @@ def start(srv):
             import whop_auth
             import membudget
             cursor=''
-            while configured():
+            while configured() or _notify():
+                notify,began=_notify(),time.monotonic()
+                if notify:
+                    try:
+                        state,result=_round(srv,api,notify,cursor)
+                        cursor=result['cursor'] if result['scanned']==100 or state!='running' else ''
+                        _STATUS.update(state=state,**({'checked_at':time.time(),**result} if state=='running' else {}))
+                    except Exception as exc:_STATUS.update(state='error',error=type(exc).__name__)
+                    time.sleep(max(15,60-(time.monotonic()-began)))
+                    continue
                 try:
                     sports=wanted_sports(api.data_dir()) if slim_on() else None
                     with membudget.optional_turn() as allowed:

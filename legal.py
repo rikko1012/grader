@@ -271,6 +271,12 @@ GENIE_WORDS = ("If you allow it, a question or request you type on a prop card, 
                "details out of them. We save your answer, and you can change it where you ask. ")
 
 
+# notify-1227 (notify.py): what is kept for the notifications a member switches on
+ALERTS_END = "that, never a phone number or email address."
+NOTIFY_WORDS = (" With it we keep which notifications you chose, your time zone, so that nights stay quiet, and which ones were sent, so that you "
+                "get none twice. You can switch them off at any time, in Account & tools or with the link in the message.")
+
+
 def _switches():
     """(is there a pay page, does the app keep its note): the two switches this policy depends on, beside Apple (apple_purchase.enabled)."""
     import pay
@@ -305,9 +311,11 @@ DELETE_KEEPS = ("When you delete your account data, a code made from your accoun
                 "you. Older copies stay in backups and server logs until they expire. Deleting your data here does not close your Whop account.")
 
 
-def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False, delete_on=False, testers=False, genie_on=False):
+def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False, delete_on=False, testers=False, genie_on=False, notify_on=False):
     out = []
     for h, paras in sections:
+        if notify_on:
+            paras = [p.replace(ALERTS_END, ALERTS_END + html.escape(NOTIFY_WORDS)) for p in paras]
         if delete_on and h == "Your choices":
             paras = [DELETE_WORDS, *(p.replace(*DELETE_HELP) for p in paras)]
         if delete_on and h == "How long we keep it":
@@ -324,9 +332,9 @@ def _named(sections, pay_on, app_on, days, home_on, *, apple_on=False, delete_on
     return out
 
 
-def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, apple_on=False, delete_on=False, testers=False, genie_on=False):
+def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, apple_on=False, delete_on=False, testers=False, genie_on=False, notify_on=False):
     title, desc, sections = PAGES[path]
-    sections = sections and _named(sections, pay_on, app_on, days, home_on, apple_on=apple_on, delete_on=delete_on, testers=testers, genie_on=genie_on)
+    sections = sections and _named(sections, pay_on, app_on, days, home_on, apple_on=apple_on, delete_on=delete_on, testers=testers, genie_on=genie_on, notify_on=notify_on)
     esc = html.escape
     out = []
     if sections is None:
@@ -335,7 +343,7 @@ def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, app
                        "Subscribed through Apple? Open your iPhone's Settings, tap your name, then Subscriptions. " if apple_on else "") + 'See also our <a href="/terms">Terms of '
                    'Service</a> and <a href="/privacy">Privacy Policy</a>.</p>')
     else:
-        day = UPDATED if pay_on or app_on or genie_on or (delete_on and path == "/privacy") else UPDATED_BEFORE
+        day = UPDATED if pay_on or app_on or genie_on or ((delete_on or notify_on) and path == "/privacy") else UPDATED_BEFORE
         out.append(f'<h1>{esc(title)}</h1><p class="upd">Last updated {day}</p>')
         if path == "/terms":
             out.append('<p class="box">Prop Grader gives information and model estimates, not betting advice, and no outcome is '
@@ -363,12 +371,13 @@ def page(path, *, iphone=False):
     import apple_purchase
     import genie_ai
     import landing_v3
+    import notify
     import whop_auth
     apple, delete = apple_purchase.enabled(), whop_auth.delete_on()
     testers = apple and apple_purchase.testers_on()
     asks_google = path == "/privacy" and genie_ai.active()
     pixel = not iphone and landing_v3.whop_pixel_on()
-    key = (path, _origin(), iphone, pixel, (apple, delete, testers, asks_google), *_switches(), *_signin_words())
+    key = (path, _origin(), iphone, pixel, (apple, delete, testers, asks_google, notify.on()), *_switches(), *_signin_words())
     hit = _CACHE.get(key)
     if hit is None:
         with _LOCK:
@@ -376,7 +385,7 @@ def page(path, *, iphone=False):
             if hit is None:
                 if len(_CACHE) > 16:
                     _CACHE.clear()
-                body = _body(path, key[1], *key[5:], apple_on=apple, delete_on=delete, testers=testers, genie_on=asks_google)
+                body = _body(path, key[1], *key[5:], apple_on=apple, delete_on=delete, testers=testers, genie_on=asks_google, notify_on=key[4][4])
                 hit = _CACHE[key] = landing_v3.pixel_page(body) if pixel else body
     return hit
 
