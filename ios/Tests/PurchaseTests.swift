@@ -221,6 +221,30 @@ private final class SlowList:@unchecked Sendable {
     }
 }
 
+/// Stands between Apple and the app: Apple's answer to a purchase comes when the test lets it, or never. Without `sells` nothing is sold either.
+@MainActor private final class HeldSale {
+    private(set) var asked=0,sold=0,ended=0
+    private var free=false
+    private let sells:Bool
+    var fault:Error?                         // the answer in place of Apple's own
+    init(sells:Bool){self.sells=sells}
+    func release(){free=true}
+    func install() {
+        SubscriptionAccess.sale={[self] real in
+            asked+=1
+            defer{ended+=1}
+            var answer=Product.PurchaseResult.userCancelled
+            if sells {
+                answer=try await real()
+                sold+=1
+            }
+            while !free {try? await Task.sleep(for:.milliseconds(50))}
+            if let fault{throw fault}
+            return answer
+        }
+    }
+}
+
 /// What the phone's list answered in this case, in order: "plan" or "empty". A question still without an answer reads "silent".
 private final class ListLog:@unchecked Sendable {
     static let shared=ListLog()
@@ -249,6 +273,7 @@ private final class ListLog:@unchecked Sendable {
     private var watching:AnyCancellable?
     private var places:[String]=[]           // the address every new browser of the session was sent to
     private var looked=false
+    private var heldSale:HeldSale?
     private var store:SKTestSession!
     private var session:GraderSession!
     private var page:WKWebView!
@@ -1188,6 +1213,219 @@ private final class ListLog:@unchecked Sendable {
         XCTAssertEqual(bought,1)
     }
 
+    // ---- Apple is asked to sell, and its answer does not come
+
+    /// `more`: so long the purchase may still answer by itself once Apple's list names the plan. `free`: after that nobody has to wait for it.
+    private func holdSale(sells:Bool=true,more:Double=1,free:Double=600)->HeldSale {
+        let held=HeldSale(sells:sells)
+        heldSale=held
+        SubscriptionAccess.wait=(look:1,more:more,free:free)
+        held.install()
+        return held
+    }
+    /// Apple's answer comes after all: no second exchange, no second board, no word and no sheet.
+    private func changesNothing(_ held:HeldSale) async throws {
+        let revision=session.revision,asked=MemberServer.ways,member=await session.memberCookie()
+        held.release()
+        try await until("Apple's late answer"){held.ended==1}
+        try await Task.sleep(for:.seconds(3))
+        let now=await session.memberCookie(),said=await heard()
+        XCTAssertEqual(now?.value,member?.value)
+        XCTAssertEqual(MemberServer.ways,asked)
+        XCTAssertEqual(session.revision,revision)
+        XCTAssertFalse(session.showPlans || access.busy)
+        XCTAssertFalse(said.contains{$0=="cancelled" || $0.hasPrefix("failed")},"\(said)")
+    }
+    private static let unknown="failed: "+AccessIssue.unanswered.words(paid:false,sent:true)
+    func testASaleAppleNeverAnswersForOpensTheBoard() async throws {
+        noAppleSignIn()
+        let held=holdSale(),before=session.revision
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual([held.asked,held.ended],[1,0])
+        XCTAssertEqual(MemberServer.ways,["asked"])
+        let said=await heard()
+        XCTAssertEqual(said,["checking","confirm","opening"])
+        try await until("the sale in the test store"){self.bought>0}
+        XCTAssertEqual(bought,1)
+    }
+    func testALateAnswerAfterTheBoardChangesNothing() async throws {
+        let held=holdSale(),before=session.revision
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+        try await changesNothing(held)
+    }
+    /// Our server is just being asked when Apple's own answer comes: that question goes on, and it stays the only one.
+    func testAnAnswerDuringTheDeliveryDoesNotEndIt() async throws {
+        noAppleSignIn()
+        let held=holdSale(),before=session.revision
+        MemberServer.keepOrders()
+        defer{MemberServer.release()}
+        try await tap(.monthly)
+        try await until("the question to our server"){!MemberServer.orders.isEmpty}
+        held.release()
+        try await until("Apple's late answer"){held.ended==1}
+        try await Task.sleep(for:.seconds(1))
+        MemberServer.release()
+        try await board(Self.monthly,after:before)
+        try await Task.sleep(for:.seconds(3))
+        XCTAssertEqual(MemberServer.ways,["asked"])
+        XCTAssertEqual(session.revision,before+1)
+        let said=await heard()
+        XCTAssertEqual(said,["checking","confirm","opening"])
+    }
+    func testALateErrorAfterTheBoardChangesNothing() async throws {
+        let held=holdSale(),before=session.revision
+        held.fault=StoreKitError.unknown
+        try await tap(.monthly)
+        try await board(Self.monthly,after:before)
+        try await changesNothing(held)
+    }
+    /// The plan runs already, and Apple answers the purchase with an error.
+    func testAnErrorAfterThePlanRunsStillOpensTheBoard() async throws {
+        let held=holdSale(more:600),before=session.revision
+        held.fault=StoreKitError.unknown
+        try await tap(.monthly)
+        try await until("the sale"){held.sold==1}
+        try await Task.sleep(for:.seconds(2))
+        held.release()
+        try await board(Self.monthly,after:before)
+        let said=await heard()
+        XCTAssertFalse(said.contains{$0=="cancelled" || $0.hasPrefix("failed")},"\(said)")
+        XCTAssertEqual(MemberServer.ways,["asked"])
+    }
+    /// Nothing sold and no answer. After the minute Restore and Close work and Subscribe does not, on our sheet and on the page, until Apple answers.
+    func testAMinuteWithoutAnAnswerFreesEverythingButBuying() async throws {
+        let held=holdSale(sells:false,free:3)
+        try await sheet(.monthly)
+        let attempt=Task{await self.access.buy()}
+        try await until("Apple's sheet"){held.asked==1}
+        XCTAssertFalse(access.unlocked || access.needsRestore)
+        try await until("the way out"){self.access.unlocked}
+        XCTAssertTrue(access.busy && access.needsRestore && session.showPlans)
+        await access.buy()
+        SubscriptionAccess.syncPurchases={}
+        await access.restore()
+        XCTAssertEqual(access.issue,.missing)
+        XCTAssertTrue(access.needsRestore && access.unlocked)
+        await access.buy()
+        session.showPlans=false
+        try await until("no sheet of ours"){self.session.presenter?.presentingViewController==nil}
+        try await tap(.yearly)
+        try await over(Self.unknown)
+        XCTAssertEqual(held.asked,1,"nobody is sold a second plan beside a purchase without an answer")
+        held.release()
+        await attempt.value
+        SubscriptionAccess.sale={try await $0()}
+        let before=session.revision
+        try await tap(.yearly)
+        try await board(Self.yearly,after:before)
+        try await until("the sale in the test store"){self.bought>0}
+        XCTAssertEqual(bought,1)
+    }
+    /// Somebody who needs longer than a minute in Apple's sheet: the answer is taken as always.
+    func testAnAnswerAfterTheMinuteOpensTheBoard() async throws {
+        let held=holdSale(more:600,free:2),before=session.revision
+        try await sheet(.monthly)
+        let attempt=Task{await self.access.buy()}
+        try await until("the sale and the way out"){held.sold==1 && self.access.unlocked}
+        XCTAssertTrue(MemberServer.ways.isEmpty)
+        held.release()
+        await attempt.value
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(MemberServer.ways,["asked"])
+        XCTAssertEqual(session.revision,before+1)
+    }
+    func testAnAnswerAfterCloseOpensTheBoardOnce() async throws {
+        let held=holdSale(more:600,free:2),before=session.revision
+        SubscriptionAccess.entitlement=Self.noted{_ in nil}          // only Apple's answer, or its notice, is left
+        try await sheet(.monthly)
+        let attempt=Task{await self.access.buy()}
+        try await until("the sale and the way out"){held.sold==1 && self.access.unlocked}
+        session.showPlans=false
+        try await until("no sheet of ours"){self.session.presenter?.presentingViewController==nil && self.access.stage != .confirm}
+        held.release()
+        await attempt.value
+        try await board(Self.monthly,after:before)
+        try await Task.sleep(for:.seconds(3))
+        XCTAssertEqual(MemberServer.ways,["asked"])
+        XCTAssertEqual(session.revision,before+1)
+    }
+    func testAnAnswerAfterASignOutOpensNothing() async throws {
+        noAppleSignIn()
+        let held=holdSale(more:600)
+        try await tap(.monthly)
+        try await until("the sale"){held.sold==1}
+        await session.reset()
+        held.release()
+        try await until("Apple's late answer"){held.ended==1}
+        try await Task.sleep(for:.seconds(3))
+        try await staysOut()
+        XCTAssertTrue(MemberServer.ways.isEmpty)
+    }
+    /// The plan ran before the tap, and the list names it only while Apple's sheet is up. It opens the board, and nobody reads of a payment.
+    func testAPlanFromBeforeTheTapIsNotCalledPaid() async throws {
+        try await boughtBefore(.monthly)
+        noAppleSignIn()
+        try await Task.sleep(for:.seconds(5))          // a sale counts as new from three seconds before the tap on
+        leavesPlanOut()
+        SubscriptionAccess.statuses={_ in nil}
+        SubscriptionAccess.pauses=[3,3,3,3]
+        let held=holdSale(sells:false),before=session.revision
+        MemberServer.fail(true)
+        try await tap(.yearly)
+        try await until("Apple's sheet"){held.asked==1}
+        Self.leftOut=false
+        try await until("our server's answer"){!MemberServer.ways.isEmpty && !self.access.busy}
+        XCTAssertNil(access.issue)
+        XCTAssertFalse(access.purchased || session.showPlans)
+        MemberServer.fail(false)
+        try await board(Self.monthly,after:before)
+        let said=await heard()
+        XCTAssertEqual(said,["checking","confirm"])
+        XCTAssertEqual([held.asked,bought],[1,1])
+    }
+    /// The sign-in ends an attempt. As long as Apple owes its answer to it, there is no second one.
+    func testTheSignInIsNoWayToASecondSale() async throws {
+        let held=holdSale(sells:false)
+        try await tap(.monthly)
+        try await until("Apple's sheet"){held.asked==1}
+        try await signInFromThePage()
+        session.cancelLogin()
+        try await tap(.yearly)
+        try await over(Self.unknown)
+        XCTAssertEqual(held.asked,1)
+        held.release()
+        try await until("Apple's late answer"){held.ended==1 && !self.access.busy}
+        SubscriptionAccess.sale={try await $0()}
+        let before=session.revision
+        try await tap(.yearly)
+        try await board(Self.yearly,after:before)
+        try await until("the sale in the test store"){self.bought>0}
+        XCTAssertEqual(bought,1)
+    }
+    func testRestoreAfterAMinuteOpensTheSoldPlan() async throws {
+        noAppleSignIn()
+        let held=holdSale(more:600,free:2),before=session.revision
+        try await tap(.monthly)
+        try await until("the sale and the way out"){held.sold==1 && self.access.unlocked}
+        session.appleAction("restore")
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(MemberServer.ways,["asked"])
+        try await changesNothing(held)
+    }
+    /// The page's button after the minute looks for the plan first, and finds it.
+    func testSubscribeAfterAMinuteOpensTheSoldPlan() async throws {
+        let held=holdSale(more:600,free:2),before=session.revision
+        try await tap(.monthly)
+        try await until("the sale and the way out"){held.sold==1 && self.access.unlocked}
+        await post(.yearly,gesture:true)
+        try await board(Self.monthly,after:before)
+        XCTAssertEqual(MemberServer.ways,["asked"])
+        try await until("the sale in the test store"){self.bought>0}
+        XCTAssertEqual([held.asked,bought],[1,1])
+    }
+
     // ---- Apple knows this person as a subscriber, and the phone has no session of ours
 
     /// What happened to the owner on December 27: subscribed, the website's Sign out, the sales screens at the next launch, a tap on Restore.
@@ -1892,6 +2130,13 @@ private final class ListLog:@unchecked Sendable {
         session?.options=false
         session?.cancelLogin()
         session?.subscriptions.cancel()
+        if let heldSale {                    // a purchase without an answer keeps its listener alive, and that must not meet the next case
+            heldSale.release()
+            for _ in 0..<100 where heldSale.ended<heldSale.asked {try? await Task.sleep(for:.milliseconds(50))}
+        }
+        heldSale=nil
+        SubscriptionAccess.sale={try await $0()}
+        SubscriptionAccess.wait=(look:10,more:5,free:60)
         await endSimulatedLaunch()
         if let host=session {
             // Retire the ordinary test listener too. The app and its window stay alive.
@@ -2255,7 +2500,7 @@ private final class ListLog:@unchecked Sendable {
     private var progressNote:String {
         let states=(store?.allTransactions() ?? []).map{String(describing:$0.state)}
         guard let session else{return "No session. Store states \(states)"}
-        return "Revision \(session.revision), server exchanges \(MemberServer.orders.count), asked \(MemberServer.ways), list \(ListLog.shared.words), sheet \(session.showPlans), presented \(session.presenter?.presentingViewController != nil), busy \(access.busy), stage \(String(describing:access.stage)), issue \(String(describing:access.issue)), readiness \(MemberServer.questions), denials \(MemberServer.denials), store \(states)"
+        return "Revision \(session.revision), server exchanges \(MemberServer.orders.count), asked \(MemberServer.ways), list \(ListLog.shared.words), sheet \(session.showPlans), presented \(session.presenter?.presentingViewController != nil), busy \(access.busy), unanswered \(access.unanswered), stage \(String(describing:access.stage)), issue \(String(describing:access.issue)), readiness \(MemberServer.questions), denials \(MemberServer.denials), store \(states)"
     }
     /// Simulators before iOS 26 run several times slower on GitHub's Macs.
     nonisolated private static let patience:Double={if #available(iOS 26,*){return 45};return 150}()

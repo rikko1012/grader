@@ -77,6 +77,7 @@ xcrun simctl shutdown "$small"
     plans "$se" compact-closed --plans-state=closed
     plans "$se" compact-pending --plans-state=pending
     plans "$se" compact-ended --plans-state=ended
+    plans "$se" compact-unanswered --plans-state=unanswered
     xcrun simctl ui "$se" content_size accessibility-extra-large
     plans "$se" compact-large-type --plans-state=yearly
     plans "$se" compact-large-billing --plans-state=billing
@@ -147,7 +148,7 @@ xcrun simctl io "$device" screenshot Review/offline.png
 xcrun simctl launch --terminate-running-process "$device" com.propsgrader.ios --open-plans
 sleep 6
 xcrun simctl io "$device" screenshot Review/plans.png
-for state in yearly unreachable closed pending billing ended unloaded paid opening; do plans "$device" "plans-$state" "--plans-state=$state"; done
+for state in yearly unreachable closed pending billing ended unanswered unloaded paid opening; do plans "$device" "plans-$state" "--plans-state=$state"; done
 bash scripts/site-smoke.sh "$device"
 # The direct purchase on the public page, without an account, up to Apple's own sheet. Nothing can be bought here.
 xcrun simctl launch --console-pty --terminate-running-process "$device" com.propsgrader.ios --direct-probe >"$RUNNER_TEMP/direct.log" 2>&1 &

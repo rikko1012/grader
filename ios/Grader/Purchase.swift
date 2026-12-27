@@ -47,6 +47,8 @@ enum AccessIssue:Error,Equatable {
     case closed
     /// The phone's record names a plan, and Apple's answer to our server a moment ago was that none runs for it: ended, refunded or not paid.
     case ended
+    /// Apple was asked to sell and has not answered. Nobody knows yet whether it did, so the words don't either.
+    case unanswered
 
     /// Plain words. "Nothing was bought" only where the app knows it: the fault came before Apple's payment sheet, and this person has not been
     /// to that sheet before (`sent`), because Apple can sell a plan after its sheet has closed. Everything else says what is known: no payment
@@ -75,6 +77,7 @@ enum AccessIssue:Error,Equatable {
         case .interrupted:return "This stopped because your session changed. You can try again, or tap Restore if you already paid."
         case .closed:return "Apple hasn’t confirmed a payment. You can try again, or tap Restore if you already paid."
         case .ended:return "Apple reports no running Prop Grader plan for this purchase. Check it with Apple, or subscribe again."
+        case .unanswered:return "Apple hasn’t answered yet, so we can’t tell if you were charged. Tap Restore to check. Restoring never charges you."
         case .pending:return "Waiting for approval. Your board opens here once Apple confirms it. Nothing is charged before that."
         case .verification,.delivery:return "Apple took the order, but its record couldn’t be checked. Tap Restore purchases. That never charges you."
         case .missing:return "Apple shows no active Prop Grader plan for this Apple Account. Restoring never charges you."
@@ -88,7 +91,7 @@ enum AccessIssue:Error,Equatable {
         case .unavailable:return .reload
         case .billing,.ended:return .manage
         case .conflict:return .close
-        case .pending,.verification,.delivery,.restoring,.restoreClosed:return .restore
+        case .pending,.verification,.delivery,.restoring,.restoreClosed,.unanswered:return .restore
         default:return .again
         }
     }

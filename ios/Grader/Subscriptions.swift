@@ -155,6 +155,21 @@ enum AppleMemberAPI {
     private var misses=0                     // so often in a row our server had no answer when the app asked it by itself
     private var rest=Date.distantPast        // and until then it is not asked that way again
     private var over:UInt64?                 // the purchase record whose end the member has been shown
+    /// Apple has been asked to sell and has not answered. That outlives the attempt: nothing else is sold until Apple answers or the app starts
+    /// anew, whatever is closed or opened meanwhile. `late`: a minute has gone by. `sent`: the plan our server was asked about because of it.
+    private struct Order {let op:UUID;let at:Date;var late=false;var sent:UInt64?}
+    @Published private var order:Order?
+    private var watching:Task<Void,Never>?
+    private var claiming=false
+    /// Seconds: Apple's list is asked that often while its answer is out, a purchase may still answer so long after Apple has named the plan, and
+    /// after so long nobody has to wait for it.
+    static var wait=(look:10.0,more:5.0,free:60.0)
+    /// The purchase itself. The purchase tests keep Apple's answer back here.
+    static var sale:@MainActor (@MainActor () async throws -> Product.PurchaseResult) async throws -> Product.PurchaseResult={try await $0()}
+    /// No answer for a minute, or its attempt is over: whether Apple has sold anything is not known. It is once Apple's own record names the sale.
+    var unanswered:Bool {order.map{($0.late || $0.op != operation) && sold != $0.op} ?? false}
+    /// Everything but buying works, also under a purchase that does not answer.
+    var unlocked:Bool {!busy || stage == .confirm && unanswered}
     /// So long our server may call a plan ended that Apple sold here: Apple's own answer to it can come late.
     static var grace:TimeInterval=600
     /// An approval our server could not take is asked again after so many seconds, and whenever the app is opened. So is Apple's list for a phone
@@ -179,7 +194,7 @@ enum AppleMemberAPI {
         set{UserDefaults.standard.set(newValue,forKey:Self.awaitingKey)}
     }
     init(owner:GraderSession){self.owner=owner}
-    deinit { observing?.cancel();again?.cancel() }
+    deinit { observing?.cancel();again?.cancel();watching?.cancel() }
 
     /// Another person from here on.
     func cancel() {
@@ -196,8 +211,16 @@ enum AppleMemberAPI {
     /// Our own sheet was closed while the app was only looking something up: that ends here, and every button works again. What Apple's sheet
     /// or a paid plan is about goes on without our sheet.
     func left() {
+        if letGo(){Task{[weak self] in await self?.collect()}}
         if busy,asker==nil,owner?.showPlans != true,stage != .confirm,stage != .opening{stop()}
         goOn()
+    }
+    /// Somebody goes on without Apple's answer, after a minute at the earliest. When it comes, it is taken like that of any attempt that is over:
+    /// a sold plan opens the board. Never for silence alone.
+    @discardableResult func letGo()->Bool {
+        guard busy,stage == .confirm,unanswered else{return false}
+        stop()
+        return true
     }
     /// What the app is doing right now, for a page that asks while it is busy. Nothing if it is not.
     var now:PurchaseState? {PurchaseState.now(busy:busy,stage:stage)}
@@ -256,7 +279,7 @@ enum AppleMemberAPI {
     }
     // An interrupted restore must not lead straight into checkout. The existing
     // proof and Apple's billing settings work independently of the price list.
-    var needsRestore:Bool { !purchased && issue?.wayOn(paid:false) == .restore }
+    var needsRestore:Bool { !purchased && (unanswered && issue != .billing || issue?.wayOn(paid:false) == .restore) }
     static var sheetPlans:@Sendable () async -> [Product]? = {try? await SubscriptionAccess.plans(fresh:true)}
     static var syncPurchases:@Sendable () async throws -> Void = {try await AppStore.sync()}
     func start() async {
@@ -297,6 +320,7 @@ enum AppleMemberAPI {
         case "pending":plan = .yearly;issue = .pending
         case "billing":issue = .billing
         case "ended":issue = .ended
+        case "unanswered":order=Order(op:operation,at:Date(),late:true);busy=true;stage = .confirm
         case "unloaded":products=[];issue = .unavailable
         case "paid":purchased=true;issue = .delivery
         case "opening":purchased=true
@@ -387,6 +411,10 @@ enum AppleMemberAPI {
         if unasked,existing != nil || owner?.mayOpen != true{return}
         if let existing,!existing.value.hasPrefix("apple."){throw AccessIssue.conflict}
         if new{sure=(t.id,Date(),false)}
+        else if let order,sure?.id != t.id,bought(t,order) {          // found before Apple's own answer
+            sold=order.op
+            sure=(t.id,Date(),false)
+        }
         let fresh=t.id==sure?.id && abs(sure?.at.timeIntervalSinceNow ?? 0)<Self.grace          // later on our server's word comes first again
         tried=t.id
         if fresh{await paid()}
@@ -540,6 +568,7 @@ enum AppleMemberAPI {
         guard op==operation else{return}
         if let closed{throw closed}
         guard requesting(page,op:op),let owner else{return}
+        guard order==nil else{throw AccessIssue.unanswered}          // never a second sale beside one that Apple has not answered
         let heard=await say(.confirm)
         guard page==nil || heard,requesting(page,op:op) else{return}
         let active=await owner.memberCookie()
@@ -554,17 +583,28 @@ enum AppleMemberAPI {
         let asked=Date().addingTimeInterval(behind)          // by our server's clock, so a phone that is hours off is no problem
         var outcome:Product.PurchaseResult?
         var fault:AccessIssue?
-        do {outcome=try await confirm(item)}
+        order=Order(op:op,at:asked)
+        watch(op)
+        do {outcome=try await Self.sale{[self] in try await confirm(item)}}
         catch {fault=Self.fault(error)}
+        order=nil
+        watching?.cancel()
         // Apple also says yes by handing back a plan it holds already. One our server has just turned down is not a new sale, and neither is
         // one from before this tap, when the phone's own look for it came to nothing: our server is asked before anybody is called subscribed.
         var fresh=false
         if case .success(.verified(let t))?=outcome {
             fresh=t.id != refused && t.purchaseDate>=asked.addingTimeInterval(-3)
             if t.id != refused{sold=op}
-            if t.id != refused,awaiting,case .success(let proof)?=outcome{arrived=proof}
+            if t.id != refused,awaiting,case .success(let proof)?=outcome {
+                arrived=proof
+                if fresh,op != operation,sure?.id != t.id{sure=(t.id,Date(),false)}          // the attempt is over: collect() opens it
+            }
         }
-        guard op==operation else{return}
+        guard op==operation else {
+            if issue == .unanswered{issue=nil}
+            if sold != op,owner.showPlans,products.isEmpty,!busy{await load()}          // our sheet was open without the plans meanwhile
+            return
+        }
         switch outcome {
         case .success(let proof)?:
             stage = .checking                // Apple's sheet is gone: ours may be closed while our server is asked
@@ -581,6 +621,57 @@ enum AppleMemberAPI {
             }
             throw fault ?? .closed
         }
+    }
+    /// Sold by the tap Apple still owes an answer for: not a plan that ran before it, not a renewal, not another family member's.
+    private func bought(_ t:StoreKit.Transaction,_ order:Order)->Bool {
+        t.ownershipType == .purchased && t.reason == .purchase && t.id != refused && running(t) && t.purchaseDate>=order.at.addingTimeInterval(-3)
+    }
+    /// Apple's sheet is up, or it is gone and its answer never comes. The phone's own list is asked meanwhile, and after a minute the way out opens.
+    private func watch(_ op:UUID) {
+        watching?.cancel()
+        watching=Task{[weak self] in
+            while true {
+                try? await Task.sleep(for:.seconds(Self.wait.look))
+                guard !Task.isCancelled,let self,self.order?.op==op,self.awaiting else{return}
+                // A task of its own: Apple's answer ends these looks, but not a question to our server that is on its way.
+                await Task{await self.claim()}.value
+            }
+        }
+        Task{[weak self] in
+            try? await Task.sleep(for:.seconds(Self.wait.free))
+            guard let self,self.order?.op==op else{return}
+            self.order?.late=true
+        }
+    }
+    /// Apple's own signed record of a running plan is an answer as well. The purchase gets a few seconds more to give its own, and then the plan
+    /// opens the board, once. Nothing is bought here. A plan that ran before the tap opens it too, but without a word about a payment.
+    private func claim() async {
+        guard let asked=order,awaiting,!claiming,owner?.canUseApple==true,asked.op==operation ? stage == .confirm:!busy else{return}
+        claiming=true
+        defer{claiming=false}
+        guard let proof=await current(),case .verified(let t)=proof,t.ownershipType == .purchased,running(t),order?.op==asked.op,asked.sent != t.id else{return}
+        let end=Date().addingTimeInterval(Self.wait.more)
+        while asked.op==operation,order?.op==asked.op,Date()<end {try? await Task.sleep(for:.milliseconds(100))}
+        guard order?.op==asked.op,awaiting,t.id != refused,running(t),owner?.canUseApple==true,
+              asked.op==operation ? stage == .confirm:!busy else{return}
+        let new=bought(t,asked)
+        order?.sent=t.id
+        arrived=proof
+        if asked.op==operation {
+            if new{sold=asked.op}
+            let page=new ? asker:nil
+            stop()
+            asker=page
+            let next=operation
+            await run{[self] op,_ in try await open(proof,fresh:new,op:op)}
+            if !new,next==operation,issue != .billing{issue=nil}          // no word of an order Apple took
+            await after(next)
+        } else {
+            let next=operation
+            await collect(quiet:true)
+            if !new,next==operation,!busy,issue != .billing{issue=nil}
+        }
+        if awaiting,notice() != nil{tryLater()}
     }
     /// From the native sheet.
     func buy() async {
@@ -635,6 +726,7 @@ enum AppleMemberAPI {
     }
     /// A shortcut or a shared line: the place it names opens, if there is a plan for it. False: there is none, and Whop's sign-in may follow.
     func collectBeforeLogin(_ target:URL) async -> Bool {
+        letGo()
         guard let owner,owner.canUseApple,awaiting || owner.mayOpen && !engaged else{return false}
         let before=owner.revision,op=operation
         if !awaiting{destination=target}
@@ -718,6 +810,7 @@ enum AppleMemberAPI {
     /// The app has started or is on the screen again. Apple's list can be silent then, or leave out a plan that runs: it is asked again after
     /// each of the pauses, while the signed-out page stays as it is. That ends with a board, with a sign-out and with our server's no.
     func reopen() async {
+        if stage == .confirm{await claim()}
         await collect(quiet:true,opened:true)
         goOn()
     }
@@ -781,6 +874,7 @@ enum AppleMemberAPI {
     }
     private enum Sync:Sendable {case done, closed, failed}
     func restore() async {
+        letGo()
         guard !busy else{return}
         let op=operation
         await run{[self] op,_ in
@@ -867,6 +961,7 @@ enum AppleMemberAPI {
                     await self.run{[self] op,_ in try await self.open(change,fresh:false,op:op,automatic:true)}
                     await self.after(op)
                 } else {await self.refresh(force:true)}
+                if expected,self.stage == .confirm{Task{[weak self] in await self?.claim()}}
                 if expected,self.awaiting,self.notice() != nil{self.tryLater()}          // not open yet
             }
         }

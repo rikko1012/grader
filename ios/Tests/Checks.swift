@@ -24,7 +24,7 @@ import JavaScriptCore
         precondition(share("0","USD")==nil)
 
         let faults:[AccessIssue]=[.interrupted,.conflict,.unavailable,.verification,.missing,.pending,.delivery,.disabled,.unreachable,
-                                  .offline,.notAllowed,.notSold,.billing,.restoring,.restoreClosed,.refused(7),.closed,.ended]
+                                  .offline,.notAllowed,.notSold,.billing,.restoring,.restoreClosed,.refused(7),.closed,.ended,.unanswered]
         // Only these four always come before Apple's payment sheet. All others may follow it, and Apple can sell a plan after its sheet has
         // closed: they never say that nothing was bought or charged. Nor does any, once this person has been to that sheet.
         let before:[AccessIssue]=[.unavailable,.disabled,.unreachable,.billing]
@@ -60,6 +60,10 @@ import JavaScriptCore
             precondition(!after.contains("Nothing was bought") && [.board,.close].contains(fault.wayOn(paid:true)),after)
         }
         precondition(AccessIssue.refused(7).words(paid:false).contains("(code 7)"))
+        // No answer: neither charged nor not charged, no new purchase beside it, and Restore is the way on.
+        let unknown=AccessIssue.unanswered.words(paid:false)
+        precondition(unknown.contains("can’t tell if you were charged") && unknown.contains("Tap Restore") && !unknown.contains("try again"),unknown)
+        precondition(AccessIssue.unanswered.wayOn(paid:false) == .restore && AccessIssue.unanswered.state(paid:false) == .failed)
         // The page's own sentence, letter for letter. Also true for somebody who closed the sheet on purpose, and both ways on are named.
         precondition(AccessIssue.closed.words(paid:false)=="Apple hasn’t confirmed a payment. You can try again, or tap Restore if you already paid.")
         // A page that asks while the app is busy hears what is going on, and nothing once that is over.

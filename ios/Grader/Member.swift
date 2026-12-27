@@ -785,13 +785,14 @@ extension GraderSession {
         showPlans=true
     }
     func appleAction(_ action:String, intent:String?=nil, plan:String?=nil, page asker:PageTicket?=nil) {
+        let tapped=lastGesture.map{Date().timeIntervalSince($0)<2} ?? false
+        if !showPlans,asker==nil || tapped{subscriptions.letGo()}
         guard !showPlans,!subscriptions.busy else{
             // Also "Open my board" while the board is on its way: that is the page's button for "restore".
             if let asker,action=="subscribe" || action=="restore"{Task{await subscriptions.answer(asker)}}
             return
         }
         // From a page only with a real tap of the last two seconds. A page that is turned away hears it, so its button comes back.
-        let tapped=lastGesture.map{Date().timeIntervalSince($0)<2} ?? false
         guard canUseApple,asker==nil || tapped else{
             if let asker,action=="subscribe"{Task{await tell(.cancelled,"",to:asker)}}
             return

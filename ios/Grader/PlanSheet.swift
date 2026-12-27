@@ -54,9 +54,12 @@ struct SubscriptionSheet:View {
     private var due:Bool {access.issue == .billing && !paid}
     private var recovering:Bool {access.needsRestore}
     private var waiting:Bool {access.issue == .pending && !paid}
+    /// Apple was asked to sell and has not answered: everything works again but buying.
+    private var unsure:Bool {access.unanswered && !paid && !waiting && !due}
+    private var shown:AccessIssue? {access.issue ?? (unsure ? AccessIssue.unanswered:nil)}
     private var heading:String {
         if paid {return "You’re subscribed."}
-        if waiting {return "Waiting for Apple."}
+        if waiting || unsure {return "Waiting for Apple."}
         if due {return "Your payment is due."}
         return recovering ? "Restore your access.":"Get today’s board."
     }
@@ -69,14 +72,14 @@ struct SubscriptionSheet:View {
             .navigationTitle("Prop Grader Pro").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction){
-                    Button("Close"){dismiss()}.disabled(access.stage == .confirm)          // never locked behind our own checking
+                    Button("Close"){dismiss()}.disabled(access.stage == .confirm && !access.unlocked)          // never locked behind our own checking
                 }
             }
         }
         .tint(Ink.blue)
-        .interactiveDismissDisabled(access.stage == .confirm)
+        .interactiveDismissDisabled(access.stage == .confirm && !access.unlocked)
         .task {await access.start()}
-        .onChange(of:access.issue){_,issue in
+        .onChange(of:shown){_,issue in
             if let issue {UIAccessibility.post(notification:.announcement,argument:access.words(issue))}
         }
     }
@@ -100,6 +103,9 @@ struct SubscriptionSheet:View {
                         Text("Request declined? Review plans").font(.footnote.weight(.semibold))
                             .frame(minHeight:44).contentShape(Rectangle())
                     }.disabled(working)
+                } else if unsure {
+                    Text("You can close this screen. Your board opens by itself once Apple confirms your plan.")
+                        .font(.body).foregroundStyle(.white)
                 } else if recovering {
                     Text("Check the Apple Account that purchased Prop Grader. You can restore your plan without paying again.")
                         .font(.body).foregroundStyle(.white)
@@ -115,7 +121,7 @@ struct SubscriptionSheet:View {
                     Button{access.manage()} label:{
                         Text("Manage Apple subscription").font(.footnote.weight(.semibold))
                             .frame(minHeight:44).contentShape(Rectangle())
-                    }.disabled(access.busy)
+                    }.disabled(!access.unlocked)
                 }
             }
             .frame(maxWidth:.infinity,alignment:.leading)
@@ -193,7 +199,7 @@ struct SubscriptionSheet:View {
     // ---- what never scrolls away: the fault with its way on, the button, the price terms, Restore, Terms and Privacy
     private var bar:some View {
         VStack(spacing:8) {
-            if let issue=access.issue {fault(issue)}
+            if let shown {fault(shown)}
             Button{act()} label:{
                 HStack(spacing:10) {
                     if working {ProgressView().tint(Ink.base)}
@@ -241,8 +247,8 @@ struct SubscriptionSheet:View {
     private func fault(_ issue:AccessIssue)->some View {
         VStack(alignment:.leading,spacing:0) {
             HStack(alignment:.firstTextBaseline,spacing:9) {
-                Image(systemName:issue == .pending ? "clock.fill":(issue == .closed ? "info.circle.fill":"exclamationmark.circle.fill"))
-                    .foregroundStyle(issue == .pending || issue == .closed ? Ink.blue:Ink.orange).accessibilityHidden(true)
+                Image(systemName:issue == .pending || issue == .unanswered ? "clock.fill":(issue == .closed ? "info.circle.fill":"exclamationmark.circle.fill"))
+                    .foregroundStyle([.pending,.closed,.unanswered].contains(issue) ? Ink.blue:Ink.orange).accessibilityHidden(true)
                 Text(access.words(issue)).font(.footnote.weight(.medium)).foregroundStyle(.white)
                     .fixedSize(horizontal:false,vertical:true)
             }
@@ -266,11 +272,11 @@ struct SubscriptionSheet:View {
     private func way(_ words:String,_ go:@escaping ()->Void)->some View {
         Button(action:go){
             Text(words).font(.footnote.weight(.bold)).frame(minHeight:44).contentShape(Rectangle())
-        }.disabled(access.busy).padding(.leading,26)
+        }.disabled(!access.unlocked).padding(.leading,26)
     }
-    private var working:Bool {access.busy || access.loadingPlans || access.checkingApproval}
+    private var working:Bool {!access.unlocked || access.loadingPlans || access.checkingApproval}
     private var caption:String {
-        if access.busy {return access.stage == .confirm ? "Confirm with Apple":"Checking"}
+        if !access.unlocked {return access.stage == .confirm ? "Confirm with Apple":"Checking"}
         if access.loadingPlans {return "Loading plans"}
         if access.checkingApproval {return "Checking approval"}
         if paid {return "Open my board"}
