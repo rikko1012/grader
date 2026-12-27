@@ -48,6 +48,9 @@ def test_isolated_collect_and_resume_use_one_reviewed_build():
         assert "git grep -q 'class SourceRetries'" in text
         assert "git grep -q 'def _scoreboard(self, report, state)' -- scripts/github_sport_backfill.py" in text
         assert "git grep -q 'stored_finals=finals' -- sports/expansion_history.py" in text
+        assert "git grep -q 'self.split_retries = {}' -- scripts/github_sport_backfill.py" in text
+        assert "git grep -q 'class _SplitReads:' -- sports/new_sports/split_collect.py" in text
+        assert "git grep -q 'nhl_split_target' -- sports/new_sports/automatic.py" in text
         assert "git grep -q 'def _recheck_file'" in text
         assert "git grep -q 'self.csv_attempts'" in text
         assert "git grep -q 'series_winner_conflict'" in text
@@ -113,6 +116,9 @@ def test_pinned_collector_has_expected_capabilities():
         ("scripts/github_sport_backfill.py", "series_only"),
         ("scripts/github_sport_backfill.py", "def _scoreboard(self, report, state)"),
         ("sports/expansion_history.py", "stored_finals=finals"),
+        ("scripts/github_sport_backfill.py", "self.split_retries = {}"),
+        ("sports/new_sports/split_collect.py", "class _SplitReads:"),
+        ("sports/new_sports/automatic.py", "nhl_split_target"),
         ("sports/expansion_history.py", "soccer_final."),
         ("sports/new_sports/collect.py", "def mlb_completed("),
         ("sports/new_sports/priority.py", "collect.mlb_completed("),
