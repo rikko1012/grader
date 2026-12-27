@@ -105,6 +105,8 @@ html[data-app-feel][data-fe-fit] tr.pg-card:is(.pc-is-a,.pc-is-b,.pc-is-c):not(#
 html[data-app-feel][data-fe-fit] tr.pg-card:is(.pc-is-a,.pc-is-b,.pc-is-c):not(#_#_#_#_#_#_) .pc-seal :is(.h-grade,.h-model-band>b){min-width:37px!important;height:37px!important;font-size:18px!important}
 
 /* Player detail and entry controls. */
+/* The visible letter keeps its size. Include the space around it in Show the evidence. */
+html[data-app-feel][data-fe-fit][data-launch~="evidence"] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance :is(.h-grade,.h-grade-text,.h-model-band)::after{width:max(100%,60px);height:60px}
 html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3>.h-card-head.v3p-head :is(.h-back,.h-share,.h-star){min-width:60px!important;min-height:60px!important}
 html[data-app-feel][data-fe-fit] #u-hub #hub-detail .v3p-head>.h-back{font-size:17px!important}
 html[data-app-feel][data-fe-fit] #u-hub #hub-detail .v3p-head>.h-star{font-size:24px!important}
@@ -152,8 +154,20 @@ html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-compare{flex-di
 html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .pc-list{max-width:100%!important}
 html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-compare strong{max-width:100%!important;overflow:hidden!important;text-overflow:ellipsis!important;font-size:13px!important}
 }
+/* Expand Props and Form into free space before the research tools. A short row
+   can still give that space back to Community, Explore or an applied filter. */
+@media (max-width:525px){
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-tabs>button:is([data-rid=board],[data-rid=form]){box-sizing:border-box;flex:0 1 60px;min-width:max-content;justify-content:center}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button[data-rid=community]{padding-inline:0 2px}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button.rx-explore{padding-inline:2px 0;min-width:36px}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-actions>button[data-rx=filters]{min-width:56px}
+}
+@media (min-width:481px) and (max-width:525px){
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button[data-rid=community]{padding-inline:0 5px}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button.rx-explore{padding-inline:5px 0}
+}
 @media (min-width:480px) and (max-width:525px){
-html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-actions>button{min-width:52px}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-actions>button{min-width:56px}
 }
 @media (min-width:526px){
 html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-tabs>button{font-size:15px;min-width:60px;justify-content:center}
