@@ -79,8 +79,8 @@
     const t = Date.parse((r && r.headers && r.headers.get("Date")) || "");
     if (Number.isFinite(t)) SKEW = t - (r.scoutAt || Date.now());   /* scoutAt: when an early answer landed, not when it was read (server.FAST_HEAD) */
   }
-  function withRetryTime(r, err) {
-    if (r.status === 429 || r.status === 503) {
+  function withRetryTime(r, err, gateway = false) {
+    if (r.status === 429 || r.status === 503 || (gateway && r.status === 502)) {
       const raw = (r.headers.get("Retry-After") || "").trim();
       const seen = r.scoutAt || Date.now();
       const wait = /^\d+$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw) - (Date.parse(r.headers.get("Date")) || seen);
@@ -93,9 +93,9 @@
   const early = async (path) => {
     const p = window.scoutFast === true && !TOKEN && window.scoutEarly ? window.scoutEarly(path) : null;
     const r = p ? await p : null;
-    // A cold board's first 503 carries the server's own wait. Consume that
-    // answer once, including its Retry-After, instead of immediately asking again.
-    return r && (r.ok || ((path === "board" || path.startsWith("board?")) && [429, 503].includes(r.status))) ? r : null;
+    // The preloaded GET already counts as the first attempt. Keep its receipt time.
+    const initial = path === "me" || path === "board" || path.startsWith("board?");
+    return r && (r.ok || (initial && [429, 502, 503].includes(r.status))) ? r : null;
   };
   // Optional suggestions never outlive their tab. Keep the member's draft save independent.
   const adviceReads = new Set();
@@ -137,7 +137,8 @@
         if (r.status === 401 || r.status === 403) firstClear();
         const err = await failed(r.status, doc);
         if (receipt) throw withRetryTime({status:r.status, headers:r.headers, scoutAt:receipt.at}, err);
-        throw distinct || path.startsWith("sport-lines?") || path.startsWith("card-lines?") || path.startsWith("market-edge?") ? withRetryTime(r, err) : err;
+        if (body === undefined && (path === "me" || path.startsWith("sport-lines?"))) throw withRetryTime(r, err, true);
+        throw distinct || path.startsWith("card-lines?") || path.startsWith("market-edge?") ? withRetryTime(r, err) : err;
       }
       if (path === "me") askPrefs(doc?.member);
       if (receipt && (SESSION.ended || priceMember !== R.me?.member)) throw sessionError();
@@ -173,7 +174,7 @@
     for (let i = 0; ; i++) {
       try { return await apiOnce(path, body, keepalive); }
       catch (e) {
-        if (body !== undefined || path.startsWith("card-lines?") || path.startsWith("market-edge?") || e?.retryAt || i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
+        if (body !== undefined || (path === "me" && !R.me) || path.startsWith("card-lines?") || path.startsWith("market-edge?") || e?.retryAt || i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
         await new Promise((r) => setTimeout(r, 2000 + Math.random() * 1500));
       }
     }
@@ -322,7 +323,7 @@
         if (!r.ok) {
           if (r.status === 401 || r.status === 403) firstClear();
           const err = await failed(r.status, doc);
-          throw withRetryTime(r, err);
+          throw withRetryTime(r, err, true);
         }
         return { doc, etag: r.headers.get("ETag") };
       } catch (e) {
@@ -3259,11 +3260,25 @@
     addEventListener("online", again); document.addEventListener("visibilitychange", again);
     try {
       for (let i = 0; ; i++) {
-        let hold = 0;
+        let retryAt = 0;
         try { const me = await api("me"); if (isObj(me)) return me; }
-        catch (e) { if (refused(e)) return null; hold = Math.max(0, (e?.retryAt || 0) - Date.now()); }
-        if (i) bootCover(navigator.onLine === false ? "You are offline. The app opens as soon as you are back online." : "The app could not reach the server. It keeps trying.", "Try again", () => BOOT.wake?.());
-        await new Promise((r) => { const t = setTimeout(r, Math.max(hold, [1000, 3000, 8000][i] || 27000 + Math.random() * 6000)); BOOT.wake = () => { clearTimeout(t); BOOT.wake = null; r(); }; });
+        catch (e) { if (refused(e)) return null; retryAt = e?.retryAt || 0; }
+        const hold = Math.max(0, retryAt - Date.now());
+        if (i || hold) bootCover(navigator.onLine === false ? "You are offline. The app opens as soon as you are back online." : "The app could not reach the server. It keeps trying.", "Try again", () => BOOT.wake?.());
+        await new Promise((resolve) => {
+          // A hidden tab resumes once on return. Even a tap or online event must respect Retry-After.
+          const delay = [1000, 3000, 8000][i] || 27000 + Math.random() * 6000;
+          const wake = () => {
+            clearTimeout(timer);
+            if (document.hidden) return;
+            const left = retryAt - Date.now();
+            if (left > 0) { timer = setTimeout(wake, Math.min(2147480000, left)); return; }
+            BOOT.wake = null;
+            resolve();
+          };
+          let timer = setTimeout(wake, Math.min(2147480000, Math.max(hold, delay) + (hold ? Math.random() * 500 : 0)));
+          BOOT.wake = wake;
+        });
       }
     } finally { BOOT.wake = null; removeEventListener("online", again); document.removeEventListener("visibilitychange", again); bootCover(""); }
   }
