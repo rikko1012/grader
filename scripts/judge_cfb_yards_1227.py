@@ -2,7 +2,7 @@
 
     python scripts/judge_cfb_yards_1227.py <history.db> <fit.json> <ap-reconciled.json> <periods/cfb.json.gz>
 
-Needs the preserved college history (the owner decides whether it may be on this computer) and the numbers the study fitted on games before
+Needs the preserved college history (the owner decides whether it may be on this computer) and the numbers the two studies fitted on games before
 Nov 1. Lines: Dec 13-19 (period study PG-09) and Dec 23-25 (member boards), full game, both sides offered at the standard payout, stats of
 cfb_yards.PARTS, settled. One row per player, game, stat and number, however many apps offered it; a result on the line is left out.
 Forecast: the shipped formula on games that started 24 h or more earlier. No setting may change after this look.
@@ -58,7 +58,7 @@ def main(history, fit, reconciled, periods):
                 if s != stat or y == line:
                     continue
                 rating = lambda opp, side: t["rt"][side][1].get(opp, 1.)
-                parts = {k: cy.component(k, t["parts"][k], t["pos"], t["opp"], fit, rating, t["mis"]) for k in cy.PARTS[s]}
+                parts = {k: cy.component(k, t["parts"][k], t["who"], t["opp"], fit, rating, t["mis"]) for k in cy.PARTS[s]}
                 d = cy.distribution(s, parts, fit)
                 over, under, _ = cy.chances(d, line)
                 p = min(.999, max(.001, over / (over + under)))

@@ -3,8 +3,8 @@
 ns-base-3 counts events and cannot forecast yards, and receptions were left out of it, so these lines showed only the average of a
 player's last games. Here every line of one player and one stat, on every app, is read from one distribution:
 
-  volume      catches, carries or attempts a game: his own games, recent ones counting more, plus `k` games of his position's average.
-  a play      yards per catch, carry or attempt: his own total over his own plays, plus `m` plays of his position's average.
+  volume      catches, carries or attempts a game: his own games, recent ones counting more, plus `k` games of the average of his role.
+  a play      yards per catch, carry or attempt: his own total over his own plays, plus `m` plays of that average.
   opponent    yards the opponent gives up against what its opponents usually gain, shrunk, raised to a fitted power, split between
               volume (gu) and yards a play (gr). His own past games are put on the same scale (adj). mis: how one-sided the game is.
   result      yards: a gamma moved left by `s` (many small games, a few big ones, losses possible), with variance a*volume + b*mean^2.
@@ -26,18 +26,24 @@ GAMES = 20
 LEAST = 3
 
 
-def group(position):
-    p = str(position or "").upper()
-    return p if p in ("QB", "WR", "TE") else "RB" if p in ("RB", "FB", "HB", "TB") else "X"
+def role(seen):
+    """QB, RB or WR from the box scores of his last games (the stored ones carry no position). seen: stat dicts, newest first."""
+    seen = seen[:GAMES]
+    throws, runs, catches = (sum(k in s for s in seen) for k in ("pass_att", "rush_att", "rec"))
+    if throws and throws >= .5 * len(seen) and throws >= catches:
+        return "QB"
+    more = sum(s.get("rush_att", 0) for s in seen) >= sum(s.get("rec", 0) for s in seen)
+    return "RB" if runs and runs >= .5 * catches and more else "WR"
 
 
-def component(kind, games, position, opponent, fit, rating, mismatch=0.):
-    """(volume, mean yards, variance, shift) of one kind in the coming game, or None. games: newest first (volume, yards, opponent id)."""
+def component(kind, games, who, opponent, fit, rating, mismatch=0.):
+    """(volume, mean yards, variance, shift) of one kind in the coming game, or None. games: newest first (volume, yards, opponent id);
+    who: role()."""
     f = fit[kind]
     games = games[:GAMES]
     if len(games) < LEAST:
         return None
-    vol0, per0 = f["prior"].get(group(position)) or f["prior"]["X"]
+    vol0, per0 = f["prior"].get(who) or f["prior"]["X"]
     side = "rush" if kind == "rush" else "pass"
     sw = su = sy = 0.
     for i, (u, y, opp) in enumerate(games):

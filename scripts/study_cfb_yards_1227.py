@@ -46,6 +46,7 @@ FIXED = {"rec": (1.5, 2.5, 3.5, 5.5), "rec_yds": (19.5, 33.5, 51.5, 76.5), "rush
          "pass_yds": (164.5, 211.5, 249.5, 293.5), "rush_rec_yds": (21.5, 50.5, 70.5, 108.5), "pass_rush_yds": (166.5, 219.5, 261.5, 318.5)}
 FIT_FROM, TEST, CHECK_TO, END = "2026-09-12", "2026-11-01", "2026-12-12", "2026-12-27"
 PULL = .46
+LEVEL = (.025, .975)
 UTC = D.timezone.utc
 rng = np.random.default_rng(1227)
 
@@ -78,7 +79,7 @@ def load(path):
         if not c.get("completed") or c.get("did_not_play"):
             continue
         out.append({"event": ev, "player": pl, "start": at(r["start"]), "iso": r["start"], "team": r["team"],
-                    "opp": str(c.get("opponent_id") or ""), "pos": cy.group(c.get("position")), "stats": r["stats"]})
+                    "opp": str(c.get("opponent_id") or ""), "pos": "X", "stats": r["stats"]})
     out.sort(key=lambda r: (r["start"], r["event"], r["player"]))
     return out
 
@@ -157,7 +158,7 @@ def targets(rows, rate, all_rows=None):
                 strong = lambda t, o: sum(math.log(rt[x][0].get(t, 1.) * rt[x][1].get(o, 1.)) for x in ("pass", "rush")) / 2
                 mis = strong(mine[0], r["opp"]) - strong(r["opp"], mine[0]) if len(mine) == 1 else 0.
                 out[s].append({"y": y, "p1": p1["projection"], "event": r["event"], "player": r["player"], "start": r["iso"][:10], "pos": r["pos"],
-                               "opp": r["opp"], "parts": parts, "mis": mis, "rt": rt})
+                               "opp": r["opp"], "parts": parts, "mis": mis, "rt": rt, "who": cy.role([p["stats"] for p in seen])})
         prior.append(r)
     return out
 
@@ -258,7 +259,7 @@ def boot(event, diff):
         by[e].append(d)
     m = np.array([np.mean(v) for v in by.values()])
     b = m[rng.integers(0, len(m), (2000, len(m)))].mean(1)
-    return float(m.mean()), [round(float(q), 4) for q in np.quantile(b, (.025, .975))]
+    return float(m.mean()), [round(float(q), 4) for q in np.quantile(b, LEVEL)]
 
 
 def main(path):
@@ -270,7 +271,7 @@ def main(path):
     for kind, (u, v) in cy.KINDS.items():
         games = collections.Counter((r["player"]) for r in pre if u in r["stats"])
         prior[kind] = {}
-        for g in ("QB", "RB", "WR", "TE", "X"):
+        for g in ("X",):                            # the stored college rows carry no position
             use = [r["stats"] for r in pre if u in r["stats"] and games[r["player"]] >= 3 and (g == "X" or r["pos"] == g)]
             if len(use) >= 60:
                 prior[kind][g] = round(sum(x[u] for x in use) / len(use), 2), round(sum(x[v] for x in use) / max(1, sum(x[u] for x in use)), 2)
