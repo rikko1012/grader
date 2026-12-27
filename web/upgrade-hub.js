@@ -3177,7 +3177,7 @@ export function mount(C) {
     /* board-first-1222: rows from the short first copy stay only while they are provably this tab's own first page; else as if it never came */
     if(H.shown&&onFirst()&&!firstProof(list)){R.first.drop(visibleSports());collectBoards();syncFields(true);list=rows();}
     const grouped=new Map(), firsts=onFirst();
-    boardShown={rows:list.length,slip:slipKeys()};             /* speed-1222: what this paint showed (load's first paint, refreshSlip) */
+    boardShown={rows:list.length,slip:slipKeys(),hits:R.hits,complete:R.hitsComplete};             /* speed-1222: what this paint showed (load's first paint, refreshSlip) */
     /* the default sort fell back to start time: the menu names the order on screen (the saved choice is unchanged) */
     if(H.sortFallback&&!H.sortChosen)$('hub-sort').value='start';
     if(!NEXT)for(const r of list){const k=boardPlayerKey(r);if(!grouped.has(k))grouped.set(k,[]);grouped.get(k).push(r);}
@@ -3858,7 +3858,11 @@ export function mount(C) {
     if(hitRead){
       const before=R.hits,complete=R.hitsComplete;
       await hitRead;
-      if(before!==R.hits||complete!==R.hitsComplete)paintBoard();else if(!unchanged)paintBoardSoon();
+      // The read can finish before or after the board. Redraw only when the
+      // rows on screen still need the matching history or its completion flag.
+      if(FAST){
+        if(boardShown.hits!==R.hits||boardShown.complete!==R.hitsComplete)paintBoard();
+      }else if(before!==R.hits||complete!==R.hitsComplete)paintBoard();else if(!unchanged)paintBoardSoon();
       pollHits();
     }
   }

@@ -15,6 +15,15 @@
 .js.hero-past .nav-cta .tl{transform:none}
 
 /* hero copy */
+/* On a cold start, match the local font widths to the loaded title and intro.
+   The line breaks keep the install and join controls in place while the two fonts arrive. */
+@font-face{font-family:"PG Title Fit";src:local("Arial Bold"),local("Arial-BoldMT"),local("Liberation Sans Bold");font-weight:800;size-adjust:99.2%}
+@font-face{font-family:"PG Intro Fit";src:local("Arial"),local("ArialMT"),local("Liberation Sans");font-weight:400;size-adjust:105.3%}
+@supports not (-webkit-hyphens:auto){
+.hero h1{font-family:"Manrope","PG Title Fit","Inter",Arial,sans-serif}
+.hero-s{font-family:"Inter","PG Intro Fit",Arial,sans-serif}
+}
+
 .hero{padding:var(--hero-top) 0 24px;background:
  radial-gradient(48% 52% at 50% -6%,rgba(104,92,255,.5),transparent 72%),
  radial-gradient(44% 58% at 12% 78%,rgba(24,134,255,.5),transparent 74%),
