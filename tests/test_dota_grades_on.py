@@ -366,17 +366,27 @@ def wire(r, side):
             'player': r['player']['name'], 'event': r['event']['id']}
 
 
-def test_autobuild_recheck_track_and_settle_a_dota_slip(show, env, monkeypatch):
+@pytest.mark.parametrize("withdrawn", [False, True], ids=["published", "reset"])
+def test_autobuild_recheck_track_and_settle_a_dota_slip(show, env, monkeypatch, withdrawn):
     monkeypatch.setenv('SCOUT_DOTA_ENABLED', '1')
-    records, snap = _http_snap(monkeypatch, show)
+    # Reset first. A real reset removes the published board, and the
+    # delivery guard correctly refuses picks from that old snapshot.
     workspace_api.reset()
+    records, snap = _http_snap(monkeypatch, show)
+    assert d._SNAP is snap
     # these fixture lines offer Over only, which Auto-build leaves out (owner 2026-11-06, the pool test above): read here as two-sided
     real = sq.exclusion
     def both(rec, *a, **k):
         o = rec['offer']
         return real(dict(rec, offer=dict(o, over=dict(o.get('over') or {}, offered=True), under=dict(o.get('under') or {}, offered=True))), *a, **k)
     monkeypatch.setattr(sq, 'exclusion', both)
+    if withdrawn:
+        workspace_api.reset()
+        assert d._SNAP is None
     st, doc = call(env, 'GET', API + 'generate?platform=underdog&type=standard&slips=1&picks=2&sports=dota', user='u1')
+    if withdrawn:
+        assert st == 503 and doc['code'] == 'lines_changed' and not doc.get('slips')
+        return
     assert st == 200 and doc['slips'], doc
     legs_out = doc['slips'][0]['legs']
     assert {l['sport'] for l in legs_out} == {'dota'} and {l['row_id'] for l in legs_out} == {r['offer']['offer_id'] for r in records}
