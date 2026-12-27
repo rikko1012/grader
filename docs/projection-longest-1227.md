@@ -41,3 +41,13 @@ Test games: 312 to 315. Absolute error of the shown number and log loss of the p
 - Chosen for the rush: plays from sm-1's own carries (F), w = .25. For quarterbacks alone (66 rows) no gain shows: -.01 (-.34, .31).
 - The live sm-1 file on later games: rush -.31 (-.68, .03) on 212 rows.
 - Settled real lines Dec 23 to 25: 31 longest rush lines in 3 games. Not proven against lines.
+
+# Second round (written before its split is computed)
+Known when this was written: the results above, also that backs alone had a better log loss and quarterbacks alone showed no gain.
+- **Who**: running backs only, and only from a forecast of 6 carries. Quarterbacks and backs under 6 carries keep today's number. The reader itself
+  refuses them, on top of the live file's own mark (an average of 6 carries over the last 6 games).
+- **The rule again on that group**: the two conditions of "Rule" must hold on the test rows of that group alone. If not, the longest rush is taken out.
+- **Size of average**: thirds of today's number over those test rows, and the 10th to 90th percentile of today's number on real lines. A third whose
+  absolute error is higher (the middle of the interval above zero), on the test rows or on the later games of the live file, keeps today's number.
+  The bound is a whole yard. The rule only takes away.
+- **Letter ceiling and withheld states**: as in projection-periods-1227.md, second round (the same functions).

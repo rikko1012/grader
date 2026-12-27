@@ -10,10 +10,13 @@ import os
 from functools import lru_cache
 from pathlib import Path
 
+from .period_forecast import usual
+
 MODEL = "sm-1l"
 FIT = Path(__file__).with_name("longest_forecast_fit.json")
 NEEDS = {"longest_rush": ("rush_yds", "rush_att")}           # the two full-game means it is read from: yards, plays
 STATS = {"nfl": ("rush_yds", "rush_att")}
+PROVEN = False                                            # True once it won against real lines: lifts the letter ceiling (grade_every._no_better)
 RESEARCH = "Longest play projection for research."
 TEXT = "from the player\u2019s full-game carries and rushing yards forecast."
 
@@ -82,9 +85,11 @@ def read(b):
     return (b["part"], (float(mu[0]), float(mu[1]))) if ok else None
 
 
-def attach(rec, full, sums=None):
+def attach(rec, full, sums=None, other=None):
     m, p, ev = rec["market"], rec["player"], rec["event"]
     if m.get("period") != "full_game" or m["stat"] not in NEEDS:
+        return None
+    if usual(rec.get("point_estimate"), rec.get("history")) is None:
         return None
     b = block(f"{rec['sport']}|{m['stat']}|{str(p.get('role') or '').upper()}", [full.get((ev["id"], p["id"], s)) for s in NEEDS[m["stat"]]])
     if read(b):

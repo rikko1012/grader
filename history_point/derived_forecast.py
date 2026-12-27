@@ -28,10 +28,10 @@ def research(block):
     return (family(block) or period_forecast).RESEARCH
 
 
-def attach(rec, full, sums):
+def attach(rec, full, sums, other=None):
     """Give one listed row its block. The row keeps its hold, its reading time stays empty and its stake 0U."""
     for f in FAMILIES.values():
         if f.on():
-            got = f.attach(rec, full, sums)
+            got = f.attach(rec, full, sums, other)
             if got is not None:
                 return got
