@@ -96,6 +96,8 @@ struct PageTicket {
         set{UserDefaults.standard.set(newValue,forKey:Self.otherAccountKey)}
     }
     var signingOut=false
+    /// This person signed out in this run of the app: until the next launch no plan opens the board without a tap. Never saved.
+    var signedOut=false
     private var logoutNeeded=false
     private var logoutRoot=Site.memberRoot
     private var clearing=false
@@ -109,6 +111,8 @@ struct PageTicket {
     private var feedback=FeedbackGate()
     private var showing:Task<Void,Never>?
     private var refreshing:UUID?
+    private var held=false                   // a plan Apple names is being opened: the signed-out page stays behind the opening cover
+    private var drawn=false                  // that page is ready to be seen
     func respond(_ kind:PhoneFeedback) {
         guard !UserDefaults.standard.bool(forKey:PhoneFeedback.mutedKey),
               web.window?.windowScene?.activationState == .foregroundActive,
@@ -201,16 +205,15 @@ struct PageTicket {
         subscriptions.observe()
         if let line=inbound{
             inbound=nil
-            let requestID=generation
-            if await subscriptions.collectBeforeLogin(line){return}
-            guard generation==requestID else{return}
             openShared(line)
             await refreshApple()
+            _=await subscriptions.collectBeforeLogin(line)
             return
         }
         await quickAction(launchRoute)
         await refreshApple()
-        await subscriptions.collect()            // a plan Apple sold while the app was closed, also if its own notice does not come
+        // A plan Apple sold while the app was closed, also if its own notice does not come, or the plan of a phone that lost its session.
+        await subscriptions.collect(quiet:true,opened:true)
     }
     private func hasMemberSession()async ->Bool {
         // Only check existence. WebKit owns the secure cookie and performs every authenticated request.
@@ -237,10 +240,11 @@ struct PageTicket {
         }
         if Site.shortcuts[route] != nil {
             // An approval from a previous launch may have no new StoreKit notice.
-            // Give it the requested route before presenting a Whop login.
+            // Give it, or the plan of a phone that lost its session, the requested
+            // route before presenting a Whop login. The page does not wait for that.
+            if web.url==nil{load(Site.publicRoot)}
             if await subscriptions.collectBeforeLogin(Site.board(route=="edge" ? "board":route)){return}
             guard generation==requestID,!inFlightLogin,!signingOut,!logoutNeeded else{return}
-            if web.url==nil{load(Site.publicRoot)}
             beginLogin(Site.login(for:route=="edge" ? "board":route))
         }else{load(Site.publicRoot)}
     }
@@ -253,7 +257,7 @@ struct PageTicket {
         if reconnecting{reconnecting=false}
     }
     private func recoverPage(_ response:HTTPURLResponse) -> Bool {
-        guard let target=rootRead,canUseApple,!subscriptions.busy,!showPlans,
+        guard let target=rootRead,canUseApple,!subscriptions.engaged,!showPlans,
               let delay=Site.readDelay(target,response:response.url,method:rootMethod,
                                       status:response.statusCode,attempt:rootRetries,
                                       retryAfter:response.value(forHTTPHeaderField:"Retry-After")) else{return false}
@@ -268,7 +272,7 @@ struct PageTicket {
             guard let self,let browser,browser===self.web,self.rootRead==target,
                   self.page==original,self.generation==run,self.canUseApple,!Task.isCancelled else{return}
             self.rootRecovery=nil
-            guard !self.subscriptions.busy,!self.showPlans else{self.stopRootRead();return}
+            guard !self.subscriptions.engaged,!self.showPlans else{self.stopRootRead();return}
             // Preserve the requested route without resetting its retry budget.
             if browser.load(URLRequest(url:target,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:35))==nil {
                 self.failure("Could not refresh the page. Try again.")
@@ -351,12 +355,31 @@ struct PageTicket {
             do {try await Task.sleep(for:.milliseconds(1500))}catch{return}
             guard let self,let browser,browser===self.web,document==self.page,
                   !self.signingOut,!self.inFlightLogin,!Task.isCancelled else{return}
-            self.showing=nil;self.loading=false
+            self.showing=nil;self.uncover()
         }
         browser.callAsyncJavaScript(PhoneBridge.firstPaint,arguments:[:],in:nil,in:.defaultClient){[weak self,weak browser] result in
             guard let self,let browser,browser===self.web,self.page==document,self.showing != nil,
                   !self.signingOut,!self.inFlightLogin,case .success=result else{return}
-            self.showing?.cancel();self.showing=nil;self.loading=false
+            self.showing?.cancel();self.showing=nil;self.uncover()
+        }
+    }
+    private func uncover() {
+        if held {drawn=true}else{loading=false}
+    }
+    /// Keeps the opening cover while a plan is on its way to its board, so nobody who pays sees the sales page first. It never brings the cover
+    /// back over a page that is shown already, and it lets go after eight seconds at the latest.
+    static var cover:TimeInterval=8
+    func hold(_ on:Bool) {
+        if on {
+            guard loading,!held else{return}
+            held=true;drawn=false
+            Task{[weak self] in
+                try? await Task.sleep(for:.seconds(Self.cover))
+                self?.hold(false)
+            }
+        } else if held {
+            held=false
+            if drawn{loading=false}
         }
     }
 
@@ -382,6 +405,7 @@ struct PageTicket {
         stopRootRead()
         dismissSiteDialog()
         discardExport()
+        held=false
         let config=web.configuration
         let w=WKWebView(frame:.zero,configuration:config)
         w.navigationDelegate=self;w.uiDelegate=self;w.allowsBackForwardNavigationGestures=true
@@ -620,7 +644,7 @@ struct PageTicket {
         guard w===web else{return}
         stopRootRead()
         cancelPresentation()
-        page=UUID()
+        page=UUID();drawn=false
         if logoutNeeded && !signingOut{return}
         boardPull(false)
         issue=nil
@@ -642,7 +666,7 @@ struct PageTicket {
             }
             if attempt==nil && inFlightLogin && u.host==Site.callbackHost {
                 abandonAuth()
-                Task{[weak self] in if let self,await self.hasMemberSession(){self.otherAccount=false}}
+                Task{[weak self] in if let self,await self.hasMemberSession(){self.otherAccount=false;self.signedOut=false}}
             }
             auxPage=Site.showsBack(u)
             if u.path=="/" && u.query==nil {lastSiteURL=u}
@@ -653,7 +677,7 @@ struct PageTicket {
         guard w===web else{return}
         if signingOut || logoutNeeded{return}
         // A cached page may finish before WebKit has drawn its first frame.
-        if showing==nil || inFlightLogin {cancelPresentation();loading=false}
+        if showing==nil || inFlightLogin {cancelPresentation();uncover()}
         issue=nil
         if !inFlightLogin,let line=inbound {openShared(line);return}
         if let u=w.url,Site.firstParty(u),!u.path.hasPrefix("/auth/"){retryLine=nil}
@@ -709,7 +733,10 @@ extension GraderSession:ASWebAuthenticationPresentationContextProviding {
 
 extension GraderSession {
     var canUseApple:Bool { ready && !inFlightLogin && !signingOut && !logoutNeeded && !clearing }
+    /// A plan nobody waits for may open the board by itself.
+    var mayOpen:Bool { !signedOut && !showPlans }
     private func cancelApple() {
+        signedOut=true
         showPlans=false
         subscriptions.cancel()
     }
@@ -776,10 +803,11 @@ extension GraderSession {
         subscriptions.prepare(destination:destination,restore:action=="restore",plan:chosen)
         showPlans=true
     }
-    /// The app is on the screen again: a plan Apple has sold or a parent has approved meanwhile opens its board.
+    /// The app is on the screen again: a plan Apple has sold or a parent has approved meanwhile opens its board, and so does the plan of a
+    /// phone that lost its session.
     func returned() async {
         await refreshApple()
-        await subscriptions.collect(quiet:true)
+        await subscriptions.collect(quiet:true,opened:true)
     }
     func refreshApple() async {
         guard canUseApple,!showPlans else{return}
@@ -805,6 +833,7 @@ extension GraderSession {
             if current?.value==cookie.value {await store.delete(cookie)}
             throw AccessIssue.interrupted
         }
+        signedOut=false
         if let destination {
             showPlans=false
             web.stopLoading()
@@ -814,16 +843,18 @@ extension GraderSession {
             load(destination)
         }
     }
-    func expireApple(_ prior:HTTPCookie, operation:UUID) async {
+    /// Our server says that the plan of this session is over. The session stays: the board is asked for anew, and the server answers with its own
+    /// screen for that. Not under a purchase, a restore or our own sheet, and not when a page asked with this session is on its way already.
+    /// False if it was not the moment.
+    func showEnded(_ prior:HTTPCookie, operation:UUID) async -> Bool {
         let current=await memberCookie()
-        guard canUseApple,operation==subscriptions.operation,current?.value==prior.value,
-              prior.value.hasPrefix("apple.") else{return}
-        await dataStore.httpCookieStore.delete(prior)
-        guard canUseApple,operation==subscriptions.operation else{return}
-        web.stopLoading();web.navigationDelegate=nil;web.uiDelegate=nil
+        guard canUseApple,!showPlans,!subscriptions.busy,operation==subscriptions.operation,!web.isLoading,
+              current?.value==prior.value,prior.value.hasPrefix("apple.") else{return false}
+        web.navigationDelegate=nil;web.uiDelegate=nil
         replaceBrowser()
         loading=true
-        load(Site.publicRoot)
+        load(Site.board())
+        return true
     }
 }
 #if DEBUG && targetEnvironment(simulator)
