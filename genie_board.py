@@ -23,7 +23,7 @@ _SPLIT = re.compile(r" (?:@|at|vs\.?|v|·) ", re.I)
 
 class Row:
     __slots__ = ("sport", "name", "who", "both", "team", "side_of", "game", "stat", "skey", "line", "label", "period", "app", "app_label", "oid", "side", "grade", "chance",
-                 "projection", "avg", "std", "start", "lock", "rank", "restriction", "identity")
+                 "projection", "avg", "std", "start", "lock", "rank", "restriction", "identity", "sold")
 
 
 def _num(v):
@@ -70,6 +70,7 @@ def _row(r, sport, now):
     x.chance = None if (s.get("offer_fact") or {}).get("chance_withheld") else chance_of(s, side)      # its other side would give the held one away
     if x.chance is not None and not 0 <= x.chance <= 1:
         x.chance = None
+    x.sold = grade_every.sold_letter(s)                                  # os-l1: a letter for reading, never one of the best
     x.restriction = ("Research only" if r.get("slip_ok") is False or r.get("view_only") or r.get("inventory_only")
                      else "No stake" if s.get("units") == 0 or s.get("no_stake") else None)
     x.projection = None if baseline else _num(s.get("projection"))
@@ -131,7 +132,7 @@ class Board:
             self.stats.setdefault(x.skey, x.stat)
             self.labels.setdefault(x.skey, (x.label, x.period))
             self.apps.setdefault(x.app, x.app_label)
-        self.top = sorted((x for x in self.rows if x.grade and x.chance is not None), key=lambda x: x.rank, reverse=True)
+        self.top = sorted((x for x in self.rows if x.grade and not x.sold and x.chance is not None), key=lambda x: x.rank, reverse=True)
 
     @staticmethod
     def _games(evs):
@@ -381,14 +382,14 @@ def context(srv, sport, rec, question, need, allowed=None):
             ctx["team"] = str((pl.get("opponent") if other else pl.get("team")) or (mine[0].team if mine else "the other team" if other else "this team")).strip()
             ok = fits(board)
             ctx["team_by"], ctx["team_stat"], ctx["team_players"] = _players((x for x in mine if ok(x)), board, ask, card, skey, now)
-            ctx["team_top"] = [_said(x) for x in _rank((x for x in mine if x.grade and x.chance is not None and ok(x)), lambda x: x.who, now, by_chance)]
+            ctx["team_top"] = [_said(x) for x in _rank((x for x in mine if x.grade and not x.sold and x.chance is not None and ok(x)), lambda x: x.who, now, by_chance)]
     if "match" in here:
         label = str(ev.get("label") or "").strip()
         ctx["match"] = label if _SPLIT.search(label) or not (pl.get("team") and pl.get("opponent")) or both else f"{pl['team']} vs {pl['opponent']}"
         ctx["match"] = ctx["match"] or "this match"
         ok = fits(board)
         ctx["match_by"], ctx["match_stat"], ctx["match_players"] = _players((x for x in rows if ok(x)), board, ask, card, skey, now)
-        ctx["match_top"] = [_said(x) for x in _rank((x for x in rows if x.grade and x.chance is not None and ok(x)), lambda x: (x.who, x.skey), now, by_chance)]
+        ctx["match_top"] = [_said(x) for x in _rank((x for x in rows if x.grade and not x.sold and x.chance is not None and ok(x)), lambda x: (x.who, x.skey), now, by_chance)]
     if "player_props" in here:
         who, by = grade_every._name(sport, str(pl.get("name") or "")) or str(pl.get("name") or "").lower(), {}
         for x in board.rows:

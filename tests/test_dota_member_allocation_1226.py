@@ -66,13 +66,15 @@ def test_opposite_side_withdrawn_board_and_card(monkeypatch, sport, with_field, 
     assert rec["scout"]["units"] is None
     before = deepcopy(rec)
     item = shown(rec)
-    for out in (item, g.view(rec), g.view(item)):
+    alone = g.view(rec)
+    for out in (item, alone, g.view(item)):
         assert out["slip_ok"] is False and out["research_only"] is True
         sc = out["scout"]
         assert sc["units"] == sc["units_model"] == 0 and sc["no_stake"] == "model_zero"
         # The only offered side is the opposite of the model. Its letter (os-l1)
         # is read from its own chance, no substitute stake. Preserve both raw facts.
-        assert sc["side"] == "over" and sc["grade"] == letter and sc["p_side"] == .266 and sc["projection"] == 5.84
+        # (os-l1: the raw row by itself has none, its prop's standard line is not known there.)
+        assert sc["side"] == "over" and sc["grade"] == (None if out is alone else letter) and sc["p_side"] == .266 and sc["projection"] == 5.84
         assert sc["offer_fact"]["model_side"] == "under" and sc["offer_fact"]["actionable"] is False
         assert sc.get("featured") is None
         assert not gen_sports.letter_ok(out) and "0U" in sc["stake_reason"]

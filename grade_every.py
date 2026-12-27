@@ -1339,9 +1339,9 @@ def _sold_side(rec, s, read=None, lines=None, now=None):
     lines = lines if lines is not None else getattr(read, "lines", None)
     if standard_line.named(rec) or (rec.get("market") or {}).get("promo") is True:
         return None
-    if lines is None:                                        # the prop's other lines are not known here: an exchange lists many numbers as "standard"
-        if (rec.get("offer") or {}).get("platform") not in _FIRST:
-            return None
+    if lines is None:                                        # after a restart, before the board: no letter until the prop's standard line is known
+        if not sold_letter(rec.get("scout")) and (standard_line.on() or (rec.get("offer") or {}).get("platform") not in _FIRST):
+            return None                                      # a row the board has decided already keeps its letter
     elif lines.side(standard_line.entry(as_offered(rec))) or _orphan(rec, lines):
         return None
     lead = read.one.get(rec["offer"]["line"]) if read is not None and one_on() else None

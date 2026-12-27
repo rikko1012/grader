@@ -219,7 +219,8 @@
       var rows = keys.map(function (k) { return {k: k, r: recs[k]}; }).filter(function (x) {
         var r = x.r;
         return r && r.player && r.offer && (r.offer.platform === 'prizepicks' || r.offer.platform === 'underdog') &&
-          r.market && r.market.line_type === 'standard' && r.scout && r.scout.side;
+          r.market && r.market.line_type === 'standard' && r.scout && r.scout.side &&
+          !(r.scout.offer_fact && r.scout.offer_fact.actionable === false && r.scout.grade === 'D');   /* os-l1: a line sold only against the model has no Grader side to add */
       });
       out.innerHTML = names.map(function (raw) {
         var q = normName(raw);

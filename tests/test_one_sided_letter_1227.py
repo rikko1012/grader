@@ -57,7 +57,8 @@ def board(sport, *rows):
 
 def everywhere(sport, r):
     """The row as the board, the card, the card's list of apps, the search and Form rows, the slips read it."""
-    yield g.member_row(sport, r)                             # before the first board after a start
+    first = g.member_row(sport, r)["scout"]                  # before the first board after a start the standard line is not known
+    assert first["grade"] is None and first["units"] == 0
     shown = board(sport, r)[0]
     yield shown
     yield g.view(shown)                                      # read again
@@ -258,3 +259,26 @@ def test_the_free_page_never_takes_such_a_line_as_its_example():
     for rec, n in ((row, 1), (sold, 0)):
         board = {"board_at": at.isoformat(), "records": [rec]}
         assert len(landing_v3._groups(board)) == n and len(landing_v3._pool_candidates(board)) == n
+
+
+def test_a_side_number_has_no_letter_on_the_card_before_the_first_board():
+    """A restart: the card opened then must not print a D that the first board takes away again."""
+    std = row(1, sport="cfb", app="prizepicks", line=60.5, scout={"side": "over", "grade": "B", "p_side": .58, "p_over": .58, "p_under": .42, "hold": None}, history=hist(4, 16, 9.))
+    aside = sold(2, sport="cfb", p=.3, line=75.5)
+    o = aside["offer"]
+    body = json.dumps({"record": aside, "forecast": {}, "books": []}).encode()
+    before = [g.member_row("cfb", aside), json.loads(g.card_body("cfb", o["platform"], o["offer_id"], body))["record"]]
+    for v in before + [board("cfb", std, aside)[1], g.member_row("cfb", aside)]:
+        assert (v["scout"]["grade"], v["scout"]["units"]) == (None, 0)
+
+
+def test_genie_never_calls_such_a_line_the_best_of_a_match_a_team_or_the_board():
+    v = board("nhl", sold(sport="nhl"))[0]
+    pick = deepcopy(v)
+    pick["scout"].update(side="over", grade="Lean", p_side=.53, p_over=.53, p_under=.47, offer_fact=None)
+    pick["offer"]["offer_id"] = "real"
+    pick["player"].update(id="nhl:player:9", name="Other Man")
+    b = genie_board.Board("nhl", [v, pick], NOW)
+    assert [x.sold for x in b.rows] == [True, False] and [x.oid for x in b.top] == ["real"]
+    src = open(genie_board.__file__, encoding="utf-8").read()
+    assert src.count("x.grade and not x.sold and x.chance is not None") == 3 and "x.grade and x.chance is not None" not in src

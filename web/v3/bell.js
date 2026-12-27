@@ -119,10 +119,12 @@
   function numbers(r, H) {
     if (!r) return null;
     var sc = r.scout || {}, p = chanceOf(r), e = null;
+    var sold = sc.offer_fact && sc.offer_fact.actionable === false && sc.grade === 'D';     /* os-l1: a letter for reading, never one of Grader's picks */
+    if (sold) p = null;
     try { e = H && H.edge ? H.edge(r) : null; } catch (err) { e = null; }
     var ok = e && num(e.v);
-    return {side: sc.side || null, line: r.offer && r.offer.line, stat: r.market && (r.market.stat_label || r.market.stat), app: r.offer && (r.offer.platform_label || r.offer.platform),
-      grade: gradeOf(r), p: p, pts: ok && e.kind !== 'ev' ? e.v : null, ev: ok && e.kind === 'ev' ? e.v : null, entry: e && e.entry || '',
+    return {side: !sold && sc.side || null, line: r.offer && r.offer.line, stat: r.market && (r.market.stat_label || r.market.stat), app: r.offer && (r.offer.platform_label || r.offer.platform),
+      grade: sold ? null : gradeOf(r), p: p, pts: ok && e.kind !== 'ev' ? e.v : null, ev: ok && e.kind === 'ev' ? e.v : null, entry: e && e.entry || '',
       player: r.player && r.player.name, sport: r.sport, key: H && H.key ? H.key(r) : null, forecast_at: sc.forecast_at || null, share: shareLink(r)};
   }
   function tone(n) {

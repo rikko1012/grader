@@ -98,9 +98,11 @@
     return have(lg);
   }
   const recOf = (lg, r) => { const id = ids.get(r.book + '|' + oidOf(r)), x = id && V.boardRecs()[lg + '|' + r.book + '|' + id]; return x && x.offer.line === r.line ? x : null; };
+  /* os-l1: a letter for reading on the only side an app sells: not Grader's side, so no lean and no edge is read from it */
+  const sold = s => !!(s && s.offer_fact && s.offer_fact.actionable === false && s.grade === 'D');
   /* a sportsbook's line the board does not hold: the board's record of that same bet at the same number, on any book */
   const peer = (lg, r) => Object.values(V.boardRecs()).find(x => x.sport === lg && x.offer.line === r.line && x.player.id === r.pid && x.event.id === r.event && x.market.stat === r.stat && (x.market.period || 'full_game') === 'full_game' &&
-    (r.m && r.m.scope || 'full_game') === 'full_game' && (x.market.line_type || 'standard') === 'standard' && x.scout.side && !x.scout.chance_withheld);
+    (r.m && r.m.scope || 'full_game') === 'full_game' && (x.market.line_type || 'standard') === 'standard' && x.scout.side && !sold(x.scout) && !x.scout.chance_withheld);
   function toolRange(s, values, mu) {
     const pair = window.GraderBoard?.forecastRange?.(s, values, mu);
     return pair && line(pair[0]) !== line(pair[1]) ? pair : null;
@@ -140,7 +142,7 @@
     else if (look.kind === 'hold') r.note = s.hold && (s.hold.short || s.hold.label) || '';
     else if (!r.bare && /^[abcd]$/.test(look.kind)) r.letter = look.kind.toUpperCase();
     r.stake = r.note || r.bare ? null : look.stake;
-    if (s.side && r.shown) {
+    if (s.side && r.shown && !sold(s)) {
       r.lean = s.side; r.leanOffered = !!(r.offered && r.offered[s.side === 'over' ? 0 : 1]);
       const o = s.side === 'over', m = r.market, sum = m && m.po + m.pu;
       r.pLean = o ? r.shown.po : r.shown.pu;

@@ -71,3 +71,51 @@ def test_the_letter_stands_beside_the_fact_on_board_and_card(browser, env, ns, m
         assert not page.errors
     finally:
         c.close()
+
+
+FITS = """() => { const seen = e => e && e.getClientRects().length, box = e => e.getBoundingClientRect(), d = document.querySelector('#hub-decision');
+  const pick = d.querySelector('.h-dec-pick'), stake = d.querySelector('.v3p-sk'), bad = [];
+  for (const e of document.querySelectorAll('#hub-card .h-sold')) { if (!seen(e)) continue; const r = box(e);
+    if (r.left < 0 || r.right > innerWidth + .5 || r.height > 60 || e.scrollWidth > e.clientWidth + 1) bad.push([e.textContent, r.left, r.right, r.height]); }
+  const a = box(pick), s = box(stake), c = box(pick.querySelector('.h-sold'));
+  if (c.left < a.left - .5 || c.right > a.right + .5) bad.push(['chip outside its place', c.left, c.right, a.left, a.right]);
+  if (c.right > s.left && c.left < s.right && c.bottom > s.top && c.top < s.bottom) bad.push(['chip over the stake', c.right, s.left]);
+  return {bad, grade: pick.innerText.replace(/\\s+/g, ' ').trim(), stake: stake.querySelector('b').innerText.trim()}; }"""
+
+
+def card_says(page, name):
+    """The three places of the open card: the summary, the grade and the stake, for both sides pressed."""
+    out = {}
+    for side in ("over", "under"):
+        page.locator(f'#hub-card [data-hub="history-side"][data-id="{side}"]:visible').first.click()
+        page.wait_for_timeout(500)
+        got = page.evaluate(FITS)
+        got["lead"] = " ".join(page.locator("#hub-card .v3p-pick").first.inner_text().split())
+        got["tag"] = page.locator("#hub-card .v3p-pick .sc-scout-tag").count()
+        out[side] = got
+        for part, where in (("lead", "#hub-card .v3p-pick"), ("grade", "#hub-decision .h-dec-chance")):
+            page.locator(where).first.evaluate("e => e.scrollIntoView({block: 'center'})")
+            shot(page, f"{name}-{part}-{side}")
+    return out
+
+
+@pytest.mark.parametrize("width", [320, 402, 1280])
+def test_the_nhl_card_names_the_side_of_the_letter_and_its_stake(browser, env, ns, monkeypatch, tmp_path, width):  # noqa: F811
+    publish(ns, monkeypatch, "nhl", [offer("nhl", "n1", stat="goals", scope="full_game", line=.5, platform="underdog", sides=("over",), player="Sean Couturier",
+                                           team="PHI", opponent="CHI", teams=["PHI", "CHI"], match="PHI @ CHI")], p_over=.1265, platform="underdog", art=S.artifact(tmp_path))
+    monkeypatch.setenv(SW["nhl"], "1")
+    c, page = open_board(browser, env, {"width": width, "height": 778}, "nhl")
+    try:
+        page.locator("#hub-table tr[data-record]").filter(has_text="Couturier").first.locator(".h-player").first.click()
+        page.locator("#hub-decision .v3p-sk b").wait_for(state="attached", timeout=15000)
+        for side, got in card_says(page, f"nhl-{width}").items():
+            assert (got["bad"], got["grade"], got["stake"], got["tag"]) == ([], "Over D", "0U", 0), (side, got)
+            assert "Over D" in got["lead"] and "Stake 0U" in got["lead"] and "only" not in got["lead"].casefold(), got
+        page.goto(env.url + "/#/slips?tab=slip")
+        page.locator(".sb-check__in").first.wait_for(state="attached", timeout=15000)
+        said = page.evaluate("""() => { document.querySelector('.sb-check__in').value = 'Couturier'; document.querySelector('.sb-check__go').click();
+            return document.querySelector('.sb-check__out').textContent; }""")
+        assert "Over 0.5" not in said and "No open PrizePicks or Underdog line" in said, said
+        assert not page.errors
+    finally:
+        c.close()

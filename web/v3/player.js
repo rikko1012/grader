@@ -943,7 +943,7 @@
   function researchRow(r) { return !!r && (r.sport === 'soccer' || r.sport === 'tennis'); }   /* fix-labels-1220: where "Research" replaced "Player research" */
   function pickHtml(r, doc, st) {
     if (!st || !st.side) return '';
-    var side = st.side.toLowerCase(), scout = r.scout && !r.scout.reliability && r.scout.side === side;
+    var side = st.side.toLowerCase(), scout = r.scout && !r.scout.reliability && r.scout.side === side && !(r.scout.offer_fact && r.scout.offer_fact.actionable === false);   /* os-l1: the only side sold is not Grader's side */
     if (scout && leanOnly(r)) st = Object.assign({}, st, {pick: '<span class="h-grade-text">Lean ' + (side === 'over' ? 'Over' : 'Under') + '</span>', stake: 'Stake ' + leanUnits(r) + 'U'});
     else if (scout && bareLean(r)) st = Object.assign({}, st, {pick: st.pick.replace(/>\s*Lean\s*</, '>Lean ' + (side === 'over' ? 'Over' : 'Under') + '<')});
     var pct = parseFloat(st.chance), hasChance = isFinite(pct);
@@ -2854,7 +2854,7 @@
     var research = r.sport === 'cs2' && !r.extra && !sc.ap && sc.no_stake === 'model_zero' &&
       sc.units === 0 && sc.units_model === 0 && num(sc.p_side) && sc.p_side > 0 && sc.p_side < 1 &&
       !sc.offer_fact && r.state && r.state.kind === 'ok';
-    if (!side || side !== sc.side || (!sc.grade && !research) || sc.hold || sc.std || sc.letter_held ||
+    if (!side || side !== sc.side || sc.offer_fact && sc.offer_fact.actionable === false || (!sc.grade && !research) || sc.hold || sc.std || sc.letter_held ||
         sc.chance_withheld || sc.unavailable || sc.side_unavailable || !o[side] || o[side].offered !== true) return '';
     var named = {'form':'Recent results','books':'Market prices','model+books':'Model and prices',
       'model':'Sport model','payout':'Payout reference','usual':'Historical baseline','share':'History and payout'};

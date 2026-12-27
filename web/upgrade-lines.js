@@ -30,7 +30,8 @@ export const lineId = r => [r.sport, r.offer.platform, r.offer.offer_id].join('|
    projection. Lower sorts first. */
 export function mainRank(r) {
   const s = r.scout || {}, line = Number(r.offer.line);
-  return [sideLine(r) ? 1 : 0, bookLineRank(r), s.side && !s.hold && !s.ap ? 0 : 1, s.grade && !s.hold ? 0 : 1, s.side ? 0 : 1, PICKEM.has(r.offer.platform) ? 0 : 1, r.market.line_type === 'standard' ? 0 : 1,
+  const off = s.offer_fact?.actionable === false && s.grade === 'D';   /* os-l1: a letter for reading on the only side sold: no pick, so it never leads one */
+  return [sideLine(r) ? 1 : 0, bookLineRank(r), s.side && !off && !s.hold && !s.ap ? 0 : 1, s.grade && !off && !s.hold ? 0 : 1, s.side && !off ? 0 : 1, PICKEM.has(r.offer.platform) ? 0 : 1, r.market.line_type === 'standard' ? 0 : 1,
     num(s.projection) && Number.isFinite(line) ? Math.abs(line - s.projection) : Infinity];
 }
 const cmp = (a, b) => { for (let i = 0; i < a.length; i++) { if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1; } return 0; };
