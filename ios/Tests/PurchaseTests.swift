@@ -40,6 +40,24 @@ final class MemberServer:URLProtocol {
     static func clock(_ ahead:TimeInterval){lock.withLock{time=ahead}}
     private static var time:TimeInterval=0
     static func reset(){lock.withLock{time=0;sold=[];asked=0;denied=0;held=false;down=false;kept=false;refusing=false;broken=false;nextReply = .ok;replyCount=0;came=[]}}
+    // Xcode sometimes starts numbering again at zero. Keep this diagnostic separate from
+    // reset(), which a single test can use several times. It never filters an exchange.
+    private static var past=Set<String>(),current=Set<String>()
+    static func beginCase(){
+        lock.withLock{past.formUnion(current);current.removeAll()}
+    }
+    private static func note(_ payload:[String:Any],plan:String){
+        guard (payload["environment"] as? String)=="Xcode",
+              let number=(payload["transactionId"] as? String) ?? (payload["transactionId"] as? NSNumber)?.stringValue,
+              let date=payload["purchaseDate"] as? NSNumber else{return}
+        let stamp=plan+"|"+number+"|"+date.stringValue
+        let repeated=lock.withLock{() -> Bool in
+            current.insert(stamp)
+            return past.contains(stamp)
+        }
+        // Never print proofs, identifiers or cookies, even on a test phone.
+        if repeated {print("PURCHASE STORE exchange matches a previous case by plan, test number and purchase time")}
+    }
     static func install(){_=once}
     private static let once:Void={
         let name=NSSelectorFromString("ephemeralSessionConfiguration")
@@ -134,6 +152,7 @@ final class MemberServer:URLProtocol {
         while text.count%4 != 0{text+="="}
         guard let data=Data(base64Encoded:text),let payload=try? JSONSerialization.jsonObject(with:data) as? [String:Any],
               let plan=payload["productId"] as? String else{return nil}
+        Self.note(payload,plan:plan)
         return Order(plan:plan,store:payload["environment"] as? String ?? "none")
     }
 }
@@ -1664,6 +1683,7 @@ private final class SlowList:@unchecked Sendable {
         // A wait has to end before the case does, or nobody reads what it waited for. On iOS 18.6 the start of a case took 90 s, and one wait has 150.
         executionTimeAllowance=Self.patience>100 ? 480:240
         MemberServer.install()
+        MemberServer.beginCase()
         let file=try XCTUnwrap(Bundle(for:PurchaseTests.self).url(forResource:"Plans",withExtension:"storekit"))
         store=try SKTestSession(contentsOf:file)
         store.resetToDefaultState()
@@ -1681,20 +1701,28 @@ private final class SlowList:@unchecked Sendable {
             Self.offTheBoard=rule
         }
         session.showPlans=false
-        session.signedOut=false
+        session.signedOut=true
         access.cancel()
+        var emptyOnce=false
         try await until("no plan left over from the case before",seconds:60){
             let list=SubscriptionAccess.listed
             let left:Bool?=await within(6){await list(nil) != nil}
             // A timeout is not evidence of an empty entitlement list. A prior
             // approval must not satisfy the pending step in another case.
-            guard let left else{return false}
-            if left || !self.store.allTransactions().isEmpty {
+            guard let left else{emptyOnce=false;return false}
+            // The purchase list and unfinished queue can clear at different times.
+            // Require both to be empty across two reads before installing the next observer.
+            let drained=await Self.drainTestOrders()
+            if left || !drained || !self.store.allTransactions().isEmpty {
+                emptyOnce=false
                 self.store.clearTransactions()
                 return false
             }
-            return true
+            if emptyOnce{return true}
+            emptyOnce=true
+            return false
         }
+        session.signedOut=false
         launchAgain()
         // The first case of a phone can start before the test store has taken over from the App Store: its file is handed in again then.
         var since=Date()
@@ -1732,18 +1760,39 @@ private final class SlowList:@unchecked Sendable {
         session?.cancelLogin()
         session?.subscriptions.cancel()
         await endSimulatedLaunch()
+        if let host=session {
+            // Retire the ordinary test listener too. The app and its window stay alive.
+            host.signedOut=true
+            host.subscriptions=SubscriptionAccess(owner:host)
+        }
         // XCTest retains completed cases. Release the harness's references
         // even for tests that only borrowed the host app's window.
         page=nil
         session=nil
         MemberServer.reset()
-        // A plan this case sold and never delivered is still unfinished, and the listener of the next case may hear of it: it would open there.
-        let _:Bool?=await within(6){
-            for await item in StoreKit.Transaction.unfinished {await item.unsafePayloadValue.finish()}
-            return true
-        }
+        if store != nil{_=await Self.drainTestOrders()}
         store?.resetToDefaultState()
         store?.clearTransactions()
+    }
+    // within() can return while Apple's enumeration is still running. It must never
+    // finish a future test's sale. Collect a finite batch first, with no side effects.
+    // Returning true requires an observed empty list. Setup checks again after a drain.
+    private static func drainTestOrders() async -> Bool {
+        let batch:[StoreKit.Transaction]?=await within(6){
+            var records=[StoreKit.Transaction]()
+            for await item in StoreKit.Transaction.unfinished {
+                guard case .verified(let record)=item else{return nil}
+                records.append(record)
+            }
+            return records
+        }
+        guard let batch else{return false}
+        for record in batch {
+            guard record.environment == .xcode,record.productID==monthly || record.productID==yearly else{return false}
+            let done:Bool?=await within(6){await record.finish();return true}
+            if done != true{return false}
+        }
+        return batch.isEmpty
     }
     /// The session of the app that hosts this test, found by its browser on the screen.
     private static func running()->GraderSession? {
@@ -1913,8 +1962,12 @@ private final class SlowList:@unchecked Sendable {
     private func askToBuy(_ plan:AccessPlan) async throws -> UInt {
         store.askToBuyEnabled=true
         try await tap(plan)
-        try await over("pending: "+AccessIssue.pending.words(paid:false))
-        return try XCTUnwrap(store.allTransactions().last).identifier
+        try await over("pending: "+AccessIssue.pending.words(paid:false),awaitingApproval:true)
+        XCTAssertTrue(MemberServer.ways.isEmpty,"There was an exchange before approval. "+progressNote)
+        let order=try XCTUnwrap(store.allTransactions().last)
+        XCTAssertEqual(order.productIdentifier,plan.product)
+        XCTAssertEqual(order.state,.deferred)
+        return order.identifier
     }
     /// The app's sign-in, as the Home Screen shortcut opens it. Our stand-in server never answers it with a Whop page, so it stays in its first step.
     private func openSignIn() async throws {
@@ -2007,10 +2060,15 @@ private final class SlowList:@unchecked Sendable {
         XCTAssertNil(access.issue)
     }
     /// The attempt ended without a board: the page has words for it, and its button works again.
-    private func over(_ words:String?) async throws {
+    private func over(_ words:String?,awaitingApproval:Bool=false) async throws {
         try await until("words at the end"){
+            // Surface an unexpected exchange even if the page is leaving.
+            if awaitingApproval && !MemberServer.ways.isEmpty{return true}
             let last=await self.heard().last ?? ""
             return (last=="cancelled" || last.hasPrefix("failed: ") || last.hasPrefix("pending: ")) && !self.access.busy
+        }
+        if awaitingApproval {
+            XCTAssertTrue(MemberServer.ways.isEmpty,"Unexpected exchange while waiting for approval. "+progressNote)
         }
         let replies=await heard()
         let last=replies.last ?? ""
