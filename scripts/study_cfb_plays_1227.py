@@ -26,6 +26,14 @@ First scorer: the 14 highest expectations of a game stand for the listed players
          and against history-p1 as a chance; the sum over a game may never pass 1.
 A line whose middle is 0 gets no projection from this (a printed 0 says nothing): the average stays.
 Not better = not attached. Real lines are not in this job: "not proven against lines".
+
+NEXT LOOK, WRITTEN DOWN DEC 27 2026 BEFORE ANY LATER GAME. In the look above six line types had the smaller error, but their chance, drawn to
+even by .46, was no better than the player's own record: first-half catches, first-quarter and first-half receiving yards, first-half passing
+yards, kicking points and extra points. With the distribution's own chance (x 1) it was better. That was seen after the result, so it counts for
+nothing. The test of it: games that start on Dec 28 2026 or later, once, when 150 of them have results (this will be next season), not before.
+Settings as fitted and printed on Dec 27 (games before Nov 1 2026), the own share's K and rates from the same fit weeks, nothing fitted again. Same
+rules (1), (2), (4); (3) with x 1 in place of x .46; and said and came true within 2 points, slope between .8 and 1.25. Each line type by itself.
+Until then they keep the average.
 """
 import collections
 import datetime as D

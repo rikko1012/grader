@@ -130,6 +130,53 @@ def test_more_touches_and_scores_mean_a_higher_chance():
     assert all(a["p_over"] < w["p_over"] for w, a in zip(got[::2], got[1::2]))
 
 
+def slate(order, clock=None, n=30, app_rows=2):
+    b, rows = cp.Board(stamp(0)), []
+    for g in range(n):
+        for pid in range(3):
+            proof, prior = person(f"cfb:espn:{100 * g + pid + 1}", pid)
+            proof.update(event_id=f"cfb:espn:e{g}", source_start=stamp(3 + g))
+            for app in range(app_rows):
+                for stat, scope in (("rush_rec_td", "full_game"), ("first_td_scorer", "full_game"), ("rush_yds", "q1")):
+                    rows.append((dict(row(stat, .5 if "td" in stat else 9.5, scope), row_id=f"{g}-{pid}-{app}-{stat}"), proof, prior))
+    order(rows)
+    for r, proof, prior in rows:
+        b.add(r, proof, prior)
+    for r, proof, _ in rows:
+        r["research_log"] = dict(player_id=proof["player_id"], event_id=proof["event_id"], stat=r["offer"]["stat"], scope=r["offer"]["scope"])
+    b.put(10 ** 7)
+    return {r["row_id"]: r.get(cy.FIELD) for r, *_ in rows}
+
+
+def test_no_clock_and_no_row_order_decides_who_gets_a_projection(monkeypatch):
+    plain = slate(lambda rows: None)
+    assert all(plain.values())
+    ticks = iter(range(0, 10 ** 9, 50))                     # a machine that needs 50 seconds for every step
+    monkeypatch.setattr(cy.time, "perf_counter", lambda: next(ticks))
+    assert slate(lambda rows: None) == plain
+    assert slate(random.Random(4).shuffle) == plain
+    monkeypatch.setattr(cy, "PEOPLE", 40)                   # thirteen whole games of three fit, the same thirteen every time
+    some = slate(random.Random(5).shuffle)
+    assert some == slate(random.Random(6).shuffle)
+    assert {k.split("-")[0] for k, p in some.items() if p} == {str(g) for g in range(13)}
+    assert all(bool(p) == (int(k.split("-")[0]) < 13) for k, p in some.items())
+
+
+def test_an_average_across_the_line_is_shown_as_the_middle_game():
+    for tds, plays in ((1, 6), (1, 12), (2, 12), (3, 20), (0, 4)):
+        proof, prior = person("cfb:espn:1", tds, plays)
+        b, rows = cp.Board(stamp(0)), []
+        for stat, scope in (("rush_rec_td", "full_game"), ("rush_td", "first_half")):
+            for line in (.5, 1.5):
+                r = row(stat, line, scope)
+                b.add(r, proof, prior)
+                rows.append((r, "cfb:espn:1"))
+        got = finish(b, rows)
+        for p in got:
+            assert (p["projection"] > p["line"]) == (p["p_over"] > .5)
+        assert got[2]["projection"] <= got[0]["projection"] and got[3]["projection"] <= got[1]["projection"]
+
+
 def test_too_few_games_or_a_damaged_box_give_nothing():
     for change in (lambda g: g[:2], lambda g: [dict(x, stats={"tackles": 3}) for x in g], lambda g: [dict(x, player_id="other") for x in g]):
         proof, prior = person("cfb:espn:1", 1)

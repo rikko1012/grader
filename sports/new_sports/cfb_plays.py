@@ -23,7 +23,6 @@ import functools
 import json
 import math
 import os
-import time
 from pathlib import Path
 
 from . import cfb_yards as cy
@@ -178,24 +177,17 @@ class Board(cy.Board):
     def __init__(self, as_of):
         super().__init__(as_of)
         self.want = {k: part for part, (_, _, stats) in PARTS.items() if enabled(part) for k in stats}
-        self.first, self.sum = [], {}
+        self.shares = {}
 
-    def _person(self, proof, prior):
-        pid, eid = proof["player_id"], proof["event_id"]
-        if (pid, eid) not in self.people:
-            seen = self._seen(pid, eid, proof["source_start"], prior(pid))
-            number = lambda v: type(v) in (int, float) and math.isfinite(v)
-            pick = lambda *k: [tuple(s[x] for x in k) + (o,) for s, o in seen if all(number(s.get(x)) for x in k)][:GAMES]
-            acts = [s for s, _ in seen if any(number(s.get(k)) for k in ("rush_att", "rec", "pass_att"))][:GAMES]
-            own, opp = str(proof.get("team_id") or ""), str(proof.get("opponent_id") or "")
-            power = cy.model()["teams"]
-            self.people[pid, eid] = {
-                "n": len(seen), "role": cy.role([s for s, _ in seen]), "own": own, "opp": opp,
-                "mis": power[own][1] - power[opp][1] if own in power and opp in power else 0.,
-                "yards": {k: pick(*cy.KINDS[k]) for k in ("rec", "rush")},
-                "kind": {k: [g[:2] for g in pick(*TD[k])] for k in ("rec", "rush")},
-                "any": {k: [(s.get(TD[k][0]) or 0, s.get(TD[k][1]) or 0) for s in acts] for k in ("rec", "rush")}, "made": {}}
-        return self.people[pid, eid]
+    def _wants(self, o):
+        return (o.get("scope"), o["stat"]) in self.want and (o["stat"] != "first_td_scorer" or o.get("line") == .5)
+
+    def _person(self, proof, seen):
+        number = lambda v: type(v) in (int, float) and math.isfinite(v)
+        acts = [s for s, _ in seen if any(number(s.get(k)) for k in ("rush_att", "rec", "pass_att"))][:GAMES]
+        return dict(super()._person(proof, seen), n=len(seen), own=str(proof.get("team_id") or ""),
+                    kind={k: [(s[u], s[t]) for s, _ in seen if number(s.get(u)) and number(s.get(t))][:GAMES] for k, (u, t) in TD.items() if k != "pass"},
+                    any={k: [(s.get(u) or 0, s.get(t) or 0) for s in acts] for k, (u, t) in TD.items() if k != "pass"})
 
     def _expected(self, p, kind, which):
         doc = model()
@@ -204,90 +196,78 @@ class Board(cy.Board):
         got = rate(p[which][kind], f["prior"].get(p["role"]) or f["prior"]["X"], f, allowed, p["mis"])
         return got and got[1]
 
-    def _part(self, p, kind):
-        power = cy.model()["teams"]
-        return cy.component(kind, p["yards"][kind], p["role"], p["opp"], cy.model()["fit"],
-                            lambda t, side: power.get(t, (1., 0.))[0] if side == "rush" else 1., p["mis"])
-
     def _make(self, p, scope, stat):
         """(distribution, projection, games, whole-game distribution or None), or None."""
         doc = model()
+        if p["n"] < LEAST:
+            return None
         if scope == "full_game":
             parts = [self._expected(p, k, "any") for k in ("rush", "rec")]
-            if None in parts:
-                return None
-            return Counts(nb(sum(parts), doc["any_r"])), sum(parts), len(p["any"]["rush"]), None
+            return None if None in parts else (Counts(nb(sum(parts), doc["any_r"])), sum(parts), len(p["any"]["rush"]), None)
         kind = "rec" if stat.startswith("rec") else "rush"
         if stat.endswith("_td"):
             m, whole = self._expected(p, kind, "kind"), self._get(p, "full_game", "rush_rec_td")
             if m is None or whole is None:
                 return None
             m = min(m * doc["half"][kind]["s"], whole[1])
-            return Counts(nb(m, doc["half"][kind]["r"])), m, len(p["kind"][kind]), whole[0]
-        x = self._part(p, kind)
+            return Counts(nb(m, doc["half"][kind]["r"])), m, len(p["kind"][kind]), whole
+        power, f = cy.model(), doc["span"][f"{kind}:{scope}"]
+        x = cy.component(kind, p["games"][kind], p["role"], p["opp"], power["fit"],
+                         lambda t, side: power["teams"].get(t, (1., 0.))[0] if side == "rush" else 1., p["mis"])
         if x is None:
             return None
-        f = doc["span"][f"{kind}:{scope}"]
-        whole = self._get(p, "first_half", stat)[0] if scope == "q1" and stat == "rush_yds" else cy.distribution(stat, {kind: x}, cy.model()["fit"])
         dist = Counts(nb(x[0] * f["s"], f["r"])) if stat == "rec" else Span(x[0] * f["s"], x[1] / x[0] * f["y"], f["r"], f["c"], f["d"])
-        mid = min(dist.middle(), whole.middle())
-        return dist, mid, len(p["yards"][kind]), whole
+        whole = self._get(p, "first_half", stat)[0] if scope == "q1" and stat == "rush_yds" else cy.distribution(stat, {kind: x}, power["fit"])
+        return dist, min(dist.middle(), whole.middle()), len(p["games"][kind]), whole
 
     def _get(self, p, scope, stat):
         if (scope, stat) not in p["made"]:
             p["made"][scope, stat] = self._make(p, scope, stat)
         return p["made"][scope, stat]
 
-    def _packet(self, part, scope, stat, line, projection, games, over, push):
-        return {"model": PARTS[part][1], "at": self.as_of, "stat": stat, "scope": scope, "line": line, "projection": round(projection, 3 if part == "td" else 2),
-                "games": games, "p_over": round(over, 6), "p_under": round(1 - push - round(over, 6), 6), "p_push": round(push, 6)}
+    @staticmethod
+    def _typical(got, line):
+        """The expected number, or where it lies across the line from the likelier side (0.6 at 0.5, no touchdown in most games) the middle
+        game, as the board shows every other average (grade_every._fits)."""
+        dist, mean = got[:2]
+        return mean if (mean > line) == (cy.chances(dist, line)[0] > .5) else dist.middle()
 
-    def add(self, row, proof, prior):
-        o = row["offer"]
-        scope, stat, line = o.get("scope"), o["stat"], o.get("line")
-        part = self.want.get((scope, stat))
-        if (not part or o.get("variant") != "standard" or "forecast" in row or self.spent >= cy.SECONDS or type(line) not in (int, float)):
-            return
-        began = time.perf_counter()
-        try:
-            p, pid, eid = self._person(proof, prior), proof["player_id"], proof["event_id"]
-            if p["n"] < LEAST:
-                return
-            if stat == "first_td_scorer":
-                got = self._get(p, "full_game", "rush_rec_td")
-                if got and line == .5:                      # shared out in put(), when every listed player of the game is known
-                    self.sum.setdefault(eid, {})[pid] = got[1]
-                    self.first.append((row, pid, eid, p, got))
-                return
-            got = self._get(p, scope, stat)
-            if not got or got[1] < .05 and part == "span":
-                return
-            dist, mid, n, whole = got
-            if part == "span":
-                x = cy.shown(dist, line)
-                over, push = x["p_over"], x["p_push"]
-                if whole:
-                    over = min(over, cy.shown(whole, line)["p_over"])
-            else:
-                over, _, push = cy.chances(dist, line)
-                if whole:
-                    over = min(over, cy.chances(whole, line)[0])
-                over = min(.999 * (1 - push), max(.001, over))
-            self.found.append((row, pid, eid, self._packet(part, scope, stat, line, mid, n, over, push)))
-        except (KeyError, TypeError, ValueError, ArithmeticError, OSError):
-            pass
-        finally:
-            self.spent += time.perf_counter() - began
-
-    def _shares(self):
-        doc = model()
-        for row, pid, eid, p, got in self.first:
+    def _share(self, eid, pid):
+        """Every listed player of the game counts, on whichever app he is listed."""
+        if eid not in self.shares:
+            doc, expected, p = model(), {}, None
+            for x in self.rows:
+                if x[1] == eid and x[4] == "first_td_scorer":
+                    p = self.people[x[2], eid]
+                    got = self._get(p, "full_game", "rush_rec_td")
+                    if got:
+                        expected[x[2]] = got[1]
             a, b = (doc["teams"].get(t, (1., 1., 1., 1.)) for t in (p["own"], p["opp"]))
             game = sum(doc["game"][k] * (a[i] * b[i + 1] + b[i] * a[i + 1]) for k, i in (("pass", 0), ("rush", 2)))
-            chance = min(first_scorers(self.sum[eid], game, doc["first"])[pid], cy.chances(got[0], .5)[0])
-            chance = math.floor(1e6 * chance) / 1e6          # rounded down: the game's sum stays within 100%
-            self.found.append((row, pid, eid, self._packet("td", "full_game", "first_td_scorer", .5, chance, got[2], chance, 0.)))
+            self.shares[eid] = first_scorers(dict(sorted(expected.items())), game, doc["first"])
+        return self.shares[eid].get(pid)
 
-    def put(self, room, metrics=None):
-        self._shares()
-        return super().put(room, metrics)
+    def _packet(self, p, eid, pid, scope, stat, line):
+        part, push = self.want[scope, stat], 0.
+        if stat == "first_td_scorer":
+            got, chance = self._get(p, "full_game", "rush_rec_td"), self._share(eid, pid)
+            if chance is None:
+                return None
+            over = mid = math.floor(1e6 * min(chance, cy.chances(got[0], .5)[0])) / 1e6       # rounded down: the game's sum stays within 100%
+        else:
+            got = self._get(p, scope, stat)
+            if not got or got[1] < .05 and part == "span":
+                return None
+            dist, mid, _, whole = got
+            if part == "span":
+                x = cy.shown(dist, line)
+                over, push = min(x["p_over"], cy.shown(whole, line)["p_over"]), x["p_push"]
+            else:
+                over, _, push = cy.chances(dist, line)
+                mid = self._typical(got, line)
+                if whole:
+                    over, mid = min(over, cy.chances(whole[0], line)[0]), min(mid, self._typical(whole, line))
+                over = min(.999 * (1 - push), max(.001, over))
+        over = round(over, 6)
+        return {"model": PARTS[part][1], "at": self.as_of, "stat": stat, "scope": scope, "line": line, "projection": round(mid, 3 if part == "td" else 2),
+                "games": got[2], "p_over": over, "p_under": round(1 - push - over, 6), "p_push": round(push, 6)}

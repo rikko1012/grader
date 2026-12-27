@@ -43,7 +43,7 @@ LEAST = 3
 PULL = .46                                                               # = cfb_role.PULL: the shown log-odds are drawn to 50%
 KNOWN_AFTER = timedelta(hours=24)                                        # a game counts from a day after its start, as in the study
 FIELD = "sport_forecast"
-SECONDS = .6
+PEOPLE = 600                                                             # players a build forecasts at most (200 on Dec 27): whole games, first start first
 
 
 def role(seen):
@@ -196,12 +196,14 @@ def model():
 
 
 class Board:
-    """One build's projections. Reads nothing: the games are the ones the game log of the same row was just made from."""
+    """One build's projections. Reads nothing: the games are the ones the game log of the same row was just made from. No clock decides
+    what gets one: add() only keeps the rows, put() takes whole games in one fixed order up to PEOPLE players. So the same rows and boxes
+    always give the same readings, on a slow machine as on a fast one."""
     name = "cfb_yards"
 
     def __init__(self, as_of):
         from .identity import instant
-        self.instant, self.as_of, self.people, self.found, self.spent = instant, as_of, {}, [], 0.
+        self.instant, self.as_of, self.people, self.rows, self.spent = instant, as_of, {}, [], 0.
 
     def _seen(self, pid, eid, start, prior):
         """[(box numbers, opponent id)] of the games known a day before the start, newest first."""
@@ -215,56 +217,69 @@ class Board:
             seen.append((g["stats"], str(c.get("opponent_id") or "")))
         return seen
 
-    def _games(self, pid, eid, start, prior):
-        """(role, {kind: games}): plain numbers, the boxes themselves are not kept."""
-        seen = self._seen(pid, eid, start, prior)
+    def _person(self, proof, seen):
+        """What the formulas need of one player: plain numbers, the boxes themselves are not kept."""
         number = lambda v: type(v) in (int, float) and math.isfinite(v)
-        return role([s for s, _ in seen]), {k: [(s[u], s[y], o) for s, o in seen if number(s.get(u)) and number(s.get(y))][:GAMES]
-                                            for k, (u, y) in KINDS.items()}
+        teams, own, opp = model()["teams"], str(proof.get("team_id") or ""), str(proof.get("opponent_id") or "")
+        return {"role": role([s for s, _ in seen]), "opp": opp, "made": {},
+                "mis": teams[own][1] - teams[opp][1] if own in teams and opp in teams else 0.,
+                "games": {k: [(s[u], s[y], o) for s, o in seen if number(s.get(u)) and number(s.get(y))][:GAMES] for k, (u, y) in KINDS.items()}}
+
+    def _wants(self, o):
+        return o.get("scope") == "full_game" and o["stat"] in ATTACHED
 
     def add(self, row, proof, prior):
         """Before the row's log is stored. A row this cannot forecast keeps the average."""
         o = row["offer"]
-        stat = o["stat"]
-        if (stat not in ATTACHED or o.get("scope") != "full_game" or o.get("variant") != "standard" or "forecast" in row
-                or self.spent >= SECONDS or type(o.get("line")) not in (int, float)):
+        if not self._wants(o) or o.get("variant") != "standard" or "forecast" in row or type(o.get("line")) not in (int, float):
             return
         began = time.perf_counter()
         try:
-            pid, eid = proof["player_id"], proof["event_id"]
-            if (pid, eid) not in self.people:
-                self.people[pid, eid] = self._games(pid, eid, proof["source_start"], prior(pid)), {}
-            (who, games), made = self.people[pid, eid]
-            if stat not in made:
-                doc = model()
-                teams, fit = doc["teams"], doc["fit"]
-                own, opp = teams.get(str(proof.get("team_id")), (1., 0.)), str(proof.get("opponent_id") or "")
-                mismatch = own[1] - teams.get(opp, (1., 0.))[1] if opp in teams and str(proof.get("team_id")) in teams else 0.
-                rating = lambda t, side: teams.get(t, (1., 0.))[0] if side == "rush" else 1.
-                parts = {k: component(k, games[k], who, opp, fit, rating, mismatch) for k in PARTS[stat]}
-                dist = distribution(stat, parts, fit)
-                made[stat] = dist and (dist, round(dist.middle(), 2), min(len(games[k]) for k in PARTS[stat]))
-            if made[stat]:
-                dist, middle, n = made[stat]
-                self.found.append((row, pid, eid, {"model": VERSION, "at": self.as_of, "stat": stat, "line": o["line"],
-                                                   "projection": middle, "games": n, **shown(dist, o["line"])}))
+            key = pid, eid = proof["player_id"], proof["event_id"]
+            if key not in self.people:
+                self.people[key] = self._person(proof, self._seen(pid, eid, proof["source_start"], prior(pid)))
+            self.rows.append((self.instant(proof["source_start"]).timestamp(), eid, pid, o["scope"], o["stat"], o["line"], str(row.get("row_id")), len(self.rows), row))
         except (KeyError, TypeError, ValueError, ArithmeticError, OSError):
             pass
         finally:
             self.spent += time.perf_counter() - began
 
+    def _packet(self, p, eid, pid, scope, stat, line):
+        """The row's numbers, or None."""
+        if stat not in p["made"]:
+            doc = model()
+            rating = lambda t, side: doc["teams"].get(t, (1., 0.))[0] if side == "rush" else 1.
+            parts = {k: component(k, p["games"][k], p["role"], p["opp"], doc["fit"], rating, p["mis"]) for k in PARTS[stat]}
+            dist = distribution(stat, parts, doc["fit"])
+            p["made"][stat] = dist and (dist, round(dist.middle(), 2), min(len(p["games"][k]) for k in PARTS[stat]))
+        if not p["made"][stat]:
+            return None
+        dist, middle, n = p["made"][stat]
+        return {"model": VERSION, "at": self.as_of, "stat": stat, "line": line, "projection": middle, "games": n, **shown(dist, line)}
+
     def put(self, room, metrics=None):
         """After every log has its place. Only a row that carries its own log of the same player and game."""
-        n = 0
-        for row, pid, eid, packet in self.found:
-            log = row.get("research_log") or {}
-            cost = len(json.dumps(packet).encode()) + len(FIELD) + 6
-            if (cost > room or (log.get("player_id"), log.get("event_id"), log.get("stat")) != (pid, eid, packet["stat"])
-                    or log.get("scope", "full_game") != packet.get("scope", "full_game")):
-                continue
-            row[FIELD] = packet
-            room -= cost
-            n += 1
-        if metrics is not None and self.found:
+        began, n, games, taken = time.perf_counter(), 0, {}, 0
+        for x in sorted(self.rows, key=lambda x: x[:8]):
+            games.setdefault((x[0], x[1]), []).append(x)
+        for (_, eid), rows in games.items():
+            taken += len({x[2] for x in rows})
+            if taken > PEOPLE:                              # this game and all later ones wait together
+                break
+            for _, _, pid, scope, stat, line, _, _, row in rows:
+                try:
+                    packet = self._packet(self.people[pid, eid], eid, pid, scope, stat, line)
+                except (KeyError, TypeError, ValueError, ArithmeticError, OSError):
+                    packet = None
+                log = row.get("research_log") or {}
+                if not packet or ((log.get("player_id"), log.get("event_id"), log.get("stat"), log.get("scope", "full_game")) != (pid, eid, stat, scope)):
+                    continue
+                cost = len(json.dumps(packet).encode()) + len(FIELD) + 6
+                if cost <= room:
+                    row[FIELD] = packet
+                    room -= cost
+                    n += 1
+        self.spent += time.perf_counter() - began
+        if metrics is not None and self.rows:
             metrics[self.name], metrics[self.name + "_ms"] = n, int(1000 * self.spent)
         return room
