@@ -105,14 +105,19 @@ def test_where_the_average_may_not_stand_the_projection_may_not_either(tmp_path,
         assert new == web._bare_record(r, "cfb"), name
 
 
+def open_view(row):
+    """The row as graded before its game (the fixture's day lies in the past)."""
+    return grade_every.view(json.loads(json.dumps(web._bare_record(row, "cfb"))), now=T.timestamp())
+
+
 def test_not_proven_means_no_better_letter_than_recent_games_give(tmp_path, monkeypatch):
-    assert grade_every.form_letter("cfb") == "Lean"
+    assert grade_every.form_letter("cfb") == grade_every.form_letter("cfb", False) == grade_every.form_letter("nhl", False) == "Lean"
     ud = {"over": {"multiplier": 1.0}, "under": {"multiplier": 1.0}}
     doc = build(tmp_path, monkeypatch, [("underdog", "rush_yds", 90.5, ud, "standard")])
-    _, shown = member_view(doc["rows"][0])
+    shown = open_view(doc["rows"][0])
     assert shown["scout"]["side"] == "under" and shown["scout"]["p_side"] > .56 and shown["scout"]["grade"] == "Lean"
     monkeypatch.setitem(workspace_points.PROVEN, cy.VERSION, True)
-    _, shown = member_view(doc["rows"][0])
+    shown = open_view(doc["rows"][0])
     assert shown["scout"]["grade"] in ("A+", "A", "A-", "B+", "B") and shown["scout"]["units"] == 0
 
 

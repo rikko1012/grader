@@ -1034,9 +1034,10 @@ def letter(sport, p, r):
     return "Lean"
 
 
-def form_letter(sport):
-    """The best letter recent games alone can earn: chance() reads them at most 1.5 spreads past the line. College football: a Lean."""
-    return letter(sport, _sig(FORM_SLOPE.get(sport, FORM) * 1.5 + abs(FORM_BASE.get(sport, 0.))), 1.)
+def form_letter(sport, both=True):
+    """The best letter recent games alone can earn as chance() reads them: 1.5 spreads past the line, or on a line sold on one side only
+    20 of 20 games over it (_share). College football: a Lean on both."""
+    return letter(sport, _sig(FORM_SLOPE.get(sport, FORM) * 1.5 + abs(FORM_BASE.get(sport, 0.))) if both else (20 + SHARE_K * .42) / (20 + SHARE_K), 1.)
 
 
 def stake(sport, name, r=1., cap=None):
@@ -1957,7 +1958,7 @@ def _view(rec, read=None, now=None):
         elif how in ("share", "payout") and len(one) == 2 and name != "D":
             name = "Lean"                                    # read from another app's one-sided line: a chance, never a letter
     if read.unproven and how == "model":                     # a projection not proven on settled lines stands in for that recent-games reading
-        name = max(name, form_letter(sport), key=RANK.index)
+        name = max(name, form_letter(sport, len(one) == 2 or line in read.both), key=RANK.index)
     held_back = bool(x.get("against")) and name not in ("Lean", "D") and agree(sport)
     if held_back:
         name = "Lean"
