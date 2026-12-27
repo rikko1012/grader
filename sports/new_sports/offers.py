@@ -52,17 +52,30 @@ def period(sport,label,duration):
 
 
 def _pregame_link(sport, projection, game):
-    """A created CFB game needs exact, matching pregame evidence on both resources."""
-    if game.get("status") in ("scheduled", "pre-game"):
-        return not game.get("is_live")
+    """A created game needs exact, matching pregame evidence on both resources."""
     meta = game.get("metadata")
+    if game.get("status") in ("scheduled", "pre-game"):
+        if sport == "nhl" and isinstance(meta, dict) and meta.get("status") == "created":
+            return False
+        return not game.get("is_live")
     event = game.get("external_game_id")
-    return (sport == "cfb" and game.get("status") == "created"
+    if sport == "nhl":
+        if (not isinstance(event, str) or not re.fullmatch(r"NHL_game_[A-Za-z0-9_-]{1,100}", event)
+                or projection.get("is_promo") is not False or projection.get("end_time") is not None
+                or projection.get("projection_type") != "Single Stat" or projection.get("discount")):
+            return False
+        provider = "NHL"
+    elif sport == "cfb":
+        if not isinstance(event, str) or not event.startswith("NCAAFB_game_") or len(event) <= len("NCAAFB_game_"):
+            return False
+        provider = "NCAAFB"
+    else:
+        return False
+    return (game.get("status") == "created"
             and game.get("is_live") is False and game.get("end_time") is None
-            and isinstance(meta, dict) and meta.get("league_name") == "CFB" and meta.get("status") == "created"
-            and isinstance(event, str) and event.startswith("NCAAFB_game_") and len(event) > len("NCAAFB_game_")
+            and isinstance(meta, dict) and meta.get("league_name") == sport.upper() and meta.get("status") == "created"
             and event == meta.get("game_id") == projection.get("game_id")
-            and projection.get("league_ppid") == "NCAAFB" and projection.get("status") == "pre_game"
+            and projection.get("league_ppid") == provider and projection.get("status") == "pre_game"
             and projection.get("is_live") is False and projection.get("in_game") is False
             and bool(utc(projection.get("start_time")))
             and utc(game.get("start_time")) == utc(projection.get("start_time")))
@@ -85,6 +98,23 @@ def _physical_terms(sport, prop, included, conflicts, start, *, required, durati
             if name != 'league':
                 links[name] = included[key]['attributes']
         game = links['game']
+        if sport == "nhl" and game.get("status") == "created" and duration == "Full":
+            # The 1P tab has its own typed proof in pp_period_prices.confirmed.
+            kind = rel["projection_type"]["data"]
+            single = ("projection_type", "2")
+            player = links["new_player"]
+            teams = game["metadata"]["game_info"]["teams"]
+            home, away = (teams[side]["abbreviation"] for side in ("home", "away"))
+            if not (prop.get("type") == "projection" and re.fullmatch(r"[1-9][0-9]{0,19}", str(prop.get("id")))
+                    and (kind["type"], str(kind["id"])) == single and single not in conflicts
+                    and included[single]["attributes"]["name"] == "Single Stat"
+                    and str(rel["duration"]["data"]["id"]) == "11"
+                    and str(rel["league"]["data"]["id"]) == str(player["league_id"]) == "8"
+                    and included["league", "8"]["attributes"]["name"] == player["league"] == "NHL"
+                    and a["event_type"] == "team" and player["combo"] is False
+                    and isinstance(home, str) and isinstance(away, str) and home and away and home != away
+                    and {home, away} == {player["team"], a["description"]}):
+                return False
         return (links['stat_type']['name'] == a['stat_type'] and links['duration']['name'] == duration
                 and _pregame_link(sport, a, game)
                 and utc(game.get('start_time')) == start and a.get('game_id')
@@ -163,7 +193,8 @@ def prizepicks(body,sport,observed_at,league=None,*,period_tab=False):
         if not start or start<=now or line is None:skip('invalid_or_started');continue
         if sport not in ('valorant','cod') and not _physical_terms(
                 sport,p,inc,conflicts,start,duration=tab[3] if partial else "Full",
-                required=partial or duo or stat in pp_final.ALL or stat in ('pp_skater_fantasy','power_play_points')):
+                required=partial or duo or stat in pp_final.ALL or stat in ('pp_skater_fantasy','power_play_points')
+                or (sport=='nhl' and game.get('status')=='created')):
             skip('conflicting_market_link');continue
         if a.get('status')!='pre_game' or a.get('is_live') or a.get('in_game') or a.get('is_promo') or a.get('flash_sale_line_score') is not None or (player.get('combo') and not (combo or duo)):
             skip('not_standard_pregame');continue

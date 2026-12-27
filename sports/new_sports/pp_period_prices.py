@@ -91,7 +91,7 @@ def confirmed(sport, row, inc, conflicts):
                 and links["duration"]["name"] == duration and links["stat_type"]["name"] == stat
                 and a["stat_display_name"] == label and p["position"] in roles and p["combo"] is False
                 and a["projection_type"] == links["projection_type"]["name"] == "Single Stat"
-                and game["status"] == m["status"] and game["status"] in (("scheduled","created") if sport=="cfb" else ("scheduled",))
+                and game["status"] == m["status"] and game["status"] in ("scheduled", "created")
                 and m["league_name"] == sport.upper() and a["league_ppid"] == provider
                 and a["game_id"] == m["game_id"] == game["external_game_id"]
                 and re.fullmatch(provider + r"_game_[A-Za-z0-9_-]{1,100}", a["game_id"])
