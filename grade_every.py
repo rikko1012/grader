@@ -922,7 +922,7 @@ class Read:
 def _form(rec):
     """(centre, games, how sure: 2 the model's projection, 1 a form estimate, 0 an average) of the row, or None."""
     sc, h, pe = rec.get("scout") or {}, rec.get("history") or {}, rec.get("point_estimate") or {}
-    if h.get("prior_only"):
+    if h.get("prior_only") or h.get("nhl_position_reference"):
         return None
     n = 0
     for k in ("l20", "l10", "l5"):
@@ -940,7 +940,7 @@ def _form(rec):
 def _share(rec, side):
     """One side offered: the player's own share past this line pulled to what the payout asks. -> (chance, games, over count)"""
     h, m = rec.get("history") or {}, rec.get("market") or {}
-    if h.get("prior_only"):
+    if h.get("prior_only") or h.get("nhl_position_reference"):
         h = {}
     won = lost = 0
     for k in ("l20", "l10", "l5"):
@@ -1117,6 +1117,9 @@ def _basis(how, x, rec, side, p, one):
         text = f"{WORD[x['one']]} in {x['won']} of the last {n} games, weighed against {'what this line pays' if one else 'what a one-sided line pays'}."
     elif how == "payout" and x.get("modifier_pair"):
         text = "This estimate uses Underdog’s two payout modifiers. No independent book price confirms the line."
+    elif how == "payout" and (rec.get("history") or {}).get("nhl_position_reference"):
+        text = ("This estimate uses the Underdog payout. The NHL lists a different forward position, "
+                "so game history is shown separately.")
     elif how == "payout":
         text = f"No past results yet: read from {'what this line pays' if one else 'what a one-sided line pays'}."
     elif (rec.get("history") or {}).get("prior_only"):

@@ -397,6 +397,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     tags = {} if price_reader else _history_tags(events)
     memo = {}
     split_pairs = []
+    position_candidates = []
+    position_stop = end
     attached = 0
     # Keep only references to already-loaded boxes. Never read another store
     # or spend a byte of an existing log's allowance on optional QB form.
@@ -728,6 +730,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                         if (proof.get("source") != "nhl" or proof.get("role") not in roles.get(o.get("role"), ())
                                 or not proof.get("team_id") or not proof.get("opponent_id")
                                 or proof["team_id"] == proof["opponent_id"]):
+                            if (getattr(pending_hockey, "position_links", None) and not nhl_prices
+                                    and o.get("platform") == "underdog" and o["scope"] == "first_period"
+                                    and o["stat"] == "shots_on_goal" and len(position_candidates) < 16):
+                                position_candidates.append((row, proof))
+                                if waiting:
+                                    position_stop = finish_end if finishing else wait_end
                             continue
                 if warm:
                     # Both IDs must have independently resolved against this
@@ -880,6 +888,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 info = row.get("join") or row.get("quote")
                 if info and info.get("expires_at") and identity.instant(info["expires_at"]) > identity.instant(lock):
                     info["expires_at"] = lock
+    if (position_candidates and time.monotonic() < position_stop - .1
+            and process_time() - cpu_start < 10.9 and room > 512):
+        from . import nhl_position
+        nhl_position.stage(ordered, position_candidates, pending_hockey, players, events, history,
+                           path, split_db, as_of, position_stop)
     if qb and room >= 420 and time.monotonic() < end:
         try:
             from history_point import cfb_usage
