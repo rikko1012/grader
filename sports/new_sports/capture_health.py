@@ -142,7 +142,28 @@ def shadow_status(root):
             if not isinstance(row, dict) or not isinstance(row.get("now"), str):
                 continue
             out = {"now": row["now"][:40], "status": str(row.get("status"))[:32]}
-            out.update(metrics({k: row.get(k) for k in ("elapsed_s", "rss_peak_mb", "forecasts_attempted")}))
+            out.update(metrics({k: row.get(k) for k in ("elapsed_s", "rss_peak_mb", "forecasts_attempted", "prior_cache_mb")}))
+            population = row.get("population")
+            if isinstance(population, dict):
+                from .catalog import NEW_SPORTS
+                summary = {}
+                for sport in NEW_SPORTS:
+                    st = population.get(sport)
+                    if not isinstance(st, dict):
+                        continue
+                    fields = ("loads", "load_s", "key_s", "priors_seeded", "priors_computed")
+                    detail = metrics({k: st.get(k) for k in fields})
+                    if st.get("cache") in ("cold", "source_changed", "unknown_rows", "hit", "miss"):
+                        detail["cache"] = st["cache"]
+                    if st.get("cache_error"):
+                        detail["cache_failed"] = True
+                    for flag in ("stored", "changed_mid_run"):
+                        if type(st.get(flag)) is bool:
+                            detail[flag] = st[flag]
+                    if detail:
+                        summary[sport] = detail
+                if summary:
+                    out["population"] = summary
             for k in ("capture", "settle", "phase_s", "store_live_mb", "warm_s"):
                 out[k] = metrics(row.get(k))
             for k in ("store_caps_mb", "store_write_stop_mb"):

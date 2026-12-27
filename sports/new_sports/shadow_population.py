@@ -51,23 +51,25 @@ def _check_time(deadline):
 
 
 CBB_KEYS_MAX = 320000  # bound temporary start times, release before loading any population payloads
+SLATE_KEYS_MAX = 120000
 
 
-def _college_keys(con, low, cut, imported, deadline):
+def _indexed_keys(con, sport, low, cut, imported, deadline):
     """Read only the three existing covering indexes in one pinned archive view.
 
-    The CBB history is >570 MiB. Scanning its box scores merely to check
-    the prior cache can cost most of the worker's turn. Recover the same
-    row numbers in the same order as _ranked, without materializing JSON.
+    Scanning every box score merely to check the prior cache can cost
+    most of the worker's turn. Recover the same row numbers in the same
+    order as _ranked, without materializing JSON.
     Row numbers never persist. Unsupported store or size -> ordinary scan.
     """
     required = {"player_history", "revision_latest", "sqlite_autoindex_observations_1"}
     if not required.issubset(r[1] for r in con.execute("PRAGMA index_list(observations)") if not r[4]):
         return None
+    cap = CBB_KEYS_MAX if sport == "cbb" else SLATE_KEYS_MAX
     times, starts = {}, {}
     for rid, value in con.execute("SELECT rowid,start FROM observations INDEXED BY player_history"
-                                  " WHERE sport='cbb' AND start>=? AND start<?", (low, cut)):
-        if len(starts) >= CBB_KEYS_MAX or len(times) > 32000:
+                                  " WHERE sport=? AND start>=? AND start<?", (sport, low, cut)):
+        if len(starts) >= cap or len(times) > 32000:
             return None
         starts[rid] = times.setdefault(value, value)
     _check_time(deadline)
@@ -75,8 +77,8 @@ def _college_keys(con, low, cut, imported, deadline):
     # Filter *before* choosing the newest correction. A later import or
     # moved start cannot hide an earlier, available version of that game.
     search = ("SELECT rowid,player,event,scope FROM observations INDEXED BY revision_latest"
-              " WHERE sport='cbb' AND observed<=?")
-    params = [cut]
+              " WHERE sport=? AND observed<=?")
+    params = [sport, cut]
     if imported:
         search += (" AND rowid NOT IN (SELECT rowid FROM observations INDEXED BY sqlite_autoindex_observations_1"
                    " WHERE revision IN (SELECT revision FROM import_availability NOT INDEXED"
@@ -93,14 +95,15 @@ def _college_keys(con, low, cut, imported, deadline):
     _check_time(deadline)
     # A stable sort preserves the window partition order at a tied cutoff.
     order.sort(key=starts.__getitem__, reverse=True)
+    del times, starts
     chosen = dict.fromkeys(order[:POPULATION_LIMIT])
-    del order, times, starts
+    del order
     _check_time(deadline)
     for rid, rev in con.execute("SELECT rowid,revision FROM observations INDEXED BY sqlite_autoindex_observations_1"):
         if rid in chosen:
             chosen[rid] = rev
     if None in chosen.values():
-        raise sqlite3.DatabaseError("incomplete CBB revision lookup")
+        raise sqlite3.DatabaseError("incomplete population revision lookup")
     return list(chosen.items())
 
 
@@ -128,8 +131,10 @@ def _ranked(con, sport, at, mode, deadline):
     else:
         raise ValueError("unknown availability mode")
     keys = None
-    if sport == "cbb" and mode == "observed" and os.environ.get("SPORTS_CBB_INDEX_READ", "1") == "1":
-        keys = _college_keys(con, low, cut.isoformat(), imported, deadline)
+    if mode == "observed" and (
+            sport == "cbb" and os.environ.get("SPORTS_CBB_INDEX_READ", "1") == "1"
+            or sport in ("nhl", "valorant", "cfb") and os.environ.get("SPORTS_SHADOW_INDEX_READ", "1") == "1"):
+        keys = _indexed_keys(con, sport, low, cut.isoformat(), imported, deadline)
     if keys is None:
         keys = con.execute("SELECT rid,revision FROM (SELECT rowid AS rid,start,revision,"
                            " ROW_NUMBER() OVER (PARTITION BY player,event,scope"
