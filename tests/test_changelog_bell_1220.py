@@ -454,6 +454,7 @@ def test_tour_step_post_counts_and_is_bounded(srv):
 
 def test_switch_off_is_the_unknown_route_and_the_earlier_bundles(srv, monkeypatch):
     monkeypatch.setenv("SCOUT_TOUR", "1")                                         # the conftest pins the walkthrough off for older suites
+    monkeypatch.setenv("SCOUT_NOTIFY", "0")                                       # notify-1227: the notification settings stand after the bell's parts
     on = {n: ui_v3.bundle(n) for n in ("member.js", "member.css")}
     js = on["member.js"].decode("utf-8")
     assert js.index("/* ---- web/v3/tour.js */") < js.index("/* ---- web/v3/bell.js */") < js.index("/* ---- web/v3/page-tours.js */")

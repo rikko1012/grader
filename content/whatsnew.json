@@ -4,6 +4,9 @@
   "discord_url": "https://discord.gg/EDS8SapbtH",
   "videos": {"board": null, "card": null, "games": null, "heat": null, "discrepancies": null, "split": null, "ev": null},
   "entries": [
+    {"id": "notifications-1227", "date": "2026-12-27", "title": "Notifications",
+     "text": "Turn on notifications and hear when new lines go up, a starred player’s line moves or your pick is settled. You choose what you get. They arrive through Whop or your browser.",
+     "link": "/#/alerts", "sports": []},
     {"id": "iphone-app", "date": "2026-12-26", "title": "Prop Grader is on the App Store",
      "text": "Install Prop Grader on your iPhone and sign in with the same account. Your plan, your board and your tracked picks are there too.",
      "link": "/#/tools?v3=account", "sports": []},

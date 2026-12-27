@@ -325,6 +325,7 @@
       },
       body: function () {
         return '<p>The <b>bell</b> lists what changed for you, each with Grader\u2019s number: Pick of the Day, your tracked picks as they settle, moved lines on your open picks, saved-view matches and new lines for starred players. <b>What\u2019s new</b> lists new features by date.</p>' +
+          (window.scoutNotify && window.scoutNotify.shown() ? '<p>Turn on <b>notifications</b> there to hear when new lines go up, a starred player\u2019s line moves or your pick is settled.</p>' : '') +
           (helpBtn() ? '<p><b>?</b> explains the page on screen: tour it, take this walkthrough again or open the full guide.</p>' : '');
       }},
     {id: 'more', title: 'More', last: true, has: function () { return true; },

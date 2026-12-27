@@ -104,6 +104,7 @@ SWITCHES = (
     Switch("CAL_TIER_1220", _BOTH, "Shown chance per grade tier where its test passed (NBA); CAL_TIER_1220_<SPORT>=0 for one sport."),
     Switch("SCOUT_WB_POLISH", _W, "Bell, What's new, page tours and Share to Discord."),
     Switch("SCOUT_WB_ALERTS", _W, "New-board notices in the bell."),
+    Switch("SCOUT_NOTIFY", _W, "Notifications a member switches on: new lines, starred players, picks, saved filters, Pick of the Day (notify.py); 0 = saved filters only, as before."),
     # ---- grading
     Switch("SCOUT_ROLE_WEEK", _W, "CS2: this week's HLTV weapon page can change a player's role between AWPer and rifler (rr-1205)."),
     Switch("SCOUT_GRADE_EVERY", _BOTH, "Every line on the board carries a grade and a stake (ap-1); off = the models' own letters only. On the sports "

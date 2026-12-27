@@ -392,6 +392,17 @@ def recent_drops(sports, now=None, root=None, limit=DROPS_MAX):
     return out
 
 
+def fresh_drops(since, root=None):
+    """notify-1227: the drops that started after `since` (epoch), for notify.py: id, sport, app, the counts and labels, and both times."""
+    out = []
+    with connect(root) as db:
+        for r in db.execute("SELECT id, at, updated, sport, book, doc FROM drops WHERE at>? ORDER BY at", (since,)):
+            d = json.loads(r["doc"])
+            out.append({"id": r["id"], "at_s": r["at"], "updated_s": r["updated"], "sport": r["sport"], "book": r["book"],
+                        **{k: d.get(k) for k in ("sport_label", "book_label", "n", "graded", "bplus")}})
+    return out
+
+
 def _maker(sport):
     """index entry -> display record: CS2 rows through workspace_api.record_of (the board's own), the other boards keep it
     under "rec" (a dict or its JSON bytes) or are the record themselves (Dota)."""
@@ -452,8 +463,9 @@ def pass_once(srv, now=None, root=None, boards=None):
             new = as_shown(sport, new, units)
             doc = record_drop(sport, book, new, now, root)
             found.append((doc, new))
+    notify = __import__("notify")
     for doc, new in found:
-        if push_on():
+        if push_on() and not notify.on():       # notify-1227: its own kinds "drops" and "saved" tell these, once
             try:
                 push_drop(doc, new, now)
             except Exception:

@@ -147,6 +147,8 @@ def tour_on():
 # walkthrough engine (page-tours.js, after tour.js) - appended to the member bundles only while SCOUT_WB_POLISH=1 (server DEFAULT_ON;
 # Render "0" = the bundles' earlier bytes). Kept out of BUNDLES so that table stays one line per bundle for the other tracks.
 POLISH_PARTS = {"member.css": ("bell.css",), "member.js": ("bell.js", "page-tours.js")}
+# notify-1227 (notify.py, SCOUT_NOTIFY, on in the running server): the notification settings on Account & tools and on Alerts. "0" = the earlier bytes.
+NOTIFY_PARTS = {"member.css": ("notify.css",), "member.js": ("notify.js",)}
 
 # distinct-1220 (distinct_api.py): the slip check, Explain this slip, tracked-pick updates, My picks review and share card are the
 # member bundles' own parts (web/v3/distinct.css, distinct.js), so they need no route or page tag. With every SCOUT_WB_* flag of
@@ -345,12 +347,16 @@ def bundle(name):
             parts += ("tools-new" + name[6:],)
         if delete_on():
             parts += ("account-delete" + name[6:],)
+        if name == "member.js" and scout_flags.unless_off("SCOUT_NOTIFY"):      # notify-1227: window.scoutPush, before notify.js that uses it
+            parts += ("notify-device.js",)
     if name == "member.css" and cards_on():            # cards-1223
         parts = tuple(parts) + (CARDS_PART,)
     # --- changelog-bell-1220 (SCOUT_WB_POLISH, server DEFAULT_ON): bell + What's new + Share to Discord + page tours, last ---
     if name in POLISH_PARTS and os.environ.get("SCOUT_WB_POLISH", "").strip() == "1":
         parts = tuple(parts) + POLISH_PARTS[name]
     # --- /changelog-bell-1220 ---
+    if name in NOTIFY_PARTS and os.environ.get("SCOUT_NOTIFY", "").strip() == "1":
+        parts = tuple(parts) + NOTIFY_PARTS[name]
     if name in GENIE_PARTS and "genieall" in launch_parts().split():
         parts = tuple(parts) + tuple(p for p in GENIE_PARTS[name] if (V3 / p).exists())
     if name in APP_PARTS and app_feel_on():                                     # app-feel-1222, last: it only rearranges what is there

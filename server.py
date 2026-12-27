@@ -6876,6 +6876,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path in SITE_ICONS:                        # favicon-1210: the brand mark for browser tabs + search results (public, any host)
                 f, ct = SITE_ICONS[u.path]
                 return self.send(200, web_file("icons/" + f), ct, {"Cache-Control": "public, max-age=604800"})
+            if u.path == "/sw.js":                          # notify-1227: shows a notification and opens it, nothing else; off = unknown route
+                import notify_devices
+                script = notify_devices.worker_script(self)
+                if script is not None:
+                    return self.send(200, script, "text/javascript; charset=utf-8", {"Cache-Control": "no-cache"})
             if u.path == AASA_PATH:                         # aasa-1220: public on any host, before every gate
                 return self.send(200, web_file(".well-known/apple-app-site-association"), "application/json",
                                  {"Cache-Control": "public, max-age=3600"})
@@ -7101,8 +7106,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._signin_home(q)
             if u.path == "/auth/logout":
                 import account_delete
+                import notify_devices
                 whop_auth.end_session(self.cookie(whop_auth.COOKIE))
-                return self.redirect("/", [whop_auth.set_cookie("", 0), *account_delete.drop_note(self),
+                return self.redirect("/", [whop_auth.set_cookie("", 0), *account_delete.drop_note(self), *notify_devices.signed_out(self),
                                            *whop_auth.apple_note(self.cookie(whop_auth.COOKIE), self.cookie(whop_auth.APPLE_NOTE))])
             if u.path in ("/api/search", "/api/grade", "/api/board", "/api/line_check", "/api/match_compare", "/api/moneylines", "/api/moneyline-games", "/api/veto",
                           "/api/slip_studio/batch", "/api/slip_studio/capacity", "/api/slip_studio/history", "/api/slip_studio/tails",
