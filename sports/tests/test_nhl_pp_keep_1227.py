@@ -355,3 +355,32 @@ def test_file_holds_only_finished_games_and_stays_small(db):
     assert len(blob) < 2500
     for word in (b"point", b"quote", b"price", b"forecast", b"stake", b"grade", b"sides", b"line", b"Fixture"):
         assert word not in blob
+
+
+def test_games_read_by_another_reader_are_not_taken_over(db, monkeypatch):
+    """A corrected reading rule reaches every line at once, also when the skater has no new row."""
+    publish(db)
+    monkeypatch.setattr(keeper, "VERSION", "keep-1-another-reader")
+    doc, new = publish(db, 150)
+    assert not doc["counts"].get("nhl_pp_fact_hits") and all(logs(new))
+
+
+def test_the_version_names_the_reading_rules():
+    assert keeper.VERSION.startswith("keep-1-") and len(keeper.VERSION) == len("keep-1-") + 12
+
+
+def test_a_file_put_back_from_a_copy_does_not_pass_as_the_one_that_was_read():
+    """Other rows can take the same numbers. The rows up to the last mark must still be the same ones."""
+    with closing(sqlite3.connect(":memory:")) as con:
+        con.execute("CREATE TABLE observations (sport, player, event, start, observed)")
+        con.execute("CREATE INDEX revision_latest ON observations (sport, player, event, observed)")
+        add = "INSERT INTO observations VALUES ('nhl', 'p', ?, 's', ?)"
+        con.executemany(add, [("1", "2026-12-01"), ("2", "2026-12-03")])
+        source = keeper.Source.__new__(keeper.Source)
+        source.con, source.alive, source.marks = con, lambda: True, {}
+        old = [2, 2, "2026-12-03"]
+        con.execute(add, ("3", "2026-12-05"))
+        assert [e for e, _ in source.added("p", old)] == ["3"]
+        con.execute("UPDATE observations SET event='9', observed='2026-12-04' WHERE rowid=2")
+        source.marks.clear()
+        assert source.added("p", old) is None

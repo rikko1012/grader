@@ -527,7 +527,13 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         # finish verified in-memory games before the cold optional tail.
         # With the kept games, a cold full-game line no longer delays a first-period line that needs no read at all.
         waits = archived_games.first_reads
-        ordered.sort(key=lambda r: (waits and r.get("_ladder_key") not in archived_games.ready,
+        turn = set()
+        if waits and len(archived_games.ready) >= 400:
+            # Some unread full-game lines, others in each pass, still go before the first-period lines.
+            unread = [r for r in ordered if r["offer"]["scope"] != "first_period" and r.get("_ladder_key") not in archived_games.ready]
+            at = int(identity.instant(as_of).timestamp()) // 60 * 48 % max(1, len(unread))
+            turn = {id(r) for r in (unread[at:] + unread[:at])[:48]}
+        ordered.sort(key=lambda r: (waits and r.get("_ladder_key") not in archived_games.ready and id(r) not in turn,
                                     r["offer"]["scope"] == "first_period",
                                     r.get("_ladder_key") not in archived_games.ready))
     if (large_nhl and nhl_prices and hasattr(history, "plan_nhl") and end - time.monotonic() >= .5

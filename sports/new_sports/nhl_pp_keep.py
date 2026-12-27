@@ -21,11 +21,14 @@ import os
 import shutil
 import sqlite3
 import time
+from pathlib import Path
 
 from offer_contracts import new_sports_prices as wire
 from .nhl_pp_facts import BAD, Facts, LIMIT, _publish, _raw, retire
 
-VERSION = "keep-1"
+# A game value also depends on the rules that read it: with another reader, nothing is taken over.
+VERSION = "keep-1-" + hashlib.sha256(b"".join((Path(__file__).parent / (n + ".py")).read_bytes() for n in (
+    "splits", "nhl_first_period", "research", "store", "nhl_window", "nhl_sources"))).hexdigest()[:12]
 LIFE = 1800              # between two passes. The rows themselves are compared every time a file changed.
 MAX_LINES = wire.MAX_GROUPS + wire.MAX_PERIOD_GROUPS
 TAIL = .25               # seconds after the last line of a pass to note which rows were read
@@ -60,7 +63,7 @@ class Source:
         return self.marks[pid]
 
     def added(self, pid, old):
-        """[(event, start)] of the rows stored since `old`, or None when one of the earlier rows is gone."""
+        """[(event, start)] of the rows stored since `old`, or None when one of the earlier rows is gone or another one."""
         now = self.mark(pid)
         if now == old:
             return []
@@ -68,7 +71,10 @@ class Source:
             return None
         rows = self.con.execute("SELECT event,start FROM observations INDEXED BY revision_latest "
                                 "WHERE sport='nhl' AND player=? AND rowid>?", (pid, old[1])).fetchall()
-        return rows if now[0] == old[0] + len(rows) else None
+        # In a replaced file other rows may have taken the same numbers.
+        same = self._one("SELECT COUNT(*),MAX(observed) FROM observations INDEXED BY revision_latest "
+                         "WHERE sport='nhl' AND player=? AND rowid<=?", pid, old[1])
+        return rows if list(same) == [old[0], old[2]] else None
 
     def complete(self, pid):
         """True when no row he already has could become readable later through the clock alone."""
@@ -250,7 +256,8 @@ class Kept(Facts):
         # With a line that was never compared, the next pass must look at the rows even when no file changes.
         stamps = None if late else [self.box.stamp, self.rink.stamp if self.rink else None]
         data = bytearray(_raw([VERSION, self.at, seen, stamps]) + b"\n")
-        for (binding, pid), offers in people.items():
+        # Skaters who were not compared in time are compared first in the next pass.
+        for (binding, pid), offers in sorted(people.items(), key=lambda x: min((self.spare[k][1] for k in x[1] if k in self.spare), default=len(self.lines))):
             box, split = self.marks.get(binding, (None, None))
             first = {}
             for _, listed in offers.values():
