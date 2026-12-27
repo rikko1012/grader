@@ -38,14 +38,23 @@ FORECASTS = {"cfb-yards-1": ("SPORTS_PROJ_CFBYARDS_1227", "cfb", {("full_game", 
              "cfb-span-1": ("SPORTS_PROJ_CFBPERIODS_1227", "cfb", {(p, s): _SPAN for p, s in (("first_half", "rush_yds"),)})}
 
 # False: not proven on settled lines yet, so its rows carry no better letter than recent games alone can give (grade_every.form_letter).
-# True lifts that for the one part.
+# True lifts that for the one part, and the limit below with it.
 PROVEN = {"cfb-yards-1": False, "cfb-td-1": False, "cfb-span-1": False}
+
+# An unproven projection prints no pick this sure. From here on the whole prop keeps today's reading, on every app (the packet's `top` is the
+# highest chance of a pick over the prop's standard lines): one prop, one source. Read as it is printed, 0.1% steps.
+UNPROVEN_LIMIT = .60
+
+
+def too_sure(model, p):
+    return PROVEN.get(model) is False and round(p, 3) >= UNPROVEN_LIMIT
+
 
 NO_STAKE = "The model gives this line no stake. Stake 0U."
 
 
 def forecast(record, packet):
-    """Set the record's model forecast from the packet of its row. -> True when it was used; a damaged one leaves the row as it was."""
+    """Set the record's model forecast from the packet of its row. -> True when it was used; a damaged or a too sure one leaves the row as it was."""
     try:
         switch, sport, lines = FORECASTS[packet["model"]]
         sc, m, o = record["scout"], record["market"], record["offer"]
@@ -55,7 +64,7 @@ def forecast(record, packet):
                 or record["sport"] != sport or (m["period"], m["stat"]) not in lines
                 or packet["stat"] != m["stat"] or packet.get("scope", "full_game") != m["period"] or packet["line"] != o["line"] or not isinstance(packet["at"], str)
                 or not all(fine(p) and 0 <= p <= 1 for p in ps) or abs(sum(ps) - 1) > 1e-5 or ps[2] >= 1
-                or not fine(mid) or mid < 0 or type(n) is not int or not 3 <= n <= 20
+                or not fine(packet.get("top", 0)) or not fine(mid) or mid < 0 or type(n) is not int or not 3 <= n <= 20
                 or sc.get("side") or sc.get("grade") or sc.get("projection") is not None):
             return False
     except (KeyError, TypeError, AttributeError):
@@ -64,6 +73,8 @@ def forecast(record, packet):
     over, under = ps[0] / decided, ps[1] / decided
     side = "over" if over > under else "under" if under > over else None
     side = side if side and o[side]["offered"] else None
+    if too_sure(packet["model"], max(packet.get("top", 0), (over if side == "over" else under) if side else 0)):
+        return False
     text = lines[m["period"], m["stat"]].format(n=n)
     rev = hashlib.sha256(json.dumps([packet["model"], mid, n, o["line"], ps]).encode()).hexdigest()[:20]
     sc.update(side=side, p_side=(over if side == "over" else under) if side else None, p_over=over, p_under=under, p_push=ps[2],

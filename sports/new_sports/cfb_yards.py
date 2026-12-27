@@ -196,6 +196,24 @@ def model():
     return doc
 
 
+def picked(packet, sides):
+    """The chance of the side a row picks: the likelier one, or the only one offered."""
+    decided = 1 - packet["p_push"]
+    got = {k: packet["p_" + k] / decided for k in ("over", "under")}
+    return max(v for k, v in got.items() if k in sides) if any(k in sides for k in got) else max(got.values())
+
+
+def with_top(made, whole=lambda prop: None):
+    """made: [(prop, packet, sides)]. Each packet learns the highest chance of a pick over all standard lines of its prop, on whichever app:
+    the web side withholds a whole prop that says more than an unproven part may (workspace_points.UNPROVEN_LIMIT).
+    whole: the prop a period is a part of. Where that one keeps the average the period does too, or it could say more than its game."""
+    top = {}
+    for prop, packet, sides in made:
+        top[prop] = max(top.get(prop, 0.), picked(packet, sides))
+    for prop, packet, _ in made:
+        packet["top"] = round(max(top[prop], top.get(whole(prop), 0.)), 6)
+
+
 class Board:
     """One build's projections. Reads nothing: the games are the ones the game log of the same row was just made from. No clock decides
     what gets one: add() only keeps the rows, put() takes whole games in one fixed order up to PEOPLE players. So the same rows and boxes
@@ -225,6 +243,9 @@ class Board:
         return {"role": role([s for s, _ in seen]), "opp": opp, "made": {},
                 "mis": teams[own][1] - teams[opp][1] if own in teams and opp in teams else 0.,
                 "games": {k: [(s[u], s[y], o) for s, o in seen if number(s.get(u)) and number(s.get(y))][:GAMES] for k, (u, y) in KINDS.items()}}
+
+    def _whole(self, prop):
+        return None
 
     def _wants(self, o):
         return o.get("scope") == "full_game" and o["stat"] in ATTACHED
@@ -271,6 +292,7 @@ class Board:
             taken += len({x[2] for x in rows})
             if taken > PEOPLE:                              # this game and all later ones wait together
                 break
+            made = []
             for _, _, pid, scope, stat, line, _, _, row in rows:
                 try:
                     packet = self._packet(self.people[pid, eid], eid, pid, scope, stat, line)
@@ -279,6 +301,9 @@ class Board:
                 log = row.get("research_log") or {}
                 if not packet or ((log.get("player_id"), log.get("event_id"), log.get("stat"), log.get("scope", "full_game")) != (pid, eid, stat, scope)):
                     continue
+                made.append(((pid, scope, stat), packet, row))
+            with_top([(prop, packet, row["offer"].get("sides") or ()) for prop, packet, row in made], self._whole)
+            for _, packet, row in made:
                 cost = len(json.dumps(packet).encode()) + len(FIELD) + 6
                 if cost <= room:
                     row[FIELD] = packet

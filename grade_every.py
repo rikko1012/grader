@@ -1944,6 +1944,9 @@ def _view(rec, read=None, now=None):
     po, how, x = read.once(line, lambda: chance(rec, read))
     side = one[0] if len(one) == 1 else ("over" if po >= .5 else "under")
     p = po if side == "over" else 1 - po
+    if (read.unproven and how == "model" and round(p, 3) >= workspace_points.UNPROVEN_LIMIT and workspace_points.PROVEN.get(sc.get("model_version")) is not False
+            and not (read.lines and read.lines.side(standard_line.entry(rec)))):
+        return _view(real, None, now)                        # another app's unproven projection moved to this standard line: too sure, its own reading
     r = ratio(rec, side)
     name = letter(sport, p, r)
     if x.get("modifier_pair") and name != "D":

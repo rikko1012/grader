@@ -183,6 +183,10 @@ class Board(cy.Board):
         self.want = {k: part for part, (_, _, stats) in PARTS.items() if enabled(part) for k in stats}
         self.shares = {}
 
+    def _whole(self, prop):
+        pid, scope, stat = prop
+        return (pid, "full_game", "rush_rec_td") if scope != "full_game" and stat.endswith("_td") else None
+
     def _wants(self, o):
         return (o.get("scope"), o["stat"]) in self.want and (o["stat"] != "first_td_scorer" or o.get("line") == .5)
 

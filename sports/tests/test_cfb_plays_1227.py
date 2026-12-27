@@ -103,18 +103,21 @@ def test_withheld_states_and_the_letter_limit_on_every_line(tmp_path, monkeypatc
             assert "point_estimate" not in new and new["scout"]["projection"] is None and new["scout"]["p_over"] is None, (what, name)
             r.pop(cy.FIELD)
             assert new == web._bare_record(r, "cfb"), (what, name)
-        # a very likely Over, sold on this side only and on both: a Lean at most, a letter once the part is proven
+        # an Over just under the limit of an unproven part, sold on this side only and on both: a Lean at most, a letter once the part is proven
         for sides in ({"over": {"multiplier": 1.0}}, {"over": {"multiplier": 1.0}, "under": {"multiplier": 1.0}}):
             r = json.loads(json.dumps(row))
             r["offer"]["sides"] = sides
             line = r["offer"]["line"]
-            r[cy.FIELD].update(p_over=.8, p_under=.2, p_push=0., projection=line + 2)
+            r[cy.FIELD].update(p_over=.59, p_under=.41, p_push=0., projection=line + 2, top=.59)
             part = r[cy.FIELD]["model"]
             s = open_view(r)["scout"]
             assert (s["side"], s["grade"], s["units"]) == ("over", "Lean", 0), (what, s)
             with monkeypatch.context() as m:
                 m.setitem(workspace_points.PROVEN, part, True)
                 assert open_view(r)["scout"]["grade"] in ("A+", "A", "A-", "B+", "B"), what
+            for p, top in ((.6, .6), (.71, .71), (.59, .6)):       # .59 here and .60 on another app: one prop, one source
+                r[cy.FIELD].update(p_over=p, p_under=round(1 - p, 6), top=top)
+                assert web._bare_record(r, "cfb") == web._bare_record({k: v for k, v in r.items() if k != cy.FIELD}, "cfb"), (what, p)
 
 
 def person(pid, tds, plays=12, games=8, opp="251"):
@@ -216,6 +219,20 @@ def test_a_small_average_stays_for_volume_and_not_for_touchdowns():
                 b, r = cp.Board(stamp(0)), row(stat, .5, scope, usual)
                 b.add(r, proof, prior)
                 assert bool(finish(b, [(r, "cfb:espn:1")])[0]) is there
+
+
+def test_a_half_follows_its_whole_game_line():
+    both, over = {"over": {}, "under": {}}, {"over": {}}
+    for sides, strong in ((both, True), (over, False)):    # hardly a scorer: the Under is likely, and it is a pick only where it is sold
+        proof, prior = person("cfb:espn:1", 0, 4)
+        b, rows = cp.Board(stamp(0)), []
+        for stat, scope in (("rush_rec_td", "full_game"), ("rush_td", "first_half")):
+            r = row(stat, .5, scope)
+            r["offer"]["sides"] = sides if scope == "full_game" else over
+            b.add(r, proof, prior)
+            rows.append((r, "cfb:espn:1"))
+        whole, half = finish(b, rows)
+        assert half["p_over"] < .5 and (half["top"] >= .6) == (whole["top"] >= .6) == strong
 
 
 def test_too_few_games_or_a_damaged_box_give_nothing():
