@@ -12,6 +12,22 @@ from pathlib import Path
 ROOT=Path(os.environ.get('PG_PHONE_WEB', Path(__file__).resolve().parents[2])).resolve()
 WEB=ROOT/'web'
 sys.path.insert(0,str(ROOT))
+
+def _books_flag():
+    """The member page needs only card_books.on. Read that exact switch from the pinned checkout."""
+    import types
+    source = ast.parse((ROOT/'card_books.py').read_text(encoding='utf-8'))
+    parts = [n for n in source.body
+             if (isinstance(n, ast.FunctionDef) and n.name == 'on')
+             or (isinstance(n, ast.Assign) and len(n.targets) == 1 and getattr(n.targets[0], 'id', None) == 'FLAG')]
+    assert len(parts) == 2
+    module = types.ModuleType("card_books")
+    module.os = os
+    exec(compile(ast.Module(body=parts, type_ignores=[]), "card_books.py", "exec"), module.__dict__)
+    assert module.FLAG == 'SCOUT_BOOKS_ON_CARDS'
+    return module
+
+sys.modules.setdefault("card_books", _books_flag())
 import ui_v3
 
 def member_page():
@@ -190,6 +206,10 @@ class Handler(BaseHTTPRequestHandler):
         self.answer(b'{}','application/json',404)
 
 if __name__=='__main__':
+    # Fail the fixture at boot if a client import is missing, not minutes later on a blank board.
+    for name in ('member.js', 'member.css'):
+        if not ui_v3.bundle(name):
+            raise RuntimeError('Missing iPhone test bundle: '+name)
     s=ThreadingHTTPServer(('127.0.0.1',8764),Handler)
     print('Ready',len(PAGE),len(catalog),flush=True)
     s.serve_forever()
