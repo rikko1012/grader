@@ -912,7 +912,7 @@ export function mount(C) {
       if(until>t){noteDeadline(until);continue;}
       if(H.bookFresh?.delete('dabble|'+s))reread=true;
     }
-    if(H.section==='board')paintBoard(true);
+    if(H.section==='board')paintBoard();
     if(H.section==='books')paintBookStrip();
     if(cardOpen())paintDetail();
     if(document.querySelector('#u-hub .u-leg-pick .u-pays, #u-hub .u-leg[data-stake-basis="board"]'))refreshSlip();
@@ -3244,9 +3244,7 @@ export function mount(C) {
     if(FAST&&$('hub-views').value!=='')$('hub-views').value='';     /* as a rebuilt list: nothing chosen */
     $('hub-views').disabled=!H.views.length;
   }
-  /* paintBoard(true): only rows whose price ended go, the others stay as they are (live-1223) */
   function paintBoard() {
-    if(arguments[0]===true&&LINES_ON()){aroundWas=null;boardNews(paintBoard);return;}      /* null: the menus are counted again too */
     /* innerWidth lays out whatever has changed since: read before the paint changes anything, once */
     if(FAST&&!LIVE){LIVE=new Map();paintW=innerWidth;try{return paintBoard();}finally{LIVE=null;paintW=null;}}
     laterJobs.delete('board');                                 /* speed-1222: this paint is the queued one */

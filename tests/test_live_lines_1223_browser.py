@@ -569,7 +569,8 @@ def test_the_timed_refresh_still_puts_the_board_in_order_and_drops_what_began(en
         assert now[0] == up and gone not in now and not g.errs
 
 
-def test_a_price_that_ends_leaves_at_once_without_a_whole_paint(engine, board):
+def test_a_price_that_ends_leaves_at_its_second_and_the_others_say_the_same(engine, board):
+    """the page's own clock ends it, as before live lines: the board is painted in that moment, not in place some frames later"""
     with Page(engine, board) as g:
         p = g.p
         g.still()
@@ -579,14 +580,11 @@ def test_a_price_that_ends_leaves_at_once_without_a_whole_paint(engine, board):
         g.shows(rid, f"{float(line) + 1:g}")
         p.wait_for_timeout(1200)
         rest = [x for x in p.evaluate(SHOWN) if x[0] != rid]
-        p.evaluate(WHOLE)
-        p.evaluate("()=>document.querySelectorAll('#hub-rows>tr').forEach(t=>{t.__was=1})")
         assert time.time() < int(end) - .5
         p.wait_for_function("k=>!document.querySelector(`#hub-rows>tr[data-record=\"${k}\"]`)", arg=rid, timeout=12000)
         assert int(end) - 1 <= time.time() < int(end) + 3, time.time() - end
         p.wait_for_timeout(900)
-        assert p.evaluate("()=>__whole") == [] and p.evaluate(SHOWN)[:len(rest)] == rest and not g.errs
-        assert p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr')].filter(t=>t.__was).length") >= len(rest) - 2
+        assert p.evaluate(SHOWN)[:len(rest)] == rest and not g.errs
 
 
 def test_a_refresh_that_failed_is_said_and_taken_back(engine, board):
