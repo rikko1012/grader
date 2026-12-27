@@ -794,6 +794,32 @@ private final class ListLog:@unchecked Sendable {
         }
         XCTAssertEqual(bought,1)
     }
+    /// Both of Apple's lists are blank and somebody with a running plan taps the other one: Apple's sheet comes up, and what it sells is a change of
+    /// plan. As in the App Store, monthly is level 1 and yearly level 2: monthly to yearly starts at the next renewal, yearly to monthly at once.
+    private func changes(from old:AccessPlan,to new:AccessPlan) async throws {
+        try await boughtBefore(old)
+        SubscriptionAccess.entitlement=Self.noted{_ in nil}
+        SubscriptionAccess.statuses={_ in []}
+        try await tap(new)
+        try await until("the end of the change"){
+            let last=await self.heard().last ?? ""
+            return (last=="opening" || last=="cancelled" || last.hasPrefix("failed") || last.hasPrefix("pending")) && !self.access.busy
+        }
+        let said=await heard()
+        let sales=store.allTransactions().map{"\($0.productIdentifier.split(separator:".").last ?? "?") state \($0.state.rawValue)"}
+        print("PURCHASE CHANGE iOS \(UIDevice.current.systemVersion) \(old.rawValue) to \(new.rawValue): page \(said), our server got \(MemberServer.orders.map(\.plan)), Apple's record \(sales)")
+        // Whichever plan Apple names, somebody who has paid for one stands on the board, and one plan was sent to our server.
+        XCTAssertEqual(said.last,"opening")
+        XCTAssertEqual(MemberServer.orders.count,1)
+    }
+    func testMonthlyToYearlyKeepsTheBoardOpen() async throws {
+        try await needsSimulatedErrors()        // the same stores do not answer a purchase of a running plan
+        try await changes(from:.monthly,to:.yearly)
+    }
+    func testYearlyToMonthlyKeepsTheBoardOpen() async throws {
+        try await needsSimulatedErrors()
+        try await changes(from:.yearly,to:.monthly)
+    }
     func testTwoQuickTapsBuyOnce() async throws {
         let before=session.revision
         try await tap(.monthly,times:2)
