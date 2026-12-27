@@ -204,9 +204,10 @@ def _renew(db, now):
         if r is None:
             continue
         p = _person(r)
-        since = p["since"] if at - p["opened_at"] < OPEN_DAYS * 86400 else dict.fromkeys(KINDS, at)       # back after the 30 days: from here on
+        back = at - p["opened_at"] >= OPEN_DAYS * 86400                                                   # after the 30 days: from here on
+        since = dict.fromkeys(KINDS, at) if back else p["since"]
         db.execute("UPDATE notify_people SET opened_at=?, user=?, sports=?, since=? WHERE member=?", (at, user, json.dumps(sports), json.dumps(since), member))
-        if p["kinds"].get("saved") and sorted(p["sports"]) != sports:                                      # another board: its lines are no new matches
+        if p["kinds"].get("saved") and (back or sorted(p["sports"]) != sports):                            # or another board: its lines are no new matches
             for t in ("seen", "baselines"):
                 db.execute(f"DELETE FROM {t} WHERE member=?", (member,))
         db.execute("UPDATE subscriptions SET expires_at=?, sports=? WHERE member=?", (at + OPEN_DAYS * 86400, json.dumps(sports), member))

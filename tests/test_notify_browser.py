@@ -183,3 +183,20 @@ def test_switched_off_the_page_of_before(browser, site, monkeypatch):  # noqa: F
         assert p.locator(".sc-nt").count() == 0 and p.errors == []
     finally:
         c.close()
+
+
+def test_quick_taps_are_all_kept_and_a_failed_save_goes_back(browser, site, monkeypatch):  # noqa: F811
+    c, p = opened(browser, site)
+    try:
+        p.locator(TOOLS + " [data-nt=main]").click()
+        p.locator(TOOLS + " [data-nt=drops][aria-checked=true]").wait_for()
+        p.evaluate("s => ['potd', 'drops', 'saved', 'quiet'].forEach(k => document.querySelector(s + ' [data-nt=' + k + ']').click())", TOOLS)      # faster than any answer
+        p.wait_for_timeout(1500)
+        d = notify.settings(workspace_api.data_dir(), workspace_api.member_key("whop:user_1"), "user_1")
+        assert d["kinds"] == {"drops": False, "starred": True, "results": True, "saved": True, "potd": True} and d["quiet"] is False
+        c.route("**/api/upgrade/notify", lambda r: r.fulfill(status=503, content_type="application/json", body='{"error": "Not saved. Try again in a moment."}'))
+        p.locator(TOOLS + " [data-nt=potd]").click()
+        p.locator(TOOLS + " .sc-nt__say.is-bad", has_text="Not saved").wait_for()
+        assert p.locator(TOOLS + " [data-nt=potd]").get_attribute("aria-checked") == "true" and p.errors == []
+    finally:
+        c.close()

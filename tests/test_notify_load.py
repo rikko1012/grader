@@ -3,6 +3,7 @@
 import os
 import threading
 import time
+import warnings
 
 import pytest
 
@@ -14,7 +15,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get("CI"), reason="load test: on 
 MEMBERS, ROWS, STARS, RESULTS = (int(x) for x in os.environ.get("NOTIFY_LOAD", "700,15000,50,300").split(","))
 
 
-def test_a_round_for_700_members(box, monkeypatch, capsys):  # noqa: F811
+def test_a_round_for_700_members(box):  # noqa: F811
     feeds = {("nba", "prizepicks"): True, ("nba", "underdog"): True, ("nfl", "prizepicks"): True}
     stats, players = ("Points", "Rebounds", "Assists", "Threes", "Steals"), ROWS // 5
     rows = [row(f"P{i // 5} Name", 10.5 + i % 5, stat=stats[i % 5], sport="nba" if i % 3 else "nfl", offer=f"o{i}") for i in range(ROWS)]
@@ -63,8 +64,7 @@ def test_a_round_for_700_members(box, monkeypatch, capsys):  # noqa: F811
     moved = [row(r["player"]["name"], r["offer"]["line"] + (1 if i % 500 == 0 else 0), stat=r["market"]["stat_label"], sport=r["sport"], offer=r["offer"]["offer_id"]) for i, r in enumerate(rows)]
     out = turn(moved, NOW + 300, "busy")
     kinds = {k: sum(1 for _, n in box.sent if n["kind"] == k) for k in notify.KINDS}
-    with capsys.disabled():
-        print("\nnotify load:", {k: round(v, 2) for k, v in took.items()}, kinds)
+    warnings.warn(f"notify load: {({k: round(v, 2) for k, v in took.items()})} {kinds}")      # stands in the run's summary
     assert out["sent"] == len(box.sent) == len({m for m, _ in box.sent}) == MEMBERS and out["left"] == 0      # one message each
     assert kinds["results"] == RESULTS and kinds["starred"] and kinds["drops"]
     assert took["busy before"] < 5 and took["busy look"] < 30 and took["busy flush"] < 60

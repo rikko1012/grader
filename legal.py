@@ -274,7 +274,7 @@ GENIE_WORDS = ("If you allow it, a question or request you type on a prop card, 
 # notify-1227 (notify.py): what is kept for the notifications a member switches on
 ALERTS_END = "that, never a phone number or email address."
 NOTIFY_WORDS = (" With it we keep which notifications you chose, your time zone, so that nights stay quiet, and which ones were sent, so that you "
-                "get none twice. You can switch them off at any time, in Account & tools or with the link in the message.")
+                "get none twice. You can switch them off at any time in Account & tools, or with the link in a message on Whop.")
 
 
 def _switches():

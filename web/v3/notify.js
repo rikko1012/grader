@@ -17,7 +17,7 @@
     ['saved', 'Saved filters', 'When a new line matches one of your saved filters'],
     ['potd', 'Pick of the Day', 'When the pick of the day is out']
   ];
-  var S = {doc: null, busy: false, asked: false, say: '', bad: false, dev: null, nodes: {}};
+  var S = {doc: null, sure: null, want: null, busy: false, next: null, asked: false, say: '', bad: false, dev: null, nodes: {}};
   var GEAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>';
 
   function feature() {
@@ -25,7 +25,7 @@
   }
   function can() { try { return window.scoutPush && window.scoutPush.can() || null; } catch (e) { return null; } }
   function shown() { var f = feature(); return !!f && !!(f.whop || can()); }
-  function isOn() { var f = feature(); return S.doc ? S.doc.on : !!(f && f.on); }
+  function isOn() { var f = feature(); return S.doc ? S.doc.on : S.want != null ? S.want : !!(f && f.on); }
   function zone() { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; } }
 
   function call(body) {
@@ -45,24 +45,30 @@
     if (S.asked) return;
     S.asked = true;
     Promise.all([call(), device()]).then(function (a) {
-      S.doc = a[0];
+      if (!S.busy) S.doc = S.sure = a[0];
       paint();
-      var z = zone();
-      if (S.doc.on && z && z !== S.doc.tz) call({tz: z}).then(function (d) { S.doc = d; }, function () { /* the next visit says it again */ });
     }, function (e) { S.asked = false; tell(e.message, true); });
   }
   function tell(text, bad) { S.say = text || ''; S.bad = !!bad; paint(); }
 
-  /* a choice shows at once and goes back when it could not be saved */
+  /* a choice shows at once and goes back when it could not be saved; what is tapped meanwhile is saved right after */
+  function mix(a, b) {
+    var out = JSON.parse(JSON.stringify(a || {}));
+    Object.keys(b).forEach(function (k) { if (k === 'kinds') out.kinds = mix(out.kinds, b.kinds); else out[k] = b[k]; });
+    return out;
+  }
   function save(change, done) {
-    if (S.busy) return;
-    var before = S.doc, next = JSON.parse(JSON.stringify(S.doc || {on: false, kinds: {}, quiet: true})), z = zone();
-    if ('on' in change) next.on = change.on;
-    if ('quiet' in change) next.quiet = change.quiet;
-    Object.keys(change.kinds || {}).forEach(function (k) { next.kinds[k] = change.kinds[k]; });
-    if (z) change.tz = z;
-    S.busy = true; S.doc = next; S.say = ''; paint();
-    call(change).then(function (d) { S.doc = d; S.busy = false; tell(done || ''); }, function (e) { S.doc = before; S.busy = false; tell(e.message, true); });
+    if (S.doc) S.doc = mix(S.doc, change); else if ('on' in change) S.want = change.on;
+    S.say = '';
+    if (S.busy) { S.next = mix(S.next, change); paint(); return; }
+    var z = zone();
+    if (z) change = mix(change, {tz: z});
+    S.busy = true; paint();
+    call(change).then(function (d) {
+      var more = S.next;
+      S.busy = false; S.next = null; S.want = null; S.doc = S.sure = d;
+      if (more) save(more, done); else tell(done || '');
+    }, function (e) { S.busy = false; S.next = null; S.want = null; S.doc = S.sure; tell(e.message, true); });
   }
   var BLOCKED = 'Notifications are blocked for Prop Grader on this device. Allow them in its settings, then switch this on.';
   function ask() {                                      /* only from a tap: the phone's own question */
@@ -70,7 +76,6 @@
   }
   function turn(on) {
     var f = feature() || {};
-    if (S.busy) return;
     if (!on) {
       if (can()) Promise.resolve(window.scoutPush.off()).then(function () { S.dev = 'off'; paint(); }, function () { /* the switch itself stops every message */ });
       save({on: false});
@@ -83,8 +88,8 @@
     });
   }
 
-  function sw(name, on, label, off) {
-    return '<button type="button" class="sc-nt__sw" role="switch" aria-checked="' + !!on + '" aria-label="' + V.esc(label) + '" data-nt="' + name + '"' + (off ? ' disabled' : '') + '><i></i></button>';
+  function sw(name, on, label) {
+    return '<button type="button" class="sc-nt__sw" role="switch" aria-checked="' + !!on + '" aria-label="' + V.esc(label) + '" data-nt="' + name + '"><i></i></button>';
   }
   function row(name, title, line, on, wait) {
     return '<div class="sc-nt__row"><div><b>' + V.esc(title) + '</b><small>' + V.esc(line) + '</small></div>' + (wait ? '' : sw(name, on, title)) + '</div>';
@@ -102,19 +107,37 @@
         '<div class="sc-nt__end"><button type="button" data-nt="test"' + (d ? '' : ' disabled') + '>Send a test</button>' +
         (S.dev === 'off' ? '<button type="button" data-nt="here">Get them on this ' + (can() === 'app' ? 'phone' : 'device') + '</button>' : '') + '</div>';
     }
-    return out + '<p class="sc-nt__say' + (S.bad ? ' is-bad' : '') + '" role="status">' + V.esc(S.say) + '</p>';
+    return out + '<p class="sc-nt__say" role="status"></p>';
+  }
+  /* The same rows with other choices are changed where they stand: a finger already on its way still meets its switch, and the knob slides. */
+  function draw(n) {
+    var on = isOn(), d = S.doc, shape = [on, !!d, S.dev === 'off'].join();
+    if (n._shape !== shape) {
+      var had = n.contains(D.activeElement) && D.activeElement.getAttribute('data-nt');
+      n.innerHTML = html(); n._shape = shape;
+      if (had) { var again = n.querySelector('[data-nt="' + had + '"]'); if (again) again.focus({preventScroll: true}); }
+    }
+    [].forEach.call(n.querySelectorAll('[role=switch]'), function (b) {
+      var k = b.getAttribute('data-nt'), v = String(!!(k === 'main' ? on : k === 'quiet' ? d && d.quiet : d && d.kinds[k]));
+      if (b.getAttribute('aria-checked') !== v) b.setAttribute('aria-checked', v);
+    });
+    var p = n.querySelector('.sc-nt__top p'), text = on ? where() : p.textContent, say = n.querySelector('.sc-nt__say');
+    if (p.textContent !== text) p.textContent = text;
+    if (say.textContent !== S.say) say.textContent = S.say;
+    say.classList.toggle('is-bad', S.bad);
   }
   function press(e) {
     var b = e.target.closest('[data-nt]'), k = b && b.getAttribute('data-nt');
-    if (!b || b.disabled || S.busy) return;
+    if (!b || b.disabled) return;
     var want = b.getAttribute('aria-checked') !== 'true';
     if (k === 'main') turn(want);
     else if (k === 'quiet') save({quiet: want});
     else if (k === 'here') ask().then(function (s) { tell(s === 'on' ? 'They arrive here from now on.' : s === 'blocked' ? BLOCKED : '', s === 'blocked'); });
     else if (k === 'test') {
-      S.busy = true; tell('Sending ...');
-      call({test: true}).then(function (d) { S.busy = false; tell(d.way === 'whop' ? 'Sent. Look in the Whop app.' : 'Sent. It arrives in a few seconds.'); },
-        function (x) { S.busy = false; tell(x.message, true); });
+      if (S.busy) return;
+      S.busy = true; tell('Sending...');
+      var over = function (text, bad) { var more = S.next; S.busy = false; S.next = null; if (more) save(more, text); else tell(text, bad); };
+      call({test: true}).then(function (d) { over(d.way === 'whop' ? 'Sent. Look in the Whop app.' : 'Sent. It arrives in a few seconds.'); }, function (x) { over(x.message, true); });
     } else { var c = {kinds: {}}; c.kinds[k] = want; save(c); }
   }
 
@@ -132,12 +155,7 @@
       var a = id === 'hub-tools-body' && (body.querySelector('.v3-getapp') || body.querySelector('.v3-acct'));
       body.insertBefore(n, a ? a.nextSibling : body.firstChild);
     }
-    var h = html();
-    if (n._html !== h) {
-      var had = n.contains(D.activeElement) && D.activeElement.getAttribute('data-nt');
-      n.innerHTML = h; n._html = h;
-      if (had) { var again = n.querySelector('[data-nt="' + had + '"]'); if (again) again.focus({preventScroll: true}); }
-    }
+    draw(n);
     if (isOn() && n.offsetParent) load();
   }
 
@@ -176,6 +194,8 @@
       if (body && window.MutationObserver) new MutationObserver(function () { if (!S.nodes[id] || S.nodes[id].parentNode !== body) paint(); }).observe(body, {childList: true});
     });
     paint();
+    var f = feature(), z = zone();                      /* a trip: the nights follow the phone's own clock */
+    if (f && f.on && z && z !== f.tz) call({tz: z}).catch(function () { /* the next visit says it again */ });
   });
   /* the panel of the bell is made at its first opening */
   if (window.MutationObserver) { var mo = new MutationObserver(function () { if (D.getElementById('sc-bell')) { mo.disconnect(); bell(); } }); mo.observe(D.body, {childList: true}); }
