@@ -502,7 +502,7 @@ def best_lines(srv, sport, recs, s, now):
     if extra:
         combined = [r for rs in rows_of.values() for r in rs]
         combined.extend(x[0] for x in extra)
-        shown = grade_every.for_slips(sport, combined)[-len(extra):]
+        shown = grade_every.for_slips(sport, combined, comparison_tail=len(extra))
         del combined
     del rows_of
     for r, (_raw, comparable, kind, price_label) in zip(shown, extra):

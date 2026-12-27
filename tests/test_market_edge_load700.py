@@ -43,6 +43,18 @@ def test_700_members_at_once(big_queue, env, board, monkeypatch):
     monkeypatch.setattr(workspace_sports, "on", lambda h, q, owner: True)
     builds, priced, lock = {}, [0], threading.Lock()
     real_build, real_price = wme.build, ev_board.price_leg
+    real_scan, previous_cache = we._price_legs, we._LEGS.get("v")
+    windows = []
+
+    def count_scan(legs, p, now):
+        # Market Edge prices the selected board directly. Count the unique
+        # price requests it owes, independent of the global EV cache.
+        requests = {(id(x["book_rows"]), x["side"], x["line"], x["sport"])
+                    for x in legs if x["book_rows"] and x["sport"] in we.MARKET_SPORTS}
+        with lock:
+            windows.append(({x["sport"] for x in legs}, len(requests)))
+        return real_scan(legs, p, now)
+    monkeypatch.setattr(we, "_price_legs", count_scan)
 
     def count_build(srv, sport, now=None):
         with lock:
@@ -68,6 +80,8 @@ def test_700_members_at_once(big_queue, env, board, monkeypatch):
     took = time.time() - t0
     assert codes.count(200) == len(codes), {c: codes.count(c) for c in set(codes)}
     assert set(builds) == {"nba", "cs2"} and max(builds.values()) <= 2, builds        # one shared build per sport per window
-    legs = sum(1 for x in we._LEGS.get("v", (None, None, []))[2])
-    assert priced[0] <= 2 * max(legs, 1), (priced, legs)                               # each leg-side priced once per window
+    assert len(windows) == builds["nba"], (windows, builds)
+    assert all(sports == {"nba"} and count for sports, count in windows), windows
+    assert priced[0] == sum(n for _, n in windows), (priced, windows)
+    assert we._LEGS.get("v") is previous_cache
     assert took < 120, took

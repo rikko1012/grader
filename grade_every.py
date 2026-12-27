@@ -1965,12 +1965,14 @@ def _leads(sport, recs, bindings=None):
     return out
 
 
-def for_slips(sport, recs):
+def for_slips(sport, recs, *, comparison_tail=None):
     """std-1: the rows Auto-build picks from, with the letters members read on the board: a side line has none, and a letter counts what its
     side pays, with the board's smaller stake beside it. A row that keeps its letter comes back as the same object; the input rows are
     never changed. Two spellings of one player are one prop, as in build()."""
     if not isinstance(recs, (list, tuple)):
         recs = list(recs)
+    if comparison_tail is not None:
+        return _comparison_rows(sport, recs, comparison_tail)
     if sport == "cs2" and any(isinstance(r, dict) and r.get("cs2_research_only") for r in recs):
         # Preserve the parallel source list's positions, never infer a selection.
         priced_rows = iter(for_slips(sport, [r for r in recs if not (isinstance(r, dict) and r.get("cs2_research_only"))]))
@@ -1984,7 +1986,41 @@ def for_slips(sport, recs):
         if not enabled() or not any(_binding_offer(r) for r in recs):
             return sized
         return [_slip_bound(x, r) for x, r in zip(sized, recs)]
-    by, people, props, bindings = {}, {}, [], _slip_bindings(recs)
+    return _joined_views(sport, recs, _slip_bindings(recs), recs)
+
+
+def _comparison_rows(sport, recs, count):
+    """The last count rows as for_slips would read them, without sizing the whole board again.
+
+    Bind names on the complete slate. Even an unrelated stat can disambiguate
+    a player. Both prop_key and person then partition by stat and period, so
+    no other group can contribute a lead, a standard, or a payout for this tail.
+    """
+    if type(count) is not int or not 0 <= count <= len(recs):
+        raise ValueError("comparison_tail must be a valid row count")
+    if not count:
+        return []
+    if (sport not in ("nba", "nfl") or count >= len(recs) or not enabled()
+            or not (standard_line.on() or pays_on() or one_on())
+            or os.getenv("SCOUT_COMPARE_TAIL") == "0"):
+        return for_slips(sport, recs)[-count:]
+    tail = recs[-count:]
+    if all(isinstance(r, dict) and r.get("sleeper_listing_only") for r in tail):
+        return [_listed_quote(r) for r in tail]
+    bindings = _slip_bindings(recs)
+    def group(r):
+        market = r.get("market") or {}
+        return _stat_key(r, market), market.get("period")
+    try:
+        groups = {group(r) for r in tail}
+        same = [r for r in recs if group(r) in groups]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return for_slips(sport, recs)[-count:]
+    return _joined_views(sport, same, bindings, tail)
+
+
+def _joined_views(sport, recs, bindings, targets):
+    by, people, props = {}, {}, []
     ones, board = _leads(sport, recs, bindings) if one_on() else {}, ((_OUT.get((sport, None)) or {}).get("reads") or {}) if one_on() else {}
     for r in recs if standard_line.on() else ():
         if isinstance(r, dict) and r.get("sleeper_listing_only"):
@@ -2007,7 +2043,7 @@ def for_slips(sport, recs):
     known = {id(rows): standard_line.Lines(rows) for rows in props}
     by = {k: known[id(rows)] for k, rows in by.items()}
     out = []
-    for r in recs:
+    for r in targets:
         original = r
         if isinstance(r, dict) and r.get("sleeper_listing_only"):
             out.append(_listed_quote(r))
