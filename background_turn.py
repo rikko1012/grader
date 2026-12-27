@@ -262,7 +262,7 @@ def _wait_slot(kind, end, first):
         if first:
             COUNTS["delayed"] += 1
             _add(_row(kind, False), "delayed_capacity")
-            if kind in ("cards", "edge"):
+            if kind in ("cards", "edge") or (kind == "sheet" and getattr(LOCAL, "sheet_view", False)):
                 progress = COUNTS["admitted"] - COUNTS["running"]
         _CAPACITY.insert(_BOARD_WAITING if board else _WAITING, gate)
         _WAITING += 1

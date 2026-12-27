@@ -1115,7 +1115,15 @@ def shared(srv, view=False):
             return 200, body, keep, started
         return 200, body, keep
     quick = {"stale": VIEW_STALE} if view and on else {}
-    return srv.shared(("ws_market_sheet",) + live + source, compute, ttl=TTL, **quick)
+    # Only an actual page with a request scope may keep its position if
+    # other cold leaders finish. A refresh thread never inherits this flag.
+    import background_turn as bt
+    prior = getattr(bt.LOCAL, "sheet_view", False)
+    bt.LOCAL.sheet_view = bool(view and callable(getattr(_REQUEST, "scope", None)))
+    try:
+        return srv.shared(("ws_market_sheet",) + live + source, compute, ttl=TTL, **quick)
+    finally:
+        bt.LOCAL.sheet_view = prior
 
 
 MEMBER_HIDDEN = ("flagged", "excluded", "excluded_lines", "lag")
