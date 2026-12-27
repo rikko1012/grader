@@ -1462,7 +1462,8 @@ private final class HeldList:@unchecked Sendable {
         MemberServer.reset()
     }
     override func tearDown() async throws {
-        let said=await heard()
+        // A page that has left the screen can stop answering: then the line below, with the plan our server was asked for, never came.
+        let said:[String]=await within(5){await self.heard()} ?? ["no answer"]
         print("PURCHASE iOS \(UIDevice.current.systemVersion) \(name) page \(said) orders \(MemberServer.orders.map{$0.plan+" "+$0.store}) issue \(String(describing:session?.subscriptions.issue)) sold \((store?.allTransactions() ?? []).map{"\($0.identifier) \($0.purchaseDate.timeIntervalSince1970)"}) now \(Date().timeIntervalSince1970)")
         SubscriptionAccess.entitlement=SubscriptionAccess.listed
         SubscriptionAccess.statuses=SubscriptionAccess.asked
@@ -1477,6 +1478,11 @@ private final class HeldList:@unchecked Sendable {
         starting=nil
         session?.subscriptions.cancel()
         MemberServer.reset()
+        // A plan this case sold and never delivered is still unfinished, and the listener of the next case may hear of it: it would open there.
+        let _:Bool?=await within(6){
+            for await item in StoreKit.Transaction.unfinished {await item.unsafePayloadValue.finish()}
+            return true
+        }
         store?.resetToDefaultState()
         store?.clearTransactions()
     }
