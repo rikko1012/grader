@@ -44,12 +44,6 @@ def _limit(item, cs2):
     fact = s.get("offer_fact")
     if not isinstance(fact, dict):
         fact = {}
-    # A one-sided replacement must not inherit the last warm soccer grade
-    # while the new price has only past games and no exact forecast.
-    if rec.get("sport") == "soccer" and s.get("read_rev") == "history-only" and not s.get("forecast_at"):
-        import grade_every
-        if grade_every.enabled() and grade_every._soccer_decision(rec) == "history":
-            return 0.
     if (s.get("no_stake") == "model_zero" or s.get("chance_withheld") or s.get("source_hold") or s.get("reliability")
             or fact.get("chance_withheld") or fact.get("actionable") is False or fact.get("stake")):
         return 0.

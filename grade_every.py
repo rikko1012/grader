@@ -1306,12 +1306,6 @@ def _soccer_decision(rec):
         return "unavailable"
     if fact.get("kind") == "one_sided" and (fact.get("stake") or sc.get("units_model", sc.get("units")) == 0):
         return "payout"
-    # The price and past games may arrive before the one-sided forecast.
-    # Only that exact forecast can verify that the model's side is offered.
-    if (sc.get("read_rev") == "history-only" and not sc.get("forecast_at") and not fact
-            and rec.get("research_only") and not rec.get("view_only") and not rec.get("inventory_only")
-            and (sc.get("ga") == MARK or not (sc.get("side") or sc.get("grade") or sc.get("model_version")))):
-        return "history"
 
 
 def _restricted_view(rec, decision):
@@ -1329,16 +1323,7 @@ def _restricted_view(rec, decision):
     else:
         reason = {"pending": "The price changed. No grade for this line.",
                   "pair": "No combined goalkeeper forecast.",
-                  "history": "Only one side is offered. No forecast for this line. Stake 0U.",
                   "unavailable": "The model’s side is unavailable. Stake 0U."}[decision]
-        if decision == "history":
-            if s.get("ga") == MARK:
-                for k in ("ga", "ap", "pays_less", "stake_basis", "stake_until"):
-                    s.pop(k, None)
-                s.update(model_version=None, projection=None, range80=None)
-            if not s.get("hold"):
-                s.update(hold={"short": "Research", "reason": reason},
-                         validation={"kind": "history", "label": "Research", "detail": reason})
         s.update(grade=None)
         for k in ("featured", "model_grade", "letter_held", "sizing", "shown", "chance_basis"):
             s.pop(k, None)
