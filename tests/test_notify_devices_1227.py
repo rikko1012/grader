@@ -366,12 +366,12 @@ def test_a_phone_of_the_other_address_book_is_found_once_and_kept_there(tmp_path
     assert nd.send(tmp_path, A, NOTE)["gone"] == 1 and not nd.has(tmp_path, A)
 
 
-def test_a_bad_token_is_kept_when_the_other_book_could_not_say(tmp_path, phones):
-    phones[0].answer, phones[1].answer = lambda *a: (400, "BadDeviceToken"), lambda *a: (403, "BadEnvironmentKeyInToken")
+def test_a_bad_token_goes_unless_the_other_book_was_only_away(tmp_path, phones):
+    phones[0].answer, phones[1].answer = lambda *a: (400, "BadDeviceToken"), lambda *a: (503, "ServiceUnavailable")
     nd.register(tmp_path, A, "apns", TOKEN)
-    for _ in range(nd.BROKEN):
-        assert nd.has(tmp_path, A) and nd.send(tmp_path, A, NOTE)["failed"] == 1
-    assert not nd.has(tmp_path, A) and nd.remove(tmp_path, member=A) == 1
+    assert nd.send(tmp_path, A, NOTE)["failed"] == 1 and nd.has(tmp_path, A)
+    phones[1].answer = lambda *a: (403, "BadEnvironmentKeyInToken")                # our key is for production only: no more to learn there
+    assert nd.send(tmp_path, A, NOTE) == {"sent": 0, "gone": 1, "failed": 0} and not nd.has(tmp_path, A)
 
 
 def test_a_connection_apple_closed_is_opened_again(tmp_path, phones):

@@ -478,8 +478,8 @@ def _send_apns(row, msg, now):
             second = post(other)
             if second[0] == 200:
                 return "sent", other
-            if second[1] not in ("BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic"):     # nor does this one know (a key for production
-                return "refused", None                                                             # only): the phone stays, but it is counted
+            if second[0] == 429 or second[0] >= 500 or not second[0]:
+                return "failed", None                  # it could not say: the next message asks again
     except Exception as e:                          # noqa: BLE001 - no answer, or a key that cannot be read
         _said("Apple", type(e).__name__)
         return "failed", None
