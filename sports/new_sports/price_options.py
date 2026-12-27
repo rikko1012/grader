@@ -173,7 +173,7 @@ def _locks(doc):
     return locks
 
 
-def _extras(doc, block, room, now, previous, directory, deadline, max_rows, locks_from):
+def _extras(doc, block, room, now, previous, directory, deadline, max_rows, locks_from, nhl_handoff=None):
     from . import member
     at, sport = block["seen"], doc["sport"]
     primary = {_group(r["offer"]) for r in doc["rows"]}
@@ -242,11 +242,16 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 tmp["source_lock"] = lock
             bare.append(tmp)
     counts = doc.get("counts") if sport == "nhl" and directory is not None else None
+    college = doc.get("counts") if sport == "cfb" and directory is not None else None
+    if college is not None:
+        college["cfb_pp_candidates"] = len(bare)
     if counts is not None:
         counts["nhl_pp_candidates"] = len(bare)
         if period_count:
             counts.update(nhl_pp_1p_candidates=period_count, nhl_pp_1p_attempted=0, nhl_pp_1p_logs=0)
     if not bare or room < 400 or deadline <= time.monotonic():
+        if college is not None and bare:
+            college["cfb_pp_size_deferred" if room < 400 else "cfb_pp_time_deferred"] = len(bare)
         if counts is not None and bare:
             counts["nhl_pp_size_deferred" if room < 400 else "nhl_pp_time_deferred"] = len(bare)
             if period_count:
@@ -259,10 +264,21 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     try:
         metrics = {}
         options = {"nhl_prices": True, "metrics": metrics} if sport == "nhl" else {}
+        if sport == "nhl" and nhl_handoff is not None:
+            options["nhl_handoff"] = nhl_handoff
+        if sport == "cfb":
+            options = {"cfb_prices": True, "metrics": metrics}
         member_research.attach(directory, sport, bare, member._iso(now), room, deadline-time.monotonic(), **options)
+        if college is not None:
+            for name in ("history_time_deferred", "history_size_deferred", "cfb_elapsed_ms", "cfb_box_reads",
+                         "cfb_detail_reads", "history_read_errors", "split_read_errors"):
+                if name in metrics:
+                    key = "split_read_errors" if name == "split_read_errors" else name.split("_", 1)[1]
+                    college["cfb_pp_" + key] = metrics[name]
         if counts is not None:
-            for name in ("history_time_deferred", "history_size_deferred", "nhl_elapsed_ms", "nhl_box_reads",
-                         "nhl_detail_reads", "history_read_errors"):
+            for name in ("history_time_deferred", "history_size_deferred", "nhl_elapsed_ms", "nhl_cpu_ms", "nhl_box_reads",
+                         "nhl_detail_reads", "history_read_errors", "nhl_reused_box", "nhl_reused_detail",
+                         "nhl_bulk_players", "nhl_bulk_ms", "nhl_1p_no_score_packet"):
                 if name in metrics:
                     counts["nhl_pp_" + name.split("_", 1)[1]] = metrics[name]
             if period_count:
@@ -273,6 +289,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                     if tried < period_count and metrics.get("history_" + kind + "_deferred"):
                         counts["nhl_pp_1p_" + kind + "_deferred"] = period_count - tried
     except Exception:  # A broken optional history store must never block a fresh offer.
+        if college is not None:
+            college["cfb_pp_unavailable"] = len(bare)
         if counts is not None:
             counts["nhl_pp_unavailable"] = len(bare)
         # A failed read cannot establish that an earlier match is still valid.
@@ -305,6 +323,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         elif lock:
             entry[0] = None  # never drop an earlier lock to fit an optional market
     # A fresh join is authoritative, including missing, revised and void data.
+    if college is not None:
+        college["cfb_pp_logs"] = sum(bool(e[0] and e[2] and e[2][3]) for e in refs)
     if counts is not None:
         counts["nhl_pp_logs"] = sum(bool(e[0] and e[2] and e[2][3]) for e in refs)
         if period_count:
@@ -313,7 +333,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     return [r for r in out if r[0] is not None]
 
 
-def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previous=None, max_rows=7000, locks_from=None):
+def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previous=None, max_rows=7000, locks_from=None,
+           nhl_handoff=None):
     """Spend only the remaining room, after primary quotes and their histories."""
     doc.pop("pp_period_prices", None)
     if not sources and not (previous or {}).get("research_prices"):
@@ -357,7 +378,7 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                     current["other"] = list(wire.groups(doc["sport"],block["other"]))
                 else:
                     current["other"] = _extras(doc, block, spare, now, previous, directory, deadline,
-                                               max_rows, locks_from or previous)
+                                               max_rows, locks_from or previous, nhl_handoff)
             size = len(_encode(current)) + 32
             if size <= room and (main or current["other"]):
                 result[app] = current

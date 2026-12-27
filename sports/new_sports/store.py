@@ -118,6 +118,9 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
         opened = {}
         cached = {}
         windows = {}
+        relayed = {}
+        pp_metrics = None
+        pp_pages = None
         if sum(map(bool, (reuse_nhl, reuse_cfb, reuse_vlr))) > 1:
             raise ValueError("one sport per batch")
         reuse = "nhl" if reuse_nhl else "cfb" if reuse_cfb else "valorant" if reuse_vlr else None
@@ -161,6 +164,21 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                 if as_of == stamp and player in by_player:
                     return _unpack(by_player[player])
             con = snapshot(path)
+            if sport == "nhl" and limit == 40 and path in relayed:
+                stamp, at, packed = relayed[path]
+                # A fresh, independently pinned snapshot must still match. Do
+                # not trust the DB filename, game ID or cutoff by itself.
+                active = windows.get(path)
+                if (con is None or not con.in_transaction or active is None
+                        or active.stamp != stamp or active.sample != limit):
+                    relayed.pop(path)
+                elif as_of == at and player in packed:
+                    if pp_metrics is not None:
+                        field = "nhl_reused_" + ("detail" if path.parent.name == "splits" else "box")
+                        pp_metrics[field] = pp_metrics.get(field, 0) + 1
+                    if pp_pages is not None and pp_pages.path == path:
+                        return _unpack(packed.pop(player))
+                    return _unpack(packed[player])
             if sport == "cbb" and _cbb_events and as_of and con is not None and con.in_transaction:
                 return history(path, sport, player, limit, as_of=as_of, _snapshot=con, _cbb_events=_cbb_events)
             if con is not None and not con.in_transaction and reuse:
@@ -169,6 +187,14 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                 return history(path, sport, player, limit, as_of=as_of)
             if (sport == reuse and as_of and path in windows and limit == windows[path].sample
                     and isinstance(player, str) and player.startswith(sport + ":")):
+                if (pp_pages is not None and path == pp_pages.path and pp_pages.at == as_of
+                        and path not in cached and player.startswith("nhl:nhl:")):
+                    carried = relayed[path][2] if path in relayed else {}
+                    batch = pp_pages.take(windows[path], player, _instant(as_of), carried)
+                    if batch is not None:
+                        return _unpack(batch)
+                    if not con.in_transaction:
+                        return history(path, sport, player, limit, as_of=as_of)
                 hit = windows[path].single(player, _instant(as_of))
                 if hit is not None:
                     return _unpack(hit)
@@ -176,6 +202,35 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
 
         read.prime_nhl = prime_nhl
         if reuse_nhl:
+            def bind_nhl(pages, as_of, prices, metrics=None):
+                """Move the primary batch's packed rows into ONE price pass.
+
+                Never retain a reader, decoded row, identity, forecast or log.
+                At most two existing 128-player prime results. A build owns
+                its own dict, which is consumed even on a different cutoff.
+                """
+                nonlocal pp_metrics
+                if prices:
+                    pp_metrics = metrics
+                    for path, item in pages.items():
+                        if item[1] == as_of:
+                            relayed[path] = item
+                    pages.clear()
+                    return
+                pages.clear()
+                for path, (at, packed) in cached.items():
+                    active = windows.get(path)
+                    if (packed and at == as_of and active is not None and active.sample == 40
+                            and opened[path].in_transaction):
+                        pages[path] = active.stamp, at, packed
+            read.bind_nhl = bind_nhl
+
+            def plan_nhl(path, players, as_of, deadline):
+                nonlocal pp_pages
+                from . import nhl_window
+                pp_pages = nhl_window.PPReads(Path(path), players, as_of, deadline, pp_metrics)
+            read.plan_nhl = plan_nhl
+
             def retry_nhl(path, player, *, as_of, deadline):
                 """One direct read from the SAME pinned WAL view after a transient error.
 

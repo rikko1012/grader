@@ -48,14 +48,20 @@ def _revisions(rows, sport, player_id, before, known_by):
 
 
 def nhl_price_reader():
-    """One current skater's time-filtered boxes, local to one pinned read."""
+    return price_reader('nhl')
+
+
+def price_reader(sport):
+    """One current player's time-filtered boxes, local to one pinned read."""
+    if sport not in ('nhl', 'cfb'):
+        raise ValueError('unsupported price reader')
     previous = None
 
     def read(rows, o, proof, as_of):
         nonlocal previous
         market = o['stat']
-        parts = MARKETS['nhl'].get(market) or LOG_ONLY['nhl'].get(market)
-        if (o.get('sport') != 'nhl' or o.get('platform') != 'prizepicks' or o['scope'] != 'full_game'
+        parts = MARKETS[sport].get(market) or LOG_ONLY.get(sport, {}).get(market)
+        if (o.get('sport') != sport or o.get('platform') != 'prizepicks' or o['scope'] != 'full_game'
                 or not parts or len(parts) != 1 or number(o['line']) is None):
             raise ValueError('unsupported full-game price')
         # This runs only after the offer independently resolved. Reuse no
@@ -63,7 +69,7 @@ def nhl_price_reader():
         key = (proof['player_id'], proof['event_id'], proof.get('team_id'), proof.get('opponent_id'),
                o['player_id'], o['event_id'], o['team'], o['opponent'], o.get('role'), o['start'], as_of)
         if previous is None or previous[0] is not rows or previous[1] != key:
-            values = _revisions(rows, 'nhl', proof['player_id'], o['start'], as_of)
+            values = _revisions(rows, sport, proof['player_id'], o['start'], as_of)
             boxes = sorted((r for r in values if r['scope'] == 'full_game'),
                            key=lambda r: datetime.fromisoformat(r['start'].replace('Z', '+00:00')), reverse=True)
             previous = rows, key, boxes

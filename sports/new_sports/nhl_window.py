@@ -67,7 +67,73 @@ def prefetch_rest(window, roster, cutoff, deadline):
         connection.set_progress_handler(None, 0)
 
 
-def _read(con, players, cutoff, deadline, window=None):
+class PPReads:
+    """Group only adjacent cold full-game requests in one read transaction."""
+    def __init__(self, path, players, as_of, deadline, metrics):
+        self.path, self.at, self.deadline = path, as_of, deadline
+        self.metrics = metrics
+        self.players = tuple(dict.fromkeys(players))
+        self.index = {p: i for i, p in enumerate(self.players)}
+        self.cursor = 0
+        self.ready = {}
+
+    def take(self, active, player, cutoff, carried):
+        if player in self.ready:
+            return self.ready.pop(player)
+        pos = self.index.get(player, -1)
+        if pos < self.cursor or player in active.players or not active.wide:
+            return None
+        # Consume relayed slots before using them for another player. Never
+        # retain a second bulk result, even if a roster hint was ambiguous.
+        # Larger chunks can hit the deadline on slow volumes, leaving
+        # fewer completed full-game rows than a single-player reader.
+        room = min(10, MAX_PLAYERS - len(carried))
+        if room < 8:
+            return None
+        group = []
+        for pid in self.players[pos:pos + 96]:
+            if pid not in active.players and pid not in carried:
+                group.append(pid)
+                if len(group) == room:
+                    break
+        if len(group) < 8:
+            return None
+        now = time.monotonic()
+        if self.deadline - now < .35:
+            return None
+        self.ready.clear()
+        self.ready = pp_batch(active, group, cutoff, now + .24)
+        if self.metrics is not None:
+            self.metrics["nhl_bulk_ms"] = self.metrics.get("nhl_bulk_ms", 0) + round(1000 * (time.monotonic() - now))
+            self.metrics["nhl_bulk_players"] = self.metrics.get("nhl_bulk_players", 0) + len(self.ready)
+        # A timeout, large result or unsupported schema falls back ONCE.
+        # A hot loop of failed lookups would displace ordinary histories.
+        self.cursor = self.index[group[-1]] + 1 if self.ready else len(self.players)
+        return self.ready.pop(player, None)
+
+
+def pp_batch(window, players, cutoff, deadline):
+    """A small read from the active NHL snapshot, without writing a new cache.
+
+    A cold alternative line must not decode seasons of unused observations or
+    displace a primary skater in the disk window. Retain the same eligibility,
+    import timestamps, rowid order and ranking as the ordinary bulk reader.
+    """
+    con = window.con
+    if (not window.wide or window.sport != "nhl" or not con.in_transaction
+            or not 8 <= len(players) <= 32 or not cutoff or time.monotonic() >= deadline):
+        return {}
+    con.set_progress_handler(lambda: int(time.monotonic() >= deadline), 512)
+    try:
+        rows = _read(con, players, cutoff, deadline, window, retain=False)
+        return rows if con.in_transaction and time.monotonic() < deadline else {}
+    except (sqlite3.Error, OSError, ValueError):
+        return {}
+    finally:
+        con.set_progress_handler(None, 0)
+
+
+def _read(con, players, cutoff, deadline, window=None, *, retain=True):
     # Pull just this slate's observations in physical order within one WAL view.
     marks = ",".join("?" for _ in players)
     # Unfiltered source rows can be re-ranked at a later cutoff without ever
@@ -82,7 +148,7 @@ def _read(con, players, cutoff, deadline, window=None):
     recent = {}
     needed = set()
     nbytes = 0
-    slim = sport == "nhl" and getattr(window, "wide", False) and len(players) > 64
+    slim = sport == "nhl" and getattr(window, "wide", False) and (not retain or len(players) > 64)
     column = "rowid" if slim else "payload"
     sql = f"""SELECT rowid,player,event,scope,start,observed,revision,{column}
               FROM observations WHERE rowid IN (
@@ -107,7 +173,9 @@ def _read(con, players, cutoff, deadline, window=None):
                 imported[rev] = stamp
     if slim:
         needed.clear()
-        return _ranked(con, recent, imported, players, cutoff, window, deadline)
+        if retain:
+            return _ranked(con, recent, imported, players, cutoff, window, deadline)
+        return _ranked(con, recent, imported, players, cutoff, window, deadline, retain=False)
     out = {}
     for player in players:
         if time.monotonic() >= deadline:
@@ -119,7 +187,7 @@ def _read(con, players, cutoff, deadline, window=None):
     return out
 
 
-def _ranked(con, recent, imported, players, cutoff, window, deadline):
+def _ranked(con, recent, imported, players, cutoff, window, deadline, *, retain=True):
     # Do not decode a full season of boxes only to discard all but 40.
     # Keep all revisions if a later cutoff could change the ranking.
     wanted, chosen, trimmed = set(), {}, {}
@@ -153,7 +221,8 @@ def _ranked(con, recent, imported, players, cutoff, window, deadline):
         if time.monotonic() >= deadline:
             return {}
         values = [(*r[:6], payload[r[4]], r[7]) for r in chosen.pop(player)]
-        window.cache(player, values, cutoff, before_trim=trimmed.get(player, 0))
+        if retain:
+            window.cache(player, values, cutoff, before_trim=trimmed.get(player, 0))
         out[player] = select(values, cutoff)
     return out
 

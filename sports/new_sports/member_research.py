@@ -179,11 +179,35 @@ def _pp_tail(rows):
         keep.add(k)
 
     def rank(k):
-        return (k not in keep or k not in detail, k not in keep, -len(later[k]), -last.get(k, -1))
+        # Old split packets can still prove shots. Among equally warm
+        # groups, visit skaters with a usable legacy market first.
+        shots = any(r["offer"]["stat"] == "shots_on_goal" for r in later[k])
+        return (k not in keep or k not in detail, k not in keep, not shots, -len(later[k]), -last.get(k, -1))
 
     full = rows[:max(last.values()) + 1]
     periods = [r for k in sorted(later, key=rank) for r in later[k]]
     return full + periods, {first_id[k] for k in keep}
+
+
+def _pp_order_hint(rows, players):
+    """Suggest page locality only. Never use these names to attach evidence."""
+    roster = {}
+    for p in players:
+        pid = p.get("id")
+        if not isinstance(pid, str) or not pid.startswith("nhl:nhl:"):
+            continue
+        for alias in identity.player_keys(p, espn=False):
+            if roster.setdefault(alias, pid) != pid:
+                roster[alias] = None
+    seen = {}
+    for row in rows:
+        o = row["offer"]
+        if o.get("platform") != "prizepicks" or o.get("scope") != "full_game":
+            continue
+        pid = roster.get(identity.key(o.get("player")))
+        if pid:
+            seen[pid] = None
+    return list(seen)
 
 
 def _nhl_readers(read, slots, reserve, reserved=0):
@@ -217,15 +241,21 @@ def _nhl_repeats(rows):
 
 
 def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
-           form_deadline=None, pending_hockey=None, nhl_prices=False):
+           form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False, nhl_handoff=None):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
     with store.history_batch(reuse_nhl=(sport == "nhl"), reuse_cfb=(sport == "cfb")) as history:
-        return _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs,
-                       form_deadline, pending_hockey, nhl_prices)
+        bind = getattr(history, "bind_nhl", None) if sport == "nhl" and nhl_handoff is not None else None
+        if bind and nhl_prices:
+            bind(nhl_handoff, as_of, True, metrics)
+        result = _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs,
+                         form_deadline, pending_hockey, nhl_prices, cfb_prices)
+        if bind and not nhl_prices:
+            bind(nhl_handoff, as_of, False)
+        return result
 
 
 def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
-            form_deadline=None, pending_hockey=None, nhl_prices=False):
+            form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False):
     from . import splits
     path = directory / "history.db"
     split_db = directory / "splits" / "history.db"
@@ -295,6 +325,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # Alternate-only rows transport a log and an event lock. H2H and
     # line-specific card summaries never cross this wire.
     price_reader = research.nhl_price_reader() if nhl_prices and sport == "nhl" else None
+    if sport == "cfb" and cfb_prices:
+        price_reader = research.price_reader("cfb")
     tags = {} if price_reader else _history_tags(events)
     memo = {}
     split_pairs = []
@@ -381,6 +413,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if large_nhl and nhl_prices and split_ready and not reserve:
         ordered, keep = _pp_tail(ordered)
         reserve, assigned = set(), set()
+    if (large_nhl and nhl_prices and hasattr(history, "plan_nhl") and end - time.monotonic() >= .5
+            and os.getenv("SPORTS_NHL_PP_BATCH_1226", "1") == "1"):
+        history.plan_nhl(path, _pp_order_hint(ordered, players), as_of, end)
     prior_games, box_reads = _nhl_readers(read_prior, 96 if split_ready else 24, reserve, len(keep))
     split_games, detail_reads = _nhl_readers(read_split, 96, reserve, len(keep))
     finish_end = wait_end
@@ -540,6 +575,16 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                                 or not proof.get("team_id") or not proof.get("opponent_id")
                                 or proof["team_id"] == proof["opponent_id"]):
                             continue
+                if period and o.get("stat") in ("goals", "assists", "points"):
+                    # Old shot-only packets cannot prove a score or zero.
+                    # A packet is necessary, never sufficient. A full join
+                    # and all the original checks still run for any score.
+                    facts = split_games(pid)
+                    if not any(isinstance((x.get("context") or {}).get("first_period_score"), list) for x in facts):
+                        if metrics is not None and facts:
+                            name = "nhl_1p_no_score_packet"
+                            metrics[name] = metrics.get(name, 0) + 1
+                        continue
                 card = {"games": splits.games(sport, o, proof, prior_games(pid), split_games(pid), as_of,
                                                _pairs=split_pairs, pp_research=period)}
             elif final:
@@ -547,7 +592,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 card = {"games":final_values.games(o,proof,prior_games(pid),as_of)}
             elif extra:
                 card = {"games":cod_extra.card(o,proof,prior_games,titles[eid],as_of,scores)}
-            elif price_reader and o["scope"] == "full_game":
+            elif (price_reader and o["scope"] == "full_game"
+                  and (sport == "nhl" or len(research.MARKETS["cfb"].get(o["stat"], ())) == 1)):
                 card = {"games": price_reader(prior_games(pid), o, proof, as_of)}
             else:
                 card = research.card(prior_games(pid), sport, pid, o["stat"], o["line"], o["scope"],
@@ -621,7 +667,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     row["link"] = link
                 room -= needed
                 attached += 1
-                if (sport == "cfb" and point and o["scope"] == "full_game"
+                if (sport == "cfb" and point and o["scope"] == "full_game" and (not cfb_prices or o.get("variant") == "standard")
                         and o["stat"] in ("pass_yds", "pass_rush_yds") and len(qb) < 96):
                     if pid not in qb_history and qb_room > 0:
                         prior = prior_games(pid)  # still in the same player's memoized read
@@ -637,6 +683,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         metrics["nhl_cpu_ms"] = int(1000 * (process_time() - cpu_start))
         metrics["nhl_box_reads"] = sum(read.cache_info().misses for read in box_reads)
         metrics["nhl_detail_reads"] = sum(read.cache_info().misses for read in detail_reads)
+    if sport == "cfb" and cfb_prices and metrics is not None:
+        metrics["cfb_elapsed_ms"] = int(1000 * (time.monotonic() - started))
+        metrics["cfb_box_reads"] = sum(read.cache_info().misses for read in box_reads)
+        metrics["cfb_detail_reads"] = sum(read.cache_info().misses for read in detail_reads)
     if locks:
         for row in rows:
             o = row["offer"]
