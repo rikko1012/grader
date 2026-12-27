@@ -204,6 +204,9 @@ class Observer:
         self.nfl_kickers = {}
         self.confirmed_quarters = set()
         self.nba_clocks = {}
+        self.nba_period_clocks = {}
+        self.nba_early_proofs = None
+        self.nba_early = os.getenv('SPORTS_PP_EARLY_NBA_1227', '1') == '1'
         self.nba_single_ids = set()
         self.nba_flagged_clocks = {}
         self.punter_refs = {}
@@ -294,6 +297,17 @@ class Observer:
                 sides,
                 a.get('is_live') is False and a.get('in_game') is False and a.get('end_time') is None,
             )
+            # Only the individual, pregame NBA clock exception needs these
+            # additional small proof fields. Standard full games use nba_clocks.
+            if (self.nba_early and a.get("league_ppid") == "NBA" and offer[-1]
+                    and a.get("is_promo") is False and a.get("projection_type") == "Single Stat"
+                    and isinstance(a.get("description"), str) and 0 < len(a["description"]) <= 48
+                    and ((special and a.get("event_type") == "team" and not a["description"].endswith(" 1Q"))
+                         or (a.get("event_type") == "team_with_duration" and a["description"].endswith(" 1Q")))
+                    and isinstance(a.get("game_id"), str) and len(a["game_id"]) <= 90
+                    and all(re.fullmatch(r"[1-9][0-9]{0,19}", x) for x in (offer[0], offer[2][1], offer[3][1]))
+                    and len(self.nba_period_clocks) < 12000):
+                self.nba_period_clocks[offer[0]] = (a["game_id"], a["description"])
             if special:
                 self.ladder_buffer.append((kind, offer))
                 if (kind == "goblin" and a.get("league_ppid") == "NFL"
@@ -432,6 +446,47 @@ class Observer:
                 )
             )
 
+    def _nba_early_ok(self, t, at, scope, opp, ladder, stat, label):
+        """An NBA prop can close ten minutes BEFORE the delayed game clock.
+        Require another current standard quote for this exact player, game,
+        league and period at the fixture clock. Never move the prop forward.
+        """
+        if self.nba_early_proofs is None:
+            # Build once, only on feeds which actually contain the discrepancy.
+            seen = Counter(q[0] for q in self.buffer)
+            seen.update(q[0] for _, q in self.ladder_buffer or ())
+            anchors = {}
+            for q in self.buffer:
+                key, league, person, game, dur = q[:5]
+                stamp = self.nba_clocks.get(key) or self.nba_period_clocks.get(key)
+                if not stamp or seen[key] != 1 or not self.nba_clocks.get(game):
+                    continue
+                try:
+                    # Exact clock only. No shifted offer can ever confirm another.
+                    begins = self.refs[game][0]
+                    if (self.refs[person][3] is not False or not q[-1] or not q[8]
+                            or q[8] != begins or self.refs[game][1] != "created"):
+                        continue
+                    _, row = self._pp_row(q, at)
+                    if (row[14] or row[10] not in ("full_game", "q1") or not row[8]
+                            or row[11] <= 0 or not row[12] or not row[13]):
+                        continue
+                    suffix = " 1Q" if row[10] == "q1" else ""
+                    if stamp == (self.nba_clocks[game], row[6] + suffix):
+                        anchors.setdefault(q[1:5], set()).add(row[8])
+                except (KeyError, ValueError, TypeError, AttributeError, IndexError, OverflowError):
+                    continue
+            self.nba_early_proofs = anchors, {k for k, n in seen.items() if n > 1}
+        anchors, repeats = self.nba_early_proofs
+        stamp = self.nba_clocks.get(t[0]) or self.nba_period_clocks.get(t[0])
+        suffix = " 1Q" if scope == "q1" else ""
+        if t[0] in repeats or not stamp or stamp != (self.nba_clocks.get(t[3]), opp + suffix):
+            return False
+        stats = anchors.get(t[1:5])
+        # An alternate needs a distinct standard quote. A standard must be
+        # corroborated by a different stat, not just a changed line.
+        return bool(stats and (ladder or stats - {stat_key("nba", stat, label, True, False)}))
+
     def _pp_row(self, t, at, refs=None, tips=None, halves=None, single_tips=None):
         refs = self.refs if refs is None else refs
         key, league, person, game, dur, stat, label, n, start, sides, upcoming = t
@@ -452,6 +507,12 @@ class Observer:
             status == "created" and self.created and upcoming and fixture_league == match[1]
             and player_league == refs[league] and not cross
         )
+        stat = atom(stat)
+        if stat[:2] in PARTS and stat[2:3] == " ":
+            if scope != PARTS[stat[:2]]:
+                raise ValueError("conflicting duration")
+            stat = stat[3:]
+        label = label or stat
         start = timestamp(start)
         # This is the exact JSON:API game id for this offer, not a fuzzy schedule join.
         # Some NBA props carry the tip clock instead of the fixture clock.
@@ -492,6 +553,16 @@ class Observer:
             start = scheduled
         elif created_ok and lg == "nba" and scheduled and start == scheduled + 600:
             start = scheduled
+        elif (self.nba_early and created_ok and lg == "nba" and scheduled and start == scheduled - 600
+              and start > at and scope in ("full_game", "q1") and combo is False and team in (away, home)
+              and away and home and away != home and self.nba_clocks.get(game)
+              and (scope == "full_game" or key in self.nba_period_clocks)
+              and (datetime.fromisoformat(begins.replace("Z", "+00:00"))
+                   - datetime.fromisoformat(t[8].replace("Z", "+00:00"))).total_seconds() == 600
+              and self._nba_early_ok(t, at, scope, home if team == away else away,
+                                     refs is self.ladder_refs, stat, label)):
+            # Fixture moved later. Only this quote's earlier lock is effective.
+            scheduled = start
         if (
             not start
             or start <= at
@@ -509,12 +580,6 @@ class Observer:
             if team not in (away, home):
                 raise ValueError("team")
             opp = home if team == away else away
-        stat = atom(stat)
-        if stat[:2] in PARTS and stat[2:3] == " ":
-            if scope != PARTS[stat[:2]]:
-                raise ValueError("conflicting duration")
-            stat = stat[3:]
-        label = label or stat
         return lg, make_row(
             key,
             start,

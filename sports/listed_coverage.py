@@ -18,7 +18,7 @@ PP, UD = listed.APPS
 MAX_CHOICES = 24000                 # per league, including optional prices
 MAX_STATUS = 4096
 FIELDS = ("received","inactive","no_side","disabled","invalid","duplicate","truncated",
-          "expected","published","same","missing","unexpected","changed","incomplete","started_fixture")
+          "expected","published","same","missing","unexpected","changed","incomplete","started_fixture","locked_fixture")
 FAILURES = ("invalid","duplicate","truncated","missing","unexpected","changed","incomplete","source_gap")
 
 
@@ -54,6 +54,7 @@ class Read:
         self.unlabelled_n = 0
         self.period_ids = {lg: {} for lg in listed.LEAGUES}
         self.live_games = {}
+        self.early_locks = {}
 
     def accept(self, k, r):
         """Observe before any optional parser filtering, in the existing stream."""
@@ -111,6 +112,16 @@ class Read:
                 league = r["relationships"]["league"]["data"]
                 if league["type"] == "league" and league.get("id"):
                     self.period_ids[lg][rid] = a["game_id"], _name(str(league["id"]))
+            if (self.book == PP and lg == "nba" and not isinstance(terms, str)
+                    and rid not in self.pending[lg] and 0 < terms[-1] - self.at <= 600
+                    and a.get("is_live") is False and a.get("in_game") is False
+                    and a.get("is_promo") is False and a.get("end_time") is None
+                    and a.get("event_type") in ("team", "team_with_duration", "combo")
+                    and isinstance(a.get("game_id"), str) and a["game_id"].startswith("NBA_game_")
+                    and 9 < len(a["game_id"]) <= 90 and len(self.early_locks) < 4096):
+                league = r["relationships"].get("league", {}).get("data") or {}
+                if league.get("type") == "league" and league.get("id"):
+                    self.early_locks[rid] = (a["game_id"], str(league["id"]), a["event_type"], a["start_time"])
             self._keep(lg,rid,terms)
         except (AttributeError, ValueError, KeyError, TypeError, IndexError, OverflowError):
             if lg in self.counts:
@@ -132,10 +143,11 @@ class Read:
 
     def _pp(self, r, a):
         kind = a.get("odds_type")
+        quoted = listed.timestamp(a.get("start_time"))
         if (kind not in ("standard","goblin","demon") or a.get("status") != "pre_game"
                 or a.get("is_live") or a.get("in_game") or a.get("is_promo")
                 or a.get("flash_sale_line_score") is not None
-                or (listed.timestamp(a.get("start_time")) or 0) <= self.at):
+                or (quoted or 0) <= self.at):
             return "inactive"
         if kind != "standard" and not ladders.enabled():
             return "disabled"
@@ -154,7 +166,7 @@ class Read:
             raw = raw[3:]
         return (kind, ref("game"), ref("new_player"), ref("duration"), raw,
                 _name(a.get("stat_display_name") or raw), listed.num(a.get("line_score")),
-                True if "over" in sides else None, True if "under" in sides else None)
+                True if "over" in sides else None, True if "under" in sides else None, quoted)
 
     def _ud(self, lg, r, link, game):
         from .adapters import _ud_scope
@@ -193,7 +205,7 @@ class Read:
             count["unexpected"] += 1
             return
         if self.book == PP:
-            variant,gid,pid,dur,raw,label,value,over,under = terms
+            variant,gid,pid,dur,raw,label,value,over,under,quoted = terms
             refs = self.obs.refs if variant=="standard" else self.obs.ladder_refs
             game = refs[("game",gid)]
             player = refs[("new_player",pid)]
@@ -204,6 +216,11 @@ class Read:
                 duo = True
             stat = listed.stat_key(lg,raw,label,True,duo)
             start = listed.timestamp(game[0])
+            # Audit the quote's original, earlier lock independently of
+            # the collector. The later fixture must never reopen its price.
+            if (lg == "nba" and start and game[1] == "created" and not duo
+                    and scope in ("full_game", "q1") and start - quoted == 600):
+                start = quoted
             terms = variant,gid,pid,scope,stat,label,value,over,under,start,start
         actual = (kind,row[2],row[3],row[10],row[8],row[9],row[11],row[12],row[13],
                   row[1],row[15] if len(row)==16 else row[1])
@@ -211,11 +228,48 @@ class Read:
         matches = actual == terms and all((terms[i] is True)==(actual[i] is True) for i in (7,8))
         count["same" if matches else "changed"] += 1
 
+    def _locked_nba(self):
+        # A quote can still say pre_game for ten minutes after the verified
+        # fixture lock. It is closed under our existing earlier-clock rule,
+        # but this is not evidence of play. A leaked price is still unexpected.
+        from datetime import datetime
+
+        for rid, (external, league, kind, quote) in self.early_locks.items():
+            terms = self.pending["nba"].get(rid)
+            if not terms:
+                continue
+            refs = self.obs.refs if terms[0] == "standard" else self.obs.ladder_refs
+            fixture = ("game", terms[1])
+            game = refs.get(fixture)
+            player = refs.get(("new_player", terms[2]))
+            tab = refs.get(("league", league))
+            scope = listed.DURATIONS.get(refs.get(("duration", terms[3])))
+            match = listed.PP_NAMES.fullmatch(tab or "")
+            if (not game or game[1] != "created" or game[4] or game[5] != "NBA"
+                    or external != self.obs.nba_clocks.get(fixture)
+                    or not match or match[1] != "NBA" or not player or player[4] != tab
+                    or listed.PARTS.get(match[2], "full_game") != scope
+                    or (kind == "team_with_duration") != bool(match[2])
+                    or not game[2] or not game[3] or game[2] == game[3]):
+                continue
+            scheduled = listed.timestamp(game[0])
+            if not scheduled or not (scheduled <= self.at < terms[-1] == scheduled + 600):
+                continue
+            if (datetime.fromisoformat(quote.replace("Z", "+00:00"))
+                    - datetime.fromisoformat(game[0].replace("Z", "+00:00"))).total_seconds() != 600:
+                continue
+            del self.pending["nba"][rid]
+            self.counts["nba"]["expected"] -= 1
+            self.counts["nba"]["inactive"] += 1
+            self.counts["nba"]["locked_fixture"] += 1
+
     def _check(self, root, lg):
         """Read the bytes after the writer's own capacity and atomic replace decisions."""
         path = listed._path(root,lg,self.book)
         if self.obs.failed or path.stat().st_size > listed.MAX_BYTES:
             raise ValueError("incomplete")
+        if self.book == PP and lg == "nba" and self.early_locks:
+            self._locked_nba()
         if self.book == PP and self.live_games:
             for rid, (external, league) in self.period_ids[lg].items():
                 terms = self.pending[lg].get(rid)
@@ -306,10 +360,10 @@ def status(root, sources, now=None):
                 raise ValueError("old")
             for lg in listed.LEAGUES:
                 raw_counts = d["sports"][lg]
-                c = {k:raw_counts.get(k, 0) if k == "started_fixture" else raw_counts[k] for k in FIELDS}
+                c = {k:raw_counts.get(k, 0) if k in ("started_fixture", "locked_fixture") else raw_counts[k] for k in FIELDS}
                 if any(type(v) is not int or not 0 <= v <= 100000 for v in c.values()):
                     raise ValueError("counts")
-                if (c["started_fixture"] > c["inactive"] or c["received"]!=sum(c[k] for k in FIELDS[1:8]) or (not c["incomplete"] and
+                if (c["started_fixture"] + c["locked_fixture"] > c["inactive"] or c["received"]!=sum(c[k] for k in FIELDS[1:8]) or (not c["incomplete"] and
                         (c["published"]!=c["same"]+c["changed"]+c["unexpected"] or
                          c["expected"]!=c["same"]+c["changed"]+c["missing"]))):
                     raise ValueError("accounting")
