@@ -275,6 +275,8 @@ private final class ListLog:@unchecked Sendable {
     private var looked=false
     private var heldSale:HeldSale?
     private var store:SKTestSession!
+    private static var answered=false        // the test store has answered in this run of the app
+    private var over=false                   // XCTest has begun to tidy up. After a failed check an async case still runs on, beside that.
     private var session:GraderSession!
     private var page:WKWebView!
     private var access:SubscriptionAccess {session.subscriptions}
@@ -991,6 +993,33 @@ private final class ListLog:@unchecked Sendable {
         XCTAssertEqual(MemberServer.ways,["asked"])
         XCTAssertEqual(bought,1)
     }
+    /// All of Apple's records on the phone are blank and somebody with a running plan taps the other one: Apple's sheet comes up, and what it sells is a change of
+    /// plan. As in the App Store, monthly is level 1 and yearly level 2: monthly to yearly starts at the next renewal, yearly to monthly at once.
+    private func changes(from old:AccessPlan,to new:AccessPlan) async throws {
+        try await boughtBefore(old)
+        SubscriptionAccess.entitlement=Self.noted{_ in nil}
+        SubscriptionAccess.statuses={_ in []}
+        SubscriptionAccess.records={_ in []}
+        try await tap(new)
+        try await until("the end of the change"){
+            let last=await self.heard().last ?? ""
+            return (last=="opening" || last=="cancelled" || last.hasPrefix("failed") || last.hasPrefix("pending")) && !self.access.busy
+        }
+        let said=await heard()
+        let sales=store.allTransactions().map{"\($0.productIdentifier.split(separator:".").last ?? "?") state \($0.state.rawValue)"}
+        print("PURCHASE CHANGE iOS \(UIDevice.current.systemVersion) \(old.rawValue) to \(new.rawValue): page \(said), our server got \(MemberServer.orders.map(\.plan)), Apple's record \(sales)")
+        // Whichever plan Apple names, somebody who has paid for one stands on the board, and one plan was sent to our server.
+        XCTAssertEqual(said.last,"opening")
+        XCTAssertEqual(MemberServer.orders.count,1)
+    }
+    func testMonthlyToYearlyKeepsTheBoardOpen() async throws {
+        try await needsSimulatedErrors()        // the same stores do not answer a purchase of a running plan
+        try await changes(from:.monthly,to:.yearly)
+    }
+    func testYearlyToMonthlyKeepsTheBoardOpen() async throws {
+        try await needsSimulatedErrors()
+        try await changes(from:.yearly,to:.monthly)
+    }
     func testTwoQuickTapsBuyOnce() async throws {
         let before=session.revision
         try await tap(.monthly,times:2)
@@ -1544,6 +1573,7 @@ private final class ListLog:@unchecked Sendable {
         noAppleSignIn()
         try await Task.sleep(for:.seconds(5))          // a sale counts as new from three seconds before the tap on
         leavesPlanOut()
+        SubscriptionAccess.records={_ in []}          // they would open the board before Apple's sheet
         SubscriptionAccess.statuses={_ in nil}
         SubscriptionAccess.pauses=[3,3,3,3]
         let held=holdSale(sells:false),before=session.revision
@@ -2225,7 +2255,8 @@ private final class ListLog:@unchecked Sendable {
     override func setUp() async throws {
         continueAfterFailure=false
         // A wait has to end before the case does, or nobody reads what it waited for. On iOS 18.6 the start of a case took 90 s, and one wait has 150.
-        executionTimeAllowance=Self.patience>100 ? 480:240
+        over=false
+        executionTimeAllowance=Self.answered ? (Self.patience>100 ? 480:240):600
         // Kept by the phone, so a case that crashed under it left it on: then no plan opened the board by itself in all cases after it (iOS 18.6, Dec 27).
         UserDefaults.standard.removeObject(forKey:PhoneSignIn.manualKey)
         MemberServer.install()
@@ -2251,8 +2282,17 @@ private final class ListLog:@unchecked Sendable {
         session.showPlans=false
         session.signedOut=true
         access.cancel()
-        var emptyOnce=false
-        try await until("no plan left over from the case before",seconds:60){
+        var emptyOnce=false,handed=Date()
+        // On a new phone the test store can take minutes for its first answer (iOS 18.6: 60 s were not enough for the first four cases of a run).
+        // That is waited for once, and the file is handed in again meanwhile.
+        try await until("no plan left over from the case before",seconds:Self.answered ? 60:300){
+            if !Self.answered,Date().timeIntervalSince(handed)>30 {
+                handed=Date()
+                if let again=try? SKTestSession(contentsOf:file) {
+                    again.resetToDefaultState();again.clearTransactions();again.disableDialogs=true
+                    self.store=again
+                }
+            }
             let list=SubscriptionAccess.listed
             let left:Bool?=await within(6){await list(nil) != nil}
             // A timeout is not evidence of an empty entitlement list. A prior
@@ -2266,7 +2306,7 @@ private final class ListLog:@unchecked Sendable {
                 self.store.clearTransactions()
                 return false
             }
-            if emptyOnce{return true}
+            if emptyOnce{Self.answered=true;return true}
             emptyOnce=true
             return false
         }
@@ -2295,13 +2335,13 @@ private final class ListLog:@unchecked Sendable {
         MemberServer.reset()
     }
     override func tearDown() async throws {
+        over=true
         // A page that has left the screen can stop answering: then the line below, with the plan our server was asked for, never came.
         let said:[String]=await within(5){await self.heard()} ?? ["no answer"]
         print("PURCHASE iOS \(UIDevice.current.systemVersion) \(name) page \(said) orders \(MemberServer.orders.map{$0.plan+" "+$0.store}) issue \(String(describing:session?.subscriptions.issue)) sold \((store?.allTransactions() ?? []).map{"\($0.identifier) \($0.purchaseDate.timeIntervalSince1970)"}) now \(Date().timeIntervalSince1970)")
         SubscriptionAccess.entitlement=SubscriptionAccess.listed
         SubscriptionAccess.statuses=SubscriptionAccess.asked
         SubscriptionAccess.records=SubscriptionAccess.kept
-        SubscriptionAccess.sale={try await $0()}
         SubscriptionAccess.grace=600;SubscriptionAccess.pauses=[10,10,20,20,30]
         SubscriptionAccess.syncPurchases={try await AppStore.sync()}
         watching=nil
@@ -2487,6 +2527,7 @@ private final class ListLog:@unchecked Sendable {
     }
     /// Nobody is signed in, and a page of our own address is open. It only writes down what the app tells it.
     private func signedOutPage() async throws {
+        try going()
         await loseSession()
         try await until("no sheet of ours"){self.session.presenter?.presentingViewController==nil && self.session.web.window != nil}
         page=session.web
@@ -2703,14 +2744,17 @@ private final class ListLog:@unchecked Sendable {
     }
     /// Simulators before iOS 26 run several times slower on GitHub's Macs.
     nonisolated private static let patience:Double={if #available(iOS 26,*){return 45};return 150}()
+    /// A case that has failed ends here, before it touches a session that is gone by now: that stopped the app (iOS 18.6, Dec 27).
+    private func going() throws {if over{throw TooSlow(what:"the case is over")}}
     private func until(_ what:String,seconds:Double=PurchaseTests.patience,_ ready:@MainActor () async -> Bool) async throws {
         let end=Date().addingTimeInterval(seconds)
         while Date()<end {
+            try going()
             if await ready(){return}
             try await Task.sleep(for:.milliseconds(100))
         }
         let told=await heard()
-        XCTFail("Waited \(Int(seconds)) s for: \(what). Page \(told). \(progressNote)")
+        XCTFail("Waited \(Int(seconds)) s for: \(what). Page \(told). Opens by itself \(PhoneSignIn.automatic). \(progressNote)")
         throw TooSlow(what:what)
     }
 }
