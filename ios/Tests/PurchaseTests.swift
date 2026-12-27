@@ -92,6 +92,7 @@ final class MemberServer:URLProtocol {
             let renewing=request.value(forHTTPHeaderField:"X-PropGrader-Renew")=="1"
             let session=request.value(forHTTPHeaderField:"Cookie"),opening=request.value(forHTTPHeaderField:"X-PropGrader-Open")
             Self.lock.withLock{Self.came.append(renewing ? "renew":opening != nil ? "open":"asked")}
+            SubscriptionAccess.diag("exchange at our server: \(renewing ? "renew":opening != nil ? "open":"asked")")
             // Like the server: only this one value, and never together with a session.
             if let opening,opening != "1" || renewing || session != nil {answer(url,400,[:],[:]);return}
             if Self.lock.withLock({Self.broken}) {answer(url,503,[:],[:]);return}
@@ -436,6 +437,22 @@ private final class ListLog:@unchecked Sendable {
         XCTAssertEqual(now?.value,member.value)
         XCTAssertTrue(MemberServer.orders.isEmpty && !session.showPlans)
     }
+    /// DIAGNOSIS ONLY.
+    private func probe(_ what:String) async throws {
+        SubscriptionAccess.diag("RESULT \(what) replies \(MemberServer.replies) ways \(MemberServer.ways) list \(ListLog.shared.words) issue \(String(describing:access.issue)) busy \(access.busy)")
+        let kept=MemberServer.replies,start=Date()
+        for turn in 0..<40 {
+            let asked=Date()
+            let named:Bool?=await within(10){await SubscriptionAccess.listed(nil) != nil}
+            let took=String(format:"%.2f",Date().timeIntervalSince(asked))
+            let last:Bool?=await within(10){if case .verified?=await StoreKit.Transaction.latest(for:AccessPlan.monthly.product){return true};return false}
+            let open:Int?=await within(10){var n=0;for await _ in StoreKit.Transaction.unfinished{n+=1};return n}
+            SubscriptionAccess.diag("probe \(what) \(turn) after \(String(format:"%.2f",Date().timeIntervalSince(start))) s: list \(named.map{$0 ? "plan":"empty"} ?? "silent") in \(took) s, latest(for:) \(last.map{$0 ? "plan":"none"} ?? "silent"), unfinished \(open.map(String.init) ?? "silent")")
+            if named==true && turn>=5 || Date().timeIntervalSince(start)>90{break}
+            try await Task.sleep(for:.milliseconds(500))
+        }
+        SubscriptionAccess.diag("AFTER \(what) replies then \(kept) now \(MemberServer.replies) ways \(MemberServer.ways) issue \(String(describing:access.issue))")
+    }
     private func putDifferentAppleSession() async throws ->String {
         let headers=["Set-Cookie":"cs2s=apple.test-other; Path=/; Max-Age=3600; Secure; HttpOnly"]
         let other=try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields:headers,for:Site.memberRoot).first)
@@ -450,7 +467,10 @@ private final class ListLog:@unchecked Sendable {
         UserDefaults.standard.set(true,forKey:"pg.apple.awaiting")
         MemberServer.reply(.otherMember)
         let before=session.revision
+        SubscriptionAccess.diag("case asks: list so far \(ListLog.shared.words) replies \(MemberServer.replies)")
         await access.collect(quiet:true)
+        // DIAGNOSIS: what is known at this moment, and when Apple's list names the plan.
+        try await probe("late")
         let active=await session.memberCookie()
         XCTAssertEqual(active?.value,other)
         XCTAssertEqual(session.revision,before)
@@ -1137,7 +1157,10 @@ private final class ListLog:@unchecked Sendable {
         access.issue = .pending
         MemberServer.reply(.otherMember)
         let before=session.revision
+        SubscriptionAccess.diag("case asks: list so far \(ListLog.shared.words) replies \(MemberServer.replies)")
         await access.checkApproval(reviewPlans:true)
+        // DIAGNOSIS: what is known at this moment, and when Apple's list names the plan.
+        try await probe("checking")
         let active=await session.memberCookie()
         XCTAssertEqual(active?.value,other)
         XCTAssertEqual(session.revision,before)
@@ -2093,6 +2116,7 @@ private final class ListLog:@unchecked Sendable {
         try await board(plan.product,after:before)
         try await until("the first purchase is over"){!self.access.busy}
         access.cancel()
+        SubscriptionAccess.diag("new listener")
         launchAgain()
         try await signedOutPage()
         MemberServer.reset()
@@ -2168,8 +2192,9 @@ private final class ListLog:@unchecked Sendable {
     /// The same list, and what it answers is written down for the note of a failure.
     private static func noted(_ list:@escaping @Sendable (UInt64?) async -> SubscriptionAccess.Proof?) -> @Sendable (UInt64?) async -> SubscriptionAccess.Proof? {
         return {passed in
-            let question=ListLog.shared.asked()
+            let question=ListLog.shared.asked(),began=Date()
             let plan=await list(passed)
+            SubscriptionAccess.diag("list read ended: \(plan==nil ? "empty":"plan") in \(String(format:"%.2f",Date().timeIntervalSince(began))) s")
             ListLog.shared.heard(question,plan==nil ? "empty":"plan")
             return plan
         }

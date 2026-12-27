@@ -164,6 +164,8 @@ enum AppleMemberAPI {
     private static let refusals:[AccessIssue]=[.ended,.billing,.verification]
     /// Apple's list is on the phone, our server is not. After the first six questions without an answer it gets more and more time between two
     /// of the app's own, up to five minutes, also when the app is opened again.
+    // DIAGNOSIS ONLY, never for a build: prints, nothing else is changed in this file.
+    nonisolated static func diag(_ what:String){print("DIAG \(String(format:"%.3f",Date().timeIntervalSince1970)) \(what)")}
     static func rest(after misses:Int)->TimeInterval {misses<6 ? 0:min(300,Double(60<<min(misses-6,3)))}
     private func missed(_ error:Error) {
         if (error as? URLError)?.code == .notConnectedToInternet{return}          // it never left the phone
@@ -328,6 +330,11 @@ enum AppleMemberAPI {
         },late:{[weak self] (held:Held) in
             if let opening{await self?.answered(held,op:opening)}
         })
+        switch answer {
+        case .plan:Self.diag("app list: plan")
+        case .nothing:Self.diag("app list: empty")
+        default:Self.diag("app list: SILENT after the limit")
+        }
         return answer ?? .silent
     }
     private func running(_ t:StoreKit.Transaction)->Bool {
@@ -658,16 +665,17 @@ enum AppleMemberAPI {
         // The question is open from here on, also if somebody is faster than the look: an answer right after the limit counts, and so does a
         // plan the list leaves out at first. Not after our server's no.
         if opened,!awaiting,turned==nil,refused==nil,owner?.signedOut==false{unheard=true}
-        guard !busy,let owner,owner.canUseApple else{return}
+        Self.diag("collect begins: quiet \(quiet) opened \(opened) again \(again) busy \(busy) awaiting \(awaiting) loading \(loadingPlans) refreshing \(refreshing) notice \(notice() != nil) canUse \(owner?.canUseApple==true)")
+        guard !busy,let owner,owner.canUseApple else{Self.diag("collect left: busy or not usable");return}
         let op=operation,waits=awaiting,before=misses
         guard waits || opened && owner.mayOpen && (launch != nil || !owner.paying) else{return}
         let session=await owner.memberCookie()?.value
-        guard op==operation,!busy else{return}
+        guard op==operation,!busy else{Self.diag("collect left after the cookie: same op \(op==operation) busy \(busy)");return}
         if launch != nil || !waits,session != nil {
             unheard=false                    // the signed-out page is gone
             return
         }
-        guard PurchaseState.stillExpected(session:session) else{cancel();return}
+        guard PurchaseState.stillExpected(session:session) else{Self.diag("collect left: other session");cancel();return}
         let held:Held
         if let named{held = .plan(named)}
         else if waits || launch != nil{held=await look(passing:refused,opening:waits ? nil:op)}
@@ -684,9 +692,10 @@ enum AppleMemberAPI {
                 if case .silent=held{silent=true}else{silent=false}
             }
         }
-        guard op==operation else{return}
-        guard awaiting==waits,!busy,owner.canUseApple else{return}
-        guard case .plan(let found)=held,case .verified(let t)=found else{return}
+        guard op==operation else{Self.diag("collect left after the look: operation changed");return}
+        guard awaiting==waits,!busy,owner.canUseApple else{Self.diag("collect left after the look: awaiting \(awaiting) busy \(busy)");return}
+        guard case .plan(let found)=held,case .verified(let t)=found else{Self.diag("collect left: the look named no plan");return}
+        Self.diag("collect goes to our server")
         if !waits {
             // That look can take seconds: a session, our own sheet or another question to our server may have come meanwhile.
             let newer=await owner.memberCookie()
@@ -859,6 +868,7 @@ enum AppleMemberAPI {
                 guard case .verified(let t)=change,Self.ids.contains(t.productID) else{continue}
                 // While the sign-in is open nothing can open: collect() looks again when it has closed.
                 let expected=awaiting && t.id != refused && self.running(t)
+                Self.diag("notice from Apple: expected \(expected) awaiting \(awaiting) busy \(busy) refreshing \(refreshing) sale \(String(format:"%.1f",Date().timeIntervalSince(t.purchaseDate))) s old")
                 if expected{arrived=change}
                 else if awaiting || !self.running(t),case .verified(let last)?=arrived,last.id==t.id{arrived=nil}          // refunded, replaced or over
                 if expected && !busy && owner?.canUseApple==true {
@@ -881,7 +891,9 @@ enum AppleMemberAPI {
         let op=operation
         guard let old=await owner.memberCookie(),old.value.hasPrefix("apple."),op==operation else{return}
         if !force,let lastRefresh,Date().timeIntervalSince(lastRefresh)<300{return}
+        Self.diag("refresh asks the list")
         guard case .plan(let proof)=await latest(),case .verified(let t)=proof else{return}
+        Self.diag("refresh goes to our server")
         do {
             let cookie=try await ticket(proof,op:op,renewing:old)
             try await grant(proof,cookie,target:nil,op:op,replacing:old.value)

@@ -123,6 +123,8 @@ for ios in $wanted; do
   for try in 1 2; do
     rm -rf "$work/$ios.xcresult"
     limit "$run_most" xcodebuild test-without-building -xctestrun "$plan" -destination "platform=iOS Simulator,id=$id" -resultBundlePath "$work/$ios.xcresult" \
+      -only-testing:PropGraderTests/PurchaseTests/testCheckingApprovalCannotReplaceAnExistingAppleMember \
+      -only-testing:PropGraderTests/PurchaseTests/testLateApprovalCannotReplaceAnExistingAppleMember -test-iterations 10 \
       -test-timeouts-enabled YES -maximum-test-execution-time-allowance 600 >"$out/ios-$ios.log" 2>&1
     ended=$?
     # Cut off is red, and it is not run again by itself. The picture shows where it stood.
@@ -149,6 +151,7 @@ for ios in $wanted; do
     skipped=$(grep -cE "^Test [Cc]ase .* skipped" "$out/ios-$ios.log")
   fi
   grep -E "PURCHASE STORE" "$out/ios-$ios.log" | sort | uniq -c
+  grep -aoE "DIAG .*" "$out/ios-$ios.log"          # diagnosis only
   # Not after a run that was cut off: nothing on that phone can be trusted to come back.
   if [[ "$cut" == no ]]; then
     # The app opened the way a person opens it: it still runs after half a minute, with a page on the screen.
