@@ -103,7 +103,9 @@
   // exact rows that were received, never a first-page seed or another account.
   const hitCopies = new WeakMap();
   async function apiOnce(path, body, keepalive, teamClock) {
-    const priceMember = teamClock && R.me?.member;
+    // A signed-out page can still receive a question that was already on its way.
+    const genie = path === "genie" || path === "genie-ask" || path === "genie-slip";
+    const owner = (teamClock || genie) && R.me?.member;
     if (SESSION.changed) throw accountChanged();
     if (SESSION.ended) throw sessionError();
     // These two shared GETs can wait for a cold build. Price age checks still use the original timestamps.
@@ -156,7 +158,7 @@
         if (tag) hitCopies.set(doc.rows, { member: hitsMember, tag, doc });
       }
       if (path === "me") askPrefs(doc?.member);
-      if (receipt && (SESSION.ended || priceMember !== R.me?.member)) throw sessionError();
+      if ((receipt || genie) && (SESSION.ended || owner !== R.me?.member)) throw sessionError();
       if (receipt) return { ...receipt, doc };
       return doc;
     } finally { if (path === "slip-advice") adviceReads.delete(ctl); clearTimeout(t); }
@@ -2569,7 +2571,8 @@
     Object.assign(G, { busy: true, err: null, ans: null, perm: null, asked: q }); paintDrawer();
     try {
       const d = await api("genie", { sport: rec.sport, book: rec.offer.platform, id: rec.offer.offer_id, revision: rec.offer.revision, read_rev: rec.scout?.read_rev, side: P.side, question: q, dialog: true, ...(G.context ? {context: G.context} : {}), ...(allow === undefined ? { ask_first: true } : { ai_permission: allow }) });
-      if (R.me?.features) R.me.features.genie_ai = d.ai_permission;
+      // Only an explicit, still-latest permission choice follows a card switch.
+      if (R.me?.features && (G.seq === tok || (allow !== undefined && G.sent === tok))) R.me.features.genie_ai = d.ai_permission;
       if (G.seq !== tok && allow !== undefined && d.ai_permission === "ask") return lost(allow, tok);   /* answered, not kept */
       if (G.seq !== tok) return void (!G.busy && !G.perm && P.tab === "genie" && paintDrawer());   /* another side or line by now: only the switch is new */
       if (d.ai_permission === "ask" && !d.sentences) { G.perm = { q }; return; }
@@ -2581,6 +2584,11 @@
     } catch (e) {
       if (G.seq !== tok) return void (allow !== undefined && choiceLost(e) && lost(allow, tok));
       const c = e instanceof ApiError ? e.status : 0;
+      if (c === 401) {
+        Object.assign(G, { turns: [], context: null, q: "", asked: "", quota: null, intro: null, unsaved: null,
+          err: "Check your account to continue with Genie." });
+        return;
+      }
       if (c === 429 && e.doc && e.doc.quota) G.quota = e.doc.quota;
       if (c === 409) {
         G.context = null; G.turns = [];
@@ -2628,7 +2636,7 @@
     if (G.busy) return;
     const tok = ++G.seq, again = !!G.unsaved;
     Object.assign(G, { busy: true, err: null, ans: null, unsaved: null, sent: tok }); paintDrawer();
-    try { const d = await api("genie", { ai_permission: yes }); if (R.me?.features) R.me.features.genie_ai = d.ai_permission; }
+    try { const d = await api("genie", { ai_permission: yes }); if (R.me?.features && G.sent === tok) R.me.features.genie_ai = d.ai_permission; }
     catch (e) { if (G.seq === tok && !again) G.err = "Your choice was not saved. Try again."; else if (G.sent === tok) G.unsaved = { yes }; }
     finally { if (G.seq === tok) { G.busy = false; paintDrawer(); $("u-ask-ai")?.focus({ preventScroll: true }); } else if (!G.busy && !G.perm && P.tab === "genie") paintDrawer(); }   /* another line by now: only the switch is new */
   }
