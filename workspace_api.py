@@ -2221,18 +2221,29 @@ def get_market_tools(h, srv, q, member, scratch, name):
     def scope():
         return access(h, srv, q), bool(scratch) or bool(h._sports_owner())
 
+    requested = time.time()
     with workspace_markets.preparing(scope):
         st, body = workspace_markets.shared(srv, True)
     if st == 503 and body == b'{"error":"temporarily_busy"}':
         return h.send(503, {"error": "busy"})
-    if st != 200:
+    revised = st == 503 and body == b'{"error":"sheet_revised"}'
+    if st != 200 and not revised:
+        if st == 503 and body == b'{"error":"sheet_expired"}':
+            background_turn.sheet_delivery("sheet_expired")
         return h.send(503, {"error": "market_tools_unavailable"})
     # S1 (2026-11-30): the member cut is made once per shared build and sport set (workspace_markets.member_bytes), and sent
     # with its once-made ETag / gzip copy, so 700 members reading one build share one parse instead of one each
     allowed, owner = scope()  # always authorize the actual reply, even after preparing a different view
     try:
-        out = workspace_markets.member_bytes(body, allowed, owner=owner)
+        if revised:
+            out = workspace_markets.revised_cut(srv, requested, allowed, owner)
+            background_turn.sheet_delivery("revision_reused" if out else "revision_unavailable")
+            if not out:
+                return h.send(503, {"error": "market_tools_unavailable"})
+        else:
+            out = workspace_markets.member_bytes(body, allowed, owner=owner)
     except workspace_markets.CutExpired:
+        background_turn.sheet_delivery("cut_expired")
         return h.send(503, {"error": "market_tools_unavailable"})
     except workspace_markets.CutBusy:
         return h.send(503, {"error": "busy"})

@@ -1213,6 +1213,42 @@ def _cut_hit(body, allowed, owner):
     return cuts.get(_cut_key(sports, allowed, owner))
 
 
+def revised_cut(srv, requested, allowed, owner):
+    """One nonblocking check after sheet_revised. Never read a provider,
+    initiate another build, parse the raw sheet or return an older view."""
+    import smoke_ns
+    import workspace_live_prices as live
+
+    def current_key():
+        prices = _posted_prices(srv) if live._enabled() else ()
+        suffix = (prices,) if any(prices) else ()
+        return smoke_ns.shared_key(("ws_market_sheet",) + suffix + _published())
+
+    try:
+        current = _CUT.get("current")
+        if not current:
+            return None
+        raw, sports, cuts, until = current
+        out = cuts.get(_cut_key(sports, allowed, owner))
+        if not isinstance(out, bytes) or not out or not isinstance(raw, bytes) or not raw:
+            return None
+        key = current_key()
+        if not srv._RG.acquire(False):
+            return None
+        try:
+            hit = srv._RESULTS.get(key)
+            if (not hit or hit[1] != 200 or hit[2] is not raw or key in srv._INFLIGHT
+                    or ("!fail", key) in srv._RESULTS):
+                return None
+        finally:
+            srv._RG.release()
+        if (key == current_key() and current is _CUT.get("current")
+                and requested <= hit[0] <= time.time() < min(hit[0] + TTL, hit[3], until)):
+            return out
+    except (AttributeError, TypeError, KeyError, IndexError, ValueError):
+        return None
+
+
 def member_bytes(body, allowed, owner=False, *, preparing=False):
     """Serialize each member view once. A membership change in an unrelated
     sport cannot change this sheet. Always take the sports from the actual

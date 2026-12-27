@@ -138,6 +138,13 @@ def cold_failure(kind, event, *, admission=False, key=None, reason=None):
             _add(reasons.setdefault(cause, {}), event)
 
 
+def sheet_delivery(event):
+    """Fixed page outcomes alongside raw shared-build errors, never request or price details."""
+    if type(event) is str and event in ("sheet_expired", "cut_expired", "revision_reused", "revision_unavailable"):
+        with _COUNTER_LOCK:
+            _add(_row("sheet", False), event)
+
+
 def report():
     """Private counters since this process started. No per-request storage."""
     with _COUNTER_LOCK:
