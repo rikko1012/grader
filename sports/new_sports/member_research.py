@@ -306,7 +306,7 @@ def _nhl_repeats(rows):
 
 
 def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
-           form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False, nhl_handoff=None):
+           form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False, nhl_handoff=None, nhl_said=None):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
     prepared = []
     with store.history_batch(reuse_nhl=(sport == "nhl"), reuse_cfb=(sport == "cfb")) as history:
@@ -315,8 +315,13 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
             bind(nhl_handoff, as_of, True, metrics)
         elif bind and hasattr(history, "collect_nhl_splits"):
             history.collect_nhl_splits(directory / "splits" / "history.db", as_of)
-        result = _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs,
-                         form_deadline, pending_hockey, nhl_prices, cfb_prices, prepared)
+        try:
+            result = _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs,
+                             form_deadline, pending_hockey, nhl_prices, cfb_prices, prepared, nhl_said)
+        except Exception:
+            if nhl_said is not None:
+                nhl_said.stopped()
+            raise
         if bind and not nhl_prices:
             bind(nhl_handoff, as_of, False)
     if prepared:
@@ -334,7 +339,7 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
 
 
 def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
-            form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False, prepared=None):
+            form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False, prepared=None, said=None):
     from . import splits
     path = directory / "history.db"
     split_db = directory / "splits" / "history.db"
@@ -456,6 +461,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                         pass
                     finally:
                         retry_seconds += time.monotonic() - now
+            if said is not None:
+                said.misread(pid)
             return []
 
     pending_turn = (sport == "nhl" and pending_hockey is not None and not nhl_prices
@@ -466,6 +473,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         try:
             games = history(path, sport, pid, 120 if sport in ("cod", "valorant") else 40, as_of=as_of)
         except (sqlite3.Error, ValueError, OSError):
+            if said is not None:
+                said.misread(pid)
             # Hold this player's markets for this pass. Keep reading other
             # athletes and reopen the snapshot normally on the next build.
             if metrics is not None:
@@ -691,6 +700,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     metrics["meetings_deferred"] = meetings_left
             break
         o = row["offer"]
+        if said is not None and not warm:
+            said.tried(row)             # from here on, no log = no match (nhl_link_keep)
         if sport == "cfb" and o.get("pair"):
             from . import cfb_pairs
             try:
@@ -739,6 +750,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             if (not shift and not proof["resolved"]) or any(proof.get(k) != v for k, v in row.get("link", {}).items()):
                 continue
             pid, eid = proof["player_id"], proof["event_id"]
+            if said is not None:
+                said.player(row, pid)
             if final and not pp_final.target(o, proof):
                 continue
             if "forecast" in row and any((row.get("identity") or {}).get(k) != proof[k] for k in ("player_id","event_id")):
@@ -880,6 +893,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 if needed <= 4096 and time.monotonic() < end:
                     staged[id(row)] = (row, record, link, needed)
                 continue
+            if needed > room and said is not None:
+                said.no_room(row)
             if needed <= room:
                 row["research_log"] = record
                 if exact_nhl or final:

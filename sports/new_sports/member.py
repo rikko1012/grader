@@ -963,6 +963,12 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     # This dict never leaves a single build. Only the two research calls can share it.
     nhl_reuse = ({"nhl_handoff": {}} if sport == "nhl" and price_sources
                  and env.get("SCOUT_RESEARCH_1220") != "0" and env.get("SPORTS_NHL_PP_REUSE_1226", "1") == "1" else {})
+    said = None
+    if sport == "nhl" and src_ok:
+        from . import nhl_link_keep
+        if nhl_link_keep.mode(env) != "0":
+            said = nhl_link_keep.Said()                 # the lines this pass reached and found without a match
+            nhl_reuse["nhl_said"] = said
     if src_ok and rows and (root / sport / "history.db").exists():
         # Use spare bytes for exact-opponent meetings and map forecasts after every offer has its place.
         try:
@@ -1057,6 +1063,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             pending_hockey.publish(doc, max_rows, max_bytes)
         except (TypeError, ValueError, OverflowError):
             pass  # Optional games cannot block an otherwise valid board.
+    if said is not None:
+        said.publish(root / sport, doc["built_at"])
     return doc
 
 
