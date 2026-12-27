@@ -415,6 +415,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # Keep only references to already-loaded boxes. Never read another store
     # or spend a byte of an existing log's allowance on optional QB form.
     qb, qb_history, qb_room = [], {}, 512
+    yards = None                                        # cfb-yards-1: off = SPORTS_PROJ_CFBYARDS_1227=0
+    if sport == "cfb" and not cfb_prices:
+        from . import cfb_yards
+        yards = cfb_yards.Board(as_of) if cfb_yards.enabled() else None
 
     # Do not memoize a transient miss as an empty history for every other
     # market on this skater. Only retry the same auxiliary WAL snapshot.
@@ -886,6 +890,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     row["link"] = link
                 room -= needed
                 attached += 1
+                if yards is not None and point and not shift:
+                    yards.add(row, proof, prior_games)
                 if (sport == "cfb" and point and o["scope"] == "full_game" and (not cfb_prices or o.get("variant") == "standard")
                         and o["stat"] in ("pass_yds", "pass_rush_yds") and len(qb) < 96):
                     if pid not in qb_history and qb_room > 0:
@@ -949,6 +955,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         from . import nhl_position
         nhl_position.stage(ordered, position_candidates, pending_hockey, players, events, history,
                            path, split_db, as_of, position_stop)
+    if yards is not None:
+        room = yards.put(room, metrics)
     if qb and room >= 420 and time.monotonic() < end:
         try:
             from history_point import cfb_usage
