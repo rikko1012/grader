@@ -100,7 +100,8 @@
    return !hltv&&h.l10?.n&&finite(h.avg)&&r.sport!=='lol'?{avg10:h.avg}:{};
  }
  function create(env){
-   const {H,R,C,SPORTS,api,when,key,gameKey,playerKey,mxRow,allowed,refresh,filters,actions,savePreferences}=env;
+   const {H,R,C,SPORTS,api,when,key,gameKey,playerKey,mxRow,allowed,filters,actions,savePreferences}=env;
+   const refresh=news=>news===true&&env.news?env.news():env.refresh();      /* live-1223: true = an answer came, no press: only what it changed is drawn */
    // Only count current exchange contracts. Neither a comparison quote nor a
    // midpoint is an ask. Supplemental ladder rungs have a local price sheet.
    const exchangeBoards=new WeakMap();
@@ -204,7 +205,7 @@
      exchangeTimer=setTimeout(()=>{
        nextExchange=Infinity;resumeExchange=document.hidden||covered();
        /* the hub's own price clock rings for the same quote: its paint a moment ago has left it out already */
-       if(!resumeExchange&&H.section==='board'&&!env.drawnSince?.(until))(env.news||refresh)();
+       if(!resumeExchange&&H.section==='board'&&!env.drawnSince?.(until))refresh(true);
      },Math.max(250,until-now+1));
    }
    // grade_every.tail_body can add a display grade to a comparison row.
@@ -423,7 +424,7 @@
        cache.set(path,{error:true,retry:Date.now()+(err?.status===404?300000:30000)});
      }).finally(()=>{
        jobs--;pending.delete(path);pump();
-       clearTimeout(timeout);timeout=setTimeout(()=>{if(H.section==='board'&&!document.hidden&&bar.isConnected)(env.news||refresh)();},80);
+       clearTimeout(timeout);timeout=setTimeout(()=>{if(H.section==='board'&&!document.hidden&&bar.isConnected)refresh(true);},80);
      });
    }
    const oddsPath=sp=>'team-odds?sport='+encodeURIComponent(sp);
@@ -440,7 +441,7 @@
        const path=oddsPath(sp);
        if(!cache.has(path)||pending.has(path))return;
        cache.set(path,{data:e.doc,error:!!e.error,retry:e.due});
-       if(watching(sp)){clearTimeout(timeout);timeout=setTimeout(()=>{if(watching(sp))(env.news||refresh)();},80);}
+       if(watching(sp)){clearTimeout(timeout);timeout=setTimeout(()=>{if(watching(sp))refresh(true);},80);}
      };
    }
    function fetchTeam(){
