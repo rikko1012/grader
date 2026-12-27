@@ -203,5 +203,5 @@
   if (window.MutationObserver) { var mo = new MutationObserver(function () { if (D.getElementById('sc-bell')) { mo.disconnect(); bell(); } }); mo.observe(D.body, {childList: true}); }
   /* back from the phone's settings: what this device allows may have changed */
   D.addEventListener('visibilitychange', function () { if (D.visibilityState === 'visible' && S.asked && can()) device().then(paint); });
-  window.scoutNotify = {paint: paint, open: function () { location.hash = '#/alerts'; }};
+  window.scoutNotify = {paint: paint, shown: shown, open: function () { location.hash = '#/alerts'; }};
 })();
