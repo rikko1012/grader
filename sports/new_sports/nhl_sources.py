@@ -97,6 +97,8 @@ class Window:
         elif self.sport == "cfb" and os.environ.get("SPORTS_CFB_LARGE_SLATE_1226", "1") == "1":
             self.wide = True
             self.limit = CFB_SLOTS
+        self.complete_at = {} if (self.wide and self.sport == "nhl" and
+                                  os.getenv("SPORTS_NHL_PP_FACTS_1227", "1") == "1") else None
         self.path = path.with_name("." + self.sport + "-card-sources-v1.bin")
         self.players = {}
         self.priority = frozenset()
@@ -123,7 +125,16 @@ class Window:
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             pass
 
+    def mark_complete(self, player, values, cutoff):
+        # Only an exhaustive, already available window stays invariant when
+        # advancing time on the same DB. Includes imports and later revisions.
+        # The bulk reader trims only after proving this over the whole set.
+        if self.complete_at is not None and len(self.complete_at) < 1024 and cutoff and values:
+            if all(r[2] < cutoff and r[3] <= cutoff and (not r[7] or r[7] <= cutoff) for r in values):
+                self.complete_at[player] = cutoff
+
     def cache(self, player, values, cutoff=None, *, before_trim=0, replacing=0):
+        self.mark_complete(player, values, cutoff)
         if not self.con.in_transaction or max(len(values), before_trim) > MAX_REVISIONS or player in self.players:
             return
         if self.full and not self.priority and not replacing:
@@ -208,6 +219,7 @@ class Window:
                     self.players.setdefault(player, packed)
                 else:
                     self.cache(player, values, cutoff)
+            self.mark_complete(player, values, cutoff)
             return nhl_window.select(values, cutoff, limit=self.sample)
         except (ValueError, zlib.error, TypeError, KeyError, RecursionError, IndexError):
             self.players.pop(player, None)

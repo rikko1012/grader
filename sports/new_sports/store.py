@@ -143,7 +143,7 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                         windows[path] = active
             if path in relayed and path in windows:
                 active = windows[path]
-                stamp, at, _, priority = relayed[path]
+                stamp, at, _, priority = relayed[path][:4]
                 if (active.wide and active.sample == 40 and active.con.in_transaction
                         and at == as_of and active.stamp == stamp):
                     # Keep the immutable primary roster even when a price
@@ -175,7 +175,7 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                     return _unpack(by_player[player])
             con = snapshot(path, as_of)
             if sport == "nhl" and limit == 40 and path in relayed:
-                stamp, at, packed, _ = relayed[path]
+                stamp, at, packed, _ = relayed[path][:4]
                 # A fresh, independently pinned snapshot must still match. Do
                 # not trust the DB filename, game ID or cutoff by itself.
                 active = windows.get(path)
@@ -261,8 +261,24 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                             and opened[path].in_transaction and (packed or active.wide and active.priority)):
                         if not packed and path == split_path and split_at == at:
                             packed = split_pages
-                        pages[path] = active.stamp, at, packed, active.priority
+                        pages[path] = active.stamp, at, packed, active.priority, active.complete_at
             read.bind_nhl = bind_nhl
+
+            def fact_source(path, as_of, pin=False):
+                """Version and terminal IDs only. No new player queries."""
+                path = Path(path)
+                if pin:
+                    snapshot(path, as_of)
+                active = windows.get(path)
+                if (active is None or active.complete_at is None or active.sample != 40
+                        or not active.con.in_transaction or active.sport != "nhl"):
+                    return None
+                ready = dict(active.complete_at)
+                relay = relayed.get(path)
+                if relay and len(relay) == 5 and relay[1] == as_of and relay[0] == active.stamp and relay[4]:
+                    ready.update(relay[4])
+                return active.stamp, ready, lambda: windows.get(path) is active and active.con.in_transaction
+            read.nhl_fact_source = fact_source
 
             def resident_nhl(path, as_of):
                 """IDs for scheduling only. Never return a page or issue a player query."""

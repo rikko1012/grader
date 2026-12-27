@@ -699,6 +699,10 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     for p, t in aged.items():
         if (feeds.get(p) or {}).get("state") == "ok" and not any(q == p for q, _ in offers):
             feeds[p] = {"state": "stale", "at": _iso(t)}
+    if (sport == "nhl" and (feeds.get("prizepicks") or {}).get("state") == "ok"
+            and "prizepicks" not in price_sources and os.getenv("SPORTS_NHL_PP_FACTS_1227", "1") == "1"):
+        from . import nhl_pp_facts
+        nhl_pp_facts.retire(root / sport)
     # Duplicates: one offer id twice in a platform's snapshot. Identical copies are one row; copies that differ in anything
     # (line, revision, sides, start ...) are ambiguous - neither is on the board.
     by_id = {}

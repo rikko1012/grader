@@ -308,6 +308,7 @@ def _nhl_repeats(rows):
 def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
            form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False, nhl_handoff=None):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
+    prepared = []
     with store.history_batch(reuse_nhl=(sport == "nhl"), reuse_cfb=(sport == "cfb")) as history:
         bind = getattr(history, "bind_nhl", None) if sport == "nhl" and nhl_handoff is not None else None
         if bind and nhl_prices:
@@ -315,14 +316,23 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
         elif bind and hasattr(history, "collect_nhl_splits"):
             history.collect_nhl_splits(directory / "splits" / "history.db", as_of)
         result = _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs,
-                         form_deadline, pending_hockey, nhl_prices, cfb_prices)
+                         form_deadline, pending_hockey, nhl_prices, cfb_prices, prepared)
         if bind and not nhl_prices:
             bind(nhl_handoff, as_of, False)
-        return result
+    if prepared:
+        from . import nhl_pp_facts
+        try:
+            kept = prepared[0].save(rows)
+            if metrics is not None:
+                metrics["nhl_facts_kept"] = kept
+        except nhl_pp_facts.BAD:
+            if metrics is not None:
+                metrics["nhl_fact_errors"] = 1
+    return result
 
 
 def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
-            form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False):
+            form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False, prepared=None):
     from . import splits
     path = directory / "history.db"
     split_db = directory / "splits" / "history.db"
@@ -489,6 +499,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         late = sport == "nhl" and bool(row.get("price_ladder_only")) and o.get("scope") == "first_period"
         return late, "forecast" in row, str(o.get("event_id")), str(o.get("player_id"))
     ordered = sorted(rows, key=priority)
+    archived_games = None
+    if (sport == "nhl" and nhl_prices and rows and hasattr(history, "nhl_fact_source")
+            and rows[0].get("_ladder_key") and os.getenv("SPORTS_NHL_PP_FACTS_1227", "1") == "1"):
+        from . import nhl_pp_facts
+        archived_games = nhl_pp_facts.Facts(directory, history, as_of)
     large_nhl = cold and len(ordered) >= 400 and os.getenv("SPORTS_NHL_SHARED_PAGES_1226", "1") == "1"
     if large_nhl:
         # Keep both books' requests on the same immutable source pages.
@@ -500,12 +515,22 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if large_nhl and nhl_prices and split_ready and not reserve:
         ordered, keep = _pp_tail(ordered)
         reserve, assigned = set(), set()
+    if archived_games and archived_games.ready:
+        # Current full-game quotes always go first. Within each market,
+        # finish verified in-memory games before the cold optional tail.
+        ordered.sort(key=lambda r: (r["offer"]["scope"] == "first_period",
+                                    r.get("_ladder_key") not in archived_games.ready))
     if (large_nhl and nhl_prices and hasattr(history, "plan_nhl") and end - time.monotonic() >= .5
             and os.getenv("SPORTS_NHL_PP_BATCH_1226", "1") == "1"):
         if (metrics is not None and len(ordered) * 2048 <= room and hasattr(history, "resident_nhl")
                 and os.getenv("SPORTS_NHL_PP_RESIDENT_1227", "1") == "1"):
             aliases = {}
-        history.plan_nhl(path, _pp_order_hint(ordered, players, aliases=aliases), as_of, end)
+        todo = ordered
+        if archived_games and archived_games.ready:
+            aliases = None
+            todo = [r for r in ordered if r.get("_ladder_key") not in archived_games.ready]
+        if todo:
+            history.plan_nhl(path, _pp_order_hint(todo, players, aliases=aliases), as_of, end)
     prior_games, box_reads = _nhl_readers(read_prior, 96 if split_ready else 24, reserve, len(keep))
     split_games, detail_reads = _nhl_readers(read_split, 96, reserve, len(keep))
     finish_end = wait_end
@@ -737,6 +762,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                                 if waiting:
                                     position_stop = finish_end if finishing else wait_end
                             continue
+            current = archived_games.lookup(row, proof, detail, warm) if archived_games else None
+            if current is not None:
+                card = {"games": current}
+            elif detail:
                 if warm:
                     # Both IDs must have independently resolved against this
                     # game, with identical clocks. Never fall through to SQL.
@@ -870,6 +899,15 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if (sport == "nhl" and pending_hockey is not None and not nhl_prices and room >= 200
             and os.environ.get("SPORTS_NHL_PENDING_WARM_1226", "1") == "1"):
         pending_hockey.finish_warm(history, path, events, players, as_of, memo, end, metrics)
+    if archived_games and prepared is not None:
+        try:
+            archived_games.detach()
+            prepared.append(archived_games)
+            if metrics is not None:
+                metrics.update(nhl_fact_hits=archived_games.hits, nhl_1p_fact_hits=archived_games.first)
+        except nhl_pp_facts.BAD:
+            if metrics is not None:
+                metrics["nhl_fact_errors"] = 1
     if large_nhl and metrics is not None:
         metrics["nhl_elapsed_ms"] = int(1000 * (time.monotonic() - started))
         metrics["nhl_cpu_ms"] = int(1000 * (process_time() - cpu_start))
