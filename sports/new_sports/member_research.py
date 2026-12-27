@@ -189,6 +189,48 @@ def _pp_tail(rows):
     return full + periods, {first_id[k] for k in keep}
 
 
+def _pp_warm_turns(ordered, pairs, staged, deadline):
+    """Try period details while the same skater's split is already open.
+
+    Never ask for a page, move a regular request, or rely on a name to
+    bind a result. Failed hints keep their original place in the queue.
+    """
+    from . import splits
+    wanted = {}
+    for row in reversed(ordered):
+        o = row["offer"]
+        if not row.get("price_ladder_only") or o.get("scope") != "first_period":
+            break
+        key = _pp_hint(o)
+        if key and "forecast" not in row and o.get("platform") == "prizepicks":
+            wanted.setdefault((key, o["start"]), []).append(row)
+    # This is a fast path for already read records only. Limit both active
+    # CPU and wall time spent before the optional tail's normal turn.
+    left, cpu = .080, .040
+    for offset, row in enumerate(ordered):
+        if id(row) in staged:
+            continue
+        yield offset, row, False
+        o = row["offer"]
+        if (not wanted or not pairs or not pairs[4] or left <= 0 or cpu <= 0 or len(staged) >= 64
+                or o["scope"] != "full_game" or not splits.supported("nhl", o)):
+            continue
+        siblings = wanted.pop((_pp_hint(o), o["start"]), ())
+        if not siblings:
+            continue
+        scores = any(isinstance(x["context"].get("first_period_score"), list) for _, x in pairs[4])
+        for other in siblings:
+            if not scores and other["offer"]["stat"] != "shots_on_goal":
+                continue
+            before = time.monotonic()
+            if before + .015 >= deadline or left <= 0 or cpu <= 0 or len(staged) >= 64:
+                break
+            began = process_time()
+            yield offset, other, True
+            left -= time.monotonic() - before
+            cpu -= process_time() - began
+
+
 def _pp_order_hint(rows, players):
     """Suggest page locality only. Never use these names to attach evidence."""
     roster = {}
@@ -465,7 +507,15 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             metrics["nhl_shared_slots"] = len(reserve)
         if finish_end > max(end, wait_end):
             metrics["nhl_finish_limit_ms"] = int(1000 * (finish_end - started))
-    for offset, row in enumerate(ordered):
+    # A price-only pass used to repeat hundreds of box reads before its
+    # first period. Stage exact companions, reserving bytes for full games.
+    staged = {}
+    if (keep and nhl_prices and form_deadline is None and room >= 256_000
+            and os.environ.get("SPORTS_NHL_PP_COMPANIONS_1226", "1") == "1"):
+        turns = _pp_warm_turns(ordered, split_pairs, staged, end)
+    else:
+        turns = ((i, r, False) for i, r in enumerate(ordered))
+    for offset, row, warm in turns:
         cutoff = usual_end if "forecast" in row else end
         tick = time.monotonic()
         # Only a productive large pass may finish under spare wall time.
@@ -480,8 +530,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 field = "nhl_finish_checked" if large_nhl else "cfb_wait_rechecked"
                 metrics[field] = metrics.get(field, 0) + 1
         if (tick >= cutoff and not waiting) or room < 200:
+            if warm:
+                continue
             if metrics is not None:
-                remaining = sum("forecast" not in r for r in ordered[offset:])
+                remaining = sum("forecast" not in r and id(r) not in staged for r in ordered[offset:])
                 if remaining:
                     metrics["history_size_deferred" if room < 200 else "history_time_deferred"] = remaining
                     if large_nhl and room >= 200:
@@ -490,8 +542,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     if large_cfb and room >= 200:
                         reason = "cpu" if process_time() - cpu_start >= 11.0 else "wall"
                         metrics["cfb_" + reason + "_deferred"] = remaining
-                if len(ordered) - offset > remaining:
-                    metrics["meetings_deferred"] = len(ordered) - offset - remaining
+                meetings_left = sum("forecast" in r for r in ordered[offset:])
+                if meetings_left:
+                    metrics["meetings_deferred"] = meetings_left
             break
         o = row["offer"]
         if sport == "cfb" and o.get("pair"):
@@ -506,7 +559,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         if period and (not row.get("price_ladder_only") or "forecast" in row
                        or not nhl_period.eligible(o)):
             continue  # Never route these to a full-game or forecast reader.
-        if period and nhl_prices and metrics is not None:
+        if period and not warm and nhl_prices and metrics is not None:
             metrics["nhl_1p_attempted"] = metrics.get("nhl_1p_attempted", 0) + 1
         detail = split_ready and (period or splits.supported(sport,o)) and "forecast" not in row
         final = o.get("stat") in pp_final.ALL
@@ -575,7 +628,13 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                                 or not proof.get("team_id") or not proof.get("opponent_id")
                                 or proof["team_id"] == proof["opponent_id"]):
                             continue
-                if period and o.get("stat") in ("goals", "assists", "points"):
+                if warm:
+                    # Both IDs must have independently resolved against this
+                    # game, with identical clocks. Never fall through to SQL.
+                    if (not period or not split_pairs or split_pairs[0] !=
+                            (sport, pid, eid, as_of, o["start"], proof["source_start"])):
+                        continue
+                if period and not warm and o.get("stat") in ("goals", "assists", "points"):
                     # Old shot-only packets cannot prove a score or zero.
                     # A packet is necessary, never sufficient. A full join
                     # and all the original checks still run for any score.
@@ -585,8 +644,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                             name = "nhl_1p_no_score_packet"
                             metrics[name] = metrics.get(name, 0) + 1
                         continue
-                card = {"games": splits.games(sport, o, proof, prior_games(pid), split_games(pid), as_of,
+                boxes, facts = split_pairs[1:3] if warm else (prior_games(pid), split_games(pid))
+                card = {"games": splits.games(sport, o, proof, boxes, facts, as_of,
                                                _pairs=split_pairs, pp_research=period)}
+                del boxes, facts
             elif final:
                 from . import final_values
                 card = {"games":final_values.games(o,proof,prior_games(pid),as_of)}
@@ -661,6 +722,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             if exact_nhl or final:
                 link = {"event_id": eid, "player_id": pid}
                 needed += len(json.dumps(link).encode()) + 12
+            if warm:
+                if needed <= 4096 and time.monotonic() < end:
+                    staged[id(row)] = (row, record, link, needed)
+                continue
             if needed <= room:
                 row["research_log"] = record
                 if exact_nhl or final:
@@ -678,6 +743,21 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                         qb.append((row, proof, qb_history[pid]))
         except (KeyError, ValueError, TypeError):
             continue
+    # Spend only what the full-game pass left. A companion can never
+    # evict another log. Keep the existing price, lock and evidence clock.
+    if staged:
+        kept = 0
+        for row, record, link, needed in staged.values():
+            if needed <= room:
+                row.update(research_log=record, link=link)
+                attached += 1
+                kept += 1
+                room -= needed
+        if metrics is not None:
+            metrics["nhl_1p_attempted"] = metrics.get("nhl_1p_attempted", 0) + len(staged)
+            metrics["nhl_1p_warm"] = kept
+            if kept < len(staged):
+                metrics["history_size_deferred"] = metrics.get("history_size_deferred", 0) + len(staged) - kept
     if (sport == "nhl" and pending_hockey is not None and not nhl_prices and room >= 200
             and os.environ.get("SPORTS_NHL_PENDING_WARM_1226", "1") == "1"):
         pending_hockey.finish_warm(history, path, events, players, as_of, memo, end, metrics)
