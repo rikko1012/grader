@@ -92,6 +92,28 @@ enum Site {
               let number=pairs["line"].flatMap(Double.init),number.isFinite,abs(number)<=10000 else{return nil}
         return shareURL(lineKeys.compactMap{pairs[$0]})
     }
+    /// The page a notification names: a place on the board, the reviews, or one player's line. It always opens on the member's own address.
+    /// Anything else is nil, and the tap only brings the app to the front.
+    static func notice(_ path:String) -> URL? {
+        let path=path.replacingOccurrences(of:"|",with:"%7C")
+        guard path.hasPrefix("/"),!path.hasPrefix("//"),path.utf8.count<=600,!path.lowercased().contains("token") else{return nil}
+        if path.range(of:#"\A/(reviews)?\??(#([A-Za-z0-9._~!$&'()*+,;=:@/?-]|%[0-9A-Fa-f]{2})*)?\z"#,options:.regularExpression) != nil,
+           var parts=URLComponents(url:memberRoot,resolvingAgainstBaseURL:false) {
+            if path.hasPrefix("/reviews"){parts.path="/reviews"}
+            let place=path.firstIndex(of:"#").map{String(path[path.index(after:$0)...])} ?? ""
+            if place.isEmpty{return parts.path=="/" ? board():parts.url}
+            parts.percentEncodedFragment=place
+            return parts.url
+        }
+        return URL(string:path,relativeTo:memberRoot).flatMap{sharedLine($0.absoluteURL)}
+    }
+    /// Which of Apple's two notification services knows this copy. Only a copy signed for development says so in its profile. TestFlight and the
+    /// App Store use production.
+    static func pushService(profile:Data?) -> String {
+        guard let profile,let text=String(data:profile,encoding:.isoLatin1),
+              let key=text.range(of:"<key>aps-environment</key>") else{return "production"}
+        return text[key.upperBound...].prefix(80).contains("<string>development</string>") ? "sandbox":"production"
+    }
     static func shareURL(_ values:[String]) -> URL? {
         guard values.count==lineKeys.count,values.allSatisfy({!$0.isEmpty && $0.count<=120 && $0.rangeOfCharacter(from:.controlCharacters)==nil}) else{return nil}
         let safe=CharacterSet(charactersIn:"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")

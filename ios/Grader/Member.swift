@@ -24,6 +24,13 @@ import UniformTypeIdentifiers
             owner.appleAction(action, intent:body["next"] as? String, plan:body["plan"] as? String, page:ticket)
             return
         }
+        if message.name==NoticePage.name {
+            // Only our own member page. The public site, a sign-in page and a frame inside a page get no answer.
+            guard Site.https(source),Site.memberHost(source.host),let shown=owner.web.url,Site.https(shown),Site.memberHost(shown.host),
+                  !shown.path.hasPrefix("/auth/"),let action=body["action"] as? String else{return}
+            owner.notices(action,page:owner.ticket)
+            return
+        }
         guard message.name==PhoneBridge.name else{return}
         if body["action"] as? String=="haptic" {
             guard Site.firstParty(source),Site.firstParty(owner.web.url),
@@ -103,6 +110,11 @@ struct PageTicket {
     private var clearing=false
     private var lastGesture:Date?
     func noteGesture(){lastGesture=Date()}
+    /// A real tap of the last two seconds, for one thing only.
+    func takeGesture()->Bool {
+        defer{lastGesture=nil}
+        return lastGesture.map{Date().timeIntervalSince($0)<2} ?? false
+    }
     private var pending:String?
     private var recovery:Date?
     var activeDownload:WKDownload?
@@ -157,6 +169,7 @@ struct PageTicket {
         config.applicationNameForUserAgent="PropGraderApp/1.0"
         config.userContentController.add(WeakBridge(self),name:PhoneBridge.name)
         config.userContentController.add(WeakBridge(self),name:"pgPurchase")
+        config.userContentController.add(WeakBridge(self),name:NoticePage.name)
         PhoneBridge.start(on:config.userContentController)
         let w=WKWebView(frame:.zero,configuration:config)
         w.allowsBackForwardNavigationGestures=true
@@ -192,6 +205,11 @@ struct PageTicket {
             await probeDirect()
             return
         }
+        if flags.contains("--notice-probe") {
+            ready=true
+            await probeNotices()
+            return
+        }
         if flags.contains("--fixture") {
             let action=flags.first(where:{$0.hasPrefix("--screen=")})?.dropFirst(9) ?? "board"
             guard ["board","card","slips","more","options","edge","picks","lines","lab","tools","cs2","sport","potd","maps","compact","nfl","history","evidence","match","search"].contains(String(action)) else{return}
@@ -205,7 +223,7 @@ struct PageTicket {
         subscriptions.observe()
         if let line=inbound{
             inbound=nil
-            openShared(line)
+            openPage(line)
             await refreshApple()
             _=await subscriptions.collectBeforeLogin(line)
             return
@@ -291,10 +309,16 @@ struct PageTicket {
     }
     func openShared(_ url:URL) {
         guard let line=Site.sharedLine(url) else{return}
+        openPage(line)
+    }
+    /// A page of ours that has been checked: a shared line, or the page a notification names.
+    func openPage(_ line:URL) {
         generation=UUID()
         guard ready,!signingOut,!logoutNeeded,!inFlightLogin else{inbound=line;return}
         inbound=nil
-        retryLine=line
+        // Another place on the board that is on the screen already: nothing is loaded that a later "Try again" would have to repeat.
+        let here=Site.memberHost(web.url?.host) && web.url?.path=="/" && web.url?.query==nil && !web.isLoading && issue==nil
+        retryLine=here && line.path=="/" && line.query==nil ? nil:line
         edgeTask?.cancel();pending=nil;study=nil;options=false
         load(line)
     }
@@ -395,10 +419,11 @@ struct PageTicket {
         // A new WKWebView drops in-memory back-forward snapshots of the prior account.
         let old=web
         old.navigationDelegate=nil;old.uiDelegate=nil
+        await Self.forget(await dataStore.httpCookieStore.allCookies())
         await dataStore.removeData(ofTypes:WKWebsiteDataStore.allWebsiteDataTypes(),modifiedSince:.distantPast)
         replaceBrowser()
         clearing=false;signingOut=false
-        if let line=inbound{openShared(line)}else{load(Site.publicRoot)}
+        if let line=inbound{openPage(line)}else{load(Site.publicRoot)}
     }
     @Published var revision=0
     private func replaceBrowser() {
@@ -435,7 +460,7 @@ struct PageTicket {
         let needsReset=inFlightLogin && attempt==nil
         abandonAuth();pending=nil
         if needsReset {web.stopLoading();web.navigationDelegate=nil;web.uiDelegate=nil;replaceBrowser()}
-        if let line=inbound {openShared(line);return}
+        if let line=inbound {openPage(line);return}
         if needsReset || web.url==nil {load(retryLine ?? lastSiteURL ?? Site.publicRoot)}
     }
     private func loginFailed(_ id:UUID, cancelled:Bool=false) {
@@ -545,7 +570,7 @@ struct PageTicket {
         }
         if inFlightLogin{abandonAuth()}
         issue=nil;loading=true
-        if let line=inbound ?? retryLine {openShared(line);return}
+        if let line=inbound ?? retryLine {openPage(line);return}
         if let target=lastSiteURL {load(target)}else{Task{await quickAction("home")}}
     }
     func webView(_ w:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping (WKNavigationActionPolicy)->Void) {
@@ -660,7 +685,7 @@ struct PageTicket {
                     self.otherAccount=true
                     w.stopLoading();w.navigationDelegate=nil;w.uiDelegate=nil
                     self.logoutNeeded=false;self.lastSiteURL=nil;self.replaceBrowser()
-                    if let line=self.inbound {self.openShared(line)}else{self.load(Site.publicRoot)}
+                    if let line=self.inbound {self.openPage(line)}else{self.load(Site.publicRoot)}
                 }
                 return
             }
@@ -679,7 +704,7 @@ struct PageTicket {
         // A cached page may finish before WebKit has drawn its first frame.
         if showing==nil || inFlightLogin {cancelPresentation();uncover()}
         issue=nil
-        if !inFlightLogin,let line=inbound {openShared(line);return}
+        if !inFlightLogin,let line=inbound {openPage(line);return}
         if let u=w.url,Site.firstParty(u),!u.path.hasPrefix("/auth/"){retryLine=nil}
         if Site.memberHost(w.url?.host),!inFlightLogin,pending=="edge",w.url?.path=="/"{followEdge()}
         if Site.firstParty(w.url),w.url?.path=="/",w.url?.query==nil{lastSiteURL=w.url}
@@ -739,6 +764,7 @@ extension GraderSession {
         signedOut=true
         showPlans=false
         subscriptions.cancel()
+        PhoneNotices.shared.stop()           // both ways to sign out: this phone gets nothing any more
     }
     func quotePlans(for source:URL) {
         guard Site.firstParty(source),web.url?.host==source.host else{return}
@@ -884,6 +910,34 @@ extension GraderSession {
             if now != last{last=now;report("said "+now+" sheet \(showPlans)")}
         }
         report("end busy \(subscriptions.busy) sheet \(showPlans)")
+    }
+    /// The notifications' side of the member page, signed out and up to the system's own question. No message is sent and nothing is registered.
+    private func probeNotices() async {
+        load(Site.memberRoot)
+        for _ in 0..<80 {
+            try? await Task.sleep(for:.milliseconds(500))
+            if !loading,!web.isLoading,web.url != nil{break}
+        }
+        func js(_ body:String) async -> String {
+            (try? await web.callAsyncJavaScript(body,arguments:[:],in:nil,contentWorld:.page)) as? String ?? "no answer"
+        }
+        func post(_ action:String) async -> String {
+            _=await js("window.pgSaid=[];window.webkit.messageHandlers.pgPush.postMessage({action:'"+action+"'});return ''")
+            try? await Task.sleep(for:.seconds(2))
+            return await js("return JSON.stringify(window.pgSaid)")
+        }
+        report("flag "+(await js("window.pgPush=m=>{window.pgSaid.push(m)};return String(window.pgPushOn)+' '+location.origin")))
+        report("state "+(await post("state")))
+        report("without a tap "+(await post("ask")))
+        report("off "+(await post("off")))
+        for path in ["/?#/picks","//example.com/#/ev","/?#scout/board?sport=nba&open=nba%7Cprizepicks%7C1"] {
+            await openNotice(path)
+            try? await Task.sleep(for:.seconds(1))
+            report("page "+(web.url?.absoluteString ?? "none"))
+        }
+        noteGesture()
+        report("with a tap "+(await post("ask")))
+        report("end")
     }
     private func report(_ line:String){print("PROBE "+line);fflush(stdout)}
 }

@@ -223,6 +223,21 @@ import JavaScriptCore
         for wrong in [webLine+"&token=abc",webLine+"&player=other",webLine+"#/ev",webLine.replacingOccurrences(of:"line=5.5",with:"line=NaN"),webLine.replacingOccurrences(of:"propsgrader.com",with:"example.com")]{
             precondition(Site.sharedLine(URL(string:wrong)!)==nil)
         }
+        // The page of a tapped notification: only a place of ours, always on the member's address.
+        let root=Site.memberRoot.absoluteString
+        for (path,page) in ["/?#/picks":"#/picks","/#/board?sport=nba":"#/board?sport=nba","/":"#/board","/?#":"#/board","/reviews#write":"reviews#write",
+                            "/?#scout/board?sport=nba&open=nba%7Cprizepicks%7C81":"#scout/board?sport=nba&open=nba%7Cprizepicks%7C81",
+                            "/#scout/board?open=nba|prizepicks|81":"#scout/board?open=nba%7Cprizepicks%7C81"] {
+            precondition(Site.notice(path)?.absoluteString==root+page,"notice \(path)")
+        }
+        precondition(Site.notice("/?"+study.link!.query!)==study.link!)
+        for wrong in ["","picks","//example.com/#/picks","/\\example.com","https://example.com/","https://propsgrader.com/#/picks","javascript:alert(1)","/auth/logout",
+                      "/auth/login?next=/","/api/upgrade/me","/#/picks?token=a","/#/a b","/#/%zz","/#/a#b","/#/<b>","/?x=1#/picks","/#/"+String(repeating:"a",count:600)] {
+            precondition(Site.notice(wrong)==nil,"notice \(wrong)")
+        }
+        func profile(_ name:String)->Data {Data("\u{1}x<key>Entitlements</key><dict><key>aps-environment</key>\n\t\t<string>\(name)</string><key>development</key>".utf8)}
+        precondition(Site.pushService(profile:nil)=="production" && Site.pushService(profile:Data([0xff,0xfe]))=="production")
+        precondition(Site.pushService(profile:profile("development"))=="sandbox" && Site.pushService(profile:profile("production"))=="production")
         msg["target"]=7
         msg["historyNote"]="Regulation only"
         precondition(Study.decode(msg)?.link?.query?.hasSuffix("&line=7")==true && Study.decode(msg)?.historyNote=="Regulation only")

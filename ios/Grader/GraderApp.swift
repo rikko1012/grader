@@ -1,10 +1,22 @@
 import SwiftUI
+import UserNotifications
 import WebKit
 
 @MainActor final class PhoneActions: NSObject, UIApplicationDelegate, ObservableObject {
     static let requests=ActionInbox()
+    func application(_ application:UIApplication,didFinishLaunchingWithOptions launchOptions:[UIApplication.LaunchOptionsKey:Any]?=nil)->Bool {
+        UNUserNotificationCenter.current().delegate=NoticeTaps.shared       // before the launch is over, or the tap that opened the app is lost
+        return true
+    }
+    func application(_ application:UIApplication,didRegisterForRemoteNotificationsWithDeviceToken deviceToken:Data) {
+        PhoneNotices.shared.arrived(deviceToken)
+    }
+    func application(_ application:UIApplication,didFailToRegisterForRemoteNotificationsWithError error:Error) {
+        PhoneNotices.shared.refused()
+    }
     func application(_ application:UIApplication,configurationForConnecting connectingSceneSession:UISceneSession, options:UIScene.ConnectionOptions) -> UISceneConfiguration {
         if let action=options.shortcutItem {Self.requests.receive(action)}
+        if let response=options.notificationResponse {Self.requests.receive(NoticeTap(response))}
         let config=UISceneConfiguration(name:nil,sessionRole:connectingSceneSession.role)
         config.delegateClass=PhoneScene.self
         return config
@@ -12,6 +24,12 @@ import WebKit
 }
 @MainActor final class ActionInbox:ObservableObject {
     @Published var next:String?
+    @Published var page:String?              // of a tapped notification
+    private var tapped=Set<String>()
+    func receive(_ tap:NoticeTap) {
+        guard tapped.insert(tap.id).inserted,let path=tap.path else{return}
+        page=path
+    }
     func receive(_ shortcut:UIApplicationShortcutItem){
         if let key=shortcut.type.split(separator:".").last.map(String.init),Site.shortcuts[key] != nil || key=="lab" {next=key}
     }
@@ -36,6 +54,7 @@ final class PhoneScene:NSObject,UIWindowSceneDelegate {
                     guard !started else{return}
                     started=true
                     let first=inbox.next;inbox.next=nil
+                    if let path=inbox.page{inbox.page=nil;await live.openNotice(path)}        // kept until the start below opens it
                     await live.start(first)
                 }
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb){activity in
@@ -45,6 +64,10 @@ final class PhoneScene:NSObject,UIWindowSceneDelegate {
                 .onChange(of:inbox.next){_,action in
                     guard started,let action else{return}
                     inbox.next=nil;Task{await live.quickAction(action)}
+                }
+                .onChange(of:inbox.page){_,path in
+                    guard started,let path else{return}
+                    inbox.page=nil;Task{await live.openNotice(path)}
                 }
                 .onChange(of:phase){_,p in
                     if p == .active,started,live.issue != nil{live.retry()}

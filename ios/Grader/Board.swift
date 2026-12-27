@@ -182,6 +182,7 @@ enum PhoneBridge {
     static func start(on c:WKUserContentController) {
         c.addUserScript(WKUserScript(source:privacy,injectionTime:.atDocumentStart,forMainFrameOnly:true))
         c.addUserScript(WKUserScript(source:PurchasePage.flag,injectionTime:.atDocumentStart,forMainFrameOnly:true))
+        c.addUserScript(WKUserScript(source:NoticePage.flag,injectionTime:.atDocumentStart,forMainFrameOnly:true))
         var script=install
 #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--fixture"){

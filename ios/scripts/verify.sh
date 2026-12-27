@@ -104,7 +104,7 @@ test ! -e "$real/PlugIns"
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$real/Info.plist")" = 13
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$real/Info.plist")" = 1.1
 strings "$real/PropGrader" > "$RUNNER_TEMP/compiled-text"
-if grep -Eq '127\.0\.0\.1:8764|--fixture|--open-plans|--plans-state|--direct-probe|PROBE |--open-lab|--screen=|apple\.test-|Examples\.json' "$RUNNER_TEMP/compiled-text"; then echo "Simulator mode in release"; exit 1; fi
+if grep -Eq '127\.0\.0\.1:8764|--fixture|--open-plans|--plans-state|--direct-probe|--notice-probe|PROBE |--open-lab|--screen=|apple\.test-|Examples\.json' "$RUNNER_TEMP/compiled-text"; then echo "Simulator mode in release"; exit 1; fi
 test -e "$real/PrivacyInfo.xcprivacy"
 # The production review form accepts photos. Check the built bundle, not just the generator.
 python3 - "$real" <<'PRIVACY'
@@ -121,11 +121,16 @@ assert meta['DTSDKName'].startswith('iphoneos') and int(meta['DTSDKName'][8:].sp
 assert int(meta['DTXcode'])>=floor*100
 print('Archived SDK',meta['DTSDKName'],'Xcode',meta['DTXcode'],'minimum iOS',meta['MinimumOSVersion'])
 assert {it['UIApplicationShortcutItemType'].split('.')[-1] for it in meta['UIApplicationShortcutItems']}=={'slips','edge','picks','lab'}
-domains=plistlib.loads(Path('Grader/Domains.entitlements').read_bytes())['com.apple.developer.associated-domains']
+rights=plistlib.loads(Path('Grader/Domains.entitlements').read_bytes())
+assert set(rights)=={'aps-environment','com.apple.developer.associated-domains'} and rights['aps-environment']=='production'
+assert 'UIBackgroundModes' not in meta
+domains=rights['com.apple.developer.associated-domains']
 assert set(domains)=={'applinks:propsgrader.com','applinks:cs2-scout.onrender.com','webcredentials:cs2-scout.onrender.com'}
 privacy=plistlib.loads((app/'PrivacyInfo.xcprivacy').read_bytes())
 assert any(x['NSPrivacyAccessedAPIType']=='NSPrivacyAccessedAPICategoryUserDefaults' and 'CA92.1' in x['NSPrivacyAccessedAPITypeReasons'] for x in privacy['NSPrivacyAccessedAPITypes'])
 types={p["NSPrivacyCollectedDataType"]:p for p in privacy["NSPrivacyCollectedDataTypes"]}
+phone=types['NSPrivacyCollectedDataTypeDeviceID']            # Apple's address for notifications, kept with the member
+assert phone['NSPrivacyCollectedDataTypeLinked'] and not phone['NSPrivacyCollectedDataTypeTracking']
 photo=types['NSPrivacyCollectedDataTypePhotosorVideos']
 assert photo['NSPrivacyCollectedDataTypeLinked'] and not photo['NSPrivacyCollectedDataTypeTracking']
 assert photo['NSPrivacyCollectedDataTypePurposes']==['NSPrivacyCollectedDataTypePurposeAppFunctionality']
@@ -161,6 +166,19 @@ grep PROBE "$RUNNER_TEMP/direct.log" || { tail -n 20 "$RUNNER_TEMP/direct.log"; 
 grep -q 'PROBE flag 1 ' "$RUNNER_TEMP/direct.log"
 grep -q 'PROBE said \[{.*cancelled' "$RUNNER_TEMP/direct.log"
 grep -q 'PROBE said .*checking' "$RUNNER_TEMP/direct.log"
+# Notifications: the member page's questions, a tapped notification's page, and the system's own question after a tap. Nothing is sent.
+xcrun simctl launch --console-pty --terminate-running-process "$device" com.propsgrader.ios --notice-probe >"$RUNNER_TEMP/notice.log" 2>&1 &
+for n in {1..75}; do
+  sleep 1
+  if grep -q 'PROBE end' "$RUNNER_TEMP/notice.log"; then break; fi
+done
+xcrun simctl io "$device" screenshot Review/notice-question.png
+grep PROBE "$RUNNER_TEMP/notice.log" || { tail -n 20 "$RUNNER_TEMP/notice.log"; exit 1; }
+grep -q 'PROBE flag 1 https://cs2-scout.onrender.com' "$RUNNER_TEMP/notice.log"
+for word in state 'without a tap' off; do grep -q "PROBE $word \[{.*\"state\":\"off\"" "$RUNNER_TEMP/notice.log"; done
+test "$(grep -c 'PROBE page https://cs2-scout.onrender.com/#/picks' "$RUNNER_TEMP/notice.log")" = 2
+grep -q 'PROBE page https://cs2-scout.onrender.com/#scout/board?sport=nba&open=nba%7Cprizepicks%7C1' "$RUNNER_TEMP/notice.log"
+grep -q 'PROBE with a tap \[\]' "$RUNNER_TEMP/notice.log"      # the question is on the screen and waits for a person
 xcrun simctl terminate "$device" com.propsgrader.ios || true
 xcrun simctl shutdown "$device"
 sips -g pixelWidth -g pixelHeight Review/*.png
