@@ -660,6 +660,7 @@ def not_offered_board():
 @SIZES
 def test_not_offered_side_shows_no_letter_edge_or_add_and_points_to_the_exact_match(browser, live, size):
     live.mp.setenv("UI_NEXT", "1")
+    live.mp.setenv("SCOUT_ONE_SIDED_LETTER", "0")          # the row without the letter of the side on sale; with it: the LoL test below
     live.sports.boards["nba"] = not_offered_board()
     workspace_api.reset()
     c = context(browser, live, size)
@@ -821,7 +822,8 @@ def test_cs2_not_offered_row_shows_and_points_to_the_exact_match_only(browser, c
 
 
 @SIZES
-def test_lol_not_offered_line_with_its_exact_underdog_line(browser, live, size):
+@pytest.mark.parametrize("letter", ["1", "0"])
+def test_lol_not_offered_line_with_its_exact_underdog_line(browser, live, size, letter):
     """LoL follows the same rule: Harky PrizePicks 10.5 Maps 1-3 offers only the More; Grader leans Under (69.8%) -> Not offered, no
     letter, no add for the Under there; Underdog's 10.5 Maps 1-3 Under is the exact match and adds from the card."""
     harky = next(r for r in live.lol.rows if r["player"] == "Harky" and r["platform"] == "prizepicks")
@@ -829,6 +831,7 @@ def test_lol_not_offered_line_with_its_exact_underdog_line(browser, live, size):
     live.lol.write()
     workspace_api.reset()
     live.mp.setenv("UI_NEXT", "1")
+    live.mp.setenv("SCOUT_ONE_SIDED_LETTER", letter)       # os-l1: on, the Over carries its letter for reading; the way to the Under stays
     c = context(browser, live, size)
     try:
         p = open_page(c, live, "/#scout/board?sport=lol", size)
@@ -846,7 +849,12 @@ def test_lol_not_offered_line_with_its_exact_underdog_line(browser, live, size):
         dec = p.locator("#hub-decision")
         assert dec.locator("[data-hub=history-side][data-id=under]").get_attribute("aria-pressed") == "true"
         txt = flat(dec.inner_text())
-        assert "not offered" in txt and "add over" not in txt and dec.locator(".h-grade").count() == 0, txt
+        if letter == "1":
+            assert "offers over only; under is the likelier side. stake 0u. under 10.5 on underdog is the same line with under offered." in txt, txt
+            assert "over d" in txt and dec.locator(".h-grade").all_inner_texts() == ["D"], txt
+        else:
+            assert "not offered" in txt and dec.locator(".h-grade").count() == 0, txt
+        assert "add over" not in txt, txt
         alt = dec.locator("[data-hub=add-alt]")
         assert "add under 10.5 on underdog" in flat(alt.inner_text())
         alt.click()
