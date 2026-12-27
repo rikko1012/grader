@@ -69,7 +69,12 @@ def test_card_and_tool_contrast(phone, monkeypatch):
         if width >= 1101:
             selectors.extend([".sc-hit-g b", ".sc-hit-g em", ".sc-hit-p b", ".h-c-add .h-add-info"])
         for selector in selectors:
-            ink = page.locator(selector + ":visible").first.evaluate(_INK, timeout=3000)
+            # A row redrawn between finding the cell and reading it has no colours any more: read the cell that took its place.
+            for _ in range(20):
+                ink = page.locator(selector + ":visible").first.evaluate("e=>e.isConnected?(" + _INK + ")(e):null", timeout=3000)
+                if ink is not None:
+                    break
+            assert ink is not None, (width, theme, selector)
             assert ink >= 4.5, (width, theme, selector, ink)
         assert not page.errors
         page.context.close()
