@@ -151,7 +151,70 @@ def stamp(directory):
     return tuple(result)
 
 
-def for_board(directory, sport, rows):
+def price_photos_on(env):
+    return (env.get("SPORTS_PRICE_PORTRAITS_1228", "1") == "1"
+            and os.environ.get("SPORTS_PRICE_PORTRAITS_1228", "1") == "1")
+
+
+def _price_photos(sport, board, at, available, aliases, out, size):
+    """The web tier unpacks standalone prices after the main roster was built.
+
+    Supply only the exact app player's own headshot. No lookup, name match,
+    alias promotion, or displacement of a regular row's art. The web reader
+    still has to validate that same offer before it can show anything.
+    """
+    from offer_contracts import new_sports_prices as wire
+    try:
+        block = (board.get("research_prices") or {}).get(wire.PP) or {}
+        feed = (board.get("feeds") or {}).get(wire.PP) or {}
+        if (not wire.enabled(wire.PP) or not price_photos_on(os.environ)
+                or sport not in wire.SPORTS or board.get("sport") != sport
+                or block.get("sport") != sport or block.get("platform") != wire.PP
+                or feed.get("state") != "ok" or not isinstance(block.get("other"), list)
+                or wire.ts(block["seen"]) != wire.ts(feed["at"])
+                or not 0 <= at - wire.ts(block["seen"]) < wire.LIFE):
+            return
+        # Do not let a large ladder enlarge the optional part by more than 128 KiB.
+        limit = min(MAX_RESPONSE, size + 128 * 1024)
+        by_pid, blocked = {}, set()
+        for item in wire.groups(sport, block["other"]):
+            try:
+                # Ignore the common case of already-listed players before decoding.
+                compact = item[0]
+                if not isinstance(compact, list) or len(compact) != len(wire.OFFER) + 1:
+                    continue
+                pid = compact[wire.OFFER.index("player_id")]
+                if (not isinstance(pid, str) or pid in aliases or pid in out or pid not in available
+                        or not re.fullmatch(rf"{sport}:prizepicks:[1-9][0-9]{{0,11}}", pid)):
+                    continue
+                decoded = wire.extra(sport, block["seen"], item, at)
+                if not decoded:
+                    continue
+                row, _ = decoded
+                o = row["offer"]
+                if o["player_id"] != pid or "+" in o["player"] or o["stat"] == "combo_kills":
+                    blocked.add(pid)
+                    continue
+                # A player can play again tomorrow. Never conflate two
+                # different athletes published under one app key.
+                who = o["player"], o["team"]
+                if by_pid.setdefault(pid, who) != who:
+                    blocked.add(pid)
+            except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
+                continue
+        for pid in by_pid:
+            if pid in blocked:
+                continue
+            url = available[pid]
+            size += len(pid) + len(url) + 6
+            if size > limit:
+                break
+            out[pid] = url
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
+        return
+
+
+def for_board(directory, sport, rows, *, board=None, at=None):
     """Resolve existing links only. A provider key that maps to two different people is withheld."""
     try:
         available, aliases = {}, defaultdict(set)
@@ -202,6 +265,8 @@ def for_board(directory, sport, rows):
             if size > MAX_RESPONSE:
                 break
             out[key] = available[key]
+        if board and at is not None:
+            _price_photos(sport, board, at, available, aliases, out, size)
         return out
     except Exception:
         return {}

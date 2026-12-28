@@ -1386,7 +1386,8 @@ def board(root, sport, env=None, now=None):
     from . import valcod_release
     gate = physical_release if sport in physical_release.SPORTS else valcod_release
     bands = env.get("SCOUT_MODEL_BANDS", "1") == "1" and gate.grades_on(sport, env)
-    key += (player_images.stamp(Path(root) / sport), bands)
+    price_faces = research_on and player_images.price_photos_on(env)
+    key += (player_images.stamp(Path(root) / sport), bands, price_faces)
     hit = _BOARD.get(sport)
     esports_key = valcod_board_key(root, sport, env)
     key += esports_key           # valcod-1220: a new / changed / expired cohort artifact re-gates
@@ -1412,7 +1413,9 @@ def board(root, sport, env=None, now=None):
                 band = _model_band(sport, row)
                 if band:
                     public["rows"][i] = dict(row, model_grade=band)
-    images = player_images.for_board(Path(root) / sport, sport, public["rows"])
+    images = player_images.for_board(
+        Path(root) / sport, sport, public["rows"], board=public if price_faces else None,
+        at=(now or datetime.now(timezone.utc)).timestamp())
     if images:
         public["images"] = images
     if not research_on:  # Also honor rollback while the file is still from the previous build.
