@@ -183,6 +183,33 @@ def _cfb_stamp(path):
         return None
 
 
+def _cfb_scorer_order(pending, hints, at, path):
+    """Order competing pairs on this scoreboard. This file grants no eligibility."""
+    from offer_contracts import new_sports_prices as wire
+    now = wire.ts(at)
+    try:
+        with path.open("rb") as f:
+            records = json.loads(f.read(8192))
+        turns = {k: t for k, t in records.items() if len(k) == 32 and k.isascii() and k.isalnum()
+                 and type(t) in (float, int) and 0 <= now - t < 7 * 86400}
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
+        turns = {}
+    tokens = {}
+
+    def priority(item):
+        event, _, _, last = item
+        start, eid = wire.ts(event["start"]), event["id"]
+        token = wire.digest([eid, hints[eid], start, sorted(str(t["id"]) for t in event["teams"])])
+        tokens[eid] = token
+        last = max(last, turns.get(token, 0))
+        # Protect imminent kickoffs inside the official roster window. Beyond
+        # it, a new pair should not wait behind the same first pair every turn.
+        return (0, start, last) if start - now <= 21600 else (1, last, start)
+
+    pending.sort(key=priority)
+    return tokens, turns
+
+
 def _cfb_scorer_rosters(board, stamp, raw, slate, events, at, calendar, client, base, spare):
     """Best effort, after the primary calendar and cursor are durable.
 
@@ -206,25 +233,49 @@ def _cfb_scorer_rosters(board, stamp, raw, slate, events, at, calendar, client, 
                         and p["observed_at"] == doc["observed_at"] and isinstance(p["name"], str)
                         and p["name"].strip() for p in people))
 
-    ready, hints = [], {}
+    pending, ready, hints = [], [], {}
     for event in _cfb_scorer_events(board, raw, slate, events, at, hints):
         if not current(event):
             continue
         try:
-            missing = []
+            missing, checks, observed = [], [], []
             for team in event["teams"]:
                 path = root / "rosters" / (team["id"] + ".json")
                 now = datetime.now(timezone.utc)
+                version = _cfb_stamp(path)
                 doc, seen = _recent(path, "players", now)
-                if not seen or (now - seen).total_seconds() >= 3600 or not valid(doc, team):
-                    missing.append((path, team))
+                if seen and valid(doc, team):
+                    observed.append(seen.timestamp())
+                    if version and (now - seen).total_seconds() < 3600:
+                        checks.append((path, version, seen.timestamp()))
+                        continue
+                missing.append((path, team))
             if len(missing) > spare:
                 continue
+            if missing:
+                pending.append((event, missing, checks, min(observed) if len(observed) == 2 else 0))
+            else:
+                ready.append((event, [], checks))
+        except (OSError, ValueError, KeyError, AttributeError, TypeError, IndexError, OverflowError):
+            continue
+
+    # No new date, scoreboard or detail allowance. Read the small fairness
+    # marker only if two eligible pairs actually need the same spare slots.
+    tokens, turns, attempted = {}, {}, set()
+    marker = root / ".cfb-scorer-turns.json"
+    if sum(len(item[1]) for item in pending) > spare:
+        tokens, turns = _cfb_scorer_order(pending, hints, at, marker)
+    for event, missing, checks, _ in pending:
+        if len(missing) > spare:
+            continue
+        try:
             staged = []
             for path, team in missing:
                 if not current(event):
                     break
                 spare -= 1
+                if tokens:
+                    attempted.add(tokens[event["id"]])
                 retry = getattr(client, "retry_slot", False)
                 if retry:
                     client.retry_slot = False
@@ -240,15 +291,27 @@ def _cfb_scorer_rosters(board, stamp, raw, slate, events, at, calendar, client, 
                     break
                 staged.append((path, doc))
             else:
-                ready.append((event, staged))
+                ready.append((event, staged, checks))
         except (OSError, ValueError, KeyError, AttributeError, TypeError, IndexError, OverflowError, RuntimeError) as exc:
             if getattr(getattr(exc, "response", None), "status_code", None) in (403, 429):
                 raise
 
+    if attempted and original and _cfb_stamp(calendar) == original and stamp == _cfb_stamp(root / "offers.json"):
+        # Count failed attempts too, so one bad roster cannot consume every
+        # turn. Never put these timestamps in the calendar or player records.
+        try:
+            turns.update(dict.fromkeys(attempted, wire.ts(at)))
+            save(marker, dict(sorted(turns.items(), key=lambda it: it[1])[-64:]))
+        except (OSError, TypeError, ValueError):
+            pass
+
     added, fetched = [], 0
     try:
-        for event, staged in ready:
+        for event, staged, checks in ready:
             if not current(event):
+                continue
+            now = datetime.now(timezone.utc).timestamp()
+            if any(_cfb_stamp(p) != version or not 0 <= now - seen < 3600 for p, version, seen in checks):
                 continue
             for path, doc in staged:
                 save(path, doc)
