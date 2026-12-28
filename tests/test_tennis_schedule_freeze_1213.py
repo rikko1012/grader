@@ -3,6 +3,38 @@ import hashlib
 from pathlib import Path
 
 
+def without_soccer_turn(raw):
+    """Verify the Dec 26 soccer publication rotation separately from every frozen formula."""
+    lines = raw.replace(b"\r\n", b"\n").splitlines(keepends=True)
+    edits = (
+        (813, 824, b''),
+        (825, 826, b''),
+        (836, 845, b''),
+        (846, 848,
+         b'        # Component-model offers go after every count-model offer, so the budget never drops an existing grade.\n'
+         b"        for offer in sorted(board['offers'],key=lambda x:(stats.model_of(x) is not None, x['start'])):\n"),
+        (851, 851, b'            reached.add(offer_key(offer))\n'),
+        (853, 854, b''),
+        (877, 879, b''),
+        (883, 883, b"    path = boards.root(sport)/'forecasts.json'\n"),
+        (884, 888,
+         b'    previous = {}\n'
+         b'    try:\n'
+         b'        if path.stat().st_size <= 4_000_000:\n'
+         b"            old = json.loads(path.read_text(encoding='utf-8'))\n"
+         b"            if old.get('sport') == sport and isinstance(old.get('forecasts'), dict):\n"
+         b"                previous = old['forecasts']\n"
+         b'    except (OSError, ValueError, AttributeError):\n'
+         b'        previous = {}\n'),
+    )
+    changed = b"".join(b"".join(lines[i:j]) for i, j, _ in edits)
+    assert hashlib.sha256(changed).hexdigest() == (
+        "ca4f4e2aad6f6fc2c0230ef90358674a89ae661cd76a909974f8f4d2172c18ce")
+    for i, j, original in reversed(edits):
+        lines[i:j] = original.splitlines(keepends=True)
+    return b"".join(lines)
+
+
 def without_soccer_1221(raw):
     """Independently verify the eight reviewed soccer changes before checking the prior model."""
     lines = raw.replace(b"\r\n", b"\n").splitlines(keepends=True)
@@ -55,7 +87,7 @@ def without_tennis_sides(raw):
 
 
 def check_reviewed_schedule_guards(raw):
-    raw = without_tennis_sides(without_soccer_1221(without_soccer_home(raw)))
+    raw = without_tennis_sides(without_soccer_1221(without_soccer_home(without_soccer_turn(raw))))
     # The old model, the insertions, and the helper must ALL match. Keeping
     # the old digest here prevents moving a formula with an exclusion change.
     raw = raw.replace(b"\r\n", b"\n")
@@ -78,7 +110,8 @@ def test_old_model_and_new_holds_are_separately_frozen():
     data = (folder / "expansion_forecasts.py").read_bytes()
     check_reviewed_schedule_guards(data)
     # Negative controls. Even one changed comparison or line of code fails.
-    for edited in (data.replace(b"period_1_2_fouls_for", b"period_1_2_fouls_against"),
+    for edited in (data.replace(b"for offer in (turn if turn else ordered)", b"for offer in ordered"),
+                   data.replace(b"period_1_2_fouls_for", b"period_1_2_fouls_against"),
                    data.replace(b"eligible.discard(k)", b"pass"),
                    data.replace(b"if conflict(offer, facts)", b"if False"),
                    data.replace(b"1-fitted['p_push']", b"1.0"),

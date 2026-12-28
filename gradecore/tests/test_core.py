@@ -56,6 +56,18 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
     reporting = {'results_stated.py', 'lol/center/learning.py', 'sports/results_public.py'}
     scoring = {'public_record.py'}
     pricing = {'workspace_markets.py'}
+    # Only these named arithmetic and lookup functions may cross the price
+    # and diagnostic boundaries. No policy, promotion, capture or staking APIs.
+    evidence_apis = {
+        'autobuild_entry.py': ('payouts', {'in_app', 'tiers'}),
+        'board_first.py': ('payouts', {'break_even'}),
+        'offer_sizing.py': ('parity', {'leg_be'}),
+        'workspace_market_research.py': ('book_rules', {'for_pickem', 'rule'}),
+        'workspace_live_prices.py': ('book_rules', {'base_book', 'confirmed'}),
+        'sports/model/universal_projector.py': ('book_rules', {'base_book', 'family_of', 'rule', 'UNLISTED'}),
+        'sports/model/edge_signals.py': ('book_rules', {'base_book', 'family_of', 'families',
+                                                     'rule', 'NEVER_A_SOURCE', 'UNLISTED'}),
+    }
     # ec-1 (owner 2026-11-05): the printed CS2 / LoL chance = the calibrated one. These read ONLY gradecore.chance_cal (the
     # committed tables); the projection, the pick log and every logged forecast stay the model's own.
     # cal-tier-1220 (owner PDF 2026-12-20): the shown chance per grade tier - the same display-only boundary, reading ONLY
@@ -64,6 +76,26 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
     cal_mods = {'chance_cal', 'cal_tier'}
     for p in list(ROOT.glob("*.py")) + list((ROOT / "sports").rglob("*.py")) + list((ROOT / "lol").rglob("*.py")):
         if 'tests' in p.parts:
+            continue
+        path = p.relative_to(ROOT).as_posix()
+        if path in evidence_apis or path == 'sports/model/locked_forward.py':
+            tree = ast.parse(_src(p))
+            imports = {(n.module, a.name, a.asname) for n in ast.walk(tree)
+                       if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore') for a in n.names}
+            assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names)
+                           for n in ast.walk(tree)), path
+            if path == 'sports/model/locked_forward.py':
+                assert imports == {('gradecore.projection_study', 'interval', None)}
+            else:
+                mod, symbols = evidence_apis[path]
+                assert imports == {('gradecore', mod, None)}, path
+                used = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
+                        and isinstance(n.value, ast.Name) and n.value.id == mod}
+                assert used == symbols, (path, used)
+                # No module aliases, dynamic attribute access or indirect exports.
+                assert sum(isinstance(n, ast.Name) and n.id == mod for n in ast.walk(tree)) == sum(
+                    isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == mod
+                    for n in ast.walk(tree)), path
             continue
         if 'gradecore' in _imports(p) and p.relative_to(ROOT).as_posix() in calibration:
             tree = ast.parse(_src(p))
@@ -323,8 +355,17 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                          if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
                 assert nodes and all(n.module == 'gradecore.calendar' and
                                      [a.name for a in n.names] == ['daily_record'] for n in nodes)
-                assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names)
-                               for n in ast.walk(ast.parse(_src(p))))
+                tree = ast.parse(_src(p))
+                mods = [(a.name, a.asname) for n in ast.walk(tree) if isinstance(n, ast.Import)
+                        for a in n.names if a.name.startswith('gradecore')]
+                if path == 'sports/results_public.py':
+                    # Only access to the module path for the result cache's code fingerprint.
+                    assert mods == [('gradecore', None)]
+                    assert [n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
+                            and isinstance(n.value, ast.Name) and n.value.id == 'gradecore'] == ['__file__']
+                    assert sum(isinstance(n, ast.Name) and n.id == 'gradecore' for n in ast.walk(tree)) == 1
+                else:
+                    assert not mods
                 continue
             assert p.relative_to(ROOT).as_posix() in allowed, p.name
             if p.name not in ('market_tools.py', 'workspace_api.py', 'api_model.py'):
