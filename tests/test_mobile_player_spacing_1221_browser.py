@@ -334,7 +334,8 @@ def test_series_and_book_changes_keep_the_reading_position(browser, env, monkeyp
 
 
 @pytest.mark.parametrize("width,theme", [(390, "light"), (430, "dark"), (1280, "light")])
-def test_card_line_select_preserves_tab_and_scroll_position(browser, env, monkeypatch, width, theme):
+@pytest.mark.parametrize("line,kind", [(38.5, "standard"), (42.5, "demon")], ids=["standard", "demon"])
+def test_card_line_select_preserves_tab_and_scroll_position(browser, env, monkeypatch, width, theme, line, kind):
     setup(env, monkeypatch, theme)
     context, page = l3_page(browser, env, {"width": width, "height": 844}, theme)
     try:
@@ -355,15 +356,24 @@ def test_card_line_select_preserves_tab_and_scroll_position(browser, env, monkey
         before_top = card.evaluate("el => el.scrollTop")
         assert before_top >= 60
         sel = card.locator("#hub-card-line")
-        target_val = sel.locator("option").filter(has_text="42.5").first.get_attribute("value")
+        target_val = sel.evaluate("""(el, line) => [...el.options].find(
+            opt => opt.value !== el.value && opt.textContent.includes(line))?.value""", str(line))
         assert target_val and target_val != card.get_attribute("data-id")
-        # The shorter loading view can bring a previously offscreen tab row into view.
-        # Keep the picker in charge of the reading position through both paints.
         pending = []
         page.route("**/api/upgrade/line?*", lambda route: pending.append(route))
         with page.expect_request("**/api/upgrade/line?*"):
             sel.select_option(value=target_val)
-        page.wait_for_selector("#hub-detail[data-v3wait]")
+        if kind == "standard":
+            # An ordinary switch shows the pending offer while its chart loads.
+            page.wait_for_selector("#hub-detail[data-v3wait]", timeout=5000)
+            assert card.get_attribute("data-id") == target_val
+        else:
+            # An alternate must keep the original card until its own receipt is verified.
+            page.wait_for_timeout(500)  # beyond the ordinary 250ms loading threshold
+            assert card.get_attribute("data-id") == original
+            assert card.get_attribute("data-v3wait") is None
+            assert card.evaluate("el => el.querySelector('.h-card-head').__v3Card.doc.record.offer.line") == 38.5
+        assert card.get_attribute("data-v3tab") == "maps"
         assert card.evaluate("el => el.scrollTop") == before_top
         pending[0].continue_()
         page.wait_for_function(
@@ -376,8 +386,9 @@ def test_card_line_select_preserves_tab_and_scroll_position(browser, env, monkey
             tab: el.dataset.v3tab,
             top: el.scrollTop,
             line: el.querySelector('.h-card-head')?.__v3Card?.doc?.record?.offer?.line ?? null,
+            kind: el.querySelector('.h-card-head')?.__v3Card?.doc?.record?.market?.line_type,
         })""")
-        assert after["id"] == target_val and after["line"] == 42.5, after
+        assert after["id"] == target_val and after["line"] == line and after["kind"] == kind, after
         assert after["tab"] == "maps", after
         assert after["top"] == before_top, (after, before_top)
         assert sel.input_value() == target_val
