@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 
+from offer_contracts import ab_display
 from . import archive, auto_build_archive, identity, store
 from .contracts import from_dict
 from .model import GRADE_POLICY_VERSION, MODEL_VERSION, shown
@@ -119,7 +120,8 @@ def _proof(row, facts, models):
     cal = versions.get("cal")
     fallback = facts.get("reason") == "cf"
     _need(
-        (cal is None or re.fullmatch(r"(?:cal-mi-1|pc-1|ac-2):[a-f0-9]{16}", cal))
+        ab_display.supported(cal, facts["league"], row["stat"], versions.get("sm3"))
+        and (cal != ab_display.NFL_RECEIVING or not fallback)
         and (versions.get("cf") == "cf-1" if fallback else not versions.get("cf"))
         and (not fallback or (cal and facts["grade"] == "Lean")),
         "display_version",
@@ -240,6 +242,19 @@ def _profile(row, facts, fc, offer, version):
             "raw_chance",
         )
     _need(abs(fc.p_push - facts["p_push"]) <= 0.000051, "push_mass")
+    if facts["versions"].get("cal") == ab_display.NFL_RECEIVING:
+        from .model import nflpa
+
+        # Replay the original main-line correction from this exact immutable
+        # forecast. A matching version string alone is not evidence.
+        corrected = nflpa.adjust(fc.stat, fc.p_over, fc.p_under, fc.p_push, fc.projection_mean, fc.line, True, ())
+        _need(
+            at >= ab_display.FIRST_FORECAST and corrected and not corrected.get("calfb")
+            and corrected["v"] == ab_display.NFL_RECEIVING
+            and abs(corrected["po"] - facts["p_over"]) <= 0.000001
+            and abs(corrected["pu"] - facts["p_under"]) <= 0.000001,
+            "display_correction",
+        )
     return offer.platform, offer.variant, _terms(offer), facts["versions"].get("sm3")
 
 

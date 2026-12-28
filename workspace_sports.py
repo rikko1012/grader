@@ -1069,7 +1069,7 @@ def record_of(lg, doc, m, q, view):
     if (lg in ("nba", "nfl") and held is None and not wh and not no_stake
             and grade in ("A", "B", "C") and not rec["scout"].get("uncalibrated") and x["fid"]):
         import auto_build_evidence
-        proof = auto_build_evidence.profile(q, (doc.get("fc") or {}).get(x["fid"]) or {}, x)
+        proof = auto_build_evidence.profile(q, (doc.get("fc") or {}).get(x["fid"]) or {}, x, sport=lg)
         if proof:
             x["ab_profile"] = proof
     if wh:

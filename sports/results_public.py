@@ -882,6 +882,7 @@ def _inputs(fill, now):
     from zoneinfo import ZoneInfo
 
     import gradecore
+    from offer_contracts import ab_display
 
     from . import config
     if os.environ.get("SPORTS_RESULTS_KEEP", "1").strip().lower() in ("0", "false", "no", "off"):
@@ -896,6 +897,9 @@ def _inputs(fill, now):
             sort_keys=True, default=str).encode())
         files = [f for d in (config.PKG_DIR, Path(gradecore.__file__).parent) for f in d.rglob("*")
                  if f.suffix in (".py", ".json") and "tests" not in f.parts and "research" not in f.parts]
+        # Display identities are shared with the member service, outside both
+        # trees above. Recheck the private selection proof on any new fit.
+        files.append(Path(ab_display.__file__))
         files += (f for f in (config.DATA_DIR / "model").glob("*.json") if not f.name.startswith(RUN_FILES))
         for f in sorted(files):
             h.update(f"|{f.name}|".encode() + hashlib.sha256(f.read_bytes()).digest())

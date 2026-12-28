@@ -11,6 +11,7 @@ import math
 import os
 import re
 from datetime import UTC, datetime, timedelta
+from offer_contracts import ab_display
 
 VERSION = "ab-results-2"
 MAX_AGE = timedelta(hours=24)
@@ -39,13 +40,13 @@ def _prob(p):
     return type(p) in (float, int) and 0 <= p <= 1 and math.isfinite(p)
 
 
-def _versions(a, c, d):
+def _versions(a, c, d, *, sport=None, stat=None, residual=None):
     return (
         isinstance(a, str)
         and re.fullmatch(r"sm-1:[a-f0-9]{16}", a)
         and isinstance(c, str)
         and re.fullmatch(r"cal-1:[-\d.e+]+,[-\d.e+]+", c)
-        and (d is None or isinstance(d, str) and re.fullmatch(r"(?:cal-mi-1|pc-1|ac-2):[a-f0-9]{16}", d))
+        and ab_display.supported(d, sport, stat, residual)
     )
 
 
@@ -71,7 +72,7 @@ def _valid_terms(book, variant, terms, sm3):
     )
 
 
-def profile(q, fc, x):
+def profile(q, fc, x, *, sport=None):
     """Private quote index only. No joins from another book, line read or revision."""
     if not (
         x.get("fid")
@@ -108,7 +109,19 @@ def profile(q, fc, x):
         return None
     v = (ab[0], ab[1], ca.get("v") if ca else None)
     terms = (q.get("p"), q.get("v"), _terms(q.get("p"), q.get("m")), (ca or {}).get("sm3"))
-    return v + terms if _versions(*v) and _valid_terms(*terms) else None
+    if not _versions(*v, sport=sport, stat=x.get("st"), residual=terms[3]) or not _valid_terms(*terms):
+        return None
+    if v[2] == ab_display.NFL_RECEIVING:
+        at = _date(fc.get("at"))
+        raw = ca.get("raw")
+        if (not at or at < ab_display.FIRST_FORECAST or fc.get("at") != x.get("at")
+                or ca.get("mode") != "L" or not isinstance(raw, (tuple, list)) or len(raw) != 3
+                or not all(_prob(value) and _prob(fc.get(k)) and abs(value - fc[k]) <= .000001
+                           for value, k in zip(raw, ("po", "pu", "pp")))
+                or not all(_prob(ca.get(k)) and ca[k] == x.get(k) for k in ("po", "pu", "pp"))
+                or abs(ca["po"] + ca["pu"] + ca["pp"] - 1) > .000002):
+            return None
+    return v + terms
 
 
 def _key(c, sport, bands, as_of):
@@ -116,7 +129,8 @@ def _key(c, sport, bands, as_of):
         return None
     if c.get("side") not in ("over", "under") or not isinstance(c.get("stat"), str) or not c["stat"]:
         return None
-    if "display_cal" not in c or not _versions(c.get("artifact"), c.get("calibration"), c["display_cal"]):
+    if "display_cal" not in c or not _versions(c.get("artifact"), c.get("calibration"), c["display_cal"],
+                                               sport=sport, stat=c["stat"], residual=c.get("sm3")):
         return None
     terms = (c.get("platform"), c.get("variant"), c.get("payout_terms"), c.get("sm3"))
     if "sm3" not in c or not _valid_terms(*terms) or c.get("shadow"):
@@ -141,6 +155,8 @@ def _key(c, sport, bands, as_of):
         return None
     end = _date(c.get("through"))
     if not end or not 0 <= (as_of - end).total_seconds() <= 42 * 86400:
+        return None
+    if c["display_cal"] == ab_display.NFL_RECEIVING and end < ab_display.FIRST_FORECAST:
         return None
     return (c["stat"], c["side"], c["band"], basis, c["artifact"], c["calibration"], c["display_cal"], *terms)
 
@@ -203,7 +219,7 @@ def selection(rec, table, bands, p, q, prior):
         sport not in ("nba", "nfl")
         or not isinstance(profile_id, tuple)
         or len(profile_id) != 7
-        or not _versions(*profile_id[:3])
+        or not _versions(*profile_id[:3], sport=sport, stat=(rec.get("market") or {}).get("stat"), residual=profile_id[-1])
         or not _valid_terms(*profile_id[3:])
         or os.environ.get("AUTOBUILD_MATCHED_1215", "1") == "0"
     ):
