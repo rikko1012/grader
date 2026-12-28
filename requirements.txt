@@ -3,7 +3,8 @@ beautifulsoup4>=4.12,<5  # bounded public Valorant / CoD history parsers
 aiohttp>=3.8.0
 numpy>=1.26
 psycopg2-binary>=2.9   # hltv.py: reads the hltv-scraper database (optional)
-pillow>=13.0.0,<14  # Restricted portrait, logo and review photo formats. No ImageMath.
+pyvips[binary]==3.2.0  # Bounded portrait and review photo readers.
+pyvips-binary==8.18.8  # Matching libvips package for Linux, Windows and macOS.
 brotli>=1.1,<2      # server.py: smaller copies of the shared bodies (SCOUT_FAST_PAGES); not installed = gzip, as before
 app-store-server-library==4.0.0  # apple_purchase.py: checks Apple's signed subscriptions; imported only once SCOUT_APPLE_IAP=1 and its keys exist (then ~13 MB)
 cryptography>=43    # notify_devices.py: signs and encrypts notifications; imported with the first one (the App Store library brings it too)

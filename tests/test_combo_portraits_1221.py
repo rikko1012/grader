@@ -1,17 +1,17 @@
 """Exact two-player artwork stays separate from all single-player athlete IDs."""
-import io
 import json
 import time
 from copy import deepcopy
 
 import pytest
-from PIL import Image
+import pyvips as vips
 
 import img_cache as ic
 import img_index as ix
 import workspace_listings as wl
 from sports import board_images
 from sports.tests.conftest import fixture
+from tests.image_samples import solid
 from tests.test_img_cache import cache, png
 from tests.test_paired_board_1214 import source
 
@@ -43,16 +43,14 @@ def test_feed_pair_through_overlay_and_cache_with_both_faces(cache, monkeypatch)
     key, = ic._SRC
     assert key[:2] == ("p", "nba") and key[2].startswith("duo")
     assert ic._SRC[key] == (attributes["image_url"],)
-    im = Image.new("RGB", (400, 200), "black")
-    im.paste("red", (0, 0, 70, 200))
-    im.paste("blue", (330, 0, 400, 200))
-    raw = io.BytesIO()
-    im.save(raw, "PNG")
-    assert ic.fetch_one(key, get=lambda _: raw.getvalue()) == "stored"
+    im = solid(400, 200, (0, 0, 0)).draw_rect([255, 0, 0], 0, 0, 70, 200, fill=True)
+    im = im.draw_rect([0, 0, 255], 330, 0, 70, 200, fill=True)
+    raw = im.pngsave_buffer()
+    assert ic.fetch_one(key, get=lambda _: raw) == "stored"
     local = json.loads(ix.build(None, "nba")[1])["p"][source_id][0]
     assert local.startswith("/img/p/nba/duo")
-    thumb = Image.open(ic.path_of(key)).convert("RGB")
-    assert thumb.getpixel((15, 80))[0] > 210 and thumb.getpixel((145, 80))[2] > 210
+    thumb = vips.Image.webpload_buffer(ic.path_of(key).read_bytes())
+    assert thumb(15, 80)[0] > 210 and thumb(145, 80)[2] > 210
     records[0]["player"]["name"] = "A single player"
     assert not json.loads(ix.build(None, "nba")[1])["p"]
     records[0]["player"]["name"] = attributes["display_name"]

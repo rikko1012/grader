@@ -85,7 +85,7 @@ NEW = {"nhl", "soccer", "cfb", "dota"}                       # saved on Dec 23, 
 def test_the_board_step_has_every_sport_with_a_saved_board(monkeypatch):
     """Owner, Dec 23: "why is only 3 sports shown here". A sport has a chip, a count and a day only with real saved rows behind it."""
     import server
-    from PIL import Image
+    import pyvips as vips
     data, day = _data(tour_v2.page(server).decode("utf-8")), json.loads(server.web_file("tour/day.json"))
     assert set(data["counts"]) == set(data["days"]) == {"nfl", "nba", "cs2"} | NEW == {r["sport"] for r in data["board"]}
     assert {data["days"][s] for s in ("nfl", "nba", "cs2")} == {"2026-12-17"} and {data["days"][s] for s in NEW} == {"2026-12-23"}
@@ -101,8 +101,8 @@ def test_the_board_step_has_every_sport_with_a_saved_board(monkeypatch):
             assert (l["p"] < 50) == (l["g"] == "D") and (l["g"] != "D" or r["only"]), r["name"]     # a D stands on the one side the app offers
             assert all(0 <= h[l["side"]] <= h["n"] for h in r["hist"].values()) and r["hist"]["l10"]["n"] == 10, r["name"]
             assert f"{sport}:{r['name']}" in day["faces"], r["name"]
-    with Image.open(server.WEB / "iphone" / day["strip"]) as strip:
-        assert strip.size == (112 * len(day["faces"]), 112) and day["strip"] in iphone_welcome.ASSETS
+    strip = vips.Image.webpload_buffer((server.WEB / "iphone" / day["strip"]).read_bytes())
+    assert (strip.width, strip.height) == (112 * len(day["faces"]), 112) and day["strip"] in iphone_welcome.ASSETS
     monkeypatch.setenv("SCOUT_TOUR_SPORTS", "0")            # the switch: the three sports of before
     old = _data(tour_v2.page(server).decode("utf-8"))
     assert set(old["counts"]) == {"nfl", "nba", "cs2"} and not NEW & {r["sport"] for r in old["board"]}

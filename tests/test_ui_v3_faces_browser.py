@@ -11,18 +11,18 @@ What it checks, SCOUT_UI_V3=1, 390x844 and 1280, dark and light:
 - a picture that fails to load is removed; nothing else on the card moves: no sideways scroll, no script error.
 Flag off: no picture request and no faces node. V3_FACES_SHOTS=<folder> keeps screenshots."""
 import hashlib
-import io
 import json
 import os
 import re
 from pathlib import Path
 
 import pytest
-from PIL import Image, ImageDraw
+import pyvips as vips
 
 import img_cache as ic
 import img_index as ix
 import server
+from tests.image_samples import solid
 from tests.test_upgrade_browser import browser, env, context, no_h_scroll  # noqa: F401
 from tests.test_ui_v3_browser import PHONE, DESK
 from tests.test_ui_v3_player_browser import setup as card_setup, page as card_page, open_card, close
@@ -40,16 +40,17 @@ def flags(monkeypatch):
 
 def _synthetic(kind, url):
     h = hashlib.sha1(url.encode()).digest()
-    im = Image.new("RGBA", (300, 300), (0, 0, 0, 0) if kind == "t" else (40 + h[0] % 80, 50 + h[1] % 80, 90 + h[2] % 120, 255))
-    d = ImageDraw.Draw(im)
+    coords = vips.Image.xyz(300, 300)
+    x, y = coords[0], coords[1]
     if kind == "t":
-        d.polygon([(150, 20), (280, 150), (150, 280), (20, 150)], fill=(h[3], h[4], h[5], 255))
+        diamond = abs(x - 150) + abs(y - 150) <= 130
+        im = diamond.ifthenelse([h[3], h[4], h[5], 255], [0, 0, 0, 0])
     else:
-        d.ellipse((95, 40, 205, 160), fill=(225, 190, 160, 255))
-        d.rectangle((60, 170, 240, 300), fill=(h[3] // 2, h[4] // 2, h[5] // 2, 255))
-    b = io.BytesIO()
-    im.save(b, "PNG")
-    return b.getvalue()
+        bg = solid(300, 300, (40 + h[0] % 80, 50 + h[1] % 80, 90 + h[2] % 120, 255))
+        head = ((x - 150) / 55) ** 2 + ((y - 100) / 60) ** 2 <= 1
+        im = head.ifthenelse([225, 190, 160, 255], bg)
+        im = im.draw_rect([h[3] // 2, h[4] // 2, h[5] // 2, 255], 60, 170, 180, 130, fill=True)
+    return im.copy(interpretation="srgb").pngsave_buffer()
 
 
 def _stub_get(url):

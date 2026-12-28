@@ -8,16 +8,15 @@ gap, inflate cap, at most PAGE_TRIES pages per id), a failure caching nothing, t
 the CS2 index (keyed by the record's own id, file named by the HLTV id, both teams' logos, no database call on a request) and
 the numeric-only CS2 routes."""
 import gzip
-import io
 import json
 import time
 
 import pytest
-from PIL import Image
 
 import img_cache as ic
 import img_hltv as ih
 import img_index as ix
+from tests.image_samples import solid
 
 CDN = "https://img-cdn.hltv.org"
 
@@ -67,9 +66,7 @@ def page(lineups=True, extra=""):
 
 
 def png(w=200, h=200, color=(60, 80, 90, 255)):
-    b = io.BytesIO()
-    Image.new("RGBA", (w, h), color).save(b, "PNG")
-    return b.getvalue()
+    return solid(w, h, color).pngsave_buffer()
 
 
 @pytest.fixture

@@ -1,17 +1,16 @@
 """A restart may show an exact, still-valid, local portrait while live identity checks catch up."""
-import io
 import json
 import os
 import time
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
 
 import img_cache as ic
 import img_hltv as ih
 import img_index as ix
 import img_restart as restart
+from tests.image_samples import solid
 
 PID, TEAM = 8507, 11641
 KEY = ("p", "cs2", str(PID))
@@ -22,9 +21,8 @@ def row(pid=PID, nick="stanislaw", team="Metizport", sport="cs2"):
 
 
 def art(color="blue"):
-    out = io.BytesIO()
-    Image.new("RGB", (160, 160), color).save(out, "WEBP")
-    return out.getvalue()
+    rgb = {"blue": (0, 0, 255), "green": (0, 128, 0)}[color]
+    return solid(160, 160, rgb).webpsave_buffer()
 
 
 def clear():
@@ -225,6 +223,17 @@ def test_separate_legacy_player_namespace_is_preserved(local, monkeypatch):
     assert ic._write(("p", "cs2", str(PID+1)), art())
     assert picture().startswith(f"/img/p/cs2/{PID+1}.webp")
     assert not restart.observe([row()])
+
+
+def test_restart_rejects_animation_even_at_the_right_size(local):
+    clock, _ = local
+    pair = solid(160, 160, (255, 0, 0)).join(solid(160, 160, (0, 0, 255)), "vertical")
+    assert ic._write(KEY, pair.webpsave_buffer(page_height=160))
+    verified(clock)
+    assert ix.warm_cs2(None)
+    restart.step()
+    assert not restart._ready
+    assert not restart._path().exists() or not json.loads(restart._path().read_bytes())["rows"]
 
 
 def test_replaced_file_is_dropped_by_the_next_warmer_step(local):

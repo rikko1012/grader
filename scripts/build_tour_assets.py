@@ -11,11 +11,13 @@
   board_<sport>.json (/api/upgrade/board?sport=, with "_read", the time it was read) and face_<sport>_<Name>.webp (our own /img pictures).
 Inside the page they need no request of their own: the first picture on screen is the finished one.
 """
-import io
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import image_codec as codec  # noqa: E402
+
 OUT = ROOT / "web" / "tour"
 FONTS = {"font-head.woff2": ("manrope-latin.woff2", 600, 800), "font-body.woff2": ("inter-latin.woff2", 400, 700)}
 LETTERS = "".join(map(chr, range(0x20, 0x7F))) + "\u00a0\u00b7\u00d7\u00e9\u2013\u2014\u2018\u2019\u201c\u201d\u2022\u2026\u2212"
@@ -61,32 +63,34 @@ def fonts():
         print(name, (OUT / name).stat().st_size)
 
 
+def _rgba(path):
+    raw = path.read_bytes()
+    im = codec.header(raw, codec.identify(raw)).colourspace("srgb").copy_memory()
+    return im if im.hasalpha() else im.addalpha()
+
+
 def logos():
-    from PIL import Image
     files = {p.stem: p for p in (ROOT / "web" / "book-logos").iterdir()}
-    row = Image.new("RGBA", (SIZE * len(ORDER), SIZE), (0, 0, 0, 0))
-    for i, key in enumerate(ORDER):
-        im = Image.open(files[key]).convert("RGBA")
-        side = max(im.size)
-        square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
-        square.paste(im, ((side - im.width) // 2, (side - im.height) // 2))
-        row.paste(square.resize((SIZE, SIZE), Image.LANCZOS), (i * SIZE, 0))
-    buf = io.BytesIO()
-    row.save(buf, "WEBP", quality=86, method=6, alpha_quality=90)
-    (OUT / "logos.webp").write_bytes(buf.getvalue())
-    print("logos.webp", len(buf.getvalue()), row.size)
+    parts = []
+    for key in ORDER:
+        im = _rgba(files[key])
+        square = codec.centered(im, max(im.width, im.height))
+        parts.append(codec.resize(square, SIZE, SIZE))
+    row = codec.vips.Image.arrayjoin(parts, across=len(parts))
+    data = row.webpsave_buffer(Q=86, effort=6, alpha_q=90, keep="none")
+    (OUT / "logos.webp").write_bytes(data)
+    print("logos.webp", len(data), (row.width, row.height))
 
 
 def door():
     import json
     import re
-    from PIL import Image
     day = json.loads((OUT / "day.json").read_text(encoding="utf-8"))
     sport, name = re.search(r'DOOR = \(\("(\w+)", "([^"]+)"\)', (ROOT / "tour_v2.py").read_text(encoding="utf-8")).groups()
-    strip, n = Image.open(ROOT / "web" / "iphone" / day["strip"]).convert("RGBA"), day["faces"].index(sport + ":" + name)
-    strip.crop((n * 112, 0, n * 112 + 112, 112)).save(OUT / "door-face.webp", "WEBP", quality=88, method=6, alpha_quality=90)
-    icon = Image.open(ROOT / "web" / "icons" / "icon-512.png").convert("RGBA").resize((192, 192), Image.LANCZOS)
-    icon.save(OUT / "door-mark.webp", "WEBP", quality=88, method=6, alpha_quality=90)
+    strip, n = _rgba(ROOT / "web" / "iphone" / day["strip"]), day["faces"].index(sport + ":" + name)
+    strip.crop(n * FACE, 0, FACE, FACE).webpsave(OUT / "door-face.webp", Q=88, effort=6, alpha_q=90, keep="none")
+    icon = codec.resize(_rgba(ROOT / "web" / "icons" / "icon-512.png"), 192, 192)
+    icon.webpsave(OUT / "door-mark.webp", Q=88, effort=6, alpha_q=90, keep="none")
     print("door", (OUT / "door-face.webp").stat().st_size, (OUT / "door-mark.webp").stat().st_size)
 
 
@@ -125,12 +129,11 @@ def saved_row(sport, records, name, stat, app, side):
 def boards(folder):
     import hashlib
     import json
-    from PIL import Image
     path = OUT / "day.json"
     day = json.loads(path.read_text(encoding="utf-8"))
     n = next((i for i, f in enumerate(day["faces"]) if f.split(":")[0] in BOARDS), len(day["faces"]))       # a second run starts from the same strip
-    faces, old = day["faces"][:n], Image.open(ROOT / "web" / "iphone" / day["strip"]).convert("RGBA")
-    pictures, day["boards"] = [old.crop((0, 0, n * FACE, FACE))], {}
+    faces, old = day["faces"][:n], _rgba(ROOT / "web" / "iphone" / day["strip"])
+    pictures, day["boards"] = [old.crop(0, 0, n * FACE, FACE)], {}
     for sport, picks in BOARDS.items():
         board = json.loads((folder / f"board_{sport}.json").read_text(encoding="utf-8"))
         records = board["records"]
@@ -141,27 +144,24 @@ def boards(folder):
             shot = folder / f"face_{sport}_{row['name'].replace(' ', '_')}.webp"
             if not shot.exists():
                 continue                                    # no picture: the tour's two letters
-            im = Image.open(shot).convert("RGBA")
-            gap = im.getchannel("A").getbbox()[1] - round(im.height * .06)
+            im = _rgba(shot)
+            gap = im[3].find_trim(background=0, threshold=0, line_art=True)[1] - round(im.height * .06)
             if gap > im.height * .06:                       # a head far down in its picture: closer, as the others are
-                im = im.crop((gap // 2, gap, im.width - gap + gap // 2, im.height))
-            pictures.append(im.resize((FACE, FACE), Image.LANCZOS))
+                im = im.crop(gap // 2, gap, im.width - gap, im.height - gap)
+            pictures.append(codec.resize(im, FACE, FACE))
             faces.append(sport + ":" + row["name"])
-    strip = Image.new("RGBA", (FACE * len(faces), FACE), (0, 0, 0, 0))
-    x = 0
-    for im in pictures:
-        strip.paste(im, (x, 0))
-        x += im.width
-    buf = io.BytesIO()
-    strip.save(buf, "WEBP", quality=76, method=6, alpha_quality=80)
-    name = "tour-faces-" + hashlib.sha256(buf.getvalue()).hexdigest()[:10] + ".webp"
-    (ROOT / "web" / "iphone" / name).write_bytes(buf.getvalue())
+    strip = pictures[0]
+    for im in pictures[1:]:
+        strip = strip.join(im, "horizontal")
+    data = strip.webpsave_buffer(Q=76, effort=6, alpha_q=80, keep="none")
+    name = "tour-faces-" + hashlib.sha256(data).hexdigest()[:10] + ".webp"
+    (ROOT / "web" / "iphone" / name).write_bytes(data)
     day["strip"], day["faces"] = name, faces
     text = json.dumps({**day, "boards": "__BOARDS__"}, ensure_ascii=False, indent=1)
     each = [f'  {json.dumps(sp)}: {{"date": "{b["date"]}", "at": "{b["at"]}", "counts": {json.dumps(b["counts"])}, "rows": [\n   '
             + ",\n   ".join(json.dumps(r, ensure_ascii=False) for r in b["rows"]) + "]}" for sp, b in day["boards"].items()]
     path.write_text(text.replace('"__BOARDS__"', "{\n" + ",\n".join(each) + "\n }"), encoding="utf-8", newline="\n")      # one saved row a line
-    print(name, len(buf.getvalue()), strip.size, {sp: b["counts"] for sp, b in day["boards"].items()})
+    print(name, len(data), (strip.width, strip.height), {sp: b["counts"] for sp, b in day["boards"].items()})
 
 
 if __name__ == "__main__":

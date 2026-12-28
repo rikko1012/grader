@@ -1,32 +1,28 @@
 """No network. Landmarks stand in for the crown, eyes and chin on a transparent cutout."""
 
-import io
 import os
 
 import pytest
-from PIL import Image, ImageDraw
+import pyvips as vips
 
 import img_cache as ic
+from tests.image_samples import solid
 from tests.test_img_cache import cache  # noqa: F401
 
 
 def landmarks(w, h):
-    im = Image.new("RGBA", (w, h))
-    draw = ImageDraw.Draw(im)
-    for position, color in [(0.10, "red"), (0.45, "lime"), (0.87, "blue")]:
-        y = int(h * position)
-        draw.rectangle((w * .42, y - h * .04, w * .58, y + h * .04), fill=color)
-    stream = io.BytesIO()
-    im.save(stream, "PNG")
-    return stream.getvalue()
+    im = solid(w, h, (0, 0, 0, 0))
+    for position, color in [(.10, [255, 0, 0, 255]), (.45, [0, 255, 0, 255]), (.87, [0, 0, 255, 255])]:
+        im = im.draw_rect(color, int(w * .42), int(h * (position - .04)), round(w * .16), round(h * .08), fill=True)
+    return im.pngsave_buffer()
 
 
 def visible(encoded, size=40):
     # Both the board and detail use a circular mask on a square thumbnail.
-    disc = Image.open(io.BytesIO(encoded)).convert("RGBA")
-    assert disc.size == (160, 160)
-    disc = disc.resize((size, size))
-    return tuple(disc.getpixel((size // 2, int(size * y)))[i] > 160
+    disc = vips.Image.webpload_buffer(encoded)
+    assert (disc.width, disc.height) == (160, 160)
+    disc = disc.resize(size / disc.width)
+    return tuple(disc(size // 2, int(size * y))[i] > 160
                  for i, y in enumerate((.10, .45, .87)))
 
 
@@ -46,8 +42,8 @@ def test_framing_uses_actual_winning_source_not_the_first_registered_url(cache):
     raw = landmarks(600, 436)
     assert ic.register(key, [espn, pp])
     assert ic.fetch_one(key, lambda _: raw) == "stored"
-    cutout = Image.open(io.BytesIO(ic.read(key)[0])).convert("RGBA")
-    assert cutout.getpixel((80, 90))[1] > 160  # eyes at 45% / 0.8 as in existing wide ESPN framing
+    cutout = vips.Image.webpload_buffer(ic.read(key)[0])
+    assert cutout(80, 90)[1] > 160  # eyes at 45% / 0.8 as in existing wide ESPN framing
 
     def only_pp(url):
         if url == espn:

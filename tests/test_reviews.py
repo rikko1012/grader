@@ -2,7 +2,6 @@
 reviews leave the average, one review per member, photos re-encoded without EXIF/GPS, refusals answered before the body is read,
 the switches, the owner tools behind the admin token header, and no Whop user id in any answer. Nothing reaches a network."""
 import http.client
-import io
 import json
 import socket
 import struct
@@ -11,11 +10,13 @@ import zlib
 from http.server import ThreadingHTTPServer
 
 import pytest
-from PIL import Image
+import pyvips as vips
 
+import image_codec as codec
 import reviews
 import server
 import whop_auth
+from tests.image_samples import jpeg, size, solid
 
 TOKEN = "test-admin-token-reviews"
 NAMES = {"user_SECRETAAA": "Sam Kim", "user_SECRETBBB": "Lee Park", "user_SECRETCCC": "jordan", "free_SECRETDDD": "Free Person"}
@@ -87,19 +88,6 @@ def unread(s, path, length, user=None, extra=""):
     return int(head.split()[1]), head.lower()
 
 
-def jpeg(size=(800, 600), gps=True, color=(30, 120, 200)):
-    im = Image.new("RGB", size, color)
-    b = io.BytesIO()
-    if gps:
-        ex = Image.Exif()
-        ex[0x010F] = "PhoneMaker"
-        ex[0x8825] = {1: "N", 2: (51.0, 30.0, 12.0), 3: "W", 4: (0.0, 7.0, 40.0)}
-        im.save(b, "JPEG", exif=ex.tobytes())
-    else:
-        im.save(b, "JPEG")
-    return b.getvalue()
-
-
 def upload(s, user, data=None, ctype="image/jpeg"):
     return req(s, "POST", "/api/reviews/photo", body=data if data is not None else jpeg(), user=user, ctype=ctype)
 
@@ -111,37 +99,57 @@ def post_review(s, user, stars=5, body="Solid board, the hit rates save me time.
 # ------------------------------------------------------------------------------------------------ image pipeline
 def test_reencode_drops_gps_and_all_metadata():
     raw = jpeg((3000, 2000))
-    assert b"Exif" in raw
+    assert b"Exif" in raw and b"PhoneMaker" in raw
+    assert vips.Image.jpegload_buffer(raw).get_typeof("exif-ifd3-GPSLatitude")
     full, thumb = reviews.process_image(raw)
     for out, cap in ((full, reviews.FULL_PX), (thumb, reviews.THUMB_PX)):
         assert b"Exif" not in out and b"ICC_PROFILE" not in out
-        im = Image.open(io.BytesIO(out))
-        assert im.format == "JPEG" and max(im.size) <= cap
-        assert not dict(im.getexif()) and "exif" not in im.info and "icc_profile" not in im.info
+        im = vips.Image.jpegload_buffer(out)
+        assert im.bands == 3 and max(size(im)) <= cap
+        assert not any(k.startswith(("exif-", "icc-", "xmp-", "iptc-")) for k in im.get_fields())
+
+
+def test_photo_orientation_applied_once_before_removing_exif():
+    full, thumb = reviews.process_image(jpeg((2400, 1800), orientation=6))
+    assert size(vips.Image.jpegload_buffer(full)) == (1200, 1600)
+    assert size(vips.Image.jpegload_buffer(thumb)) == (360, 480)
+    assert b"Exif" not in full and b"Exif" not in thumb
+
+
+@pytest.mark.parametrize("fmt", ["png", "webp"])
+def test_non_jpeg_upload_pixel_cap_is_checked_before_conversion(fmt, monkeypatch):
+    raw = solid(120, 100, (20, 40, 60, 255)).write_to_buffer("." + fmt)
+    monkeypatch.setattr(reviews, "MAX_PIXELS_OTHER", 11_999)
+    monkeypatch.setattr(codec, "fit", lambda *_: pytest.fail("oversized photo reached resize"))
+    with pytest.raises(reviews.Refused) as err:
+        reviews.process_image(raw)
+    assert err.value.status == 413
 
 
 def test_upload_preserves_other_photo_readers(monkeypatch):
     import warnings
-    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 12_000_000)
+    import img_cache as ic
+    monkeypatch.setattr(ic, "MAX_PIXELS", 10_000)
+    original = (vips.cache_get_max(), vips.concurrency_get())
     with warnings.catch_warnings():
-        warnings.simplefilter("error", Image.DecompressionBombWarning)
+        warnings.simplefilter("error")
         before = list(warnings.filters)
         reviews.process_image(jpeg((200, 100), gps=False))
         with pytest.raises(reviews.Refused):
             reviews.process_image(b"no photo")
-        assert Image.MAX_IMAGE_PIXELS == 12_000_000
+        assert ic.MAX_PIXELS == 10_000
         assert warnings.filters == before
+        assert (vips.cache_get_max(), vips.concurrency_get()) == original == (0, 1)
 
 
 def test_review_limits_png_metadata_before_open(monkeypatch):
-    from PIL import PngImagePlugin
     from img_cache import MAX_PNG_TEXT_BYTES
-    info, data = PngImagePlugin.PngInfo(), io.BytesIO()
-    info.add_text("caption", "x" * (MAX_PNG_TEXT_BYTES + 1))
-    Image.new("RGB", (40, 40)).save(data, "PNG", pnginfo=info)
-    monkeypatch.setattr(Image, "open", lambda *a, **kw: pytest.fail("metadata reached decoder"))
+    data = solid(40, 40, (5, 6, 7)).pngsave_buffer()
+    text = b"caption\0" + b"x" * (MAX_PNG_TEXT_BYTES + 1)
+    chunk = struct.pack(">I", len(text)) + b"tEXt" + text + struct.pack(">I", zlib.crc32(b"tEXt" + text))
+    monkeypatch.setattr(codec, "header", lambda *a, **kw: pytest.fail("metadata reached decoder"))
     with pytest.raises(reviews.Refused) as e:
-        reviews.process_image(data.getvalue())
+        reviews.process_image(data[:33] + chunk + data[33:])
     assert e.value.status == 413
 
 
@@ -160,11 +168,17 @@ def test_oversize_pixels_refused_from_the_header(monkeypatch):
 
 
 @pytest.mark.parametrize("fmt", ["GIF", "BMP", "TIFF"])
-def test_wrong_image_formats_are_refused(fmt):
-    b = io.BytesIO()
-    Image.new("RGB", (40, 40)).save(b, fmt)
+def test_wrong_image_formats_are_refused(fmt, monkeypatch):
+    if fmt == "BMP":
+        # 24-bit Windows bitmap, 40 x 40, zero row padding.
+        pixels = bytes(40 * 40 * 3)
+        data = (struct.pack("<2sIHHI", b"BM", len(pixels) + 54, 0, 0, 54)
+                + struct.pack("<IiiHHIIiiII", 40, 40, 40, 1, 24, 0, len(pixels), 0, 0, 0, 0) + pixels)
+    else:
+        data = solid(40, 40, (5, 6, 7)).write_to_buffer("." + fmt.lower())
+    monkeypatch.setattr(codec, "header", lambda *_: pytest.fail("wrong format reached decoder"))
     with pytest.raises(reviews.Refused) as e:
-        reviews.process_image(b.getvalue())
+        reviews.process_image(data)
     assert e.value.status == 415
 
 
@@ -176,11 +190,13 @@ def test_non_images_are_refused():
 
 
 def test_png_with_transparency_and_webp_are_accepted():
-    for mode, fmt in (("RGBA", "PNG"), ("RGB", "WEBP")):
-        b = io.BytesIO()
-        Image.new(mode, (300, 200)).save(b, fmt)
-        full, thumb = reviews.process_image(b.getvalue())
-        assert Image.open(io.BytesIO(full)).mode == "RGB"
+    for raw in (solid(300, 200, (200, 50, 100, 0)).pngsave_buffer(),
+                solid(300, 200, (10, 30, 50)).webpsave_buffer()):
+        full, thumb = reviews.process_image(raw)
+        im = vips.Image.jpegload_buffer(full)
+        assert im.bands == 3 and im.interpretation == "srgb"
+        if raw.startswith(b"\x89PNG"):
+            assert im(40, 40) == pytest.approx([12, 16, 22], abs=3)
 
 
 def test_display_names():

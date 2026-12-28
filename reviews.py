@@ -13,7 +13,7 @@ A former member can still remove their own review. What a member writes passes p
 insults, threats, links and phone numbers are refused before anything is stored.
 
 Storage: reviews.db (its own SQLite file, WAL) and review_photos/ in workspace_api.data_dir(). Reads never create the
-database: with no review written yet every read answers an empty page. Photos are re-encoded server-side (Pillow, imported
+database: with no review written yet every read answers an empty page. Photos are re-encoded server-side (libvips, imported
 on the first upload only): EXIF/GPS and every other metadata dropped, <= 1600 px full + <= 480 px thumbnail, one decode
 at a time. File names are a hash of (member, bytes), so two members' identical photos never share a file.
 
@@ -32,7 +32,6 @@ import sqlite3
 import threading
 import time
 from datetime import datetime, timezone
-from io import BytesIO
 from pathlib import Path
 from urllib.parse import unquote, urlparse, urlsplit
 
@@ -47,7 +46,7 @@ MAX_PAGE = 500
 JSON_MAX = 8 * 1024                     # every reviews JSON body (a 1,500-char review in UTF-8 is far below this)
 PHOTO_MAX = 8 * 1024 * 1024             # raw upload cap (the page sends a <= 1600 px JPEG, normally < 1 MB)
 FULL_PX, THUMB_PX, QUALITY = 1600, 480, 82
-MAX_PIXELS = 24_000_000                 # JPEG: refused above this before decoding (draft() then decodes at a reduced scale)
+MAX_PIXELS = 24_000_000                 # JPEG: refused above this before decoding (libjpeg then decodes at a reduced scale)
 MAX_PIXELS_OTHER = 10_000_000           # PNG / WEBP decode at full size (RGBA 4 bytes/px): a tighter cap keeps one decode < ~40 MB
 FORMATS = ("JPEG", "PNG", "WEBP")
 UPLOAD_TYPES = ("image/jpeg", "image/png", "image/webp", "application/octet-stream")
@@ -364,60 +363,41 @@ def process_image(data):
     """Raw upload bytes -> (full JPEG bytes, thumbnail JPEG bytes). Refuses anything that is not a JPEG / PNG / WEBP (by
     content, never the name), or larger than the pixel cap (checked from the header, before decoding). The output carries no
     metadata at all (no EXIF, no GPS, no ICC). One decode at a time."""
-    from PIL import Image, ImageOps, UnidentifiedImageError
-    # Pillow and warning filters are process-wide. Enforce upload limits on
-    # this image only, before any pixel decode, even alongside portrait jobs.
+    import image_codec as codec
+
     if not _DECODE.acquire(timeout=20):
         raise Refused(503, "Photo uploads are busy - try again in a moment.")
-    img = None
     try:
-        if data[:8] == b"\x89PNG\r\n\x1a\n":
+        fmt = codec.identify(data)
+        if fmt not in FORMATS:
+            raise Refused(415, "That file isn't a photo we can use - send a JPG, PNG or WEBP.")
+        if fmt == "PNG":
             from img_cache import MAX_PNG_TEXT_BYTES, _png_text_bytes
             if _png_text_bytes(data) > MAX_PNG_TEXT_BYTES:
                 raise Refused(413, "This photo contains too much metadata. Try a smaller copy.")
-        try:
-            img = Image.open(BytesIO(data), formats=list(FORMATS))
-        except (Image.DecompressionBombError, Image.DecompressionBombWarning):
+            # Reject an oversized IHDR even if the rest of the file is incomplete.
+            if (data[12:16] == b"IHDR" and
+                    int.from_bytes(data[16:20], "big") * int.from_bytes(data[20:24], "big") > MAX_PIXELS_OTHER):
+                raise Refused(413, "That photo is too large - pick a smaller one.")
+        img = codec.header(data, fmt)
+        w, h = img.width, img.height
+        if w < 1 or h < 1 or w * h > (MAX_PIXELS if fmt == "JPEG" else MAX_PIXELS_OTHER):
             raise Refused(413, "That photo is too large - pick a smaller one.")
-        except (UnidentifiedImageError, OSError, ValueError, SyntaxError):
-            raise Refused(415, "That file isn't a photo we can use - send a JPG, PNG or WEBP.")
-        if img.format not in FORMATS:
-            raise Refused(415, "That file isn't a photo we can use - send a JPG, PNG or WEBP.")
-        w, h = img.size
-        if w < 1 or h < 1 or w * h > (MAX_PIXELS if img.format == "JPEG" else MAX_PIXELS_OTHER):
-            raise Refused(413, "That photo is too large - pick a smaller one.")
-        try:
-            if img.format == "JPEG":
-                img.draft("RGB", (FULL_PX, FULL_PX))
-            out = ImageOps.exif_transpose(img)
-            if out is None:
-                out = img
-            if out.mode in ("RGBA", "LA") or (out.mode == "P" and "transparency" in out.info):
-                rgba = out.convert("RGBA")
-                bg = Image.new("RGB", rgba.size, (12, 16, 22))
-                bg.paste(rgba, mask=rgba.getchannel("A"))
-                out = bg
-            else:
-                out = out.convert("RGB")
-            out.thumbnail((FULL_PX, FULL_PX), Image.LANCZOS)
-            out.info = {}
-            full = BytesIO()
-            out.save(full, "JPEG", quality=QUALITY, optimize=True, progressive=True)
-            thumb_img = out.copy()
-            thumb_img.thumbnail((THUMB_PX, THUMB_PX), Image.LANCZOS)
-            thumb_img.info = {}
-            thumb = BytesIO()
-            thumb_img.save(thumb, "JPEG", quality=QUALITY, optimize=True)
-            thumb_img.close()
-            out.close()
-        except Refused:
-            raise
-        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
-            raise Refused(415, "That photo couldn't be read - try another one.")
-        return full.getvalue(), thumb.getvalue()
+        if fmt == "JPEG":
+            img = codec.jpeg_draft(data, img, FULL_PX)
+        out = img.colourspace("srgb")
+        if out.hasalpha():
+            out = out.flatten(background=[12, 16, 22])
+        # Scaling is sequential. Rotations need random access, so keep a
+        # single reduced copy before orienting, never a full-size upload.
+        out = codec.fit(out, FULL_PX).copy_memory().autorot()
+        options = {"Q": QUALITY, "optimize_coding": True, "keep": "none"}
+        full = out.jpegsave_buffer(interlace=True, **options)
+        thumb = codec.fit(out, THUMB_PX).jpegsave_buffer(**options)
+        return full, thumb
+    except (codec.vips.Error, TypeError, ValueError, OverflowError) as e:
+        raise Refused(415, "That photo couldn't be read - try another one.") from e
     finally:
-        if img is not None:
-            img.close()
         _DECODE.release()
 
 

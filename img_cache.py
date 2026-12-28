@@ -9,7 +9,7 @@ How a picture reaches a card:
      finds the signed img-cdn.hltv.org URL in a match page the HLTV scraper stored - in the background, never on a request).
      LoL and Dota use verified roster or offer identities. BO3.gg is not a source (owner 2026-11-20). Never a name match, never a URL from a request.
   2. One background thread (the warmer) fetches each registered key once, re-encodes it small (WEBP, 160 px headshot / 128 px
-     logo, Pillow) and writes it atomically under .cache/img. Paced per host, https only, exact host allowlist, no redirects,
+     logo, libvips) and writes it atomically under .cache/img. Paced per host, https only, exact host allowlist, no redirects,
      byte and pixel caps, short timeouts. Misses are remembered (404: 6 h, other failures: 10 min).
   3. /img/<p|t>/<sport>/<token>.webp serves ONLY what is already on disk (memory LRU in front). A member request never waits on
      an upstream: a miss is a fast 404 (60 s) and the card keeps its monogram.
@@ -18,7 +18,6 @@ How a picture reaches a card:
 Bounded: at most MAX_FILES files / MAX_BYTES on disk (oldest dropped first), MEM_BYTES in memory; refreshed after REFRESH_S.
 """
 import hashlib
-import io
 import os
 import re
 import threading
@@ -67,7 +66,7 @@ MAX_WEBP_PIXELS = 2_400_000
 # very tall / wide strips (24 x 175000) can't be reduced by the short side, so the RGBA copy + logo disc ran full size (+75-85 MB);
 # real art is at most ~1.4:1 (ESPN 600 x 436, BO3.gg 354 x 455, logos 1359 x 1198)
 MAX_ASPECT = 4
-# PNG zTXt / iTXt / tEXt chunks inflate inside Pillow (up to its 64 MB MAX_TEXT_MEMORY) before any pixel: refuse big text
+# PNG zTXt / iTXt / tEXt chunks can inflate before any pixel is read. Refuse big text
 # up front from the chunk table (compressed sizes; real art carries a few hundred bytes of metadata at most)
 MAX_PNG_TEXT_BYTES = 8_000          # zlib of 1 MB of zeros is ~1 KB, so 8 KB caps inflation near 8 MB
 
@@ -413,7 +412,7 @@ def _jpeg_single_scan_baseline(raw, im):
     """True only for a sequential (SOF0/SOF1) JPEG with exactly one scan covering every frame component: the only kind libjpeg decodes at reduced scale without a
     full-size coefficient buffer. Walks the marker segments to the first SOS, then counts further SOS markers in the rest (entropy
     data never holds an unstuffed 0xFF 0xDA); anything unexpected answers False (the normal cap applies)."""
-    if im.info.get("progressive") or im.info.get("progression"):
+    if im.get_typeof("jpeg-multiscan") and im.get("jpeg-multiscan"):
         return False
     n, i, sof, nf = len(raw), 2, None, None
     if raw[:2] != b"\xff\xd8":
@@ -445,70 +444,63 @@ def _jpeg_single_scan_baseline(raw, im):
 def encode(raw, kind, *, duo=False, wide_cutout=False):
     """Upstream bytes -> a small WEBP (bytes). Players: 160 px, preserving portrait height.
     Logos: the whole mark centred on a transparent 128 px square. Raises Refused for anything that is not a picture."""
-    from PIL import Image
+    import image_codec as codec
+
     box = SIZE[kind]
     try:
-        if raw[:8] == b"\x89PNG\r\n\x1a\n" and _png_text_bytes(raw) > MAX_PNG_TEXT_BYTES:
-            raise Refused("png text")                  # zTXt/iTXt bombs inflate inside Pillow before any pixel is read
-        # Restrict the header readers too, before Pillow dispatches to a decoder.
-        allowed = ("PNG", "WEBP", "JPEG", "GIF")
-        im = Image.open(io.BytesIO(raw), formats=list(allowed))
-        if im.format not in allowed:
+        fmt = codec.identify(raw)
+        if fmt not in ("PNG", "WEBP", "JPEG", "GIF"):
             raise Refused("format")
-        w, h = im.size                                 # header size: nothing decoded yet
+        if fmt == "PNG" and _png_text_bytes(raw) > MAX_PNG_TEXT_BYTES:
+            raise Refused("png text")
+        im = codec.header(raw, fmt)
+        w, h = im.width, im.height
         if w < 24 or h < 24:
             raise Refused("dims")
         if max(w, h) > MAX_ASPECT * min(w, h):
-            raise Refused("aspect")                    # strips can't be reduced by the short side: full-size RGBA copies
-        cap = MAX_WEBP_PIXELS if im.format == "WEBP" else MAX_PIXELS   # libwebp decodes at ~16 B/pixel
-        if im.format == "JPEG" and _jpeg_single_scan_baseline(raw, im):
+            raise Refused("aspect")
+        cap = MAX_WEBP_PIXELS if fmt == "WEBP" else MAX_PIXELS
+        if fmt == "JPEG" and _jpeg_single_scan_baseline(raw, im):
             cap = MAX_JPEG_BASELINE_PIXELS
         if w * h > cap:
-            raise Refused("dims")                      # refused from the header, every format, before any decode
-        if im.format == "JPEG":
-            im.draft("RGB", (box * 2, box * 2))       # decode at 1/2 .. 1/8 scale (never below 2x the output box)
-            w, h = im.size
-            if w * h > MAX_PIXELS:
+            raise Refused("dims")
+        if fmt == "JPEG":
+            im = codec.jpeg_draft(raw, im, box * 2)
+            if im.width * im.height > MAX_PIXELS:
                 raise Refused("dims")
-        im.load()
+        data = _render(im, kind, box, duo, wide_cutout)
     except Refused:
         raise
-    except Exception as e:                             # noqa: BLE001 - truncated / not an image / bomb
+    except (codec.vips.Error, TypeError, ValueError, OverflowError) as e:
         raise Refused(type(e).__name__) from e
-    if im.mode not in ("RGB", "RGBA", "L", "LA"):
-        im = im.convert("RGBA")
-    f = min(w, h) // (box * 2)
-    if f >= 2:                                         # shrink before the RGBA copy and the crop (box-average, then LANCZOS)
-        im = im.reduce(f)
-        w, h = im.size
-    im = im.convert("RGBA")
-    if kind == "p" and duo:
-        # Keep both heads inside the same round mask. A single-player crop cuts off the outer faces.
-        im.thumbnail((box, box), Image.LANCZOS)
-        canvas = Image.new("RGBA", (box, box))
-        canvas.paste(im, ((box - im.width) // 2, (box - im.height) // 2))
-        im = canvas
-    elif kind == "p" and h > w:
-        # A top square of 80% of the width discarded nearly half a 300x436
-        # face. Preserve the entire portrait and pad only its sides.
-        width = round(w * box / h)
-        canvas = Image.new("RGBA", (box, box))
-        canvas.paste(im.resize((width, box), Image.LANCZOS), ((box - width) // 2, 0))
-        im = canvas
-    elif kind == "p":
-        # ESPN's wide basketball/football cutouts have high faces and extra
-        # jersey below. Other sources keep their full vertical extent.
-        side = int(h * .8) if wide_cutout and w >= h * 1.05 else h
-        left = (w - side) // 2
-        im = im.crop((left, 0, left + side, side)).resize((box, box), Image.LANCZOS)
-    else:
-        im = logo_disc(im, box)
-    out = io.BytesIO()
-    im.save(out, "WEBP", quality=84, method=4)
-    data = out.getvalue()
     if not data or len(data) > MAX_OUT_BYTES:
         raise Refused("encoded size")
     return data
+
+
+def _render(im, kind, box, duo, wide_cutout):
+    """Only called after every size check, including the reduced JPEG dimensions."""
+    import image_codec as codec
+
+    im = im.colourspace("srgb")
+    if not im.hasalpha():
+        im = im.addalpha()
+    factor = min(im.width, im.height) // (box * 2)
+    if factor >= 2:
+        # Stream down to a small image before the repeated passes for logo trim and contrast.
+        im = im.premultiply().shrink(factor, factor, ceil=True).unpremultiply().cast("uchar")
+    w, h = im.width, im.height
+    if kind == "p" and duo:
+        im = codec.centered(codec.fit(im, box), box)
+    elif kind == "p" and h > w:
+        im = codec.centered(codec.resize(im, round(w * box / h), box), box)
+    elif kind == "p":
+        # Only wide ESPN basketball/football cutouts have a high face and extra jersey.
+        side = int(h * .8) if wide_cutout and w >= h * 1.05 else h
+        im = codec.resize(im.crop((w - side) // 2, 0, side, side), box, box)
+    else:
+        im = logo_disc(im.copy_memory(), box)
+    return im.webpsave_buffer(Q=84, effort=4, keep="none")
 
 
 DISC_LIGHT = (243, 245, 249, 255)
@@ -516,30 +508,24 @@ DISC_DARK = (27, 34, 48, 255)
 
 
 def logo_disc(im, box):
-    """A team mark on its own round disc, so it reads in dark AND light mode: a light disc for dark or coloured marks, a dark
-    disc for white / very light marks (BO3.gg and lolesports logos are often white on transparent). Outside the circle is
-    transparent. The mark is trimmed to its visible pixels and fitted to ~64% of the disc."""
-    from PIL import Image, ImageDraw, ImageStat
-    bbox = im.getchannel("A").getbbox()
-    if bbox:
-        im = im.crop(bbox)
-    alpha = im.getchannel("A")
-    rgb = im.convert("RGB")
-    try:
-        mean = ImageStat.Stat(rgb, mask=alpha.point(lambda a: 255 if a > 128 else 0)).mean
-        lum = (0.2126 * mean[0] + 0.7152 * mean[1] + 0.0722 * mean[2]) / 255
-    except ZeroDivisionError:
-        lum = 0.0
-    disc = DISC_DARK if lum > 0.78 else DISC_LIGHT
-    scale = 4                                          # draw the circle large, then shrink: smooth edge
-    big = Image.new("RGBA", (box * scale, box * scale), (0, 0, 0, 0))
-    ImageDraw.Draw(big).ellipse((0, 0, box * scale - 1, box * scale - 1), fill=disc)
-    canvas = big.resize((box, box), Image.LANCZOS)
-    inner = int(box * 0.64)
-    im = im.copy()
-    im.thumbnail((inner, inner), Image.LANCZOS)
-    canvas.alpha_composite(im, ((box - im.width) // 2, (box - im.height) // 2))
-    return canvas
+    """Fit the visible mark on a contrasting round disc, transparent outside the circle."""
+    import image_codec as codec
+
+    left, top, width, height = im[3].find_trim(threshold=0, background=0, line_art=True)
+    if width and height:
+        im = im.crop(left, top, width, height)
+    opaque = im[3] > 128
+    coverage = opaque.avg()
+    luminance = im[:3].recomb([[.2126, .7152, .0722]])
+    bright = coverage and opaque.ifthenelse(luminance, 0).avg() / coverage > .78
+    disc = DISC_DARK if bright else DISC_LIGHT
+    # Supersample the edge at 4x. The colour remains constant inside the mask.
+    radius = box * 2
+    xy = codec.vips.Image.xyz(radius * 2, radius * 2) - (radius - .5)
+    circle = (xy[0] ** 2 + xy[1] ** 2 <= radius ** 2).resize(.25)
+    canvas = circle.new_from_image(list(disc[:3])).bandjoin(circle).copy(interpretation="srgb")
+    mark = codec.fit(im, int(box * .64))
+    return canvas.composite2(mark, "over", x=(box - mark.width) // 2, y=(box - mark.height) // 2)
 
 
 def _write(key, data):

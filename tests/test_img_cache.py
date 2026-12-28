@@ -2,23 +2,22 @@
 answer is a stub. Covers the host allowlist (no open proxy), placeholder and shared-art refusal, re-encoding and its caps, the
 disk cache (atomic, bounded), the miss memory, one fetch per key (single flight), the HTTP answer (ETag / 304 / long cache,
 fast 404 when not ready), the v3 gate (off = the unknown-route answer), exact-id indexes and the unchanged offer revision."""
-import io
 import json
 import threading
 import time
 
 import pytest
-from PIL import Image
+import pyvips as vips
 
+import image_codec as codec
 import img_cache as ic
 import img_index as ix
+from tests.image_samples import jpeg, size, solid
 from tests.test_upgrade_gate import env  # noqa: F401 - the upgrade gate's server fixture
 
 
-def png(w=300, h=300, color=(200, 30, 30, 255), mode="RGBA"):
-    b = io.BytesIO()
-    Image.new(mode, (w, h), color).save(b, "PNG")
-    return b.getvalue()
+def png(w=300, h=300, color=(200, 30, 30, 255)):
+    return solid(w, h, color).pngsave_buffer()
 
 
 @pytest.fixture
@@ -109,33 +108,47 @@ def test_http_get_refuses_other_hosts_redirects_and_oversize(monkeypatch):
 # ------------------------------------------------------------------------------------------------ encoding
 def test_encode_makes_small_square_webp_headshots_and_round_logo_discs():
     d = ic.encode(png(600, 436), "p")
-    im = Image.open(io.BytesIO(d))
-    assert im.format == "WEBP" and im.size == (160, 160) and len(d) < ic.MAX_OUT_BYTES
+    im = vips.Image.webpload_buffer(d)
+    assert im.get("vips-loader") == "webpload_buffer" and size(im) == (160, 160) and len(d) < ic.MAX_OUT_BYTES
     white = ic.encode(png(400, 200, (255, 255, 255, 255)), "t")
     dark = ic.encode(png(400, 200, (10, 10, 10, 255)), "t")
-    w, k = Image.open(io.BytesIO(white)).convert("RGBA"), Image.open(io.BytesIO(dark)).convert("RGBA")
-    assert w.size == (128, 128) and w.getpixel((0, 0))[3] == 0          # outside the disc: transparent
-    assert w.getpixel((10, 64))[:3] == ic.DISC_DARK[:3]                 # a white mark sits on the dark disc
-    assert k.getpixel((10, 64))[:3] == ic.DISC_LIGHT[:3]                # a dark mark on the light disc
+    w, k = vips.Image.webpload_buffer(white), vips.Image.webpload_buffer(dark)
+    assert size(w) == (128, 128) and w(0, 0)[3] == 0          # outside the disc: transparent
+    assert tuple(w(10, 64)[:3]) == ic.DISC_DARK[:3]                 # a white mark sits on the dark disc
+    assert tuple(k(10, 64)[:3]) == ic.DISC_LIGHT[:3]                # a dark mark on the light disc
 
 
-@pytest.mark.parametrize("raw", [b"", b"not an image", png(10, 10), b"GIF89a" + b"\0" * 20])
+@pytest.mark.parametrize("raw", [None, b"", b"not an image", png(10, 10), b"GIF89a" + b"\0" * 20])
 def test_encode_refuses_what_is_not_a_usable_picture(raw):
     with pytest.raises(ic.Refused):
         ic.encode(raw, "p")
 
 
 def test_portrait_decoder_only_opens_supported_formats(monkeypatch):
-    real_open = Image.open
-    def restricted(fp, *args, **kwargs):
-        assert set(kwargs["formats"]) == {"JPEG", "PNG", "WEBP", "GIF"}
-        return real_open(fp, *args, **kwargs)
-    src = io.BytesIO()
-    Image.new("RGB", (40, 40)).save(src, "TIFF")
-    monkeypatch.setattr(Image, "open", restricted)
-    assert ic.encode(png(80, 80), "p")
+    calls = []
+    real_header = codec.header
+
+    def restricted(raw, fmt, **kwargs):
+        calls.append(fmt)
+        return real_header(raw, fmt, **kwargs)
+
+    monkeypatch.setattr(codec, "header", restricted)
+    src = solid(80, 80, (5, 6, 7))
+    for fmt in ("png", "webp", "jpg", "gif"):
+        assert ic.encode(src.write_to_buffer("." + fmt), "p")
     with pytest.raises(ic.Refused):
-        ic.encode(src.getvalue(), "p")
+        ic.encode(src.tiffsave_buffer(), "p")
+    assert calls == ["PNG", "WEBP", "JPEG", "GIF"]
+
+
+@pytest.mark.parametrize("fmt", ["webp", "gif"])
+def test_animated_portrait_keeps_only_first_frame(fmt):
+    pair = solid(160, 160, (255, 0, 0)).join(solid(160, 160, (0, 0, 255)), "vertical")
+    raw = pair.write_to_buffer("." + fmt, page_height=160)
+    assert codec.header(raw, codec.identify(raw)).get_n_pages() == 2
+    frame = vips.Image.webpload_buffer(ic.encode(raw, "p"))
+    assert frame.get_n_pages() == 1 and size(frame) == (160, 160)
+    assert frame(80, 80)[0] > 230 and frame(80, 80)[2] < 25
 
 
 def test_encode_refuses_a_decompression_bomb(monkeypatch):
@@ -447,39 +460,43 @@ def test_picture_version_is_coalesced_while_the_warmer_works_and_always_lands(ca
 
 
 def _jpeg(w, h):
-    b = io.BytesIO()
-    Image.new("RGB", (w, h), (90, 120, 160)).save(b, "JPEG", quality=70)
-    return b.getvalue()
+    return solid(w, h, (90, 120, 160)).jpegsave_buffer(Q=70, keep="none")
+
+
+def _track_decodes(monkeypatch):
+    # libvips loads lazily. The render step is where pixels are requested.
+    loads = []
+    real = ic._render
+
+    def render(im, *args):
+        loads.append(size(im))
+        return real(im, *args)
+
+    monkeypatch.setattr(ic, "_render", render)
+    return loads
 
 
 def test_pixel_cap_is_about_4m_and_refuses_from_the_header_before_decoding(monkeypatch):
-    from PIL import ImageFile
     assert 4_000_000 <= ic.MAX_PIXELS <= 4_200_000
-    loads = []
-    real = ImageFile.ImageFile.load
-    monkeypatch.setattr(ImageFile.ImageFile, "load", lambda self: (loads.append(self.size), real(self))[1])
+    loads = _track_decodes(monkeypatch)
     with pytest.raises(ic.Refused) as e:
-        ic.encode(png(2100, 2100), "t")                     # 4.41 M pixels PNG: no reduced decode exists
-    assert str(e.value) == "dims" and loads == []           # refused from the header: no pixel decoded
-    assert Image.open(io.BytesIO(ic.encode(png(2048, 2048), "t"))).size == (128, 128)   # 2048 x 2048 still fits
+        ic.encode(png(2100, 2100), "t")
+    assert str(e.value) == "dims" and loads == []
+    assert size(vips.Image.webpload_buffer(ic.encode(png(2048, 2048), "t"))) == (128, 128)
+    assert loads == [(2048, 2048)]
 
 
 def test_a_big_jpeg_is_decoded_at_reduced_scale(monkeypatch):
-    from PIL import ImageFile
-    loads = []
-    real = ImageFile.ImageFile.load
-    monkeypatch.setattr(ImageFile.ImageFile, "load", lambda self: (loads.append(self.size), real(self))[1])
-    d = ic.encode(_jpeg(4000, 3000), "p")                   # 12 M pixels on the wire
-    assert Image.open(io.BytesIO(d)).size == (160, 160)
-    assert loads and loads[0][0] * loads[0][1] <= 600_000   # decoded at 1/8 scale (500 x 375), never the full 12 M pixels
+    loads = _track_decodes(monkeypatch)
+    d = ic.encode(_jpeg(4000, 3000), "p")
+    assert size(vips.Image.webpload_buffer(d)) == (160, 160)
+    assert loads == [(500, 375)]  # 1/8 scale, never the original 12 MP
 
 
-def _jpeg_sized(w, h, progressive=False, sof=None, subsampling=0):
+def _jpeg_sized(w, h, progressive=False, sof=None):
     """A real small JPEG whose header claims w x h (the SOF size field rewritten; no big image is ever built here). sof rewrites
     the frame type too (0xC0 on a progressive file = a multi-scan sequential JPEG)."""
-    b = io.BytesIO()
-    Image.new("RGB", (64, 64), (90, 120, 160)).save(b, "JPEG", quality=70, progressive=progressive, subsampling=subsampling)
-    raw = bytearray(b.getvalue())
+    raw = bytearray(solid(64, 64, (90, 120, 160)).jpegsave_buffer(Q=70, interlace=progressive, subsample_mode="off", keep="none"))
     k = next(j for j in range(2, len(raw) - 9) if raw[j] == 0xFF and raw[j + 1] in (0xC0, 0xC1, 0xC2))
     if sof is not None:
         raw[k + 1] = sof
@@ -497,14 +514,6 @@ def _one_component_scan(raw):
     return raw[:k] + bytes.fromhex("ffda0008010100003f00") + raw[k + 2 + n:]
 
 
-def _no_load(monkeypatch):
-    from PIL import ImageFile
-    loads = []
-    real = ImageFile.ImageFile.load
-    monkeypatch.setattr(ImageFile.ImageFile, "load", lambda self: (loads.append(self.size), real(self))[1])
-    return loads
-
-
 @pytest.mark.parametrize("w,h,prog,sof", [
     (13300, 13300, True, None),        # review 2026-11-20: 1 MB file, +544 MB before (draft-then-check)
     (7000, 7000, True, None),          # +152 MB before
@@ -517,51 +526,46 @@ def _no_load(monkeypatch):
     (2100, 2100, False, "ns1"),
 ])
 def test_jpegs_over_their_cap_are_refused_from_the_header_before_any_decode(monkeypatch, w, h, prog, sof):
-    loads = _no_load(monkeypatch)
+    loads = _track_decodes(monkeypatch)
     raw = _jpeg_sized(w, h, progressive=prog, sof=None if sof == "ns1" else sof)
     if sof == "ns1":
         raw = _one_component_scan(raw)
-    assert Image.open(io.BytesIO(raw)).size == (w, h)
+    assert size(vips.Image.jpegload_buffer(raw)) == (w, h)
     with pytest.raises(ic.Refused) as e:
         ic.encode(raw, "p")
     assert str(e.value) == "dims" and loads == []
 
 
 def test_an_absurd_header_is_refused_before_any_decode(monkeypatch):
-    loads = _no_load(monkeypatch)
+    loads = _track_decodes(monkeypatch)
     with pytest.raises(ic.Refused):
-        ic.encode(_jpeg_sized(60000, 60000), "p")             # Pillow's own bomb guard answers first; still no decode
+        ic.encode(_jpeg_sized(60000, 60000), "p")
     assert loads == []
 
 
 def test_only_single_scan_baseline_jpegs_get_the_reduced_scale_allowance():
     def ok(raw):
-        return ic._jpeg_single_scan_baseline(raw, Image.open(io.BytesIO(raw)))
+        return ic._jpeg_single_scan_baseline(raw, vips.Image.jpegload_buffer(raw))
     assert ok(_jpeg(300, 300)) and ok(_jpeg_sized(4000, 4000))
-    ex = Image.new("RGB", (300, 300)).getexif()
-    ex[0x010F] = "cam"
-    b = io.BytesIO()
-    Image.new("RGB", (300, 300)).save(b, "JPEG", exif=ex)
-    assert ok(b.getvalue())                                              # APP1 segments are skipped, not scanned
+    assert ok(jpeg((300, 300)))                                        # skip EXIF APP1
     assert not ok(_jpeg_sized(300, 300, progressive=True))
     assert not ok(_jpeg_sized(300, 300, progressive=True, sof=0xC0))     # multi-scan sequential
     assert not ok(_one_component_scan(_jpeg(300, 300)))                 # single SOS, fewer components than the frame
-    stub = type("Im", (), {"info": {}})()
+    stub = vips.Image.black(1, 1)
     for bad in (b"\xff\xd8\xff\xc0\x00\x01", b"\xff\xd8\xff\xe0", b"\x00\x00", b"\xff\xd8\xff\xc0\x00\x02\xff\xc0\x00\x02"):
         assert not ic._jpeg_single_scan_baseline(bad, stub)              # malformed / truncated / two frames: the normal cap
 
 
 def test_progressive_jpeg_within_the_normal_cap_and_real_sizes_still_encode():
     for w, h, prog in ((2048, 2048, True), (1319, 1681, True), (1319, 1681, False), (4000, 3000, False)):
-        b = io.BytesIO()
-        Image.new("RGB", (w, h), (90, 120, 160)).save(b, "JPEG", quality=60, progressive=prog)
-        assert Image.open(io.BytesIO(ic.encode(b.getvalue(), "p"))).size == (160, 160)
-    assert Image.open(io.BytesIO(ic.encode(png(1319, 1681), "t"))).size == (128, 128)
+        raw = solid(w, h, (90, 120, 160)).jpegsave_buffer(Q=60, interlace=prog)
+        assert size(vips.Image.webpload_buffer(ic.encode(raw, "p"))) == (160, 160)
+    assert size(vips.Image.webpload_buffer(ic.encode(png(1319, 1681), "t"))) == (128, 128)
 
 
 def test_encode_peak_memory_stays_small_for_the_biggest_allowed_inputs(tmp_path):
     pytest.importorskip("psutil")                 # measures peak RSS with psutil (not installed in CI)
-    """RSS in a fresh process (Pillow / libjpeg buffers are invisible to tracemalloc), one case at a time: the largest PNG the cap
+    """RSS in a fresh process (libvips / libjpeg buffers are invisible to tracemalloc), one case at a time: the largest PNG the cap
     allows, a progressive JPEG at the cap (4:4:4, the costliest layout), the largest single-scan baseline JPEG (16 M pixels,
     decoded at reduced scale), and progressive / baseline / multi-scan headers far over their caps (13300 x 13300 was +544 MB when
     the cap was checked after draft). Each must add <= 40 MB at peak."""
@@ -570,12 +574,14 @@ def test_encode_peak_memory_stays_small_for_the_biggest_allowed_inputs(tmp_path)
     import sys
     gen = r"""
 import sys
-from PIL import Image
+from pathlib import Path
+from tests.image_samples import solid
 w, h, fmt, prog, out = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4] == "1", sys.argv[5]
 if fmt == "PNG":
-    Image.new("RGBA", (w, h), (200, 30, 30, 255)).save(out, "PNG")
+    raw = solid(w, h, (200, 30, 30, 255)).pngsave_buffer()
 else:
-    Image.new("RGB", (w, h), (90, 120, 160)).save(out, "JPEG", quality=60, progressive=prog, subsampling=0)
+    raw = solid(w, h, (90, 120, 160)).jpegsave_buffer(Q=60, interlace=prog, subsample_mode="off", keep="none")
+Path(out).write_bytes(raw)
 """
     cases = {}
     for name, (w, h, fmt, prog) in {"png_2048": (2048, 2048, "PNG", 0), "prog_jpeg_2048_444": (2048, 2048, "JPEG", 1),
@@ -594,15 +600,21 @@ else:
     f.write_bytes(_one_component_scan(cases["baseline_jpeg_4000"][0].read_bytes()))
     cases["ns1_jpeg_4000_444"] = (f, False)
     code = r"""
-import io, sys, psutil, img_cache as ic
-from PIL import Image
+import sys, psutil, img_cache as ic
+from tests.image_samples import solid
 p = psutil.Process()
 def peak():
-    m = p.memory_info()
-    return getattr(m, "peak_wset", None) or __import__("resource").getrusage(__import__("resource").RUSAGE_SELF).ru_maxrss * 1024
-w = io.BytesIO(); Image.new("RGBA", (300, 300), (1, 2, 3, 255)).save(w, "PNG")
-j = io.BytesIO(); Image.new("RGB", (300, 300), (1, 2, 3)).save(j, "JPEG", progressive=True)
-for raw in (w.getvalue(), j.getvalue()):
+    if sys.platform.startswith("linux"):
+        # ru_maxrss can include the parent test runner's high-water mark after fork.
+        with open("/proc/self/status") as status:
+            return int(next(row for row in status if row.startswith("VmHWM:")).split()[1]) * 1024
+    if sys.platform == "win32":
+        return p.memory_info().peak_wset
+    import resource
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+w = solid(300, 300, (1, 2, 3, 255)).pngsave_buffer()
+j = solid(300, 300, (1, 2, 3)).jpegsave_buffer(interlace=True)
+for raw in (w, j):
     ic.encode(raw, "p"); ic.encode(raw, "t")                        # plugins and encoders loaded before the baseline
 raw = open(sys.argv[1], "rb").read()
 base = peak()
@@ -625,11 +637,9 @@ print(r, int(peak() - base))
 def test_review_shapes_refused_before_decode_1120():
     """Review 2026-11-20 decode-bomb shapes: big WEBP, strips, PNG text bombs are refused up front; real-sized art passes."""
     import zlib, struct
-    from PIL import Image
-    import img_cache as ic
 
     def png(w, h, extra=b""):
-        b = io.BytesIO(); Image.new("RGB", (w, h), (20, 40, 60)).save(b, "PNG"); d = b.getvalue()
+        d = solid(w, h, (20, 40, 60)).pngsave_buffer()
         return d[:33] + extra + d[33:]                 # after IHDR
 
     def ztxt(i):
@@ -642,9 +652,9 @@ def test_review_shapes_refused_before_decode_1120():
     with pytest.raises(ic.Refused) as e:
         ic.encode(png(24, 2400), "t")
     assert "aspect" in str(e.value)
-    b = io.BytesIO(); Image.new("RGB", (1600, 1600)).save(b, "WEBP", lossless=True)
+    raw = solid(1600, 1600, (0, 0, 0)).webpsave_buffer(lossless=True)
     with pytest.raises(ic.Refused) as e:
-        ic.encode(b.getvalue(), "t")
+        ic.encode(raw, "t")
     assert "dims" in str(e.value)
-    b = io.BytesIO(); Image.new("RGB", (1319, 1681), (200, 30, 30)).save(b, "WEBP", quality=80)
-    assert ic.encode(b.getvalue(), "t") and ic.encode(b.getvalue(), "p")
+    raw = solid(1319, 1681, (200, 30, 30)).webpsave_buffer(Q=80)
+    assert ic.encode(raw, "t") and ic.encode(raw, "p")

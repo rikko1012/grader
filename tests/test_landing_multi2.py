@@ -447,8 +447,12 @@ def test_one_self_contained_page(page, monkeypatch):
     later = re.findall(r"pic\('([a-z0-9-]+)',", s) + ["card-" + k for k in re.findall(r"\['([a-z]+)', [\d.]+\]", s[s.index("const panes"):][:300])]
     assert sorted(later) == sorted(rel[24:-5] for rel in CHECKED_PICTURES if "tour-" in rel and rel[24:-5] not in ("bar", "nba", "nav"))
     # the tour's strips are the size the script was written for (2 px per CSS px)
-    from PIL import Image
-    size = lambda k: Image.open(ROOT / f"web/landing/multi2-tour-{k}.webp").size   # noqa: E731
+    import pyvips as vips
+
+    def size(k):
+        image = vips.Image.webpload_buffer((ROOT / f"web/landing/multi2-tour-{k}.webp").read_bytes())
+        return image.width, image.height
+
     for k, w, h in re.findall(r"pic\('([a-z0-9-]+)', (\d+), (\d+)", s):
         assert size(k) == (int(w), int(h)), k
     for k, h in re.findall(r"\['([a-z]+)', ([\d.]+)\]", s[s.index("const panes"):][:300]):

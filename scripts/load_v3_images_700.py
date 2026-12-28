@@ -36,9 +36,7 @@ os.environ["SCOUT_IMG_DIR"] = os.path.join(tmp, "img")
 for f in ("SPORTS_UI", "SPORTS_API", "SPORTS_INGEST", "SPORTS_TRAIN", "SCOUT_UI_V3", "RENDER", "REQUIRE_WHOP"):
     os.environ.pop(f, None)
 
-import io  # noqa: E402
-
-from PIL import Image  # noqa: E402
+import pyvips as vips  # noqa: E402
 
 import img_cache as ic  # noqa: E402
 import img_index as ix  # noqa: E402
@@ -67,9 +65,7 @@ BODIES = {"cs2": json.dumps({"records": CS2}).encode(), "nfl": json.dumps({"reco
 ix._records = lambda srv, sport: (BODIES.get(sport), json.loads(BODIES[sport])["records"], {"body": BODIES[sport]}) if sport in BODIES else (None, [], None)
 ix._body_id = lambda srv, sport: id(BODIES[sport]) if sport in BODIES else None     # the same board body object, as production
 
-_png = io.BytesIO()
-Image.new("RGBA", (354, 455), (90, 110, 160, 255)).save(_png, "PNG")
-PNG = _png.getvalue()
+PNG = vips.Image.black(354, 455).new_from_image([90, 110, 160, 255]).copy(interpretation="srgb").pngsave_buffer()
 UP = {"calls": 0, "by_url": {}, "member_thread_calls": 0}
 _up_lock = threading.Lock()
 

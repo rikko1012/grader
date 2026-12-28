@@ -5,7 +5,6 @@ page data or guesses from a board ID. A saved identity never enters the live
 resolver and cannot extend its original expiration.
 """
 import hashlib
-import io
 import json
 import math
 import os
@@ -239,11 +238,14 @@ def _file(ident, live, saved, now):
         fingerprint = st.st_size, st.st_mtime_ns, hashlib.sha256(data).hexdigest()
         if not live and saved[5:] != fingerprint:
             return
-        from PIL import Image
-        with Image.open(io.BytesIO(data), formats=["WEBP"]) as im:
-            if im.size != (ic.SIZE["p"], ic.SIZE["p"]) or im.is_animated:
+        import image_codec as codec
+        try:
+            im = codec.header(data, "WEBP")
+            if (im.width, im.height) != (ic.SIZE["p"], ic.SIZE["p"]) or im.get_n_pages() != 1:
                 return
-            im.load()
+            im.copy_memory()  # read every pixel, even when the header and checksum are valid
+        except codec.vips.Error:
+            return
         meta = ic.ready(key)
         if not meta or hashlib.sha1(data).hexdigest()[:20] != meta[0]:
             return

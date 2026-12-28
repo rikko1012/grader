@@ -344,11 +344,10 @@ def test_icons_and_manifest(live):
         st, h, body = req(live, p)
         assert st == 200 and h["content-type"] == ctype and body.startswith(magic) and "max-age=86400" in h["cache-control"], p
         assert "x-robots-tag" not in h
-    from io import BytesIO
-
-    from PIL import Image
-    assert Image.open(BytesIO(req(live, "/icon-512.png")[2])).size == (512, 512)
-    assert Image.open(BytesIO(req(live, "/apple-touch-icon.png")[2])).size == (180, 180)
+    import pyvips as vips
+    from tests.image_samples import size
+    assert size(vips.Image.pngload_buffer(req(live, "/icon-512.png")[2])) == (512, 512)
+    assert size(vips.Image.pngload_buffer(req(live, "/apple-touch-icon.png")[2])) == (180, 180)
     m = json.loads(req(live, "/site.webmanifest")[2])
     assert m["name"] == "Prop Grader" and [i["src"] for i in m["icons"]] == ["/icon-192.png", "/icon-512.png"]
 

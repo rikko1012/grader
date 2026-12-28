@@ -2,13 +2,12 @@
 tests/test_upgrade_browser.py): at 390 and 1280 px a signed-in fixture member posts a review with a photo, it shows with the
 Verified member badge, member text stays text, the photo opens in the lightbox and Esc closes it, no sideways scroll, 44 px
 targets and no console errors. Signed out: the sign-in link returns to /reviews. Skipped where Playwright or Chromium is missing."""
-import io
-
 import pytest
-from PIL import Image
+import pyvips as vips
 
 import reviews
 import whop_auth
+from tests.image_samples import jpeg
 from tests.test_upgrade_browser import browser, env, no_h_scroll, shot  # noqa: F401
 
 sync_api = pytest.importorskip("playwright.sync_api")
@@ -42,9 +41,7 @@ def test_member_posts_a_review_with_a_photo(browser, env, monkeypatch, tmp_path,
     monkeypatch.setattr(reviews, "_RATE", {})
     monkeypatch.setattr(reviews, "MIN_FREE_BYTES", 0)
     photo = tmp_path / "pic.jpg"
-    ex = Image.Exif()
-    ex[0x8825] = {1: "N", 2: (51.0, 30.0, 12.0)}
-    Image.new("RGB", (2400, 1800), (40, 140, 90)).save(photo, "JPEG", exif=ex.tobytes())
+    photo.write_bytes(jpeg((2400, 1800), color=(40, 140, 90)))
     c = new_ctx(browser, env, size, user=f"rv-member-{size['width']}")
     try:
         p = watch(c.new_page())
@@ -86,7 +83,7 @@ def test_member_posts_a_review_with_a_photo(browser, env, monkeypatch, tmp_path,
         # the saved photo carries no EXIF / GPS
         src = card.locator(".thumbs img").first.get_attribute("src").replace("_t.jpg", ".jpg")
         raw = c.request.get(env.url + src).body()
-        assert b"Exif" not in raw and not dict(Image.open(io.BytesIO(raw)).getexif())
+        assert b"Exif" not in raw and not vips.Image.jpegload_buffer(raw).get_typeof("exif-data")
         assert not p.errors, p.errors
     finally:
         c.close()
