@@ -151,9 +151,13 @@ def scheduled(leagues, now):
         sports = cycle.summary().get("sports", {})
         completed = sports.get(leagues[0], {}).get("last_series_ok")
         prices = [sports.get(lg, {}).get("last_player_price") for lg in leagues]
-        if (type(completed) in (int, float) and 0 < completed < now - 6 * 3600
+        # MAX(complete) can be recent because one series succeeded while
+        # the rest are still waiting. Preserve the existing retry, price
+        # and pacing guards, and inspect only the next normal request.
+        if (type(completed) in (int, float) and 0 < completed <= now
                 and all(type(t) in (int, float) and previous["checked_at"] < t <= now
-                        and now - t < 7200 for t in prices)):
+                        and now - t < 7200 for t in prices)
+                and (completed < now - 6 * 3600 or cycle.overdue_first(leagues[0], now))):
             return None
     pools = [list(listed(lg, now).items()) for lg in leagues]
     if not all(pools):

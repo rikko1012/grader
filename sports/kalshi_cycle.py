@@ -85,6 +85,10 @@ def order(lg, mapping):
     if not pace.resume_enabled():
         seen = _ages()
         return sorted(mapping.items(), key=lambda pair: seen.get((lg, pair[0]), 0))
+    return _rotation(lg, mapping)[0]
+
+
+def _rotation(lg, mapping):
     # A rejected series goes to the back immediately. Once a peer has
     # succeeded, restore its position based on the last real completion.
     # Never-attempted siblings still go first. A second rejection sends the
@@ -99,7 +103,25 @@ def order(lg, mapping):
         at, ok, state = history.get(pair[0], (0, 0, None))
         return (ok if state == "limited" and at < newest else at, at)
 
-    return sorted(mapping.items(), key=priority)
+    return sorted(mapping.items(), key=priority), history
+
+
+def overdue_first(lg, now):
+    """Only the next normal turn can replace a redundant player refresh."""
+    if os.getenv("SPORTS_KALSHI_MIXED_SERIES_1228", "1") != "1" or not pace.resume_enabled():
+        return False
+    from .kalshi import SERIES
+    active = SERIES.get(lg) or {}
+    work, history = _rotation(lg, active)
+    if not work or len(history) != len(active):
+        return False
+    # Do not split a pass that merely straddles the six-hour threshold.
+    # Give the leading market one normal 15-minute window of grace. A more
+    # recent rejection must still yield to the next market in fair order.
+    first = history[work[0][0]][1]
+    return (0 < first < now - 6*3600 - 900 and
+            all(0 <= ok <= at <= now and state in ("ok", "failed", "limited")
+                for at, ok, state in history.values()))
 
 
 def record(lg, results):
