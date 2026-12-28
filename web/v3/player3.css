@@ -1810,6 +1810,13 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3wait]>.v3p-tabs3::after{conten
 @keyframes v3pwait{to{opacity:1}}
 @media (prefers-reduced-motion:reduce){html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3wait]>.v3p-tabs3::after{animation:v3pwait 1ms 1s forwards}}
 /* ---- launch-1224 (ui_v3.py LAUNCH names the parts that are on) ---- */
+/* The invisible evidence target can be wider than the visible letter.
+   Center the letter in its own column so the tap area fits inside it. */
+@media(max-width:1023px){
+  html[data-ui-v3][data-launch~="evidence"] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance.v3p-cgs:not(.is-nochance)>.h-dec-pick:has(.h-grade,.h-model-band){
+    justify-self:stretch;justify-content:center;
+  }
+}
 /* evidence: the letter keeps its place and size; a finger gets 44px around it */
 html[data-launch~="evidence"] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance :is(.h-grade,.h-grade-text,.h-model-band){position:relative;cursor:pointer}
 html[data-launch~="evidence"] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance :is(.h-grade,.h-grade-text,.h-model-band)::after{content:"";position:absolute;left:50%;top:50%;width:max(100%,44px);height:44px;transform:translate(-50%,-50%)}
