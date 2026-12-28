@@ -48,14 +48,16 @@ def setup(env, monkeypatch):
     towns = doc["markets"][0]
     for n, (stat, over, under) in enumerate((("rebounds", 1, 1), ("assists", 1, 0))):
         doc["markets"].append(dict(json.loads(json.dumps(towns)), k=towns["k"].replace("points", stat), st=stat, mk=None, sc=0, q=[
-            quote("underdog", f"ud:x{n}", 4.5, None, over=over, under=under, mult=[1.0, 1.0 if under else None]),
+            quote("underdog", f"ud:x{n}", 4.5, None, over=over, under=under, mult=[1.1, .9] if under else [1., None]),
             quote("prizepicks", f"pp:x{n}", 4.5, None, over=over, under=under)]))
     start = int(datetime.fromisoformat(doc["events"]["nba:espn:1"]["start_utc"].replace("Z", "+00:00")).timestamp())
     now = datetime.now(timezone.utc).timestamp()
     rows = [item("9001", start), item("9002", start, combo=1, who="Karl Anders + Jay Brown", club="NYK/BOS", opp="NYK vs BOS", scope="full_game"),
             item("9003", start, stat="steals", line=1.5)]
     games = [[(datetime.now(timezone.utc) - timedelta(days=2 * i + 1)).strftime("%Y-%m-%d"), "MIA" if i % 2 else "CHI", v] for i, v in enumerate((9, 8, 6, 11, 9, 10))]
-    env.src = listing(now - 5, *rows, series={wl._binding("nba", rows[0]): ["301", games, None]})
+    steals = [[d, opponent, n % 2] for n, (d, opponent, _) in enumerate(games)]
+    env.src = listing(now - 5, *rows, series={wl._binding("nba", rows[0]): ["301", games, None],
+                                               wl._binding("nba", rows[2]): ["301", steals, None]})
     env.values = {}                       # (event, player, stat, scope) -> answer
     env.asked = []
     route = env.sports.route

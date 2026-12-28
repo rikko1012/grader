@@ -36,9 +36,9 @@ def test_missing_projection_and_history_cannot_turn_into_a_half_unit(sport):
     before = deepcopy(rec)
     result = shown(rec)
     s = result["scout"]
-    assert s["ga"] == g.MARK and s["ap"] == "usual" and s["grade"] == "Lean"
+    assert s["ga"] == g.MARK and s["ap"] == "usual" and s["grade"] is None
     assert s["units"] == s["units_model"] == 0 and s["no_stake"] == "missing_history"
-    assert s["p_side"] and "0U" in s["stake_reason"] and "0.5U" not in s["stake_reason"]
+    assert s["side"] is s["p_side"] is None and "0U" in s["stake_reason"] and "0.5U" not in s["stake_reason"]
     assert result["slip_ok"] is False and result["research_only"] is True
     assert not result.get("parity", {}).get("sizes_pct") and not s.get("featured")
     assert not gen_sports.letter_ok(result)
@@ -68,12 +68,12 @@ def test_explicit_empty_windows_do_not_support_a_population_stake(history):
 @pytest.mark.parametrize("override", [
     {"history": {}}, {"history": {"l10": None}}, {"history": dict(EMPTY, l5={"n": 1, "over": 1, "under":0})},
 ])
-def test_omitted_or_populated_windows_keep_their_decision(override, monkeypatch):
+def test_omitted_or_sparse_windows_do_not_imply_a_population_stake(override, monkeypatch):
     rec = row(sport="nfl", **override)
     guarded = shown(rec)
     monkeypatch.setenv(FLAG, "0")
     assert shown(rec) == guarded
-    assert guarded["scout"]["units"] > 0
+    assert guarded["scout"]["units"] == 0 and guarded["scout"]["side"] is None
 
 
 @pytest.mark.parametrize("override", [
@@ -103,7 +103,7 @@ def test_original_personal_tracking_is_never_revoked_or_added_to_a_different_lin
     assert "manual_track" not in ordinary
 
 
-@pytest.mark.parametrize("history", [hist(15,5,14.0), {"l5": {"n": 1, "over": 1, "under": 0}},
+@pytest.mark.parametrize("history", [hist(15,5,14.0), {"l5": {"n": 1, "over": 1, "under": 0}, "avg": 12.0},
     {"l10": {"n": 3, "over": 1, "under": 1, "push": 1}, "avg": 11.2}])
 def test_valid_results_keep_the_existing_decision(history, monkeypatch):
     rec = row(sport="nfl", history=history)
@@ -148,7 +148,7 @@ def test_board_extra_tab_card_new_receipt_and_automated_pick_share_the_same_valu
 
 
 def test_a_revisited_member_copy_cannot_regrow_a_stake_or_erase_positive_model_units():
-    r = row(sport="nfl", app="prizepicks", history=EMPTY)
+    r = row(sport="nfl", app="prizepicks", history=EMPTY, scout={"projection": 12.0})
     original = shown(r)
     assert g.view(original)["scout"]["units"] == 0
     paid = dict(original,scout=dict(original["scout"],units=1.0,units_model=1.0,no_stake=None))
@@ -222,7 +222,7 @@ def test_previous_club_only_cannot_supply_a_second_player_forecast():
 
 
 def test_cache_cannot_reapply_a_pre_switch_stake(monkeypatch):
-    rec = row(history=EMPTY)
+    rec = row(history=EMPTY, scout={"projection": 12.0})
     raw, detail = body(rec), json.dumps({"record": rec}).encode()
     for value, expected in [("0", .5), ("1", 0.), ("0", .5)]:
         monkeypatch.setenv(FLAG, value)

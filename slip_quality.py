@@ -149,19 +149,25 @@ def _is_zero_signal(sport, stat, period):
 
 def book_floor(sport, book, line_type="standard"):
     """The lowest books' chance a leg of this sport and app may have."""
+    import offer_sizing
     need = SHARP_NEED.get((sport, book)) if (line_type or "standard") == "standard" else None
-    return max(SHARP_DISAGREE_FAIR_P, need - SHARP_DISAGREE_PTS) if need else SHARP_DISAGREE_FAIR_P
+    floor = 0.5 if offer_sizing.selection_enabled() else SHARP_DISAGREE_FAIR_P
+    return max(floor, need - SHARP_DISAGREE_PTS) if need else floor
 
 
 def book_disagrees(rec, relaxed=False):
-    """relaxed: the plain 47% rule on every app. True when the books' own chance for Grader's side at this exact line is under book_floor. No book price = False."""
+    """The exact line's market favors the other side or misses a stricter floor.
+    Only legacy builds relax this check to fill a short batch."""
     side = (rec.get("scout") or {}).get("side")
     mc = rec.get("market_chance") or {}
     p, other = mc.get("p_" + str(side)), mc.get("p_under" if side == "over" else "p_over")
     if not all(_num(x) and 0 < x < 1 for x in (p, other)) or p + other > 1.001:
         return False
     # a whole-number line carries the push in what is left of 1 (0.4648 / 0.3815 = 54.9% of decided results): a push is returned
-    return p / (p + other) < SHARP_DISAGREE_FAIR_P if relaxed else p / (p + other) < book_floor(rec.get("sport"), (rec.get("offer") or {}).get("platform"), (rec.get("market") or {}).get("line_type"))
+    import offer_sizing
+    if relaxed and not offer_sizing.selection_enabled():
+        return p / (p + other) < SHARP_DISAGREE_FAIR_P
+    return p / (p + other) < book_floor(rec.get("sport"), (rec.get("offer") or {}).get("platform"), (rec.get("market") or {}).get("line_type"))
 
 
 def page_rules():
@@ -170,7 +176,7 @@ def page_rules():
         return None
     books = part_on("books")
     return {"research_grades": list(research_grades()), "skip": [list(z) for z in ZERO_SIGNAL_MARKETS] if part_on("markets") else [],
-            "book_floor": SHARP_DISAGREE_FAIR_P if books else 0,
+            "book_floor": book_floor(None, None) if books else 0,
             "book_floors": {f"{s}|{b}": round(book_floor(s, b), 5) for s, b in SHARP_NEED} if books else {}}
 
 
@@ -506,7 +512,7 @@ def _quote_until(rec):
 
 def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
     """None when this record is a pool leg, else the reason it is not. feeds: {platform: {"state"}} of the record's sport.
-    relaxed: also accept an NBA / NFL C letter and a side the books put between 47% and the app's own floor (pool's reserve only)."""
+    relaxed: allow reserve grades. Only legacy builds also relax the market floor."""
     sport, sc, offer = rec.get("sport"), rec.get("scout") or {}, rec.get("offer") or {}
     book, side = offer.get("platform"), sc.get("side")
     if book not in PLATFORMS:
@@ -761,13 +767,38 @@ def make_leg(rec, table):
             "awper_hs": rec["sport"] == "cs2" and m["stat"] == "hs" and bool(rec["player"].get("awper"))}
 
 
+def _supported_rank(rec, leg, *, reserve=False):
+    """Test decided outcomes without changing the displayed or all-hit chances.
+
+    An eligible model letter still needs positive support after calibration.
+    A reserve has a weaker letter, so require that the adjusted estimate also
+    clears the same verified entry reference as the original price check.
+    Do this before any reserve ordering penalty, which is not a probability.
+    """
+    import offer_sizing
+    push = leg["p_push"]
+    if not _num(push) or not 0 <= push < 1:
+        return False
+    floor = 0.5
+    if reserve:
+        ref = offer_sizing.reference(rec, leg["side"])
+        if not ref:
+            return False
+        floor = max(floor, ref[0] + 5e-7)
+    # Both rank_p and the optional matched score already exclude push mass.
+    # Test both so a favorable historical slice cannot rescue a negative rank.
+    return all(_num(q) and floor * (1 - push) < q <= 1 - push + 1e-6
+               for q in (leg["rank_p"], leg.get("selection_score", leg["rank_p"])))
+
+
 def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(), by_book=None, reserve=None):
     """(legs ranked best first, {reason: count}). feeds: {sport: {platform: {"state"}}} or None to skip the feed check.
     by_book: an optional dict that also receives the counts per platform ({book: {reason: count}}), so Auto-build can say why legs of
     the member's own platform were left out (2026-11-30, display only: the legs and the totals are the same with or without it).
-    reserve: an optional list that receives the NBA / NFL legs whose only fault is a C letter (SLIP_DROP_C) or a books' chance
-    between 47% and the app's own floor (SLIP_BOOK_CHECK). They carry "reserve": the reason, and are counted as left out here; the route uses them only when a batch would otherwise be empty (gen-2:
-    or short, step by step)."""
+    reserve: optional candidates for a short batch, counted as excluded until used. With selection pricing on,
+    only weaker letters that also clear the adjusted price check qualify. Legacy replays can relax the book floor."""
+    import offer_sizing
+    price_guard = offer_sizing.selection_enabled()
     now = now or datetime.now(timezone.utc)
     skip = set(exclude or ())
     legs, why = [], {}
@@ -779,6 +810,8 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
         if r is None:
             try:
                 leg = make_leg(rec, table)
+                if price_guard and not _supported_rank(rec, leg):
+                    r = "weak_signal"
             except (KeyError, TypeError, AttributeError, ValueError):     # one malformed row never takes the sport's pool down
                 leg, r = None, "invalid"
         if r in ("grade", "sharp_disagree") and reserve is not None and rec["sport"] in ("nba", "nfl") and not rec.get("gen_board"):
@@ -790,7 +823,10 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
                     if board_letters_on():              # gen-2: the board's letters come before these, a C before a Lean, and each has its step
                         spare["last"] = LAST + (FILL_STEP if spare.get("fill") else 0.0)
                         spare.setdefault("fill", "c")
-                    reserve.append(spare)
+                    if not price_guard or _supported_rank(rec, spare, reserve=True):
+                        reserve.append(spare)
+                    else:
+                        r = "weak_signal"
             except (KeyError, TypeError, AttributeError, ValueError):
                 pass
         if r == "grade" and reserve is not None and rec["sport"] in NEWER_SPORTS:
@@ -798,7 +834,10 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
                 if exclusion(rec, now, None if feeds is None else feeds.get(rec["sport"]) or {}, research_ok, relaxed=True) is None:
                     spare = make_leg(rec, table)
                     tier, margin = fill_of(spare)
-                    reserve.append(dict(spare, reserve=r, fill=tier, margin=margin, worth=order_value(spare) * FILL_WEIGHT[tier]))
+                    if not price_guard or _supported_rank(rec, spare, reserve=True):
+                        reserve.append(dict(spare, reserve=r, fill=tier, margin=margin, worth=order_value(spare) * FILL_WEIGHT[tier]))
+                    else:
+                        r = "weak_signal"
             except (KeyError, TypeError, AttributeError, ValueError):
                 pass
         if r is None:
@@ -948,7 +987,9 @@ def _search_pool(cands, mix, uses, need_matches=None):
     and an alternate team if needed. Retain the original mixed-sport reserve.
     All legs already passed the user's filters and normal eligibility rules.
     """
-    ranked = sorted(((_score(l, uses), l) for l in cands), key=lambda t: (-t[0], t[1]["key"]))
+    # Calibrated bands can be flat. Keep the pool's probability tie-break
+    # through the search instead of letting an opaque offer ID pick the side.
+    ranked = sorted(((_score(l, uses), l) for l in cands), key=lambda t: (-t[0], -t[1]["p"], t[1]["key"]))
     if len(ranked) <= POOL_CAP:
         return ranked
     out, events, teams, have = [], {}, {}, {}

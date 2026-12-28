@@ -60,12 +60,16 @@ OPEN = [row(1), row(2, player="p2", history=hist(15, 5, 14.0)), row(3, player="p
         row(13, player="p13", sport="cs2", scout={"side": "under", "grade": None, "units": 0.0, "p_side": .52, "p_over": .48, "p_under": .52, "hold": None})]
 
 
-def test_every_line_a_member_can_take_has_a_grade_and_a_stake():
+def test_grades_require_evidence_for_the_side():
     prior_errors = g.STATS["errors"]  # cumulative across tests, including the malformed-input cases
     out = read(g.board_body("nba", body(*OPEN)))
     assert len(out) == len(OPEN) and g.STATS["errors"] == prior_errors
     for r in out.values():
         s = r["scout"]
+        if r["offer"]["offer_id"] in ("o1", "o8"):  # no player evidence, unusable exchange quote
+            assert s["p_side"] is s["side"] is s["grade"] is None
+            assert s["units"] == 0 and r["research_only"] and not r["slip_ok"]
+            continue
         if r["offer"]["offer_id"] == "o6":                      # one-1: a demon of a prop without a standard line shows its chance only
             assert s["grade"] is None and s["units"] is None and 0 < s["p_side"] < 1 and s["hold"]
             continue
@@ -260,7 +264,7 @@ def test_a_body_it_cannot_read_goes_out_as_it_was(monkeypatch):
     odd = row(1)
     odd["offer"]["line"] = "x"
     weird = row(2, scout={"p_over": "a", "projection": "b"}, history=[1, 2])
-    out = read(g.board_body("nba", body(odd, weird, row(3))))
+    out = read(g.board_body("nba", body(odd, weird, row(3, history=hist(15, 5, 14.0)))))
     assert len(out) == 3 and out["o3"]["scout"]["grade"]
 
 
@@ -311,7 +315,8 @@ def test_every_answer_members_read_goes_through_it(monkeypatch):
 
         def send(self, st, b, *a, **k):
             seen["body"] = b
-    b = body(row(1), row(2, player="p2", app="prizepicks"))
+    first = row(1, history=hist(15, 5, 14.0))
+    b = body(first, row(2, player="p2", app="prizepicks", history=hist(6, 14, 8.0)))
     snap = {"body": b, "index": {}, "feeds": {}}
     monkeypatch.setattr(api, "_sport_q", lambda h, srv, q: "nhl")
     monkeypatch.setattr(api, "_adapter", lambda s: type("A", (), {"snapshot": staticmethod(lambda srv, sp: snap)}))
@@ -321,7 +326,7 @@ def test_every_answer_members_read_goes_through_it(monkeypatch):
     assert snap["body"] is b                                                                      # what Auto-build and alerts read is untouched
     assert json.loads(api._member_tab("nhl", "fanduel", 200, b))["records"][0]["scout"]["grade"]
     assert api._member_tab("nhl", "fanduel", 503, b) is b
-    st, card = api._held_card("nhl", "underdog", "o1", (200, json.dumps({"record": row(1)}).encode()))
+    st, card = api._held_card("nhl", "underdog", "o1", (200, json.dumps({"record": first}).encode()))
     assert json.loads(card)["record"]["scout"]["units"] > 0
     got = (404, b"{}")
     assert api._held_card("nhl", "underdog", "o1", got) is got
@@ -329,7 +334,7 @@ def test_every_answer_members_read_goes_through_it(monkeypatch):
 
 def test_the_break_even_follows_the_side_now_shown(monkeypatch):
     monkeypatch.setenv("SCOUT_PARITY_EDGE", "1")
-    s = read(g.board_body("nba", body(row(1), row(2, player="p2", over=1.4, under=.7))))
+    s = read(g.board_body("nba", body(row(1, history=hist(15, 5, 14.0)), row(2, player="p2", over=1.4, under=.7))))
     assert .5 < s["o1"]["parity"]["be"] < .6 and "ev" not in {k for k, v in s["o1"]["parity"].items() if v is not None}
     assert (s["o2"].get("parity") or {}).get("be") != s["o1"]["parity"]["be"]                     # a 0.7x side has its own number or none
 

@@ -17,7 +17,7 @@ def listing():
 
 @pytest.mark.parametrize("units", ["0", "1"])
 @pytest.mark.parametrize("has_player_results", [False, True])
-def test_first_tennis_card_names_the_sports_baseline(monkeypatch, units, has_player_results):
+def test_first_tennis_card_never_makes_a_pick_from_the_sports_baseline(monkeypatch, units, has_player_results):
     monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
     monkeypatch.setenv("SCOUT_UNITS_ALL", units)
     monkeypatch.setenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", "1")
@@ -32,12 +32,12 @@ def test_first_tennis_card_names_the_sports_baseline(monkeypatch, units, has_pla
     assert r == source
     for result in (out, single):
         s = result["scout"]
-        assert s["validation"]["label"] == "Tennis baseline"
-        assert "overall tennis rate" in s["validation"]["detail"]
+        assert s["validation"]["label"] == "Research only"
+        assert "overall tennis rate" not in s["validation"]["detail"]
         assert "No past results" not in s["validation"]["detail"]
         assert s["no_stake"] == "missing_history" and s["units"] == 0
-        assert s["stake_reason"] == "No player projection for this match. Stake 0U."
-        assert s["side"] == "under" and s["p_side"] == 0.509999 and s["grade"] == "Lean"
+        assert "No player projection" in s["stake_reason"] and "0U" in s["stake_reason"]
+        assert s["side"] is s["p_side"] is s["grade"] is None
         assert s["ap"] == "usual" and s.get("projection") is None
         assert result["slip_ok"] is False and result.get("research_sample") == r.get("research_sample")
 
